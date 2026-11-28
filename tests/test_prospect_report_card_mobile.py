@@ -58,10 +58,12 @@ class TestGradeBreakdown:
 
 
 class TestMobileStructure:
-    def test_in_season_pill_hook(self):
+    def test_no_in_season_pill(self):
+        # Kaedon's rule (2026-11-28): no pill or badge labels a season
+        # as in-season or in progress anywhere on the display.
         html = _html()
-        assert 'id="rkRcInSeason"' in html
-        assert "rc-inseason-pill" in html
+        assert 'id="rkRcInSeason"' not in html
+        assert "rc-inseason-pill" not in html
 
     def test_class_standing_is_a_rail_sibling(self):
         # The standing panel reorders independently of the comparables

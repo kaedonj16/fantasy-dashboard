@@ -25390,17 +25390,6 @@ var RCF_DISC_COLORS = ['#38bdf8','#60a5fa','#7dd3fc','#0ea5e9','#64748b','#94a3b
     if (lead) parts.push(rcfEsc(lead));
     if (tag.label) parts.push('<span class="rc-band-name">' + rcfEsc(tag.label) + '</span>');
     el.innerHTML = parts.join('<span class="rc-dot">&middot;</span>');
-    // In-Season pill beside the grade context: shown when the board
-    // row flags the player in-season or the detail bundle carries
-    // an in-progress season line.
-    var pill = document.getElementById('rcfRcInSeason');
-    if (pill) {
-      var inSeason = !!(r && r.in_season);
-      if (!inSeason && d && d.season_lines) {
-        inSeason = d.season_lines.some(function(l) { return l.in_progress; });
-      }
-      pill.style.display = inSeason ? '' : 'none';
-    }
     // Sticky mini-header mirrors the grade + band.
     var mg = document.getElementById('rcfRcMiniGrade');
     if (mg) {
@@ -25429,7 +25418,12 @@ var RCF_DISC_COLORS = ['#38bdf8','#60a5fa','#7dd3fc','#0ea5e9','#64748b','#94a3b
     var host = document.getElementById('rcfRcArch');
     if (!host) return;
     var arch = (d && d.archetype) || r.archetype || '';
-    if (!arch) { host.style.display = 'none'; host.innerHTML = ''; return; }
+    if (!arch) {
+      host.style.display = 'none'; host.innerHTML = '';
+      var staleConf = document.getElementById('rcfRcConf');
+      if (staleConf) { staleConf.style.display = 'none'; staleConf.innerHTML = ''; }
+      return;
+    }
     var parts = String(arch).split(' · ');
     var title = parts[0];
     var chip = parts.slice(1).join(' · ');
@@ -25440,25 +25434,35 @@ var RCF_DISC_COLORS = ['#38bdf8','#60a5fa','#7dd3fc','#0ea5e9','#64748b','#94a3b
     var conf = (d && d.archetype_confidence) || r.archetype_confidence || '';
     var lit = conf === 'High' ? 3 : conf === 'Medium' ? 2 : conf === 'Low' ? 1 : 0;
     var html = '<div class="rc-arch-main">' +
-      '<div class="rc-arch-label">Projected NFL Role / Archetype</div>' +
+      '<div class="rc-arch-label">Projected Role</div>' +
       '<div class="rc-arch-row"><h3 class="rc-arch-title">' + rcfEsc(title) + '</h3>' +
       (chip ? '<span class="rc-arch-tag">' + rcfEsc(chip) + '</span>' : '') + '</div>' +
+      '</div>' +
       (chips.length
         ? '<p class="rc-arch-ev" aria-label="Archetype evidence">' + chips.map(function(c) {
             return rcfEsc(c).replace(/(\d[\d.,]*%?)/, '<b>$1</b>');
           }).join('<span class="rc-ev-sep" aria-hidden="true">·</span>') + '</p>'
-        : '') +
-      '</div>';
-    if (conf) {
-      var segs = '';
-      for (var i = 0; i < 3; i++) {
-        segs += '<span class="rc-seg' + (i < lit ? ' on' : '') + '"></span>';
-      }
-      html += '<div class="rc-arch-conf"><div class="rc-arch-conf-label">Confidence: ' +
-        rcfEsc(conf) + '</div><div class="rc-meter">' + segs + '</div></div>';
-    }
+        : '');
     host.innerHTML = html;
     host.style.display = '';
+    // Confidence lives in the Grade Breakdown section (it is a
+    // statement about the grade, not the role): a quiet label plus
+    // a tiny meter under that section's header.
+    var confHost = document.getElementById('rcfRcConf');
+    if (confHost) {
+      if (conf) {
+        var segs = '';
+        for (var i = 0; i < 3; i++) {
+          segs += '<span class="rc-seg' + (i < lit ? ' on' : '') + '"></span>';
+        }
+        confHost.innerHTML = '<div class="rc-arch-conf-label">Confidence: ' +
+          rcfEsc(conf) + '</div><div class="rc-meter">' + segs + '</div>';
+        confHost.style.display = '';
+      } else {
+        confHost.style.display = 'none';
+        confHost.innerHTML = '';
+      }
+    }
   }
 
   function rcfRcPeers(r) {
@@ -25610,7 +25614,7 @@ var RCF_DISC_COLORS = ['#38bdf8','#60a5fa','#7dd3fc','#0ea5e9','#64748b','#94a3b
       labels += '<div class="rc-barlab"><div class="rc-yr' +
         (l.in_progress ? ' liveyr' : '') + '">' + l.season + '</div>' +
         (detail ? '<div class="rc-detail">' + rcfEsc(detail) + '</div>' : '') +
-        (l.in_progress ? '<div class="rc-inprog">In Progress</div>' : '') + '</div>';
+        '</div>';
     });
     host.innerHTML =
       '<p class="rc-subline">' + rcfEsc(lines[0].rate_label || '') + ', by season</p>' +
@@ -25751,7 +25755,7 @@ var RCF_DISC_COLORS = ['#38bdf8','#60a5fa','#7dd3fc','#0ea5e9','#64748b','#94a3b
       '</tr></thead><tbody>';
     lines.forEach(function(l, li) {
       html += '<tr' + (l.in_progress ? ' class="live"' : '') + '><td>' + l.season +
-        (l.in_progress ? '<span class="rc-livepill">In Progress</span>' : '') + '</td>' +
+        '</td>' +
         '<td>' + (l.gp != null ? l.gp : '-') + '</td>' +
         useCols.map(function(c, ci) {
           var v = c.key === '__rate' ? l.rate : (l.cells || {})[c.key];
@@ -26018,38 +26022,35 @@ var RCF_DISC_COLORS = ['#38bdf8','#60a5fa','#7dd3fc','#0ea5e9','#64748b','#94a3b
           rcfEsc(name) + '"><span class="wl-star-glyph" aria-hidden="true">☆</span></button>' +
         '<button class="rc-icon-btn" onclick="rkCloseModal()" aria-label="Close">×</button>' +
       '</div>' +
-      '<div class="rc-hero">' +
-        '<div class="rc-hero-left">' +
-          heroTile +
-          '<div class="rc-nameblock">' +
-            (np.first ? '<div class="rc-first">' + rcfEsc(np.first) + '</div>' : '') +
-            '<div class="rc-last">' + rcfEsc(np.last || name) + '</div>' +
-            '<div class="rc-meta1">' + metaHtml + '</div>' +
-            (vitals.length
-              ? '<div class="rc-vitals">' + vitals.join(' &nbsp;|&nbsp; ') + '</div>'
-              : '') +
-          '</div>' +
-        '</div>' +
-        '<div class="rc-hero-right">' +
-          '<div class="rc-grade-block">' +
-            '<div class="rc-grade-num" id="rcfRcGrade">' +
-              (grade == null ? '-' : grade.toFixed(1)) + '</div>' +
-            '<div class="rc-grade-stack">' +
-              '<div class="rc-grade-label">Prospect Grade</div>' +
-              '<div class="rc-grade-context" id="rcfRcContext"></div>' +
-              '<span class="rc-inseason-pill" id="rcfRcInSeason" style="display:none">In-Season</span>' +
-            '</div>' +
-          '</div>' +
-          '<p class="rc-hero-note" id="rcfRcHeroNote" style="display:none"></p>' +
-        '</div>' +
-      '</div>' +
       '<div class="rc-mini" id="rcfRcMini" aria-hidden="true">' +
         miniTile +
         '<span class="rc-mini-name">' + rcfEsc(name) + '</span>' +
         '<span class="rc-mini-grade"><span class="rc-mini-num" id="rcfRcMiniGrade">-</span>' +
         '<span class="rc-mini-band" id="rcfRcMiniBand"></span></span>' +
       '</div>' +
-      '<section class="rc-arch" id="rcfRcArch" style="display:none"></section>' +
+      '<div class="rc-headwrap">' +
+      '<div class="rc-hero">' +
+        '<div class="rc-hero-left">' +
+          heroTile +
+          '<div class="rc-nameblock">' +
+            '<div class="rc-name">' + rcfEsc(name) + '</div>' +
+            '<div class="rc-meta1">' + metaHtml + '</div>' +
+            (vitals.length
+              ? '<div class="rc-vitals">' + vitals.join(' &nbsp;|&nbsp; ') + '</div>'
+              : '') +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="rc-topbar">' +
+        '<div class="rc-bar-cell rc-bar-grade">' +
+          '<div class="rc-grade-label">Prospect Grade</div>' +
+          '<div class="rc-grade-num" id="rcfRcGrade">' +
+            (grade == null ? '-' : grade.toFixed(1)) + '</div>' +
+          '<div class="rc-grade-context" id="rcfRcContext"></div>' +
+        '</div>' +
+        '<section class="rc-arch" id="rcfRcArch" style="display:none"></section>' +
+      '</div>' +
+      '</div>' +
       '<div class="rc-body">' +
         '<aside class="rc-rail">' +
           '<section class="rc-section rc-comps-section">' +
@@ -26063,6 +26064,7 @@ var RCF_DISC_COLORS = ['#38bdf8','#60a5fa','#7dd3fc','#0ea5e9','#64748b','#94a3b
           '<section class="rc-section rc-sec-grade" id="rcfRcGradeSection" style="display:none">' +
             '<div class="rc-sec-head"><h3>Grade Breakdown</h3>' +
               '<span class="rc-side" id="rcfRcGradeSide"></span></div>' +
+            '<div class="rc-grade-conf" id="rcfRcConf" style="display:none"></div>' +
             '<div id="rcfRcGradeBreakdown"></div>' +
           '</section>' +
           '<section class="rc-section rc-sec-prod">' +

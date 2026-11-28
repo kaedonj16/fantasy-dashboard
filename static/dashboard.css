@@ -35039,34 +35039,39 @@ table.mid-table {
    rides the site variables so dark mode stays native. */
 #rkModalContent .tag-chip, #rkModalContent .state-chip { font-size: 11px; }
 .rc-actions { position: absolute; top: 10px; right: 12px; z-index: 5; display: flex; gap: 8px; }
-.rc-icon-btn { width: 34px; height: 34px; border-radius: 9px; border: 1px solid rgba(255,255,255,.28); background: rgba(255,255,255,.10); color: #fff; font-size: 17px; line-height: 1; cursor: pointer; display: flex; align-items: center; justify-content: center; padding: 0; }
-.rc-icon-btn:hover { background: rgba(255,255,255,.20); }
+.rc-icon-btn { width: 34px; height: 34px; border-radius: 9px; border: 1px solid var(--border); background: var(--bg-alt); color: var(--text); font-size: 17px; line-height: 1; cursor: pointer; display: flex; align-items: center; justify-content: center; padding: 0; }
+.rc-icon-btn:hover { background: var(--surface); }
 .rc-icon-btn .wl-star-glyph { font-size: 17px; }
-.rc-hero { background: #122d4b; color: #fff; display: flex; gap: 22px; align-items: stretch; border-radius: 16px 16px 0 0; }
-.rc-hero-left { display: flex; gap: 18px; align-items: center; padding: 22px 0 22px 22px; flex: 1; min-width: 0; }
-.rc-initials { width: 86px; height: 96px; flex: 0 0 86px; background: linear-gradient(180deg, #224a73, #162f4d); border: 1px solid rgba(255,255,255,.18); border-bottom: 4px solid #38bdf8; display: flex; align-items: center; justify-content: center; flex-direction: column; text-align: center; padding: 4px; }
-.rc-initials b { font-size: 32px; font-weight: 900; letter-spacing: .02em; line-height: 1; color: #fff; }
+/* White header, player-modal grammar: the ESPN cutout stands in the
+   header with no tile or background, bottom flush, name at reading
+   size, and grade / role / confidence in one stat strip under it. */
+.rc-hero { background: var(--card); color: var(--text); display: flex; align-items: stretch; border-radius: 16px 16px 0 0; }
+.rc-hero-left { display: flex; gap: 14px; align-items: stretch; padding: 0 0 0 18px; flex: 1; min-width: 0; }
+.rc-initials { width: 150px; height: auto; flex: 0 0 150px; align-self: center; aspect-ratio: 8 / 7; background: linear-gradient(180deg, #224a73, #162f4d); border-radius: var(--radius); display: flex; align-items: center; justify-content: center; flex-direction: column; text-align: center; padding: 4px; }
+.rc-initials b { font-size: 30px; font-weight: 900; letter-spacing: .02em; line-height: 1; color: #fff; }
 .rc-initials span { font-size: 9px; letter-spacing: .18em; font-weight: 700; color: #a9c6e2; margin-top: 6px; text-transform: uppercase; line-height: 1.25; }
-.rc-headshot { width: 86px; height: 96px; flex: 0 0 86px; display: block; object-fit: cover; object-position: 50% 0; background: linear-gradient(180deg, #224a73, #162f4d); border: 1px solid rgba(255,255,255,.18); border-bottom: 4px solid #38bdf8; }
-.rc-mini-headshot { width: 26px; height: 26px; flex: 0 0 26px; display: block; object-fit: cover; object-position: 50% 0; background: #1b3f66; border: 1px solid rgba(255,255,255,.25); border-bottom: 2px solid #38bdf8; }
-.rc-nameblock { min-width: 0; }
-.rc-first { font-size: 15px; font-weight: 700; letter-spacing: .38em; text-transform: uppercase; color: #cfe6f7; line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rc-last { font-size: 56px; font-weight: 900; letter-spacing: -.02em; line-height: .95; text-transform: uppercase; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rc-meta1 { margin-top: 12px; font-size: 13.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; color: #fff; }
-.rc-meta1 .rc-sep { color: #6f8fb3; font-weight: 400; }
-.rc-meta1 .rc-pos { color: #38bdf8; }
-.rc-vitals { margin-top: 6px; font-size: 12.5px; color: #b9cfe4; font-weight: 500; letter-spacing: .02em; }
-.rc-vitals b { color: #fff; font-weight: 700; }
-.rc-hero-right { text-align: right; padding: 40px 24px 22px 18px; border-left: 1px solid rgba(255,255,255,.16); display: flex; flex-direction: column; justify-content: center; align-items: flex-end; flex: 0 0 300px; }
-.rc-grade-num { font-size: 80px; font-weight: 900; line-height: .9; letter-spacing: -.03em; color: #fff; font-variant-numeric: tabular-nums; }
-.rc-grade-label { margin-top: 8px; font-size: 11px; font-weight: 800; letter-spacing: .24em; text-transform: uppercase; color: #7dd3fc; }
-.rc-grade-context { margin-top: 10px; font-size: 13.5px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: #fff; }
-.rc-grade-context .rc-dot { color: #6f8fb3; font-weight: 400; margin: 0 5px; }
-.rc-grade-context .rc-band-name { color: #38bdf8; }
-.rc-hero-note { margin: 10px 0 0; font-size: 12.5px; line-height: 1.45; color: #c2d6ea; max-width: 250px; font-weight: 500; }
-.rc-hero-note strong { color: #fff; }
-.rc-grade-stack { min-width: 0; }
-.rc-inseason-pill { display: inline-block; margin-top: 9px; background: transparent; border: 1px solid #38bdf8; color: #7dd3fc; font-size: 9.5px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; padding: 5px 8px; border-radius: 99px; line-height: 1; white-space: nowrap; }
+.rc-headshot { width: 176px; height: auto; flex: 0 0 176px; align-self: stretch; display: block; object-fit: cover; object-position: 50% 0; background: transparent; }
+.rc-mini-headshot { width: 26px; height: 26px; flex: 0 0 26px; display: block; object-fit: cover; object-position: 50% 0; background: #1b3f66; border-radius: 6px; }
+.rc-nameblock { min-width: 0; flex: 1; align-self: center; padding: 16px 8px 16px 0; }
+#rkModalContent .rc-name { font-size: 30px; font-weight: 800; letter-spacing: -.01em; line-height: 1.1; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rc-meta1 { margin-top: 7px; font-size: 13px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; display: flex; flex-wrap: wrap; gap: 7px; align-items: center; color: var(--text); }
+.rc-meta1 .rc-sep { color: var(--text-subtle); font-weight: 400; }
+.rc-meta1 .rc-pos { color: #0284c7; font-weight: 800; }
+.rc-vitals { margin-top: 5px; font-size: 12.5px; color: var(--text-muted); font-weight: 500; letter-spacing: .02em; }
+.rc-vitals b { color: var(--text); font-weight: 700; }
+.rc-topbar { display: grid; grid-template-columns: 1fr 1fr; margin: 12px 16px 0; }
+.rc-topbar:has(> .rc-arch[style*="none"]) { grid-template-columns: 1fr; }
+.rc-bar-cell, .rc-arch-main { background: var(--bg-alt); padding: 10px 12px; min-width: 0; }
+.rc-bar-grade { border-radius: 12px 0 0 12px; }
+.rc-topbar:has(> .rc-arch[style*="none"]) .rc-bar-grade { border-radius: 12px; }
+.rc-arch-main { border-left: 2px solid var(--card); border-radius: 0 12px 12px 0; }
+.rc-arch-ev { grid-column: 1 / -1; margin: 0; padding: 8px 2px 0; font-size: 11px; line-height: 1.45; font-weight: 400; color: var(--text-muted); }
+.rc-grade-label { font-size: 9.5px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--text-muted); }
+.rc-grade-num { font-size: 30px; font-weight: 900; line-height: 1; letter-spacing: -.02em; color: var(--text); font-variant-numeric: tabular-nums; margin-top: 4px; }
+.rc-grade-context { margin-top: 5px; font-size: 11.5px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; color: var(--text); white-space: nowrap; }
+.rc-grade-context .rc-dot { color: var(--text-subtle); font-weight: 400; margin: 0 5px; }
+.rc-grade-context .rc-band-name { color: #0284c7; }
+
 
 /* Sticky mini-header: sticks to the top of the modal scroll box
    once the hero header has scrolled out of it, sliding in over
@@ -35078,26 +35083,41 @@ table.mid-table {
 @media (prefers-reduced-motion: reduce) {
   .rc-mini, .rc-mini.is-visible { transition: none; }
 }
-.rc-mini-initials { width: 26px; height: 26px; flex: 0 0 26px; background: #1b3f66; border: 1px solid rgba(255,255,255,.25); border-bottom: 2px solid #38bdf8; display: flex; align-items: center; justify-content: center; font-size: 10.5px; font-weight: 800; letter-spacing: .02em; color: #fff; line-height: 1; }
+.rc-mini-initials { width: 26px; height: 26px; flex: 0 0 26px; background: #1b3f66; border-radius: 6px; display: flex; align-items: center; justify-content: center; font-size: 10.5px; font-weight: 800; letter-spacing: .02em; color: #fff; line-height: 1; }
 .rc-mini-name { font-size: 14px; font-weight: 800; letter-spacing: .01em; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rc-mini-grade { margin-left: auto; display: flex; align-items: baseline; gap: 8px; white-space: nowrap; }
 .rc-mini-num { font-size: 17px; font-weight: 800; letter-spacing: -.02em; color: #fff; line-height: 1; font-variant-numeric: tabular-nums; }
 .rc-mini-band { font-size: 10px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: #38bdf8; }
 
-/* Archetype band */
-.rc-arch { background: var(--card); border-bottom: 1px solid var(--border); border-left: 4px solid var(--accent); padding: 20px 22px; display: flex; gap: 24px; justify-content: space-between; align-items: flex-start; }
-.rc-arch-main { flex: 1; min-width: 0; }
-.rc-arch-label { font-size: 11px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; color: var(--text); }
-.rc-arch-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 8px; }
-.rc-arch-title { margin: 0; font-size: 38px; font-weight: 900; letter-spacing: -.02em; line-height: 1; color: var(--text); }
-.rc-arch-tag { background: rgba(56,189,248,.14); border: 1px solid rgba(56,189,248,.35); color: color-mix(in srgb, #38bdf8 55%, var(--text)); font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; padding: 6px 10px; border-radius: 99px; line-height: 1; white-space: nowrap; }
-.rc-arch-ev { margin: 11px 0 0; font-size: 12px; line-height: 1.55; font-weight: 400; color: var(--text-muted); }
+/* Archetype: one slim role bar under the header; confidence sits
+   quietly at its right end as small muted text with a tiny meter. */
+.rc-arch { display: contents; }
+.rc-arch-label { font-size: 9.5px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--text-muted); }
+.rc-arch-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 3px; }
+.rc-arch-title { margin: 0; font-size: 19px; font-weight: 800; letter-spacing: -.01em; line-height: 1.05; color: var(--text); }
+.rc-arch-tag { background: rgba(56,189,248,.14); border: 1px solid rgba(56,189,248,.35); color: color-mix(in srgb, #38bdf8 55%, var(--text)); font-size: 10px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; padding: 4px 8px; border-radius: 99px; line-height: 1; white-space: nowrap; }
+
 .rc-arch-ev b { color: var(--text); font-weight: 600; }
 .rc-ev-sep { color: var(--text-subtle); margin: 0 4px; }
-.rc-arch-conf { flex: 0 0 172px; width: 172px; border: 1px solid var(--border); background: var(--bg-alt); padding: 13px; }
-.rc-arch-conf-label { font-size: 10.5px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--text); line-height: 1.35; }
-.rc-meter { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; margin-top: 10px; }
-.rc-meter .rc-seg { height: 8px; border-radius: 99px; background: color-mix(in srgb, var(--text-muted) 22%, transparent); display: block; }
+
+/* Desktop, per the approved white mock: no navy. The header stays
+   white with the grade as a right-hand block, and the role reads
+   as one slim light band under it. The grade cell is overlaid into
+   the hero from its bar position, so the phone keeps the single
+   connected bar from the same DOM. */
+@media (min-width: 1025px) {
+  .rc-hero { min-height: 148px; }
+  .rc-nameblock { padding-right: 190px; }
+  .rc-topbar { display: block; margin: 0; }
+  .rc-bar-grade { position: absolute; top: 0; right: 0; background: transparent; text-align: right; padding: 42px 20px 0 12px; }
+  .rc-grade-num { font-size: 46px; }
+  .rc-arch-main { background: var(--bg-alt); border-left: none; border-radius: 12px; margin: 12px 16px 0; padding: 10px 12px; }
+  .rc-arch-ev { padding: 8px 18px 0; }
+}
+.rc-grade-conf { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; }
+.rc-arch-conf-label { font-size: 10px; font-weight: 600; letter-spacing: .02em; color: var(--text-muted); line-height: 1.3; white-space: nowrap; }
+.rc-meter { display: flex; gap: 3px; }
+.rc-meter .rc-seg { width: 14px; flex: 0 0 14px; height: 5px; border-radius: 99px; background: color-mix(in srgb, var(--text-muted) 22%, transparent); display: block; }
 .rc-meter .rc-seg.on { background: #38bdf8; }
 
 /* Body grid: rail + main */
@@ -35124,6 +35144,7 @@ table.mid-table {
 .rc-comp-name { font-size: 13.5px; font-weight: 800; line-height: 1.2; color: var(--text); }
 .rc-comp-meta { font-size: 11.5px; color: var(--text-muted); margin-top: 3px; font-weight: 500; line-height: 1.35; }
 .rc-panel { border: 1px solid var(--border); background: var(--bg-alt); padding: 14px 14px 12px; margin-top: 18px; }
+#rkModalContent .rc-panel { border: none; background: transparent; padding: 0; }
 .rc-panel-h { margin: 0 0 10px; font-size: 11px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--text); }
 .rc-kv { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-top: 1px solid var(--border); font-size: 12.5px; }
 .rc-kv:first-of-type { border-top: none; padding-top: 2px; }
@@ -35153,8 +35174,6 @@ table.mid-table {
 .rc-yr.liveyr { color: #0284c7; }
 [data-theme="dark"] .rc-yr.liveyr { color: #38bdf8; }
 .rc-detail { font-size: 11.5px; color: var(--text-muted); margin-top: 3px; line-height: 1.4; font-weight: 500; }
-.rc-inprog { font-size: 10px; font-weight: 800; letter-spacing: .14em; color: #0284c7; text-transform: uppercase; margin-top: 3px; }
-[data-theme="dark"] .rc-inprog { color: #38bdf8; }
 
 /* Season lines table (report-card dialect) */
 .rc-tablewrap { border: 1px solid var(--border); }
@@ -35165,7 +35184,6 @@ table.mid-table {
 .rc-table td:first-child { text-align: left; font-weight: 800; }
 .rc-table tr:last-child td { border-bottom: none; }
 .rc-table tr.live td { background: color-mix(in srgb, #38bdf8 7%, transparent); }
-.rc-livepill { display: inline-block; font-size: 9px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; background: #38bdf8; color: #082f49; padding: 3px 6px; border-radius: 99px; margin-left: 7px; vertical-align: 2px; }
 
 /* Grade Breakdown: the four component percentiles as two-line
    rows (name + number, then the bar alone). */
@@ -35238,23 +35256,27 @@ table.mid-table {
      (display: contents) so the sections order as: archetype,
      class standing, grade breakdown, production, season lines,
      metric breakdown, comparables, scouting notes. */
-  .rc-hero { flex-direction: column; }
-  .rc-hero-left { padding: 20px 76px 4px 20px; }
-  .rc-last { font-size: 34px; }
-  .rc-first { letter-spacing: .3em; font-size: 11px; }
-  .rc-initials { width: 56px; height: 64px; flex-basis: 56px; }
-  .rc-initials b { font-size: 22px; }
-  .rc-headshot { width: 56px; height: 64px; flex-basis: 56px; }
-  .rc-hero-right { flex: none; text-align: left; align-items: stretch; justify-content: flex-start; border-left: none; border-top: 1px solid rgba(255,255,255,.16); padding: 14px 20px 20px; flex-direction: column; gap: 0; }
-  .rc-grade-block { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; text-align: left; }
-  .rc-grade-num { font-size: 56px; }
-  .rc-hero-note { flex: none; max-width: 100%; margin-top: 12px; }
-  .rc-arch { flex-direction: column; gap: 16px; padding: 20px; }
-  .rc-arch-title { font-size: 32px; }
-  /* Confidence: a slim borderless row, label left, meter right. */
-  .rc-arch-conf { flex: none; width: 100%; border: none; border-top: 1px solid var(--border); background: transparent; padding: 11px 0 0; display: flex; align-items: center; justify-content: space-between; gap: 14px; }
-  .rc-meter { display: flex; gap: 4px; margin-top: 0; }
-  .rc-meter .rc-seg { width: 30px; height: 8px; flex: 0 0 30px; }
+  /* White compact header on phone: cutout headshot flush left at
+     full header height, name at reading size, and the grade / role /
+     confidence strip tightened under it. */
+  .rc-hero-left { padding-left: 12px; gap: 10px; }
+  .rc-nameblock { padding: 12px 4px 12px 0; }
+  #rkModalContent .rc-name { font-size: 19px; }
+  .rc-meta1 { margin-top: 5px; font-size: 11px; gap: 6px; }
+  .rc-vitals { margin-top: 4px; font-size: 11px; }
+  .rc-hero { min-height: 104px; }
+  .rc-topbar { margin: 10px 12px 0; }
+  .rc-bar-cell, .rc-arch-main { padding: 9px 10px; }
+  .rc-grade-label { font-size: 8.5px; letter-spacing: .1em; white-space: nowrap; }
+  .rc-grade-num { font-size: 28px; }
+  .rc-grade-context { font-size: 10px; white-space: normal; line-height: 1.35; }
+  .rc-initials { width: 92px; flex-basis: 92px; }
+  .rc-initials b { font-size: 24px; }
+  .rc-headshot { width: 112px; flex-basis: 112px; }
+  .rc-arch-label { font-size: 8.5px; letter-spacing: .1em; white-space: nowrap; }
+  .rc-arch-title { font-size: 17px; }
+  .rc-arch-ev { font-size: 10px; line-height: 1.4; }
+  .rc-arch-conf-label { font-size: 9.5px; }
   .rc-body { display: flex; flex-direction: column; padding: 2px 20px 10px; }
   .rc-rail, .rc-main, .rc-comps-section { display: contents; }
   .rc-section { margin-top: 34px; margin-bottom: 0; }
@@ -35270,7 +35292,6 @@ table.mid-table {
   .rc-chart, .rc-barlabels { gap: 10px; }
   .rc-barval { font-size: 18px; }
   /* The live season reads from the sky year + games text alone. */
-  .rc-inprog { display: none; }
   .rc-sec-head { flex-wrap: wrap; }
   .rc-sec-head h3 { white-space: normal; }
   .rc-trend { white-space: normal; line-height: 1.35; }
@@ -35434,9 +35455,10 @@ table.mid-table {
 /* Small-phone fit for the report-card header: the split name and
    grade numeral step down so neither crowds the initials tile. */
 @media (max-width: 560px) {
-  .rc-last { font-size: 34px; }
-  .rc-grade-num { font-size: 46px; }
-  .rc-hero-left { gap: 12px; }
+  #rkModalContent .rc-name { font-size: 18px; }
+  .rc-grade-num { font-size: 28px; }
+  .rc-headshot { width: 104px; flex-basis: 104px; }
+  .rc-initials { width: 86px; flex-basis: 86px; }
 }
 
 /* ============================================

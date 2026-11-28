@@ -81,3 +81,58 @@ class TestFallbackPort:
         region = _fallback_region(_read("static/app.js"))
         assert "max-width:1080px" in region
         assert "function createRkModalIfMissing" in region
+
+
+class TestHeadshotAndMobileGradeRoleRow:
+    """White compact header modeled on the player modal: the headshot
+    is a bare cutout in the header, grade and role share one bar
+    under it, confidence sits in the Grade Breakdown section, and
+    no In-Season or In Progress pill renders anywhere."""
+
+    def test_headshot_is_a_bare_cutout(self):
+        css = _read("static/dashboard.css")
+        assert ".rc-headshot { width: 176px;" in css
+        assert "object-fit: cover; object-position: 50% 0; background: transparent;" in css
+        assert "border-bottom: 4px solid #38bdf8" not in css
+
+    def test_white_header_and_grade_role_bar(self):
+        css = _read("static/dashboard.css")
+        assert ".rc-hero { background: var(--card);" in css
+        # Calm structure: the header is identity only; the grade and
+        # the projected role share one connected bar under it.
+        assert ".rc-topbar { display: grid;" in css
+        assert 'class="rc-hero-right"' not in css
+        # The modal name is scoped: an unscoped .rc-name (recap rows)
+        # already exists and must not be restyled.
+        assert "#rkModalContent .rc-name {" in css
+        page = _read("dashboard_services/pages/rookies_page.py")
+        region = _fallback_region(_read("static/app.js"))
+        for src in (page, region):
+            assert 'class="rc-topbar"' in src
+            assert 'class="rc-hero-right"' not in src
+            assert 'class="rc-strip"' not in src
+
+    def test_both_renderers_wrap_hero_and_arch(self):
+        page = _read("dashboard_services/pages/rookies_page.py")
+        region = _fallback_region(_read("static/app.js"))
+        assert 'class="rc-headwrap"' in page
+        assert 'class="rc-headwrap"' in region
+        # The sticky mini sits before the wrap in both, so it can stick
+        # for the modal's whole scroll.
+        assert page.index('id="rkRcMini"') < page.index('class="rc-headwrap"')
+        assert region.index('id="rcfRcMini"') < region.index('class="rc-headwrap"')
+        for src in (page, region):
+            assert 'class="rc-name"' in src
+
+    def test_no_in_season_or_in_progress_pills(self):
+        page = _read("dashboard_services/pages/rookies_page.py")
+        region = _fallback_region(_read("static/app.js"))
+        css = _read("static/dashboard.css")
+        for src in (page, region, css):
+            assert "rc-inseason-pill" not in src
+            assert "rc-livepill" not in src
+            assert "rc-inprog" not in src
+        assert "rkSeasonTag" not in page
+        assert ">In-Season<" not in page
+        assert ">In Progress<" not in page
+        assert ">In Progress<" not in region

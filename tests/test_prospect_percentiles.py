@@ -444,7 +444,6 @@ class TestGradeRendered:
         assert "rkBoardRow" in html
         assert "rkPoolLine" in html
         assert "tag-chip" in html
-        assert "rkRcHeroNote" in html
         # Archetype evidence is one plain-text line (middot-separated),
         # not pills: the chip class is gone.
         assert "rc-arch-ev" in html
