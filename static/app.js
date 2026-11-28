@@ -25542,45 +25542,49 @@ var RCF_DISC_COLORS = ['#38bdf8','#60a5fa','#7dd3fc','#0ea5e9','#64748b','#94a3b
   }
 
 
+  function rcfComponentScores(r, d) {
+    if (d && d.component_scores) return d.component_scores;
+    var map = { production: 'production_score', efficiency: 'efficiency_score',
+                breakout: 'breakout_profile_score', competition: 'competition_score' };
+    var out = {};
+    Object.keys(map).forEach(function(k) {
+      var v = (d && d[map[k]] != null && d[map[k]] !== '') ? d[map[k]]
+        : (r ? r[map[k]] : null);
+      if (v != null && v !== '') out[k] = v;
+    });
+    return out;
+  }
+
   function rcfRcRenderGrade(r, d) {
     var host = document.getElementById('rcfRcGradeBreakdown');
     var section = document.getElementById('rcfRcGradeSection');
     if (!host) return;
-    var pcts = rcfDisplayPercentiles(r, d);
+    var scores = rcfComponentScores(r, d);
     var rows = [];
     RCF_RC_COMPONENTS.forEach(function(c) {
-      var v = pcts ? pcts[c.key] : null;
+      var v = scores ? scores[c.key] : null;
       if (v == null || v === '' || isNaN(+v)) return;
-      rows.push({ label: c.label, pct: Math.round(+v) });
+      rows.push({ key: c.key, label: c.label, score: Math.round(+v) });
     });
     if (!rows.length) {
       host.innerHTML = '';
       if (section) section.style.display = 'none';
       return;
     }
+    var basis = (d && d.production_basis) || '';
     var html = rows.map(function(x) {
-      return '<div class="rc-gb-row"><div class="rc-gb-line1"><span class="rc-gb-name">' +
-        rcfEsc(x.label) + '</span><span class="rc-gb-val">' + x.pct + '</span></div>' +
-        '<span class="rc-mbar"><i style="width:' + x.pct + '%"></i></span></div>';
+      var w = Math.max(0, Math.min(100, x.score));
+      var out = '<div class="rc-gb-row"><div class="rc-gb-line1"><span class="rc-gb-name">' +
+        rcfEsc(x.label) + '</span><span class="rc-gb-val">' + x.score + '</span></div>' +
+        '<span class="rc-mbar"><i style="width:' + w + '%"></i></span>';
+      if (x.key === 'production' && basis) {
+        out += '<p class="rc-gb-basis">' + rcfEsc(basis) + '</p>';
+      }
+      return out + '</div>';
     }).join('');
-    if (rows.length >= 2) {
-      var low = rows[0];
-      rows.forEach(function(x) { if (x.pct < low.pct) low = x; });
-      var othersMin = null;
-      rows.forEach(function(x) {
-        if (x !== low && (othersMin === null || x.pct < othersMin)) othersMin = x.pct;
-      });
-      html += '<p class="rc-read-line">' + rcfEsc(low.label) +
-        ' is the soft spot: ' + rcfOrdinal(low.pct) +
-        ' percentile, every other component ' + rcfOrdinal(othersMin) +
-        ' or higher.</p>';
-    }
     host.innerHTML = html;
     var side = document.getElementById('rcfRcGradeSide');
-    if (side) {
-      var pos = (r.position || '').toUpperCase();
-      side.textContent = pos ? 'Percentile vs drafted ' + pos + 's' : '';
-    }
+    if (side) side.textContent = 'Component scores';
     if (section) section.style.display = '';
   }
 
@@ -25675,31 +25679,39 @@ var RCF_DISC_COLORS = ['#38bdf8','#60a5fa','#7dd3fc','#0ea5e9','#64748b','#94a3b
       return v != null ? (+v).toFixed(c.dp || 1) : '-';
     }
     var plan = [
-      { h: 'Season', w: 'minmax(76px,1fr)', cls: 'rc-sg-season',
+      { h: 'Season', w: 'minmax(60px,1fr)', cls: 'rc-sg-season',
         val: function(l) { return String(l.season); } },
       { h: 'GP', w: '22px',
         val: function(l) { return l.gp != null ? String(l.gp) : '-'; } }
     ];
     var tgtCol = colByLabel(new RegExp('^Tgt/G$'));
     if (tgtCol) {
-      plan.push({ h: 'Tgt/G', w: '40px',
+      plan.push({ h: 'Tgt/G', w: '37px',
         val: function(l) { return cellVal(l, tgtCol); } });
     }
     plan.push({ h: 'Yds/G', w: '42px', yds: true,
       val: function(l) { return l.rate != null ? (+l.rate).toFixed(1) : '-'; } });
     var yprCol = colByLabel(new RegExp('^Yds/(Rec|Carry)$'));
     if (yprCol) {
-      plan.push({ h: yprCol.label, w: '56px',
+      plan.push({ h: yprCol.label, w: '50px',
         val: function(l) { return cellVal(l, yprCol); } });
     }
     var showDom = lines.some(function(l) { return domBy[l.season] != null; });
     if (showDom) {
-      plan.push({ h: 'Dom', w: '32px',
+      plan.push({ h: 'Dom', w: '30px',
         val: function(l) {
           var v = domBy[l.season];
           return v != null ? Math.round(v * 100) + '%' : '-';
         } });
     }
+    // Prod column: the priced season's production price with a
+    // plain "Priced" text marker under it; muted dash elsewhere.
+    plan.push({ h: 'Prod', w: '34px', html: true,
+      val: function(l) {
+        return (l.priced && l.prod_price != null)
+          ? (+l.prod_price).toFixed(1) + '<br><span class="rc-priced">Priced</span>'
+          : '<span class="rc-prod-dash">-</span>';
+      } });
     var tpl = plan.map(function(c) { return c.w; }).join(' ');
     var html = '<div class="rc-sg-row rc-sg-head" style="grid-template-columns:' + tpl + '">' +
       plan.map(function(c) {
@@ -25711,7 +25723,7 @@ var RCF_DISC_COLORS = ['#38bdf8','#60a5fa','#7dd3fc','#0ea5e9','#64748b','#94a3b
         (idx === lines.length - 1 ? ' rc-sg-last' : '') +
         '" style="grid-template-columns:' + tpl + '">' +
         plan.map(function(c) {
-          var inner = rcfEsc(c.val(l));
+          var inner = c.html ? c.val(l) : rcfEsc(c.val(l));
           if (c.yds) {
             var dlt = rcfRcRateDelta(lines, idx);
             if (dlt !== null) {
@@ -25752,6 +25764,7 @@ var RCF_DISC_COLORS = ['#38bdf8','#60a5fa','#7dd3fc','#0ea5e9','#64748b','#94a3b
       '<th>Season</th><th>GP</th>' +
       useCols.map(function(c) { return '<th>' + rcfEsc(c.label) + '</th>'; }).join('') +
       (showDom ? '<th>Dom</th>' : '') +
+      '<th>Prod</th>' +
       '</tr></thead><tbody>';
     lines.forEach(function(l, li) {
       html += '<tr' + (l.in_progress ? ' class="live"' : '') + '><td>' + l.season +
@@ -25773,6 +25786,13 @@ var RCF_DISC_COLORS = ['#38bdf8','#60a5fa','#7dd3fc','#0ea5e9','#64748b','#94a3b
           ? '<td>' + (domBy[l.season] != null
               ? Math.round(domBy[l.season] * 100) + '%' : '-') + '</td>'
           : '') +
+        // Prod column: only the priced season carries its production
+        // price, with a plain "Priced" text marker; every other
+        // season shows a muted dash.
+        (l.priced && l.prod_price != null
+          ? '<td>' + (+l.prod_price).toFixed(1) +
+            ' <span class="rc-priced">Priced</span></td>'
+          : '<td><span class="rc-prod-dash">-</span></td>') +
         '</tr>';
     });
     html += '</tbody></table></div>' +
@@ -25844,14 +25864,25 @@ var RCF_DISC_COLORS = ['#38bdf8','#60a5fa','#7dd3fc','#0ea5e9','#64748b','#94a3b
     if (section) section.style.display = html ? '' : 'none';
   }
 
+  function rcfTargetsImpossible(d) {
+    var seasons = (d && d.seasons) || [];
+    return seasons.some(function(s) {
+      if (!s) return false;
+      var t = s.targets, rec = s.receptions;
+      return t != null && rec != null && !isNaN(+t) && !isNaN(+rec) && +t < +rec;
+    });
+  }
+
   function rcfRcRenderNotes(r, d) {
     var host = document.getElementById('rcfRcNotes');
     var section = document.getElementById('rcfRcNotesSection');
     if (!host) return;
     var src = (d && d.key_reasons) || r.key_reasons || '';
+    var badTgt = rcfTargetsImpossible(d);
     var lines = String(src).split('\n')
       .map(function(l) { return l.trim().replace(/^[·\-•*]\s*/, ''); })
       .filter(function(l) { return l && !/projected pick/i.test(l); })
+      .filter(function(l) { return !(badTgt && /target/i.test(l)); })
       .slice(0, 5);
     if (!lines.length) {
       host.innerHTML = '';

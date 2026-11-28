@@ -971,8 +971,106 @@ def _season_lines(position, seasons):
             "in_progress": bool(in_prog),
             "percentile": pct,
             "cells": cells,
+            # Filled by _get_prospect_detail from the model's own
+            # per-season production prices: only the priced season
+            # carries a price; every other season stays None (the
+            # modal prints a muted dash, never another season's price).
+            "prod_price": None,
+            "priced": False,
         })
     return lines
+
+
+def _targets_impossible(seasons) -> bool:
+    """True when any stored season's targets are impossible data:
+    recorded targets below recorded receptions. The same rule
+    _cell_tgt_g dashes target rates with; a reason line built from
+    such a season's targets cannot be trusted."""
+    for s in seasons or []:
+        if not s:
+            continue
+        tgt = _safe_float(s.get("targets"))
+        rec = _safe_float(s.get("receptions"))
+        if tgt is not None and rec is not None and tgt < rec:
+            return True
+    return False
+
+
+def _guard_key_reasons(key_reasons, seasons):
+    """Drop stored reason lines that cite target volume when the
+    player's target data is impossible (see _targets_impossible):
+    those lines were built from the impossible data. Every other
+    line passes through untouched."""
+    if not key_reasons or not _targets_impossible(seasons):
+        return key_reasons
+    lines = [l for l in str(key_reasons).split("\n")
+             if "target" not in l.lower()]
+    return "\n".join(lines)
+
+
+def _production_prices(position, seasons):
+    """Per-season production prices from the model's own season
+    scorer, plus the priced season.
+
+    The priced season is the highest-priced season among the
+    role-gated seasons the production leg reads: the leg blends
+    latest + peak toward the higher price, so the peak-priced season
+    is the one the leg is priced from. The in-progress season is
+    priced as a partial, exactly as the leg prices it. Returns
+    ({season: price}, priced_season); ({}, None) when nothing can
+    be priced. Display only: nothing here feeds a grade.
+    """
+    pos = (position or "").upper()
+    if not seasons or pos not in ("QB", "RB", "WR", "TE"):
+        return {}, None
+    try:
+        from data_building.rookie_pipeline.prospect_model import (
+            _role_gated_seasons, _score_production_season,
+        )
+    except Exception:
+        return {}, None
+    gated = _role_gated_seasons(seasons, pos) or seasons
+    prices: dict = {}
+    for s in gated:
+        if not s or s.get("season") is None:
+            continue
+        gp = _safe_float(s.get("games_played"))
+        try:
+            price = _score_production_season(
+                s, pos, _partial=bool(is_in_season(s.get("season"), gp)))
+        except Exception:
+            continue
+        if price is not None:
+            prices[s.get("season")] = round(float(price), 2)
+    if not prices:
+        return {}, None
+    priced = max(prices, key=lambda yr: (prices[yr], yr))
+    return prices, priced
+
+
+def _production_basis(position, seasons, priced_season):
+    """One-line basis under the modal's Production score: the priced
+    season and the headline stat line it was priced on, e.g.
+    "Priced from 2026: 102 yds/g, 42% dominator". None when the
+    priced season or its rate cannot be stated honestly."""
+    if priced_season is None:
+        return None
+    s = next((x for x in (seasons or [])
+              if x and x.get("season") == priced_season), None)
+    if s is None:
+        return None
+    pos = (position or "").upper()
+    rate = _season_primary_rate(pos, s)
+    if rate is None:
+        return None
+    _label, unit = _RATE_LABEL.get(pos, _RATE_LABEL_DEFAULT)
+    unit = unit.replace("rec ", "")
+    txt = f"Priced from {priced_season}: {rate:.0f} {unit}"
+    if pos != "QB":
+        dom = _safe_float(s.get("dominator_rating"))
+        if dom is not None:
+            txt += f", {dom * 100:.0f}% dominator"
+    return txt
 
 
 def _fmt_broad_jump(v):
@@ -1704,6 +1802,8 @@ def _get_prospect_detail(player_id: str, row: dict) -> dict:
         "archetype": None,
         "archetype_receipt": None,
         "archetype_confidence": None,
+        "component_scores": {},
+        "production_basis": None,
         "talent_score": None,
         "capital_delta": None,
         "composite_stars": None,
@@ -1890,12 +1990,41 @@ def _get_prospect_detail(player_id: str, row: dict) -> dict:
     detail["evidence_receipt"] = strongest_evidence_receipt(
         row.get("position"), seasons, athleticism, _pcts,
         sp_sos=detail.get("sp_sos"))
+    # Component scores for the modal's Grade Breakdown: the stored
+    # leg scores themselves (the panel used to print percentiles,
+    # which for production ranked a different season than the leg
+    # prices; see the Becker display audit, 2026-11-28).
+    detail["component_scores"] = {
+        comp: _safe_float(row.get(field))
+        for comp, field in _PCT_SCORE_FIELD.items()
+        if comp in ("production", "efficiency", "breakout", "competition")
+    }
+    # Reasons guard: stored lines citing target volume are dropped
+    # when the player's target data is impossible (targets below
+    # receptions), the same guard the season table applies. Only
+    # attached when the guard actually removes a line, so the row's
+    # key_reasons otherwise passes through untouched.
+    _kr = _guard_key_reasons(row.get("key_reasons"), seasons)
+    if _kr != row.get("key_reasons"):
+        detail["key_reasons"] = _kr
     # Season lines (rate + completed-season percentile) and the Testing
     # table rows for the modal's Production / Overview surfaces.
     try:
         detail["season_lines"] = _season_lines(row.get("position"), seasons)
         detail["season_line_columns"] = _season_line_columns(
             row.get("position"))
+        # Prod column data: the priced season's production price and
+        # the one-line basis under the Production score.
+        _prices, _priced_season = _production_prices(
+            row.get("position"), seasons)
+        for _line in detail["season_lines"]:
+            _is_priced = (_priced_season is not None
+                          and _line.get("season") == _priced_season)
+            _line["priced"] = bool(_is_priced)
+            _line["prod_price"] = (round(_prices[_priced_season], 1)
+                                   if _is_priced else None)
+        detail["production_basis"] = _production_basis(
+            row.get("position"), seasons, _priced_season)
     except Exception:
         detail["season_lines"] = []
         detail["season_line_columns"] = []

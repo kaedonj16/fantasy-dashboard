@@ -6207,15 +6207,29 @@ def _build_reasons(
 
     # ── Utilization ───────────────────────────────────────────────────────────
     if pos in ("WR", "TE"):
-        tpg = (_safe(ls.get("targets")) or _safe(ls.get("receptions"))) / gp
-        if util is not None and util >= 70:
-            _add(strengths, 60,
-                 f"Featured role: {tpg:.1f} targets/game, a clear "
-                 f"first read in the offense")
-        elif util is not None and util <= 35 and seasons and not crowded:
-            _add(flags, 30,
-                 f"Limited target volume ({tpg:.1f} targets/game) - "
-                 f"role player or committee share")
+        # Targets guard (the same rule the modal's season table
+        # applies via _cell_tgt_g): stored targets at/below zero, or
+        # below receptions, are a pipeline failure, not data. No
+        # reason line is built from such a figure: neither the
+        # featured-role strength nor the limited-volume flag may cite
+        # a targets/game number the season's own receptions disprove
+        # (Becker 2026: 32 stored targets vs 59 receptions printed a
+        # bogus "Limited target volume (2.9 targets/game)" flag).
+        _tgt = ls.get("targets")
+        _rec = ls.get("receptions")
+        _tgt_ok = (_tgt is not None and _safe(_tgt) > 0
+                   and not (_rec is not None
+                            and _safe(_tgt) < _safe(_rec)))
+        if _tgt_ok:
+            tpg = _safe(_tgt) / gp
+            if util is not None and util >= 70:
+                _add(strengths, 60,
+                     f"Featured role: {tpg:.1f} targets/game, a clear "
+                     f"first read in the offense")
+            elif util is not None and util <= 35 and seasons and not crowded:
+                _add(flags, 30,
+                     f"Limited target volume ({tpg:.1f} targets/game) - "
+                     f"role player or committee share")
     elif pos == "RB":
         carries = _safe(ls.get("rush_attempts")) / gp
         if util is not None and util >= 70:

@@ -35193,6 +35193,11 @@ table.mid-table {
 .rc-gb-name { font-size: 13.5px; font-weight: 600; color: var(--text); }
 .rc-gb-val { font-size: 14px; font-weight: 800; color: var(--text); font-variant-numeric: tabular-nums; }
 .rc-read-line { margin: 12px 0 0; font-size: 12.5px; line-height: 1.55; color: var(--text-muted); font-weight: 500; }
+.rc-gb-basis { margin: 7px 0 0; font-size: 12px; line-height: 1.45; color: var(--text-muted); font-weight: 500; }
+/* Season-table Prod column: plain text marker, no pill chrome. */
+.rc-priced { font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--text-muted); }
+.rc-sg-row .rc-priced { font-size: 9px; letter-spacing: .02em; }
+.rc-prod-dash { color: var(--text-muted); }
 
 /* Season Lines phone grid: strict fixed columns so every value
    right-aligns to a shared column edge; open hairline rows, no
