@@ -1903,7 +1903,10 @@ def load_prospects_from_db(draft_year: int, conn) -> List[Dict[str, Any]]:
                    pass_block_rate, grades_offense, grades_pass_block,
                    explosive_runs_10_plus, breakaway_percentage, elusive_rating,
                    pff_rushing_grade, pff_passing_grade, big_time_throw_rate,
-                   adjusted_completion_rate, pressure_to_sack_rate, nfl_passer_rating
+                   adjusted_completion_rate, pressure_to_sack_rate, nfl_passer_rating,
+                   pbp_rush_att, pbp_team_games, pbp_exp12_rate, pbp_exp20_rate,
+                   pbp_stuff_ctx,
+                   room_games, room_mate_all_yds, room_mate_rec_yds
             FROM rookie_prospect_source_data
             WHERE player_id IN (
                 SELECT player_id FROM rookie_prospects WHERE draft_class_year = %s
