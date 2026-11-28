@@ -293,7 +293,6 @@ def build_prospects_body(is_admin: bool = False) -> str:
       <div class="filter-row filter-row-secondary">
         <div class="active-settings-indicator" id="rkActiveSettings" style="display:none">
           <span class="active-setting-tag" id="rkClassTag"></span>
-          <span class="active-setting-tag" id="rkSeasonTag" style="display:none">In-Season</span>
         </div>
         <div class="filter-sort-group">
           <div class="filter-sort">
@@ -963,8 +962,8 @@ def build_prospects_body(is_admin: bool = False) -> str:
     return isNaN(n) ? null : n;
   }
 
-  // Grade number + context line ("WR1 · Elite Prospect") in the navy
-  // header; the detail bundle's grade and tag win over the board row's.
+  // Grade number + context line ("WR1 · Elite Prospect") in the
+  // header strip; the detail bundle's grade and tag win over the board row's.
   function rkRcFillContext(r, d) {
     var g = document.getElementById('rkRcGrade');
     if (g) {
@@ -980,17 +979,6 @@ def build_prospects_body(is_admin: bool = False) -> str:
     if (lead) parts.push(rkEsc(lead));
     if (tag.label) parts.push('<span class="rc-band-name">' + rkEsc(tag.label) + '</span>');
     el.innerHTML = parts.join('<span class="rc-dot">&middot;</span>');
-    // In-Season pill beside the grade context: shown when the board
-    // row flags the player in-season or the detail bundle carries
-    // an in-progress season line.
-    var pill = document.getElementById('rkRcInSeason');
-    if (pill) {
-      var inSeason = !!(r && r.in_season);
-      if (!inSeason && d && d.season_lines) {
-        inSeason = d.season_lines.some(function(l) { return l.in_progress; });
-      }
-      pill.style.display = inSeason ? '' : 'none';
-    }
     // Sticky mini-header mirrors the grade + band.
     var mg = document.getElementById('rkRcMiniGrade');
     if (mg) {
@@ -1023,7 +1011,12 @@ def build_prospects_body(is_admin: bool = False) -> str:
     var host = document.getElementById('rkRcArch');
     if (!host) return;
     var arch = (d && d.archetype) || r.archetype || '';
-    if (!arch) { host.style.display = 'none'; host.innerHTML = ''; return; }
+    if (!arch) {
+      host.style.display = 'none'; host.innerHTML = '';
+      var staleConf = document.getElementById('rkRcConf');
+      if (staleConf) { staleConf.style.display = 'none'; staleConf.innerHTML = ''; }
+      return;
+    }
     var parts = String(arch).split(' · ');
     var title = parts[0];
     var chip = parts.slice(1).join(' · ');
@@ -1034,25 +1027,35 @@ def build_prospects_body(is_admin: bool = False) -> str:
     var conf = (d && d.archetype_confidence) || r.archetype_confidence || '';
     var lit = conf === 'High' ? 3 : conf === 'Medium' ? 2 : conf === 'Low' ? 1 : 0;
     var html = '<div class="rc-arch-main">' +
-      '<div class="rc-arch-label">Projected NFL Role / Archetype</div>' +
+      '<div class="rc-arch-label">Projected Role</div>' +
       '<div class="rc-arch-row"><h3 class="rc-arch-title">' + rkEsc(title) + '</h3>' +
       (chip ? '<span class="rc-arch-tag">' + rkEsc(chip) + '</span>' : '') + '</div>' +
+      '</div>' +
       (chips.length
         ? '<p class="rc-arch-ev" aria-label="Archetype evidence">' + chips.map(function(c) {
             return rkEsc(c).replace(/(\\d[\\d.,]*%?)/, '<b>$1</b>');
           }).join('<span class="rc-ev-sep" aria-hidden="true">·</span>') + '</p>'
-        : '') +
-      '</div>';
-    if (conf) {
-      var segs = '';
-      for (var i = 0; i < 3; i++) {
-        segs += '<span class="rc-seg' + (i < lit ? ' on' : '') + '"></span>';
-      }
-      html += '<div class="rc-arch-conf"><div class="rc-arch-conf-label">Confidence: ' +
-        rkEsc(conf) + '</div><div class="rc-meter">' + segs + '</div></div>';
-    }
+        : '');
     host.innerHTML = html;
     host.style.display = '';
+    // Confidence lives in the Grade Breakdown section (it is a
+    // statement about the grade, not the role): a quiet label plus
+    // a tiny meter under that section's header.
+    var confHost = document.getElementById('rkRcConf');
+    if (confHost) {
+      if (conf) {
+        var segs = '';
+        for (var i = 0; i < 3; i++) {
+          segs += '<span class="rc-seg' + (i < lit ? ' on' : '') + '"></span>';
+        }
+        confHost.innerHTML = '<div class="rc-arch-conf-label">Confidence: ' +
+          rkEsc(conf) + '</div><div class="rc-meter">' + segs + '</div>';
+        confHost.style.display = '';
+      } else {
+        confHost.style.display = 'none';
+        confHost.innerHTML = '';
+      }
+    }
   }
 
   // Positional peers in board order, shared by the class-standing
@@ -1225,7 +1228,7 @@ def build_prospects_body(is_admin: bool = False) -> str:
       labels += '<div class="rc-barlab"><div class="rc-yr' +
         (l.in_progress ? ' liveyr' : '') + '">' + l.season + '</div>' +
         (detail ? '<div class="rc-detail">' + rkEsc(detail) + '</div>' : '') +
-        (l.in_progress ? '<div class="rc-inprog">In Progress</div>' : '') + '</div>';
+        '</div>';
     });
     host.innerHTML =
       '<p class="rc-subline">' + rkEsc(lines[0].rate_label || '') + ', by season</p>' +
@@ -1378,7 +1381,7 @@ def build_prospects_body(is_admin: bool = False) -> str:
       '</tr></thead><tbody>';
     lines.forEach(function(l, li) {
       html += '<tr' + (l.in_progress ? ' class="live"' : '') + '><td>' + l.season +
-        (l.in_progress ? '<span class="rc-livepill">In Progress</span>' : '') + '</td>' +
+        '</td>' +
         '<td>' + (l.gp != null ? l.gp : '-') + '</td>' +
         useCols.map(function(c, ci) {
           var v = c.key === '__rate' ? l.rate : (l.cells || {})[c.key];
@@ -1554,38 +1557,35 @@ def build_prospects_body(is_admin: bool = False) -> str:
           rkEsc(name) + '"><span class="wl-star-glyph" aria-hidden="true">☆</span></button>' +
         '<button class="rc-icon-btn" onclick="rkCloseModal()" aria-label="Close">×</button>' +
       '</div>' +
-      '<div class="rc-hero">' +
-        '<div class="rc-hero-left">' +
-          heroTile +
-          '<div class="rc-nameblock">' +
-            (np.first ? '<div class="rc-first">' + rkEsc(np.first) + '</div>' : '') +
-            '<div class="rc-last">' + rkEsc(np.last || name) + '</div>' +
-            '<div class="rc-meta1">' + metaHtml + '</div>' +
-            (vitals.length
-              ? '<div class="rc-vitals">' + vitals.join(' &nbsp;|&nbsp; ') + '</div>'
-              : '') +
-          '</div>' +
-        '</div>' +
-        '<div class="rc-hero-right">' +
-          '<div class="rc-grade-block">' +
-            '<div class="rc-grade-num" id="rkRcGrade">' +
-              (grade == null ? '-' : grade.toFixed(1)) + '</div>' +
-            '<div class="rc-grade-stack">' +
-              '<div class="rc-grade-label">Prospect Grade</div>' +
-              '<div class="rc-grade-context" id="rkRcContext"></div>' +
-              '<span class="rc-inseason-pill" id="rkRcInSeason" style="display:none">In-Season</span>' +
-            '</div>' +
-          '</div>' +
-          '<p class="rc-hero-note" id="rkRcHeroNote" style="display:none"></p>' +
-        '</div>' +
-      '</div>' +
       '<div class="rc-mini" id="rkRcMini" aria-hidden="true">' +
         miniTile +
         '<span class="rc-mini-name">' + rkEsc(name) + '</span>' +
         '<span class="rc-mini-grade"><span class="rc-mini-num" id="rkRcMiniGrade">-</span>' +
         '<span class="rc-mini-band" id="rkRcMiniBand"></span></span>' +
       '</div>' +
-      '<section class="rc-arch" id="rkRcArch" style="display:none"></section>' +
+      '<div class="rc-headwrap">' +
+      '<div class="rc-hero">' +
+        '<div class="rc-hero-left">' +
+          heroTile +
+          '<div class="rc-nameblock">' +
+            '<div class="rc-name">' + rkEsc(name) + '</div>' +
+            '<div class="rc-meta1">' + metaHtml + '</div>' +
+            (vitals.length
+              ? '<div class="rc-vitals">' + vitals.join(' &nbsp;|&nbsp; ') + '</div>'
+              : '') +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="rc-topbar">' +
+        '<div class="rc-bar-cell rc-bar-grade">' +
+          '<div class="rc-grade-label">Prospect Grade</div>' +
+          '<div class="rc-grade-num" id="rkRcGrade">' +
+            (grade == null ? '-' : grade.toFixed(1)) + '</div>' +
+          '<div class="rc-grade-context" id="rkRcContext"></div>' +
+        '</div>' +
+        '<section class="rc-arch" id="rkRcArch" style="display:none"></section>' +
+      '</div>' +
+      '</div>' +
       '<div class="rc-body">' +
         '<aside class="rc-rail">' +
           '<section class="rc-section rc-comps-section">' +
@@ -1599,6 +1599,7 @@ def build_prospects_body(is_admin: bool = False) -> str:
           '<section class="rc-section rc-sec-grade" id="rkRcGradeSection" style="display:none">' +
             '<div class="rc-sec-head"><h3>Grade Breakdown</h3>' +
               '<span class="rc-side" id="rkRcGradeSide"></span></div>' +
+            '<div class="rc-grade-conf" id="rkRcConf" style="display:none"></div>' +
             '<div id="rkRcGradeBreakdown"></div>' +
           '</section>' +
           '<section class="rc-section rc-sec-prod">' +
@@ -1893,14 +1894,11 @@ def build_prospects_body(is_admin: bool = False) -> str:
         (rkViewSel || rkDraftYear) + ' draft class';
       poolEl.textContent = clsLabel + '. ' + data.percentile_pool + '.';
     }
-    // Active-setting tags: the class on show, plus the In-Season tag
-    // while any player on the board is mid-season.
+    // Active-setting tag: the class on show.
     var settingsEl = document.getElementById('rkActiveSettings');
     if (settingsEl && rkViewSel) {
       document.getElementById('rkClassTag').textContent =
         rkViewSel === 'all' ? 'All Classes' : rkViewSel + ' Class';
-      var anyInSeason = rkAllPlayers.some(function(p) { return p.in_season; });
-      document.getElementById('rkSeasonTag').style.display = anyInSeason ? '' : 'none';
       settingsEl.style.display = '';
     }
     // Past-class honesty line: archive boards are graded with the

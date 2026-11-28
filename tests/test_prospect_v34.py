@@ -638,15 +638,15 @@ class TestStorageAndDisplay:
         assert "in_season                     = EXCLUDED.in_season" in src
         assert "rr.in_season" in src  # board query selects it
 
-    def test_board_and_modal_show_the_tag(self):
+    def test_board_and_modal_show_no_in_season_tag(self):
         from dashboard_services.pages.rookies_page import build_prospects_body
         body = build_prospects_body()
-        # Native board/modal grammar (PR #2693, merged before v3.4): the
-        # board row tag uses .m-early and the modal chip uses .state-chip;
-        # the pre-rework dense table's .rk-inseason class no longer exists.
-        assert "m-early" in body
-        assert "state-chip" in body
-        assert "In-Season" in body
+        # The in_season flag is still stored and carried (tests above),
+        # but Kaedon's 2026-11-28 rule: no pill or badge labels a season
+        # as in-season anywhere on the display, board or modal.
+        assert "rkSeasonTag" not in body
+        assert "rc-inseason-pill" not in body
+        assert ">In-Season<" not in body
 
     def test_detail_carries_in_season(self):
         src = self._read("dashboard_services/rookie_api.py")
