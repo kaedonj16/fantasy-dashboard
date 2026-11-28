@@ -109,7 +109,7 @@ def _prospect(name, pos, school, seasons):
 
 class TestVersion:
     def test_model_version_is_314(self):
-        assert pm.MODEL_VERSION == "3.14"
+        assert pm.MODEL_VERSION == "3.15"
 
     def test_f1e_cfg_arms_te_only(self):
         assert pm.PROD_EVIDENCE_CFG[
@@ -532,12 +532,19 @@ class TestFrameAcceptance:
         # second peak voice (V-A' vs the 3.14 base:
         # Fannin Jr. -7.37, Mayer -5.78, McBride -7.47,
         # Kincaid -7.35, Warren -5.63, LaPorta -3.46).
-        for k, want in [("Harold Fannin Jr.|2025", 82.63),
-                        ("Michael Mayer|2023", 86.77),
-                        ("Trey McBride|2022", 74.92),
+        # 3.15 re-pin (CAND-1, tail-scoped F2 shrink):
+        # Fannin Jr., Mayer, McBride and LaPorta price TE
+        # athleticism mid-pool, so their shrink-era prices
+        # move to the tail-scoped values measured by the
+        # Jordan diagnosis lab (McBride 74.92 -> 77.93 is
+        # the lab's named mid-pool tax returned). Kincaid
+        # and Warren are untouched.
+        for k, want in [("Harold Fannin Jr.|2025", 81.63),
+                        ("Michael Mayer|2023", 86.52),
+                        ("Trey McBride|2022", 77.93),
                         ("Dalton Kincaid|2023", 76.04),
                         ("Tyler Warren|2025", 78.97),
-                        ("Sam LaPorta|2023", 75.08)]:
+                        ("Sam LaPorta|2023", 76.30)]:
             assert self.grades[k] == pytest.approx(want, abs=0.01), k
 
 
