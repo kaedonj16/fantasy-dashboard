@@ -3,7 +3,7 @@ Prospect evaluation model - position-aware, multi-factor scoring.
 
 Each component score is 0-100.  Final prospect_score is a weighted sum.
 
-Model version: 3.14 (see MODEL_VERSION)
+Model version: 3.15 (see MODEL_VERSION)
   v1.x: baseline components below.
   v2.0: adds recruiting-pedigree component (247 Composite via CFBD),
         WEPA opponent-adjusted efficiency blend (QB/RB), and SP+/Team Talent
@@ -165,7 +165,7 @@ from typing import Any, Dict, List, Optional
 
 
 # Grading-model version. Bump on ANY change to scoring logic or weights.
-MODEL_VERSION = "3.14"
+MODEL_VERSION = "3.15"
 
 
 def active_season_year_for_run(today=None) -> Optional[int]:
@@ -4591,13 +4591,24 @@ def _pct_reanchor(sorted_pool, value):
     the estimation error in proportion to how little pool
     there is; pools at or above 200 (WR athleticism 239, RB
     age 481) price at the full percentile, byte-identical to
-    3.13. In practice this touches only the TE pool."""
+    3.13. In practice this touches only the TE pool.
+
+    v3.15 (Brevin Jordan TE diagnosis lab, CAND-1): the
+    shrink applies only at the percentile TAILS (pct <= .10
+    or >= .90) - the false-precision case F2 was written
+    for. Mid-pool ranks are estimated from dozens of bodies
+    on each side, and there the shrink is pure noise
+    injection: it pays or taxes a profile by how far its
+    raw payload sits from its percentile price, in either
+    direction, for no measurement reason (Jordan +2.13 one
+    way, McBride -3.01 the other at 3.14). Mid-pool
+    percentiles now price at the full percentile."""
     import bisect as _bisect
     pct = _bisect.bisect_right(
         sorted_pool, float(value)) / len(sorted_pool)
     priced = 5.0 + 95.0 * pct
     _n = len(sorted_pool)
-    if _n < 200:
+    if _n < 200 and (pct <= 0.10 or pct >= 0.90):
         _k = _n / (_n + 100.0)
         priced = float(value) + (priced - float(value)) * _k
     return priced
@@ -4659,7 +4670,16 @@ def _v313_priced_list(priced, pos, seasons):
     clipped at 100 - the labs' construction order), Phase 3
     (QB experience + competition compression). Weights are
     never touched here; positions and legs a phase does not
-    name pass through byte-identical."""
+    name pass through byte-identical.
+
+    v3.15 (QB lab, V-COH55): at QB, production's PRICED
+    value is capped at the priced efficiency value + 55 -
+    the F1-E corroboration idiom at the blend stage (the
+    payload leg is unchanged): volume may lead, but not 55
+    points away from the rates that are supposed to
+    corroborate it. A QB whose efficiency leg is absent
+    keeps production whole - there is no corroboration
+    read to cap against."""
     out = []
     _sus = (_te_sustainment_credit(seasons)
             if pos == "TE" else 0.0)
@@ -4689,6 +4709,13 @@ def _v313_priced_list(priced, pos, seasons):
                 v = _thin_top_map(
                     v, QB_COMPETITION_COMPRESS_KNOTS, (95.0, 97.0))
         out.append((name, w, v))
+    if pos == "QB":
+        _eff = next((v for (n, w, v) in out
+                     if n == "efficiency"), None)
+        if _eff is not None:
+            out = [(n, w, min(v, _eff + 55.0)
+                     if n == "production" else v)
+                   for (n, w, v) in out]
     return out
 
 
