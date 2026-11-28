@@ -41,15 +41,19 @@ class TestGradeBreakdown:
         html = _html()
         assert html.index("rkRcGradeSection") < html.index("Production by Year")
 
-    def test_soft_spot_line_is_generated_from_values(self):
+    def test_soft_spot_line_is_gone(self):
+        # The Becker display fix deleted the generated soft-spot
+        # read line: it was built from percentiles the modal no
+        # longer shows, and it produced false reads.
         html = _html()
-        assert "is the soft spot" in html
-        assert "every other component" in html
-        assert "or higher." in html
+        assert "is the soft spot" not in html
+        assert "every other component" not in html
 
     def test_side_note_names_the_pool(self):
+        # The breakdown shows component scores now, and the side
+        # note says so.
         html = _html()
-        assert "Percentile vs drafted" in html
+        assert "Component scores" in html
 
     def test_components_are_the_payload_percentiles(self):
         html = _html()
