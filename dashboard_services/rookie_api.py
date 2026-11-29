@@ -1787,6 +1787,156 @@ _SEASON_COLS = (
 )
 
 
+# ── Self-derived metrics surface (2026-11-29) ─────────────────────
+# Metrics the pipeline derives itself from free feeds (CFBD
+# play-by-play and team totals) and stores on the source rows, but
+# which no surface displayed. Only site-derived fields are read
+# here: the PBP rushing reads (migration 061, from the
+# SportsDataverse ESPN play-by-play build) and team pass rate
+# (CFBD team totals). Vendor-loaded charting columns and the
+# modeled routes family are never read: the charting data is
+# licensed for personal use only, and modeled counting stats are
+# not presented as measurements (rulings, 2026-11-29).
+_DERIVED_COLS = (
+    "season", "pbp_rush_att", "pbp_exp12_rate", "pbp_exp20_rate",
+    "pbp_stuff_ctx", "team_pass_rate",
+)
+
+
+def _derived_metrics(position, rows):
+    """Plain-language derived-metric entries for the modal.
+
+    rows: source-data season dicts carrying the _DERIVED_COLS
+    fields. The latest season with data wins per block; an entry
+    appears only when its value is stored. Labels are plain
+    language; raw field names never reach the payload.
+    """
+    entries: list[dict[str, Any]] = []
+    rows = [r for r in (rows or []) if r]
+    pos = (position or "").upper()
+
+    def _latest_with(keys):
+        best = None
+        for r in rows:
+            if any(r.get(k) is not None for k in keys):
+                if best is None or (r.get("season") or 0) > (
+                        best.get("season") or 0):
+                    best = r
+        return best
+
+    if pos == "RB":
+        s = _latest_with(("pbp_exp12_rate", "pbp_exp20_rate",
+                          "pbp_stuff_ctx", "pbp_rush_att"))
+        if s:
+            season = s.get("season")
+            exp12 = _safe_float(s.get("pbp_exp12_rate"))
+            if exp12 is not None:
+                entries.append({
+                    "label": "Carries of 12+ yards",
+                    "value": f"{exp12 * 100:.1f}%",
+                    "detail": f"{season} season",
+                })
+            exp20 = _safe_float(s.get("pbp_exp20_rate"))
+            if exp20 is not None:
+                entries.append({
+                    "label": "Carries of 20+ yards",
+                    "value": f"{exp20 * 100:.1f}%",
+                    "detail": f"{season} season",
+                })
+            stuff = _safe_float(s.get("pbp_stuff_ctx"))
+            if stuff is not None:
+                entries.append({
+                    "label": "Stuff rate vs. teammates",
+                    "value": f"{stuff * 100:+.1f} pts",
+                    "detail": (f"{season} season · carries stopped at "
+                               "or behind the line, vs. his "
+                               "teammates (lower is better)"),
+                })
+            att = _safe_float(s.get("pbp_rush_att"))
+            if att is not None:
+                entries.append({
+                    "label": "Charted carries",
+                    "value": f"{int(att):,}",
+                    "detail": (f"{season} season · rushing attempts "
+                               "charted from play-by-play"),
+                })
+    t = _latest_with(("team_pass_rate",))
+    if t:
+        rate = _safe_float(t.get("team_pass_rate"))
+        if rate is not None:
+            entries.append({
+                "label": "Team pass rate",
+                "value": f"{rate * 100:.1f}%",
+                "detail": (f"{t.get('season')} season · share of his "
+                           "team's attempts that were passes"),
+            })
+    return entries
+_TARGET_ZONE_DEPTHS = ("deep", "intermediate", "short", "behind")
+_TARGET_ZONE_DIRECTIONS = ("left", "middle", "right")
+
+
+def _target_zones_payload(player_id: str, seasons: list):
+    """Target-map payload for the player's LATEST season with zone
+    splits (migration 064), or None when he has none.
+
+    games_covered is the stored count of validated games the splits
+    were composed from (written with the splits, never inferred);
+    games_played is the season line's own GP.  classified_share is
+    the share of derived targets that carried a classifiable zone.
+    All 12 depth x direction cells are emitted, zero-filled, so the
+    renderer is a plain lookup.  Any DB problem degrades to None:
+    the modal simply omits the section.
+    """
+    try:
+        from dashboard_services.db import get_conn
+        with get_conn() as conn:
+            zrows = conn.execute(
+                """SELECT season, depth, direction, targets, yards
+                   FROM rookie_prospect_target_zones
+                   WHERE player_id = %s""",
+                (player_id,),
+            ).fetchall()
+            if not zrows:
+                return None
+            season = max(int(r["season"]) for r in zrows)
+            crow = conn.execute(
+                """SELECT games_covered, classified_targets, total_targets
+                   FROM rookie_prospect_target_zone_coverage
+                   WHERE player_id = %s AND season = %s""",
+                (player_id, season),
+            ).fetchone()
+    except Exception:
+        return None
+    by_cell = {}
+    for r in zrows:
+        if int(r["season"]) != season:
+            continue
+        by_cell[(r["depth"], r["direction"])] = (
+            int(r["targets"]), int(r["yards"]))
+    cells = []
+    for depth in _TARGET_ZONE_DEPTHS:
+        for direction in _TARGET_ZONE_DIRECTIONS:
+            t, y = by_cell.get((depth, direction), (0, 0))
+            cells.append({"depth": depth, "direction": direction,
+                          "targets": t, "yards": y})
+    games_played = None
+    for s in seasons or []:
+        if int(s.get("season") or 0) == season:
+            gp = s.get("games_played")
+            games_played = int(gp) if gp is not None else None
+            break
+    games_covered = int(crow["games_covered"]) if crow else 0
+    classified = int(crow["classified_targets"]) if crow else 0
+    total = int(crow["total_targets"]) if crow else 0
+    return {
+        "season": season,
+        "games_covered": games_covered,
+        "games_played": games_played,
+        "classified_share": round(classified / total, 4) if total else None,
+        "cells": cells,
+    }
+
+
 def _get_prospect_detail(player_id: str, row: dict) -> dict:
     """Everything the prospect modal needs beyond the rankings row.
 
@@ -1807,11 +1957,13 @@ def _get_prospect_detail(player_id: str, row: dict) -> dict:
         "advanced": [],
         "advanced_seasons": [],
         "advanced_marks": {},
+        "derived_metrics": [],
         "archetype": None,
         "archetype_receipt": None,
         "archetype_confidence": None,
         "component_scores": {},
         "production_basis": None,
+        "target_zones": None,
         "talent_score": None,
         "capital_delta": None,
         "composite_stars": None,
@@ -1819,6 +1971,7 @@ def _get_prospect_detail(player_id: str, row: dict) -> dict:
     }
     seasons: list[dict[str, Any]] = []
     athleticism: dict[str, Any] = {}
+    derived_rows: list[dict[str, Any]] = []
     try:
         from dashboard_services.db import get_conn
         with get_conn() as conn:
@@ -1832,6 +1985,18 @@ def _get_prospect_detail(player_id: str, row: dict) -> dict:
                 seasons = [_row_to_dict(s) for s in srows]
             except Exception:
                 seasons = []
+            # Self-derived columns (PBP rushing reads + team pass
+            # rate): separate query so _SEASON_COLS stays untouched.
+            try:
+                drows = conn.execute(
+                    "SELECT " + ", ".join(_DERIVED_COLS) +
+                    " FROM rookie_prospect_source_data"
+                    " WHERE player_id = %s ORDER BY season",
+                    (player_id,),
+                ).fetchall()
+                derived_rows = [_row_to_dict(r) for r in drows]
+            except Exception:
+                derived_rows = []
             try:
                 arow = conn.execute(
                     """SELECT forty_yard, vertical_inches, broad_jump_in,
@@ -1892,6 +2057,12 @@ def _get_prospect_detail(player_id: str, row: dict) -> dict:
 
     detail["seasons"] = seasons
     detail["athleticism"] = athleticism
+    try:
+        detail["derived_metrics"] = _derived_metrics(
+            row.get("position"), derived_rows)
+    except Exception:
+        detail["derived_metrics"] = []
+    detail["target_zones"] = _target_zones_payload(player_id, seasons)
     # Component scores the rankings table does not persist: compute on the fly
     # with the model's own functions from the season lines.
     try:

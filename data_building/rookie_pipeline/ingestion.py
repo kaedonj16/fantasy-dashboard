@@ -1294,6 +1294,177 @@ def _write_player_targets(
     return updated, skipped
 
 
+# ── Target zone storage (migration 064) ────────────────────────────
+# Zone splits compose per team-season from validated games exactly
+# like target counts, and a composition REPLACES the player-season's
+# rows (delete + insert), so a recomposition can never double-add.
+# Coverage (validated games composed, classified of total derived
+# targets) is stored alongside, counted at write time.
+
+_TARGET_ZONES_DDL = (
+    """
+    CREATE TABLE IF NOT EXISTS rookie_prospect_target_zones (
+        player_id   TEXT    NOT NULL,
+        season      INTEGER NOT NULL,
+        depth       TEXT    NOT NULL,
+        direction   TEXT    NOT NULL,
+        targets     INTEGER NOT NULL DEFAULT 0,
+        yards       INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (player_id, season, depth, direction)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS rookie_prospect_target_zone_coverage (
+        player_id          TEXT    NOT NULL,
+        season             INTEGER NOT NULL,
+        games_covered      INTEGER NOT NULL DEFAULT 0,
+        classified_targets INTEGER NOT NULL DEFAULT 0,
+        total_targets      INTEGER NOT NULL DEFAULT 0,
+        updated_at         TIMESTAMPTZ DEFAULT NOW(),
+        PRIMARY KEY (player_id, season)
+    )
+    """,
+)
+
+
+def _ensure_target_zone_tables(cur) -> None:
+    for stmt in _TARGET_ZONES_DDL:
+        cur.execute(stmt)
+
+
+def _get_existing_target_zones(
+    draft_year: int, years: List[int],
+) -> Dict[str, Dict[int, Dict[Tuple[str, str], Tuple[int, int]]]]:
+    """Stored zone splits: {name_lower: {season: {(depth, direction):
+    (targets, yards)}}}.  Empty when the tables do not exist yet."""
+    try:
+        from dashboard_services.db import get_conn
+        with get_conn() as conn:
+            with conn.cursor() as cur:
+                _ensure_target_zone_tables(cur)
+                cur.execute("""
+                    SELECT player_id, season, depth, direction, targets, yards
+                    FROM rookie_prospect_target_zones
+                    WHERE player_id LIKE %s AND season = ANY(%s)
+                """, (_player_id_prefix(draft_year) + "%", years))
+                result: Dict[str, Dict[int, Dict[Tuple[str, str], Tuple[int, int]]]] = {}
+                for _row in cur.fetchall():
+                    name = _name_key_from_player_id(_row["player_id"], draft_year)
+                    if not name:
+                        continue
+                    result.setdefault(name, {}).setdefault(
+                        int(_row["season"]), {})[
+                        (_row["depth"], _row["direction"])] = (
+                        int(_row["targets"]), int(_row["yards"]))
+                return result
+    except Exception:
+        return {}
+
+
+def _get_existing_target_zone_coverage(
+    draft_year: int, years: List[int],
+) -> Dict[str, Dict[int, Dict[str, int]]]:
+    """Stored zone coverage: {name_lower: {season: {"games_covered": n,
+    "classified": n, "total": n}}}.  "team" is carried from the stored
+    targets entry by callers that need it, not stored here."""
+    try:
+        from dashboard_services.db import get_conn
+        with get_conn() as conn:
+            with conn.cursor() as cur:
+                _ensure_target_zone_tables(cur)
+                cur.execute("""
+                    SELECT player_id, season, games_covered,
+                           classified_targets, total_targets
+                    FROM rookie_prospect_target_zone_coverage
+                    WHERE player_id LIKE %s AND season = ANY(%s)
+                """, (_player_id_prefix(draft_year) + "%", years))
+                result: Dict[str, Dict[int, Dict[str, int]]] = {}
+                for _row in cur.fetchall():
+                    name = _name_key_from_player_id(_row["player_id"], draft_year)
+                    if not name:
+                        continue
+                    result.setdefault(name, {})[int(_row["season"])] = {
+                        "games_covered": int(_row["games_covered"]),
+                        "classified": int(_row["classified_targets"]),
+                        "total": int(_row["total_targets"]),
+                    }
+                return result
+    except Exception:
+        return {}
+
+
+def _write_player_target_zones(
+    draft_year: int,
+    season: int,
+    zones_by_name: Dict[str, Dict[Tuple[str, str], Tuple[int, int]]],
+    coverage_by_name: Dict[str, Dict[str, int]],
+) -> int:
+    """
+    Write one team-season's composed zone splits NOW (its own commit).
+
+    REPLACE semantics per player-season: the player's existing zone
+    rows for the season are deleted and the composed cells inserted,
+    so a recomposition never double-adds.  Only players with a stored
+    source row for the season are written (a roster name that is not
+    a prospect of this class has nowhere to land).  Coverage is
+    upserted from the same composition.  Returns players written.
+    """
+    from dashboard_services.db import get_conn
+
+    prefix = _player_id_prefix(draft_year)
+    names = set(zones_by_name or {}) | set(coverage_by_name or {})
+    if not names:
+        return 0
+    written = 0
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            _ensure_target_zone_tables(cur)
+            cur.execute("""
+                SELECT player_id FROM rookie_prospect_source_data
+                WHERE player_id LIKE %s AND season = %s
+            """, (prefix + "%", int(season)))
+            valid = {_row["player_id"] for _row in cur.fetchall()}
+            for name_lower in sorted(names):
+                if not name_lower:
+                    continue
+                player_id = prefix + str(name_lower).strip().replace(" ", "_")
+                if player_id not in valid:
+                    continue
+                cur.execute("""
+                    DELETE FROM rookie_prospect_target_zones
+                    WHERE player_id = %s AND season = %s
+                """, (player_id, int(season)))
+                for (depth, direction), (t, y) in sorted(
+                        (zones_by_name.get(name_lower) or {}).items()):
+                    if t <= 0:
+                        continue
+                    cur.execute("""
+                        INSERT INTO rookie_prospect_target_zones
+                            (player_id, season, depth, direction, targets, yards)
+                        VALUES (%s, %s, %s, %s, %s, %s)
+                    """, (player_id, int(season), depth, direction,
+                          int(t), int(y)))
+                cov = (coverage_by_name or {}).get(name_lower)
+                if cov is not None:
+                    cur.execute("""
+                        INSERT INTO rookie_prospect_target_zone_coverage
+                            (player_id, season, games_covered,
+                             classified_targets, total_targets)
+                        VALUES (%s, %s, %s, %s, %s)
+                        ON CONFLICT (player_id, season) DO UPDATE
+                        SET games_covered = EXCLUDED.games_covered,
+                            classified_targets = EXCLUDED.classified_targets,
+                            total_targets = EXCLUDED.total_targets,
+                            updated_at = NOW()
+                    """, (player_id, int(season),
+                          int(cov.get("games_covered", 0)),
+                          int(cov.get("classified", 0)),
+                          int(cov.get("total", 0))))
+                written += 1
+        conn.commit()
+    return written
+
+
 def _get_fetched_weeks(kind: str, years: List[int]) -> Dict[int, Dict[str, Set[int]]]:
     """Weeks already folded into stored totals: {season: {team: {week, ...}}}."""
     try:
@@ -3081,12 +3252,116 @@ def _pass_attempt_info(play: Dict[str, Any]):
     return (True, verb == "complete", mention)
 
 
+# ── Target zones: where a receiver's targets come from ─────────────
+# Each targeted play in a VALIDATED game (see fetch_cfbd_targets_from_
+# plays) is also classified into a depth x direction cell for the
+# prospect profile's target map.  Direction comes from the play text's
+# own descriptor ("pass complete short left to ...").  Depth comes
+# from air yards when derivable - line of scrimmage from the play's
+# yardsToGoal, target point from the "caught at" / "thrown to" yard
+# line in the text - else from the descriptor (short -> short, screen
+# -> behind, deep -> deep).  A target that yields neither is simply
+# not classified: it still counts in the game's target total, and the
+# gap between classified and total is reported as coverage, never
+# papered over.  Per game, sum(zone targets) + unclassified == derived
+# targets for every player (the summary-line fill in _validate_game
+# adds targets with no play location, so it lands in the unclassified
+# remainder by construction).
+_TARGET_ZONE_DEPTHS = ("deep", "intermediate", "short", "behind")
+_TARGET_ZONE_DIRECTIONS = ("left", "middle", "right")
+
+_ZONE_DESCRIPTOR_RE = re.compile(
+    r"pass\s+(?:complete|incomplete)\b[^()]*?"
+    r"\b(short|deep|screen)\s+(left|middle|right)\b",
+    re.IGNORECASE,
+)
+_ZONE_TARGET_POINT_RE = re.compile(
+    r"\b(?:caught at|thrown to)\s+([A-Za-z]+?)(\d{1,2})\b",
+    re.IGNORECASE,
+)
+
+
+def _zone_abbr_side(abbr, offense, defense):
+    """
+    Which team's goal line a text yard-line abbreviation ("Maryla44")
+    references: "offense", "defense", or None when it matches neither
+    team unambiguously.  CFBD abbreviations are the squished team name
+    truncated ("Maryla" for Maryland, "OhioSt" for Ohio State), so a
+    prefix test on the letters-only name is the honest match; a prefix
+    of BOTH names is ambiguous and resolves to None.
+    """
+    a = re.sub(r"[^a-z]", "", str(abbr or "").lower())
+    if len(a) < 3:
+        return None
+    hits = []
+    for side, name in (("offense", offense), ("defense", defense)):
+        squished = re.sub(r"[^a-z]", "", str(name or "").lower())
+        if squished and squished.startswith(a):
+            hits.append(side)
+    return hits[0] if len(hits) == 1 else None
+
+
+def _play_air_yards(play):
+    """
+    Air yards of one pass play, or None when not derivable: the play's
+    yardsToGoal is the line of scrimmage in yards to the defense's
+    goal; the text's target point ("caught at Maryla44") converts to
+    the same frame (an offense-side yard line flips through 100).
+    """
+    raw = play.get("yardsToGoal")
+    try:
+        ytg = float(raw) if raw is not None else None
+    except (TypeError, ValueError):
+        ytg = None
+    if ytg is None:
+        return None
+    m = _ZONE_TARGET_POINT_RE.search(_play_text(play))
+    if not m:
+        return None
+    side = _zone_abbr_side(m.group(1), _play_offense(play),
+                           play.get("defense"))
+    if side is None:
+        return None
+    v = int(m.group(2))
+    target_y2g = v if side == "defense" else 100 - v
+    return ytg - target_y2g
+
+
+def _classify_target_zone(play):
+    """
+    (depth, direction) for one targeted play, or None when the play
+    text carries no direction descriptor (the cell cannot be placed).
+    Air yards decide depth when derivable; the descriptor is the
+    fallback.  Buckets: behind (<0), short (0-9), intermediate
+    (10-19), deep (20+).
+    """
+    m = _ZONE_DESCRIPTOR_RE.search(_play_text(play))
+    if not m:
+        return None
+    descriptor = m.group(1).lower()
+    direction = m.group(2).lower()
+    air = _play_air_yards(play)
+    if air is not None:
+        depth = ("behind" if air < 0 else
+                 "short" if air < 10 else
+                 "intermediate" if air < 20 else "deep")
+    elif descriptor == "deep":
+        depth = "deep"
+    elif descriptor == "screen":
+        depth = "behind"
+    else:
+        depth = "short"
+    return (depth, direction)
+
+
 def _derive_game_targets(plays, team, by_jersey, by_name, roster_names=None):
     """
     Parse one game's plays for `team`'s offense.
 
     Returns {"targets": {name: n}, "receptions": {name: n},
-             "summary": {name: n}, "attempts": int, "named": int} - or None
+             "summary": {name: n}, "attempts": int, "named": int,
+             "zones": {name: {(depth, direction): {"targets": n,
+             "yards": n}}}} - or None
     when the payload carries no offense field at all, in which case plays
     cannot be safely attributed to this team (a /plays response mixes BOTH
     teams' plays).  A receiver mention that resolves to no roster player
@@ -3101,6 +3376,7 @@ def _derive_game_targets(plays, team, by_jersey, by_name, roster_names=None):
     targets: Dict[str, int] = {}
     receptions: Dict[str, int] = {}
     summary: Dict[str, int] = {}
+    zones: Dict[str, Dict[Tuple[str, str], Dict[str, int]]] = {}
     attempts = 0
     named = 0
     seen_play_ids: Set[Any] = set()
@@ -3133,8 +3409,16 @@ def _derive_game_targets(plays, team, by_jersey, by_name, roster_names=None):
         targets[name] = targets.get(name, 0) + 1
         if completed:
             receptions[name] = receptions.get(name, 0) + 1
+        zone = _classify_target_zone(play)
+        if zone is not None:
+            cell = zones.setdefault(name, {}).setdefault(
+                zone, {"targets": 0, "yards": 0})
+            cell["targets"] += 1
+            if completed:
+                cell["yards"] += _safe_int(play.get("yardsGained")) or 0
     return {"targets": targets, "receptions": receptions,
-            "summary": summary, "attempts": attempts, "named": named}
+            "summary": summary, "attempts": attempts, "named": named,
+            "zones": zones}
 
 
 def _box_receptions(box_payload, game_id, team, roster_names):
@@ -3285,6 +3569,7 @@ def fetch_cfbd_targets_from_plays(
     on_team_season=None,
     time_budget_s: Optional[float] = None,
     team_seasons: Optional[Set[Tuple[str, int]]] = None,
+    zone_sink=None,
 ) -> Dict[str, Dict[int, Dict[str, Any]]]:
     """
     Target counts + target share parsed from CFBD play-by-play TEXT.
@@ -3330,6 +3615,19 @@ def fetch_cfbd_targets_from_plays(
     instead of only at the very end of a multi-hour sweep: a kill mid-run
     then loses at most the in-flight team-season.  Callback exceptions are
     logged, never fatal to the fetch.
+
+    zone_sink (optional): callable(season, team, zones_by_name,
+    coverage_by_name) invoked alongside on_team_season for every
+    team-season this run actually derived games for, carrying the
+    COMPOSED target-zone splits (stored + new when adopt_stored, fresh
+    on a recomposition): zones_by_name is {name_lower: {(depth,
+    direction): (targets, yards)}} and coverage_by_name is
+    {name_lower: {"games_covered": n, "classified": n, "total": n}} -
+    games the composition covers, targets classifiable into a zone,
+    and derived targets overall (their difference is the honestly
+    unclassifiable remainder).  Zones derive from the same validated
+    games as the counts, so the two can never disagree about which
+    games are in.  Callback exceptions are logged, never fatal.
 
     time_budget_s (optional): wall-clock budget for the whole sweep.
     When it expires the fetch stops starting new team-seasons and weeks,
@@ -3385,6 +3683,10 @@ def fetch_cfbd_targets_from_plays(
     stored = _get_existing_targets(draft_year, seasons)
     tracked = _get_fetched_weeks("targets", seasons)
     baselines = _get_team_targets_baselines(seasons)
+    stored_zones = (_get_existing_target_zones(draft_year, seasons)
+                    if zone_sink is not None else {})
+    stored_zone_cov = (_get_existing_target_zone_coverage(draft_year, seasons)
+                       if zone_sink is not None else {})
     result: Dict[str, Dict[int, Dict[str, Any]]] = {}
 
     def _put(name: str, season_year: int, targets: int, team: str) -> None:
@@ -3553,8 +3855,82 @@ def fetch_cfbd_targets_from_plays(
                 per_team = team_additions.setdefault(team, {})
                 per_team[n] = per_team.get(n, 0) + c
 
+        # Zone accumulators, folded ONLY from games that passed the
+        # same validation as the counts above: team → name → cell →
+        # [targets, yards], team → name → derived targets folded
+        # (classified + unclassified), team → validated games folded.
+        zone_additions: Dict[str, Dict[str, Dict[Tuple[str, str], List[int]]]] = {}
+        zone_derived: Dict[str, Dict[str, int]] = {}
+        zone_games: Dict[str, int] = {}
+
+        def _add_zones(derived: Dict[str, Any], team: str) -> None:
+            zone_games[team] = zone_games.get(team, 0) + 1
+            per_team = zone_additions.setdefault(team, {})
+            derived_per = zone_derived.setdefault(team, {})
+            zones = derived.get("zones") or {}
+            for n, total in (derived.get("targets") or {}).items():
+                derived_per[n] = derived_per.get(n, 0) + total
+                for cell_key, cell in (zones.get(n) or {}).items():
+                    acc = per_team.setdefault(n, {}).setdefault(
+                        cell_key, [0, 0])
+                    acc[0] += int(cell.get("targets") or 0)
+                    acc[1] += int(cell.get("yards") or 0)
+
+        def _emit_zones(team: str) -> None:
+            """Compose and hand off the team-season's zone splits."""
+            if zone_sink is None:
+                return
+            new_games = zone_games.get(team, 0)
+            if not new_games:
+                return  # nothing derived this run; stored splits stand
+            per_team_zones = zone_additions.get(team) or {}
+            per_team_derived = zone_derived.get(team) or {}
+            player_names = set(per_team_zones) | set(per_team_derived)
+            if adopt_stored:
+                # Stored compositions join only for players whose
+                # stored targets belong to THIS team-season (a
+                # transfer's splits stay with the team that made them).
+                for n, yrs in stored_zones.items():
+                    entry = (stored.get(n, {}).get(season_year) or {})
+                    if season_year in yrs and entry.get("team") == team:
+                        player_names.add(n)
+                for n, yrs in stored_zone_cov.items():
+                    entry = (stored.get(n, {}).get(season_year) or {})
+                    if season_year in yrs and entry.get("team") == team:
+                        player_names.add(n)
+            composed_zones: Dict[str, Dict[Tuple[str, str], Tuple[int, int]]] = {}
+            composed_cov: Dict[str, Dict[str, int]] = {}
+            for n in player_names:
+                cells: Dict[Tuple[str, str], List[int]] = {}
+                if adopt_stored:
+                    for k, (t, y) in ((stored_zones.get(n, {}).get(
+                            season_year) or {}).items()):
+                        cells[k] = [t, y]
+                for k, (t, y) in (per_team_zones.get(n) or {}).items():
+                    acc = cells.setdefault(k, [0, 0])
+                    acc[0] += t
+                    acc[1] += y
+                composed_zones[n] = {
+                    k: (v[0], v[1]) for k, v in cells.items() if v[0] > 0}
+                base_cov = ((stored_zone_cov.get(n, {}).get(season_year)
+                             if adopt_stored else None) or {})
+                composed_cov[n] = {
+                    "games_covered": (int(base_cov.get("games_covered", 0))
+                                      + new_games),
+                    "classified": sum(
+                        v[0] for v in composed_zones[n].values()),
+                    "total": (int(base_cov.get("total", 0))
+                              + int(per_team_derived.get(n, 0))),
+                }
+            try:
+                zone_sink(season_year, team, composed_zones, composed_cov)
+            except Exception as exc:
+                print(f"[targets-plays] WARNING: zone_sink callback failed "
+                      f"for {team} {season_year}: {exc}")
+
         def _emit_team_season(team: str) -> None:
             """Persist-as-you-go hook: fire once a team-season is complete."""
+            _emit_zones(team)
             if on_team_season is None:
                 return
             per_team = team_additions.get(team) or {}
@@ -3621,6 +3997,7 @@ def fetch_cfbd_targets_from_plays(
                     if adopt_stored and wk in done:
                         continue  # already folded in; never double count
                     _add_targets(derived["targets"], team)
+                    _add_zones(derived, team)
                     team_total_new += sum(derived["targets"].values())
                     ok_weeks.add(wk)
                 if ok_weeks:
@@ -3662,7 +4039,7 @@ def fetch_cfbd_targets_from_plays(
                     games = _group_plays_by_game(rows)
                     if not games:
                         continue  # plays without game ids cannot validate
-                    week_targets: List[Dict[str, int]] = []
+                    week_derived: List[Dict[str, Any]] = []
                     week_ok = True
                     for gid, gplays, _wk in games:
                         derived = _derive_game_targets(gplays, team,
@@ -3673,12 +4050,13 @@ def fetch_cfbd_targets_from_plays(
                         if not ok:
                             week_ok = False
                             break
-                        week_targets.append(derived["targets"])
+                        week_derived.append(derived)
                     if not week_ok:
                         continue  # whole week unmarked; retried next run
-                    for tgts in week_targets:
-                        _add_targets(tgts, team)
-                        team_total_new += sum(tgts.values())
+                    for der in week_derived:
+                        _add_targets(der["targets"], team)
+                        _add_zones(der, team)
+                        team_total_new += sum(der["targets"].values())
                     fetched_ok.append(week)
                     time.sleep(0.15)   # light rate-limiting between calls
                 if fetched_ok:
@@ -3763,7 +4141,14 @@ def backfill_cfbd_targets_from_plays(draft_year: int) -> Dict[str, Any]:
     teams_by_year = {yr: sorted(ts) for yr, ts in sorted(teams_by_year.items())}
     summary["teams"] = sum(len(ts) for ts in teams_by_year.values())
 
-    targets_map = fetch_cfbd_targets_from_plays(draft_year, teams_by_year)
+    def _persist_zones(season_year, team, zones_by_name, coverage_by_name):
+        n = _write_player_target_zones(
+            draft_year, int(season_year), zones_by_name, coverage_by_name)
+        print(f"[targets-plays] backfill: persisted target zones for "
+              f"{team} {season_year}: {n} players")
+
+    targets_map = fetch_cfbd_targets_from_plays(
+        draft_year, teams_by_year, zone_sink=_persist_zones)
     if not targets_map:
         print(f"[targets-plays] backfill: no validated targets derived "
               f"for class {draft_year}")
@@ -3911,8 +4296,16 @@ def run_daily_prospect_targets(draft_year: int) -> Dict[str, Any]:
         print(f"[targets-daily] persisted {team} {season_year}: "
               f"{updated} rows updated, {skipped} guard-skipped")
 
+    def _persist_team_season_zones(season_year, team, zones_by_name,
+                                   coverage_by_name):
+        n = _write_player_target_zones(
+            draft_year, int(season_year), zones_by_name, coverage_by_name)
+        print(f"[targets-daily] persisted target zones {team} "
+              f"{season_year}: {n} players")
+
     targets_map = fetch_cfbd_targets_from_plays(
-        draft_year, {season: teams}, on_team_season=_persist_team_season)
+        draft_year, {season: teams}, on_team_season=_persist_team_season,
+        zone_sink=_persist_team_season_zones)
     summary["updated"] = counters["updated"]
     summary["skipped_guard"] = counters["skipped_guard"]
     summary["athletes"] = len(targets_map or {})

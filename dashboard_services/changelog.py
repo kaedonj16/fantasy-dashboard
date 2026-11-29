@@ -6,6 +6,12 @@ Each entry represents a user-facing change.
 CHANGELOG = [
     {
         "date": "2026-11-29",
+        "tag": "feature",
+        "text": "Prospect profiles for receivers and tight ends gain a target map: where a player's targets come from by depth and direction, built from validated play-by-play.",
+        "link": "/prospects"
+    },
+    {
+        "date": "2026-11-29",
         "tag": "fix",
         "text": "Fixed the prospect profile header on phones, where a long player name could hide behind the Compare and close buttons: the name and details now sit lower beside the headshot, clear of the buttons.",
         "link": "/prospects"
@@ -14,6 +20,12 @@ CHANGELOG = [
         "date": "2026-11-29",
         "tag": "update",
         "text": "Prospect scouting notes now read like scouting: a portrait of the player first, then the claims his numbers back up, instead of repeating the grade breakdown scores. Historical player comparables now show headshots.",
+        "link": "/prospects"
+    },
+    {
+        "date": "2026-11-29",
+        "tag": "update",
+        "text": "Prospect cards now show metrics derived from play-by-play where the data exists, including explosive-run rates and stuff rate for running backs, plus team pass rate for context.",
         "link": "/prospects"
     },
     {

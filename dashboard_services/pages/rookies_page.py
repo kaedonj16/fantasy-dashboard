@@ -1834,14 +1834,17 @@ def build_prospects_body(is_admin: bool = False) -> str:
     { label: 'Production', keys: ['Dominator', 'Best Dominator', 'Mkt Share', 'Market Share',
         'TD Share', 'Rec Yds/Gm', 'Rec Yds/Game', 'Scrim Yds/Gm', 'Rush Yds/Gm', 'Rush TDs'] },
     { label: 'Efficiency', keys: ['Yds/Rec', 'Career Yds/Rec', 'Catch%', 'Catch Rate',
-        'Yds/Carry', 'Cmp%', 'TD:INT', 'Yds/Att', 'AY/A', 'WEPA'] },
+        'Yds/Carry', 'Cmp%', 'TD:INT', 'Yds/Att', 'AY/A', 'WEPA',
+        'Carries of 12+ yards', 'Carries of 20+ yards', 'Stuff rate vs. teammates'] },
     { label: 'Context', keys: ['Breakout Age', 'Tgt/Gm', 'Targets/Game', 'Speed Score'] }
   ];
 
   function rkRcMetricRow(a) {
     var pct = a.percentile != null && a.percentile !== '' && !isNaN(+a.percentile)
       ? +a.percentile : null;
-    return '<div class="rc-metric-row"><span class="rc-m-name">' + rkEsc(a.label) + '</span>' +
+    return '<div class="rc-metric-row"><span class="rc-m-name">' + rkEsc(a.label) +
+      (a.detail ? '<span class="rc-d-detail">' + rkEsc(a.detail) + '</span>' : '') +
+      '</span>' +
       '<span class="rc-m-val">' + rkEsc(a.raw) + '</span>' +
       (pct != null
         ? '<span class="rc-mbar"><i style="width:' + pct + '%"></i></span>' +
@@ -1869,6 +1872,58 @@ def build_prospects_body(is_admin: bool = False) -> str:
     return srow && srow.conference ? String(srow.conference) : '';
   }
 
+  // Target map: targets by depth x direction for the detail's
+  // target_zones season (WR/TE only).  The section renders only when
+  // the splits cover at least 60% of the games he played; otherwise
+  // it stays hidden outright, never shown as a partial placeholder.
+  function rkRcRenderTargetMap(r, d) {
+    var section = document.getElementById('rkRcTargetMapSection');
+    var host = document.getElementById('rkRcTargetMap');
+    if (!section || !host) return;
+    var pos = (r.position || '').toUpperCase();
+    var z = d && d.target_zones;
+    var classified = 0;
+    if (z && z.cells) z.cells.forEach(function(c) { classified += c.targets || 0; });
+    var ok = z && (pos === 'WR' || pos === 'TE') && z.games_played > 0 &&
+      z.games_covered >= 0.6 * z.games_played && classified > 0;
+    if (!ok) { section.style.display = 'none'; host.innerHTML = ''; return; }
+    var byCell = {};
+    var maxShare = 0;
+    z.cells.forEach(function(c) {
+      byCell[c.depth + '|' + c.direction] = c;
+      var share = (c.targets || 0) / classified;
+      if (share > maxShare) maxShare = share;
+    });
+    var depths = [['deep', 'Deep'], ['intermediate', 'Intermediate'],
+                  ['short', 'Short'], ['behind', 'Behind the line']];
+    var dirs = ['left', 'middle', 'right'];
+    var html = '<div class="rc-zmap"><div></div>' +
+      dirs.map(function(dir) {
+        return '<div class="rc-zmap-h">' + dir + '</div>';
+      }).join('');
+    depths.forEach(function(pair) {
+      html += '<div class="rc-zmap-r">' + pair[1] + '</div>';
+      dirs.forEach(function(dir) {
+        var c = byCell[pair[0] + '|' + dir] || { targets: 0, yards: 0 };
+        var style = '';
+        if (c.targets > 0 && maxShare > 0) {
+          var rel = (c.targets / classified) / maxShare;
+          var alpha = (0.10 + 0.85 * rel).toFixed(2);
+          style = ' style="background:rgba(18,45,75,' + alpha + ');' +
+                  (rel > 0.55 ? 'color:#fff;' : '') + '"';
+        }
+        html += '<div class="rc-zmap-c"' + style + '>' +
+          '<div class="rc-zmap-t">' + c.targets + '</div>' +
+          '<div class="rc-zmap-y">' + c.yards + ' yds</div></div>';
+      });
+    });
+    html += '</div>' +
+      '<p class="rc-zmap-cap">Targets by depth and direction, ' + z.season +
+      ' - from ' + z.games_covered + ' of ' + z.games_played + ' games</p>';
+    host.innerHTML = html;
+    section.style.display = '';
+  }
+
   function rkRcRenderMetrics(r, d) {
     var host = document.getElementById('rkRcMetrics');
     var section = document.getElementById('rkRcMetricsSection');
@@ -1883,6 +1938,18 @@ def build_prospects_body(is_admin: bool = False) -> str:
         if (g.keys.indexOf(a.label) >= 0) gi = i;
       });
       byGroup[gi].push(a);
+    });
+    // Self-derived entries (PBP rushing reads + team context) ride
+    // this same list: same grouped rows, no percentile bar.
+    ((d && d.derived_metrics) || []).forEach(function(e) {
+      if (!e || !e.label || e.value == null || e.value === '') return;
+      var row = { label: e.label, raw: e.value,
+                  detail: e.detail || null, percentile: null };
+      var gi = 2;  // unmapped rows fall to Context
+      RK_RC_GROUPS.forEach(function(g, i) {
+        if (g.keys.indexOf(row.label) >= 0) gi = i;
+      });
+      byGroup[gi].push(row);
     });
     // Competition row: conference as the value, the component
     // percentile as its bar. Both already ride the detail payload.
@@ -2053,6 +2120,10 @@ def build_prospects_body(is_admin: bool = False) -> str:
             '<div class="rc-sec-head"><h3>Season Lines</h3></div>' +
             '<div id="rkRcSeasonTable">' + rkLoadingHtml() + '</div>' +
           '</section>' +
+          '<section class="rc-section rc-sec-zones" id="rkRcTargetMapSection" style="display:none">' +
+            '<div class="rc-sec-head"><h3>Target Map</h3></div>' +
+            '<div id="rkRcTargetMap"></div>' +
+          '</section>' +
           '<section class="rc-section rc-sec-metrics" id="rkRcMetricsSection">' +
             '<div class="rc-sec-head"><h3>Metric Breakdown</h3>' +
               '<span class="rc-side">Percentile</span></div>' +
@@ -2146,6 +2217,7 @@ def build_prospects_body(is_admin: bool = False) -> str:
     rkRcRenderNotes(r, d);
     rkRcRenderChart(r, d);
     rkRcRenderSeasonTable(r, d);
+    rkRcRenderTargetMap(r, d);
     rkRcRenderMetrics(r, d);
     if (rkViewSel === 'all') rkRcRenderClassStanding(r, d);
     // Keep an open compare in sync: whichever side holds this

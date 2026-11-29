@@ -5206,19 +5206,54 @@ function showLoginGate(target, opts) {
   // live metas, so a theme toggle mid-modal is what gets restored on
   // dismiss. Every modal exit funnels through showRefreshOverlay(false),
   // which restores the chrome.
+  // Second pass (2026-11-29): mutating the metas' content was not
+  // enough on a real phone (the strip stayed white, icons stayed
+  // dark), so the metas are now replaced as elements (setMetaContent)
+  // and the html background is tinted to the same navy for the areas
+  // browsers paint from the page itself.
   var REFRESH_MODAL_CHROME_COLOR = '#0a192a';
+
+  // Set a head meta's content by REPLACING the element, not mutating it:
+  // iOS Safari reads theme-color / status-bar style from the element at
+  // parse and navigation time and can ignore later content mutations,
+  // which is why the first version of this fix (content mutation only,
+  // PR #3290) still left the strip white on a real phone. A fresh node
+  // is the strongest in-page signal available; where the OS reserves
+  // the strip outright (standalone apps read the status-bar style only
+  // at launch), the html background below at least keeps every area
+  // the browser paints from the page (Safari chrome blend, overscroll)
+  // on the scrim color instead of white.
+  function setMetaContent(meta, value) {
+    if (!meta || value == null) return;
+    try {
+      var parent = meta.parentNode;
+      if (parent && typeof document.createElement === 'function') {
+        var fresh = document.createElement('meta');
+        var name = typeof meta.getAttribute === 'function' ? meta.getAttribute('name') : null;
+        if (name) fresh.setAttribute('name', name);
+        if (meta.id) fresh.id = meta.id;
+        fresh.setAttribute('content', value);
+        parent.replaceChild(fresh, meta);
+        return;
+      }
+    } catch (e) {}
+    meta.setAttribute('content', value);
+  }
 
   function applyRefreshModalChrome() {
     if (window.__brRefreshChrome) return; // repeat/nested show: keep the true originals
     var themeMeta = document.getElementById('br-theme-color');
     var statusMeta = document.getElementById('br-status-bar-style');
-    if (!themeMeta && !statusMeta) return;
+    var rootEl = document.documentElement || null;
+    if (!themeMeta && !statusMeta && !rootEl) return;
     window.__brRefreshChrome = {
       theme: themeMeta ? themeMeta.getAttribute('content') : null,
-      status: statusMeta ? statusMeta.getAttribute('content') : null
+      status: statusMeta ? statusMeta.getAttribute('content') : null,
+      htmlBg: rootEl && rootEl.style ? rootEl.style.backgroundColor : null
     };
-    if (themeMeta) themeMeta.setAttribute('content', REFRESH_MODAL_CHROME_COLOR);
-    if (statusMeta) statusMeta.setAttribute('content', 'black');
+    setMetaContent(themeMeta, REFRESH_MODAL_CHROME_COLOR);
+    setMetaContent(statusMeta, 'black');
+    if (rootEl && rootEl.style) rootEl.style.backgroundColor = REFRESH_MODAL_CHROME_COLOR;
   }
 
   function restoreRefreshModalChrome() {
@@ -5227,8 +5262,10 @@ function showLoginGate(target, opts) {
     window.__brRefreshChrome = null;
     var themeMeta = document.getElementById('br-theme-color');
     var statusMeta = document.getElementById('br-status-bar-style');
-    if (themeMeta && saved.theme != null) themeMeta.setAttribute('content', saved.theme);
-    if (statusMeta && saved.status != null) statusMeta.setAttribute('content', saved.status);
+    if (themeMeta && saved.theme != null) setMetaContent(themeMeta, saved.theme);
+    if (statusMeta && saved.status != null) setMetaContent(statusMeta, saved.status);
+    var rootEl = document.documentElement || null;
+    if (rootEl && rootEl.style && saved.htmlBg != null) rootEl.style.backgroundColor = saved.htmlBg;
   }
 
   function clearRefreshModalTimer() {
@@ -5304,6 +5341,10 @@ function showLoginGate(target, opts) {
       clearRefreshModalTimer();
       refreshModalRetry = null;
       restoreRefreshModalChrome();
+      // The modal closing is the refresh ending, whichever entry point
+      // ran it: a pull-to-refresh chip pinned by the other controller
+      // must come down with it instead of spinning on alone.
+      if (window.brPtrSettle) window.brPtrSettle();
       if (el) {
         if (window.brLoadingEscape) window.brLoadingEscape.disarm(el);
         el.style.display = 'none';
@@ -23706,6 +23747,9 @@ if (typeof window !== 'undefined') {
   var pull = 0;
   var el = null;
   var finishTimer = null;
+  var activeId = null;   // identifier of the one touch this gesture tracks
+  var chipShown = false; // the chip is on screen (pull or refreshing pin)
+  var modalOwned = false; // this run showed the shared refresh modal
 
   function ensureEl() {
     if (el) return el;
@@ -23726,12 +23770,14 @@ if (typeof window !== 'undefined') {
 
   function showPull(visual) {
     ensureEl();
+    chipShown = true;
     el.classList.add('br-ptr-visible');
     el.classList.toggle('br-ptr-armed', pull >= THRESHOLD);
     setY(HIDDEN_Y + visual);
   }
 
   function retract() {
+    chipShown = false;
     if (!el) return;
     el.classList.remove('br-ptr-visible', 'br-ptr-armed', 'br-ptr-refreshing');
     setY(HIDDEN_Y);
@@ -23742,7 +23788,8 @@ if (typeof window !== 'undefined') {
       return !!document.querySelector(
         '.player-modal-overlay, .for-modal-overlay, .team-modal-overlay,' +
         ' .rzm-modal-overlay, .modal-overlay, .modal.open, .sheet.open,' +
-        ' .rz-bs-sheet.open, .br-more-sheet.open, [data-br-modal-open="true"]'
+        ' .rz-bs-sheet.open, .br-more-sheet.open, [data-br-modal-open="true"],' +
+        ' .br-refresh-modal-overlay, #brRefreshOverlay'
       );
     } catch (e) { return false; }
   }
@@ -23790,9 +23837,35 @@ if (typeof window !== 'undefined') {
     return false;
   }
 
+  function touchId(t) {
+    return t && t.identifier != null ? t.identifier : 0;
+  }
+
   function touchPoint(e) {
-    var t = (e.touches && e.touches[0]) || (e.changedTouches && e.changedTouches[0]);
-    return t || null;
+    // While a gesture is tracked, only ITS touch counts: a second
+    // finger landing or lifting must not move, reset or end the pull.
+    var list = e.touches && e.touches.length ? e.touches
+      : (e.changedTouches && e.changedTouches.length ? e.changedTouches : null);
+    if (!list) return null;
+    if (activeId !== null) {
+      for (var i = 0; i < list.length; i++) {
+        if (touchId(list[i]) === activeId) return list[i];
+      }
+      return null;
+    }
+    return list[0] || null;
+  }
+
+  // True when an end/cancel event belongs to a touch OTHER than the
+  // tracked one (or to no tracked gesture): its lift changes nothing.
+  function foreignEnd(e) {
+    if (activeId === null) return false;
+    var list = e.changedTouches || e.touches;
+    if (!list || !list.length) return false;
+    for (var i = 0; i < list.length; i++) {
+      if (touchId(list[i]) === activeId) return false;
+    }
+    return true;
   }
 
   // The site's scroll can live on the window, <html>, or <body> depending
@@ -23806,6 +23879,11 @@ if (typeof window !== 'undefined') {
   }
 
   document.addEventListener('touchstart', function (e) {
+    // A gesture is already tracked: a second finger must not reset its
+    // state mid-pull. The old reset here stranded the chip on screen:
+    // the first finger's lift then found candidate=false and no-oped,
+    // and no finish timer was armed to ever retract it.
+    if (activeId !== null) return;
     candidate = false;
     deferredH = false;
     decided = false;
@@ -23819,6 +23897,7 @@ if (typeof window !== 'undefined') {
     if (!t) return;
     startX = t.clientX;
     startY = t.clientY;
+    activeId = touchId(t);
     candidate = true;
     // On a horizontal scroller the gesture is only provisionally ours:
     // touchmove decides once its direction is clear (see below).
@@ -23875,21 +23954,29 @@ if (typeof window !== 'undefined') {
     // Try again re-runs this same pull refresh), and a hung hook whose
     // wait cap fired just closes it. Pages render their own error states
     // for failures their hook swallows, so a resolved hook is a success.
-    if (window.brRefreshModal) {
+    // Only settle it when this run still owns it: when a concurrent
+    // Refresh Data run settled the modal first, brPtrSettle dropped the
+    // ownership, and re-settling here would flash a second card.
+    if (modalOwned && window.brRefreshModal) {
+      modalOwned = false;
       if (ok === true) window.brRefreshModal.succeed();
       else if (ok === false) window.brRefreshModal.fail(function () { triggerRefresh(); });
       else window.brRefreshModal.hide();
+    } else {
+      modalOwned = false;
     }
   }
 
   function triggerRefresh() {
     refreshing = true;
     ensureEl();
+    chipShown = true;
     el.classList.add('br-ptr-visible', 'br-ptr-refreshing');
     el.classList.remove('br-ptr-armed');
     setY(PIN_Y);
     // A pull is a user-initiated refresh: show the refresh modal at the
     // start, the same as the Refresh Data button does.
+    modalOwned = !!window.brRefreshModal;
     if (window.brRefreshModal) window.brRefreshModal.show();
     finishTimer = setTimeout(finishRefresh, MAX_WAIT_MS);
     var p;
@@ -23898,21 +23985,54 @@ if (typeof window !== 'undefined') {
     else finishRefresh(true);
   }
 
-  document.addEventListener('touchend', function () {
-    if (!candidate) return;
+  // External settle for the chip: the shared refresh modal's hide path
+  // calls this, so the chip can never outlive the modal. Two refresh
+  // systems share that modal (this controller and the Refresh Data
+  // button's doRefresh) but not each other's state; when the button's
+  // run ends the modal while a pull refresh is still in flight, the
+  // modal closing IS the refresh ending as far as the user can see, so
+  // the pinned chip comes down with it and the pull's late settle
+  // becomes a no-op for the modal (see modalOwned above).
+  window.brPtrSettle = function () {
+    if (!refreshing) return;
+    if (finishTimer) { clearTimeout(finishTimer); finishTimer = null; }
+    refreshing = false;
+    modalOwned = false;
+    retract();
+  };
+
+  document.addEventListener('touchend', function (e) {
+    if (foreignEnd(e)) return; // another finger lifted; gesture continues
+    var wasCandidate = candidate;
+    var wasPull = pull;
+    var wasShown = chipShown;
     candidate = false;
     deferredH = false;
     decided = false;
-    if (refreshing) return;
-    if (pull >= THRESHOLD && ptrHook()) triggerRefresh();
-    else retract();
+    activeId = null;
     pull = 0;
+    if (!wasCandidate) {
+      // Defensive: a chip left on screen by an interrupted gesture is
+      // retracted by the next touch ending, never left stranded.
+      if (wasShown && !refreshing) retract();
+      return;
+    }
+    if (refreshing) {
+      // The old early return here left a shown chip (and the pull
+      // distance) in place when a refresh was already running.
+      if (wasShown) retract();
+      return;
+    }
+    if (wasPull >= THRESHOLD && ptrHook()) triggerRefresh();
+    else retract();
   }, { passive: true });
 
-  document.addEventListener('touchcancel', function () {
+  document.addEventListener('touchcancel', function (e) {
+    if (foreignEnd(e)) return;
     candidate = false;
     deferredH = false;
     decided = false;
+    activeId = null;
     pull = 0;
     if (!refreshing) retract();
   }, { passive: true });
@@ -25834,7 +25954,9 @@ var rcfDraftYear = null;
   function rcfRcMetricRow(a) {
     var pct = a.percentile != null && a.percentile !== '' && !isNaN(+a.percentile)
       ? +a.percentile : null;
-    return '<div class="rc-metric-row"><span class="rc-m-name">' + rcfEsc(a.label) + '</span>' +
+    return '<div class="rc-metric-row"><span class="rc-m-name">' + rcfEsc(a.label) +
+      (a.detail ? '<span class="rc-d-detail">' + rcfEsc(a.detail) + '</span>' : '') +
+      '</span>' +
       '<span class="rc-m-val">' + rcfEsc(a.raw) + '</span>' +
       (pct != null
         ? '<span class="rc-mbar"><i style="width:' + pct + '%"></i></span>' +
@@ -25860,6 +25982,58 @@ var rcfDraftYear = null;
   }
 
 
+  // Target map: targets by depth x direction for the detail's
+  // target_zones season (WR/TE only).  The section renders only when
+  // the splits cover at least 60% of the games he played; otherwise
+  // it stays hidden outright, never shown as a partial placeholder.
+  function rcfRcRenderTargetMap(r, d) {
+    var section = document.getElementById('rcfRcTargetMapSection');
+    var host = document.getElementById('rcfRcTargetMap');
+    if (!section || !host) return;
+    var pos = (r.position || '').toUpperCase();
+    var z = d && d.target_zones;
+    var classified = 0;
+    if (z && z.cells) z.cells.forEach(function(c) { classified += c.targets || 0; });
+    var ok = z && (pos === 'WR' || pos === 'TE') && z.games_played > 0 &&
+      z.games_covered >= 0.6 * z.games_played && classified > 0;
+    if (!ok) { section.style.display = 'none'; host.innerHTML = ''; return; }
+    var byCell = {};
+    var maxShare = 0;
+    z.cells.forEach(function(c) {
+      byCell[c.depth + '|' + c.direction] = c;
+      var share = (c.targets || 0) / classified;
+      if (share > maxShare) maxShare = share;
+    });
+    var depths = [['deep', 'Deep'], ['intermediate', 'Intermediate'],
+                  ['short', 'Short'], ['behind', 'Behind the line']];
+    var dirs = ['left', 'middle', 'right'];
+    var html = '<div class="rc-zmap"><div></div>' +
+      dirs.map(function(dir) {
+        return '<div class="rc-zmap-h">' + dir + '</div>';
+      }).join('');
+    depths.forEach(function(pair) {
+      html += '<div class="rc-zmap-r">' + pair[1] + '</div>';
+      dirs.forEach(function(dir) {
+        var c = byCell[pair[0] + '|' + dir] || { targets: 0, yards: 0 };
+        var style = '';
+        if (c.targets > 0 && maxShare > 0) {
+          var rel = (c.targets / classified) / maxShare;
+          var alpha = (0.10 + 0.85 * rel).toFixed(2);
+          style = ' style="background:rgba(18,45,75,' + alpha + ');' +
+                  (rel > 0.55 ? 'color:#fff;' : '') + '"';
+        }
+        html += '<div class="rc-zmap-c"' + style + '>' +
+          '<div class="rc-zmap-t">' + c.targets + '</div>' +
+          '<div class="rc-zmap-y">' + c.yards + ' yds</div></div>';
+      });
+    });
+    html += '</div>' +
+      '<p class="rc-zmap-cap">Targets by depth and direction, ' + z.season +
+      ' - from ' + z.games_covered + ' of ' + z.games_played + ' games</p>';
+    host.innerHTML = html;
+    section.style.display = '';
+  }
+
   function rcfRcRenderMetrics(r, d) {
     var host = document.getElementById('rcfRcMetrics');
     var section = document.getElementById('rcfRcMetricsSection');
@@ -25874,6 +26048,18 @@ var rcfDraftYear = null;
         if (g.keys.indexOf(a.label) >= 0) gi = i;
       });
       byGroup[gi].push(a);
+    });
+    // Self-derived entries (PBP rushing reads + team context) ride
+    // this same list: same grouped rows, no percentile bar.
+    ((d && d.derived_metrics) || []).forEach(function(e) {
+      if (!e || !e.label || e.value == null || e.value === '') return;
+      var row = { label: e.label, raw: e.value,
+                  detail: e.detail || null, percentile: null };
+      var gi = 2;  // unmapped rows fall to Context
+      RCF_RC_GROUPS.forEach(function(g, i) {
+        if (g.keys.indexOf(row.label) >= 0) gi = i;
+      });
+      byGroup[gi].push(row);
     });
     // Competition row: conference as the value, the component
     // percentile as its bar. Both already ride the detail payload.
@@ -25935,6 +26121,7 @@ var rcfDraftYear = null;
     rcfRcRenderNotes(r, d);
     rcfRcRenderChart(r, d);
     rcfRcRenderSeasonTable(r, d);
+    rcfRcRenderTargetMap(r, d);
     rcfRcRenderMetrics(r, d);
     if (d && d.archive) rcfRcRenderClassStanding(r, d);
     else if (d && d.position_rank && d.position_class_size) rcfRcAddPositionStanding(r, d);
@@ -26149,6 +26336,10 @@ var rcfDraftYear = null;
           '<section class="rc-section rc-sec-season">' +
             '<div class="rc-sec-head"><h3>Season Lines</h3></div>' +
             '<div id="rcfRcSeasonTable">' + rcfLoadingHtml() + '</div>' +
+          '</section>' +
+          '<section class="rc-section rc-sec-zones" id="rcfRcTargetMapSection" style="display:none">' +
+            '<div class="rc-sec-head"><h3>Target Map</h3></div>' +
+            '<div id="rcfRcTargetMap"></div>' +
           '</section>' +
           '<section class="rc-section rc-sec-metrics" id="rcfRcMetricsSection">' +
             '<div class="rc-sec-head"><h3>Metric Breakdown</h3>' +
@@ -26600,7 +26791,8 @@ var RCF_RC_GROUPS = [
     { label: 'Production', keys: ['Dominator', 'Best Dominator', 'Mkt Share', 'Market Share',
         'TD Share', 'Rec Yds/Gm', 'Rec Yds/Game', 'Scrim Yds/Gm', 'Rush Yds/Gm', 'Rush TDs'] },
     { label: 'Efficiency', keys: ['Yds/Rec', 'Career Yds/Rec', 'Catch%', 'Catch Rate',
-        'Yds/Carry', 'Cmp%', 'TD:INT', 'Yds/Att', 'AY/A', 'WEPA'] },
+        'Yds/Carry', 'Cmp%', 'TD:INT', 'Yds/Att', 'AY/A', 'WEPA',
+        'Carries of 12+ yards', 'Carries of 20+ yards', 'Stuff rate vs. teammates'] },
     { label: 'Context', keys: ['Breakout Age', 'Tgt/Gm', 'Targets/Game', 'Speed Score'] }
   ];
 
