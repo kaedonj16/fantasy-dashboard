@@ -24629,7 +24629,7 @@ function _slvInitials(name) {
 // exists (a failed photo removes itself and the initials show through).
 function _slvAvatar(name, imgUrl) {
   const img = imgUrl
-    ? '<img class="slv-av-img" src="' + _wlEsc(imgUrl) + '" alt="" loading="lazy" onerror="this.remove()">'
+    ? '<img class="slv-av-img" src="' + _wlEsc(imgUrl) + '" alt="" onerror="this.remove()">'
     : '';
   return '<span class="slv-av"><span class="slv-av-init">' + _wlEsc(_slvInitials(name)) + '</span>' + img + '</span>';
 }
@@ -25280,7 +25280,6 @@ var rcfAllPlayers = [];
 var rcfPercentilePool = '';
 var rcfDraftYear = null;
 
-var RCF_DISC_COLORS = ['#38bdf8','#60a5fa','#7dd3fc','#0ea5e9','#64748b','#94a3b8'];
 
   function rcfEsc(s) {
     return String(s == null ? '' : s)
@@ -25293,11 +25292,6 @@ var RCF_DISC_COLORS = ['#38bdf8','#60a5fa','#7dd3fc','#0ea5e9','#64748b','#94a3b
     return (((parts[0] || '').charAt(0) + (parts[1] ? parts[1].charAt(0) : '')) || '?').toUpperCase();
   }
 
-  function rcfDiscColor(pid) {
-    var s = String(pid || ''), hsh = 0;
-    for (var i = 0; i < s.length; i++) hsh = (hsh * 31 + s.charCodeAt(i)) >>> 0;
-    return RCF_DISC_COLORS[hsh % RCF_DISC_COLORS.length];
-  }
 
   var RCF_TAG_CLASS = { elite: 'tag-elite', great: 'tag-great', average: 'tag-average', day3: 'tag-day3' };
   function rcfTagChip(tag, mini) {
@@ -25522,23 +25516,58 @@ var RCF_DISC_COLORS = ['#38bdf8','#60a5fa','#7dd3fc','#0ea5e9','#64748b','#94a3b
     host.style.display = '';
   }
 
-  function rcfRcRenderComps(comps) {
+  var rcfRcCompsState = { comps: [], legs: {} };
+  function rcfRcCompPanel(c) {
+    var P = rcfRcCompsState.legs || {};
+    var C = c.components || {};
+    var labels = [['production', 'Production'], ['efficiency', 'Efficiency'],
+                  ['breakout', 'Breakout'], ['competition', 'Competition'],
+                  ['athleticism', 'Athleticism'], ['age', 'Age'], ['capital', 'Draft capital']];
+    var rows = labels.map(function(pair) {
+      var pv = P[pair[0]], cv = C[pair[0]];
+      if (pv == null || pv === '' || cv == null || cv === '') return '';
+      pv = Math.round(+pv); cv = Math.round(+cv);
+      return '<div class="rc-cmp-leg"><span class="rc-cmp-leg-name">' + pair[1] + '</span>' +
+        '<span class="rc-cmp-bars"><i><b class="p" style="width:' + Math.max(0, Math.min(100, pv)) + '%"></b></i>' +
+        '<i><b class="c" style="width:' + Math.max(0, Math.min(100, cv)) + '%"></b></i></span>' +
+        '<span class="rc-cmp-vals"><b>' + pv + '</b> · ' + cv + '</span></div>';
+    }).join('');
+    if (!rows) return '<p class="rc-cmp-none">No shared profile data for this comp.</p>';
+    return '<div class="rc-cmp-legend">Top bar is the prospect, bottom bar is the comp.</div>' + rows;
+  }
+  function rcfRcRenderComps(comps, prospectLegs) {
+    rcfRcCompsState = { comps: comps || [], legs: prospectLegs || {} };
     var host = document.getElementById('rcfRcComps');
     if (!host) return;
     if (!comps.length) {
       host.innerHTML = '<div class="rc-empty">No close historical comps found.</div>';
       return;
     }
-    host.innerHTML = comps.map(function(c) {
+    host.innerHTML = comps.map(function(c, idx) {
       var meta = [c.draft_class_year,
                   c.actual_pick ? 'Pick ' + c.actual_pick : null,
                   c.school].filter(Boolean).join(' · ');
-      return '<div class="rc-comp"><div class="rc-disc" style="--pc:' +
-        rcfDiscColor(c.player_id) + '">' + rcfEsc(rcfInitials(c.name)) + '</div>' +
+      var hs = c.headshot || c.headshot_url || '';
+      var av = '<span class="rc-comp-av"><i>' + rcfEsc(rcfInitials(c.name)) + '</i>' +
+        (hs ? '<img src="' + rcfEsc(hs) + '" alt="" onerror="this.remove()">' : '') + '</span>';
+      var sim = c.similarity ? '<span class="rc-comp-sim"><b>' + c.similarity + '%</b> match</span>' : '';
+      return '<div class="rc-comp-wrap"><div class="rc-comp" data-comp-idx="' + idx + '">' + av +
         '<div class="rc-comp-info"><div class="rc-comp-name">' + rcfEsc(c.name) + '</div>' +
-        '<div class="rc-comp-meta">' + rcfEsc(meta) + '</div></div>' +
-        rcfTagChip(c.tag) + '</div>';
+        '<div class="rc-comp-meta">' + rcfEsc(meta) + '</div></div>' + sim +
+        '<span class="rc-comp-chev"></span></div>' +
+        '<div class="rc-comp-panel" hidden></div></div>';
     }).join('');
+    host.addEventListener('click', function(ev) {
+      var rowEl = ev.target.closest('[data-comp-idx]');
+      if (!rowEl || !host.contains(rowEl)) return;
+      var wrap = rowEl.parentElement;
+      var panel = wrap.querySelector('.rc-comp-panel');
+      var comp = rcfRcCompsState.comps[+rowEl.getAttribute('data-comp-idx')];
+      if (!comp || !panel) return;
+      var open = wrap.classList.toggle('open');
+      if (open && !panel.innerHTML) panel.innerHTML = rcfRcCompPanel(comp);
+      panel.hidden = !open;
+    });
   }
 
 
@@ -26170,7 +26199,11 @@ var RCF_DISC_COLORS = ['#38bdf8','#60a5fa','#7dd3fc','#0ea5e9','#64748b','#94a3b
     // prospects only; the archive has no comps surface).
     if (!r.archive) _advFetch('/api/prospects/comparables/' + encodeURIComponent(pid), 15000)
       .then(function(res){ return res.json(); })
-      .then(function(cd) { rcfRcRenderComps((cd && cd.comparables) || []); })
+      .then(function(cd) { rcfRcRenderComps((cd && cd.comparables) || [], {
+        production: r.production_score, efficiency: r.efficiency_score,
+        breakout: r.breakout_profile_score, competition: r.competition_score,
+        athleticism: r.athleticism_score, age: r.age_score,
+        capital: r.projected_draft_capital_score }); })
       .catch(function() {
         var cb = document.getElementById('rcfRcComps');
         if (cb) cb.innerHTML = '<span style="font-size:13px;color:var(--text-muted);">Could not load comparables.</span>';

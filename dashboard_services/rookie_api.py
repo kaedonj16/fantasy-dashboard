@@ -2933,6 +2933,123 @@ def add_prospects():
         return jsonify({"error": str(exc)}), 500
 
 
+COMP_LEG_PAIRS = (
+    ("production_score", "production_score"),
+    ("efficiency_score", "efficiency_score"),
+    ("breakout_profile_score", "breakout_profile_score"),
+    ("competition_score", "competition_score"),
+    ("athleticism_score", "athleticism_score"),
+    ("age_score", "age_score"),
+    ("projected_draft_capital_score", "draft_capital_score"),
+)
+
+# A comp below this similarity is not a comp; the list runs short
+# rather than filling with weak matches.
+COMP_MIN_SIMILARITY = 60
+
+
+def _comp_similarity(prospect: dict, cand: dict):
+    """Similarity (50-99) between a prospect and a historical candidate.
+
+    Blends grade proximity with profile fit: the mean absolute gap
+    across the component legs both players carry (production,
+    efficiency, breakout, competition, athleticism, age). Grade alone
+    made opposite profiles with the same total look identical; the
+    profile term separates them. Falls back to grade-only when fewer
+    than three legs are shared. Returns (similarity, grade_gap).
+    """
+    try:
+        score = float(prospect.get("prospect_score") or 0)
+        cscore = float(cand.get("prospect_score") or 0)
+    except (TypeError, ValueError):
+        return None, None
+    grade_gap = abs(score - cscore)
+    shared = []
+    for pkey, ckey in COMP_LEG_PAIRS:
+        pv, cv = prospect.get(pkey), cand.get(ckey)
+        if pv is None or cv is None or pv == "" or cv == "":
+            continue
+        try:
+            shared.append(abs(float(pv) - float(cv)))
+        except (TypeError, ValueError):
+            continue
+    if len(shared) >= 3:
+        mad = sum(shared) / len(shared)
+        dist = 0.45 * (grade_gap / 10.0) + 0.55 * min(mad / 30.0, 1.0)
+    else:
+        dist = grade_gap / 10.0
+    return max(50, min(99, round(100 * (1 - dist)))), grade_gap
+
+
+def _comp_components(row: dict) -> dict:
+    """The comp's component legs, keyed for the profile comparison."""
+    keys = {
+        "production": "production_score",
+        "efficiency": "efficiency_score",
+        "breakout": "breakout_profile_score",
+        "competition": "competition_score",
+        "athleticism": "athleticism_score",
+        "age": "age_score",
+        "capital": "draft_capital_score",
+    }
+    out = {}
+    for label, key in keys.items():
+        v = row.get(key)
+        if v is None or v == "":
+            continue
+        try:
+            out[label] = round(float(v))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def _comp_headshot(row: dict) -> str:
+    """Stored headshot first, then the Sleeper CDN thumb by sleeper_id."""
+    url = row.get("headshot_url")
+    if url:
+        return url
+    sid = row.get("sleeper_id")
+    if sid:
+        return f"https://sleepercdn.com/content/nfl/players/thumb/{sid}.jpg"
+    return ""
+
+
+def _rank_comparables(prospect: dict, db_rows) -> list:
+    """Score, rank and shape the comparable rows for the payload."""
+    scored = []
+    for r in db_rows:
+        sim, gap = _comp_similarity(prospect, r)
+        if sim is None:
+            continue
+        scored.append((sim, gap, r))
+    scored = [s for s in scored if s[0] >= COMP_MIN_SIMILARITY]
+    scored.sort(key=lambda x: (-x[0], x[1], -(x[2].get("draft_class_year") or 0)))
+    result = []
+    for sim, _gap, r in scored[:5]:
+        result.append({
+            "player_id":        r["player_id"],
+            "name":             r["name"],
+            "position":         r["position"],
+            "draft_class_year": r["draft_class_year"],
+            "school":           r["school"],
+            "prospect_score":   float(r["prospect_score"] or 0),
+            "tag":              prospect_tag(r["prospect_score"]),
+            "tier":             r["tier"],
+            "tier_label":       r["tier_label"],
+            "overall_rank":     r["overall_rank"],
+            "position_rank":    r["position_rank"],
+            "actual_pick":      r["actual_pick"],
+            "actual_round":     r["actual_round"],
+            "actual_nfl_team":  r["actual_nfl_team"],
+            "headshot_url":     r["headshot_url"],
+            "headshot":         _comp_headshot(r),
+            "similarity":       sim,
+            "components":       _comp_components(r),
+        })
+    return result
+
+
 @rookie_bp.route("/comparables/<player_id>")
 def comparables(player_id: str):
     """Return historical prospects at the same position with a similar prospect score."""
@@ -2949,7 +3066,7 @@ def comparables(player_id: str):
 
         position = (prospect.get("position") or "").upper()
         score = float(prospect.get("prospect_score") or 0)
-        band = 5.0  # ±16 points prospect_score
+        band = 10.0  # wide net; _rank_comparables scores profile fit
 
         try:
             with get_conn() as conn:
@@ -2957,36 +3074,22 @@ def comparables(player_id: str):
                     """
                     SELECT player_id, name, position, draft_class_year, school,
                            prospect_score, tier, tier_label, overall_rank, position_rank,
-                           actual_pick, actual_round, actual_nfl_team, headshot_url
+                           production_score, efficiency_score, breakout_profile_score,
+                           competition_score, athleticism_score, age_score,
+                           draft_capital_score,
+                           actual_pick, actual_round, actual_nfl_team,
+                           headshot_url, sleeper_id
                     FROM historical_prospect_grades
                     WHERE position = %s
                       AND prospect_score BETWEEN %s AND %s
                       AND draft_class_year < %s
                     ORDER BY ABS(prospect_score - %s) ASC, draft_class_year DESC
-                    LIMIT 5
+                    LIMIT 80
                     """,
                     (position, score - band, score + band, year, score),
                 ).fetchall()
 
-            result = []
-            for r in db_rows:
-                result.append({
-                    "player_id":        r["player_id"],
-                    "name":             r["name"],
-                    "position":         r["position"],
-                    "draft_class_year": r["draft_class_year"],
-                    "school":           r["school"],
-                    "prospect_score":   float(r["prospect_score"] or 0),
-                    "tag":              prospect_tag(r["prospect_score"]),
-                    "tier":             r["tier"],
-                    "tier_label":       r["tier_label"],
-                    "overall_rank":     r["overall_rank"],
-                    "position_rank":    r["position_rank"],
-                    "actual_pick":      r["actual_pick"],
-                    "actual_round":     r["actual_round"],
-                    "actual_nfl_team":  r["actual_nfl_team"],
-                    "headshot_url":     r["headshot_url"],
-                })
+            result = _rank_comparables(prospect, db_rows)
         except Exception as db_exc:
             log.warning("[rookie_api] comparables DB error: %s", db_exc)
             result = []
