@@ -165,7 +165,7 @@ from typing import Any, Dict, List, Optional
 
 
 # Grading-model version. Bump on ANY change to scoring logic or weights.
-MODEL_VERSION = "3.15"
+MODEL_VERSION = "3.16"
 
 
 def active_season_year_for_run(today=None) -> Optional[int]:
@@ -4662,6 +4662,28 @@ def _te_sustainment_credit(seasons) -> float:
                    0.0, x - float(TE_SUSTAIN_CFG["threshold"])))
 
 
+# v3.16 (TE philosophy lab, V3): the TE funnel gate. At TE
+# the fact "he was his team's entire passing game" is priced
+# three times - production (share-driven season prices),
+# utilization (opportunity share) and breakout (dominator)
+# carry a combined ~.49 nominal weight, and the triple voice
+# sits in the blend's mean term. The lab found the triple
+# voice itself is load-bearing (collapsing or capping it
+# blessed busts on the frame gate), but paying it
+# UNCORROBORATED is the defect: when a TE's priced
+# efficiency AND priced competition both sit at or below
+# the frame's 40th percentile for the leg, the funnel legs'
+# priced values are discounted x0.90. The thresholds are
+# fixed constants measured on the 2016-2025 frame (443 /
+# 376 priced profiles), never recomputed per run. A TE
+# missing either gate leg keeps the funnel whole - there
+# is no corroboration read to discount against.
+TE_FUNNEL_LEGS = ("production", "utilization", "breakout")
+TE_FUNNEL_GATE_EFFICIENCY_MAX = 55.67
+TE_FUNNEL_GATE_COMPETITION_MAX = 78.18
+TE_FUNNEL_DISCOUNT = 0.90
+
+
 def _v313_priced_list(priced, pos, seasons):
     """Apply the v3.13 priced-list transforms: Phase 1 (RB
     breakout stretch), Phase 6/G1 (RB age percentile),
@@ -4679,7 +4701,16 @@ def _v313_priced_list(priced, pos, seasons):
     points away from the rates that are supposed to
     corroborate it. A QB whose efficiency leg is absent
     keeps production whole - there is no corroboration
-    read to cap against."""
+    read to cap against.
+
+    v3.16 (TE philosophy lab, V3): at TE, when the priced
+    efficiency and priced competition both sit at or below
+    the TE_FUNNEL_GATE_* constants, the funnel legs'
+    (production, utilization, breakout) PRICED values are
+    discounted xTE_FUNNEL_DISCOUNT - the same corroboration
+    idiom as V-COH55, as a gate instead of a cap: the
+    funnel's triple voice is paid only when the rates and
+    the room corroborate it. Payload legs are unchanged."""
     out = []
     _sus = (_te_sustainment_credit(seasons)
             if pos == "TE" else 0.0)
@@ -4715,6 +4746,16 @@ def _v313_priced_list(priced, pos, seasons):
         if _eff is not None:
             out = [(n, w, min(v, _eff + 55.0)
                      if n == "production" else v)
+                   for (n, w, v) in out]
+    if pos == "TE":
+        _gate = {n: v for (n, w, v) in out}
+        _eff = _gate.get("efficiency")
+        _comp = _gate.get("competition")
+        if _eff is not None and _comp is not None \
+                and _eff <= TE_FUNNEL_GATE_EFFICIENCY_MAX \
+                and _comp <= TE_FUNNEL_GATE_COMPETITION_MAX:
+            out = [(n, w, v * TE_FUNNEL_DISCOUNT
+                     if n in TE_FUNNEL_LEGS else v)
                    for (n, w, v) in out]
     return out
 
