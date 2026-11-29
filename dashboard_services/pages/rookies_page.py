@@ -1028,7 +1028,7 @@ def build_prospects_body(is_admin: bool = False) -> str:
     var lit = conf === 'High' ? 3 : conf === 'Medium' ? 2 : conf === 'Low' ? 1 : 0;
     var html = '<div class="rc-arch-main">' +
       '<div class="rc-arch-label">Projected Role</div>' +
-      '<div class="rc-arch-row"><h3 class="rc-arch-title">' + rkEsc(title) + '</h3>' +
+      '<div class="rc-arch-row"><h3 class="rc-arch-title' + (chip ? '' : ' rc-arch-title-solo') + '">' + rkEsc(title) + '</h3>' +
       (chip ? '<span class="rc-arch-tag">' + rkEsc(chip) + '</span>' : '') + '</div>' +
       '</div>' +
       (chips.length
@@ -1644,6 +1644,10 @@ def build_prospects_body(is_admin: bool = False) -> str:
             '<div class="rc-grade-conf" id="rkRcConf" style="display:none"></div>' +
             '<div id="rkRcGradeBreakdown"></div>' +
           '</section>' +
+          '<section class="rc-section rc-sec-notes" id="rkRcNotesSection">' +
+            '<div class="rc-sec-head"><h3>Scouting Notes</h3></div>' +
+            '<ul class="rc-notes" id="rkRcNotes"></ul>' +
+          '</section>' +
           '<section class="rc-section rc-sec-prod">' +
             '<div class="rc-sec-head"><h3>Production by Year</h3>' +
               '<span class="rc-trend" id="rkRcTrend" style="display:none"></span></div>' +
@@ -1659,10 +1663,6 @@ def build_prospects_body(is_admin: bool = False) -> str:
             '<div class="rc-metric-head"><span>Metric</span><span class="r">Value</span>' +
               '<span></span><span class="r">Percentile</span></div>' +
             '<div id="rkRcMetrics">' + rkLoadingHtml() + '</div>' +
-          '</section>' +
-          '<section class="rc-section rc-sec-notes" id="rkRcNotesSection">' +
-            '<div class="rc-sec-head"><h3>Scouting Notes</h3></div>' +
-            '<ul class="rc-notes" id="rkRcNotes"></ul>' +
           '</section>' +
         '</div>' +
       '</div>' +
