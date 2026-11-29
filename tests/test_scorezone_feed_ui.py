@@ -537,7 +537,7 @@ def test_field_board_is_scorezone_only_and_falls_back_to_the_bar():
     # surfaces pass it (the ScoreZone page board and the modal's ScoreZone
     # tab); a plain { modal:true } render keeps the current drive bar.
     assert "window._rzDeriveDrive = function(game, fp, plays)" in app_js
-    assert "window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim)" in app_js
+    assert "window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra)" in app_js
     assert "if(fp&&options.fieldBoard){" in app_js
     assert "window._rzRenderGameBoard(game, { modal:true, fieldBoard: true, pbpPlays: (state.pbp_by_game || {})[info.game_id] || [] })" in app_js
     # Pass/run cue: pass plays render a hollow dot, in both field-board
@@ -579,23 +579,19 @@ def test_field_board_is_scorezone_only_and_falls_back_to_the_bar():
     # Mock-exact geometry (2026-11-26): stage 230px tall, plane inset
     # 6% / top 38px / bottom 18px, posts at the mock's size and anchor,
     # dark bands and the dark selected-pill treatment in the mock's
-    # literal colours, and the solid ezDark end-zone tint in both
-    # renderers (no alpha tint over the bands in dark mode).
+    # literal colours. End zones (2026-11-29 mock): each team's solid
+    # primary colour in both renderers and both themes; the 2026-11-26
+    # ezDark tint and the GB literal are gone.
     assert "height: 230px" in stage_rule
     assert "left: 6%" in DASHBOARD_CSS and "top: 38px" in DASHBOARD_CSS
     assert "width: 38.4px; height: 72px" in DASHBOARD_CSS
     assert "left: calc(6% - 22px)" in DASHBOARD_CSS
     assert "#1c3049" in DASHBOARD_CSS and "#16273c" in DASHBOARD_CSS
     assert "#1d3a5f" in DASHBOARD_CSS and "#5b93e6" in DASHBOARD_CSS
-    assert "ezDark" in app_js and "ezDark" in SCOREZONE_JS
-    # GB's dark end zone is the mock's hand-set literal #1e3527 in both
-    # renderers: the ezDark formula cannot reach it from this palette's
-    # grey-teal GB primary #203731 (it lands at #1e2a26, barely green),
-    # so GB carries the literal, the same method the mock itself uses.
-    assert "ezLiteral = { GB: '#1e3527' }" in app_js
-    assert "ezLiteral = { GB: '#1e3527' }" in SCOREZONE_JS
-    assert "ezTint(away" in app_js and "ezTint(away" in SCOREZONE_JS
-    assert "ezTint(home" in app_js and "ezTint(home" in SCOREZONE_JS
+    for js in (app_js, SCOREZONE_JS):
+        assert "ezDark" not in js and "ezLiteral" not in js and "ezTint(" not in js
+        assert "ezColor(away)" in js and "ezColor(home)" in js
+        assert "ezInk(away)" in js and "ezInk(home)" in js
     assert ".rz-fb-post {" in DASHBOARD_CSS and ".rz-fb-arcdot {" in DASHBOARD_CSS
     assert "rz-fb-post-l" in app_js and "rz-fb-post-l" in SCOREZONE_JS
     # Profile posts (Kaedon, 2026-11-27, from his ESPN screenshot;
@@ -633,18 +629,16 @@ def test_field_board_is_scorezone_only_and_falls_back_to_the_bar():
     assert 'fill="#5d6773"' in app_js and 'fill="#5d6773"' in SCOREZONE_JS
     post_rule = DASHBOARD_CSS.split(".rz-fb-post {", 1)[1].split("}", 1)[0]
     assert "drop-shadow" not in post_rule
-    # Field slab (Kaedon, 2026-11-27, ESPN's field thickness): a
-    # plane-sized layer behind the field, same box and rotateX,
-    # shifted down in plane space so its rim reads as the field's
-    # dark side face along the near and side edges. Both renderers
-    # emit it, the CSS carries the geometry at both breakpoints,
-    # and the dark edge tone is pinned.
+    # Field shadow (2026-11-29, replaces the 2026-11-27 slab edge): the
+    # same plane-sized layer behind the field, now a soft blurred shadow
+    # dropped in plane space. Both renderers emit it, the CSS carries the
+    # geometry at both breakpoints, and the dark shadow tone is pinned.
     assert "rz-fb-slab" in app_js and "rz-fb-slab" in SCOREZONE_JS
     slab_rule = DASHBOARD_CSS.split(".rz-fb-slab {", 1)[1].split("}", 1)[0]
-    assert "rotateX(49deg) translateY(10px) scale(1.02)" in slab_rule
+    assert "rotateX(49deg) translateY(16px) scale(.97)" in slab_rule and "filter: blur(9px)" in slab_rule
     assert "left: 6%" in slab_rule and "top: 38px" in slab_rule and "bottom: 18px" in slab_rule
     assert ".rz-fb-slab { left: 10%; right: 10%; top: 32px; bottom: 14px; }" in DASHBOARD_CSS
-    assert ":root[data-theme=\"dark\"] .rz-fb-slab { background: #0e1926; }" in DASHBOARD_CSS
+    assert ":root[data-theme=\"dark\"] .rz-fb-slab { background: rgba(0, 0, 0, .72); }" in DASHBOARD_CSS
     assert "rz-fb-arcdot" in app_js and "rz-fb-arcdot" in SCOREZONE_JS
     # EZ label facing (mock scheme): the left label reads bottom-to-top
     # (vertical-rl rotated 180deg), the right reads top-to-bottom; both
@@ -744,7 +738,7 @@ console.log(JSON.stringify({{drive: drive, neg: neg, sack: sack, mixed: mixed, n
     out = json.loads(subprocess.check_output(["node", "-e", script], text=True))
     # The approved mock drive: start CAR 12, +8, +12, +4 to CAR 36.
     assert out["drive"] == {"count": 3, "points": [20, 32, 36], "kinds": ["run", "pass", "run"],
-                            "firstSeq": 3, "lastSeq": 5, "td": False,
+                            "incs": [False, False, False], "firstSeq": 3, "lastSeq": 5, "td": False,
                             "startAbs": 12, "startLabel": "CAR 12", "net": 24, "chip": "+4 run"}
     # Negative plays backtrack: the -3 dot lands behind the +12 dot.
     assert out["neg"]["points"] == [20, 32, 29, 36] and out["neg"]["net"] == 24
@@ -764,7 +758,8 @@ console.log(JSON.stringify({{drive: drive, neg: neg, sack: sack, mixed: mixed, n
     assert fb.count("rz-fb-dot is-pass") == 1
     # Trapezoid redesign: one post behind each end zone, the pass segment
     # lifted as a dotted arc (runs keep their ground segments, so exactly
-    # two rz-fb-seg spans), and no 40s left on the yard scale.
+    # two rz-fb-seg spans), and the yard numbers painted every ten
+    # (2026-11-29 mock: 10 20 30 40 50 40 30 20 10).
     assert fb.count("rz-fb-post-l") == 1 and fb.count("rz-fb-post-r") == 1
     # Field slab: exactly one slab layer, emitted before the field plane.
     assert fb.count("rz-fb-slab") == 1
@@ -780,7 +775,7 @@ console.log(JSON.stringify({{drive: drive, neg: neg, sack: sack, mixed: mixed, n
     assert "top:calc(50% - " in fb
     assert 'class="rz-fb-air" style="--rz-fb-color:' in fb
     assert fb.count('class="rz-fb-seg"') == 2
-    assert ">40<" not in fb
+    assert fb.count('class="rz-fb-num"') == 9 and fb.count(">40<") == 2
     assert "LIVE DRIVE" in fb and "3 plays" in fb and "24 yds" in fb
     assert "started CAR 12" in fb and "+4 run" in fb and ">CAR 36<" in fb
     # The field-board centre line is down & distance only; the flag owns the spot.
