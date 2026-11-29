@@ -12,6 +12,17 @@ Kaedon's 2026-11-24 decision). Push goes through the existing account
 broadcast in utils.push_notifications; email through utils.email to the
 account's own address.
 
+Every message names its league (the stored user_leagues display name):
+an account can run Autopilot on several leagues, and a notification
+that does not say which league moved is useless. Copy frames (Kaedon's
+2026-11-29 direction): push titles are "Autopilot · <League Name>";
+execution emails are "Autopilot set your lineup · <League Name>" and
+open "Autopilot set your lineup in <League Name> for Week <n>.";
+Approve-waiting emails are "Autopilot moves waiting · <League Name>".
+The per-move detail lines are unchanged and follow the lead line.
+When the name cannot be resolved the frames drop the league name
+rather than blocking the notification.
+
 Nothing in here may fail an execution: every send is wrapped, failures
 are logged, and the functions return a small report instead of raising.
 """
@@ -47,6 +58,50 @@ def _group_label(plan: Dict[str, Any], index: int) -> str:
     return "Lineup move"
 
 
+def _league_name(account_id, platform, league_id) -> str:
+    """The stored display name for this league, or "" when unknown.
+
+    Reads the user_leagues record via accounts.get_saved_league_name
+    (no provider fetch). Never raises: a missing name must not block
+    or fail a notification.
+    """
+    try:
+        from dashboard_services.accounts import get_saved_league_name
+
+        return str(
+            get_saved_league_name(account_id, platform, league_id) or ""
+        ).strip()
+    except Exception:
+        logger.debug("autopilot notify: league name lookup failed", exc_info=True)
+        return ""
+
+
+def _push_title(league_name: str) -> str:
+    """Push title: 'Autopilot · <League Name>' (bare 'Autopilot' fallback)."""
+    return f"Autopilot · {league_name}" if league_name else "Autopilot"
+
+
+def _moves_word(count: int) -> str:
+    return "move" if count == 1 else "moves"
+
+
+def _week(plan: Dict[str, Any]) -> Optional[int]:
+    """The plan's scoring period, which for ESPN is the NFL week."""
+    try:
+        week = int((plan or {}).get("scoring_period"))
+    except (TypeError, ValueError):
+        return None
+    return week if week > 0 else None
+
+
+def _swap_delta(plan: Dict[str, Any], index) -> Optional[float]:
+    swaps = (plan or {}).get("swaps") or []
+    if index is None or index >= len(swaps):
+        return None
+    delta = swaps[index].get("delta")
+    return float(delta) if isinstance(delta, (int, float)) else None
+
+
 def _account_email(account_id) -> Optional[str]:
     try:
         from dashboard_services.db import get_conn
@@ -62,17 +117,24 @@ def _account_email(account_id) -> Optional[str]:
     return None
 
 
-def _send(account_id, platform, league_id, season, settings, title, lines) -> Dict[str, Any]:
-    """Dispatch one notification over the enabled channels. Never raises."""
+def _send(account_id, platform, league_id, season, settings,
+          push_title, push_lines, email_subject, email_opener,
+          email_lines) -> Dict[str, Any]:
+    """Dispatch one notification over the enabled channels. Never raises.
+
+    Push and email carry different frames (see module docstring): the
+    push gets its own title and lead line; the email gets its own
+    subject and an opening sentence, then the shared detail lines and
+    the standing Autopilot-page call to action.
+    """
     report = {"push": False, "email": False}
-    body_text = "\n".join(lines)
     url = _page_url(platform, season, league_id)
     if settings.get("notify_push", True):
         try:
             from utils.push_notifications import _broadcast_account
 
             sent = _broadcast_account(
-                str(account_id), title, body_text, url,
+                str(account_id), push_title, "\n".join(push_lines), url,
                 tag="autopilot", league_id=str(league_id),
                 platform=str(platform),
             )
@@ -86,16 +148,23 @@ def _send(account_id, platform, league_id, season, settings, title, lines) -> Di
                 from utils.email import send_email
 
                 items = "".join(
-                    f"<li>{html.escape(line)}</li>" for line in lines
+                    f"<li>{html.escape(line)}</li>" for line in email_lines
                 )
+                opener_html = (
+                    f"<p>{html.escape(email_opener)}</p>" if email_opener else ""
+                )
+                text_parts = [email_subject]
+                if email_opener:
+                    text_parts.append(email_opener)
+                text_parts.append("\n".join(email_lines))
                 result = send_email(
                     email,
-                    title,
-                    f"<p><strong>{html.escape(title)}</strong></p>"
+                    email_subject,
+                    f"{opener_html}"
                     f"<ul>{items}</ul>"
                     f"<p>Details and the full audit log are on your "
                     f"Autopilot page.</p>",
-                    text=f"{title}\n\n{body_text}",
+                    text="\n\n".join(text_parts),
                     tags=["autopilot"],
                 )
                 report["email"] = bool(getattr(result, "ok", False))
@@ -144,11 +213,52 @@ def notify_execution(account_id, platform, league_id, season,
                 "The write was accepted but verification failed, so this "
                 "league's Autopilot is paused. Check the Autopilot page."
             )
-        if executed or applied:
-            title = "Autopilot: lineup updated"
+        league_name = _league_name(account_id, platform, league_id)
+        week = _week(plan)
+        week_clause = f" for Week {week}" if week else ""
+        made = executed + applied
+        if made:
+            deltas = [
+                d for d in (_swap_delta(plan, g.get("index")) for g in made)
+                if d is not None
+            ]
+            delta_clause = f", {sum(deltas):+.1f} pts projected" if deltas else ""
+            if failed:
+                lead = (
+                    f"Lineup updated{week_clause}: "
+                    f"{len(made)} {_moves_word(len(made))} made{delta_clause}; "
+                    f"{len(failed)} {_moves_word(len(failed))} "
+                    f"need{'s' if len(failed) == 1 else ''} your attention."
+                )
+            else:
+                verified = " Verified on ESPN." if executed else ""
+                lead = (
+                    f"Lineup set{week_clause}: "
+                    f"{len(made)} {_moves_word(len(made))}{delta_clause}."
+                    f"{verified}"
+                )
+            push_lines = [lead] + lines
+            subject = (
+                f"Autopilot set your lineup · {league_name}"
+                if league_name else "Autopilot set your lineup"
+            )
+            in_clause = f" in {league_name}" if league_name else ""
+            opener = f"Autopilot set your lineup{in_clause}{week_clause}."
         else:
-            title = "Autopilot: a move needs your attention"
-        report = _send(account_id, platform, league_id, season, settings, title, lines)
+            push_lines = ["A move needs your attention."] + lines
+            subject = (
+                f"Autopilot needs your attention · {league_name}"
+                if league_name else "Autopilot needs your attention"
+            )
+            opener = (
+                f"Autopilot hit a problem in {league_name}."
+                if league_name
+                else "Autopilot hit a problem during a lineup run."
+            )
+        report = _send(
+            account_id, platform, league_id, season, settings,
+            _push_title(league_name), push_lines, subject, opener, lines,
+        )
         report["sent"] = True
         return report
     except Exception:
@@ -170,11 +280,26 @@ def notify_plan_waiting(account_id, platform, league_id, season,
             else _group_label(plan, i)
             for i, g in enumerate(swaps)
         ]
-        title = (
-            f"Autopilot: {len(swaps)} lineup move"
-            f"{'s' if len(swaps) != 1 else ''} waiting for your approval"
+        league_name = _league_name(account_id, platform, league_id)
+        count = len(swaps)
+        word = _moves_word(count)
+        lead = (
+            f"{count} lineup {word} "
+            f"{'is' if count == 1 else 'are'} ready for your approval."
         )
-        report = _send(account_id, platform, league_id, season, settings, title, lines)
+        subject = (
+            f"Autopilot moves waiting · {league_name}"
+            if league_name else "Autopilot moves waiting"
+        )
+        opener = (
+            f"Autopilot has {count} lineup {word} ready in {league_name}."
+            if league_name
+            else f"Autopilot has {count} lineup {word} ready for your approval."
+        )
+        report = _send(
+            account_id, platform, league_id, season, settings,
+            _push_title(league_name), [lead] + lines, subject, opener, lines,
+        )
         report["sent"] = True
         return report
     except Exception:
