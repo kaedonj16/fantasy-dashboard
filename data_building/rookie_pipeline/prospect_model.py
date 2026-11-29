@@ -6140,9 +6140,56 @@ def _build_reasons(
     prod, util, eff, age_sc, break_sc, ath_sc, comp_sc,
     env_sc, dur_sc, loaded_adj=None, depth_adj=None
 ) -> str:
-    """Build the scouting-notes bullet string (key_reasons), v2.
+    """Build the scouting-notes bullet string (key_reasons), v4.
 
-    Notes-only: this text never feeds any score. v2 changes (2026-11-27):
+    Notes-only: this text never feeds any score.
+
+    v4 changes (2026-11-29): claims, not labels. Kaedon approved the
+    v3 evidence but called the output bland - every note was a stat
+    label with a number slotted in ("Elite production: 135 receiving
+    yards/game"). v4 notes are claims about the player with the
+    numbers as proof, in a scout's order:
+    - a PORTRAIT line first when the file supports one: size + role
+      (perimeter X vs slot, inline vs move TE, bellcow RB, dual-threat
+      or volume-passer QB) + the headline claim (his share of the
+      team's production, or his volume, or volume and efficiency
+      together);
+    - STORY lines next: his trajectory across seasons (the dominator
+      or per-game arc, cited as a sequence), a combined
+      volume-and-efficiency claim instead of two separate leg notes,
+      a scoring claim, and an early-production line when he produced
+      big in his first college season at a young age;
+    - then the remaining strengths, context, and flags, all in the
+      same claim voice - no "Elite production:" / "High efficiency:" /
+      "Age concern:" style headers anywhere; a flag opens with its
+      plain claim ("Older than typical for the position at 24.1").
+    Competition is a short standalone claim ("All of it against Big
+    Ten competition"), never a score. Everything v3 established
+    still binds: no leg score in any text, no evaluation estimates,
+    no invented data (no drops, no speed without a measured field),
+    the targets-validity guard, the efficiency volume gates, and the
+    circumstance logic for suppressed production - the same firing
+    conditions throughout, new wording. A player whose data earns
+    none of the story lines still gets correct, plain notes; the
+    portrait is never forced when size/role data is absent.
+
+    v3 changes (2026-11-29): notes carry evidence, never leg scores.
+    Kaedon's verdict on v2 was that the notes repeated the component
+    scores the Grade Breakdown already shows - pointless duplication,
+    and they read like model output instead of scouting notes. So no
+    leg score (production / efficiency / breakout / competition) is
+    interpolated into any note text; priorities may still use them.
+    Every note is trait-first, a statement about the player anchored
+    on one hard number or concrete fact from his own data (per-game
+    stat, per-touch rate, dominator, age, conference). The efficiency
+    note now cites the position's per-touch rate instead of the leg
+    score, the breakout note cites the breakout season's dominator
+    and his age that season when derivable, competition names only
+    the conference, and a size note covers the "big perimeter target"
+    read for WR/TE when measurables are stored. Never invent data:
+    there is no drops data in the pipeline, so no note cites drops.
+
+    v2 changes (2026-11-27):
 
     - Candidates are collected with a distinctiveness priority (how far
       the underlying leg score or raw metric sits from the neutral band),
@@ -6183,18 +6230,302 @@ def _build_reasons(
 
     ls    = _latest_season(seasons) or {}
     age   = prospect.get("age")
+    if age is not None:
+        # DB-loaded prospect dicts carry age as Decimal; the breakout
+        # evidence below does arithmetic on it.
+        try:
+            age = float(age)
+        except (TypeError, ValueError):
+            age = None
     gp    = max(_safe(ls.get("games_played"), 12), 1)
     raw_gp = ls.get("games_played")
 
+    # ── Shared facts ─────────────────────────────────────────────────────────
     def _stat_line():
         if pos in ("WR", "TE"):
-            return f"{_safe(ls.get('receiving_yards')) / gp:.0f} receiving yards/game"
+            return f"{_safe(ls.get('receiving_yards')) / gp:.0f} receiving yards a game"
         if pos == "RB":
             tot = _safe(ls.get("rush_yards")) + _safe(ls.get("receiving_yards"))
-            return f"{tot / gp:.0f} scrimmage yards/game"
+            return f"{tot / gp:.0f} scrimmage yards a game"
         if pos == "QB":
-            return f"{_safe(ls.get('pass_yards')) / gp:.0f} passing yards/game"
+            return f"{_safe(ls.get('pass_yards')) / gp:.0f} passing yards a game"
         return ""
+
+    stat = _stat_line()
+    dom = _safe(ls.get("dominator_rating"))
+
+    # Efficiency evidence: the position's per-touch rate from the
+    # latest season's raw fields. Minimum-volume gates keep a tiny
+    # sample from printing a loud rate; below them there is no
+    # per-touch evidence at all (no evidence, no claim).
+    def _per_touch():
+        if pos in ("WR", "TE"):
+            rec = _safe(ls.get("receptions"))
+            if rec >= 20:
+                return (f"{_safe(ls.get('receiving_yards')) / rec:.1f} "
+                        f"yards per catch")
+        elif pos == "RB":
+            att = _safe(ls.get("rush_attempts"))
+            if att >= 50:
+                return (f"{_safe(ls.get('rush_yards')) / att:.1f} "
+                        f"yards per carry")
+        elif pos == "QB":
+            att = _safe(ls.get("pass_attempts"))
+            if att >= 100:
+                return (f"{_safe(ls.get('pass_yards')) / att:.1f} "
+                        f"yards per attempt")
+        return ""
+
+    pt = _per_touch()
+
+    # Alignment role from the stored rates (PERCENT, 0-100). Only the
+    # extremes are labelled, honestly at both ends.
+    role_note = None  # "slot" | "perimeter" | "inline" | "move"
+    if pos == "WR":
+        _sr = ls.get("slot_rate")
+        if _sr is not None:
+            _sr = float(_sr)
+            if _sr >= 65:
+                role_note = "slot"
+            elif _sr <= 25:
+                role_note = "perimeter"
+    elif pos == "TE":
+        _ir = ls.get("inline_rate")
+        if _ir is not None:
+            _ir = float(_ir)
+            if _ir >= 60:
+                role_note = "inline"
+            elif _ir <= 35:
+                role_note = "move"
+
+    # Measurables (prospect row first, athleticism dict as fallback).
+    ath0 = prospect.get("athleticism", {}) or {}
+    h_in = prospect.get("height_inches") or ath0.get("height_inches")
+    w_lb = prospect.get("weight_lbs") or ath0.get("weight_lbs")
+    size_phrase = None
+    if h_in is not None and 60 <= _safe(h_in) < 90:
+        _ft, _inch = divmod(int(round(_safe(h_in))), 12)
+        size_phrase = f"{_ft}-{_inch}"
+        if w_lb:
+            size_phrase += f", {_safe(w_lb):.0f}"
+
+    school = prospect.get("school") or ls.get("team")
+    team_poss = f"{school}'s" if school else "his team's"
+    prod_noun = "receiving production" if pos in ("WR", "TE") else "production"
+
+    # Combined volume + efficiency: both legs strong and the
+    # per-touch evidence exists. One claim instead of two leg notes.
+    combined_ok = (prod is not None and prod >= 75
+                   and eff is not None and eff >= 75
+                   and bool(pt) and bool(stat))
+
+    def _td_clause():
+        games = int(_safe(raw_gp)) if raw_gp else int(gp)
+        if pos in ("WR", "TE"):
+            tds = _safe(ls.get("receiving_tds"))
+            if tds >= 8:
+                return f", with {tds:.0f} touchdowns in {games} games"
+        elif pos == "RB":
+            tds = (_safe(ls.get("rush_tds"))
+                   + _safe(ls.get("receiving_tds")))
+            if tds >= 10:
+                return f", with {tds:.0f} touchdowns in {games} games"
+        elif pos == "QB":
+            tds = _safe(ls.get("pass_tds"))
+            if tds >= 22:
+                return f", with {tds:.0f} passing touchdowns in {games} games"
+        return ""
+
+    # ── Trajectory across seasons ──────────────────────────────────────────
+    # The dominator arc when it moves meaningfully, else the per-game
+    # production arc. Seasons with fewer than 4 games are skipped:
+    # their rates are fragments, not a level.
+    def _series(field_fn):
+        pts = []
+        for s in sorted(seasons or [],
+                        key=lambda x: _safe(x.get("season"), 0)):
+            g = s.get("games_played")
+            if g is not None and _safe(g) < 4:
+                continue
+            v = field_fn(s)
+            if v is not None:
+                pts.append(v)
+        return pts
+
+    traj = None  # ("s"|"c", priority, text)
+    _dom_pts = _series(
+        lambda s: _safe(s.get("dominator_rating"))
+        if s.get("dominator_rating") is not None else None)
+    if len(_dom_pts) >= 2 and abs(_dom_pts[-1] - _dom_pts[0]) >= 0.08:
+        _first, _last = _dom_pts[0], _dom_pts[-1]
+        if _last > _first:
+            _mono = all(_dom_pts[i + 1] >= _dom_pts[i] - 1e-9
+                        for i in range(len(_dom_pts) - 1))
+            if _mono and len(_dom_pts) >= 3:
+                _seq_txt = " to ".join(f"{v:.0%}" for v in _dom_pts)
+                _nword = {3: "three", 4: "four", 5: "five"}.get(
+                    len(_dom_pts), str(len(_dom_pts)))
+                traj = ("s", 84,
+                        f"Has leveled up every year in college: "
+                        f"dominator climbed from {_seq_txt} across "
+                        f"his {_nword} seasons")
+            else:
+                traj = ("s", 84,
+                        f"His share of the offense keeps growing: "
+                        f"dominator up from {_first:.0%} to {_last:.0%}")
+        else:
+            traj = ("c", 45,
+                    f"His share of the offense has shrunk: dominator "
+                    f"down from {_first:.0%} to {_last:.0%}")
+    if traj is None:
+        _unit = {"WR": "receiving yards", "TE": "receiving yards",
+                 "RB": "scrimmage yards", "QB": "passing yards"}.get(pos)
+
+        def _rate(s):
+            g = _safe(s.get("games_played"))
+            if g < 4:
+                return None
+            if pos in ("WR", "TE"):
+                return _safe(s.get("receiving_yards")) / g
+            if pos == "RB":
+                return (_safe(s.get("rush_yards"))
+                        + _safe(s.get("receiving_yards"))) / g
+            if pos == "QB":
+                return _safe(s.get("pass_yards")) / g
+            return None
+
+        _rates = _series(_rate)
+        if (len(_rates) >= 2 and _rates[0] > 0
+                and _rates[-1] >= _rates[0] * 1.25):
+            _mono = all(_rates[i + 1] >= _rates[i] - 1e-9
+                        for i in range(len(_rates) - 1))
+            if _mono and len(_rates) >= 3:
+                traj = ("s", 78,
+                        f"His production climbed every season: from "
+                        f"{_rates[0]:.0f} to {_rates[-1]:.0f} {_unit} "
+                        f"a game")
+            else:
+                traj = ("s", 78,
+                        f"His per-game production is up from "
+                        f"{_rates[0]:.0f} to {_rates[-1]:.0f} {_unit} "
+                        f"a game")
+
+    # ── Early production ─────────────────────────────────────────────────────
+    # A big first college season at a young age, on a profile whose
+    # breakout leg is already strong. Needs a later season to be a
+    # "start", and a known young age to claim "early".
+    early = None
+    if (break_sc is not None and break_sc >= 75 and seasons and age
+            is not None
+            and len({_safe(s.get("season"), 0) for s in seasons}) >= 2):
+        _ordered = sorted(seasons,
+                          key=lambda x: _safe(x.get("season"), 0))
+        _first_s = next(
+            (s for s in _ordered
+             if s.get("games_played") is None
+             or _safe(s.get("games_played")) >= 4),
+            None)
+        if _first_s is not None:
+            _fy = _safe(_first_s.get("season"), 0)
+            _ly = _safe(ls.get("season"), 0)
+            _age_then = age - (_ly - _fy) if _ly and _fy else None
+            if _age_then is not None and _age_then <= 21:
+                if pos in ("WR", "TE"):
+                    _yds = _safe(_first_s.get("receiving_yards"))
+                    _tds = _safe(_first_s.get("receiving_tds"))
+                    _need = 700
+                elif pos == "RB":
+                    _yds = (_safe(_first_s.get("rush_yards"))
+                            + _safe(_first_s.get("receiving_yards")))
+                    _tds = (_safe(_first_s.get("rush_tds"))
+                            + _safe(_first_s.get("receiving_tds")))
+                    _need = 900
+                elif pos == "QB":
+                    _yds = _safe(_first_s.get("pass_yards"))
+                    _tds = _safe(_first_s.get("pass_tds"))
+                    _need = 2400
+                else:
+                    _yds, _tds, _need = 0, 0, 0
+                if _need and _yds >= _need:
+                    _tail = ""
+                    _fgp = _safe(_first_s.get("games_played"))
+                    if _fgp >= 1:
+                        if pos in ("WR", "TE"):
+                            _l_num = _safe(ls.get("receiving_yards"))
+                            _f_rate = _yds / _fgp
+                        elif pos == "RB":
+                            _l_num = (_safe(ls.get("rush_yards"))
+                                      + _safe(ls.get("receiving_yards")))
+                            _f_rate = _yds / _fgp
+                        else:
+                            _l_num = _safe(ls.get("pass_yards"))
+                            _f_rate = _yds / _fgp
+                        if _l_num / gp >= _f_rate:
+                            _tail = " and never slowed down"
+                    early = (f"Started early{_tail}: {_yds:,.0f} yards "
+                             f"and {_tds:.0f} touchdowns in his first "
+                             f"college season, at {_age_then:.0f}")
+
+    # ── Portrait ─────────────────────────────────────────────────────────────
+    # Size + role + the headline claim, first in the list. The
+    # headline is his team share when it is dominant, else volume and
+    # efficiency together, else volume alone. Whichever claim the
+    # portrait carries, the standalone note for it does not repeat.
+    portrait = None
+    portrait_used = set()  # "dom" | "combined" | "prod" | "role" | ...
+    _dom_thresh = {"WR": 0.35, "RB": 0.35, "TE": 0.20}.get(pos)
+    _headline = None  # (kind, clause)
+    if _dom_thresh is not None and dom >= _dom_thresh:
+        _headline = ("dom",
+                     f"and the offense runs through him: {dom:.0%} "
+                     f"of {team_poss} {prod_noun} this season")
+    elif combined_ok:
+        _headline = ("combined", f"{stat} on {pt} this season")
+    elif prod is not None and prod >= 75 and stat:
+        _headline = ("prod", f"producing {stat} this season")
+
+    _role_phrase = None
+    if size_phrase:
+        if pos == "WR":
+            if role_note == "perimeter":
+                _role_phrase = "True X"
+            elif role_note == "slot":
+                _role_phrase = "Primary slot"
+            elif _safe(h_in) >= 74:
+                _role_phrase = "Big target"
+        elif pos == "TE":
+            if role_note == "inline":
+                _role_phrase = "In-line TE"
+            elif role_note == "move":
+                _role_phrase = "Move TE"
+            elif _safe(h_in) >= 74:
+                _role_phrase = "Big tight end"
+        elif pos == "RB":
+            if util is not None and util >= 70:
+                _role_phrase = "Bellcow"
+        elif pos == "QB":
+            if _safe(ls.get("rush_yards")) >= 200:
+                _role_phrase = "Dual-threat"
+            elif _safe(ls.get("pass_attempts")) / gp >= 38:
+                _role_phrase = "Volume passer"
+    if _role_phrase and _headline:
+        _kind, _clause = _headline
+        if _kind == "combined":
+            portrait = f"{_role_phrase} at {size_phrase}: {_clause}"
+        elif (pos == "QB" and _role_phrase == "Dual-threat"
+              and _kind == "prod"):
+            portrait = (f"{_role_phrase} at {size_phrase}, {_clause} "
+                        f"plus {_safe(ls.get('rush_yards')):.0f} "
+                        f"rushing yards")
+            portrait_used.add("rush")
+        else:
+            portrait = f"{_role_phrase} at {size_phrase}, {_clause}"
+        portrait_used.add(_kind)
+        portrait_used.add("role")
+        if pos == "RB":
+            portrait_used.add("workhorse")
+        if pos == "QB" and _role_phrase == "Volume passer":
+            portrait_used.add("qbvol")
 
     # ── Circumstance signals for suppressed production ───────────────────
     depth_rank = ls.get("depth_rank")
@@ -6210,18 +6541,31 @@ def _build_reasons(
         (eff is not None and eff >= 75) or (ath_sc is not None and ath_sc >= 75)
     )
 
-    # ── Production ────────────────────────────────────────────────────────────
+    # ── Combined volume + efficiency, then production ──────────────────────
     # v3.8: a missing leg (None) earns no bullet - never describe
     # unmeasured production as limited production.
-    if prod is not None:
-        stat = _stat_line()
-        stat_txt = f": {stat}" if stat else ""
+    combined_fired = False
+    td_cited = False
+    if combined_ok and "combined" not in portrait_used:
+        _verb = ("Volume and efficiency at the same time"
+                 if pos == "QB"
+                 else "Volume and explosiveness at the same time")
+        _clause = _td_clause()
+        _add(strengths, 90, f"{_verb}: {stat} on {pt}{_clause}")
+        combined_fired = True
+        td_cited = bool(_clause)
+    if (prod is not None and not combined_fired
+            and "prod" not in portrait_used
+            and "combined" not in portrait_used):
         if prod >= 75:
             _add(strengths, 78 + (prod - 75) * 0.5,
-                 f"Elite production (production score {prod:.0f}){stat_txt}")
+                 f"Averaged {stat} - elite volume for the position"
+                 if stat else
+                 "Elite production volume for the position")
         elif prod >= 55:
             _add(strengths, 45 + (prod - 55) * 0.5,
-                 f"Solid production (production score {prod:.0f}){stat_txt}")
+                 f"Averaged {stat} - solid, bankable production"
+                 if stat else "Solid production volume for the position")
         elif crowded or short_season or elite_elsewhere:
             why = []
             if crowded:
@@ -6238,13 +6582,16 @@ def _build_reasons(
             if elite_elsewhere and not why:
                 why.append("efficiency and traits that carry the grade "
                            "past the raw totals")
+            _txt = f" ({stat})" if stat else ""
             _add(context, 62,
-                 f"Raw totals understate the profile (production score "
-                 f"{prod:.0f}{stat_txt}) - " + "; ".join(why))
+                 f"His raw totals understate him{_txt} - "
+                 + "; ".join(why))
         else:
             _add(flags, 40,
-                 f"Limited production volume (production score {prod:.0f})"
-                 f"{stat_txt} - may need time to develop")
+                 f"Just {stat} - limited production that may need "
+                 f"time to develop"
+                 if stat else
+                 "Limited production - may need time to develop")
 
     # ── Utilization ───────────────────────────────────────────────────────────
     if pos in ("WR", "TE"):
@@ -6265,37 +6612,38 @@ def _build_reasons(
             tpg = _safe(_tgt) / gp
             if util is not None and util >= 70:
                 _add(strengths, 60,
-                     f"Featured role: {tpg:.1f} targets/game, a clear "
-                     f"first read in the offense")
+                     f"The clear first read in his offense: "
+                     f"{tpg:.1f} targets a game")
             elif util is not None and util <= 35 and seasons and not crowded:
                 _add(flags, 30,
-                     f"Limited target volume ({tpg:.1f} targets/game) - "
-                     f"role player or committee share")
+                     f"Only {tpg:.1f} targets a game - a role player "
+                     f"or committee share, not a featured role")
     elif pos == "RB":
         carries = _safe(ls.get("rush_attempts")) / gp
         if util is not None and util >= 70:
-            _add(strengths, 60,
-                 f"Workhorse RB usage ({carries:.1f} carries/game)")
+            if "workhorse" not in portrait_used:
+                _add(strengths, 60,
+                     f"A workhorse load: {carries:.1f} carries a game")
         elif util is not None and util <= 35 and not crowded:
             _add(flags, 30,
-                 f"Limited rush volume ({carries:.1f} carries/game) - "
-                 f"situational role")
+                 f"Only {carries:.1f} carries a game - a situational "
+                 f"role, not a featured back")
     elif pos == "QB":
         att_pg = _safe(ls.get("pass_attempts")) / gp
-        if util is not None and util >= 70:
+        if util is not None and util >= 70 and "qbvol" not in portrait_used:
             _add(strengths, 50,
-                 f"High-volume passing attack ({att_pg:.0f} att/game)")
+                 f"Ran a high-volume passing attack: {att_pg:.0f} "
+                 f"attempts a game")
 
-    # ── Efficiency ────────────────────────────────────────────────────────────
-    if eff is not None:
-        if eff >= 75:
+    # ── Efficiency (standalone, when the combined claim did not fire) ──────
+    if eff is not None and not combined_fired \
+            and "combined" not in portrait_used:
+        if eff >= 75 and pt:
             _add(strengths, 66 + (eff - 75) * 0.6,
-                 f"High efficiency (efficiency score {eff:.0f}) - the "
-                 f"per-touch quality backs up the volume")
-        elif eff <= 35:
+                 f"{pt} - the per-touch quality backs up the volume")
+        elif eff <= 35 and pt:
             _add(flags, 48,
-                 f"Below-average efficiency (efficiency score {eff:.0f}) "
-                 f"- volume stats may overstate true impact")
+                 f"Just {pt} - the raw volume overstates his impact")
 
     # ── Advanced metrics ──────────────────────────────────────────────────────
     if pos in ("WR", "TE"):
@@ -6342,30 +6690,31 @@ def _build_reasons(
 
         # grades_offense bullets removed: was PFF-only, no free replacement.
 
-        # slot_rate / inline_rate are stored in PERCENT (0-100).
-        if pos == "WR":
-            sr = ls.get("slot_rate")
-            if sr is not None:
-                sr = float(sr)
-                if sr >= 65:
-                    _add(context, 55,
-                         f"{sr:.0f}% slot rate - primary slot receiver")
-                elif sr <= 25:
-                    _add(context, 58,
-                         f"Outside receiver: only {sr:.0f}% slot rate, "
-                         f"wins on the perimeter")
-
-        if pos == "TE":
-            ir = ls.get("inline_rate")
-            if ir is not None:
-                ir = float(ir)
-                if ir >= 60:
-                    _add(context, 50,
-                         f"{ir:.0f}% inline rate - traditional in-line TE")
-                elif ir <= 35:
-                    _add(context, 62,
-                         f"Move TE usage: only {ir:.0f}% inline, deployed "
-                         f"in space as a receiver")
+        # Alignment role note (suppressed when the portrait already
+        # carried the role). slot_rate / inline_rate are PERCENT.
+        if "role" not in portrait_used:
+            if pos == "WR":
+                sr = ls.get("slot_rate")
+                if sr is not None:
+                    sr = float(sr)
+                    if sr >= 65:
+                        _add(context, 55,
+                             f"{sr:.0f}% slot rate - primary slot receiver")
+                    elif sr <= 25:
+                        _add(context, 58,
+                             f"Outside receiver: only {sr:.0f}% slot rate, "
+                             f"wins on the perimeter")
+            if pos == "TE":
+                ir = ls.get("inline_rate")
+                if ir is not None:
+                    ir = float(ir)
+                    if ir >= 60:
+                        _add(context, 50,
+                             f"{ir:.0f}% inline rate - traditional in-line TE")
+                    elif ir <= 35:
+                        _add(context, 62,
+                             f"Move TE usage: only {ir:.0f}% inline, deployed "
+                             f"in space as a receiver")
 
     elif pos == "RB":
         # grades_offense bullets removed: was PFF-only, no free replacement.
@@ -6392,8 +6741,9 @@ def _build_reasons(
             share = rec_yds / scrimmage
             if rec >= 25 or share >= 0.18:
                 _add(strengths, min(80, 52 + share * 60),
-                     f"Real receiving role: {rec:.0f} catches for "
-                     f"{rec_yds:.0f} yards ({share:.0%} of scrimmage yards)")
+                     f"Caught {rec:.0f} passes for {rec_yds:.0f} yards "
+                     f"({share:.0%} of his scrimmage yards) - a real "
+                     f"receiving role")
 
     elif pos == "QB":
         # pff_passing_grade is now sourced from CFBD PPA; reword bullet accordingly.
@@ -6416,67 +6766,110 @@ def _build_reasons(
 
         # Rushing contribution: rush_yards / rush_tds are real season
         # fields for QBs in the pipeline.
-        rush_yds = _safe(ls.get("rush_yards"))
-        rush_tds = _safe(ls.get("rush_tds"))
-        if rush_yds >= 200:
-            td_txt = f" and {rush_tds:.0f} rushing TDs" if rush_tds >= 4 else ""
-            _add(strengths, 72 if rush_yds >= 350 else 48,
-                 f"Adds real rushing value: {rush_yds:.0f} rush yards "
-                 f"({rush_yds / gp:.0f}/game){td_txt}")
+        if "rush" not in portrait_used:
+            rush_yds = _safe(ls.get("rush_yards"))
+            rush_tds = _safe(ls.get("rush_tds"))
+            if rush_yds >= 200:
+                td_txt = f" and {rush_tds:.0f} rushing TDs" if rush_tds >= 4 else ""
+                _add(strengths, 72 if rush_yds >= 350 else 48,
+                     f"Adds real value as a runner: {rush_yds:.0f} "
+                     f"rush yards ({rush_yds / gp:.0f} a game){td_txt}")
 
-    # ── Dominator rating ──────────────────────────────────────────────────────
-    dom = _safe(ls.get("dominator_rating"))
-    if dom >= 0.35 and pos in ("WR", "RB"):
-        _add(strengths, 86,
-             f"Team dominator rating {dom:.0%} - commanded an outsized "
-             f"share of team production")
-    elif dom >= 0.28 and pos in ("WR", "RB"):
-        _add(strengths, 64,
-             f"Strong team dominator rating {dom:.0%} - a large share "
-             f"of the offense ran through him")
-    elif dom >= 0.20 and pos == "TE":
-        _add(strengths, 70,
-             f"Strong target share for a TE - {dom:.0%} team dominator")
+    # ── Dominator rating (standalone, when the portrait did not use it) ────
+    if "dom" not in portrait_used:
+        if dom >= 0.35 and pos in ("WR", "RB"):
+            _add(strengths, 86,
+                 f"The offense ran through him: {dom:.0%} of "
+                 f"{team_poss} {prod_noun}")
+        elif dom >= 0.28 and pos in ("WR", "RB"):
+            _add(strengths, 64,
+                 f"A large share of the offense ran through him: "
+                 f"{dom:.0%} of {team_poss} {prod_noun}")
+        elif dom >= 0.20 and pos == "TE":
+            _add(strengths, 70,
+                 f"A big receiving share for a tight end: {dom:.0%} "
+                 f"of {team_poss} receiving production")
 
-    # ── Red zone proxy ────────────────────────────────────────────────────────
-    if pos in ("WR", "TE"):
-        total_yds = _safe(ls.get("receiving_yards"))
-        total_tds = _safe(ls.get("receiving_tds"))
-        if total_yds >= 200:
-            rz_rate = total_tds / total_yds * 100
-            if rz_rate >= 7.0:
-                _add(strengths, 60,
-                     f"High TD rate ({rz_rate:.1f} TDs/100 yds) - "
-                     f"dangerous in red zone")
-    elif pos == "RB":
-        total_yds = _safe(ls.get("rush_yards")) + _safe(ls.get("receiving_yards"))
-        total_tds = _safe(ls.get("rush_tds"))   + _safe(ls.get("receiving_tds"))
-        if total_yds >= 300:
-            rz_rate = total_tds / total_yds * 100
-            if rz_rate >= 5.5:
-                _add(strengths, 60,
-                     f"High TD rate ({rz_rate:.1f} TDs/100 yds) - "
-                     f"goal-line threat")
+    # ── Scoring claim (when the combined claim did not already cite TDs) ───
+    if not td_cited:
+        if pos in ("WR", "TE"):
+            total_yds = _safe(ls.get("receiving_yards"))
+            total_tds = _safe(ls.get("receiving_tds"))
+            if total_yds >= 200:
+                rz_rate = total_tds / total_yds * 100
+                if rz_rate >= 7.0:
+                    _add(strengths, 60,
+                         f"A red-zone finisher: {rz_rate:.1f} "
+                         f"touchdowns per 100 yards")
+        elif pos == "RB":
+            total_yds = _safe(ls.get("rush_yards")) + _safe(ls.get("receiving_yards"))
+            total_tds = _safe(ls.get("rush_tds"))   + _safe(ls.get("receiving_tds"))
+            if total_yds >= 300:
+                rz_rate = total_tds / total_yds * 100
+                if rz_rate >= 5.5:
+                    _add(strengths, 60,
+                         f"A goal-line finisher: {rz_rate:.1f} "
+                         f"touchdowns per 100 yards")
 
-    # ── Age / adjusted breakout age ───────────────────────────────────────────
-    if age_sc is not None and age_sc >= 80:
-        age_txt = f" ({age:.1f} yrs)" if age is not None else ""
-        _add(strengths, 76,
-             f"Exceptional age-adjusted production - elite output very "
-             f"young{age_txt}")
+    # ── Trajectory + early production (story lines) ──────────────────────────
+    if traj is not None:
+        _bucket, _prio, _txt = traj
+        _add(strengths if _bucket == "s" else context, _prio, _txt)
+    if early is not None:
+        _add(strengths, 80, early)
+
+    # ── Age ───────────────────────────────────────────────────────────────────
+    # The plain age strength yields to the early-production line,
+    # which already makes the youth claim with his first-season line.
+    if age_sc is not None and age_sc >= 80 and early is None:
+        if age is not None:
+            _add(strengths, 76,
+                 f"Elite output at just {age:.1f} years old - young "
+                 f"for this level of production")
+        else:
+            _add(strengths, 76, "Elite production at a young age")
     elif age_sc is not None and age_sc < 40 and age is not None:
         _add(flags, 44,
-             f"Age concern: {age:.1f} yrs is older than typical for "
-             f"this position")
+             f"Older than typical for the position at {age:.1f}")
 
-    if break_sc is not None and break_sc >= 75:
-        _add(strengths, 72,
-             f"Clear breakout trajectory (breakout score {break_sc:.0f}) "
-             f"- early-career dominance at a young age")
-    elif break_sc is not None and break_sc >= 60:
-        _add(strengths, 48,
-             f"Solid breakout profile (breakout score {break_sc:.0f}) - "
-             f"consistent improvement season-over-season")
+    # ── Breakout (when no story line already told it) ────────────────────────
+    # Grounded in the breakout season itself: the earliest season he
+    # commanded a real share of his team's production (dominator
+    # >= 0.30 WR/RB, >= 0.20 TE), citing that share and his age that
+    # season when both are derivable.
+    def _breakout_evidence():
+        thresh = {"WR": 0.30, "RB": 0.30, "TE": 0.20}.get(pos)
+        if thresh is None or not seasons:
+            return ""
+        cands = [s for s in seasons
+                 if s.get("dominator_rating") is not None
+                 and _safe(s.get("dominator_rating")) >= thresh]
+        if not cands:
+            return ""
+        bs = min(cands, key=lambda s: _safe(s.get("season"), 0))
+        dom_b = _safe(bs.get("dominator_rating"))
+        txt = (f"His breakout came early: {dom_b:.0%} of his team's "
+               f"production")
+        latest_year = _safe(ls.get("season"), 0)
+        bs_year = _safe(bs.get("season"), 0)
+        if age is not None and latest_year and bs_year:
+            txt += f" at age {age - (latest_year - bs_year):.0f}"
+        return txt
+
+    if traj is None and early is None:
+        if break_sc is not None and break_sc >= 75:
+            _add(strengths, 72,
+                 _breakout_evidence()
+                 or "His breakout came early - dominance at a young age")
+        elif break_sc is not None and break_sc >= 60:
+            _arc = len({_safe(s.get("season"), 0)
+                        for s in seasons}) >= 2
+            _add(strengths, 48,
+                 _breakout_evidence()
+                 or ("Improved season over season as his role grew"
+                     if _arc else
+                     "Showed a breakout-level profile in his latest "
+                     "season"))
 
     # ── Athleticism ───────────────────────────────────────────────────────────
     ath      = prospect.get("athleticism", {}) or {}
@@ -6494,34 +6887,50 @@ def _build_reasons(
         ath_msgs.append(f"{_safe(tc):.2f}s 3-cone (elite agility)")
     if ath_msgs:
         _add(strengths, ath_prio,
-             f"Elite athleticism: {', '.join(ath_msgs)}")
+             f"An elite athlete by the testing: {', '.join(ath_msgs)}")
     elif ath_sc is not None and ath_sc <= 35 and ath:
         _add(flags, 45,
              "Below-average athleticism profile - will need to win on "
              "scheme/technique")
 
-    # ── Competition (extremes only, with the score and conference) ───────────
+    # ── Size (standalone, when the portrait did not fire) ────────────────────
+    # A big perimeter body, stated as measurables only. A primary
+    # slot receiver or a traditional in-line TE is not also sold as
+    # a perimeter target.
+    if portrait is None and pos in ("WR", "TE") \
+            and role_note not in ("slot", "inline"):
+        h_val = _safe(h_in) if h_in is not None else 0
+        if 74 <= h_val < 90:
+            ft, inch = divmod(int(round(h_val)), 12)
+            if pos == "WR":
+                size_txt = f"Has a big perimeter frame at {ft}-{inch}"
+            else:
+                size_txt = f"A big target at {ft}-{inch}"
+            if w_lb:
+                size_txt += f", {_safe(w_lb):.0f}"
+            _add(context, 55, size_txt)
+
+    # ── Competition (extremes only, conference named, no score) ─────────────
     conf = ls.get("conference", "")
-    conf_txt = f", {conf}" if conf else ""
     if comp_sc is not None and comp_sc >= 70:
-        _add(strengths, 42,
-             f"That production came against top competition "
-             f"(competition score {comp_sc:.0f}{conf_txt})")
+        if conf:
+            _add(strengths, 42,
+                 f"All of it against {conf} competition")
     elif comp_sc is not None and comp_sc <= 40:
+        conf_txt = f" ({conf})" if conf else ""
         _add(flags, 50,
-             f"Lower competition level (competition score "
-             f"{comp_sc:.0f}{conf_txt}) - a discount is already in "
-             f"the grade")
+             f"Did it against lower-level competition{conf_txt} - a "
+             f"discount is already in the grade")
 
     # ── Transfer history ──────────────────────────────────────────────────────
     if prospect.get("transfer_history"):
         th = prospect["transfer_history"]
         if isinstance(th, list) and len(th) >= 1:
             _add(context, 30,
-                 f"Transfer: {' → '.join(th)} - context matters for "
-                 f"production evaluation")
+                 f"Arrived via transfer ({' → '.join(th)}) - context "
+                 f"matters for his production")
         elif isinstance(th, str):
-            _add(context, 30, f"Transfer history: {th}")
+            _add(context, 30, f"Arrived via transfer: {th}")
 
     # v3.7: no Draft capital bullet - reasons describe talent evidence
     # only, like the grade itself. (The projected pick the API payload
@@ -6533,12 +6942,11 @@ def _build_reasons(
         recent_gp = _safe(ls.get("games_played"))
         if recent_gp and recent_gp < 10:
             _add(flags, 58,
-                 f"Durability concern: only {int(recent_gp)} games in "
-                 f"most recent season")
+                 f"Missed real time: only {int(recent_gp)} games in "
+                 f"his most recent season")
         else:
             _add(flags, 58,
-                 "Durability concern: missed significant games in "
-                 "college career")
+                 "Has missed significant time across his college career")
 
     # ── Early declare ─────────────────────────────────────────────────────────
     if prospect.get("early_declare"):
@@ -6546,11 +6954,12 @@ def _build_reasons(
              "Early declarant - chose to enter draft before exhausting "
              "eligibility")
 
-    # ── Order: strengths by distinctiveness, then context, then flags ───────
+    # ── Order: portrait, strengths by distinctiveness, context, flags ──────
     strengths.sort(key=lambda c: (-c[0], c[1]))
     context.sort(key=lambda c: (-c[0], c[1]))
     flags.sort(key=lambda c: (-c[0], c[1]))
-    ordered = [t for _, _, t in strengths] + [t for _, _, t in context]
+    ordered = ([portrait] if portrait else []) \
+        + [t for _, _, t in strengths] + [t for _, _, t in context]
     final = ordered[:7]
     if flags:
         room = 7 - len(final)

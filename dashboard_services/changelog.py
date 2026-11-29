@@ -7,6 +7,12 @@ CHANGELOG = [
     {
         "date": "2026-11-29",
         "tag": "update",
+        "text": "Prospect scouting notes now read like scouting: a portrait of the player first, then the claims his numbers back up, instead of repeating the grade breakdown scores. Historical player comparables now show headshots.",
+        "link": "/prospects"
+    },
+    {
+        "date": "2026-11-29",
+        "tag": "update",
         "text": "The confidence line on prospect cards is now labeled data completeness, because it shows how much college data backs the grade.",
         "link": "/prospects"
     },

@@ -60,6 +60,18 @@ def _get_rankings(draft_year: int) -> list[dict[str, Any]]:
     return _cache[cache_key]
 
 
+def _normalize_player_name(n: str) -> str:
+    """Name normalization shared by the players_index lookups
+    (_auto_link_unlinked, the comp-headshot resolver): lowercase,
+    strip ' . and -, drop generational suffixes (jr/sr/ii/iii/iv),
+    collapse whitespace."""
+    import re as _re
+    n = (n or "").lower()
+    n = _re.sub(r"['\.\-]", "", n)
+    n = _re.sub(r"\b(jr|sr|ii|iii|iv)\b", "", n)
+    return _re.sub(r"\s+", " ", n).strip()
+
+
 def _auto_link_unlinked(rows: list[dict[str, Any]]) -> None:
     """
     For every prospect row missing sleeper_id, attempt a name-based match
@@ -72,18 +84,14 @@ def _auto_link_unlinked(rows: list[dict[str, Any]]) -> None:
         return
 
     try:
-        import json as _json, re as _re
+        import json as _json
         from utils.paths import CACHE_DIR as _CD
         _pi_path = _CD / "players_index.json"
         if not _pi_path.exists():
             return
         _pi = _json.loads(_pi_path.read_text())
 
-        def _norm(n: str) -> str:
-            n = n.lower()
-            n = _re.sub(r"['\.\-]", "", n)
-            n = _re.sub(r"\b(jr|sr|ii|iii|iv)\b", "", n)
-            return _re.sub(r"\s+", " ", n).strip()
+        _norm = _normalize_player_name
 
         # Build norm_name -> sleeper_id map from players_index
         _name_to_sid: dict[str, str] = {}
@@ -3004,12 +3012,65 @@ def _comp_components(row: dict) -> dict:
     return out
 
 
+# Normalized name -> [(sleeper_id, pos), ...] from players_index.json,
+# built lazily once per process for the comp-headshot resolver. The
+# historical table's sleeper_id / headshot_url columns are NULL on
+# every row, so without this the comparables rail renders initials
+# for every comp.
+_COMP_INDEX_CACHE: dict | None = None
+
+
+def _players_index_by_name() -> dict:
+    """The players_index name map for comp resolution. Missing or
+    unreadable index -> empty map (no matches, initials stay)."""
+    global _COMP_INDEX_CACHE
+    if _COMP_INDEX_CACHE is not None:
+        return _COMP_INDEX_CACHE
+    by_name: dict[str, list] = {}
+    try:
+        import json as _json
+        from utils.paths import CACHE_DIR as _CD
+        _pi_path = _CD / "players_index.json"
+        if _pi_path.exists():
+            _pi = _json.loads(_pi_path.read_text())
+            for _sid, _pdata in _pi.items():
+                _pn = (_pdata or {}).get("name", "")
+                if _pn:
+                    by_name.setdefault(
+                        _normalize_player_name(_pn), []).append(
+                        (str(_sid), (_pdata or {}).get("pos", "")))
+    except Exception as exc:
+        log.debug("[rookie_api] players_index load for comps failed: %s", exc)
+        by_name = {}
+    _COMP_INDEX_CACHE = by_name
+    return by_name
+
+
+def _comp_index_sleeper_id(row: dict):
+    """Resolve a historical comp's Sleeper ID from players_index by
+    normalized name, guarded by position: exactly one candidate at
+    the comp's position must remain, else None - a wrong face is
+    worse than initials."""
+    name = row.get("name") or ""
+    pos = (row.get("position") or "").upper()
+    if not name or not pos:
+        return None
+    cands = [sid for sid, ipos in _players_index_by_name().get(
+        _normalize_player_name(name), [])
+        if (ipos or "").upper() == pos]
+    cands = list(dict.fromkeys(cands))
+    if len(cands) == 1:
+        return cands[0]
+    return None
+
+
 def _comp_headshot(row: dict) -> str:
-    """Stored headshot first, then the Sleeper CDN thumb by sleeper_id."""
+    """Stored headshot first, then the Sleeper CDN thumb by sleeper_id,
+    resolving the id from players_index by name when the row has none."""
     url = row.get("headshot_url")
     if url:
         return url
-    sid = row.get("sleeper_id")
+    sid = row.get("sleeper_id") or _comp_index_sleeper_id(row)
     if sid:
         return f"https://sleepercdn.com/content/nfl/players/thumb/{sid}.jpg"
     return ""
@@ -3047,6 +3108,33 @@ def _rank_comparables(prospect: dict, db_rows) -> list:
             "similarity":       sim,
             "components":       _comp_components(r),
         })
+
+    # Persist Sleeper IDs resolved via the players_index name match
+    # back to the historical table (best-effort, mirroring
+    # _auto_link_unlinked) so the table's NULL sleeper_id coverage
+    # grows instead of re-resolving the same names on every request.
+    links: dict[str, str] = {}
+    for (_sim, _gap, r), out in zip(scored[:5], result):
+        if r.get("sleeper_id") or r.get("headshot_url") or not out["headshot"]:
+            continue
+        sid = _comp_index_sleeper_id(r)
+        if sid:
+            links[r["player_id"]] = sid
+    if links:
+        try:
+            from dashboard_services.db import get_conn
+            with get_conn() as conn:
+                for pid, sid in links.items():
+                    conn.execute(
+                        "UPDATE historical_prospect_grades SET sleeper_id = %s "
+                        "WHERE player_id = %s AND sleeper_id IS NULL",
+                        (sid, pid),
+                    )
+                conn.commit()
+            log.info("[rookie_api] Persisted %d comp sleeper links", len(links))
+        except Exception as db_exc:
+            log.debug("[rookie_api] Comp sleeper persist skipped: %s", db_exc)
+
     return result
 
 

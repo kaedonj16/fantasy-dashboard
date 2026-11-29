@@ -10,6 +10,7 @@ import pytest
 
 pytest.importorskip("flask")
 
+import dashboard_services.rookie_api as ra
 from dashboard_services.rookie_api import (
     _comp_headshot,
     _comp_similarity,
@@ -106,6 +107,94 @@ def test_weak_matches_are_cut_by_the_floor():
     sim, _ = _comp_similarity(PROSPECT, weak)
     assert sim < 60
     assert _rank_comparables(PROSPECT, [weak]) == []
+
+
+def _fake_index(monkeypatch, by_name):
+    monkeypatch.setattr(ra, "_players_index_by_name", lambda: by_name)
+
+
+class _FakeConn:
+    def __init__(self, calls):
+        self.calls = calls
+
+    def execute(self, sql, params=None):
+        self.calls.append((sql, params))
+
+    def commit(self):
+        self.calls.append(("COMMIT", None))
+
+
+class _FakeConnCtx:
+    def __init__(self, calls):
+        self.calls = calls
+
+    def __enter__(self):
+        return _FakeConn(self.calls)
+
+    def __exit__(self, *exc):
+        return False
+
+
+def test_index_resolver_exact_match(monkeypatch):
+    _fake_index(monkeypatch, {"jamarr chase": [("7564", "WR")]})
+    row = {"name": "Ja'Marr Chase", "position": "WR",
+           "headshot_url": None, "sleeper_id": None}
+    assert ra._comp_index_sleeper_id(row) == "7564"
+    assert _comp_headshot(row) == \
+        "https://sleepercdn.com/content/nfl/players/thumb/7564.jpg"
+
+
+def test_index_resolver_suffix_and_punctuation_variant(monkeypatch):
+    # The index stores "Marvin Harrison Jr."; the historical row
+    # stores "Marvin Harrison Jr". Both normalize to the same key.
+    assert ra._normalize_player_name("Marvin Harrison Jr.") == \
+        ra._normalize_player_name("Marvin Harrison Jr") == "marvin harrison"
+    _fake_index(monkeypatch, {"marvin harrison": [("11628", "WR")]})
+    row = {"name": "Marvin Harrison Jr", "position": "WR",
+           "headshot_url": None, "sleeper_id": None}
+    assert ra._comp_index_sleeper_id(row) == "11628"
+
+
+def test_index_resolver_position_mismatch_rejected(monkeypatch):
+    _fake_index(monkeypatch, {"chris smith": [("111", "RB")]})
+    row = {"name": "Chris Smith", "position": "WR",
+           "headshot_url": None, "sleeper_id": None}
+    assert ra._comp_index_sleeper_id(row) is None
+    assert _comp_headshot(row) == ""
+
+
+def test_index_resolver_duplicate_name_ambiguity_rejected(monkeypatch):
+    _fake_index(monkeypatch, {"sam smith": [("1", "WR"), ("2", "WR")]})
+    row = {"name": "Sam Smith", "position": "WR",
+           "headshot_url": None, "sleeper_id": None}
+    assert ra._comp_index_sleeper_id(row) is None
+    assert _comp_headshot(row) == ""
+
+
+def test_index_resolver_missing_index_returns_empty(monkeypatch):
+    _fake_index(monkeypatch, {})
+    row = {"name": "Ja'Marr Chase", "position": "WR",
+           "headshot_url": None, "sleeper_id": None}
+    assert ra._comp_index_sleeper_id(row) is None
+    assert _comp_headshot(row) == ""
+
+
+def test_rank_comparables_resolves_headshot_and_persists(monkeypatch):
+    _fake_index(monkeypatch, {"real comp": [("4242", "WR")]})
+    calls = []
+    monkeypatch.setattr("dashboard_services.db.get_conn",
+                        lambda: _FakeConnCtx(calls))
+    comp = _cand("Real Comp", 90.0, production_score=94.0,
+                 efficiency_score=62.0, breakout_profile_score=88.0,
+                 competition_score=84.0, athleticism_score=71.0,
+                 age_score=79.0)
+    ranked = _rank_comparables(PROSPECT, [comp])
+    assert ranked[0]["headshot"] == \
+        "https://sleepercdn.com/content/nfl/players/thumb/4242.jpg"
+    # headshot_url stays the raw stored value (NULL here).
+    assert ranked[0]["headshot_url"] is None
+    updates = [c for c in calls if "UPDATE historical_prospect_grades" in c[0]]
+    assert updates and updates[0][1] == ("4242", comp["player_id"])
 
 
 def test_draft_capital_leg_counts_toward_profile():

@@ -29,6 +29,21 @@ HARD INVARIANT: notes-only. prospect_score and every component score
 are byte-identical to the pre-v2 code for identical inputs; the panel
 scores pinned below were recorded from the pre-v2 code in this repo
 (skip_sagarin, no consensus) and must not move.
+
+v3 (2026-11-29): the leg notes no longer repeat the component scores
+(the Grade Breakdown already shows them). Each note is trait-first
+and cites the raw evidence instead: per-game production, the
+per-touch efficiency rate, the breakout season's dominator and age,
+the conference by name. A size note covers the big-perimeter-target
+read for WR/TE when measurables are stored.
+
+v4 (2026-11-29): claims, not labels. Kaedon called the v3 output
+bland - stat labels with numbers slotted in. The notes are now
+claims about the player with the numbers as proof: a portrait line
+first (size + role + headline claim), story lines (trajectory,
+combined volume-and-efficiency, scoring, early production), then
+the remaining strengths, context, and flags in the same voice. No
+"Elite production:" / "High efficiency:" style headers anywhere.
 """
 
 import pytest
@@ -149,7 +164,7 @@ class TestSuppressedProductionContext:
         assert any("Move TE usage" in ln and "30% inline" in ln
                    for ln in lines)
         # Split-room context rides the production note.
-        assert any("Raw totals understate" in ln and "split role" in ln
+        assert any("understate him" in ln and "split role" in ln
                    for ln in lines)
         # No capital text ever.
         assert "Projected pick" not in r
@@ -161,7 +176,8 @@ class TestSuppressedProductionContext:
                     "receiving_tds": 1, "conference": "MAC"}]
         r = _reasons({"age": 22.5}, "WR", seasons,
                      prod=30, util=50, eff=50, ath_sc=50, comp_sc=55)
-        assert "Limited production volume (production score 30)" in r
+        assert "Just 25 receiving yards a game - limited production" in r
+        assert "production score" not in r
 
 
 class TestOrderingAndCap:
@@ -181,7 +197,7 @@ class TestOrderingAndCap:
         idx_contested = next(i for i, ln in enumerate(lines)
                              if "contested catch" in ln)
         idx_comp = next(i for i, ln in enumerate(lines)
-                        if "competition score" in ln)
+                        if "All of it against" in ln)
         assert idx_contested < 5
         assert idx_contested < idx_comp
 
@@ -199,16 +215,20 @@ class TestOrderingAndCap:
                      ath_sc=95, comp_sc=90)
         assert len(_lines(r)) <= 7
 
-    def test_leg_notes_carry_numbers(self):
+    def test_leg_notes_carry_evidence_not_scores(self):
+        # v4: no leg score appears in any note, and no note is a stat
+        # label - volume and efficiency arrive as one combined claim,
+        # competition as a short standalone claim.
         seasons = [{"season": 2026, "games_played": 12, "targets": 100,
                     "receptions": 70, "receiving_yards": 1000,
                     "receiving_tds": 9, "conference": "SEC"}]
         r = _reasons({"age": 21.0}, "WR", seasons,
                      prod=80, eff=85, break_sc=80, comp_sc=85)
-        assert "production score 80" in r
-        assert "efficiency score 85" in r
-        assert "breakout score 80" in r
-        assert "competition score 85, SEC" in r
+        assert ("Volume and explosiveness at the same time: "
+                "83 receiving yards a game on 14.3 yards per catch") in r
+        assert "His breakout came early" in r
+        assert "All of it against SEC competition" in r
+        assert "score" not in r.lower()
         # The old no-number filler phrasing is gone.
         assert r.count("Production came against quality competition") == 0
 
@@ -222,7 +242,8 @@ class TestNewPositionNotes:
                     "conference": "SEC"}]
         r = _reasons({"age": 21.0}, "RB", seasons,
                      prod=80, util=80, eff=70)
-        assert "Real receiving role: 40 catches for 320 yards" in r
+        assert "40 passes for 320 yards" in r
+        assert "a real receiving role" in r
 
     def test_qb_rushing_contribution(self):
         seasons = [{"season": 2026, "games_played": 12,
@@ -233,6 +254,131 @@ class TestNewPositionNotes:
                      prod=80, util=80, eff=70)
         assert "480 rush yards" in r
         assert "7 rushing TDs" in r
+
+
+class TestClaimsNotLabelsV4:
+    """v4 (2026-11-29): notes are claims about the player, numbers
+    as proof - portrait first, then story lines, no label prefixes,
+    and still no leg score anywhere in the text."""
+
+    def _smith_like(self):
+        prospect = {"age": 21.3, "height_inches": 76, "weight_lbs": 222,
+                    "school": "Ohio State"}
+        seasons = [
+            {"season": 2024, "games_played": 16, "receptions": 76,
+             "receiving_yards": 1315, "receiving_tds": 15,
+             "dominator_rating": 0.25, "conference": "Big Ten"},
+            {"season": 2025, "games_played": 13, "receptions": 87,
+             "receiving_yards": 1243, "receiving_tds": 12,
+             "dominator_rating": 0.34, "conference": "Big Ten"},
+            {"season": 2026, "games_played": 11, "targets": 110,
+             "receptions": 87, "receiving_yards": 1482,
+             "receiving_tds": 12, "dominator_rating": 0.49,
+             "slot_rate": 12.0, "conference": "Big Ten"},
+        ]
+        return prospect, seasons
+
+    def test_stacked_wr_notes_v4_voice(self):
+        prospect, seasons = self._smith_like()
+        r = _reasons(prospect, "WR", seasons,
+                     prod=100, util=80, eff=80, age_sc=90, break_sc=98,
+                     ath_sc=60, comp_sc=85)
+        lines = _lines(r)
+        # (a) The portrait leads: size + role + his team share.
+        assert "True X at 6-4, 222" in lines[0]
+        assert "49% of Ohio State's receiving production" in lines[0]
+        # (b) Volume and efficiency arrive as one combined claim.
+        assert ("Volume and explosiveness at the same time: "
+                "135 receiving yards a game on 17.0 yards per catch, "
+                "with 12 touchdowns in 11 games") in r
+        # (c) The trajectory cites the dominator sequence itself.
+        assert ("dominator climbed from 25% to 34% to 49% "
+                "across his three seasons") in r
+        # (d) The early-production line: first-season line + age.
+        assert ("1,315 yards and 15 touchdowns in his first "
+                "college season, at 19") in r
+        # (e) Competition as a short standalone claim.
+        assert "All of it against Big Ten competition" in r
+        # (f) No leg score, and none of the old label prefixes.
+        assert "score" not in r.lower()
+        assert "Elite production:" not in r
+        assert "High efficiency:" not in r
+
+    def test_decimal_age_from_db_still_renders_early_line(self):
+        # Regression: prospect dicts loaded from Postgres carry age as
+        # Decimal; the early-production line does arithmetic on it and
+        # crashed with TypeError before the float coercion.
+        from decimal import Decimal
+        prospect, seasons = self._smith_like()
+        prospect = dict(prospect, age=Decimal("21.3"))
+        r = _reasons(prospect, "WR", seasons,
+                     prod=100, util=80, eff=80, age_sc=90, break_sc=98,
+                     ath_sc=60, comp_sc=85)
+        assert "in his first college season, at 19" in r
+        assert "True X at 6-4, 222" in r
+
+    def test_efficiency_note_drops_below_the_volume_gate(self):
+        seasons = [{"season": 2026, "games_played": 12, "targets": 40,
+                    "receptions": 15, "receiving_yards": 400,
+                    "receiving_tds": 3, "conference": "SEC"}]
+        r = _reasons({"age": 21.0}, "WR", seasons,
+                     prod=60, util=50, eff=90)
+        assert "High efficiency" not in r
+        assert "efficiency" not in r.lower()
+
+    def test_portrait_for_big_perimeter_wr(self):
+        seasons = [{"season": 2026, "games_played": 12, "targets": 90,
+                    "receptions": 60, "receiving_yards": 900,
+                    "receiving_tds": 8, "slot_rate": 10.0,
+                    "conference": "Big Ten"}]
+        prospect = {"age": 21.2, "height_inches": 75, "weight_lbs": 220}
+        r = _reasons(prospect, "WR", seasons, prod=80, util=80)
+        lines = _lines(r)
+        assert "True X at 6-3, 220" in lines[0]
+
+    def test_portrait_slot_not_sold_as_perimeter(self):
+        seasons = [{"season": 2026, "games_played": 12, "targets": 90,
+                    "receptions": 60, "receiving_yards": 900,
+                    "receiving_tds": 8, "slot_rate": 71.0,
+                    "conference": "Big Ten"}]
+        prospect = {"age": 21.2, "height_inches": 75, "weight_lbs": 220}
+        r = _reasons(prospect, "WR", seasons, prod=80, util=80)
+        assert "Primary slot at 6-3, 220" in r
+        assert "True X" not in r
+        assert "perimeter" not in r
+
+    def test_size_note_for_move_te(self):
+        seasons = [{"season": 2026, "games_played": 12, "targets": 60,
+                    "receptions": 45, "receiving_yards": 550,
+                    "receiving_tds": 4, "inline_rate": 30.0,
+                    "conference": "SEC"}]
+        prospect = {"age": 21.5, "height_inches": 77, "weight_lbs": 250}
+        r = _reasons(prospect, "TE", seasons, prod=60, util=60)
+        assert "A big target at 6-5, 250" in r
+
+    def test_no_size_note_without_measurables(self):
+        seasons = [{"season": 2026, "games_played": 12, "targets": 90,
+                    "receptions": 60, "receiving_yards": 900,
+                    "receiving_tds": 8, "slot_rate": 10.0,
+                    "conference": "Big Ten"}]
+        r = _reasons({"age": 21.2}, "WR", seasons, prod=80, util=80)
+        assert "Big perimeter target" not in r
+
+    def test_no_portrait_without_measurables_or_role(self):
+        # No height/weight, no slot rate, no dominator: the portrait
+        # must not be forced - the player still gets correct, plain
+        # claim notes.
+        seasons = [{"season": 2026, "games_played": 12, "targets": 90,
+                    "receptions": 60, "receiving_yards": 900,
+                    "receiving_tds": 8, "conference": "Big Ten"}]
+        r = _reasons({"age": 21.2}, "WR", seasons, prod=80, util=80)
+        lines = _lines(r)
+        assert len(lines) >= 2
+        assert "Averaged 75 receiving yards a game" in r
+        assert "True X" not in r
+        assert "offense runs through him" not in r
+        assert "at 6-" not in r
+        assert "Big target" not in r
 
 
 class TestScoresUnchanged:
