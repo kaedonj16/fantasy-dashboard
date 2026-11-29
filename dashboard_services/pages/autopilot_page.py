@@ -460,6 +460,12 @@ _JS = """
           r.classList.add('ap-done');
           out.className='ap-status ap-st-ok';
           out.innerHTML=__AP_CHECK__+(g.outcome==='executed'?'Executed &middot; Verified':'Already in place');
+        } else if(g.outcome==='skipped_locked'||g.outcome==='skipped_status'){
+          // Not a failure: the move was overtaken by a kickoff or a
+          // status change. Settle it quietly, no shake.
+          r.classList.add('ap-done');
+          out.className='ap-status ap-st-skip';
+          out.textContent='Skipped: '+((g&&g.detail)||'The move no longer applies.');
         } else {
           r.classList.add('ap-failed','ap-shake');
           out.className='ap-status ap-st-fail';
@@ -469,6 +475,9 @@ _JS = """
       });
       if(result.status==='superseded'){
         flash('Your roster changed since this plan was built. Refreshing with a fresh plan.');
+        setTimeout(function(){softRefresh();},700);
+      } else if(result.status==='skipped'){
+        flash('Those moves no longer apply (a game started or a status changed). Refreshing with a fresh plan.');
         setTimeout(function(){softRefresh();},700);
       } else if(anyExecuted){
         // Let the check draw + sweep play, then fade the fresh queue in.

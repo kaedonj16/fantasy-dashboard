@@ -21,6 +21,11 @@ Guardrails applied at plan time (re-checked again at execution):
   a schedule-locked bench player is never promoted. This is what keeps
   a Thursday-morning plan sane in Thanksgiving week, when a Wednesday
   game is already final and three more kickoffs land before Sunday.
+- No-game players are priced like pool-excluded ones: when the week's
+  slate is complete and a player's team has no kickoff in it (and the
+  bundle does not call it a bye), his game was moved out of the week,
+  so a starter scores 0.0 (the optimizer benches him) and a bench
+  player is never promoted. A partial slate never triggers this.
 - Protected players are never benched by a plan (Kaedon's Phase 1
   decision): a protected starter is pinned to his slot. A protected bench
   player may still be promoted; protection binds benching and drops only.
@@ -344,12 +349,18 @@ def build_plan(account_id, platform, league_id, season, *, transport=None,
     if plan_now.tzinfo is None:
         plan_now = plan_now.replace(tzinfo=timezone.utc)
     sched_locked_teams: Set[str] = set()
+    week_kickoffs: Dict[str, Any] = {}
+    slate_complete = False
     try:
         from dashboard_services import autopilot_schedule
 
         sched_locked_teams = autopilot_schedule.schedule_locked_teams(
             int(season), int(period), plan_now
         )
+        week_kickoffs = autopilot_schedule.kickoffs_by_team(
+            int(season), int(period)
+        ) or {}
+        slate_complete = autopilot_schedule.slate_is_complete(week_kickoffs)
     except Exception:
         logger.debug("autopilot schedule locks unavailable", exc_info=True)
     try:
@@ -404,14 +415,32 @@ def build_plan(account_id, platform, league_id, season, *, transport=None,
         scored = _player_score(canon, bundles, int(season), live_status) if canon else None
         bundle = bundles.get(str(canon)) if canon else None
         team_code = _entry_team_code(e, str((bundle or {}).get("team") or ""))
+        # No game this week: the slate is complete, this team has no
+        # kickoff in it, and the bundle does not call it a bye. That is
+        # a game moved out of the week (postponement / reschedule)
+        # whose bundle still prices a game that will not be played.
+        # Treat the player exactly like a pool-excluded one: a starter
+        # scores 0.0 so the optimizer benches him, and a bench player
+        # is never promoted. Only ever fires on a complete slate, so a
+        # partial schedule load can never zero a roster.
+        no_game = bool(
+            slate_complete and team_code and team_code not in week_kickoffs
+            and not (bundle or {}).get("on_bye")
+        )
+        eff_score = (scored or {}).get("score")
+        eff_excluded = bool((scored or {}).get("excluded"))
+        if no_game and eff_score is not None:
+            eff_score = 0.0
+            eff_excluded = True
         by_pid[e["player_id"]] = {
             "entry": e,
             "canon_id": canon,
             "name": e["name"],
             "pos": (scored or {}).get("pos") or (bundle or {}).get("pos") or e.get("position"),
-            "score": (scored or {}).get("score"),
-            "excluded": bool((scored or {}).get("excluded")),
+            "score": eff_score,
+            "excluded": eff_excluded,
             "on_bye": bool((bundle or {}).get("on_bye")),
+            "no_game": no_game,
             "team": team_code,
             "sched_locked": bool(team_code) and team_code in sched_locked_teams,
             "injury_status": live_status or (bundle or {}).get("injury_status") or "",
@@ -482,6 +511,15 @@ def build_plan(account_id, platform, league_id, season, *, transport=None,
                 "pid": info["canon_id"] or str(occ["player_id"]),
                 "name": info["name"],
                 "detail": f"{info['name']} is on bye",
+            })
+        if info.get("no_game"):
+            problem_instances.add(idx)
+            issues.append({
+                "kind": "no_game",
+                "pid": info["canon_id"] or str(occ["player_id"]),
+                "name": info["name"],
+                "detail": f"{info['name']} has no game this week "
+                          "(his game was moved out of the week)",
             })
     issue_pids = {str(i.get("pid")) for i in issues}
     problem_pids: Set[int] = {

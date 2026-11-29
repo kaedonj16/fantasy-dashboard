@@ -646,11 +646,13 @@ def test_execute_skips_newly_locked_group_and_executes_the_rest(exec_harness):
     assert posted == {(2, 2), (1, 20)}  # group A only
     by_index = {g["index"]: g for g in out["groups"]}
     assert by_index[0]["outcome"] == "executed"
-    assert by_index[1]["outcome"] == "failed"
+    # The locked group is an informational skip now, never a failure.
+    assert by_index[1]["outcome"] == "skipped_locked"
     assert "kicked off" in by_index[1]["detail"]
     assert exec_harness["plan_status"][7] == "partial"
     actions = [a[4] for a, _k in exec_harness["audit"]]
-    assert "executed" in actions and "failed" in actions
+    assert "executed" in actions and "skipped" in actions
+    assert "failed" not in actions
 
 
 def test_execute_before_kickoff_runs_both_groups(exec_harness):
