@@ -214,6 +214,103 @@ def test_progress_logging_emitted(store, monkeypatch, caplog):
 
 
 # ---------------------------------------------------------------------------
+# Slot map: Sleeper's league draft LIST omits slot_to_roster_id, only the
+# single-draft payload carries it (verified live 2026-11-28). Without the
+# fallback fetch the slot map stays NULL forever and the draft never
+# leaves the pending selection (only 70 of 134,315 drafts had one).
+# ---------------------------------------------------------------------------
+
+def make_fake_get_no_list_slotmap(leagues, single_drafts=None):
+    """Like make_fake_get, but league draft LIST entries carry NO
+    slot_to_roster_id; /draft/{id} serves single_drafts (default {})."""
+    single_drafts = single_drafts or {}
+    calls = []
+    lock = threading.Lock()
+
+    def fake_get(path):
+        with lock:
+            calls.append(path)
+        parts = path.strip("/").split("/")
+        if parts[0] == "league":
+            lid = parts[1]
+            if len(parts) == 2:
+                return {"name": f"League {lid}",
+                        "settings": {"type": 2,
+                                     "scoring_settings": {"rec": 1.0}}}
+            kind = parts[2]
+            if kind == "users":
+                return [{"user_id": "u1", "display_name": "Owner One",
+                         "metadata": {}}]
+            if kind == "rosters":
+                return [{"roster_id": 1, "owner_id": "u1"}]
+            if kind == "drafts":
+                return [{"draft_id": d, "type": "snake", "metadata": {}}
+                        for d in leagues[lid]]
+        if parts[0] == "draft":
+            return single_drafts.get(parts[1], {})
+        return None
+
+    return fake_get, calls
+
+
+def test_slotmap_fetched_from_single_draft_when_list_omits_it(
+        store, monkeypatch):
+    import json as _json
+    leagues = {"L1": ["d1"]}
+    store.metadata_rows = _rows_for(leagues)
+    fake_get, calls = make_fake_get_no_list_slotmap(
+        leagues,
+        single_drafts={"d1": {"draft_id": "d1", "type": "snake",
+                              "slot_to_roster_id": {"1": 2, "2": 1},
+                              "metadata": {}}})
+    monkeypatch.setattr(bf, "_get", fake_get)
+
+    result = bf.backfill_metadata(workers=1)
+
+    assert result == {"considered": 1, "filled": 1, "failed": 0}
+    assert calls.count("/draft/d1") == 1
+    # UPDATE params: slot_to_roster_id is the 4th value, as JSON with
+    # the single-draft payload's map (keys/values stringified).
+    assert len(store.updates) == 1
+    assert store.updates[0][3] == _json.dumps({"1": "2", "2": "1"})
+    assert store.updates[0][-1] == "d1"
+
+
+def test_no_single_draft_fetch_when_list_entry_has_slotmap(
+        store, monkeypatch):
+    import json as _json
+    leagues = {"L1": ["d1", "d2"]}
+    store.metadata_rows = _rows_for(leagues)
+    fake_get, calls = make_fake_get(leagues)  # list entries carry a map
+    monkeypatch.setattr(bf, "_get", fake_get)
+
+    result = bf.backfill_metadata(workers=1)
+
+    assert result == {"considered": 2, "filled": 2, "failed": 0}
+    assert not any(c.startswith("/draft/") for c in calls)
+    for params in store.updates:
+        assert params[3] == _json.dumps({"1": "1"})
+
+
+def test_single_draft_without_slotmap_leaves_slotmap_none(
+        store, monkeypatch):
+    leagues = {"L1": ["d1"]}
+    store.metadata_rows = _rows_for(leagues)
+    fake_get, calls = make_fake_get_no_list_slotmap(leagues)  # /draft -> {}
+    monkeypatch.setattr(bf, "_get", fake_get)
+
+    result = bf.backfill_metadata(workers=1)
+
+    # The fetch happened, found nothing, and the rest of the metadata
+    # still filled; the slot map honestly stays None (draft stays
+    # pending for a future run rather than being faked complete).
+    assert result == {"considered": 1, "filled": 1, "failed": 0}
+    assert calls.count("/draft/d1") == 1
+    assert len(store.updates) == 1
+    assert store.updates[0][3] is None
+
+
+# ---------------------------------------------------------------------------
 # Grades phase
 # ---------------------------------------------------------------------------
 

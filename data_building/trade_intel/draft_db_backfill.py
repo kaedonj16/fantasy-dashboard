@@ -237,6 +237,21 @@ def _fill_one_draft(draft_id: str, ctx: dict) -> bool:
         # The single-draft endpoint still serves most drafts even when
         # the league draft list no longer includes them.
         draft = _get(f"/draft/{draft_id}") or {}
+    elif not draft.get("slot_to_roster_id"):
+        # Sleeper's league draft LIST payloads omit slot_to_roster_id;
+        # only the single-draft payload carries it (verified live
+        # 2026-11-28: list entry had none, /draft/{id} had it). Without
+        # this fetch the slot map stays NULL forever, the draft never
+        # leaves the pending selection, and the metadata phase can
+        # never complete. Merge narrowly: ONLY the slot map comes from
+        # the single-draft payload, so the list entry's scoring/type
+        # behavior is unchanged. If the single draft also lacks one,
+        # the extract honestly returns None and the draft stays
+        # pending for the next run.
+        single = _get(f"/draft/{draft_id}") or {}
+        if single.get("slot_to_roster_id"):
+            draft = {**draft,
+                     "slot_to_roster_id": single["slot_to_roster_id"]}
     md = extract_draft_metadata(
         draft, ctx["league"], ctx["users"], ctx["rosters"])
     if not any(md.values()):
