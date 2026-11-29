@@ -35052,7 +35052,13 @@ table.mid-table {
 .rc-initials span { font-size: 9px; letter-spacing: .18em; font-weight: 700; color: #a9c6e2; margin-top: 6px; text-transform: uppercase; line-height: 1.25; }
 .rc-headshot { width: 176px; height: auto; flex: 0 0 176px; align-self: stretch; display: block; object-fit: cover; object-position: 50% 0; background: transparent; }
 .rc-mini-headshot { width: 26px; height: 26px; flex: 0 0 26px; display: block; object-fit: cover; object-position: 50% 0; background: #1b3f66; border-radius: 6px; }
-.rc-nameblock { min-width: 0; flex: 1; align-self: center; padding: 16px 8px 16px 0; }
+/* Bottom-anchored beside the headshot (not centered): the header
+   actions are absolutely positioned at the top right, and a centered
+   name block puts the name line right at their height, so a long name
+   slid under the Compare / star / close buttons. Anchored to the
+   bottom of the hero, the name line sits below the buttons row and
+   keeps the full width beside the headshot. */
+.rc-nameblock { min-width: 0; flex: 1; align-self: flex-end; padding: 16px 8px 16px 0; }
 #rkModalContent .rc-name { font-size: 30px; font-weight: 800; letter-spacing: -.01em; line-height: 1.1; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rc-meta1 { margin-top: 7px; font-size: 13px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; display: flex; flex-wrap: wrap; gap: 7px; align-items: center; color: var(--text); }
 .rc-meta1 .rc-sep { color: var(--text-subtle); font-weight: 400; }
@@ -35364,7 +35370,11 @@ table.mid-table {
   #rkModalContent .rc-name { font-size: 19px; }
   .rc-meta1 { margin-top: 5px; font-size: 11px; gap: 6px; }
   .rc-vitals { margin-top: 4px; font-size: 11px; }
-  .rc-hero { min-height: 104px; }
+  /* 120px (was 104): the name block is bottom-anchored, and in the
+     shortest heroes (square cutout, initials tile) a 104px band still
+     left the name line inside the 44px-tall actions row at the top
+     right. The taller band drops the name fully below the buttons. */
+  .rc-hero { min-height: 120px; }
   .rc-topbar { margin: 10px 12px 0; }
   .rc-bar-cell, .rc-arch-main { padding: 9px 10px; }
   .rc-grade-label { font-size: 8.5px; letter-spacing: .1em; white-space: nowrap; }
