@@ -35095,6 +35095,8 @@ table.mid-table {
 .rc-arch-label { font-size: 9.5px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--text-muted); }
 .rc-arch-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 3px; }
 .rc-arch-title { margin: 0; font-size: 19px; font-weight: 800; letter-spacing: -.01em; line-height: 1.05; color: var(--text); }
+.rc-arch-main { display: flex; flex-direction: column; justify-content: center; }
+.rc-arch-title-solo { font-size: 26px; }
 .rc-arch-tag { background: rgba(56,189,248,.14); border: 1px solid rgba(56,189,248,.35); color: color-mix(in srgb, #38bdf8 55%, var(--text)); font-size: 10px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; padding: 4px 8px; border-radius: 99px; line-height: 1; white-space: nowrap; }
 
 .rc-arch-ev b { color: var(--text); font-weight: 600; }
@@ -35113,6 +35115,7 @@ table.mid-table {
   .rc-grade-num { font-size: 46px; }
   .rc-arch-main { background: var(--bg-alt); border-left: none; border-radius: 12px; margin: 12px 16px 0; padding: 10px 12px; }
   .rc-arch-ev { padding: 8px 18px 0; }
+  .rc-arch-title-solo { font-size: 30px; }
 }
 .rc-grade-conf { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; }
 .rc-arch-conf-label { font-size: 10px; font-weight: 600; letter-spacing: .02em; color: var(--text-muted); line-height: 1.3; white-space: nowrap; }
@@ -35156,10 +35159,9 @@ table.mid-table {
 .rc-panel-note strong { color: var(--text); }
 
 /* Production chart */
-.rc-trend { display: inline-flex; align-items: center; gap: 6px; background: rgba(56,189,248,.14); border: 1px solid rgba(56,189,248,.35); color: color-mix(in srgb, #38bdf8 55%, var(--text)); font-size: 11px; font-weight: 800; letter-spacing: .04em; padding: 6px 9px; border-radius: 99px; white-space: nowrap; }
-.rc-trend b { color: #0284c7; }
+.rc-trend { font-size: 11.5px; font-weight: 600; letter-spacing: .02em; color: var(--text-muted); white-space: nowrap; }
+.rc-trend b { color: #0284c7; font-weight: 800; }
 [data-theme="dark"] .rc-trend b { color: #38bdf8; }
-.rc-trend.down { background: var(--accent-soft); border-color: var(--border); color: var(--text-muted); }
 .rc-trend.down b { color: var(--text-muted); }
 .rc-chart { display: grid; gap: 18px; align-items: end; padding: 18px 6px 0; border-bottom: 2px solid var(--accent); }
 .rc-barcol { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; min-width: 0; }
@@ -35287,13 +35289,13 @@ table.mid-table {
   .rc-section { margin-top: 34px; margin-bottom: 0; }
   #rkRcStanding { order: 1; margin-top: 26px; }
   .rc-sec-grade { order: 2; }
-  .rc-sec-prod { order: 3; }
-  .rc-sec-season { order: 4; }
-  .rc-sec-metrics { order: 5; }
-  .rc-comps-head { order: 6; margin-top: 34px; }
-  .rc-comps-sub { order: 6; }
-  #rkRcComps { order: 6; }
-  .rc-sec-notes { order: 7; }
+  .rc-sec-notes { order: 3; }
+  .rc-sec-prod { order: 4; }
+  .rc-sec-season { order: 5; }
+  .rc-sec-metrics { order: 6; }
+  .rc-comps-head { order: 7; margin-top: 34px; }
+  .rc-comps-sub { order: 7; }
+  #rkRcComps { order: 7; }
   .rc-chart, .rc-barlabels { gap: 10px; }
   .rc-barval { font-size: 18px; }
   /* The live season reads from the sky year + games text alone. */

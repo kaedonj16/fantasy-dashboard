@@ -25435,7 +25435,7 @@ var RCF_DISC_COLORS = ['#38bdf8','#60a5fa','#7dd3fc','#0ea5e9','#64748b','#94a3b
     var lit = conf === 'High' ? 3 : conf === 'Medium' ? 2 : conf === 'Low' ? 1 : 0;
     var html = '<div class="rc-arch-main">' +
       '<div class="rc-arch-label">Projected Role</div>' +
-      '<div class="rc-arch-row"><h3 class="rc-arch-title">' + rcfEsc(title) + '</h3>' +
+      '<div class="rc-arch-row"><h3 class="rc-arch-title' + (chip ? '' : ' rc-arch-title-solo') + '">' + rcfEsc(title) + '</h3>' +
       (chip ? '<span class="rc-arch-tag">' + rcfEsc(chip) + '</span>' : '') + '</div>' +
       '</div>' +
       (chips.length
@@ -26098,6 +26098,10 @@ var RCF_DISC_COLORS = ['#38bdf8','#60a5fa','#7dd3fc','#0ea5e9','#64748b','#94a3b
             '<div class="rc-grade-conf" id="rcfRcConf" style="display:none"></div>' +
             '<div id="rcfRcGradeBreakdown"></div>' +
           '</section>' +
+          '<section class="rc-section rc-sec-notes" id="rcfRcNotesSection">' +
+            '<div class="rc-sec-head"><h3>Scouting Notes</h3></div>' +
+            '<ul class="rc-notes" id="rcfRcNotes"></ul>' +
+          '</section>' +
           '<section class="rc-section rc-sec-prod">' +
             '<div class="rc-sec-head"><h3>Production by Year</h3>' +
               '<span class="rc-trend" id="rcfRcTrend" style="display:none"></span></div>' +
@@ -26113,10 +26117,6 @@ var RCF_DISC_COLORS = ['#38bdf8','#60a5fa','#7dd3fc','#0ea5e9','#64748b','#94a3b
             '<div class="rc-metric-head"><span>Metric</span><span class="r">Value</span>' +
               '<span></span><span class="r">Percentile</span></div>' +
             '<div id="rcfRcMetrics">' + rcfLoadingHtml() + '</div>' +
-          '</section>' +
-          '<section class="rc-section rc-sec-notes" id="rcfRcNotesSection">' +
-            '<div class="rc-sec-head"><h3>Scouting Notes</h3></div>' +
-            '<ul class="rc-notes" id="rcfRcNotes"></ul>' +
           '</section>' +
         '</div>' +
       '</div>' +
