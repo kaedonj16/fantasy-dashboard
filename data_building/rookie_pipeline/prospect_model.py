@@ -6150,7 +6150,7 @@ def _build_reasons(
     yards/game"). v4 notes are claims about the player with the
     numbers as proof, in a scout's order:
     - a PORTRAIT line first when the file supports one: size + role
-      (perimeter X vs slot, inline vs move TE, bellcow RB, dual-threat
+      (big-target WR/TE, bellcow RB, dual-threat
       or volume-passer QB) + the headline claim (his share of the
       team's production, or his volume, or volume and efficiency
       together);
@@ -6218,6 +6218,15 @@ def _build_reasons(
       usage (receptions / receiving_yards) and QB rushing contribution
       (rush_yards / rush_attempts / rush_tds), both present in the
       pipeline's normalised season dicts.
+
+    Charted-data strip (2026-11-29): every claim whose input traces
+    to the PFF export load is removed - the slot / inline alignment
+    role (portrait phrases and standalone notes), contested catch
+    rate, YAC per reception, avg depth of target, breakaway
+    percentage, and the pff_passing_grade bullet. PFF consumer data
+    is licensed personal/non-commercial only, so charted fields may
+    not appear in the product's notes. Notes text only; no score,
+    leg, or firing condition outside those bullets changed.
     """
     strengths: List = []   # (priority, seq, text)
     context: List = []
@@ -6278,25 +6287,10 @@ def _build_reasons(
 
     pt = _per_touch()
 
-    # Alignment role from the stored rates (PERCENT, 0-100). Only the
-    # extremes are labelled, honestly at both ends.
-    role_note = None  # "slot" | "perimeter" | "inline" | "move"
-    if pos == "WR":
-        _sr = ls.get("slot_rate")
-        if _sr is not None:
-            _sr = float(_sr)
-            if _sr >= 65:
-                role_note = "slot"
-            elif _sr <= 25:
-                role_note = "perimeter"
-    elif pos == "TE":
-        _ir = ls.get("inline_rate")
-        if _ir is not None:
-            _ir = float(_ir)
-            if _ir >= 60:
-                role_note = "inline"
-            elif _ir <= 35:
-                role_note = "move"
+    # Alignment role removed 2026-11-29: slot_rate / inline_rate are
+    # charted data loaded from a PFF export (personal/non-commercial
+    # licence), so no note may be built from them - no slot / perimeter
+    # / X / inline role word in the portrait or anywhere else.
 
     # Measurables (prospect row first, athleticism dict as fallback).
     ath0 = prospect.get("athleticism", {}) or {}
@@ -6487,18 +6481,10 @@ def _build_reasons(
     _role_phrase = None
     if size_phrase:
         if pos == "WR":
-            if role_note == "perimeter":
-                _role_phrase = "True X"
-            elif role_note == "slot":
-                _role_phrase = "Primary slot"
-            elif _safe(h_in) >= 74:
+            if _safe(h_in) >= 74:
                 _role_phrase = "Big target"
         elif pos == "TE":
-            if role_note == "inline":
-                _role_phrase = "In-line TE"
-            elif role_note == "move":
-                _role_phrase = "Move TE"
-            elif _safe(h_in) >= 74:
+            if _safe(h_in) >= 74:
                 _role_phrase = "Big tight end"
         elif pos == "RB":
             if util is not None and util >= 70:
@@ -6646,92 +6632,16 @@ def _build_reasons(
                  f"Just {pt} - the raw volume overstates his impact")
 
     # ── Advanced metrics ──────────────────────────────────────────────────────
-    if pos in ("WR", "TE"):
-        ccr = ls.get("contested_catch_rate")
-        if ccr is not None:
-            pct = float(ccr)
-            if pct >= 80:
-                _add(strengths, 92,
-                     f"{pct:.0f}% contested catch rate - elite ball-winner "
-                     f"in traffic")
-            elif pct >= 65:
-                _add(strengths, 74,
-                     f"{pct:.0f}% contested catch rate - reliable in "
-                     f"contested situations")
-            elif pct < 40:
-                _add(flags, 55,
-                     f"{pct:.0f}% contested catch rate - struggles in "
-                     f"jump-ball situations")
-
-        # drop_rate bullets removed: was PFF-only, no free replacement.
-
-        yac = ls.get("yards_after_catch_per_reception")
-        if yac is not None:
-            yac = float(yac)
-            thresh     = 5.5 if pos == "WR" else 4.0
-            low_thresh = 2.5 if pos == "WR" else 1.8
-            if yac >= thresh:
-                _add(strengths, 68,
-                     f"{yac:.1f} YAC/reception - dynamic after the catch")
-            elif yac <= low_thresh:
-                _add(flags, 35,
-                     f"{yac:.1f} YAC/reception - limited after-catch "
-                     f"production")
-
-        adot = ls.get("avg_depth_of_target")
-        if adot is not None and pos == "WR":
-            adot = float(adot)
-            if adot >= 14.0:
-                _add(strengths, 76,
-                     f"{adot:.1f}-yd avg depth of target - true deep threat")
-            elif adot <= 6.0:
-                _add(context, 40,
-                     f"{adot:.1f}-yd aDOT - short-area route specialist")
-
-        # grades_offense bullets removed: was PFF-only, no free replacement.
-
-        # Alignment role note (suppressed when the portrait already
-        # carried the role). slot_rate / inline_rate are PERCENT.
-        if "role" not in portrait_used:
-            if pos == "WR":
-                sr = ls.get("slot_rate")
-                if sr is not None:
-                    sr = float(sr)
-                    if sr >= 65:
-                        _add(context, 55,
-                             f"{sr:.0f}% slot rate - primary slot receiver")
-                    elif sr <= 25:
-                        _add(context, 58,
-                             f"Outside receiver: only {sr:.0f}% slot rate, "
-                             f"wins on the perimeter")
-            if pos == "TE":
-                ir = ls.get("inline_rate")
-                if ir is not None:
-                    ir = float(ir)
-                    if ir >= 60:
-                        _add(context, 50,
-                             f"{ir:.0f}% inline rate - traditional in-line TE")
-                    elif ir <= 35:
-                        _add(context, 62,
-                             f"Move TE usage: only {ir:.0f}% inline, deployed "
-                             f"in space as a receiver")
-
-    elif pos == "RB":
-        # grades_offense bullets removed: was PFF-only, no free replacement.
-        # elusive_rating bullets removed: was PFF-only, no free replacement.
-
-        bp = ls.get("breakaway_percentage")
-        if bp is not None:
-            bpct = float(bp)
-            if bpct >= 18.0:
-                _add(strengths, 90,
-                     f"{bpct:.0f}% breakaway run rate - consistent "
-                     f"big-play threat")
-            elif bpct >= 12.0:
-                _add(strengths, 70,
-                     f"{bpct:.0f}% breakaway run rate - shows "
-                     f"explosive burst")
-
+    # Charted-data bullets removed 2026-11-29 (Kaedon's licensing
+    # rule: PFF consumer data is personal/non-commercial only, so
+    # charted fields may not appear in the product's notes):
+    # contested_catch_rate, yards_after_catch_per_reception,
+    # avg_depth_of_target, slot_rate / inline_rate role notes,
+    # breakaway_percentage, drop_rate, grades_* - all were loaded
+    # from a PFF export for the 2026 class and have no free,
+    # sellable replacement in the notes. YAC returns only when it
+    # is derived from BR Fantasy's own play-by-play.
+    if pos == "RB":
         # Receiving usage: receptions / receiving_yards are real season
         # fields for RBs in the pipeline.
         rec = _safe(ls.get("receptions"))
@@ -6746,19 +6656,10 @@ def _build_reasons(
                      f"receiving role")
 
     elif pos == "QB":
-        # pff_passing_grade is now sourced from CFBD PPA; reword bullet accordingly.
-        pff_pass = ls.get("pff_passing_grade")
-        if pff_pass is not None:
-            pff_pass = float(pff_pass)
-            if pff_pass >= 85.0:
-                _add(strengths, 80,
-                     f"Passing efficiency grade {pff_pass:.1f} - elite "
-                     f"passer grade")
-            elif pff_pass >= 75.0:
-                _add(strengths, 58,
-                     f"Passing efficiency grade {pff_pass:.1f} - "
-                     f"above-average")
-
+        # pff_passing_grade bullet removed 2026-11-29: the stored
+        # field is PFF-named and its provenance for the loaded
+        # classes traces to the PFF export, so under the licensing
+        # rule it is treated as charted data and no note cites it.
         # adjusted_completion_rate bullets removed: was PFF-only, no free replacement.
         # big_time_throw_rate bullets removed: was PFF-only, no free replacement.
         # QB aDOT bullet removed in v2: the stored field is not a real
@@ -6894,16 +6795,13 @@ def _build_reasons(
              "scheme/technique")
 
     # ── Size (standalone, when the portrait did not fire) ────────────────────
-    # A big perimeter body, stated as measurables only. A primary
-    # slot receiver or a traditional in-line TE is not also sold as
-    # a perimeter target.
-    if portrait is None and pos in ("WR", "TE") \
-            and role_note not in ("slot", "inline"):
+    # A big body, stated as measurables only.
+    if portrait is None and pos in ("WR", "TE"):
         h_val = _safe(h_in) if h_in is not None else 0
         if 74 <= h_val < 90:
             ft, inch = divmod(int(round(h_val)), 12)
             if pos == "WR":
-                size_txt = f"Has a big perimeter frame at {ft}-{inch}"
+                size_txt = f"Has a big frame at {ft}-{inch}"
             else:
                 size_txt = f"A big target at {ft}-{inch}"
             if w_lb:

@@ -81,41 +81,49 @@ def _lines(reasons):
 
 
 class TestSlotAndInlineUnits:
-    def test_slot_10_percent_is_outside_not_primary_slot(self):
+    """Charted-data strip (2026-11-29): slot_rate / inline_rate are
+    PFF-export fields, so the builder must produce NO alignment claim
+    from them at any value - no slot / perimeter / inline role word
+    in the portrait or anywhere else."""
+
+    def test_slot_10_percent_produces_no_alignment_claim(self):
         seasons = [{"season": 2026, "games_played": 12, "targets": 90,
                     "receptions": 60, "receiving_yards": 900,
                     "receiving_tds": 8, "slot_rate": 10.0,
                     "conference": "Big Ten"}]
         r = _reasons({"age": 21.2}, "WR", seasons, prod=80, util=80)
-        assert "primary slot" not in r
-        assert "Outside receiver" in r
-        assert "10% slot rate" in r
+        assert "slot" not in r.lower()
+        assert "Outside receiver" not in r
+        assert "perimeter" not in r
+        assert "True X" not in r
 
-    def test_slot_71_percent_is_primary_slot(self):
+    def test_slot_71_percent_produces_no_alignment_claim(self):
         seasons = [{"season": 2026, "games_played": 12, "targets": 90,
                     "receptions": 60, "receiving_yards": 900,
                     "receiving_tds": 8, "slot_rate": 71.0,
                     "conference": "Big Ten"}]
         r = _reasons({"age": 21.8}, "WR", seasons, prod=80, util=80)
-        assert "71% slot rate - primary slot receiver" in r
+        assert "slot" not in r.lower()
+        assert "Primary slot" not in r
 
-    def test_inline_25_percent_is_move_te(self):
+    def test_inline_25_percent_produces_no_alignment_claim(self):
         seasons = [{"season": 2026, "games_played": 12, "targets": 60,
                     "receptions": 45, "receiving_yards": 550,
                     "receiving_tds": 4, "inline_rate": 25.0,
                     "conference": "SEC"}]
         r = _reasons({"age": 21.5}, "TE", seasons, prod=60, util=60)
-        assert "traditional in-line" not in r
-        assert "Move TE usage" in r
-        assert "25% inline" in r
+        assert "inline" not in r.lower()
+        assert "Move TE" not in r
+        assert "in-line" not in r.lower()
 
-    def test_inline_72_percent_is_traditional_inline(self):
+    def test_inline_72_percent_produces_no_alignment_claim(self):
         seasons = [{"season": 2026, "games_played": 12, "targets": 60,
                     "receptions": 45, "receiving_yards": 550,
                     "receiving_tds": 4, "inline_rate": 72.0,
                     "conference": "SEC"}]
         r = _reasons({"age": 21.5}, "TE", seasons, prod=60, util=60)
-        assert "72% inline rate - traditional in-line TE" in r
+        assert "inline" not in r.lower()
+        assert "traditional in-line" not in r
 
 
 class TestQbAdotRemoved:
@@ -128,6 +136,9 @@ class TestQbAdotRemoved:
         r = _reasons({"age": 22.0}, "QB", seasons, prod=60, util=80)
         assert "aDOT" not in r
         assert "-5.5" not in r
+        # The pff_passing_grade bullet is stripped too (charted data).
+        assert "Passing efficiency grade" not in r
+        assert "78.8" not in r
 
     def test_positive_qb_adot_also_produces_no_adot_bullet(self):
         seasons = [{"season": 2026, "games_played": 12,
@@ -160,9 +171,11 @@ class TestSuppressedProductionContext:
         assert "Limited production volume" not in r
         # Elite athleticism leads.
         assert "RAS 9.5" in lines[0]
-        # Move-TE usage at 30% inline.
-        assert any("Move TE usage" in ln and "30% inline" in ln
-                   for ln in lines)
+        # The fixture's inline_rate / YAC fields are charted data:
+        # no alignment or after-catch claim may be built from them.
+        assert "inline" not in r.lower()
+        assert "Move TE" not in r
+        assert "YAC" not in r
         # Split-room context rides the production note.
         assert any("understate him" in ln and "split role" in ln
                    for ln in lines)
@@ -191,15 +204,19 @@ class TestOrderingAndCap:
                      prod=80, util=80, eff=60, age_sc=60, break_sc=50,
                      comp_sc=80)
         lines = _lines(r)
-        # The 86% contested-catch note is the most distinctive and must
-        # sit in the modal's visible top 5, ahead of the generic
-        # competition note.
-        idx_contested = next(i for i, ln in enumerate(lines)
-                             if "contested catch" in ln)
+        # The fixture's contested-catch and depth-of-target fields are
+        # charted data: neither may produce a note after the strip.
+        assert "contested" not in r.lower()
+        assert "depth of target" not in r
+        # The dominator claim is the most distinctive remaining note
+        # and must sit in the modal's visible top 5, ahead of the
+        # generic competition note.
+        idx_dom = next(i for i, ln in enumerate(lines)
+                       if "offense ran through him" in ln)
         idx_comp = next(i for i, ln in enumerate(lines)
                         if "All of it against" in ln)
-        assert idx_contested < 5
-        assert idx_contested < idx_comp
+        assert idx_dom < 5
+        assert idx_dom < idx_comp
 
     def test_stored_list_capped_at_seven(self):
         seasons = [{"season": 2026, "games_played": 12, "targets": 120,
@@ -214,6 +231,11 @@ class TestOrderingAndCap:
                      prod=95, util=90, eff=90, age_sc=90, break_sc=90,
                      ath_sc=95, comp_sc=90)
         assert len(_lines(r)) <= 7
+        # Fully loaded with charted fields, still no charted claim.
+        assert "contested" not in r.lower()
+        assert "slot" not in r.lower()
+        assert "YAC" not in r
+        assert "depth of target" not in r
 
     def test_leg_notes_carry_evidence_not_scores(self):
         # v4: no leg score appears in any note, and no note is a stat
@@ -284,8 +306,12 @@ class TestClaimsNotLabelsV4:
                      prod=100, util=80, eff=80, age_sc=90, break_sc=98,
                      ath_sc=60, comp_sc=85)
         lines = _lines(r)
-        # (a) The portrait leads: size + role + his team share.
-        assert "True X at 6-4, 222" in lines[0]
+        # (a) The portrait leads: size + his team share. The fixture's
+        # slot_rate is charted data, so no alignment role word ("True
+        # X") may appear - the size phrase is "Big target".
+        assert "Big target at 6-4, 222" in lines[0]
+        assert "True X" not in r
+        assert "slot" not in r.lower()
         assert "49% of Ohio State's receiving production" in lines[0]
         # (b) Volume and efficiency arrive as one combined claim.
         assert ("Volume and explosiveness at the same time: "
@@ -315,7 +341,7 @@ class TestClaimsNotLabelsV4:
                      prod=100, util=80, eff=80, age_sc=90, break_sc=98,
                      ath_sc=60, comp_sc=85)
         assert "in his first college season, at 19" in r
-        assert "True X at 6-4, 222" in r
+        assert "Big target at 6-4, 222" in r
 
     def test_efficiency_note_drops_below_the_volume_gate(self):
         seasons = [{"season": 2026, "games_played": 12, "targets": 40,
@@ -326,7 +352,7 @@ class TestClaimsNotLabelsV4:
         assert "High efficiency" not in r
         assert "efficiency" not in r.lower()
 
-    def test_portrait_for_big_perimeter_wr(self):
+    def test_portrait_for_big_wr(self):
         seasons = [{"season": 2026, "games_played": 12, "targets": 90,
                     "receptions": 60, "receiving_yards": 900,
                     "receiving_tds": 8, "slot_rate": 10.0,
@@ -334,20 +360,25 @@ class TestClaimsNotLabelsV4:
         prospect = {"age": 21.2, "height_inches": 75, "weight_lbs": 220}
         r = _reasons(prospect, "WR", seasons, prod=80, util=80)
         lines = _lines(r)
-        assert "True X at 6-3, 220" in lines[0]
+        # Size only: the slot_rate in the fixture is charted data and
+        # earns no "True X" alignment phrase.
+        assert "Big target at 6-3, 220" in lines[0]
+        assert "True X" not in r
 
-    def test_portrait_slot_not_sold_as_perimeter(self):
+    def test_portrait_has_no_alignment_role(self):
         seasons = [{"season": 2026, "games_played": 12, "targets": 90,
                     "receptions": 60, "receiving_yards": 900,
                     "receiving_tds": 8, "slot_rate": 71.0,
                     "conference": "Big Ten"}]
         prospect = {"age": 21.2, "height_inches": 75, "weight_lbs": 220}
         r = _reasons(prospect, "WR", seasons, prod=80, util=80)
-        assert "Primary slot at 6-3, 220" in r
+        assert "Big target at 6-3, 220" in r
+        assert "Primary slot" not in r
+        assert "slot" not in r.lower()
         assert "True X" not in r
         assert "perimeter" not in r
 
-    def test_size_note_for_move_te(self):
+    def test_size_note_for_big_te(self):
         seasons = [{"season": 2026, "games_played": 12, "targets": 60,
                     "receptions": 45, "receiving_yards": 550,
                     "receiving_tds": 4, "inline_rate": 30.0,
@@ -379,6 +410,111 @@ class TestClaimsNotLabelsV4:
         assert "offense runs through him" not in r
         assert "at 6-" not in r
         assert "Big target" not in r
+
+
+class TestNoChartedDataClaims:
+    """Charted-data strip (2026-11-29): a prospect whose season rows
+    carry EVERY PFF-export field populated must still get notes with
+    none of the charted claims. Kaedon's licensing rule: PFF consumer
+    data is personal/non-commercial only, so charted fields may not
+    appear in the product's notes."""
+
+    BANNED_MARKERS = ["slot", "inline", "in-line", "contested", "yac",
+                      "depth of target", "adot", "breakaway",
+                      "elusive", "avoided", "drop rate", "perimeter",
+                      "true x", "primary slot", "move te",
+                      "passing efficiency grade"]
+
+    def _assert_clean(self, r):
+        low = r.lower()
+        for marker in self.BANNED_MARKERS:
+            assert marker not in low, f"banned marker {marker!r} in: {r}"
+
+    def test_wr_fully_loaded_with_charted_fields(self):
+        seasons = [{"season": 2026, "games_played": 12, "targets": 110,
+                    "receptions": 75, "receiving_yards": 1150,
+                    "receiving_tds": 11, "dominator_rating": 0.36,
+                    "slot_rate": 71.0, "wide_rate": 25.0,
+                    "contested_catch_rate": 86.0,
+                    "contested_catch_rate_rp": 68.0,
+                    "yards_after_catch_per_reception": 7.2,
+                    "avg_depth_of_target": 15.2, "drop_rate": 3.1,
+                    "avoided_tackles": 18, "grades_offense": 88.4,
+                    "success_rate_vs_press": 72.0,
+                    "success_rate_vs_man": 70.0,
+                    "success_rate_vs_zone": 74.0,
+                    "route_target_rate": 28.0,
+                    "conference": "SEC"}]
+        prospect = {"age": 21.4, "height_inches": 75, "weight_lbs": 205,
+                    "school": "LSU"}
+        r = _reasons(prospect, "WR", seasons,
+                     prod=88, util=82, eff=84, age_sc=80, break_sc=85,
+                     ath_sc=70, comp_sc=85)
+        assert _lines(r)  # notes still exist, just clean
+        self._assert_clean(r)
+
+    def test_lemon_shaped_profile(self):
+        # Makai Lemon's live case: 5-11 slot with elite contested and
+        # YAC numbers stored from the PFF export. His stored notes
+        # printed "Primary slot at 5-11, 195", "71% contested catch
+        # rate" and "6.4 YAC/reception" before the strip.
+        seasons = [{"season": 2026, "games_played": 12, "targets": 105,
+                    "receptions": 79, "receiving_yards": 1156,
+                    "receiving_tds": 11, "dominator_rating": 0.34,
+                    "slot_rate": 70.6, "contested_catch_rate": 71.0,
+                    "yards_after_catch_per_reception": 6.4,
+                    "conference": "Big Ten"}]
+        prospect = {"age": 21.8, "height_inches": 71, "weight_lbs": 195,
+                    "school": "USC"}
+        r = _reasons(prospect, "WR", seasons,
+                     prod=90, util=85, eff=80, age_sc=85, break_sc=90,
+                     ath_sc=65, comp_sc=95)
+        self._assert_clean(r)
+        assert "Primary slot" not in r
+
+    def test_te_fully_loaded_with_charted_fields(self):
+        seasons = [{"season": 2026, "games_played": 12, "targets": 70,
+                    "receptions": 52, "receiving_yards": 640,
+                    "receiving_tds": 6, "dominator_rating": 0.22,
+                    "inline_rate": 72.0, "slot_rate": 20.0,
+                    "contested_catch_rate": 80.0,
+                    "yards_after_catch_per_reception": 5.0,
+                    "drop_rate": 2.0, "grades_offense": 85.0,
+                    "conference": "SEC"}]
+        prospect = {"age": 21.6, "height_inches": 77, "weight_lbs": 250,
+                    "school": "Georgia"}
+        r = _reasons(prospect, "TE", seasons,
+                     prod=75, util=70, eff=72, age_sc=75, break_sc=80,
+                     ath_sc=70, comp_sc=85)
+        self._assert_clean(r)
+
+    def test_rb_fully_loaded_with_charted_fields(self):
+        seasons = [{"season": 2026, "games_played": 12,
+                    "rush_attempts": 210, "rush_yards": 1250,
+                    "rush_tds": 13, "receptions": 30,
+                    "receiving_yards": 260, "receiving_tds": 2,
+                    "breakaway_percentage": 22.0,
+                    "elusive_rating": 131.5, "avoided_tackles": 64,
+                    "yards_after_catch_per_reception": 8.1,
+                    "grades_offense": 90.2, "conference": "Big Ten"}]
+        r = _reasons({"age": 21.0}, "RB", seasons,
+                     prod=88, util=85, eff=85, age_sc=80, break_sc=80,
+                     ath_sc=80, comp_sc=85)
+        self._assert_clean(r)
+
+    def test_qb_fully_loaded_with_charted_fields(self):
+        seasons = [{"season": 2026, "games_played": 12,
+                    "pass_attempts": 390, "pass_yards": 3300,
+                    "pass_tds": 28, "rush_attempts": 70,
+                    "rush_yards": 320, "rush_tds": 5,
+                    "pff_passing_grade": 92.4, "grades_passing": 92.4,
+                    "avg_depth_of_target": 9.8,
+                    "conference": "SEC"}]
+        r = _reasons({"age": 21.5}, "QB", seasons,
+                     prod=85, util=80, eff=80, age_sc=80, break_sc=70,
+                     ath_sc=70, comp_sc=85)
+        self._assert_clean(r)
+        assert "92.4" not in r
 
 
 class TestScoresUnchanged:
