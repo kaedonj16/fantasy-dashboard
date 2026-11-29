@@ -844,3 +844,45 @@ def test_refresh_modal_locks_page_scroll_until_dismissed_node():
             fh.write(_scroll_lock_harness())
         res = subprocess.run(["node", fp], capture_output=True, text=True, timeout=8)
     assert res.returncode == 0, res.stderr or res.stdout
+
+
+# ── Second pass: white status strip + stranded PTR chip (2026-11-29) ──────
+def test_refresh_chrome_replaces_metas_and_tints_html_background():
+    src = _freshness_iife()
+    # PR #3290 mutated the metas' content and the strip stayed white on a
+    # real phone: the metas are now replaced as elements, and the html
+    # background (what browsers paint chrome/overscroll areas from) is
+    # tinted to the same navy and restored on hide.
+    assert "function setMetaContent(meta, value)" in src
+    assert "parent.replaceChild(fresh, meta)" in src
+    apply = src[src.index("function applyRefreshModalChrome"):src.index("function restoreRefreshModalChrome")]
+    assert "setMetaContent(themeMeta, REFRESH_MODAL_CHROME_COLOR)" in apply
+    assert "setMetaContent(statusMeta, 'black')" in apply
+    assert "rootEl.style.backgroundColor = REFRESH_MODAL_CHROME_COLOR" in apply
+    assert "htmlBg" in apply
+    restore = src[src.index("function restoreRefreshModalChrome"):src.index("function clearRefreshModalTimer")]
+    assert "setMetaContent(themeMeta, saved.theme)" in restore
+    assert "rootEl.style.backgroundColor = saved.htmlBg" in restore
+
+
+def test_modal_hide_settles_the_ptr_chip():
+    src = _freshness_iife()
+    show = src[src.index("function showRefreshOverlay"):src.index("function ackBypassCache")]
+    # Every modal exit funnels through showRefreshOverlay(false); the
+    # PTR chip pinned by the other refresh controller must come down
+    # with the modal instead of spinning on alone after it closes.
+    assert "if (window.brPtrSettle) window.brPtrSettle();" in show
+
+
+def test_ptr_controller_exposes_settle_and_guards_multi_touch():
+    ptr = APP_JS[APP_JS.index("/* br-ptr:start */"):APP_JS.index("/* br-ptr:end */")]
+    assert "window.brPtrSettle = function ()" in ptr
+    # One tracked touch per gesture: a second finger cannot reset the
+    # pull mid-gesture and strand the shown chip.
+    assert "var activeId = null;" in ptr
+    assert "if (activeId !== null) return;" in ptr
+    assert "function foreignEnd(e)" in ptr
+    # The refresh modal itself counts as a modal: no pull starts on it.
+    assert ".br-refresh-modal-overlay, #brRefreshOverlay" in ptr
+    # A pull run only settles the modal while it still owns it.
+    assert "modalOwned" in ptr

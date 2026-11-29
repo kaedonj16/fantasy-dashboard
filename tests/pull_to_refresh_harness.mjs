@@ -75,10 +75,10 @@ function makeWorld() {
   const run = new Function('window', 'document', 'setTimeout', 'clearTimeout', BLOCK);
   run(win, doc, setTimeout, clearTimeout);
   const fire = (type, ev) => (listeners[type] || []).forEach((fn) => fn(ev));
-  const touch = (target, x, y) => ({
+  const touch = (target, x, y, id) => ({
     target,
-    touches: [{ clientX: x, clientY: y }],
-    changedTouches: [{ clientX: x, clientY: y }],
+    touches: [{ clientX: x, clientY: y, identifier: id || 0 }],
+    changedTouches: [{ clientX: x, clientY: y, identifier: id || 0 }],
     cancelable: true,
     preventDefault() { this.defaultPrevented = true; },
   });
@@ -379,6 +379,67 @@ async function run() {
     assert.equal(hookCalls, 1, 'page hook precedence: hook called once');
     assert.equal(sectionCalls, 0, 'page hook precedence: section refresh not called');
     console.log('ok - page hook wins over section fallback');
+  }
+
+  // 16. Multi-touch: a second finger landing and lifting mid-pull must
+  //     not reset the tracked gesture. The old touchstart reset
+  //     candidate/pull unconditionally, so the first finger's lift then
+  //     no-oped and the shown chip stranded on screen forever (no
+  //     finish timer is armed for a pull that never triggered).
+  {
+    const w = makeWorld();
+    let calls = 0;
+    w.win.brPageRefresh = () => { calls++; return Promise.resolve(); };
+    const t = plainTarget();
+    w.fire('touchstart', w.touch(t, 100, 10, 1));
+    w.fire('touchmove', w.touch(t, 100, 60, 1)); // dy 50: chip visible
+    const ind = w.indicator();
+    assert.ok(ind.classList.contains('br-ptr-visible'), 'multi-touch: chip visible mid-pull');
+    w.fire('touchstart', w.touch(t, 200, 200, 2)); // second finger lands
+    w.fire('touchend', w.touch(t, 200, 200, 2));   // second finger lifts
+    assert.ok(ind.classList.contains('br-ptr-visible'), 'multi-touch: chip survives second finger lift');
+    w.fire('touchmove', w.touch(t, 100, 55, 1));   // tracked finger still pulling
+    assert.ok(ind.classList.contains('br-ptr-visible'), 'multi-touch: tracked gesture still live');
+    w.fire('touchend', w.touch(t, 100, 55, 1));    // tracked finger lifts below threshold
+    await flush();
+    assert.equal(calls, 0, 'multi-touch: hook not called');
+    assert.ok(!ind.classList.contains('br-ptr-visible'), 'multi-touch: chip retracted on tracked lift');
+    console.log('ok - multi-touch = second finger cannot strand the chip');
+  }
+
+  // 17. brPtrSettle: when the shared refresh modal closes through the
+  //     OTHER refresh path (Refresh Data button) while a pull refresh
+  //     is still in flight, settling drops the pinned chip, and the
+  //     pull's late promise settle does not re-settle the modal.
+  {
+    const w = makeWorld();
+    let calls = 0, succeeds = 0, release = null;
+    w.win.brRefreshModal = {
+      show() {}, hide() {},
+      succeed() { succeeds++; },
+      fail() {},
+    };
+    w.win.brPageRefresh = () => { calls++; return new Promise((r) => { release = r; }); };
+    const t = plainTarget();
+    w.fire('touchstart', w.touch(t, 100, 10, 1));
+    w.fire('touchmove', w.touch(t, 100, 150, 1));
+    w.fire('touchend', w.touch(t, 100, 150, 1));
+    assert.equal(calls, 1, 'settle: hook called once');
+    const ind = w.indicator();
+    assert.ok(ind.classList.contains('br-ptr-refreshing'), 'settle: chip pinned while pending');
+    assert.equal(typeof w.win.brPtrSettle, 'function', 'settle: brPtrSettle exposed');
+    w.win.brPtrSettle();
+    assert.ok(!ind.classList.contains('br-ptr-refreshing'), 'settle: refreshing class cleared');
+    assert.ok(!ind.classList.contains('br-ptr-visible'), 'settle: chip retracted');
+    release();
+    await flush();
+    assert.equal(succeeds, 0, 'settle: late settle does not re-settle the modal');
+    // The controller is usable again: a fresh pull refreshes.
+    w.pull(plainTarget(), 140);
+    await flush();
+    assert.equal(calls, 2, 'settle: next pull refreshes again');
+    w.win.brPtrSettle(); // clear the second run's wait-cap timer
+    console.log('ok - brPtrSettle = modal close drops the chip, late settle is a no-op');
   }
 
   console.log('\nALL PULL-TO-REFRESH HARNESS CHECKS PASSED');
