@@ -1937,6 +1937,267 @@ def _target_zones_payload(player_id: str, seasons: list):
     }
 
 
+# ── Play-by-play derived metrics (migration 065) ───────────────────
+# Display rows for the Metric Breakdown, built from the stored
+# aggregates (rookie_prospect_pbp_derived) and game logs
+# (rookie_prospect_pbp_game_logs).  Every number is a counted stat
+# from validated play-by-play or the box scores - no estimates, and
+# nothing here feeds a score.  Coverage discipline mirrors the
+# target map: the play-by-play rows render only when the validated
+# games cover at least 60% of the games he played, and the game-log
+# rows only when the recorded game lines clear the same bar.
+
+def _pbp_pct(part, whole):
+    return f"{round(100.0 * part / whole)}%"
+
+
+def _pbp_coverage_ok(covered, played):
+    if not covered:
+        return False
+    if played is None:
+        return True
+    return covered >= 0.6 * played
+
+
+def _pbp_median(vals):
+    ordered = sorted(vals)
+    n = len(ordered)
+    mid = n // 2
+    if n % 2:
+        return float(ordered[mid])
+    return (ordered[mid - 1] + ordered[mid]) / 2.0
+
+
+def _pbp_log_rows(games, position, season):
+    """Consistency + vs-top-defenses rows from one season's game
+    lines.  Boom definition (stated wherever it is shown): skill
+    players boom at 100+ scrimmage yards in a game; quarterbacks at
+    300+ passing yards or 3+ passing touchdowns."""
+    pos = (position or "").upper()
+    if pos == "QB":
+        vals = [int(g.get("pass_yds") or 0) for g in games]
+        boom = sum(1 for g in games
+                   if int(g.get("pass_yds") or 0) >= 300
+                   or int(g.get("pass_td") or 0) >= 3)
+        unit = "passing yards"
+        boom_detail = "300+ passing yards or 3+ passing TDs"
+    else:
+        vals = [int(g.get("rush_yds") or 0) + int(g.get("rec_yds") or 0)
+                for g in games]
+        boom = sum(1 for v in vals if v >= 100)
+        unit = "scrimmage yards"
+        boom_detail = "100+ scrimmage yards"
+    if not vals:
+        return []
+    rows = [{
+        "label": "Median game",
+        "value": f"{_pbp_median(vals):.0f}",
+        "detail": f"median {unit} per game · best game {max(vals)} "
+                  f"· {season}",
+    }, {
+        "label": "Boom games",
+        "value": _pbp_pct(boom, len(vals)),
+        "detail": f"share of games with {boom_detail} · {season}",
+    }]
+    flagged = [v for g, v in zip(games, vals) if g.get("vs_top10") is True]
+    if len(flagged) >= 2:
+        rate = sum(flagged) / len(flagged)
+        overall = sum(vals) / len(vals)
+        rows.append({
+            "label": "Vs top-10 defenses",
+            "value": f"{rate:.0f}",
+            "detail": f"{unit} per game vs top-10 defenses · "
+                      f"{overall:.0f} per game overall · {season}",
+        })
+    return rows
+
+
+def _pbp_aggregate_rows(agg, position, season):
+    """Usage / air-vs-YAC / chunk rows from one season's stored
+    play-by-play aggregates.  Shares use the team denominators the
+    derivation stored (named roster players only, the same
+    discipline as target share)."""
+    pos = (position or "").upper()
+    rows = []
+
+    def _int(key):
+        return int(agg.get(key) or 0)
+
+    if _int("team_tgt_rz") >= 8:
+        rows.append({
+            "label": "Red-zone target share",
+            "value": _pbp_pct(_int("tgt_rz"), _int("team_tgt_rz")),
+            "detail": f"{_int('tgt_rz')} of {_int('team_tgt_rz')} team "
+                      f"targets inside the 20 · {season}",
+        })
+    if _int("team_car_rz") >= 8:
+        rows.append({
+            "label": "Red-zone carry share",
+            "value": _pbp_pct(_int("car_rz"), _int("team_car_rz")),
+            "detail": f"{_int('car_rz')} of {_int('team_car_rz')} team "
+                      f"carries inside the 20 · {season}",
+        })
+    if _int("plays_carries") >= 10:
+        rows.append({
+            "label": "Carries inside the 5",
+            "value": str(_int("car_inside5")),
+            "detail": f"carries from inside the 5 · {_int('car_rz')} "
+                      f"red-zone carries · {season}",
+        })
+    if _int("team_tgt_3rd") >= 8:
+        rows.append({
+            "label": "Third-down target share",
+            "value": _pbp_pct(_int("tgt_3rd"), _int("team_tgt_3rd")),
+            "detail": f"{_int('tgt_3rd')} of {_int('team_tgt_3rd')} "
+                      f"team targets on third down · {season}",
+        })
+    if _int("team_car_3rd") >= 8:
+        rows.append({
+            "label": "Third-down carry share",
+            "value": _pbp_pct(_int("car_3rd"), _int("team_car_3rd")),
+            "detail": f"{_int('car_3rd')} of {_int('team_car_3rd')} "
+                      f"team carries on third down · {season}",
+        })
+    tgt_script = _int("tgt_lead") + _int("tgt_trail")
+    if tgt_script >= 10:
+        rows.append({
+            "label": "Targets while trailing",
+            "value": _pbp_pct(_int("tgt_trail"), tgt_script),
+            "detail": f"{_int('tgt_trail')} of {tgt_script} targets "
+                      f"with his team trailing · {season}",
+        })
+    car_script = _int("car_lead") + _int("car_trail")
+    if car_script >= 10:
+        rows.append({
+            "label": "Carries while trailing",
+            "value": _pbp_pct(_int("car_trail"), car_script),
+            "detail": f"{_int('car_trail')} of {car_script} carries "
+                      f"with his team trailing · {season}",
+        })
+    classified = _int("air_classified")
+    if classified >= 10:
+        air_yds = _int("air_yards")
+        rec_yds = _int("air_rec_yards")
+        rows.append({
+            "label": "Air yards per catch",
+            "value": f"{air_yds / classified:.1f}",
+            "detail": f"on {classified} catches with a charted throw "
+                      f"point · {season}",
+        })
+        if rec_yds > 0:
+            yac = rec_yds - air_yds
+            rows.append({
+                "label": "YAC per reception",
+                "value": f"{yac / classified:.1f}",
+                "detail": f"{_pbp_pct(yac, rec_yds)} of those yards "
+                          f"came after the catch · {season}",
+            })
+    if pos in ("WR", "TE"):
+        total, top = _int("rec_yds_total"), agg.get("rec_top3") or []
+        kind, plays_word = "receiving", "catches"
+    elif pos == "RB":
+        total, top = _int("rush_yds_total"), agg.get("rush_top3") or []
+        kind, plays_word = "rushing", "runs"
+    else:
+        total, top = 0, []
+        kind, plays_word = "", ""
+    if total >= 200 and top:
+        rows.append({
+            "label": "Top-3 play share",
+            "value": _pbp_pct(sum(int(v) for v in top), total),
+            "detail": f"share of his {kind} yards on his {len(top)} "
+                      f"longest {plays_word} · {season}",
+        })
+    return rows
+
+
+def _pbp_derived_payload(player_id: str, seasons: list, position):
+    """(block, rows) for the player's stored play-by-play derived
+    data (migration 065), or (None, []) when he has none.
+
+    The block reports the latest season with aggregates, its
+    validated-games coverage, and the raw aggregates.  Rows are the
+    Metric Breakdown entries ({label, value, detail}) from the
+    latest aggregates season and the latest game-log season, each
+    side shown only when its own coverage clears 60% of the games
+    he played that season.  Any DB problem degrades to (None, []).
+    """
+    import json as _json
+
+    try:
+        from dashboard_services.db import get_conn
+        with get_conn() as conn:
+            arows = conn.execute(
+                """SELECT * FROM rookie_prospect_pbp_derived
+                   WHERE player_id = %s""",
+                (player_id,),
+            ).fetchall()
+            lrows = conn.execute(
+                """SELECT season, games FROM rookie_prospect_pbp_game_logs
+                   WHERE player_id = %s""",
+                (player_id,),
+            ).fetchall()
+    except Exception:
+        return None, []
+    if not arows and not lrows:
+        return None, []
+    played_by_season = {}
+    for s in seasons or []:
+        gp = s.get("games_played")
+        if gp is not None:
+            played_by_season[int(s.get("season") or 0)] = int(gp)
+
+    agg = None
+    agg_season = None
+    if arows:
+        agg_season = max(int(r["season"]) for r in arows)
+        agg = next(r for r in arows if int(r["season"]) == agg_season)
+    logs = None
+    logs_season = None
+    if lrows:
+        logs_season = max(int(r["season"]) for r in lrows)
+        raw = next(r for r in lrows
+                   if int(r["season"]) == logs_season)["games"]
+        if isinstance(raw, str):
+            try:
+                raw = _json.loads(raw)
+            except Exception:
+                raw = []
+        logs = raw or []
+
+    rows: list = []
+    if agg is not None and _pbp_coverage_ok(
+            int(agg.get("games_covered") or 0),
+            played_by_season.get(agg_season)):
+        rows.extend(_pbp_aggregate_rows(agg, position, agg_season))
+    if logs and len(logs) >= 3 and _pbp_coverage_ok(
+            len(logs), played_by_season.get(logs_season)):
+        rows.extend(_pbp_log_rows(logs, position, logs_season))
+
+    aggregates = {}
+    if agg is not None:
+        for key, value in agg.items():
+            if key in ("player_id", "season", "updated_at"):
+                continue
+            if key in ("rec_top3", "rush_top3") and isinstance(value, str):
+                try:
+                    value = _json.loads(value)
+                except Exception:
+                    value = []
+            aggregates[key] = value
+    block = {
+        "season": max([s for s in (agg_season, logs_season)
+                       if s is not None], default=None),
+        "games_covered": (int(agg.get("games_covered") or 0)
+                          if agg is not None else 0),
+        "games_played": played_by_season.get(agg_season),
+        "logs_games": len(logs) if logs else 0,
+        "logs_season": logs_season,
+        "aggregates": aggregates,
+    }
+    return block, rows
+
+
 def _get_prospect_detail(player_id: str, row: dict) -> dict:
     """Everything the prospect modal needs beyond the rankings row.
 
@@ -1964,6 +2225,7 @@ def _get_prospect_detail(player_id: str, row: dict) -> dict:
         "component_scores": {},
         "production_basis": None,
         "target_zones": None,
+        "pbp_derived": None,
         "talent_score": None,
         "capital_delta": None,
         "composite_stars": None,
@@ -2063,6 +2325,13 @@ def _get_prospect_detail(player_id: str, row: dict) -> dict:
     except Exception:
         detail["derived_metrics"] = []
     detail["target_zones"] = _target_zones_payload(player_id, seasons)
+    _pbp_block, _pbp_rows = _pbp_derived_payload(
+        player_id, seasons, row.get("position"))
+    detail["pbp_derived"] = _pbp_block
+    # The play-by-play rows ride the derived_metrics list itself
+    # (PR #3312's builder is on this base): one list, one renderer
+    # path, rows in the Metric Breakdown section.
+    detail["derived_metrics"] = list(detail["derived_metrics"]) + _pbp_rows
     # Component scores the rankings table does not persist: compute on the fly
     # with the model's own functions from the season lines.
     try:

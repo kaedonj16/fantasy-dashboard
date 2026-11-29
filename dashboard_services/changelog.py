@@ -13,6 +13,12 @@ CHANGELOG = [
     {
         "date": "2026-11-29",
         "tag": "feature",
+        "text": "Prospect profiles gain red-zone and goal-line usage, third-down usage, air yards vs yards after the catch, game-script splits, and game-by-game consistency in the Metric Breakdown, wherever play data exists.",
+        "link": "/prospects"
+    },
+    {
+        "date": "2026-11-29",
+        "tag": "feature",
         "text": "Prospect profiles for receivers and tight ends gain a target map: where a player's targets come from by depth and direction, built from validated play-by-play.",
         "link": "/prospects"
     },

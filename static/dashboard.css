@@ -35345,6 +35345,7 @@ table.mid-table {
 .rc-metric-row { padding: 9px 0; border-bottom: 1px solid var(--border); }
 .rc-metric-row:last-child { border-bottom: none; }
 .rc-m-name { font-size: 13px; font-weight: 600; color: var(--text); }
+.rc-metric-row .rc-d-detail { display: block; font-size: 11px; font-weight: 500; color: var(--text-muted); margin-top: 2px; line-height: 1.35; }
 .rc-m-val { font-size: 13.5px; font-weight: 800; color: var(--text); text-align: right; font-variant-numeric: tabular-nums; }
 .rc-mbar { height: 8px; background: color-mix(in srgb, var(--text-muted) 14%, transparent); border-radius: 99px; display: block; position: relative; }
 .rc-mbar i { display: block; height: 100%; background: #38bdf8; border-radius: 99px; }
