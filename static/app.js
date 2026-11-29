@@ -5206,19 +5206,54 @@ function showLoginGate(target, opts) {
   // live metas, so a theme toggle mid-modal is what gets restored on
   // dismiss. Every modal exit funnels through showRefreshOverlay(false),
   // which restores the chrome.
+  // Second pass (2026-11-29): mutating the metas' content was not
+  // enough on a real phone (the strip stayed white, icons stayed
+  // dark), so the metas are now replaced as elements (setMetaContent)
+  // and the html background is tinted to the same navy for the areas
+  // browsers paint from the page itself.
   var REFRESH_MODAL_CHROME_COLOR = '#0a192a';
+
+  // Set a head meta's content by REPLACING the element, not mutating it:
+  // iOS Safari reads theme-color / status-bar style from the element at
+  // parse and navigation time and can ignore later content mutations,
+  // which is why the first version of this fix (content mutation only,
+  // PR #3290) still left the strip white on a real phone. A fresh node
+  // is the strongest in-page signal available; where the OS reserves
+  // the strip outright (standalone apps read the status-bar style only
+  // at launch), the html background below at least keeps every area
+  // the browser paints from the page (Safari chrome blend, overscroll)
+  // on the scrim color instead of white.
+  function setMetaContent(meta, value) {
+    if (!meta || value == null) return;
+    try {
+      var parent = meta.parentNode;
+      if (parent && typeof document.createElement === 'function') {
+        var fresh = document.createElement('meta');
+        var name = typeof meta.getAttribute === 'function' ? meta.getAttribute('name') : null;
+        if (name) fresh.setAttribute('name', name);
+        if (meta.id) fresh.id = meta.id;
+        fresh.setAttribute('content', value);
+        parent.replaceChild(fresh, meta);
+        return;
+      }
+    } catch (e) {}
+    meta.setAttribute('content', value);
+  }
 
   function applyRefreshModalChrome() {
     if (window.__brRefreshChrome) return; // repeat/nested show: keep the true originals
     var themeMeta = document.getElementById('br-theme-color');
     var statusMeta = document.getElementById('br-status-bar-style');
-    if (!themeMeta && !statusMeta) return;
+    var rootEl = document.documentElement || null;
+    if (!themeMeta && !statusMeta && !rootEl) return;
     window.__brRefreshChrome = {
       theme: themeMeta ? themeMeta.getAttribute('content') : null,
-      status: statusMeta ? statusMeta.getAttribute('content') : null
+      status: statusMeta ? statusMeta.getAttribute('content') : null,
+      htmlBg: rootEl && rootEl.style ? rootEl.style.backgroundColor : null
     };
-    if (themeMeta) themeMeta.setAttribute('content', REFRESH_MODAL_CHROME_COLOR);
-    if (statusMeta) statusMeta.setAttribute('content', 'black');
+    setMetaContent(themeMeta, REFRESH_MODAL_CHROME_COLOR);
+    setMetaContent(statusMeta, 'black');
+    if (rootEl && rootEl.style) rootEl.style.backgroundColor = REFRESH_MODAL_CHROME_COLOR;
   }
 
   function restoreRefreshModalChrome() {
@@ -5227,8 +5262,10 @@ function showLoginGate(target, opts) {
     window.__brRefreshChrome = null;
     var themeMeta = document.getElementById('br-theme-color');
     var statusMeta = document.getElementById('br-status-bar-style');
-    if (themeMeta && saved.theme != null) themeMeta.setAttribute('content', saved.theme);
-    if (statusMeta && saved.status != null) statusMeta.setAttribute('content', saved.status);
+    if (themeMeta && saved.theme != null) setMetaContent(themeMeta, saved.theme);
+    if (statusMeta && saved.status != null) setMetaContent(statusMeta, saved.status);
+    var rootEl = document.documentElement || null;
+    if (rootEl && rootEl.style && saved.htmlBg != null) rootEl.style.backgroundColor = saved.htmlBg;
   }
 
   function clearRefreshModalTimer() {
@@ -5304,6 +5341,10 @@ function showLoginGate(target, opts) {
       clearRefreshModalTimer();
       refreshModalRetry = null;
       restoreRefreshModalChrome();
+      // The modal closing is the refresh ending, whichever entry point
+      // ran it: a pull-to-refresh chip pinned by the other controller
+      // must come down with it instead of spinning on alone.
+      if (window.brPtrSettle) window.brPtrSettle();
       if (el) {
         if (window.brLoadingEscape) window.brLoadingEscape.disarm(el);
         el.style.display = 'none';
@@ -23706,6 +23747,9 @@ if (typeof window !== 'undefined') {
   var pull = 0;
   var el = null;
   var finishTimer = null;
+  var activeId = null;   // identifier of the one touch this gesture tracks
+  var chipShown = false; // the chip is on screen (pull or refreshing pin)
+  var modalOwned = false; // this run showed the shared refresh modal
 
   function ensureEl() {
     if (el) return el;
@@ -23726,12 +23770,14 @@ if (typeof window !== 'undefined') {
 
   function showPull(visual) {
     ensureEl();
+    chipShown = true;
     el.classList.add('br-ptr-visible');
     el.classList.toggle('br-ptr-armed', pull >= THRESHOLD);
     setY(HIDDEN_Y + visual);
   }
 
   function retract() {
+    chipShown = false;
     if (!el) return;
     el.classList.remove('br-ptr-visible', 'br-ptr-armed', 'br-ptr-refreshing');
     setY(HIDDEN_Y);
@@ -23742,7 +23788,8 @@ if (typeof window !== 'undefined') {
       return !!document.querySelector(
         '.player-modal-overlay, .for-modal-overlay, .team-modal-overlay,' +
         ' .rzm-modal-overlay, .modal-overlay, .modal.open, .sheet.open,' +
-        ' .rz-bs-sheet.open, .br-more-sheet.open, [data-br-modal-open="true"]'
+        ' .rz-bs-sheet.open, .br-more-sheet.open, [data-br-modal-open="true"],' +
+        ' .br-refresh-modal-overlay, #brRefreshOverlay'
       );
     } catch (e) { return false; }
   }
@@ -23790,9 +23837,35 @@ if (typeof window !== 'undefined') {
     return false;
   }
 
+  function touchId(t) {
+    return t && t.identifier != null ? t.identifier : 0;
+  }
+
   function touchPoint(e) {
-    var t = (e.touches && e.touches[0]) || (e.changedTouches && e.changedTouches[0]);
-    return t || null;
+    // While a gesture is tracked, only ITS touch counts: a second
+    // finger landing or lifting must not move, reset or end the pull.
+    var list = e.touches && e.touches.length ? e.touches
+      : (e.changedTouches && e.changedTouches.length ? e.changedTouches : null);
+    if (!list) return null;
+    if (activeId !== null) {
+      for (var i = 0; i < list.length; i++) {
+        if (touchId(list[i]) === activeId) return list[i];
+      }
+      return null;
+    }
+    return list[0] || null;
+  }
+
+  // True when an end/cancel event belongs to a touch OTHER than the
+  // tracked one (or to no tracked gesture): its lift changes nothing.
+  function foreignEnd(e) {
+    if (activeId === null) return false;
+    var list = e.changedTouches || e.touches;
+    if (!list || !list.length) return false;
+    for (var i = 0; i < list.length; i++) {
+      if (touchId(list[i]) === activeId) return false;
+    }
+    return true;
   }
 
   // The site's scroll can live on the window, <html>, or <body> depending
@@ -23806,6 +23879,11 @@ if (typeof window !== 'undefined') {
   }
 
   document.addEventListener('touchstart', function (e) {
+    // A gesture is already tracked: a second finger must not reset its
+    // state mid-pull. The old reset here stranded the chip on screen:
+    // the first finger's lift then found candidate=false and no-oped,
+    // and no finish timer was armed to ever retract it.
+    if (activeId !== null) return;
     candidate = false;
     deferredH = false;
     decided = false;
@@ -23819,6 +23897,7 @@ if (typeof window !== 'undefined') {
     if (!t) return;
     startX = t.clientX;
     startY = t.clientY;
+    activeId = touchId(t);
     candidate = true;
     // On a horizontal scroller the gesture is only provisionally ours:
     // touchmove decides once its direction is clear (see below).
@@ -23875,21 +23954,29 @@ if (typeof window !== 'undefined') {
     // Try again re-runs this same pull refresh), and a hung hook whose
     // wait cap fired just closes it. Pages render their own error states
     // for failures their hook swallows, so a resolved hook is a success.
-    if (window.brRefreshModal) {
+    // Only settle it when this run still owns it: when a concurrent
+    // Refresh Data run settled the modal first, brPtrSettle dropped the
+    // ownership, and re-settling here would flash a second card.
+    if (modalOwned && window.brRefreshModal) {
+      modalOwned = false;
       if (ok === true) window.brRefreshModal.succeed();
       else if (ok === false) window.brRefreshModal.fail(function () { triggerRefresh(); });
       else window.brRefreshModal.hide();
+    } else {
+      modalOwned = false;
     }
   }
 
   function triggerRefresh() {
     refreshing = true;
     ensureEl();
+    chipShown = true;
     el.classList.add('br-ptr-visible', 'br-ptr-refreshing');
     el.classList.remove('br-ptr-armed');
     setY(PIN_Y);
     // A pull is a user-initiated refresh: show the refresh modal at the
     // start, the same as the Refresh Data button does.
+    modalOwned = !!window.brRefreshModal;
     if (window.brRefreshModal) window.brRefreshModal.show();
     finishTimer = setTimeout(finishRefresh, MAX_WAIT_MS);
     var p;
@@ -23898,21 +23985,54 @@ if (typeof window !== 'undefined') {
     else finishRefresh(true);
   }
 
-  document.addEventListener('touchend', function () {
-    if (!candidate) return;
+  // External settle for the chip: the shared refresh modal's hide path
+  // calls this, so the chip can never outlive the modal. Two refresh
+  // systems share that modal (this controller and the Refresh Data
+  // button's doRefresh) but not each other's state; when the button's
+  // run ends the modal while a pull refresh is still in flight, the
+  // modal closing IS the refresh ending as far as the user can see, so
+  // the pinned chip comes down with it and the pull's late settle
+  // becomes a no-op for the modal (see modalOwned above).
+  window.brPtrSettle = function () {
+    if (!refreshing) return;
+    if (finishTimer) { clearTimeout(finishTimer); finishTimer = null; }
+    refreshing = false;
+    modalOwned = false;
+    retract();
+  };
+
+  document.addEventListener('touchend', function (e) {
+    if (foreignEnd(e)) return; // another finger lifted; gesture continues
+    var wasCandidate = candidate;
+    var wasPull = pull;
+    var wasShown = chipShown;
     candidate = false;
     deferredH = false;
     decided = false;
-    if (refreshing) return;
-    if (pull >= THRESHOLD && ptrHook()) triggerRefresh();
-    else retract();
+    activeId = null;
     pull = 0;
+    if (!wasCandidate) {
+      // Defensive: a chip left on screen by an interrupted gesture is
+      // retracted by the next touch ending, never left stranded.
+      if (wasShown && !refreshing) retract();
+      return;
+    }
+    if (refreshing) {
+      // The old early return here left a shown chip (and the pull
+      // distance) in place when a refresh was already running.
+      if (wasShown) retract();
+      return;
+    }
+    if (wasPull >= THRESHOLD && ptrHook()) triggerRefresh();
+    else retract();
   }, { passive: true });
 
-  document.addEventListener('touchcancel', function () {
+  document.addEventListener('touchcancel', function (e) {
+    if (foreignEnd(e)) return;
     candidate = false;
     deferredH = false;
     decided = false;
+    activeId = null;
     pull = 0;
     if (!refreshing) retract();
   }, { passive: true });
