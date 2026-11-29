@@ -1465,6 +1465,277 @@ def _write_player_target_zones(
     return written
 
 
+# ── Play-by-play derived metrics (migration 065) ───────────────────
+# Per player-season aggregates derived from the SAME validated games
+# as the target counts and zone splits (see _derive_game_targets and
+# fetch_cfbd_targets_from_plays): red-zone / goal-line usage with
+# team denominators, third-down usage, the air-yards vs YAC split,
+# game-script splits, and chunk dependency.  Display only - nothing
+# here ever feeds a prospect score.
+_PBP_DERIVED_DDL = (
+    """
+    CREATE TABLE IF NOT EXISTS rookie_prospect_pbp_derived (
+        player_id          TEXT    NOT NULL,
+        season             INTEGER NOT NULL,
+        team               TEXT,
+        games_covered      INTEGER NOT NULL DEFAULT 0,
+        plays_targets      INTEGER NOT NULL DEFAULT 0,
+        plays_carries      INTEGER NOT NULL DEFAULT 0,
+        tgt_rz             INTEGER NOT NULL DEFAULT 0,
+        team_tgt_rz        INTEGER NOT NULL DEFAULT 0,
+        car_rz             INTEGER NOT NULL DEFAULT 0,
+        team_car_rz        INTEGER NOT NULL DEFAULT 0,
+        car_inside5        INTEGER NOT NULL DEFAULT 0,
+        tgt_3rd            INTEGER NOT NULL DEFAULT 0,
+        team_tgt_3rd       INTEGER NOT NULL DEFAULT 0,
+        car_3rd            INTEGER NOT NULL DEFAULT 0,
+        team_car_3rd       INTEGER NOT NULL DEFAULT 0,
+        air_classified     INTEGER NOT NULL DEFAULT 0,
+        air_excluded       INTEGER NOT NULL DEFAULT 0,
+        air_yards          INTEGER NOT NULL DEFAULT 0,
+        air_rec_yards      INTEGER NOT NULL DEFAULT 0,
+        tgt_lead           INTEGER NOT NULL DEFAULT 0,
+        tgt_trail          INTEGER NOT NULL DEFAULT 0,
+        tgt_tied           INTEGER NOT NULL DEFAULT 0,
+        tgt_script_missing INTEGER NOT NULL DEFAULT 0,
+        tgt_yds_lead       INTEGER NOT NULL DEFAULT 0,
+        tgt_yds_trail      INTEGER NOT NULL DEFAULT 0,
+        car_lead           INTEGER NOT NULL DEFAULT 0,
+        car_trail          INTEGER NOT NULL DEFAULT 0,
+        car_tied           INTEGER NOT NULL DEFAULT 0,
+        car_script_missing INTEGER NOT NULL DEFAULT 0,
+        car_yds_lead       INTEGER NOT NULL DEFAULT 0,
+        car_yds_trail      INTEGER NOT NULL DEFAULT 0,
+        rec_yds_total      INTEGER NOT NULL DEFAULT 0,
+        rec_top3           JSONB   NOT NULL DEFAULT '[]'::jsonb,
+        rush_yds_total     INTEGER NOT NULL DEFAULT 0,
+        rush_top3          JSONB   NOT NULL DEFAULT '[]'::jsonb,
+        updated_at         TIMESTAMPTZ DEFAULT NOW(),
+        PRIMARY KEY (player_id, season)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS rookie_prospect_pbp_game_logs (
+        player_id   TEXT    NOT NULL,
+        season      INTEGER NOT NULL,
+        games       JSONB   NOT NULL DEFAULT '[]'::jsonb,
+        updated_at  TIMESTAMPTZ DEFAULT NOW(),
+        PRIMARY KEY (player_id, season)
+    )
+    """,
+)
+
+# Integer counters on rookie_prospect_pbp_derived, in column order.
+# rec_top3 / rush_top3 ride alongside as JSON lists (see below).
+_PBP_COUNTER_KEYS = (
+    "games_covered", "plays_targets", "plays_carries",
+    "tgt_rz", "team_tgt_rz", "car_rz", "team_car_rz", "car_inside5",
+    "tgt_3rd", "team_tgt_3rd", "car_3rd", "team_car_3rd",
+    "air_classified", "air_excluded", "air_yards", "air_rec_yards",
+    "tgt_lead", "tgt_trail", "tgt_tied", "tgt_script_missing",
+    "tgt_yds_lead", "tgt_yds_trail",
+    "car_lead", "car_trail", "car_tied", "car_script_missing",
+    "car_yds_lead", "car_yds_trail",
+    "rec_yds_total", "rush_yds_total",
+)
+
+
+def _ensure_pbp_derived_tables(cur) -> None:
+    for stmt in _PBP_DERIVED_DDL:
+        cur.execute(stmt)
+
+
+def _top3_merge(*lists) -> List[int]:
+    """The 3 largest values across any number of top-3 lists (exact:
+    the season top 3 is always the top 3 of the merged game top-3s)."""
+    merged: List[int] = []
+    for lst in lists:
+        merged.extend(int(v) for v in (lst or []))
+    return sorted(merged, reverse=True)[:3]
+
+
+def _get_existing_pbp_derived(
+    draft_year: int, years: List[int],
+) -> Dict[str, Dict[int, Dict[str, Any]]]:
+    """Stored PBP aggregates: {name_lower: {season: row}} where row
+    carries every counter plus "team", "rec_top3", "rush_top3".
+    Empty when the table does not exist yet."""
+    try:
+        from dashboard_services.db import get_conn
+        with get_conn() as conn:
+            with conn.cursor() as cur:
+                _ensure_pbp_derived_tables(cur)
+                cur.execute("""
+                    SELECT * FROM rookie_prospect_pbp_derived
+                    WHERE player_id LIKE %s AND season = ANY(%s)
+                """, (_player_id_prefix(draft_year) + "%", years))
+                result: Dict[str, Dict[int, Dict[str, Any]]] = {}
+                for _row in cur.fetchall():
+                    name = _name_key_from_player_id(_row["player_id"],
+                                                    draft_year)
+                    if not name:
+                        continue
+                    row: Dict[str, Any] = {
+                        k: int(_row[k] or 0) for k in _PBP_COUNTER_KEYS}
+                    row["team"] = _row.get("team")
+                    for key in ("rec_top3", "rush_top3"):
+                        raw = _row.get(key)
+                        if isinstance(raw, str):
+                            try:
+                                raw = json.loads(raw)
+                            except Exception:
+                                raw = []
+                        row[key] = [int(v) for v in (raw or [])]
+                    result.setdefault(name, {})[int(_row["season"])] = row
+                return result
+    except Exception:
+        return {}
+
+
+def _write_player_pbp_derived(
+    draft_year: int,
+    season: int,
+    rows_by_name: Dict[str, Dict[str, Any]],
+) -> int:
+    """
+    Write one team-season's composed PBP aggregates NOW (own commit).
+
+    REPLACE semantics per player-season, exactly like the zone
+    writer: the player's existing row for the season is deleted and
+    the composed row inserted, so a recomposition never double-adds.
+    Only players with a stored source row for the season are written.
+    Returns players written.
+    """
+    from dashboard_services.db import get_conn
+
+    prefix = _player_id_prefix(draft_year)
+    if not rows_by_name:
+        return 0
+    written = 0
+    cols = ", ".join(_PBP_COUNTER_KEYS)
+    placeholders = ", ".join(["%s"] * (len(_PBP_COUNTER_KEYS) + 5))
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            _ensure_pbp_derived_tables(cur)
+            cur.execute("""
+                SELECT player_id FROM rookie_prospect_source_data
+                WHERE player_id LIKE %s AND season = %s
+            """, (prefix + "%", int(season)))
+            valid = {_row["player_id"] for _row in cur.fetchall()}
+            for name_lower in sorted(rows_by_name):
+                if not name_lower:
+                    continue
+                player_id = prefix + str(name_lower).strip().replace(" ", "_")
+                if player_id not in valid:
+                    continue
+                row = rows_by_name[name_lower] or {}
+                cur.execute("""
+                    DELETE FROM rookie_prospect_pbp_derived
+                    WHERE player_id = %s AND season = %s
+                """, (player_id, int(season)))
+                cur.execute(f"""
+                    INSERT INTO rookie_prospect_pbp_derived
+                        (player_id, season, team, {cols},
+                         rec_top3, rush_top3)
+                    VALUES ({placeholders})
+                """, (player_id, int(season), row.get("team"),
+                      *[int(row.get(k) or 0) for k in _PBP_COUNTER_KEYS],
+                      json.dumps(_top3_merge(row.get("rec_top3"))),
+                      json.dumps(_top3_merge(row.get("rush_top3")))))
+                written += 1
+        conn.commit()
+    return written
+
+
+def _get_existing_game_logs(
+    draft_year: int, years: List[int],
+) -> Dict[str, Dict[int, List[Dict[str, Any]]]]:
+    """Stored game logs: {name_lower: {season: [line, ...]}}.
+    Empty when the table does not exist yet."""
+    try:
+        from dashboard_services.db import get_conn
+        with get_conn() as conn:
+            with conn.cursor() as cur:
+                _ensure_pbp_derived_tables(cur)
+                cur.execute("""
+                    SELECT player_id, season, games
+                    FROM rookie_prospect_pbp_game_logs
+                    WHERE player_id LIKE %s AND season = ANY(%s)
+                """, (_player_id_prefix(draft_year) + "%", years))
+                result: Dict[str, Dict[int, List[Dict[str, Any]]]] = {}
+                for _row in cur.fetchall():
+                    name = _name_key_from_player_id(_row["player_id"],
+                                                    draft_year)
+                    if not name:
+                        continue
+                    games = _row.get("games")
+                    if isinstance(games, str):
+                        try:
+                            games = json.loads(games)
+                        except Exception:
+                            games = []
+                    result.setdefault(name, {})[int(_row["season"])] = (
+                        games or [])
+                return result
+    except Exception:
+        return {}
+
+
+def _write_player_game_logs(
+    draft_year: int,
+    season: int,
+    logs_by_name: Dict[str, List[Dict[str, Any]]],
+) -> int:
+    """
+    Merge one season's derived game lines into the stored logs.
+
+    Lines are keyed by game id: a re-derived game REPLACES its stored
+    line, a new game appends, so the write is idempotent and never
+    double-counts a game.  Only players with a stored source row for
+    the season are written.  Returns players written.
+    """
+    from dashboard_services.db import get_conn
+
+    prefix = _player_id_prefix(draft_year)
+    if not logs_by_name:
+        return 0
+    existing = _get_existing_game_logs(draft_year, [int(season)])
+    written = 0
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            _ensure_pbp_derived_tables(cur)
+            cur.execute("""
+                SELECT player_id FROM rookie_prospect_source_data
+                WHERE player_id LIKE %s AND season = %s
+            """, (prefix + "%", int(season)))
+            valid = {_row["player_id"] for _row in cur.fetchall()}
+            for name_lower in sorted(logs_by_name):
+                if not name_lower:
+                    continue
+                player_id = prefix + str(name_lower).strip().replace(" ", "_")
+                if player_id not in valid:
+                    continue
+                merged: Dict[Any, Dict[str, Any]] = {}
+                for line in (existing.get(name_lower, {}).get(int(season))
+                             or []):
+                    if line.get("g") is not None:
+                        merged[line["g"]] = line
+                for line in logs_by_name[name_lower] or []:
+                    if line.get("g") is not None:
+                        merged[line["g"]] = line
+                games = [merged[k] for k in sorted(merged, key=str)]
+                cur.execute("""
+                    INSERT INTO rookie_prospect_pbp_game_logs
+                        (player_id, season, games)
+                    VALUES (%s, %s, %s)
+                    ON CONFLICT (player_id, season) DO UPDATE
+                    SET games = EXCLUDED.games, updated_at = NOW()
+                """, (player_id, int(season), json.dumps(games)))
+                written += 1
+        conn.commit()
+    return written
+
+
 def _get_fetched_weeks(kind: str, years: List[int]) -> Dict[int, Dict[str, Set[int]]]:
     """Weeks already folded into stored totals: {season: {team: {week, ...}}}."""
     try:
@@ -3354,6 +3625,125 @@ def _classify_target_zone(play):
     return (depth, direction)
 
 
+# ── Play-by-play derived metrics: usage, air/YAC, script, chunk ────
+# The same validated games that produce target counts and zone
+# splits also carry everything these aggregates need, in the play
+# rows themselves: yardsToGoal (line of scrimmage), down, the feed's
+# own offense/defense score fields, and yardsGained.  Conventions,
+# all counted - never estimated:
+#   * Red zone: yardsToGoal <= 20 (the ball snapped at the 20 is the
+#     first red-zone yard line); inside the 5: yardsToGoal <= 5.
+#   * Carries are the plays the feed types as Rush / Rushing
+#     Touchdown, rusher resolved to the roster like a receiver.  A
+#     carry that ends in a fumble recovery can be typed by its
+#     recovery instead - the feed's classification stands, it is not
+#     adjusted.  Sacks are typed separately by the feed (a pass play
+#     by design) and are not carries here.
+#   * Air yards come from _play_air_yards (the zone build's target
+#     point derivation).  A completion with no derivable target
+#     point - including scoring-summary completions, which exist
+#     only as a summary line - is EXCLUDED from the air/YAC split
+#     and counted in air_excluded; its yards still count toward the
+#     receiving totals and the chunk lists, because the completion
+#     itself is real (the box-score fill in _validate_game proves
+#     the same completions against REC).
+#   * Splits (red zone, third down, script) describe DETAILED plays
+#     only: a summary-line completion has no down/field-position
+#     attribution in the parse, so it lands in none of them.
+#   * Game script reads the play's own offenseScore/defenseScore
+#     (the score state at the play, from the offense's perspective).
+#     A play missing either field counts in the script_missing
+#     remainder, never guessed.
+# Per player per game the invariants hold by construction:
+#   tgt_rz + tgt_non_rz == plays_targets (detailed targets),
+#   tgt_lead + tgt_trail + tgt_tied + tgt_script_missing ==
+#     plays_targets, and the same shapes for carries;
+#   air_classified + air_excluded == detailed completions +
+#     summary completions.
+_RUSH_JERSEY_RE = re.compile(
+    r"#(\d+)\s+([A-Za-z])\."
+    r"([A-Za-z][A-Za-z'.\-]*(?:\s+[A-Za-z][A-Za-z'.\-]*){0,2})"
+    r"\s+rush\b",
+    re.IGNORECASE,
+)
+_RUSH_NAME_RE = re.compile(
+    r"\b([A-Z][a-zA-Z'\-]+)\s+([A-Z][a-zA-Z'\-]+)\s+rush\b")
+_SCORING_SUMMARY_RUSH_RE = re.compile(
+    r"^\s*(.+?)\s+\d+\s+Yd\s+Run\b", re.IGNORECASE)
+
+# Per-player counters a single game can produce (composition-level
+# fields - games_covered and the team denominators - live on the
+# composed row, not here).
+_PBP_PLAY_KEYS = tuple(
+    k for k in _PBP_COUNTER_KEYS
+    if k not in ("games_covered", "team_tgt_rz", "team_car_rz",
+                 "team_tgt_3rd", "team_car_3rd"))
+
+
+def _pbp_entry(pbp: Dict[str, Dict[str, Any]], name: str) -> Dict[str, Any]:
+    entry = pbp.get(name)
+    if entry is None:
+        entry = {k: 0 for k in _PBP_PLAY_KEYS}
+        entry["rec_top"] = []
+        entry["rush_top"] = []
+        pbp[name] = entry
+    return entry
+
+
+def _script_state(play) -> Optional[str]:
+    """"lead" / "trail" / "tied" for the offense on one play, from
+    the feed's own score fields; None when either is absent."""
+    off = play.get("offenseScore")
+    dfn = play.get("defenseScore")
+    if off is None or dfn is None:
+        return None
+    try:
+        off = float(off)
+        dfn = float(dfn)
+    except (TypeError, ValueError):
+        return None
+    if off > dfn:
+        return "lead"
+    if off < dfn:
+        return "trail"
+    return "tied"
+
+
+def _resolve_rusher(play, by_jersey, by_name, roster_names) -> Optional[str]:
+    """
+    Rusher name_lower for one rush play, or None.  The detailed text
+    form ("#25 B.Jackson rush middle for ...") resolves through the
+    same roster maps as a receiver; the scoring-summary form ("Bo
+    Jackson 25 Yd Run ...") resolves by full name, exactly like a
+    summary completion; a bare full-name form is the last resort.
+    """
+    text = _play_text(play)
+    if not text:
+        return None
+    m = _RUSH_JERSEY_RE.search(text)
+    if m:
+        return _resolve_receiver(
+            _safe_int(m.group(1)), m.group(2), m.group(3),
+            by_jersey, by_name, roster_names=roster_names)
+    m = _SCORING_SUMMARY_RUSH_RE.match(text)
+    if m:
+        raw = " ".join(m.group(1).split()).lower()
+        if raw in (roster_names or set()):
+            return raw
+        tokens = re.findall(r"[A-Za-z][A-Za-z'.\-]*", m.group(1))
+        if len(tokens) >= 2:
+            return _resolve_receiver(
+                None, tokens[0][0], " ".join(tokens[1:]),
+                by_jersey, by_name)
+        return None
+    m = _RUSH_NAME_RE.search(text)
+    if m:
+        return _resolve_receiver(
+            None, m.group(1)[0], m.group(2), by_jersey, by_name,
+            first_full=m.group(1), roster_names=roster_names)
+    return None
+
+
 def _derive_game_targets(plays, team, by_jersey, by_name, roster_names=None):
     """
     Parse one game's plays for `team`'s offense.
@@ -3361,7 +3751,9 @@ def _derive_game_targets(plays, team, by_jersey, by_name, roster_names=None):
     Returns {"targets": {name: n}, "receptions": {name: n},
              "summary": {name: n}, "attempts": int, "named": int,
              "zones": {name: {(depth, direction): {"targets": n,
-             "yards": n}}}} - or None
+             "yards": n}}},
+             "pbp": {name: {counter: n, ..., "rec_top": [yds],
+             "rush_top": [yds]}}} - or None
     when the payload carries no offense field at all, in which case plays
     cannot be safely attributed to this team (a /plays response mixes BOTH
     teams' plays).  A receiver mention that resolves to no roster player
@@ -3369,6 +3761,11 @@ def _derive_game_targets(plays, team, by_jersey, by_name, roster_names=None):
     gate).  "summary" holds scoring-summary-line completions per receiver:
     candidates for the box-score gap fill in _validate_game, NOT counted in
     targets/receptions here (some summary lines duplicate detailed plays).
+    "pbp" carries the play-by-play derived metrics for the same game
+    (red-zone / third-down / script splits, air vs YAC, chunk lists -
+    see the conventions block above _RUSH_JERSEY_RE); it is computed
+    from the detailed parse, so the summary fill in _validate_game
+    never changes it.
     """
     plays = plays or []
     if not any(_play_offense(p) for p in plays):
@@ -3377,6 +3774,7 @@ def _derive_game_targets(plays, team, by_jersey, by_name, roster_names=None):
     receptions: Dict[str, int] = {}
     summary: Dict[str, int] = {}
     zones: Dict[str, Dict[Tuple[str, str], Dict[str, int]]] = {}
+    pbp: Dict[str, Dict[str, Any]] = {}
     attempts = 0
     named = 0
     seen_play_ids: Set[Any] = set()
@@ -3392,9 +3790,48 @@ def _derive_game_targets(plays, team, by_jersey, by_name, roster_names=None):
                                        roster_names)
         if sname:
             summary[sname] = summary.get(sname, 0) + 1
+            # A summary-line completion is a real completion with no
+            # charted throw point: it counts toward the receiving
+            # totals / chunk lists and the air exclusion count, and
+            # toward none of the splits (no down or field position
+            # is attributable in the parse).
+            sentry = _pbp_entry(pbp, sname)
+            sentry["air_excluded"] += 1
+            syds = _safe_int(play.get("yardsGained")) or 0
+            sentry["rec_yds_total"] += syds
+            sentry["rec_top"] = _top3_merge(sentry["rec_top"], [syds])
             continue
         is_pass, completed, mention = _pass_attempt_info(play)
         if not is_pass:
+            # Carries: the plays the feed types as a rush (plus the
+            # summary-text form), rusher resolved to the roster.
+            ptype = str(play.get("playType") or "").lower()
+            if ptype in ("rush", "rushing touchdown") or \
+                    _SCORING_SUMMARY_RUSH_RE.match(_play_text(play)):
+                rname = _resolve_rusher(play, by_jersey, by_name,
+                                        roster_names)
+                if rname:
+                    rentry = _pbp_entry(pbp, rname)
+                    ryds = _safe_int(play.get("yardsGained")) or 0
+                    rentry["plays_carries"] += 1
+                    rentry["rush_yds_total"] += ryds
+                    rentry["rush_top"] = _top3_merge(
+                        rentry["rush_top"], [ryds])
+                    rytg = _safe_int(play.get("yardsToGoal"))
+                    if rytg is not None:
+                        if rytg <= 20:
+                            rentry["car_rz"] += 1
+                        if rytg <= 5:
+                            rentry["car_inside5"] += 1
+                    if _safe_int(play.get("down")) == 3:
+                        rentry["car_3rd"] += 1
+                    rstate = _script_state(play)
+                    if rstate is None:
+                        rentry["car_script_missing"] += 1
+                    else:
+                        rentry[f"car_{rstate}"] += 1
+                        if rstate in ("lead", "trail"):
+                            rentry[f"car_yds_{rstate}"] += ryds
             continue
         attempts += 1
         if mention is None:
@@ -3416,9 +3853,36 @@ def _derive_game_targets(plays, team, by_jersey, by_name, roster_names=None):
             cell["targets"] += 1
             if completed:
                 cell["yards"] += _safe_int(play.get("yardsGained")) or 0
+        # Derived metrics for this targeted play (detailed parse
+        # only; see the conventions block above _RUSH_JERSEY_RE).
+        pentry = _pbp_entry(pbp, name)
+        pentry["plays_targets"] += 1
+        pytg = _safe_int(play.get("yardsToGoal"))
+        if pytg is not None and pytg <= 20:
+            pentry["tgt_rz"] += 1
+        if _safe_int(play.get("down")) == 3:
+            pentry["tgt_3rd"] += 1
+        pstate = _script_state(play)
+        if pstate is None:
+            pentry["tgt_script_missing"] += 1
+        else:
+            pentry[f"tgt_{pstate}"] += 1
+        if completed:
+            pyds = _safe_int(play.get("yardsGained")) or 0
+            if pstate in ("lead", "trail"):
+                pentry[f"tgt_yds_{pstate}"] += pyds
+            air = _play_air_yards(play)
+            if air is None:
+                pentry["air_excluded"] += 1
+            else:
+                pentry["air_classified"] += 1
+                pentry["air_yards"] += int(round(air))
+                pentry["air_rec_yards"] += pyds
+            pentry["rec_yds_total"] += pyds
+            pentry["rec_top"] = _top3_merge(pentry["rec_top"], [pyds])
     return {"targets": targets, "receptions": receptions,
             "summary": summary, "attempts": attempts, "named": named,
-            "zones": zones}
+            "zones": zones, "pbp": pbp}
 
 
 def _box_receptions(box_payload, game_id, team, roster_names):
@@ -3460,6 +3924,155 @@ def _box_receptions(box_payload, game_id, team, roster_names):
                 best, best_overlap = rec, overlap
         return best
     return None
+
+
+def _box_game_lines(game_obj):
+    """
+    {team_name: {player_lower: stats}} for one /games/players game
+    object, across the passing / rushing / receiving categories
+    (YDS and TD types only - the lines consistency is built from).
+    """
+    out: Dict[str, Dict[str, Dict[str, int]]] = {}
+    for t in game_obj.get("teams") or []:
+        tname = ""
+        for key in ("team", "school", "name"):
+            if t.get(key):
+                tname = str(t[key]).strip()
+                break
+        if not tname:
+            continue
+        players: Dict[str, Dict[str, int]] = {}
+        for category in t.get("categories") or []:
+            field = {"passing": "pass", "rushing": "rush",
+                     "receiving": "rec"}.get(
+                         str(category.get("name") or "").lower())
+            if not field:
+                continue
+            for stat_type in category.get("types") or []:
+                sname = str(stat_type.get("name") or "").upper()
+                if sname not in ("YDS", "TD"):
+                    continue
+                suffix = "yds" if sname == "YDS" else "td"
+                for athlete in stat_type.get("athletes") or []:
+                    aname = str(athlete.get("name") or "").lower().strip()
+                    if not aname:
+                        continue
+                    stats = players.setdefault(aname, {
+                        "pass_yds": 0, "pass_td": 0, "rush_yds": 0,
+                        "rush_td": 0, "rec_yds": 0, "rec_td": 0})
+                    stats[f"{field}_{suffix}"] += (
+                        _safe_int(athlete.get("stat")) or 0)
+        if players:
+            out[tname] = players
+    return out
+
+
+def _top_defenses(season: int, limit: int = 10):
+    """
+    The season's top defenses by yards allowed per game, from CFBD
+    team season stats (totalYardsOpponent / games on /stats/season) -
+    real counted team stats, the same feed family as everything else
+    here.  Returns a set of team names, or None when the payload is
+    unavailable or too thin to rank honestly (fewer than `limit`
+    teams with at least 8 recorded games).
+    """
+    try:
+        rows = _cfbd_get("/stats/season",
+                         {"year": int(season), "seasonType": "both"},
+                         retries=2)
+    except Exception:
+        return None
+    if not rows:
+        return None
+    per_team: Dict[str, Dict[str, float]] = {}
+    for r in rows:
+        team = str(r.get("team") or "").strip()
+        if not team:
+            continue
+        entry = per_team.setdefault(team, {})
+        try:
+            value = float(r.get("statValue"))
+        except (TypeError, ValueError):
+            continue
+        if r.get("statName") == "totalYardsOpponent":
+            entry["allowed"] = value
+        elif r.get("statName") == "games":
+            entry["games"] = value
+    ranked = sorted(
+        ((t, e["allowed"] / e["games"]) for t, e in per_team.items()
+         if e.get("allowed") is not None and (e.get("games") or 0) >= 8),
+        key=lambda kv: kv[1])
+    if len(ranked) < limit:
+        return None
+    return {t for t, _rate in ranked[:limit]}
+
+
+def derive_pbp_game_logs(
+    draft_year: int,
+    teams_by_year: Dict[int, List[str]],
+    name_keys: Optional[Set[str]] = None,
+) -> Dict[str, Dict[int, List[Dict[str, Any]]]]:
+    """
+    Per-game box-score lines for a class's prospects: {name_lower:
+    {season: [line]}} where a line is {"g": game_id, "opp": name,
+    "vs_top10": bool|None, "pass_yds": n, "pass_td": n, "rush_yds":
+    n, "rush_td": n, "rec_yds": n, "rec_td": n}.
+
+    Source: the /games/players weekly payloads - the same box scores
+    that ground games-played counting and target validation.  A game
+    appears when the box score records the player in it; the opponent
+    is the game's other team.  vs_top10 flags games against the
+    season's top-10 defenses by yards allowed per game (see
+    _top_defenses); it stays None when that ranking cannot be built,
+    so the profile can omit the split rather than guess it.  Only
+    team-seasons in teams_by_year are read, and only players in
+    name_keys when a set is passed.
+    """
+    if not CFBD_KEY or not teams_by_year:
+        return {}
+    today = _today()
+    result: Dict[str, Dict[int, List[Dict[str, Any]]]] = {}
+    for season_year in sorted(teams_by_year):
+        teams_lower = {str(t).lower()
+                       for t in teams_by_year[season_year] or []}
+        if not teams_lower:
+            continue
+        top = _top_defenses(season_year)
+        top_lower = {t.lower() for t in top} if top else None
+        for week in _candidate_weeks(season_year, today):
+            try:
+                payload = _cfbd_get(
+                    "/games/players",
+                    {"year": season_year, "week": week,
+                     "seasonType": "both"},
+                    retries=2)
+            except Exception:
+                payload = None
+            if not payload:
+                continue
+            for game_obj in payload:
+                gid = game_obj.get("id")
+                if gid is None:
+                    continue
+                entries = _box_game_lines(game_obj)
+                team_names = list(entries)
+                for tname, players in entries.items():
+                    if tname.lower() not in teams_lower:
+                        continue
+                    opp = next((o for o in team_names if o != tname),
+                               None)
+                    for pname, stats in players.items():
+                        if name_keys is not None and pname not in name_keys:
+                            continue
+                        line = {"g": gid, "opp": opp,
+                                "vs_top10": (
+                                    None if (top_lower is None
+                                             or opp is None)
+                                    else opp.lower() in top_lower)}
+                        line.update(stats)
+                        result.setdefault(pname, {}).setdefault(
+                            season_year, []).append(line)
+    return result
 
 
 def _group_plays_by_game(rows):
@@ -3570,6 +4183,7 @@ def fetch_cfbd_targets_from_plays(
     time_budget_s: Optional[float] = None,
     team_seasons: Optional[Set[Tuple[str, int]]] = None,
     zone_sink=None,
+    pbp_sink=None,
 ) -> Dict[str, Dict[int, Dict[str, Any]]]:
     """
     Target counts + target share parsed from CFBD play-by-play TEXT.
@@ -3629,6 +4243,16 @@ def fetch_cfbd_targets_from_plays(
     games as the counts, so the two can never disagree about which
     games are in.  Callback exceptions are logged, never fatal.
 
+    pbp_sink (optional): callable(season, team, rows_by_name) invoked
+    alongside zone_sink for every team-season this run actually
+    derived games for, carrying the COMPOSED play-by-play derived
+    aggregates (see _derive_game_targets' "pbp" and migration 065):
+    rows_by_name is {name_lower: row} with every counter on
+    rookie_prospect_pbp_derived, the team denominators composed the
+    same way, and games_covered counted from the validated game set.
+    Same validated games as the counts and zones, by construction.
+    Callback exceptions are logged, never fatal.
+
     time_budget_s (optional): wall-clock budget for the whole sweep.
     When it expires the fetch stops starting new team-seasons and weeks,
     and returns the stored totals plus every addition validated so far -
@@ -3687,6 +4311,8 @@ def fetch_cfbd_targets_from_plays(
                     if zone_sink is not None else {})
     stored_zone_cov = (_get_existing_target_zone_coverage(draft_year, seasons)
                        if zone_sink is not None else {})
+    stored_pbp = (_get_existing_pbp_derived(draft_year, seasons)
+                  if pbp_sink is not None else {})
     result: Dict[str, Dict[int, Dict[str, Any]]] = {}
 
     def _put(name: str, season_year: int, targets: int, team: str) -> None:
@@ -3928,9 +4554,112 @@ def fetch_cfbd_targets_from_plays(
                 print(f"[targets-plays] WARNING: zone_sink callback failed "
                       f"for {team} {season_year}: {exc}")
 
+        # PBP derived-metric accumulators, folded ONLY from games
+        # that passed the same validation as the counts and zones:
+        # team → name → counters, team → denominator sums (over every
+        # named roster player, so shares use the same named-only
+        # discipline as target_share), team → validated games folded.
+        pbp_additions: Dict[str, Dict[str, Dict[str, Any]]] = {}
+        pbp_denoms: Dict[str, Dict[str, int]] = {}
+        pbp_games: Dict[str, int] = {}
+
+        def _add_pbp(derived: Dict[str, Any], team: str) -> None:
+            pbp_games[team] = pbp_games.get(team, 0) + 1
+            per_team = pbp_additions.setdefault(team, {})
+            denoms = pbp_denoms.setdefault(
+                team, {"tgt_rz": 0, "car_rz": 0, "tgt_3rd": 0,
+                       "car_3rd": 0})
+            for n, entry in (derived.get("pbp") or {}).items():
+                acc = per_team.get(n)
+                if acc is None:
+                    acc = {k: 0 for k in _PBP_PLAY_KEYS}
+                    acc["rec_top"] = []
+                    acc["rush_top"] = []
+                    per_team[n] = acc
+                for k in _PBP_PLAY_KEYS:
+                    acc[k] += int(entry.get(k) or 0)
+                acc["rec_top"] = _top3_merge(acc["rec_top"],
+                                              entry.get("rec_top"))
+                acc["rush_top"] = _top3_merge(acc["rush_top"],
+                                               entry.get("rush_top"))
+                denoms["tgt_rz"] += int(entry.get("tgt_rz") or 0)
+                denoms["car_rz"] += int(entry.get("car_rz") or 0)
+                denoms["tgt_3rd"] += int(entry.get("tgt_3rd") or 0)
+                denoms["car_3rd"] += int(entry.get("car_3rd") or 0)
+
+        def _emit_pbp(team: str) -> None:
+            """Compose and hand off the team-season's PBP aggregates."""
+            if pbp_sink is None:
+                return
+            new_games = pbp_games.get(team, 0)
+            if not new_games:
+                return  # nothing derived this run; stored rows stand
+            per_team = pbp_additions.get(team) or {}
+            denoms_new = pbp_denoms.get(team) or {}
+            player_names = set(per_team)
+            stored_rows: Dict[str, Dict[str, Any]] = {}
+            if adopt_stored:
+                # Stored compositions join only for players whose
+                # stored aggregates belong to THIS team-season (a
+                # transfer's rows stay with the team that made them).
+                for n, yrs in stored_pbp.items():
+                    srow = yrs.get(season_year)
+                    if srow and srow.get("team") == team:
+                        player_names.add(n)
+                        stored_rows[n] = srow
+            # Team denominators as stored: every row of this
+            # team-season carries them in full, so any stored row
+            # supplies them.
+            stored_denoms = {"tgt_rz": 0, "car_rz": 0, "tgt_3rd": 0,
+                             "car_3rd": 0}
+            for srow in stored_rows.values():
+                stored_denoms = {
+                    "tgt_rz": int(srow.get("team_tgt_rz") or 0),
+                    "car_rz": int(srow.get("team_car_rz") or 0),
+                    "tgt_3rd": int(srow.get("team_tgt_3rd") or 0),
+                    "car_3rd": int(srow.get("team_car_3rd") or 0),
+                }
+                break
+            composed: Dict[str, Dict[str, Any]] = {}
+            for n in player_names:
+                row: Dict[str, Any] = {k: 0 for k in _PBP_COUNTER_KEYS}
+                row["rec_top"] = []
+                row["rush_top"] = []
+                srow = stored_rows.get(n) or {}
+                for k in _PBP_PLAY_KEYS:
+                    row[k] = int(srow.get(k) or 0)
+                row["rec_top"] = list(srow.get("rec_top") or [])
+                row["rush_top"] = list(srow.get("rush_top") or [])
+                add = per_team.get(n)
+                if add:
+                    for k in _PBP_PLAY_KEYS:
+                        row[k] += int(add.get(k) or 0)
+                    row["rec_top"] = _top3_merge(row["rec_top"],
+                                                  add.get("rec_top"))
+                    row["rush_top"] = _top3_merge(row["rush_top"],
+                                                   add.get("rush_top"))
+                row["games_covered"] = (
+                    int(srow.get("games_covered") or 0) + new_games)
+                row["team_tgt_rz"] = (stored_denoms["tgt_rz"]
+                                      + int(denoms_new.get("tgt_rz") or 0))
+                row["team_car_rz"] = (stored_denoms["car_rz"]
+                                      + int(denoms_new.get("car_rz") or 0))
+                row["team_tgt_3rd"] = (stored_denoms["tgt_3rd"]
+                                       + int(denoms_new.get("tgt_3rd") or 0))
+                row["team_car_3rd"] = (stored_denoms["car_3rd"]
+                                       + int(denoms_new.get("car_3rd") or 0))
+                row["team"] = team
+                composed[n] = row
+            try:
+                pbp_sink(season_year, team, composed)
+            except Exception as exc:
+                print(f"[targets-plays] WARNING: pbp_sink callback failed "
+                      f"for {team} {season_year}: {exc}")
+
         def _emit_team_season(team: str) -> None:
             """Persist-as-you-go hook: fire once a team-season is complete."""
             _emit_zones(team)
+            _emit_pbp(team)
             if on_team_season is None:
                 return
             per_team = team_additions.get(team) or {}
@@ -3998,6 +4727,7 @@ def fetch_cfbd_targets_from_plays(
                         continue  # already folded in; never double count
                     _add_targets(derived["targets"], team)
                     _add_zones(derived, team)
+                    _add_pbp(derived, team)
                     team_total_new += sum(derived["targets"].values())
                     ok_weeks.add(wk)
                 if ok_weeks:
@@ -4056,6 +4786,7 @@ def fetch_cfbd_targets_from_plays(
                     for der in week_derived:
                         _add_targets(der["targets"], team)
                         _add_zones(der, team)
+                        _add_pbp(der, team)
                         team_total_new += sum(der["targets"].values())
                     fetched_ok.append(week)
                     time.sleep(0.15)   # light rate-limiting between calls
@@ -4081,6 +4812,54 @@ def fetch_cfbd_targets_from_plays(
     print(f"[targets-plays] collected targets for {total_athletes} athletes "
           f"across {len(teams_by_year)} seasons")
     return result
+
+
+def _class_prospect_name_keys(draft_year: int) -> Set[str]:
+    """Name keys of every prospect with a stored source row in the
+    class (the game-log derivation's player filter)."""
+    from dashboard_services.db import get_conn
+
+    names: Set[str] = set()
+    try:
+        with get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT DISTINCT player_id "
+                    "FROM rookie_prospect_source_data "
+                    "WHERE player_id LIKE %s",
+                    (_player_id_prefix(draft_year) + "%",))
+                for row in cur.fetchall():
+                    pid = row["player_id"] if isinstance(row, dict) else row[0]
+                    name = _name_key_from_player_id(pid, draft_year)
+                    if name:
+                        names.add(name)
+    except Exception:
+        return set()
+    return names
+
+
+def _persist_derived_game_logs(draft_year: int,
+                               teams_by_year: Dict[int, List[str]]) -> int:
+    """Derive and store game logs for the given team-seasons.
+    Best-effort: a failure here never breaks the targets flow that
+    called it.  Returns player-seasons written."""
+    try:
+        logs = derive_pbp_game_logs(
+            draft_year, teams_by_year,
+            name_keys=_class_prospect_name_keys(draft_year))
+        by_season: Dict[int, Dict[str, List[Dict[str, Any]]]] = {}
+        for name, yrs in (logs or {}).items():
+            for season_year, lines in yrs.items():
+                by_season.setdefault(int(season_year), {})[name] = lines
+        written = 0
+        for season_year in sorted(by_season):
+            written += _write_player_game_logs(
+                draft_year, season_year, by_season[season_year])
+        return written
+    except Exception as exc:
+        print(f"[pbp-derived] game-log derivation failed for class "
+              f"{draft_year}: {type(exc).__name__}: {exc}")
+        return 0
 
 
 def backfill_cfbd_targets_from_plays(draft_year: int) -> Dict[str, Any]:
@@ -4147,8 +4926,16 @@ def backfill_cfbd_targets_from_plays(draft_year: int) -> Dict[str, Any]:
         print(f"[targets-plays] backfill: persisted target zones for "
               f"{team} {season_year}: {n} players")
 
+    def _persist_pbp(season_year, team, rows_by_name):
+        n = _write_player_pbp_derived(
+            draft_year, int(season_year), rows_by_name)
+        print(f"[targets-plays] backfill: persisted pbp derived for "
+              f"{team} {season_year}: {n} players")
+
     targets_map = fetch_cfbd_targets_from_plays(
-        draft_year, teams_by_year, zone_sink=_persist_zones)
+        draft_year, teams_by_year, zone_sink=_persist_zones,
+        pbp_sink=_persist_pbp)
+    _persist_derived_game_logs(draft_year, teams_by_year)
     if not targets_map:
         print(f"[targets-plays] backfill: no validated targets derived "
               f"for class {draft_year}")
@@ -4303,9 +5090,17 @@ def run_daily_prospect_targets(draft_year: int) -> Dict[str, Any]:
         print(f"[targets-daily] persisted target zones {team} "
               f"{season_year}: {n} players")
 
+    def _persist_team_season_pbp(season_year, team, rows_by_name):
+        n = _write_player_pbp_derived(
+            draft_year, int(season_year), rows_by_name)
+        print(f"[targets-daily] persisted pbp derived {team} "
+              f"{season_year}: {n} players")
+
     targets_map = fetch_cfbd_targets_from_plays(
         draft_year, {season: teams}, on_team_season=_persist_team_season,
-        zone_sink=_persist_team_season_zones)
+        zone_sink=_persist_team_season_zones,
+        pbp_sink=_persist_team_season_pbp)
+    _persist_derived_game_logs(draft_year, {season: teams})
     summary["updated"] = counters["updated"]
     summary["skipped_guard"] = counters["skipped_guard"]
     summary["athletes"] = len(targets_map or {})

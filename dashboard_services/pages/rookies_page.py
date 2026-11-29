@@ -1835,8 +1835,13 @@ def build_prospects_body(is_admin: bool = False) -> str:
         'TD Share', 'Rec Yds/Gm', 'Rec Yds/Game', 'Scrim Yds/Gm', 'Rush Yds/Gm', 'Rush TDs'] },
     { label: 'Efficiency', keys: ['Yds/Rec', 'Career Yds/Rec', 'Catch%', 'Catch Rate',
         'Yds/Carry', 'Cmp%', 'TD:INT', 'Yds/Att', 'AY/A', 'WEPA',
-        'Carries of 12+ yards', 'Carries of 20+ yards', 'Stuff rate vs. teammates'] },
-    { label: 'Context', keys: ['Breakout Age', 'Tgt/Gm', 'Targets/Game', 'Speed Score'] }
+        'Carries of 12+ yards', 'Carries of 20+ yards', 'Stuff rate vs. teammates',
+        'Air yards per catch', 'YAC per reception'] },
+    { label: 'Context', keys: ['Breakout Age', 'Tgt/Gm', 'Targets/Game', 'Speed Score',
+        'Median game', 'Boom games', 'Vs top-10 defenses', 'Top-3 play share'] },
+    { label: 'Usage', keys: ['Red-zone target share', 'Red-zone carry share',
+        'Carries inside the 5', 'Third-down target share', 'Third-down carry share',
+        'Targets while trailing', 'Carries while trailing'] }
   ];
 
   function rkRcMetricRow(a) {
