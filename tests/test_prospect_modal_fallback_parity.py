@@ -124,6 +124,25 @@ class TestHeadshotAndMobileGradeRoleRow:
         for src in (page, region):
             assert 'class="rc-name"' in src
 
+    def test_compare_view_exists_in_both_renderers(self):
+        page = _read("dashboard_services/pages/rookies_page.py")
+        region = _fallback_region(_read("static/app.js"))
+        css = _read("static/dashboard.css")
+        for src in (page, region):
+            assert 'data-rk-compare="1"' in src
+            assert "Compare Prospects" in src
+            assert "Scouting Notes" in src
+        for fn in ("rkCmpOpen", "rkCmpRender", "rkCmpPick", "rkCmpNoteCol"):
+            assert "function " + fn in page, fn
+        for fn in ("rcfCmpOpen", "rcfCmpRender", "rcfCmpPick", "rcfCmpNoteCol"):
+            assert "function " + fn in region, fn
+        assert 'id="rkCompareView"' in page
+        assert 'id="rcfCompareView"' in region
+        # Shared compare styles live with the rest of the report card.
+        for cls in (".rc-cmp-face", ".rc-cmp2-row", ".rc-cmp3-row",
+                    ".rc-cmp-notes", ".rc-cmp-note-list"):
+            assert cls in css, cls
+
     def test_no_in_season_or_in_progress_pills(self):
         page = _read("dashboard_services/pages/rookies_page.py")
         region = _fallback_region(_read("static/app.js"))
