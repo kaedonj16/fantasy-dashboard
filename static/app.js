@@ -36242,7 +36242,22 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
   // both themes, with a white goal line and white lettering (CSS). This
   // replaces the 2026-11-26 tinted end zones (alpha tints in light mode,
   // an HSL darkening formula plus a GB literal in dark mode).
-  var ezColor = function(team) { return colors[team] || '#334155'; };
+  var ezColor = function(team) {
+    // Wash (2026-11-29): the raw primary read too loud on bright teams
+    // (PIT gold, CIN orange), so each end zone is the team colour mixed
+    // into the field's own base tone -- still clearly the team's, but it
+    // sits back with the turf instead of shouting over the board.
+    var h = String(colors[team] || '#334155').replace('#', '');
+    var base = dark ? [22, 39, 60] : [238, 241, 245];
+    var amt = dark ? 0.6 : 0.55;
+    if (h.length !== 6) return '#' + h;
+    var out = '#';
+    for (var ci = 0; ci < 3; ci++) {
+      var v = Math.round(parseInt(h.slice(ci * 2, ci * 2 + 2), 16) * amt + base[ci] * (1 - amt));
+      out += (v < 16 ? '0' : '') + v.toString(16);
+    }
+    return out;
+  };
   var ezInk = function(team) { return lum(ezColor(team)) >= 150 ? ' style="color:#0f2440"' : ''; };
   // Dark theme: the possession story (trail, ball, flag) runs on the
   // lifted colour too -- a raw dark primary is invisible on the dark field.
