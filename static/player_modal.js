@@ -1341,7 +1341,7 @@ function openPlayerModal(playerId, playerName, opts) {
               <div class="pm-rk-card-h">Score components</div>
               ${pdRadarHtml}
               ${pdCompsHtml}
-              <div class="pm-rk-conf">Data confidence: ${pdConf.toFixed(0)}</div>
+              <div class="pm-rk-conf">Data completeness: ${pdConf.toFixed(0)}</div>
             </div>
             <div class="pm-rk-stack">
               ${pdProfileCard}

@@ -70,7 +70,7 @@ def test_rookie_components_card_and_right_stack():
     assert 'pm-rk-card-h">Score components<' in JS
     # Radar and bars stay inside the components card; confidence is a footer.
     assert "${pdRadarHtml}" in JS and "${pdCompsHtml}" in JS
-    assert 'class="pm-rk-conf">Data confidence: ${pdConf.toFixed(0)}</div>' in JS
+    assert 'class="pm-rk-conf">Data completeness: ${pdConf.toFixed(0)}</div>' in JS
     # Right stack exists and the returns mount sits inside it.
     assert 'class="pm-rk-stack"' in JS
     assert JS.find('class="pm-rk-stack"') < JS.find('id="pmRookieReturns"')
