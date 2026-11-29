@@ -6,6 +6,12 @@ Each entry represents a user-facing change.
 CHANGELOG = [
     {
         "date": "2026-11-29",
+        "tag": "feature",
+        "text": "Prospect profiles for receivers and tight ends gain a target map: where a player's targets come from by depth and direction, built from validated play-by-play.",
+        "link": "/prospects"
+    },
+    {
+        "date": "2026-11-29",
         "tag": "update",
         "text": "The confidence line on prospect cards is now labeled data completeness, because it shows how much college data backs the grade.",
         "link": "/prospects"
