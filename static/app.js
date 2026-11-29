@@ -25834,7 +25834,9 @@ var rcfDraftYear = null;
   function rcfRcMetricRow(a) {
     var pct = a.percentile != null && a.percentile !== '' && !isNaN(+a.percentile)
       ? +a.percentile : null;
-    return '<div class="rc-metric-row"><span class="rc-m-name">' + rcfEsc(a.label) + '</span>' +
+    return '<div class="rc-metric-row"><span class="rc-m-name">' + rcfEsc(a.label) +
+      (a.detail ? '<span class="rc-d-detail">' + rcfEsc(a.detail) + '</span>' : '') +
+      '</span>' +
       '<span class="rc-m-val">' + rcfEsc(a.raw) + '</span>' +
       (pct != null
         ? '<span class="rc-mbar"><i style="width:' + pct + '%"></i></span>' +
@@ -25926,6 +25928,18 @@ var rcfDraftYear = null;
         if (g.keys.indexOf(a.label) >= 0) gi = i;
       });
       byGroup[gi].push(a);
+    });
+    // Self-derived entries (PBP rushing reads + team context) ride
+    // this same list: same grouped rows, no percentile bar.
+    ((d && d.derived_metrics) || []).forEach(function(e) {
+      if (!e || !e.label || e.value == null || e.value === '') return;
+      var row = { label: e.label, raw: e.value,
+                  detail: e.detail || null, percentile: null };
+      var gi = 2;  // unmapped rows fall to Context
+      RCF_RC_GROUPS.forEach(function(g, i) {
+        if (g.keys.indexOf(row.label) >= 0) gi = i;
+      });
+      byGroup[gi].push(row);
     });
     // Competition row: conference as the value, the component
     // percentile as its bar. Both already ride the detail payload.
@@ -26657,7 +26671,8 @@ var RCF_RC_GROUPS = [
     { label: 'Production', keys: ['Dominator', 'Best Dominator', 'Mkt Share', 'Market Share',
         'TD Share', 'Rec Yds/Gm', 'Rec Yds/Game', 'Scrim Yds/Gm', 'Rush Yds/Gm', 'Rush TDs'] },
     { label: 'Efficiency', keys: ['Yds/Rec', 'Career Yds/Rec', 'Catch%', 'Catch Rate',
-        'Yds/Carry', 'Cmp%', 'TD:INT', 'Yds/Att', 'AY/A', 'WEPA'] },
+        'Yds/Carry', 'Cmp%', 'TD:INT', 'Yds/Att', 'AY/A', 'WEPA',
+        'Carries of 12+ yards', 'Carries of 20+ yards', 'Stuff rate vs. teammates'] },
     { label: 'Context', keys: ['Breakout Age', 'Tgt/Gm', 'Targets/Game', 'Speed Score'] }
   ];
 

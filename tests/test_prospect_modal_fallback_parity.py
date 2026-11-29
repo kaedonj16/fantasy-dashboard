@@ -155,3 +155,40 @@ class TestHeadshotAndMobileGradeRoleRow:
         assert ">In-Season<" not in page
         assert ">In Progress<" not in page
         assert ">In Progress<" not in region
+
+
+class TestNameBlockSitsBelowHeaderActions:
+    """The header actions (Compare / star / close) are absolutely
+    positioned at the top right of the modal. The name + meta block
+    used to be vertically centered beside the headshot, which put the
+    name line at the buttons' height and let a long name slide under
+    them (Jeremiah Smith lost his surname on phones). The block is
+    bottom-anchored instead, so the name line sits below the buttons
+    row; the phone hero band is tall enough that even the shortest
+    header (initials tile, square cutout) keeps it there."""
+
+    def test_nameblock_is_bottom_anchored_not_centered(self):
+        import re
+
+        css = _read("static/dashboard.css")
+        assert (".rc-nameblock { min-width: 0; flex: 1; "
+                "align-self: flex-end;") in css
+        blocks = re.findall(r"\.rc-nameblock \{([^}]*)\}", css)
+        assert blocks, "no .rc-nameblock rules found"
+        # No breakpoint rule may re-center the block.
+        assert all("align-self: center" not in b for b in blocks)
+
+    def test_phone_hero_band_clears_the_actions_row(self):
+        css = _read("static/dashboard.css")
+        # In the <=1024px block the hero keeps a 120px floor so the
+        # bottom-anchored name line clears the 44px actions row even
+        # when no tall headshot stretches the band.
+        assert ".rc-hero { min-height: 120px; }" in css
+
+    def test_both_renderers_emit_the_nameblock(self):
+        page = _read("dashboard_services/pages/rookies_page.py")
+        region = _fallback_region(_read("static/app.js"))
+        for src in (page, region):
+            assert 'class="rc-nameblock"' in src
+            assert src.index('class="rc-nameblock"') < src.index(
+                'class="rc-name"')
