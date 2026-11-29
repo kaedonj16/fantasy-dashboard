@@ -165,7 +165,7 @@ from typing import Any, Dict, List, Optional
 
 
 # Grading-model version. Bump on ANY change to scoring logic or weights.
-MODEL_VERSION = "3.16"
+MODEL_VERSION = "3.17"
 
 
 def active_season_year_for_run(today=None) -> Optional[int]:
@@ -711,12 +711,9 @@ def _score_production_season_raw(season: Dict, pos: str, skip_sagarin: bool = Fa
             _scale(rec_tds_pg, 0.25, 0.9) * 0.30 +
             dom_score                      * 0.30
         )
-        # YAC bonus: dynamic after-catch ability is a strong NFL translation signal
-        yac = _safe(season.get("yards_after_catch_per_reception"))
-        if yac >= 7.0:
-            prod = _clip(prod * 1.10)
-        elif yac >= 5.5:
-            prod = _clip(prod * 1.05)
+        # yards_after_catch_per_reception bonus removed in 3.17:
+        # the column is charted (PFF) data, and charted data no
+        # longer feeds grades (2026-11-29 ruling).
         # Red zone proxy: TDs per 100 receiving yards - rewards goal-line
         # separators. v3.4 recalibration: the old thresholds (8.0 / 5.5)
         # sat 3-6x above the best recorded mark, so the bonus could NEVER
@@ -924,12 +921,9 @@ def _score_production_season_raw(season: Dict, pos: str, skip_sagarin: bool = Fa
         # This captures players like Brock Bowers who won best college TE twice
         if _elite_ok and (rec_yds_pg >= 50 or dom_score >= 42):  # v3.2 R7-B: same physical share, rescaled
             prod = _clip(prod * 1.08)  # Additional 8% bonus for elite production
-        # YAC bonus: move TEs who create after the catch are more NFL-translatable
-        te_yac = _safe(season.get("yards_after_catch_per_reception"))
-        if te_yac >= 5.0:
-            prod = _clip(prod * 1.08)
-        elif te_yac >= 3.5:
-            prod = _clip(prod * 1.04)
+        # yards_after_catch_per_reception bonus removed in 3.17:
+        # the column is charted (PFF) data, and charted data no
+        # longer feeds grades (2026-11-29 ruling).
         # Red zone proxy: TE goal-line usage is extremely valuable in
         # NFL. v3.4 recalibration: same defect and same recorded
         # distribution as the WR proxy (old thresholds 10.0 / 7.0 could
@@ -1408,11 +1402,11 @@ def calc_production_score(
     Transfer penalty: Players who transfer to weaker conferences get
     production discounted, as stats may be inflated by weaker competition.
 
-    eval_metrics (optional): If the evaluation pipeline produced yprr/yac_per_att
-    metrics, these are used to apply a confidence-weighted production adjustment:
-    - WR/TE: yprr proxy ≥ 1.8 boosts score; < 1.2 deflates slightly (±15% max)
-    - RB:    yac_per_att proxy adjusts production ±10%
-    The adjustment is capped intentionally to prevent proxies from dominating.
+    eval_metrics (optional): As of 3.17 no eval metric adjusts
+    production: the yprr / yac_per_att / contested / depth-of-target
+    adjustments were removed because their inputs are charted
+    (PFF / Reception Perception) data or modeled proxies of it, and
+    charted data no longer feeds grades (2026-11-29 ruling).
     """
     if not seasons:
         return 52.0  # pre-draft neutral: unknown ≠ bad
@@ -1564,67 +1558,16 @@ def calc_production_score(
         prod = max(latest_score, best_score) * 0.90 + min(latest_score, best_score) * 0.10
 
     # ── Eval-metric blending ─────────────────────────────────────────────────
-    # When evaluation pipeline metrics are available, apply a confidence-weighted
-    # adjustment.  Each adjustment is intentionally small (±10–15%) so that low-
-    # confidence proxies don't override the primary stat-based score.
+    # Removed in 3.17. Production used to take confidence-weighted
+    # adjustments from evaluation metrics (yprr, yac_per_att,
+    # contested_catch_rate / contested_catch_rate_rp,
+    # avg_depth_of_target, explosive_run_rate, pff_passing_grade).
+    # Their inputs are charted (PFF / Reception Perception) data or
+    # modeled proxies of it, and charted data no longer feeds
+    # grades (2026-11-29 ruling). A charted input is treated as
+    # absent: the adjustment simply does not fire, exactly as it
+    # already did not for players who never had the data.
     pos = position.upper()
-    if eval_metrics and pos in ("WR", "TE"):
-        yprr = _eval_metric_value(eval_metrics, "yprr", min_confidence=0.30)
-        if yprr is not None:
-            # 1.8 yprr ≈ strong college producer; 1.2 ≈ below average
-            yprr_adj = min(1.15, max(0.85, float(yprr) / 1.8))
-            confidence = (eval_metrics.get("yprr") or {}).get("confidence", 0.35)
-            blend = 0.80 + 0.20 * confidence  # max 20% weight from this proxy
-            prod = _clip(prod * (blend + (1.0 - blend) * yprr_adj))
-
-    elif eval_metrics and pos == "RB":
-        yac = _eval_metric_value(eval_metrics, "yac_per_att", min_confidence=0.35)
-        if yac is not None:
-            # 2.5 yac ≈ average RB; 4.0 ≈ elite contact runner
-            yac_adj = min(1.10, max(0.90, float(yac) / 2.5))
-            confidence = (eval_metrics.get("yac_per_att") or {}).get("confidence", 0.40)
-            blend = 0.85 + 0.15 * confidence
-            prod = _clip(prod * (blend + (1.0 - blend) * yac_adj))
-
-    # Position-specific advanced metric bonuses from rookie source data.
-    if eval_metrics and pos in ("WR", "TE"):
-        ccr = _eval_metric_percent(eval_metrics, "contested_catch_rate", min_confidence=0.45)
-        if ccr is None:
-            # Fallback to Reception Perception when PFF contested_catch_rate is absent.
-            # RP uses a 38-70 scale vs PFF's 0-100; map RP onto the PFF scale.
-            ccr_rp = _eval_metric_value(eval_metrics, "contested_catch_rate_rp", min_confidence=0.65)
-            if ccr_rp is not None:
-                # Linear map: RP 38 -> PFF 30, RP 70 -> PFF 85
-                ccr = 30.0 + (float(ccr_rp) - 38.0) * (55.0 / 32.0)
-        if ccr is not None:
-            prod = _clip(prod + _clip((ccr - 45.0) * 0.10, -4.0, 4.0))
-
-        adot = _eval_metric_value(eval_metrics, "avg_depth_of_target", min_confidence=0.45)
-        if adot is not None:
-            adot_bonus = _clip((float(adot) - 8.0) * 0.6, -3.0, 4.0)
-            # High ADOT in an air-raid system with poor contested-catch ability is
-            # scheme-generated volume, not a separation skill signal.
-            if float(adot) > 14.0 and ccr is not None and ccr < 50.0:
-                adot_bonus = min(adot_bonus, 0.0)
-            prod = _clip(prod + adot_bonus)
-
-    elif eval_metrics and pos == "RB":
-        # elusive_rating dropped: was PFF-only, no free replacement.
-
-        breakaway = _eval_metric_percent(eval_metrics, "explosive_run_rate", min_confidence=0.40)
-        if breakaway is not None:
-            # Scale-based and symmetric: 0 at 20% (average), +2 at 40% elite, -1.5 at 8%.
-            breakaway_delta = _clip((breakaway - 20.0) / 20.0, -1.0, 1.0)
-            prod = _clip(prod + (breakaway_delta * 2.0))
-
-    elif eval_metrics and pos == "QB":
-        # pff_passing_grade is now sourced from CFBD PPA (free replacement for PFF).
-        # See rookie_sources.py for the PPA-to-grade mapping.
-        pff_pass = _eval_metric_value(eval_metrics, "pff_passing_grade", min_confidence=0.45)
-        if pff_pass is not None:
-            prod = _clip(prod + _clip((float(pff_pass) - 70.0) * 0.20, -4.0, 7.0))
-
-        # big_time_throw_rate dropped: was PFF-only, no free replacement.
 
     # v3.6 (round-2 audit F7): the scheme-inflation discount is deleted
     # here and in efficiency (team context consolidation: competition
@@ -2224,7 +2167,8 @@ def _calc_efficiency_score_impl(
 
     eval_metrics (optional): When available and confidence is sufficient:
     - QB: nfl_passer_rating (computed from box score) supplements efficiency
-    - WR/TE: tprr proxy supplements yds_per_reception via a soft blend
+    - WR/TE: no eval supplement remains (the tprr soft blend was
+      removed in 3.17 with the rest of the charted family)
 
     wepa (optional, model v2.0): {(season, wepa_type): {"adj_efficiency_score": 0-100}}.
     CFBD's opponent-adjusted efficiency percentile for the latest season is
@@ -2254,67 +2198,21 @@ def _calc_efficiency_score_impl(
         # efficiency, utilization, breakout) - about 18% of the WR
         # grade. Efficiency now prices per-play quality only: yards
         # per reception (anchors widened in the 3.6 de-saturation:
-        # 17.0 -> 19.5 top), plus yards after catch per reception when
-        # the season carries it, at 70/30. Without YAC data the leg is
-        # yards per reception alone.
-        _yac_wr = _safe(ls.get("yards_after_catch_per_reception"))
-        if _yac_wr:
-            eff = (_scale(ypr, 8.5, 19.5) * 0.70
-                   + _scale(_yac_wr, 2.5, 7.5) * 0.30)
-        else:
-            eff = _scale(ypr, 8.5, 19.5)
+        # 17.0 -> 19.5 top). The 70/30 yards-after-catch component
+        # was removed in 3.17: yards_after_catch_per_reception is
+        # charted (PFF) data, and charted data no longer feeds
+        # grades (2026-11-29 ruling). The leg is yards per reception
+        # alone - the form it already took for players whose seasons
+        # never carried the column.
+        eff = _scale(ypr, 8.5, 19.5)
 
-        # Real PFF YPRR - centered adjustment: 2.0 = neutral, 2.8 = +8, 1.2 = -8
-        yprr = _eval_metric_value(eval_metrics, "yprr", min_confidence=0.75)
-        if yprr is not None:
-            yprr_score = _scale(float(yprr), 1.2, 2.8)
-            eff = _clip(eff + (yprr_score - 50.0) * 0.16)
-
-        # grades_pass_route dropped: was PFF-only, no free replacement.
-
-        # Success rate vs. press coverage
-        press_sr = _eval_metric_value(eval_metrics, "success_rate_vs_press", min_confidence=0.70)
-        if press_sr is not None:
-            press_score = _scale(float(press_sr), 55.0, 85.0)
-            eff = _clip(eff + (press_score - 50.0) * 0.06)
-
-        # Success rate vs. man coverage - strongest coverage-type predictor for NFL transition
-        man_sr = _eval_metric_value(eval_metrics, "success_rate_vs_man", min_confidence=0.70)
-        if man_sr is not None:
-            man_score = _scale(float(man_sr), 45.0, 75.0)
-            eff = _clip(eff + (man_score - 50.0) * 0.10)
-
-        # Success rate vs. zone coverage
-        zone_sr = _eval_metric_value(eval_metrics, "success_rate_vs_zone", min_confidence=0.70)
-        if zone_sr is not None:
-            zone_score = _scale(float(zone_sr), 52.0, 82.0)
-            eff = _clip(eff + (zone_score - 50.0) * 0.08)
-
-        # Contested catch rate - hands + body catching in traffic; physical ceiling signal
-        contested_rp = _eval_metric_value(eval_metrics, "contested_catch_rate_rp", min_confidence=0.65)
-        if contested_rp is not None:
-            contested_score = _scale(float(contested_rp), 38.0, 70.0)
-            eff = _clip(eff + (contested_score - 50.0) * 0.08)
-
-        # Tackle break rate - YAC/elusiveness after the catch
-        tbr = _eval_metric_value(eval_metrics, "tackle_break_rate", min_confidence=0.65)
-        if tbr is not None:
-            tbr_score = _scale(float(tbr), 8.0, 28.0)
-            eff = _clip(eff + (tbr_score - 50.0) * 0.06)
-
-        # Route target rate from RP - centered adjustment: 30% = neutral, 42% = +6, 18% = -6
-        rtr = _eval_metric_value(eval_metrics, "route_target_rate", min_confidence=0.75)
-        if rtr is not None:
-            tprr_equiv = float(rtr) / 100.0
-            rtr_score  = _scale(tprr_equiv, 0.18, 0.42)
-            eff = _clip(eff + (rtr_score - 50.0) * 0.12)
-        else:
-            # Tprr proxy - lower priority fallback when RP data absent
-            tprr = _eval_metric_value(eval_metrics, "tprr", min_confidence=0.30)
-            if tprr is not None:
-                tprr_score = _scale(float(tprr), 0.18, 0.42)
-                tprr_conf  = (eval_metrics.get("tprr") or {}).get("confidence", 0.35)
-                eff = eff * (1.0 - 0.08 * tprr_conf) + tprr_score * (0.08 * tprr_conf)
+        # The eval-metric efficiency adjustments were removed in
+        # 3.17 (same ruling): yprr, success_rate_vs_press / _man /
+        # _zone, contested_catch_rate_rp, tackle_break_rate and
+        # route_target_rate are charted (PFF / Reception Perception)
+        # inputs, and the tprr fallback behind route_target_rate
+        # was a modeled routes estimate. None of them fire anymore,
+        # for any player.
 
     elif pos == "RB":
         # v3.11 round 4: the leg prices per featured season and
@@ -2537,12 +2435,9 @@ def _calc_efficiency_score_impl(
                 elapsed=_season_elapsed)
         if eff is None:
             return None
-        # Supplement with tprr proxy when available
-        tprr = _eval_metric_value(eval_metrics, "tprr", min_confidence=0.30)
-        if tprr is not None:
-            tprr_score = _scale(float(tprr), 0.22, 0.48)
-            tprr_conf  = (eval_metrics.get("tprr") or {}).get("confidence", 0.35)
-            eff = eff * (1.0 - 0.08 * tprr_conf) + tprr_score * (0.08 * tprr_conf)
+        # The tprr supplement was removed in 3.17: tprr is a
+        # modeled routes estimate, and estimates no longer feed
+        # grades (2026-11-29 ruling).
 
         # grades_pass_route dropped: was PFF-only, no free replacement.
 
@@ -2565,20 +2460,14 @@ def _calc_efficiency_score_impl(
                 eff = _clip(eff + _clip(consistency * 10, -5.0, 5.0))
 
     # Advanced efficiency adjustments from evaluation metrics.
-    if eval_metrics and pos in ("WR", "TE"):
-        # drop_rate dropped: was PFF-only, no free replacement.
-
-        yac_rec = _eval_metric_value(eval_metrics, "yac_per_att", min_confidence=0.45)
-        if yac_rec is not None:
-            eff = _clip(eff + _clip((float(yac_rec) - 5.0) * 1.6, -4.0, 6.0))
-
-    elif eval_metrics and pos == "RB":
-        # pff_rushing_grade is now sourced from CFBD PPA (free replacement for PFF).
-        pff_rush = _eval_metric_value(eval_metrics, "pff_rushing_grade", min_confidence=0.45)
-        if pff_rush is not None:
-            eff = _clip(eff + _clip((float(pff_rush) - 68.0) * 0.22, -5.0, 7.0))
-
-    elif eval_metrics and pos == "QB":
+    # The WR/TE yac_per_att adjustment and the RB pff_rushing_grade
+    # adjustment were removed in 3.17: yac_per_att's clearing input
+    # is the charted (PFF) yards-after-catch column, and the
+    # pff_rushing_grade field is PFF-named with mixed-vintage stored
+    # values; charted data no longer feeds grades (2026-11-29
+    # ruling). The QB box-score adjustment below is self-derived
+    # and stays.
+    if eval_metrics and pos == "QB":
         # adjusted_comp_pct dropped: was PFF-only, no free replacement.
         # nfl_passer_rating is now computed from box-score data (free replacement).
         psr = _eval_metric_value(eval_metrics, "nfl_passer_rating", min_confidence=0.45)
@@ -5389,27 +5278,20 @@ def calc_translation_adjustment(
     component (now priced there once, audit F6); the WR YAC penalty
     duplicated production's season YAC multiplier. All removed.
 
-    What remains is the one signal no leg reads from season data: the
-    WR contested-catch trait (the legs price contested catches only
-    through eval_metrics, a separate pipeline input). Signature and
-    call contract are unchanged; the function no longer reads the
-    projected pick at all, so the talent-only run and the main run see
-    byte-identical translation by construction and capital_delta
-    prices the capital leg alone.
+    What remained was the one signal no leg read from season data:
+    the WR contested-catch trait. That read was removed in 3.17 -
+    contested_catch_rate is charted (PFF) data, and charted data no
+    longer feeds grades (2026-11-29 ruling) - so the layer now
+    prices nothing and returns 0.0 for every prospect. Signature and
+    call contract are unchanged (score_prospect still adds the
+    return value and reports it), so the talent-only run and the
+    main run see byte-identical translation by construction and
+    capital_delta prices the capital leg alone.
     """
     if not prospect.get("seasons"):
         return 0.0
 
-    latest = _latest_season(prospect["seasons"]) or {}
     adj = 0.0
-
-    if position == "WR":
-        contested = _safe(latest.get("contested_catch_rate"), 0.0)
-        # Classic WR false-positive trait: wins volume without winning
-        # contested balls. drop_rate check removed earlier: was
-        # PFF-only, no free replacement.
-        if contested > 0 and contested < 45.0:
-            adj -= 1.5
 
     # Keep the adjustment bounded; this is a corrective signal, not the
     # main model. (The old -14/+9 bound was sized to the deleted TE

@@ -48,7 +48,7 @@ from data_building.rookie_pipeline.mock_draft_consensus import (
 
 class TestVersion:
     def test_model_version_is_37(self):
-        assert pm.MODEL_VERSION == "3.16"
+        assert pm.MODEL_VERSION == "3.17"
 
 
 class TestCompetitionDesaturation:
@@ -366,20 +366,26 @@ class TestTranslationConsolidation:
             production_score=50.0, efficiency_score=50.0, age_score=80.0)
         assert adj == 0.0
 
-    def test_wr_contested_trait_survives(self):
+    def test_wr_contested_trait_removed_in_317(self):
+        # 3.6 pinned the contested-catch trait here (-1.5 below a
+        # 45 rate). 3.17 removed it under the charted-data
+        # licensing ruling: contested_catch_rate is a PFF column
+        # and no longer prices translation at any value.
         p = _prospect("WR")
         p["seasons"][0]["contested_catch_rate"] = 30.0
-        assert self._adj(p, "WR") == -1.5
+        assert self._adj(p, "WR") == 0.0
         p["seasons"][0]["contested_catch_rate"] = 60.0
         assert self._adj(p, "WR") == 0.0
 
     def test_translation_ignores_the_pick(self):
+        # Still pick-invariant; since 3.17 removed the only trait
+        # the layer priced, the invariant value is 0.0.
         p = _prospect("WR")
         p["seasons"][0]["contested_catch_rate"] = 30.0
         a = pm.calc_translation_adjustment(p, "WR", _dc("WR", 8), 80.0, 80.0, 80.0)
         b = pm.calc_translation_adjustment(p, "WR", _dc("WR", 200), 80.0, 80.0, 80.0)
         c = pm.calc_translation_adjustment(p, "WR", None, 80.0, 80.0, 80.0)
-        assert a == b == c == -1.5
+        assert a == b == c == 0.0
 
 
 # ── Round-2 audit F5/F6/F7: leg consolidation ───────────────────────────────
@@ -424,12 +430,15 @@ class TestShareOutOfEfficiency:
         assert a == b
 
     def test_wr_efficiency_yac_component(self):
-        # ypr past the top anchor (19.5) with YAC present: 70/30 blend.
+        # Through 3.16 this pinned the 70/30 YPR/YAC blend. 3.17
+        # removed the charted YAC component under the licensing
+        # ruling: the leg is the YPR scale alone, and a populated
+        # yards_after_catch_per_reception changes nothing.
         s = [{"season": 2025, "games_played": 12,
               "yds_per_reception": 20.0,
               "yards_after_catch_per_reception": 2.5}]
         eff = pm.calc_efficiency_score(s, "WR")
-        expected = pm._scale(20.0, 8.5, 19.5) * 0.70 + pm._scale(2.5, 2.5, 7.5) * 0.30
+        expected = pm._scale(20.0, 8.5, 19.5)
         # 3.14 re-pin: the finished WR leg carries the
         # per-season toll at the latest season (conference-
         # less fixture, default level).
