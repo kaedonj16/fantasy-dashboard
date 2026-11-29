@@ -528,7 +528,6 @@ def build_prospects_body(is_admin: bool = False) -> str:
     try { localStorage.setItem('rkWatchlistV1', JSON.stringify(Object.keys(rkWatch))); } catch (e) {}
   }
 
-  var RK_DISC_COLORS = ['#38bdf8','#60a5fa','#7dd3fc','#0ea5e9','#64748b','#94a3b8'];
   function rkEsc(s) {
     return String(s == null ? '' : s)
       .replace(/&/g, '&amp;').replace(/</g, '&lt;')
@@ -537,11 +536,6 @@ def build_prospects_body(is_admin: bool = False) -> str:
   function rkInitials(name) {
     var parts = String(name || '').split(' ');
     return (((parts[0] || '').charAt(0) + (parts[1] ? parts[1].charAt(0) : '')) || '?').toUpperCase();
-  }
-  function rkDiscColor(pid) {
-    var s = String(pid || ''), hsh = 0;
-    for (var i = 0; i < s.length; i++) hsh = (hsh * 31 + s.charCodeAt(i)) >>> 0;
-    return RK_DISC_COLORS[hsh % RK_DISC_COLORS.length];
   }
   // ── Percentile display ─────────────────────────────────────────────────
   // Percentile values come from the API (computed within position against
@@ -1122,23 +1116,58 @@ def build_prospects_body(is_admin: bool = False) -> str:
 
   // Comparables (rail): initials disc, name, class/pick/school meta,
   // band chip. Same payload the old modal rendered.
-  function rkRcRenderComps(comps) {
+  var rkRcCompsState = { comps: [], legs: {} };
+  function rkRcCompPanel(c) {
+    var P = rkRcCompsState.legs || {};
+    var C = c.components || {};
+    var labels = [['production', 'Production'], ['efficiency', 'Efficiency'],
+                  ['breakout', 'Breakout'], ['competition', 'Competition'],
+                  ['athleticism', 'Athleticism'], ['age', 'Age'], ['capital', 'Draft capital']];
+    var rows = labels.map(function(pair) {
+      var pv = P[pair[0]], cv = C[pair[0]];
+      if (pv == null || pv === '' || cv == null || cv === '') return '';
+      pv = Math.round(+pv); cv = Math.round(+cv);
+      return '<div class="rc-cmp-leg"><span class="rc-cmp-leg-name">' + pair[1] + '</span>' +
+        '<span class="rc-cmp-bars"><i><b class="p" style="width:' + Math.max(0, Math.min(100, pv)) + '%"></b></i>' +
+        '<i><b class="c" style="width:' + Math.max(0, Math.min(100, cv)) + '%"></b></i></span>' +
+        '<span class="rc-cmp-vals"><b>' + pv + '</b> · ' + cv + '</span></div>';
+    }).join('');
+    if (!rows) return '<p class="rc-cmp-none">No shared profile data for this comp.</p>';
+    return '<div class="rc-cmp-legend">Top bar is the prospect, bottom bar is the comp.</div>' + rows;
+  }
+  function rkRcRenderComps(comps, prospectLegs) {
+    rkRcCompsState = { comps: comps || [], legs: prospectLegs || {} };
     var host = document.getElementById('rkRcComps');
     if (!host) return;
     if (!comps.length) {
       host.innerHTML = '<div class="rc-empty">No close historical comps found.</div>';
       return;
     }
-    host.innerHTML = comps.map(function(c) {
+    host.innerHTML = comps.map(function(c, idx) {
       var meta = [c.draft_class_year,
                   c.actual_pick ? 'Pick ' + c.actual_pick : null,
                   c.school].filter(Boolean).join(' · ');
-      return '<div class="rc-comp"><div class="rc-disc" style="--pc:' +
-        rkDiscColor(c.player_id) + '">' + rkEsc(rkInitials(c.name)) + '</div>' +
+      var hs = c.headshot || c.headshot_url || '';
+      var av = '<span class="rc-comp-av"><i>' + rkEsc(rkInitials(c.name)) + '</i>' +
+        (hs ? '<img src="' + rkEsc(hs) + '" alt="" onerror="this.remove()">' : '') + '</span>';
+      var sim = c.similarity ? '<span class="rc-comp-sim"><b>' + c.similarity + '%</b> match</span>' : '';
+      return '<div class="rc-comp-wrap"><div class="rc-comp" data-comp-idx="' + idx + '">' + av +
         '<div class="rc-comp-info"><div class="rc-comp-name">' + rkEsc(c.name) + '</div>' +
-        '<div class="rc-comp-meta">' + rkEsc(meta) + '</div></div>' +
-        rkTagChip(c.tag) + '</div>';
+        '<div class="rc-comp-meta">' + rkEsc(meta) + '</div></div>' + sim +
+        '<span class="rc-comp-chev"></span></div>' +
+        '<div class="rc-comp-panel" hidden></div></div>';
     }).join('');
+    host.addEventListener('click', function(ev) {
+      var rowEl = ev.target.closest('[data-comp-idx]');
+      if (!rowEl || !host.contains(rowEl)) return;
+      var wrap = rowEl.parentElement;
+      var panel = wrap.querySelector('.rc-comp-panel');
+      var comp = rkRcCompsState.comps[+rowEl.getAttribute('data-comp-idx')];
+      if (!comp || !panel) return;
+      var open = wrap.classList.toggle('open');
+      if (open && !panel.innerHTML) panel.innerHTML = rkRcCompPanel(comp);
+      panel.hidden = !open;
+    });
   }
 
   // Grade Breakdown: the four component SCORES (the stored leg
@@ -1724,7 +1753,11 @@ def build_prospects_body(is_admin: bool = False) -> str:
     // prospects only; the archive has no comps surface).
     if (!r.archive) fetch('/api/prospects/comparables/' + encodeURIComponent(pid))
       .then(function(res){ return res.json(); })
-      .then(function(cd) { rkRcRenderComps((cd && cd.comparables) || []); })
+      .then(function(cd) { rkRcRenderComps((cd && cd.comparables) || [], {
+        production: r.production_score, efficiency: r.efficiency_score,
+        breakout: r.breakout_profile_score, competition: r.competition_score,
+        athleticism: r.athleticism_score, age: r.age_score,
+        capital: r.projected_draft_capital_score }); })
       .catch(function() {
         var cb = document.getElementById('rkRcComps');
         if (cb) cb.innerHTML = '<span style="font-size:13px;color:var(--text-muted);">Could not load comparables.</span>';
