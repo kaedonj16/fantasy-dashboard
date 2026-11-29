@@ -4,18 +4,12 @@ from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from data_building.rookie_pipeline.rookie_metric_derivations import (
-    derive_avg_depth_of_target_proxy,
     derive_explosive_run_rate,
-    derive_mtf_per_att_proxy,
     derive_nfl_passer_rating,
     derive_performance_vs_top_defenses,
     derive_player_level_sos,
     derive_routes_run_proxy,
-    derive_tprr_proxy,
     derive_true_early_declare,
-    derive_yac_per_att_proxy,
-    derive_yac_per_reception_proxy,
-    derive_yprr_proxy,
 )
 from data_building.rookie_pipeline.rookie_storage import utc_now_iso
 
@@ -76,66 +70,27 @@ class ProspectSeasonStatsSource(RookieSource):
     DIRECT_MAP: Dict[str, Any] = {
         # Use explicit eval snap counts when available; fall back to games_played.
         "snap_counts": (lambda sr: sr.get("eval_snap_counts", sr.get("games_played")), 0.78),
-        "alignment_slot_pct": ("slot_rate", 0.88),
-        "alignment_wide_pct": ("wide_rate", 0.88),
-        "alignment_inline_pct": ("inline_rate", 0.88),
-        "contested_catch_rate": ("contested_catch_rate", 0.86),
-        "yac_per_att": ("yards_after_catch_per_reception", 0.80),
-        "mtf_per_att": (
-            lambda sr: (
-                round(float(sr.get("avoided_tackles")) / float((sr.get("rush_attempts") or 0) + (sr.get("receptions") or 0)), 3)
-                if sr.get("avoided_tackles") is not None and ((sr.get("rush_attempts") or 0) + (sr.get("receptions") or 0)) > 0
-                else None
-            ),
-            0.72,
-        ),
-        "explosive_run_rate": (
-            lambda sr: (
-                sr.get("breakaway_percentage")
-                if sr.get("breakaway_percentage") is not None
-                else (
-                    round(float(sr.get("explosive_runs_10_plus")) / float(sr.get("rush_attempts")), 3)
-                    if sr.get("explosive_runs_10_plus") is not None and sr.get("rush_attempts") not in (None, 0)
-                    else None
-                )
-            ),
-            0.78,
-        ),
-        "pass_block_snaps": (
-            lambda sr: (
-                round(float(sr.get("pass_block_rate")) * float(sr.get("eval_snap_counts") or sr.get("games_played") or 0), 1)
-                if sr.get("pass_block_rate") is not None and (sr.get("eval_snap_counts") is not None or sr.get("games_played") is not None)
-                else None
-            ),
-            0.65,
-        ),
-        # PFF-only metrics dropped (no free replacement): pressure_to_sack_rate,
-        # adjusted_comp_pct, btt_rate, big_time_throw_rate, drop_rate
-        "avg_depth_of_target": ("avg_depth_of_target", 0.84),
-        # PFF-only metrics dropped (no free replacement): grades_offense,
-        # grades_pass_block, grades_pass_route, elusive_rating
-        "yprr": ("yprr", 0.88),
-        # PFF film grades replaced by CFBD PPA (free, objective, automated).
-        # PPA mapped onto the PFF 0-100 grade scale: 70 = average (PPA 0.0),
-        # 85 = elite (PPA ~0.43), 50 = poor (PPA ~-0.57).
-        "pff_rushing_grade": (
-            lambda sr: round(max(50.0, min(99.0, 70.0 + float(sr.get("cfbd_rushing_ppa") or 0.0) * 35.0)), 1)
-            if sr.get("cfbd_rushing_ppa") is not None else None,
-            0.82,
-        ),
-        "pff_passing_grade": (
-            lambda sr: round(max(50.0, min(99.0, 70.0 + float(sr.get("cfbd_passing_ppa") or 0.0) * 35.0)), 1)
-            if sr.get("cfbd_passing_ppa") is not None else None,
-            0.82,
-        ),
-        # nfl_passer_rating now computed via derivation (see DerivedRookieMetricsSource);
-        # the PFF column mapping is removed since the import is deleted.
-        "success_rate_vs_press": ("success_rate_vs_press", 0.85),
-        "success_rate_vs_man":   ("success_rate_vs_man",   0.85),
-        "success_rate_vs_zone":  ("success_rate_vs_zone",  0.85),
-        "contested_catch_rate_rp": ("contested_catch_rate_rp", 0.86),
-        "tackle_break_rate": ("tackle_break_rate", 0.80),
-        "route_target_rate": ("route_target_rate", 0.85),
+        # Charted-data mappings removed in model 3.17 (2026-11-29
+        # ruling: PFF / Reception Perception consumer data is
+        # personal/non-commercial only and must not feed the
+        # product): alignment_slot_pct / _wide_pct / _inline_pct
+        # (slot_rate / wide_rate / inline_rate), contested_catch_rate,
+        # yac_per_att (yards_after_catch_per_reception), mtf_per_att
+        # (avoided_tackles), explosive_run_rate (breakaway_percentage
+        # / explosive_runs_10_plus), pass_block_snaps
+        # (pass_block_rate), avg_depth_of_target, yprr,
+        # success_rate_vs_press / _man / _zone,
+        # contested_catch_rate_rp, tackle_break_rate,
+        # route_target_rate. The pff_rushing_grade / pff_passing_grade
+        # mappings (CFBD PPA mapped onto the PFF grade scale) are
+        # also removed: the fields are PFF-named, their stored
+        # history is mixed-vintage, and no grade reads them anymore.
+        # PFF-only metrics dropped earlier (no free replacement):
+        # pressure_to_sack_rate, adjusted_comp_pct, btt_rate,
+        # big_time_throw_rate, drop_rate, grades_offense,
+        # grades_pass_block, grades_pass_route, elusive_rating.
+        # nfl_passer_rating is computed via derivation (see
+        # DerivedRookieMetricsSource) from box-score data.
     }
 
     # QB-only metrics - skipped automatically for non-QB positions in fetch_player_season_metrics
@@ -155,25 +110,7 @@ class ProspectSeasonStatsSource(RookieSource):
     # btt_rate, big_time_throw_rate, grades_offense, grades_pass_block,
     # grades_pass_route, elusive_rating) were removed when PFF was dropped.
     _LATEST_SEASON_ONLY_METRICS = frozenset({
-        "alignment_slot_pct",
-        "alignment_wide_pct",
-        "alignment_inline_pct",
-        "contested_catch_rate",
-        "avg_depth_of_target",
-        "yac_per_att",
-        "mtf_per_att",
-        "explosive_run_rate",
-        "pass_block_snaps",
-        "yprr",
-        "pff_rushing_grade",
-        "pff_passing_grade",
         "nfl_passer_rating",
-        "success_rate_vs_press",
-        "success_rate_vs_man",
-        "success_rate_vs_zone",
-        "contested_catch_rate_rp",
-        "tackle_break_rate",
-        "route_target_rate",
     })
 
     def fetch_player_season_metrics(
@@ -299,40 +236,29 @@ class DerivedRookieMetricsSource(RookieSource):
             "player_level_sos": lambda: derive_player_level_sos(season_record),
             "performance_vs_top_defenses": lambda: derive_performance_vs_top_defenses(season_record),
             "true_early_declare": lambda: (self._get_sportradar_season_count_and_derive_early_declare(player)),
-            # --- new proxy derivations ---
             "routes_run": lambda: derive_routes_run_proxy(season_record, position),
-            "yprr": lambda: derive_yprr_proxy(season_record, position),
-            "tprr": lambda: derive_tprr_proxy(season_record, position),
-            # yac_per_att is position-specific: RBs use yards-after-contact proxy,
-            # WR/TE use yards-after-catch-per-reception proxy (PFF replacement)
-            "yac_per_att": lambda: (
-                derive_yac_per_att_proxy(season_record) if position == "RB"
-                else derive_yac_per_reception_proxy(season_record) if position in ("WR", "TE")
-                else None
-            ),
-            "mtf_per_att": lambda: derive_mtf_per_att_proxy(season_record),
             # adjusted_comp_pct and twp_rate DROPPED: were PFF-only, no free replacement.
             # Their derivation proxies are retained in rookie_metric_derivations.py
             # for potential future use but are not wired into the pipeline.
-            # PFF replacements: computed from box-score data, no PFF subscription needed
+            # The charted-family proxy derivations (yprr, tprr,
+            # yac_per_att, mtf_per_att, avg_depth_of_target) were
+            # unwired in model 3.17: they manufactured the charted
+            # metrics, or modeled estimates of them, and charted data
+            # no longer feeds grades (2026-11-29 ruling). The proxy
+            # functions remain in rookie_metric_derivations.py,
+            # unwired, like the adjusted_comp_pct / twp_rate proxies.
+            # Computed from box-score data, no PFF subscription needed
             "nfl_passer_rating": lambda: derive_nfl_passer_rating(season_record) if position == "QB" else None,
-            "avg_depth_of_target": lambda: derive_avg_depth_of_target_proxy(season_record) if position in ("WR", "TE") else None,
         }
         confidences = {
             "explosive_run_rate": 0.45,
             "player_level_sos": 0.55,
             "performance_vs_top_defenses": 0.40,
             "true_early_declare": 0.80,
-            # routes_run/yprr/tprr use receptions fallback when targets absent (CFBD)
+            # routes_run uses receptions fallback when targets absent (CFBD)
             # → lower confidence than the targets-path to reflect extra indirection
             "routes_run": 0.30,
-            "yprr": 0.28,
-            "tprr": 0.28,
-            "yac_per_att": 0.35,  # 0.40 for RB contact proxy, 0.35 for WR/TE reception proxy; use lower
-            "mtf_per_att": 0.30,
-            # PFF replacements
             "nfl_passer_rating": 0.95,
-            "avg_depth_of_target": 0.50,
         }
 
         player_key = player.get("player_id") or player.get("name") or "unknown"
