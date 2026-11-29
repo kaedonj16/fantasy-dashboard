@@ -5,6 +5,12 @@ Each entry represents a user-facing change.
 
 CHANGELOG = [
     {
+        "date": "2026-11-29",
+        "tag": "update",
+        "text": "The confidence line on prospect cards is now labeled data completeness, because it shows how much college data backs the grade.",
+        "link": "/prospects"
+    },
+    {
         "date": "2026-11-27",
         "tag": "update",
         "text": "Prospect scouting notes are sharper: the five notes on each prospect card are now the most distinctive things about him, with the real numbers behind them, correct slot and inline usage labels, and context when a split room or a short season held the raw totals down.",

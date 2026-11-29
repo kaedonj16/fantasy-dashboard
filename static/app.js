@@ -25439,9 +25439,10 @@ var rcfDraftYear = null;
         : '');
     host.innerHTML = html;
     host.style.display = '';
-    // Confidence lives in the Grade Breakdown section (it is a
-    // statement about the grade, not the role): a quiet label plus
-    // a tiny meter under that section's header.
+    // Data completeness lives in the Grade Breakdown section: a
+    // quiet label plus a tiny meter under that section's header.
+    // It describes how much college evidence backs the read, not
+    // how reliable the grade is.
     var confHost = document.getElementById('rcfRcConf');
     if (confHost) {
       if (conf) {
@@ -25449,7 +25450,7 @@ var rcfDraftYear = null;
         for (var i = 0; i < 3; i++) {
           segs += '<span class="rc-seg' + (i < lit ? ' on' : '') + '"></span>';
         }
-        confHost.innerHTML = '<div class="rc-arch-conf-label">Confidence: ' +
+        confHost.innerHTML = '<div class="rc-arch-conf-label">Data completeness: ' +
           rcfEsc(conf) + '</div><div class="rc-meter">' + segs + '</div>';
         confHost.style.display = '';
       } else {
