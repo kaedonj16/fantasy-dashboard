@@ -1344,6 +1344,20 @@ def notify_scorezone_scores(league_id, platform, pbp_by_game, player_info,
                 for r in rows
                 for k in ("rush_td", "rec_td", "pass_td", "def_td")
             )
+            # A play has exactly one touchdown, scored by one side. When an
+            # offensive row carries the TD (rush/rec/pass), a DST row on the
+            # same play cannot be the scorer -- that defense CONCEDED the
+            # touchdown. DST rows can still carry a def_td stat on an
+            # offensive score (a cumulative/total teamStats line misread as
+            # a defensive TD, or the defending team's row emitted alongside
+            # the scorer's), and 2026-11-29 one headlined a live push:
+            # "TD: WAS DEF" over the body "13-yd pass to T.Allgeier" for
+            # the owner who had just started the Washington DST.
+            play_has_offensive_scorer = any(
+                (r.get("stat_line") or {}).get(k)
+                for r in rows
+                for k in ("rush_td", "rec_td", "pass_td")
+            )
             # target → best scoring contribution for that target on this play.
             # The target is the roster owner_id, except for Yahoo: Yahoo
             # stamps the fetching caller's guid on every roster's owner_id,
@@ -1372,6 +1386,15 @@ def notify_scorezone_scores(league_id, platform, pbp_by_game, player_info,
                 sl = play.get("stat_line") or {}
                 is_scorer = bool(sl.get("rush_td") or sl.get("rec_td")
                                  or sl.get("pass_td") or sl.get("def_td"))
+                if is_scorer and play_has_offensive_scorer and not (
+                    sl.get("rush_td") or sl.get("rec_td") or sl.get("pass_td")
+                ):
+                    # Def-only TD credit on a play the offense scored: this
+                    # is the defense that gave the touchdown up, not the
+                    # scorer. Demote it to a non-scorer row so the existing
+                    # not_scorer gate below silences its owner instead of
+                    # headlining someone else's touchdown with the DST.
+                    is_scorer = False
                 cur = owner_rows.get(target)
                 # Prefer the explicit TD scorer over a merely-present contributor.
                 if cur is None or (is_scorer and not cur[1]):
