@@ -3085,7 +3085,7 @@
           // spots land on the same % x at its 50% height.
           var span = Math.abs(x2 - x1);
           var arcLift = Math.min(54, 20 + Math.abs(pts[k + 1] - pts[k]) * 1.2);
-          var nDots = Math.max(4, Math.min(14, Math.round(span / 1.6)));
+          var nDots = Math.max(6, Math.min(24, Math.round(span / 1.05)));
           var arcNew = (fbAnim && k === n - 1) ? ' is-new' : '';
           trail += '<span class="rz-fb-arcshadow" style="left:' + ((lo + hi) / 2 - span * 0.35) + '%;width:' + (span * 0.7) + '%"></span>';
           for (var di = 1; di < nDots; di++) {
@@ -3109,14 +3109,25 @@
       });
     }
     var fd = (ltg != null) ? '<span class="rz-fb-fd" style="left:' + xOf(ltg) + '%"></span>' : '';
-    var flagX = Math.min(Math.max(ballX, 15), 85);
     var pillInk = lum(tcEff) >= 66 ? ';color:#0f2440' : '';
     var spotLabel = _fbSpotLabel(spot, away, home);
-    var flag = '<span class="rz-fb-flag" style="left:' + flagX + '%' + pillInk + '">' + spotLabel + '</span>';
+    // Spot marker (2026-11-29, Sleeper / ESPN inspired): the spot flag and
+    // last-play chip used to sit INSIDE the tilted plane, where its rotateX
+    // squashed their text to ~6px. They now live in the flat mark layer
+    // (.rz-fb-mark, stage space like the air layer): a team-colour pin
+    // standing on the ball with the offence's abbreviation, and one label
+    // under the ball carrying the last play and the spot. On the plane
+    // itself the ball gets a line of scrimmage (ESPN's blue line) next to
+    // the yellow first-down line, and the 20 / 50 / 20 yard numbers are
+    // painted on the turf instead of floating in a row under the board.
+    var tagX = Math.min(Math.max(ballX, 14), 86);
+    var pinInk = pillInk ? ' style="' + pillInk.slice(1) + '"' : '';
+    var flag = '<span class="rz-fb-flag">' + spotLabel + '</span>';
     var chipHtml = (drive && drive.chip)
-      ? '<span class="rz-fb-chip" style="left:' + flagX + '%' + pillInk + '">' + drive.chip + '</span>' : '';
+      ? '<span class="rz-fb-chip">' + drive.chip + '</span>' : '';
+    var los = '<span class="rz-fb-los" style="left:' + ballX + '%"></span>';
     var labels = [[20, '20'], [50, '50'], [80, '20']].map(function(p) {
-      return '<span style="left:' + xOf(p[0]) + '%">' + p[1] + '</span>';
+      return '<span class="rz-fb-num" style="left:' + xOf(p[0]) + '%">' + p[1] + '</span>';
     }).join('');
     // Goal posts, mirroring the shared renderer (dashboard.css anchors
     // them to the projected trapezoid behind each end zone): ESPN's
@@ -3152,7 +3163,7 @@
     // TD celebration, mirroring the shared renderer: flash + pill only on
     // the arrival render; the pill alone shows statically under reduced
     // motion while the TD is the latest play. Only TD announcement.
-    var tdHtml = '';
+    var tdHtml = '', tdPill = '';
     if (drive && drive.td) {
       var tdArrival = !!(fbAnim && fbAnim.type === 'td');
       var reduced = false;
@@ -3162,7 +3173,7 @@
           + ';background:' + tcEff + '"></span>';
       }
       if (tdArrival || reduced) {
-        tdHtml += '<span class="rz-fb-td"' + (pillInk ? ' style="' + pillInk.slice(1) + '"' : '') + '>TOUCHDOWN</span>';
+        tdPill += '<span class="rz-fb-td"' + (pillInk ? ' style="' + pillInk.slice(1) + '"' : '') + '>TOUCHDOWN</span>';
       }
     }
     return '<div class="rz-fb' + (fbAnim ? ' rz-fb-anim rz-fb-anim-' + fbAnim.type : '') + '"><div class="rz-fb-persp"><div class="rz-fb-stage">'
@@ -3171,12 +3182,15 @@
       + '<div class="rz-fb-field" style="--rz-fb-color:' + tcEff + '" role="img" aria-label="' + aria + '">'
       + '<span class="rz-fb-ez rz-fb-ez-l" style="left:0;background:' + ezTint(away, _FB_COLORS[away] || '#334155') + '"><span>' + away + '</span></span>'
       + '<span class="rz-fb-ez rz-fb-ez-r" style="right:0;background:' + ezTint(home, _FB_COLORS[home] || '#334155') + '"><span>' + home + '</span></span>'
-      + trail + fd + flag
+      + labels + trail + los + fd
       + '<span class="rz-fb-ball" style="left:' + ballX + '%' + (fbAnim ? ';--rz-fb-ball-from:' + xOf(fbAnim.fromAbs) + '%' : '') + '"></span>'
-      + chipHtml + tdHtml
-      + '</div>' + (air ? '<div class="rz-fb-air" style="--rz-fb-color:' + tcEff + '">' + air + '</div>' : '') + '</div></div>'
-      + driveRow
-      + '<div class="rz-field-scale">' + labels + '</div></div>';
+      + tdHtml
+      + '</div>' + (air ? '<div class="rz-fb-air" style="--rz-fb-color:' + tcEff + '">' + air + '</div>' : '')
+      + '<div class="rz-fb-mark" style="--rz-fb-color:' + tcEff + '" aria-hidden="true">'
+      + '<span class="rz-fb-pin" style="left:' + ballX + '%' + (fbAnim ? ';--rz-fb-ball-from:' + xOf(fbAnim.fromAbs) + '%' : '') + '"><span class="rz-fb-pin-head"' + pinInk + '>' + poss + '</span></span>'
+      + '<span class="rz-fb-tag" style="left:' + tagX + '%">' + chipHtml + flag + '</span>'
+      + tdPill + '</div></div></div>'
+      + driveRow + '</div>';
   }
 
 
