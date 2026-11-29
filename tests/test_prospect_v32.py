@@ -662,7 +662,8 @@ class TestReasonsWithNoDurabilityData:
         assert r["durability_score"] is None
         assert isinstance(r["prospect_score"], (int, float))
         assert isinstance(r["key_reasons"], str) and r["key_reasons"]
-        assert "Durability concern" not in r["key_reasons"]
+        assert "Missed real time" not in r["key_reasons"]
+        assert "missed significant time" not in r["key_reasons"]
 
     def test_build_reasons_with_none_durability(self):
         p = self._no_gp_prospect()
@@ -674,14 +675,16 @@ class TestReasonsWithNoDurabilityData:
             None, None,
         )
         assert isinstance(reasons, str)
-        assert "Durability concern" not in reasons
+        assert "Missed real time" not in reasons
+        assert "missed significant time" not in reasons
 
     def test_build_reasons_low_durability_still_flags(self):
-        # Control: a real low durability score still emits the bullet.
+        # Control: a real low durability score still emits the bullet
+        # (v4 wording: the flag opens with its plain claim).
         p = self._no_gp_prospect()
         reasons = pm._build_reasons(
             p, "WR", p["seasons"],
             80.0, 75.0, 80.0, 50.0, 50.0, None, 80.0,
             None, 30.0,
         )
-        assert "Durability concern" in reasons
+        assert "Has missed significant time" in reasons

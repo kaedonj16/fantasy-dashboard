@@ -48,7 +48,9 @@ BECKER_ROW = {
     "prospect_score": 92.61,
     "production_score": 95.33, "efficiency_score": 94.55,
     "breakout_profile_score": 88.98, "competition_score": 94.55,
-    "key_reasons": "Elite production (production score 95): 102 receiving yards/game",
+    "key_reasons": "Volume and explosiveness at the same time: "
+                   "102 receiving yards a game on 18.9 yards per catch, "
+                   "with 10 touchdowns in 11 games",
 }
 
 
@@ -104,17 +106,20 @@ class TestReasonsGuard:
     def test_payload_guard_drops_target_lines_on_impossible_data(self):
         from dashboard_services.rookie_api import _guard_key_reasons
         reasons = (
-            "Elite production (production score 95): 102 receiving yards/game\n"
-            "Limited target volume (2.9 targets/game) - role player or committee share"
+            "Volume and explosiveness at the same time: "
+            "102 receiving yards a game on 18.9 yards per catch\n"
+            "Only 2.9 targets a game - a role player or committee "
+            "share, not a featured role"
         )
         out = _guard_key_reasons(reasons, BECKER_SEASONS)
-        assert "Limited target volume" not in out
-        assert "Elite production" in out
+        assert "targets a game" not in out
+        assert "Volume and explosiveness" in out
 
     def test_payload_guard_leaves_valid_data_alone(self):
         from dashboard_services.rookie_api import _guard_key_reasons
         seasons = [dict(BECKER_SEASONS[-1], targets=110)]
-        reasons = "Limited target volume (10.0 targets/game) - committee share"
+        reasons = ("Only 10.0 targets a game - a role player or "
+                   "committee share, not a featured role")
         assert _guard_key_reasons(reasons, seasons) == reasons
 
     def test_builder_never_builds_the_bogus_flag(self):
@@ -124,6 +129,12 @@ class TestReasonsGuard:
             95.33, 15.8, 94.55, 88.89, 88.98, None, 94.55, None, 94.44)
         assert "Limited target volume" not in out
         assert "targets/game" not in out
+        # v4 voice on his real (non-target) evidence: the combined
+        # volume + efficiency claim and the dominator trajectory.
+        assert ("Volume and explosiveness at the same time: "
+                "102 receiving yards a game on 18.9 yards per catch, "
+                "with 10 touchdowns in 11 games") in out
+        assert "dominator up from 15% to 42%" in out
 
     def test_builder_still_flags_real_limited_volume(self):
         from data_building.rookie_pipeline.prospect_model import _build_reasons
@@ -131,7 +142,7 @@ class TestReasonsGuard:
         out = _build_reasons(
             {"age": 21.3}, "WR", seasons,
             95.33, 15.8, 94.55, 88.89, 88.98, None, 94.55, None, 94.44)
-        assert "Limited target volume (10.0 targets/game)" in out
+        assert "Only 10.0 targets a game" in out
 
 
 class TestRenderers:
