@@ -211,6 +211,20 @@ def schedule_locked_teams(season: int, week: int, now: datetime,
     }
 
 
+#: A week's kickoff map only supports "this team has no game this
+#: week" reasoning when it covers at least this many teams. A thinner
+#: map means the slate load is partial (or the fixture tiny), and a
+#: team's absence must then be read as "unknown", never as a bye: a
+#: postponed-out-of-the-week game and a corrupt slate load look
+#: identical below this line, and only one of them may zero a player.
+MIN_SLATE_TEAMS = 16
+
+
+def slate_is_complete(kickoffs: Optional[Dict[str, datetime]]) -> bool:
+    """True when a kickoff map is full enough to reason about absence."""
+    return len(kickoffs or {}) >= MIN_SLATE_TEAMS
+
+
 # ---------------------------------------------------------------------------
 # Due windows derived from the slate
 # ---------------------------------------------------------------------------
@@ -506,8 +520,11 @@ def run_league_pass(
                 account_id, platform, league_id, season, plan["id"],
                 transport=transport,
             )
+            # A stale plan may have been replanned inside the executor;
+            # group labels must come from the plan that actually ran.
             autopilot_notify.notify_execution(
-                account_id, platform, league_id, season, result, plan
+                account_id, platform, league_id, season, result,
+                result.get("plan") or plan,
             )
             return {
                 "outcome": "executed", "league_id": str(league_id),

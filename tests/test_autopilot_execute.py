@@ -130,6 +130,9 @@ def harness(monkeypatch):
     monkeypatch.setattr(
         "dashboard_services.autopilot_schedule.schedule_locked_teams",
         lambda *a, **k: set())
+    monkeypatch.setattr(
+        "dashboard_services.autopilot_schedule.kickoffs_by_team",
+        lambda *a, **k: {})
     monkeypatch.setattr(store, "get_settings", lambda *a: dict(h["settings"]))
     monkeypatch.setattr(store, "get_kill_switch", lambda *a: h["kill"])
     monkeypatch.setattr(store, "get_plan", lambda pid: h["plan"])
@@ -192,12 +195,17 @@ def test_snapshot_mismatch_supersedes_without_writing(harness):
 
 
 def test_player_locked_between_plan_and_execute(harness):
+    # A lock is not a failure: the group is skipped informationally,
+    # nothing is written, and the plan is spent (partial), not failed.
     harness["make_plan"]([GROUP_A])
     transport = FakeTransport(make_payload(BASE_SLOTS, locked=(2,)))
     out = run(harness, transport, accepted_groups=[0])
-    assert out["status"] == "failed"
+    assert out["status"] == "skipped"
     assert transport.posts == []
-    assert "failed" in audit_actions(harness)
+    assert out["groups"][0]["outcome"] == "skipped_locked"
+    actions = audit_actions(harness)
+    assert "skipped" in actions and "failed" not in actions
+    assert harness["plan_status"][7] == "partial"
 
 
 def test_espn_rejection_stops_with_verbatim_detail(harness):

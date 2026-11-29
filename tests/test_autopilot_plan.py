@@ -155,6 +155,9 @@ def harness(monkeypatch):
     monkeypatch.setattr(
         "dashboard_services.autopilot_schedule.schedule_locked_teams",
         lambda *a, **k: set())
+    monkeypatch.setattr(
+        "dashboard_services.autopilot_schedule.kickoffs_by_team",
+        lambda *a, **k: {})
     monkeypatch.setattr(store, "get_settings", lambda *a: dict(h["settings"]))
     monkeypatch.setattr(store, "get_kill_switch", lambda *a: h["kill"])
 

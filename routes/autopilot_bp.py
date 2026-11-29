@@ -148,9 +148,13 @@ def api_autopilot_execute(platform: str, season: int, league_id: str):
         account_id, platform, league_id, season, plan_id,
         accepted_groups=groups,
     )
-    # Notifications never fail the execution response.
+    # Notifications never fail the execution response. A stale plan
+    # may have been replanned inside the executor; notify against the
+    # plan that actually ran, and keep the (bulky) plan dict itself
+    # out of the API response.
+    notify_plan = result.pop("plan", None) or plan
     autopilot_notify.notify_execution(
-        account_id, platform, league_id, season, result, plan
+        account_id, platform, league_id, season, result, notify_plan
     )
     return jsonify({"ok": True, "result": result})
 

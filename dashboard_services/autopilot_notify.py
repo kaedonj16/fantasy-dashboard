@@ -178,15 +178,28 @@ def notify_execution(account_id, platform, league_id, season,
                      ) -> Dict[str, Any]:
     """Notify after an execute_plan run (manual Accept or scheduled Auto).
 
-    Silent when nothing executed and nothing failed. Never raises.
+    Silent when nothing executed, nothing failed, and nothing needs
+    attention. Informational skips (a move overtaken by a kickoff or a
+    status change: outcomes "skipped_locked" / "skipped_status") are
+    never failures: on their own they send nothing at all, and when a
+    run also executed moves they appear as plain "Not applied" lines
+    under the normal title. The one exception is the executor's
+    ``needs_attention`` flag (a starter still starting who cannot
+    play, with no valid replacement): that always sends, titled as
+    needing attention when nothing executed. Never raises.
     """
     try:
         groups = (result or {}).get("groups") or []
         executed = [g for g in groups if g.get("outcome") == "executed"]
         applied = [g for g in groups if g.get("outcome") == "already_applied"]
         failed = [g for g in groups if g.get("outcome") == "failed"]
+        info_skips = [
+            g for g in groups
+            if g.get("outcome") in ("skipped_locked", "skipped_status")
+        ]
+        needs_attention = bool((result or {}).get("needs_attention"))
         status = (result or {}).get("status")
-        if not executed and not failed and status not in (
+        if not executed and not failed and not needs_attention and status not in (
             "rejected", "verification_failed",
         ):
             return {"push": False, "email": False, "sent": False}
@@ -203,6 +216,9 @@ def notify_execution(account_id, platform, league_id, season,
                 f"{_group_label(plan, g.get('index'))}. "
                 "Already in place; no write was needed."
             )
+        for g in info_skips:
+            detail = g.get("detail") or "The move no longer applies."
+            lines.append(f"{_group_label(plan, g.get('index'))}. Not applied: {detail}")
         for g in failed:
             detail = g.get("detail") or "The move failed."
             lines.append(f"{_group_label(plan, g.get('index'))}. Failed: {detail}")
@@ -212,6 +228,14 @@ def notify_execution(account_id, platform, league_id, season,
             lines.append(
                 "The write was accepted but verification failed, so this "
                 "league's Autopilot is paused. Check the Autopilot page."
+            )
+        if needs_attention:
+            names = ", ".join(
+                str(n) for n in (result.get("stale_starters") or [])
+            ) or "A starter"
+            lines.append(
+                f"{names} is still starting but cannot play, and no "
+                "valid replacement was available. Check the Autopilot page."
             )
         league_name = _league_name(account_id, platform, league_id)
         week = _week(plan)
