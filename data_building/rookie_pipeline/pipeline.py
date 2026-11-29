@@ -43,7 +43,14 @@ from data_building.rookie_pipeline.mock_draft_consensus import _slug
 # without one. Selecting v5 never changes the default.
 
 PROSPECT_MODEL_ENV = "PROSPECT_MODEL"
-DEFAULT_PROSPECT_MODEL = "v4"
+# The production grader is the incumbent prospect_model (3.x). The
+# default was "v4" from the go-live PR, which left production on 3.x
+# only through an env var set outside the repo: had that var been lost,
+# runs would have graded with v4 silently, since the recorded
+# v4_reference.json is committed and passes the startup gate.
+# render.yaml now also pins PROSPECT_MODEL=v3 on the services that
+# run the pipeline.
+DEFAULT_PROSPECT_MODEL = "v3"
 
 # Test/dev-only escape hatch: allow the committed fixture sample to
 # satisfy the v4 reference check. Production never sets this.

@@ -1,0 +1,23 @@
+# Prospect model release log
+
+One row per release, written by `scripts/prospect_gate.py --record <version>`.
+Cells are Pearson/Spearman of grade vs PPR per completed NFL season, with the
+paired-bootstrap verdict against the base when one was given (SHIP = 90% CI
+on the Spearman delta clears zero, NOISE = it does not).
+
+Rules:
+
+- Iterate on `--split tune`. It excludes the frozen holdout classes in
+  `data_building/rookie_pipeline/gate.py` (`HOLDOUT_CLASSES`).
+- Read `--split holdout` once per release candidate. Every read is appended to
+  `docs/prospect-gate-holdout-looks.jsonl`; commit that file with the release.
+- A version ships only if it is SHIP on the tuning split at the positions it
+  claims to improve and not worse than NOISE on the holdout anywhere.
+- Changing `HOLDOUT_CLASSES` burns the holdout. Note it here when it happens.
+
+Versions 3.7 to 3.17 shipped before this harness existed, judged on the full
+2016-2025 frame (which includes the holdout classes). Their gate numbers live
+in the commit messages and in `~/workspace/prospect-runs/`, not here.
+
+| Version | Date | Split | Base | QB | RB | WR | TE | Frame |
+|---|---|---|---|---|---|---|---|---|
