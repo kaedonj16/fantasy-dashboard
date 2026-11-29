@@ -1,0 +1,1 @@
+{"at": "2026-11-29T23:36:54+00:00", "label": "3.7 vs 3.17 first holdout read", "candidate": "3.17", "base": "3.7", "holdout_classes": [2019, 2022], "frame_sha256": "68bd16b32fe7cfd51e5e8cf287bab8939903d329565223f412c6d4b915e960c3", "spearman": {"QB": 0.507, "RB": 0.4315, "WR": 0.462, "TE": 0.4188}}
