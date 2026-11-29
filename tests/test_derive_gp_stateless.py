@@ -172,7 +172,7 @@ class TestLoaderStatelessForwarding:
         monkeypatch.setattr(bt, "fetch_cfbd_college_stats", fake_fetch)
         assert bt._load_cfbd_college_stats(2024, [], gp_stateless=True) == {}
         assert calls == [{"skip_sagarin": True, "fetch_games_played": False,
-                          "gp_stateless": True}]
+                          "gp_stateless": True, "prospects": []}]
 
 
 # ─────────────────────────────────────────────────────────────────────

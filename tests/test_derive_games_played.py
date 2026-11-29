@@ -54,7 +54,7 @@ class TestBacktestLoaderFlag:
         calls = self._capture(monkeypatch, {})
         assert bt._load_cfbd_college_stats(2024, []) == {}
         assert calls == [{"skip_sagarin": True, "fetch_games_played": False,
-                          "gp_stateless": False}]
+                          "gp_stateless": False, "prospects": []}]
 
     def test_flag_forwarded_and_seasons_pass_through(self, monkeypatch):
         season = {"season": 2023, "games_played": 12,
@@ -64,7 +64,10 @@ class TestBacktestLoaderFlag:
         out = bt._load_cfbd_college_stats(
             2024, draft_class, fetch_games_played=True)
         assert calls == [{"skip_sagarin": True, "fetch_games_played": True,
-                          "gp_stateless": False}]
+                          "gp_stateless": False,
+                          "prospects": [{"name": "Test Receiver",
+                                         "school": None,
+                                         "position": None}]}]
         # The loader matches by name and hands the season dicts -
         # games_played included - through untouched.
         assert out == {"00-0030000": [season]}

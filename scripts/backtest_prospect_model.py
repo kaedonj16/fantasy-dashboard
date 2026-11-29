@@ -41,7 +41,11 @@ from data_building.rookie_pipeline.mock_draft_consensus import (
     build_mock_draft_consensus,
     pick_to_draft_capital_score,
 )
-from data_building.rookie_pipeline.ingestion import fetch_cfbd_college_stats
+from data_building.rookie_pipeline.ingestion import (
+    canonical_prospect_key,
+    fetch_cfbd_college_stats,
+    normalize_name as _ingestion_normalize_name,
+)
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Config
@@ -241,23 +245,21 @@ def _build_nfl_ppr_per_player(
 
 def _normalize_name(name: str) -> str:
     """
-    Lowercase and strip suffixes/punctuation for fuzzy name matching between
-    nflverse (full_name) and CFBD (player) name fields.
+    The pipeline's canonical name key (ingestion.normalize_name) - the
+    harness used to keep its own normalizer, which DELETED hyphens
+    where ingestion turns them into spaces, so every hyphenated
+    player's CFBD seasons (keyed by ingestion in the fetch) failed
+    this join and graded on an empty file (Smith-Schuster,
+    Edwards-Helaire, St. Brown, Smith-Njigba: 37 of 38 hyphenated
+    frame profiles were zero-season). One normalizer, both sides of
+    every join, no parity drift.
 
     Examples:
       "Travis Etienne Jr." → "travis etienne"
       "Wan'Dale Robinson"  → "wandale robinson"
       "Bijan Robinson"     → "bijan robinson"
     """
-    import re
-    name = name.lower().strip()
-    # Remove generational suffixes
-    name = re.sub(r"\b(jr|sr|ii|iii|iv|v)\.?\s*$", "", name).strip()
-    # Remove punctuation that differs between sources (apostrophes, hyphens, periods)
-    name = re.sub(r"['\-\.]", "", name)
-    # Collapse whitespace
-    name = re.sub(r"\s+", " ", name).strip()
-    return name
+    return _ingestion_normalize_name(name)
 
 
 def _load_cfbd_college_stats(
@@ -287,25 +289,31 @@ def _load_cfbd_college_stats(
     print(f"[backtest]   Fetching CFBD college stats for {draft_year} class…")
     cfbd_raw = fetch_cfbd_college_stats(
         draft_year, skip_sagarin=True, fetch_games_played=fetch_games_played,
-        gp_stateless=gp_stateless)
+        gp_stateless=gp_stateless,
+        prospects=[{"name": p["name"], "school": p.get("college"),
+                    "position": p.get("position")} for p in draft_class])
     if not cfbd_raw:
         print("[backtest]   CFBD returned no data (key missing or API unreachable)")
         return {}
 
     print(f"[backtest]   CFBD returned stats for {len(cfbd_raw)} players")
 
-    # Build a normalised-name → player_id map from the draft class
+    # Build a canonical-key → player_id map from the draft class. The
+    # fetch keys its result by canonical_prospect_key (alias-resolved),
+    # so the class side joins through the same key - a plain
+    # _normalize_name here would strand the alias pairs (Trubisky /
+    # Dell / Atwell) the fetch just resolved.
     pid_by_norm: Dict[str, str] = {}
     for p in draft_class:
         pid  = p["gsis_id"] or p["name"].lower().replace(" ", "-")
-        norm = _normalize_name(p["name"])
+        norm = canonical_prospect_key(p["name"])
         pid_by_norm[norm] = pid
 
     # Match CFBD names → player_ids
     result: Dict[str, List[Dict]] = {}
     matched = 0
     for cfbd_name, seasons in cfbd_raw.items():
-        norm = _normalize_name(cfbd_name)
+        norm = canonical_prospect_key(cfbd_name)
         pid  = pid_by_norm.get(norm)
         if pid:
             result[pid] = seasons
