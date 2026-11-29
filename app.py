@@ -47721,6 +47721,11 @@ def build_portfolio_body(
     # dot + word in place when the summary lands.
     _POSTURE_PH = "<span class='pf-posture' data-posture hidden></span>"
     league_rows = ""
+    # Option B (Kaedon, 2026-11-29): the Autopilot control lives in ONE
+    # bar under the league grid, not on the cards. Usable leagues append
+    # their mode/next-run data here while their cards render; the bar
+    # markup + embedded data are built after the loop.
+    _ap_bar_entries = []
     # Every card in an account shell came from durable membership and can be
     # unlinked. The season is explicit: removing one season must not silently
     # remove historical rows for the same provider league.
@@ -48089,58 +48094,49 @@ def build_portfolio_body(
             f"{live_skel}</div>"
         )
 
-        # Autopilot mode control (Kaedon, 2026-11-25: control Autopilot
-        # from My Leagues): usable ESPN leagues under autopilot_access
-        # get the real Off / Approve / Auto segmented control, wired to
-        # the same stored mode as the Autopilot page. Every other league
-        # renders nothing at all; the gate fails closed.
-        _ap_badge = ""
+        # Autopilot slim status line (Option B, Kaedon 2026-11-29:
+        # the control leaves the cards). A usable ESPN league under
+        # autopilot_access carries ONE slim line in the card's
+        # secondary-line style naming its mode (and next run when on);
+        # the actual Off / Approve / Auto control lives in the single
+        # bar under the grid (built after the loop from _ap_bar_entries)
+        # and writes the same stored mode. The line is a button so a
+        # tap selects this league in the bar without navigating. Every
+        # other league renders nothing at all; the gate fails closed.
+        _ap_line = ""
+        _ap_entry = None
         try:
             from dashboard_services.autopilot_preview import autopilot_surface_mode as _ap_mode
             _apm = _ap_mode(plat, lid, card_season)
             if _apm:
-                _ap_href = html.escape(
-                    f"/{plat}/{card_season}/{lid}/autopilot", quote=True)
-                _ap_btns = "".join(
-                    "<button type='button' data-ap-pf-mode='{m}'{on}>{t}</button>".format(
-                        m=_m, on=" class='ap-on'" if _apm == _m else "",
-                        t=_m.title())
-                    for _m in ("off", "approve", "auto")
-                )
-                # Card-native section: hairline divider like the
-                # card's other bands, label + current state + Open on
-                # one line, the segmented control full-width under it,
-                # and (when on) the next scheduled run as a quiet
-                # secondary line. The page owns Run now; the card only
-                # reports the schedule.
                 try:
                     from dashboard_services.autopilot_schedule import (
                         next_run_label as _ap_next_label,
                     )
-                    _ap_next_text = html.escape(_ap_next_label())
+                    _ap_next_text = _ap_next_label() if _apm != "off" else ""
                 except Exception:
                     _ap_next_text = ""
-                _ap_next = (
-                    f"<div class='pf-ap-next' data-ap-pf-nextrun"
-                    f"{'' if _apm != 'off' else ' hidden'}>"
-                    f"Next run &middot; {_ap_next_text}</div>"
-                    if _ap_next_text else ""
-                )
-                _ap_badge = (
-                    f"<div class='pf-ap' data-ap-control "
+                _ap_line_text = f"Autopilot &middot; {_apm.title()}"
+                if _ap_next_text:
+                    _ap_line_text += (
+                        f" &middot; Next run {html.escape(_ap_next_text)}")
+                _ap_line = (
+                    f"<button type='button' class='pf-ap-line' data-ap-line "
                     f"data-platform='{html.escape(str(plat), quote=True)}' "
                     f"data-season='{html.escape(str(card_season), quote=True)}' "
-                    f"data-league-id='{html.escape(str(lid), quote=True)}'>"
-                    f"<div class='pf-ap-head'>"
-                    f"<span class='pf-ap-lab'>Autopilot</span>"
-                    f"<span class='pf-ap-state' data-ap-pf-state "
-                    f"data-on='{'0' if _apm == 'off' else '1'}'>{_apm.title()}</span>"
-                    f"<a class='pf-ap-link' href='{_ap_href}'>Open</a></div>"
-                    f"<div class='pf-ap-seg' role='tablist' aria-label='Autopilot mode'>{_ap_btns}</div>"
-                    f"{_ap_next}</div>"
+                    f"data-league-id='{html.escape(str(lid), quote=True)}' "
+                    f"aria-label='Show Autopilot controls for this league'>"
+                    f"{_ap_line_text}</button>"
                 )
+                _ap_entry = {
+                    "platform": str(plat), "season": card_season,
+                    "league_id": str(lid), "mode": _apm,
+                    "next": _ap_next_text,
+                    "href": f"/{plat}/{card_season}/{lid}/autopilot",
+                }
         except Exception:
-            _ap_badge = ""
+            _ap_line = ""
+            _ap_entry = None
 
         # Headline is the team name (Direction A H4); the league name
         # moves to the meta line. Without a resolved team the league name
@@ -48155,10 +48151,13 @@ def build_portfolio_body(
         else:
             _headline = name_link
             _meta_league = ""
+        if _ap_entry is not None:
+            _ap_entry["team"] = _team_name or _raw_name
+            _ap_bar_entries.append(_ap_entry)
         league_rows += (
             f"<div class='pf-lg-card' data-summary-card data-lg-key='{plat}:{lid}' data-href='{html.escape(str(href), quote=True)}' data-rank='{_rank_i if _rank_i else 999}' data-favorite='{'true' if lg.get('is_favorite') else 'false'}' data-platform='{html.escape(str(plat), quote=True)}' data-league-id='{html.escape(str(lid), quote=True)}' data-season='{card_season}' data-wins='{wins}' data-losses='{losses}' data-ties='{ties}'{_lw_attr}>"
             f"{_lg_header(_headline, _lg_tools(bool(lg.get('is_favorite')), _unlink_btn(plat, lid, card_season)), plat, league_name=_meta_league, posture_html=posture_html, extra=off_note)}"
-            f"{_ap_badge}"
+            f"{_ap_line}"
             f"<div class='pf-lg-stats' data-summary-stats>"
             f"<span class='pf-lg-band-main'>"
             f"<span class='pf-lg-rec {rec_cls2}'>{rec}</span>"
@@ -48173,6 +48172,55 @@ def build_portfolio_body(
             f"</div>"
         )
 
+    # Autopilot control bar (Option B): one control under the grid for
+    # whichever league is current. Server-rendered for the first usable
+    # league; the page script retargets it (label, selected segment,
+    # next-run line, Open href) as the current card changes and hides
+    # it entirely when the current card cannot use Autopilot. All
+    # usable leagues' data rides along as embedded JSON so switching
+    # never refetches. No usable leagues: no bar, no data, nothing.
+    _ap_bar = ""
+    if _ap_bar_entries:
+        _ap_first = _ap_bar_entries[0]
+        _ap_bar_btns = "".join(
+            "<button type='button' data-ap-bar-mode='{m}'{on}>{t}</button>".format(
+                m=_m, on=" class='ap-on'" if _ap_first["mode"] == _m else "",
+                t=_m.title())
+            for _m in ("off", "approve", "auto")
+        )
+        _ap_bar_next = (
+            f"<div class='pf-ap-next' data-ap-bar-nextrun>"
+            f"Next run &middot; {html.escape(_ap_first['next'])}</div>"
+            if _ap_first["next"] else
+            "<div class='pf-ap-next' data-ap-bar-nextrun hidden></div>"
+        )
+        # Script-element content is raw text (entities are not
+        # decoded), so escape via JSON unicode escapes, not HTML ones.
+        _ap_bar_json = (
+            json.dumps(_ap_bar_entries)
+            .replace("&", "\\u0026").replace("<", "\\u003c")
+            .replace(">", "\\u003e")
+        )
+        _ap_bar = (
+            f"<div class='pf-ap pf-ap-bar' data-ap-bar "
+            f"data-platform='{html.escape(_ap_first['platform'], quote=True)}' "
+            f"data-season='{html.escape(str(_ap_first['season']), quote=True)}' "
+            f"data-league-id='{html.escape(_ap_first['league_id'], quote=True)}'>"
+            f"<div class='pf-ap-head'>"
+            f"<span class='pf-ap-lab'>Autopilot</span>"
+            f"<span class='pf-ap-team' data-ap-bar-team>"
+            f"{html.escape(_ap_first['team'])}</span>"
+            f"<span class='pf-ap-state' data-ap-bar-state "
+            f"data-on='{'0' if _ap_first['mode'] == 'off' else '1'}'>"
+            f"{_ap_first['mode'].title()}</span>"
+            f"<a class='pf-ap-link' data-ap-bar-open "
+            f"href='{html.escape(_ap_first['href'], quote=True)}'>Open</a></div>"
+            f"<div class='pf-ap-seg' role='tablist' aria-label='Autopilot mode'>{_ap_bar_btns}</div>"
+            f"{_ap_bar_next}"
+            f"<script type='application/json' data-ap-bar-data>"
+            f"{_ap_bar_json}</script></div>"
+        )
+
     league_card = (
         "<style>"
         ".pf-lg-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px;}"
@@ -48182,15 +48230,29 @@ def build_portfolio_body(
         "overflow:hidden;box-sizing:border-box;box-shadow:0 1px 3px rgba(18,45,75,.07);}"
         # Dark: step the card off the near-identical page navy with shadow.
         ":root[data-theme='dark'] .pf-lg-card{box-shadow:0 2px 10px rgba(0,0,0,.35);}"
-        # Autopilot card section: a hairline-topped band in the card
-        # grammar (like the live-score strip): label + current state +
-        # Open link on one line, the Off/Approve/Auto segmented control
-        # full-width with phone-sized targets, and the next scheduled
-        # run as a quiet secondary line when on. Arming Auto plays the
-        # page's sheen sweep in miniature (transform only, no shadow).
+        # Autopilot (Option B): cards carry only a slim status line
+        # (a plain text-style button in the card's secondary-line size);
+        # the control itself is the single bar under the grid, reusing
+        # the hairline-topped band grammar: label + team + current
+        # state + Open on one line, the Off/Approve/Auto segmented
+        # control full-width under it, and the next scheduled run as a
+        # quiet secondary line when on. Arming Auto plays the page's
+        # sheen sweep in miniature (transform only, no shadow). The bar
+        # collapses to nothing when the current card cannot use
+        # Autopilot (max-height/opacity transition, no layout jump
+        # beyond its own height).
+        ".pf-ap-line{display:block;width:100%;text-align:left;background:none;border:0;padding:0;margin:0;"
+        "font:inherit;font-size:11.5px;font-weight:600;color:var(--text-muted);cursor:pointer;"
+        "white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}"
+        ".pf-ap-line:hover{color:var(--accent);}"
         ".pf-ap{border-top:1px solid var(--grid);padding-top:8px;display:flex;flex-direction:column;gap:7px;}"
+        ".pf-ap-bar{margin-top:10px;max-height:170px;overflow:hidden;"
+        "transition:max-height .25s ease,opacity .25s ease,margin-top .25s ease,padding-top .25s ease;}"
+        ".pf-ap-bar.pf-ap-collapsed{max-height:0;opacity:0;margin-top:0;padding-top:0;border-top:0;pointer-events:none;}"
         ".pf-ap-head{display:flex;align-items:baseline;gap:8px;}"
         ".pf-ap-lab{font-size:11px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--text-muted);}"
+        ".pf-ap-team{font-size:12.5px;font-weight:800;color:var(--text);min-width:0;"
+        "white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}"
         ".pf-ap-state{font-size:12px;font-weight:800;color:var(--accent);}"
         ".pf-ap-state[data-on='0']{color:var(--text-subtle);}"
         ".pf-ap-link{margin-left:auto;font-size:12px;font-weight:700;color:var(--accent);text-decoration:none;}"
@@ -48204,7 +48266,8 @@ def build_portfolio_body(
         "@keyframes pfApSheen{0%{transform:translateX(-100%);opacity:1}100%{transform:translateX(100%);opacity:1}}"
         ".pf-ap-next{font-size:11.5px;color:var(--text-muted);}"
         ".pf-ap-next[hidden]{display:none;}"
-        "@media (prefers-reduced-motion: reduce){.pf-ap.pf-ap-arming .pf-ap-seg::after{animation:none;}}"
+        "@media (prefers-reduced-motion: reduce){.pf-ap.pf-ap-arming .pf-ap-seg::after{animation:none;}"
+        ".pf-ap-bar{transition:none;}}"
         ".pf-lg-top{display:flex;align-items:flex-start;gap:8px;min-width:0;}"
         ".pf-lg-title{flex:1;min-width:0;display:flex;align-items:baseline;gap:5px;}"
         ".pf-lg-name{font-weight:900;font-size:19px;line-height:1.15;text-decoration:none;color:var(--text);"
@@ -48406,6 +48469,7 @@ def build_portfolio_body(
         # stamps are gone; hydration fills this from the newest summary.
         f"<div class='pf-lg-updated' data-portfolio-updated hidden></div>"
         f"<div class='pf-lg-grid'>{league_rows}</div>"
+        f"{_ap_bar}"
         "</div>"
         # All leagues render (v25): no pager. Favorites stay pinned first,
         # the sort control reorders, and the whole card except its buttons
@@ -48467,29 +48531,89 @@ def build_portfolio_body(
         "render();})();</script>"
         # One page-scoped owner manages hydration, refresh, polling and cleanup.
         "<script>/* Portfolio cards are started by initPageRoot after deferred helpers load. */</script>"
-        # Autopilot card controls: flipping a mode posts to the
-        # autopilot API and re-marks the segment, the state label, and
-        # the next-run line in place; Auto gets the arming sheen.
-        # Errors leave the stored mode (and the segment) as-is.
+        # Autopilot bar controller (Option B): the single bar under
+        # the grid presents the current league and collapses when the
+        # current card cannot use Autopilot. "Current" on the phone
+        # carousel is the centered card (scroll position); on the
+        # desktop grid it is the card last hovered, focused, or whose
+        # slim line was tapped, defaulting to the first usable league.
+        # Sort/favorite re-renders reorder the grid in place, so a
+        # MutationObserver refreshes the selection afterwards. Mode
+        # flips post to the same autopilot API as the page and re-mark
+        # the bar and the league's card line in place (no reload);
+        # Auto gets the arming sheen. Errors leave the stored mode
+        # (and the segment) as-is.
         "<script>(function(){"
-        "document.querySelectorAll('[data-ap-control]').forEach(function(box){"
-        "box.querySelectorAll('[data-ap-pf-mode]').forEach(function(b){"
+        "var bar=document.querySelector('[data-ap-bar]');if(!bar)return;"
+        "var grid=document.querySelector('.pf-lg-grid');if(!grid)return;"
+        "var dataEl=bar.querySelector('[data-ap-bar-data]');"
+        "var entries=[];try{entries=JSON.parse(dataEl?dataEl.textContent:'[]');}catch(e){entries=[];}"
+        "var byKey={};entries.forEach(function(en){byKey[en.platform+':'+en.league_id]=en;});"
+        "var cur=null;"
+        "function cap(m){return m.charAt(0).toUpperCase()+m.slice(1);}"
+        "function lineText(en){var t='Autopilot · '+cap(en.mode);"
+        "if(en.mode!=='off'&&en.next)t+=' · Next run '+en.next;return t;}"
+        "function show(en){cur=en;"
+        "bar.setAttribute('data-platform',en.platform);"
+        "bar.setAttribute('data-season',en.season);"
+        "bar.setAttribute('data-league-id',en.league_id);"
+        "var team=bar.querySelector('[data-ap-bar-team]');if(team)team.textContent=en.team;"
+        "var st=bar.querySelector('[data-ap-bar-state]');"
+        "if(st){st.textContent=cap(en.mode);st.setAttribute('data-on',en.mode==='off'?'0':'1');}"
+        "bar.querySelectorAll('[data-ap-bar-mode]').forEach(function(x){"
+        "x.classList.toggle('ap-on',x.getAttribute('data-ap-bar-mode')===en.mode);});"
+        "var nx=bar.querySelector('[data-ap-bar-nextrun]');"
+        "if(nx){if(en.mode!=='off'&&en.next){nx.textContent='Next run · '+en.next;nx.hidden=false;}else{nx.hidden=true;}}"
+        "var open=bar.querySelector('[data-ap-bar-open]');if(open)open.setAttribute('href',en.href);"
+        "bar.classList.remove('pf-ap-collapsed');bar.removeAttribute('aria-hidden');}"
+        "function hide(){cur=null;bar.classList.add('pf-ap-collapsed');bar.setAttribute('aria-hidden','true');}"
+        "function entryForCard(card){if(!card)return null;"
+        "return byKey[card.getAttribute('data-platform')+':'+card.getAttribute('data-league-id')]||null;}"
+        "function selectCard(card){var en=entryForCard(card);"
+        "if(en){if(cur&&cur.platform===en.platform&&cur.league_id===en.league_id"
+        "&&!bar.classList.contains('pf-ap-collapsed'))return;show(en);}"
+        "else{if(!cur&&bar.classList.contains('pf-ap-collapsed'))return;hide();}}"
+        "function centeredCard(){var cards=grid.querySelectorAll('.pf-lg-card');"
+        "if(!cards.length)return null;"
+        "var gr=grid.getBoundingClientRect();var mid=gr.left+gr.width/2;"
+        "var best=null,bd=1e18;"
+        "[].forEach.call(cards,function(c){var r=c.getBoundingClientRect();"
+        "var d=Math.abs(r.left+r.width/2-mid);if(d<bd){bd=d;best=c;}});return best;}"
+        "function firstUsableCard(){var cards=grid.querySelectorAll('.pf-lg-card');"
+        "for(var i=0;i<cards.length;i++){if(entryForCard(cards[i]))return cards[i];}return null;}"
+        "function isCarousel(){return window.matchMedia('(max-width: 640px)').matches;}"
+        "function refresh(){if(isCarousel()){selectCard(centeredCard());}"
+        "else if(!cur){var c=firstUsableCard();if(c)show(entryForCard(c));else hide();}}"
+        "var ticking=false;"
+        "grid.addEventListener('scroll',function(){if(ticking)return;ticking=true;"
+        "requestAnimationFrame(function(){ticking=false;if(isCarousel())selectCard(centeredCard());});},{passive:true});"
+        "grid.addEventListener('mouseover',function(e){if(isCarousel())return;"
+        "var c=e.target.closest('.pf-lg-card');if(c)selectCard(c);});"
+        "grid.addEventListener('focusin',function(e){"
+        "var c=e.target.closest('.pf-lg-card');if(c)selectCard(c);});"
+        "grid.addEventListener('click',function(e){"
+        "var ln=e.target.closest('[data-ap-line]');if(!ln)return;"
+        "var c=ln.closest('.pf-lg-card');if(c)selectCard(c);});"
+        "window.addEventListener('resize',refresh);"
+        "if(window.MutationObserver){new MutationObserver(refresh).observe(grid,{childList:true});}"
+        "bar.querySelectorAll('[data-ap-bar-mode]').forEach(function(b){"
         "b.addEventListener('click',function(ev){"
         "ev.preventDefault();ev.stopPropagation();"
-        "var m=b.getAttribute('data-ap-pf-mode');"
+        "if(!cur)return;"
+        "var m=b.getAttribute('data-ap-bar-mode');"
         "if(b.classList.contains('ap-on'))return;"
-        "if(m==='auto')box.classList.add('pf-ap-arming');"
-        "fetch('/api/autopilot/'+box.getAttribute('data-platform')+'/'+box.getAttribute('data-season')+'/'+box.getAttribute('data-league-id')+'/mode',"
+        "if(m==='auto')bar.classList.add('pf-ap-arming');"
+        "var en=cur;"
+        "fetch('/api/autopilot/'+en.platform+'/'+en.season+'/'+en.league_id+'/mode',"
         "{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:m})})"
         ".then(function(r){if(!r.ok)throw new Error('mode save failed');return r.json();})"
-        ".then(function(){box.querySelectorAll('[data-ap-pf-mode]').forEach(function(x){x.classList.toggle('ap-on',x===b);});"
-        "var st=box.querySelector('[data-ap-pf-state]');"
-        "if(st){st.textContent=m.charAt(0).toUpperCase()+m.slice(1);st.setAttribute('data-on',m==='off'?'0':'1');}"
-        "var nx=box.querySelector('[data-ap-pf-nextrun]');"
-        "if(nx){nx.hidden=(m==='off');}"
-        "setTimeout(function(){box.classList.remove('pf-ap-arming');},540);})"
-        ".catch(function(){box.classList.remove('pf-ap-arming');});"
-        "});});});})();</script>"
+        ".then(function(){en.mode=m;if(cur===en)show(en);"
+        "var card=grid.querySelector('.pf-lg-card[data-platform=\"'+en.platform+'\"][data-league-id=\"'+en.league_id+'\"]');"
+        "if(card){var ln=card.querySelector('[data-ap-line]');if(ln)ln.textContent=lineText(en);}"
+        "setTimeout(function(){bar.classList.remove('pf-ap-arming');},540);})"
+        ".catch(function(){bar.classList.remove('pf-ap-arming');});"
+        "});});"
+        "refresh();})();</script>"
         # Matchup hydration is part of the consolidated card lifecycle above.
     )
 
