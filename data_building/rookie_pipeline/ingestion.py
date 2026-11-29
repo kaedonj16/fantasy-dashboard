@@ -51,12 +51,16 @@ import time
 import warnings
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+import unicodedata
+
 import requests
 def normalize_name(name: str) -> str:
     """
     THE canonical player-name key for name joins in this pipeline.
 
-    Lowercases; unifies punctuation variants (periods and apostrophes are
+    Unicode-folds diacritics to ASCII ("Estimé" -> "Estime": the accent
+    is folded, not deleted, so the key keeps the letter); lowercases;
+    unifies punctuation variants (periods and apostrophes are
     dropped, hyphens and any other punctuation become spaces); collapses
     whitespace; drops generational suffix tokens (Jr./Sr./II/III/IV/V); and
     collapses spaced single-letter initials ("K C" -> "KC").  Both sides of
@@ -67,7 +71,9 @@ def normalize_name(name: str) -> str:
     _SUFFIXES = {"jr", "sr", "ii", "iii", "iv", "v"}
     if not name:
         return ""
-    s = str(name).lower()
+    s = unicodedata.normalize("NFKD", str(name))
+    s = s.encode("ascii", "ignore").decode("ascii")
+    s = s.lower()
     s = s.replace(".", "").replace("'", "").replace("\u2019", "")
     s = re.sub(r"[^a-z0-9]+", " ", s)
     parts = [p for p in s.split() if p not in _SUFFIXES]
@@ -76,6 +82,9 @@ def normalize_name(name: str) -> str:
     s = re.sub(r"\b([a-z])\s([a-z])\b", r"\1\2", s)
     return s.strip()
 from .sagarin import get_team_rating as _sagarin_get_team_rating
+from .school_classification import (
+    school_competition_level as _school_competition_level,
+)
 
 # Suppress urllib3 SSL warning for LibreSSL compatibility
 warnings.filterwarnings('ignore', message='.*urllib3 v2 only supports OpenSSL.*')
@@ -1548,6 +1557,13 @@ CFBD_NAME_MAPPINGS = {
     # inference that no CFBD "Coleman-Williams" rows meant a second
     # person; it was reverted the same day).
     "ryan williams": "Ryan Coleman-Williams",
+    # Diminutive / legal-name variants verified against the stored
+    # CFBD payloads (matcher-repair scope, 2026-11-29): CFBD files
+    # these players under a different name form than every prospect
+    # listing, so without an alias their seasons die at the name join.
+    "mitch trubisky": "Mitchell Trubisky",
+    "nathaniel dell": "Tank Dell",
+    "chatarius atwell": "Tutu Atwell",
     # Add more mappings as needed
     # "cfbd_name": "Display Name"
 }
@@ -1960,6 +1976,114 @@ def _filter_years_needing_fetch(
     return sorted(needed)
 
 
+_SKILL_POSITIONS = {"QB", "RB", "WR", "TE"}
+
+
+def _team_key(team) -> str:
+    """Comparison key for school/team names across sources (CFBD team
+    vs Sportradar team_name vs nflverse college): case, punctuation
+    and the common university prefixes/suffixes are not identity.
+    Both sides of a comparison pass through here."""
+    s = str(team or "").strip().lower().replace("&", " and ")
+    s = re.sub(r"[^a-z0-9]+", " ", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    for pre in ("university of ", "the "):
+        if s.startswith(pre):
+            s = s[len(pre):]
+    for suf in (" university", " college"):
+        if s.endswith(suf):
+            s = s[:-len(suf)]
+    return s.strip()
+
+
+def _prospect_school_keys(prospect: Dict) -> Set[str]:
+    """Every school a prospect is documented at, as _team_key values:
+    his listed school plus any school named in transfer_history (a
+    list of school names, or a string of names separated by arrows
+    or commas)."""
+    keys: Set[str] = set()
+    school = prospect.get("school") or prospect.get("college")
+    if school:
+        keys.add(_team_key(school))
+    th = prospect.get("transfer_history")
+    names: List[str] = []
+    if isinstance(th, list):
+        names = [str(x) for x in th]
+    elif isinstance(th, str):
+        names = re.split(r"→|->|,", th)
+    for n in names:
+        k = _team_key(n)
+        if k:
+            keys.add(k)
+    keys.discard("")
+    return keys
+
+
+def _attach_unknown_position_rows(
+    by_name: Dict[int, Dict[str, List]],
+    unknown_by_name: Dict[int, Dict[str, List]],
+    prospects: List[Dict],
+    draft_year: int,
+    years: List[int],
+) -> Tuple[int, int]:
+    """
+    Gated attach for CFBD rows whose position string is unknown
+    ("?" / blank). CFBD's roster data carries no position for a large
+    slice of early-2010s skill players, and the fetch used to drop
+    those rows outright - the matcher-repair scope's Georgia cluster
+    (Chubb / Michel / Marshall filed as "?") never reached the index.
+
+    A player-year's rows attach only under the identity standard -
+    a wrong-player attach is worse than an empty file:
+      1. the rows' canonical name key matches a prospect in this run;
+      2. the rows' CFBD team equals that prospect's school or a
+         documented transfer school (transfer_history);
+      3. the season year is inside the fetched college window
+         (draft_year-4 .. draft_year-1 - structural to this fetch,
+         re-checked here);
+      4. the prospect's known position is a skill position
+         (QB/RB/WR/TE).
+    Attached rows are copied into by_name with their position set to
+    the prospect's known position, so depth ranks, the dominator
+    basis and season building treat them exactly like rows CFBD
+    filed with a real position. Rows that fail any gate stay
+    unattached. Returns (attached_player_years, refused_player_years).
+    """
+    by_key: Dict[str, List[Dict]] = {}
+    for p in prospects or []:
+        name = p.get("name")
+        if not name:
+            continue
+        by_key.setdefault(canonical_prospect_key(name), []).append(p)
+
+    attached = refused = 0
+    for yr in years:
+        if yr < draft_year - 4 or yr > draft_year - 1:
+            continue
+        for key, rows in (unknown_by_name.get(yr) or {}).items():
+            # A player-year can carry rows from two teams (a mid-year
+            # transfer); each team group is gated on its own team.
+            groups: Dict[str, List] = {}
+            for r in rows:
+                groups.setdefault(_team_key(r.get("team")), []).append(r)
+            for team_key, grows in groups.items():
+                passing = set()
+                for p in by_key.get(key, []):
+                    pos = (p.get("position") or "").upper()
+                    if pos not in _SKILL_POSITIONS:
+                        continue
+                    if team_key and team_key in _prospect_school_keys(p):
+                        passing.add(pos)
+                if len(passing) != 1:
+                    refused += 1
+                    continue
+                pos = passing.pop()
+                dest = by_name.setdefault(yr, {}).setdefault(key, [])
+                dest.extend({**r, "position": pos} for r in grows)
+                attached += 1
+    return attached, refused
+
+
 def fetch_cfbd_college_stats(
     draft_year: int,
     fetch_games_played: bool = False,
@@ -1967,6 +2091,7 @@ def fetch_cfbd_college_stats(
     player_ids: Optional[List[str]] = None,
     gp_stateless: bool = False,
     targets_time_budget_s: Optional[float] = None,
+    prospects: Optional[List[Dict]] = None,
 ) -> Dict[str, List[Dict]]:
     """
     Fetch college stats from CFBD for the 3 seasons before `draft_year`.
@@ -1989,6 +2114,13 @@ def fetch_cfbd_college_stats(
             fetch_cfbd_targets_from_plays as its time budget for the
             play-by-play targets sweep at the end of this fetch.
             Default None = unbounded (historical behavior).
+        prospects: The run's prospect dicts (name / school / position,
+            transfer_history when known). Used ONLY to gate the attach
+            of unknown-position ("?") CFBD rows under the identity
+            standard in _attach_unknown_position_rows. Default None:
+            unknown-position rows are counted and left unattached -
+            without prospect context there is nothing to verify them
+            against, and an empty file beats a wrong-player attach.
     """
 
     if not CFBD_KEY:
@@ -2046,6 +2178,7 @@ def fetch_cfbd_college_stats(
         print("[cfbd] Fetching player season stats")
         by_name: Dict[int, Dict[str, List]] = {}   # {yr: {name_lower: [rows]}}
         by_id:   Dict[int, Dict[int, List]] = {}   # {yr: {player_id: [rows]}}
+        unknown_by_name: Dict[int, Dict[str, List]] = {}  # {yr: {name: [rows]}}
         for yr in years:
             print(f"[cfbd] Fetching player stats for {yr}")
             try:
@@ -2053,23 +2186,56 @@ def fetch_cfbd_college_stats(
                                  {"year": yr, "seasonType": "both"}) or []
                 bn: Dict[str, List] = {}
                 bi: Dict[int, List] = {}
+                unk: Dict[str, List] = {}
                 for row in data:
                     n  = canonical_prospect_key(row.get("player") or "")
                     pid = _safe_int(row.get("playerId"))
                     position = (row.get("position") or "").upper()
-                    
-                    if position not in {"QB", "WR", "RB", "TE"}:
-                        continue
-                    
-                    if n:   bn.setdefault(n, []).append(row)
-                    if pid: bi.setdefault(pid, []).append(row)
+
+                    if position == "FB":
+                        # CFBD files fullbacks as their own position;
+                        # they are running backs for this pipeline.
+                        row = {**row, "position": "RB"}
+                        position = "RB"
+
+                    if position in {"QB", "WR", "RB", "TE"}:
+                        if n:   bn.setdefault(n, []).append(row)
+                        if pid: bi.setdefault(pid, []).append(row)
+                    elif position in {"?", ""}:
+                        # Unknown-position rows are NOT dropped: they
+                        # go to a secondary index and attach only under
+                        # the gated identity standard below (see
+                        # _attach_unknown_position_rows). Without
+                        # prospect context they stay unattached.
+                        if n:   unk.setdefault(n, []).append(row)
+                    # Rows with a known non-skill position (OL, DB,
+                    # ...) are dropped, as before.
                 by_name[yr] = bn
                 by_id[yr]   = bi
+                unknown_by_name[yr] = unk
                 print(f"[cfbd] Loaded player stats for {yr}: {len(bn)} players")
             except Exception as exc:
                 print(f"[cfbd] ERROR loading player stats for {yr} - {type(exc).__name__}: {exc}")
                 by_name[yr] = {}
                 by_id[yr] = {}
+                unknown_by_name[yr] = {}
+
+        # Gated attach of unknown-position ("?") rows: only when the
+        # caller supplied the run's prospects can a row be verified
+        # against the identity standard; otherwise the rows stay
+        # unattached (an empty file beats a wrong-player attach).
+        unknown_rows = sum(len(rows) for yr_map in unknown_by_name.values()
+                           for rows in yr_map.values())
+        if unknown_rows:
+            if prospects:
+                n_attached, n_refused = _attach_unknown_position_rows(
+                    by_name, unknown_by_name, prospects, draft_year, years)
+                print(f"[cfbd] Unknown-position rows: attached "
+                      f"{n_attached} player-years under the identity "
+                      f"standard, refused {n_refused}")
+            else:
+                print(f"[cfbd] {unknown_rows} unknown-position rows left "
+                      f"unattached (no prospect context to verify against)")
 
         # Compute depth chart ranks before building season summaries
         print("[cfbd] Computing depth chart ranks")
@@ -2095,6 +2261,25 @@ def fetch_cfbd_college_stats(
         # before joining.
         gp_by_key = _rekey_by_canonical(games_played_map)
         ppa_by_key = _rekey_by_canonical(ppa_map)
+
+        # Team games per (year, team) from the GP map: the denominator
+        # for the fragment coverage gate below. Only available when
+        # games played was fetched.
+        team_games: Dict[int, Dict[str, int]] = {}
+        if games_played_map:
+            for yr in years:
+                tg: Dict[str, int] = {}
+                for name_key, rows in by_name.get(yr, {}).items():
+                    gp = (gp_by_key.get(name_key) or {}).get(yr)
+                    if not gp:
+                        continue
+                    team = next((r.get("team") for r in rows
+                                 if r.get("team")), None)
+                    tk = _team_key(team)
+                    if tk:
+                        tg[tk] = max(tg.get(tk, 0), gp)
+                team_games[yr] = tg
+
         print("[cfbd] Building player season summaries")
         all_names: set = set()
         for yr in years:
@@ -2115,6 +2300,23 @@ def fetch_cfbd_college_stats(
                         dr_info = depth_ranks.get((name, yr), {})
                         season_dict["depth_rank"] = dr_info.get("depth_rank")
                         season_dict["position_group_size"] = dr_info.get("position_group_size")
+                        # Fragment coverage gate: CFBD's FCS coverage
+                        # is game-partial, so an FCS season whose GP
+                        # covers an implausibly small share of the
+                        # team's games is flagged partial instead of
+                        # being silently stored as a complete season
+                        # (the Robinson / Wentz stored shape). The
+                        # stats stay as fetched; the flag marks the
+                        # row for the repair pass to verify against
+                        # Sports Reference before it is trusted.
+                        gp_val = season_dict.get("games_played")
+                        tg = team_games.get(yr, {}).get(
+                            _team_key(season_dict.get("team")))
+                        if (gp_val and tg and tg >= 8 and gp_val <= 2
+                                and gp_val * 4 <= tg
+                                and _school_competition_level(
+                                    season_dict.get("team")) == "FCS"):
+                            season_dict["partial_coverage"] = True
                         # Merge PPA data (free replacement for PFF film grades)
                         ppa_info = (ppa_by_key.get(name) or {}).get(yr, {})
                         if ppa_info:
@@ -2292,7 +2494,12 @@ def _parse_sportradar_prospect(raw: Dict, draft_year: int) -> Optional[Dict]:
             return None
 
         position = (raw.get("position") or "").upper()
-        
+
+        # Fullbacks are running backs for this pipeline; a prospect
+        # listed FB must still seed (as RB) or he never exists here.
+        if position == "FB":
+            position = "RB"
+
         # Filter to only include QB, RB, WR, TE positions
         if position not in {"QB", "RB", "WR", "TE"}:
             return None
@@ -4177,7 +4384,8 @@ def load_prospects_for_year(draft_year: int) -> List[Dict[str, Any]]:
     
     print(f"[ingestion] Fetching CFBD college stats for {draft_year}")
     try:
-        cfbd_stats = fetch_cfbd_college_stats(draft_year)
+        cfbd_stats = fetch_cfbd_college_stats(
+            draft_year, prospects=sr_prospects)
     except Exception as exc:
         print(f"[ingestion] ERROR fetching CFBD stats - {type(exc).__name__}: {exc}")
         cfbd_stats = {}

@@ -333,7 +333,8 @@ def upsert_prospects(prospects: List[Dict], conn) -> int:
                          yds_per_carry, yds_per_reception, yds_per_attempt,
                          completion_pct, td_int_ratio, team, conference,
                          team_pass_rate, team_total_yards, team_total_tds,
-                         team_pass_yards, team_pass_tds, sagarin_team_rating, source)
+                         team_pass_yards, team_pass_tds, sagarin_team_rating,
+                         partial_coverage, source)
                     VALUES
                         (%(player_id)s, %(season)s, %(games_played)s,
                          %(pass_yards)s, %(pass_tds)s, %(pass_attempts)s,
@@ -344,7 +345,8 @@ def upsert_prospects(prospects: List[Dict], conn) -> int:
                          %(yds_per_carry)s, %(yds_per_reception)s, %(yds_per_attempt)s,
                          %(completion_pct)s, %(td_int_ratio)s, %(team)s, %(conference)s,
                          %(team_pass_rate)s, %(team_total_yards)s, %(team_total_tds)s,
-                         %(team_pass_yards)s, %(team_pass_tds)s, %(sagarin_team_rating)s, %(source)s)
+                         %(team_pass_yards)s, %(team_pass_tds)s, %(sagarin_team_rating)s,
+                         %(partial_coverage)s, %(source)s)
                     ON CONFLICT (player_id, season, source) DO UPDATE SET
                         games_played         = COALESCE(EXCLUDED.games_played, rookie_prospect_source_data.games_played),
                         pass_yards           = EXCLUDED.pass_yards,
@@ -374,7 +376,8 @@ def upsert_prospects(prospects: List[Dict], conn) -> int:
                         team_total_tds       = COALESCE(NULLIF(EXCLUDED.team_total_tds, 0), rookie_prospect_source_data.team_total_tds),
                         team_pass_yards      = EXCLUDED.team_pass_yards,
                         team_pass_tds        = EXCLUDED.team_pass_tds,
-                        sagarin_team_rating  = EXCLUDED.sagarin_team_rating
+                        sagarin_team_rating  = EXCLUDED.sagarin_team_rating,
+                        partial_coverage     = EXCLUDED.partial_coverage
                     """,
                     {
                         "player_id":           p["player_id"],
@@ -408,6 +411,7 @@ def upsert_prospects(prospects: List[Dict], conn) -> int:
                         "team_pass_yards":     s.get("team_pass_yards"),
                         "team_pass_tds":       s.get("team_pass_tds"),
                         "sagarin_team_rating": s.get("sagarin_team_rating"),
+                        "partial_coverage":    bool(s.get("partial_coverage")),
                         "source":              s.get("source", "cfbd"),
                     },
                 )
@@ -506,7 +510,8 @@ def upsert_prospect_source_data(prospects: List[Dict], cfbd_stats: Dict, draft_y
                              yds_per_carry, yds_per_reception, yds_per_attempt,
                              completion_pct, td_int_ratio, team, conference, team_pass_rate,
                              team_total_yards, team_total_tds,
-                             team_pass_yards, team_pass_tds, sagarin_team_rating, source)
+                             team_pass_yards, team_pass_tds, sagarin_team_rating,
+                             partial_coverage, source)
                         VALUES
                             (%(player_id)s, %(season)s, %(games_played)s, %(pass_yards)s, %(pass_tds)s,
                              %(pass_attempts)s, %(completions)s, %(interceptions)s, %(rush_attempts)s,
@@ -516,7 +521,8 @@ def upsert_prospect_source_data(prospects: List[Dict], cfbd_stats: Dict, draft_y
                              %(yds_per_reception)s, %(yds_per_attempt)s, %(completion_pct)s,
                              %(td_int_ratio)s, %(team)s, %(conference)s, %(team_pass_rate)s,
                              %(team_total_yards)s, %(team_total_tds)s,
-                             %(team_pass_yards)s, %(team_pass_tds)s, %(sagarin_team_rating)s, %(source)s)
+                             %(team_pass_yards)s, %(team_pass_tds)s, %(sagarin_team_rating)s,
+                             %(partial_coverage)s, %(source)s)
                         ON CONFLICT (player_id, season, source) DO UPDATE SET
                             games_played        = COALESCE(EXCLUDED.games_played, rookie_prospect_source_data.games_played),
                             pass_yards          = EXCLUDED.pass_yards,
@@ -546,7 +552,8 @@ def upsert_prospect_source_data(prospects: List[Dict], cfbd_stats: Dict, draft_y
                             team_total_tds      = COALESCE(NULLIF(EXCLUDED.team_total_tds, 0), rookie_prospect_source_data.team_total_tds),
                             team_pass_yards     = EXCLUDED.team_pass_yards,
                             team_pass_tds       = EXCLUDED.team_pass_tds,
-                            sagarin_team_rating = EXCLUDED.sagarin_team_rating
+                            sagarin_team_rating = EXCLUDED.sagarin_team_rating,
+                            partial_coverage    = EXCLUDED.partial_coverage
                         """,
                         {
                             "player_id":           prospect["player_id"],
@@ -580,6 +587,7 @@ def upsert_prospect_source_data(prospects: List[Dict], cfbd_stats: Dict, draft_y
                             "team_pass_yards":     season_data.get("team_pass_yards"),
                             "team_pass_tds":       season_data.get("team_pass_tds"),
                             "sagarin_team_rating": season_data.get("sagarin_team_rating"),
+                            "partial_coverage":    bool(season_data.get("partial_coverage")),
                             "source":              "cfbd",
                         }
                     )
@@ -2216,6 +2224,7 @@ def _stage2_live_stats(
             fetch_games_played=True,
             player_ids=[p["player_id"] for p in prospects],
             targets_time_budget_s=_STAGE2_TARGETS_TIME_BUDGET_S,
+            prospects=prospects,
         ) or {}
     except Exception as exc:
         print(f"[pipeline] STAGE 2: live CFBD fetch raised "
