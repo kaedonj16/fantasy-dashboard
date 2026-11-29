@@ -6,6 +6,12 @@ Each entry represents a user-facing change.
 CHANGELOG = [
     {
         "date": "2026-11-29",
+        "tag": "update",
+        "text": "My Leagues cards are one clean design again: Autopilot now shows as a slim status line on the card, and its Off, Approve and Auto control sits in one bar under your leagues that follows the league you are looking at.",
+        "link": "/portfolio"
+    },
+    {
+        "date": "2026-11-29",
         "tag": "feature",
         "text": "Prospect profiles for receivers and tight ends gain a target map: where a player's targets come from by depth and direction, built from validated play-by-play.",
         "link": "/prospects"

@@ -554,7 +554,7 @@ def test_run_now_already_running_conflicts(offline_client, env):
     assert FakeTransport.state["posts"] == []
 
 
-# ── Portfolio (My Leagues) card control ────────────────────────────────
+# ── Portfolio (My Leagues): slim card lines + the Option B bar ─────
 
 def _pf_league(league_id, platform, name):
     return {
@@ -565,7 +565,26 @@ def _pf_league(league_id, platform, name):
     }
 
 
-def test_portfolio_control_renders_for_usable_espn_only(offline_client, env, monkeypatch):
+def _pf_body(leagues):
+    import app as appmod
+    with appmod.app.test_request_context("/portfolio"):
+        from flask import session
+        session["account_id"] = ACCOUNT
+        session["account_email"] = OWNER_EMAIL
+        return appmod.build_portfolio_body(
+            "tester", valid_leagues=leagues, all_leagues_data=leagues,
+            season=SEASON, holdings=[], num_leagues=len(leagues),
+            nfl_exposure=[], cross_pos={}, total_wins=32, total_losses=20,
+            total_ties=0)
+
+
+def _pf_bar_entries(body):
+    m = re.search(r"data-ap-bar-data>(.*?)</script>", body, re.S)
+    assert m, "bar data script missing"
+    return json.loads(m.group(1))
+
+
+def test_portfolio_option_b_slim_lines_and_bar(offline_client, env, monkeypatch):
     monkeypatch.setenv("AUTOPILOT_PREVIEW_EMAILS", OWNER_EMAIL)
     store.save_settings(ACCOUNT, "espn", LEAGUE, SEASON, {"mode": "auto"})
     store.save_settings(ACCOUNT, "espn", OTHER_LEAGUE, SEASON, {"mode": "approve"})
@@ -575,25 +594,65 @@ def test_portfolio_control_renders_for_usable_espn_only(offline_client, env, mon
         _pf_league("123456789", "sleeper", "Sleeper League"),
         _pf_league("1307110", "yahoo", "Yahoo League"),
     ]
-    import app as appmod
-    with appmod.app.test_request_context("/portfolio"):
-        from flask import session
-        session["account_id"] = ACCOUNT
-        session["account_email"] = OWNER_EMAIL
-        body = appmod.build_portfolio_body(
-            "tester", valid_leagues=leagues, all_leagues_data=leagues,
-            season=SEASON, holdings=[], num_leagues=len(leagues),
-            nfl_exposure=[], cross_pos={}, total_wins=32, total_losses=20,
-            total_ties=0)
-    # Both usable ESPN leagues get the control (markup form; the
-    # control's own script also names the attributes); Sleeper and
-    # Yahoo cards get none, so exactly two of each element render.
-    assert body.count("pf-ap' data-ap-control") == 2
-    assert body.count("pf-ap-next' data-ap-pf-nextrun") == 2
-    assert "Next run &middot;" in body
-    # Stored modes are the selected state on render.
+    from dashboard_services.autopilot_schedule import next_run_label
+    label = next_run_label()
+    body = _pf_body(leagues)
+    # Cards carry ONE slim status line each and NO control: the old
+    # in-card control markup is gone entirely.
+    assert "data-ap-control" not in body
+    assert "data-ap-pf" not in body
+    assert body.count("class='pf-ap-line' data-ap-line") == 2
+    assert "Autopilot &middot; Auto &middot; Next run" in body
+    assert "Autopilot &middot; Approve &middot; Next run" in body
+    # Exactly one bar, rendered for the first usable league, with one
+    # segmented control whose selected state is the stored mode.
+    assert body.count("class='pf-ap pf-ap-bar' data-ap-bar") == 1
+    assert body.count("data-ap-bar-mode='off'") == 1
+    assert body.count("data-ap-bar-mode='approve'") == 1
+    assert body.count("data-ap-bar-mode='auto' class='ap-on'") == 1
+    assert "data-ap-bar-team>Josh Allen&#x27;s Twitter</span>" in body
     assert "data-on='1'>Auto</span>" in body
-    assert "data-on='1'>Approve</span>" in body
+    assert f"href='/espn/{SEASON}/{LEAGUE}/autopilot'" in body
+    assert body.count("class='pf-ap-next' data-ap-bar-nextrun") == 1
+    assert f"Next run &middot; {label}" in body
+    # The embedded data covers every usable league with its stored
+    # mode and the schedule helper's next-run text, and nothing else:
+    # Sleeper and Yahoo contribute zero Autopilot data.
+    entries = _pf_bar_entries(body)
+    assert [e["league_id"] for e in entries] == [LEAGUE, OTHER_LEAGUE]
+    assert [e["mode"] for e in entries] == ["auto", "approve"]
+    assert all(e["next"] == label for e in entries)
+    assert entries[0]["team"] == "Josh Allen's Twitter"
+    assert entries[0]["href"] == f"/espn/{SEASON}/{LEAGUE}/autopilot"
+
+
+def test_portfolio_option_b_off_mode_line_and_bar(offline_client, env, monkeypatch):
+    monkeypatch.setenv("AUTOPILOT_PREVIEW_EMAILS", OWNER_EMAIL)
+    # Default stored mode is off: the line names Off with no next run,
+    # and the bar's next-run line starts hidden.
+    body = _pf_body([_pf_league(LEAGUE, "espn", "Josh Allen's Twitter")])
+    assert body.count("class='pf-ap-line' data-ap-line") == 1
+    assert "Autopilot &middot; Off</button>" in body
+    entries = _pf_bar_entries(body)
+    assert entries[0]["mode"] == "off" and entries[0]["next"] == ""
+    assert "data-ap-bar-mode='off' class='ap-on'" in body
+    assert "data-on='0'>Off</span>" in body
+    assert "data-ap-bar-nextrun hidden" in body
+
+
+def test_portfolio_option_b_no_usable_leagues_no_bar(offline_client, env, monkeypatch):
+    monkeypatch.setenv("AUTOPILOT_PREVIEW_EMAILS", OWNER_EMAIL)
+    body = _pf_body([
+        _pf_league("123456789", "sleeper", "Sleeper League"),
+        _pf_league("1307110", "yahoo", "Yahoo League"),
+    ])
+    # Leagues that cannot use Autopilot render zero Autopilot markup:
+    # no slim lines, no bar, no embedded data. (The bar controller
+    # script ships with the section either way and returns at once
+    # when no bar exists, same as the old in-card control script.)
+    assert "pf-ap-line' data-ap-line" not in body
+    assert "pf-ap pf-ap-bar" not in body
+    assert "data-ap-bar-data>" not in body
 
 
 # ── Scheduler ──────────────────────────────────────────────────────────
