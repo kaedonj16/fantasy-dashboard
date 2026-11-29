@@ -1787,6 +1787,72 @@ _SEASON_COLS = (
 )
 
 
+_TARGET_ZONE_DEPTHS = ("deep", "intermediate", "short", "behind")
+_TARGET_ZONE_DIRECTIONS = ("left", "middle", "right")
+
+
+def _target_zones_payload(player_id: str, seasons: list):
+    """Target-map payload for the player's LATEST season with zone
+    splits (migration 064), or None when he has none.
+
+    games_covered is the stored count of validated games the splits
+    were composed from (written with the splits, never inferred);
+    games_played is the season line's own GP.  classified_share is
+    the share of derived targets that carried a classifiable zone.
+    All 12 depth x direction cells are emitted, zero-filled, so the
+    renderer is a plain lookup.  Any DB problem degrades to None:
+    the modal simply omits the section.
+    """
+    try:
+        from dashboard_services.db import get_conn
+        with get_conn() as conn:
+            zrows = conn.execute(
+                """SELECT season, depth, direction, targets, yards
+                   FROM rookie_prospect_target_zones
+                   WHERE player_id = %s""",
+                (player_id,),
+            ).fetchall()
+            if not zrows:
+                return None
+            season = max(int(r["season"]) for r in zrows)
+            crow = conn.execute(
+                """SELECT games_covered, classified_targets, total_targets
+                   FROM rookie_prospect_target_zone_coverage
+                   WHERE player_id = %s AND season = %s""",
+                (player_id, season),
+            ).fetchone()
+    except Exception:
+        return None
+    by_cell = {}
+    for r in zrows:
+        if int(r["season"]) != season:
+            continue
+        by_cell[(r["depth"], r["direction"])] = (
+            int(r["targets"]), int(r["yards"]))
+    cells = []
+    for depth in _TARGET_ZONE_DEPTHS:
+        for direction in _TARGET_ZONE_DIRECTIONS:
+            t, y = by_cell.get((depth, direction), (0, 0))
+            cells.append({"depth": depth, "direction": direction,
+                          "targets": t, "yards": y})
+    games_played = None
+    for s in seasons or []:
+        if int(s.get("season") or 0) == season:
+            gp = s.get("games_played")
+            games_played = int(gp) if gp is not None else None
+            break
+    games_covered = int(crow["games_covered"]) if crow else 0
+    classified = int(crow["classified_targets"]) if crow else 0
+    total = int(crow["total_targets"]) if crow else 0
+    return {
+        "season": season,
+        "games_covered": games_covered,
+        "games_played": games_played,
+        "classified_share": round(classified / total, 4) if total else None,
+        "cells": cells,
+    }
+
+
 def _get_prospect_detail(player_id: str, row: dict) -> dict:
     """Everything the prospect modal needs beyond the rankings row.
 
@@ -1812,6 +1878,7 @@ def _get_prospect_detail(player_id: str, row: dict) -> dict:
         "archetype_confidence": None,
         "component_scores": {},
         "production_basis": None,
+        "target_zones": None,
         "talent_score": None,
         "capital_delta": None,
         "composite_stars": None,
@@ -1892,6 +1959,7 @@ def _get_prospect_detail(player_id: str, row: dict) -> dict:
 
     detail["seasons"] = seasons
     detail["athleticism"] = athleticism
+    detail["target_zones"] = _target_zones_payload(player_id, seasons)
     # Component scores the rankings table does not persist: compute on the fly
     # with the model's own functions from the season lines.
     try:
