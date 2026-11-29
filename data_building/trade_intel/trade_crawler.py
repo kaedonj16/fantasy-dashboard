@@ -604,6 +604,15 @@ def _leagues_to_crawl(batch_size: int = 500, crawl_mode: str = "new", recrawl_da
     velocity (see _new_reserve_size).
     """
     with get_conn() as conn:
+        # The selection picks below scan and sort trade_intel_leagues
+        # (~396k rows and growing with every discovery run) once per pick
+        # -- five passes in "both" mode -- and intermittently outgrow the
+        # pooled 60s statement_timeout (production QueryCanceled
+        # 2026-11-27 and 2026-11-29, at the per-format velocity pick).
+        # SET LOCAL dies with this transaction, so every other checkout
+        # keeps the fail-fast default. Same pattern as compute_adp in
+        # draft_adp_crawler.
+        conn.execute("SET LOCAL statement_timeout = '10min'")
         if crawl_mode == "new":
             # Uncrawled redraft, keeper, and dynasty leagues. Keeper is crawled
             # as its own bucket; it stays excluded from value calibration

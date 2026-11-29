@@ -43,7 +43,7 @@ class _FakeConn:
     def __exit__(self, *_args):
         return False
 
-    def execute(self, query, params):
+    def execute(self, query, params=None):
         self.query = query
         self.params = params
         return self
