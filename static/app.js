@@ -35922,16 +35922,34 @@ window._rzSpotLabel = function(a, away, home) {
   return y < 50 ? away + ' ' + y : home + ' ' + (100 - y);
 };
 
-window._rzDeriveDrive = function(game, fp, plays) {
-  if (!game || !fp || !plays || !plays.length) return null;
-  var away = window._rzNormalizeTeam(game.away), home = window._rzNormalizeTeam(game.home);
-  var poss = fp.side === 'away' ? away : home;
-  var dir = fp.side === 'away' ? 1 : -1;
-  var invalid = { NO_PLAY: true, NULLIFIED: true, OVERTURNED: true };
-  var num = function(v) { var n = Number(v || 0); return isFinite(n) ? n : 0; };
-  // Group per-player rows into plays (a play's rows share play_id / seq).
+// "Stefon Diggs" -> "S.Diggs", "C.J. Stroud" -> "C.Stroud" (suffixes
+// dropped); a name that is already one token ("S.Diggs") is kept.
+window._rzShortName = function(name) {
+  var s = String(name || '').trim().replace(/\s+(Jr\.?|Sr\.?|II|III|IV|V)$/i, '');
+  if (!s) return '';
+  var parts = s.split(/\s+/);
+  if (parts.length < 2) return s;
+  return parts[0].charAt(0).toUpperCase() + '.' + parts.slice(1).join(' ');
+};
+// Initials for the headshot fallback: "C.J. Stroud" -> "CS".
+window._rzInitials = function(name) {
+  var s = String(name || '').trim().replace(/\s+(Jr\.?|Sr\.?|II|III|IV|V)$/i, '');
+  var parts = s.split(/[\s.]+/).filter(Boolean);
+  if (!parts.length) return '';
+  return (parts[0].charAt(0) + (parts.length > 1 ? parts[parts.length - 1].charAt(0) : '')).toUpperCase();
+};
+
+// Pass-arc height in px for a gain in yards: square-root growth, 8px base,
+// capped at 62px so the flight stays inside the stage above the plane.
+window._rzArcLift = function(gain) {
+  return Math.round(Math.min(62, 8 + 7 * Math.sqrt(Math.max(0, gain || 0))) * 10) / 10;
+};
+
+// Group per-player PBP rows into plays (a play's rows share play_id / seq),
+// in game order. Shared by the drive derivation and the latest-play reader.
+window._rzPlayGroups = function(plays) {
   var groups = {}, order = [];
-  plays.forEach(function(row, idx) {
+  (plays || []).forEach(function(row, idx) {
     if (!row) return;
     var key = (row.play_id != null && row.play_id !== '') ? 'p:' + row.play_id
       : 's:' + (row.seq != null ? row.seq : idx);
@@ -35944,6 +35962,121 @@ window._rzDeriveDrive = function(game, fp, plays) {
     g.rows.push(row);
   });
   order.sort(function(a, b) { return (a.seq - b.seq) || (a.idx - b.idx); });
+  return order;
+};
+
+// Read one grouped play for the field board (2026-11-29): what kind of
+// play it was, which team had the ball, and who the play was about.
+//   kind: run | pass | inc | sack | int | fumble | penalty | other
+//   actor: the row the pin shows -- the ball carrier on a run, the
+//     receiver on a completion, the QB on an incompletion or sack; none
+//     on turnovers (possession has flipped), penalties and anything else.
+//   narrative: timeouts / quarter breaks, skipped when looking for the
+//     latest play so a timeout never wipes the last real snap.
+// Only real signals are used (stat lines, the play's own text); anything
+// unclear falls through to 'other', which renders as the plain team pin.
+window._rzReadPlay = function(gr, away, home) {
+  var num = function(v) { var n = Number(v || 0); return isFinite(n) ? n : 0; };
+  var norm = window._rzNormalizeTeam;
+  var rows = gr.rows || [];
+  var head = rows[0] || {};
+  var text = String(head.play_text || '');
+  var state = String(head.play_state || 'VALID').toUpperCase();
+  var noPlay = !!head.is_no_play || state === 'NO_PLAY' || state === 'NULLIFIED'
+    || state === 'OVERTURNED' || /no play/i.test(text);
+  var s = { carries: 0, rushYds: 0, passAtt: 0, passYds: 0, rec: 0, int: 0, fumLost: 0 };
+  var offVotes = {}, allVotes = {};
+  rows.forEach(function(r) {
+    var sl = r.stat_line || {};
+    s.carries += num(sl.carries); s.rushYds += num(sl.rush_yds);
+    s.passAtt += num(sl.pass_att); s.passYds += num(sl.pass_yds);
+    s.rec += num(sl.rec); s.int += num(sl.int); s.fumLost += num(sl.fum_lost);
+    var t = norm(r.team);
+    if (t !== away && t !== home) return;
+    allVotes[t] = (allVotes[t] || 0) + 1;
+    if (num(sl.carries) || num(sl.pass_att) || num(sl.targets) || num(sl.rec)
+      || num(sl.rush_yds) || num(sl.pass_yds) || num(sl.int)) offVotes[t] = (offVotes[t] || 0) + 1;
+  });
+  var pick = function(votes) {
+    var best = '', n = 0;
+    Object.keys(votes).forEach(function(t) { if (votes[t] > n) { n = votes[t]; best = t; } });
+    return best;
+  };
+  var offense = pick(offVotes) || pick(allVotes);
+  // Penalty: "PENALTY on BAL-K.Hamilton, Defensive Holding, 5 yards". A
+  // declined or offsetting penalty changed nothing and is not shown.
+  var pen = null;
+  if (/penalty/i.test(text) && !/declined|offsetting/i.test(text)) {
+    var pm = text.match(/penalty on\s+[A-Z]{2,4}[^,]*,\s*([^,]+?),\s*(\d+)\s*yards?/i);
+    pen = { foul: pm ? pm[1].trim() : 'Penalty', yards: pm ? Number(pm[2]) : null };
+  }
+  var fumbleLost = false;
+  if (/fumble/i.test(text)) {
+    var rm = text.match(/recovered by\s+([A-Z]{2,4})\b/);
+    fumbleLost = s.fumLost > 0 || !!(rm && offense && norm(rm[1]) !== offense
+      && (norm(rm[1]) === away || norm(rm[1]) === home));
+  }
+  var kind;
+  if (noPlay) kind = pen ? 'penalty' : 'other';
+  else if (s.int > 0 || /intercepted/i.test(text)) kind = 'int';
+  else if (fumbleLost) kind = 'fumble';
+  else if (/sacked/i.test(text)) kind = 'sack';
+  else if (s.carries > 0) kind = 'run';
+  else if (s.rec > 0 || s.passYds !== 0) kind = 'pass';
+  else if (s.passAtt > 0 || /incomplete/i.test(text)) kind = 'inc';
+  else if (pen) kind = 'penalty';
+  else kind = 'other';
+  var find = function(test) {
+    for (var i = 0; i < rows.length; i++) if (test(rows[i].stat_line || {}, rows[i])) return rows[i];
+    return null;
+  };
+  var actorRow = null;
+  if (kind === 'run') actorRow = find(function(sl) { return num(sl.carries) > 0; });
+  else if (kind === 'pass') actorRow = find(function(sl) { return num(sl.rec) > 0; })
+    || find(function(sl) { return num(sl.pass_yds) !== 0; });
+  else if (kind === 'inc') actorRow = find(function(sl) { return num(sl.pass_att) > 0; });
+  else if (kind === 'sack') actorRow = find(function(sl) { return num(sl.pass_att) > 0; })
+    || find(function(sl, r) { return norm(r.team) === offense && !num(sl.sacks) && !num(sl.sack); });
+  var actor = null;
+  if (actorRow && (actorRow.pid || actorRow.name)) {
+    actor = { row: actorRow, pid: String(actorRow.pid || ''), name: String(actorRow.name || ''), team: norm(actorRow.team) };
+  }
+  var yards = null;
+  if (kind === 'run') yards = Math.round(s.rushYds);
+  else if (kind === 'pass') yards = Math.round(s.passYds || 0);
+  else if (kind === 'penalty' && pen) yards = pen.yards;
+  var depth = /\bdeep\b/i.test(text) ? 20 : (/\bshort\b/i.test(text) ? 6 : 11);
+  var narrative = kind === 'other' && !actorRow
+    && /timeout|two-minute|end of (the )?(quarter|half|game)|end quarter|quarter (begins|starts)/i.test(text);
+  return {
+    seq: gr.seq, kind: kind, offense: offense, actor: actor, yards: yards,
+    penalty: pen, turnover: kind === 'int' || kind === 'fumble',
+    incDepth: depth, narrative: narrative, text: text
+  };
+};
+
+// The game's latest real play (timeouts and quarter breaks skipped), read
+// with _rzReadPlay, or null without PBP. The board uses it for the pin's
+// subject and the penalty / turnover / incompletion markers.
+window._rzLatestPlay = function(game, plays) {
+  if (!game || !plays || !plays.length) return null;
+  var away = window._rzNormalizeTeam(game.away), home = window._rzNormalizeTeam(game.home);
+  var order = window._rzPlayGroups(plays);
+  for (var i = order.length - 1; i >= 0; i--) {
+    var p = window._rzReadPlay(order[i], away, home);
+    if (!p.narrative) return p;
+  }
+  return null;
+};
+
+window._rzDeriveDrive = function(game, fp, plays) {
+  if (!game || !fp || !plays || !plays.length) return null;
+  var away = window._rzNormalizeTeam(game.away), home = window._rzNormalizeTeam(game.home);
+  var poss = fp.side === 'away' ? away : home;
+  var dir = fp.side === 'away' ? 1 : -1;
+  var invalid = { NO_PLAY: true, NULLIFIED: true, OVERTURNED: true };
+  var num = function(v) { var n = Number(v || 0); return isFinite(n) ? n : 0; };
+  var order = window._rzPlayGroups(plays);
   var candidates = [];
   order.forEach(function(g) {
     var head = g.rows[0];
@@ -35989,7 +36122,12 @@ window._rzDeriveDrive = function(game, fp, plays) {
       snapAbs: window._rzSpotAbs(head.yard_line, away, home),
       endAbs: window._rzSpotAbs(head.end_yard_line, away, home),
       carries: carries, rushYds: rushYds, passAtt: passAtt, passYds: passYds,
-      tdScore: tdScore, sacked: sacked
+      tdScore: tdScore, sacked: sacked,
+      // Incompletion: an attempt that moved nothing (no catch, no yards,
+      // no sack). Its spot does not change, so the trail has no segment
+      // for it; the board draws a faded throw + INC marker instead.
+      inc: !sacked && carries === 0 && passYds === 0 && (passAtt > 0 || /incomplete/i.test(text))
+        && !g.rows.some(function(r) { return num((r.stat_line || {}).rec) > 0; })
     });
   });
   // Maximal trailing run of plays by the possessing team.
@@ -36018,7 +36156,8 @@ window._rzDeriveDrive = function(game, fp, plays) {
     chip = { yards: Math.round(last.passYds), kind: 'pass' };
   }
   var chipText = null;
-  if (chip) {
+  if (last.inc) chipText = 'incomplete';
+  else if (chip) {
     var y = chip.yards;
     chipText = (y > 0 ? '+' + y : (y < 0 ? '−' + Math.abs(y) : '0')) + ' ' + chip.kind;
   }
@@ -36034,6 +36173,8 @@ window._rzDeriveDrive = function(game, fp, plays) {
       if (p.sacked || p.passAtt > 0 || p.passYds !== 0) return 'pass';
       return null;
     }),
+    // Per-play incompletion flag (see the candidate's inc above).
+    incs: run.map(function(p) { return !!p.inc; }),
     firstSeq: run[0].seq, lastSeq: last.seq,
     // Touchdown on the drive's latest play, from real signals only: a TD
     // in its stat rows, or its end spot reaching the goal line it attacks.
@@ -36049,7 +36190,7 @@ window._rzDeriveDrive = function(game, fp, plays) {
 // fieldBoard option): perspective field, drive trail, play dots (pass
 // plays hollow via the pass/run cue), solid ball, spot flag, last-play
 // chip, LIVE DRIVE summary.
-window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim) {
+window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
   var esc = function(v) { var d = document.createElement('div'); d.textContent = String(v == null ? '' : v); return d.innerHTML; };
   var away = window._rzNormalizeTeam(game.away), home = window._rzNormalizeTeam(game.home);
   var poss = fp.side === 'away' ? away : home;
@@ -36097,60 +36238,27 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim) {
     return '#' + to(rr) + to(gg) + to(bb);
   };
 
-  // Dark theme end zones (approved mock, 2026-11-26): a SOLID dark tint
-  // of the team's colour -- hue kept, saturation scaled to 0.62,
-  // lightness scaled to 0.82 and capped at 0.27 -- instead of the
-  // lifted colour at 35% alpha over the bands, which blended red
-  // primaries into purple-brown (KC) against the blue-grey field. The
-  // mock's end zones are opaque dark tints in this register (the Rams'
-  // #003594 lands at #173262, next to the mock's hand-set #1b3468).
-  var ezDark = function(hex) {
-    var h = String(hex).replace('#', '');
-    if (h.length !== 6) return hex;
-    var r = parseInt(h.slice(0, 2), 16) / 255, g = parseInt(h.slice(2, 4), 16) / 255, b = parseInt(h.slice(4, 6), 16) / 255;
-    var mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2;
-    var d = mx - mn;
-    var s = d === 0 ? 0 : (l < 0.5 ? d / (mx + mn) : d / (2 - mx - mn));
-    var hue = 0;
-    if (d !== 0) {
-      if (mx === r) hue = ((g - b) / d) % 6;
-      else if (mx === g) hue = (b - r) / d + 2;
-      else hue = (r - g) / d + 4;
-      hue *= 60; if (hue < 0) hue += 360;
+  // End zones (2026-11-29 mock): each team's PRIMARY colour, solid, in
+  // both themes, with a white goal line and white lettering (CSS). This
+  // replaces the 2026-11-26 tinted end zones (alpha tints in light mode,
+  // an HSL darkening formula plus a GB literal in dark mode).
+  var ezColor = function(team) {
+    // Wash (2026-11-29): the raw primary read too loud on bright teams
+    // (PIT gold, CIN orange), so each end zone is the team colour mixed
+    // into the field's own base tone -- still clearly the team's, but it
+    // sits back with the turf instead of shouting over the board.
+    var h = String(colors[team] || '#334155').replace('#', '');
+    var base = dark ? [22, 39, 60] : [238, 241, 245];
+    var amt = dark ? 0.6 : 0.55;
+    if (h.length !== 6) return '#' + h;
+    var out = '#';
+    for (var ci = 0; ci < 3; ci++) {
+      var v = Math.round(parseInt(h.slice(ci * 2, ci * 2 + 2), 16) * amt + base[ci] * (1 - amt));
+      out += (v < 16 ? '0' : '') + v.toString(16);
     }
-    s *= 0.62;
-    l = Math.min(l * 0.82, 0.27);
-    var c = (1 - Math.abs(2 * l - 1)) * s;
-    var x = c * (1 - Math.abs(((hue / 60) % 2) - 1));
-    var m = l - c / 2, rr = 0, gg = 0, bb = 0;
-    if (hue < 60) { rr = c; gg = x; }
-    else if (hue < 120) { rr = x; gg = c; }
-    else if (hue < 180) { gg = c; bb = x; }
-    else if (hue < 240) { gg = x; bb = c; }
-    else if (hue < 300) { rr = x; bb = c; }
-    else { rr = c; bb = x; }
-    var to = function(v) { var n2 = Math.round((v + m) * 255).toString(16); return n2.length === 1 ? '0' + n2 : n2; };
-    return '#' + to(rr) + to(gg) + to(bb);
+    return out;
   };
-  var tint = function(hex) {
-    if (dark) return ezDark(hex);
-    return hex + (lum(hex) < 66 ? '38' : '59');
-  };
-  // The mock hand-sets its end-zone colours as literals (--ez-gb /
-  // --ez-la in its CSS), and one of them cannot be reached by the
-  // formula above: the mock's GB green #1e3527 is built on its bright
-  // badge green #204e32 (hue 143, green channel 78), while this
-  // palette's GB primary #203731 is a grey-teal (hue 164, brightest
-  // channel 55) that any hue-preserving darkening only greys further
-  // (it lands at #1e2a26, barely green). GB therefore carries the
-  // mock's literal in dark mode -- the same method the mock uses.
-  // Every other team's formula output already sits next to the
-  // mock's register (Rams #173262 vs the mock's #1b3468).
-  var ezLiteral = { GB: '#1e3527' };
-  var ezTint = function(team, hex) {
-    if (dark && ezLiteral[team]) return ezLiteral[team];
-    return tint(hex);
-  };
+  var ezInk = function(team) { return lum(ezColor(team)) >= 150 ? ' style="color:#0f2440"' : ''; };
   // Dark theme: the possession story (trail, ball, flag) runs on the
   // lifted colour too -- a raw dark primary is invisible on the dark field.
   // No possession shade washes the field: the mock's bands stay clean.
@@ -36159,6 +36267,10 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim) {
   var ballX = xOf(fp.spot);
   var trail = '';
   var air = '';
+  var lastLift = 0;
+  // Trail growth animates only when the drive itself grew; an event-only
+  // arrival (penalty, turnover) must not replay the last segment.
+  var grow = !!(fbAnim && fbAnim.type !== 'event');
   if (drive) {
     var pts = [drive.startAbs].concat(drive.points);
     var n = pts.length - 1;
@@ -36187,38 +36299,154 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim) {
         // left in plane % and top in calc(50% - lift px), round at
         // any width, endpoints on the throw / end spots.
         var span = Math.abs(x2 - x1);
-        var arcLift = Math.min(54, 20 + Math.abs(pts[k + 1] - pts[k]) * 1.2);
-        var nDots = Math.max(4, Math.min(14, Math.round(span / 1.6)));
-        var arcNew = (fbAnim && k === n - 1) ? ' is-new' : '';
+        // Height grows with the square root of the gain (2026-11-29), so
+        // a 15-yard throw and a 60-yard bomb read differently instead of
+        // both pinning at the old linear formula's 54px cap.
+        var arcLift = window._rzArcLift(Math.abs(pts[k + 1] - pts[k]));
+        var nDots = Math.max(6, Math.min(24, Math.round(span / 1.05)));
+        var arcNew = (grow && k === n - 1) ? ' is-new' : '';
+        if (k === n - 1) lastLift = arcLift;
         trail += '<span class="rz-fb-arcshadow" style="left:' + ((lo + hi) / 2 - span * 0.35) + '%;width:' + (span * 0.7) + '%"></span>';
         for (var di = 1; di < nDots; di++) {
           var fr = di / nDots;
           var ax = x1 + (x2 - x1) * fr;
           var ay = (arcLift * 4 * fr * (1 - fr)).toFixed(1);
-          air += '<span class="rz-fb-arcdot' + arcNew + '" style="left:' + ax.toFixed(2) + '%;top:calc(50% - ' + ay + 'px)"></span>';
+          // On a live arrival each dot lights up as the ball (the pin)
+          // passes it, so the trace draws in behind the flight.
+          air += '<span class="rz-fb-arcdot' + arcNew + '" style="left:' + ax.toFixed(2) + '%;top:calc(50% - ' + ay + 'px)'
+            + (arcNew ? ';animation-delay:' + (fr * 0.95).toFixed(2) + 's' : '') + '"></span>';
         }
         continue;
       }
       var segCls = 'rz-fb-seg';
-      if (fbAnim && k === n - 1) segCls += ' rz-fb-seg-new ' + (x2 > x1 ? 'is-fwd' : 'is-back');
+      if (grow && k === n - 1) segCls += ' rz-fb-seg-new ' + (x2 > x1 ? 'is-fwd' : 'is-back');
       trail += '<span class="' + segCls + '" style="left:' + L + '%;width:' + W + '%;height:'
         + (3 + 2 * t * t).toFixed(1) + 'px;opacity:' + (0.4 + 0.6 * t).toFixed(2) + '"></span>';
     }
     drive.points.forEach(function(p, i) {
       var pass = drive.kinds && drive.kinds[i] === 'pass';
-      var isNew = !!fbAnim && i === drive.points.length - 1;
+      var isNew = grow && i === drive.points.length - 1;
       trail += '<span class="rz-fb-dot' + (pass ? ' is-pass' : '') + (isNew ? ' is-new' : '')
         + '" style="left:' + xOf(p) + '%"></span>';
     });
   }
   var fd = (fp.ltg != null) ? '<span class="rz-fb-fd' + ((fbAnim && fbAnim.fd) ? ' rz-fb-fd-pulse' : '') + '" style="left:' + xOf(fp.ltg) + '%"></span>' : '';
-  var flagX = Math.min(Math.max(ballX, 15), 85);
   var pillInk = lum(tcEff) >= 66 ? ';color:#0f2440' : '';
-  var flag = '<span class="rz-fb-flag" style="left:' + flagX + '%' + pillInk + '">' + esc(fp.label) + '</span>';
+  // Spot marker (2026-11-29, Sleeper / ESPN inspired). Everything that
+  // carries text lives in the flat mark layer (.rz-fb-mark, stage space
+  // like the air layer) so the plane's rotateX never squashes it: the pin
+  // standing on the ball, one label under it, and the penalty / turnover
+  // / incompletion markers. On the plane itself the ball gets a line of
+  // scrimmage (ESPN's blue line) beside the yellow first-down line, and
+  // yard numbers are painted on the turf.
+  //
+  // The pin shows WHO the latest play was about (extra.latest, read by
+  // _rzReadPlay): the ball carrier, the receiver on a catch, the QB on an
+  // incompletion or sack -- as a headshot, falling back to initials when
+  // there is no photo or it fails to load. Turnovers, penalties and plays
+  // the reader cannot attribute keep the team pin. extra.meta(row), when
+  // the page supplies it (ScoreZone), resolves the canonical player and
+  // whether he is the viewer's starter ('mine') or the opponent's
+  // ('opp'): the ring takes green / red, and a points badge shows what
+  // that play was worth in fantasy.
+  extra = extra || {};
+  var latest = extra.latest || null;
+  var latestCurrent = !!(latest && (!drive || latest.seq >= drive.lastSeq));
+  var latestOwn = !!(latestCurrent && latest.offense === poss && !latest.turnover);
+  var dir = fp.side === 'away' ? 1 : -1;
+  var clampX = function(x, lo, hi) { return Math.min(Math.max(x, lo), hi); };
+  var tagX = clampX(ballX, 14, 86);
+  var pinInk = pillInk ? ' style="' + pillInk.slice(1) + '"' : '';
+  var flag = '<span class="rz-fb-flag">' + esc(fp.label) + '</span>';
   var chip = (drive && drive.chip)
-    ? '<span class="rz-fb-chip" style="left:' + flagX + '%' + pillInk + '">' + esc(drive.chip) + '</span>' : '';
-  var labels = [[20, '20'], [50, '50'], [80, '20']].map(function(p) {
-    return '<span style="left:' + xOf(p[0]) + '%">' + p[1] + '</span>';
+    ? '<span class="rz-fb-chip">' + esc(drive.chip) + '</span>' : '';
+  var los = '<span class="rz-fb-los" style="left:' + ballX + '%"></span>';
+  var who = null;
+  if (latestOwn && latest.actor) {
+    var meta = {};
+    if (typeof extra.meta === 'function') { try { meta = extra.meta(latest.actor.row) || {}; } catch (e) { meta = {}; } }
+    var whoName = String(meta.name || latest.actor.name || '');
+    who = {
+      pid: String(meta.pid || latest.actor.pid || ''), name: whoName,
+      short: window._rzShortName(whoName), pos: String(meta.pos || ''),
+      own: meta.own === 'mine' || meta.own === 'opp' ? meta.own : '',
+      pts: (typeof meta.pts === 'number' && isFinite(meta.pts)) ? meta.pts : null,
+      team: latest.actor.team || poss
+    };
+  }
+  var lastKind = (drive && drive.kinds) ? drive.kinds[drive.kinds.length - 1] : null;
+  var lastInc = !!(drive && drive.incs && drive.incs[drive.incs.length - 1]);
+  // Pin motion on a live arrival: a completed pass flies the pin along
+  // the arc (left glides while an inner wrapper rises and falls by the
+  // arc's own lift), a run hops it along the ground, an incompletion
+  // only bobs in place -- the ball never moved.
+  var flight = '';
+  if (fbAnim && fbAnim.type !== 'event') {
+    flight = lastInc ? 'inc' : ((lastKind === 'pass' && lastLift > 0) ? 'fly' : 'run');
+  }
+  // The pin head stays clear of the goal posts (plane edge + stage
+  // margin): its centre is clamped to 10-90% while the ball and the
+  // tail's target stay true.
+  var headX = clampX(ballX, 10, 90);
+  var fromX = (fbAnim && fbAnim.fromAbs != null) ? clampX(xOf(fbAnim.fromAbs), 10, 90) : null;
+  var ring = who && who.own === 'mine' ? '#22c55e' : (who && who.own === 'opp' ? '#ef4444' : tcEff);
+  var pinStyle = 'left:' + headX + '%;--rz-fb-ring:' + ring
+    + (fromX != null ? ';--rz-fb-pin-from:' + fromX + '%' : '')
+    + (flight === 'fly' ? ';--rz-fb-lift:-' + lastLift + 'px' : '');
+  var pinHead;
+  if (who) {
+    var src = (who.pid && typeof window.brPlayerThumbUrl === 'function')
+      ? window.brPlayerThumbUrl({ id: who.pid, position: who.pos }) : '';
+    pinHead = '<span class="rz-fb-pin-head is-player' + (src ? '' : ' is-noimg') + '">'
+      + '<span class="rz-fb-pin-init">' + esc(window._rzInitials(who.name) || who.team) + '</span>'
+      + (src ? '<img class="rz-fb-pin-img" src="' + esc(src) + '" alt="" decoding="async"'
+        + ' onerror="this.parentNode.classList.add(\'is-noimg\');this.parentNode.removeChild(this)">' : '')
+      + '</span><span class="rz-fb-pin-team" style="background:' + (colors[who.team] || tcEff) + '">' + esc(who.team) + '</span>';
+    if (who.own && who.pts != null && Math.abs(who.pts) >= 0.05) {
+      pinHead += '<span class="rz-fb-pin-pts is-' + who.own + '">' + (who.pts > 0 ? '+' : '−') + Math.abs(who.pts).toFixed(1) + '</span>';
+    }
+  } else {
+    pinHead = '<span class="rz-fb-pin-head"' + pinInk + '>' + esc(poss) + '</span>';
+  }
+  var pin = '<span class="rz-fb-pin' + (flight ? ' is-' + flight : '') + (who ? ' is-player' : '')
+    + (who && who.own ? ' is-own-' + who.own : '') + '" style="' + pinStyle + '">'
+    + '<span class="rz-fb-pin-fly">' + pinHead + '</span></span>';
+  // Label under the ball: who + last play + spot; a penalty that is the
+  // latest play reads as the foul instead (its chip would be stale).
+  var penHtml = '', tagInner;
+  if (latestCurrent && latest.kind === 'penalty' && latest.penalty) {
+    tagInner = '<span class="rz-fb-pen">' + esc(latest.penalty.foul)
+      + (latest.penalty.yards != null ? ', ' + latest.penalty.yards + ' yds' : '') + '</span>' + flag;
+    // The flag on the turf beside the ball, ESPN's penalty marker.
+    penHtml = '<span class="rz-fb-penflag" style="left:' + clampX(ballX, 6, 94) + '%">'
+      + '<svg viewBox="0 0 16 20" aria-hidden="true"><path d="M3 2v17" stroke="#7c5a00" stroke-width="1.8" stroke-linecap="round"/>'
+      + '<path d="M3.6 2.5h10l-2.4 3.6 2.4 3.6h-10z" fill="#facc15" stroke="#a16207" stroke-width=".8" stroke-linejoin="round"/></svg></span>';
+  } else {
+    tagInner = ((who && who.short) ? '<span class="rz-fb-who">' + esc(who.short) + '</span>' : '') + chip + flag;
+  }
+  // Incompletion: the throw still shows -- a faded arc from the line of
+  // scrimmage to where the ball fell (depth from the play text: deep /
+  // short / default), ending on an INC marker. Latest play only.
+  var incMark = '';
+  if (lastInc && latestOwn && latest.kind === 'inc' && latest.seq === drive.lastSeq) {
+    var landAbs = Math.min(Math.max(fp.spot + dir * latest.incDepth, 4), 96);
+    var lx = xOf(landAbs), incLift = window._rzArcLift(latest.incDepth);
+    var incDots = Math.max(5, Math.min(14, Math.round(Math.abs(lx - ballX) / 1.2)));
+    var incNew = flight === 'inc';
+    for (var ii = 1; ii < incDots; ii++) {
+      var ifr = ii / incDots;
+      air += '<span class="rz-fb-arcdot is-inc' + (incNew ? ' is-new' : '') + '" style="left:' + (ballX + (lx - ballX) * ifr).toFixed(2)
+        + '%;top:calc(50% - ' + (incLift * 4 * ifr * (1 - ifr)).toFixed(1) + 'px)'
+        + (incNew ? ';animation-delay:' + (ifr * 0.7).toFixed(2) + 's' : '') + '"></span>';
+    }
+    incMark = '<span class="rz-fb-inc" style="left:' + lx + '%">INC</span>';
+  }
+  // Turnover callout: the play that flipped possession, until the next
+  // snap. The pin is already the new offence's team pin.
+  var toHtml = (latestCurrent && latest.turnover)
+    ? '<span class="rz-fb-to">' + (latest.kind === 'int' ? 'INTERCEPTED' : 'FUMBLE LOST') + '</span>' : '';
+  var labels = [[10, '10'], [20, '20'], [30, '30'], [40, '40'], [50, '50'], [60, '40'], [70, '30'], [80, '20'], [90, '10']].map(function(p) {
+    return '<span class="rz-fb-num" style="left:' + xOf(p[0]) + '%">' + p[1] + '</span>';
   }).join('');
   var driveRow = '';
   if (drive) {
@@ -36273,7 +36501,7 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim) {
   // render (fbAnim 'td'); under reduced motion the pill instead shows
   // statically for as long as the TD is the drive's latest play. The pill
   // is the board's only TD announcement.
-  var tdHtml = '';
+  var tdHtml = '', tdPill = '';
   if (drive && drive.td) {
     var tdArrival = !!(fbAnim && fbAnim.type === 'td');
     var reduced = false;
@@ -36283,21 +36511,25 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim) {
         + ';background:' + tcEff + '"></span>';
     }
     if (tdArrival || reduced) {
-      tdHtml += '<span class="rz-fb-td"' + (pillInk ? ' style="' + pillInk.slice(1) + '"' : '') + '>TOUCHDOWN</span>';
+      tdPill += '<span class="rz-fb-td"' + (pillInk ? ' style="' + pillInk.slice(1) + '"' : '') + '>TOUCHDOWN</span>';
     }
   }
-  return '<div class="rz-fb' + (fbAnim ? ' rz-fb-anim rz-fb-anim-' + fbAnim.type : '') + '"><div class="rz-fb-persp"><div class="rz-fb-stage">'
+  return '<div class="rz-fb' + (fbAnim ? ' rz-fb-anim rz-fb-anim-' + fbAnim.type : '')
+    + ((fbAnim && fbAnim.event) ? ' rz-fb-ev-' + fbAnim.event : '') + (flight === 'fly' ? ' rz-fb-fly' : '') + '"><div class="rz-fb-persp"><div class="rz-fb-stage">'
     + posts
     + '<div class="rz-fb-slab" aria-hidden="true"></div>'
     + '<div class="rz-fb-field" style="--rz-fb-color:' + tcEff + '" role="img" aria-label="' + esc(aria) + '">'
-    + '<span class="rz-fb-ez rz-fb-ez-l" style="left:0;background:' + ezTint(away, colors[away] || '#334155') + '"><span>' + esc(away) + '</span></span>'
-    + '<span class="rz-fb-ez rz-fb-ez-r" style="right:0;background:' + ezTint(home, colors[home] || '#334155') + '"><span>' + esc(home) + '</span></span>'
-    + trail + fd + flag
+    + '<span class="rz-fb-ez rz-fb-ez-l" style="left:0;background:' + ezColor(away) + '"><span' + ezInk(away) + '>' + esc(away) + '</span></span>'
+    + '<span class="rz-fb-ez rz-fb-ez-r" style="right:0;background:' + ezColor(home) + '"><span' + ezInk(home) + '>' + esc(home) + '</span></span>'
+    + labels + trail + los + fd
     + '<span class="rz-fb-ball" style="left:' + ballX + '%' + (fbAnim ? ';--rz-fb-ball-from:' + xOf(fbAnim.fromAbs) + '%' : '') + '"></span>'
-    + chip + tdHtml
-    + '</div>' + (air ? '<div class="rz-fb-air" style="--rz-fb-color:' + tcEff + '">' + air + '</div>' : '') + '</div></div>'
-    + driveRow
-    + '<div class="rz-field-scale">' + labels + '</div></div>';
+    + tdHtml
+    + '</div>' + (air ? '<div class="rz-fb-air" style="--rz-fb-color:' + tcEff + '">' + air + '</div>' : '')
+    + '<div class="rz-fb-mark" style="--rz-fb-color:' + tcEff + '" aria-hidden="true">'
+    + penHtml + incMark + pin
+    + '<span class="rz-fb-tag" style="left:' + tagX + '%">' + tagInner + '</span>'
+    + tdPill + toHtml + '</div></div></div>'
+    + driveRow + '</div>';
 };
 
 window._rzRenderGameBoard = function(game, options) {
@@ -36328,6 +36560,7 @@ window._rzRenderGameBoard = function(game, options) {
   // line, so the centre line drops it in this presentation.
   var fbOn=!!(fp&&options.fieldBoard);
   var fbDrive=fbOn?window._rzDeriveDrive(game,fp,options.pbpPlays):null;
+  var fbLatest=fbOn?window._rzLatestPlay(game,options.pbpPlays):null;
   // Live-arrival animation decision. Only the ScoreZone page passes fbLive
   // (true exactly when its refresh detected one new play on a live update);
   // the registry holds the last field-board drive signature per game, and
@@ -36348,9 +36581,27 @@ window._rzRenderGameBoard = function(game, options) {
         &&fbPrev.points.every(function(p,i){return p===fbSig.points[i];})){
         fbAnim={type:fbSig.td?'td':'play',fromAbs:fbPrev.points[fbPrev.points.length-1],
           fd:fbSig.down==='1'&&!!fbPrev.down&&fbPrev.down!=='1'};
+      } else if(options.fbLive&&(fbKey in fbReg)&&fbSig.count===1
+        &&(!fbPrev||fbPrev.firstSeq!==fbSig.firstSeq)){
+        // A NEW drive's first snap (2026-11-29): it used to just appear in
+        // place; it now slides from its snap spot like any other arrival.
+        // Still single-arrival only: the registry must already hold this
+        // game (not a first render) and the new drive has exactly one play.
+        fbAnim={type:fbSig.td?'td':'play',fromAbs:fbDrive.startAbs,fd:false};
       }
       fbReg[fbKey]=fbSig;
     } else fbReg[fbKey]=null;
+    // Event arrivals (penalty flag, turnover, sack, incompletion): keyed on
+    // the latest play's seq, so they fire once when that play lands and
+    // never on a repeat render or a first render.
+    var fbLastKey=fbKey+'#last', fbPrevLast=fbReg[fbLastKey];
+    var fbCurLast=fbLatest?fbLatest.seq:null;
+    if(options.fbLive&&fbLatest&&fbPrevLast!=null&&fbCurLast!==fbPrevLast
+      &&/^(penalty|int|fumble|sack|inc)$/.test(fbLatest.kind)){
+      if(!fbAnim) fbAnim={type:'event',fromAbs:fp.spot,fd:false};
+      fbAnim.event=fbLatest.kind==='fumble'?'int':fbLatest.kind;
+    }
+    fbReg[fbLastKey]=fbCurLast;
     fbTdPop=!!(fbAnim&&fbAnim.type==='td');
   }
   var sit='';
@@ -36385,7 +36636,7 @@ window._rzRenderGameBoard = function(game, options) {
   }
   var field='';
   if(fp&&options.fieldBoard){
-    field=window._rzFieldBoardHtml(game,fp,fbDrive,colors,fbAnim);
+    field=window._rzFieldBoardHtml(game,fp,fbDrive,colors,fbAnim,{latest:fbLatest,meta:options.fbMeta});
   } else if(fp){
     var tc=colors[poss]||'#334155', atkR=fp.side==='away';
     var lum=function(h){h=String(h).replace('#','');if(h.length!==6)return 255;return 0.299*parseInt(h.slice(0,2),16)+0.587*parseInt(h.slice(2,4),16)+0.114*parseInt(h.slice(4,6),16);};

@@ -2777,6 +2777,33 @@
   }
   // Box score lives on the filtered-game board, so it only exists when the
   // user is filtered to one NFL game (_renderNflBoard returns '' otherwise).
+  // Field-board pin metadata (2026-11-29), handed to the shared renderer
+  // as options.fbMeta: the play row's canonical player (headshot + name),
+  // and whether he STARTS this week for the viewer ('mine') or for the
+  // viewer's opponent ('opp'), with that play's fantasy points under his
+  // league's scoring. Bench players and other rosters get neither the
+  // coloured ring nor the points badge.
+  function _fbPinMeta(row) {
+    var pid = _pidFromPlayName(row || {}, _state);
+    if (!pid || pid === '0') return {};
+    var nm = _name(pid);
+    var out = { pid: pid, name: nm !== pid ? nm : String((row && row.name) || ''), pos: _pos(pid) };
+    var tags = _rosterTags(_state);
+    var own = '', mm = null;
+    (_state.matchups || []).forEach(function(m) {
+      if (own === 'mine' || !m) return;
+      if ((m.starters || []).map(String).indexOf(pid) < 0) return;
+      var rid = String(m.roster_id);
+      if (_isMyRid(rid)) { own = 'mine'; mm = m; }
+      else if (!own && tags.opp.has(rid)) { own = 'opp'; mm = m; }
+    });
+    if (own) {
+      out.own = own;
+      out.pts = parseFloat(_lineToPts((row && row.stat_line) || {}, _scoringForPid(pid, mm), out.pos).toFixed(2));
+    }
+    return out;
+  }
+
   function _boxScoreButtonHtml() {
     return '<button type="button" class="rz-boxscore-btn" data-boxscore-game="' + _esc(_filters.nfl) + '">'
       + '<span class="rz-boxscore-ico" aria-hidden="true">▦</span>Box score</button>';
@@ -3005,54 +3032,25 @@
       return '#' + to(rr) + to(gg) + to(bb);
     };
 
-    // Dark theme end zones (approved mock, 2026-11-26): a SOLID dark
-    // tint of the team's colour -- hue kept, saturation scaled to
-    // 0.62, lightness scaled to 0.82 and capped at 0.27 -- instead of
-    // the lifted colour at 35% alpha over the bands, which blended
-    // red primaries into purple-brown (KC) against the blue-grey
-    // field. Mirrors the shared renderer in app.js.
-    var ezDark = function(hex) {
-      var h = String(hex).replace('#', '');
-      if (h.length !== 6) return hex;
-      var r = parseInt(h.slice(0, 2), 16) / 255, g = parseInt(h.slice(2, 4), 16) / 255, b = parseInt(h.slice(4, 6), 16) / 255;
-      var mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2;
-      var d = mx - mn;
-      var s2 = d === 0 ? 0 : (l < 0.5 ? d / (mx + mn) : d / (2 - mx - mn));
-      var hue = 0;
-      if (d !== 0) {
-        if (mx === r) hue = ((g - b) / d) % 6;
-        else if (mx === g) hue = (b - r) / d + 2;
-        else hue = (r - g) / d + 4;
-        hue *= 60; if (hue < 0) hue += 360;
+    // End zones: each team's primary colour, solid (2026-11-29 mock),
+    // mirroring the shared renderer in app.js.
+    var ezColor = function(team) {
+      // Wash (2026-11-29): the raw primary read too loud on bright teams
+      // (PIT gold, CIN orange), so each end zone is the team colour mixed
+      // into the field's own base tone -- still clearly the team's, but it
+      // sits back with the turf instead of shouting over the board.
+      var h = String(_FB_COLORS[team] || '#334155').replace('#', '');
+      var base = dark ? [22, 39, 60] : [238, 241, 245];
+      var amt = dark ? 0.6 : 0.55;
+      if (h.length !== 6) return '#' + h;
+      var out = '#';
+      for (var ci = 0; ci < 3; ci++) {
+        var v = Math.round(parseInt(h.slice(ci * 2, ci * 2 + 2), 16) * amt + base[ci] * (1 - amt));
+        out += (v < 16 ? '0' : '') + v.toString(16);
       }
-      s2 *= 0.62;
-      l = Math.min(l * 0.82, 0.27);
-      var c = (1 - Math.abs(2 * l - 1)) * s2;
-      var x = c * (1 - Math.abs(((hue / 60) % 2) - 1));
-      var m = l - c / 2, rr = 0, gg = 0, bb = 0;
-      if (hue < 60) { rr = c; gg = x; }
-      else if (hue < 120) { rr = x; gg = c; }
-      else if (hue < 180) { gg = c; bb = x; }
-      else if (hue < 240) { gg = x; bb = c; }
-      else if (hue < 300) { rr = x; bb = c; }
-      else { rr = c; bb = x; }
-      var to = function(v) { var n2 = Math.round((v + m) * 255).toString(16); return n2.length === 1 ? '0' + n2 : n2; };
-      return '#' + to(rr) + to(gg) + to(bb);
+      return out;
     };
-    var tint = function(hex) {
-      if (dark) return ezDark(hex);
-      return hex + (lum(hex) < 66 ? '38' : '59');
-    };
-    // The mock hand-sets its end-zone colours as literals, and its
-    // GB green #1e3527 cannot be reached from this palette's grey-teal
-    // GB primary #203731 by the hue-preserving formula above (it
-    // lands at #1e2a26, barely green), so GB carries the mock's
-    // literal in dark mode. Mirrors the shared renderer in app.js.
-    var ezLiteral = { GB: '#1e3527' };
-    var ezTint = function(team, hex) {
-      if (dark && ezLiteral[team]) return ezLiteral[team];
-      return tint(hex);
-    };
+    var ezInk = function(team) { return lum(ezColor(team)) >= 150 ? ' style="color:#0f2440"' : ''; };
     // Dark theme: the possession story (trail, ball, flag) runs on the
     // lifted colour too -- a raw dark primary is invisible on the dark field.
     // No possession shade washes the field: the mock's bands stay clean.
@@ -3084,8 +3082,8 @@
           // plane's layout box untransformed, so the projected ground
           // spots land on the same % x at its 50% height.
           var span = Math.abs(x2 - x1);
-          var arcLift = Math.min(54, 20 + Math.abs(pts[k + 1] - pts[k]) * 1.2);
-          var nDots = Math.max(4, Math.min(14, Math.round(span / 1.6)));
+          var arcLift = Math.round(Math.min(62, 8 + 7 * Math.sqrt(Math.abs(pts[k + 1] - pts[k]))) * 10) / 10;
+          var nDots = Math.max(6, Math.min(24, Math.round(span / 1.05)));
           var arcNew = (fbAnim && k === n - 1) ? ' is-new' : '';
           trail += '<span class="rz-fb-arcshadow" style="left:' + ((lo + hi) / 2 - span * 0.35) + '%;width:' + (span * 0.7) + '%"></span>';
           for (var di = 1; di < nDots; di++) {
@@ -3109,14 +3107,25 @@
       });
     }
     var fd = (ltg != null) ? '<span class="rz-fb-fd" style="left:' + xOf(ltg) + '%"></span>' : '';
-    var flagX = Math.min(Math.max(ballX, 15), 85);
     var pillInk = lum(tcEff) >= 66 ? ';color:#0f2440' : '';
     var spotLabel = _fbSpotLabel(spot, away, home);
-    var flag = '<span class="rz-fb-flag" style="left:' + flagX + '%' + pillInk + '">' + spotLabel + '</span>';
+    // Spot marker (2026-11-29, Sleeper / ESPN inspired): the spot flag and
+    // last-play chip used to sit INSIDE the tilted plane, where its rotateX
+    // squashed their text to ~6px. They now live in the flat mark layer
+    // (.rz-fb-mark, stage space like the air layer): a team-colour pin
+    // standing on the ball with the offence's abbreviation, and one label
+    // under the ball carrying the last play and the spot. On the plane
+    // itself the ball gets a line of scrimmage (ESPN's blue line) next to
+    // the yellow first-down line, and the 20 / 50 / 20 yard numbers are
+    // painted on the turf instead of floating in a row under the board.
+    var tagX = Math.min(Math.max(ballX, 14), 86);
+    var pinInk = pillInk ? ' style="' + pillInk.slice(1) + '"' : '';
+    var flag = '<span class="rz-fb-flag">' + spotLabel + '</span>';
     var chipHtml = (drive && drive.chip)
-      ? '<span class="rz-fb-chip" style="left:' + flagX + '%' + pillInk + '">' + drive.chip + '</span>' : '';
-    var labels = [[20, '20'], [50, '50'], [80, '20']].map(function(p) {
-      return '<span style="left:' + xOf(p[0]) + '%">' + p[1] + '</span>';
+      ? '<span class="rz-fb-chip">' + drive.chip + '</span>' : '';
+    var los = '<span class="rz-fb-los" style="left:' + ballX + '%"></span>';
+    var labels = [[10, '10'], [20, '20'], [30, '30'], [40, '40'], [50, '50'], [60, '40'], [70, '30'], [80, '20'], [90, '10']].map(function(p) {
+      return '<span class="rz-fb-num" style="left:' + xOf(p[0]) + '%">' + p[1] + '</span>';
     }).join('');
     // Goal posts, mirroring the shared renderer (dashboard.css anchors
     // them to the projected trapezoid behind each end zone): ESPN's
@@ -3152,7 +3161,7 @@
     // TD celebration, mirroring the shared renderer: flash + pill only on
     // the arrival render; the pill alone shows statically under reduced
     // motion while the TD is the latest play. Only TD announcement.
-    var tdHtml = '';
+    var tdHtml = '', tdPill = '';
     if (drive && drive.td) {
       var tdArrival = !!(fbAnim && fbAnim.type === 'td');
       var reduced = false;
@@ -3162,21 +3171,24 @@
           + ';background:' + tcEff + '"></span>';
       }
       if (tdArrival || reduced) {
-        tdHtml += '<span class="rz-fb-td"' + (pillInk ? ' style="' + pillInk.slice(1) + '"' : '') + '>TOUCHDOWN</span>';
+        tdPill += '<span class="rz-fb-td"' + (pillInk ? ' style="' + pillInk.slice(1) + '"' : '') + '>TOUCHDOWN</span>';
       }
     }
     return '<div class="rz-fb' + (fbAnim ? ' rz-fb-anim rz-fb-anim-' + fbAnim.type : '') + '"><div class="rz-fb-persp"><div class="rz-fb-stage">'
       + posts
       + '<div class="rz-fb-slab" aria-hidden="true"></div>'
       + '<div class="rz-fb-field" style="--rz-fb-color:' + tcEff + '" role="img" aria-label="' + aria + '">'
-      + '<span class="rz-fb-ez rz-fb-ez-l" style="left:0;background:' + ezTint(away, _FB_COLORS[away] || '#334155') + '"><span>' + away + '</span></span>'
-      + '<span class="rz-fb-ez rz-fb-ez-r" style="right:0;background:' + ezTint(home, _FB_COLORS[home] || '#334155') + '"><span>' + home + '</span></span>'
-      + trail + fd + flag
+      + '<span class="rz-fb-ez rz-fb-ez-l" style="left:0;background:' + ezColor(away) + '"><span' + ezInk(away) + '>' + away + '</span></span>'
+      + '<span class="rz-fb-ez rz-fb-ez-r" style="right:0;background:' + ezColor(home) + '"><span' + ezInk(home) + '>' + home + '</span></span>'
+      + labels + trail + los + fd
       + '<span class="rz-fb-ball" style="left:' + ballX + '%' + (fbAnim ? ';--rz-fb-ball-from:' + xOf(fbAnim.fromAbs) + '%' : '') + '"></span>'
-      + chipHtml + tdHtml
-      + '</div>' + (air ? '<div class="rz-fb-air" style="--rz-fb-color:' + tcEff + '">' + air + '</div>' : '') + '</div></div>'
-      + driveRow
-      + '<div class="rz-field-scale">' + labels + '</div></div>';
+      + tdHtml
+      + '</div>' + (air ? '<div class="rz-fb-air" style="--rz-fb-color:' + tcEff + '">' + air + '</div>' : '')
+      + '<div class="rz-fb-mark" style="--rz-fb-color:' + tcEff + '" aria-hidden="true">'
+      + '<span class="rz-fb-pin" style="left:' + ballX + '%' + (fbAnim ? ';--rz-fb-ball-from:' + xOf(fbAnim.fromAbs) + '%' : '') + '"><span class="rz-fb-pin-head"' + pinInk + '>' + poss + '</span></span>'
+      + '<span class="rz-fb-tag" style="left:' + tagX + '%">' + chipHtml + flag + '</span>'
+      + tdPill + '</div></div></div>'
+      + driveRow + '</div>';
   }
 
 
@@ -3612,7 +3624,7 @@
       // The shared app.js renderer owns the board markup on the real page, so
       // the button must attach here too. Without this the button only existed
       // in the scorezone.js fallback below, which never runs when app.js loaded.
-      return window._rzRenderGameBoard(g, { id: 'rz-nfl-board', fieldBoard: true, fbLive: _animationMode === 'live', pbpPlays: (_state.pbp_by_game || {})[_filters.nfl] || [] }) + _boxScoreButtonHtml() + _stickyBarHtml(g);
+      return window._rzRenderGameBoard(g, { id: 'rz-nfl-board', fieldBoard: true, fbLive: _animationMode === 'live', pbpPlays: (_state.pbp_by_game || {})[_filters.nfl] || [], fbMeta: _fbPinMeta }) + _boxScoreButtonHtml() + _stickyBarHtml(g);
     }
     var norm = _normGameStatus(g);
     var live = norm === 'live';
