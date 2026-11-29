@@ -654,7 +654,9 @@ function wait(ms){ return new Promise(function(resolve){ realSetTimeout(resolve,
 
   mode = 'stale'; root.dataset.cacheTs = '1000'; postCount = 0; getCount = 0;
   await window.brRefreshLeague();
-  if (postCount !== 1 || getCount !== 1 || root.dataset.cacheTs !== '1000' || window.brRefreshLeague._busy || sheetTime.textContent.indexOf('Failed') !== 0) process.exit(3);
+  // A stale document is retried ONCE (the server rebuild can lag the
+  // fetch), so this phase fetches twice before failing honestly.
+  if (postCount !== 1 || getCount !== 2 || root.dataset.cacheTs !== '1000' || window.brRefreshLeague._busy || sheetTime.textContent.indexOf('Failed') !== 0) process.exit(3);
 
   mode = 'failure'; postCount = 0; getCount = 0;
   await window.brRefreshLeague();

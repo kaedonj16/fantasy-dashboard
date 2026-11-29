@@ -9,6 +9,12 @@ Pages opt in by registering window.brPageRefresh() returning a promise:
 ScoreZone (its proven _manualRefresh path) and the Weekly Hub (which
 re-invokes its existing #hubWeek week-change handler). Pages without a
 hook get no gesture and no reload fallback.
+
+The pull itself delegates to window.brRefreshLeague (doRefresh), the
+single refresh pipeline: it expires the league, then runs the hook (or
+the section tier), and settles the shared modal. The controller only
+owns the gesture and its chip; it calls the hook directly only on a
+fallback path where doRefresh never installed.
 """
 from __future__ import annotations
 

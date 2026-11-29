@@ -9,8 +9,9 @@ Targeted refresh: pages that already register a verified in-place load
 as window.brPageRefresh (Standings, Waivers, Weekly Hub, Rankings,
 ScoreZone) are refreshed through that load after the league expire,
 instead of fetching the whole page document / hard-reloading. Pages
-without a hook keep the global document path, and the silent
-auto-revalidate pass never shows the modal.
+without a hook keep the global document path. Pull-to-refresh runs
+through doRefresh itself, and the auto-revalidate pass shows the
+modal too whenever it actually runs on a stale snapshot.
 
 Second pass (everywhere applicable): every page was audited the same
 way. Pages with a real loader register it as brPageRefresh (Schedule,
@@ -83,12 +84,35 @@ def test_refresh_modal_settles_visibly_in_do_refresh():
 def test_refresh_modal_shared_surface_for_pull_to_refresh():
     src = _freshness_iife()
     assert "window.brRefreshModal = {" in src
-    # The PTR controller shows the modal at the start of a pull and
-    # settles it with the hook's promise.
+    # Pull-to-refresh runs through doRefresh itself (which owns the
+    # modal); the shared surface remains for the PTR controller's
+    # fallback direct-hook path, which shows the modal at the start of
+    # a pull and settles it with the hook's promise.
     ptr = APP_JS[APP_JS.index("/* br-ptr:start */"):APP_JS.index("/* br-ptr:end */")]
     assert "window.brRefreshModal.show()" in ptr
     assert "window.brRefreshModal.succeed()" in ptr
     assert "window.brRefreshModal.fail(" in ptr
+
+
+def test_ptr_delegates_to_do_refresh_single_pipeline():
+    ptr = APP_JS[APP_JS.index("/* br-ptr:start */"):APP_JS.index("/* br-ptr:end */")]
+    trig = ptr[ptr.index("function triggerRefresh()"):ptr.index("window.brPtrSettle")]
+    # The pull hands off to doRefresh (window.brRefreshLeague): the one
+    # pipeline that expires the league first, arms the watchdog and the
+    # modal escape, and settles the modal exactly once.
+    assert "typeof window.brRefreshLeague === 'function'" in trig
+    assert "rp = window.brRefreshLeague();" in trig
+    # On that path the controller never owns the modal and arms no 15s
+    # hide timer: its only timer is the 120s chip-only safety net.
+    pipeline = trig[:trig.index("// Fallback")]
+    assert "modalOwned = false;" in pipeline
+    assert "CHIP_SAFETY_MS" in pipeline
+    assert "setTimeout(finishRefresh, MAX_WAIT_MS)" not in pipeline
+    assert "window.brRefreshModal" not in pipeline
+    # The direct-hook invocation survives only in the fallback, below
+    # the pipeline branch's return.
+    assert trig.index("window.brRefreshLeague();") < trig.index("ptrHook()()")
+    assert "var CHIP_SAFETY_MS = 120000;" in ptr
 
 
 def test_refresh_modal_css_uses_site_tokens():
@@ -100,14 +124,20 @@ def test_refresh_modal_css_uses_site_tokens():
     assert "var(--spinner)" in card
 
 
-def test_auto_revalidate_never_shows_the_modal():
+def test_auto_revalidate_shows_and_settles_the_modal():
     src = _freshness_iife()
     auto = src[src.index("async function autoRevalidate()"):src.index("window.brMaybeAutoRevalidate")]
-    assert "showRefreshOverlay" not in auto
+    # A pass that actually runs (stale snapshot) shows the modal at its
+    # start, without the loading escape (its Cancel would abort a run
+    # the user did not start), through the overlay directly rather than
+    # the brRefreshModal surface.
+    assert "showRefreshOverlay(true, { skipEscape: true })" in auto
     assert "brRefreshModal" not in auto
-    # The one exception is a USER PRESS during the silent run: the press
-    # opens the modal (doRefresh _busy branch) and this pass only
-    # settles it, gated on that press's _tapFeedback flag.
+    # The show happens before the expire/fetch work begins.
+    assert auto.index("showRefreshOverlay(true") < auto.index("await expireLeague")
+    # And EVERY run settles the modal it showed (success card, failure
+    # card, or a plain hide for a navigated-away run), not only runs a
+    # user press landed on; the _tapFeedback label restoration stays.
     assert "settleTapRefreshModal(tapOutcome)" in auto
     assert "doRefresh._tapFeedback" in auto
 
@@ -163,6 +193,9 @@ def test_ptr_falls_back_to_section_refresh():
     ptr = APP_JS[APP_JS.index("/* br-ptr:start */"):APP_JS.index("/* br-ptr:end */")]
     assert "function ptrHook()" in ptr
     assert "window.brSectionRefreshEligible()" in ptr
+    # The section refresh is the gesture's eligibility fallback (and the
+    # direct-hook fallback's target); on the normal path doRefresh's
+    # ladder runs it after the league expire.
     assert "ptrHook()()" in ptr
 
 
@@ -551,7 +584,7 @@ function wait(ms){ return new Promise(function(resolve){ realSetTimeout(resolve,
 # the legacy #refreshBtn, the Portfolio page handler and its per-card
 # Retry buttons, and ScoreZone's timer refresh button. Each press must
 # show the loading modal as its first visible effect, including a press
-# that lands while a silent auto-revalidate is already running.
+# that lands while a background auto-revalidate is already running.
 
 def test_busy_press_during_silent_run_shows_the_modal():
     body = _do_refresh()
@@ -656,15 +689,16 @@ window.brFetchWithTimeout = function(url, opts){
 """ + src + r"""
 function wait(ms){ return new Promise(function(resolve){ realSetTimeout(resolve, ms); }); }
 (async function(){
-  // Start the SILENT auto-revalidate (stale snapshot): it must not
-  // show the modal on its own.
+  // Start the auto-revalidate (stale snapshot): a pass that actually
+  // runs shows the modal on its own, from the start.
   var autoP = window.brMaybeAutoRevalidate();
   if (!window.brRefreshLeague._busy) process.exit(2);
-  if (elements['brRefreshOverlay']) process.exit(3);
+  var shownByRun = elements['brRefreshOverlay'];
+  if (!shownByRun || shownByRun.style.display !== 'flex') process.exit(3);
   // Simulate the Refresh Data press: every Refresh Data control (More
   // sheet row, freshness chip, settings action, #refreshBtn) invokes
-  // exactly this function. The modal must be visible SYNCHRONOUSLY,
-  // before the in-flight run settles, and no second run may start.
+  // exactly this function. The modal stays visible, and no second run
+  // may start.
   window.brRefreshLeague();
   var overlay = elements['brRefreshOverlay'];
   if (!overlay || overlay.style.display !== 'flex') process.exit(4);
@@ -886,3 +920,267 @@ def test_ptr_controller_exposes_settle_and_guards_multi_touch():
     assert ".br-refresh-modal-overlay, #brRefreshOverlay" in ptr
     # A pull run only settles the modal while it still owns it.
     assert "modalOwned" in ptr
+
+
+# ── Stale-document retry in fetchFreshDocument ──────────────────────────────
+def test_fetch_fresh_document_retries_a_stale_document_once():
+    src = _freshness_iife()
+    fetch = src[src.index("function fetchFreshDocument"):src.index("// Stuck-run watchdog")]
+    # Only the stale-document error retries, exactly once, after a
+    # short wait, and the wait respects the run's abort signal.
+    assert "err.message !== 'stale refreshed document'" in fetch
+    assert "signal.aborted" in fetch
+    assert "1250" in fetch
+    assert fetch.count("attempt()") >= 2
+
+
+def _stale_retry_harness(second_doc_fresh: bool) -> str:
+    src = _freshness_iife()
+    return r"""
+var window = globalThis;
+var location = { href: 'http://x/sleeper/2026/abc/dashboard', pathname: '/sleeper/2026/abc/dashboard', reload: function(){} };
+window.location = location;
+var navigator = { serviceWorker: null };
+var postCount = 0, docFetches = 0;
+var root = { dataset: { cacheTs: '1000' }, querySelectorAll: function(){ return []; } };
+var sheetTime = { textContent: '', classList: { toggle: function(){} } };
+var button = { disabled: false, _brWired: false, setAttribute: function(){}, removeAttribute: function(){}, addEventListener: function(){} };
+var elements = { 'page-root': root, 'brSheetRefreshTime': sheetTime, 'brSheetRefresh': button };
+var DOMParser = function(){};
+DOMParser.prototype.parseFromString = function(html){
+  var ts = html.indexOf('ts2000') !== -1 ? '2000' : '1000';
+  return { getElementById: function(){ return { dataset: { cacheTs: ts } }; } };
+};
+var document = {
+  visibilityState: 'visible',
+  getElementById: function(id){ return elements[id] || null; },
+  querySelector: function(){ return null; },
+  addEventListener: function(){},
+  createElement: function(){ return { style: {}, setAttribute: function(){}, innerHTML: '' }; },
+  body: { appendChild: function(el){ elements[el.id] = el; } }
+};
+window.matchMedia = function(){ return { matches: true }; };
+var setInterval = function(){ return 0; };
+var realSetTimeout = globalThis.setTimeout;
+window.brFetchWithTimeout = function(url, opts){
+  if (url === '/api/refresh-league') { postCount++; return Promise.resolve({ ok: true, status: 200 }); }
+  docFetches++;
+  var fresh = docFetches >= 2 && SECOND_FRESH;
+  return Promise.resolve({ ok: true, status: 200, text: function(){ return Promise.resolve(fresh ? '<html>ts2000</html>' : '<html>ts1000</html>'); } });
+};
+var sectionCalls = 0;
+window.brSwapChangedSections = function(html){
+  sectionCalls++;
+  root.dataset.cacheTs = '2000';
+  return { swapped: 1, skipped: 0 };
+};
+window.brSwapPageRoot = function(){ return true; };
+""".replace("SECOND_FRESH", "true" if second_doc_fresh else "false") + src + r"""
+function wait(ms){ return new Promise(function(resolve){ realSetTimeout(resolve, ms); }); }
+(async function(){
+  await window.brRefreshLeague();
+  if (postCount !== 1) process.exit(2);
+  if (window.brRefreshLeague._busy) process.exit(3);
+  var overlay = elements['brRefreshOverlay'];
+  if (!overlay) process.exit(4);
+  if (SECOND_FRESH_JS) {
+    // The first document came back stale (the server rebuild lagged
+    // the fetch); the single retry landed the fresh one and the run
+    // succeeded instead of landing on the failure card.
+    if (docFetches !== 2) process.exit(5);
+    if (sectionCalls !== 1) process.exit(6);
+    if (overlay.style.display !== 'flex') process.exit(7);
+    await wait(1100);
+    if (overlay.style.display !== 'none') process.exit(8);
+  } else {
+    // Both documents stale: the retry happens ONCE, then the run
+    // fails honestly (failure card stays up, busy cleared).
+    if (docFetches !== 2) process.exit(5);
+    if (sectionCalls !== 0) process.exit(6);
+    if (overlay.style.display !== 'flex') process.exit(7);
+  }
+  process.exit(0);
+})().catch(function(e){ console.error(e); process.exit(9); });
+""".replace("SECOND_FRESH_JS", "true" if second_doc_fresh else "false")
+
+
+@pytest.mark.skipif(os.environ.get("SKIP_NODE") == "1", reason="node skipped")
+def test_stale_document_is_retried_once_then_succeeds_node():
+    if shutil.which("node") is None:
+        pytest.skip("Node.js not available")
+    with tempfile.TemporaryDirectory() as td:
+        fp = os.path.join(td, "refresh_stale_retry.js")
+        with open(fp, "w", encoding="utf-8") as fh:
+            fh.write(_stale_retry_harness(second_doc_fresh=True))
+        res = subprocess.run(["node", fp], capture_output=True, text=True, timeout=8)
+    assert res.returncode == 0, res.stderr or res.stdout
+
+
+@pytest.mark.skipif(os.environ.get("SKIP_NODE") == "1", reason="node skipped")
+def test_stale_document_retry_gives_up_after_one_retry_node():
+    if shutil.which("node") is None:
+        pytest.skip("Node.js not available")
+    with tempfile.TemporaryDirectory() as td:
+        fp = os.path.join(td, "refresh_stale_giveup.js")
+        with open(fp, "w", encoding="utf-8") as fh:
+            fh.write(_stale_retry_harness(second_doc_fresh=False))
+        res = subprocess.run(["node", fp], capture_output=True, text=True, timeout=8)
+    assert res.returncode == 0, res.stderr or res.stdout
+
+
+@pytest.mark.skipif(os.environ.get("SKIP_NODE") == "1", reason="node skipped")
+def test_stale_retry_wait_respects_the_abort_signal_node():
+    if shutil.which("node") is None:
+        pytest.skip("Node.js not available")
+    src = _freshness_iife()
+    fetch = src[src.index("function extractFreshDocument"):src.index("// Stuck-run watchdog")]
+    harness = r"""
+var window = globalThis;
+var location = { href: 'http://x/sleeper/2026/abc/dashboard', pathname: '/sleeper/2026/abc/dashboard' };
+window.location = location;
+var docFetches = 0;
+var DOMParser = function(){};
+DOMParser.prototype.parseFromString = function(){
+  return { getElementById: function(){ return { dataset: { cacheTs: '1000' } }; } };
+};
+window.brFetchWithTimeout = function(url, opts){
+  docFetches++;
+  return Promise.resolve({ ok: true, status: 200, text: function(){ return Promise.resolve('<html>stale</html>'); } });
+};
+""" + fetch + r"""
+(async function(){
+  var ctl = new AbortController();
+  var settled = null;
+  var p = fetchFreshDocument(1000, ctl.signal, location.href).then(
+    function(){ settled = 'resolved'; },
+    function(e){ settled = e && e.name; });
+  // Abort during the retry wait: the run must reject as an abort and
+  // must NOT fire the retry fetch.
+  setTimeout(function(){ ctl.abort(); }, 50);
+  await p;
+  if (settled !== 'AbortError') process.exit(2);
+  if (docFetches !== 1) process.exit(3);
+  process.exit(0);
+})().catch(function(e){ console.error(e); process.exit(4); });
+"""
+    with tempfile.TemporaryDirectory() as td:
+        fp = os.path.join(td, "refresh_stale_abort.js")
+        with open(fp, "w", encoding="utf-8") as fh:
+            fh.write(harness)
+        res = subprocess.run(["node", fp], capture_output=True, text=True, timeout=8)
+    assert res.returncode == 0, res.stderr or res.stdout
+
+
+# ── Auto-revalidate modal (2026-11-29: background refresh is visible) ───────
+def _auto_modal_harness(mode: str) -> str:
+    src = _freshness_iife()
+    act = {
+        "success": "resolveExpire({ ok: true, status: 200 });",
+        "fail": "rejectExpire(new Error('expire failed'));",
+        "nav": (
+            "location.href = 'http://x/sleeper/2026/abc/standings';\n"
+            "  resolveExpire({ ok: true, status: 200 });"
+        ),
+    }[mode]
+    after = {
+        # Success: brief success card, then auto-dismiss.
+        "success": """
+  if (!overlay || overlay.style.display !== 'flex') process.exit(6);
+  await wait(1100);
+  if (overlay.style.display !== 'none') process.exit(7);
+""",
+        # Failure: the failure card stays up (Try again / Dismiss).
+        "fail": """
+  if (!overlay || overlay.style.display !== 'flex') process.exit(6);
+""",
+        # Navigated away mid-run: no outcome, the modal just closes.
+        "nav": """
+  if (!overlay || overlay.style.display !== 'none') process.exit(6);
+""",
+    }[mode]
+    return r"""
+var window = globalThis;
+var location = { href: 'http://x/sleeper/2026/abc/dashboard', pathname: '/sleeper/2026/abc/dashboard', reload: function(){} };
+window.location = location;
+var navigator = { serviceWorker: null };
+var postCount = 0;
+var resolveExpire = null, rejectExpire = null;
+var root = { dataset: { cacheTs: '1000' }, querySelectorAll: function(){ return []; } };
+var sheetTime = { textContent: '', classList: { toggle: function(){} } };
+var button = { disabled: false, _brWired: false, setAttribute: function(){}, removeAttribute: function(){}, addEventListener: function(){} };
+var elements = { 'page-root': root, 'brSheetRefreshTime': sheetTime, 'brSheetRefresh': button };
+var DOMParser = function(){};
+DOMParser.prototype.parseFromString = function(){
+  return { getElementById: function(){ return { dataset: { cacheTs: '2000' } }; } };
+};
+var document = {
+  visibilityState: 'visible',
+  getElementById: function(id){ return elements[id] || null; },
+  querySelector: function(){ return null; },
+  addEventListener: function(){},
+  createElement: function(){ return { style: {}, setAttribute: function(){}, innerHTML: '' }; },
+  body: { appendChild: function(el){ elements[el.id] = el; } }
+};
+window.matchMedia = function(){ return { matches: true }; };
+var setInterval = function(){ return 0; };
+var realSetTimeout = globalThis.setTimeout;
+window.brFetchWithTimeout = function(url, opts){
+  if (url === '/api/refresh-league') {
+    postCount++;
+    return new Promise(function(res, rej){ resolveExpire = res; rejectExpire = rej; });
+  }
+  return Promise.resolve({ ok: true, status: 200, text: function(){ return Promise.resolve('<html>fresh</html>'); } });
+};
+""" + src + r"""
+function wait(ms){ return new Promise(function(resolve){ realSetTimeout(resolve, ms); }); }
+(async function(){
+  // Eligible stale landing, NO user press: the pass itself shows the
+  // modal at its start and keeps it up while the expire is in flight.
+  var autoP = window.brMaybeAutoRevalidate();
+  if (!window.brRefreshLeague._busy) process.exit(2);
+  var overlay = elements['brRefreshOverlay'];
+  if (!overlay || overlay.style.display !== 'flex') process.exit(3);
+  if (postCount !== 1) process.exit(4);
+  """ + act + r"""
+  await autoP;
+  if (window.brRefreshLeague._busy) process.exit(5);
+  """ + after + r"""
+  process.exit(0);
+})().catch(function(e){ console.error(e); process.exit(8); });
+"""
+
+
+@pytest.mark.skipif(os.environ.get("SKIP_NODE") == "1", reason="node skipped")
+def test_auto_revalidate_modal_success_settles_with_success_card_node():
+    if shutil.which("node") is None:
+        pytest.skip("Node.js not available")
+    with tempfile.TemporaryDirectory() as td:
+        fp = os.path.join(td, "auto_modal_success.js")
+        with open(fp, "w", encoding="utf-8") as fh:
+            fh.write(_auto_modal_harness("success"))
+        res = subprocess.run(["node", fp], capture_output=True, text=True, timeout=8)
+    assert res.returncode == 0, res.stderr or res.stdout
+
+
+@pytest.mark.skipif(os.environ.get("SKIP_NODE") == "1", reason="node skipped")
+def test_auto_revalidate_modal_failure_keeps_failure_card_node():
+    if shutil.which("node") is None:
+        pytest.skip("Node.js not available")
+    with tempfile.TemporaryDirectory() as td:
+        fp = os.path.join(td, "auto_modal_fail.js")
+        with open(fp, "w", encoding="utf-8") as fh:
+            fh.write(_auto_modal_harness("fail"))
+        res = subprocess.run(["node", fp], capture_output=True, text=True, timeout=8)
+    assert res.returncode == 0, res.stderr or res.stdout
+
+
+@pytest.mark.skipif(os.environ.get("SKIP_NODE") == "1", reason="node skipped")
+def test_auto_revalidate_modal_navigated_away_just_hides_node():
+    if shutil.which("node") is None:
+        pytest.skip("Node.js not available")
+    with tempfile.TemporaryDirectory() as td:
+        fp = os.path.join(td, "auto_modal_nav.js")
+        with open(fp, "w", encoding="utf-8") as fh:
+            fh.write(_auto_modal_harness("nav"))
+        res = subprocess.run(["node", fp], capture_output=True, text=True, timeout=8)
+    assert res.returncode == 0, res.stderr or res.stdout

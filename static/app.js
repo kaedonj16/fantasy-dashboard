@@ -5184,11 +5184,16 @@ function showLoginGate(target, opts) {
   }
 
   // ── Refresh modal ─────────────────────────────────────────────────────
-  // The user-initiated refresh popup: a centered card over a navy scrim,
-  // shown the instant a refresh starts. States: refreshing (spinner),
-  // success (check, brief, auto-dismiss) and failure (Couldn't refresh,
-  // with Try again / Dismiss, so a failed refresh never just vanishes).
-  // Background auto-revalidate never touches this: it stays silent.
+  // The refresh popup: a centered card over a navy scrim, shown the
+  // instant a refresh starts. States: refreshing (spinner), success
+  // (check, brief, auto-dismiss) and failure (Couldn't refresh, with
+  // Try again / Dismiss, so a failed refresh never just vanishes).
+  // Every refresh that actually runs shows it: user-initiated runs
+  // (Refresh Data, pull-to-refresh) AND the background auto-revalidate
+  // when it fires on a stale snapshot (Kaedon, 2026-11-29: loading into
+  // the app during a background refresh must show the modal until it
+  // finishes). The background run shows it without the loading escape:
+  // its Cancel would abort a run the user did not start.
   var refreshModalHideTimer = null;
   var refreshModalRetry = null;
 
@@ -5323,11 +5328,11 @@ function showLoginGate(target, opts) {
     setRefreshModalState('failure', { rateLimit: !!rateLimit });
   }
 
-  // Settle the modal a user press opened over an already-running silent
-  // auto-revalidate (the doRefresh _busy branch): success gets the brief
-  // up-to-date card, failure gets the failure card (Try again starts a
-  // real manual run), and no outcome (the run was superseded or the
-  // user navigated away mid-run) just closes it.
+  // Settle the refresh modal for an auto-revalidate run (and for a user
+  // press that landed on one, the doRefresh _busy branch): success gets
+  // the brief up-to-date card, failure gets the failure card (Try again
+  // starts a real manual run), and no outcome (the run was superseded
+  // or the user navigated away mid-run) just closes it.
   function settleTapRefreshModal(outcome) {
     if (outcome === 'success') showRefreshSuccess(false);
     else if (outcome === 'fail') showRefreshFailure(false, function () { doRefresh(); });
@@ -5517,21 +5522,52 @@ function showLoginGate(target, opts) {
     // is how a background refresh used to throw them back to the page
     // they first landed on.
     var target = url || location.href;
-    var opts = {
-      cache: 'reload', signal: signal,
-      credentials: 'same-origin',
-      headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache', 'X-BR-Refresh': '1' }
-    };
-    var request = typeof window.brFetchWithTimeout === 'function'
-      ? window.brFetchWithTimeout(target, opts, 60000)
-      : fetch(target, opts);
-    return request.then(function (res) {
-      if (!res.ok) throw new Error('page ' + res.status);
-      return res.text();
-    }).then(function (html) { return extractFreshDocument(html, beforeTs); });
+    function attempt() {
+      var opts = {
+        cache: 'reload', signal: signal,
+        credentials: 'same-origin',
+        headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache', 'X-BR-Refresh': '1' }
+      };
+      var request = typeof window.brFetchWithTimeout === 'function'
+        ? window.brFetchWithTimeout(target, opts, 60000)
+        : fetch(target, opts);
+      return request.then(function (res) {
+        if (!res.ok) throw new Error('page ' + res.status);
+        return res.text();
+      }).then(function (html) { return extractFreshDocument(html, beforeTs); });
+    }
+    // Stale-document retry: the league expire above starts a server
+    // rebuild that can lag the document fetch, so the first fetch can
+    // legitimately come back with the pre-refresh cache timestamp.
+    // Treating that as a hard failure landed the refresh modal on its
+    // failure card for a refresh that was actually working. Wait
+    // briefly and refetch ONCE with the same beforeTs; a second stale
+    // answer (or any other error) still fails the run. The wait
+    // respects the run's abort signal: a cancelled run never retries.
+    return attempt().catch(function (err) {
+      if (!err || err.message !== 'stale refreshed document') throw err;
+      if (signal && signal.aborted) throw err;
+      return new Promise(function (resolve, reject) {
+        var timer = setTimeout(function () {
+          if (signal && typeof signal.removeEventListener === 'function') {
+            signal.removeEventListener('abort', onAbort);
+          }
+          resolve();
+        }, 1250);
+        function onAbort() {
+          clearTimeout(timer);
+          var abortErr = new Error('refresh cancelled');
+          abortErr.name = 'AbortError';
+          reject(abortErr);
+        }
+        if (signal && typeof signal.addEventListener === 'function') {
+          signal.addEventListener('abort', onAbort, { once: true });
+        }
+      }).then(function () { return attempt(); });
+    });
   }
 
-  // Stuck-run watchdog: a refresh run (manual or silent auto-revalidate)
+  // Stuck-run watchdog: a refresh run (manual or auto-revalidate)
   // whose promise never settles would otherwise hold _busy forever and
   // leave the Refresh Data button dead until a reload. Arm one timer per
   // run; if the SAME run is still busy when it fires, recover through
@@ -5581,18 +5617,19 @@ function showLoginGate(target, opts) {
   async function doRefresh() {
     if (doRefresh._busy) {
       // A tap while a run is in flight must visibly register instead of
-      // vanishing. A manual run already shows the overlay; a silent
-      // auto-revalidate shows nothing, so surface its in-progress state
-      // on the label/chip and let that run's completion restore them.
+      // vanishing. Both run kinds already show the overlay (a manual
+      // run with its escape, an auto-revalidate run without), so the
+      // press just surfaces the in-progress state on the label/chip and
+      // lets that run's completion restore them and settle the modal.
       // Never start a second run and never cancel the in-flight one.
       if (!doRefresh._manual) {
         doRefresh._tapFeedback = true;
         setRefreshingLabel();
-        // The press must see the loading modal too: show it for the
-        // in-flight silent run, whose settle path (see autoRevalidate)
-        // closes it with the success/failure card via _tapFeedback.
-        // skipEscape: the silent run keeps its own watchdog, and the
-        // escape's Cancel would abort a run the user did not start.
+        // Keep the modal up for the in-flight auto-revalidate run,
+        // whose settle path (see autoRevalidate) closes it with the
+        // success/failure card.
+        // skipEscape: the background run keeps its own watchdog, and
+        // the escape's Cancel would abort a run the user did not start.
         showRefreshOverlay(true, { skipEscape: true });
       }
       return;
@@ -5727,9 +5764,12 @@ function showLoginGate(target, opts) {
   window.brRefreshLeague = doRefresh;
   window.brCancelRefresh = cancelRefresh;
   // Shared modal surface for the other user-initiated refresh entry
-  // point, pull-to-refresh: its controller shows the same modal at the
-  // start of a pull refresh and settles it with the hook's promise.
-  // Background auto-revalidate deliberately does NOT use this.
+  // points (per-card Retry, the ScoreZone timer button, and the
+  // pull-to-refresh controller's fallback path): they show the same
+  // modal at the start of a refresh and settle it with their promise.
+  // Pull-to-refresh normally runs through doRefresh itself, above, and
+  // the background auto-revalidate shows the same overlay directly
+  // through showRefreshOverlay (not this surface).
   window.brRefreshModal = {
     show: function () { showRefreshOverlay(true, { skipEscape: true }); },
     succeed: function () { showRefreshSuccess(false); },
@@ -5805,17 +5845,21 @@ function showLoginGate(target, opts) {
 
   // ── Auto-revalidate on navigation (stale-while-revalidate) ──────────────────
   // When you land on a league page, it paints instantly from the cached snapshot
-  // (the 12h server context) and then silently rebuilds from source and swaps the
-  // fresh content in place -- no full-screen overlay, no reload, no manual
-  // "Refresh data" tap. This mirrors what the live surfaces (ScoreZone) and the
-  // portfolio cards already do for themselves; it fills the gap for the plain
+  // (the 12h server context) and then rebuilds from source and swaps the
+  // fresh content in place -- no reload, no manual "Refresh data" tap.
+  // This mirrors what the live surfaces (ScoreZone) and the portfolio
+  // cards already do for themselves; it fills the gap for the plain
   // server-rendered league pages (standings, teams, weekly, dashboard, ...).
   //
   // Cost is bounded: it only fires when the served snapshot is older than
   // AUTO_REVALIDATE_MS, it reuses the same per-league context cache key (so
   // hopping between pages of one league rebuilds at most once per window), and
-  // the server rate-limits /api/refresh-league. It is deliberately silent on
-  // failure -- the cached page stays, and the next eligible navigation retries.
+  // the server rate-limits /api/refresh-league. When a pass actually runs
+  // it is NOT silent (Kaedon, 2026-11-29): it shows the refresh modal
+  // until it settles, so loading into the app on stale data reads as a
+  // refresh in progress, not a frozen old page. On failure the cached
+  // page stays and the modal's failure card offers a manual retry; the
+  // next eligible navigation retries the pass itself.
   var AUTO_REVALIDATE_MS = 60 * 1000;
 
   function autoRevalidateEligible() {
@@ -5869,8 +5913,15 @@ function showLoginGate(target, opts) {
     // swap is the "app sent me back to the dashboard" bounce. The expire
     // still warms the league cache, so the pass is not wasted.
     var startHref = location.href;
-    // Outcome for a user press that upgraded this silent run to the
-    // modal (the doRefresh _busy branch): null until the run actually
+    // This pass actually running is a real refresh of stale data, so it
+    // shows the loading modal from the start and keeps it up until the
+    // pass settles (Kaedon, 2026-11-29). skipEscape, exactly like the
+    // doRefresh _busy tap-upgrade: the escape's Cancel would abort a
+    // run the user did not start. Only this run shows it: eligibility
+    // already gated on _busy, so no second run can be in flight, and a
+    // user press during the run re-shows the same overlay idempotently.
+    showRefreshOverlay(true, { skipEscape: true });
+    // Outcome for this run's modal settle: null until the run actually
     // completes its work, so a superseded/navigated-away run just
     // closes the modal instead of claiming a success it did not earn.
     var tapOutcome = null;
@@ -5882,15 +5933,15 @@ function showLoginGate(target, opts) {
       if (runId !== doRefresh._run) return;
       if (location.href !== startHref) return;
       // Swap in place when the page allows it; otherwise leave the cache warmed
-      // so the next load is fresh. A silent pass must never yank the page out
+      // so the next load is fresh. A background pass must never yank the page out
       // from under the reader with a full reload the way an explicit Refresh may.
       if (!autoSwapBlocked() && canSwapInPlace() && window.brSwapPageRoot(fresh.html)) {
         updateLabels();
       }
       tapOutcome = 'success';
     } catch (e) {
-      // Silent: keep the cached paint. The freshness pill still shows its age
-      // and the manual Refresh remains available.
+      // Keep the cached paint; the modal's failure card (settled below)
+      // says the refresh failed and offers a manual retry.
       tapOutcome = 'fail';
     } finally {
       if (runId === doRefresh._run) {
@@ -5898,17 +5949,20 @@ function showLoginGate(target, opts) {
         doRefresh._manual = false;
         clearRefreshWatchdog(runId);
         if (doRefresh._controller === controller) doRefresh._controller = null;
-        // A manual tap during this silent run upgraded the label/chip to
-        // the refreshing state; if the run did not swap (so nothing else
+        // A manual tap during this run upgraded the label/chip to the
+        // refreshing state; if the run did not swap (so nothing else
         // restored them), put the real freshness labels back.
         if (doRefresh._tapFeedback) {
           doRefresh._tapFeedback = false;
           updateLabels();
-          // The tap also opened the loading modal over this run (see
-          // the doRefresh _busy branch): settle it with this run's
-          // outcome instead of leaving it up past the run's end.
-          settleTapRefreshModal(tapOutcome);
         }
+        // Every auto-revalidate run settles the modal it showed:
+        // success (swapped, or cache warmed without a swap) gets the
+        // brief up-to-date card, failure gets the failure card, and a
+        // run that ended with no outcome (navigated away mid-run) just
+        // closes it. A superseded run (runId no longer current) never
+        // reaches here: the run that replaced it owns the modal now.
+        settleTapRefreshModal(tapOutcome);
       }
     }
   }
@@ -23715,6 +23769,21 @@ if (typeof window !== 'undefined') {
 // eligible on this page. Pages with neither get NO gesture and NO reload
 // fallback. The body's overscroll-behavior-y: contain stays, so Android's
 // native pull-to-refresh cannot double-fire underneath this one.
+//
+// The pull itself runs through doRefresh (window.brRefreshLeague), the
+// single refresh pipeline the Refresh Data button uses: it expires the
+// league first, then runs the page hook / section tier, arms the 90s
+// stuck-run watchdog, shows the loading modal WITH its Cancel/Try-again
+// escape, and settles that modal exactly once. This controller only owns
+// the gesture and its chip: it pins the chip while doRefresh's promise
+// is in flight and retracts it when the promise settles (the modal's own
+// hide path also settles the chip early via brPtrSettle). Calling the
+// page hook directly from here, as this controller used to, skipped the
+// league expire (the pull reloaded still-cached data), showed the modal
+// with no escape, and hid it on a 15s timer while hooks that poll for
+// 20-30s were still running, so pulls regularly "did nothing" or never
+// visibly finished. The direct-hook path below survives only as a
+// fallback for a page where doRefresh somehow never installed.
 (function () {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
   if (window.__brPtrInstalled) return;
@@ -23726,7 +23795,14 @@ if (typeof window !== 'undefined') {
   var MAX_VISUAL = 76;     // indicator travel cap, px (lands on the pin spot)
   var HIDDEN_Y = -64;      // translateY that parks the chip off-screen
   var PIN_Y = 12;          // translateY while a refresh is running
-  var MAX_WAIT_MS = 15000; // the indicator can never strand on a hung hook
+  var MAX_WAIT_MS = 15000; // fallback path only: cap a hung direct hook
+  // doRefresh path only: a chip-only safety net far above doRefresh's
+  // own 90s watchdog. doRefresh's promise always settles (its watchdog
+  // cancels a stuck run through cancelRefresh, whose modal hide also
+  // settles this chip via brPtrSettle), so this timer should never
+  // fire; if it somehow does, it retracts ONLY the chip and never
+  // touches the modal doRefresh owns.
+  var CHIP_SAFETY_MS = 120000;
 
   // The refresh this pull runs: the page's own hook when it registered
   // one, otherwise the shared targeted section refresh when eligible.
@@ -23957,6 +24033,9 @@ if (typeof window !== 'undefined') {
     // Only settle it when this run still owns it: when a concurrent
     // Refresh Data run settled the modal first, brPtrSettle dropped the
     // ownership, and re-settling here would flash a second card.
+    // This settle belongs to the FALLBACK direct-hook path only: on the
+    // doRefresh path modalOwned is always false (doRefresh owns and
+    // settles the modal), so finishRefresh there only retracts the chip.
     if (modalOwned && window.brRefreshModal) {
       modalOwned = false;
       if (ok === true) window.brRefreshModal.succeed();
@@ -23974,8 +24053,33 @@ if (typeof window !== 'undefined') {
     el.classList.add('br-ptr-visible', 'br-ptr-refreshing');
     el.classList.remove('br-ptr-armed');
     setY(PIN_Y);
-    // A pull is a user-initiated refresh: show the refresh modal at the
-    // start, the same as the Refresh Data button does.
+    // Single pipeline: hand the pull to doRefresh (the Refresh Data
+    // button's own run). It expires the league, runs this page's hook
+    // (or the section/document ladder), shows the modal with its escape
+    // armed, and settles the modal exactly once, so this controller
+    // must NOT show or settle the modal itself: modalOwned stays false
+    // and finishRefresh() only retracts the chip when doRefresh's
+    // promise settles. When a silent auto-revalidate is already in
+    // flight, doRefresh returns immediately and upgrades THAT run's
+    // modal via _tapFeedback; the chip simply retracts and the
+    // in-flight run settles the modal. No timer on this path may hide
+    // the modal mid-run (the old 15s silent hide did exactly that while
+    // 20-30s hooks were still polling); the chip-only safety timer sits
+    // far above doRefresh's 90s watchdog and never touches the modal.
+    if (typeof window.brRefreshLeague === 'function') {
+      modalOwned = false;
+      finishTimer = setTimeout(function () { finishRefresh(); }, CHIP_SAFETY_MS);
+      var rp;
+      try { rp = window.brRefreshLeague(); } catch (err) { finishRefresh(); return; }
+      if (rp && typeof rp.then === 'function') {
+        rp.then(function () { finishRefresh(); }, function () { finishRefresh(); });
+      } else finishRefresh();
+      return;
+    }
+    // Fallback (doRefresh never installed on this page): run the hook
+    // directly, as before. Show the shared modal at the start and
+    // settle it from the hook's promise; the wait cap settles it as a
+    // hide rather than stranding it.
     modalOwned = !!window.brRefreshModal;
     if (window.brRefreshModal) window.brRefreshModal.show();
     finishTimer = setTimeout(finishRefresh, MAX_WAIT_MS);

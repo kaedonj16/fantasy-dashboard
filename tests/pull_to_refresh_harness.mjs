@@ -2,8 +2,13 @@
 // Extracts the REAL controller block (delimited by /* br-ptr:start */ and
 // /* br-ptr:end */) and drives it with fake DOM/touch events: no hook = no
 // gesture, below threshold = no refresh, above threshold at the top = the
-// hook fires exactly once, scrolled down / modal open / inner-scroller
+// refresh fires exactly once, scrolled down / modal open / inner-scroller
 // target = no gesture, and no re-entry while a refresh is in flight.
+// The refresh itself is delegated to window.brRefreshLeague (doRefresh);
+// the harness stub for it runs the page hook / section fallback with the
+// same precedence doRefresh uses, and dedicated cases prove the pull
+// never calls the hook directly, never touches the modal on that path,
+// and arms no 15s hide timer there.
 //
 // Run: node tests/pull_to_refresh_harness.mjs   (exit 0 = pass)
 
@@ -56,7 +61,8 @@ class El {
   }
 }
 
-function makeWorld() {
+function makeWorld(opts) {
+  opts = opts || {};
   const listeners = {};
   const doc = {
     body: new El('body'),
@@ -72,8 +78,31 @@ function makeWorld() {
     brPageRefresh: undefined,
     getComputedStyle: (node) => ({ overflowX: node._overflowX || '' }),
   };
+  // The pull now delegates to doRefresh (window.brRefreshLeague), the
+  // single refresh pipeline. The harness stub stands in for it with the
+  // same internal precedence doRefresh uses (the page's own hook first,
+  // else the eligible section refresh) and returns its promise, so the
+  // cases below still observe the page hook firing exactly once. Worlds
+  // that need the raw controller (opts.noPipeline) or a custom pipeline
+  // (opts.pipeline) opt out of the stub.
+  if (!opts.noPipeline) {
+    win.brRefreshLeague = opts.pipeline || function () {
+      if (typeof win.brPageRefresh === 'function') return win.brPageRefresh();
+      if (typeof win.brSectionRefresh === 'function'
+          && typeof win.brSectionRefreshEligible === 'function'
+          && win.brSectionRefreshEligible()) return win.brSectionRefresh();
+      return Promise.resolve();
+    };
+  }
+  // Fake timers everywhere: the controller's only timers are its
+  // finish/chip-safety timers, and a real 120s chip-safety timer would
+  // keep this process alive long after the checks finish.
+  let timerSeq = 0;
+  const timers = new Map();
+  const fakeSetTimeout = (fn, ms) => { const id = ++timerSeq; timers.set(id, { fn, ms }); return id; };
+  const fakeClearTimeout = (id) => { timers.delete(id); };
   const run = new Function('window', 'document', 'setTimeout', 'clearTimeout', BLOCK);
-  run(win, doc, setTimeout, clearTimeout);
+  run(win, doc, fakeSetTimeout, fakeClearTimeout);
   const fire = (type, ev) => (listeners[type] || []).forEach((fn) => fn(ev));
   const touch = (target, x, y, id) => ({
     target,
@@ -89,7 +118,8 @@ function makeWorld() {
     fire('touchend', touch(target, 100, 10 + dy));
   };
   const indicator = () => doc.body.children[0] || null;
-  return { doc, win, fire, touch, pull, indicator };
+  const fireTimers = () => { [...timers.values()].forEach((t) => t.fn()); };
+  return { doc, win, fire, touch, pull, indicator, timers, fireTimers };
 }
 
 const plainTarget = () => new El('div');
@@ -407,10 +437,10 @@ async function run() {
     console.log('ok - multi-touch = second finger cannot strand the chip');
   }
 
-  // 17. brPtrSettle: when the shared refresh modal closes through the
-  //     OTHER refresh path (Refresh Data button) while a pull refresh
-  //     is still in flight, settling drops the pinned chip, and the
-  //     pull's late promise settle does not re-settle the modal.
+  // 17. brPtrSettle: when the shared refresh modal closes (doRefresh's
+  //     hide path calls it) while a pull refresh is still in flight,
+  //     settling drops the pinned chip, and the pull's late promise
+  //     settle does not touch anything afterwards.
   {
     const w = makeWorld();
     let calls = 0, succeeds = 0, release = null;
@@ -424,7 +454,7 @@ async function run() {
     w.fire('touchstart', w.touch(t, 100, 10, 1));
     w.fire('touchmove', w.touch(t, 100, 150, 1));
     w.fire('touchend', w.touch(t, 100, 150, 1));
-    assert.equal(calls, 1, 'settle: hook called once');
+    assert.equal(calls, 1, 'settle: hook called once (via the pipeline)');
     const ind = w.indicator();
     assert.ok(ind.classList.contains('br-ptr-refreshing'), 'settle: chip pinned while pending');
     assert.equal(typeof w.win.brPtrSettle, 'function', 'settle: brPtrSettle exposed');
@@ -433,13 +463,93 @@ async function run() {
     assert.ok(!ind.classList.contains('br-ptr-visible'), 'settle: chip retracted');
     release();
     await flush();
-    assert.equal(succeeds, 0, 'settle: late settle does not re-settle the modal');
+    assert.equal(succeeds, 0, 'settle: the pull never settles the modal itself');
     // The controller is usable again: a fresh pull refreshes.
     w.pull(plainTarget(), 140);
     await flush();
     assert.equal(calls, 2, 'settle: next pull refreshes again');
-    w.win.brPtrSettle(); // clear the second run's wait-cap timer
+    w.win.brPtrSettle(); // clear the second run's chip-safety timer
     console.log('ok - brPtrSettle = modal close drops the chip, late settle is a no-op');
+  }
+
+  // 18. Single pipeline: a pull delegates to window.brRefreshLeague and
+  //     does NOT call the page hook (or the section refresh) directly;
+  //     the chip stays pinned while doRefresh's promise is pending and
+  //     retracts when it settles, and the pull never shows or settles
+  //     the shared modal itself (doRefresh owns it).
+  {
+    let pipelineCalls = 0, hookCalls = 0, sectionCalls = 0, release = null;
+    let shows = 0, succeeds = 0, fails = 0, hides = 0;
+    const w = makeWorld({
+      pipeline: () => { pipelineCalls++; return new Promise((r) => { release = r; }); },
+    });
+    w.win.brRefreshModal = {
+      show() { shows++; }, hide() { hides++; },
+      succeed() { succeeds++; }, fail() { fails++; },
+    };
+    w.win.brPageRefresh = () => { hookCalls++; return Promise.resolve(); };
+    w.win.brSectionRefresh = () => { sectionCalls++; return Promise.resolve(); };
+    w.win.brSectionRefreshEligible = () => true;
+    w.pull(plainTarget(), 140);
+    assert.equal(pipelineCalls, 1, 'pipeline: brRefreshLeague called once');
+    assert.equal(hookCalls, 0, 'pipeline: page hook NOT called directly');
+    assert.equal(sectionCalls, 0, 'pipeline: section refresh NOT called directly');
+    const ind = w.indicator();
+    assert.ok(ind.classList.contains('br-ptr-refreshing'), 'pipeline: chip pinned while pending');
+    assert.equal(shows + succeeds + fails + hides, 0, 'pipeline: pull does not touch the modal');
+    release();
+    await flush();
+    assert.ok(!ind.classList.contains('br-ptr-refreshing'), 'pipeline: chip retracts on settle');
+    assert.ok(!ind.classList.contains('br-ptr-visible'), 'pipeline: chip hidden on settle');
+    assert.equal(shows + succeeds + fails + hides, 0, 'pipeline: modal still untouched after settle');
+    console.log('ok - single pipeline = pull delegates to brRefreshLeague, chip follows its promise');
+  }
+
+  // 19. No 15s silent hide on the pipeline path: the only timer a pull
+  //     arms is the 120s chip-only safety net (far above doRefresh's
+  //     90s watchdog), and firing timers never hides a modal the pull
+  //     does not own. A hook that polls for 20-30s is no longer cut off
+  //     at 15s.
+  {
+    let release = null;
+    const w = makeWorld({
+      pipeline: () => new Promise((r) => { release = r; }),
+    });
+    let hides = 0;
+    w.win.brRefreshModal = { show() {}, hide() { hides++; }, succeed() {}, fail() {} };
+    w.win.brPageRefresh = () => Promise.resolve();
+    w.pull(plainTarget(), 140);
+    const spans = [...w.timers.values()].map((t) => t.ms);
+    assert.deepEqual(spans, [120000], 'no-hide: only the 120s chip safety timer is armed');
+    const ind = w.indicator();
+    assert.ok(ind.classList.contains('br-ptr-refreshing'), 'no-hide: chip pinned while pending');
+    release();
+    await flush();
+    assert.equal(w.timers.size, 0, 'no-hide: safety timer cleared on settle');
+    assert.equal(hides, 0, 'no-hide: modal hide never called by the pull');
+    console.log('ok - no 15s timer hides the modal on the pipeline path');
+  }
+
+  // 20. Fallback: with no doRefresh on the page (brRefreshLeague
+  //     missing), the pull runs the hook directly as before, shows the
+  //     modal itself and settles it from the hook's promise, capped by
+  //     the 15s wait timer.
+  {
+    const w = makeWorld({ noPipeline: true });
+    let calls = 0, shows = 0, succeeds = 0;
+    w.win.brRefreshModal = {
+      show() { shows++; }, hide() {},
+      succeed() { succeeds++; }, fail() {},
+    };
+    w.win.brPageRefresh = () => { calls++; return Promise.resolve(); };
+    w.pull(plainTarget(), 140);
+    await flush();
+    assert.equal(calls, 1, 'fallback: hook called directly once');
+    assert.equal(shows, 1, 'fallback: pull shows the modal itself');
+    assert.equal(succeeds, 1, 'fallback: pull settles the modal on success');
+    const spans = [...w.timers.values()].map((t) => t.ms);
+    assert.deepEqual(spans, [], 'fallback: wait timer cleared on settle');
+    console.log('ok - fallback = no pipeline, direct hook with its own modal settle');
   }
 
   console.log('\nALL PULL-TO-REFRESH HARNESS CHECKS PASSED');
