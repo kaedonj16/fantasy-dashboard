@@ -307,3 +307,74 @@ def test_slide_does_not_promote_when_live_lookup_is_pregame(monkeypatch):
     # A pregame live verdict never promotes: pregame projection as-is.
     assert "16.0" in html
     assert "mb-preproj-label" in html
+
+
+def _future_kickoff_game():
+    """Live-scoreboard shape for a game that has not kicked off yet:
+    scheduled code with a kickoff epoch still ahead of run time."""
+    import time
+
+    return {
+        "gameStatusCode": "0",
+        "gameStatus": "Scheduled",
+        "gameTime_epoch": str(time.time() + 2 * 3600),
+    }
+
+
+def test_slide_demotes_stale_final_when_live_lookup_says_pregame(monkeypatch):
+    """Regression (2026-11-29, Judkins/Jeanty): the frozen on-disk schedule
+    had LV @ CLE at 1:00 PM, the game moved to 8:20 PM, and the stale epoch
+    window flipped both backs to FINAL hours before kickoff -- their rows
+    rendered a final 0.0 with no projection while the kickoff line on the
+    same row read 8:20 PM. The live scoreboard verdict (scheduled, kickoff
+    epoch in the future, no banked points) must demote the row back to
+    not-started so it shows its projection."""
+    m = _matchups()
+    html = _render_live_slide(
+        monkeypatch, status=m.STATUS_FINAL, actual=0.0, proj=16.0,
+        game=_future_kickoff_game(),
+    )
+    assert "mb-preproj-label" in html
+    assert "mb-preproj m-proj-only'>16.0<" in html
+
+
+def test_slide_demotes_stale_in_progress_when_live_lookup_says_pregame(monkeypatch):
+    m = _matchups()
+    html = _render_live_slide(
+        monkeypatch, status=m.STATUS_IN_PROGRESS, actual=0.0, proj=16.0,
+        game=_future_kickoff_game(),
+    )
+    assert "mb-preproj-label" in html
+    assert "16.0" in html
+
+
+def test_slide_does_not_demote_final_with_banked_points(monkeypatch):
+    """A player who actually scored keeps his final line even if a lagging
+    live row still reads scheduled: banked points are proof the game played."""
+    m = _matchups()
+    html = _render_live_slide(
+        monkeypatch, status=m.STATUS_FINAL, actual=12.0, proj=16.0,
+        game=_future_kickoff_game(),
+    )
+    assert "mb-preproj-label" not in html
+    assert ">12.0<" in html
+
+
+def test_slide_does_not_demote_final_without_future_kickoff_epoch(monkeypatch):
+    """A scheduled code alone is not demotion evidence: with no parseable
+    future kickoff epoch on the live row, the final status stands."""
+    m = _matchups()
+    html = _render_live_slide(
+        monkeypatch, status=m.STATUS_FINAL, actual=0.0, proj=16.0,
+        game={"gameStatusCode": "0", "gameStatus": "Scheduled"},
+    )
+    assert "mb-preproj-label" not in html
+
+
+def test_slide_does_not_demote_when_live_lookup_says_final(monkeypatch):
+    m = _matchups()
+    html = _render_live_slide(
+        monkeypatch, status=m.STATUS_FINAL, actual=0.0, proj=16.0,
+        game={"gameStatusCode": "2", "gameStatus": "Final"},
+    )
+    assert "mb-preproj-label" not in html
