@@ -165,7 +165,11 @@ def test_both_mode_new_pick_query_shape():
     with patch.object(tc, "get_conn", return_value=fake_conn):
         tc._leagues_to_crawl(batch_size=2000, crawl_mode="both",
                              recrawl_days=2)
-    new_q, new_params = captured[0]
+    # _leagues_to_crawl opens with a SET LOCAL statement_timeout for the
+    # selection step; the first league pick follows it.
+    picks = [(q, p) for q, p in captured
+             if not q.lstrip().upper().startswith("SET LOCAL")]
+    new_q, new_params = picks[0]
     assert "last_crawled_week IS NULL" in new_q
     assert "discovered_at ASC" in new_q
     assert "IN (0, 1, 2)" in new_q
