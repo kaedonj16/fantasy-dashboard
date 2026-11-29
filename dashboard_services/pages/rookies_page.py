@@ -1170,6 +1170,370 @@ def build_prospects_body(is_admin: bool = False) -> str:
     });
   }
 
+  // ── Prospect Compare ─────────────────────────────────────────────
+  // Head-to-head against any other prospect from either class: the
+  // modal body swaps to the compare view (Back restores the report
+  // card). Both sides render from the same payloads the report card
+  // uses: the opener's rankings row + detail bundle, and the picked
+  // player's detail fetched from the same player endpoint. Nothing
+  // is estimated: a leg or metric a player lacks renders as a dash
+  // or drops its row.
+  var RK_CMP_COMPONENTS = [
+    { key: 'production', label: 'Production', field: 'production_score' },
+    { key: 'efficiency', label: 'Efficiency', field: 'efficiency_score' },
+    { key: 'breakout', label: 'Breakout', field: 'breakout_profile_score' },
+    { key: 'competition', label: 'Competition', field: 'competition_score' },
+    { key: 'utilization', label: 'Utilization', field: 'utilization_score' },
+    { key: 'athleticism', label: 'Athleticism', field: 'athleticism_score' },
+    { key: 'age', label: 'Age', field: 'age_score' },
+    { key: 'capital', label: 'Draft Capital', field: 'projected_draft_capital_score' }
+  ];
+  var rkCmpState = { left: null, right: null, pool: null };
+
+  function rkCmpCompVal(side, comp) {
+    if (!side) return null;
+    var d = side.detail || {}, r = side.row || {};
+    var cs = d.component_scores || r.component_scores;
+    var v = cs ? cs[comp.key] : null;
+    if (v == null || v === '') v = d[comp.field];
+    if (v == null || v === '') v = r[comp.field];
+    if (v == null || v === '' || isNaN(+v)) return null;
+    return +v;
+  }
+
+  // Picker pool: every stored prospect from both classes, from the
+  // combined board. Archive rows are excluded (no detail payload to
+  // compare against). Cached after the first load; the board on
+  // screen is the fallback when the fetch fails.
+  function rkCmpPoolRows(cb) {
+    if (rkCmpState.pool) { cb(rkCmpState.pool); return; }
+    fetch('/api/prospects/rankings?year=all')
+      .then(function(res){ return res.json(); })
+      .then(function(data) {
+        var rows = ((data && data.rankings) || []).filter(function(x) {
+          return x && x.player_id && !x.archive;
+        });
+        rkCmpState.pool = rows.length ? rows : rkAllPlayers.slice();
+        cb(rkCmpState.pool);
+      })
+      .catch(function() {
+        rkCmpState.pool = rkAllPlayers.slice();
+        cb(rkCmpState.pool);
+      });
+  }
+
+  function rkCmpTile(side) {
+    var r = (side && side.row) || {};
+    var d = (side && side.detail) || {};
+    var hs = r.espnHeadshot || r.headshot_url || d.espnHeadshot || d.headshot_url || '';
+    return '<span class="rc-comp-av rc-cmp-av"><i>' +
+      rkEsc(rkRcInitials(r.name || '')) + '</i>' +
+      (hs ? '<img src="' + rkEsc(hs) + '" alt="" onerror="this.remove()">' : '') + '</span>';
+  }
+
+  function rkCmpFaceSide(side) {
+    if (!side) {
+      return '<div class="rc-cmp-side rc-cmp-side-empty">' +
+        '<span class="rc-comp-av rc-cmp-av"><i>?</i></span>' +
+        '<div class="rc-cmp-pname">Pick a prospect</div>' +
+        '<div class="rc-cmp-pmeta">Search above to compare</div></div>';
+    }
+    var r = side.row || {}, d = side.detail || {};
+    var g = rkRcGradeOf(r, d);
+    var meta = [(r.position || '').toUpperCase(), r.school,
+      r.draft_class_year ? r.draft_class_year + ' Class' : '']
+      .filter(Boolean).join(' · ');
+    return '<div class="rc-cmp-side">' + rkCmpTile(side) +
+      '<div class="rc-cmp-pname">' + rkEsc(r.name || '') + '</div>' +
+      '<div class="rc-cmp-pmeta">' + rkEsc(meta) + '</div>' +
+      '<div class="rc-cmp-pgrade">' + (g == null ? '-' : g.toFixed(1)) + '</div>' +
+      '<div class="rc-cmp-pgrade-label">Prospect Grade</div></div>';
+  }
+
+  function rkCmpRender() {
+    var view = document.getElementById('rkCompareView');
+    if (!view || view.style.display === 'none') return;
+    var L = rkCmpState.left, R = rkCmpState.right;
+    var pickName = document.getElementById('rkCmpPickName');
+    if (pickName) pickName.textContent = L ? (L.row.name || '') : '';
+    var face = document.getElementById('rkCmpFace');
+    if (face) {
+      face.innerHTML = '<div class="rc-cmp-face">' + rkCmpFaceSide(L) +
+        '<div class="rc-cmp-vs">vs</div>' + rkCmpFaceSide(R) + '</div>';
+    }
+    var barsSec = document.getElementById('rkCmpBarsSection');
+    var advSec = document.getElementById('rkCmpAdvSection');
+    var detSec = document.getElementById('rkCmpDetailsSection');
+    var notesSec = document.getElementById('rkCmpNotesSection');
+    if (!R) {
+      [barsSec, advSec, detSec, notesSec].forEach(function(s) { if (s) s.style.display = 'none'; });
+      return;
+    }
+    // Component head-to-head: only legs both players carry.
+    var barRows = [];
+    RK_CMP_COMPONENTS.forEach(function(comp) {
+      var lv = rkCmpCompVal(L, comp), rv = rkCmpCompVal(R, comp);
+      if (lv == null || rv == null) return;
+      var li = Math.round(lv), ri = Math.round(rv);
+      var lw = Math.max(0, Math.min(100, li)), rw = Math.max(0, Math.min(100, ri));
+      barRows.push('<div class="rc-cmp2-row">' +
+        '<span class="rc-cmp2-val l' + (li >= ri ? ' win' : '') + '">' + li + '</span>' +
+        '<span class="rc-cmp2-bar l"><i class="' + (li >= ri ? 'win' : 'dim') +
+          '" style="width:' + lw + '%"></i></span>' +
+        '<span class="rc-cmp2-label">' + rkEsc(comp.label) + '</span>' +
+        '<span class="rc-cmp2-bar r"><i class="' + (ri >= li ? 'win' : 'dim') +
+          '" style="width:' + rw + '%"></i></span>' +
+        '<span class="rc-cmp2-val r' + (ri >= li ? ' win' : '') + '">' + ri + '</span></div>');
+    });
+    var bars = document.getElementById('rkCmpBars');
+    if (bars) bars.innerHTML = barRows.length ? barRows.join('')
+      : '<div class="rc-empty">No shared component scores.</div>';
+    if (barsSec) barsSec.style.display = '';
+    // Advanced metrics: both detail arrays merged by label, in the
+    // left player's order with right-only labels appended. The side
+    // with the higher percentile reads bold; a player missing the
+    // metric gets a dash.
+    function advOf(side) {
+      var dd = (side && side.detail) || {};
+      return ((dd.advanced) || []).filter(function(a) {
+        return a && a.raw != null && !a.component;
+      });
+    }
+    var byLabel = {}, order = [];
+    advOf(L).forEach(function(a) { byLabel[a.label] = { l: a }; order.push(a.label); });
+    advOf(R).forEach(function(a) {
+      if (byLabel[a.label]) byLabel[a.label].r = a;
+      else { byLabel[a.label] = { r: a }; order.push(a.label); }
+    });
+    var adv = document.getElementById('rkCmpAdv');
+    if (adv) {
+      adv.innerHTML = order.length ? order.map(function(label) {
+        var pair = byLabel[label];
+        var lp = pair.l && pair.l.percentile != null && !isNaN(+pair.l.percentile) ? +pair.l.percentile : null;
+        var rp = pair.r && pair.r.percentile != null && !isNaN(+pair.r.percentile) ? +pair.r.percentile : null;
+        var both = lp != null && rp != null;
+        var lHtml = pair.l
+          ? '<span class="rc-cmp3-val l' + (both && lp >= rp ? ' win' : '') + '">' + rkEsc(pair.l.raw) + '</span>'
+          : '<span class="rc-cmp3-val l rc-cmp3-dash">&ndash;</span>';
+        var rHtml = pair.r
+          ? '<span class="rc-cmp3-val r' + (both && rp >= lp ? ' win' : '') + '">' + rkEsc(pair.r.raw) + '</span>'
+          : '<span class="rc-cmp3-val r rc-cmp3-dash">&ndash;</span>';
+        return '<div class="rc-cmp3-row">' + lHtml +
+          '<span class="rc-cmp3-label">' + rkEsc(label) + '</span>' + rHtml + '</div>';
+      }).join('') : '<div class="rc-empty">No advanced metrics for this pair.</div>';
+    }
+    if (advSec) advSec.style.display = '';
+    // Details: class standing, age, height, weight. Detail values
+    // win over the row's (the combined board's ranks are combined
+    // ranks; the detail carries class ranks).
+    function merged(side) {
+      var out = {}, k;
+      var rr = (side && side.row) || {}, dd = (side && side.detail) || {};
+      for (k in rr) out[k] = rr[k];
+      for (k in dd) { if (dd[k] != null && dd[k] !== '') out[k] = dd[k]; }
+      return out;
+    }
+    function standing(side) {
+      var m = merged(side);
+      var pos = (m.position || '').toUpperCase();
+      var yr = m.draft_class_year ? m.draft_class_year + ' class' : '';
+      if (m.position_rank && m.position_class_size) {
+        return pos + m.position_rank + ' of ' + m.position_class_size + (yr ? ' · ' + yr : '');
+      }
+      var lbl = rkPosRankLabel((side && side.row) || {});
+      return lbl ? lbl + (yr ? ' · ' + yr : '') : '';
+    }
+    function ageStr(side) {
+      var n = parseFloat(merged(side).age);
+      return isNaN(n) ? '' : n.toFixed(1) + ' yrs';
+    }
+    function detVal(v, side) {
+      return v ? '<span class="rc-cmp3-val ' + side + '">' + rkEsc(v) + '</span>'
+               : '<span class="rc-cmp3-val ' + side + ' rc-cmp3-dash">&ndash;</span>';
+    }
+    var det = document.getElementById('rkCmpDetails');
+    if (det) {
+      det.innerHTML = [
+        ['Class Standing', standing(L), standing(R)],
+        ['Age', ageStr(L), ageStr(R)],
+        ['Height', rkHeightStr(merged(L)), rkHeightStr(merged(R))],
+        ['Weight', rkWeightStr(merged(L)), rkWeightStr(merged(R))]
+      ].map(function(row) {
+        return '<div class="rc-cmp3-row">' + detVal(row[1], 'l') +
+          '<span class="rc-cmp3-label">' + row[0] + '</span>' + detVal(row[2], 'r') + '</div>';
+      }).join('');
+    }
+    if (detSec) detSec.style.display = '';
+    // Scouting Notes: the same key_reasons lines the report card
+    // renders, side by side under each player's name. A player with
+    // no notes gets a muted dash line, never an empty column.
+    var notes = document.getElementById('rkCmpNotes');
+    if (notes) {
+      notes.innerHTML = '<div class="rc-cmp-notes">' +
+        rkCmpNoteCol(L) + rkCmpNoteCol(R) + '</div>';
+    }
+    if (notesSec) notesSec.style.display = '';
+  }
+
+  // One player's compare-notes column: name header, then the note
+  // lines parsed exactly as rkRcRenderNotes parses them (same
+  // source, same filters, same cap).
+  function rkCmpNoteCol(side) {
+    var r = (side && side.row) || {}, d = (side && side.detail) || {};
+    var src = d.key_reasons || r.key_reasons || '';
+    var badTgt = rkTargetsImpossible(d);
+    var lines = String(src).split('\\n')
+      .map(function(l) { return l.trim().replace(/^[·\\-•*]\\s*/, ''); })
+      .filter(function(l) { return l && !/projected pick/i.test(l); })
+      .filter(function(l) { return !(badTgt && /target/i.test(l)); })
+      .slice(0, 5);
+    var body = lines.length
+      ? '<ul class="rc-cmp-note-list">' + lines.map(function(l) {
+          return '<li>' + rkEsc(l) + '</li>';
+        }).join('') + '</ul>'
+      : '<p class="rc-cmp-note-none">&ndash;</p>';
+    return '<div class="rc-cmp-note-col">' +
+      '<div class="rc-cmp-note-name">' + rkEsc(r.name || '') + '</div>' + body + '</div>';
+  }
+
+  function rkCmpRenderResults(q) {
+    var host = document.getElementById('rkCmpResults');
+    if (!host) return;
+    var pool = rkCmpState.pool || [];
+    var query = String(q || '').trim().toLowerCase();
+    var leftId = rkCmpState.left && rkCmpState.left.row.player_id;
+    var rightId = rkCmpState.right && rkCmpState.right.row.player_id;
+    var rows = pool.filter(function(x) {
+      if (!x || x.player_id === leftId) return false;
+      if (!query) return true;
+      return (x.name || '').toLowerCase().indexOf(query) >= 0 ||
+             (x.school || '').toLowerCase().indexOf(query) >= 0;
+    }).slice(0, 40);
+    if (!rows.length) {
+      host.innerHTML = '<div class="rc-cmp-opt-empty">No prospects found.</div>';
+      host.style.display = '';
+      return;
+    }
+    host.innerHTML = rows.map(function(x) {
+      var g = rkRcGradeOf(x, null);
+      var meta = [(x.position || '').toUpperCase(), x.school, x.draft_class_year]
+        .filter(Boolean).join(' · ');
+      return '<div class="rc-cmp-opt' + (x.player_id === rightId ? ' sel' : '') +
+        '" data-cmp-pick="' + rkEsc(x.player_id) + '">' +
+        '<span class="rc-cmp-opt-main"><span class="rc-cmp-opt-name">' +
+          rkEsc(x.name || '') + '</span>' +
+        '<span class="rc-cmp-opt-meta">' + rkEsc(meta) + '</span></span>' +
+        '<span class="rc-cmp-opt-grade">' + (g == null ? '' : g.toFixed(1)) + '</span></div>';
+    }).join('');
+    host.style.display = '';
+  }
+
+  function rkCmpPick(pid) {
+    var row = null;
+    (rkCmpState.pool || []).forEach(function(x) { if (x.player_id === pid) row = x; });
+    if (!row) return;
+    rkCmpState.right = { row: row, detail: null };
+    var input = document.getElementById('rkCmpSearch');
+    if (input) input.value = row.name || '';
+    var host = document.getElementById('rkCmpResults');
+    if (host) host.style.display = 'none';
+    rkCmpRender();
+    var yearQ = row.draft_class_year || rkDraftYear || '';
+    fetch('/api/prospects/player/' + encodeURIComponent(pid) + '?year=' + encodeURIComponent(yearQ))
+      .then(function(res){ return res.json(); })
+      .then(function(d) {
+        if (rkCmpState.right && rkCmpState.right.row.player_id === pid) {
+          rkCmpState.right.detail = d || {};
+          rkCmpRender();
+        }
+      })
+      .catch(function() {});
+  }
+
+  function rkCmpBuildView(view) {
+    view.innerHTML =
+      '<div class="rc-cmp-view">' +
+        '<div class="rc-cmp-top">' +
+          '<button class="rc-cmp-btn" data-cmp-back="1">&larr; Back</button>' +
+          '<span class="rc-cmp-title">Compare Prospects</span>' +
+          '<button class="rc-icon-btn rc-cmp-close" onclick="rkCloseModal()" aria-label="Close">&times;</button>' +
+        '</div>' +
+        '<div class="rc-cmp-picker">' +
+          '<div class="rc-cmp-pick-fixed" id="rkCmpPickName"></div>' +
+          '<button class="rc-cmp-btn" data-cmp-swap="1">Swap</button>' +
+          '<div class="rc-cmp-search">' +
+            '<input id="rkCmpSearch" type="text" placeholder="Search prospects" autocomplete="off">' +
+            '<div class="rc-cmp-results" id="rkCmpResults" style="display:none"></div>' +
+          '</div>' +
+        '</div>' +
+        '<div id="rkCmpFace"></div>' +
+        '<section class="rc-section" id="rkCmpBarsSection" style="display:none">' +
+          '<div class="rc-sec-head"><h3>Component Scores</h3></div>' +
+          '<div id="rkCmpBars"></div>' +
+        '</section>' +
+        '<section class="rc-section" id="rkCmpAdvSection" style="display:none">' +
+          '<div class="rc-sec-head"><h3>Advanced Metrics</h3></div>' +
+          '<div id="rkCmpAdv"></div>' +
+        '</section>' +
+        '<section class="rc-section" id="rkCmpDetailsSection" style="display:none">' +
+          '<div class="rc-sec-head"><h3>Details</h3></div>' +
+          '<div id="rkCmpDetails"></div>' +
+        '</section>' +
+        '<section class="rc-section" id="rkCmpNotesSection" style="display:none">' +
+          '<div class="rc-sec-head"><h3>Scouting Notes</h3></div>' +
+          '<div id="rkCmpNotes"></div>' +
+        '</section>' +
+      '</div>';
+    view.querySelector('[data-cmp-back]').addEventListener('click', rkCmpClose);
+    view.querySelector('[data-cmp-swap]').addEventListener('click', function() {
+      if (!rkCmpState.right) return;
+      var t = rkCmpState.left;
+      rkCmpState.left = rkCmpState.right;
+      rkCmpState.right = t;
+      var input = document.getElementById('rkCmpSearch');
+      if (input) input.value = rkCmpState.right ? (rkCmpState.right.row.name || '') : '';
+      rkCmpRender();
+    });
+    var input = view.querySelector('#rkCmpSearch');
+    input.addEventListener('input', function() { rkCmpRenderResults(input.value); });
+    input.addEventListener('focus', function() { rkCmpRenderResults(input.value); });
+    input.addEventListener('blur', function() {
+      setTimeout(function() {
+        var host = document.getElementById('rkCmpResults');
+        if (host) host.style.display = 'none';
+      }, 150);
+    });
+    view.querySelector('#rkCmpResults').addEventListener('mousedown', function(ev) {
+      var opt = ev.target.closest('[data-cmp-pick]');
+      if (opt) rkCmpPick(opt.getAttribute('data-cmp-pick'));
+    });
+  }
+
+  function rkCmpOpen() {
+    var content = document.getElementById('rkModalContent');
+    var view = document.getElementById('rkCompareView');
+    if (!content || !view) return;
+    rkCmpBuildView(view);
+    Array.prototype.forEach.call(content.children, function(ch) {
+      if (ch !== view) ch.style.display = 'none';
+    });
+    view.style.display = '';
+    content.scrollTop = 0;
+    rkCmpRender();
+    rkCmpPoolRows(function() {});
+  }
+
+  function rkCmpClose() {
+    var content = document.getElementById('rkModalContent');
+    var view = document.getElementById('rkCompareView');
+    if (!content || !view) return;
+    view.style.display = 'none';
+    Array.prototype.forEach.call(content.children, function(ch) {
+      if (ch !== view) ch.style.display = '';
+    });
+    content.scrollTop = 0;
+  }
+
   // Grade Breakdown: the four component SCORES (the stored leg
   // scores themselves), as two-line rows. This panel used to print
   // component percentiles, whose production driver ranked a
@@ -1621,6 +1985,8 @@ def build_prospects_body(is_admin: bool = False) -> str:
 
     content.innerHTML =
       '<div class="rc-actions">' +
+        (r.archive ? '' :
+          '<button class="rc-cmp-btn" data-rk-compare="1">Compare</button>') +
         '<button class="player-modal-watchlist-btn rk-star rc-icon-btn' +
           (on ? ' watching player-modal-watchlist-btn--active' : '') +
           '" data-rk-star="1" title="' + (on ? 'Remove from watchlist' : 'Add to watchlist') +
@@ -1698,13 +2064,20 @@ def build_prospects_body(is_admin: bool = False) -> str:
       '<footer class="rc-foot"><span class="rc-brand">BR Fantasy</span>' +
         '<p>BR Fantasy prospect report' +
           (rkPercentilePool ? ' &middot; ' + rkEsc(rkPercentilePool) : '') +
-          ' &middot; Data: BR Fantasy / CFBD</p></footer>';
+          ' &middot; Data: BR Fantasy / CFBD</p></footer>' +
+      '<div id="rkCompareView" style="display:none"></div>';
 
     // Watchlist star (direct binding, no inline handler).
     var starBtn = content.querySelector('[data-rk-star]');
     if (starBtn) starBtn.addEventListener('click', function(ev) {
       rkToggleWatchModal(ev, pid, name);
     });
+    // Compare entry: the left side is this prospect; any previous
+    // pairing is cleared so each modal open starts a fresh compare.
+    rkCmpState.left = { row: r, detail: null };
+    rkCmpState.right = null;
+    var cmpBtn = content.querySelector('[data-rk-compare]');
+    if (cmpBtn) cmpBtn.addEventListener('click', function() { rkCmpOpen(); });
     rkRcFillContext(r, {});
     rkRcFillHeroNote(r, {});
     rkRcRenderArch(r, {});
@@ -1774,6 +2147,13 @@ def build_prospects_body(is_admin: bool = False) -> str:
     rkRcRenderSeasonTable(r, d);
     rkRcRenderMetrics(r, d);
     if (rkViewSel === 'all') rkRcRenderClassStanding(r, d);
+    // Keep an open compare in sync: whichever side holds this
+    // player takes the detail bundle when it lands.
+    ['left', 'right'].forEach(function(k) {
+      var s = rkCmpState[k];
+      if (s && s.row && s.row.player_id === r.player_id) s.detail = d;
+    });
+    rkCmpRender();
   }
 
   // Class Standing for the combined (All) view, rendered from the
