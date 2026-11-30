@@ -22,10 +22,12 @@ services:
       # Production grades with the incumbent 3.x model.
       - key: PROSPECT_MODEL
         value: v3
-      # 3.18 market layer: blend the weekly big-board read into the
-      # grade (market_blend.py). Remove to publish the pure talent grade.
-      - key: PROSPECT_MARKET_BLEND
-        value: "1"
+      # 3.18 market layer: HELD OFF on purpose (Kaedon, 2026-11-29).
+      # The blend code ships dormant: no PROSPECT_MARKET_BLEND in this
+      # file, so the published grade stays the pure talent grade while
+      # the weekly board snapshots collect a season of real boards.
+      # Refit and set PROSPECT_MARKET_BLEND=1 here only after a refit
+      # on measured board sigma (see market_blend.py).
       - key: REDIS_URL
         fromService:
           name: brfantasy-redis
@@ -164,10 +166,12 @@ services:
       # Production grades with the incumbent 3.x model.
       - key: PROSPECT_MODEL
         value: v3
-      # 3.18 market layer: blend the weekly big-board read into the
-      # grade (market_blend.py). Remove to publish the pure talent grade.
-      - key: PROSPECT_MARKET_BLEND
-        value: "1"
+      # 3.18 market layer: HELD OFF on purpose (Kaedon, 2026-11-29).
+      # The blend code ships dormant: no PROSPECT_MARKET_BLEND in this
+      # file, so the published grade stays the pure talent grade while
+      # the weekly board snapshots collect a season of real boards.
+      # Refit and set PROSPECT_MARKET_BLEND=1 here only after a refit
+      # on measured board sigma (see market_blend.py).
       # The cron container checks out the repo fresh each run, giving committed
       # build artifacts (model_values.json, vendor CSVs) a "today" mtime. That
       # fools the mtime freshness guards into skipping the rebuild and syncing

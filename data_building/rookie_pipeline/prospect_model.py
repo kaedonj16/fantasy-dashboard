@@ -140,8 +140,11 @@ Model version: 3.15 (see MODEL_VERSION)
         734-deep board priced as below it (pick 262). score_prospect
         itself is unchanged (talent_score is the 3.17 grade, byte-identical);
         the blend runs in pipeline._score_prospects after scoring, only with
-        PROSPECT_MARKET_BLEND=1, on board reads no older than 21 days. This reverses 3.7's capital-free rule for the
-        published number; the capital-free grade survives as talent_score.
+        PROSPECT_MARKET_BLEND=1, on board reads no older than 21 days.
+        HELD OFF in production (Kaedon, 2026-11-29): render.yaml does not
+        set the env var, so the published number stays the capital-free
+        talent grade while board snapshots collect; the blend reversing
+        3.7's capital-free rule waits on a refit against real boards.
 
 Component weights (F12 fitted set; exact per-position values and
 provenance above POSITION_WEIGHTS):

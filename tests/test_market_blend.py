@@ -126,9 +126,11 @@ def test_shipped_318_weights():
     assert MB.MARKET_MAX_SHIFT == 10.0
 
 
-def test_render_turns_the_blend_on_where_it_grades():
+def test_render_keeps_the_blend_off_where_it_grades():
+    # Held off on purpose (Kaedon, 2026-11-29): the blend ships dormant
+    # while board snapshots collect; render.yaml must not enable it.
     src = open("render.yaml").read()
-    assert src.count("key: PROSPECT_MARKET_BLEND") == 2
+    assert src.count("key: PROSPECT_MARKET_BLEND") == 0
 
 
 def test_latest_market_filters_stale_snapshots():

@@ -12,10 +12,14 @@ capital_score is the existing position pick curve
 (mock_draft_consensus.pick_to_draft_capital_score), the same curve
 the grade priced through v3.6.
 
-Switched on in 3.18: MARKET_WEIGHTS are the gate-fitted set below,
-and the blend applies only when the env var PROSPECT_MARKET_BLEND=1
-is set (render.yaml sets it on the services that grade). Unset it to
-fall back to the pure talent grade without a code change.
+Built in 3.18 but HELD OFF (Kaedon, 2026-11-29): MARKET_WEIGHTS are
+the gate-fitted set below, and the blend applies only when the env
+var PROSPECT_MARKET_BLEND=1 is set. render.yaml deliberately does
+not set it: the offline preview on the live 2027 class put 100 of 143
+grades at the -10 cap (median move -10.0), because deep board ranks
+price near zero on the pick curve. The published grade stays the
+pure talent grade while the weekly snapshots collect a season of
+real boards; refit on a measured board sigma before enabling.
 Either way, every score row still gets the market fields (talent_score,
 market_pick, market_sources, projected_draft_capital_score) for
 display, and prospect_score is untouched.

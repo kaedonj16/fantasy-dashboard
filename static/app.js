@@ -5197,6 +5197,14 @@ function showLoginGate(target, opts) {
   var refreshModalHideTimer = null;
   var refreshModalRetry = null;
 
+  // Entrance animation opt-in (the auto-revalidate show on open only):
+  // a user who prefers reduced motion gets the instant show, as always.
+  function refreshModalReducedMotion() {
+    try {
+      return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    } catch (e) { return false; }
+  }
+
   // ── Status bar chrome while the modal is open ─────────────────────
   // The overlay's backdrop blur covers the web viewport only; the iOS
   // status bar strip is OS chrome painted from the theme-color meta
@@ -5351,6 +5359,11 @@ function showLoginGate(target, opts) {
       // must come down with it instead of spinning on alone.
       if (window.brPtrSettle) window.brPtrSettle();
       if (el) {
+        if (el._brEnterEnd) {
+          if (typeof el.removeEventListener === 'function') el.removeEventListener('animationend', el._brEnterEnd);
+          el._brEnterEnd = null;
+        }
+        if (el.classList) el.classList.remove('br-refresh-entering');
         if (window.brLoadingEscape) window.brLoadingEscape.disarm(el);
         el.style.display = 'none';
       }
@@ -5398,6 +5411,29 @@ function showLoginGate(target, opts) {
     applyRefreshModalChrome();
     el.style.display = 'flex';
     setRefreshModalState('refreshing');
+    // Entrance animation (opt-in, the auto-revalidate show on open
+    // only): the overlay and card ease in instead of snapping open.
+    // Button and pull shows pass no animateIn and stay instant, as a
+    // direct response to a tap/pull should. The refresh work is
+    // already running; only the visual entrance animates, nothing is
+    // delayed for it. The class removes itself when the entrance ends
+    // (and on every hide, above), so a run that settles mid-entrance
+    // swaps state underneath it with no re-trigger and no stuck class.
+    if (opts.animateIn && el.classList && !refreshModalReducedMotion()) {
+      el.classList.remove('br-refresh-entering');
+      void el.offsetWidth; // restart the entrance from the hidden state
+      el.classList.add('br-refresh-entering');
+      if (typeof el.addEventListener === 'function') {
+        if (el._brEnterEnd && typeof el.removeEventListener === 'function') el.removeEventListener('animationend', el._brEnterEnd);
+        el._brEnterEnd = function (e) {
+          if (e && e.animationName && e.animationName !== 'br-refresh-overlay-in' && e.animationName !== 'br-refresh-card-in') return;
+          el.classList.remove('br-refresh-entering');
+          if (typeof el.removeEventListener === 'function') el.removeEventListener('animationend', el._brEnterEnd);
+          el._brEnterEnd = null;
+        };
+        el.addEventListener('animationend', el._brEnterEnd);
+      }
+    }
     if (opts.skipEscape) {
       if (window.brLoadingEscape) window.brLoadingEscape.disarm(el);
       return;
@@ -5920,7 +5956,9 @@ function showLoginGate(target, opts) {
     // run the user did not start. Only this run shows it: eligibility
     // already gated on _busy, so no second run can be in flight, and a
     // user press during the run re-shows the same overlay idempotently.
-    showRefreshOverlay(true, { skipEscape: true });
+    // animateIn: on open the modal eases in instead of snapping open;
+    // the expire/fetch work below starts immediately either way.
+    showRefreshOverlay(true, { skipEscape: true, animateIn: true });
     // Outcome for this run's modal settle: null until the run actually
     // completes its work, so a superseded/navigated-away run just
     // closes the modal instead of claiming a success it did not earn.
