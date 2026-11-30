@@ -22,6 +22,10 @@ services:
       # Production grades with the incumbent 3.x model.
       - key: PROSPECT_MODEL
         value: v3
+      # 3.18 market layer: blend the weekly big-board read into the
+      # grade (market_blend.py). Remove to publish the pure talent grade.
+      - key: PROSPECT_MARKET_BLEND
+        value: "1"
       - key: REDIS_URL
         fromService:
           name: brfantasy-redis
@@ -160,6 +164,10 @@ services:
       # Production grades with the incumbent 3.x model.
       - key: PROSPECT_MODEL
         value: v3
+      # 3.18 market layer: blend the weekly big-board read into the
+      # grade (market_blend.py). Remove to publish the pure talent grade.
+      - key: PROSPECT_MARKET_BLEND
+        value: "1"
       # The cron container checks out the repo fresh each run, giving committed
       # build artifacts (model_values.json, vendor CSVs) a "today" mtime. That
       # fools the mtime freshness guards into skipping the rebuild and syncing

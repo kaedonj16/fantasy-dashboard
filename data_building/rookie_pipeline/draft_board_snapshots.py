@@ -7,7 +7,8 @@ vs February vs April), we need the market as it stood on each date.
 Nobody keeps that history for us, so this module records it: one dated
 snapshot per source per week, in prospect_board_snapshots.
 
-Display / research only. Nothing here feeds prospect_model.
+Since 3.18 the latest snapshots feed the market layer
+(market_blend.py) that blends into the published grade.
 
 Sources (both allow crawling in robots.txt; fetched once a week, one
 request each, with a pause between them):
@@ -330,9 +331,16 @@ def implied_pick(row: Dict[str, Any]) -> Optional[float]:
     return float(row["board_rank"]) if row.get("board_rank") else None
 
 
-def latest_market(draft_year: int, positions=SKILL) -> Dict[str, Dict]:
+MAX_SNAPSHOT_AGE_DAYS = 21
+
+
+def latest_market(draft_year: int, positions=SKILL,
+                  max_age_days: int = MAX_SNAPSHOT_AGE_DAYS
+                  ) -> Dict[str, Dict]:
     """{player_key: {source: latest row}} for the class, skill positions
-    only. Display/research only."""
+    only. A source's rows older than max_age_days are ignored, so a
+    scraper that silently stops cannot keep feeding a months-old board
+    into the market blend."""
     from dashboard_services.db import get_conn
     sql = """
         SELECT DISTINCT ON (source, player_key)
@@ -341,12 +349,13 @@ def latest_market(draft_year: int, positions=SKILL) -> Dict[str, Dict]:
                snapshot_date
         FROM prospect_board_snapshots
         WHERE draft_year = %s AND position = ANY(%s)
+          AND snapshot_date >= CURRENT_DATE - %s::int
         ORDER BY source, player_key, snapshot_date DESC
     """
     out: Dict[str, Dict] = {}
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(sql, (draft_year, list(positions)))
+            cur.execute(sql, (draft_year, list(positions), int(max_age_days)))
             cols = [c.name for c in cur.description]
             for rec in cur.fetchall():
                 r = dict(zip(cols, rec))

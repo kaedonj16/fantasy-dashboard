@@ -21,3 +21,4 @@ in the commit messages and in `~/workspace/prospect-runs/`, not here.
 
 | Version | Date | Split | Base | QB | RB | WR | TE | Frame |
 |---|---|---|---|---|---|---|---|---|
+| 3.18 | 2026-11-30 | tune+holdout (`--market`) | 3.17 | w .55, sigma .70: tune SHIP +.120, holdout NOISE +.070 | w .20: tune SHIP +.025, holdout NOISE +.050 | w .30: tune SHIP +.035, holdout NOISE +.036 | w .25: tune SHIP +.055, holdout NOISE +.067 | `68bd16b32fe7` |

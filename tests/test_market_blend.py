@@ -48,6 +48,7 @@ class TestApplyMarket:
 
     def test_zero_weights_never_blend_even_when_enabled(self, monkeypatch):
         monkeypatch.setenv(MB.MARKET_BLEND_ENV, "1")
+        monkeypatch.setitem(MB.MARKET_WEIGHTS, "WR", 0.0)
         s = _scores()
         m = MB.apply_market(s, _prospects(), 2027, load_market=_market)
         assert m["blended"] == 0 and s[0]["prospect_score"] == 90.0
@@ -104,3 +105,21 @@ class TestGateMarket:
         actual = rng.integers(1, 250, 5000).astype(float)
         board = actual * np.exp(0.5 * rng.normal(size=5000))
         assert G.board_sigma(board, actual) == pytest.approx(0.5, abs=0.03)
+
+
+def test_shipped_318_weights():
+    # Gate fit at sigma 0.70 (see market_blend.MARKET_WEIGHTS).
+    assert MB.MARKET_WEIGHTS == {"QB": 0.55, "RB": 0.20, "WR": 0.30,
+                                 "TE": 0.25}
+
+
+def test_render_turns_the_blend_on_where_it_grades():
+    src = open("render.yaml").read()
+    assert src.count("key: PROSPECT_MARKET_BLEND") == 2
+
+
+def test_latest_market_filters_stale_snapshots():
+    import inspect
+    from data_building.rookie_pipeline import draft_board_snapshots as B
+    assert "CURRENT_DATE - %s::int" in inspect.getsource(B.latest_market)
+    assert B.MAX_SNAPSHOT_AGE_DAYS == 21

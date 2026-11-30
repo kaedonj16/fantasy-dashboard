@@ -12,17 +12,16 @@ capital_score is the existing position pick curve
 (mock_draft_consensus.pick_to_draft_capital_score), the same curve
 the grade priced through v3.6.
 
-Off by default, in two ways:
-  1. MARKET_WEIGHTS are all 0.0 until scripts/prospect_gate.py
-     --market fits them on the tuning split and the holdout confirms.
-  2. Even with weights set, the blend applies only when the env var
-     PROSPECT_MARKET_BLEND=1 is set.
-While off, every score row still gets the market fields (talent_score,
+Switched on in 3.18: MARKET_WEIGHTS are the gate-fitted set below,
+and the blend applies only when the env var PROSPECT_MARKET_BLEND=1
+is set (render.yaml sets it on the services that grade). Unset it to
+fall back to the pure talent grade without a code change.
+Either way, every score row still gets the market fields (talent_score,
 market_pick, market_sources, projected_draft_capital_score) for
 display, and prospect_score is untouched.
 
-When it is switched on with fitted weights, that is a grading change:
-bump prospect_model.MODEL_VERSION in the same commit.
+Changing the weights is a grading change: bump
+prospect_model.MODEL_VERSION in the same commit.
 
 A prospect with no market read keeps his talent grade (no market,
 nothing to blend). That is honest, but it means a player the boards
@@ -37,9 +36,19 @@ from typing import Any, Callable, Dict, List, Optional
 
 MARKET_BLEND_ENV = "PROSPECT_MARKET_BLEND"
 
-# Fitted by scripts/prospect_gate.py --market. 0.0 = no blend.
-MARKET_WEIGHTS: Dict[str, float] = {"QB": 0.0, "RB": 0.0, "WR": 0.0,
-                                    "TE": 0.0}
+# Fitted by scripts/prospect_gate.py --market (frame 68bd16b32fe7,
+# 2026-11-30), at sigma 0.70: the weakest simulated board that still
+# cleared SHIP on the tuning split at every position. The holdout
+# (2019, 2022) at that sigma was NOISE everywhere with positive point
+# estimates (QB +.070, RB +.050, WR +.036, TE +.067). Chosen on purpose
+# over the sigma 0.35 fit (RB .45 / WR .55 / TE .50, holdout SHIP)
+# because nobody has measured how close a November board sits to the
+# real draft: too small a weight leaves some gain on the table, too
+# large a weight on a weak board pulls grades toward noise.
+# Re-fit once the weekly snapshots have lived through a draft
+# (gate.board_sigma measures a real board's sigma).
+MARKET_WEIGHTS: Dict[str, float] = {"QB": 0.55, "RB": 0.20, "WR": 0.30,
+                                    "TE": 0.25}
 
 
 def blend_enabled() -> bool:
