@@ -7,8 +7,16 @@ import os
 import sys
 from datetime import date
 
-import numpy as np
 import pytest
+
+# The CI lint job installs no scientific stack (only requests /
+# beautifulsoup4 / flask), so numpy must be import-or-skipped before
+# importing it or the module under test -- otherwise collection raises
+# ModuleNotFoundError (a hard error) instead of skipping. Same convention
+# as tests/test_playoff_strength_blend.py.
+pytest.importorskip("numpy")
+
+import numpy as np  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
