@@ -1092,18 +1092,22 @@ def test_ptr_controller_exposes_settle_and_guards_multi_touch():
 
 
 # ── Stale-document retry in fetchFreshDocument ──────────────────────────────
-def test_fetch_fresh_document_retries_a_stale_document_once():
+def test_fetch_fresh_document_waits_out_a_stale_document():
     src = _freshness_iife()
     fetch = src[src.index("function fetchFreshDocument"):src.index("// Stuck-run watchdog")]
-    # Only the stale-document error retries, exactly once, after a
-    # short wait, and the wait respects the run's abort signal.
+    # Only the stale-document error retries, on a bounded backoff
+    # (up to 6 attempts total), and every wait respects the run's
+    # abort signal.
     assert "err.message !== 'stale refreshed document'" in fetch
     assert "signal.aborted" in fetch
-    assert "1250" in fetch
+    assert "STALE_RETRY_DELAYS_MS = [1250, 2500, 4000, 6000, 8000]" in fetch
+    assert "attemptWithStaleWait" in fetch
     assert fetch.count("attempt()") >= 2
 
 
-def _stale_retry_harness(second_doc_fresh: bool) -> str:
+def _stale_retry_harness(fresh_on_fetch) -> str:
+    """fresh_on_fetch: the fetch count at which the document turns fresh
+    (1-based), or None when every document stays stale."""
     src = _freshness_iife()
     return r"""
 var window = globalThis;
@@ -1131,10 +1135,19 @@ var document = {
 window.matchMedia = function(){ return { matches: true }; };
 var setInterval = function(){ return 0; };
 var realSetTimeout = globalThis.setTimeout;
+// Compress ONLY the stale-wait backoff delays (they total ~21.75s of
+// real time) and the 900ms success hide, so the bounded attempts run
+// in milliseconds. Every other app timer keeps its real delay -- in
+// particular the 90s stuck-run watchdog must NOT fire mid-test.
+// wait() below keeps real time for the assertions.
+var setTimeout = function(fn, ms){
+  if (ms === 1250 || ms === 2500 || ms === 4000 || ms === 6000 || ms === 8000 || ms === 900) return realSetTimeout(fn, 25);
+  return realSetTimeout(fn, ms);
+};
 window.brFetchWithTimeout = function(url, opts){
   if (url === '/api/refresh-league') { postCount++; return Promise.resolve({ ok: true, status: 200 }); }
   docFetches++;
-  var fresh = docFetches >= 2 && SECOND_FRESH;
+  var fresh = FRESH_ON > 0 && docFetches >= FRESH_ON;
   return Promise.resolve({ ok: true, status: 200, text: function(){ return Promise.resolve(fresh ? '<html>ts2000</html>' : '<html>ts1000</html>'); } });
 };
 var sectionCalls = 0;
@@ -1144,7 +1157,7 @@ window.brSwapChangedSections = function(html){
   return { swapped: 1, skipped: 0 };
 };
 window.brSwapPageRoot = function(){ return true; };
-""".replace("SECOND_FRESH", "true" if second_doc_fresh else "false") + src + r"""
+""".replace("FRESH_ON", str(int(fresh_on_fetch)) if fresh_on_fetch else "0") + src + r"""
 function wait(ms){ return new Promise(function(resolve){ realSetTimeout(resolve, ms); }); }
 (async function(){
   await window.brRefreshLeague();
@@ -1152,25 +1165,27 @@ function wait(ms){ return new Promise(function(resolve){ realSetTimeout(resolve,
   if (window.brRefreshLeague._busy) process.exit(3);
   var overlay = elements['brRefreshOverlay'];
   if (!overlay) process.exit(4);
-  if (SECOND_FRESH_JS) {
-    // The first document came back stale (the server rebuild lagged
-    // the fetch); the single retry landed the fresh one and the run
-    // succeeded instead of landing on the failure card.
-    if (docFetches !== 2) process.exit(5);
+  if (EXPECTED_FETCHES > 0) {
+    // Stale documents came back first (the server rebuild lagged the
+    // fetch); the stale-wait loop kept refetching and the fresh one
+    // landed, so the run succeeded instead of landing on the failure
+    // card. EXPECTED_FETCHES is exactly when the document turned fresh.
+    if (docFetches !== EXPECTED_FETCHES) process.exit(5);
     if (sectionCalls !== 1) process.exit(6);
     if (overlay.style.display !== 'flex') process.exit(7);
-    await wait(1100);
+    await wait(200);
     if (overlay.style.display !== 'none') process.exit(8);
   } else {
-    // Both documents stale: the retry happens ONCE, then the run
-    // fails honestly (failure card stays up, busy cleared).
-    if (docFetches !== 2) process.exit(5);
+    // Every document stale: the loop is BOUNDED (1 initial attempt +
+    // 5 backoff retries = 6 fetches), then the run fails honestly
+    // (failure card stays up, busy cleared) instead of waiting forever.
+    if (docFetches !== 6) process.exit(5);
     if (sectionCalls !== 0) process.exit(6);
     if (overlay.style.display !== 'flex') process.exit(7);
   }
   process.exit(0);
 })().catch(function(e){ console.error(e); process.exit(9); });
-""".replace("SECOND_FRESH_JS", "true" if second_doc_fresh else "false")
+""".replace("EXPECTED_FETCHES", str(int(fresh_on_fetch)) if fresh_on_fetch else "0")
 
 
 @pytest.mark.skipif(os.environ.get("SKIP_NODE") == "1", reason="node skipped")
@@ -1180,19 +1195,31 @@ def test_stale_document_is_retried_once_then_succeeds_node():
     with tempfile.TemporaryDirectory() as td:
         fp = os.path.join(td, "refresh_stale_retry.js")
         with open(fp, "w", encoding="utf-8") as fh:
-            fh.write(_stale_retry_harness(second_doc_fresh=True))
+            fh.write(_stale_retry_harness(fresh_on_fetch=2))
         res = subprocess.run(["node", fp], capture_output=True, text=True, timeout=8)
     assert res.returncode == 0, res.stderr or res.stdout
 
 
 @pytest.mark.skipif(os.environ.get("SKIP_NODE") == "1", reason="node skipped")
-def test_stale_document_retry_gives_up_after_one_retry_node():
+def test_stale_stale_then_fresh_succeeds_after_three_fetches_node():
+    if shutil.which("node") is None:
+        pytest.skip("Node.js not available")
+    with tempfile.TemporaryDirectory() as td:
+        fp = os.path.join(td, "refresh_stale_retry3.js")
+        with open(fp, "w", encoding="utf-8") as fh:
+            fh.write(_stale_retry_harness(fresh_on_fetch=3))
+        res = subprocess.run(["node", fp], capture_output=True, text=True, timeout=8)
+    assert res.returncode == 0, res.stderr or res.stdout
+
+
+@pytest.mark.skipif(os.environ.get("SKIP_NODE") == "1", reason="node skipped")
+def test_stale_document_retry_gives_up_after_bounded_attempts_node():
     if shutil.which("node") is None:
         pytest.skip("Node.js not available")
     with tempfile.TemporaryDirectory() as td:
         fp = os.path.join(td, "refresh_stale_giveup.js")
         with open(fp, "w", encoding="utf-8") as fh:
-            fh.write(_stale_retry_harness(second_doc_fresh=False))
+            fh.write(_stale_retry_harness(fresh_on_fetch=None))
         res = subprocess.run(["node", fp], capture_output=True, text=True, timeout=8)
     assert res.returncode == 0, res.stderr or res.stdout
 

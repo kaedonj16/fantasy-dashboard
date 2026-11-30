@@ -5572,24 +5572,32 @@ function showLoginGate(target, opts) {
         return res.text();
       }).then(function (html) { return extractFreshDocument(html, beforeTs); });
     }
-    // Stale-document retry: the league expire above starts a server
-    // rebuild that can lag the document fetch, so the first fetch can
-    // legitimately come back with the pre-refresh cache timestamp.
-    // Treating that as a hard failure landed the refresh modal on its
-    // failure card for a refresh that was actually working. Wait
-    // briefly and refetch ONCE with the same beforeTs; a second stale
-    // answer (or any other error) still fails the run. The wait
-    // respects the run's abort signal: a cancelled run never retries.
-    return attempt().catch(function (err) {
-      if (!err || err.message !== 'stale refreshed document') throw err;
-      if (signal && signal.aborted) throw err;
+    // Stale-document wait: the league expire above starts a server
+    // rebuild that can lag the document fetch, so a fetch can
+    // legitimately come back with the pre-refresh cache timestamp
+    // while the rebuild is still running (the busy-degrade path serves
+    // the stale context until the new build lands). Treating that as
+    // a hard failure -- or retrying only once after 1.25s, as the
+    // first version did -- landed the refresh modal on its failure
+    // card for a refresh that was actually working. Instead, on the
+    // stale error ONLY, keep refetching with the same beforeTs on a
+    // backoff (delays below: up to 6 attempts total); a fresh answer
+    // succeeds the run, any other error throws immediately, and a
+    // stale answer on the final attempt throws the stale error so
+    // the run settles as a normal failure. The waits total ~21.75s,
+    // so when stale answers return quickly (the busy-degrade case)
+    // the whole loop fits comfortably under the 90s stuck-run
+    // watchdog. Every wait respects the run's abort signal: a
+    // cancelled run never retries.
+    var STALE_RETRY_DELAYS_MS = [1250, 2500, 4000, 6000, 8000];
+    function abortableWait(ms) {
       return new Promise(function (resolve, reject) {
         var timer = setTimeout(function () {
           if (signal && typeof signal.removeEventListener === 'function') {
             signal.removeEventListener('abort', onAbort);
           }
           resolve();
-        }, 1250);
+        }, ms);
         function onAbort() {
           clearTimeout(timer);
           var abortErr = new Error('refresh cancelled');
@@ -5599,22 +5607,61 @@ function showLoginGate(target, opts) {
         if (signal && typeof signal.addEventListener === 'function') {
           signal.addEventListener('abort', onAbort, { once: true });
         }
-      }).then(function () { return attempt(); });
-    });
+      });
+    }
+    function attemptWithStaleWait(retryIdx) {
+      return attempt().catch(function (err) {
+        if (!err || err.message !== 'stale refreshed document') throw err;
+        if (signal && signal.aborted) throw err;
+        if (retryIdx >= STALE_RETRY_DELAYS_MS.length) throw err;
+        return abortableWait(STALE_RETRY_DELAYS_MS[retryIdx])
+          .then(function () { return attemptWithStaleWait(retryIdx + 1); });
+      });
+    }
+    return attemptWithStaleWait(0);
   }
 
   // Stuck-run watchdog: a refresh run (manual or auto-revalidate)
   // whose promise never settles would otherwise hold _busy forever and
   // leave the Refresh Data button dead until a reload. Arm one timer per
-  // run; if the SAME run is still busy when it fires, recover through
-  // cancelRefresh(). The runId guard means a settled run's timer and a
-  // newer run are never touched.
+  // run; if the SAME run is still busy when it fires, recover by
+  // settling the run as a FAILURE (failStuckRefresh): the modal ends on
+  // its failure card with Try again, instead of the old silent
+  // cancelRefresh() hide that made a stuck refresh just vanish with no
+  // outcome. cancelRefresh() itself stays the user-initiated Cancel
+  // path, where a silent hide is correct. The runId guard means a
+  // settled run's timer and a newer run are never touched.
   var REFRESH_WATCHDOG_MS = 90 * 1000;
 
   function clearRefreshWatchdog(runId) {
     if (runId != null && doRefresh._watchdogRun != null && doRefresh._watchdogRun !== runId) return;
     if (doRefresh._watchdog) { clearTimeout(doRefresh._watchdog); doRefresh._watchdog = null; }
     doRefresh._watchdogRun = null;
+  }
+
+  // Watchdog recovery for a run that never settled. Mirrors
+  // cancelRefresh()'s cleanup (bump _run so the stuck run's own settle
+  // paths stand down, abort its controller, clear the busy/manual/tap
+  // flags, revive the Refresh Data button and labels, settle any
+  // pinned pull-to-refresh chip) -- but instead of hiding the modal it
+  // settles it on the failure card. The retry starts a fresh run
+  // directly: the state above is already cleared, so it must NOT go
+  // through the overlay's default cancel-then-retry path.
+  function failStuckRefresh() {
+    clearRefreshWatchdog();
+    doRefresh._manual = false;
+    doRefresh._tapFeedback = false;
+    doRefresh._run = (doRefresh._run || 0) + 1;
+    if (doRefresh._controller) doRefresh._controller.abort();
+    doRefresh._controller = null;
+    doRefresh._busy = false;
+    var btn = document.getElementById('brSheetRefresh');
+    if (btn) { btn.disabled = false; btn.removeAttribute('aria-busy'); }
+    var label = btn && btn.querySelector && btn.querySelector('span:not(.br-sheet-time)');
+    if (label) label.textContent = 'Refresh Data';
+    updateLabels();
+    if (window.brPtrSettle) window.brPtrSettle();
+    showRefreshFailure(false, function () { doRefresh(); });
   }
 
   function armRefreshWatchdog(runId) {
@@ -5628,7 +5675,7 @@ function showLoginGate(target, opts) {
       doRefresh._watchdogRun = null;
       if (!doRefresh._busy) return;
       if (doRefresh._run !== runId) return;
-      cancelRefresh();
+      failStuckRefresh();
     }, REFRESH_WATCHDOG_MS);
   }
 
@@ -23836,8 +23883,8 @@ if (typeof window !== 'undefined') {
   var MAX_WAIT_MS = 15000; // fallback path only: cap a hung direct hook
   // doRefresh path only: a chip-only safety net far above doRefresh's
   // own 90s watchdog. doRefresh's promise always settles (its watchdog
-  // cancels a stuck run through cancelRefresh, whose modal hide also
-  // settles this chip via brPtrSettle), so this timer should never
+  // fails a stuck run through failStuckRefresh, which also settles
+  // this chip via brPtrSettle), so this timer should never
   // fire; if it somehow does, it retracts ONLY the chip and never
   // touches the modal doRefresh owns.
   var CHIP_SAFETY_MS = 120000;
