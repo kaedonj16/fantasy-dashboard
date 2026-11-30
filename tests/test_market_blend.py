@@ -1,11 +1,12 @@
 """Tests for the market layer (market_blend.py) and the gate's market
 test helpers (gate.fit_market_weight / noisy_picks / board_sigma)."""
 
-import numpy as np
 import pytest
 
-from data_building.rookie_pipeline import gate as G
-from data_building.rookie_pipeline import market_blend as MB
+np = pytest.importorskip("numpy")  # the lint shard has no numpy
+
+from data_building.rookie_pipeline import gate as G  # noqa: E402
+from data_building.rookie_pipeline import market_blend as MB  # noqa: E402
 
 
 def _prospects():
