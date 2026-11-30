@@ -131,7 +131,7 @@ def test_auto_revalidate_shows_and_settles_the_modal():
     # start, without the loading escape (its Cancel would abort a run
     # the user did not start), through the overlay directly rather than
     # the brRefreshModal surface.
-    assert "showRefreshOverlay(true, { skipEscape: true })" in auto
+    assert "showRefreshOverlay(true, { skipEscape: true, animateIn: true })" in auto
     assert "brRefreshModal" not in auto
     # The show happens before the expire/fetch work begins.
     assert auto.index("showRefreshOverlay(true") < auto.index("await expireLeague")
@@ -140,6 +140,175 @@ def test_auto_revalidate_shows_and_settles_the_modal():
     # user press landed on; the _tapFeedback label restoration stays.
     assert "settleTapRefreshModal(tapOutcome)" in auto
     assert "doRefresh._tapFeedback" in auto
+
+
+# ── Entrance animation (on-open auto-revalidate show only) ──────────────────
+def test_only_the_auto_revalidate_show_opts_into_the_entrance():
+    src = _freshness_iife()
+    auto = src[src.index("async function autoRevalidate()"):src.index("window.brMaybeAutoRevalidate")]
+    assert "animateIn: true" in auto
+    # The Refresh Data button's own show (and its busy-press upgrade of a
+    # background run) stays instant: no animateIn anywhere in doRefresh.
+    assert "animateIn" not in _do_refresh()
+    # The pull-to-refresh shared surface stays instant too.
+    assert "show: function () { showRefreshOverlay(true, { skipEscape: true }); }" in src
+
+
+def test_show_refresh_overlay_honors_animate_in_and_cleans_up_on_hide():
+    src = _freshness_iife()
+    show = src[src.index("function showRefreshOverlay"):src.index("function ackBypassCache")]
+    assert "opts.animateIn" in show
+    assert "br-refresh-entering" in show
+    # Reduced motion suppresses the entrance entirely (instant show).
+    assert "refreshModalReducedMotion()" in show
+    assert "'(prefers-reduced-motion: reduce)'" in src
+    # The hide funnel removes the class and its animationend listener,
+    # so no show can inherit a stuck entrance.
+    hide = show[:show.index("if (!el) {")]
+    assert "classList.remove('br-refresh-entering')" in hide
+    assert "removeEventListener('animationend'" in hide
+
+
+def test_refresh_modal_entrance_animation_css():
+    assert ".br-refresh-modal-overlay.br-refresh-entering {" in CSS
+    assert "@keyframes br-refresh-overlay-in" in CSS
+    assert "@keyframes br-refresh-card-in" in CSS
+    enter = CSS[CSS.index(".br-refresh-modal-overlay.br-refresh-entering {"):CSS.index(".br-refresh-modal-spinner {")]
+    # Subtle and short: a fade plus a slight rise/scale, ease-out.
+    assert "280ms ease-out" in enter
+    assert "scale(0.97)" in enter
+    assert "translateY(6px)" in enter
+    # Reduced motion kills the animation in CSS as well as in JS.
+    assert "@media (prefers-reduced-motion: reduce)" in enter
+    assert "animation: none" in enter
+
+
+def _enter_animation_harness() -> str:
+    src = _freshness_iife()
+    return r"""
+var window = globalThis;
+var location = { href: 'http://x/sleeper/2026/abc/dashboard', pathname: '/sleeper/2026/abc/dashboard', reload: function(){} };
+window.location = location;
+var navigator = { serviceWorker: null };
+var staleTs = String(Date.now() - 10 * 60000);
+var root = { dataset: { cacheTs: staleTs, season: '2026' }, querySelectorAll: function(){ return []; } };
+var sheetTime = { textContent: '', classList: { toggle: function(){} } };
+var button = { disabled: false, _brWired: false, setAttribute: function(){}, removeAttribute: function(){}, addEventListener: function(){} };
+function makeClassList(){
+  var set = {};
+  return {
+    add: function(c){ set[c] = true; },
+    remove: function(c){ delete set[c]; },
+    contains: function(c){ return !!set[c]; },
+    toggle: function(){}
+  };
+}
+function makeEl(){
+  var listeners = {};
+  var el = {
+    id: '', className: '', style: {}, dataset: {}, children: {},
+    classList: makeClassList(),
+    setAttribute: function(k, v){ this['_attr_' + k] = v; },
+    getAttribute: function(k){ return this['_attr_' + k] || null; },
+    addEventListener: function(type, fn){ (listeners[type] = listeners[type] || []).push(fn); },
+    removeEventListener: function(type, fn){ var l = listeners[type] || []; var i = l.indexOf(fn); if (i >= 0) l.splice(i, 1); },
+    fire: function(type, ev){ (listeners[type] || []).slice().forEach(function(fn){ fn(ev || {}); }); },
+    querySelector: function(){ return null; }
+  };
+  return el;
+}
+var overlayEl = makeEl();
+var elements = { 'page-root': root, 'brSheetRefreshTime': sheetTime, 'brSheetRefresh': button, 'brRefreshOverlay': overlayEl };
+var DOMParser = function(){};
+DOMParser.prototype.parseFromString = function(){
+  return { getElementById: function(){ return { dataset: { cacheTs: String(Date.now()) } }; } };
+};
+var document = {
+  visibilityState: 'visible',
+  documentElement: makeEl(),
+  getElementById: function(id){ return elements[id] || null; },
+  querySelector: function(){ return null; },
+  addEventListener: function(){},
+  createElement: function(){ return makeEl(); },
+  body: { appendChild: function(el){ elements[el.id] = el; } }
+};
+var reduced = false;
+window.matchMedia = function(q){
+  return { matches: q.indexOf('prefers-reduced-motion') !== -1 ? reduced : false,
+           addEventListener: function(){}, addListener: function(){} };
+};
+var setInterval = function(){ return 0; };
+var realSetTimeout = globalThis.setTimeout;
+var expireMode = 'ok';
+window.brFetchWithTimeout = function(url, opts){
+  if (url === '/api/refresh-league') {
+    if (expireMode === 'fail') return Promise.reject(new Error('network'));
+    return Promise.resolve({ ok: true, status: 200 });
+  }
+  return Promise.resolve({ ok: true, status: 200, text: function(){ return Promise.resolve('<html>fresh</html>'); } });
+};
+window.brSwapPageRoot = function(){ return false; };
+window.brPageRefresh = function(){ return Promise.resolve(); };
+""" + src + r"""
+function wait(ms){ return new Promise(function(resolve){ realSetTimeout(resolve, ms); }); }
+(async function(){
+  var overlay = elements['brRefreshOverlay'];
+  // Phase 1: an on-open auto-revalidate shows the modal WITH the
+  // entrance class, synchronously, before its work settles.
+  var p = window.brMaybeAutoRevalidate();
+  if (!overlay || overlay.style.display !== 'flex') process.exit(2);
+  if (!overlay.classList.contains('br-refresh-entering')) process.exit(3);
+  if (overlay.getAttribute('data-state') !== 'refreshing') process.exit(4);
+  await p;
+  // The run settles mid-entrance into the success state without
+  // re-triggering or dropping the entrance early.
+  if (overlay.getAttribute('data-state') !== 'success') process.exit(5);
+  if (!overlay.classList.contains('br-refresh-entering')) process.exit(6);
+  // The entrance ending removes its own class...
+  overlay.fire('animationend', { animationName: 'br-refresh-overlay-in' });
+  if (overlay.classList.contains('br-refresh-entering')) process.exit(7);
+  // ...and the success card still auto-dismisses through the hide funnel.
+  await wait(1100);
+  if (overlay.style.display !== 'none') process.exit(8);
+  // Phase 2: the Refresh Data button's show stays instant.
+  await window.brRefreshLeague();
+  if (overlay.style.display !== 'flex') process.exit(9);
+  if (overlay.classList.contains('br-refresh-entering')) process.exit(10);
+  await wait(1100);
+  if (overlay.style.display !== 'none') process.exit(11);
+  // Phase 3: a failing on-open run lands the failure card while the
+  // entrance is still on it; hiding removes the class.
+  expireMode = 'fail';
+  await window.brMaybeAutoRevalidate();
+  if (overlay.getAttribute('data-state') !== 'failure') process.exit(12);
+  if (overlay.style.display !== 'flex') process.exit(13);
+  if (!overlay.classList.contains('br-refresh-entering')) process.exit(14);
+  window.brRefreshModal.hide();
+  if (overlay.style.display !== 'none') process.exit(15);
+  if (overlay.classList.contains('br-refresh-entering')) process.exit(16);
+  // Phase 4: reduced motion gets the instant show, no entrance class.
+  expireMode = 'ok';
+  reduced = true;
+  root.dataset.cacheTs = String(Date.now() - 10 * 60000);
+  var p2 = window.brMaybeAutoRevalidate();
+  if (overlay.style.display !== 'flex') process.exit(17);
+  if (overlay.classList.contains('br-refresh-entering')) process.exit(18);
+  await p2;
+  process.exit(0);
+})().catch(function(e){ console.error(e); process.exit(19); });
+"""
+
+
+@pytest.mark.skipif(os.environ.get("SKIP_NODE") == "1", reason="node skipped")
+def test_on_open_show_animates_in_and_settles_cleanly_node():
+    if shutil.which("node") is None:
+        pytest.skip("Node.js not available")
+    with tempfile.TemporaryDirectory() as td:
+        fp = os.path.join(td, "refresh_enter_animation.js")
+        with open(fp, "w", encoding="utf-8") as fh:
+            fh.write(_enter_animation_harness())
+        res = subprocess.run(["node", fp], capture_output=True, text=True, timeout=8)
+    assert res.returncode == 0, res.stderr or res.stdout
 
 
 # ── Targeted refresh ─────────────────────────────────────────────────────────
