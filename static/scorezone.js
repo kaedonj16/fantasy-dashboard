@@ -1595,7 +1595,7 @@
                 'pass_yds', 'pass_td', 'int', 'pass_2pt', 'rush_2pt', 'rec_2pt',
                 'fgm', 'fg_yds', 'fg_long',
                 'fgm_0_19', 'fgm_20_29', 'fgm_30_39', 'fgm_0_39', 'fgm_40_49',
-                'fgm_50_59', 'fgm_50p', 'fgm_60p', 'xpm', 'sacks', 'def_int', 'fum_rec', 'def_td'];
+                'fgm_50_59', 'fgm_50p', 'fgm_60p', 'xpm', 'sacks', 'def_int', 'fum_rec', 'def_td', 'fum_lost'];
     
     for (var i = 0; i < keys.length; i++) {
       var k = keys[i];
@@ -1653,6 +1653,10 @@
   function _selectPrimaryActor(contributions) {
     if (!contributions || !contributions.length) return null;
     if (contributions.length === 1) return contributions[0];
+    // A lost fumble is the play: the fumbler headlines it, ahead of the
+    // yards he gained on the way (same treatment as a QB's interception).
+    var fumLost = contributions.find(function(c) { return c.line.fum_lost > 0; });
+    if (fumLost) return fumLost;
     // Hierarchy: receiver > rusher > QB > kicker > DEF
     var recTD = contributions.find(function(c) { return c.line.rec_td > 0; });
     if (recTD) return recTD;
@@ -1701,6 +1705,13 @@
         return 'Two-point conversion' + (cwr ? ' to ' + cwr.name : '');
       }
       return 'Two-point conversion';
+    }
+    // Fumble lost (the fumbler is primary; his yards on the play still
+    // show in the stat line, but the turnover is the description)
+    if (line.fum_lost > 0) {
+      if (line.rec > 0) return 'Fumble lost on reception';
+      if (line.carries > 0) return yds !== 0 ? Math.abs(yds) + '-yard run · fumble lost' : 'Fumble lost';
+      return 'Fumble lost';
     }
     // Receiving TD
     if (line.rec_td > 0 && line.rec > 0) {
@@ -1798,7 +1809,7 @@
       fgm: 0, fga: 0, xpm: 0, xpa: 0,
       fgm_0_19: 0, fgm_20_29: 0, fgm_30_39: 0, fgm_0_39: 0,
       fgm_40_49: 0, fgm_50_59: 0, fgm_50p: 0, fgm_60p: 0,
-      sacks: 0, def_int: 0, fum_rec: 0, def_td: 0
+      sacks: 0, def_int: 0, fum_rec: 0, def_td: 0, fum_lost: 0
     };
     
     validContribs.forEach(function(c) {
@@ -1893,7 +1904,7 @@
         // never trigger a TD alert (Part 4) even when it appears as a standalone
         // event rather than a secondary contributor under the touchdown card.
         var kind = play.is_td ? 'td'
-                 : (line.int > 0 ? 'neg'
+                 : ((line.int > 0 || line.fum_lost > 0) ? 'neg'
                  : (isTwoPoint ? 'two_point'
                  : ((line.rec || line.carries || line.pass_yds || line.fgm || line.sacks || line.sack
                      || line.def_td || line.def_int || line.fum_rec) ? 'gain' : 'target')));
@@ -1904,6 +1915,8 @@
         if (play.is_td || line.pass_td || line.rush_td || line.rec_td || line.def_td) stats.push('td');
         if (isTwoPoint) stats.push('two_point');
         if (line.int || line.def_int) stats.push('int');
+        if (line.fum_lost) stats.push('fumble');
+        if (line.fum_rec) stats.push('fumble_rec');
         if (line.targets && !line.rec) stats.push('target');
         if (line.fgm || line.xpm) stats.push('kick');
         if (line.sacks || line.sack) stats.push('sack');

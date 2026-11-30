@@ -32,8 +32,9 @@ def _classify(play):
     is_turnover = (
         int(stat.get("int") or 0) > 0
         or int(stat.get("def_int") or 0) > 0
+        or int(stat.get("fum_lost") or 0) > 0
+        or int(stat.get("fum_rec") or 0) > 0
         or "intercepted" in text_low
-        or "fumble" in text_low
     )
     is_big_gain = yards >= 40
     if not (is_td or is_big_gain or is_turnover):
@@ -64,8 +65,19 @@ def test_classify_turnover_int():
 
 
 def test_classify_turnover_fumble():
-    play = {"is_td": False, "stat_line": {}, "play_text": "Fumble recovered by defense"}
+    play = {"is_td": False, "stat_line": {"fum_lost": 1}, "play_text": "Fumble recovered by defense"}
     assert _classify(play) == "turnover"
+
+
+def test_classify_fumble_not_lost_is_not_turnover():
+    # A fumble the offense keeps (own recovery / out of bounds) is not a
+    # turnover Moment, even though the text says "fumble".
+    play = {"is_td": False, "stat_line": {"rush_yds": 5},
+            "play_text": "Run for 5 yards, FUMBLES, recovered by own team"}
+    assert _classify(play) is None
+    play = {"is_td": False, "stat_line": {"rush_yds": 5},
+            "play_text": "Run for 5 yards, FUMBLES, ball out of bounds"}
+    assert _classify(play) is None
 
 
 def test_classify_ordinary_play():
@@ -201,7 +213,7 @@ def test_get_plays_for_pids_without_week_omits_clause(monkeypatch):
     assert len(fake.captured_params) == 3
 
 
-def _call_moments_endpoint(monkeypatch, query, ctx_override="__default__"):
+def _call_moments_endpoint(monkeypatch, query, ctx_override="__default__", plays_override=None):
     """Invoke api_redzone_moments under a fake request; capture the store call."""
     import routes.user_pages_bp as bp
     from flask import Flask, session
@@ -212,6 +224,8 @@ def _call_moments_endpoint(monkeypatch, query, ctx_override="__default__"):
         captured["season"] = season
         captured["pids"] = list(pids)
         captured["kwargs"] = kwargs
+        if plays_override is not None:
+            return plays_override
         return [{
             "pid": "123", "is_td": True, "play_id": "p1",
             "game_id": "20260927_KC@BUF", "team": "KC", "name": "Test Player",
@@ -297,6 +311,39 @@ def test_moments_endpoint_success_reports_status_and_live(monkeypatch):
     assert "pending" not in body
 
 
+def test_moments_endpoint_lost_fumble_is_turnover_with_negative_pts(monkeypatch):
+    """A lost fumble (fum_lost on the stat line) surfaces as a turnover
+    Moment and actually scores the -2."""
+    resp, _captured = _call_moments_endpoint(
+        monkeypatch, "platform=sleeper&league_id=L1&season=2026&week=4",
+        plays_override=[{
+            "pid": "123", "is_td": False, "play_id": "pf1",
+            "game_id": "20260927_KC@BUF", "team": "KC", "name": "Test Player",
+            "quarter": "3",
+            "play_text": "Run for 6 yards, FUMBLES, RECOVERED by BUF at KC 40",
+            "stat_line": {"rush_yds": 6, "fum_lost": 1},
+        }])
+    body = resp.get_json()
+    assert len(body["plays"]) == 1
+    assert body["plays"][0]["kind"] == "turnover"
+    assert body["plays"][0]["fantasy_pts"] == -1.4
+
+
+def test_moments_endpoint_own_recovery_fumble_is_not_a_moment(monkeypatch):
+    """A fumble the offense keeps must not become a turnover Moment."""
+    resp, _captured = _call_moments_endpoint(
+        monkeypatch, "platform=sleeper&league_id=L1&season=2026&week=4",
+        plays_override=[{
+            "pid": "123", "is_td": False, "play_id": "pf2",
+            "game_id": "20260927_KC@BUF", "team": "KC", "name": "Test Player",
+            "quarter": "3",
+            "play_text": "Run for 6 yards, FUMBLES, RECOVERED by KC at KC 40",
+            "stat_line": {"rush_yds": 6},
+        }])
+    body = resp.get_json()
+    assert body["plays"] == []
+
+
 def test_moment_fantasy_pts_uses_league_scoring():
     """_moment_fantasy_pts applies the league's scoring settings, including
     negative INT values."""
@@ -310,7 +357,9 @@ def test_moment_fantasy_pts_uses_league_scoring():
     assert _moment_fantasy_pts(
         {"rec_td": 1, "rec_yds": 25, "receptions": 2}, {}
     ) == 6.0 + 2.5 + 2.0
-    # Fumble lost
+    # Fumble lost (canonical stat_line key)
+    assert _moment_fantasy_pts({"fum_lost": 1}, {}) == -2.0
+    # Legacy key still honored as a fallback
     assert _moment_fantasy_pts({"fumble_lost": 1}, {}) == -2.0
     # Empty stat line = 0
     assert _moment_fantasy_pts({}, {}) == 0.0

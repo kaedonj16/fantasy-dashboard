@@ -6,6 +6,12 @@ Each entry represents a user-facing change.
 CHANGELOG = [
     {
         "date": "2026-11-29",
+        "tag": "fix",
+        "text": "ScoreZone now scores fumbles correctly: a fumble lost shows as a negative play for the fumbler with the points your league settings give it, in the feed and in Moments, while a fumble his own team recovers is never charged or shown as a turnover.",
+        "link": "/scorezone"
+    },
+    {
+        "date": "2026-11-29",
         "tag": "update",
         "text": "My Leagues cards are one clean design again: Autopilot now shows as a slim status line on the card, and its Off, Approve and Auto control sits in one bar under your leagues that follows the league you are looking at.",
         "link": "/portfolio"

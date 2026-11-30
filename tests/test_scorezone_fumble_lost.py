@@ -15,8 +15,15 @@ MAYE_TEXT = (
 
 
 def test_rz_stat_line_extracts_fum_lost_flat():
-    line = rz_stat_line_from_ps({"fumbles": 1})
+    line = rz_stat_line_from_ps({"fumblesLost": 1})
     assert line["fum_lost"] == 1.0
+
+
+def test_rz_stat_line_total_fumbles_are_not_lost():
+    """Plain total-fumbles keys count fumbles the player kept too; they
+    must not map to fum_lost (that charged -2 for fumbles never lost)."""
+    assert rz_stat_line_from_ps({"fumbles": 1})["fum_lost"] == 0.0
+    assert rz_stat_line_from_ps({"Rushing": {"fum": 2}})["fum_lost"] == 0.0
 
 
 def test_rz_stat_line_extracts_fum_lost_nested():

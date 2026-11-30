@@ -5065,7 +5065,9 @@ def _moment_fantasy_pts(stat, scoring):
     pts += rate("rec_yd", 0.1) * num(stat.get("rec_yds"))
     pts += rate("rec", 1.0) * (num(stat.get("receptions")) or num(stat.get("rec")))
     pts += rate("pass_int", -2.0) * num(stat.get("int"))
-    fum = num(stat.get("fumble_lost")) or num(stat.get("fumbles_lost"))
+    # Canonical stat_line key is fum_lost; the old fumble_lost/fumbles_lost
+    # reads never matched a real line, so the -2 silently never applied.
+    fum = num(stat.get("fum_lost")) or num(stat.get("fumble_lost")) or num(stat.get("fumbles_lost"))
     pts += rate("fum_lost", -2.0) * fum
     return round(pts * 10) / 10
 
@@ -5308,11 +5310,17 @@ def api_scorezone_moments():
             int(stat.get("rec_yds") or 0),
         )
         text_low = str(play.get("play_text") or "").lower()
+        # Turnover means the ball actually changed hands. A raw "fumble"
+        # text match false-fires on own-team recoveries and fumbles out of
+        # bounds, so fumbles count only on the lost evidence the play's
+        # stat line carries (fum_lost for the fumbler, fum_rec for the
+        # recovering defense).
         is_turnover = (
             int(stat.get("int") or 0) > 0
             or int(stat.get("def_int") or 0) > 0
+            or int(stat.get("fum_lost") or 0) > 0
+            or int(stat.get("fum_rec") or 0) > 0
             or "intercepted" in text_low
-            or "fumble" in text_low
         )
         is_big_gain = yards >= 40
         if not (is_td or is_big_gain or is_turnover):
