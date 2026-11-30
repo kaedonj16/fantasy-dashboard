@@ -339,3 +339,122 @@ def test_collector_emits_rework_fields(_collector):
     assert championships == {"u1": [2025]}
     # Latest (2026) team name wins on the career record.
     assert career["u1"]["team_name"] == "Team One 26"
+
+
+# ── Top 5 boards ─────────────────────────────────────────────────────────
+
+def _tw(uid, team, week, pts):
+    return {"uid": uid, "team": team, "week": week, "points": pts}
+
+
+def _pw(pid, name, pos, nfl, uid, week, pts):
+    return {"pid": pid, "name": name, "pos": pos, "nfl_team": nfl,
+            "uid": uid, "week": week, "points": pts}
+
+
+def test_top5_boards_aggregation_all_time_and_per_season():
+    records = [
+        _rec_2025(
+            team_weeks=[_tw("u1", "Team One", 1, 100.0), _tw("u2", "Team Two", 2, 150.0),
+                        _tw("u3", "Team Three", 3, 120.0)],
+            player_weeks=[_pw("p1", "Alpha", "RB", "DET", "u1", 1, 40.0),
+                          _pw("p2", "Bravo", "WR", "SEA", "u2", 2, 55.0)]),
+        _rec_2026(
+            team_weeks=[_tw("u3", "Team Three", 1, 180.0), _tw("u1", "Team One", 2, 90.0)],
+            player_weeks=[_pw("p3", "Charlie", "QB", "BUF", "u3", 1, 48.0),
+                          _pw("p1", "Alpha", "RB", "DET", "u1", 4, 44.0)]),
+    ]
+    boards = app_module._awards_top5_boards(records)
+    assert [e["points"] for e in boards["all"]["teams"]] == [180.0, 150.0, 120.0, 100.0, 90.0]
+    assert boards["all"]["teams"][0]["season"] == 2026
+    assert [e["points"] for e in boards["2025"]["teams"]] == [150.0, 120.0, 100.0]
+    assert [e["points"] for e in boards["2026"]["players"]] == [48.0, 44.0]
+    # All-time player board merges seasons and stamps each entry's season.
+    assert [(e["name"], e["season"]) for e in boards["all"]["players"]] == [
+        ("Bravo", 2025), ("Charlie", 2026), ("Alpha", 2026), ("Alpha", 2025)]
+
+
+def test_top5_boards_cap_at_five_and_skip_empty():
+    many = [_tw("u1", "Team One", w, 100.0 + w) for w in range(1, 9)]
+    boards = app_module._awards_top5_boards([_rec_2025(team_weeks=many, player_weeks=[])])
+    assert len(boards["all"]["teams"]) == 5
+    assert boards["all"]["teams"][0]["points"] == 108.0
+    assert app_module._awards_top5_boards([_rec_2025()]) == {}
+    assert app_module._awards_top5_boards([]) == {}
+
+
+def test_top5_section_renders_dropdown_panels_and_rows():
+    records = [
+        _rec_2025(team_weeks=[_tw("u2", "Team Two", 12, 186.06)],
+                  player_weeks=[_pw("9221", "Jahmyr Gibbs", "RB", "DET", "u2", 12, 60.4)]),
+        _rec_2026(team_weeks=[_tw("u3", "Team Three", 1, 212.12)],
+                  player_weeks=[_pw("9493", "Puka Nacua", "WR", "LAR", "u3", 16, 51.5)]),
+    ]
+    out = _render(records=records)
+    assert "Top 5 Records" in out
+    assert 'id="awardsTop5Season"' in out
+    assert '<option value="all" selected>All Time</option>' in out
+    assert '<option value="2026">2026</option>' in out
+    assert '<option value="2025">2025</option>' in out
+    assert 'data-top5-season="all"' in out
+    assert 'data-top5-season="2025"' in out
+    assert "Top 5 Weekly Scores" in out
+    assert "Top 5 Player Performances" in out
+    # Team row: username primary, team name subline, score + Wk N, YYYY.
+    assert "212.12" in out and "Wk 1, 2026" in out
+    # Player row: name primary, "POS, NFL · owner" subline.
+    assert "Jahmyr Gibbs" in out and "RB, DET · user2" in out
+    assert "60.40" in out and "Wk 12, 2025" in out
+    # Medal rank chips ride along on the new boards.
+    assert "rank rank-first" in out
+
+
+def test_top5_section_absent_without_data():
+    out = _render()
+    assert "Top 5 Records" not in out
+    assert "awardsTop5Season" not in out
+
+
+def test_collector_collects_team_and_player_weeks(_collector, monkeypatch):
+    import dashboard_services.platform_api as papi
+
+    _collector["L2025"]["players_map"] = {
+        "p1": {"name": "Star Player", "pos": "RB", "team": "DET"},
+        "MIN": {"name": "MIN", "pos": "DEF", "team": "MIN"},
+    }
+    _collector["L2026"]["players_map"] = {
+        "p2": {"name": "Other Star", "pos": "WR", "team": "SEA"},
+    }
+    fake_matchups = {
+        ("L2025", 16): [{"roster_id": 1, "starters": ["p1", "MIN"],
+                         "starters_points": [55.5, 12.0],
+                         "players_points": {"p1": 55.5, "MIN": 12.0}}],
+        ("L2026", 2): [{"roster_id": 2, "starters": ["p2"],
+                        "starters_points": [61.25],
+                        "players_points": {"p2": 61.25}}],
+    }
+    monkeypatch.setattr(
+        papi, "get_matchups",
+        lambda platform, rid, week, season: fake_matchups.get((rid, week), []))
+
+    _available, _career, _champs, records, _names = (
+        app_module._collect_all_season_data("sleeper", "L2026", 2026))
+    by_season = {r["season"]: r for r in records}
+
+    # Team weeks come from the finalized df, top entry first.
+    assert by_season[2025]["team_weeks"][0] == {
+        "uid": "u1", "team": "Team One", "week": 4, "points": 130.0}
+    assert by_season[2026]["team_weeks"][0]["points"] == 130.0
+
+    # Player performances come from starters_points, playoffs included
+    # (2025 playoff start is week 3 in this fixture; week 16 still counts).
+    p25 = by_season[2025]["player_weeks"]
+    assert p25[0]["name"] == "Star Player" and p25[0]["points"] == 55.5
+    assert p25[0]["week"] == 16 and p25[0]["uid"] == "u1"
+    assert any(e["pid"] == "MIN" and e["pos"] == "DEF" for e in p25)
+    p26 = by_season[2026]["player_weeks"]
+    assert p26[0]["name"] == "Other Star" and p26[0]["points"] == 61.25
+
+    boards = app_module._awards_top5_boards(records)
+    assert boards["all"]["players"][0]["name"] == "Other Star"
+    assert boards["all"]["players"][1]["name"] == "Star Player"

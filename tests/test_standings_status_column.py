@@ -230,7 +230,7 @@ def test_css_uniform_seed_boxes_scoped_and_desktop_gated():
     block = css[m.start():m.start() + 900]
     assert ".rank-second" in block and ".rank-third" in block
     assert "border: 1px solid var(--border)" in block
-    assert "width: 22px" in block
+    assert "width: 24px" in block
 
 
 def test_css_div_subline_style_and_mobile_hide():

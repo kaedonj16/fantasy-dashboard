@@ -1,10 +1,11 @@
-"""Flat rank chips for leaderboards (standings, power rankings, awards).
+"""Medal rank chips for leaderboards (standings, power rankings, awards).
 
-A shared helper so every record/achievement board renders the same podium marks
-as the All-Time Standings table: a gold "1", a muted "2", a bronze "3", and a
-plain bordered chip for the rest. The marks are styled by shared classes in
-dashboard.css (.rank / .rank-first / .rank-second / .rank-third / .rank-plain),
-so callers just drop the returned string into a cell -- no inline SVG.
+A shared helper so every record/achievement board renders the same rank chips
+as the All-Time Standings table: every rank is a uniform 24px square chip, with
+gold / silver / bronze medal gradients for 1 / 2 / 3 (the .dyn-rank gradient
+values) and a plain bordered chip for the rest. The marks are styled by shared
+classes in dashboard.css (.rank / .rank-first / .rank-second / .rank-third /
+.rank-plain), so callers just drop the returned string into a cell, no inline SVG.
 
 Deliberately NOT used on value boards -- value fluctuates, so there's no
 meaningful "first place" to crown.
@@ -22,8 +23,9 @@ _RANK_CLASS = {
 def rank_mark(rank, size: int = 36, wrap: bool = True, ring_others: bool = True) -> str:
     """Return an All-Time-Standings rank chip for a leaderboard row.
 
-    Ranks 1/2/3 render as the gold/grey/bronze numerals and 4+ as a bordered
-    `.rank-plain` chip -- the same flat marks the All-Time Standings table uses.
+    Ranks 1/2/3 render as gold/silver/bronze medal chips and 4+ as a bordered
+    `.rank-plain` chip, all the same 24px square, the marks the All-Time
+    Standings table uses.
     `rank` may be an int or anything int-coercible; a non-numeric rank falls back
     to the original text in a plain chip. `wrap` centers the chip in a fixed-width
     flex box so table columns line up; `size` sets that box's min width. `ring_others`

@@ -24318,7 +24318,12 @@ def _collect_all_season_data(platform: str, league_id: str, season: int):
         except Exception as _e:
             logger.debug("suppressed exception", exc_info=True)
 
-        # ── Bench Warmer MVP: points left on bench ─────────────────────────
+        # ── Bench Warmer MVP + Top 5 player performances ──────────────────
+        # One matchup crawl serves both: bench points stay regular-season
+        # only (the award's existing frame), while starter performances for
+        # the Top 5 board cover every week including the playoffs (the
+        # biggest single weeks often land in Weeks 16-17).
+        season_player_weeks: list = []
         try:
             from dashboard_services.platform_api import get_matchups as _gmu
             from concurrent.futures import ThreadPoolExecutor as _BW_TPE
@@ -24329,11 +24334,12 @@ def _collect_all_season_data(platform: str, league_id: str, season: int):
                 except Exception:
                     return _w, []
 
-            _bw_weeks = list(range(1, _po_start))
+            _bw_weeks = list(range(1, 19))
             with _BW_TPE(max_workers=min(len(_bw_weeks), 8)) as _bw_pool:
                 _bw_results = dict(_bw_pool.map(_fetch_bw_week, _bw_weeks))
 
-            for _w_mus in _bw_results.values():
+            _pmap = ctx.get("players_map") or {}
+            for _wk_bw, _w_mus in _bw_results.items():
                 for _mu in _w_mus:
                     _roster_id = str(_mu.get("roster_id", ""))
                     _uid = roster_to_uid.get(_roster_id, "")
@@ -24341,10 +24347,36 @@ def _collect_all_season_data(platform: str, league_id: str, season: int):
                         continue
                     _starters = {str(s) for s in (_mu.get("starters") or []) if s and str(s) != "0"}
                     _all_pts = _mu.get("players_points") or {}
-                    _bench = sum(
-                        float(p) for pid, p in _all_pts.items() if str(pid) not in _starters and str(pid) != "0")
-                    _ens(career_owners, _uid)
-                    career_owners[_uid]["bench_pts"] = career_owners[_uid].get("bench_pts", 0.0) + _bench
+                    if _wk_bw < _po_start:
+                        _bench = sum(
+                            float(p) for pid, p in _all_pts.items() if str(pid) not in _starters and str(pid) != "0")
+                        _ens(career_owners, _uid)
+                        career_owners[_uid]["bench_pts"] = career_owners[_uid].get("bench_pts", 0.0) + _bench
+                    _spts = _mu.get("starters_points") or []
+                    for _i, _pid_raw in enumerate(_mu.get("starters") or []):
+                        _pid = str(_pid_raw or "")
+                        if not _pid or _pid == "0":
+                            continue
+                        if _i < len(_spts) and _spts[_i] is not None:
+                            _ppts = float(_spts[_i])
+                        elif _all_pts.get(_pid) is not None:
+                            _ppts = float(_all_pts[_pid])
+                        else:
+                            continue
+                        _meta = _pmap.get(_pid) or {}
+                        season_player_weeks.append({
+                            "pid": _pid,
+                            "name": str(_meta.get("name") or _pid),
+                            "pos": str(_meta.get("pos") or ""),
+                            "nfl_team": str(_meta.get("team") or ""),
+                            "uid": _uid,
+                            "week": int(_wk_bw),
+                            "points": _ppts,
+                        })
+            # Only a season's best weeks can reach any Top 5 (its own or the
+            # all-time board), so keep a generous slice, not every starter.
+            season_player_weeks.sort(key=lambda x: -x["points"])
+            season_player_weeks = season_player_weeks[:25]
         except Exception as _e:
             logger.debug("suppressed exception", exc_info=True)
 
@@ -24377,6 +24409,27 @@ def _collect_all_season_data(platform: str, league_id: str, season: int):
             else:
                 hw_team = str(_hi["owner"])
                 hw_uid = name_to_uid.get(hw_team) or hw_team
+
+        # Every finalized team week for this season, for the Top 5 Weekly
+        # Scores board. Same slice the season's best can come from.
+        season_team_weeks: list = []
+        if {"week", "points"}.issubset(df.columns) and not _fin.empty:
+            for _, _tw in _fin.iterrows():
+                if has_roster_id and "roster_id" in _fin.columns:
+                    _rk = str(_tw["roster_id"])
+                    _tw_uid = roster_to_uid.get(_rk) or _rk
+                    _tw_team = roster_map.get(_rk, "")
+                else:
+                    _tw_team = str(_tw["owner"])
+                    _tw_uid = name_to_uid.get(_tw_team) or _tw_team
+                season_team_weeks.append({
+                    "uid": _tw_uid,
+                    "team": _tw_team,
+                    "week": int(_tw["week"]),
+                    "points": float(_tw["points"]),
+                })
+            season_team_weeks.sort(key=lambda x: -x["points"])
+            season_team_weeks = season_team_weeks[:25]
 
         # Closest matchup detail (summary shape: {week, winner, loser,
         # winner_pts, loser_pts}); winner/loser are team names there.
@@ -24477,11 +24530,40 @@ def _collect_all_season_data(platform: str, league_id: str, season: int):
             **closest_fields,
             **streak_fields,
             "cur_standings": cur_standings,
+            "team_weeks": season_team_weeks,
+            "player_weeks": season_player_weeks,
         })
 
     payload = (available, career_owners, championships, season_records, user_id_to_name)
     store_awards_agg(platform, season, league_id, payload)
     return payload
+
+
+def _awards_top5_boards(season_records: list) -> dict:
+    """Top 5 team weeks and player performances, per season and all time.
+
+    Input: the collector's season_records (each may carry "team_weeks" and
+    "player_weeks" entry lists). Output: {"all": {...}, "<season>": {...}}
+    where each value is {"teams": [...], "players": [...]}, entries sorted
+    by points desc, capped at 5, each entry stamped with its season.
+    """
+    def _top(entries: list) -> list:
+        return sorted(entries, key=lambda x: -float(x.get("points") or 0))[:5]
+
+    boards: dict = {}
+    all_teams: list = []
+    all_players: list = []
+    for rec in season_records or []:
+        season = rec.get("season")
+        teams = [{**e, "season": season} for e in (rec.get("team_weeks") or [])]
+        players = [{**e, "season": season} for e in (rec.get("player_weeks") or [])]
+        if teams or players:
+            boards[str(season)] = {"teams": _top(teams), "players": _top(players)}
+        all_teams.extend(teams)
+        all_players.extend(players)
+    if all_teams or all_players:
+        boards = {"all": {"teams": _top(all_teams), "players": _top(all_players)}, **boards}
+    return boards
 
 
 def _build_awards_html(career_owners: dict, championships: dict, season_records: list,
@@ -24868,6 +24950,80 @@ def _build_awards_html(career_owners: dict, championships: dict, season_records:
       </div>
     </div>"""
 
+    # ── Top 5 boards: weekly team scores + single-player performances ────
+    # One season dropdown drives both boards. Every variant is rendered
+    # into the page and the select toggles which panel is visible.
+    top5_section = ""
+    _top5_boards = _awards_top5_boards(season_records)
+    if _top5_boards:
+        def _top5_team_row(e, i):
+            name = html.escape(_display_name(e.get("uid") or ""))
+            sub = html.escape(str(e.get("team") or ""))
+            sub_html = f'<div class="awards-top5-sub">{sub}</div>' if sub else ""
+            return f"""
+        <div class="awards-top5-row">
+          <div class="awards-top5-main">{rank_mark(i + 1, wrap=False)}<div class="awards-top5-names"><div class="awards-top5-name">{name}</div>{sub_html}</div></div>
+          <div class="awards-top5-score"><div class="awards-top5-pts">{float(e.get("points") or 0):.2f}</div><div class="awards-top5-wk">Wk {int(e.get("week") or 0)}, {e.get("season")}</div></div>
+        </div>"""
+
+        def _top5_player_row(e, i):
+            name = html.escape(str(e.get("name") or e.get("pid") or ""))
+            _bits = ", ".join(b for b in [str(e.get("pos") or ""), str(e.get("nfl_team") or "")] if b)
+            owner = _display_name(e.get("uid") or "")
+            sub = f"{_bits} · {owner}" if _bits else owner
+            return f"""
+        <div class="awards-top5-row">
+          <div class="awards-top5-main">{rank_mark(i + 1, wrap=False)}<div class="awards-top5-names"><div class="awards-top5-name">{name}</div><div class="awards-top5-sub">{html.escape(sub)}</div></div></div>
+          <div class="awards-top5-score"><div class="awards-top5-pts">{float(e.get("points") or 0):.2f}</div><div class="awards-top5-wk">Wk {int(e.get("week") or 0)}, {e.get("season")}</div></div>
+        </div>"""
+
+        _season_keys = sorted(
+            (k for k in _top5_boards if k != "all"),
+            key=lambda k: -int(k) if str(k).isdigit() else 0)
+        _options_html = '<option value="all" selected>All Time</option>' + "".join(
+            f'<option value="{html.escape(k)}">{html.escape(k)}</option>' for k in _season_keys)
+        _panels_html = ""
+        for _key in ["all"] + _season_keys:
+            _b = _top5_boards[_key]
+            _team_rows = "".join(_top5_team_row(e, i) for i, e in enumerate(_b["teams"])) \
+                or '<div class="awards-top5-none">No scores yet</div>'
+            _player_rows = "".join(_top5_player_row(e, i) for i, e in enumerate(_b["players"])) \
+                or '<div class="awards-top5-none">No performances yet</div>'
+            _hide = "" if _key == "all" else ' style="display:none"'
+            _panels_html += f"""
+      <div class="awards-top5-panel" data-top5-season="{html.escape(_key)}"{_hide}>
+        <div class="awards-top5-grid">
+          <div class="card awards-top5-card">
+            <div class="awards-top5-t">Top 5 Weekly Scores</div>{_team_rows}
+          </div>
+          <div class="card awards-top5-card">
+            <div class="awards-top5-t">Top 5 Player Performances</div>{_player_rows}
+          </div>
+        </div>
+      </div>"""
+        top5_section = f"""
+    <div class="awards-section">
+      <div class="awards-top5-head">
+        <div class="awards-section-t"><i class="fa-solid fa-trophy"></i> Top 5 Records</div>
+        <label class="awards-top5-label">Season
+          <select id="awardsTop5Season" class="awards-top5-select">{_options_html}</select>
+        </label>
+      </div>{_panels_html}
+    </div>
+    <script>
+    (function() {{
+      var sel = document.getElementById('awardsTop5Season');
+      if (!sel) return;
+      sel.addEventListener('change', function() {{
+        var panels = document.querySelectorAll('.awards-top5-panel');
+        for (var i = 0; i < panels.length; i++) {{
+          panels[i].style.display =
+            panels[i].getAttribute('data-top5-season') === sel.value ? '' : 'none';
+        }}
+      }});
+    }})();
+    </script>"""
+
     # ── Fun Awards ──────────────────────────────────────────────────────────
     fun_awards_html = ""
 
@@ -25021,6 +25177,7 @@ def _build_awards_html(career_owners: dict, championships: dict, season_records:
         {race_section}
         {fun_awards_section}
         {records_section}
+        {top5_section}
         {standings_table}
       </div>
     </div>"""
