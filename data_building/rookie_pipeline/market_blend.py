@@ -23,9 +23,12 @@ display, and prospect_score is untouched.
 Changing the weights is a grading change: bump
 prospect_model.MODEL_VERSION in the same commit.
 
-A prospect with no market read keeps his talent grade (no market,
-nothing to blend). That is honest, but it means a player the boards
-ignore is never pulled down for it.
+A prospect the deep board does not list is priced as below the board
+(pick 262) when that board is fresh, so absence never beats a low rank;
+with no fresh deep board, no read means the talent grade stands. The
+market moves any grade by at most MARKET_MAX_SHIFT points. Unmatched
+prospects graded 70+ are listed in the run summary so a name mismatch
+gets noticed instead of quietly costing a player his points.
 """
 
 from __future__ import annotations
@@ -47,8 +50,26 @@ MARKET_BLEND_ENV = "PROSPECT_MARKET_BLEND"
 # large a weight on a weak board pulls grades toward noise.
 # Re-fit once the weekly snapshots have lived through a draft
 # (gate.board_sigma measures a real board's sigma).
-MARKET_WEIGHTS: Dict[str, float] = {"QB": 0.55, "RB": 0.20, "WR": 0.30,
+#
+# QB is .30 (the sigma 1.0 fit), not the sigma .70 fit of .55: the QB
+# holdout was NOISE at every sigma, even with the real pick (n=48), so
+# the position with the weakest evidence does not get the largest
+# weight.
+MARKET_WEIGHTS: Dict[str, float] = {"QB": 0.30, "RB": 0.20, "WR": 0.30,
                                     "TE": 0.25}
+
+# The market moves a grade by at most this many points either way. The
+# pick curve floors at 2 past pick 220, so uncapped a WR graded 85 at
+# board rank 150 fell to 63 and a QB to 44 on one weak November read.
+MARKET_MAX_SHIFT = 10.0
+
+# A prospect the class's deep board (Stick to the Model, 734 deep) does
+# not list is priced as below the board, so being absent never beats
+# being ranked low. Only when that board has a fresh snapshot for the
+# class; otherwise absence means "no market read" and the talent grade
+# stands.
+DEEP_BOARD_SOURCE = "sticktothemodel"
+BELOW_BOARD_PICK = 262.0
 
 
 def blend_enabled() -> bool:
@@ -62,12 +83,21 @@ def capital_score(pick: float, position: str) -> float:
                                              position))
 
 
+def cap_shift(talent: float, blended: float,
+              max_shift: Optional[float] = MARKET_MAX_SHIFT) -> float:
+    if max_shift is None:
+        return blended
+    return max(talent - max_shift, min(talent + max_shift, blended))
+
+
 def blend(talent: float, pick: Optional[float], position: str,
-          weight: Optional[float] = None) -> float:
+          weight: Optional[float] = None,
+          max_shift: Optional[float] = MARKET_MAX_SHIFT) -> float:
     w = MARKET_WEIGHTS.get(position, 0.0) if weight is None else weight
     if pick is None or not w:
         return talent
-    return round((1 - w) * talent + w * capital_score(pick, position), 2)
+    raw = (1 - w) * talent + w * capital_score(pick, position)
+    return round(cap_shift(talent, raw, max_shift), 2)
 
 
 def market_pick(by_source: Dict[str, Dict[str, Any]]) -> Optional[Dict]:
@@ -98,8 +128,8 @@ def apply_market(scores: List[Dict[str, Any]],
     Fail-soft: a missing table or database error leaves every score as
     it was (talent grade) and reports it.
     """
-    from .draft_board_snapshots import player_key
-    summary = {"matched": 0, "blended": 0, "enabled": blend_enabled(),
+    summary = {"matched": 0, "blended": 0, "below_board": 0,
+               "unmatched_high": [], "enabled": blend_enabled(),
                "error": None}
     if not scores or not draft_year:
         return summary
@@ -113,16 +143,29 @@ def apply_market(scores: List[Dict[str, Any]],
         return summary
 
     by_id = {p.get("player_id"): p for p in prospects}
+    index = _MarketIndex(market)
+    deep_fresh = any(DEEP_BOARD_SOURCE in v for v in market.values())
     on = summary["enabled"]
     for s in scores:
         p = by_id.get(s.get("player_id")) or {}
         pos = (p.get("position") or "").upper()
         talent = s.get("talent_score", s.get("prospect_score"))
         s["talent_score"] = talent
-        mp = market_pick(market.get(player_key(p.get("name") or ""), {}))
-        if mp is None or pos not in MARKET_WEIGHTS:
+        if pos not in MARKET_WEIGHTS:
             continue
-        summary["matched"] += 1
+        mp = market_pick(index.lookup(p))
+        if mp is None and deep_fresh:
+            mp = {"pick": BELOW_BOARD_PICK,
+                  "sources": {"below_board": BELOW_BOARD_PICK}}
+            summary["below_board"] += 1
+            if talent is not None and float(talent) >= 70:
+                summary["unmatched_high"].append(
+                    f"{p.get('name')} ({pos}, {p.get('school')}) "
+                    f"{float(talent):.1f}")
+        elif mp is not None:
+            summary["matched"] += 1
+        if mp is None:
+            continue
         s["market_pick"] = mp["pick"]
         s["market_sources"] = mp["sources"]
         s["projected_draft_capital_score"] = capital_score(mp["pick"], pos)
@@ -131,3 +174,47 @@ def apply_market(scores: List[Dict[str, Any]],
             s["capital_delta"] = round(s["prospect_score"] - float(talent), 2)
             summary["blended"] += 1
     return summary
+
+
+class _MarketIndex:
+    """Name lookup over the latest board rows: exact normalized name
+    first, then last name + school + position (catches "Nick" vs
+    "Nicholas", "CJ" vs "Chris"), never last name alone."""
+
+    def __init__(self, market: Dict[str, Dict]):
+        from .draft_board_snapshots import player_key
+        self.exact = market
+        self.loose: Dict[tuple, List[str]] = {}
+        for key, by_src in market.items():
+            for row in by_src.values():
+                k = self._loose(row.get("player_name"), row.get("school"),
+                                row.get("position"))
+                if k and key not in self.loose.setdefault(k, []):
+                    self.loose[k].append(key)
+        self._pk = player_key
+
+    @staticmethod
+    def _school(s: Optional[str]) -> str:
+        import re
+        s = (s or "").lower().replace("state", "st")
+        return re.sub(r"[^a-z]", "", s)
+
+    def _loose(self, name, school, pos):
+        import re
+        parts = re.sub(r"\b(jr|sr|ii|iii|iv|v)\b\.?", "",
+                       (name or "").lower()).split()
+        if not parts or not school:
+            return None
+        last = re.sub(r"[^a-z]", "", parts[-1])
+        return (last, self._school(school), (pos or "").upper())
+
+    def lookup(self, prospect: Dict[str, Any]) -> Dict[str, Dict]:
+        hit = self.exact.get(self._pk(prospect.get("name") or ""))
+        if hit:
+            return hit
+        k = self._loose(prospect.get("name"), prospect.get("school"),
+                        prospect.get("position"))
+        keys = self.loose.get(k) if k else None
+        if keys and len(keys) == 1:  # ambiguous loose match: no match
+            return self.exact[keys[0]]
+        return {}

@@ -304,7 +304,7 @@ def print_report(rep: Dict[str, Any], cand_v: str, base_v: Optional[str],
             ds, dp = m["delta_spearman"], m["delta_pearson"]
             print(f"{pos:<4} {ds['delta']:>+10.4f} "
                   f"[{ds['lo']:+.4f}, {ds['hi']:+.4f}] "
-                  f"{G.verdict(ds['lo']):>8}   {dp['delta']:>+9.4f} "
+                  f"{G.verdict(ds['lo'], ds['hi']):>8}   {dp['delta']:>+9.4f} "
                   f"[{dp['lo']:+.4f}, {dp['hi']:+.4f}]")
 
 
@@ -339,7 +339,7 @@ def record_release(version: str, split: str, frame_sha: str,
             continue
         s = f"{m['pearson']:.3f}/{m['spearman']:.3f}"
         if "delta_spearman" in m:
-            s += f" ({G.verdict(m['delta_spearman']['lo'])})"
+            s += f" ({G.verdict(m['delta_spearman']['lo'], m['delta_spearman']['hi'])})"
         cells.append(s)
     line = (f"| {version} | {date.today().isoformat()} | {split} | "
             f"{base_v or '-'} | " + " | ".join(cells)
@@ -381,15 +381,18 @@ def _collect(rows, cand, last, cum_is_completed, outcome_key):
 
 def market_report(tune_rows, eval_rows, cand, last, cum_is_completed,
                   outcome_key, eval_name: str) -> Dict[str, Any]:
-    from data_building.rookie_pipeline.market_blend import capital_score
+    from data_building.rookie_pipeline.market_blend import (
+        capital_score, MARKET_MAX_SHIFT, MARKET_WEIGHTS)
+    cap = MARKET_MAX_SHIFT
     tune = _collect(tune_rows, cand, last, cum_is_completed, outcome_key)
     ev = _collect(eval_rows, cand, last, cum_is_completed, outcome_key)
     in_sample = eval_name == "tune"
     print(f"\nMarket blend test | weights fit on tune, scored on "
-          f"{eval_name}{' (IN-SAMPLE: optimistic)' if in_sample else ''}")
+          f"{eval_name}{' (IN-SAMPLE: optimistic)' if in_sample else ''}"
+          f" | shift cap {cap} | 'ship' rows = shipped weights")
     print("Board = actual pick x exp(sigma*N(0,1)); 'board~pick' is how "
           "well that simulated board matches the real draft.")
-    print(f"{'Pos':<4} {'sigma':>5} {'board~pick':>10} {'w':>5} "
+    print(f"{'Pos':<4} {'cfg':<4} {'sigma':>5} {'board~pick':>10} {'w':>5} "
           f"{'Grade':>7} {'Board':>7} {'Blend':>7} {'dBlend':>8} "
           f"{'90% CI':>19} {'verdict':>7}")
     res: Dict[str, Any] = {}
@@ -398,30 +401,34 @@ def market_report(tune_rows, eval_rows, cand, last, cum_is_completed,
         if not t or not e or len(t["g"]) < 20 or len(e["g"]) < 10:
             continue
         for sigma in G.MARKET_SIGMAS:
-            w, _ = G.fit_market_weight(t["g"], t["p"], t["y"], pos, sigma,
-                                       capital_score)
-            draws = 1 if sigma <= 0 else G.MARKET_DRAWS
-            gs = G.spearman(e["g"], e["y"])
-            bs, ls, fit = [], [], []
-            for d in range(draws):
-                npk = G.noisy_picks(e["p"], sigma, d)
-                fit.append(G.spearman(npk, e["p"]))
-                bs.append(G.spearman(-np.log(npk), e["y"]))
-                ls.append(G.spearman(G.blend_scores(
-                    e["g"], npk, pos, w, capital_score), e["y"]))
-            npk0 = G.noisy_picks(e["p"], sigma, 0)
-            delta = G.paired_bootstrap_delta(
-                e["g"], G.blend_scores(e["g"], npk0, pos, w, capital_score),
-                e["y"], "spearman")
-            row = {"weight": w, "board_fit": float(np.mean(fit)),
-                   "grade": gs, "board": float(np.mean(bs)),
-                   "blend": float(np.mean(ls)), "delta": delta}
-            res.setdefault(pos, {})[sigma] = row
-            print(f"{pos:<4} {sigma:>5.2f} {row['board_fit']:>10.3f} "
-                  f"{w:>5.2f} {gs:>7.3f} {row['board']:>7.3f} "
-                  f"{row['blend']:>7.3f} {row['blend'] - gs:>+8.3f} "
-                  f"[{delta['lo']:+.4f}, {delta['hi']:+.4f}] "
-                  f"{G.verdict(delta['lo']):>7}")
+            fitted, _ = G.fit_market_weight(t["g"], t["p"], t["y"], pos,
+                                            sigma, capital_score,
+                                            max_shift=cap)
+            for tag, w in (("fit", fitted),
+                           ("ship", MARKET_WEIGHTS.get(pos, 0.0))):
+                draws = 1 if sigma <= 0 else G.MARKET_DRAWS
+                gs = G.spearman(e["g"], e["y"])
+                bs, ls, fit = [], [], []
+                for d in range(draws):
+                    npk = G.noisy_picks(e["p"], sigma, d)
+                    fit.append(G.spearman(npk, e["p"]))
+                    bs.append(G.spearman(-np.log(npk), e["y"]))
+                    ls.append(G.spearman(G.blend_scores(
+                        e["g"], npk, pos, w, capital_score, cap), e["y"]))
+                npk0 = G.noisy_picks(e["p"], sigma, 0)
+                delta = G.paired_bootstrap_delta(
+                    e["g"],
+                    G.blend_scores(e["g"], npk0, pos, w, capital_score, cap),
+                    e["y"], "spearman")
+                row = {"weight": w, "board_fit": float(np.mean(fit)),
+                       "grade": gs, "board": float(np.mean(bs)),
+                       "blend": float(np.mean(ls)), "delta": delta}
+                res.setdefault(pos, {})[(sigma, tag)] = row
+                print(f"{pos:<4} {tag:<4} {sigma:>5.2f} {row['board_fit']:>10.3f} "
+                      f"{w:>5.2f} {gs:>7.3f} {row['board']:>7.3f} "
+                      f"{row['blend']:>7.3f} {row['blend'] - gs:>+8.3f} "
+                      f"[{delta['lo']:+.4f}, {delta['hi']:+.4f}] "
+                      f"{G.verdict(delta['lo'], delta['hi']):>7}")
     return res
 
 
@@ -487,7 +494,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if a.market:
         mrep = market_report(tune, use, cand, last, a.cum_is_completed,
                              a.outcome_key, a.split)
-        rep["market"] = {p: {str(k): {"w": v["weight"],
+        rep["market"] = {p: {f"{k[1]}@{k[0]}": {"w": v["weight"],
                                       "dBlend": round(v["blend"] - v["grade"], 4),
                                       "lo": round(v["delta"]["lo"], 4)}
                              for k, v in d.items()}

@@ -44,11 +44,14 @@ class TestApplyMarket:
         assert s[0]["prospect_score"] == 90.0
         assert s[0]["market_pick"] == pytest.approx(4.0)
         assert s[0]["projected_draft_capital_score"] == 100.0
-        assert "market_pick" not in s[1]
+        # Absent from a fresh deep board: priced below the board.
+        assert s[1]["market_pick"] == MB.BELOW_BOARD_PICK
+        assert m["below_board"] == 1
 
     def test_zero_weights_never_blend_even_when_enabled(self, monkeypatch):
         monkeypatch.setenv(MB.MARKET_BLEND_ENV, "1")
-        monkeypatch.setitem(MB.MARKET_WEIGHTS, "WR", 0.0)
+        for pos in ("QB", "RB", "WR", "TE"):
+            monkeypatch.setitem(MB.MARKET_WEIGHTS, pos, 0.0)
         s = _scores()
         m = MB.apply_market(s, _prospects(), 2027, load_market=_market)
         assert m["blended"] == 0 and s[0]["prospect_score"] == 90.0
@@ -61,8 +64,9 @@ class TestApplyMarket:
         assert s[0]["prospect_score"] == pytest.approx(0.75 * 90 + 0.25 * 100)
         assert s[0]["talent_score"] == 90.0
         assert s[0]["capital_delta"] == pytest.approx(2.5)
-        # No market read: talent grade stands.
-        assert s[1]["prospect_score"] == 70.0
+        # RB weight is .20 but not on the deep board: pulled down, capped.
+        assert s[1]["prospect_score"] == pytest.approx(
+            max(60.0, 0.8 * 70 + 0.2 * MB.capital_score(262, "RB")))
 
     def test_db_failure_is_soft(self):
         def boom(_):
@@ -109,8 +113,9 @@ class TestGateMarket:
 
 def test_shipped_318_weights():
     # Gate fit at sigma 0.70 (see market_blend.MARKET_WEIGHTS).
-    assert MB.MARKET_WEIGHTS == {"QB": 0.55, "RB": 0.20, "WR": 0.30,
+    assert MB.MARKET_WEIGHTS == {"QB": 0.30, "RB": 0.20, "WR": 0.30,
                                  "TE": 0.25}
+    assert MB.MARKET_MAX_SHIFT == 10.0
 
 
 def test_render_turns_the_blend_on_where_it_grades():
@@ -123,3 +128,64 @@ def test_latest_market_filters_stale_snapshots():
     from data_building.rookie_pipeline import draft_board_snapshots as B
     assert "CURRENT_DATE - %s::int" in inspect.getsource(B.latest_market)
     assert B.MAX_SNAPSHOT_AGE_DAYS == 21
+
+
+class TestFixes:
+    def test_shift_is_capped_both_ways(self):
+        assert MB.blend(85, 150, "WR") == 75.0          # was 63.49 uncapped
+        assert MB.blend(85, 150, "QB") == 75.0          # was 44.28
+        assert MB.blend(55, 1, "WR") == 65.0            # upward capped too
+        assert MB.blend(85, 150, "WR", max_shift=None) == pytest.approx(63.49)
+
+    def test_absent_never_beats_ranked_low(self, monkeypatch):
+        monkeypatch.setenv(MB.MARKET_BLEND_ENV, "1")
+        market = {"lowguy": {"sticktothemodel": {
+            "player_name": "Low Guy", "school": "X", "position": "WR",
+            "board_rank": 600}}}
+        pros = [{"player_id": "1", "name": "Low Guy", "position": "WR",
+                 "school": "X"},
+                {"player_id": "2", "name": "Ghost Guy", "position": "WR",
+                 "school": "Y"}]
+        sc = [{"player_id": "1", "prospect_score": 80.0},
+              {"player_id": "2", "prospect_score": 80.0}]
+        m = MB.apply_market(sc, pros, 2027, load_market=lambda y: market)
+        assert sc[1]["prospect_score"] <= sc[0]["prospect_score"]
+        assert m["unmatched_high"] == ["Ghost Guy (WR, Y) 80.0"]
+
+    def test_no_deep_board_means_no_below_board_penalty(self, monkeypatch):
+        monkeypatch.setenv(MB.MARKET_BLEND_ENV, "1")
+        market = {"someone": {"pfn_consensus": {"board_rank": 5,
+                                                "player_name": "Someone"}}}
+        sc = [{"player_id": "2", "prospect_score": 80.0}]
+        pros = [{"player_id": "2", "name": "Ghost", "position": "WR"}]
+        m = MB.apply_market(sc, pros, 2027, load_market=lambda y: market)
+        assert sc[0]["prospect_score"] == 80.0 and m["below_board"] == 0
+
+    def test_loose_match_last_name_school_position(self):
+        market = {"chrisbell": {"sticktothemodel": {
+            "player_name": "Chris Bell", "school": "Louisville",
+            "position": "WR", "board_rank": 40}}}
+        idx = MB._MarketIndex(market)
+        hit = idx.lookup({"name": "Christopher Bell Jr.",
+                          "school": "Louisville", "position": "WR"})
+        assert hit["sticktothemodel"]["board_rank"] == 40
+        assert idx.lookup({"name": "Chris Bell", "school": "Ohio State",
+                           "position": "WR"}) == market["chrisbell"]
+        assert idx.lookup({"name": "Christopher Bell", "school": "Ohio State",
+                           "position": "WR"}) == {}
+
+    def test_loose_match_refuses_ambiguity(self):
+        market = {
+            "ajones": {"s": {"player_name": "A Jones", "school": "Texas",
+                             "position": "WR", "board_rank": 1}},
+            "bjones": {"s": {"player_name": "B Jones", "school": "Texas",
+                             "position": "WR", "board_rank": 2}}}
+        idx = MB._MarketIndex(market)
+        assert idx.lookup({"name": "C Jones", "school": "Texas",
+                           "position": "WR"}) == {}
+
+    def test_gate_blend_uses_the_same_cap(self):
+        g = np.array([85.0])
+        out = G.blend_scores(g, [150], "WR", 0.30, MB.capital_score,
+                             MB.MARKET_MAX_SHIFT)
+        assert out[0] == pytest.approx(MB.blend(85, 150, "WR"))

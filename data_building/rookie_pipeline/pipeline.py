@@ -232,8 +232,11 @@ def _score_prospects(
     from .market_blend import apply_market
     m = apply_market(scores, prospects, draft_year)
     print(f"[pipeline] Market layer: {m['matched']} matched, "
-          f"{m['blended']} blended (enabled={m['enabled']})"
+          f"{m['below_board']} below board, {m['blended']} blended "
+          f"(enabled={m['enabled']})"
           + (f", error={m['error']}" if m["error"] else ""))
+    for line in m["unmatched_high"]:
+        print(f"[pipeline]   not on any board (check the name): {line}")
     return scores
 
 

@@ -134,12 +134,13 @@ Model version: 3.15 (see MODEL_VERSION)
         Per Kaedon 2026-11-30 ("if these are easily attainable ... implement
         these into the grading system"), the published grade blends the
         weekly public big-board read in:
-        (1-w)*talent + w*pick_curve(implied pick), w QB .55 / RB .20 /
-        WR .30 / TE .25, fitted by prospect_gate.py --market. score_prospect
+        (1-w)*talent + w*pick_curve(implied pick), w QB .30 / RB .20 /
+        WR .30 / TE .25, fitted by prospect_gate.py --market, the move
+        capped at +/-10 points, and a prospect absent from the fresh
+        734-deep board priced as below it (pick 262). score_prospect
         itself is unchanged (talent_score is the 3.17 grade, byte-identical);
         the blend runs in pipeline._score_prospects after scoring, only with
-        PROSPECT_MARKET_BLEND=1, and only for prospects with a board read
-        no older than 21 days. This reverses 3.7's capital-free rule for the
+        PROSPECT_MARKET_BLEND=1, on board reads no older than 21 days. This reverses 3.7's capital-free rule for the
         published number; the capital-free grade survives as talent_score.
 
 Component weights (F12 fitted set; exact per-position values and

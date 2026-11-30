@@ -183,3 +183,9 @@ class TestHarness:
     def test_name_normalizer_for_pick_join(self):
         assert PG._norm("Harold Fannin Jr.") == PG._norm("harold fannin")
         assert PG._norm("Ja'Marr Chase") == "jamarrchase"
+
+
+def test_verdict_flags_worse():
+    assert G.verdict(-0.05, -0.01) == "WORSE"
+    assert G.verdict(-0.05, 0.02) == "NOISE"
+    assert G.verdict(0.01, 0.05) == "SHIP"

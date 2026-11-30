@@ -271,11 +271,16 @@ def bootstrap_partial_vs_pick(grades: Sequence[float],
     return {"partial": float(point), "lo": lo, "hi": hi, "n": int(n)}
 
 
-def verdict(lo: float) -> str:
-    """SHIP only when the interval's lower bound clears zero."""
+def verdict(lo: float, hi: Optional[float] = None) -> str:
+    """SHIP when the interval's lower bound clears zero, WORSE when its
+    upper bound sits below zero, NOISE otherwise."""
     if math.isnan(lo):
         return "n/a"
-    return "SHIP" if lo > 0 else "NOISE"
+    if lo > 0:
+        return "SHIP"
+    if hi is not None and not math.isnan(hi) and hi < 0:
+        return "WORSE"
+    return "NOISE"
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -311,17 +316,25 @@ def noisy_picks(picks: Sequence[float], sigma: float, draw: int,
     return np.clip(p * np.exp(sigma * rng.normal(size=len(p))), 1.0, 300.0)
 
 
+def _cap(g: np.ndarray, b: np.ndarray, max_shift: Optional[float]):
+    return b if max_shift is None else np.clip(b, g - max_shift,
+                                               g + max_shift)
+
+
 def blend_scores(grades: Sequence[float], picks: Sequence[float],
                  pos: str, w: float,
-                 capital: Callable[[float, str], float]) -> np.ndarray:
+                 capital: Callable[[float, str], float],
+                 max_shift: Optional[float] = None) -> np.ndarray:
     g = np.asarray(grades, dtype=float)
     c = np.asarray([capital(p, pos) for p in picks], dtype=float)
-    return (1 - w) * g + w * c
+    return _cap(g, (1 - w) * g + w * c, max_shift)
 
 
 def fit_market_weight(grades, picks, outcomes, pos: str, sigma: float,
                       capital, grid=MARKET_WEIGHT_GRID,
-                      draws: int = MARKET_DRAWS) -> Tuple[float, float]:
+                      draws: int = MARKET_DRAWS,
+                      max_shift: Optional[float] = None
+                      ) -> Tuple[float, float]:
     """The weight with the best mean Spearman over noise draws.
     Returns (weight, mean Spearman at that weight)."""
     n_draws = 1 if sigma <= 0 else draws
@@ -330,7 +343,8 @@ def fit_market_weight(grades, picks, outcomes, pos: str, sigma: float,
             for d in range(n_draws)]
     g = np.asarray(grades, dtype=float)
     for w in grid:
-        s = float(np.mean([spearman((1 - w) * g + w * c, outcomes)
+        s = float(np.mean([spearman(_cap(g, (1 - w) * g + w * c,
+                                         max_shift), outcomes)
                            for c in caps]))
         if s > best[1] + 1e-9:
             best = (float(w), s)
