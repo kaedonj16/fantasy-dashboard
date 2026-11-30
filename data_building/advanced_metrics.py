@@ -232,6 +232,17 @@ def init_advanced_metrics_db():
                 ADD COLUMN IF NOT EXISTS team_pass_att_gp        NUMERIC;
         """)
 
+        # Weighted Target Share (target share weighted by team passing
+        # volume) and its inspectable denominator, the league-average
+        # team pass attempts per game over the player's own weeks.
+        # Populated by finalize_weekly_series_metrics during the snapshot
+        # build; older rows stay NULL and are skipped by the gates.
+        conn.execute("""
+            ALTER TABLE player_advanced_metrics
+                ADD COLUMN IF NOT EXISTS weighted_target_share NUMERIC,
+                ADD COLUMN IF NOT EXISTS league_avg_pass_att   NUMERIC;
+        """)
+
         # Backfill season from as_of_date for any rows that are missing it.
         # Regular season runs Sep–Dec of year Y and Jan of year Y+1, so:
         #   Jan–Feb  → season = year - 1  (e.g. 2026-01 → 2025 season)
@@ -1224,6 +1235,123 @@ def upsert_yptpa_weekly_metrics(
     return count
 
 
+def _league_avg_pass_att_by_week(
+        team_week_att: Dict[tuple, float],
+) -> Dict[Any, float]:
+    """{week: league-average team pass attempts per game} from the pool.
+
+    The pool is keyed (team, week), so a week's league average is its
+    total pooled attempts divided by the number of teams present that
+    week (teams on bye are absent, exactly like a player's own bye week
+    is absent from his series). Weeks whose pooled attempts are zero
+    are omitted: they carry no passing volume to weight by.
+    """
+    totals: Dict[Any, float] = {}
+    teams: Dict[Any, set] = {}
+    for (team, week), att in team_week_att.items():
+        totals[week] = totals.get(week, 0.0) + att
+        teams.setdefault(week, set()).add(team)
+    return {week: totals[week] / len(teams[week])
+            for week in totals
+            if teams.get(week) and totals[week] > 0}
+
+
+def weighted_target_share_value(
+        total_targets: float,
+        league_att_sum: float,
+) -> Optional[float]:
+    """Weighted Target Share from ratio-of-sums parts.
+
+    Weighted Target Share = Target Share x (team pass att/game /
+    league-average team pass att/game), which is identically
+    100 * (targets per game) / (league-average team pass att per game).
+    ``league_att_sum`` is the sum of the weekly league averages over
+    the player's own games, so targets-per-game / league-average is
+    100 * total_targets / league_att_sum with the games count
+    cancelling. Zero or missing league volume -> None, never a
+    fabricated 0.
+    """
+    if not league_att_sum or league_att_sum <= 0:
+        return None
+    return 100.0 * float(total_targets) / float(league_att_sum)
+
+
+def upsert_weighted_target_share_weekly_metrics(
+        season: int,
+        through_week: int,
+        usage_table: List[Dict[str, Any]],
+) -> int:
+    """Write per-week Weighted Target Share rows into
+    player_weekly_advanced_metrics.
+
+    Single source: the Sleeper weekly series (player_weekly_metrics via
+    get_weekly_series_by_player), the same pooled series YPTPA uses —
+    never nflverse pbp. Each player-week stores
+    weighted_target_share = 100 * that week's targets / that week's
+    league-average team pass attempts (None when the league attempted
+    no passes that week) and the weight w_league_pass_att = that week's
+    league average, so the adv-weekly range aggregation
+    (SUM(value * w) / SUM(w)) is the exact ratio of sums
+    100 * SUM(targets) / SUM(league averages) over any week range, and
+    the full-season range equals the season snapshot value.
+
+    The denominator is league-wide, so a traded player's targets simply
+    aggregate across stints: no team denominator ever needs resolving.
+
+    Uses the same present-columns + COALESCE upsert shape as the YPTPA
+    weekly writer: only position and this writer's two columns are ever
+    set, so the writers of player_weekly_advanced_metrics never clobber
+    each other.
+
+    Returns the number of player-week rows written. Raises on failure;
+    the snapshot caller treats it as best-effort, like YPTPA.
+    """
+    from data_building.weekly_metrics import get_weekly_series_by_player
+
+    series_by_pid = get_weekly_series_by_player(int(season), int(through_week)) or {}
+    if not series_by_pid:
+        return 0
+    team_by_pid = {str(p.get("id")): (p.get("team") or "") for p in usage_table}
+    team_week_att = _pool_team_week_pass_att(series_by_pid, team_by_pid,
+                                             season=season)
+    league_by_week = _league_avg_pass_att_by_week(team_week_att)
+
+    init_weekly_advanced_metrics_db()
+    count = 0
+    with get_conn() as conn:
+        for pid, weeks in series_by_pid.items():
+            for w in weeks:
+                pos = (w.get("position") or "").upper() or None
+                if pos not in ("RB", "WR", "TE"):
+                    continue
+                week = w.get("week")
+                if week is None:
+                    continue
+                league_att = league_by_week.get(week, 0.0)
+                targets = float(w.get("targets") or 0)
+                value = weighted_target_share_value(targets, league_att)
+                conn.execute(
+                    """
+                    INSERT INTO player_weekly_advanced_metrics
+                        (player_id, season, week, position,
+                         weighted_target_share, w_league_pass_att)
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (player_id, season, week)
+                    DO UPDATE SET
+                        position = COALESCE(EXCLUDED.position,
+                            player_weekly_advanced_metrics.position),
+                        weighted_target_share = COALESCE(
+                            EXCLUDED.weighted_target_share,
+                            player_weekly_advanced_metrics.weighted_target_share),
+                        w_league_pass_att = COALESCE(EXCLUDED.w_league_pass_att,
+                            player_weekly_advanced_metrics.w_league_pass_att)
+                    """,
+                    (str(pid), int(season), int(week), pos, value, league_att),
+                )
+                count += 1
+    return count
+
+
 def finalize_weekly_series_metrics(
         metrics_list: List[Dict[str, Any]],
         usage_table: List[Dict[str, Any]],
@@ -1236,7 +1364,8 @@ def finalize_weekly_series_metrics(
     weekly expected-points table (player_weekly_advanced_metrics):
       total_snaps, rz_opp_share, rz_target_share, td_share, boom_rate,
       bust_rate, fp_cv, xfp_stddev, xfp_trend, opportunity_trend,
-      yards_per_team_pass_att, team_pass_att_gp.
+      yards_per_team_pass_att, team_pass_att_gp,
+      weighted_target_share, league_avg_pass_att.
 
     Best-effort: any failure (missing tables, weekly source down) leaves the
     keys unset (None) and never raises — the snapshot write must not be gated
@@ -1297,6 +1426,10 @@ def finalize_weekly_series_metrics(
     team_week_att = _pool_team_week_pass_att(series_by_pid, team_by_pid,
                                              season=season)
     resolve_week_team = _week_team_resolver(season, team_by_pid)
+    # League-average team pass attempts per week (Weighted Target Share
+    # denominator), derived from the same pooled attempts: total pooled
+    # attempts that week over the teams present that week.
+    league_by_week = _league_avg_pass_att_by_week(team_week_att)
 
     # Team RZ denominators from the same weekly series (pooled per team).
     team_rz_targets: Dict[str, float] = {}
@@ -1371,9 +1504,32 @@ def finalize_weekly_series_metrics(
                 m["team_pass_att_gp"] = t_att if t_att > 0 else None
                 m["yards_per_team_pass_att"] = \
                     (rec_yds / t_att) if t_att > 0 else None
+
+                # Weighted Target Share: target share weighted by team
+                # passing volume, identically 100 * targets per game /
+                # league-average team pass attempts per game over the
+                # player's own weeks (games-played basis, same series).
+                # Ratio of sums: the weekly league averages over his
+                # weeks sum to the denominator, so the season value and
+                # any week-range aggregation of the weekly rows agree
+                # exactly. The denominator is league-wide, so targets
+                # aggregate across teams for a traded player with no
+                # team attribution to resolve. league_avg_pass_att
+                # stores that denominator as a per-game average so the
+                # basis stays inspectable.
+                own_targets = sum(float(w.get("targets") or 0) for w in weeks)
+                league_weeks = [league_by_week[w.get("week")] for w in weeks
+                                if league_by_week.get(w.get("week"))]
+                league_sum = sum(league_weeks)
+                m["weighted_target_share"] = weighted_target_share_value(
+                    own_targets, league_sum)
+                m["league_avg_pass_att"] = \
+                    (league_sum / len(league_weeks)) if league_weeks else None
             else:
                 m["team_pass_att_gp"] = None
                 m["yards_per_team_pass_att"] = None
+                m["weighted_target_share"] = None
+                m["league_avg_pass_att"] = None
 
             xfp = xfp_by_pid.get(pid) or []
             m["xfp_stddev"] = _population_stddev(xfp)
@@ -1616,6 +1772,15 @@ def build_advanced_metrics_snapshot(
                 logger.info("wrote YPTPA weekly rows for %d player-weeks", _n_yptpa)
         except Exception:
             logger.exception("YPTPA weekly upsert failed; continuing without")
+        # Per-week Weighted Target Share rows, same weekly table and
+        # same Sleeper weekly series. Best-effort, like YPTPA.
+        try:
+            _n_wts = upsert_weighted_target_share_weekly_metrics(
+                season, completed_week, usage_table)
+            if _n_wts:
+                logger.info("wrote Weighted Target Share weekly rows for %d player-weeks", _n_wts)
+        except Exception:
+            logger.exception("Weighted Target Share weekly upsert failed; continuing without")
         snapshot_date = as_of_date or _date.today().isoformat()
         inserted, updated = save_metrics_snapshot(
             metrics_list, snapshot_date, season=season, return_counts=True)
@@ -1765,6 +1930,7 @@ def save_metrics_snapshot(metrics_list: List[Dict[str, Any]], as_of_date: str, s
                     total_rush_tds, total_rec_tds, total_pass_tds, total_tds,
                     total_snaps, rz_opp_share, rz_target_share, td_share,
                     yards_per_team_pass_att, team_pass_att_gp,
+                    weighted_target_share, league_avg_pass_att,
                     boom_rate, bust_rate, fp_cv,
                     xfp_stddev, xfp_trend, opportunity_trend,
                     nfl_team, schedule_ease
@@ -1784,6 +1950,7 @@ def save_metrics_snapshot(metrics_list: List[Dict[str, Any]], as_of_date: str, s
                     %s, %s,
                     %s, %s, %s, %s,
                     %s, %s, %s, %s,
+                    %s, %s,
                     %s, %s,
                     %s, %s, %s,
                     %s, %s, %s,
@@ -1840,6 +2007,8 @@ def save_metrics_snapshot(metrics_list: List[Dict[str, Any]], as_of_date: str, s
                     td_share = COALESCE(EXCLUDED.td_share, player_advanced_metrics.td_share),
                     yards_per_team_pass_att = COALESCE(EXCLUDED.yards_per_team_pass_att, player_advanced_metrics.yards_per_team_pass_att),
                     team_pass_att_gp = COALESCE(EXCLUDED.team_pass_att_gp, player_advanced_metrics.team_pass_att_gp),
+                    weighted_target_share = COALESCE(EXCLUDED.weighted_target_share, player_advanced_metrics.weighted_target_share),
+                    league_avg_pass_att = COALESCE(EXCLUDED.league_avg_pass_att, player_advanced_metrics.league_avg_pass_att),
                     boom_rate = COALESCE(EXCLUDED.boom_rate, player_advanced_metrics.boom_rate),
                     bust_rate = COALESCE(EXCLUDED.bust_rate, player_advanced_metrics.bust_rate),
                     fp_cv = COALESCE(EXCLUDED.fp_cv, player_advanced_metrics.fp_cv),
@@ -1877,6 +2046,8 @@ def save_metrics_snapshot(metrics_list: List[Dict[str, Any]], as_of_date: str, s
                 metrics.get("rz_target_share"), metrics.get("td_share"),
                 metrics.get("yards_per_team_pass_att"),
                 metrics.get("team_pass_att_gp"),
+                metrics.get("weighted_target_share"),
+                metrics.get("league_avg_pass_att"),
                 metrics.get("boom_rate"), metrics.get("bust_rate"),
                 metrics.get("fp_cv"),
                 metrics.get("xfp_stddev"), metrics.get("xfp_trend"),
@@ -2763,6 +2934,7 @@ def get_player_career_metrics(
         'rushing_epa_per_att', 'receiving_epa_per_target',
         'qb_hit_rate', 'explosive_pass_rate',
         'total_snaps', 'rz_opp_share', 'rz_target_share', 'yards_per_team_pass_att',
+        'weighted_target_share',
         'boom_rate', 'bust_rate', 'fp_cv',
         'xfp_trend', 'opportunity_trend',
         'expected_tds', 'td_over_expected',
@@ -3062,6 +3234,7 @@ LEADERBOARD_METRICS: Dict[str, Dict[str, Any]] = {
     "rec_yards_per_game":   {"basic": True, "label": "Rec Yds/G",           "category": "Receiving", "positions": ["WR", "RB", "TE"], "min_vol": _V_GAMES, "desc": "Receiving yards per game.", "computed_sql": "m.yards_per_reception * m.total_receptions / NULLIF(m.games, 0)", "computed_null": "m.yards_per_reception IS NOT NULL AND m.total_receptions IS NOT NULL AND m.games IS NOT NULL AND m.games > 0"},
     "total_rec_yards":      {"label": "Rec Yards",           "category": "Receiving", "positions": ["WR", "RB", "TE"], "integer": True, "min_vol": _V_RECS, "desc": "Total receiving yards in the season: the season total behind Yards / Reception and Yards / Target (yards per reception x receptions).", "computed_sql": "ROUND(m.yards_per_reception * m.total_receptions)", "computed_null": "m.yards_per_reception IS NOT NULL AND m.total_receptions IS NOT NULL"},
     "target_share":         {"basic": True, "label": "Target Share",        "category": "Receiving", "positions": ["WR", "TE", "RB"], "pct": True, "min_vol": _V_GAMES, "desc": "Percent of the team's total targets directed at this player."},
+    "weighted_target_share": {"label": "Weighted Tgt Share", "category": "Receiving", "positions": ["WR", "RB", "TE"], "pct": True, "min_vol": _V_GAMES, "desc": "Target share weighted by team passing volume: targets per game as a percent of the league-average team pass attempts per game in games he played. The same target share counts for less on a team that rarely throws, so opportunity is comparable across offenses."},
     "air_yards_per_game":   {"label": "Air Yards / Game",    "category": "Receiving", "positions": ["WR", "TE"], "min_vol": _V_GAMES, "desc": "Receiving air yards (distance thrown in the air to the player) per game; a measure of downfield target volume."},
     "air_yards_share":      {"label": "Air Yards Share",     "category": "Receiving", "positions": ["WR", "TE"], "pct": True, "min_vol": _V_GAMES, "desc": "Share of the team's total passing air yards directed at this player; combines target share with depth of target."},
     # Unrealized air yards: intended minus actually earned (receiving yards).
@@ -3381,12 +3554,19 @@ WEEKLY_ADV_METRIC_COLS: List[str] = [
     # (NOT nflverse). Weighted by w_team_pass_att so a week range is the
     # exact ratio of sums.
     "yards_per_team_pass_att",
+    # Weighted Target Share: that week's targets as a percent of that
+    # week's league-average team pass attempts, from the Sleeper weekly
+    # series via upsert_weighted_target_share_weekly_metrics (NOT
+    # nflverse). Weighted by w_league_pass_att so a week range is the
+    # exact ratio of sums.
+    "weighted_target_share",
 ]
 # Volume weight columns used to weight rate metrics across a week range.
 WEEKLY_ADV_WEIGHT_COLS: List[str] = [
     "w_dropbacks", "w_pass_att", "w_carries", "w_targets", "w_receptions",
     "w_pass_air_yards", "w_rec_air_yards", "w_pressure_opps",
     "w_third_down_dropbacks", "w_team_gl_opps", "w_team_pass_att",
+    "w_league_pass_att",
 ]
 
 _weekly_adv_ready = False
@@ -3723,6 +3903,7 @@ _ADV_WEEKLY_WEIGHTED_METRICS = {
     "rec_broken_tackles_per_reception": "w_receptions",
     "ngs_avg_expected_yac": "w_receptions", "ngs_avg_yac_above_expectation": "w_receptions",
     "yards_per_team_pass_att": "w_team_pass_att",
+    "weighted_target_share": "w_league_pass_att",
 }
 
 # Per-game Expected-vs-Actual views are derived from the same weekly PBP rows.
@@ -3803,6 +3984,7 @@ _ADV_WEEKLY_VOL_BY_WEIGHT = {
     "w_third_down_dropbacks": {"label": "Min 3rd-Down Dropbacks", "opts": [10, 20, 40, 60]},
     "w_team_gl_opps":   {"label": "Min Team GL Opps", "opts": [5, 10, 20, 40]},
     "w_team_pass_att":  {"label": "Min Team Att", "opts": [50, 100, 200, 400]},
+    "w_league_pass_att": {"label": "Min League Att", "opts": [100, 200, 400, 600]},
 }
 
 
@@ -6081,6 +6263,7 @@ def get_player_metric_ranks(player_id: str, season: Optional[int] = None) -> Dic
                 "yards_after_catch": ("total_receptions", 10),
                 "wopr": ("games", 4),
                 "yards_per_team_pass_att": ("games", 4),
+                "weighted_target_share": ("games", 4),
                 "boom_rate": ("games", 4),
                 "bust_rate": ("games", 4),
                 "fp_cv": ("games", 4),

@@ -5,6 +5,12 @@ Each entry represents a user-facing change.
 
 CHANGELOG = [
     {
+        "date": "2026-11-30",
+        "tag": "feature",
+        "text": "Advanced Metrics gains Weighted Tgt Share: target share adjusted for how much a team actually throws, so a big share on a run heavy team no longer ranks like the same share on a pass heavy one.",
+        "link": "/advanced-metrics"
+    },
+    {
         "date": "2026-11-29",
         "tag": "feature",
         "text": "ScoreZone gains Director: turn it on and ScoreZone follows your lineup for you, moving to the game that matters most and showing what is on deck. Pick My Team, Follow, or Clutch Time, and pin or pause it any time.",
