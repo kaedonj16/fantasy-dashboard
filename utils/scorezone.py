@@ -518,7 +518,12 @@ def _fumble_lost_fumbler(text: str, team: str) -> str:
     if not text or not team or "fumble" not in text.lower():
         return ""
     m = re.search(r"RECOVERED BY ([A-Z]{2,3})-", text, re.IGNORECASE)
-    if not m or m.group(1).upper() == team:
+    if not m:
+        return ""
+    # Compare in the Sleeper convention so ESPN's WSH/LA spellings cannot
+    # read as "the opponent" for a Washington/Los Angeles fumbler.
+    rec_team = _ESPN_TEAM_ALIAS.get(m.group(1).upper(), m.group(1).upper())
+    if rec_team == _ESPN_TEAM_ALIAS.get(team, team):
         return ""
     names = re.findall(r"\b([A-Za-z]\.[A-Za-z][A-Za-z'.\-]*)\b", text)
     return names[0] if names else ""
@@ -1395,9 +1400,11 @@ _ABBREV_RE = re.compile(
 # ESPN / Sleeper play text is NFL gamebook style with abbreviated names
 # ("D.Maye", "J.Smith-Njigba"). We parse the common scoring actions into a
 # per-player stat line so ScoreZone can show real per-play fantasy points instead
-# of a flat 0.0. Uncommon / ambiguous actions (fumbles, laterals, 2-pt tries,
+# of a flat 0.0. Uncommon / ambiguous actions (laterals, 2-pt tries,
 # individual defensive credit) are intentionally left unscored — a wrong point
-# is worse than none.
+# is worse than none. Fumbles are the exception: a fumble LOST is scored
+# (fum_lost) when the booth line positively confirms the opponent recovered
+# it; a fumble the offense keeps is never scored as lost.
 _NAME_TOK = r"[A-Z][A-Za-z'\-]*\.[A-Za-z][A-Za-z'\-]*" + _SURNAME_EXTRA
 _RE_PASS = re.compile(
     rf"({_NAME_TOK})\s+pass\s+.*?\bto\s+({_NAME_TOK}).*?"
@@ -1475,12 +1482,18 @@ def _fg_bucket(distance: int) -> str:
             "fgm_20_29" if distance >= 20 else "fgm_0_19")
 
 
-def parse_pbp_play_stats(text: str) -> dict[str, dict]:
+def parse_pbp_play_stats(text: str, team: str = "") -> dict[str, dict]:
     """Booth line → ``{abbrev_lower: stat_line}`` for the players it credits.
 
     Keys match ``build_name_indexes``' abbrev index ("r.stevenson"), so callers
     resolve them straight to pids. Stat keys match ``_lineToPts`` on the client
     (pass_yds, pass_td, int, rush_yds, rush_td, rec, rec_yds, rec_td, fgm, xpm).
+
+    ``team`` is the drive (possession) team's abbreviation. It is required
+    for fumble-lost credit: a fumble is lost only when the booth line shows
+    the OTHER team recovering it, which cannot be judged without knowing
+    whose ball it was. Without a team, fumbles stay unscored (the safe
+    default this module has always used).
     """
     text = _s(text)
     if not text:
@@ -1503,10 +1516,47 @@ def parse_pbp_play_stats(text: str) -> dict[str, dict]:
     # scoring play but silently dropped the 4/6 TD points, so a QB's live total
     # ran ~20 points light versus the box score.
     low = main.lower()
+    # Fumble handling. A fumble is LOST only on positive evidence: the booth
+    # line's RECOVERED BY team is the fumbler's opponent. An own-team
+    # recovery or a ball out of bounds is not lost and never scores fum_lost.
+    # For a punt/kick return the fumbler is the returner and the "opponent"
+    # is the kicking (drive) team: recovery BY the drive team is the loss.
+    fumble_lost_name = ""
+    fumble_blocks_td = False
+    if "fumble" in low:
+        rec_m = re.search(r"RECOVERED BY ([A-Z]{2,3})-", main, re.IGNORECASE)
+        team_norm = _ESPN_TEAM_ALIAS.get(team.upper(), team.upper()) if team else ""
+        rec_team = (
+            _ESPN_TEAM_ALIAS.get(rec_m.group(1).upper(), rec_m.group(1).upper())
+            if rec_m else ""
+        )
+        is_kick_play = "punts" in low or "kickoff" in low
+        if rec_m and team_norm and rec_team == team_norm and is_kick_play:
+            # Muffed punt / kick return fumbled away to the kicking team.
+            # The fumbler is the last named actor before the fumble clause
+            # (parenthetical tackle/force credits excluded).
+            no_parens = re.sub(r"\([^)]*\)", " ", main)
+            fpos = no_parens.lower().find("fumble")
+            names = re.findall(_NAME_TOK, no_parens[:fpos]) if fpos >= 0 else []
+            if names:
+                fumble_lost_name = names[-1]
+        elif rec_m and team_norm and rec_team != team_norm and not is_kick_play:
+            booth_fumbler = _fumble_lost_fumbler(main, team)
+            if booth_fumbler:
+                fumble_lost_name = booth_fumbler
+        # A fumble suppresses offensive TD credit only when the offense did
+        # not positively keep the ball: an own-team recovery (the teammate
+        # who recovers in the end zone scores) must not kill the TD. With
+        # no recovery evidence, or an opponent recovery, the old suppression
+        # stands.
+        offense_recovered = bool(
+            rec_m and team_norm and rec_team == team_norm and not is_kick_play
+        )
+        fumble_blocks_td = not offense_recovered
     scored = (
         ("touchdown" in low or " td" in low)
         and "intercepted" not in low
-        and "fumble" not in low
+        and not fumble_blocks_td
     )
 
     # pass_att / pass_cmp are display-only (running CMP/ATT); _lineToPts ignores
@@ -1573,6 +1623,12 @@ def parse_pbp_play_stats(text: str) -> dict[str, dict]:
     mx = _RE_XP.search(main)
     if mx:
         _accum(out, mx.group(1), xpm=1)
+
+    # Fumble lost: credit the fumbler (his yards on the play, parsed above,
+    # stay his; this adds only the turnover). A sack-fumble's QB has no other
+    # line — sacks are unscored — so this may be his only entry.
+    if fumble_lost_name:
+        _accum(out, fumble_lost_name, fum_lost=1)
 
     # Successful two-point conversion: credit pass_2pt / rush_2pt / rec_2pt to the
     # conversion actors (distinct from the TD actor), never scrimmage yardage.
@@ -1676,7 +1732,7 @@ def _stat_lines_by_pid(
     than attributed to the wrong player.
     """
     by_pid: dict[str, dict] = {}
-    for abbrev, sl in parse_pbp_play_stats(text).items():
+    for abbrev, sl in parse_pbp_play_stats(text, team=team).items():
         pid, candidate_count = _resolve_abbrev_pid(
             abbrev, abbrev_index=abbrev_index, team=team,
             player_meta_by_pid=player_meta_by_pid,
@@ -1699,6 +1755,19 @@ def _stat_lines_by_pid(
                          play_id, team, abbrev, role, pid or "unresolved", candidate_count)
         if not pid or not sl:
             continue
+        # Muffed-punt guard: on a kick play, a fum_lost credit landing on a
+        # player whose own team is the kicking (drive) team is the
+        # mis-attribution the Murphy card came from — the returner cannot
+        # be on the team that just punted. Drop the credit rather than
+        # headline the wrong player; the play itself stays unmodeled.
+        if sl.get("fum_lost") and team and player_meta_by_pid and _KICK_PLAY_RE.search(text):
+            meta_team = _s((player_meta_by_pid.get(pid) or {}).get("team")).upper()
+            meta_team = _ESPN_TEAM_ALIAS.get(meta_team, meta_team)
+            drive_norm = _ESPN_TEAM_ALIAS.get(team.upper(), team.upper())
+            if meta_team and meta_team == drive_norm:
+                sl = {k: v for k, v in sl.items() if k != "fum_lost"}
+                if not sl:
+                    continue
         dest = by_pid.setdefault(pid, {})
         for k, v in sl.items():
             dest[k] = dest.get(k, 0) + v
@@ -2093,7 +2162,9 @@ def extract_sleeper_pbp_plays(
             "source": "sleeper",
         }
         parse_text = _strip_admin_notes(text)
-        stat_by_pid = _stat_lines_by_pid(parse_text, abbrev_idx)
+        stat_by_pid = _stat_lines_by_pid(
+            parse_text, abbrev_idx, team=_s(play.get("team"))
+        )
         # Strip parenthetical tackle credits before resolving mentions so a
         # defender who only made the stop never headlines the play (see
         # _text_without_credits). Also strip the two-point conversion / PAT
@@ -2639,6 +2710,16 @@ def extract_espn_pbp_plays(
                         _dst_td = True
                     elif "intercepted by" in parse_text.lower():
                         _dst_stat = {"def_int": 1}
+                    elif "fumble" in _td_low and "recovered by" in _td_low:
+                        # Fumble recovery credit for the defending DST, but
+                        # only when the booth line's RECOVERED BY team is
+                        # the defense — an own-team recovery is not a
+                        # takeaway and must not credit the DST.
+                        _rec_m = re.search(
+                            r"recovered by ([A-Z]{2,3})-", parse_text, re.IGNORECASE
+                        )
+                        if _rec_m and _espn_norm_team(_rec_m.group(1)) == _def_team:
+                            _dst_stat = {"fum_rec": 1}
                     if _dst_stat:
                         play_rows.append({
                             **base, "pid": _def_pid,
@@ -2945,15 +3026,19 @@ def rz_stat_line_from_ps(ps: dict) -> dict:
     # Fumbles lost: feed field naming is inconsistent, so check the common
     # variants across the offensive groups (a sack-fumble lands on Passing,
     # a run fumble on Rushing). Each lookup falls back to the flat keys.
+    # Only LOST-specific keys count here. The plain total-fumbles keys
+    # ("fumbles" / "fum") count fumbles the player recovered himself or
+    # that went out of bounds too; mapping them to fum_lost charged -2 for
+    # fumbles that were never lost.
     fum_lost = max(
         nest_or_flat(
-            passing, "fumblesLost", "fumLost", "fumbleLost", "fumbles", "fum"
+            passing, "fumblesLost", "fumLost", "fumbleLost"
         ),
         nest_or_flat(
-            rushing, "fumblesLost", "fumLost", "fumbles", "fum", "fumbleLost"
+            rushing, "fumblesLost", "fumLost", "fumbleLost"
         ),
         nest_or_flat(
-            receiving, "fumblesLost", "fumLost", "fumbles", "fum", "fumbleLost"
+            receiving, "fumblesLost", "fumLost", "fumbleLost"
         ),
     )
 
