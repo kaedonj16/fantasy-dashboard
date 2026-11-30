@@ -45874,6 +45874,187 @@ a.rz-demo-link:hover {
 :root[data-theme="dark"] .rz-game-pill.is-selected .rz-gp-logo-txt { color: #ffffff; }
 :root[data-theme="dark"] .rz-game-pill.is-selected .rz-gp-status { color: #dbe7f5; }
 :root[data-theme="dark"] .rz-game-pill.is-selected.is-live .rz-gp-status { color: #4ade80; }
+/* ── ScoreZone Director ──────────────────────────────────────────────────
+   Control card (toggle, labelled modes, icon-only actions), the switching
+   banner overlay, the board foot line, the switch log, and game-pill
+   relevance tags. Tokens are the page's own rz tokens. */
+.rz-dir-card {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 0 0 10px;
+    padding: 8px 10px;
+    background: var(--rz-card);
+    border: 1px solid var(--rz-border);
+    border-radius: var(--radius);
+}
+.rz-dir-switch {
+    appearance: none;
+    flex: 0 0 auto;
+    width: 40px;
+    height: 22px;
+    padding: 0;
+    border: 1px solid var(--rz-border);
+    border-radius: 99px;
+    background: var(--rz-card-soft, rgba(148, 163, 184, .14));
+    cursor: pointer;
+    position: relative;
+    transition: background .2s ease;
+}
+.rz-dir-knob {
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--rz-muted);
+    transition: left .2s ease, background .2s ease;
+}
+.rz-dir-switch.is-on { background: #122d4b; border-color: #122d4b; }
+.rz-dir-switch.is-on .rz-dir-knob { left: 20px; background: #38bdf8; }
+.rz-dir-switch:focus-visible,
+.rz-dir-mode:focus-visible,
+.rz-dir-iconbtn:focus-visible,
+.rz-dir-banner-btn:focus-visible,
+.rz-dir-log-head:focus-visible {
+    outline: 2px solid var(--rz-accent, #38bdf8);
+    outline-offset: 2px;
+}
+.rz-dir-modes {
+    display: flex;
+    flex: 1 1 auto;
+    min-width: 0;
+    background: var(--rz-card-soft, rgba(148, 163, 184, .10));
+    border: 1px solid var(--rz-border);
+    border-radius: 99px;
+    padding: 2px;
+    gap: 2px;
+}
+.rz-dir-mode {
+    appearance: none;
+    flex: 1 1 0;
+    min-width: 0;
+    border: none;
+    background: transparent;
+    color: var(--rz-muted);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 800;
+    padding: 5px 4px;
+    border-radius: 99px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+.rz-dir-mode.active { background: #122d4b; color: #fff; }
+.rz-dir-actions { display: flex; gap: 4px; flex: 0 0 auto; }
+.rz-dir-iconbtn {
+    appearance: none;
+    width: 32px;
+    height: 32px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--rz-muted);
+    cursor: pointer;
+    padding: 0;
+}
+.rz-dir-iconbtn.active { color: #122d4b; background: rgba(56, 189, 248, .16); border-color: rgba(56, 189, 248, .45); }
+.rz-dir-banner-anchor { position: relative; height: 0; z-index: 10; }
+.rz-dir-banner {
+    position: absolute;
+    top: 2px;
+    left: 12px;
+    right: 12px;
+    pointer-events: none;
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(-6px);
+    transition: opacity .35s ease, transform .35s ease, visibility .35s;
+}
+.rz-dir-banner.is-show { opacity: 1; visibility: visible; transform: translateY(0); }
+.rz-dir-banner-card {
+    pointer-events: auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 10px;
+    background: #122d4b;
+    color: #fff;
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-sm);
+    font-size: 12.5px;
+    font-weight: 600;
+}
+.rz-dir-banner-text { min-width: 0; }
+.rz-dir-banner-btns { display: flex; gap: 6px; flex: 0 0 auto; }
+.rz-dir-banner-btn {
+    appearance: none;
+    border: 1px solid rgba(255, 255, 255, .45);
+    background: transparent;
+    color: #fff;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    padding: 5px 10px;
+    border-radius: 99px;
+    cursor: pointer;
+}
+.rz-dir-banner-btn.is-now { background: #38bdf8; border-color: #38bdf8; color: #122d4b; }
+@media (prefers-reduced-motion: reduce) {
+    .rz-dir-banner { transition: none; transform: none; }
+    .rz-dir-switch, .rz-dir-knob { transition: none; }
+}
+.rz-dir-foot {
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: var(--rz-muted);
+}
+.rz-nfl-board + .rz-dir-foot { margin: -4px 12px 0; }
+.rz-nfl-board .rz-dir-foot { margin-top: 8px; }
+.rz-gp-dirtag {
+    display: block;
+    font-size: 10px;
+    font-weight: 700;
+    color: #38bdf8;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.rz-dir-log { margin-top: 10px; }
+.rz-dir-log-head {
+    appearance: none;
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    background: transparent;
+    border: none;
+    border-top: 1px solid var(--rz-border);
+    padding: 8px 2px 0;
+    font: inherit;
+    font-size: 12px;
+    color: var(--rz-muted);
+    cursor: pointer;
+    text-align: left;
+}
+.rz-dir-log-chev { display: inline-flex; transition: transform .2s ease; }
+.rz-dir-log-chev.is-open { transform: rotate(180deg); }
+.rz-dir-log-list { padding: 6px 2px 0; }
+.rz-dir-log-row {
+    display: flex;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--rz-muted);
+    padding: 3px 0;
+}
+.rz-dir-log-time { flex: 0 0 auto; font-weight: 700; color: var(--rz-text); }
+
 /* ── Box score button + sheet (filtered-game board) ── */
 /* The button lives inside the filtered-game board, so it only exists when the
    user is filtered to one NFL game. The sheet mounts on document.body. */
@@ -45912,6 +46093,11 @@ a.rz-demo-link:hover {
     margin-left: 12px;
     margin-right: 12px;
 }
+.rz-nfl-board + .rz-dir-foot + .rz-boxscore-btn {
+    width: calc(100% - 24px);
+    margin-left: 12px;
+    margin-right: 12px;
+}
 /* Pregame only: the Box score control shrinks from the full-width slab to
    a compact pill centered under the B1 header. The board carries the
    pregame state, so this follows it live -- the button is the board's next
@@ -45919,6 +46105,9 @@ a.rz-demo-link:hover {
 .rz-nfl-board--pregame + .rz-boxscore-btn,
 .rz-nfl-board.is-delayed + .rz-boxscore-btn,
 .rz-nfl-board.is-unknown + .rz-boxscore-btn,
+.rz-nfl-board--pregame + .rz-dir-foot + .rz-boxscore-btn,
+.rz-nfl-board.is-delayed + .rz-dir-foot + .rz-boxscore-btn,
+.rz-nfl-board.is-unknown + .rz-dir-foot + .rz-boxscore-btn,
 .rz-nfl-board--pregame .rz-boxscore-btn,
 .rz-nfl-board.is-pregame .rz-boxscore-btn,
 .rz-nfl-board.is-delayed .rz-boxscore-btn,
@@ -46342,6 +46531,7 @@ table.rz-bs-table tr[data-pid]:not([data-pid=""]) td.rz-bs-pname { cursor: point
        the base rules follow it down. */
     .rz-moments-rail-wrap { margin-left: 10px; margin-right: 10px; }
     .rz-nfl-board + .rz-boxscore-btn { width: calc(100% - 20px); margin-left: 10px; margin-right: 10px; }
+    .rz-nfl-board + .rz-dir-foot + .rz-boxscore-btn { width: calc(100% - 20px); margin-left: 10px; margin-right: 10px; }
     .rz-sticky-bar { width: calc(100vw - 50px); }
 
     .rz-header {
