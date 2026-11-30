@@ -36142,6 +36142,7 @@ window._rzDeriveDrive = function(game, fp, plays) {
   for (var j = 0; j < run.length; j++) {
     if (run[j].endAbs == null) {
       run[j].endAbs = (j + 1 < run.length) ? run[j + 1].snapAbs : fp.spot;
+      if (j + 1 >= run.length) run[j].endFromSpot = true;
     }
   }
   run = run.filter(function(p) { return p.endAbs != null; });
@@ -36149,6 +36150,30 @@ window._rzDeriveDrive = function(game, fp, plays) {
   if (!run.length) return null;
   var startAbs = run[0].snapAbs;
   var last = run[run.length - 1], chip = null;
+  // Feed lag (2026-11-30): the scoreboard (ball spot) often updates a play
+  // or two before play-by-play does. The drive's last play knows its own
+  // yards, so its expected end is snap + yards; when the scoreboard spot
+  // disagrees with that end (or with the play's own reported end spot),
+  // the feed is behind. The play then keeps its true end -- a newer play's
+  // movement is never credited to it -- and the drive is flagged pending
+  // so the board can hold off on naming a player for movement it cannot
+  // attribute yet. Touchdowns are exempt: the scoreboard spot after a
+  // score is the try / kickoff spot, not the end of the play.
+  var pending = false;
+  var lastTd = last.tdScore > 0 || (dir === 1 ? last.endAbs >= 100 : last.endAbs <= 0);
+  if (!lastTd && last.snapAbs != null) {
+    var gainY = null;
+    if (last.carries > 0) gainY = last.rushYds;
+    else if (!last.sacked && (last.passAtt > 0 || last.passYds !== 0)) gainY = last.passYds;
+    if (last.endFromSpot) {
+      if (gainY != null) {
+        var expectEnd = Math.min(Math.max(last.snapAbs + dir * gainY, 0), 100);
+        if (Math.abs(expectEnd - fp.spot) > 1.5) { last.endAbs = expectEnd; pending = true; }
+      }
+    } else if (Math.abs(last.endAbs - fp.spot) > 1.5) {
+      pending = true;
+    }
+  }
   if (last.carries > 0) chip = { yards: Math.round(last.rushYds), kind: 'run' };
   else if (last.sacked && last.snapAbs != null) {
     chip = { yards: Math.round((last.endAbs - last.snapAbs) * dir), kind: 'sack' };
@@ -36176,6 +36201,8 @@ window._rzDeriveDrive = function(game, fp, plays) {
     // Per-play incompletion flag (see the candidate's inc above).
     incs: run.map(function(p) { return !!p.inc; }),
     firstSeq: run[0].seq, lastSeq: last.seq,
+    // The scoreboard is ahead of play-by-play (see the feed-lag note above).
+    pending: pending,
     // Touchdown on the drive's latest play, from real signals only: a TD
     // in its stat rows, or its end spot reaching the goal line it attacks.
     td: !!(last.tdScore > 0 || (dir === 1 ? last.endAbs >= 100 : last.endAbs <= 0)),
@@ -36353,6 +36380,12 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
   var latest = extra.latest || null;
   var latestCurrent = !!(latest && (!drive || latest.seq >= drive.lastSeq));
   var latestOwn = !!(latestCurrent && latest.offense === poss && !latest.turnover);
+  // Feed lag: the ball has moved past the drive's last confirmed play.
+  // Until play-by-play catches up, no player is credited (team pin), the
+  // label says the play is updating, and a dashed stretch joins the last
+  // confirmed spot to the ball. A later penalty (latest.seq past the
+  // drive) is not lag: it explains the move itself.
+  var lagging = !!(drive && drive.pending && (!latest || latest.seq === drive.lastSeq));
   var dir = fp.side === 'away' ? 1 : -1;
   var clampX = function(x, lo, hi) { return Math.min(Math.max(x, lo), hi); };
   var tagX = clampX(ballX, 14, 86);
@@ -36362,7 +36395,7 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
     ? '<span class="rz-fb-chip">' + esc(drive.chip) + '</span>' : '';
   var los = '<span class="rz-fb-los" style="left:' + ballX + '%"></span>';
   var who = null;
-  if (latestOwn && latest.actor) {
+  if (latestOwn && latest.actor && !lagging) {
     var meta = {};
     if (typeof extra.meta === 'function') { try { meta = extra.meta(latest.actor.row) || {}; } catch (e) { meta = {}; } }
     var whoName = String(meta.name || latest.actor.name || '');
@@ -36421,14 +36454,21 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
     penHtml = '<span class="rz-fb-penflag" style="left:' + clampX(ballX, 6, 94) + '%">'
       + '<svg viewBox="0 0 16 20" aria-hidden="true"><path d="M3 2v17" stroke="#7c5a00" stroke-width="1.8" stroke-linecap="round"/>'
       + '<path d="M3.6 2.5h10l-2.4 3.6 2.4 3.6h-10z" fill="#facc15" stroke="#a16207" stroke-width=".8" stroke-linejoin="round"/></svg></span>';
+  } else if (lagging) {
+    tagInner = '<span class="rz-fb-sync">Updating play</span>' + flag;
   } else {
     tagInner = ((who && who.short) ? '<span class="rz-fb-who">' + esc(who.short) + '</span>' : '') + chip + flag;
+  }
+  if (lagging) {
+    var lastX = xOf(drive.points[drive.points.length - 1]);
+    var pl = Math.min(lastX, ballX), pw = Math.abs(ballX - lastX);
+    if (pw > 0.3) los += '<span class="rz-fb-pend" style="left:' + pl + '%;width:' + pw + '%"></span>';
   }
   // Incompletion: the throw still shows -- a faded arc from the line of
   // scrimmage to where the ball fell (depth from the play text: deep /
   // short / default), ending on an INC marker. Latest play only.
   var incMark = '';
-  if (lastInc && latestOwn && latest.kind === 'inc' && latest.seq === drive.lastSeq) {
+  if (lastInc && latestOwn && !lagging && latest.kind === 'inc' && latest.seq === drive.lastSeq) {
     var landAbs = Math.min(Math.max(fp.spot + dir * latest.incDepth, 4), 96);
     var lx = xOf(landAbs), incLift = window._rzArcLift(latest.incDepth);
     var incDots = Math.max(5, Math.min(14, Math.round(Math.abs(lx - ballX) / 1.2)));

@@ -220,3 +220,45 @@ def test_scorezone_passes_ownership_meta_and_css_motion_is_guarded():
     for kf in ("rz-fb-pin-arc", "rz-fb-pin-hop", "rz-fb-pin-land", "rz-fb-ring-pulse",
                "rz-fb-pts-pop", "rz-fb-flag-drop", "rz-fb-to-in"):
         assert "@keyframes " + kf in CSS, kf
+
+
+@needs_node
+def test_feed_lag_never_credits_newer_movement_to_the_last_play():
+    """The scoreboard spot often moves before play-by-play catches up. The
+    drive's last play keeps its own end (snap + yards), the drive is
+    flagged pending, and the board shows the team pin, an "Updating play"
+    label and a dashed stretch to the ball instead of naming a player."""
+    out = _run("""
+var o = {};
+function drv(game, plays) { var fp = window._rzFieldPosition(game); return window._rzDeriveDrive(game, fp, plays); }
+var meta = function(row) { return {pid: row.pid, name: row.name}; };
+// Last play has no end spot; snap LAC 33 + 4 yds = LAC 29, but the
+// scoreboard already shows LAC 20 (a newer play not in PBP yet).
+var runNoEnd = [R(1, 1, 'NE', 'LAC 33', '', '7611', 'Rhamondre Stevenson', {carries: 1, rush_yds: 4})];
+o.inferred = drv(G('NE', 'LAC 20', 1, '10'), runNoEnd);
+o.inferredBoard = board(G('NE', 'LAC 20', 1, '10'), runNoEnd, meta);
+// Explicit end spot disagrees with the scoreboard.
+o.explicit = drv(G('NE', 'LAC 20', 1, '10'), ne).pending;
+// In sync: no lag.
+o.synced = drv(G('NE', 'LAC 29', 1, '10'), ne).pending;
+o.syncedBoard = board(G('NE', 'LAC 29', 1, '10'), ne, meta);
+// A later penalty explains the move: not lag.
+o.penBoard = board(G('NE', 'LAC 24', 1, '5'), ne.concat([R(3, 3, '', 'LAC 29', '', '', '', {},
+  'PENALTY on LAC-D.James, Defensive Holding, 5 yards - No Play.', {play_state: 'NO_PLAY'})]), meta);
+// Touchdown: the scoreboard spot is the try spot, never lag.
+o.td = drv(G('NE', 'LAC 2', 1, 'Goal'), [R(1, 1, 'NE', 'LAC 4', 'LAC 0', '7611', 'Rhamondre Stevenson',
+  {carries: 1, rush_yds: 4, rush_td: 1}, 'R.Stevenson up the middle, TOUCHDOWN.')]).pending;
+console.log(JSON.stringify(o));
+""")
+    d = out["inferred"]
+    assert d["pending"] is True
+    # The play keeps its own end (LAC 29 = 71), not the scoreboard's LAC 20.
+    assert d["points"] == [71]
+    lag = out["inferredBoard"]
+    assert '<span class="rz-fb-sync">Updating play</span>' in lag and "rz-fb-pend" in lag
+    assert "rz-fb-who" not in lag and "is-player" not in lag
+    assert out["explicit"] is True
+    assert out["synced"] is False and "rz-fb-sync" not in out["syncedBoard"]
+    assert '<span class="rz-fb-who">S.Diggs</span>' in out["syncedBoard"]
+    assert "rz-fb-sync" not in out["penBoard"] and "rz-fb-pen" in out["penBoard"]
+    assert out["td"] is False

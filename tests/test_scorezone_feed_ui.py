@@ -738,7 +738,7 @@ console.log(JSON.stringify({{drive: drive, neg: neg, sack: sack, mixed: mixed, n
     out = json.loads(subprocess.check_output(["node", "-e", script], text=True))
     # The approved mock drive: start CAR 12, +8, +12, +4 to CAR 36.
     assert out["drive"] == {"count": 3, "points": [20, 32, 36], "kinds": ["run", "pass", "run"],
-                            "incs": [False, False, False], "firstSeq": 3, "lastSeq": 5, "td": False,
+                            "incs": [False, False, False], "firstSeq": 3, "lastSeq": 5, "pending": False, "td": False,
                             "startAbs": 12, "startLabel": "CAR 12", "net": 24, "chip": "+4 run"}
     # Negative plays backtrack: the -3 dot lands behind the +12 dot.
     assert out["neg"]["points"] == [20, 32, 29, 36] and out["neg"]["net"] == 24

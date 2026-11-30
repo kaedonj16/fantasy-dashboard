@@ -45548,6 +45548,11 @@ a.rz-demo-link:hover {
 }
 .rz-fb-chip { color: var(--rz-text, var(--text)); font-weight: 900; }
 .rz-fb-who { color: var(--rz-text, var(--text)); font-weight: 900; }
+/* Feed lag (2026-11-30): play-by-play is behind the scoreboard. The label
+   says so and a dashed stretch joins the last confirmed spot to the ball. */
+.rz-fb-sync { color: var(--rz-muted, var(--text-muted)); font-weight: 800; font-style: italic; }
+.rz-fb-sync + .rz-fb-flag::before { content: "\00b7"; margin-right: 5px; }
+.rz-fb-pend { position: absolute; top: 50%; height: 0; border-top: 2px dashed var(--rz-fb-color); opacity: .55; transform: translateY(-50%); z-index: 2; }
 .rz-fb-pen { color: #a16207; font-weight: 900; max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
 :root[data-theme="dark"] .rz-fb-pen { color: #facc15; }
 .rz-fb-chip + .rz-fb-flag::before, .rz-fb-who + .rz-fb-flag::before,
