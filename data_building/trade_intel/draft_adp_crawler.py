@@ -256,12 +256,54 @@ def extract_draft_metadata(draft: dict, league: Optional[dict] = None,
     }
 
 
+def _segment_adp_map(conn, d, pick_player_ids) -> dict:
+    """{player_id: avg_pick} for the draft's segment.
+
+    Fast path: the draft_adp aggregate table, which compute_adp()
+    rebuilds from the same picks after every crawl batch, read with one
+    indexed lookup. The grading backfill runs this per draft (~130k
+    drafts); recomputing the segment aggregate from draft_adp_picks
+    every time was its bottleneck, because the scan outgrows the pooled
+    60s statement_timeout under load and dies as QueryCanceled.
+
+    Fallback: when the aggregate has no rows for the segment, or none
+    of the draft's own players appear in it (a draft crawled since the
+    last compute_adp run), recompute from the raw picks exactly as
+    before, with the raised statement_timeout compute_adp uses for its
+    own full-table pass.
+    """
+    segment = (d["draft_type"], d["season"], bool(d["is_superflex"]),
+               int(d["num_teams"] or 12))
+    rows = conn.execute(
+        "SELECT player_id, avg_pick FROM draft_adp "
+        "WHERE draft_type = %s AND season = %s "
+        "  AND is_superflex = %s AND num_teams = %s",
+        segment,
+    ).fetchall()
+    adp_map = {str(r["player_id"]): float(r["avg_pick"]) for r in rows}
+    if adp_map and any(str(pid) in adp_map for pid in pick_player_ids):
+        return adp_map
+    conn.execute("SET LOCAL statement_timeout = '10min'")
+    rows = conn.execute(
+        "SELECT p.player_id, AVG(p.pick_no) AS avg_pick "
+        "FROM draft_adp_picks p "
+        "JOIN draft_adp_drafts dd ON dd.draft_id = p.draft_id "
+        "WHERE dd.draft_type = %s AND dd.season = %s "
+        "  AND COALESCE(dd.is_superflex, FALSE) = %s "
+        "  AND COALESCE(dd.num_teams, 12) = %s "
+        "GROUP BY p.player_id",
+        segment,
+    ).fetchall()
+    return {str(r["player_id"]): float(r["avg_pick"]) for r in rows}
+
+
 def compute_and_store_grade_summary(conn, draft_id: str) -> Optional[dict]:
     """Build + persist the grade summary for a stored draft.
 
-    ADP map: the draft's own segment aggregate recomputed from
-    draft_adp_picks (the same rows compute_adp() rolls into draft_adp,
-    so a fresh draft grades even before the batch aggregate runs).
+    ADP map: the draft's segment aggregate from the draft_adp table
+    (see _segment_adp_map; it falls back to a recompute from
+    draft_adp_picks, so a fresh draft grades even before the batch
+    aggregate runs).
     Performance PPG: player_weekly_metrics.ppr_pts for the draft season
     (PPR basis; the per-league recap endpoint re-scores with the
     league's own settings, the corpus stores the site's canonical PPR
@@ -300,18 +342,8 @@ def compute_and_store_grade_summary(conn, draft_id: str) -> Optional[dict]:
             "team": (roster_names or {}).get(str(p["roster_id"]) or "") or "",
         } for p in picks]
 
-        adp_rows = conn.execute(
-            "SELECT p.player_id, AVG(p.pick_no) AS avg_pick "
-            "FROM draft_adp_picks p "
-            "JOIN draft_adp_drafts dd ON dd.draft_id = p.draft_id "
-            "WHERE dd.draft_type = %s AND dd.season = %s "
-            "  AND COALESCE(dd.is_superflex, FALSE) = %s "
-            "  AND COALESCE(dd.num_teams, 12) = %s "
-            "GROUP BY p.player_id",
-            (d["draft_type"], d["season"], bool(d["is_superflex"]),
-             int(d["num_teams"] or 12)),
-        ).fetchall()
-        adp_map = {str(r["player_id"]): float(r["avg_pick"]) for r in adp_rows}
+        adp_map = _segment_adp_map(
+            conn, d, [r["player_id"] for r in pick_rows])
 
         pids = [r["player_id"] for r in pick_rows]
         positions: dict[str, str] = {}
