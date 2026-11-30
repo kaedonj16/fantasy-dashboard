@@ -1,0 +1,148 @@
+"""Scroll-intent tap guard + matchup mobile tap targets (Kaedon, 2026-11-30).
+
+Kaedon: some pages, namely the matchups page on mobile, are too easy to
+tap on something while scrolling. Two-part fix:
+
+1. A global scroll-intent guard in the core bundle (before the
+   @public-js:core-end marker, so every page/bundle carries it): a touch
+   that travels past a 10px slop arms a short suppression window at
+   touchend, and the capture-phase click handler swallows the one click
+   that gesture produces before any page handler can open a modal or
+   sheet. Genuine taps, mouse clicks and keyboard clicks are untouched.
+
+2. Matchup board tap targets shrink on phones (<=640px): the stat row
+   that opens the game sheet stops being a full-width tap target (only
+   its explicit .mb-gs-btn button opens the sheet; the client handler
+   gates stat-row clicks to it), and the drive bar loses the invisible
+   ::after strip that grew its hit area. Desktop keeps both full taps.
+   The player name was already the only player-modal target on the
+   board and stays that way.
+"""
+import pathlib
+import re
+
+import pytest
+
+pytest.importorskip("flask")
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+JS = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
+CSS = (ROOT / "static" / "dashboard.css").read_text(encoding="utf-8")
+MATCHUPS = (ROOT / "dashboard_services" / "matchups.py").read_text(encoding="utf-8")
+
+
+def _mobile_mb_block():
+    """The @media (max-width: 640px) block that holds the .mb-cell rules."""
+    idx = CSS.index(".mb-cell { padding: 7px 8px; }")
+    start = CSS.rindex("@media (max-width: 640px)", 0, idx)
+    return CSS[start:CSS.index("\n}\n", idx)]
+
+
+def test_guard_lives_in_core_bundle_before_marker():
+    marker = JS.index("// @public-js:core-end")
+    guard = JS.index("installScrollTapGuard")
+    assert guard < marker
+    assert "window.__brScrollTapGuardInstalled" in JS
+    # The installed flag is checked before any listener is registered, so
+    # a double include of the bundle never registers the guard twice.
+    assert "if (window.__brScrollTapGuardInstalled) return;" in JS
+
+
+def test_guard_tracks_touch_travel_past_slop():
+    assert "var SLOP_PX = 10;" in JS
+    assert "Math.abs(t.clientX - startX) > SLOP_PX" in JS
+    assert "Math.abs(t.clientY - startY) > SLOP_PX" in JS
+    # Only a single-touch gesture is tracked; pinch etc. never arms it.
+    assert "e.touches.length !== 1" in JS
+
+
+def test_guard_suppresses_only_the_click_a_scroll_produces():
+    assert "var SUPPRESS_MS = 500;" in JS
+    assert "suppressUntil = Date.now() + SUPPRESS_MS" in JS
+    # Capture phase, so it runs before the player-modal / game-sheet
+    # delegated handlers, and it consumes the window after one click.
+    click = JS.index("document.addEventListener('click', function (e) {\n    if (!suppressUntil")
+    assert "suppressUntil = 0;" in JS[click:click + 400]
+    assert "e.stopImmediatePropagation" in JS[click:click + 400]
+    assert 0 < JS.index("}, true);", click) - click < 400
+
+
+def test_guard_never_arms_without_touch():
+    # No mousedown / pointerdown arming: desktop clicks are never eaten.
+    guard = JS[JS.index("installScrollTapGuard"):JS.index("recordGuestLeagueView")]
+    assert "mousedown" not in guard
+    assert "pointerdown" not in guard
+    assert "keydown" not in guard
+
+
+def test_stat_row_renders_explicit_game_sheet_button():
+    assert "class='mb-gs-btn'" in MATCHUPS
+    assert "aria-label='Open game sheet'" in MATCHUPS
+    # The button carries no team of its own: the row keeps the single
+    # data-gs-team the existing game-sheet tests and handler rely on.
+    btn_start = MATCHUPS.index("gs_btn = (")
+    btn = MATCHUPS[btn_start:MATCHUPS.index(")", btn_start)]
+    assert "data-gs-team" not in btn
+
+
+def test_game_sheet_handler_gates_stat_rows_to_the_button_on_mobile():
+    handler = JS.index("e.target.closest('.mb-fld-link, .mb-stat-row[data-gs-team]')")
+    gate = JS[handler:handler + 1400]
+    assert "window.matchMedia('(max-width: 640px)').matches" in gate
+    assert "e.target.closest('.mb-gs-btn')" in gate
+    # The gate returns before the sheet opens, and before stopPropagation,
+    # so a tap on the inert row does not disturb anything else.
+    assert gate.index("mb-gs-btn") < gate.index("openSheetForTeam")
+
+
+def test_gs_button_hidden_on_desktop_shown_on_phones():
+    assert ".mb-gs-btn { display: none; }" in CSS
+    block = _mobile_mb_block()
+    assert ".mb-gs-btn { display: inline-flex;" in block
+    # A real 44px-wide tap target, per the recommendation.
+    assert "min-width: 44px" in block
+    # Site grammar: the button uses the radius token, never the banned
+    # pill radius (border-radius: 999px is forbidden in new CSS by the
+    # scorers / standings / teams contract tests).
+    assert "border-radius: var(--radius-sm)" in block
+    assert "border-radius: 999px" not in CSS
+
+
+def test_stat_row_is_inert_scroll_surface_on_phones():
+    block = _mobile_mb_block()
+    assert ".mb-stat-row[data-gs-team] { display: flex;" in block
+    assert "cursor: default; }" in block
+    # Right side mirrors: its button sits at the centre-rail edge.
+    assert ".mb-stat-row.mb-cell-r[data-gs-team] { flex-direction: row-reverse; }" in block
+
+
+def test_drive_bar_hit_area_shrinks_on_phones_only():
+    block = _mobile_mb_block()
+    assert ".mb-fld-link::after { inset: 0; }" in block
+    # Desktop keeps the grown hit area the slim track needs.
+    assert '.mb-fld-link::after { content: ""; position: absolute; inset: -6px 0; }' in CSS
+
+
+def test_rendered_slide_has_button_inside_tappable_stat_rows(monkeypatch):
+    pytest.importorskip("pandas")
+    import tests.test_matchup_game_sheet as gs
+
+    weekly = {
+        "BUF": {"QB": {"starter qb": {"pass_yds": 200}}},
+        "MIA": {"RB": {"right rb": {"rush_att": 12, "rush_yds": 80}}},
+    }
+    matchup = {
+        "left": {"name": "Left", "roster_id": "1", "pts_total": 12.0,
+                 "starters": [{"pid": "1", "name": "Starter QB", "pos": "QB",
+                               "nfl": "BUF", "pts": 12.0}], "bench": []},
+        "right": {"name": "Right", "roster_id": "2", "pts_total": 9.0,
+                  "starters": [{"pid": "9", "name": "Right RB", "pos": "RB",
+                                "nfl": "MIA", "pts": 9.0}], "bench": []},
+    }
+    html = gs._render_slide(monkeypatch, weekly, matchup)
+    # One button per tappable stat row, and the row count is unchanged.
+    assert html.count("mb-gs-btn") == html.count("data-gs-team=") == 2
+    assert re.search(r"data-gs-team='BUF'[^>]*>.{0,400}mb-gs-btn", html, re.S)
+    # Inert slides (no stats) render no button.
+    html2 = gs._render_slide(monkeypatch, {}, matchup)
+    assert "mb-gs-btn" not in html2

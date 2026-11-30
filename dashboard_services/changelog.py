@@ -6,6 +6,12 @@ Each entry represents a user-facing change.
 CHANGELOG = [
     {
         "date": "2026-11-30",
+        "tag": "fix",
+        "text": "Matchups on phones no longer opens players or games by accident while you scroll: a scroll now never counts as a tap, and a box score opens from its arrow button instead of the whole line.",
+        "link": "/weekly"
+    },
+    {
+        "date": "2026-11-30",
         "tag": "feature",
         "text": "League Awards now shows Top 5 Records: the five biggest weekly team scores and the five biggest single-player performances in your league, for all time or any season you pick. Rank badges across the site are now uniform medal chips for 1st, 2nd and 3rd.",
         "link": "/"
