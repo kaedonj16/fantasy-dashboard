@@ -60,6 +60,8 @@ from typing import Any, Dict, List, Optional
 _REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, _REPO)
 
+import numpy as np  # noqa: E402
+
 from data_building.rookie_pipeline import gate as G  # noqa: E402
 
 LOOKS_LOG = os.path.join(_REPO, "docs", "prospect-gate-holdout-looks.jsonl")
@@ -317,6 +319,8 @@ def log_look(label: str, cand_v: str, base_v: Optional[str],
         "spearman": {p: round(m["spearman"], 4)
                      for p, m in rep["positions"].items()},
     }
+    if rep.get("market"):
+        entry["market"] = rep["market"]
     with open(LOOKS_LOG, "a") as f:
         f.write(json.dumps(entry) + "\n")
     with open(LOOKS_LOG) as f:
@@ -346,6 +350,81 @@ def record_release(version: str, split: str, frame_sha: str,
           f"{os.path.relpath(RELEASE_LOG, _REPO)}")
 
 
+# ─────────────────────────────────────────────────────────────────────
+# --market: does blending a pre-draft market read beat the grade?
+# ─────────────────────────────────────────────────────────────────────
+
+def _collect(rows, cand, last, cum_is_completed, outcome_key):
+    """{pos: {"g","y","p"}} for usable rows; undrafted -> UNDRAFTED_PICK."""
+    out: Dict[str, Dict[str, list]] = {}
+    for r in rows:
+        if cum_is_completed:
+            r["_cum_is_completed"] = True
+        if outcome_key:
+            v = r.get(outcome_key)
+            y = float(v) if v is not None else None
+        else:
+            y = G.outcome_per_season(r, last)
+        cg = cand["grades"].get(row_key(r))
+        if y is None or cg is None or cg[0] is None:
+            continue
+        if G.completed_seasons(int(r["draft_year"]), last) \
+                < G.MIN_COMPLETED_SEASONS:
+            continue
+        pos = cg[1] or r.get("position")
+        d = out.setdefault(pos, {"g": [], "y": [], "p": []})
+        d["g"].append(float(cg[0]))
+        d["y"].append(float(y))
+        d["p"].append(float(r.get("_pick") or G.UNDRAFTED_PICK))
+    return out
+
+
+def market_report(tune_rows, eval_rows, cand, last, cum_is_completed,
+                  outcome_key, eval_name: str) -> Dict[str, Any]:
+    from data_building.rookie_pipeline.market_blend import capital_score
+    tune = _collect(tune_rows, cand, last, cum_is_completed, outcome_key)
+    ev = _collect(eval_rows, cand, last, cum_is_completed, outcome_key)
+    in_sample = eval_name == "tune"
+    print(f"\nMarket blend test | weights fit on tune, scored on "
+          f"{eval_name}{' (IN-SAMPLE: optimistic)' if in_sample else ''}")
+    print("Board = actual pick x exp(sigma*N(0,1)); 'board~pick' is how "
+          "well that simulated board matches the real draft.")
+    print(f"{'Pos':<4} {'sigma':>5} {'board~pick':>10} {'w':>5} "
+          f"{'Grade':>7} {'Board':>7} {'Blend':>7} {'dBlend':>8} "
+          f"{'90% CI':>19} {'verdict':>7}")
+    res: Dict[str, Any] = {}
+    for pos in G.POSITIONS:
+        t, e = tune.get(pos), ev.get(pos)
+        if not t or not e or len(t["g"]) < 20 or len(e["g"]) < 10:
+            continue
+        for sigma in G.MARKET_SIGMAS:
+            w, _ = G.fit_market_weight(t["g"], t["p"], t["y"], pos, sigma,
+                                       capital_score)
+            draws = 1 if sigma <= 0 else G.MARKET_DRAWS
+            gs = G.spearman(e["g"], e["y"])
+            bs, ls, fit = [], [], []
+            for d in range(draws):
+                npk = G.noisy_picks(e["p"], sigma, d)
+                fit.append(G.spearman(npk, e["p"]))
+                bs.append(G.spearman(-np.log(npk), e["y"]))
+                ls.append(G.spearman(G.blend_scores(
+                    e["g"], npk, pos, w, capital_score), e["y"]))
+            npk0 = G.noisy_picks(e["p"], sigma, 0)
+            delta = G.paired_bootstrap_delta(
+                e["g"], G.blend_scores(e["g"], npk0, pos, w, capital_score),
+                e["y"], "spearman")
+            row = {"weight": w, "board_fit": float(np.mean(fit)),
+                   "grade": gs, "board": float(np.mean(bs)),
+                   "blend": float(np.mean(ls)), "delta": delta}
+            res.setdefault(pos, {})[sigma] = row
+            print(f"{pos:<4} {sigma:>5.2f} {row['board_fit']:>10.3f} "
+                  f"{w:>5.2f} {gs:>7.3f} {row['board']:>7.3f} "
+                  f"{row['blend']:>7.3f} {row['blend'] - gs:>+8.3f} "
+                  f"[{delta['lo']:+.4f}, {delta['hi']:+.4f}] "
+                  f"{G.verdict(delta['lo']):>7}")
+    return res
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--frame")
@@ -368,6 +447,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--outcome-key",
                     help="read this row field as the outcome as-is "
                     "(must already be per completed season)")
+    ap.add_argument("--market", action="store_true",
+                    help="test blending a (simulated) pre-draft board "
+                    "into the grade; fits weights on tune")
     a = ap.parse_args(argv)
 
     if a.split == "holdout" and not a.label:
@@ -382,6 +464,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     tune, held = G.split_rows(rows)
     use = {"tune": tune, "holdout": held, "all": rows}[a.split]
     attach_picks(use, a.picks_csv, allow_fetch=not a.no_fetch)
+    if a.market and use is not tune:
+        attach_picks(tune, a.picks_csv, allow_fetch=not a.no_fetch)
 
     cand = (grade_at_ref(frame, a.cand_ref) if a.cand_ref
             else grade_frame(frame, _REPO))
@@ -400,6 +484,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     cand_v = cand["model_version"]
     base_v = base["model_version"] if base else None
     print_report(rep, cand_v, base_v, a.split, fsha, last)
+    if a.market:
+        mrep = market_report(tune, use, cand, last, a.cum_is_completed,
+                             a.outcome_key, a.split)
+        rep["market"] = {p: {str(k): {"w": v["weight"],
+                                      "dBlend": round(v["blend"] - v["grade"], 4),
+                                      "lo": round(v["delta"]["lo"], 4)}
+                             for k, v in d.items()}
+                         for p, d in mrep.items()}
     if a.split == "holdout":
         log_look(a.label, cand_v, base_v, fsha, rep)
     if a.record:

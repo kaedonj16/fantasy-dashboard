@@ -36,7 +36,7 @@ from __future__ import annotations
 
 import math
 from datetime import date
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -276,3 +276,71 @@ def verdict(lo: float) -> str:
     if math.isnan(lo):
         return "n/a"
     return "SHIP" if lo > 0 else "NOISE"
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Market blend test
+# ─────────────────────────────────────────────────────────────────────
+#
+# Question: does blending a pre-draft market read into the grade
+# predict NFL output better than the grade alone?
+#
+# The frame carries only the ACTUAL pick. No archive of past pre-draft
+# boards was reachable, so a pre-draft board is simulated as the
+# actual pick with multiplicative noise: pick * exp(sigma * N(0,1)).
+# sigma = 0 is the post-draft ceiling (the real pick). Larger sigma is
+# a weaker board; the report prints the Spearman between the noisy and
+# the real pick so each sigma reads as "a board this good". Once the
+# weekly snapshots (draft_board_snapshots.py) have lived through a
+# draft, sigma for November / February / April boards can be measured
+# instead of assumed (board_sigma below).
+
+MARKET_SIGMAS: Tuple[float, ...] = (0.0, 0.35, 0.7, 1.0)
+MARKET_WEIGHT_GRID: Tuple[float, ...] = tuple(round(0.05 * i, 2)
+                                              for i in range(0, 17))
+MARKET_DRAWS = 20
+UNDRAFTED_PICK = 262.0
+
+
+def noisy_picks(picks: Sequence[float], sigma: float, draw: int,
+                seed: int = BOOT_SEED) -> np.ndarray:
+    p = np.asarray(picks, dtype=float)
+    if sigma <= 0:
+        return p
+    rng = np.random.default_rng(seed + 7919 * draw + int(sigma * 1000))
+    return np.clip(p * np.exp(sigma * rng.normal(size=len(p))), 1.0, 300.0)
+
+
+def blend_scores(grades: Sequence[float], picks: Sequence[float],
+                 pos: str, w: float,
+                 capital: Callable[[float, str], float]) -> np.ndarray:
+    g = np.asarray(grades, dtype=float)
+    c = np.asarray([capital(p, pos) for p in picks], dtype=float)
+    return (1 - w) * g + w * c
+
+
+def fit_market_weight(grades, picks, outcomes, pos: str, sigma: float,
+                      capital, grid=MARKET_WEIGHT_GRID,
+                      draws: int = MARKET_DRAWS) -> Tuple[float, float]:
+    """The weight with the best mean Spearman over noise draws.
+    Returns (weight, mean Spearman at that weight)."""
+    n_draws = 1 if sigma <= 0 else draws
+    best = (0.0, -2.0)
+    caps = [np.asarray([capital(p, pos) for p in noisy_picks(picks, sigma, d)])
+            for d in range(n_draws)]
+    g = np.asarray(grades, dtype=float)
+    for w in grid:
+        s = float(np.mean([spearman((1 - w) * g + w * c, outcomes)
+                           for c in caps]))
+        if s > best[1] + 1e-9:
+            best = (float(w), s)
+    return best
+
+
+def board_sigma(board_picks: Sequence[float],
+                actual_picks: Sequence[float]) -> float:
+    """Measured sigma of a real board against the real draft: the SD
+    of log(board / actual). For calibrating MARKET_SIGMAS later."""
+    b = np.log(np.asarray(board_picks, dtype=float))
+    a = np.log(np.asarray(actual_picks, dtype=float))
+    return float(np.std(b - a, ddof=1))

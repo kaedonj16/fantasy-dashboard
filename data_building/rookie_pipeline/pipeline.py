@@ -217,7 +217,7 @@ def _score_prospects(
             active_season_year=active_season_year)
         return _adapt_v4_scores(prospects, scores, consensus_map, draft_year)
     from .prospect_model import score_all_prospects
-    return score_all_prospects(
+    scores = score_all_prospects(
         prospects, consensus_map,
         position_weights_override=position_weights_override,
         active_season_year=active_season_year,
@@ -226,6 +226,15 @@ def _score_prospects(
         # pass an active season year pass the same calendar they
         # derived it from; None keeps the pre-3.9 GP-only shrink.
         _today=run_date)
+    # Market layer (market_blend.py): attaches the weekly board read to
+    # every row; changes prospect_score only when PROSPECT_MARKET_BLEND=1
+    # and gate-fitted weights are set. Fail-soft.
+    from .market_blend import apply_market
+    m = apply_market(scores, prospects, draft_year)
+    print(f"[pipeline] Market layer: {m['matched']} matched, "
+          f"{m['blended']} blended (enabled={m['enabled']})"
+          + (f", error={m['error']}" if m["error"] else ""))
+    return scores
 
 
 # ─────────────────────────────────────────────────────────────────────────────
