@@ -117,13 +117,13 @@ console.log(JSON.stringify(o));
     assert '<img class="rz-fb-pin-img" src="/h/2449.png"' in mine
     assert "classList.add('is-noimg')" in mine
     assert '<span class="rz-fb-pin-init">SD</span>' in mine
-    assert "rz-fb-pin is-player is-own-mine" in mine and "--rz-fb-ring:#22c55e" in mine
+    assert "rz-fb-pin is-player is-own-mine" in mine and "--rz-fb-ring:var(--win)" in mine
     assert '<span class="rz-fb-pin-pts is-mine">+5.4</span>' in mine
     assert '<span class="rz-fb-who">S.Diggs</span>' in mine and ">+44 pass<" in mine
     # No headshot source at all: initials-only pin.
     assert "rz-fb-pin-head is-player is-noimg" in out["noThumb"] and "<img" not in out["noThumb"]
     # Opponent's starter: red ring, signed negative badge.
-    assert "is-own-opp" in out["opp"] and "--rz-fb-ring:#ef4444" in out["opp"]
+    assert "is-own-opp" in out["opp"] and "--rz-fb-ring:var(--loss)" in out["opp"]
     assert '<span class="rz-fb-pin-pts is-opp">−1.0</span>' in out["opp"]
     # Rostered elsewhere / unknown: no ring colour change, no badge.
     for key in ("unowned", "noMeta"):

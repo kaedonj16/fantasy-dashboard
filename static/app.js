@@ -36269,13 +36269,30 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
   // both themes, with a white goal line and white lettering (CSS). This
   // replaces the 2026-11-26 tinted end zones (alpha tints in light mode,
   // an HSL darkening formula plus a GB literal in dark mode).
+  // Field base tone from the SITE tokens (2026-11-30): the same mix the
+  // field's CSS bands use -- the accent into the card, 9% in dark mode
+  // (5% in light, where the accent is the site navy) -- read from the
+  // live theme so the end-zone wash follows the site palette.
+  var fieldBase = (function() {
+    var hex = function(v, fb) {
+      var m = String(v || '').trim().match(/^#([0-9a-f]{6})$/i);
+      var h = m ? m[1] : fb;
+      return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+    };
+    var cs = null;
+    try { cs = window.getComputedStyle ? window.getComputedStyle(document.documentElement) : null; } catch (e) { cs = null; }
+    var acc = hex(cs && cs.getPropertyValue('--accent'), dark ? '60a5fa' : '122d4b');
+    var card = hex(cs && cs.getPropertyValue('--card'), dark ? '0f172a' : 'ffffff');
+    var t = dark ? 0.09 : 0.05;
+    return [0, 1, 2].map(function(i) { return Math.round(acc[i] * t + card[i] * (1 - t)); });
+  })();
   var ezColor = function(team) {
     // Wash (2026-11-29): the raw primary read too loud on bright teams
     // (PIT gold, CIN orange), so each end zone is the team colour mixed
     // into the field's own base tone -- still clearly the team's, but it
     // sits back with the turf instead of shouting over the board.
     var h = String(colors[team] || '#334155').replace('#', '');
-    var base = dark ? [22, 39, 60] : [238, 241, 245];
+    var base = fieldBase;
     var amt = dark ? 0.6 : 0.55;
     if (h.length !== 6) return '#' + h;
     var out = '#';
@@ -36285,7 +36302,7 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
     }
     return out;
   };
-  var ezInk = function(team) { return lum(ezColor(team)) >= 150 ? ' style="color:#0f2440"' : ''; };
+  var ezInk = function(team) { return lum(ezColor(team)) >= 150 ? ' style="color:#122d4b"' : ''; };
   // Dark theme: the possession story (trail, ball, flag) runs on the
   // lifted colour too -- a raw dark primary is invisible on the dark field.
   // No possession shade washes the field: the mock's bands stay clean.
@@ -36358,7 +36375,7 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
     });
   }
   var fd = (fp.ltg != null) ? '<span class="rz-fb-fd' + ((fbAnim && fbAnim.fd) ? ' rz-fb-fd-pulse' : '') + '" style="left:' + xOf(fp.ltg) + '%"></span>' : '';
-  var pillInk = lum(tcEff) >= 66 ? ';color:#0f2440' : '';
+  var pillInk = lum(tcEff) >= 66 ? ';color:#122d4b' : '';
   // Spot marker (2026-11-29, Sleeper / ESPN inspired). Everything that
   // carries text lives in the flat mark layer (.rz-fb-mark, stage space
   // like the air layer) so the plane's rotateX never squashes it: the pin
@@ -36422,7 +36439,7 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
   // tail's target stay true.
   var headX = clampX(ballX, 10, 90);
   var fromX = (fbAnim && fbAnim.fromAbs != null) ? clampX(xOf(fbAnim.fromAbs), 10, 90) : null;
-  var ring = who && who.own === 'mine' ? '#22c55e' : (who && who.own === 'opp' ? '#ef4444' : tcEff);
+  var ring = who && who.own === 'mine' ? 'var(--win)' : (who && who.own === 'opp' ? 'var(--loss)' : tcEff);
   var pinStyle = 'left:' + headX + '%;--rz-fb-ring:' + ring
     + (fromX != null ? ';--rz-fb-pin-from:' + fromX + '%' : '')
     + (flight === 'fly' ? ';--rz-fb-lift:-' + lastLift + 'px' : '');
@@ -36452,8 +36469,8 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
       + (latest.penalty.yards != null ? ', ' + latest.penalty.yards + ' yds' : '') + '</span>' + flag;
     // The flag on the turf beside the ball, ESPN's penalty marker.
     penHtml = '<span class="rz-fb-penflag" style="left:' + clampX(ballX, 6, 94) + '%">'
-      + '<svg viewBox="0 0 16 20" aria-hidden="true"><path d="M3 2v17" stroke="#7c5a00" stroke-width="1.8" stroke-linecap="round"/>'
-      + '<path d="M3.6 2.5h10l-2.4 3.6 2.4 3.6h-10z" fill="#facc15" stroke="#a16207" stroke-width=".8" stroke-linejoin="round"/></svg></span>';
+      + '<svg viewBox="0 0 16 20" aria-hidden="true"><path d="M3 2v17" style="stroke:var(--text-subtle)" stroke-width="1.8" stroke-linecap="round"/>'
+      + '<path d="M3.6 2.5h10l-2.4 3.6 2.4 3.6h-10z" style="fill:var(--gold)"/></svg></span>';
   } else if (lagging) {
     tagInner = '<span class="rz-fb-sync">Updating play</span>' + flag;
   } else {
@@ -36529,8 +36546,8 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
   // like ESPN's. The right post is the same body mirrored, so
   // postBodyR is simply the same single path.
   var postD = 'M19 18 V37 L15 39 M15 39 C15 42.8 13.4 45.5 13.4 51 M15 39 L11 41 V22';
-  var postPad = '<rect x="10.65" y="51" width="5.5" height="9" rx="1.6" fill="#5d6773"/>';
-  var postBody = '<path d="' + postD + '" fill="none" stroke="#e8a90c" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>'
+  var postPad = '<rect x="10.65" y="51" width="5.5" height="9" rx="1.6" style="fill:var(--text-subtle)"/>';
+  var postBody = '<path d="' + postD + '" fill="none" style="stroke:var(--gold)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>'
     + postPad;
   var postBodyR = postBody;
   var posts = '<svg class="rz-fb-post rz-fb-post-l" viewBox="0 0 32 60" aria-hidden="true">' + postBody + '</svg>'

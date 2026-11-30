@@ -45363,13 +45363,16 @@ a.rz-demo-link:hover {
    Above the posts so a goal-line pin is never hidden. Same cascade
    rule as the air layer: the base rule stays BEFORE the phone block. */
 .rz-fb-mark { position: absolute; left: 6%; right: 6%; top: 38px; bottom: 18px; z-index: 8; pointer-events: none; }
-/* Dark theme field colours, from the approved mock (2026-11-26): solid
-   alternating bands #1c3049 / #16273c on the mock's band phase (bands are
-   1/12 of the plane, starting at the goal lines, so the phase is offset
-   one band from the plane edge), the mock's field border and shadow. */
+/* Dark theme field colours (2026-11-30: site tokens). The bands are the
+   site accent mixed into the site card -- the same blue-grey register as
+   the 2026-11-26 mock's hand-set literals, now following the theme --
+   on the mock's band phase (bands are 1/12 of the plane,
+   starting at the goal lines). */
 :root[data-theme="dark"] .rz-fb-field {
-    border-color: #2c4258;
-    background: repeating-linear-gradient(90deg, #16273c 0 8.333%, #1c3049 8.333% 16.667%);
+    border-color: color-mix(in srgb, var(--accent) 22%, var(--card));
+    background: repeating-linear-gradient(90deg,
+        color-mix(in srgb, var(--accent) 9%, var(--card)) 0 8.333%,
+        color-mix(in srgb, var(--accent) 15%, var(--card)) 8.333% 16.667%);
     box-shadow: 0 22px 30px -12px rgba(0, 0, 0, .65), 0 4px 10px rgba(0, 0, 0, .35);
 }
 /* Slab edge in dark mode: a darker cut of the field's border tone,
@@ -45458,10 +45461,10 @@ a.rz-demo-link:hover {
 .rz-fb-arcshadow { position: absolute; top: 52%; height: 6px; transform: translateY(-50%); background: rgba(2, 6, 23, .28); filter: blur(3px); border-radius: 50%; z-index: 1; pointer-events: none; }
 .rz-fb-ball { position: absolute; top: 50%; width: 11px; height: 11px; border-radius: 50%; background: var(--rz-fb-color); box-shadow: 0 0 0 2px #fff, 0 0 10px 2px color-mix(in srgb, var(--rz-fb-color) 55%, transparent); transform: translate(-50%, -50%); z-index: 5; }
 /* the first-down line is the only yellow on the board */
-.rz-fb-fd { position: absolute; top: 0; bottom: 0; width: 2px; transform: translateX(-50%); background: #eab308; z-index: 2; }
+.rz-fb-fd { position: absolute; top: 0; bottom: 0; width: 2px; transform: translateX(-50%); background: var(--gold); z-index: 2; }
 /* Line of scrimmage at the ball (ESPN's blue line), beside the yellow
    first-down line; in the plane so it lays back with the turf. */
-.rz-fb-los { position: absolute; top: 0; bottom: 0; width: 2px; transform: translateX(-50%); background: #3b82f6; opacity: .9; z-index: 2; }
+.rz-fb-los { position: absolute; top: 0; bottom: 0; width: 2px; transform: translateX(-50%); background: var(--accent); opacity: .9; z-index: 2; }
 /* Yard numbers painted on the turf near the front sideline (they used
    to float in a row under the board, off the projected near edge). */
 .rz-fb-num { position: absolute; bottom: 7%; transform: translateX(-50%); font-size: 13px; font-weight: 900; line-height: 1; color: var(--rz-text, var(--text)); opacity: .2; font-variant-numeric: tabular-nums; z-index: 1; }
@@ -45490,13 +45493,12 @@ a.rz-demo-link:hover {
    when there is no photo or it fails to load (.is-noimg). */
 .rz-fb-pin-head.is-player {
     width: 42px; height: 42px; min-width: 0; padding: 0;
-    background: #e2e8f0; border: 2.5px solid var(--rz-fb-ring, var(--rz-fb-color));
+    background: var(--accent-soft); border: 2.5px solid var(--rz-fb-ring, var(--rz-fb-color));
     box-shadow: 0 0 0 2px #fff, 0 8px 18px rgba(2, 6, 23, .4);
 }
 .rz-fb-pin-head.is-player::after { bottom: -10px; }
-:root[data-theme="dark"] .rz-fb-pin-head.is-player { background: #1e293b; box-shadow: 0 0 0 2px #fff, 0 8px 18px rgba(2, 6, 23, .6); }
-.rz-fb-pin-init { font-size: 12px; font-weight: 900; color: #334155; letter-spacing: .02em; }
-:root[data-theme="dark"] .rz-fb-pin-init { color: #e2e8f0; }
+:root[data-theme="dark"] .rz-fb-pin-head.is-player { box-shadow: 0 0 0 2px #fff, 0 8px 18px rgba(2, 6, 23, .6); }
+.rz-fb-pin-init { font-size: 12px; font-weight: 900; color: var(--text); letter-spacing: .02em; }
 .rz-fb-pin-img { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; object-position: 50% 12%; }
 .rz-fb-pin-team {
     position: absolute; left: 9px; bottom: -2px; display: grid; place-items: center;
@@ -45510,10 +45512,8 @@ a.rz-demo-link:hover {
     font-size: 10px; font-weight: 900; line-height: 1.2; font-variant-numeric: tabular-nums;
     box-shadow: 0 4px 10px rgba(2, 6, 23, .25);
 }
-.rz-fb-pin-pts.is-mine { background: #dcfce7; color: #14532d; border: 1px solid #16a34a; }
-.rz-fb-pin-pts.is-opp { background: #fee2e2; color: #991b1b; border: 1px solid #dc2626; }
-:root[data-theme="dark"] .rz-fb-pin-pts.is-mine { background: #14532d; color: #bbf7d0; border-color: #4ade80; }
-:root[data-theme="dark"] .rz-fb-pin-pts.is-opp { background: #450a0a; color: #fecaca; border-color: #f87171; }
+.rz-fb-pin-pts.is-mine { background: color-mix(in srgb, var(--win) 16%, var(--card)); color: var(--win); border: 1px solid var(--win); }
+.rz-fb-pin-pts.is-opp { background: color-mix(in srgb, var(--loss) 16%, var(--card)); color: var(--loss); border: 1px solid var(--loss); }
 /* Ring pulse for a rostered player's play (arrival only, see below). */
 .rz-fb-pin.is-player .rz-fb-pin-head::before {
     content: ""; position: absolute; inset: -4.5px; border-radius: 50%;
@@ -45533,9 +45533,9 @@ a.rz-demo-link:hover {
 /* Turnover callout, top centre, until the next snap. */
 .rz-fb-to {
     position: absolute; top: 0; left: 50%; transform: translateX(-50%);
-    padding: 3px 10px; border-radius: 99px; background: #dc2626; color: #fff;
+    padding: 3px 10px; border-radius: 99px; background: var(--loss); color: #fff;
     font-size: 10px; font-weight: 900; letter-spacing: .1em; white-space: nowrap;
-    box-shadow: 0 6px 14px rgba(220, 38, 38, .35);
+    box-shadow: 0 6px 14px color-mix(in srgb, var(--loss) 35%, transparent);
 }
 /* Ball label: last play + spot, one flat pill under the ball. */
 .rz-fb-tag {
@@ -45553,8 +45553,7 @@ a.rz-demo-link:hover {
 .rz-fb-sync { color: var(--rz-muted, var(--text-muted)); font-weight: 800; font-style: italic; }
 .rz-fb-sync + .rz-fb-flag::before { content: "\00b7"; margin-right: 5px; }
 .rz-fb-pend { position: absolute; top: 50%; height: 0; border-top: 2px dashed var(--rz-fb-color); opacity: .55; transform: translateY(-50%); z-index: 2; }
-.rz-fb-pen { color: #a16207; font-weight: 900; max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
-:root[data-theme="dark"] .rz-fb-pen { color: #facc15; }
+.rz-fb-pen { color: var(--gold); font-weight: 900; max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
 .rz-fb-chip + .rz-fb-flag::before, .rz-fb-who + .rz-fb-flag::before,
 .rz-fb-pen + .rz-fb-flag::before { content: "\00b7"; margin-right: 5px; }
 .rz-fb-drive { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 9px; font-size: 11px; font-weight: 800; color: var(--rz-muted, var(--text-muted)); font-variant-numeric: tabular-nums; }
@@ -45640,7 +45639,7 @@ a.rz-demo-link:hover {
     100% { transform: translateX(-50%); }
 }
 .rz-fb-ev-int .rz-fb-field { animation: rz-fb-to-flare 1.4s ease-out; }
-@keyframes rz-fb-to-flare { 15% { box-shadow: inset 0 0 30px 4px rgba(220, 38, 38, .55); } }
+@keyframes rz-fb-to-flare { 15% { box-shadow: inset 0 0 30px 4px color-mix(in srgb, var(--loss) 55%, transparent); } }
 .rz-fb-ev-int .rz-fb-pin-head { animation: rz-fb-pin-pop .5s cubic-bezier(.3, 1.6, .5, 1) .35s backwards; }
 @keyframes rz-fb-pin-pop { from { transform: translateX(-50%) scale(0); } }
 .rz-fb-ev-sack .rz-fb-pin-fly { animation: rz-fb-pin-shake .5s ease-in-out .9s; }

@@ -586,7 +586,11 @@ def test_field_board_is_scorezone_only_and_falls_back_to_the_bar():
     assert "left: 6%" in DASHBOARD_CSS and "top: 38px" in DASHBOARD_CSS
     assert "width: 38.4px; height: 72px" in DASHBOARD_CSS
     assert "left: calc(6% - 22px)" in DASHBOARD_CSS
-    assert "#1c3049" in DASHBOARD_CSS and "#16273c" in DASHBOARD_CSS
+    # Dark field bands come from the site tokens (2026-11-30), not literals.
+    dark_field = DASHBOARD_CSS.split(':root[data-theme="dark"] .rz-fb-field {', 1)[1].split("}", 1)[0]
+    assert "color-mix(in srgb, var(--accent) 9%, var(--card))" in dark_field
+    assert "color-mix(in srgb, var(--accent) 15%, var(--card))" in dark_field
+    assert "#16273c" not in dark_field and "#1c3049" not in dark_field
     assert "#1d3a5f" in DASHBOARD_CSS and "#5b93e6" in DASHBOARD_CSS
     for js in (app_js, SCOREZONE_JS):
         assert "ezDark" not in js and "ezLiteral" not in js and "ezTint(" not in js
@@ -626,7 +630,10 @@ def test_field_board_is_scorezone_only_and_falls_back_to_the_bar():
     assert "scale(-1 1)" in app_js and "scale(-1 1)" in SCOREZONE_JS
     assert "postBodyR" in app_js and "postBodyR" in SCOREZONE_JS
     assert "postPad" in app_js and "postPad" in SCOREZONE_JS
-    assert 'fill="#5d6773"' in app_js and 'fill="#5d6773"' in SCOREZONE_JS
+    # Posts and pad use the site's gold / subtle-text tokens (2026-11-30).
+    for js in (app_js, SCOREZONE_JS):
+        assert 'style="fill:var(--text-subtle)"' in js and 'style="stroke:var(--gold)"' in js
+        assert 'fill="#5d6773"' not in js and 'stroke="#e8a90c"' not in js
     post_rule = DASHBOARD_CSS.split(".rz-fb-post {", 1)[1].split("}", 1)[0]
     assert "drop-shadow" not in post_rule
     # Field shadow (2026-11-29, replaces the 2026-11-27 slab edge): the
@@ -675,7 +682,12 @@ def test_field_board_is_scorezone_only_and_falls_back_to_the_bar():
     assert ".rz-fb-fd {" in DASHBOARD_CSS
     assert ".rz-fb-drive {" in DASHBOARD_CSS
     fb_css = DASHBOARD_CSS.split(".rz-fb {", 1)[1].split(".rz-nfl-board--modal", 1)[0]
-    assert fb_css.count("#eab308") == 1  # first-down line only, no other yellow
+    # Non-team colours are site tokens: gold first-down line, accent line
+    # of scrimmage, win / loss for ownership, no literal yellows or reds.
+    assert ".rz-fb-fd {" in fb_css and "background: var(--gold)" in fb_css
+    assert "background: var(--accent); opacity: .9" in fb_css
+    for lit in ("#eab308", "#3b82f6", "#dc2626", "#facc15", "#a16207", "#16273c", "#1c3049"):
+        assert lit not in fb_css, lit
     # The reduced-motion kill switch lives inside the field-board block.
     assert "@media (prefers-reduced-motion: reduce)" in fb_css
 

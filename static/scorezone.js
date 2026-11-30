@@ -3040,7 +3040,7 @@
       // into the field's own base tone -- still clearly the team's, but it
       // sits back with the turf instead of shouting over the board.
       var h = String(_FB_COLORS[team] || '#334155').replace('#', '');
-      var base = dark ? [22, 39, 60] : [238, 241, 245];
+      var base = dark ? [22, 36, 61] : [243, 245, 246]; // site accent into card (see app.js)
       var amt = dark ? 0.6 : 0.55;
       if (h.length !== 6) return '#' + h;
       var out = '#';
@@ -3050,7 +3050,7 @@
       }
       return out;
     };
-    var ezInk = function(team) { return lum(ezColor(team)) >= 150 ? ' style="color:#0f2440"' : ''; };
+    var ezInk = function(team) { return lum(ezColor(team)) >= 150 ? ' style="color:#122d4b"' : ''; };
     // Dark theme: the possession story (trail, ball, flag) runs on the
     // lifted colour too -- a raw dark primary is invisible on the dark field.
     // No possession shade washes the field: the mock's bands stay clean.
@@ -3107,7 +3107,7 @@
       });
     }
     var fd = (ltg != null) ? '<span class="rz-fb-fd" style="left:' + xOf(ltg) + '%"></span>' : '';
-    var pillInk = lum(tcEff) >= 66 ? ';color:#0f2440' : '';
+    var pillInk = lum(tcEff) >= 66 ? ';color:#122d4b' : '';
     var spotLabel = _fbSpotLabel(spot, away, home);
     // Spot marker (2026-11-29, Sleeper / ESPN inspired): the spot flag and
     // last-play chip used to sit INSIDE the tilted plane, where its rotateX
@@ -3143,8 +3143,8 @@
     // shading and the CSS drop-shadow), and the right post is the
     // same body mirrored.
     var postD = 'M19 18 V37 L15 39 M15 39 C15 42.8 13.4 45.5 13.4 51 M15 39 L11 41 V22';
-    var postPad = '<rect x="10.65" y="51" width="5.5" height="9" rx="1.6" fill="#5d6773"/>';
-    var postBody = '<path d="' + postD + '" fill="none" stroke="#e8a90c" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>'
+    var postPad = '<rect x="10.65" y="51" width="5.5" height="9" rx="1.6" style="fill:var(--text-subtle)"/>';
+    var postBody = '<path d="' + postD + '" fill="none" style="stroke:var(--gold)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>'
       + postPad;
     var postBodyR = postBody;
     var posts = '<svg class="rz-fb-post rz-fb-post-l" viewBox="0 0 32 60" aria-hidden="true">' + postBody + '</svg>'
