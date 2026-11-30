@@ -933,6 +933,20 @@ def _wrapped_longest_win_streak(df_weekly: pd.DataFrame, league: dict) -> tuple:
 
 
 _WRAPPED_PLAYER_CACHE: dict = {}
+# Entry cap shared by both Wrapped caches below: they key on (platform,
+# league_id, season) with no TTL -- completed seasons are static, so entries
+# never invalidate -- and the roster-week values hold a full season of
+# per-roster player points. Without a cap, every league whose Wrapped page
+# is viewed leaves that sweep resident for the life of the worker.
+_WRAPPED_CACHE_MAX = 32
+
+
+def _wrapped_cache_put(cache: dict, key, value) -> None:
+    """Store with a hard entry cap, evicting the oldest-inserted entries."""
+    if key not in cache:
+        while len(cache) >= _WRAPPED_CACHE_MAX:
+            cache.pop(next(iter(cache)), None)
+    cache[key] = value
 
 
 def _wrapped_player_leaders(history_ctx: dict) -> dict:
@@ -1045,7 +1059,7 @@ def _wrapped_player_leaders(history_ctx: dict) -> dict:
         top = sorted(entries, key=lambda x: -x["pts"])[:5]
 
         leaders = {"mvp": mvp, "by_pos": by_pos, "top": top}
-        _WRAPPED_PLAYER_CACHE[ckey] = leaders
+        _wrapped_cache_put(_WRAPPED_PLAYER_CACHE, ckey, leaders)
         return leaders
     except Exception:
         return {}
@@ -1320,7 +1334,7 @@ def _wrapped_roster_week_points(history_ctx: dict) -> dict:
                         out[(str(_rid), int(_wk))] = _pts
     except Exception:
         out = {}
-    _WRAPPED_ROSTER_WEEK_CACHE[ckey] = out
+    _wrapped_cache_put(_WRAPPED_ROSTER_WEEK_CACHE, ckey, out)
     return out
 
 

@@ -28,6 +28,21 @@ logger = logging.getLogger(__name__)
 _PBP_CACHE: Dict[int, tuple] = {}
 _PBP_LOCK = threading.Lock()
 _PBP_TTL = 6 * 3600  # 6 hours
+# Season cap: each value is a full-season play-by-play DataFrame (tens of
+# MB) and the TTL only gates reuse on read -- expired seasons were never
+# evicted, so every season ever requested stayed resident for the life of
+# the worker. Usage surfaces overwhelmingly ask for the current and prior
+# season; older seasons re-import on demand.
+_PBP_CACHE_MAX = 2
+
+
+def _evict_pbp_cache() -> None:
+    """Evict the oldest-stored seasons beyond _PBP_CACHE_MAX.
+
+    Caller must hold _PBP_LOCK."""
+    while len(_PBP_CACHE) > _PBP_CACHE_MAX:
+        oldest = min(_PBP_CACHE, key=lambda s: _PBP_CACHE[s][0])
+        _PBP_CACHE.pop(oldest, None)
 
 # NFL team colors: (primary, secondary, tertiary)
 TEAM_COLORS: Dict[str, List[str]] = {
@@ -394,6 +409,7 @@ def _load_pbp(season: int):
 
     with _PBP_LOCK:
         _PBP_CACHE[season] = (now, pbp)
+        _evict_pbp_cache()
     return pbp
 
 

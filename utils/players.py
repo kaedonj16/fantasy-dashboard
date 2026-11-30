@@ -193,6 +193,22 @@ _BOX_PAYLOAD_TTL_FINAL = 600.0
 # upstream failure, not a pre-kickoff game, and caching that for 10 minutes
 # shows "game hasn't started" long after kickoff.
 _BOX_PAYLOAD_TTL_SCHEDULED = 45.0
+# Entry cap: keys are (game, view team, focused player, season type), so the
+# key space grows with every player-focused boxscore anyone opens, and the
+# TTLs above only gate reuse on read -- expired entries were never evicted,
+# leaving every payload resident for the life of the worker.
+_BOX_PAYLOAD_CACHE_MAX = 256
+
+
+def _prune_box_payload_cache() -> None:
+    """Evict the oldest entries once _BOX_PAYLOAD_CACHE exceeds its cap."""
+    if len(_BOX_PAYLOAD_CACHE) <= _BOX_PAYLOAD_CACHE_MAX:
+        return
+    excess = len(_BOX_PAYLOAD_CACHE) - _BOX_PAYLOAD_CACHE_MAX
+    for k in sorted(
+        list(_BOX_PAYLOAD_CACHE), key=lambda k: _BOX_PAYLOAD_CACHE[k][0]
+    )[:excess]:
+        _BOX_PAYLOAD_CACHE.pop(k, None)
 
 _POST_WEEK_LABELS = {
     1: "Wild Card",
@@ -1178,6 +1194,7 @@ def get_shaped_boxscore(
             except Exception:
                 pass
         _BOX_PAYLOAD_CACHE[ck] = (now, payload)
+        _prune_box_payload_cache()
         return payload
 
     payload = shape_boxscore_payload(
@@ -1189,6 +1206,7 @@ def get_shaped_boxscore(
         teams_index=teams_index,
     )
     _BOX_PAYLOAD_CACHE[ck] = (now, payload)
+    _prune_box_payload_cache()
     return payload
 
 

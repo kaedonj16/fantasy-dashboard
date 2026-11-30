@@ -20,6 +20,27 @@ def current_rss_mb() -> float:
             return 0.0
 
 
+# (module, attribute, label) for the large per-worker stores whose growth
+# the periodic [memory] snapshots exist to catch. Resolved lazily through
+# sys.modules like the checks below, so a module that has not been imported
+# yet (or a store that has been renamed) simply contributes no count
+# instead of breaking the snapshot.
+_EXTRA_STORES = (
+    ("app", "DASHBOARD_CACHE", "league_ctx"),
+    ("app", "_PLAYOFF_SIM_CACHE", "playoff_sim"),
+    ("app", "_WEEK_STAT_INDEX", "week_stat_index"),
+    ("app", "_PLAYER_DETAILS_CACHE", "player_details"),
+    ("utils.players", "_BOX_PAYLOAD_CACHE", "box_payload"),
+    ("dashboard_services.pages.history_page", "_WRAPPED_ROSTER_WEEK_CACHE", "wrapped_roster_week"),
+    ("dashboard_services.pages.history_page", "_WRAPPED_PLAYER_CACHE", "wrapped_players"),
+    ("dashboard_services.matchups", "_sleeper_live_stats_memo", "live_stats_memo"),
+    ("utils.rb_usage", "_PBP_CACHE", "pbp_seasons"),
+    ("dashboard_services.market_intelligence.repository", "_TABLE_CACHE", "market_tables"),
+    ("data_building.simulate_playoff_odds", "_SIM_STATE_CACHE", "sim_states"),
+    ("data_building.simulate_playoff_odds", "_SIM_FREEZE_CACHE", "sim_freezes"),
+)
+
+
 def cache_entry_counts() -> dict[str, int]:
     counts: dict[str, int] = {}
     api = sys.modules.get("dashboard_services.api")
@@ -33,6 +54,17 @@ def cache_entry_counts() -> dict[str, int]:
                 counts["parsed_json"] = len(utils._JSON_CACHE)
         else:
             counts["parsed_json"] = len(utils._JSON_CACHE)
+    for module_name, attr, label in _EXTRA_STORES:
+        module = sys.modules.get(module_name)
+        if module is None:
+            continue
+        store = getattr(module, attr, None)
+        if store is None:
+            continue
+        try:
+            counts[label] = len(store)
+        except TypeError:
+            continue
     return counts
 
 
