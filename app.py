@@ -21321,6 +21321,237 @@ def _rz_cached_fetch_user(platform, league_id, season, week):
     return _rz_user_build(key, platform, league_id, season, week)
 
 
+def _rz_director_watchlist_delta(player_info, games, season, week):
+    """Watchlist player_info entries (+ games rows) missing from a payload.
+
+    Director's Follow mode scores games from ``player_info``, but the shared
+    collect only contains players rostered in the viewed league(s), so a
+    watchlist player rostered nowhere in scope was invisible to it. This
+    per-viewer delta (never written into the shared collect cache) resolves
+    each of the viewer's own watchlist players from the site's player index
+    and maps his NFL team to that team's game using, in order, a game a
+    payload player already carries, a payload games row, and the same
+    scoreboard lookups the collect uses. A player whose team has no
+    resolvable game this week (bye, unresolvable id) is excluded silently;
+    no game is ever invented. Returns (entries, game_rows, fingerprint).
+    """
+    entries: dict = {}
+    game_rows: dict = {}
+    try:
+        from routes.watchlist_bp import _rows_for, _user_key
+
+        uk = _user_key()
+        if not uk:
+            return entries, game_rows, ""
+        rows = _rows_for(uk) or []
+    except Exception:
+        return entries, game_rows, ""
+    wanted = []
+    seen = set()
+    for r in rows:
+        pid = str((r or {}).get("player_id") or "")
+        if pid and pid not in (player_info or {}) and pid not in seen:
+            seen.add(pid)
+            wanted.append((pid, r))
+    if not wanted:
+        return entries, game_rows, ""
+    try:
+        from dashboard_services.api import get_nfl_players
+
+        nfl_players = get_nfl_players() or {}
+    except Exception:
+        nfl_players = {}
+    games = games or {}
+    # Team -> a dict carrying that team's game, seeded from the payload.
+    team_game: dict = {}
+    for info in (player_info or {}).values():
+        if not isinstance(info, dict):
+            continue
+        tm = canon_team(info.get("team")) or ""
+        if tm and tm not in team_game and info.get("game_id"):
+            team_game[tm] = info
+    for row in games.values():
+        if not isinstance(row, dict):
+            continue
+        for side in ("home", "away"):
+            tm = canon_team(row.get(side)) or ""
+            if tm and tm not in team_game and row.get("game_id"):
+                team_game[tm] = row
+    scoreboard: dict | None = None
+
+    def _lookup_scoreboard(team):
+        nonlocal scoreboard
+        if scoreboard is None:
+            scoreboard = {}
+            try:
+                from dashboard_services.api import (
+                    build_team_game_lookup,
+                    get_nfl_scores_for_date,
+                )
+
+                body = get_nfl_scores_for_date(
+                    date.today().strftime("%Y%m%d"),
+                    timeout=_RZ_SCOREBOARD_TIMEOUT,
+                    _cache_max_age=_RZ_LIVE_CACHE_TTL,
+                ) or {}
+                scoreboard.update(build_team_game_lookup(body) or {})
+            except Exception:
+                logger.debug(
+                    "[scorezone] director watchlist scoreboard failed",
+                    exc_info=True,
+                )
+            try:
+                espn_lookup, _st = _rz_espn_team_game(season, week)
+                for k, v in (espn_lookup or {}).items():
+                    scoreboard.setdefault(k, v)
+            except Exception:
+                logger.debug(
+                    "[scorezone] director watchlist espn lookup failed",
+                    exc_info=True,
+                )
+        return lookup_team_map(scoreboard, team) or {}
+
+    for pid, row in wanted:
+        p = nfl_players.get(pid) or {}
+        tm = canon_team(p.get("team")) or canon_team(row.get("team")) or ""
+        if not tm:
+            continue
+        gd = team_game.get(tm)
+        if gd is None:
+            gd = _lookup_scoreboard(tm)
+        if not gd:
+            continue
+        gid = gd.get("gameID") or gd.get("game_id") or ""
+        if not gid:
+            continue
+        ls = gd.get("lineScore") or {}
+        raw_inj = str(p.get("injury_status") or p.get("status") or "").strip()
+        inj = "" if raw_inj.lower() in ("", "active", "act") else raw_inj
+        entry = {
+            "name": p.get("full_name") or p.get("last_name")
+                    or row.get("name") or pid,
+            "pos": p.get("position") or row.get("position") or "?",
+            "team": tm,
+            "game_id": gid,
+            "game_status": gd.get("gameStatus") or gd.get("game_status") or "",
+            "game_code": str(gd.get("gameStatusCode") or gd.get("game_code") or ""),
+            "game_clock": gd.get("gameClock") or gd.get("game_clock") or "",
+            "game_quarter": ls.get("period") or gd.get("game_quarter") or "",
+            "home": gd.get("home") or "",
+            "away": gd.get("away") or "",
+            "home_pts": str(gd.get("homePts") or gd.get("homeScore")
+                            or gd.get("home_pts") or ""),
+            "away_pts": str(gd.get("awayPts") or gd.get("awayScore")
+                            or gd.get("away_pts") or ""),
+            "game_time_epoch": _rz_safe_epoch(
+                gd.get("gameTime_epoch") or gd.get("gameTimeEpoch")
+                or gd.get("game_time_epoch")
+            ),
+            "injury_status": inj,
+            "watchlist": True,
+        }
+        if not (entry["home"] or entry["away"]):
+            continue
+        entries[pid] = entry
+        if gid not in games and gid not in game_rows:
+            built = _rz_build_games_snapshot({pid: entry}, {})
+            if gid in built:
+                game_rows[gid] = built[gid]
+    fp = ""
+    if entries:
+        fp = hashlib.sha1(
+            "|".join(sorted(
+                f"{pid}:{e['game_id']}:{e['game_code']}"
+                for pid, e in entries.items()
+            )).encode()
+        ).hexdigest()[:16]
+    return entries, game_rows, fp
+
+
+def _rz_peek_league_counts(season, week):
+    """The viewer's cross-league starter counts, peeked from a fresh cached
+    user-scope aggregate, or None.
+
+    PEEK ONLY: this never builds the aggregate. The aggregate build is the
+    expensive portfolio-wide work the user cache exists to bound, so a
+    league-scope poll must not trigger it (bounded-read rule). When no fresh
+    aggregate entry exists for this viewer, the caller keeps the scope-local
+    count instead of paying for a rebuild.
+    """
+    try:
+        account_id = session.get("account_id")
+        viewer_uid = str(session.get("viewer_user_id") or "")
+    except Exception:
+        return None
+    if not account_id and not viewer_uid:
+        return None
+    ident = f"acct:{account_id}" if account_id else f"viewer:{viewer_uid}"
+    now = time.time()
+    with _RZ_USER_CACHE_LOCK:
+        items = list(_RZ_USER_CACHE.items())
+    for key, entry in items:
+        if not entry or entry[0] <= now:
+            continue
+        if key[0] != ident or int(key[2]) != int(season) or int(key[4]) != int(week):
+            continue
+        payload = entry[2] or {}
+        vrids = {str(x) for x in (payload.get("viewer_roster_ids") or [])}
+        if not vrids:
+            continue
+        counts: dict = {}
+        for r in payload.get("rosters") or []:
+            if str((r or {}).get("roster_id")) not in vrids:
+                continue
+            for pid in (r.get("starters") or []):
+                pid = str(pid)
+                if pid and pid != "0":
+                    counts[pid] = counts.get(pid, 0) + 1
+        if counts:
+            return counts
+    return None
+
+
+def _rz_stamp_director(d, season, week, *, league_counts=False):
+    """Stamp per-viewer Director extras onto a per-request payload copy.
+
+    Adds watchlist player_info entries / games rows (Follow mode) and, in
+    league scope, cross-league starter counts peeked from the viewer's fresh
+    cached My Leagues aggregate. Nested dicts are copied before mutation so
+    the shared caches are never touched. Returns a fingerprint of what was
+    stamped, for etag folding ("" when nothing was stamped).
+    """
+    parts = []
+    try:
+        entries, game_rows, fp = _rz_director_watchlist_delta(
+            d.get("player_info") or {}, d.get("games") or {}, season, week
+        )
+        if entries:
+            pi = dict(d.get("player_info") or {})
+            pi.update(entries)
+            d["player_info"] = pi
+        if game_rows:
+            gm = dict(d.get("games") or {})
+            gm.update(game_rows)
+            d["games"] = gm
+        if fp:
+            parts.append(fp)
+    except Exception:
+        logger.debug("[scorezone] director watchlist stamp failed", exc_info=True)
+    if league_counts:
+        try:
+            counts = _rz_peek_league_counts(season, week)
+            if counts:
+                d["league_counts"] = counts
+                parts.append(
+                    "lc" + hashlib.sha1(
+                        json.dumps(counts, sort_keys=True).encode()
+                    ).hexdigest()[:8]
+                )
+        except Exception:
+            logger.debug("[scorezone] director league-count stamp failed", exc_info=True)
+    return "|".join(parts)
+
+
 def _scorezone_fetch(platform, league_id, season, week=None, scope="league"):
     """Return live ScoreZone payload. scope='league' (all teams in this league)
     or scope='user' (the viewer's team across all their leagues)."""
@@ -21342,8 +21573,16 @@ def _scorezone_fetch(platform, league_id, season, week=None, scope="league"):
             # always done this; user scope never set one before).
             d = dict(_rz_ud)
             d["games_today"] = gt
+            # Per-viewer Director extras (watchlist players for Follow mode),
+            # stamped onto this copy only; the cached aggregate is untouched.
+            _dir_fp = _rz_stamp_director(d, season, week)
             try:
-                g.rz_etag = _rz_uetag
+                if _dir_fp:
+                    g.rz_etag = '"rzv-%s"' % hashlib.sha1(
+                        ("%s|%s" % (_rz_uetag, _dir_fp)).encode()
+                    ).hexdigest()[:32]
+                else:
+                    g.rz_etag = _rz_uetag
             except Exception:
                 pass
             return d
@@ -21401,11 +21640,17 @@ def _scorezone_fetch(platform, league_id, season, week=None, scope="league"):
         # Honest clock: the data's age is the collect's age, not this request's.
         "updated_at": _rz_collected_at,
     })
+    # Per-viewer Director extras (watchlist players for Follow mode, and
+    # cross-league starter counts peeked from the viewer's fresh cached
+    # My Leagues aggregate), stamped onto this copy only.
+    _dir_fp = _rz_stamp_director(d, season, week, league_counts=True)
     # Per-viewer etag: the collect etag covers the shared body; fold in the
     # viewer id so a mid-session identity change can't serve a stale 304.
+    # The Director stamp fingerprint folds in too, so a watchlist edit or a
+    # refreshed aggregate can't be hidden by a matching collect etag.
     try:
         g.rz_etag = '"rzv-%s"' % hashlib.sha1(
-            ("%s|%s" % (_rz_etag, vrid)).encode()
+            ("%s|%s|%s" % (_rz_etag, vrid, _dir_fp)).encode()
         ).hexdigest()[:32]
     except Exception:
         pass
@@ -21795,6 +22040,8 @@ def _scorezone_user_stream_response(platform, season, league_id, week):
             ],
         }
         yield json.dumps(meta) + "\n"
+        merged_pi: dict = {}
+        merged_games: dict = {}
         for li, lg in enumerate(portfolio):
             try:
                 s = _scorezone_user_league_slice(
@@ -21807,8 +22054,26 @@ def _scorezone_user_stream_response(platform, season, league_id, week):
             if not s:
                 yield json.dumps({"type": "league", "index": li, "empty": True}) + "\n"
                 continue
+            merged_pi.update(s.get("player_info") or {})
+            for _gid, _grow in (s.get("games") or {}).items():
+                merged_games.setdefault(_gid, _grow)
             s["type"] = "league"
             yield json.dumps(s) + "\n"
+        # Director Follow extras: the viewer's watchlist players who are
+        # rostered nowhere in the streamed portfolio, as one delta line the
+        # client merges like a slice. Silent when nothing resolves.
+        try:
+            _wl_entries, _wl_games, _wl_fp = _rz_director_watchlist_delta(
+                merged_pi, merged_games, _season, _week
+            )
+            if _wl_entries:
+                yield json.dumps({
+                    "type": "watchlist",
+                    "player_info": _wl_entries,
+                    "games": _wl_games,
+                }) + "\n"
+        except Exception:
+            logger.debug("[scorezone] stream watchlist delta failed", exc_info=True)
         yield json.dumps({"type": "done"}) + "\n"
 
     response = Response(stream_with_context(_gen()), mimetype="application/x-ndjson")

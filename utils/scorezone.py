@@ -2558,6 +2558,13 @@ def extract_espn_pbp_plays(
     for drive in drives:
         if not isinstance(drive, dict):
             continue
+        # ESPN drive objects carry a real id (verified on a captured summary
+        # payload: event 401873087, drive id "4018730871" = event + drive
+        # sequence). Stamp it on every play row from this drive so consumers
+        # (ScoreZone Director's drive holds) can use true drive boundaries
+        # instead of deriving them from possession changes. Omitted when the
+        # source sends no id, never synthesized.
+        drive_id = _s(drive.get("id"))
         drive_team = _espn_norm_team(
             _s((drive.get("team") or {}).get("abbreviation"))
             if isinstance(drive.get("team"), dict)
@@ -2614,6 +2621,8 @@ def extract_espn_pbp_plays(
                 "is_td": is_td,
                 "source": "espn",
             }
+            if drive_id:
+                base["drive_id"] = drive_id
             # Per-play score stamp: ESPN's play objects carry the game score
             # AFTER the play (homeScore / awayScore). Carry it through
             # additively so play cards can show the score as of the play

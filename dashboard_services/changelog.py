@@ -6,6 +6,12 @@ Each entry represents a user-facing change.
 CHANGELOG = [
     {
         "date": "2026-11-29",
+        "tag": "feature",
+        "text": "ScoreZone gains Director: turn it on and ScoreZone follows your lineup for you, moving to the game that matters most and showing what is on deck. Pick My Team, Follow, or Clutch Time, and pin or pause it any time.",
+        "link": "/scorezone"
+    },
+    {
+        "date": "2026-11-29",
         "tag": "fix",
         "text": "ScoreZone now scores fumbles correctly: a fumble lost shows as a negative play for the fumbler with the points your league settings give it, in the feed and in Moments, while a fumble his own team recovers is never charged or shown as a turnover.",
         "link": "/scorezone"
