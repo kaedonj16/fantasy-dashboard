@@ -10,6 +10,22 @@ from .config import READ_CACHE_TTL, SEASON_MAX_AGE, WEEKLY_MAX_AGE
 # process-local snapshot of the whole projection table per key; requests filter it
 # by player_ids in memory instead of hitting the DB each time.
 _TABLE_CACHE: dict[tuple, tuple[float, dict[str, dict]]] = {}
+# Entry cap: values are whole projection tables and expiry only gated reuse
+# on read -- expired tables were never swept, so every (season, week,
+# context) ever loaded stayed resident for the life of the worker.
+_TABLE_CACHE_MAX = 16
+
+
+def _table_cache_put(key, expiry: float, table: dict, now: float) -> None:
+    """Store one projection table, sweeping expired entries and capping the
+    cache at the _TABLE_CACHE_MAX longest-lived entries."""
+    for old_key, (exp, _t) in list(_TABLE_CACHE.items()):
+        if exp <= now:
+            _TABLE_CACHE.pop(old_key, None)
+    _TABLE_CACHE[key] = (expiry, table)
+    while len(_TABLE_CACHE) > _TABLE_CACHE_MAX:
+        oldest = min(_TABLE_CACHE, key=lambda k: _TABLE_CACHE[k][0])
+        _TABLE_CACHE.pop(oldest, None)
 
 
 def _load_projection_table(season: int, week: int | None, context: str) -> dict[str, dict]:
@@ -54,7 +70,7 @@ def load_market_projections(season: int, week: int | None, context: str = "weekl
             table = _load_projection_table(season, week, context)
         except Exception:
             return {}
-        _TABLE_CACHE[key] = (now + READ_CACHE_TTL.total_seconds(), table)
+        _table_cache_put(key, now + READ_CACHE_TTL.total_seconds(), table, now)
     if player_ids:
         want = {str(x) for x in player_ids}
         return {pid: row for pid, row in table.items() if pid in want}

@@ -1458,6 +1458,32 @@ _CRITICAL_CSS = _load_critical_css()
 # alongside the bundle hashes in /healthz/version (served by routes.health_bp).
 _PROCESS_STARTED_AT = datetime.now(timezone.utc).isoformat()
 
+# Periodic in-flight memory snapshot: the startup/post-deploy [memory] lines
+# only bracket a worker's birth, so the runtime accumulation behind the
+# recurring OOM restarts (footprint climbs to the 2GB limit within one
+# worker lifetime, then never comes back down) was invisible in the logs.
+# _perf_record calls this on real traffic; the throttle keeps it to one
+# line per interval per worker, carrying RSS plus the entry counts of the
+# major per-worker stores, so a day of production logs shows which store
+# (if any) grows with RSS -- and whether RSS grows while every count is
+# flat, which would point at allocator retention instead of a cache.
+_MEM_SNAPSHOT_LAST = 0.0
+_MEM_SNAPSHOT_INTERVAL = 600.0  # seconds
+
+
+def _maybe_log_memory_snapshot() -> None:
+    global _MEM_SNAPSHOT_LAST
+    now = time.monotonic()
+    if now - _MEM_SNAPSHOT_LAST < _MEM_SNAPSHOT_INTERVAL:
+        return
+    _MEM_SNAPSHOT_LAST = now
+    try:
+        from dashboard_services.memory_diagnostics import format_memory_snapshot
+
+        logger.info("%s", format_memory_snapshot("periodic"))
+    except Exception:
+        logger.debug("memory snapshot failed", exc_info=True)
+
 
 @app.before_request
 def _perf_start():
@@ -1483,6 +1509,7 @@ def _perf_record(response):
                     "[slow] %s %s %.0fms status=%s",
                     request.method, request.path, dur_ms, response.status_code,
                 )
+            _maybe_log_memory_snapshot()
     except Exception:
         logger.debug("perf record failed", exc_info=True)
     return response

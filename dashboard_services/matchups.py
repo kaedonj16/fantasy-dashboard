@@ -204,6 +204,26 @@ _LIVE_OVERLAY_POS = ("QB", "RB", "WR", "TE", "K", "DEF", "DST")
 # the next render retries, and the overlay falls back to snapshot lines.
 _SLEEPER_LIVE_STATS_TTL = 25.0
 _sleeper_live_stats_memo: Dict[tuple, tuple] = {}
+# Entry cap for the memo: values are full-week per-player stat dicts and the
+# TTL only gates reuse on read -- expired (season, week) entries were never
+# swept, so every week ever rendered with the live overlay stayed resident
+# for the life of the worker.
+_SLEEPER_LIVE_STATS_MEMO_MAX = 8
+
+
+def _memo_live_stats(key, now: float, data: dict) -> None:
+    """Store one live-stats entry, sweeping expired entries and capping the
+    memo at the freshest _SLEEPER_LIVE_STATS_MEMO_MAX weeks."""
+    for old_key, (ts, _data) in list(_sleeper_live_stats_memo.items()):
+        if now - ts >= _SLEEPER_LIVE_STATS_TTL:
+            _sleeper_live_stats_memo.pop(old_key, None)
+    _sleeper_live_stats_memo[key] = (now, data)
+    while len(_sleeper_live_stats_memo) > _SLEEPER_LIVE_STATS_MEMO_MAX:
+        oldest = min(
+            _sleeper_live_stats_memo,
+            key=lambda k: _sleeper_live_stats_memo[k][0],
+        )
+        _sleeper_live_stats_memo.pop(oldest, None)
 
 
 def _fetch_sleeper_live_week_stats(season: Any, week: Any) -> dict:
@@ -230,7 +250,7 @@ def _fetch_sleeper_live_week_stats(season: Any, week: Any) -> dict:
         return {}
     if not isinstance(data, dict) or not data:
         return {}
-    _sleeper_live_stats_memo[key] = (now, data)
+    _memo_live_stats(key, now, data)
     return data
 
 
