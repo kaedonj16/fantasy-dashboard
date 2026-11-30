@@ -11953,12 +11953,12 @@ select:focus {
 }
 
 .rank {
-    width: 18px;
-    height: 18px;
+    width: 24px;
+    height: 24px;
     display: inline-grid;
     place-items: center;
     border-radius: var(--radius-sm);
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 800;
     color: var(--text-muted);
     background: transparent;
@@ -11966,15 +11966,18 @@ select:focus {
 }
 
 .rank-first {
-    color: #f59e0b;
+    background: linear-gradient(135deg, #fcd34d, #f59e0b);
+    color: #3f2d03;
 }
 
 .rank-second {
-    color: var(--text-muted);
+    background: linear-gradient(135deg, #eef2f7, #a9b6c7);
+    color: #27303d;
 }
 
 .rank-third {
-    color: #92400e;
+    background: linear-gradient(135deg, #eabb92, #c2803f);
+    color: #3a2408;
 }
 
 /* ---- Playoff Odds tab ---- */
@@ -35714,22 +35717,25 @@ table.mid-table {
     border-radius: var(--radius);
 }
 
-/* Plain rank badge for non-top-3 positions */
+/* Plain rank badge for non-top-3 positions: same 24px square as the
+   medal chips above so every rank on a board aligns. */
 .rank-plain {
     display: inline-grid;
     place-items: center;
-    width: 22px;
-    height: 22px;
+    width: 24px;
+    height: 24px;
     border-radius: var(--radius-sm);
     border: 1px solid var(--border);
+    background: var(--card);
     font-weight: 800;
     font-size: 0.78rem;
     color: var(--muted);
 }
 
-/* Standings page only: podium ranks (1/2/3) get the same bordered box as
-   .rank-plain so the seed column reads uniformly. rank_mark() and the
-   other boards keep their podium marks. Desktop-gated: the <=768px
+/* Standings page only: podium ranks (1/2/3) size-align with .rank-plain
+   in the seed column. The medal gradients and colors come from the base
+   .rank-first/.rank-second/.rank-third rules; this block only pins the
+   box so the column reads uniformly. Desktop-gated: the <=768px
    scoreboard block keeps its bare-numeral seed treatment (gold for 1). */
 @media (min-width: 769px) {
     .standings-table[data-page="standings"] .rank-first,
@@ -35737,14 +35743,12 @@ table.mid-table {
     .standings-table[data-page="standings"] .rank-third {
         display: inline-grid;
         place-items: center;
-        width: 22px;
-        height: 22px;
+        width: 24px;
+        height: 24px;
         border-radius: var(--radius-sm);
         border: 1px solid var(--border);
-        background: transparent;
         font-weight: 800;
         font-size: 0.78rem;
-        color: var(--muted);
     }
 }
 
@@ -36334,6 +36338,130 @@ table.mid-table {
     font-size: 11.5px;
     color: var(--text-muted);
     margin-top: 1px;
+}
+
+/* Awards Top 5 boards (weekly scores + player performances) */
+.awards-top5-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+}
+
+.awards-top5-head .awards-section-t {
+    margin-bottom: 0;
+}
+
+.awards-top5-label {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: .04em;
+    text-transform: uppercase;
+    color: var(--text);
+}
+
+.awards-top5-select {
+    min-width: 140px;
+    font-weight: 700;
+    border: 1px solid var(--accent);
+    border-radius: var(--radius);
+    background: var(--card);
+    color: var(--text);
+    padding: 8px 10px;
+    cursor: pointer;
+}
+
+.awards-top5-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+}
+
+@media (max-width: 640px) {
+    .awards-top5-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+.awards-top5-card {
+    padding: 12px 16px;
+    margin-bottom: 0;
+}
+
+.awards-top5-t {
+    font-size: 14px;
+    font-weight: 800;
+    color: var(--text);
+    margin-bottom: 4px;
+}
+
+.awards-top5-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--grid);
+}
+
+.awards-top5-row:last-child {
+    border-bottom: none;
+}
+
+.awards-top5-main {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    min-width: 0;
+    flex: 1;
+}
+
+.awards-top5-names {
+    min-width: 0;
+    flex: 1;
+}
+
+.awards-top5-name {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text);
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+}
+
+.awards-top5-sub {
+    font-size: 11px;
+    color: var(--text-muted);
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+}
+
+.awards-top5-score {
+    text-align: right;
+    flex: none;
+}
+
+.awards-top5-pts {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+}
+
+.awards-top5-wk {
+    font-size: 11px;
+    color: var(--text-muted);
+}
+
+.awards-top5-none {
+    font-size: 12px;
+    color: var(--text-muted);
+    padding: 10px 0;
 }
 
 .awards-standings-card {

@@ -7,6 +7,12 @@ CHANGELOG = [
     {
         "date": "2026-11-30",
         "tag": "feature",
+        "text": "League Awards now shows Top 5 Records: the five biggest weekly team scores and the five biggest single-player performances in your league, for all time or any season you pick. Rank badges across the site are now uniform medal chips for 1st, 2nd and 3rd.",
+        "link": "/"
+    },
+    {
+        "date": "2026-11-30",
+        "tag": "feature",
         "text": "Advanced Metrics gains Weighted Tgt Share: target share adjusted for how much a team actually throws, so a big share on a run heavy team no longer ranks like the same share on a pass heavy one.",
         "link": "/advanced-metrics"
     },
