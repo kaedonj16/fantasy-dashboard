@@ -3,10 +3,17 @@ test helpers (gate.fit_market_weight / noisy_picks / board_sigma)."""
 
 import pytest
 
-np = pytest.importorskip("numpy")  # the lint shard has no numpy
+# The CI lint job installs no scientific stack (only requests /
+# beautifulsoup4 / flask), so numpy must be import-or-skipped before
+# importing it or the module under test -- otherwise collection raises
+# ModuleNotFoundError (a hard error) instead of skipping. Same convention
+# as tests/test_playoff_strength_blend.py.
+pytest.importorskip("numpy")
 
-from data_building.rookie_pipeline import gate as G  # noqa: E402
-from data_building.rookie_pipeline import market_blend as MB  # noqa: E402
+import numpy as np  # noqa: E402
+
+from data_building.rookie_pipeline import gate as G
+from data_building.rookie_pipeline import market_blend as MB
 
 
 def _prospects():
