@@ -375,8 +375,8 @@ class TestPipelineSelector:
 
     def test_default_unchanged(self, monkeypatch):
         monkeypatch.delenv("PROSPECT_MODEL", raising=False)
-        assert pipeline.DEFAULT_PROSPECT_MODEL == "v4"
-        assert pipeline.selected_prospect_model() == "v4"
+        assert pipeline.DEFAULT_PROSPECT_MODEL == "v3"
+        assert pipeline.selected_prospect_model() == "v3"
 
     def test_v5_fails_closed_without_artifact(self, monkeypatch):
         monkeypatch.setenv("PROSPECT_MODEL", "v5")

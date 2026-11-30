@@ -29,6 +29,7 @@ CRON_STEPS = (
     "notify_top_movers",
     "build_weekly_rookie_data",
     "build_prospect_targets",
+    "prospect_board_snapshots",
     "derive_v4_reference",
     "rookie_pipeline_full",
     "trade_intel_discovery",
@@ -1373,6 +1374,30 @@ print(f"[cron] Scoring: {{len(result.get('prospects', []))}} prospects")
         reason = "paused" if ROOKIE_PIPELINE_PAUSED else f"weekday={today_weekday}, season_type={season_type!r}"
         print(f"[cron] Rookie weekly run skipped - {reason}")
         record_pipeline_health("build_weekly_rookie_data", "skipped")
+
+    # ------------------------------------------------------------------ #
+    # Step 6-boards: weekly draft big-board snapshots (Tuesdays)          #
+    # One request per public board (Stick to the Model, PFN industry     #
+    # consensus) -> prospect_board_snapshots. History for measuring when  #
+    # a pre-draft market read is worth blending in. Display/research only.#
+    # PROSPECT_BOARDS_FORCE=1 runs it on any day.                         #
+    # ------------------------------------------------------------------ #
+    _boards_force = (os.environ.get("PROSPECT_BOARDS_FORCE") or "0").strip().lower() in (
+        "1", "true", "yes", "on",
+    )
+    if _boards_force or today_weekday == 1 or _cron_only_step() == "prospect_board_snapshots":
+        _run_step("""
+from dotenv import load_dotenv; load_dotenv()
+from data_building.rookie_pipeline.draft_board_snapshots import run_board_snapshots
+res = run_board_snapshots()
+for src, info in res["ok"].items():
+    print(f"[cron] Board snapshot {src}: {info['rows']} rows ({info['skill_rows']} skill), class {info['draft_year']}")
+if res["failed"]:
+    raise RuntimeError(f"board snapshot failures: {res['failed']}")
+""", "prospect_board_snapshots", timeout=600)
+    else:
+        print(f"[cron] Board snapshots skipped - not Tuesday (weekday={today_weekday})")
+        record_pipeline_health("prospect_board_snapshots", "skipped")
 
     # ------------------------------------------------------------------ #
     # Step 6a: Prospect targets fill (EVERY daily run)                    #

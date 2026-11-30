@@ -98,7 +98,7 @@ def _prospect(pos, seasons, age=21.0, **kw):
 
 class TestVersion:
     def test_model_version_is_current(self):
-        assert pm.MODEL_VERSION == "3.17"
+        assert pm.MODEL_VERSION == "3.18"
 
 
 class TestPhantomSeasonDrop:

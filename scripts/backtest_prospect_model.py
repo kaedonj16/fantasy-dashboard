@@ -201,8 +201,15 @@ def _build_nfl_ppr_per_player(
     # gsis_id → list of seasonal PPR totals (index 0 = year 1, etc.)
     season_pts: Dict[str, List[float]] = {gid: [] for gid in gid_set}
 
+    # Only COMPLETED NFL seasons count. A season in progress (or one
+    # that has not started) used to enter as 0 points or a partial
+    # total, so recent classes read as busts in ppr_cum.
+    from data_building.rookie_pipeline.gate import last_completed_nfl_season
+    last_done = last_completed_nfl_season()
     for offset in range(nfl_data_years):
         nfl_yr = draft_year + offset
+        if nfl_yr > last_done:
+            break
         stat_rows = _fetch_csv(_NFLVERSE_BASE.format(year=nfl_yr))
 
         # Accumulate PPR per gsis_id for this season (stats are weekly)
@@ -224,6 +231,8 @@ def _build_nfl_ppr_per_player(
             continue
         available = sum(1 for x in pts if x > 0)
         result[gid] = {
+            "seasons_completed":  len(pts),
+            "ppr_per_season":     sum(pts) / len(pts),
             "ppr_y1":             pts[0] if len(pts) >= 1 else 0.0,
             "ppr_y2":             pts[1] if len(pts) >= 2 else 0.0,
             "ppr_y3":             pts[2] if len(pts) >= 3 else 0.0,
