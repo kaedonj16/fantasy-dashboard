@@ -625,6 +625,14 @@ var document = {
 window.matchMedia = function(){ return { matches: true }; };
 var setInterval = function(){ return 0; };
 var realSetTimeout = globalThis.setTimeout;
+// Compress ONLY the stale-wait backoff delays (they total ~21.75s of
+// real time) so the stale phase below runs in milliseconds. Every
+// other app timer keeps its real delay -- in particular the 90s
+// stuck-run watchdog must NOT fire mid-test.
+var setTimeout = function(fn, ms){
+  if (ms === 1250 || ms === 2500 || ms === 4000 || ms === 6000 || ms === 8000) return realSetTimeout(fn, 25);
+  return realSetTimeout(fn, ms);
+};
 var DOMParser = function(){};
 DOMParser.prototype.parseFromString = function(html){
   var m = /data-cache-ts=["'](\d+)/.exec(html);
@@ -654,9 +662,10 @@ function wait(ms){ return new Promise(function(resolve){ realSetTimeout(resolve,
 
   mode = 'stale'; root.dataset.cacheTs = '1000'; postCount = 0; getCount = 0;
   await window.brRefreshLeague();
-  // A stale document is retried ONCE (the server rebuild can lag the
-  // fetch), so this phase fetches twice before failing honestly.
-  if (postCount !== 1 || getCount !== 2 || root.dataset.cacheTs !== '1000' || window.brRefreshLeague._busy || sheetTime.textContent.indexOf('Failed') !== 0) process.exit(3);
+  // A stale document is waited out on the bounded backoff (the server
+  // rebuild can lag the fetch): 1 initial attempt + 5 retries = 6
+  // fetches before the run fails honestly.
+  if (postCount !== 1 || getCount !== 6 || root.dataset.cacheTs !== '1000' || window.brRefreshLeague._busy || sheetTime.textContent.indexOf('Failed') !== 0) process.exit(3);
 
   mode = 'failure'; postCount = 0; getCount = 0;
   await window.brRefreshLeague();
@@ -964,7 +973,8 @@ def test_refresh_busy_tap_feedback_and_watchdog_pins():
     run that never settles must not hold _busy (and the button) forever."""
     src = _freshness_iife()
     # The watchdog is a named 90s constant, armed once per run on BOTH the
-    # manual and the silent path, and recovers through cancelRefresh().
+    # manual and the silent path, and recovers through failStuckRefresh()
+    # (failure-card settle), NOT the silent cancelRefresh() hide.
     assert "REFRESH_WATCHDOG_MS = 90 * 1000" in src
     assert "function armRefreshWatchdog(runId)" in src
     assert "function clearRefreshWatchdog(runId)" in src
@@ -972,7 +982,19 @@ def test_refresh_busy_tap_feedback_and_watchdog_pins():
     arm = src[src.index("function armRefreshWatchdog") : src.index("function cancelRefresh")]
     assert "if (doRefresh._watchdogRun !== runId) return;" in arm
     assert "if (doRefresh._run !== runId) return;" in arm
-    assert "cancelRefresh();" in arm
+    assert "failStuckRefresh();" in arm
+    assert "cancelRefresh();" not in arm
+    # The watchdog recovery mirrors cancelRefresh()'s cleanup (run bumped,
+    # controller aborted, busy/manual/tap flags cleared, chip settled) and
+    # ends on the failure card whose retry starts a fresh run directly.
+    fail = src[src.index("function failStuckRefresh") : src.index("function armRefreshWatchdog")]
+    assert "doRefresh._run = (doRefresh._run || 0) + 1;" in fail
+    assert "doRefresh._controller.abort();" in fail
+    assert "doRefresh._busy = false;" in fail
+    assert "doRefresh._manual = false;" in fail
+    assert "doRefresh._tapFeedback = false;" in fail
+    assert "window.brPtrSettle" in fail
+    assert "showRefreshFailure(false, function () { doRefresh(); })" in fail
     # Runs are tagged manual vs silent so the busy-tap branch can tell them
     # apart; every settle/cancel path clears the tag and the timer.
     assert "doRefresh._manual = true;" in src
@@ -1084,8 +1106,9 @@ function watchdogTimers(){ return Object.keys(timers).map(function(k){ return ti
 def test_refresh_watchdog_recovers_stuck_run_and_spares_newer_run_node():
     """Behavioral: a manual run whose fetch never settles is recovered by
     the watchdog at REFRESH_WATCHDOG_MS (busy cleared, button re-enabled,
-    overlay hidden); a stale watchdog firing late must not touch a newer
-    run that replaced the cancelled one."""
+    overlay settled on the FAILURE card, not silently hidden); a stale
+    watchdog firing late must not touch a newer run that replaced the
+    cancelled one."""
     import shutil
     import subprocess
 
@@ -1146,11 +1169,12 @@ function fireWatchdog(){ Object.keys(timers).forEach(function(k){ var t = timers
   await wait(30);
   if (!window.brRefreshLeague._busy || !button.disabled) process.exit(2);
   if (postCount !== 1 || getCount !== 1) process.exit(3);
-  // The watchdog fires: the stuck run is cancelled and the button revives.
+  // The watchdog fires: the stuck run is failed (not silently cancelled),
+  // the button revives, and the modal stays up on its failure card.
   fireWatchdog();
   if (window.brRefreshLeague._busy) process.exit(4);
   if (button.disabled) process.exit(5);
-  if (!elements['brRefreshOverlay'] || elements['brRefreshOverlay'].style.display !== 'none') process.exit(6);
+  if (!elements['brRefreshOverlay'] || elements['brRefreshOverlay'].style.display !== 'flex') process.exit(6);
   if (btnLabel.textContent !== 'Refresh Data') process.exit(7);
   // Run B starts, is cancelled, and run C replaces it. Firing run B's
   // (already cleared) watchdog late must not touch run C.
@@ -1176,6 +1200,115 @@ function fireWatchdog(){ Object.keys(timers).forEach(function(k){ var t = timers
 """
     with tempfile.TemporaryDirectory() as td:
         fp = os.path.join(td, "refresh_watchdog.js")
+        with open(fp, "w", encoding="utf-8") as fh:
+            fh.write(harness)
+        res = subprocess.run(["node", fp], capture_output=True, text=True, timeout=8)
+    assert res.returncode == 0, res.stderr or res.stdout
+
+
+@pytest.mark.skipif(os.environ.get("SKIP_NODE") == "1", reason="node skipped")
+def test_refresh_watchdog_failure_card_try_again_starts_a_new_run_node():
+    """Behavioral: a run that hits the watchdog ends with _busy false and
+    the overlay in its failure state, and the failure card's Try again
+    starts a NEW run (a second expire + fetch) that can succeed."""
+    import shutil
+    import subprocess
+
+    if shutil.which("node") is None:
+        pytest.skip("Node.js not available")
+    src = _freshness_iife()
+    harness = r"""
+var window = globalThis;
+var location = { href: 'http://x/sleeper/2026/abc/dashboard', pathname: '/sleeper/2026/abc/dashboard', reload: function(){} };
+window.location = location;
+var navigator = { serviceWorker: null };
+var postCount = 0, getCount = 0;
+var timers = {}, nextTimerId = 1;
+var realSetTimeout = globalThis.setTimeout;
+var setTimeout = function(fn, ms){ var id = nextTimerId++; timers[id] = { fn: fn, ms: ms, cleared: false }; return id; };
+var clearTimeout = function(id){ if (timers[id]) timers[id].cleared = true; };
+var root = { dataset: { cacheTs: '1000' }, querySelectorAll: function(){ return []; } };
+var sheetTime = { textContent: '', classList: { toggle: function(){} } };
+var btnLabel = { textContent: 'Refresh Data' };
+var button = { disabled: false, _brWired: false, setAttribute: function(){}, removeAttribute: function(){}, addEventListener: function(){}, querySelector: function(){ return btnLabel; } };
+var retryBtn = { _click: null, addEventListener: function(ev, fn){ this._click = fn; } };
+var dismissBtn = { addEventListener: function(){} };
+function makeOverlay(){
+  return {
+    style: {}, innerHTML: '', _state: '',
+    classList: { add: function(){}, remove: function(){} },
+    setAttribute: function(k, v){ if (k === 'data-state') this._state = v; },
+    getAttribute: function(){ return null; },
+    addEventListener: function(){}, removeEventListener: function(){},
+    querySelector: function(sel){
+      if (sel === '.br-refresh-modal-retry') return retryBtn;
+      if (sel === '.br-refresh-modal-dismiss') return dismissBtn;
+      return { style: {}, textContent: '' };
+    }
+  };
+}
+var elements = { 'page-root': root, 'brSheetRefreshTime': sheetTime, 'brSheetRefresh': button };
+var document = {
+  visibilityState: 'visible',
+  getElementById: function(id){ return elements[id] || null; },
+  querySelector: function(){ return null; },
+  addEventListener: function(){},
+  createElement: function(){ return makeOverlay(); },
+  body: { appendChild: function(el){ elements[el.id] = el; } }
+};
+window.matchMedia = function(){ return { matches: true }; };
+var setInterval = function(){ return 0; };
+var DOMParser = function(){};
+DOMParser.prototype.parseFromString = function(html){
+  var m = /data-cache-ts=["'](\d+)/.exec(html);
+  return { getElementById: function(id){ return id === 'page-root' && m ? { dataset: { cacheTs: m[1] } } : null; } };
+};
+window.brSwapPageRoot = function(html){
+  var m = /data-cache-ts=["'](\d+)/.exec(html);
+  if (!m) return false;
+  root.dataset.cacheTs = m[1];
+  return true;
+};
+function response(ok, body){ return { ok: ok, status: ok ? 200 : 500, text: function(){ return Promise.resolve(body || ''); } }; }
+var resolveGet = null;
+window.brFetchWithTimeout = function(url, opts){
+  if (url === '/api/refresh-league') { postCount++; return Promise.resolve(response(true)); }
+  getCount++;
+  return new Promise(function(res){ resolveGet = function(){ res(response(true, '<main id="page-root" data-cache-ts="2000"></main>')); }; });
+};
+""" + src + r"""
+function wait(ms){ return new Promise(function(resolve){ realSetTimeout(resolve, ms); }); }
+function fireWatchdog(){ Object.keys(timers).forEach(function(k){ var t = timers[k]; if (t.ms === 90000 && !t.cleared) { t.cleared = true; t.fn(); } }); }
+(async function(){
+  // Run A never settles (its page fetch is held open forever).
+  var a = window.brRefreshLeague();
+  a.catch(function(){});
+  await wait(30);
+  if (!window.brRefreshLeague._busy) process.exit(2);
+  if (postCount !== 1 || getCount !== 1) process.exit(3);
+  // The watchdog ends it as a failure: busy cleared, failure card up.
+  fireWatchdog();
+  if (window.brRefreshLeague._busy) process.exit(4);
+  if (button.disabled) process.exit(5);
+  var overlay = elements['brRefreshOverlay'];
+  if (!overlay || overlay.style.display !== 'flex') process.exit(6);
+  if (overlay._state !== 'failure') process.exit(7);
+  if (typeof retryBtn._click !== 'function') process.exit(8);
+  // Try again starts a NEW run: a second expire + fetch, busy again.
+  retryBtn._click();
+  await wait(30);
+  if (!window.brRefreshLeague._busy) process.exit(9);
+  if (postCount !== 2 || getCount !== 2) process.exit(10);
+  // The new run lands fresh and settles normally.
+  resolveGet();
+  await wait(50);
+  if (window.brRefreshLeague._busy) process.exit(11);
+  if (root.dataset.cacheTs !== '2000') process.exit(12);
+  process.exit(0);
+})().catch(function(e){ console.error(e); process.exit(13); });
+"""
+    with tempfile.TemporaryDirectory() as td:
+        fp = os.path.join(td, "refresh_watchdog_retry.js")
         with open(fp, "w", encoding="utf-8") as fh:
             fh.write(harness)
         res = subprocess.run(["node", fp], capture_output=True, text=True, timeout=8)
