@@ -61,6 +61,56 @@ def test_extract_pbp_def_via_team_stats():
     assert plays[0]["stat_line"]["sacks"] == 1.0
 
 
+def test_extract_pbp_dst_def_td_on_non_td_play_is_not_a_td_row():
+    """A def_td on a teamStats side can be a cumulative/total figure: it
+    must not stamp the DST row as a touchdown row on a play that did not
+    score. (2026-11-29: an offensive TD against Washington surfaced as a
+    "TD: WAS DEF" push.)"""
+    box = {
+        "allPlayByPlay": [
+            {
+                "playId": "55",
+                "play": "Josh Allen sacked by J.Payne for -8 yards",
+                "teamStats": {
+                    "home": {
+                        "teamAbv": "WAS",
+                        "Defense": {"sacks": "1", "defTD": "1"},
+                    }
+                },
+            }
+        ]
+    }
+    plays = extract_pbp_plays(box, "g1", team_to_def_pid={"WAS": "WAS"})
+    dst = [p for p in plays if p["pid"] == "WAS"]
+    assert len(dst) == 1
+    assert dst[0]["stat_line"]["def_td"] == 1.0
+    assert dst[0]["is_td"] is False
+
+
+def test_extract_pbp_dst_def_td_on_pick_six_is_a_td_row():
+    """The genuine defensive score keeps its TD flag: the play's own booth
+    line is a touchdown and the DST row carries the def_td."""
+    box = {
+        "allPlayByPlay": [
+            {
+                "playId": "56",
+                "play": ("Kirk Cousins pass intercepted by M.Lattimore "
+                         "for 24 yards, TOUCHDOWN"),
+                "teamStats": {
+                    "home": {
+                        "teamAbv": "WAS",
+                        "Defense": {"interceptions": "1", "defTD": "1"},
+                    }
+                },
+            }
+        ]
+    }
+    plays = extract_pbp_plays(box, "g1", team_to_def_pid={"WAS": "WAS"})
+    dst = [p for p in plays if p["pid"] == "WAS"]
+    assert len(dst) == 1
+    assert dst[0]["is_td"] is True
+
+
 def test_extract_pbp_empty_box_is_safe():
     assert extract_pbp_plays({}, "g") == []
     assert extract_pbp_plays(None, "g") == []  # type: ignore[arg-type]

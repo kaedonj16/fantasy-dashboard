@@ -2844,15 +2844,24 @@ def render_matchup_slide(
     _frac_lookup = make_frac_lookup(_slide_game_lookup, team_schedule_lookup)
     _margin_lookup = make_margin_lookup(_slide_game_lookup, team_schedule_lookup)
 
-    # Live-status promotion: status_by_pid is built from the on-disk week
+    # Live-status correction: status_by_pid is built from the on-disk week
     # schedule, whose row for a game can stay "pre" while the game is being
     # played (a flexed or mis-parsed kickoff epoch in that frozen file;
     # PIT @ PHI 2026-11-22 left every starter on both teams rendering PROJ
     # in Q2). The slide's live scoreboard lookup already paints that game's
     # Q2 clock and drive bar, so its verdict promotes a not-started status
     # here -- rows, header totals and the win bar all read this map.
-    # Promotion only: a pregame live verdict never demotes a started/final
-    # status, and bye verdicts are untouched.
+    #
+    # The same stale epoch can also run the other way: the frozen schedule
+    # had LV @ CLE at 1:00 PM in Week 12 2026, the game moved to 8:20 PM,
+    # and the epoch window flipped every CLE/LV starter to "post" at
+    # 4:00 PM -- hours before kickoff -- so their rows rendered a final
+    # 0.0 with no projection while their own kickoff line read 8:20 PM.
+    # So a started/final status is demoted back to not-started when the
+    # live scoreboard's verdict for that game is "pre" AND its kickoff
+    # epoch is still in the future AND the player has banked no points:
+    # that combination is proof the game has not kicked off, whatever the
+    # frozen schedule's epoch said. Bye verdicts are untouched.
     _status_by_pid = status_by_pid
     if _slide_game_lookup:
         _promoted = None
@@ -2861,19 +2870,40 @@ def render_matchup_slide(
                 if not _p:
                     continue
                 _pid = _p.get("pid")
-                if _pid is None or status_by_pid.get(_pid) != STATUS_NOT_STARTED:
+                _cur = status_by_pid.get(_pid) if _pid is not None else None
+                if _cur not in (
+                    STATUS_NOT_STARTED, STATUS_IN_PROGRESS, STATUS_FINAL,
+                ):
                     continue
                 _game = lookup_team_map(
                     _slide_game_lookup, str(_p.get("nfl") or "").upper())
                 if _game is None:
                     continue
                 _live = normalize_game_status_from_scoreboard(_game)
-                if _live == "in":
-                    _new = STATUS_IN_PROGRESS
-                elif _live == "post":
-                    _new = STATUS_FINAL
+                if _cur == STATUS_NOT_STARTED:
+                    if _live == "in":
+                        _new = STATUS_IN_PROGRESS
+                    elif _live == "post":
+                        _new = STATUS_FINAL
+                    else:
+                        continue
                 else:
-                    continue
+                    if _live != "pre":
+                        continue
+                    _banked = _p.get("pts")
+                    if (
+                        isinstance(_banked, (int, float))
+                        and not isinstance(_banked, bool)
+                        and _banked > 0
+                    ):
+                        continue
+                    try:
+                        _kickoff = float(_game.get("gameTime_epoch"))
+                    except (TypeError, ValueError):
+                        continue
+                    if _kickoff <= time.time():
+                        continue
+                    _new = STATUS_NOT_STARTED
                 if _promoted is None:
                     _promoted = dict(status_by_pid)
                 _promoted[_pid] = _new

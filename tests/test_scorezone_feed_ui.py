@@ -537,152 +537,50 @@ def test_field_board_is_scorezone_only_and_falls_back_to_the_bar():
     # surfaces pass it (the ScoreZone page board and the modal's ScoreZone
     # tab); a plain { modal:true } render keeps the current drive bar.
     assert "window._rzDeriveDrive = function(game, fp, plays)" in app_js
-    assert "window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim)" in app_js
+    assert "window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra)" in app_js
     assert "if(fp&&options.fieldBoard){" in app_js
     assert "window._rzRenderGameBoard(game, { modal:true, fieldBoard: true, pbpPlays: (state.pbp_by_game || {})[info.game_id] || [] })" in app_js
-    # Pass/run cue: pass plays render a hollow dot, in both field-board
-    # renderers; the cue class exists only in the field-board CSS block.
+    # Pass/run cue: pass plays render a hollow dot.
     assert "drive.kinds && drive.kinds[i] === 'pass'" in app_js
-    assert "drive.kinds && drive.kinds[i] === 'pass'" in SCOREZONE_JS
     assert ".rz-fb-dot.is-pass {" in DASHBOARD_CSS
-    assert "border: 2px solid var(--rz-fb-color)" in DASHBOARD_CSS
-    assert "box-sizing: border-box" in DASHBOARD_CSS
     # Live-arrival animation gating: the ScoreZone page passes its live
     # single-play signal into the renderer, which keeps a drive-signature
     # registry; the modal never passes it and stays static.
     assert "fbLive: _animationMode === 'live'" in SCOREZONE_JS
     assert "window._rzFbSig" in app_js
-    assert "_fbPrevSig" in SCOREZONE_JS
-    assert ".rz-fb-td {" in DASHBOARD_CSS and ".rz-fb-tdflash {" in DASHBOARD_CSS
+    assert ".rz-fb-td" in DASHBOARD_CSS and ".rz-fb-tdflash {" in DASHBOARD_CSS
     assert "@keyframes rz-fb-ball-slide" in DASHBOARD_CSS
     assert "@keyframes rz-fb-tdflash" in DASHBOARD_CSS
-    # ScoreZone passes the option plus the game's raw PBP rows, on both its
-    # shared-renderer call and its app.js-less fallback renderer.
     assert "fieldBoard: true, fbLive: _animationMode === 'live', pbpPlays: (_state.pbp_by_game || {})[_filters.nfl] || []" in SCOREZONE_JS
-    assert "function _nflFieldBoardHtml(g, plays)" in SCOREZONE_JS
+    # v2 (2026-11-30): one shared SVG renderer. The app.js-less fallback no
+    # longer carries a stale copy of the board: it returns '' (plain score
+    # row) when the shared helpers did not load.
+    fallback = SCOREZONE_JS.split("function _nflFieldBoardHtml(g, plays) {", 1)[1].split("\n  }\n", 1)[0]
+    assert "return '';" in fallback and "rz-fb" not in fallback
     assert "fbHtml" in SCOREZONE_JS
-    # Presentation contract (approved mock): perspective field, uniform dots,
-    # the first-down line is the only yellow.
-    assert ".rz-fb-field {" in DASHBOARD_CSS
-    # Trapezoid redesign (2026-11-26): the plane lays back at 49deg on a
-    # 620px perspective, goal posts stand behind each end zone, passes
-    # lift off the plane as dotted arcs, and the scale drops its 40s.
-    assert "rotateX(49deg)" in DASHBOARD_CSS
-    assert "perspective: 620px" in DASHBOARD_CSS
-    # The perspective must sit on .rz-fb-stage, the plane's direct parent:
-    # CSS perspective only affects children, so on the .rz-fb-persp
-    # grandparent it never reaches the plane and prod renders a flat
-    # rectangle with the post stems inside the end zones (live bug,
-    # 2026-11-26). Pin the rule it lives in, not just the string.
-    stage_rule = DASHBOARD_CSS.split(".rz-fb-stage {", 1)[1].split("}", 1)[0]
-    assert "perspective: 620px" in stage_rule
-    # Mock-exact geometry (2026-11-26): stage 230px tall, plane inset
-    # 6% / top 38px / bottom 18px, posts at the mock's size and anchor,
-    # dark bands and the dark selected-pill treatment in the mock's
-    # literal colours, and the solid ezDark end-zone tint in both
-    # renderers (no alpha tint over the bands in dark mode).
-    assert "height: 230px" in stage_rule
-    assert "left: 6%" in DASHBOARD_CSS and "top: 38px" in DASHBOARD_CSS
-    assert "width: 38.4px; height: 72px" in DASHBOARD_CSS
-    assert "left: calc(6% - 22px)" in DASHBOARD_CSS
-    assert "#1c3049" in DASHBOARD_CSS and "#16273c" in DASHBOARD_CSS
-    assert "#1d3a5f" in DASHBOARD_CSS and "#5b93e6" in DASHBOARD_CSS
-    assert "ezDark" in app_js and "ezDark" in SCOREZONE_JS
-    # GB's dark end zone is the mock's hand-set literal #1e3527 in both
-    # renderers: the ezDark formula cannot reach it from this palette's
-    # grey-teal GB primary #203731 (it lands at #1e2a26, barely green),
-    # so GB carries the literal, the same method the mock itself uses.
-    assert "ezLiteral = { GB: '#1e3527' }" in app_js
-    assert "ezLiteral = { GB: '#1e3527' }" in SCOREZONE_JS
-    assert "ezTint(away" in app_js and "ezTint(away" in SCOREZONE_JS
-    assert "ezTint(home" in app_js and "ezTint(home" in SCOREZONE_JS
-    assert ".rz-fb-post {" in DASHBOARD_CSS and ".rz-fb-arcdot {" in DASHBOARD_CSS
-    assert "rz-fb-post-l" in app_js and "rz-fb-post-l" in SCOREZONE_JS
-    # Profile posts (Kaedon, 2026-11-27, from his ESPN screenshot;
-    # the mock's flat front-on post and the yawed fork both read
-    # wrong): seen from the side, facing along the field -- two thin
-    # uprights in depth, widened apart (front upright x=11 on the
-    # outer side, back upright x=19 on the field side), bottoms
-    # joined by a crossbar that runs diagonally in depth (front
-    # bottom y=41, back bottom y=37, meeting at (15, 39)), one
-    # short stem with a gentle sweep back down to a small
-    # dark-grey base pad (postPad, pad middle at y=55.5, the
-    # ground anchor height, so the CSS anchoring above is
-    # untouched). The back upright's top (y=18) sits on the same
-    # angle as the crossbar: the tops drop the crossbar's own 4
-    # units (41 - 37) over the uprights' 8-unit separation (front
-    # top y=22, back top y=18), so the U reads as one slanted
-    # piece instead of the back upright spiking past it. The whole
-    # post is ONE flat path in a single stroke of #e8a90c with no
-    # shading at all: the cylindrical shading (deep gold #c98f06,
-    # shade edges #6e4a00 / #8a5f00, highlight #ffe066, offset
-    # copies) and the .rz-fb-post CSS drop-shadow are gone, the
-    # post flat gold to its edges. The right post is the same body
-    # mirrored (postBodyR is the same single path). Both renderers
-    # must carry all of it.
-    post_d = "M19 18 V37 L15 39 M15 39 C15 42.8 13.4 45.5 13.4 51 M15 39 L11 41 V22"
-    assert post_d in app_js and post_d in SCOREZONE_JS
-    assert "M19 13.5" not in app_js and "M19 13.5" not in SCOREZONE_JS
-    assert "#c98f06" not in app_js and "#c98f06" not in SCOREZONE_JS
-    assert "#6e4a00" not in app_js and "#6e4a00" not in SCOREZONE_JS
-    assert "#8a5f00" not in app_js and "#8a5f00" not in SCOREZONE_JS
-    assert "#ffe066" not in app_js and "#ffe066" not in SCOREZONE_JS
-    assert "scale(-1 1)" in app_js and "scale(-1 1)" in SCOREZONE_JS
-    assert "postBodyR" in app_js and "postBodyR" in SCOREZONE_JS
-    assert "postPad" in app_js and "postPad" in SCOREZONE_JS
-    assert 'fill="#5d6773"' in app_js and 'fill="#5d6773"' in SCOREZONE_JS
-    post_rule = DASHBOARD_CSS.split(".rz-fb-post {", 1)[1].split("}", 1)[0]
-    assert "drop-shadow" not in post_rule
-    # Field slab (Kaedon, 2026-11-27, ESPN's field thickness): a
-    # plane-sized layer behind the field, same box and rotateX,
-    # shifted down in plane space so its rim reads as the field's
-    # dark side face along the near and side edges. Both renderers
-    # emit it, the CSS carries the geometry at both breakpoints,
-    # and the dark edge tone is pinned.
-    assert "rz-fb-slab" in app_js and "rz-fb-slab" in SCOREZONE_JS
-    slab_rule = DASHBOARD_CSS.split(".rz-fb-slab {", 1)[1].split("}", 1)[0]
-    assert "rotateX(49deg) translateY(10px) scale(1.02)" in slab_rule
-    assert "left: 6%" in slab_rule and "top: 38px" in slab_rule and "bottom: 18px" in slab_rule
-    assert ".rz-fb-slab { left: 10%; right: 10%; top: 32px; bottom: 14px; }" in DASHBOARD_CSS
-    assert ":root[data-theme=\"dark\"] .rz-fb-slab { background: #0e1926; }" in DASHBOARD_CSS
-    assert "rz-fb-arcdot" in app_js and "rz-fb-arcdot" in SCOREZONE_JS
-    # EZ label facing (mock scheme): the left label reads bottom-to-top
-    # (vertical-rl rotated 180deg), the right reads top-to-bottom; both
-    # renderers must emit the side classes or the left label faces the
-    # wrong way again.
-    ezl_rule = DASHBOARD_CSS.split(".rz-fb-ez-l > span {", 1)[1].split("}", 1)[0]
-    assert "rotate(180deg)" in ezl_rule
-    assert "rz-fb-ez-l" in app_js and "rz-fb-ez-l" in SCOREZONE_JS
-    assert "rz-fb-ez-r" in app_js and "rz-fb-ez-r" in SCOREZONE_JS
-    # Air layer: pass flights render in stage space above the plane
-    # (the plane's own layout box, untransformed), never inside the
-    # tilted plane, so the rotateX cannot flatten their dots. The layer
-    # geometry must track the plane's at both breakpoints.
-    air_rule = DASHBOARD_CSS.split(".rz-fb-air { position: absolute;", 1)[1].split("}", 1)[0]
-    assert "left: 6%" in air_rule and "top: 38px" in air_rule and "bottom: 18px" in air_rule
-    assert ".rz-fb-air { left: 10%; right: 10%; top: 32px; bottom: 14px; }" in DASHBOARD_CSS
-    # Cascade order: at equal specificity the later rule wins, so the
-    # base air rule must precede the phone override or phone width
-    # silently keeps the 6% desktop box and the arc endpoints drift
-    # off the ground spots.
-    assert DASHBOARD_CSS.index(".rz-fb-air { position: absolute;") \
-        < DASHBOARD_CSS.index(".rz-fb-air { left: 10%;")
-    assert "rz-fb-air" in app_js and "rz-fb-air" in SCOREZONE_JS
-    assert "calc(50% - " in app_js and "calc(50% - " in SCOREZONE_JS
-    # The air layer is a sibling of the plane, so it must carry the
-    # team colour itself: --rz-fb-color is set on the field element,
-    # and without the layer's own copy the arc dots paint transparent.
-    assert 'rz-fb-air" style="--rz-fb-color:' in app_js
-    assert 'rz-fb-air" style="--rz-fb-color:' in SCOREZONE_JS
-    assert ".rz-fb-dot {" in DASHBOARD_CSS
-    assert "width: 7px; height: 7px" in DASHBOARD_CSS
-    assert ".rz-fb-ball {" in DASHBOARD_CSS
-    assert "width: 11px; height: 11px" in DASHBOARD_CSS
-    assert ".rz-fb-fd {" in DASHBOARD_CSS
-    assert ".rz-fb-drive {" in DASHBOARD_CSS
-    fb_css = DASHBOARD_CSS.split(".rz-fb {", 1)[1].split(".rz-nfl-board--modal", 1)[0]
-    assert fb_css.count("#eab308") == 1  # first-down line only, no other yellow
-    # The reduced-motion kill switch lives inside the field-board block.
+    # The field is one SVG in a fixed 358 x 180 box with the overlay
+    # positioned in % of the same box; the stage is a size container so the
+    # pass flight lifts in cqw.
+    assert "window._rzFbGeom = { W: 358, H: 180" in app_js
+    stage = DASHBOARD_CSS.split(".rz-fb-stage {", 1)[1].split("}", 1)[0]
+    assert "aspect-ratio: 358 / 180" in stage and "container-type: inline-size" in stage
+    # The old CSS-3D plane is gone everywhere.
+    for gone in ("rotateX(49deg)", "rz-fb-persp", "rz-fb-air", "rz-fb-arcdot", "rz-fb-arcshadow"):
+        assert gone not in DASHBOARD_CSS and gone not in app_js, gone
+    # Colours that are not a team's are site tokens.
+    fb_css = DASHBOARD_CSS.split("/* ScoreZone field board v2", 1)[1].split(".rz-nfl-board--modal", 1)[0]
+    assert ".rz-fb-fd { stroke: var(--gold)" in fb_css
+    assert ".rz-fb-los { stroke: var(--accent)" in fb_css
+    assert "color-mix(in srgb, var(--accent) 9%, var(--card))" in fb_css
+    for lit in ("#eab308", "#3b82f6", "#dc2626", "#facc15", "#a16207", "#16273c", "#1c3049", "#e8a90c", "#5d6773"):
+        assert lit not in fb_css, lit
+    renderer = app_js.split("window._rzFieldBoardHtml = function", 1)[1].split("window._rzRenderGameBoard = function", 1)[0]
+    assert 'style="stroke:var(--gold)"' in renderer and 'style="fill:var(--text-subtle)"' in renderer
+    assert "stop-color:var(--accent)" in renderer
+    # Headshot initials hide once the photo loads (transparent PNGs).
+    assert ".rz-fb-pin-head.is-img .rz-fb-pin-init { visibility: hidden; }" in fb_css
+    assert "classList.add(\\'is-img\\')" in renderer
+    # Every motion is off under reduced motion.
     assert "@media (prefers-reduced-motion: reduce)" in fb_css
 
 
@@ -744,7 +642,9 @@ console.log(JSON.stringify({{drive: drive, neg: neg, sack: sack, mixed: mixed, n
     out = json.loads(subprocess.check_output(["node", "-e", script], text=True))
     # The approved mock drive: start CAR 12, +8, +12, +4 to CAR 36.
     assert out["drive"] == {"count": 3, "points": [20, 32, 36], "kinds": ["run", "pass", "run"],
-                            "firstSeq": 3, "lastSeq": 5, "td": False,
+                            "incs": [False, False, False], "seqs": [3, 4, 5], "rush": {"n": 2, "yds": 12},
+                            "pass": {"cmp": 1, "att": 1, "yds": 12},
+                            "firstSeq": 3, "lastSeq": 5, "pending": False, "td": False,
                             "startAbs": 12, "startLabel": "CAR 12", "net": 24, "chip": "+4 run"}
     # Negative plays backtrack: the -3 dot lands behind the +12 dot.
     assert out["neg"]["points"] == [20, 32, 29, 36] and out["neg"]["net"] == 24
@@ -762,33 +662,28 @@ console.log(JSON.stringify({{drive: drive, neg: neg, sack: sack, mixed: mixed, n
     assert "rz-fb-field" in fb and fb.count("rz-fb-dot") == 3
     # The mock drive's one pass play renders the hollow cue dot.
     assert fb.count("rz-fb-dot is-pass") == 1
-    # Trapezoid redesign: one post behind each end zone, the pass segment
-    # lifted as a dotted arc (runs keep their ground segments, so exactly
-    # two rz-fb-seg spans), and no 40s left on the yard scale.
+    # v2 (2026-11-30): one post behind each end zone, the soft shadow
+    # (rz-fb-slab) before the clipped field group, the drive as one line --
+    # runs flat, the pass a low quadratic bump -- and 20 / 50 / 20 above
+    # the field.
     assert fb.count("rz-fb-post-l") == 1 and fb.count("rz-fb-post-r") == 1
-    # Field slab: exactly one slab layer, emitted before the field plane.
     assert fb.count("rz-fb-slab") == 1
     assert fb.index("rz-fb-slab") < fb.index("rz-fb-field")
-    assert "rz-fb-arcdot" in fb and "rz-fb-arcshadow" in fb
-    # EZ labels carry their side classes (left reads bottom-to-top).
     assert fb.count("rz-fb-ez-l") == 1 and fb.count("rz-fb-ez-r") == 1
-    # The pass flight sits in the air layer after the plane closes, in
-    # stage space: no arcdot may appear before the air layer opens, and
-    # its dots ride calc(50% - lift px) tops, not plane % tops.
-    assert "rz-fb-air" in fb
-    assert "rz-fb-arcdot" not in fb.split("rz-fb-air", 1)[0]
-    assert "top:calc(50% - " in fb
-    assert 'class="rz-fb-air" style="--rz-fb-color:' in fb
-    assert fb.count('class="rz-fb-seg"') == 2
-    assert ">40<" not in fb
+    assert fb.count('class="rz-fb2-line"') == 1 and " Q" in fb
+    assert fb.count('class="rz-fb-num"') == 3 and ">50<" in fb
+    # Each play dot is a tap target with a popover.
+    assert fb.count('class="rz-fb-hit"') == 3 and fb.count('class="rz-fb-pop"') == 3
+    # These rows carry no booth text, so there is no LAST PLAY line.
+    assert "LAST PLAY" not in fb
     assert "LIVE DRIVE" in fb and "3 plays" in fb and "24 yds" in fb
-    assert "started CAR 12" in fb and "+4 run" in fb and ">CAR 36<" in fb
+    assert "CAR from own 12" in fb and "+4 run" in fb and ">CAR 36<" in fb
+    assert "2 rush, 12 yds. 1/1 pass, 12 yds." in fb
     # The field-board centre line is down & distance only; the flag owns the spot.
     assert ">1st & 10<" in fb and " · CAR 36" not in fb
     bare = out["fbBare"]
     assert "rz-fb-field" in bare and "rz-fb-dot" not in bare and "LIVE DRIVE" not in bare
-    # No drive, no flight: the air layer is emitted only with a pass.
-    assert "rz-fb-air" not in bare
+    assert "rz-fb2-line" not in bare and "rz-fb-hit" not in bare
     # A plain modal render (no fieldBoard opt-in) keeps the current drive
     # bar byte-for-byte in behaviour, cue included: no field board at all.
     modal = out["modalHtml"]
@@ -914,8 +809,8 @@ console.log(JSON.stringify(out));
     assert "rz-fb-anim" not in out["first"]
     # Exactly one new play on a live render: the arrival animates in.
     arr = out["arrival"]
-    assert "rz-fb-anim-play" in arr and "rz-fb-seg-new" in arr
-    assert "rz-fb-dot is-new" in arr and "--rz-fb-ball-from:35%" in arr
+    assert "rz-fb-anim-play" in arr and 'class="rz-fb2-line is-new is-run"' in arr
+    assert "rz-fb-dot is-new" in arr and "--rz-fb-ball-from:36.34%" in arr
     assert "TOUCHDOWN" not in arr and "rz-fb-score-pop" not in arr
     # The same state re-rendered does not replay.
     assert "rz-fb-anim" not in out["repeat"]

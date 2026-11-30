@@ -326,6 +326,88 @@ def test_same_owner_mention_row_never_shadows_own_scorer():
     assert sends[0]["body"] == "11-yd pass to D.Schultz · blackedraw"
 
 
+# ── Conceded-TD DST headline regression (2026-11-29) ───────────────────────
+# A live push read "TD: WAS DEF" over the body "13-yd pass to T.Allgeier"
+# for the owner starting the Washington DST in his Fleaflicker league: the
+# DST row on Allgeier's touchdown carried a def_td stat (a teamStats line
+# misread as a defensive TD), so the push builder treated the defense that
+# CONCEDED the touchdown as its scorer. A play has one touchdown, scored by
+# one side: when an offensive row carries the TD, a def-only row on the
+# same play is never the scorer.
+
+ATL_TEXT = ("(Shotgun) K.Cousins pass short middle to T.Allgeier for "
+            "13 yards, TOUCHDOWN.")
+ATL_INFO = {
+    "qb_atl": {"name": "Kirk Cousins", "pos": "QB"},
+    "rb_atl": {"name": "Tyler Allgeier", "pos": "RB"},
+    "def_was": {"name": "WAS DEF", "pos": "DEF"},
+}
+ATL_SCORING = {"pass_td": 4.0, "rec_td": 6.0, "def_td": 6.0, "rec": 1.0,
+               "rec_yd": 0.1, "pass_yd": 0.04}
+
+
+def _atl_td_rows():
+    return [
+        {"pid": "qb_atl", "play_id": "p1", "is_td": True,
+         "play_state": "VALID",
+         "stat_line": {"pass_yds": 13, "pass_cmp": 1, "pass_att": 1,
+                       "pass_td": 1},
+         "play_text": ATL_TEXT},
+        {"pid": "rb_atl", "play_id": "p1", "is_td": True,
+         "play_state": "VALID",
+         "stat_line": {"rec": 1, "rec_yds": 13, "targets": 1, "rec_td": 1},
+         "play_text": ATL_TEXT},
+        # The conceding defense's row, carrying a def_td stat.
+        {"pid": "def_was", "play_id": "p1", "is_td": True,
+         "play_state": "VALID", "stat_line": {"def_td": 1},
+         "play_text": ATL_TEXT, "name": "WAS DEF"},
+    ]
+
+
+def test_defense_that_conceded_td_gets_no_push():
+    sends = []
+    rosters = [
+        {"roster_id": 1, "owner_id": "O_DEF",
+         "starters": ["def_was"], "players": ["def_was"]},
+        {"roster_id": 2, "owner_id": "O_RB",
+         "starters": ["rb_atl"], "players": ["rb_atl"]},
+    ]
+    n = _run_notify_full({"g1": _atl_td_rows()}, rosters, ATL_INFO,
+                         ATL_SCORING, sends)
+    assert n == 1
+    assert [s["owner"] for s in sends] == ["O_RB"]
+    assert sends[0]["title"] == "TD: Tyler Allgeier (+8.3)"
+    assert sends[0]["body"] == "13-yd pass to T.Allgeier · blackedraw"
+    assert all("WAS DEF" not in s["title"] for s in sends)
+
+
+def test_genuine_defensive_td_still_pushes_def_owner():
+    """A pick-six has no offensive TD row: the DST's def_td is the score,
+    its owner is pushed, and the intercepted QB's owner is not."""
+    sends = []
+    text = ("K.Cousins pass short left intercepted by M.Lattimore for "
+            "24 yards, TOUCHDOWN.")
+    rows = [
+        {"pid": "qb_atl", "play_id": "p9", "is_td": True,
+         "play_state": "VALID",
+         "stat_line": {"pass_yds": 0, "pass_att": 1, "int": 1},
+         "play_text": text},
+        {"pid": "def_was", "play_id": "p9", "is_td": True,
+         "play_state": "VALID", "stat_line": {"def_td": 1, "def_int": 1},
+         "play_text": text, "name": "WAS DEF"},
+    ]
+    rosters = [
+        {"roster_id": 1, "owner_id": "O_DEF",
+         "starters": ["def_was"], "players": ["def_was"]},
+        {"roster_id": 2, "owner_id": "O_QB",
+         "starters": ["qb_atl"], "players": ["qb_atl"]},
+    ]
+    n = _run_notify_full({"g1": rows}, rosters, ATL_INFO, ATL_SCORING, sends)
+    assert n == 1
+    assert [s["owner"] for s in sends] == ["O_DEF"]
+    assert sends[0]["title"] == "TD: WAS DEF (+6.0)"
+
+
 def test_unparseable_scorer_falls_back_to_generic_title():
     """No row on the play carries a TD stat (the stat parse missed the
     credit entirely), so the scorer cannot be named honestly: the alert

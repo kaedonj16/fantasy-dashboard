@@ -1,0 +1,327 @@
+"""Field board pin, markers and motion (2026-11-29).
+
+The ScoreZone field board's pin shows WHO the latest play was about, as a
+headshot with initials / team-pin fallbacks; rostered starters get an
+ownership ring and a points badge; penalties, turnovers and incompletions
+get their own markers; and arrivals animate once (pass flight, run hop,
+new-drive first snap, event drops) and never on first or repeat renders.
+"""
+import json
+import pathlib
+import re
+import shutil
+import subprocess
+
+import pytest
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+APP_JS = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
+SCOREZONE_JS = (ROOT / "static" / "scorezone.js").read_text(encoding="utf-8")
+CSS = (ROOT / "static" / "dashboard.css").read_text(encoding="utf-8")
+
+HELPERS = APP_JS[APP_JS.index("window._rzNormalizeTeam"): APP_JS.index("// Build a player's modal log")]
+
+PRELUDE = """
+var window={};
+var document={createElement:function(){var o={_t:''};
+  Object.defineProperty(o,'textContent',{set:function(v){this._t=String(v);}});
+  Object.defineProperty(o,'innerHTML',{get:function(){return this._t.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}});
+  return o;}};
+""" + HELPERS + """
+function R(id, seq, team, yl, eyl, pid, name, sl, text, extra) {
+  return Object.assign({play_id: id, seq: seq, team: team, yard_line: yl, end_yard_line: eyl,
+    pid: pid, name: name, stat_line: sl || {}, play_text: text || '', play_state: 'VALID'}, extra || {});
+}
+function G(poss, yl, down, dist) {
+  return {game_id: 'g1', away: 'NE', home: 'LAC', status: 'live', possession: poss, yard_line: yl,
+    down: down, distance: dist, field_position_reliable: true, game_quarter: 'Q2', game_clock: '8:14'};
+}
+var colors = {NE: '#002244', LAC: '#0080C6'};
+var ne = [R(1, 1, 'NE', 'NE 23', 'NE 27', '7611', 'Rhamondre Stevenson', {carries: 1, rush_yds: 4}),
+  R(2, 2, 'NE', 'NE 27', 'LAC 29', '11564', 'Drake Maye', {pass_att: 1, pass_yds: 44}, 'D.Maye pass deep right to S.Diggs'),
+  R(2, 2, 'NE', 'NE 27', 'LAC 29', '2449', 'Stefon Diggs', {rec: 1, rec_yds: 44, targets: 1}, 'D.Maye pass deep right to S.Diggs')];
+function read(rows) {
+  return window._rzReadPlay(window._rzPlayGroups(rows)[0], 'NE', 'LAC');
+}
+function board(game, plays, meta) {
+  var fp = window._rzFieldPosition(game);
+  var d = window._rzDeriveDrive(game, fp, plays);
+  return window._rzFieldBoardHtml(game, fp, d, colors, null,
+    {latest: window._rzLatestPlay(game, plays), meta: meta, groups: window._rzPlayGroups(plays),
+     ended: d ? null : window._rzLastDriveEnd(game, fp, plays), key: 'k'});
+}
+"""
+
+needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
+
+
+def _run(body):
+    return json.loads(subprocess.check_output(["node", "-e", PRELUDE + body], text=True))
+
+
+@needs_node
+def test_read_play_kinds_and_pin_subjects():
+    out = _run("""
+var o = {};
+o.run = read([ne[0]]);
+o.pass = read(ne.slice(1));
+o.inc = read([R(3, 3, 'NE', 'LAC 29', '', '11564', 'Drake Maye', {pass_att: 1}, 'D.Maye pass incomplete deep left to S.Diggs')]);
+o.sack = read([R(4, 4, 'NE', 'LAC 29', 'LAC 36', '11564', 'Drake Maye', {}, 'D.Maye sacked at LAC 36 for -7 yards (K.Mack).'),
+  R(4, 4, 'LAC', 'LAC 29', 'LAC 36', '99', 'Khalil Mack', {sacks: 1}, 'D.Maye sacked at LAC 36 for -7 yards (K.Mack).')]);
+o.int = read([R(5, 5, 'NE', 'LAC 29', '', '11564', 'Drake Maye', {pass_att: 1, int: 1}, 'D.Maye pass short middle INTERCEPTED by D.James.')]);
+o.fum = read([R(6, 6, 'NE', 'NE 40', '', '7611', 'Rhamondre Stevenson', {carries: 1, rush_yds: 3}, 'R.Stevenson up the middle, FUMBLES, recovered by LAC-D.James.')]);
+o.fumKept = read([R(7, 7, 'NE', 'NE 40', '', '7611', 'Rhamondre Stevenson', {carries: 1, rush_yds: 3}, 'R.Stevenson FUMBLES, recovered by NE-D.Maye.')]);
+o.pen = read([R(8, 8, '', 'LAC 29', '', '', '', {}, 'PENALTY on LAC-D.James, Defensive Holding, 5 yards, enforced at LAC 29 - No Play.', {play_state: 'NO_PLAY'})]);
+o.declined = read([R(9, 9, 'NE', 'NE 27', 'LAC 29', '2449', 'Stefon Diggs', {rec: 1, rec_yds: 44}, 'pass to S.Diggs. PENALTY on LAC-T.Tampa, Defensive Pass Interference, declined.')]);
+o.timeout = read([R(10, 10, '', '', '', '', '', {}, 'Timeout #1 by LAC at 08:14.')]);
+o.latestSkipsTimeout = window._rzLatestPlay(G('NE', 'LAC 29', 1, '10'),
+  ne.concat([R(10, 10, '', '', '', '', '', {}, 'Timeout #1 by LAC at 08:14.')])).kind;
+console.log(JSON.stringify(o));
+""")
+    assert out["run"]["kind"] == "run" and out["run"]["actor"]["pid"] == "7611"
+    # Completion: the receiver is the subject, not the QB.
+    assert out["pass"]["kind"] == "pass" and out["pass"]["actor"]["pid"] == "2449"
+    assert out["pass"]["yards"] == 44
+    # Incompletion and sack: the QB.
+    assert out["inc"]["kind"] == "inc" and out["inc"]["actor"]["pid"] == "11564"
+    assert out["inc"]["incDepth"] == 20  # "deep"
+    assert out["sack"]["kind"] == "sack" and out["sack"]["actor"]["pid"] == "11564"
+    # Turnovers have no actor (possession flipped).
+    assert out["int"]["kind"] == "int" and out["int"]["turnover"] and out["int"]["actor"] is None
+    assert out["fum"]["kind"] == "fumble" and out["fum"]["turnover"]
+    # A fumble the offence recovers is just the run.
+    assert out["fumKept"]["kind"] == "run" and not out["fumKept"]["turnover"]
+    assert out["pen"]["kind"] == "penalty" and out["pen"]["penalty"] == {"foul": "Defensive Holding", "yards": 5}
+    assert out["pen"]["actor"] is None
+    # A declined penalty changes nothing: the play is the completion.
+    assert out["declined"]["kind"] == "pass" and out["declined"]["penalty"] is None
+    assert out["timeout"]["narrative"] is True
+    assert out["latestSkipsTimeout"] == "pass"
+
+
+@needs_node
+def test_player_pin_headshot_fallbacks_and_ownership_chip():
+    out = _run("""
+var o = {};
+var meta = function(row) { return {pid: row.pid, name: row.name, own: row.pid === '2449' ? 'mine' : '', pts: 5.4}; };
+var g = G('NE', 'LAC 29', 1, '10');
+o.noThumb = board(g, ne, meta);
+window.brPlayerThumbUrl = function(p) { return '/h/' + p.id + '.png'; };
+o.mine = board(g, ne, meta);
+o.opp = board(g, ne, function(row) { return {pid: row.pid, name: row.name, own: 'opp', pts: -1}; });
+o.unowned = board(g, ne, function(row) { return {pid: row.pid, name: row.name, own: 'league', pts: 9}; });
+o.noMeta = board(g, ne);
+o.noPbp = board(g, []);
+console.log(JSON.stringify(o));
+""")
+    mine = out["mine"]
+    # Headshot over initials; the initials hide once it loads (transparent
+    # PNGs) and come back if it fails.
+    assert '<img class="rz-fb-pin-img" src="/h/2449.png"' in mine
+    assert "classList.add('is-img')" in mine and "classList.add('is-noimg')" in mine
+    assert '<span class="rz-fb-pin-init">SD</span>' in mine
+    # v2: plain white ring; ownership is a chip in the label (site win / loss).
+    assert "rz-fb-pin is-player" in mine and "--rz-fb-ring" not in mine
+    assert '<span class="rz-fb-who">S.Diggs</span>' in mine and ">+44 pass<" in mine
+    assert '<span class="rz-fb-own is-mine">+5.4 YOU</span>' in mine
+    assert "rz-fb-pin-head is-player is-noimg" in out["noThumb"] and "rz-fb-pin-img" not in out["noThumb"]
+    assert '<span class="rz-fb-own is-opp">−1.0 OPP</span>' in out["opp"]
+    for key in ("unowned", "noMeta"):
+        assert "rz-fb-own" not in out[key] and "rz-fb-pin-img" in out[key]
+    assert re.search(r'class="rz-fb-pin-head"[^>]*>NE</span>', out["noPbp"])
+
+
+@needs_node
+def test_markers_penalty_turnover_incompletion():
+    out = _run("""
+var o = {};
+o.pen = board(G('NE', 'LAC 24', 1, '5'), ne.concat([R(3, 3, '', 'LAC 29', '', '', '',
+  {}, 'PENALTY on LAC-D.James, Defensive Holding, 5 yards, enforced at LAC 29 - No Play.', {play_state: 'NO_PLAY'})]));
+o.int = board(G('LAC', 'LAC 12', 1, '10'), ne.concat([R(3, 3, 'NE', 'LAC 29', 'LAC 12', '11564', 'Drake Maye',
+  {pass_att: 1, int: 1}, 'D.Maye pass short middle INTERCEPTED by D.James.')]));
+o.inc = board(G('NE', 'LAC 29', 2, '10'), ne.concat([R(3, 3, 'NE', 'LAC 29', 'LAC 29', '11564', 'Drake Maye',
+  {pass_att: 1}, 'D.Maye pass incomplete short right.')]));
+o.after = board(G('NE', 'LAC 20', 1, '10'), ne.concat([R(3, 3, 'NE', 'LAC 29', 'LAC 29', '11564', 'Drake Maye',
+  {pass_att: 1}, 'D.Maye pass incomplete.'), R(4, 4, 'NE', 'LAC 29', 'LAC 20', '7611', 'Rhamondre Stevenson', {carries: 1, rush_yds: 9})]));
+o.lifts = [window._rzBumpLift(0), window._rzBumpLift(9), window._rzBumpLift(44), window._rzBumpLift(99)];
+o.clean = window._rzCleanPlayText('(Shotgun) D.Samuel left end to SEA 20 for 8 yards (J.Love).');
+console.log(JSON.stringify(o));
+""")
+    pen = out["pen"]
+    assert '<span class="rz-fb-pen">Defensive Holding, 5 yds</span>' in pen
+    assert "rz-fb-penflag" in pen and re.search(r'class="rz-fb-pin-head"[^>]*>NE</span>', pen)
+    # Turnover: callout, the new offence's team pin, and the finished
+    # drive faded behind it without a duplicate INTERCEPTION chip.
+    i = out["int"]
+    assert '<span class="rz-fb-to">INTERCEPTED</span>' in i
+    assert re.search(r'class="rz-fb-pin-head"[^>]*>LAC</span>', i) and "is-player" not in i
+    assert "rz-fb2-line is-done" in i and "rz-fb-outcome" not in i
+    # The pick is not offensive yardage: the finished drive is the 2 plays.
+    assert "LAST DRIVE" in i and "2 plays, 48 yds" in i and "Interception." in i
+    inc = out["inc"]
+    assert ">INC<" in inc and 'class="rz-fb2-inc"' in inc and ">incomplete<" in inc
+    after = out["after"]
+    assert ">INC<" not in after and "rz-fb2-inc" not in after
+    # Pass bumps: square-root growth, low, capped.
+    assert out["lifts"] == [6, 15, 25.9, 34]
+    assert out["clean"] == "D.Samuel left end to SEA 20 for 8 yards"
+
+
+@needs_node
+def test_drive_end_states_punt_and_field_goal():
+    out = _run("""
+var o = {};
+var d2 = ne.concat([R(3, 3, 'NE', 'LAC 29', 'LAC 29', '11564', 'Drake Maye', {pass_att: 1}, 'D.Maye pass incomplete.', {down: 3, distance: 4})]);
+var punt = d2.concat([R(4, 4, 'NE', 'LAC 29', 'LAC 10', '', '', {}, 'B.Baringer punts 19 yards to LAC 10, fair catch.', {down: 4, distance: 4})]);
+o.punt = window._rzLastDriveEnd(G('LAC', 'LAC 10', 1, '10'), window._rzFieldPosition(G('LAC', 'LAC 10', 1, '10')), punt);
+o.puntBoard = board(G('LAC', 'LAC 10', 1, '10'), punt);
+var fgGood = d2.concat([R(4, 4, 'NE', 'LAC 29', '', '', '', {}, 'J.Slye 47 yard field goal is GOOD, Center-J.Cardona.', {down: 4, distance: 4})]);
+var fgMiss = d2.concat([R(4, 4, 'NE', 'LAC 29', '', '', '', {}, 'J.Slye 47 yard field goal is No Good, Wide Right.', {down: 4, distance: 4})]);
+o.fg = window._rzLastDriveEnd(G('LAC', 'LAC 30', 1, '10'), window._rzFieldPosition(G('LAC', 'LAC 30', 1, '10')), fgGood);
+o.fgBoard = board(G('LAC', 'LAC 30', 1, '10'), fgGood);
+o.missBoard = board(G('LAC', 'LAC 37', 1, '10'), fgMiss);
+o.kinds = [window._rzReadPlay(window._rzPlayGroups([punt[4]])[0], 'NE', 'LAC').kind,
+  window._rzReadPlay(window._rzPlayGroups([fgGood[4]])[0], 'NE', 'LAC').kind];
+console.log(JSON.stringify(o));
+""")
+    p = out["punt"]
+    assert p["team"] == "NE" and p["count"] == 3 and p["outcome"]["type"] == "punt"
+    assert p["outcome"]["fromAbs"] == 71 and p["outcome"]["toAbs"] == 90
+    pb = out["puntBoard"]
+    assert "rz-fb2-line is-done" in pb and "rz-fb2-kick is-punt" in pb
+    assert '>PUNT</span>' in pb and "LAST DRIVE" in pb and "Punt." in pb
+    assert re.search(r'class="rz-fb-pin-head"[^>]*>LAC</span>', pb) and "LAC ball" in pb
+    f = out["fg"]
+    assert f["outcome"]["type"] == "fg" and f["outcome"]["good"] is True and f["outcome"]["dist"] == 47
+    # Hold spot: 7 yards behind the line of scrimmage (NE attacks up-field).
+    assert f["outcome"]["holdAbs"] == 64
+    fb = out["fgBoard"]
+    assert "rz-fb2-kick is-fg is-good" in fb and ">GOOD · 47 YDS<" in fb
+    assert "Field goal, 3 pts." in fb and "rz-fb-outcome" not in fb
+    assert ">NO GOOD · 47 YDS<" in out["missBoard"] and "is-miss" in out["missBoard"]
+    assert out["kinds"] == ["punt", "fg"]
+
+
+@needs_node
+def test_tap_a_play_popovers():
+    out = _run("""
+var o = {};
+var meta = function(row) { return {pid: row.pid, name: row.name, own: row.pid === '2449' ? 'mine' : '', pts: 6.4}; };
+var plays = ne.map(function(r) { return Object.assign({}, r, {down: 1, distance: 10}); });
+o.closed = board(G('NE', 'LAC 29', 1, '10'), plays, meta);
+window._rzFbOpen = {k: 2};
+o.open = board(G('NE', 'LAC 29', 1, '10'), plays, meta);
+console.log(JSON.stringify(o));
+""")
+    c = out["closed"]
+    assert c.count('<button type="button" class="rz-fb-hit"') == 2 and c.count('class="rz-fb-pop"') == 2
+    assert 'aria-label="Play 2: D.Maye pass deep right to S.Diggs"' in c and "has-pop" not in c
+    o = out["open"]
+    assert 'data-fb-key="k"' in o and "has-pop" in o
+    assert 'class="rz-fb-pop is-open" data-fb-seq="2"' in o and 'class="rz-fb2-hl is-open" data-fb-seq="2"' in o
+    assert "Play 2 of 2 · 1st &amp; 10 · NE 27" in o
+    assert '<span class="rz-fb-own is-mine">+6.4 YOU</span>' in o
+    # One delegated, capture-phase handler keeps the open play per board.
+    assert "window._rzFbTapBound = true;" in APP_JS and "window._rzFbOpen" in APP_JS
+
+
+@needs_node
+def test_arrivals_animate_once_with_the_right_motion():
+    out = _run("""
+function rb(game, plays, live) {
+  return window._rzRenderGameBoard(game, {fieldBoard: true, fbLive: live, pbpPlays: plays});
+}
+var o = {};
+o.base = rb(G('NE', 'NE 27', 2, '6'), ne.slice(0, 1), false);
+o.pass = rb(G('NE', 'LAC 29', 1, '10'), ne, true);
+o.passRepeat = rb(G('NE', 'LAC 29', 1, '10'), ne, true);
+var pen = ne.concat([R(3, 3, '', 'LAC 29', '', '', '', {}, 'PENALTY on LAC-D.James, Defensive Holding, 5 yards - No Play.', {play_state: 'NO_PLAY'})]);
+o.pen = rb(G('NE', 'LAC 24', 1, '5'), pen, true);
+o.penRepeat = rb(G('NE', 'LAC 24', 1, '5'), pen, true);
+var intc = pen.concat([R(4, 4, 'NE', 'LAC 24', 'LAC 12', '11564', 'Drake Maye', {pass_att: 1, int: 1}, 'INTERCEPTED by D.James.')]);
+o.int = rb(G('LAC', 'LAC 12', 1, '10'), intc, true);
+o.lacFirst = rb(G('LAC', 'LAC 18', 2, '4'), intc.concat([R(5, 5, 'LAC', 'LAC 12', 'LAC 18', '50', 'Omarion Hampton', {carries: 1, rush_yds: 6})]), true);
+var punt = ne.concat([R(3, 3, 'NE', 'LAC 29', 'LAC 10', '', '', {}, 'B.Baringer punts 19 yards to LAC 10.')]);
+o.punt = rb(G('LAC', 'LAC 10', 1, '10'), punt, true);
+o.modal = window._rzRenderGameBoard(G('NE', 'LAC 29', 1, '10'), {fieldBoard: true, pbpPlays: ne});
+console.log(JSON.stringify(o));
+""")
+    assert "rz-fb-anim" not in out["base"]
+    p = out["pass"]
+    # Completed pass: the pin flies (class + lift in cqw), the new stretch of
+    # line draws in on the same 1s timing.
+    assert "rz-fb-anim-play" in p and "rz-fb-fly" in p and "rz-fb-pin is-fly" in p
+    assert re.search(r"--rz-fb-lift:-[0-9.]+cqw", p) and "--rz-fb-pin-from:" in p
+    assert 'class="rz-fb2-line is-new is-fly" pathLength="1"' in p
+    assert "rz-fb-anim" not in out["passRepeat"]
+    # Penalty arrival: event animation only -- the trail is not replayed.
+    assert "rz-fb-anim-event rz-fb-ev-penalty" in out["pen"] and "is-new" not in out["pen"]
+    assert "rz-fb-anim" not in out["penRepeat"]
+    assert "rz-fb-ev-int" in out["int"] and ">INTERCEPTED<" in out["int"]
+    lf = out["lacFirst"]
+    assert "rz-fb-anim-play" in lf and "rz-fb-pin is-run" in lf and "rz-fb-ev-" not in lf
+    # A punt arrival animates the kick on the finished drive.
+    assert "rz-fb-ev-punt" in out["punt"] and "rz-fb2-kick is-punt" in out["punt"]
+    assert "rz-fb-anim" not in out["modal"]
+
+
+def test_scorezone_passes_ownership_meta_and_css_motion_is_guarded():
+    assert "pbpPlays: (_state.pbp_by_game || {})[_filters.nfl] || [], fbMeta: _fbPinMeta })" in SCOREZONE_JS
+    meta = SCOREZONE_JS.split("function _fbPinMeta(row) {", 1)[1].split("\n  }\n", 1)[0]
+    assert "(m.starters || [])" in meta and "_isMyRid(rid)" in meta and "tags.opp.has(rid)" in meta
+    assert "_lineToPts(" in meta and "_scoringForPid(pid, mm)" in meta
+    # The renderer forwards latest play, meta, play groups, the finished
+    # drive and the board key.
+    assert "field=window._rzFieldBoardHtml(game,fp,fbDrive,colors,fbAnim,{latest:fbLatest,meta:options.fbMeta," in APP_JS
+    assert "ended:fbEnded,key:String(game.game_id||game.id||(away+'@'+home))});" in APP_JS
+    rm = CSS.split("/* Reduced motion: no arrival or celebration motion at all;", 1)[1].split("}\n}", 1)[0]
+    for sel in (".rz-fb-pin .rz-fb-pin-fly", ".rz-fb-pin .rz-fb-pin-head", ".rz-fb-anim .rz-fb-own",
+                ".rz-fb-ev-penalty .rz-fb-penflag", ".rz-fb-ev-int .rz-fb-to", ".rz-fb-ev-inc .rz-fb-inc",
+                ".rz-fb-anim .rz-fb-tag", ".rz-fb2-line.is-new", ".rz-fb-ev-fg .rz-fb2-kick",
+                ".rz-fb-ev-punt .rz-fb2-kick", ".rz-fb-pop.is-open"):
+        assert sel in rm, sel
+    for kf in ("rz-fb-pin-arc", "rz-fb-pin-hop", "rz-fb-pin-land", "rz-fb-draw",
+               "rz-fb-pts-pop", "rz-fb-flag-drop", "rz-fb-to-in", "rz-fb-post-glow"):
+        assert "@keyframes " + kf in CSS, kf
+
+
+@needs_node
+def test_feed_lag_never_credits_newer_movement_to_the_last_play():
+    """The scoreboard spot often moves before play-by-play catches up. The
+    drive's last play keeps its own end (snap + yards), the drive is
+    flagged pending, and the board shows the team pin, an "Updating play"
+    label and a dashed stretch to the ball instead of naming a player."""
+    out = _run("""
+var o = {};
+function drv(game, plays) { var fp = window._rzFieldPosition(game); return window._rzDeriveDrive(game, fp, plays); }
+var meta = function(row) { return {pid: row.pid, name: row.name}; };
+// Last play has no end spot; snap LAC 33 + 4 yds = LAC 29, but the
+// scoreboard already shows LAC 20 (a newer play not in PBP yet).
+var runNoEnd = [R(1, 1, 'NE', 'LAC 33', '', '7611', 'Rhamondre Stevenson', {carries: 1, rush_yds: 4})];
+o.inferred = drv(G('NE', 'LAC 20', 1, '10'), runNoEnd);
+o.inferredBoard = board(G('NE', 'LAC 20', 1, '10'), runNoEnd, meta);
+// Explicit end spot disagrees with the scoreboard.
+o.explicit = drv(G('NE', 'LAC 20', 1, '10'), ne).pending;
+// In sync: no lag.
+o.synced = drv(G('NE', 'LAC 29', 1, '10'), ne).pending;
+o.syncedBoard = board(G('NE', 'LAC 29', 1, '10'), ne, meta);
+// A later penalty explains the move: not lag.
+o.penBoard = board(G('NE', 'LAC 24', 1, '5'), ne.concat([R(3, 3, '', 'LAC 29', '', '', '', {},
+  'PENALTY on LAC-D.James, Defensive Holding, 5 yards - No Play.', {play_state: 'NO_PLAY'})]), meta);
+// Touchdown: the scoreboard spot is the try spot, never lag.
+o.td = drv(G('NE', 'LAC 2', 1, 'Goal'), [R(1, 1, 'NE', 'LAC 4', 'LAC 0', '7611', 'Rhamondre Stevenson',
+  {carries: 1, rush_yds: 4, rush_td: 1}, 'R.Stevenson up the middle, TOUCHDOWN.')]).pending;
+console.log(JSON.stringify(o));
+""")
+    d = out["inferred"]
+    assert d["pending"] is True
+    # The play keeps its own end (LAC 29 = 71), not the scoreboard's LAC 20.
+    assert d["points"] == [71]
+    lag = out["inferredBoard"]
+    assert '<span class="rz-fb-sync">Updating play</span>' in lag and "rz-fb-pend" in lag
+    assert "rz-fb-who" not in lag and "is-player" not in lag
+    assert out["explicit"] is True
+    assert out["synced"] is False and "rz-fb-sync" not in out["syncedBoard"]
+    assert '<span class="rz-fb-who">S.Diggs</span>' in out["syncedBoard"]
+    assert "rz-fb-sync" not in out["penBoard"] and "rz-fb-pen" in out["penBoard"]
+    assert out["td"] is False

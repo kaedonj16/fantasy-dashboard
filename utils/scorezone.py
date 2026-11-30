@@ -938,7 +938,16 @@ def extract_pbp_plays(
                     continue
                 team = _s(_first(side, "teamAbv", "team", "teamAbbreviation"))
                 pid = team_to_def_pid.get(team) if team else ""
-                is_td = bool(line.get("def_td") or 0)
+                # A DST row is a touchdown row only when THIS play scored:
+                # a def_td on the side's line can be a cumulative/total
+                # figure (or the team's total TDs misread as defensive),
+                # and stamping is_td from it alone turned an offensive TD
+                # against Washington into a "TD: WAS DEF" push on
+                # 2026-11-29. The booth line decides, as it does for the
+                # player rows above.
+                is_td = bool(line.get("def_td") or 0) and (
+                    "touchdown" in main_lower or " td" in main_lower
+                )
                 out.append({
                     **base,
                     "pid": pid or "",

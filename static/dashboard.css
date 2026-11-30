@@ -45285,215 +45285,265 @@ a.rz-demo-link:hover {
 .rz-field-scale { position: relative; height: 12px; margin-top: 3px; }
 .rz-field-scale span { position: absolute; transform: translateX(-50%); font-size: 11px; font-weight: 700; color: var(--rz-muted, var(--text-muted)); font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) { .rz-field-fill, .rz-field-flag, .rz-field-ball { transition: none; } }
-/* ScoreZone field board (ScoreZone page only, via _rzRenderGameBoard's
-   fieldBoard option): a perspective field with the current drive drawn as a
-   trail of uniform play dots ending at a solid ball. Static by design -- no
-   animation. The yard-number row reuses .rz-field-scale. */
+/* ScoreZone field board v2 (2026-11-30; ScoreZone surfaces only, via
+   _rzRenderGameBoard's fieldBoard option). The field is one SVG in a fixed
+   358 x 180 viewBox inside .rz-fb-stage (same aspect ratio), and the ball,
+   pin, labels and markers are HTML in .rz-fb-mark positioned in % of that
+   box, so text never scales or foreshortens. Every colour that is not a
+   team's comes from the site tokens: turf and bands are the accent mixed
+   into the card, the line of scrimmage and the drive line are the accent,
+   the first-down line and posts are gold, ownership is win / loss. The
+   stage is a size container so the pass flight can lift in cqw. */
 .rz-fb { margin-top: 10px; }
-/* Trapezoid stage: geometry ported value for value from the approved
-   mock (2026-11-26) -- stage 230px tall (200px at phone width), plane
-   inset 6% a side (10% on phones), top 38px / bottom 18px (32/14 on
-   phones), laying back at 49deg on a 620px perspective with a centre
-   transform origin, so the projected quad matches the mock's: far edge
-   receded and narrowed, near edge forward and widened. The inset
-   margins hold the goal posts OUTSIDE the plane.
-   The perspective MUST live on .rz-fb-stage, the plane's direct parent:
-   CSS perspective only affects an element's children, so when it sat on
-   the .rz-fb-persp grandparent (with a flat, non-preserve-3d stage in
-   between) the plane got a plain orthographic rotateX in prod -- a flat
-   rectangle with vertical sides, no trapezoid at all (Kaedon's live
-   screenshot, 2026-11-26). The isolated-snippet QA missed it because it
-   measured the foreshortened height and never the corner quads. */
-.rz-fb-stage { position: relative; height: 230px; perspective: 620px; }
-.rz-fb-field {
-    position: absolute;
-    left: 6%;
-    right: 6%;
-    top: 38px;
-    bottom: 18px;
-    border-radius: 10px;
-    overflow: hidden;
-    border: 1px solid var(--rz-border, var(--border));
-    background: repeating-linear-gradient(90deg,
-        color-mix(in srgb, var(--rz-text, var(--text)) 5%, var(--rz-card, var(--card))) 0 10%,
-        color-mix(in srgb, var(--rz-text, var(--text)) 11%, var(--rz-card, var(--card))) 10% 20%);
-    transform: rotateX(49deg);
-    transform-origin: 50% 50%;
-    box-shadow: 0 14px 18px -10px rgba(15, 36, 64, .35);
+.rz-fb-last { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin: 2px 2px 0; font-size: 13px; }
+.rz-fb-last-k { flex: 0 0 auto; font-size: 10px; font-weight: 900; letter-spacing: .1em; color: var(--accent); }
+.rz-fb-last-t { min-width: 0; color: var(--rz-text, var(--text)); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rz-fb-stage { position: relative; width: 100%; max-width: 560px; margin: 2px auto 0; aspect-ratio: 358 / 180; container-type: inline-size; }
+.rz-fb-svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; overflow: visible; }
+.rz-fb-num { font: 800 13px Archivo, Inter, system-ui, sans-serif; fill: var(--text-subtle); text-anchor: middle; }
+/* Soft shadow under the field (the 2026-11-29 mock: no slab edge). */
+.rz-fb-slab { fill: rgba(15, 36, 64, .28); }
+:root[data-theme="dark"] .rz-fb-slab { fill: rgba(0, 0, 0, .72); }
+.rz-fb2-turf { fill: color-mix(in srgb, var(--accent) 5%, var(--card)); }
+.rz-fb2-band { fill: color-mix(in srgb, var(--accent) 11%, var(--card)); }
+:root[data-theme="dark"] .rz-fb2-turf { fill: color-mix(in srgb, var(--accent) 9%, var(--card)); }
+:root[data-theme="dark"] .rz-fb2-band { fill: color-mix(in srgb, var(--accent) 15%, var(--card)); }
+.rz-fb2-depth-a, .rz-fb2-depth-b { stop-color: var(--bg); stop-opacity: 0; }
+:root[data-theme="dark"] .rz-fb2-depth-a { stop-opacity: .4; }
+.rz-fb2-edge { fill: none; stroke: var(--border); stroke-width: 1; }
+:root[data-theme="dark"] .rz-fb2-edge { stroke: color-mix(in srgb, var(--accent) 22%, var(--card)); }
+.rz-fb2-goal { stroke: #fff; stroke-opacity: .85; stroke-width: 1.3; }
+:root[data-theme="dark"] .rz-fb2-goal { stroke-opacity: .55; }
+.rz-fb2-mid { stroke: var(--text-subtle); stroke-opacity: .3; stroke-width: 1; }
+.rz-fb-ezt { font: 900 11px Archivo, Inter, system-ui, sans-serif; letter-spacing: 3px; text-anchor: middle; dominant-baseline: middle; }
+.rz-fb-fd { stroke: var(--gold); stroke-width: 2; }
+.rz-fb-los { stroke: var(--accent); stroke-width: 2; }
+/* The drive: one continuous line, faint at the drive's first snap and full
+   at the ball (gradient set by the renderer), over a soft glow. */
+.rz-fb2-line { fill: none; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+.rz-fb2-glow { fill: none; stroke: var(--accent); stroke-opacity: .35; stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; }
+:root:not([data-theme="dark"]) .rz-fb2-glow { stroke-opacity: .15; }
+.rz-fb2-start { fill: var(--card); stroke: var(--accent); stroke-opacity: .6; stroke-width: 1.5; }
+.rz-fb-dot { fill: var(--accent); }
+.rz-fb-dot.is-pass { fill: var(--card); stroke: var(--accent); stroke-width: 1.4; }
+/* Feed lag: dashed stretch from the last confirmed play to the ball. */
+.rz-fb-pend { fill: none; stroke: var(--accent); stroke-width: 2; stroke-dasharray: 3 4; stroke-opacity: .6; stroke-linecap: round; }
+/* Finished drive (no current drive): faded line, outcome, kick arcs. */
+.rz-fb2-line.is-done { stroke: var(--text-muted); stroke-opacity: .45; }
+.rz-fb2-start.is-done { stroke: var(--text-muted); stroke-opacity: .5; }
+.rz-fb2-enddot { fill: var(--text-muted); fill-opacity: .7; }
+.rz-fb2-kick { fill: none; stroke-width: 1.6; stroke-linecap: round; }
+.rz-fb2-kick.is-punt { stroke: var(--text-muted); stroke-opacity: .65; }
+.rz-fb2-kick.is-fg { stroke: var(--gold); }
+.rz-fb2-kick.is-miss { stroke: var(--loss); stroke-opacity: .85; }
+.rz-fb2-hold { fill: var(--text-muted); }
+.rz-fb2-inc { fill: none; stroke: var(--text-muted); stroke-opacity: .6; stroke-width: 1.6; stroke-dasharray: .025 .03; stroke-linecap: round; }
+.rz-fb-tdflash { opacity: 0; }
+/* Tap a play: the play's stretch of line lights up. */
+.rz-fb2-hl { fill: none; stroke: var(--text); stroke-width: 3; stroke-linecap: round; opacity: 0; transition: opacity .2s ease; }
+:root[data-theme="dark"] .rz-fb2-hl { stroke: #fff; }
+.rz-fb2-hl.is-open { opacity: 1; }
+
+/* ── Overlay (HTML, in % of the stage) ── */
+.rz-fb-mark { position: absolute; inset: 0; pointer-events: none; }
+.rz-fb-ball {
+    position: absolute; width: 9px; height: 9px; border-radius: 50%; transform: translate(-50%, -50%);
+    background: var(--accent); box-shadow: 0 0 0 2px #fff, 0 0 10px color-mix(in srgb, var(--accent) 55%, transparent); z-index: 3;
 }
-/* Field slab: the field is a physical slab, not a sheet (Kaedon,
-   2026-11-27, from ESPN's board, which shows a dark side face under
-   the surface). A second plane-sized layer sits behind the field
-   with the same box and the same rotateX, shifted 10px down IN
-   PLANE SPACE and scaled 1.02 in plane space: the shift (the
-   translateY runs in the plane's own frame) drops the copy's rim
-   past the field's near edge as a ~9px dark face, and the scale is
-   what opens the side faces -- a pure in-plane shift slides the
-   copy along its own side lines and leaves the slanted sides
-   collinear, so the sides need the width. The playing surface
-   does not move: the slab is behind the plane (earlier in DOM
-   order, no z-index) and the field's opaque background hides it
-   wherever they overlap. No stage change was needed: the
-   projected near edge sits ~39px above the stage bottom at phone
-   width, so the rim clears the yard scale with room to spare and
-   the post anchors (measured from the stage) are untouched. */
-.rz-fb-slab {
-    position: absolute;
-    left: 6%;
-    right: 6%;
-    top: 38px;
-    bottom: 18px;
-    border-radius: 10px;
-    background: #253242;
-    transform: rotateX(49deg) translateY(10px) scale(1.02);
-    transform-origin: 50% 50%;
+:root[data-theme="dark"] .rz-fb-ball { background: #fff; box-shadow: 0 0 0 1.5px var(--accent), 0 0 10px color-mix(in srgb, var(--accent) 60%, transparent); }
+.rz-fb-pin { position: absolute; width: 0; height: 0; z-index: 5; }
+.rz-fb-pin-fly { position: absolute; left: 0; bottom: 8px; width: 0; height: 0; }
+.rz-fb-pin-head {
+    position: absolute; left: 0; bottom: 0; transform: translateX(-50%); transform-origin: 50% 100%;
+    display: grid; place-items: center; min-width: 28px; height: 28px; padding: 0 4px; box-sizing: border-box;
+    border-radius: 99px; border: 2px solid #fff; font-size: 9px; font-weight: 900; letter-spacing: .02em;
+    box-shadow: 0 6px 14px rgba(2, 6, 23, .45);
 }
-/* Air layer: the pass flight lives here, in STAGE space above the
-   tilted plane, so the plane's rotateX cannot foreshorten its dots
-   into flat ellipses on the turf (the mock's air layer; Kaedon,
-   2026-11-26). The layer takes the plane's exact layout box (same
-   insets / top / bottom; phone values in the phone block below) but
-   is NOT transformed. A ground spot at the plane's centre height
-   projects to its layout position (perspective scale is 1.0 there),
-   so plane % x maps 1:1 into this layer and the ground line sits at
-   its 50% height: arc dots are positioned left in plane % and top in
-   calc(50% - lift px), and stay round at any width. Under the posts
-   (z 6), over the plane. This base rule must stay BEFORE the phone
-   block: at equal specificity the later rule wins, so a base rule
-   placed after the block would silently override the phone geometry
-   (the same cascade trap as the mock's phone post bug). */
-.rz-fb-air { position: absolute; left: 6%; right: 6%; top: 38px; bottom: 18px; z-index: 5; pointer-events: none; }
-/* Dark theme field colours, from the approved mock (2026-11-26): solid
-   alternating bands #1c3049 / #16273c on the mock's band phase (bands are
-   1/12 of the plane, starting at the goal lines, so the phase is offset
-   one band from the plane edge), the mock's field border and shadow. */
-:root[data-theme="dark"] .rz-fb-field {
-    border-color: #2c4258;
-    background: repeating-linear-gradient(90deg, #16273c 0 8.333%, #1c3049 8.333% 16.667%);
-    box-shadow: 0 22px 30px -12px rgba(0, 0, 0, .65), 0 4px 10px rgba(0, 0, 0, .35);
+.rz-fb-pin-head::after {
+    content: ""; position: absolute; left: 50%; bottom: -8px; transform: translateX(-50%);
+    border-left: 4.5px solid transparent; border-right: 4.5px solid transparent; border-top: 6px solid #fff;
 }
-/* Slab edge in dark mode: a darker cut of the field's border tone,
-   never team-tinted. */
-:root[data-theme="dark"] .rz-fb-slab { background: #0e1926; }
-/* Goal posts: ESPN's PROFILE post (Kaedon, 2026-11-27, from his
-   ESPN screenshot; the mock's flat front-on post and the yawed fork
-   before this both read wrong). Seen from the side, facing along
-   the field: two thin uprights nearly overlapping, the far upright
-   a touch higher and offset away from the field, the near upright
-   lower, bottoms joined by the crossbar, one short stem with a
-   gentle sweep back down to a small dark-grey base pad. Size is
-   the variant-C envelope (~40px tall at phone width), 38.4x72px
-   box on desktop and 32x60px at phone width. Anchoring is the
-   mock's: the plane is inset 6% (10% on phones), and each post is
-   placed so its ground anchor (the pad's middle, the path's y=55.5
-   of 60) lands on the midpoint of its end zone's back line -- at
-   the plane's vertical centre the perspective scale is 1.0, so
-   that midpoint sits at the plane's layout side edge, at the
-   plane's centre height (stage 125px desktop / 109px phone). The
-   post body, pad included, stands outside the turf in the inset
-   margin, and the uprights rise above the far edge. The bars are
-   one flat stroke of gold with no shading and no drop shadow
-   (Kaedon kept the depth, rejected the shading), flat to their
-   edges like ESPN's. The posts render above the plane
-   (z-index 6) so the slanted edge can never clip them. The phone
-   offsets are declared on the .rz-fb-post-l/-r rules themselves
-   so no specificity fight can leave the pair asymmetric (the
-   mock's own earlier bug). */
-.rz-fb-post { position: absolute; top: 58px; width: 38.4px; height: 72px; z-index: 6; pointer-events: none; }
-.rz-fb-post-l { left: calc(6% - 22px); }
-.rz-fb-post-r { right: calc(6% - 22px); }
-/* The yard scale under the board aligns to the inset plane, not the
-   board's full width. */
-.rz-fb > .rz-field-scale { margin-left: 6%; margin-right: 6%; }
-@media (max-width: 640px) {
-    /* Phone geometry, the mock's values: shorter stage, plane inset
-       10% a side, 32x60 posts on the 10% anchor. */
-    .rz-fb-stage { height: 200px; }
-    .rz-fb-field { left: 10%; right: 10%; top: 32px; bottom: 14px; }
-    .rz-fb-slab { left: 10%; right: 10%; top: 32px; bottom: 14px; }
-    .rz-fb-air { left: 10%; right: 10%; top: 32px; bottom: 14px; }
-    .rz-fb-post { top: 53px; height: 60px; width: 32px; }
-    .rz-fb-post-l { left: calc(10% - 20px); }
-    .rz-fb-post-r { right: calc(10% - 20px); }
-    .rz-fb > .rz-field-scale { margin-left: 10%; margin-right: 10%; }
+/* Player pin: 34px headshot in a white ring. Initials sit under the photo
+   and only show when there is no photo (they are hidden once it loads --
+   headshots are transparent PNGs, so initials would show through). */
+.rz-fb-pin-head.is-player { width: 34px; height: 34px; min-width: 0; padding: 0; background: var(--accent-soft); }
+.rz-fb-pin-init { font-size: 11px; font-weight: 900; color: var(--text); letter-spacing: .02em; }
+.rz-fb-pin-head.is-img .rz-fb-pin-init { visibility: hidden; }
+.rz-fb-pin-img { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; object-position: 50% 10%; }
+/* Label under the ball: who + last play + spot + ownership chip. */
+.rz-fb-tag {
+    position: absolute; z-index: 4;
+    display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+    padding: 3px 8px; border-radius: 99px; font-size: 11px; font-weight: 800; line-height: 1.2;
+    background: color-mix(in srgb, var(--card) 92%, transparent); border: 1px solid var(--border);
+    color: var(--text-muted); box-shadow: 0 6px 14px rgba(2, 6, 23, .3); font-variant-numeric: tabular-nums;
 }
-.rz-fb-ez { position: absolute; top: 0; bottom: 0; width: 8.333%; }
-.rz-fb-ez > span {
-    position: absolute; inset: 0; display: grid; place-items: center;
-    font-size: 10px; font-weight: 900; letter-spacing: .14em;
-    color: var(--rz-text, var(--text)); opacity: .55; writing-mode: vertical-rl;
+.rz-fb-who, .rz-fb-chip { color: var(--text); font-weight: 900; }
+.rz-fb-pen { color: var(--gold); font-weight: 900; max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
+.rz-fb-sync { color: var(--text-muted); font-weight: 800; font-style: italic; }
+.rz-fb-chip + .rz-fb-flag::before, .rz-fb-who + .rz-fb-flag::before,
+.rz-fb-pen + .rz-fb-flag::before, .rz-fb-sync + .rz-fb-flag::before { content: "\00b7"; margin-right: 5px; }
+.rz-fb-own { padding: 1px 6px; border-radius: 99px; font-size: 10px; font-weight: 900; }
+.rz-fb-own.is-mine { background: color-mix(in srgb, var(--win) 16%, transparent); color: var(--win); }
+.rz-fb-own.is-opp { background: color-mix(in srgb, var(--loss) 16%, transparent); color: var(--loss); }
+.rz-fb-penflag { position: absolute; width: 14px; height: 18px; transform: translate(9px, -100%); z-index: 4; }
+.rz-fb-penflag svg { display: block; width: 100%; height: 100%; }
+.rz-fb-inc {
+    position: absolute; transform: translate(-50%, -50%); z-index: 3;
+    padding: 1px 5px; border-radius: 6px; font-size: 9px; font-weight: 900; letter-spacing: .08em;
+    background: color-mix(in srgb, var(--card) 88%, transparent);
+    border: 1px dashed var(--text-muted); color: var(--text-muted);
 }
-/* End-zone label facing, the mock's scheme: both labels are
-   vertical-rl (reading top-to-bottom), and the LEFT label is rotated
-   180deg so it reads bottom-to-top -- the mock's PACKERS reads up,
-   its RAMS reads down. With no side distinction both labels read
-   top-to-bottom and the left one faces the wrong way (Kaedon,
-   2026-11-26). */
-.rz-fb-ez-l > span { transform: rotate(180deg); }
-/* Dark theme: the EZ abbreviation rides on a lifted tint (dark primaries are
-   lightened in the renderer); at the light label's 55% it still washes out,
-   so bump opacity until it reads clearly against its tint. */
-:root[data-theme="dark"] .rz-fb-ez > span { opacity: .92; }
-.rz-fb-seg { position: absolute; top: 50%; transform: translateY(-50%); background: var(--rz-fb-color); border-radius: 99px; z-index: 2; }
-.rz-fb-dot { position: absolute; top: 50%; width: 7px; height: 7px; border-radius: 50%; background: var(--rz-fb-color); transform: translate(-50%, -50%); z-index: 4; }
-/* Pass/run cue (field board only): a pass play's dot goes hollow -- same 7px
-   circle, same team colour, a 2px ring with the field tone knocked out of
-   the centre (an 8% text mix over the card sits between the field's two
-   stripe tones) so the trail does not show through. Runs stay solid. */
-.rz-fb-dot.is-pass { background: color-mix(in srgb, var(--rz-text, var(--text)) 8%, var(--rz-card, var(--card))); border: 2px solid var(--rz-fb-color); box-sizing: border-box; }
-/* Pass depth: a pass leaves the ground. Its segment is drawn as a thin
-   dotted arc of small team-colour dots lifted off the turf in the air
-   layer (endpoints exactly on the throw spot and the play's END
-   spot -- there is no catch point), over a soft blurred shadow
-   ellipse that stays on the plane beneath the flight. Runs keep
-   their flat ground segment (.rz-fb-seg). */
-.rz-fb-arcdot { position: absolute; width: 2.5px; height: 2.5px; border-radius: 50%; background: var(--rz-fb-color); opacity: .9; transform: translate(-50%, -50%); z-index: 3; pointer-events: none; }
-.rz-fb-arcshadow { position: absolute; top: 52%; height: 6px; transform: translateY(-50%); background: rgba(2, 6, 23, .28); filter: blur(3px); border-radius: 50%; z-index: 1; pointer-events: none; }
-.rz-fb-ball { position: absolute; top: 50%; width: 11px; height: 11px; border-radius: 50%; background: var(--rz-fb-color); transform: translate(-50%, -50%); z-index: 5; }
-/* the first-down line is the only yellow on the board */
-.rz-fb-fd { position: absolute; top: 0; bottom: 0; width: 2px; transform: translateX(-50%); background: #eab308; z-index: 2; }
-.rz-fb-flag { position: absolute; top: 5px; transform: translateX(-50%); background: var(--rz-fb-color); color: #fff; font-size: 10px; font-weight: 900; padding: 1.5px 6px; border-radius: 99px; white-space: nowrap; z-index: 7; }
-.rz-fb-chip { position: absolute; bottom: 5px; transform: translateX(-50%); background: var(--rz-fb-color); color: #fff; font-size: 10px; font-weight: 900; padding: 1.5px 6px; border-radius: 99px; white-space: nowrap; z-index: 7; }
-.rz-fb-drive { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 9px; font-size: 11px; font-weight: 800; color: var(--rz-muted, var(--text-muted)); font-variant-numeric: tabular-nums; }
+.rz-fb-to, .rz-fb-td {
+    position: absolute; top: 2%; left: 50%; transform: translateX(-50%); z-index: 6;
+    padding: 3px 10px; border-radius: 99px; font-size: 10px; font-weight: 900; letter-spacing: .1em; white-space: nowrap;
+}
+.rz-fb-to { background: var(--loss); color: #fff; box-shadow: 0 6px 14px color-mix(in srgb, var(--loss) 35%, transparent); }
+.rz-fb-fg {
+    position: absolute; top: 4%; z-index: 6; padding: 3px 9px; border-radius: 99px;
+    font-size: 10px; font-weight: 900; letter-spacing: .1em; white-space: nowrap;
+}
+.rz-fb-fg.is-good { background: var(--gold); color: var(--card); }
+.rz-fb-fg.is-miss { background: var(--loss); color: #fff; }
+.rz-fb-outcome {
+    position: absolute; z-index: 3; padding: 2px 8px; border-radius: 99px;
+    background: var(--card-soft, var(--card)); border: 1px solid var(--border);
+    color: var(--text-muted); font-size: 10px; font-weight: 900; letter-spacing: .08em; white-space: nowrap;
+}
+.rz-fb-outcome.is-td, .rz-fb-outcome.is-fg { color: var(--gold); }
+.rz-fb-outcome.is-int, .rz-fb-outcome.is-fumble, .rz-fb-outcome.is-downs { color: var(--loss); }
+/* Tap targets on the play dots and their popovers. */
+.rz-fb-hit {
+    position: absolute; width: 26px; height: 26px; transform: translate(-50%, -50%); z-index: 4;
+    margin: 0; padding: 0; border: 0; border-radius: 50%; background: transparent; cursor: pointer;
+    pointer-events: auto; -webkit-tap-highlight-color: transparent;
+}
+.rz-fb-hit:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; }
+.rz-fb-hit.is-open::after { content: ""; position: absolute; inset: 5px; border-radius: 50%; border: 1.5px solid var(--text); background: color-mix(in srgb, var(--text) 14%, transparent); }
+.rz-fb-pop {
+    position: absolute; top: -2%; z-index: 7; display: none; flex-direction: column; gap: 5px;
+    width: 80%; max-width: 320px; box-sizing: border-box; padding: 8px 10px; border-radius: 12px; pointer-events: auto;
+    background: var(--row, var(--card)); border: 1px solid var(--border); box-shadow: 0 12px 28px rgba(2, 6, 23, .45);
+}
+.rz-fb-pop.is-open { display: flex; }
+.rz-fb-pop-top { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.rz-fb-pop-av {
+    position: relative; flex: 0 0 auto; width: 22px; height: 22px; border-radius: 50%; overflow: hidden;
+    display: grid; place-items: center; background: var(--accent-soft); color: var(--text); font-size: 8px; font-weight: 900;
+}
+.rz-fb-pop-av img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 10%; }
+.rz-fb-pop-av.is-img > span { visibility: hidden; }
+.rz-fb-pop-meta { flex: 1 1 auto; min-width: 0; font-size: 10px; font-weight: 800; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.rz-fb-pop-text { font-size: 12px; font-weight: 700; line-height: 1.35; color: var(--text); }
+.rz-fb.has-pop .rz-fb-pin, .rz-fb.has-pop .rz-fb-tag { opacity: .4; transition: opacity .2s ease; }
+/* Summary sentence under the board. */
+.rz-fb-drive { margin-top: 4px; text-align: center; font-size: 12px; line-height: 1.5; color: var(--rz-muted, var(--text-muted)); font-variant-numeric: tabular-nums; }
 .rz-fb-drive b { color: var(--rz-text, var(--text)); }
-.rz-fb-live { display: inline-flex; align-items: center; gap: 5px; color: var(--rz-live, #16a34a); font-weight: 900; letter-spacing: .06em; white-space: nowrap; }
-.rz-fb-live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dot-live); flex: 0 0 auto; }
-/* TD celebration pieces: the flash overlay rests invisible; the pill is the
-   board's only TD announcement. */
-.rz-fb-tdflash { position: absolute; top: 0; bottom: 0; width: 8.333%; opacity: 0; z-index: 1; }
-.rz-fb-td { position: absolute; top: 5px; left: 50%; transform: translateX(-50%); background: var(--rz-fb-color); color: #fff; font-size: 10px; font-weight: 900; letter-spacing: .08em; padding: 1.5px 7px; border-radius: 99px; white-space: nowrap; z-index: 6; }
-/* Live-arrival animation. The rz-fb-anim classes are emitted only on the
-   render that carries exactly one new play on a live update (bulk loads,
-   backfills and first renders are always static), and a re-render replaces
-   the board wholesale, so a newer refresh cancels any running animation. */
+.rz-fb-live { display: inline-flex; align-items: center; gap: 5px; margin-right: 6px; color: var(--rz-live, var(--win)); font-size: 10px; font-weight: 900; letter-spacing: .08em; white-space: nowrap; }
+.rz-fb-live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dot-live); flex: 0 0 auto; }
+.rz-fb-lastk { margin-right: 6px; font-size: 10px; font-weight: 900; letter-spacing: .08em; color: var(--text-subtle); }
+
+/* ── Motion: arrivals only (the renderer emits rz-fb-anim once per live
+   single-play arrival, rz-fb-ev-<kind> once per new latest play). ── */
 .rz-fb-anim .rz-fb-ball { animation: rz-fb-ball-slide 1.3s cubic-bezier(.35, 0, .2, 1); }
 @keyframes rz-fb-ball-slide { from { left: var(--rz-fb-ball-from, 50%); } }
-.rz-fb-seg-new { animation-duration: 1.3s; animation-timing-function: cubic-bezier(.35, 0, .2, 1); }
-.rz-fb-seg-new.is-fwd { animation-name: rz-fb-draw-fwd; }
-.rz-fb-seg-new.is-back { animation-name: rz-fb-draw-back; }
-@keyframes rz-fb-draw-fwd { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
-@keyframes rz-fb-draw-back { from { clip-path: inset(0 0 0 100%); } to { clip-path: inset(0 0 0 0); } }
-.rz-fb-anim .rz-fb-dot.is-new { animation: rz-fb-dot-in 1.3s ease-out; }
-.rz-fb-anim .rz-fb-arcdot.is-new { animation: rz-fb-arc-in 1.3s ease-out; }
-@keyframes rz-fb-arc-in { 0%, 45% { opacity: 0; } 100% { opacity: .9; } }
-@keyframes rz-fb-dot-in { 0%, 55% { opacity: 0; transform: translate(-50%, -50%) scale(.2); } 80% { opacity: 1; } 100% { opacity: 1; transform: translate(-50%, -50%) scale(1); } }
-.rz-fb-anim .rz-fb-flag, .rz-fb-anim .rz-fb-chip { animation: rz-fb-settle .4s ease-out 1.05s backwards; }
-.rz-fb-anim .rz-fb-drive { animation: rz-fb-settle .4s ease-out 1.05s backwards; }
+.rz-fb-fly .rz-fb-ball { animation-duration: 1s; animation-timing-function: linear; }
+/* The new stretch of line draws in (pathLength=1), timed to the pin. */
+.rz-fb2-line.is-new, .rz-fb2-glow.is-new { stroke-dasharray: 1; animation: rz-fb-draw 1.3s cubic-bezier(.35, 0, .2, 1) backwards; }
+.rz-fb2-line.is-new.is-fly, .rz-fb2-glow.is-new.is-fly { animation-duration: 1s; animation-timing-function: linear; }
+@keyframes rz-fb-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+.rz-fb-anim .rz-fb-dot.is-new { animation: rz-fb-fade-in .35s ease-out 1.05s backwards; }
+@keyframes rz-fb-fade-in { from { opacity: 0; } }
+/* Pin: glides from the previous spot; a completed pass FLIES (1s linear
+   horizontally while the wrapper rises to the bump's height and falls --
+   ease-out up, ease-in down), a run hops, an incompletion recoils, and
+   every landing squashes. */
+.rz-fb-anim .rz-fb-pin { animation: rz-fb-pin-slide 1.3s cubic-bezier(.35, 0, .2, 1); }
+@keyframes rz-fb-pin-slide { from { left: var(--rz-fb-pin-from, 50%); } }
+.rz-fb-anim .rz-fb-pin.is-fly { animation: rz-fb-pin-slide 1s linear; }
+.rz-fb-pin.is-fly .rz-fb-pin-fly { animation: rz-fb-pin-arc 1s linear; }
+@keyframes rz-fb-pin-arc {
+    0% { transform: translateY(0); animation-timing-function: cubic-bezier(.3, .6, .55, 1); }
+    50% { transform: translateY(var(--rz-fb-lift, -8cqw)); animation-timing-function: cubic-bezier(.45, 0, .7, .4); }
+    100% { transform: translateY(0); }
+}
+.rz-fb-pin.is-run .rz-fb-pin-fly { animation: rz-fb-pin-hop 1.3s ease-in-out; }
+@keyframes rz-fb-pin-hop {
+    0%, 100% { transform: translateY(0); }
+    15% { transform: translateY(-8px); } 30% { transform: translateY(0); }
+    47% { transform: translateY(-5px); } 62% { transform: translateY(0); }
+    78% { transform: translateY(-3px); } 90% { transform: translateY(0); }
+}
+.rz-fb-pin.is-inc .rz-fb-pin-fly { animation: rz-fb-pin-recoil .6s ease-out; }
+@keyframes rz-fb-pin-recoil { 0%, 100% { transform: translateY(0); } 30% { transform: translateY(-6px); } 60% { transform: translateY(1px); } }
+.rz-fb-pin.is-fly .rz-fb-pin-head { animation: rz-fb-pin-land .45s ease-out 1s both; }
+.rz-fb-pin.is-run .rz-fb-pin-head { animation: rz-fb-pin-land .45s ease-out 1.25s both; }
+@keyframes rz-fb-pin-land {
+    0% { transform: translateX(-50%) scale(1, 1); }
+    35% { transform: translateX(-50%) scale(1.14, .84); }
+    70% { transform: translateX(-50%) scale(.96, 1.05); }
+    100% { transform: translateX(-50%) scale(1, 1); }
+}
+/* Label and summary settle in after the landing; the ownership chip pops. */
+.rz-fb-anim .rz-fb-tag, .rz-fb-anim .rz-fb-drive { animation: rz-fb-settle .4s ease-out 1.05s backwards; }
 @keyframes rz-fb-settle { from { opacity: 0; } to { opacity: 1; } }
+.rz-fb-anim .rz-fb-own { animation: rz-fb-pts-pop .5s cubic-bezier(.3, 1.7, .5, 1) 1.2s backwards; }
+@keyframes rz-fb-pts-pop { from { opacity: 0; transform: scale(.3); } }
+.rz-fb-fd-pulse { animation: rz-fb-fd-pulse .9s ease-out 1.3s both; }
+@keyframes rz-fb-fd-pulse { 0%, 100% { stroke-width: 2; } 35% { stroke-width: 5; } }
+/* Touchdown: the end zone flashes and the pill shows (arrival only). */
 .rz-fb-anim-td .rz-fb-tdflash { animation: rz-fb-tdflash 3s ease-out backwards; }
 @keyframes rz-fb-tdflash { 0% { opacity: 0; } 10% { opacity: .75; } 24% { opacity: .22; } 40% { opacity: .55; } 58% { opacity: .15; } 76% { opacity: .32; } 100% { opacity: 0; } }
 .rz-fb-anim-td .rz-fb-td { animation: rz-fb-td-pill 3s ease-out both; }
 @keyframes rz-fb-td-pill { 0% { opacity: 0; visibility: visible; } 8% { opacity: 1; } 82% { opacity: 1; } 100% { opacity: 0; visibility: hidden; } }
 .rz-nfl-score.rz-fb-score-pop { display: inline-block; animation: rz-fb-score-pop .9s ease-out .3s both; }
 @keyframes rz-fb-score-pop { 0% { transform: scale(1); } 30% { transform: scale(1.35); } 60% { transform: scale(1.1); } 100% { transform: scale(1); } }
+/* Event arrivals. */
+.rz-fb2-inc.is-new { animation: rz-fb-fade-in .5s ease-out backwards; }
+.rz-fb-ev-inc .rz-fb-inc { animation: rz-fb-inc-pop .45s cubic-bezier(.3, 1.6, .5, 1) .5s backwards; }
+@keyframes rz-fb-inc-pop { from { opacity: 0; transform: translate(-50%, -50%) scale(.3); } }
+.rz-fb-ev-penalty .rz-fb-penflag { animation: rz-fb-flag-drop .8s cubic-bezier(.3, 1.25, .5, 1) backwards; }
+@keyframes rz-fb-flag-drop {
+    0% { opacity: 0; transform: translate(-22px, -340%) rotate(-260deg); }
+    35% { opacity: 1; }
+    100% { transform: translate(9px, -100%) rotate(0); }
+}
+.rz-fb-ev-penalty .rz-fb-tag { animation: rz-fb-settle .4s ease-out .55s backwards; }
+.rz-fb-ev-int .rz-fb-to { animation: rz-fb-to-in .75s ease-out backwards; }
+@keyframes rz-fb-to-in {
+    0% { opacity: 0; transform: translateX(-50%) scale(.4); }
+    35% { opacity: 1; transform: translateX(-50%) scale(1.12); }
+    50% { transform: translateX(calc(-50% - 5px)) scale(1); }
+    65% { transform: translateX(calc(-50% + 5px)); }
+    80% { transform: translateX(calc(-50% - 2px)); }
+    100% { transform: translateX(-50%); }
+}
+.rz-fb-ev-int .rz-fb-svg { animation: rz-fb-to-flare 1.4s ease-out; }
+@keyframes rz-fb-to-flare { 15% { filter: drop-shadow(0 0 10px color-mix(in srgb, var(--loss) 70%, transparent)); } }
+.rz-fb-ev-int .rz-fb-pin-head { animation: rz-fb-pin-pop .5s cubic-bezier(.3, 1.6, .5, 1) .35s backwards; }
+@keyframes rz-fb-pin-pop { from { transform: translateX(-50%) scale(0); } }
+.rz-fb-ev-sack .rz-fb-pin-fly { animation: rz-fb-pin-shake .5s ease-in-out .9s; }
+@keyframes rz-fb-pin-shake { 20%, 60% { transform: translateX(-3px); } 40%, 80% { transform: translateX(3px); } }
+/* Punt / field goal: the kick draws in, the result tag pops, good posts glow. */
+.rz-fb-ev-punt .rz-fb2-kick, .rz-fb-ev-fg .rz-fb2-kick { stroke-dasharray: 1; animation: rz-fb-draw 1.1s ease-out backwards; }
+.rz-fb-ev-punt .rz-fb-outcome, .rz-fb-ev-fg .rz-fb-outcome { animation: rz-fb-settle .4s ease-out 1s backwards; }
+.rz-fb-ev-fg .rz-fb-fg { animation: rz-fb-pts-pop .5s cubic-bezier(.3, 1.7, .5, 1) 1s backwards; }
+.rz-fb-ev-fg .rz-fb-post { animation: rz-fb-post-glow 1.4s ease-out 1s; }
+@keyframes rz-fb-post-glow { 30% { filter: drop-shadow(0 0 5px var(--gold)); } }
+.rz-fb-pop.is-open { animation: rz-fb-pop-in .18s ease-out; }
+@keyframes rz-fb-pop-in { from { opacity: 0; margin-top: 4px; } }
 /* Reduced motion: no arrival or celebration motion at all; the board is
    always its final state (the TD pill may still show statically). */
 @media (prefers-reduced-motion: reduce) {
-    .rz-fb-anim .rz-fb-ball, .rz-fb-seg-new, .rz-fb-anim .rz-fb-dot.is-new,
-    .rz-fb-anim .rz-fb-arcdot.is-new,
-    .rz-fb-anim .rz-fb-flag, .rz-fb-anim .rz-fb-chip, .rz-fb-anim .rz-fb-drive,
-    .rz-fb-anim-td .rz-fb-tdflash, .rz-fb-anim-td .rz-fb-td,
-    .rz-nfl-score.rz-fb-score-pop { animation: none; }
+    .rz-fb-anim .rz-fb-ball, .rz-fb-anim .rz-fb-pin, .rz-fb2-line.is-new, .rz-fb2-glow.is-new,
+    .rz-fb-anim .rz-fb-dot.is-new, .rz-fb-pin .rz-fb-pin-fly, .rz-fb-pin .rz-fb-pin-head,
+    .rz-fb-anim .rz-fb-tag, .rz-fb-anim .rz-fb-drive, .rz-fb-anim .rz-fb-own, .rz-fb-fd-pulse,
+    .rz-fb-anim-td .rz-fb-tdflash, .rz-fb-anim-td .rz-fb-td, .rz-nfl-score.rz-fb-score-pop,
+    .rz-fb2-inc.is-new, .rz-fb-ev-inc .rz-fb-inc, .rz-fb-ev-penalty .rz-fb-penflag, .rz-fb-ev-penalty .rz-fb-tag,
+    .rz-fb-ev-int .rz-fb-to, .rz-fb-ev-int .rz-fb-svg, .rz-fb-ev-int .rz-fb-pin-head, .rz-fb-ev-sack .rz-fb-pin-fly,
+    .rz-fb-ev-punt .rz-fb2-kick, .rz-fb-ev-fg .rz-fb2-kick, .rz-fb-ev-punt .rz-fb-outcome, .rz-fb-ev-fg .rz-fb-outcome,
+    .rz-fb-ev-fg .rz-fb-fg, .rz-fb-ev-fg .rz-fb-post, .rz-fb-pop.is-open { animation: none; }
+    .rz-fb2-line.is-new, .rz-fb2-glow.is-new, .rz-fb-ev-punt .rz-fb2-kick, .rz-fb-ev-fg .rz-fb2-kick { stroke-dasharray: none; }
 }
 
 .rz-nfl-board--modal { margin: 10px 12px 8px; }
@@ -62395,17 +62445,6 @@ html.theme-transition *, html.theme-transition *::before, html.theme-transition 
    shade, no attack-depth wash and no board heat border: the mock's bands
    and end-zone tints stay clean at every drive depth. */
 .rz-nfl-board { transition: border-color .4s ease; }
-.rz-fb-fd-pulse { animation: rz-fb-fd-pulse .9s ease-out 1.3s both; }
-@keyframes rz-fb-fd-pulse {
-    0%, 100% { box-shadow: 0 0 0 0 rgba(234, 179, 8, 0); }
-    35% { box-shadow: 0 0 0 4px rgba(234, 179, 8, .45); }
-}
-.rz-fb-anim-td .rz-fb-field { animation: rz-fb-tdflare 3s ease-out backwards; }
-@keyframes rz-fb-tdflare {
-    0% { box-shadow: inset 0 0 0 0 transparent; }
-    12% { box-shadow: inset 0 0 34px 6px var(--rz-fb-color); }
-    100% { box-shadow: inset 0 0 0 0 transparent; }
-}
 
 /* Package 3: game state restyles the page. */
 .rz-nfl-board.rz-board-nailbiter, .rz-game-pill.is-nailbiter {
@@ -62571,7 +62610,6 @@ html.theme-transition *, html.theme-transition *::before, html.theme-transition 
     #rz-root.rz-theme-fade, #rz-root.rz-theme-fade * { transition: none !important; }
     .rz-score-flash-team, .rz-changed-flash, .rz-badge-pop, .rz-lead-flip,
     .rz-score-cross, .rz-card-flash, .rz-fb-fd-pulse,
-    .rz-fb-anim-td .rz-fb-field,
     .rz-event.is-live-enter .rz-event-delta-pts,
     .rz-event.rz-td-enter .rz-event-delta-pts { animation: none; }
     .rz-sticky-bar { transition: none; }
