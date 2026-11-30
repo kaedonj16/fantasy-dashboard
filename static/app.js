@@ -35939,12 +35939,6 @@ window._rzInitials = function(name) {
   return (parts[0].charAt(0) + (parts.length > 1 ? parts[parts.length - 1].charAt(0) : '')).toUpperCase();
 };
 
-// Pass-arc height in px for a gain in yards: square-root growth, 8px base,
-// capped at 62px so the flight stays inside the stage above the plane.
-window._rzArcLift = function(gain) {
-  return Math.round(Math.min(62, 8 + 7 * Math.sqrt(Math.max(0, gain || 0))) * 10) / 10;
-};
-
 // Group per-player PBP rows into plays (a play's rows share play_id / seq),
 // in game order. Shared by the drive derivation and the latest-play reader.
 window._rzPlayGroups = function(plays) {
@@ -36020,6 +36014,8 @@ window._rzReadPlay = function(gr, away, home) {
   if (noPlay) kind = pen ? 'penalty' : 'other';
   else if (s.int > 0 || /intercepted/i.test(text)) kind = 'int';
   else if (fumbleLost) kind = 'fumble';
+  else if (/field goal/i.test(text)) kind = 'fg';
+  else if (/\bpunts?\b/i.test(text)) kind = 'punt';
   else if (/sacked/i.test(text)) kind = 'sack';
   else if (s.carries > 0) kind = 'run';
   else if (s.rec > 0 || s.passYds !== 0) kind = 'pass';
@@ -36123,6 +36119,7 @@ window._rzDeriveDrive = function(game, fp, plays) {
       endAbs: window._rzSpotAbs(head.end_yard_line, away, home),
       carries: carries, rushYds: rushYds, passAtt: passAtt, passYds: passYds,
       tdScore: tdScore, sacked: sacked,
+      cmp: g.rows.some(function(r) { return num((r.stat_line || {}).rec) > 0; }),
       // Incompletion: an attempt that moved nothing (no catch, no yards,
       // no sack). Its spot does not change, so the trail has no segment
       // for it; the board draws a faded throw + INC marker instead.
@@ -36200,6 +36197,19 @@ window._rzDeriveDrive = function(game, fp, plays) {
     }),
     // Per-play incompletion flag (see the candidate's inc above).
     incs: run.map(function(p) { return !!p.inc; }),
+    // Each play's seq (tap-a-play popovers) and the drive's rush / pass
+    // totals (the summary sentence under the board).
+    seqs: run.map(function(p) { return p.seq; }),
+    rush: run.reduce(function(o, p) {
+      if (p.carries > 0) { o.n += 1; o.yds += Math.round(p.rushYds); }
+      return o;
+    }, { n: 0, yds: 0 }),
+    pass: run.reduce(function(o, p) {
+      if (!p.sacked && (p.passAtt > 0 || p.passYds !== 0 || p.cmp)) {
+        o.att += 1; if (p.cmp || p.passYds !== 0) o.cmp += 1; o.yds += Math.round(p.passYds);
+      }
+      return o;
+    }, { cmp: 0, att: 0, yds: 0 }),
     firstSeq: run[0].seq, lastSeq: last.seq,
     // The scoreboard is ahead of play-by-play (see the feed-lag note above).
     pending: pending,
@@ -36213,12 +36223,46 @@ window._rzDeriveDrive = function(game, fp, plays) {
   };
 };
 
-// Field board markup (ScoreZone surfaces only, via _rzRenderGameBoard's
-// fieldBoard option): perspective field, drive trail, play dots (pass
-// plays hollow via the pass/run cue), solid ball, spot flag, last-play
-// chip, LIVE DRIVE summary.
+// Field board markup, v2 (2026-11-30; ScoreZone surfaces only, via
+// _rzRenderGameBoard's fieldBoard option). The field is one SVG in a fixed
+// 358 x 180 viewBox: a flat, wide trapezoid with rounded corners and a soft
+// shadow, end zones washed in team colour, gold posts, the accent line of
+// scrimmage and the gold first-down line, and the drive as ONE continuous
+// line (runs flat, passes as low bumps) fading in from the drive's first
+// snap to the ball. Everything with text, and the ball and pin, is HTML in
+// an overlay positioned in % of the same box, so it never scales or
+// foreshortens. Colours that are not a team's come from the site tokens.
+//   drive  -- the current drive (_rzDeriveDrive) or null
+//   extra  -- { latest, meta, groups, ended, key } from _rzRenderGameBoard:
+//             latest play, ScoreZone's roster resolver, all play groups
+//             (popovers), the finished drive when there is no current one
+//             (_rzLastDriveEnd), and the board's key for tap state.
+window._rzFbGeom = { W: 358, H: 180, FY: 44, NY: 150, FX0: 30, FX1: 328, NX0: 2, NX1: 356, MY: 97,
+  FIELD: 'M38 44 L320 44 Q328 44 330 51.7 L354 142.3 Q356 150 348 150 L10 150 Q2 150 4 142.3 L28 51.7 Q30 44 38 44 Z',
+  POST: 'M22 18 V36 L15 39.5 M15 39.5 C15 43.5 13.4 46.5 13.4 51 M15 39.5 L8 43 V21' };
+
+// Low bump for a completed pass in the v2 line, by gain (viewBox px).
+window._rzBumpLift = function(gain) {
+  return Math.round(Math.min(34, 6 + 3 * Math.sqrt(Math.max(0, gain || 0))) * 10) / 10;
+};
+
+// Booth text cleaned for one line: formation prefix and tackle credits off.
+window._rzCleanPlayText = function(t) {
+  return String(t || '').replace(/^\s*\([^)]*\)\s*/, '').replace(/\s*\([^)]*\)\s*\.?\s*$/, '').replace(/\s+/g, ' ').trim();
+};
+
+// "SF from own 20" / "SF from SEA 45" / "SF from midfield".
+window._rzDriveFrom = function(team, startAbs, side, away, home) {
+  var lab = window._rzSpotLabel(startAbs, away, home);
+  if (lab === '50') return team + ' from midfield';
+  if (lab.indexOf(team + ' ') === 0) return team + ' from own ' + lab.slice(team.length + 1);
+  return team + ' from ' + lab;
+};
+
 window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
   var esc = function(v) { var d = document.createElement('div'); d.textContent = String(v == null ? '' : v); return d.innerHTML; };
+  extra = extra || {};
+  var G = window._rzFbGeom;
   var away = window._rzNormalizeTeam(game.away), home = window._rzNormalizeTeam(game.home);
   var poss = fp.side === 'away' ? away : home;
   colors = colors || {};
@@ -36228,14 +36272,11 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
     if (h.length !== 6) return 255;
     return 0.299 * parseInt(h.slice(0, 2), 16) + 0.587 * parseInt(h.slice(2, 4), 16) + 0.114 * parseInt(h.slice(4, 6), 16);
   };
-  // Light end-zone tints of each team's colour (darker colours get less alpha
-  // so both ends read at the same weight).
   var dark = false;
   try { dark = document.documentElement.getAttribute('data-theme') === 'dark'; } catch (e) {}
-  // Dark theme: a dark primary tinted raw vanishes on the dark field (GB's
-  // #203731, CHI navy, LV black), so lift the colour's HSL lightness to a
-  // floor -- hue and saturation untouched, still recognisably the team's
-  // colour -- and tint from the lifted colour at the light-colour alpha.
+  // Dark theme: a dark primary would vanish on the dark field, so the
+  // possession colour (team pin, TD flash) is lifted to an HSL lightness
+  // floor -- hue and saturation untouched.
   var lift = function(hex) {
     var h = String(hex).replace('#', '');
     if (h.length !== 6) return hex;
@@ -36264,15 +36305,11 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
     var to = function(v) { var n2 = Math.round((v + m) * 255).toString(16); return n2.length === 1 ? '0' + n2 : n2; };
     return '#' + to(rr) + to(gg) + to(bb);
   };
-
-  // End zones (2026-11-29 mock): each team's PRIMARY colour, solid, in
-  // both themes, with a white goal line and white lettering (CSS). This
-  // replaces the 2026-11-26 tinted end zones (alpha tints in light mode,
-  // an HSL darkening formula plus a GB literal in dark mode).
-  // Field base tone from the SITE tokens (2026-11-30): the same mix the
-  // field's CSS bands use -- the accent into the card, 9% in dark mode
-  // (5% in light, where the accent is the site navy) -- read from the
-  // live theme so the end-zone wash follows the site palette.
+  var tcEff = dark ? lift(tc) : tc;
+  var teamEff = function(t) { var c = colors[t] || '#334155'; return dark ? lift(c) : c; };
+  // Field base tone from the SITE tokens: the accent into the card, 9% in
+  // dark mode, 5% in light (where the accent is the site navy) -- the same
+  // mix as the turf in CSS, read live so the end-zone wash follows it.
   var fieldBase = (function() {
     var hex = function(v, fb) {
       var m = String(v || '').trim().match(/^#([0-9a-f]{6})$/i);
@@ -36286,307 +36323,468 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
     var t = dark ? 0.09 : 0.05;
     return [0, 1, 2].map(function(i) { return Math.round(acc[i] * t + card[i] * (1 - t)); });
   })();
+  // End zones: the team's primary washed into the field base (60% dark,
+  // 55% light) so loud primaries (PIT gold, CIN orange) sit back.
   var ezColor = function(team) {
-    // Wash (2026-11-29): the raw primary read too loud on bright teams
-    // (PIT gold, CIN orange), so each end zone is the team colour mixed
-    // into the field's own base tone -- still clearly the team's, but it
-    // sits back with the turf instead of shouting over the board.
     var h = String(colors[team] || '#334155').replace('#', '');
-    var base = fieldBase;
     var amt = dark ? 0.6 : 0.55;
     if (h.length !== 6) return '#' + h;
     var out = '#';
     for (var ci = 0; ci < 3; ci++) {
-      var v = Math.round(parseInt(h.slice(ci * 2, ci * 2 + 2), 16) * amt + base[ci] * (1 - amt));
+      var v = Math.round(parseInt(h.slice(ci * 2, ci * 2 + 2), 16) * amt + fieldBase[ci] * (1 - amt));
       out += (v < 16 ? '0' : '') + v.toString(16);
     }
     return out;
   };
-  var ezInk = function(team) { return lum(ezColor(team)) >= 150 ? ' style="color:#122d4b"' : ''; };
-  // Dark theme: the possession story (trail, ball, flag) runs on the
-  // lifted colour too -- a raw dark primary is invisible on the dark field.
-  // No possession shade washes the field: the mock's bands stay clean.
-  var tcEff = dark ? lift(tc) : tc;
-  var xOf = function(a) { return Math.round((8.3333 + a * 0.83333) * 100) / 100; };
-  var ballX = xOf(fp.spot);
-  var trail = '';
-  var air = '';
-  var lastLift = 0;
-  // Trail growth animates only when the drive itself grew; an event-only
-  // arrival (penalty, turnover) must not replay the last segment.
-  var grow = !!(fbAnim && fbAnim.type !== 'event');
-  if (drive) {
-    var pts = [drive.startAbs].concat(drive.points);
-    var n = pts.length - 1;
-    for (var k = 0; k < n; k++) {
-      var x1 = xOf(pts[k]), x2 = xOf(pts[k + 1]);
-      if (x1 === x2) continue;
-      var t = n === 1 ? 1 : k / (n - 1);
-      var lo = Math.min(x1, x2), hi = Math.max(x1, x2);
-      var L = Math.max(7.833, lo - (k === 0 ? 0 : 0.5));
-      var W = Math.min(92.167, hi + 0.5) - L;
-      if (drive.kinds && drive.kinds[k] === 'pass') {
-        // Pass depth: the segment lifts off the plane as a dotted arc
-        // from the throw spot to the play's END spot (no catch point is
-        // marked), over a soft shadow on the turf. The shadow stays in
-        // the plane; the flight itself is collected into `air` and
-        // drawn in the stage-space air layer above the plane (see
-        // .rz-fb-air), because dots drawn inside the plane are
-        // foreshortened by its rotateX into flat ellipses lying on the
-        // turf (Kaedon, 2026-11-26). The mock's flight math: a
-        // quadratic arc in screen space between the projected ground
-        // spots, lift min(20 + gain * 1.2, 54) true px. A ground spot
-        // at the plane's centre height projects to its layout position
-        // (perspective scale 1.0 there), and the air layer is the
-        // plane's own layout box untransformed, so the same % x holds
-        // and the ground line is the layer's 50% height: each dot is
-        // left in plane % and top in calc(50% - lift px), round at
-        // any width, endpoints on the throw / end spots.
-        var span = Math.abs(x2 - x1);
-        // Height grows with the square root of the gain (2026-11-29), so
-        // a 15-yard throw and a 60-yard bomb read differently instead of
-        // both pinning at the old linear formula's 54px cap.
-        var arcLift = window._rzArcLift(Math.abs(pts[k + 1] - pts[k]));
-        var nDots = Math.max(6, Math.min(24, Math.round(span / 1.05)));
-        var arcNew = (grow && k === n - 1) ? ' is-new' : '';
-        if (k === n - 1) lastLift = arcLift;
-        trail += '<span class="rz-fb-arcshadow" style="left:' + ((lo + hi) / 2 - span * 0.35) + '%;width:' + (span * 0.7) + '%"></span>';
-        for (var di = 1; di < nDots; di++) {
-          var fr = di / nDots;
-          var ax = x1 + (x2 - x1) * fr;
-          var ay = (arcLift * 4 * fr * (1 - fr)).toFixed(1);
-          // On a live arrival each dot lights up as the ball (the pin)
-          // passes it, so the trace draws in behind the flight.
-          air += '<span class="rz-fb-arcdot' + arcNew + '" style="left:' + ax.toFixed(2) + '%;top:calc(50% - ' + ay + 'px)'
-            + (arcNew ? ';animation-delay:' + (fr * 0.95).toFixed(2) + 's' : '') + '"></span>';
-        }
-        continue;
-      }
-      var segCls = 'rz-fb-seg';
-      if (grow && k === n - 1) segCls += ' rz-fb-seg-new ' + (x2 > x1 ? 'is-fwd' : 'is-back');
-      trail += '<span class="' + segCls + '" style="left:' + L + '%;width:' + W + '%;height:'
-        + (3 + 2 * t * t).toFixed(1) + 'px;opacity:' + (0.4 + 0.6 * t).toFixed(2) + '"></span>';
-    }
-    drive.points.forEach(function(p, i) {
-      var pass = drive.kinds && drive.kinds[i] === 'pass';
-      var isNew = grow && i === drive.points.length - 1;
-      trail += '<span class="rz-fb-dot' + (pass ? ' is-pass' : '') + (isNew ? ' is-new' : '')
-        + '" style="left:' + xOf(p) + '%"></span>';
-    });
-  }
-  var fd = (fp.ltg != null) ? '<span class="rz-fb-fd' + ((fbAnim && fbAnim.fd) ? ' rz-fb-fd-pulse' : '') + '" style="left:' + xOf(fp.ltg) + '%"></span>' : '';
-  var pillInk = lum(tcEff) >= 66 ? ';color:#122d4b' : '';
-  // Spot marker (2026-11-29, Sleeper / ESPN inspired). Everything that
-  // carries text lives in the flat mark layer (.rz-fb-mark, stage space
-  // like the air layer) so the plane's rotateX never squashes it: the pin
-  // standing on the ball, one label under it, and the penalty / turnover
-  // / incompletion markers. On the plane itself the ball gets a line of
-  // scrimmage (ESPN's blue line) beside the yellow first-down line, and
-  // yard numbers are painted on the turf.
-  //
-  // The pin shows WHO the latest play was about (extra.latest, read by
-  // _rzReadPlay): the ball carrier, the receiver on a catch, the QB on an
-  // incompletion or sack -- as a headshot, falling back to initials when
-  // there is no photo or it fails to load. Turnovers, penalties and plays
-  // the reader cannot attribute keep the team pin. extra.meta(row), when
-  // the page supplies it (ScoreZone), resolves the canonical player and
-  // whether he is the viewer's starter ('mine') or the opponent's
-  // ('opp'): the ring takes green / red, and a points badge shows what
-  // that play was worth in fantasy.
-  extra = extra || {};
+  var ezInk = function(team) { return lum(ezColor(team)) >= 150 ? '#122d4b' : '#ffffff'; };
+
+  // ── Geometry (viewBox units; u = 0..120 incl. end zones; t = 0 far .. 1 near)
+  var r1 = function(v) { return Math.round(v * 10) / 10; };
+  var P = function(u, t) {
+    var fx = G.FX0 + u / 120 * (G.FX1 - G.FX0), nx = G.NX0 + u / 120 * (G.NX1 - G.NX0);
+    return [r1(fx + (nx - fx) * t), r1(G.FY + (G.NY - G.FY) * t)];
+  };
+  var X = function(a) { return P(Math.min(Math.max(a, -10), 110) + 10, 0.5)[0]; };
+  var pX = function(x) { return Math.round(x / G.W * 10000) / 100; };
+  var pY = function(y) { return Math.round(y / G.H * 10000) / 100; };
+  var cqw = function(px) { return Math.round(px / G.W * 10000) / 100; };
+  var clampN = function(v, lo, hi) { return Math.min(Math.max(v, lo), hi); };
+  // Edge-aware anchor for labels: the box is pinned at x and shifted left
+  // by x's own share of the width, so it sits right of the ball near the
+  // left goal line, centred at midfield, left of it near the right one --
+  // always on the field, never hanging off the card.
+  var anchor = function(x) { var p = pX(x); return 'left:' + p + '%;transform:translateX(-' + clampN(p, 8, 92) + '%)'; };
+  var quad = function(u0, u1) {
+    var a = P(u0, 0), b = P(u1, 0), c = P(u1, 1), d = P(u0, 1);
+    return a.join(',') + ' ' + b.join(',') + ' ' + c.join(',') + ' ' + d.join(',');
+  };
+  var lineAt = function(u, cls) {
+    var a = P(u, 0), b = P(u, 1);
+    return '<line class="' + cls + '" x1="' + a[0] + '" y1="' + a[1] + '" x2="' + b[0] + '" y2="' + b[1] + '"/>';
+  };
+  // An end-zone polygon runs past the clip along its goal line, so the
+  // clip's rounded corners finish it.
+  var ezPoly = function(left) {
+    var g0 = P(left ? 10 : 110, 0), g1 = P(left ? 10 : 110, 1);
+    var k = (g1[0] - g0[0]) / (g1[1] - g0[1]);
+    var xTop = r1(g0[0] + (40 - g0[1]) * k), xBot = r1(g0[0] + (160 - g0[1]) * k);
+    return left ? ('-20,40 ' + xTop + ',40 ' + xBot + ',160 -20,160')
+      : (xTop + ',40 380,40 380,160 ' + xBot + ',160');
+  };
+  window._rzFbUid = (window._rzFbUid || 0) + 1;
+  var uid = 'rzfb' + window._rzFbUid;
+  var dir = fp.side === 'away' ? 1 : -1;
   var latest = extra.latest || null;
   var latestCurrent = !!(latest && (!drive || latest.seq >= drive.lastSeq));
   var latestOwn = !!(latestCurrent && latest.offense === poss && !latest.turnover);
   // Feed lag: the ball has moved past the drive's last confirmed play.
   // Until play-by-play catches up, no player is credited (team pin), the
   // label says the play is updating, and a dashed stretch joins the last
-  // confirmed spot to the ball. A later penalty (latest.seq past the
-  // drive) is not lag: it explains the move itself.
+  // confirmed spot to the ball. A later penalty is not lag.
   var lagging = !!(drive && drive.pending && (!latest || latest.seq === drive.lastSeq));
-  var dir = fp.side === 'away' ? 1 : -1;
-  var clampX = function(x, lo, hi) { return Math.min(Math.max(x, lo), hi); };
-  var tagX = clampX(ballX, 14, 86);
-  var pinInk = pillInk ? ' style="' + pillInk.slice(1) + '"' : '';
-  var flag = '<span class="rz-fb-flag">' + esc(fp.label) + '</span>';
-  var chip = (drive && drive.chip)
-    ? '<span class="rz-fb-chip">' + esc(drive.chip) + '</span>' : '';
-  var los = '<span class="rz-fb-los" style="left:' + ballX + '%"></span>';
-  var who = null;
-  if (latestOwn && latest.actor && !lagging) {
-    var meta = {};
-    if (typeof extra.meta === 'function') { try { meta = extra.meta(latest.actor.row) || {}; } catch (e) { meta = {}; } }
-    var whoName = String(meta.name || latest.actor.name || '');
-    who = {
-      pid: String(meta.pid || latest.actor.pid || ''), name: whoName,
-      short: window._rzShortName(whoName), pos: String(meta.pos || ''),
-      own: meta.own === 'mine' || meta.own === 'opp' ? meta.own : '',
-      pts: (typeof meta.pts === 'number' && isFinite(meta.pts)) ? meta.pts : null,
-      team: latest.actor.team || poss
-    };
+  var reduced = false;
+  try { reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) {}
+  var ballX = X(fp.spot);
+  var grow = !!(fbAnim && fbAnim.type !== 'event');
+  var groupsBySeq = {};
+  (extra.groups || []).forEach(function(gr) { groupsBySeq[gr.seq] = gr; });
+  var meta = function(row) {
+    if (typeof extra.meta !== 'function' || !row) return {};
+    try { return extra.meta(row) || {}; } catch (e) { return {}; }
+  };
+  var ownChip = function(m) {
+    if (!(m.own === 'mine' || m.own === 'opp') || typeof m.pts !== 'number' || !isFinite(m.pts) || Math.abs(m.pts) < 0.05) return '';
+    return '<span class="rz-fb-own is-' + m.own + '">' + (m.pts > 0 ? '+' : '−') + Math.abs(m.pts).toFixed(1)
+      + (m.own === 'mine' ? ' YOU' : ' OPP') + '</span>';
+  };
+  var headshot = function(pid, pos) {
+    return (pid && typeof window.brPlayerThumbUrl === 'function') ? window.brPlayerThumbUrl({ id: pid, position: pos }) : '';
+  };
+
+  // ── The current drive: one continuous line --------------------------------
+  var segs = [], dotsSvg = '', lastLift = 0, lastKind = null, lastInc = false;
+  if (drive) {
+    var pts = [drive.startAbs].concat(drive.points);
+    var n = pts.length - 1;
+    for (var k = 0; k < n; k++) {
+      var x1 = X(pts[k]), x2 = X(pts[k + 1]);
+      var isPass = drive.kinds && drive.kinds[k] === 'pass' && !(drive.incs && drive.incs[k]);
+      var lf = isPass ? window._rzBumpLift(Math.abs(pts[k + 1] - pts[k])) : 0;
+      var d = (lf > 0 && x1 !== x2)
+        ? 'M' + x1 + ' ' + G.MY + ' Q' + r1((x1 + x2) / 2) + ' ' + r1(G.MY - 2 * lf) + ' ' + x2 + ' ' + G.MY
+        : 'M' + x1 + ' ' + G.MY + ' L' + x2 + ' ' + G.MY;
+      segs.push({ d: d, x1: x1, x2: x2, lift: lf, seq: drive.seqs ? drive.seqs[k] : null });
+    }
+    lastLift = segs.length ? segs[segs.length - 1].lift : 0;
+    lastKind = drive.kinds ? drive.kinds[drive.kinds.length - 1] : null;
+    lastInc = !!(drive.incs && drive.incs[drive.incs.length - 1]);
+    dotsSvg += '<circle class="rz-fb2-start" cx="' + X(drive.startAbs) + '" cy="' + G.MY + '" r="3.5"/>';
+    drive.points.forEach(function(p, i) {
+      var pass = drive.kinds && drive.kinds[i] === 'pass';
+      var isNew = grow && i === drive.points.length - 1;
+      var t = drive.points.length === 1 ? 1 : i / (drive.points.length - 1);
+      dotsSvg += '<circle class="rz-fb-dot' + (pass ? ' is-pass' : '') + (isNew ? ' is-new' : '') + '" cx="' + X(p) + '" cy="' + G.MY
+        + '" r="2.2" style="opacity:' + (0.45 + 0.55 * t).toFixed(2) + '"/>';
+    });
   }
-  var lastKind = (drive && drive.kinds) ? drive.kinds[drive.kinds.length - 1] : null;
-  var lastInc = !!(drive && drive.incs && drive.incs[drive.incs.length - 1]);
-  // Pin motion on a live arrival: a completed pass flies the pin along
-  // the arc (left glides while an inner wrapper rises and falls by the
-  // arc's own lift), a run hops it along the ground, an incompletion
-  // only bobs in place -- the ball never moved.
   var flight = '';
   if (fbAnim && fbAnim.type !== 'event') {
     flight = lastInc ? 'inc' : ((lastKind === 'pass' && lastLift > 0) ? 'fly' : 'run');
   }
-  // The pin head stays clear of the goal posts (plane edge + stage
-  // margin): its centre is clamped to 10-90% while the ball and the
-  // tail's target stay true.
-  var headX = clampX(ballX, 10, 90);
-  var fromX = (fbAnim && fbAnim.fromAbs != null) ? clampX(xOf(fbAnim.fromAbs), 10, 90) : null;
-  var ring = who && who.own === 'mine' ? 'var(--win)' : (who && who.own === 'opp' ? 'var(--loss)' : tcEff);
-  var pinStyle = 'left:' + headX + '%;--rz-fb-ring:' + ring
-    + (fromX != null ? ';--rz-fb-pin-from:' + fromX + '%' : '')
-    + (flight === 'fly' ? ';--rz-fb-lift:-' + lastLift + 'px' : '');
+  var gx1 = drive ? X(drive.startAbs) : ballX, gx2 = ballX === gx1 ? ballX + 1 : ballX;
+  var driveSvg = '';
+  if (segs.length) {
+    var oldD = segs.slice(0, grow ? segs.length - 1 : segs.length).map(function(s) { return s.d; }).join(' ');
+    var newD = grow ? segs[segs.length - 1].d : '';
+    if (oldD) {
+      driveSvg += '<path class="rz-fb2-glow" d="' + oldD + '" filter="url(#' + uid + '-gl)"/>'
+        + '<path class="rz-fb2-line" d="' + oldD + '" stroke="url(#' + uid + '-dr)"/>';
+    }
+    if (newD) {
+      driveSvg += '<path class="rz-fb2-glow is-new is-' + flight + '" pathLength="1" d="' + newD + '" filter="url(#' + uid + '-gl)"/>'
+        + '<path class="rz-fb2-line is-new is-' + flight + '" pathLength="1" d="' + newD + '" stroke="url(#' + uid + '-dr)"/>';
+    }
+  }
+  if (lagging) {
+    var lastX = X(drive.points[drive.points.length - 1]);
+    driveSvg += '<path class="rz-fb-pend" d="M' + lastX + ' ' + G.MY + ' L' + ballX + ' ' + G.MY + '"/>';
+  }
+
+  // ── Finished drive (no current drive): faded, with its outcome ------------
+  var ended = (!drive && extra.ended) ? extra.ended : null;
+  var endSvg = '', endHtml = '';
+  if (ended) {
+    var ep = [ended.startAbs].concat(ended.points), ed = '';
+    for (var ek = 0; ek < ep.length - 1; ek++) {
+      var ex1 = X(ep[ek]), ex2 = X(ep[ek + 1]);
+      var ePass = ended.kinds && ended.kinds[ek] === 'pass' && !(ended.incs && ended.incs[ek]);
+      var elf = ePass ? window._rzBumpLift(Math.abs(ep[ek + 1] - ep[ek])) : 0;
+      ed += (elf > 0 && ex1 !== ex2)
+        ? 'M' + ex1 + ' ' + G.MY + ' Q' + r1((ex1 + ex2) / 2) + ' ' + r1(G.MY - 2 * elf) + ' ' + ex2 + ' ' + G.MY + ' '
+        : 'M' + ex1 + ' ' + G.MY + ' L' + ex2 + ' ' + G.MY + ' ';
+    }
+    var endX = X(ep[ep.length - 1]);
+    endSvg += '<path class="rz-fb2-line is-done" d="' + ed.trim() + '"/>'
+      + '<circle class="rz-fb2-start is-done" cx="' + X(ended.startAbs) + '" cy="' + G.MY + '" r="3"/>'
+      + '<circle class="rz-fb2-enddot" cx="' + endX + '" cy="' + G.MY + '" r="2.6"/>';
+    var o = ended.outcome || null;
+    if (o && o.type === 'punt' && o.fromAbs != null) {
+      var px1 = X(o.fromAbs), px2 = X(o.toAbs != null ? o.toAbs : fp.spot);
+      endSvg += '<path class="rz-fb2-kick is-punt" pathLength="1" d="M' + px1 + ' ' + G.MY + ' Q' + r1((px1 + px2) / 2) + ' 13 ' + px2 + ' ' + G.MY + '"/>';
+    }
+    if (o && o.type === 'fg' && o.holdAbs != null) {
+      var hx = X(o.holdAbs), right = ended.side === 'away';
+      var tx = right ? 343.5 : 14.5, ty = o.good ? 64 : 58;
+      if (!o.good) tx = right ? tx + 6 : tx - 6;
+      endSvg += '<path class="rz-fb2-kick is-fg' + (o.good ? ' is-good' : ' is-miss') + '" pathLength="1" d="M' + hx + ' ' + G.MY + ' Q' + r1((hx + tx) / 2 + (right ? 10 : -10)) + ' -18 ' + tx + ' ' + ty + '"/>'
+        + '<circle class="rz-fb2-hold" cx="' + hx + '" cy="' + G.MY + '" r="2.6"/>';
+      endHtml += '<span class="rz-fb-fg' + (o.good ? ' is-good' : ' is-miss') + '" style="' + (right ? 'right:6%' : 'left:6%') + '">'
+        + (o.good ? 'GOOD' : 'NO GOOD') + (o.dist ? ' · ' + o.dist + ' YDS' : '') + '</span>';
+    }
+    // Outcome chip above the drive's last spot (the label under the ball
+    // owns the space below). A field goal's GOOD / NO GOOD tag says it.
+    // A turnover that is still the latest play already has its callout.
+    var toLive = !!(latest && latest.turnover && (o && (o.type === 'int' || o.type === 'fumble')));
+    if (o && o.label && o.type !== 'fg' && !toLive) {
+      endHtml += '<span class="rz-fb-outcome is-' + o.type + '" style="' + anchor(endX) + ';top:calc(' + pY(G.MY) + '% - 26px)">'
+        + esc(o.label) + '</span>';
+    }
+  }
+
+  // ── Field lines ----------------------------------------------------------
+  var fdSvg = (fp.ltg != null) ? lineAt(fp.ltg + 10, 'rz-fb-fd' + ((fbAnim && fbAnim.fd) ? ' rz-fb-fd-pulse' : '')) : '';
+  var losSvg = lineAt(fp.spot + 10, 'rz-fb-los');
+
+  // ── Incompletion: faded throw from the line of scrimmage, INC marker ----
+  var incSvg = '', incHtml = '';
+  if (lastInc && latestOwn && !lagging && latest.kind === 'inc' && latest.seq === drive.lastSeq) {
+    var landAbs = clampN(fp.spot + dir * latest.incDepth, 4, 96);
+    var lx = X(landAbs), il = window._rzBumpLift(latest.incDepth) + 6;
+    incSvg = '<path class="rz-fb2-inc' + (flight === 'inc' ? ' is-new' : '') + '" pathLength="1" d="M' + ballX + ' ' + G.MY + ' Q' + r1((ballX + lx) / 2) + ' '
+      + r1(G.MY - 2 * il) + ' ' + lx + ' ' + G.MY + '"/>';
+    incHtml = '<span class="rz-fb-inc" style="left:' + pX(lx) + '%;top:' + pY(G.MY) + '%">INC</span>';
+  }
+
+  // ── Pin: who the latest play was about ---------------------------------
+  var who = null;
+  if (latestOwn && latest.actor && !lagging) {
+    var m = meta(latest.actor.row);
+    var whoName = String(m.name || latest.actor.name || '');
+    who = { pid: String(m.pid || latest.actor.pid || ''), name: whoName, short: window._rzShortName(whoName),
+      pos: String(m.pos || ''), meta: m, team: latest.actor.team || poss };
+  }
+  var pillInk = lum(tcEff) >= 66 ? '#122d4b' : '#ffffff';
+  var headX = clampN(ballX, 22, 336);
+  var fromHead = (fbAnim && fbAnim.fromAbs != null) ? clampN(X(fbAnim.fromAbs), 22, 336) : null;
+  var pinStyle = 'left:' + pX(headX) + '%;top:' + pY(G.MY) + '%'
+    + (fromHead != null ? ';--rz-fb-pin-from:' + pX(fromHead) + '%' : '')
+    + (flight === 'fly' ? ';--rz-fb-lift:-' + cqw(lastLift) + 'cqw' : '');
   var pinHead;
   if (who) {
-    var src = (who.pid && typeof window.brPlayerThumbUrl === 'function')
-      ? window.brPlayerThumbUrl({ id: who.pid, position: who.pos }) : '';
+    var src = headshot(who.pid, who.pos);
     pinHead = '<span class="rz-fb-pin-head is-player' + (src ? '' : ' is-noimg') + '">'
       + '<span class="rz-fb-pin-init">' + esc(window._rzInitials(who.name) || who.team) + '</span>'
       + (src ? '<img class="rz-fb-pin-img" src="' + esc(src) + '" alt="" decoding="async"'
+        + ' onload="this.parentNode.classList.add(\'is-img\')"'
         + ' onerror="this.parentNode.classList.add(\'is-noimg\');this.parentNode.removeChild(this)">' : '')
-      + '</span><span class="rz-fb-pin-team" style="background:' + (colors[who.team] || tcEff) + '">' + esc(who.team) + '</span>';
-    if (who.own && who.pts != null && Math.abs(who.pts) >= 0.05) {
-      pinHead += '<span class="rz-fb-pin-pts is-' + who.own + '">' + (who.pts > 0 ? '+' : '−') + Math.abs(who.pts).toFixed(1) + '</span>';
-    }
+      + '</span>';
   } else {
-    pinHead = '<span class="rz-fb-pin-head"' + pinInk + '>' + esc(poss) + '</span>';
+    pinHead = '<span class="rz-fb-pin-head" style="background:' + tcEff + ';color:' + pillInk + '">' + esc(poss) + '</span>';
   }
-  var pin = '<span class="rz-fb-pin' + (flight ? ' is-' + flight : '') + (who ? ' is-player' : '')
-    + (who && who.own ? ' is-own-' + who.own : '') + '" style="' + pinStyle + '">'
+  var pin = '<span class="rz-fb-pin' + (flight ? ' is-' + flight : '') + (who ? ' is-player' : '') + '" style="' + pinStyle + '">'
     + '<span class="rz-fb-pin-fly">' + pinHead + '</span></span>';
-  // Label under the ball: who + last play + spot; a penalty that is the
-  // latest play reads as the foul instead (its chip would be stale).
+  var ball = '<span class="rz-fb-ball" style="left:' + pX(ballX) + '%;top:' + pY(G.MY) + '%'
+    + ((fbAnim && fbAnim.fromAbs != null) ? ';--rz-fb-ball-from:' + pX(X(fbAnim.fromAbs)) + '%' : '') + '"></span>';
+
+  // ── Label under the ball -------------------------------------------------
+  var flag = '<span class="rz-fb-flag">' + esc(fp.label) + '</span>';
+  var chip = (drive && drive.chip && !lagging) ? '<span class="rz-fb-chip">' + esc(drive.chip) + '</span>' : '';
   var penHtml = '', tagInner;
   if (latestCurrent && latest.kind === 'penalty' && latest.penalty) {
     tagInner = '<span class="rz-fb-pen">' + esc(latest.penalty.foul)
       + (latest.penalty.yards != null ? ', ' + latest.penalty.yards + ' yds' : '') + '</span>' + flag;
-    // The flag on the turf beside the ball, ESPN's penalty marker.
-    penHtml = '<span class="rz-fb-penflag" style="left:' + clampX(ballX, 6, 94) + '%">'
+    penHtml = '<span class="rz-fb-penflag" style="left:' + pX(clampN(ballX, 20, 338)) + '%;top:' + pY(G.MY) + '%">'
       + '<svg viewBox="0 0 16 20" aria-hidden="true"><path d="M3 2v17" style="stroke:var(--text-subtle)" stroke-width="1.8" stroke-linecap="round"/>'
       + '<path d="M3.6 2.5h10l-2.4 3.6 2.4 3.6h-10z" style="fill:var(--gold)"/></svg></span>';
   } else if (lagging) {
     tagInner = '<span class="rz-fb-sync">Updating play</span>' + flag;
+  } else if (ended && !latestOwn) {
+    tagInner = '<span class="rz-fb-who">' + esc(poss) + ' ball</span>' + flag;
   } else {
-    tagInner = ((who && who.short) ? '<span class="rz-fb-who">' + esc(who.short) + '</span>' : '') + chip + flag;
+    tagInner = ((who && who.short) ? '<span class="rz-fb-who">' + esc(who.short) + '</span>' : '') + chip + flag
+      + (who ? ownChip(who.meta) : '');
   }
-  if (lagging) {
-    var lastX = xOf(drive.points[drive.points.length - 1]);
-    var pl = Math.min(lastX, ballX), pw = Math.abs(ballX - lastX);
-    if (pw > 0.3) los += '<span class="rz-fb-pend" style="left:' + pl + '%;width:' + pw + '%"></span>';
-  }
-  // Incompletion: the throw still shows -- a faded arc from the line of
-  // scrimmage to where the ball fell (depth from the play text: deep /
-  // short / default), ending on an INC marker. Latest play only.
-  var incMark = '';
-  if (lastInc && latestOwn && !lagging && latest.kind === 'inc' && latest.seq === drive.lastSeq) {
-    var landAbs = Math.min(Math.max(fp.spot + dir * latest.incDepth, 4), 96);
-    var lx = xOf(landAbs), incLift = window._rzArcLift(latest.incDepth);
-    var incDots = Math.max(5, Math.min(14, Math.round(Math.abs(lx - ballX) / 1.2)));
-    var incNew = flight === 'inc';
-    for (var ii = 1; ii < incDots; ii++) {
-      var ifr = ii / incDots;
-      air += '<span class="rz-fb-arcdot is-inc' + (incNew ? ' is-new' : '') + '" style="left:' + (ballX + (lx - ballX) * ifr).toFixed(2)
-        + '%;top:calc(50% - ' + (incLift * 4 * ifr * (1 - ifr)).toFixed(1) + 'px)'
-        + (incNew ? ';animation-delay:' + (ifr * 0.7).toFixed(2) + 's' : '') + '"></span>';
-    }
-    incMark = '<span class="rz-fb-inc" style="left:' + lx + '%">INC</span>';
-  }
-  // Turnover callout: the play that flipped possession, until the next
-  // snap. The pin is already the new offence's team pin.
-  var toHtml = (latestCurrent && latest.turnover)
-    ? '<span class="rz-fb-to">' + (latest.kind === 'int' ? 'INTERCEPTED' : 'FUMBLE LOST') + '</span>' : '';
-  var labels = [[10, '10'], [20, '20'], [30, '30'], [40, '40'], [50, '50'], [60, '40'], [70, '30'], [80, '20'], [90, '10']].map(function(p) {
-    return '<span class="rz-fb-num" style="left:' + xOf(p[0]) + '%">' + p[1] + '</span>';
-  }).join('');
-  var driveRow = '';
-  if (drive) {
-    driveRow = '<div class="rz-fb-drive"><span class="rz-fb-live"><span class="rz-fb-live-dot"></span>LIVE DRIVE</span>'
-      + '<span><b>' + drive.count + ' ' + (drive.count === 1 ? 'play' : 'plays') + '</b> · <b>'
-      + drive.net + ' ' + (Math.abs(drive.net) === 1 ? 'yd' : 'yds') + '</b></span>'
-      + '<span>started ' + esc(drive.startLabel) + '</span></div>';
-  }
-  // Goal posts: one clean gold shape behind each end zone (see the
-  // .rz-fb-post rules in dashboard.css for the projected anchoring).
-  // The post is ESPN's PROFILE post (Kaedon, 2026-11-27, from his
-  // ESPN screenshot; the yawed front-facing fork before it read
-  // wrong): seen from the side, facing along the field -- two thin
-  // uprights in depth, the back upright on the FIELD side (x=19 on
-  // the left post) higher and the front upright on the outer side
-  // (x=11) lower, their bottoms joined by a crossbar that runs
-  // diagonally in depth (front bottom lower at y=41, back bottom
-  // higher at y=37), then one short stem with a gentle sweep back
-  // from the crossbar down to a small dark-grey base pad. The back
-  // upright's top (y=18) sits on the same angle as the crossbar:
-  // the tops drop the crossbar's own 4 units over the uprights'
-  // separation, so the U reads as one slanted piece instead of
-  // the back upright spiking past it (Kaedon, 2026-11-27: "the
-  // back post is a little too high, it should be on the same
-  // angle as the crossbar"). The depth roles sit on the field
-  // side after a round with the tall back upright on the outer
-  // side read as the posts facing the BACK of the field (Kaedon,
-  // 2026-11-27); in ESPN's photo the taller back upright stands
-  // on the field side and the stem / base sit behind the front
-  // upright at the far outside, which is this arrangement. The
-  // pad sits in the stage margin behind the end zone's back line,
-  // centred on the end zone's vertical centre (pad middle at the
-  // path's y=55.5, the ground anchor height, so the CSS anchoring
-  // is untouched), and the whole post, pad included, stays
-  // outside the turf. The bars are ONE flat stroke of #e8a90c
-  // with no shading at all: Kaedon kept the depth but rejected
-  // the cylindrical shading (shade edge, highlight ridge,
-  // deep-gold back upright) and the CSS drop-shadow, which read
-  // as shading on the bars, so the post is flat gold to its edges
-  // like ESPN's. The right post is the same body mirrored, so
-  // postBodyR is simply the same single path.
-  var postD = 'M19 18 V37 L15 39 M15 39 C15 42.8 13.4 45.5 13.4 51 M15 39 L11 41 V22';
-  var postPad = '<rect x="10.65" y="51" width="5.5" height="9" rx="1.6" style="fill:var(--text-subtle)"/>';
-  var postBody = '<path d="' + postD + '" fill="none" style="stroke:var(--gold)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>'
-    + postPad;
-  var postBodyR = postBody;
-  var posts = '<svg class="rz-fb-post rz-fb-post-l" viewBox="0 0 32 60" aria-hidden="true">' + postBody + '</svg>'
-    + '<svg class="rz-fb-post rz-fb-post-r" viewBox="0 0 32 60" aria-hidden="true"><g transform="translate(32 0) scale(-1 1)">' + postBodyR + '</g></svg>';
-  var aria = 'Ball at ' + fp.label + ', ' + poss + ' ball' + (drive
-    ? '. Drive: ' + drive.count + ' plays, ' + drive.net + ' yards, started ' + drive.startLabel : '');
-  // Touchdown celebration: the flash + pill exist only on the arrival
-  // render (fbAnim 'td'); under reduced motion the pill instead shows
-  // statically for as long as the TD is the drive's latest play. The pill
-  // is the board's only TD announcement.
-  var tdHtml = '', tdPill = '';
+  var tag = '<span class="rz-fb-tag" style="' + anchor(ballX) + ';top:calc(' + pY(G.MY) + '% + 11px)">' + tagInner + '</span>';
+
+  // ── TD celebration and turnover callout ----------------------------------
+  var tdSvg = '', tdPill = '';
   if (drive && drive.td) {
     var tdArrival = !!(fbAnim && fbAnim.type === 'td');
-    var reduced = false;
-    try { reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) {}
     if (tdArrival) {
-      tdHtml += '<span class="rz-fb-tdflash" style="' + (fp.side === 'away' ? 'left:91.667%' : 'left:0')
-        + ';background:' + tcEff + '"></span>';
+      tdSvg = '<polygon class="rz-fb-tdflash" points="' + ezPoly(fp.side !== 'away') + '" style="fill:' + tcEff + '"/>';
     }
     if (tdArrival || reduced) {
-      tdPill += '<span class="rz-fb-td"' + (pillInk ? ' style="' + pillInk.slice(1) + '"' : '') + '>TOUCHDOWN</span>';
+      tdPill = '<span class="rz-fb-td" style="background:' + tcEff + ';color:' + pillInk + '">TOUCHDOWN</span>';
     }
   }
-  return '<div class="rz-fb' + (fbAnim ? ' rz-fb-anim rz-fb-anim-' + fbAnim.type : '')
-    + ((fbAnim && fbAnim.event) ? ' rz-fb-ev-' + fbAnim.event : '') + (flight === 'fly' ? ' rz-fb-fly' : '') + '"><div class="rz-fb-persp"><div class="rz-fb-stage">'
-    + posts
-    + '<div class="rz-fb-slab" aria-hidden="true"></div>'
-    + '<div class="rz-fb-field" style="--rz-fb-color:' + tcEff + '" role="img" aria-label="' + esc(aria) + '">'
-    + '<span class="rz-fb-ez rz-fb-ez-l" style="left:0;background:' + ezColor(away) + '"><span' + ezInk(away) + '>' + esc(away) + '</span></span>'
-    + '<span class="rz-fb-ez rz-fb-ez-r" style="right:0;background:' + ezColor(home) + '"><span' + ezInk(home) + '>' + esc(home) + '</span></span>'
-    + labels + trail + los + fd
-    + '<span class="rz-fb-ball" style="left:' + ballX + '%' + (fbAnim ? ';--rz-fb-ball-from:' + xOf(fbAnim.fromAbs) + '%' : '') + '"></span>'
-    + tdHtml
-    + '</div>' + (air ? '<div class="rz-fb-air" style="--rz-fb-color:' + tcEff + '">' + air + '</div>' : '')
-    + '<div class="rz-fb-mark" style="--rz-fb-color:' + tcEff + '" aria-hidden="true">'
-    + penHtml + incMark + pin
-    + '<span class="rz-fb-tag" style="left:' + tagX + '%">' + tagInner + '</span>'
-    + tdPill + toHtml + '</div></div></div>'
+  var toHtml = (latestCurrent && latest.turnover)
+    ? '<span class="rz-fb-to">' + (latest.kind === 'int' ? 'INTERCEPTED' : 'FUMBLE LOST') + '</span>' : '';
+
+  // ── Tap a play: a hit target on each dot, a popover per play -------------
+  var key = String(extra.key || '');
+  var openSeq = (window._rzFbOpen && key && window._rzFbOpen[key] != null) ? String(window._rzFbOpen[key]) : null;
+  var hits = '', pops = '', hl = '';
+  if (drive && drive.seqs) {
+    var dn = { 1: '1st', 2: '2nd', 3: '3rd', 4: '4th' };
+    drive.seqs.forEach(function(sq, i) {
+      var gr = groupsBySeq[sq];
+      if (!gr) return;
+      var head = gr.rows[0] || {};
+      var rp = window._rzReadPlay(gr, away, home);
+      var px = X(drive.points[i]);
+      var isOpen = openSeq === String(sq);
+      var downTxt = dn[String(head.down)] ? dn[String(head.down)] + ' & ' + (head.distance || '?') : '';
+      var meta2 = rp.actor ? meta(rp.actor.row) : {};
+      var nm = String(meta2.name || (rp.actor && rp.actor.name) || '');
+      var src2 = rp.actor ? headshot(String(meta2.pid || rp.actor.pid || ''), String(meta2.pos || '')) : '';
+      var bits = ['Play ' + (i + 1) + ' of ' + drive.count];
+      if (downTxt) bits.push(downTxt);
+      if (head.yard_line) bits.push(String(head.yard_line));
+      hits += '<button type="button" class="rz-fb-hit' + (isOpen ? ' is-open' : '') + '" data-fb-seq="' + esc(sq) + '" style="left:' + pX(px)
+        + '%;top:' + pY(G.MY) + '%" aria-label="' + esc('Play ' + (i + 1) + ': ' + window._rzCleanPlayText(head.play_text)) + '"></button>';
+      hl += '<path class="rz-fb2-hl' + (isOpen ? ' is-open' : '') + '" data-fb-seq="' + esc(sq) + '" d="' + segs[i].d + '"/>';
+      pops += '<div class="rz-fb-pop' + (isOpen ? ' is-open' : '') + '" data-fb-seq="' + esc(sq) + '" style="' + anchor(px) + '">'
+        + '<div class="rz-fb-pop-top">'
+        + (nm ? '<span class="rz-fb-pop-av' + (src2 ? '' : ' is-noimg') + '"><span>' + esc(window._rzInitials(nm)) + '</span>'
+          + (src2 ? '<img src="' + esc(src2) + '" alt="" decoding="async" onload="this.parentNode.classList.add(\'is-img\')" onerror="this.parentNode.classList.add(\'is-noimg\');this.parentNode.removeChild(this)">' : '') + '</span>' : '')
+        + '<span class="rz-fb-pop-meta">' + esc(bits.join(' · ')) + '</span>' + ownChip(meta2) + '</div>'
+        + '<div class="rz-fb-pop-text">' + esc(window._rzCleanPlayText(head.play_text) || 'Play ' + (i + 1)) + '</div></div>';
+    });
+  }
+
+  // ── Above and below the field ---------------------------------------------
+  var lastLine = '';
+  if (latest && latest.text) {
+    lastLine = '<div class="rz-fb-last"><span class="rz-fb-last-k">LAST PLAY</span><span class="rz-fb-last-t">'
+      + esc(window._rzCleanPlayText(latest.text)) + '</span></div>';
+  }
+  var sumD = drive || ended;
+  var driveRow = '';
+  if (sumD) {
+    var sumTeam = drive ? poss : ended.team;
+    var sumSide = drive ? fp.side : ended.side;
+    var parts = [];
+    if (sumD.rush && sumD.rush.n) parts.push(sumD.rush.n + ' rush, ' + sumD.rush.yds + ' yds');
+    if (sumD.pass && sumD.pass.att) parts.push(sumD.pass.cmp + '/' + sumD.pass.att + ' pass, ' + sumD.pass.yds + ' yds');
+    var net = drive ? drive.net : Math.round((ended.points[ended.points.length - 1] - ended.startAbs) * (ended.side === 'away' ? 1 : -1));
+    var outTxt = (ended && ended.outcome && ended.outcome.summary) ? ' ' + ended.outcome.summary : '';
+    driveRow = '<div class="rz-fb-drive">'
+      + (drive ? '<span class="rz-fb-live"><span class="rz-fb-live-dot"></span>LIVE DRIVE</span>' : '<span class="rz-fb-lastk">LAST DRIVE</span>')
+      + '<span class="rz-fb-drive-t">' + esc(window._rzDriveFrom(sumTeam, sumD.startAbs, sumSide, away, home)) + ': <b>'
+      + sumD.count + ' ' + (sumD.count === 1 ? 'play' : 'plays') + ', ' + net + ' ' + (Math.abs(net) === 1 ? 'yd' : 'yds') + '</b>.'
+      + (parts.length ? ' ' + esc(parts.join('. ')) + '.' : '') + esc(outTxt) + '</span></div>';
+  }
+
+  var aria = 'Ball at ' + fp.label + ', ' + poss + ' ball' + (drive
+    ? '. Drive: ' + drive.count + ' plays, ' + drive.net + ' yards, started ' + drive.startLabel : '')
+    + (lagging ? '. Latest play updating' : '');
+
+  // ── Assemble ---------------------------------------------------------------
+  var bands = '';
+  [20, 40, 60, 80, 100].forEach(function(u) { bands += '<polygon class="rz-fb2-band" points="' + quad(u, u + 10) + '"/>'; });
+  var nums = [[30, '20'], [60, '50'], [90, '20']].map(function(q) {
+    return '<text class="rz-fb-num" x="' + P(q[0], 0)[0] + '" y="34">' + q[1] + '</text>';
+  }).join('');
+  var ezL = P(5, 0.5), ezR = P(115, 0.5);
+  var post = function(right) {
+    return '<g class="rz-fb-post rz-fb-post-' + (right ? 'r' : 'l') + '" transform="' + (right ? 'translate(359.4 41.5) scale(-1 1)' : 'translate(-1.4 41.5)') + '">'
+      + '<path d="' + G.POST + '" fill="none" style="stroke:var(--gold)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>'
+      + '<rect x="10.65" y="51" width="5.5" height="9" rx="1.6" style="fill:var(--text-subtle)"/></g>';
+  };
+  var svg = '<svg class="rz-fb-svg" viewBox="0 0 ' + G.W + ' ' + G.H + '" role="img" aria-label="' + esc(aria) + '">'
+    + '<defs><clipPath id="' + uid + '-cl"><path d="' + G.FIELD + '"/></clipPath>'
+    + '<filter id="' + uid + '-sh" x="-20%" y="-40%" width="140%" height="190%"><feGaussianBlur stdDeviation="7"/></filter>'
+    + '<filter id="' + uid + '-gl" x="-10%" y="-100%" width="120%" height="300%"><feGaussianBlur stdDeviation="2.2"/></filter>'
+    + '<linearGradient id="' + uid + '-dp" x1="0" y1="0" x2="0" y2="1"><stop offset="0" class="rz-fb2-depth-a"/><stop offset=".5" class="rz-fb2-depth-b"/></linearGradient>'
+    + '<linearGradient id="' + uid + '-dr" gradientUnits="userSpaceOnUse" x1="' + gx1 + '" y1="0" x2="' + gx2 + '" y2="0">'
+    + '<stop offset="0" style="stop-color:var(--accent);stop-opacity:.35"/><stop offset="1" style="stop-color:var(--accent);stop-opacity:1"/></linearGradient></defs>'
+    + nums
+    + '<path class="rz-fb-slab" d="' + G.FIELD + '" transform="translate(0 10)" filter="url(#' + uid + '-sh)"/>'
+    + '<g class="rz-fb-field" clip-path="url(#' + uid + '-cl)">'
+    + '<rect class="rz-fb2-turf" x="0" y="40" width="' + G.W + '" height="115"/>' + bands
+    + '<polygon class="rz-fb-ez rz-fb-ez-l" points="' + ezPoly(true) + '" style="fill:' + ezColor(away) + '"/>'
+    + '<polygon class="rz-fb-ez rz-fb-ez-r" points="' + ezPoly(false) + '" style="fill:' + ezColor(home) + '"/>'
+    + tdSvg
+    + '<rect class="rz-fb2-depth" x="0" y="40" width="' + G.W + '" height="115" fill="url(#' + uid + '-dp)"/></g>'
+    + '<path class="rz-fb2-edge" d="' + G.FIELD + '"/>'
+    + lineAt(10, 'rz-fb2-goal') + lineAt(110, 'rz-fb2-goal') + lineAt(60, 'rz-fb2-mid')
+    + '<text class="rz-fb-ezt" x="' + ezL[0] + '" y="' + ezL[1] + '" transform="rotate(-76 ' + ezL[0] + ' ' + ezL[1] + ')" style="fill:' + ezInk(away) + '">' + esc(away) + '</text>'
+    + '<text class="rz-fb-ezt" x="' + ezR[0] + '" y="' + ezR[1] + '" transform="rotate(76 ' + ezR[0] + ' ' + ezR[1] + ')" style="fill:' + ezInk(home) + '">' + esc(home) + '</text>'
+    + fdSvg + losSvg + post(false) + post(true)
+    + endSvg + hl + driveSvg + incSvg + dotsSvg
+    + '</svg>';
+  var cls = 'rz-fb' + (fbAnim ? ' rz-fb-anim rz-fb-anim-' + fbAnim.type : '')
+    + ((fbAnim && fbAnim.event) ? ' rz-fb-ev-' + fbAnim.event : '') + (flight === 'fly' ? ' rz-fb-fly' : '')
+    + (openSeq != null && pops.indexOf('is-open') >= 0 ? ' has-pop' : '');
+  return '<div class="' + cls + '"' + (key ? ' data-fb-key="' + esc(key) + '"' : '') + '>' + lastLine
+    + '<div class="rz-fb-stage">' + svg
+    + '<div class="rz-fb-mark" style="--rz-fb-color:' + tcEff + '">'
+    + endHtml + penHtml + incHtml + ball + hits + pin + tag + tdPill + toHtml + pops
+    + '</div></div>'
     + driveRow + '</div>';
+};
+
+// Tap a play dot (2026-11-30): one delegated, capture-phase handler for every
+// board. A dot toggles its play's popover; a tap anywhere else closes it.
+// The open play is kept per board key so a live re-render keeps it open.
+if (typeof document !== 'undefined' && document && typeof document.addEventListener === 'function' && !window._rzFbTapBound) {
+  window._rzFbTapBound = true;
+  document.addEventListener('click', function(e) {
+    var t = e.target;
+    var hit = t && t.closest ? t.closest('.rz-fb-hit') : null;
+    var inPop = t && t.closest ? t.closest('.rz-fb-pop') : null;
+    var open = window._rzFbOpen || (window._rzFbOpen = {});
+    var setOpen = function(board, seq) {
+      if (!board) return;
+      var key = board.getAttribute('data-fb-key') || '';
+      if (key) { if (seq == null) delete open[key]; else open[key] = seq; }
+      var els = board.querySelectorAll('[data-fb-seq]');
+      for (var i = 0; i < els.length; i++) {
+        els[i].classList.toggle('is-open', seq != null && els[i].getAttribute('data-fb-seq') === seq);
+      }
+      board.classList.toggle('has-pop', seq != null);
+    };
+    if (hit) {
+      e.preventDefault();
+      e.stopPropagation();
+      var board = hit.closest('.rz-fb');
+      // Plays that end a yard or two apart (a short gain, a loss right
+      // after a catch) share one spot, so their targets overlap. Tapping
+      // a crowded spot cycles through the plays there in order; a tap on
+      // the last one closes it.
+      var r0 = hit.getBoundingClientRect(), cx = r0.left + r0.width / 2;
+      var all = board ? board.querySelectorAll('.rz-fb-hit') : [];
+      var cluster = [];
+      for (var h = 0; h < all.length; h++) {
+        var r = all[h].getBoundingClientRect();
+        if (Math.abs(r.left + r.width / 2 - cx) <= 14) cluster.push(all[h].getAttribute('data-fb-seq'));
+      }
+      var cur = null;
+      for (var c = 0; c < cluster.length; c++) {
+        var el = board.querySelector('.rz-fb-hit.is-open[data-fb-seq="' + cluster[c] + '"]');
+        if (el) cur = c;
+      }
+      var next;
+      if (cur == null) next = cluster.length ? cluster[0] : hit.getAttribute('data-fb-seq');
+      else next = cur + 1 < cluster.length ? cluster[cur + 1] : null;
+      setOpen(board, next);
+      return;
+    }
+    if (inPop) return;
+    var boards = document.querySelectorAll('.rz-fb.has-pop');
+    for (var b = 0; b < boards.length; b++) setOpen(boards[b], null);
+  }, true);
+}
+
+// The finished drive, when the board has no current one (2026-11-30): the
+// last run of scrimmage plays by one offence and how it ended -- punt,
+// field goal (good / no good), touchdown, turnover, turnover on downs --
+// read from the plays after it. Null without a readable drive.
+window._rzLastDriveEnd = function(game, fp, plays) {
+  if (!game || !plays || !plays.length) return null;
+  var away = window._rzNormalizeTeam(game.away), home = window._rzNormalizeTeam(game.home);
+  var order = window._rzPlayGroups(plays);
+  var reads = order.map(function(g) { return window._rzReadPlay(g, away, home); });
+  var scrim = /^(run|pass|inc|sack|int|fumble)$/;
+  var L = -1;
+  for (var i = reads.length - 1; i >= 0; i--) {
+    if (scrim.test(reads[i].kind) && reads[i].offense) { L = i; break; }
+  }
+  if (L < 0) return null;
+  var O = reads[L].offense;
+  var side = O === away ? 'away' : (O === home ? 'home' : null);
+  if (!side) return null;
+  var dirO = side === 'away' ? 1 : -1;
+  var headL = order[L].rows[0] || {};
+  var endAbs = window._rzSpotAbs(headL.end_yard_line, away, home);
+  var snapL = window._rzSpotAbs(headL.yard_line, away, home);
+  // A turnover ends the drive at the snap: the pick / fumble return is
+  // not offensive yardage, so the turnover play itself is left out.
+  var lastTo = reads[L].turnover;
+  var rows = [];
+  for (var j = 0; j < (lastTo ? L : L + 1); j++) rows = rows.concat(order[j].rows);
+  var d = rows.length ? window._rzDeriveDrive(game, { side: side, spot: lastTo ? snapL : (endAbs != null ? endAbs : snapL), label: '', ltg: null }, rows) : null;
+  if (!d) return null;
+  var out = null;
+  for (var k = L + 1; k < reads.length && !out; k++) {
+    var head = order[k].rows[0] || {};
+    var text = String(head.play_text || '');
+    if (reads[k].kind === 'punt') {
+      out = { type: 'punt', label: 'PUNT', summary: 'Punt.',
+        fromAbs: window._rzSpotAbs(head.yard_line, away, home),
+        toAbs: window._rzSpotAbs(head.end_yard_line, away, home) };
+    } else if (reads[k].kind === 'fg') {
+      var good = /\bgood\b/i.test(text) && !/no good|blocked|missed|wide (left|right)|is short/i.test(text);
+      var dm = text.match(/(\d+)\s*-?\s*(?:yard|yd)/i);
+      var los = window._rzSpotAbs(head.yard_line, away, home);
+      out = { type: 'fg', good: good, dist: dm ? Number(dm[1]) : null,
+        label: good ? 'FG GOOD' : 'FG NO GOOD', summary: good ? 'Field goal, 3 pts.' : 'Missed field goal.',
+        holdAbs: los != null ? los - dirO * 7 : null };
+    } else if (/kicks? off|kickoff/i.test(text)) {
+      break;
+    }
+  }
+  if (!out) {
+    var lastRead = reads[L];
+    if (lastRead.kind === 'int') out = { type: 'int', label: 'INTERCEPTION', summary: 'Interception.' };
+    else if (lastRead.kind === 'fumble') out = { type: 'fumble', label: 'FUMBLE', summary: 'Fumble lost.' };
+    else if (d.td) out = { type: 'td', label: 'TOUCHDOWN', summary: 'Touchdown.' };
+    else if (String(headL.down) === '4' && fp && fp.side !== side) out = { type: 'downs', label: 'DOWNS', summary: 'Turnover on downs.' };
+  }
+  d.team = O;
+  d.side = side;
+  d.outcome = out;
+  return d;
 };
 
 window._rzRenderGameBoard = function(game, options) {
@@ -36618,6 +36816,8 @@ window._rzRenderGameBoard = function(game, options) {
   var fbOn=!!(fp&&options.fieldBoard);
   var fbDrive=fbOn?window._rzDeriveDrive(game,fp,options.pbpPlays):null;
   var fbLatest=fbOn?window._rzLatestPlay(game,options.pbpPlays):null;
+  // No current drive: the finished one, with how it ended (v2, 2026-11-30).
+  var fbEnded=(fbOn&&!fbDrive)?window._rzLastDriveEnd(game,fp,options.pbpPlays):null;
   // Live-arrival animation decision. Only the ScoreZone page passes fbLive
   // (true exactly when its refresh detected one new play on a live update);
   // the registry holds the last field-board drive signature per game, and
@@ -36654,7 +36854,7 @@ window._rzRenderGameBoard = function(game, options) {
     var fbLastKey=fbKey+'#last', fbPrevLast=fbReg[fbLastKey];
     var fbCurLast=fbLatest?fbLatest.seq:null;
     if(options.fbLive&&fbLatest&&fbPrevLast!=null&&fbCurLast!==fbPrevLast
-      &&/^(penalty|int|fumble|sack|inc)$/.test(fbLatest.kind)){
+      &&/^(penalty|int|fumble|sack|inc|punt|fg)$/.test(fbLatest.kind)){
       if(!fbAnim) fbAnim={type:'event',fromAbs:fp.spot,fd:false};
       fbAnim.event=fbLatest.kind==='fumble'?'int':fbLatest.kind;
     }
@@ -36693,7 +36893,8 @@ window._rzRenderGameBoard = function(game, options) {
   }
   var field='';
   if(fp&&options.fieldBoard){
-    field=window._rzFieldBoardHtml(game,fp,fbDrive,colors,fbAnim,{latest:fbLatest,meta:options.fbMeta});
+    field=window._rzFieldBoardHtml(game,fp,fbDrive,colors,fbAnim,{latest:fbLatest,meta:options.fbMeta,
+      groups:window._rzPlayGroups(options.pbpPlays),ended:fbEnded,key:String(game.game_id||game.id||(away+'@'+home))});
   } else if(fp){
     var tc=colors[poss]||'#334155', atkR=fp.side==='away';
     var lum=function(h){h=String(h).replace('#','');if(h.length!==6)return 255;return 0.299*parseInt(h.slice(0,2),16)+0.587*parseInt(h.slice(2,4),16)+0.114*parseInt(h.slice(4,6),16);};

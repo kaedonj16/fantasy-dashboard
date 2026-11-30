@@ -45,8 +45,10 @@ function read(rows) {
 }
 function board(game, plays, meta) {
   var fp = window._rzFieldPosition(game);
-  return window._rzFieldBoardHtml(game, fp, window._rzDeriveDrive(game, fp, plays), colors, null,
-    {latest: window._rzLatestPlay(game, plays), meta: meta});
+  var d = window._rzDeriveDrive(game, fp, plays);
+  return window._rzFieldBoardHtml(game, fp, d, colors, null,
+    {latest: window._rzLatestPlay(game, plays), meta: meta, groups: window._rzPlayGroups(plays),
+     ended: d ? null : window._rzLastDriveEnd(game, fp, plays), key: 'k'});
 }
 """
 
@@ -98,7 +100,7 @@ console.log(JSON.stringify(o));
 
 
 @needs_node
-def test_player_pin_headshot_fallbacks_and_ownership():
+def test_player_pin_headshot_fallbacks_and_ownership_chip():
     out = _run("""
 var o = {};
 var meta = function(row) { return {pid: row.pid, name: row.name, own: row.pid === '2449' ? 'mine' : '', pts: 5.4}; };
@@ -113,23 +115,19 @@ o.noPbp = board(g, []);
 console.log(JSON.stringify(o));
 """)
     mine = out["mine"]
-    # Headshot over initials, with an onerror fallback to the initials.
+    # Headshot over initials; the initials hide once it loads (transparent
+    # PNGs) and come back if it fails.
     assert '<img class="rz-fb-pin-img" src="/h/2449.png"' in mine
-    assert "classList.add('is-noimg')" in mine
+    assert "classList.add('is-img')" in mine and "classList.add('is-noimg')" in mine
     assert '<span class="rz-fb-pin-init">SD</span>' in mine
-    assert "rz-fb-pin is-player is-own-mine" in mine and "--rz-fb-ring:var(--win)" in mine
-    assert '<span class="rz-fb-pin-pts is-mine">+5.4</span>' in mine
+    # v2: plain white ring; ownership is a chip in the label (site win / loss).
+    assert "rz-fb-pin is-player" in mine and "--rz-fb-ring" not in mine
     assert '<span class="rz-fb-who">S.Diggs</span>' in mine and ">+44 pass<" in mine
-    # No headshot source at all: initials-only pin.
-    assert "rz-fb-pin-head is-player is-noimg" in out["noThumb"] and "<img" not in out["noThumb"]
-    # Opponent's starter: red ring, signed negative badge.
-    assert "is-own-opp" in out["opp"] and "--rz-fb-ring:var(--loss)" in out["opp"]
-    assert '<span class="rz-fb-pin-pts is-opp">−1.0</span>' in out["opp"]
-    # Rostered elsewhere / unknown: no ring colour change, no badge.
+    assert '<span class="rz-fb-own is-mine">+5.4 YOU</span>' in mine
+    assert "rz-fb-pin-head is-player is-noimg" in out["noThumb"] and "rz-fb-pin-img" not in out["noThumb"]
+    assert '<span class="rz-fb-own is-opp">−1.0 OPP</span>' in out["opp"]
     for key in ("unowned", "noMeta"):
-        assert "rz-fb-pin-pts" not in out[key] and "is-own-" not in out[key]
-        assert "rz-fb-pin-img" in out[key]
-    # No PBP: the team pin.
+        assert "rz-fb-own" not in out[key] and "rz-fb-pin-img" in out[key]
     assert re.search(r'class="rz-fb-pin-head"[^>]*>NE</span>', out["noPbp"])
 
 
@@ -145,22 +143,86 @@ o.inc = board(G('NE', 'LAC 29', 2, '10'), ne.concat([R(3, 3, 'NE', 'LAC 29', 'LA
   {pass_att: 1}, 'D.Maye pass incomplete short right.')]));
 o.after = board(G('NE', 'LAC 20', 1, '10'), ne.concat([R(3, 3, 'NE', 'LAC 29', 'LAC 29', '11564', 'Drake Maye',
   {pass_att: 1}, 'D.Maye pass incomplete.'), R(4, 4, 'NE', 'LAC 29', 'LAC 20', '7611', 'Rhamondre Stevenson', {carries: 1, rush_yds: 9})]));
-o.lifts = [window._rzArcLift(0), window._rzArcLift(15), window._rzArcLift(44), window._rzArcLift(99)];
+o.lifts = [window._rzBumpLift(0), window._rzBumpLift(9), window._rzBumpLift(44), window._rzBumpLift(99)];
+o.clean = window._rzCleanPlayText('(Shotgun) D.Samuel left end to SEA 20 for 8 yards (J.Love).');
 console.log(JSON.stringify(o));
 """)
     pen = out["pen"]
     assert '<span class="rz-fb-pen">Defensive Holding, 5 yds</span>' in pen
     assert "rz-fb-penflag" in pen and re.search(r'class="rz-fb-pin-head"[^>]*>NE</span>', pen)
-    # Turnover: callout, and the new offence's team pin (no player pin).
-    assert '<span class="rz-fb-to">INTERCEPTED</span>' in out["int"]
-    assert re.search(r'class="rz-fb-pin-head"[^>]*>LAC</span>', out["int"]) and "is-player" not in out["int"]
+    # Turnover: callout, the new offence's team pin, and the finished
+    # drive faded behind it without a duplicate INTERCEPTION chip.
+    i = out["int"]
+    assert '<span class="rz-fb-to">INTERCEPTED</span>' in i
+    assert re.search(r'class="rz-fb-pin-head"[^>]*>LAC</span>', i) and "is-player" not in i
+    assert "rz-fb2-line is-done" in i and "rz-fb-outcome" not in i
+    # The pick is not offensive yardage: the finished drive is the 2 plays.
+    assert "LAST DRIVE" in i and "2 plays, 48 yds" in i and "Interception." in i
     inc = out["inc"]
-    assert ">INC<" in inc and "rz-fb-arcdot is-inc" in inc and ">incomplete<" in inc
-    # Markers belong to the latest play only.
+    assert ">INC<" in inc and 'class="rz-fb2-inc"' in inc and ">incomplete<" in inc
     after = out["after"]
-    assert ">INC<" not in after and "is-inc" not in after
-    # Arc height: square-root growth, capped.
-    assert out["lifts"] == [8, 35.1, 54.4, 62]
+    assert ">INC<" not in after and "rz-fb2-inc" not in after
+    # Pass bumps: square-root growth, low, capped.
+    assert out["lifts"] == [6, 15, 25.9, 34]
+    assert out["clean"] == "D.Samuel left end to SEA 20 for 8 yards"
+
+
+@needs_node
+def test_drive_end_states_punt_and_field_goal():
+    out = _run("""
+var o = {};
+var d2 = ne.concat([R(3, 3, 'NE', 'LAC 29', 'LAC 29', '11564', 'Drake Maye', {pass_att: 1}, 'D.Maye pass incomplete.', {down: 3, distance: 4})]);
+var punt = d2.concat([R(4, 4, 'NE', 'LAC 29', 'LAC 10', '', '', {}, 'B.Baringer punts 19 yards to LAC 10, fair catch.', {down: 4, distance: 4})]);
+o.punt = window._rzLastDriveEnd(G('LAC', 'LAC 10', 1, '10'), window._rzFieldPosition(G('LAC', 'LAC 10', 1, '10')), punt);
+o.puntBoard = board(G('LAC', 'LAC 10', 1, '10'), punt);
+var fgGood = d2.concat([R(4, 4, 'NE', 'LAC 29', '', '', '', {}, 'J.Slye 47 yard field goal is GOOD, Center-J.Cardona.', {down: 4, distance: 4})]);
+var fgMiss = d2.concat([R(4, 4, 'NE', 'LAC 29', '', '', '', {}, 'J.Slye 47 yard field goal is No Good, Wide Right.', {down: 4, distance: 4})]);
+o.fg = window._rzLastDriveEnd(G('LAC', 'LAC 30', 1, '10'), window._rzFieldPosition(G('LAC', 'LAC 30', 1, '10')), fgGood);
+o.fgBoard = board(G('LAC', 'LAC 30', 1, '10'), fgGood);
+o.missBoard = board(G('LAC', 'LAC 37', 1, '10'), fgMiss);
+o.kinds = [window._rzReadPlay(window._rzPlayGroups([punt[4]])[0], 'NE', 'LAC').kind,
+  window._rzReadPlay(window._rzPlayGroups([fgGood[4]])[0], 'NE', 'LAC').kind];
+console.log(JSON.stringify(o));
+""")
+    p = out["punt"]
+    assert p["team"] == "NE" and p["count"] == 3 and p["outcome"]["type"] == "punt"
+    assert p["outcome"]["fromAbs"] == 71 and p["outcome"]["toAbs"] == 90
+    pb = out["puntBoard"]
+    assert "rz-fb2-line is-done" in pb and "rz-fb2-kick is-punt" in pb
+    assert '>PUNT</span>' in pb and "LAST DRIVE" in pb and "Punt." in pb
+    assert re.search(r'class="rz-fb-pin-head"[^>]*>LAC</span>', pb) and "LAC ball" in pb
+    f = out["fg"]
+    assert f["outcome"]["type"] == "fg" and f["outcome"]["good"] is True and f["outcome"]["dist"] == 47
+    # Hold spot: 7 yards behind the line of scrimmage (NE attacks up-field).
+    assert f["outcome"]["holdAbs"] == 64
+    fb = out["fgBoard"]
+    assert "rz-fb2-kick is-fg is-good" in fb and ">GOOD · 47 YDS<" in fb
+    assert "Field goal, 3 pts." in fb and "rz-fb-outcome" not in fb
+    assert ">NO GOOD · 47 YDS<" in out["missBoard"] and "is-miss" in out["missBoard"]
+    assert out["kinds"] == ["punt", "fg"]
+
+
+@needs_node
+def test_tap_a_play_popovers():
+    out = _run("""
+var o = {};
+var meta = function(row) { return {pid: row.pid, name: row.name, own: row.pid === '2449' ? 'mine' : '', pts: 6.4}; };
+var plays = ne.map(function(r) { return Object.assign({}, r, {down: 1, distance: 10}); });
+o.closed = board(G('NE', 'LAC 29', 1, '10'), plays, meta);
+window._rzFbOpen = {k: 2};
+o.open = board(G('NE', 'LAC 29', 1, '10'), plays, meta);
+console.log(JSON.stringify(o));
+""")
+    c = out["closed"]
+    assert c.count('<button type="button" class="rz-fb-hit"') == 2 and c.count('class="rz-fb-pop"') == 2
+    assert 'aria-label="Play 2: D.Maye pass deep right to S.Diggs"' in c and "has-pop" not in c
+    o = out["open"]
+    assert 'data-fb-key="k"' in o and "has-pop" in o
+    assert 'class="rz-fb-pop is-open" data-fb-seq="2"' in o and 'class="rz-fb2-hl is-open" data-fb-seq="2"' in o
+    assert "Play 2 of 2 · 1st &amp; 10 · NE 27" in o
+    assert '<span class="rz-fb-own is-mine">+6.4 YOU</span>' in o
+    # One delegated, capture-phase handler keeps the open play per board.
+    assert "window._rzFbTapBound = true;" in APP_JS and "window._rzFbOpen" in APP_JS
 
 
 @needs_node
@@ -176,49 +238,50 @@ o.passRepeat = rb(G('NE', 'LAC 29', 1, '10'), ne, true);
 var pen = ne.concat([R(3, 3, '', 'LAC 29', '', '', '', {}, 'PENALTY on LAC-D.James, Defensive Holding, 5 yards - No Play.', {play_state: 'NO_PLAY'})]);
 o.pen = rb(G('NE', 'LAC 24', 1, '5'), pen, true);
 o.penRepeat = rb(G('NE', 'LAC 24', 1, '5'), pen, true);
-// New drive after a turnover: LAC's first snap slides from its snap spot.
 var intc = pen.concat([R(4, 4, 'NE', 'LAC 24', 'LAC 12', '11564', 'Drake Maye', {pass_att: 1, int: 1}, 'INTERCEPTED by D.James.')]);
 o.int = rb(G('LAC', 'LAC 12', 1, '10'), intc, true);
 o.lacFirst = rb(G('LAC', 'LAC 18', 2, '4'), intc.concat([R(5, 5, 'LAC', 'LAC 12', 'LAC 18', '50', 'Omarion Hampton', {carries: 1, rush_yds: 6})]), true);
-// Modal-style render (no fbLive): never animated.
+var punt = ne.concat([R(3, 3, 'NE', 'LAC 29', 'LAC 10', '', '', {}, 'B.Baringer punts 19 yards to LAC 10.')]);
+o.punt = rb(G('LAC', 'LAC 10', 1, '10'), punt, true);
 o.modal = window._rzRenderGameBoard(G('NE', 'LAC 29', 1, '10'), {fieldBoard: true, pbpPlays: ne});
 console.log(JSON.stringify(o));
 """)
     assert "rz-fb-anim" not in out["base"]
     p = out["pass"]
-    # Completed pass: pin flies (class + lift var), dots draw in sequence.
+    # Completed pass: the pin flies (class + lift in cqw), the new stretch of
+    # line draws in on the same 1s timing.
     assert "rz-fb-anim-play" in p and "rz-fb-fly" in p and "rz-fb-pin is-fly" in p
-    assert "--rz-fb-lift:-54.4px" in p and "--rz-fb-pin-from:" in p
-    assert "rz-fb-arcdot is-new" in p and "animation-delay:" in p
+    assert re.search(r"--rz-fb-lift:-[0-9.]+cqw", p) and "--rz-fb-pin-from:" in p
+    assert 'class="rz-fb2-line is-new is-fly" pathLength="1"' in p
     assert "rz-fb-anim" not in out["passRepeat"]
     # Penalty arrival: event animation only -- the trail is not replayed.
-    assert "rz-fb-anim-event rz-fb-ev-penalty" in out["pen"]
-    assert "rz-fb-arcdot is-new" not in out["pen"] and "rz-fb-seg-new" not in out["pen"]
+    assert "rz-fb-anim-event rz-fb-ev-penalty" in out["pen"] and "is-new" not in out["pen"]
     assert "rz-fb-anim" not in out["penRepeat"]
     assert "rz-fb-ev-int" in out["int"] and ">INTERCEPTED<" in out["int"]
-    # The new drive's first snap animates (run hop from the snap spot).
     lf = out["lacFirst"]
     assert "rz-fb-anim-play" in lf and "rz-fb-pin is-run" in lf and "rz-fb-ev-" not in lf
+    # A punt arrival animates the kick on the finished drive.
+    assert "rz-fb-ev-punt" in out["punt"] and "rz-fb2-kick is-punt" in out["punt"]
     assert "rz-fb-anim" not in out["modal"]
 
 
 def test_scorezone_passes_ownership_meta_and_css_motion_is_guarded():
-    # ScoreZone hands the renderer its roster / scoring resolver.
     assert "pbpPlays: (_state.pbp_by_game || {})[_filters.nfl] || [], fbMeta: _fbPinMeta })" in SCOREZONE_JS
     meta = SCOREZONE_JS.split("function _fbPinMeta(row) {", 1)[1].split("\n  }\n", 1)[0]
-    # Starters only, viewer first; points under the player's league scoring.
     assert "(m.starters || [])" in meta and "_isMyRid(rid)" in meta and "tags.opp.has(rid)" in meta
     assert "_lineToPts(" in meta and "_scoringForPid(pid, mm)" in meta
-    # The renderer forwards latest play + meta.
-    assert "field=window._rzFieldBoardHtml(game,fp,fbDrive,colors,fbAnim,{latest:fbLatest,meta:options.fbMeta});" in APP_JS
-    # Every new motion is switched off under reduced motion.
+    # The renderer forwards latest play, meta, play groups, the finished
+    # drive and the board key.
+    assert "field=window._rzFieldBoardHtml(game,fp,fbDrive,colors,fbAnim,{latest:fbLatest,meta:options.fbMeta," in APP_JS
+    assert "ended:fbEnded,key:String(game.game_id||game.id||(away+'@'+home))});" in APP_JS
     rm = CSS.split("/* Reduced motion: no arrival or celebration motion at all;", 1)[1].split("}\n}", 1)[0]
-    for sel in (".rz-fb-pin .rz-fb-pin-fly", ".rz-fb-pin .rz-fb-pin-head", ".rz-fb-anim .rz-fb-pin-pts",
+    for sel in (".rz-fb-pin .rz-fb-pin-fly", ".rz-fb-pin .rz-fb-pin-head", ".rz-fb-anim .rz-fb-own",
                 ".rz-fb-ev-penalty .rz-fb-penflag", ".rz-fb-ev-int .rz-fb-to", ".rz-fb-ev-inc .rz-fb-inc",
-                ".rz-fb-anim .rz-fb-tag"):
+                ".rz-fb-anim .rz-fb-tag", ".rz-fb2-line.is-new", ".rz-fb-ev-fg .rz-fb2-kick",
+                ".rz-fb-ev-punt .rz-fb2-kick", ".rz-fb-pop.is-open"):
         assert sel in rm, sel
-    for kf in ("rz-fb-pin-arc", "rz-fb-pin-hop", "rz-fb-pin-land", "rz-fb-ring-pulse",
-               "rz-fb-pts-pop", "rz-fb-flag-drop", "rz-fb-to-in"):
+    for kf in ("rz-fb-pin-arc", "rz-fb-pin-hop", "rz-fb-pin-land", "rz-fb-draw",
+               "rz-fb-pts-pop", "rz-fb-flag-drop", "rz-fb-to-in", "rz-fb-post-glow"):
         assert "@keyframes " + kf in CSS, kf
 
 
