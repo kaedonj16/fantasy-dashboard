@@ -38,6 +38,7 @@ import json
 import logging
 import os
 from collections import defaultdict
+from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -51,6 +52,33 @@ from data_building.value_guardrails import HEADROOM_CAP_RATIO
 from data_building.value_model_training import _save_state
 
 logger = logging.getLogger(__name__)
+
+# The shared pool sets a 60s statement_timeout per connection
+# (dashboard_services.db, tuned so a wedged WEB query fails fast). The
+# calibration batch job runs heavy trade-history joins and ~2k-row write
+# loops against the small production Postgres; in the 2026-11-30 cron run
+# the dynasty WLS step was cancelled by that timeout (exit 1) and the
+# calibrated tracks never landed, leaving served values == raw model
+# values on both the 1QB and SF boards. Batch work therefore gets a
+# generous timeout, applied with SET LOCAL so it is scoped to the current
+# transaction and can never leak onto a pooled connection's next borrower.
+_WLS_STATEMENT_TIMEOUT_MS = int(os.getenv("WLS_STATEMENT_TIMEOUT_MS", "600000"))
+_WRITE_BATCH = 250
+
+
+@contextmanager
+def _wls_conn():
+    """get_conn() with a batch-appropriate statement_timeout for this
+    transaction (SET LOCAL: applies until commit/rollback, then the pooled
+    connection reverts to the shared 60s default on its own)."""
+    with get_conn() as conn:
+        try:
+            conn.execute(
+                f"SET LOCAL statement_timeout = {_WLS_STATEMENT_TIMEOUT_MS}")
+        except Exception:
+            logger.debug("could not set WLS statement_timeout",
+                         exc_info=True)
+        yield conn
 
 LAMBDA_REG         = 20.0  # regularization strength (higher = stronger pull toward model prior when trade data is thin)
 MAX_VALUE          = 999.9
@@ -349,7 +377,7 @@ def _ensure_player_values_columns() -> None:
         "redraft_sf_value_8", "redraft_sf_value_12", "redraft_sf_value_14",
     ]
     try:
-        with get_conn() as conn:
+        with _wls_conn() as conn:
             with conn.cursor() as cur:
                 for col in new_cols:
                     cur.execute(
@@ -387,7 +415,7 @@ def _load_prior(league_type: int = 2, league_size: int = 10) -> dict[str, dict]:
             c1  = f"COALESCE(redraft_value_{league_size}, redraft_value_1qb, 0)"
             csf = f"COALESCE(redraft_sf_value_{league_size}, redraft_value_sf, redraft_value_1qb, 0)"
         try:
-            with get_conn() as conn:
+            with _wls_conn() as conn:
                 rows = conn.execute(
                     f"""
                     SELECT player_id, position, {c1} AS v1, {csf} AS vsf
@@ -425,7 +453,7 @@ def _load_prior(league_type: int = 2, league_size: int = 10) -> dict[str, dict]:
 
 def _load_trades(season: int, is_sf: bool = False, league_type: int = 2, league_size: int = 10) -> list[dict]:
     teams_clause = _teams_filter(league_size)
-    with get_conn() as conn:
+    with _wls_conn() as conn:
         rows = conn.execute(
             f"""
             SELECT t.id, t.created_at,
@@ -483,7 +511,7 @@ def _load_trades(season: int, is_sf: bool = False, league_type: int = 2, league_
 def _count_trades(season: int, is_sf: bool = False, league_type: int = 2, league_size: int = 10) -> int:
     """Cheap existence check for a market segment without materialising trades."""
     teams_clause = _teams_filter(league_size)
-    with get_conn() as conn:
+    with _wls_conn() as conn:
         row = conn.execute(
             f"""
             SELECT count(*) AS c
@@ -513,7 +541,7 @@ def _load_pick_keys(season: int, league_type: int = 2, league_size: int = 10) ->
     if calibration_mode(league_type) == "redraft":
         return set()
     teams_clause = _teams_filter(league_size)
-    with get_conn() as conn:
+    with _wls_conn() as conn:
         rows = conn.execute(
             f"""
             SELECT DISTINCT a.pick_season, a.pick_round, a.pick_order, a.pick_slot
@@ -697,7 +725,7 @@ def _stream_normal_equations(
     cur_tid = None
     cur_assets: list[dict] = []
     cur_created = None
-    with get_conn() as conn:
+    with _wls_conn() as conn:
         # Server-side cursor: rows stream from the DB in itersize batches instead
         # of a single fetchall(), so memory stays flat regardless of row count.
         with conn.cursor(name="wls_trades_stream") as cur:
@@ -848,47 +876,57 @@ def _prev_values(conn, col_1qb: str, col_sf: str, pids: list[str]) -> dict:
 
 
 def _write_calibrated(rows: list[dict], league_size: int = 10) -> int:
-    """Write WLS dynasty results to size-specific calibrated columns."""
+    """Write WLS dynasty results to size-specific calibrated columns.
+
+    Writes are chunked into _WRITE_BATCH-row transactions: one transaction
+    spanning the whole ~2k-row player set holds locks (and one failure
+    rolls back everything) on the small production Postgres. The math,
+    clamp and columns are unchanged — only the transaction grain moved.
+    """
     if not rows:
         return 0
     col_1qb, col_sf = _col_names(LeagueType.DYNASTY, league_size)
-    with get_conn() as conn:
-        # Per-player trade backing columns (confidence signal for the value model's
-        # WLS blend). Idempotent migration so older DBs gain the columns.
-        conn.execute(
-            "ALTER TABLE player_values "
-            "ADD COLUMN IF NOT EXISTS calibration_backing NUMERIC, "
-            "ADD COLUMN IF NOT EXISTS calibration_backing_sf NUMERIC"
-        )
-        prev = _prev_values(conn, col_1qb, col_sf, [r["player_id"] for r in rows])
-        for r in rows:
-            p1, psf = prev.get(str(r["player_id"]), (None, None))
-            params: dict = {
-                "player_id": r["player_id"],
-                "v1":  _clamp_to_prev(r["calibrated_value_1qb"], p1),
-                "vsf": _clamp_to_prev(r["calibrated_value_sf"], psf),
-            }
-            extra = ""
-            if league_size == 10:
-                extra = (", calibration_weight = %(calibration_weight)s"
-                         ", calibration_source = %(calibration_source)s"
-                         ", calibration_backing = %(calibration_backing)s"
-                         ", calibration_backing_sf = %(calibration_backing_sf)s")
-                params["calibration_weight"] = r["calibration_weight"]
-                params["calibration_source"] = r["calibration_source"]
-                params["calibration_backing"] = r.get("calibration_backing", 0.0)
-                params["calibration_backing_sf"] = r.get("calibration_backing_sf", 0.0)
+    written = 0
+    for start in range(0, len(rows), _WRITE_BATCH):
+        batch = rows[start:start + _WRITE_BATCH]
+        with _wls_conn() as conn:
+            # Per-player trade backing columns (confidence signal for the value model's
+            # WLS blend). Idempotent migration so older DBs gain the columns.
             conn.execute(
-                f"""
-                UPDATE player_values SET
-                    {col_1qb} = %(v1)s,
-                    {col_sf}  = %(vsf)s
-                    {extra}
-                WHERE player_id = %(player_id)s
-                """,
-                params,
+                "ALTER TABLE player_values "
+                "ADD COLUMN IF NOT EXISTS calibration_backing NUMERIC, "
+                "ADD COLUMN IF NOT EXISTS calibration_backing_sf NUMERIC"
             )
-    return len(rows)
+            prev = _prev_values(conn, col_1qb, col_sf, [r["player_id"] for r in batch])
+            for r in batch:
+                p1, psf = prev.get(str(r["player_id"]), (None, None))
+                params: dict = {
+                    "player_id": r["player_id"],
+                    "v1":  _clamp_to_prev(r["calibrated_value_1qb"], p1),
+                    "vsf": _clamp_to_prev(r["calibrated_value_sf"], psf),
+                }
+                extra = ""
+                if league_size == 10:
+                    extra = (", calibration_weight = %(calibration_weight)s"
+                             ", calibration_source = %(calibration_source)s"
+                             ", calibration_backing = %(calibration_backing)s"
+                             ", calibration_backing_sf = %(calibration_backing_sf)s")
+                    params["calibration_weight"] = r["calibration_weight"]
+                    params["calibration_source"] = r["calibration_source"]
+                    params["calibration_backing"] = r.get("calibration_backing", 0.0)
+                    params["calibration_backing_sf"] = r.get("calibration_backing_sf", 0.0)
+                conn.execute(
+                    f"""
+                    UPDATE player_values SET
+                        {col_1qb} = %(v1)s,
+                        {col_sf}  = %(vsf)s
+                        {extra}
+                    WHERE player_id = %(player_id)s
+                    """,
+                    params,
+                )
+        written += len(batch)
+    return written
 
 
 def _write_redraft_values(
@@ -901,25 +939,29 @@ def _write_redraft_values(
     col_1qb, col_sf = _col_names(LeagueType.REDRAFT, league_size)
     if not write_1qb and not write_sf:
         return 0
-    with get_conn() as conn:
-        prev = _prev_values(conn, col_1qb, col_sf, [r["player_id"] for r in rows])
-        for r in rows:
-            p1, psf = prev.get(str(r["player_id"]), (None, None))
-            assignments = []
-            if write_1qb:
-                assignments.append(f"{col_1qb} = %(v1)s")
-            if write_sf:
-                assignments.append(f"{col_sf} = %(vsf)s")
-            conn.execute(
-                f"UPDATE player_values SET {', '.join(assignments)} "
-                "WHERE player_id = %(player_id)s",
-                {
-                    "player_id": r["player_id"],
-                    "v1":  _clamp_to_prev(r["redraft_value_1qb"], p1),
-                    "vsf": _clamp_to_prev(r["redraft_value_sf"], psf),
-                },
-            )
-    return len(rows)
+    written = 0
+    for start in range(0, len(rows), _WRITE_BATCH):
+        batch = rows[start:start + _WRITE_BATCH]
+        with _wls_conn() as conn:
+            prev = _prev_values(conn, col_1qb, col_sf, [r["player_id"] for r in batch])
+            for r in batch:
+                p1, psf = prev.get(str(r["player_id"]), (None, None))
+                assignments = []
+                if write_1qb:
+                    assignments.append(f"{col_1qb} = %(v1)s")
+                if write_sf:
+                    assignments.append(f"{col_sf} = %(vsf)s")
+                conn.execute(
+                    f"UPDATE player_values SET {', '.join(assignments)} "
+                    "WHERE player_id = %(player_id)s",
+                    {
+                        "player_id": r["player_id"],
+                        "v1":  _clamp_to_prev(r["redraft_value_1qb"], p1),
+                        "vsf": _clamp_to_prev(r["redraft_value_sf"], psf),
+                    },
+                )
+        written += len(batch)
+    return written
 
 
 def _write_pick_values(pick_values_1qb: dict[str, float], pick_values_sf: dict[str, float]) -> None:
@@ -940,7 +982,7 @@ def _write_pick_values(pick_values_1qb: dict[str, float], pick_values_sf: dict[s
 # ---------------------------------------------------------------------------
 
 def _detect_season() -> int:
-    with get_conn() as conn:
+    with _wls_conn() as conn:
         row = conn.execute(
             "SELECT MAX(season) AS s FROM trade_intel_trades WHERE status = 'complete'"
         ).fetchone()
