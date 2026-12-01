@@ -10,6 +10,12 @@ leave it out.
 CHANGELOG = [
     {
         "date": "2026-12-01",
+        "tag": "new",
+        "text": "Season Wrapped grew to a 15-slide story: a Season Timeline, Player Awards, Best Trade and Best Waiver Claims slides, three more Hardware awards, Front Office honors, and a History teaser for leagues with past seasons.",
+        "link": "/history"
+    },
+    {
+        "date": "2026-12-01",
         "tag": "update",
         "text": "The line under your record on the league dashboard now shows both your place in your division and your playoff seed in division leagues, so you can follow both races at a glance.",
         "link": "/dashboard"

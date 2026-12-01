@@ -204,12 +204,25 @@ def test_rivalry_card_math_is_reciprocal():
 
 def test_hardware_is_plaques_not_rows():
     hw = _by_kind(_slides(), "hardware")
+    # The 2026-12 expansion adds consistency / schedule / dominance
+    # plaques from the regular-season standings (this fixture's PA comes
+    # from real matchup pairings, so all three are scoreable here).
     assert [p["award"] for p in hw["plaques"]] == [
-        "BEST COACH", "LUCKIEST", "UNLUCKIEST"]
+        "BEST COACH", "LUCKIEST", "UNLUCKIEST",
+        "MOST CONSISTENT", "TOUGHEST SCHEDULE", "STEAMROLLER"]
     assert hw["plaques"][0]["team"] == "Alpha"
     assert hw["plaques"][0]["stat"] == "96.2%"
     assert hw["plaques"][1]["stat"] == "+2.4"
     assert hw["plaques"][2]["team"] == "Gamma"
+    # Alpha's weekly totals (100, 110) swing least; Alpha also faced the
+    # joint-most points (185, first in standings order) and outscored
+    # opponents by 12.5 a game.
+    assert hw["plaques"][3]["team"] == "Alpha"
+    assert hw["plaques"][3]["stat"] == "±7.1"
+    assert hw["plaques"][4]["team"] == "Alpha"
+    assert hw["plaques"][4]["stat"] == "185"
+    assert hw["plaques"][5]["team"] == "Alpha"
+    assert hw["plaques"][5]["stat"] == "+12.5"
     assert "rows" not in hw
     html = _render([hw])
     assert "wrapped-award" in html and "BEST COACH" in html

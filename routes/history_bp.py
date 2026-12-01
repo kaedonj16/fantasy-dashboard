@@ -182,6 +182,36 @@ def api_history_wrapped(platform: str, season: int, league_id: str):
 
         # Summary is cheap and the overlay builder needs it; cache it on the ctx.
         history_ctx.setdefault("summary", _build_summary(history_ctx))
+        # History teaser slide: prior-season summaries for the league
+        # chain, cache-only (allow_build=False) so a cold prior season
+        # never triggers a build from this endpoint; when nothing is
+        # cached the deck simply omits the slide.
+        if not history_ctx.get("prior_season_summaries"):
+            try:
+                from app import build_league_history_map
+                _chain = build_league_history_map(
+                    platform, resolved_history_league_id, season) or {}
+                _priors = []
+                for _yr in sorted(_chain):
+                    if _yr >= history_season:
+                        continue
+                    _pctx = get_league_ctx_from_cache(
+                        platform, _chain[_yr], _yr, allow_build=False)
+                    if not _pctx:
+                        continue
+                    _psum = _build_summary(_pctx)
+                    _priors.append({
+                        "season": _yr,
+                        "champion": _psum.get("champion"),
+                        "highest_week_value": _psum.get("highest_week_value"),
+                        "highest_week_team": _psum.get("highest_week_team"),
+                        "highest_week_week": _psum.get("highest_week_week"),
+                    })
+                if _priors:
+                    history_ctx["prior_season_summaries"] = _priors
+            except Exception:
+                logger.debug("[api_history_wrapped] prior summaries skipped",
+                             exc_info=True)
         show_pro_cta = not _wrapped_request_has_premium(
             platform, season, resolved_history_league_id)
         # Your Season slide: resolve the signed-in viewer's team in this

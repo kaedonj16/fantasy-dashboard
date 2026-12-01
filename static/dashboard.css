@@ -51382,14 +51382,106 @@ table.rz-bs-table tr[data-pid]:not([data-pid=""]) td.rz-bs-pname { cursor: point
 
 .wrapped-overlay-season .wrapped-slide[data-kind="records"],
 .wrapped-overlay-season .wrapped-slide[data-kind="moves"],
+.wrapped-overlay-season .wrapped-slide[data-kind="besttrade"],
+.wrapped-overlay-season .wrapped-slide[data-kind="waivers"],
+.wrapped-overlay-season .wrapped-slide[data-kind="timeline"],
+.wrapped-overlay-season .wrapped-slide[data-kind="history"],
 .wrapped-overlay-season .wrapped-slide[data-kind="finalstandings"] {
     --wa: #6ea8ff;
     --wglow: rgba(110, 168, 255, .4);
 }
 
-.wrapped-overlay-season .wrapped-slide[data-kind="hardware"] {
+.wrapped-overlay-season .wrapped-slide[data-kind="hardware"],
+.wrapped-overlay-season .wrapped-slide[data-kind="playerawards"] {
     --wa: #c084fc;
     --wglow: rgba(192, 132, 252, .4);
+}
+
+/* Compact plaques: the expanded Hardware (up to 6), Player Awards and
+   the Front Office plaques on the Moves slide carry more plaques per
+   slide than the original three, so they take a tighter plaque rhythm
+   to hold the stage like the other dense slides. */
+.wrapped-overlay-season .wrapped-slide.wrapped-compact .wrapped-award {
+    margin-top: 8px;
+    padding: 9px 12px;
+}
+
+.wrapped-overlay-season .wrapped-slide.wrapped-compact .wrapped-award-k {
+    font-size: 14.5px;
+}
+
+.wrapped-overlay-season .wrapped-slide.wrapped-compact .wrapped-award-n {
+    margin-top: 3px;
+    font-size: 14.5px;
+}
+
+.wrapped-overlay-season .wrapped-slide.wrapped-compact .wrapped-award-s {
+    margin-top: 4px;
+    font-size: 19px;
+}
+
+/* Front Office plaques sit 2-up on the Moves slide (the mock's grid):
+   four stacked plaques would push the slide's blocks and Best Move
+   verdict under the footer. */
+.wrapped-overlay-season .wrapped-frontoffice {
+    align-self: stretch;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+.wrapped-overlay-season .wrapped-frontoffice .wrapped-award {
+    margin-top: 0;
+    padding: 8px 10px;
+}
+
+.wrapped-overlay-season .wrapped-frontoffice .wrapped-award-k {
+    font-size: 12.5px;
+}
+
+.wrapped-overlay-season .wrapped-frontoffice .wrapped-award-n {
+    font-size: 14px;
+    line-height: 1.25;
+}
+
+.wrapped-overlay-season .wrapped-frontoffice .wrapped-award-s {
+    font-size: 17px;
+}
+
+.wrapped-overlay-season .wrapped-frontoffice .wrapped-award-s span {
+    font-size: 9.5px;
+    margin-left: 6px;
+}
+
+/* The expanded Moves slide (blocks + Best Move + Front Office grid)
+   takes a tighter block rhythm so the whole slide holds the stage. */
+.wrapped-overlay-season .wrapped-slide.wrapped-compact .wrapped-om-block {
+    padding: 10px 12px;
+    margin-top: 8px;
+}
+
+.wrapped-overlay-season .wrapped-slide.wrapped-compact .wrapped-bestmove {
+    padding: 11px 13px;
+    margin-top: 10px;
+}
+
+.wrapped-overlay-season .wrapped-slide.wrapped-compact .wrapped-kicker {
+    margin-bottom: 10px;
+}
+
+/* Best Trade: gave/got section labels over the shared row geometry. */
+.wrapped-overlay-season .wrapped-trade-sec {
+    align-self: stretch;
+    margin-top: 14px;
+    font-size: 11.5px;
+    font-weight: 800;
+    letter-spacing: .14em;
+    color: var(--wa);
+}
+
+.wrapped-overlay-season .wrapped-slide[data-kind="besttrade"] .wrapped-row {
+    min-height: 58px;
 }
 
 .wrapped-overlay-season .wrapped-slide[data-bgword]::after {
