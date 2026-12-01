@@ -2958,9 +2958,11 @@
   // (has the ball, red zone) and cross-league count multiply on top.
   function _dirScoreLineup(gid, sit, ctxs, counts, clutch) {
     var best = null;
+    var starterSeen = false;
     function consider(pid, base, role, ctx) {
       var pi = (_state.player_info || {})[pid] || {};
       if ((pi.game_id || '') !== gid) return;
+      if (role !== 'bench') starterSeen = true;
       var score = base * (1 + 0.2 * Math.max(0, (counts[pid] || 1) - 1));
       var team = _canonTeam(pi.team || '');
       var onField = sit.poss
@@ -2978,7 +2980,7 @@
           score = Math.max(score, 900) * (onField ? 1.2 : 1);
           reason = nm + (lastMine ? ' is your last player left, ' : ' is their last player left, ')
             + _dirMarginLabel(ctx.margin);
-          if (!best || score > best.score) best = { score: score, reason: reason, tag: nm, pid: pid };
+          if (!best || score > best.score) best = { score: score, reason: reason, tag: nm, pid: pid, tier: 'starter' };
           return;
         }
       }
@@ -2989,6 +2991,7 @@
       if (!best || score > best.score) {
         best = {
           score: score, reason: reason, pid: pid,
+          tier: role === 'bench' ? 'bench' : 'starter',
           tag: nm + ((counts[pid] || 1) > 1 && role === 'mine' ? ' · x' + counts[pid] : '')
         };
       }
@@ -2999,6 +3002,9 @@
       ctx.oppStarters.forEach(function(pid) { consider(pid, close ? 320 : 300, 'opp', ctx); });
       ctx.myBench.forEach(function(pid) { consider(pid, 100, 'bench', ctx); });
     });
+    // The game's tier is its best tier: any starter in it makes it a
+    // starter game, even when a bench player inside it scored higher.
+    if (best && starterSeen) best.tier = 'starter';
     if (clutch) {
       // A genuinely close NFL finish also qualifies in Clutch Time, but a
       // fantasy-clutch player above outranks it.
@@ -3007,7 +3013,7 @@
         var s = 500 + (8 - sit.diff) * 10;
         if (!best || s > best.score) {
           best = {
-            score: s, pid: '',
+            score: s, pid: '', tier: 'starter',
             reason: 'Close finish, ' + (g.away || '') + ' ' + (g.away_pts || 0) + ' at ' + (g.home || '') + ' ' + (g.home_pts || 0),
             tag: 'Close finish'
           };
@@ -3037,7 +3043,7 @@
       var reason = onField && sit.rz && pi.pos !== 'DEF' ? nm + ' in the red zone'
         : onField ? (pi.pos === 'DEF' ? nm + ' on defense' : nm + ' has the ball')
         : nm + ' in this game';
-      if (!best || score > best.score) best = { score: score, reason: reason, tag: nm, pid: pid };
+      if (!best || score > best.score) best = { score: score, reason: reason, tag: nm, pid: pid, tier: 'starter' };
     });
     return best;
   }
@@ -3087,6 +3093,25 @@
       if (!best || meta[gid].score > best.score) best = meta[gid];
     });
     return best;
+  }
+
+  // Bench tier gate (Kaedon's rule: bench only when no starter game is
+  // live). Selection, interrupts, and On deck all read this view, never the
+  // raw meta: while any live game holds a starter (mine or the opponent's)
+  // or a followed player, bench-only games are not eligible at all, no
+  // matter how their situation multipliers score. Display tags keep the
+  // raw meta; only choosing is tiered.
+  function _dirActiveView(meta) {
+    var anyStarter = false;
+    Object.keys(meta || {}).forEach(function(gid) {
+      if (meta[gid].tier !== 'bench') anyStarter = true;
+    });
+    if (!anyStarter) return meta;
+    var view = {};
+    Object.keys(meta).forEach(function(gid) {
+      if (meta[gid].tier !== 'bench') view[gid] = meta[gid];
+    });
+    return view;
   }
 
   // Drive identity from PBP. ESPN plays carry the source's real drive id
@@ -3172,19 +3197,40 @@
     _dirSyncBanner();
   }
 
+  // Settled gate: true only when the viewer has at least one relevant
+  // player and EVERY relevant player (starters AND bench, from the same
+  // contexts the scorer uses) is in a finished game. _playersLeft counts
+  // starters only, so it must not gate settling: a live or upcoming bench
+  // player blocks it. Bye / empty slots have no game and never block.
+  function _dirRelevantFinal(ctxs) {
+    var any = false;
+    for (var i = 0; i < ctxs.length; i++) {
+      var pids = ctxs[i].myStarters.concat(ctxs[i].myBench);
+      for (var j = 0; j < pids.length; j++) {
+        if (pids[j] === '0') continue;
+        any = true;
+        var t = _playerGameState(pids[j]).type;
+        if (t !== 'final' && t !== 'bye' && t !== 'empty') return false;
+      }
+    }
+    return any;
+  }
+
   // Decision pass, run after each applied payload (and on control changes).
   function _dirEvaluate() {
     _dirSyncBanner();
     if (!_dir.on || _dir.paused || _dir.pinned) { _dir.pending = null; _dirSyncBanner(); _dirSyncLog(); return; }
     var meta = _dirMeta();
+    var view = _dirActiveView(meta);
     var cur = _filters.nfl;
     var seqs = _dirScoringSeqs();
 
-    // Settled: every one of my starters is in a final game (and I have at
-    // least one). Director parks on the closest finish and stops hunting.
+    // Settled: every relevant player (starters and bench) is in a final
+    // game. Director parks on the closest finish and stops hunting. While
+    // any relevant player is live or still to play, this must not fire:
+    // the live game holding that player outranks every ended game.
     var ctxs = _dirContexts();
-    var anyStarter = ctxs.some(function(c) { return c.myStarters.length > 0; });
-    var allFinal = anyStarter && ctxs.every(function(c) { return c.myLeft === 0; });
+    var allFinal = _dirRelevantFinal(ctxs);
     if (allFinal && _dir.mode !== 'follow') {
       if (!_dir.settled) {
         var target = _dirClosestFinish();
@@ -3213,7 +3259,7 @@
       Object.keys(seqs).forEach(function(gid) {
         if (gid === cur) return;
         if (seqs[gid] > (_dir.scoringSeq[gid] != null ? _dir.scoringSeq[gid] : -1)
-            && meta[gid] && (!interrupt || meta[gid].score > meta[interrupt].score)) {
+            && view[gid] && (!interrupt || view[gid].score > view[interrupt].score)) {
           interrupt = gid;
         }
       });
@@ -3221,11 +3267,11 @@
     _dir.scoringSeq = seqs; _dir.scoringSeeded = true;
     if (interrupt) {
       if (_dir.frozen) { _dirSyncBanner(); return; }
-      _dirStartPending(interrupt, meta[interrupt].reason + ', scoring play', 'score');
+      _dirStartPending(interrupt, view[interrupt].reason + ', scoring play', 'score');
       return;
     }
 
-    var best = _dirBest(meta);
+    var best = _dirBest(view);
     if (!best) { _dir.pending = null; _dirSyncBanner(); return; }
 
     // Nothing selected (or a finished game is selected): take the best game.
@@ -3234,6 +3280,15 @@
     if (!cur || cur === 'all' || (curNorm !== 'live' && curNorm !== 'halftime')) {
       if (_dir.manualGid === 'all' && cur === 'all') return; // viewer chose All
       if (best.gid !== cur && !_dir.frozen) _dirStartPending(best.gid, best.reason, 'switch');
+      return;
+    }
+
+    // Tier gate: the selected game is bench-only while a starter game is
+    // live. It is not eligible, drive hold or not: hand off to the best
+    // eligible game instead of sitting on the bench game.
+    if (meta[cur] && !view[cur]) {
+      if (best.gid !== cur && !_dir.frozen) _dirStartPending(best.gid, best.reason, 'switch');
+      else { _dir.pending = null; _dirSyncBanner(); }
       return;
     }
 
@@ -3258,17 +3313,23 @@
   }
 
   function _dirClosestFinish() {
+    // Eligibility gate: an in-progress game always outranks an ended one,
+    // so finals are only considered when nothing is live or at halftime.
     var bestGid = null, bestKey = null;
-    _nflMatchupOptions().forEach(function(o) {
-      var g = _nflGameInfo(o.id);
-      if (!g) return;
-      var norm = _normGameStatus(g);
-      if (norm !== 'live' && norm !== 'halftime' && norm !== 'final') return;
-      var sit = _dirSit(g, norm);
-      if (sit.diff === null) return;
-      // Closest diff wins; a live finish outranks a final at equal diff.
-      var key = sit.diff * 10 + (norm === 'final' ? 1 : 0);
-      if (bestKey === null || key < bestKey) { bestKey = key; bestGid = o.id; }
+    ['live', 'final'].forEach(function(pass) {
+      if (bestGid !== null) return;
+      _nflMatchupOptions().forEach(function(o) {
+        var g = _nflGameInfo(o.id);
+        if (!g) return;
+        var norm = _normGameStatus(g);
+        var inPass = pass === 'live'
+          ? (norm === 'live' || norm === 'halftime')
+          : norm === 'final';
+        if (!inPass) return;
+        var sit = _dirSit(g, norm);
+        if (sit.diff === null) return;
+        if (bestKey === null || sit.diff < bestKey) { bestKey = sit.diff; bestGid = o.id; }
+      });
     });
     return bestGid;
   }
@@ -3305,55 +3366,87 @@
     var modes = [['mine', 'My Team'], ['follow', 'Follow'], ['clutch', 'Clutch Time']];
     var alertsOn = _pushState === 'granted';
     return '<div class="rz-dir-card" id="rz-dir-card">'
-      + '<button type="button" class="rz-dir-switch' + (_dir.on ? ' is-on' : '') + '" id="rz-dir-toggle" role="switch" aria-checked="' + (_dir.on ? 'true' : 'false') + '" aria-label="Director"><span class="rz-dir-knob"></span></button>'
-      + '<div class="rz-dir-modes" role="group" aria-label="Director mode">'
-      + modes.map(function(m) {
-          return '<button type="button" class="rz-dir-mode' + (_dir.mode === m[0] ? ' active' : '') + '" data-dir-mode="' + m[0] + '" aria-pressed="' + (_dir.mode === m[0] ? 'true' : 'false') + '">' + m[1] + '</button>';
-        }).join('')
-      + '</div>'
+      + '<div class="rz-dir-head">'
+      + '<span class="rz-dir-title">Director</span>'
       + '<div class="rz-dir-actions">'
       + '<button type="button" class="rz-dir-iconbtn' + (_dir.pinned ? ' active' : '') + '" id="rz-dir-pin" aria-label="Pin current game" aria-pressed="' + (_dir.pinned ? 'true' : 'false') + '">' + _DIR_ICONS.pin + '</button>'
       + '<button type="button" class="rz-dir-iconbtn' + (_dir.paused ? ' active' : '') + '" id="rz-dir-pause" aria-label="Pause Director" aria-pressed="' + (_dir.paused ? 'true' : 'false') + '">' + (_dir.paused ? _DIR_ICONS.play : _DIR_ICONS.pause) + '</button>'
       + '<button type="button" class="rz-dir-iconbtn' + (alertsOn ? ' active' : '') + '" id="rz-dir-alerts" aria-label="Touchdown alerts" aria-pressed="' + (alertsOn ? 'true' : 'false') + '">' + _DIR_ICONS.bell + '</button>'
+      + '<button type="button" class="rz-dir-switch' + (_dir.on ? ' is-on' : '') + '" id="rz-dir-toggle" role="switch" aria-checked="' + (_dir.on ? 'true' : 'false') + '" aria-label="Director"><span class="rz-dir-knob"></span></button>'
+      + '</div></div>'
+      + '<div class="rz-dir-modes" role="group" aria-label="Director mode">'
+      + modes.map(function(m) {
+          return '<button type="button" class="rz-dir-mode' + (_dir.mode === m[0] ? ' active' : '') + '" data-dir-mode="' + m[0] + '" aria-pressed="' + (_dir.mode === m[0] ? 'true' : 'false') + '">' + m[1] + '</button>';
+        }).join('')
       + '</div></div>';
   }
 
+  // Control clicks are delegated ONCE on the persistent page root, never
+  // bound per node. The old per-node binding stacked: _dirSyncBanner and
+  // _dirSyncLog both re-ran the wiring on every sync, so a tap on a
+  // long-lived node flipped state once per stacked listener (an even
+  // count read as "nothing happens"). Delegation survives re-renders
+  // (fresh nodes bubble to the same root) and can never stack.
+  var _dirDelegated = false;
   function _dirWireControls() {
-    var t = root.querySelector('#rz-dir-toggle');
-    if (t) t.addEventListener('click', function() {
+    if (_dirDelegated) return;
+    _dirDelegated = true;
+    root.addEventListener('click', _dirOnClick);
+  }
+
+  function _dirOnClick(ev) {
+    var t = ev.target;
+    if (!t || typeof t.closest !== 'function') return;
+    if (t.closest('[data-dir-stay]')) {
+      var cur = _filters.nfl;
+      _dir.pending = null;
+      if (cur && cur !== 'all') _dir.stayDriveKey = _dirDriveKey(cur);
+      _dirLog('You stayed here.');
+      _dirSyncBanner();
+      return;
+    }
+    if (t.closest('[data-dir-now]')) {
+      var p = _dir.pending;
+      if (p) _dirDoSwitch(p.gid, p.reason);
+      return;
+    }
+    var modeBtn = t.closest('[data-dir-mode]');
+    if (modeBtn) {
+      _dir.mode = modeBtn.getAttribute('data-dir-mode') || 'mine';
+      _dir.metaStamp = null; _dir.settled = false;
+      if (_dir.mode === 'follow') _dirLoadWatchlist();
+      _dirSavePrefs();
+      _render();
+      _dirEvaluate();
+      return;
+    }
+    if (t.closest('#rz-dir-toggle')) {
+      // State is the source of truth: flip _dir.on exactly once per tap,
+      // in every Director state (loading, frozen, settled, paused), and
+      // let the render read the new state. No early returns.
       _dir.on = !_dir.on;
       if (!_dir.on) { _dir.pending = null; }
       if (_dir.on && _dir.mode === 'follow') _dirLoadWatchlist();
       _dirSavePrefs();
       _render();
       _dirEvaluate();
-    });
-    root.querySelectorAll('[data-dir-mode]').forEach(function(b) {
-      b.addEventListener('click', function() {
-        _dir.mode = b.getAttribute('data-dir-mode') || 'mine';
-        _dir.metaStamp = null; _dir.settled = false;
-        if (_dir.mode === 'follow') _dirLoadWatchlist();
-        _dirSavePrefs();
-        _render();
-        _dirEvaluate();
-      });
-    });
-    var pin = root.querySelector('#rz-dir-pin');
-    if (pin) pin.addEventListener('click', function() {
+      return;
+    }
+    if (t.closest('#rz-dir-pin')) {
       _dir.pinned = !_dir.pinned;
       if (_dir.pinned) _dir.pending = null;
       _render();
       _dirEvaluate();
-    });
-    var pz = root.querySelector('#rz-dir-pause');
-    if (pz) pz.addEventListener('click', function() {
+      return;
+    }
+    if (t.closest('#rz-dir-pause')) {
       _dir.paused = !_dir.paused;
       if (_dir.paused) _dir.pending = null;
       _render();
       _dirEvaluate();
-    });
-    var al = root.querySelector('#rz-dir-alerts');
-    if (al) al.addEventListener('click', function() {
+      return;
+    }
+    if (t.closest('#rz-dir-alerts')) {
       // Wire to the page's real TD-alert flow: if the enable CTA is on the
       // page, press it; if alerts are already granted there is nothing to do.
       var en = root.querySelector('#rz-notif-enable');
@@ -3362,27 +3455,11 @@
         _dirLog('Touchdown alerts are blocked in browser settings.');
         _render();
       }
-    });
-    var lt = root.querySelector('#rz-dir-log-toggle');
-    if (lt) lt.addEventListener('click', function() {
+      return;
+    }
+    if (t.closest('#rz-dir-log-toggle')) {
       _dir.logOpen = !_dir.logOpen;
       _dirSyncLog();
-    });
-    var bn = root.querySelector('#rz-dir-banner');
-    if (bn) {
-      var stay = bn.querySelector('[data-dir-stay]');
-      if (stay) stay.addEventListener('click', function() {
-        var cur = _filters.nfl;
-        _dir.pending = null;
-        if (cur && cur !== 'all') _dir.stayDriveKey = _dirDriveKey(cur);
-        _dirLog('You stayed here.');
-        _dirSyncBanner();
-      });
-      var now = bn.querySelector('[data-dir-now]');
-      if (now && _dir.pending) now.addEventListener('click', function() {
-        var p = _dir.pending;
-        if (p) _dirDoSwitch(p.gid, p.reason);
-      });
     }
   }
 
@@ -3474,7 +3551,7 @@
     } else {
       var cur = meta[gid];
       if (cur) parts.push((g.away || '') + ' at ' + (g.home || '') + ' · ' + cur.reason);
-      var deck = _dirBest(meta, gid);
+      var deck = _dirBest(_dirActiveView(meta), gid);
       parts.push(deck ? 'On deck: ' + deck.label + '. ' + deck.reason : 'On deck: none');
     }
     return '<div class="rz-dir-foot">' + _esc(parts.join(' · ')) + '</div>';
