@@ -37,6 +37,19 @@ the corrected board, (3) run this script (dry-run first), (4) unset the
 override. Running it before step 2 would restate history onto the still-
 inflated current values and do nothing.
 
+Production timeout / chunking
+-----------------------------
+dashboard_services.db's pool configure hook runs
+``SET statement_timeout = PG_STATEMENT_TIMEOUT_MS`` (default 60s) on every
+pooled connection AFTER connect, so PGOPTIONS cannot override it — and a
+single statement scanning 14 days of player_value_history exceeds 60s on
+the small production Postgres (psycopg.errors.QueryCanceled, hit in the
+Render shell 2026-12-01). This script therefore raises its own session
+statement_timeout to 900s immediately after each checkout, and chunks the
+work so no single statement carries the whole window: the pre-fix anchor
+read runs in per-player batches, the window read runs per snapshot date,
+and the apply writes run in fixed-size executemany batches.
+
 Dry-run by default; pass --apply to write.
 
 Usage (Render shell, repo root):
@@ -72,6 +85,26 @@ CURRENT_COLS = {
     "sf_value_12": "sf_value_12",
     "sf_value_14": "sf_value_14",
 }
+# The db pool pins every session to PG_STATEMENT_TIMEOUT_MS (default 60s);
+# this one-off repair needs far longer per statement on the small
+# production instance, so each checkout raises its own session timeout
+# before doing any work (see module docstring).
+SESSION_TIMEOUT = "900s"
+# Chunk sizes so no single statement scans/writes the whole window.
+PLAYER_BATCH_SIZE = 200
+WRITE_BATCH_SIZE = 500
+
+_UPDATE_SQL = """
+    UPDATE player_value_history
+       SET value = %(value)s, sf_value = %(sf_value)s,
+           value_8 = %(value_8)s, value_12 = %(value_12)s,
+           value_14 = %(value_14)s,
+           sf_value_8 = %(sf_value_8)s,
+           sf_value_12 = %(sf_value_12)s,
+           sf_value_14 = %(sf_value_14)s
+     WHERE as_of_date = %(as_of_date)s AND player_id = %(player_id)s
+       AND source = %(source)s
+    """
 
 
 def correction_ratio(pre_fix_value, corrected_value) -> float | None:
@@ -103,6 +136,91 @@ def window_start(fix_date: date, days: int = DEFAULT_DAYS) -> date:
     return fix_date - timedelta(days=max(int(days), 1))
 
 
+def _set_session_timeout(conn) -> None:
+    """Raise this session's statement_timeout above the pool default.
+
+    get_conn() hands out pooled connections whose configure hook already
+    ran ``SET statement_timeout = 60000`` (or PG_STATEMENT_TIMEOUT_MS);
+    a session-level SET here is the only thing that wins over it —
+    PGOPTIONS is applied at connect time, before the hook overwrites it.
+    Must run before any other statement on the connection.
+    """
+    conn.execute(f"SET statement_timeout = '{SESSION_TIMEOUT}'")
+
+
+def _load_corrected(conn) -> dict:
+    """Corrected current values (served track: calibrated first)."""
+    cur_rows = conn.execute(
+        """
+        SELECT player_id,
+               COALESCE(calibrated_value_1qb, value_1qb) AS value_1qb,
+               COALESCE(calibrated_value_sf, value_sf) AS value_sf,
+               value_8 AS value_8,
+               COALESCE(calibrated_value_12, value_12) AS value_12,
+               value_14 AS value_14,
+               sf_value_8 AS sf_value_8,
+               COALESCE(calibrated_sf_value_12, sf_value_12) AS sf_value_12,
+               sf_value_14 AS sf_value_14
+        FROM player_values
+        """
+    ).fetchall()
+    return {str(r["player_id"]): dict(r) for r in cur_rows}
+
+
+def _load_pre_fix(conn, player_ids: list[str], fix_date: date) -> dict:
+    """Latest pre-fix snapshot per player = the inflated basis anchor.
+
+    Chunked by player batch: one DISTINCT ON statement over the whole
+    history table is exactly the query production cancelled.
+    """
+    pre_fix: dict[str, dict] = {}
+    for i in range(0, len(player_ids), PLAYER_BATCH_SIZE):
+        batch = player_ids[i:i + PLAYER_BATCH_SIZE]
+        rows = conn.execute(
+            """
+            SELECT DISTINCT ON (player_id) player_id, value, sf_value,
+                   value_8, value_12, value_14,
+                   sf_value_8, sf_value_12, sf_value_14
+            FROM player_value_history
+            WHERE source = %s AND as_of_date < %s AND player_id = ANY(%s)
+            ORDER BY player_id, as_of_date DESC
+            """,
+            (SOURCE, fix_date, batch),
+        ).fetchall()
+        for r in rows:
+            pre_fix[str(r["player_id"])] = dict(r)
+    return pre_fix
+
+
+def _window_dates(conn, start: date, fix_date: date) -> list[date]:
+    """Snapshot dates inside the restatement window, ascending."""
+    rows = conn.execute(
+        """
+        SELECT DISTINCT as_of_date
+        FROM player_value_history
+        WHERE source = %s AND as_of_date >= %s AND as_of_date < %s
+        ORDER BY as_of_date
+        """,
+        (SOURCE, start, fix_date),
+    ).fetchall()
+    return [r["as_of_date"] for r in rows]
+
+
+def _load_window_day(conn, day: date) -> list:
+    """One snapshot date's rows (one bounded statement per date)."""
+    return conn.execute(
+        """
+        SELECT as_of_date, player_id, value, sf_value,
+               value_8, value_12, value_14,
+               sf_value_8, sf_value_12, sf_value_14
+        FROM player_value_history
+        WHERE source = %s AND as_of_date = %s
+        ORDER BY player_id
+        """,
+        (SOURCE, day),
+    ).fetchall()
+
+
 def restate_history(*, fix_date: date | None = None, days: int = DEFAULT_DAYS,
                     apply: bool = False) -> dict:
     from dashboard_services.db import get_conn
@@ -112,74 +230,40 @@ def restate_history(*, fix_date: date | None = None, days: int = DEFAULT_DAYS,
     logger.info("[restate] fix_date=%s window=[%s, %s) apply=%s",
                 fix_date, start, fix_date, apply)
 
-    with get_conn() as conn:
-        # Corrected current values (served track: calibrated first).
-        cur_rows = conn.execute(
-            """
-            SELECT player_id,
-                   COALESCE(calibrated_value_1qb, value_1qb) AS value_1qb,
-                   COALESCE(calibrated_value_sf, value_sf) AS value_sf,
-                   value_8 AS value_8,
-                   COALESCE(calibrated_value_12, value_12) AS value_12,
-                   value_14 AS value_14,
-                   sf_value_8 AS sf_value_8,
-                   COALESCE(calibrated_sf_value_12, sf_value_12) AS sf_value_12,
-                   sf_value_14 AS sf_value_14
-            FROM player_values
-            """
-        ).fetchall()
-        corrected = {str(r["player_id"]): dict(r) for r in cur_rows}
-
-        # Latest pre-fix snapshot per player = the inflated basis anchor.
-        pre_rows = conn.execute(
-            """
-            SELECT DISTINCT ON (player_id) player_id, value, sf_value,
-                   value_8, value_12, value_14,
-                   sf_value_8, sf_value_12, sf_value_14
-            FROM player_value_history
-            WHERE source = %s AND as_of_date < %s
-            ORDER BY player_id, as_of_date DESC
-            """,
-            (SOURCE, fix_date),
-        ).fetchall()
-        pre_fix = {str(r["player_id"]): dict(r) for r in pre_rows}
-
-        rows = conn.execute(
-            """
-            SELECT as_of_date, player_id, value, sf_value,
-                   value_8, value_12, value_14,
-                   sf_value_8, sf_value_12, sf_value_14
-            FROM player_value_history
-            WHERE source = %s AND as_of_date >= %s AND as_of_date < %s
-            ORDER BY player_id, as_of_date
-            """,
-            (SOURCE, start, fix_date),
-        ).fetchall()
-
-    ratios: dict[str, dict[str, float | None]] = {}
-    for pid, cur in corrected.items():
-        pre = pre_fix.get(pid)
-        if pre is None:
-            continue
-        ratios[pid] = {
-            col: correction_ratio(pre.get(col), cur.get(CURRENT_COLS[col]))
-            for col in VALUE_COLS
-        }
-
     updates: list[tuple] = []
     touched_players: set[str] = set()
-    for r in rows:
-        pid = str(r["player_id"])
-        pr = ratios.get(pid)
-        if pr is None:
-            continue
-        new_vals = {col: restated_value(r[col], pr[col]) for col in VALUE_COLS}
-        if any(new_vals[col] != r[col] for col in VALUE_COLS):
-            updates.append((new_vals, r["as_of_date"], pid))
-            touched_players.add(pid)
+    rows_in_window = 0
+    with get_conn() as conn:
+        _set_session_timeout(conn)
+        corrected = _load_corrected(conn)
+        pre_fix = _load_pre_fix(conn, sorted(corrected), fix_date)
+
+        ratios: dict[str, dict[str, float | None]] = {}
+        for pid, cur in corrected.items():
+            pre = pre_fix.get(pid)
+            if pre is None:
+                continue
+            ratios[pid] = {
+                col: correction_ratio(pre.get(col), cur.get(CURRENT_COLS[col]))
+                for col in VALUE_COLS
+            }
+
+        # Window read + restate math, one snapshot date at a time.
+        for day in _window_dates(conn, start, fix_date):
+            for r in _load_window_day(conn, day):
+                rows_in_window += 1
+                pid = str(r["player_id"])
+                pr = ratios.get(pid)
+                if pr is None:
+                    continue
+                new_vals = {col: restated_value(r[col], pr[col])
+                            for col in VALUE_COLS}
+                if any(new_vals[col] != r[col] for col in VALUE_COLS):
+                    updates.append((new_vals, r["as_of_date"], pid))
+                    touched_players.add(pid)
 
     logger.info("[restate] %d snapshot rows in window, %d to restate "
-                "across %d players", len(rows), len(updates),
+                "across %d players", rows_in_window, len(updates),
                 len(touched_players))
     for pid in sorted(touched_players)[:10]:
         pr = ratios[pid]
@@ -188,31 +272,24 @@ def restate_history(*, fix_date: date | None = None, days: int = DEFAULT_DAYS,
 
     if not apply:
         logger.info("[restate] Dry run — no changes written.")
-        return {"rows_in_window": len(rows), "rows_restated": 0,
+        return {"rows_in_window": rows_in_window, "rows_restated": 0,
                 "players_restated": len(touched_players), "dry_run": True,
                 "would_restate": len(updates)}
 
     with get_conn() as conn:
+        _set_session_timeout(conn)
         with conn.cursor() as cur:
-            cur.executemany(
-                """
-                UPDATE player_value_history
-                   SET value = %(value)s, sf_value = %(sf_value)s,
-                       value_8 = %(value_8)s, value_12 = %(value_12)s,
-                       value_14 = %(value_14)s,
-                       sf_value_8 = %(sf_value_8)s,
-                       sf_value_12 = %(sf_value_12)s,
-                       sf_value_14 = %(sf_value_14)s
-                 WHERE as_of_date = %(as_of_date)s AND player_id = %(player_id)s
-                   AND source = %(source)s
-                """,
-                [
-                    {**vals, "as_of_date": d, "player_id": pid, "source": SOURCE}
-                    for vals, d, pid in updates
-                ],
-            )
+            for i in range(0, len(updates), WRITE_BATCH_SIZE):
+                cur.executemany(
+                    _UPDATE_SQL,
+                    [
+                        {**vals, "as_of_date": d, "player_id": pid,
+                         "source": SOURCE}
+                        for vals, d, pid in updates[i:i + WRITE_BATCH_SIZE]
+                    ],
+                )
     logger.info("[restate] Done. %d rows restated.", len(updates))
-    return {"rows_in_window": len(rows), "rows_restated": len(updates),
+    return {"rows_in_window": rows_in_window, "rows_restated": len(updates),
             "players_restated": len(touched_players), "dry_run": False}
 
 
