@@ -61,7 +61,11 @@ def test_available_weeks_union_is_grouped_by_season(monkeypatch):
         yield Conn()
 
     monkeypatch.setattr(metrics, "get_conn", conn)
+    # The availability lookups are day-cached (see _AVAILABILITY_CACHE);
+    # start empty so the mocked connection is what answers.
+    metrics._AVAILABILITY_CACHE.clear()
     result = metrics.get_available_weeks_by_season()
+    metrics._AVAILABILITY_CACHE.clear()
     assert result["2026"] == [1]
     assert result["2025"] == list(range(1, 19))
 

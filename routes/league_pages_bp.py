@@ -544,7 +544,26 @@ def page_advanced_metrics(platform: str = None, season: int = None, league_id: s
     # features bundle on demand), so it paints from seo_lite.css instead of
     # splash-gating on the full dashboard bundle. Signed-in viewers are
     # unaffected (render_page only goes lite for logged-out sessions).
-    return render_page("Advanced Metrics", league_id, "advanced-metrics", body, platform, season, og_tags=og_tags, lite_js=True)
+    # Title/meta follow the sibling boards' grammar (topic + season year +
+    # brand; a dated, page-specific description) instead of the bare
+    # "Advanced Metrics" title and the site-wide boilerplate description.
+    from app import get_nfl_state
+    from datetime import datetime as _dt
+    try:
+        _season_year = int((get_nfl_state() or {}).get("season") or 0) or _dt.now().year
+    except Exception:
+        _season_year = _dt.now().year
+    _as_of = _dt.now().strftime("%B %d, %Y")
+    return render_page(
+        f"Advanced Metrics {_season_year} | BR Fantasy",
+        league_id, "advanced-metrics", body, platform, season,
+        description=(
+            f"Advanced fantasy football metrics updated {_as_of}. Leaderboards "
+            "for target share, expected points, efficiency, and opportunity "
+            "for every QB, RB, WR, and TE."
+        ),
+        og_tags=og_tags, lite_js=True,
+    )
 
 # ── NFL Teams (public research page; league variant keeps nav context) ────────
 

@@ -4572,8 +4572,36 @@ def _multi_season_leaderboard(
 
 
 
+# Daily cache for the two availability lookups below. Both queries scan the
+# big metrics tables (the seasons query's OR-of-nullable-columns predicate
+# defeats index use) and took seconds per call in production, yet their
+# answers only change when the daily cron rebuilds those tables. The
+# /metrics page builder and the /api/advanced-metrics/seasons endpoint both
+# call them on the read path, so memoize per day like the other caches in
+# this module; clear_daily_caches() drops them after a rebuild. Only
+# non-empty results are cached, so a transient empty state (mid-rebuild)
+# is not locked in for the day.
+_AVAILABILITY_CACHE: Dict[str, Tuple[str, Any]] = {}
+
+
+def _availability_cached(key: str):
+    from datetime import date as _date
+    hit = _AVAILABILITY_CACHE.get(key)
+    if hit is not None and hit[0] == _date.today().isoformat():
+        return hit[1]
+    return None
+
+
+def _availability_store(key: str, value) -> None:
+    from datetime import date as _date
+    _AVAILABILITY_CACHE[key] = (_date.today().isoformat(), value)
+
+
 def get_available_weeks_by_season() -> Dict[str, List[int]]:
     """Return populated NFL weeks by season across both weekly metric stores."""
+    cached = _availability_cached("weeks_by_season")
+    if cached is not None:
+        return cached
     try:
         with get_conn() as conn:
             rows = conn.execute(
@@ -4586,6 +4614,8 @@ def get_available_weeks_by_season() -> Dict[str, List[int]]:
         out: Dict[str, List[int]] = {}
         for row in rows:
             out.setdefault(str(int(row["season"])), []).append(int(row["week"]))
+        if out:
+            _availability_store("weeks_by_season", out)
         return out
     except Exception:
         logging.getLogger(__name__).debug("available weekly seasons query failed", exc_info=True)
@@ -4597,6 +4627,9 @@ def get_available_seasons() -> List[int]:
     Filters to seasons with at least one non-null metric so empty 2026-tagged
     rows (snapshot taken in the offseason but no games played yet) don't appear.
     """
+    cached = _availability_cached("seasons")
+    if cached is not None:
+        return cached
     try:
         with get_conn() as conn:
             rows = conn.execute(
@@ -4606,7 +4639,10 @@ def get_available_seasons() -> List[int]:
                 "     OR yards_per_target IS NOT NULL OR yards_per_carry IS NOT NULL) "
                 "ORDER BY season DESC"
             ).fetchall()
-            return [int(r["season"]) for r in rows]
+            seasons = [int(r["season"]) for r in rows]
+            if seasons:
+                _availability_store("seasons", seasons)
+            return seasons
     except Exception:
         return []
 
@@ -4675,6 +4711,7 @@ def clear_daily_caches() -> None:
     _POSITION_BOUNDS_CACHE.clear()
     _METRIC_LEADERBOARD_CACHE.clear()
     _SITUATIONAL_LEADERBOARD_CACHE.clear()
+    _AVAILABILITY_CACHE.clear()
 
 
 def _value_table(

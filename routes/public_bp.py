@@ -231,6 +231,9 @@ def sitemap_xml():
     # /prospects left this exclusion when its top 50 rows began
     # server-rendering: the served HTML now carries real names and
     # grades, so it is submitted like the other rankings boards.
+    # /metrics is submitted on the same basis: its served HTML carries
+    # the full metric catalog and glossary (every metric named and
+    # described), not just a loading state.
     static_urls = [
         ("", "1.0", "daily"),
         ("/trade", "0.9", "daily"),
@@ -247,6 +250,7 @@ def sitemap_xml():
         ("/rankings/rest-of-season-wr", "0.8", "weekly"),
         ("/rankings/rest-of-season-te", "0.8", "weekly"),
         ("/prospects", "0.8", "weekly"),
+        ("/metrics", "0.8", "weekly"),
         ("/compare", "0.7", "weekly"),
         ("/pricing", "0.6", "monthly"),
         ("/privacy", "0.3", "monthly"),
@@ -484,9 +488,18 @@ def support_page(platform: Optional[str] = None, season: Optional[int] = None,
             <div class="static-section">
               <div class="static-section-title">4. Follow & Subscribe</div>
               <div style="display:flex; gap:10px; flex-wrap:wrap;">
-                <a class="link-pill" href="https://youtube.com/@hoodiekj" target="_blank">▶️ YouTube</a>
-                <a class="link-pill" href="https://twitch.tv/hoodiekj1" target="_blank">🎮 Twitch</a>
-                <a class="link-pill" href="https://twitter.com/hoodiekj16" target="_blank">🐦 Twitter/X</a>
+                <a class="link-pill" href="https://youtube.com/@hoodiekj" target="_blank" rel="noopener">
+                  <img src="/static/images/youtube-brands-solid.png" style="width:16px;height:16px;" alt="">
+                  YouTube
+                </a>
+                <a class="link-pill" href="https://twitch.tv/hoodiekj1" target="_blank" rel="noopener">
+                  <img src="/static/images/twitch-brands-solid.png" style="width:16px;height:16px;" alt="">
+                  Twitch
+                </a>
+                <a class="link-pill" href="https://twitter.com/hoodiekj16" target="_blank" rel="noopener">
+                  <img src="/static/images/x-twitter-brands-solid.png" style="width:16px;height:16px;" alt="">
+                  Twitter/X
+                </a>
               </div>
             </div>
 
@@ -520,8 +533,14 @@ FAQ_SECTIONS = [
          "league link or league ID, enter your username, or connect your account, "
          "and the dashboard will fetch public data for that league."),
         ("Does this change anything in my fantasy league?",
-         "No. The dashboard is read-only. It just reads public data from your league's "
-         "API and never modifies your league, rosters, or settings."),
+         "By default, no. The dashboard is read-only: it reads public data from "
+         "your league's API and never modifies your league, rosters, or settings. "
+         "The one exception is Autopilot, an opt-in PRO feature for ESPN leagues "
+         "that is rolling out to pilot accounts. Only if you turn Autopilot on "
+         "for a league does anything change: it sets your lineup there in the "
+         "mode you choose for that league (Off, Approve, or Auto), and you keep "
+         "a kill switch and protected players. With Autopilot off, which is the "
+         "default, nothing in your league is ever changed."),
     ]),
     ("Rankings &amp; Values", [
         ("How are dynasty trade values calculated?",
@@ -556,6 +575,12 @@ FAQ_SECTIONS = [
         ("Is there a premium or ad-free mode?",
          "Yes. Every plan is personal: PRO covers you in the leagues you unlock, "
          "not your league mates. See the Pricing page for details on what's included."),
+        ("What is Autopilot?",
+         "Autopilot is a PRO feature that sets your ESPN lineup for you using "
+         "the site's start/sit scores. You control each league separately: Off, "
+         "Approve (it builds the lineup and you confirm it before it is set), "
+         "or Auto (it sets the lineup on schedule). It is rolling out to pilot "
+         "accounts first, so it only appears on eligible leagues for now."),
         ("How can I support the site?",
          "You can support the project through a premium subscription, donations, "
          "or by sharing the site with your league mates. "

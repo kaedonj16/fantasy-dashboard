@@ -18812,6 +18812,15 @@ html[data-theme="dark"] .contact-social-pill img {
     filter: brightness(0) saturate(100%) invert(82%) sepia(23%) saturate(1585%) hue-rotate(178deg) brightness(103%) contrast(88%);
 }
 
+/* Same brand-icon tint for the /support link pills (same images as /contact). */
+.link-pill img {
+    filter: brightness(0) saturate(100%) invert(15%) sepia(45%) saturate(625%) hue-rotate(200deg) brightness(95%) contrast(90%);
+}
+
+html[data-theme="dark"] .link-pill img {
+    filter: brightness(0) saturate(100%) invert(82%) sepia(23%) saturate(1585%) hue-rotate(178deg) brightness(103%) contrast(88%);
+}
+
 .static-card-page {
     background: var(--card);
     border-radius: var(--radius);
