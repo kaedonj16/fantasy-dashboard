@@ -38,8 +38,11 @@ from utils.ros_rankings import (
     passes_role_gate,
     player_model_factors,
     qb_ros_ppg,
+    recent_role_ratio,
     role_share_series,
     role_trend,
+    role_trend_adjusted_ppg,
+    room_share_series,
     ros_flex_replacement_ppgs,
     ros_model_scores,
     ros_qb_replacement_ppg,
@@ -181,6 +184,139 @@ def test_divergence_guard_caps_qb_blended_input():
                windows={"all": [34.0, 34.0], "stretch": [34.0],
                         "playoffs": [34.0]})
     assert out["ros_ppg"] == pytest.approx(23.75)
+
+
+# ── Role-trend PPG adjustment (2026-12-01) ──────────────────────────────────
+# The feed reprices role changes weeks late; the divergence guard
+# reads points and cannot see a role collapse at all (a decliner's
+# banked season PPG holds the guard's prongs off). The adjustment
+# reads the player's recent opportunity share against his
+# prior-window share (RB on his backfield room share, WR/TE on team
+# target share) and applies a decline-only damped markdown: ratio
+# >= 0.90 untouched (rises included — the backtest found the feed
+# prices those promptly), below it the price scales by
+# 1 + 0.35 * (ratio - 1), floored at 0.80. Missing ratio = no
+# adjustment, QB never adjusted.
+
+def test_recent_role_ratio_window_shapes():
+    # 6 played games: 3v3.
+    assert recent_role_ratio([40.0, 40.0, 40.0, 20.0, 20.0, 20.0]) \
+        == pytest.approx(0.5)
+    # 5 played games: 2v2, the earliest game falls outside both windows.
+    assert recent_role_ratio([99.0, 40.0, 40.0, 30.0, 30.0]) \
+        == pytest.approx(0.75)
+    # 4 played games: 2v2.
+    assert recent_role_ratio([40.0, 40.0, 30.0, 30.0]) == pytest.approx(0.75)
+    # Under 4 played games there is no trend to read.
+    assert recent_role_ratio([40.0, 30.0, 30.0]) is None
+    assert recent_role_ratio([]) is None
+    assert recent_role_ratio(None) is None
+    # A zero prior window has no ratio: a from-zero emergence is
+    # never guessed at.
+    assert recent_role_ratio([0.0, 0.0, 0.0, 25.0, 25.0, 25.0]) is None
+
+
+def test_role_trend_adjusted_ppg_deadband_and_clamps():
+    assert role_trend_adjusted_ppg(15.0, None) == pytest.approx(15.0)
+    # At/above the deadband edge the price is the feed's, untouched —
+    # stable roles and rises alike (the rise side is a deliberate
+    # non-goal: the backtest found the feed prices rises promptly).
+    assert role_trend_adjusted_ppg(15.0, 1.0) == pytest.approx(15.0)
+    assert role_trend_adjusted_ppg(15.0, 0.90) == pytest.approx(15.0)
+    assert role_trend_adjusted_ppg(15.0, 1.10) == pytest.approx(15.0)
+    assert role_trend_adjusted_ppg(15.0, 2.50) == pytest.approx(15.0)
+    # Below it, a damped markdown: 1 + 0.35 * (ratio - 1).
+    assert role_trend_adjusted_ppg(15.0, 0.80) == pytest.approx(13.95)
+    assert role_trend_adjusted_ppg(15.0, 0.50) == pytest.approx(12.375)
+    # Floored: share evidence alone never cuts more than a fifth.
+    assert role_trend_adjusted_ppg(15.0, 0.10) == pytest.approx(12.0)
+    assert role_trend_adjusted_ppg(15.0, 0.0) == pytest.approx(12.0)
+
+
+def test_room_share_series_rb_basis():
+    usage = {1: (2.0, 10.0, 0.0), 2: (4.0, 12.0, 0.0), 3: (1.0, 5.0, 0.0)}
+    room = {("LAR", 1): 40.0, ("LAR", 2): 40.0}
+    assert room_share_series("RB", [1, 2, 3], usage, room, "LAR") \
+        == [30.0, 40.0, 0.0]  # week 3 has no room denominator: 0.0
+    # Only RB is defined on the room basis.
+    assert room_share_series("WR", [1, 2], usage, room, "LAR") == [0.0, 0.0]
+
+
+def test_role_trend_adjustment_kyren_williams_shape():
+    # Regression, shaped on the real case (Sleeper stats W1-W12 2026,
+    # LAR bye W11): Williams's room touch share by played game ran
+    # 46.7/51.9/68.8/80.6/72.7/59.3/50.0/58.6/59.4/32.1/32.7 while the
+    # site's cached feed still priced him at 14.39 ROS PPG (RB12).
+    # His season PPG (16.4) keeps the divergence guard off entirely:
+    # only the role input has moved. Ratio = (59.4+32.1+32.7)/3
+    # divided by (59.3+50.0+58.6)/3 = 0.740; the damped markdown is
+    # 14.39 * (1 + 0.35 * (0.740 - 1)) = 14.39 * 0.909 = 13.08. (The
+    # full-ratio price would be 10.64; the backtest rejected full
+    # strength — see the design note in utils/ros_rankings.py.)
+    series = [46.7, 51.9, 68.8, 80.6, 72.7, 59.3,
+              50.0, 58.6, 59.4, 32.1, 32.7]
+    ratio = recent_role_ratio(series)
+    assert ratio == pytest.approx(41.4 / 55.9667, abs=1e-3)
+    out = _ros("RB", played_games=11, season_ppg=16.4, last4_ppg=10.9,
+               role_ratio=ratio,
+               windows={"all": [14.39] * 5, "stretch": [14.39] * 2,
+                        "playoffs": [14.39] * 3})
+    assert out["ros_ppg"] == pytest.approx(13.08, abs=0.01)
+    # The same call with no ratio tracked keeps the feed price exact.
+    plain = _ros("RB", played_games=11, season_ppg=16.4, last4_ppg=10.9,
+                 windows={"all": [14.39] * 5, "stretch": [14.39] * 2,
+                          "playoffs": [14.39] * 3})
+    assert plain["ros_ppg"] == pytest.approx(14.39)
+
+
+def test_role_trend_adjustment_chase_brown_shape():
+    # Second real case (CIN, bye W6 + W11): Brown's room touch share
+    # by played game ran 73.3/89.3/71.4/83.3/51.5/69.6/80.8/52.2/
+    # 59.4/50.0 while the feed held 12.53. Ratio = 53.87/67.53 =
+    # 0.798; the damped markdown lands at 12.53 * 0.929 = 11.64.
+    series = [73.3, 89.3, 71.4, 83.3, 51.5,
+              69.6, 80.8, 52.2, 59.4, 50.0]
+    out = _ros("RB", played_games=10, season_ppg=13.0, last4_ppg=12.9,
+               role_ratio=recent_role_ratio(series),
+               windows={"all": [12.53] * 5, "stretch": [12.53] * 2,
+                        "playoffs": [12.53] * 3})
+    assert out["ros_ppg"] == pytest.approx(
+        role_trend_adjusted_ppg(12.53, recent_role_ratio(series)), abs=0.01)
+    assert out["ros_ppg"] == pytest.approx(11.64, abs=0.02)
+
+
+def test_role_trend_adjustment_leaves_risers_and_stable():
+    # A riser keeps the feed price exactly (Corum's team-share ratio
+    # through W12 was 1.39; the shape, not the player, matters): the
+    # backtest found the feed prices rises promptly, and lifting
+    # risers by the ratio made their projection error worse.
+    up = _ros("WR", role_ratio=1.39,
+              windows={"all": [10.0] * 4, "stretch": [10.0] * 2,
+                       "playoffs": [10.0] * 2})
+    assert up["ros_ppg"] == pytest.approx(10.0)
+    # A stable role inside the deadband leaves the feed price exact,
+    # and so does a mild decline still inside it.
+    flat = _ros("RB", role_ratio=1.04,
+                windows={"all": [20.0] * 3, "stretch": [20.0] * 2,
+                         "playoffs": [20.0]})
+    assert flat["ros_ppg"] == pytest.approx(20.0)
+    mild = _ros("RB", role_ratio=0.92,
+                windows={"all": [20.0] * 3, "stretch": [20.0] * 2,
+                         "playoffs": [20.0]})
+    assert mild["ros_ppg"] == pytest.approx(20.0)
+
+
+def test_role_trend_adjustment_never_touches_qb():
+    # A QB handed a ratio by a careless caller still prices on the
+    # blend alone: his series is pass attempts, not a room share.
+    plain = _ros("QB", is_team_top=True, season_ppg=22.0, last4_ppg=24.0,
+                 windows={"all": [20.0, 20.0], "stretch": [20.0],
+                          "playoffs": [20.0]})
+    with_ratio = _ros("QB", is_team_top=True, season_ppg=22.0,
+                      last4_ppg=24.0, role_ratio=0.55,
+                      windows={"all": [20.0, 20.0], "stretch": [20.0],
+                               "playoffs": [20.0]})
+    assert with_ratio["ros_ppg"] == plain["ros_ppg"] == pytest.approx(21.8)
 
 
 # ── Window series math ──────────────────────────────────────────────────────
@@ -408,6 +544,11 @@ def test_ros_coleman_shape_participation_week_counts(tmp_path, monkeypatch):
     assert derived[pid]["played_games"] == 5
     # Eligible, with fields stamped from the projection series.
     fields = payload["players"][pid]
+    # The stamped price is the flat 15.0 feed price: this fixture's
+    # back is a riser (room touch share 0 / 39.4 / 35.5 / 42.9 /
+    # 51.2 by played game), and the role-trend adjustment is
+    # decline-only by backtest verdict, so a rising role leaves the
+    # price untouched.
     assert fields["ros_ppg"] == pytest.approx(15.0)
     assert fields["ros_pos_rank"] >= 1
 
