@@ -176,10 +176,12 @@ def test_sitemap_lists_only_substantive_content_pages(offline_client):
     # Kept: the substantive public content surface, guides included.
     # /prospects is kept: its top 50 rows server-render, so the served
     # HTML carries real names and grades like the other rankings boards.
+    # /metrics is kept: its served HTML carries the full metric catalog
+    # and glossary (every metric named and described), not a loading state.
     for kept in ("/", "/trade", "/dynasty-trade-value-chart", "/top-movers",
                  "/rankings/dynasty", "/rankings/dynasty-qb",
                  "/rankings/dynasty-rb", "/rankings/dynasty-wr",
-                 "/rankings/dynasty-te", "/prospects", "/compare", "/pricing",
+                 "/rankings/dynasty-te", "/prospects", "/metrics", "/compare", "/pricing",
                  "/privacy",
                  "/faq", "/support", "/contact", "/about", "/terms",
                  "/guides", "/glossary", "/guides/dynasty-trade-value"):

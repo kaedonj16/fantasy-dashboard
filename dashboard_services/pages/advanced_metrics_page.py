@@ -301,7 +301,7 @@ def build_advanced_metrics_body(
       <!-- Command bar: slim sticky strip. Search, filters, and the overflow
            menu live here; secondary controls collapse into the filter sheet. -->
       <div class="am-cmdbar" id="amCmdBar">
-        <div class="am-cmd-title">Advanced Metrics</div>
+        <h1 class="am-cmd-title">Advanced Metrics</h1>
         <div class="am-cmd-actions">
           <div class="nav-search-wrapper am-search-expand" id="amSearchExpand">
             <div class="nav-search-inner am-search-inner" id="amSearchInner">
@@ -1966,7 +1966,7 @@ def build_advanced_metrics_body(
         padding:6px 2px; background:var(--card);
       }
       .am-cmd-title {
-        flex:1 1 auto; min-width:0;
+        flex:1 1 auto; min-width:0; margin:0;
         font-size:18px; font-weight:800; letter-spacing:-.3px; color:var(--text);
         white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
       }

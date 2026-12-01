@@ -1650,6 +1650,7 @@ def _pricing_body(league_id: str | None = None, platform: str = "sleeper") -> st
           <article><span class="pricing-ichip"><i class="fa-solid fa-arrow-right-arrow-left" aria-hidden="true"></i></span><h3>Trade decisions</h3><p>Roster-based suggestions, Trade Intel, AI trade analysis and counters, and playoff-impact simulations.</p></article>
           <article><span class="pricing-ichip"><i class="fa-solid fa-fire" aria-hidden="true"></i></span><h3>Player discovery</h3><p>Breakout Engine opportunity signals, historical peers, and confidence-adjusted projections.</p></article>
           <article><span class="pricing-ichip"><i class="fa-solid fa-calendar-days" aria-hidden="true"></i></span><h3>Weekly guidance</h3><p>Front Office Report, the premium AI weekly recap storyline, and cross-league “This week’s moves.” The cross-league digest requires All-Pro or Hall of Fame coverage across your leagues.</p></article>
+          <article><span class="pricing-ichip"><i class="fa-solid fa-gear" aria-hidden="true"></i></span><h3>Autopilot (pilot)</h3><p>Autopilot sets your ESPN lineup for you from the site’s start/sit scores, in the mode you pick per league: Off, Approve, or Auto. It is a PRO feature currently rolling out to pilot leagues.</p></article>
           <article><span class="pricing-ichip"><i class="fa-solid fa-clipboard-list" aria-hidden="true"></i></span><h3>Draft tools</h3><p>Custom Draft Board, Trend Scout, and Draft Grades.</p></article>
         </div>
       </section>
