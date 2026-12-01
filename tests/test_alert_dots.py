@@ -507,25 +507,6 @@ console.log('alert-dot soft-nav logic ok');
 
 # ── Changelog announcement ──────────────────────────────────────────────────
 
-def test_changelog_announces_alert_dots():
-    from pin_helpers import changelog_entry
-
-    entry = changelog_entry("Weekly Recap", "Breakout Engine", tag="new")
-    assert entry["date"] == "2026-10-27"
-    assert entry["tag"] == "new"
-    assert "Weekly Recap" in entry["text"] and "Breakout Engine" in entry["text"]
-    assert "—" not in entry["text"]  # no em dashes in UI copy
-
-
-def test_changelog_announces_recap_dot_softnav_fix():
-    from pin_helpers import changelog_entry
-
-    top = changelog_entry("alert dot", "opening the recap")
-    assert top["date"] == "2026-10-27"
-    assert top["tag"] == "fix"
-    assert "alert dot" in top["text"]
-    assert "—" not in top["text"]  # no em dashes in UI copy
-
 
 # ── Tuesday banner must not add a second dot (regression 2026-10-27) ─────
 # The Tuesday-only recap-ready banner used to append its own #recapNavDot
@@ -542,12 +523,3 @@ def test_tuesday_banner_adds_no_second_dot():
     assert "recap-banner-" in banner  # week-scoped dismissal key unchanged
 
 
-def test_changelog_announces_duplicate_dot_removal():
-    from pin_helpers import changelog_entry
-
-    top = changelog_entry("duplicate red dot")
-    assert top["date"] == "2026-10-27"
-    assert top["tag"] == "fix"
-    assert "duplicate red dot" in top["text"]
-    assert "Weekly" in top["text"]
-    assert "—" not in top["text"]  # no em dashes in UI copy

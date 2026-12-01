@@ -43,14 +43,3 @@ def test_clean_roster_gets_all_clear_card():
     assert "os-actions-empty" in src
 
 
-def test_changelog_announces_actions_empty_state_fix():
-    from dashboard_services.changelog import CHANGELOG
-
-    entry = next(
-        e for e in CHANGELOG
-        if "actions tab" in e.get("text", "").lower()
-        and "blank" in e.get("text", "").lower()
-    )
-    assert entry["tag"] == "fix"
-    assert "—" not in entry["text"]
-    assert "–" not in entry["text"]

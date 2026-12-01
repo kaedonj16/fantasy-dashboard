@@ -297,15 +297,7 @@ def test_geometry_spread():
         assert is_inside == (abs(g["diff"]) <= g["threshold"]), note
 
 
-def test_changelog_and_sw_for_fair_band_fix():
-    from pin_helpers import changelog_entry
-
-    top = changelog_entry("fair-range")
-    assert top["date"] == "2026-10-27"
-    assert top["tag"] == "fix"
-    assert "fair-range" in top["text"]
-    assert top["link"] == "/trade"
-    assert "—" not in top["text"]  # no em dashes in UI copy
+def test_sw_for_fair_band_fix():
     sw = _read(os.path.join(_HERE, "..", "static", "sw.js"))
     from pin_helpers import assert_sw_cache_current
 

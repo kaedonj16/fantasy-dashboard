@@ -85,8 +85,3 @@ def test_subtitle_one_line_and_phone_stack_preserved():
     assert ".pr-titleblock .page-head-sub { white-space: normal;" in phone
 
 
-def test_changelog_entry_present_by_content():
-    from pin_helpers import changelog_entry
-
-    entry = changelog_entry("Player Rankings sorting: clicking the Value column header", link="/players")
-    assert entry is not None

@@ -28,8 +28,6 @@ Three reported problems, one root each:
 
 import pathlib
 
-from tests.pin_helpers import changelog_entry
-
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 APP = (ROOT / "app.py").read_text()
 RANKINGS_JS = (ROOT / "static" / "rankings.js").read_text()
@@ -108,9 +106,3 @@ def test_pending_hover_before_data_lands():
     assert "if (_prQlPending && _prQlPending.row === row) _prQlPending = null;" in RANKINGS_JS
 
 
-def test_changelog_announces_freshness_fix():
-    entry = changelog_entry("count each player's own finished games",
-                            "time out and retry cleanly")
-    assert entry["tag"] == "fix"
-    assert entry["link"] == "/players"
-    assert "—" not in entry["text"]

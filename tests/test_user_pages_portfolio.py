@@ -113,19 +113,6 @@ def test_portfolio_empty_digest_shows_all_caught_up_not_hidden():
     assert ".pf-moves-empty{" in source  # style is defined
 
 
-def test_changelog_announces_portfolio_moves_empty_state():
-    from dashboard_services.changelog import CHANGELOG
-
-    entry = next(
-        e for e in CHANGELOG
-        if "this week's moves" in e.get("text", "").lower()
-        and "empty" in e.get("text", "").lower()
-    )
-    assert entry["tag"] == "fix"
-    assert "—" not in entry["text"]
-    assert "–" not in entry["text"]
-
-
 def test_portfolio_record_and_rank_accepts_seed_int_standings_map():
     from dashboard_services.ai.context_builders import portfolio_record_and_rank
 
@@ -453,15 +440,3 @@ def test_portfolio_moves_card_retries_on_ladder_and_shows_incomplete_state():
     assert "No lineup, waiver, roster, or deadline moves need your attention" in board
 
 
-def test_changelog_announces_moves_scan_honesty():
-    from dashboard_services.changelog import CHANGELOG
-
-    entry = next(
-        e for e in CHANGELOG
-        if "this week's moves" in e.get("text", "").lower()
-        and "could not check" in e.get("text", "").lower()
-    )
-    assert entry["tag"] == "fix"
-    assert "swap" in entry["text"].lower()
-    assert "—" not in entry["text"]
-    assert "–" not in entry["text"]

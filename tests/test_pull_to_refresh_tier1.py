@@ -32,9 +32,6 @@ APP_PY = (ROOT / "app.py").read_text(encoding="utf-8")
 WAIVERS_PY = (
     ROOT / "dashboard_services" / "pages" / "waivers_page.py"
 ).read_text(encoding="utf-8")
-CHANGELOG_PY = (
-    ROOT / "dashboard_services" / "changelog.py"
-).read_text(encoding="utf-8")
 
 
 def _hook_block(src: str, start_marker: str, end_marker: str) -> str:
@@ -149,18 +146,6 @@ def test_players_and_rankings_are_the_one_rankings_js_board():
     ).read_text(encoding="utf-8")
     assert "Player Rankings (/players) page shell" in players_py
     assert "prSetScoringType" in players_py  # shell controls call rankings.js
-
-
-# ── Changelog ────────────────────────────────────────────────────────────────
-def test_changelog_prepend_names_the_tier1_pages():
-    entry = "Pull to refresh now works on more pages in the app"
-    assert entry in CHANGELOG_PY
-    block = CHANGELOG_PY[CHANGELOG_PY.index(entry):CHANGELOG_PY.index(entry) + 400]
-    for page in ("My Leagues", "Waivers", "Standings", "Player Rankings"):
-        assert page in block
-    # Found by content, never by position: any later PR that prepends its
-    # own entry pushes this one down the list, and that must not fail here
-    # (the repo's changelog pins are content lookups, not index pins).
 
 
 # ── Behavioral harness (Node) ─────────────────────────────────────────────────

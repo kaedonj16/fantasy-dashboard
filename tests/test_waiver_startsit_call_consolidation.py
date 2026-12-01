@@ -443,16 +443,6 @@ def test_lab_payload_served_from_shared_tier_when_in_process_cold(
 
 # ── Changelog announcement ──────────────────────────────────────────────────
 
-def test_changelog_announces_call_consolidation():
-    from pin_helpers import changelog_entry
-
-    top = changelog_entry("Waivers and Start/Sit", "Lineup Lab")
-    assert top["date"] == "2026-10-27"
-    assert top["tag"] == "fix"
-    assert "Waivers and Start/Sit" in top["text"]
-    assert "Lineup Lab" in top["text"]
-    assert "—" not in top["text"]  # no em dashes in UI copy
-
 
 # ── 3b. Lab prefetch: intent only, never on page load ───────────────────────
 

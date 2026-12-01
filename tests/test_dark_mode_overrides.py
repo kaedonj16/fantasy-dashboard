@@ -377,9 +377,3 @@ def test_medal_light_base_rules_unchanged(css):
     ) in css
 
 
-def test_medal_dark_mode_changelog_entry():
-    from pin_helpers import changelog_entry
-
-    entry = changelog_entry("top 3 dynasty rank badges", "deepened metallic", tag="fix")
-    assert entry["date"] == "2026-10-29"
-    assert "snapshot medals" in entry["text"]

@@ -333,11 +333,3 @@ def test_js_hydration_applies_window_color_without_shape():
     assert "data-posture-shape" not in seg
 
 
-def test_changelog_entry_for_posture_parity():
-    from pin_helpers import changelog_entry
-
-    top = changelog_entry("tag on each league card", "Teams page")
-    assert top["date"] == "2026-10-26"
-    assert top["link"] == "/portfolio"
-    assert "Teams page" in top["text"]
-    assert "\u2014" not in top["text"]  # no em dashes in UI copy

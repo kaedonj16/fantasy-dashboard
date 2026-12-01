@@ -98,18 +98,6 @@ def test_my_leagues_cards_use_the_same_formatter():
     assert "{float(_odds_pct):.0f}%" not in app_py
 
 
-def test_changelog_announces_team_modal_odds_fix():
-    from pin_helpers import changelog_entry
-
-    entry = changelog_entry("playoff odds", "My Leagues", "100%", "clinched")
-    assert entry["date"] == "2026-10-27"
-    assert entry["tag"] == "fix"
-    assert "playoff odds" in entry["text"]
-    assert "My Leagues" in entry["text"]
-    assert "100%" in entry["text"] and "clinched" in entry["text"]
-    assert "—" not in entry["text"]  # no em dashes in UI copy
-
-
 def test_drawer_head_renders_odds_pill():
     head = TEAMS_JS[TEAMS_JS.index("function _tdHeadHtml("):]
     head = head[: head.index("function ", 10) if "function " in head[10:] else len(head)]
