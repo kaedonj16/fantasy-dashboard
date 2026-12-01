@@ -19,7 +19,11 @@ Pipeline (runs inside the scorezone-store poll, see ``poll_once``):
    caption actually describes the play or the score
    (a play signal: touchdown / end zone / a yardage line / "extends the
    lead" / "intercepted" etc. -- a surname-only caption matched a post-TD
-   fan moment on 2026-11-08), the caption is not a multi-play roundup, and
+   fan moment on 2026-11-08), the caption is not a multi-play roundup, the
+   tweet actually carries video media (a photo / GIF / text-only post is
+   not a clip, however well its caption fits -- photo posts sailed
+   through the old gate because only square VIDEO graphics were flagged,
+   and stored as forever-"processing" Watch buttons), and
    exactly one wanted play in the whole slate fits. Anything ambiguous
    stores nothing, so a Watch button can never point at the wrong play.
    Candidates are tiered: highlight plays (TD / turnover / big gain) are
@@ -147,6 +151,18 @@ _PLAY_SIGNAL_RE = re.compile(
     r"|\d{1,3}[- ](yds?|yards?)\b",
     re.IGNORECASE,
 )
+# The "Name to Name" completion shorthand ("Baker to Egbuka") is a play
+# description in its own right: @NFL's clip for Emeka Egbuka's TD on
+# 2026-11-30 was captioned "Baker to Egbuka at the end of the first
+# half!" -- scorer surname, official account, 51s after the play,
+# landscape video -- and carried NO other signal vocabulary, so the
+# signal gate killed the night's only landscape clip for that TD.
+# Case-sensitive on purpose (the main signal regex is case-insensitive):
+# both names must be capitalised, or all-caps, so prose like "on his
+# way to the end zone" or "road to the playoffs" cannot trip it.
+_NAME_TO_NAME_RE = re.compile(
+    r"[A-Z][a-z]+ to [A-Z][a-z]+|[A-Z]{2,} TO [A-Z]{2,}")
+
 _SUFFIX_TOKENS = {"jr", "sr", "ii", "iii", "iv", "v"}
 _TD_STAT_KEYS = ("rec_td", "rush_td", "def_td")
 
@@ -170,6 +186,23 @@ def surname_of(full_name: str) -> str:
     while tokens and tokens[-1] in _SUFFIX_TOKENS:
         tokens.pop()
     return tokens[-1] if tokens else ""
+
+
+def first_name_of(full_name: str) -> str:
+    """Normalized first-name token, or "" when too short to be evidence.
+
+    Team accounts often caption a TD with the scorer's first name alone
+    (@Buccaneers on Egbuka's 2026-11-30 TD: "Emeka finishes the drive
+    for 6!"). A first name is weaker evidence than a surname, so the
+    matcher consults it only as a last tier, and only at 4+ chars:
+    short names ("Tee", "Ja") and collisions are left unmatched, and
+    the exactly-one-play gate still decides.
+    """
+    tokens = _norm_tokens(full_name)
+    if not tokens:
+        return ""
+    first = tokens[0]
+    return first if len(first) >= 4 else ""
 
 
 _HANDLE_RE = re.compile(r"@([A-Za-z0-9_]+)")
@@ -235,7 +268,9 @@ def has_play_signal(text: str) -> bool:
     interview posts all name him too, and they post inside the same
     match window with landscape video.
     """
-    return bool(_PLAY_SIGNAL_RE.search(str(text or "")))
+    text = str(text or "")
+    return bool(
+        _PLAY_SIGNAL_RE.search(text) or _NAME_TO_NAME_RE.search(text))
 
 
 # ---------------------------------------------------------------------------
@@ -460,6 +495,8 @@ def build_wanted_plays(
             "clock": first.get("clock") or "",
             "scorers": scorers,
             "scorer_surnames": {surname_of(n) for n in scorers},
+            "scorer_first_names": {
+                fn for n in scorers if (fn := first_name_of(n))},
             "passers": passers,
             "passer_surnames": {surname_of(n) for n in passers},
             "name_surnames": (
@@ -528,6 +565,16 @@ def match_tweets(tweets: list[dict], wanted: list[dict]) -> list[dict]:
             # play. Skipping it leaves the play wantable for the real
             # broadcast clip instead of locking the graphic in.
             continue
+        if tweet.get("non_video_media"):
+            # The tweet's media is known and none of it is video: a
+            # photo, an animated GIF, or no media at all. It can never
+            # play, so it must not fill a clip slot (the old gate let
+            # these through and the UI showed them as clips stuck on
+            # "processing" forever). Skipping leaves the play wantable
+            # for the real broadcast clip. Tweets whose media is simply
+            # unknown (no flag) still match: a video whose MP4 variants
+            # are still transcoding carries no flag and fills in later.
+            continue
         author = str(tweet.get("author") or "")
         if not author:
             continue
@@ -537,8 +584,10 @@ def match_tweets(tweets: list[dict], wanted: list[dict]) -> list[dict]:
         caption_tokens = _caption_tokens(text)
         scorer_hits = []
         passer_hits = []
+        first_hits = []
         play_scorer_hits = []
         play_passer_hits = []
+        play_first_hits = []
         for plays in by_game.values():
             for w in plays:
                 if w["play_id"] in matched_play_ids:
@@ -554,24 +603,33 @@ def match_tweets(tweets: list[dict], wanted: list[dict]) -> list[dict]:
                 # match (the same receiver's routine catch inside his
                 # TD's window must not make the TD caption ambiguous).
                 if w.get("kind") == "play":
-                    s_list, p_list = play_scorer_hits, play_passer_hits
+                    s_list = play_scorer_hits
+                    p_list = play_passer_hits
+                    f_list = play_first_hits
                 else:
-                    s_list, p_list = scorer_hits, passer_hits
+                    s_list, p_list, f_list = scorer_hits, passer_hits, first_hits
                 if _any_surname_in_tokens(
                         w["scorer_surnames"], caption_tokens):
                     s_list.append(w)
                 elif _any_surname_in_tokens(
                         w.get("passer_surnames") or (), caption_tokens):
                     p_list.append(w)
+                elif _any_surname_in_tokens(
+                        w.get("scorer_first_names") or (), caption_tokens):
+                    f_list.append(w)
         # A caption naming the scorer outranks one naming only the
         # passer: with two of the QB's TDs inside one window, "Burrow
         # finds Higgins" must land on Higgins' play, not die as
         # ambiguous against the earlier play the passer also fits.
-        candidates = scorer_hits if scorer_hits else passer_hits
+        # A scorer FIRST name alone ("Emeka finishes the drive for 6!")
+        # is the last resort, consulted only when no surname fits
+        # anywhere, under the same exactly-one rule.
+        candidates = scorer_hits or passer_hits or first_hits
         if not candidates:
             # No highlight play fits: an ordinary play may claim the
             # clip under the identical exactly-one rule.
-            candidates = play_scorer_hits if play_scorer_hits else play_passer_hits
+            candidates = (
+                play_scorer_hits or play_passer_hits or play_first_hits)
         if len(candidates) != 1:
             # Zero fits: not a clip for anything wanted. Two or more fits:
             # ambiguous (same scorer twice in a window, a cross-game surname
@@ -583,6 +641,12 @@ def match_tweets(tweets: list[dict], wanted: list[dict]) -> list[dict]:
             (n for n in w["scorers"]
              if _surname_in_tokens(surname_of(n), caption_tokens)), ""
         )
+        if not scorer:
+            scorer = next(
+                (n for n in w["scorers"]
+                 if first_name_of(n)
+                 and first_name_of(n) in caption_tokens), ""
+            )
         if not scorer and w["scorers"]:
             # Passer-only caption ("BURROW. JA'MARR. TOUCHDOWN."): the
             # clip still belongs to the TD scorer's play, so the stored
@@ -672,12 +736,29 @@ def _best_video(tweet: dict, media_by_key: dict) -> dict:
     A video whose variants are square/portrait is a social graphic, not
     the play: it returns {"graphic_media": True} so the matcher skips
     the tweet entirely and the real broadcast clip can win instead.
+
+    A tweet whose media is KNOWN to contain no video at all -- a photo,
+    an animated GIF, or no attachments -- returns
+    {"non_video_media": True}: it can never play, so the matcher must
+    not let it fill a clip slot (before this flag, a photo post with a
+    fitting caption stored as a clip and rendered as a Watch button
+    stuck on "processing"). A video that is merely still transcoding
+    (video media present, no MP4 variants yet) returns {} as before:
+    unknown is not non-video, and the fill pass completes it later.
     """
     keys = ((tweet.get("attachments") or {}).get("media_keys")) or []
+    if not keys:
+        return {"non_video_media": True}
+    saw_media = False
+    saw_video = False
     for key in keys:
         md = media_by_key.get(key) or {}
+        if not md:
+            continue
+        saw_media = True
         if md.get("type") != "video":
             continue
+        saw_video = True
         mp4s = [
             v for v in md.get("variants") or []
             if v.get("content_type") == "video/mp4" and v.get("url")
@@ -696,6 +777,14 @@ def _best_video(tweet: dict, media_by_key: dict) -> dict:
             "video_url": pick["url"],
             "poster_url": md.get("preview_image_url") or "",
         }
+    if saw_media and not saw_video:
+        # Every attached medium resolved and none of them was a video:
+        # the tweet carries photo / GIF media only.
+        return {"non_video_media": True}
+    # A video medium was present but yielded no usable MP4 (still
+    # transcoding), or no medium resolved at all: unknown, not
+    # non-video -- the matcher may store it and the fill pass completes
+    # it once X finishes the video.
     return {}
 
 
@@ -922,6 +1011,58 @@ def _rows_from_espn_summary(game_id: str, nfl_players: dict, week: int,
     ) or []
 
 
+def purge_nonvideo_clips(
+    season: int,
+    game_ids: list[str],
+    *,
+    fetcher,
+    dry_run: bool = False,
+) -> dict:
+    """Evict stored clips whose tweet turns out to carry no video.
+
+    Rows stored before the non-video gate landed (photo / GIF / text
+    posts matched on caption alone) sit in redzone_play_clips with an
+    empty video_url, indistinguishable in the store from a real clip
+    whose video is still transcoding. The difference is knowable only
+    by re-reading the tweet: this asks X for each stored clip whose
+    video_url does not qualify (empty or portrait), and deletes the
+    rows the lookup flags non_video_media, so their plays become
+    re-wantable in the same backfill run. Clips with a qualifying
+    landscape video are never looked up or touched; a tweet the lookup
+    shows as a still-transcoding video is kept. Returns
+    {"checked", "purged"} (purged is 0 under dry_run).
+    """
+    from utils.scorezone_store import delete_play_clips_by_tweet, get_play_clips
+
+    existing = get_play_clips(int(season), [str(g) for g in game_ids or []])
+    suspects = {
+        key: clip for key, clip in (existing or {}).items()
+        if clip.get("tweet_id")
+        and not video_url_qualifies(clip.get("video_url"))
+    }
+    if not suspects:
+        return {"checked": 0, "purged": 0}
+    try:
+        media = fetcher.lookup_media(
+            [c.get("tweet_id") for c in suspects.values()])
+    except Exception as exc:
+        logger.warning("[scorezone-clips] purge lookup failed: %s", exc)
+        return {"checked": len(suspects), "purged": 0}
+    doomed = [
+        str(clip["tweet_id"]) for clip in suspects.values()
+        if (media.get(str(clip.get("tweet_id") or "")) or {}).get(
+            "non_video_media")
+    ]
+    purged = 0
+    if doomed and not dry_run:
+        try:
+            purged = delete_play_clips_by_tweet(int(season), doomed)
+        except Exception as exc:
+            logger.warning("[scorezone-clips] purge delete failed: %s", exc)
+    return {"checked": len(suspects), "purged": purged,
+            "flagged": len(doomed)}
+
+
 def run_clip_backfill(
     season: int,
     game_ids: list[str],
@@ -932,6 +1073,7 @@ def run_clip_backfill(
     rows_for_game=None,
     week: int = 1,
     drop_tweet_ids=(),
+    purge_nonvideo: bool = False,
 ) -> dict:
     """Retroactively match clips for finished games. Fail-soft per game.
 
@@ -959,6 +1101,20 @@ def run_clip_backfill(
         except Exception as exc:
             logger.warning(
                 "[scorezone-clips] backfill clip drop failed: %s", exc)
+
+    purged = 0
+    if purge_nonvideo:
+        # Evict picture/GIF "clips" stored before the non-video gate,
+        # first, so their plays are re-wanted below. Under dry_run the
+        # purge only reports what it would delete.
+        try:
+            purge_stats = purge_nonvideo_clips(
+                int(season), game_ids, fetcher=fetcher, dry_run=dry_run)
+            purged = purge_stats.get("flagged", 0) if dry_run else (
+                purge_stats.get("purged", 0))
+        except Exception as exc:
+            logger.warning(
+                "[scorezone-clips] backfill purge failed: %s", exc)
 
     pid_to_name, def_pids = _player_name_maps(nfl_players)
     totals = {"wanted": 0, "tweets": 0, "matched": 0, "stored": 0}
@@ -1023,6 +1179,7 @@ def run_clip_backfill(
         "games": games_out,
         **totals,
         "dropped": dropped,
+        "purged": purged,
         "read_cost_usd": round(totals["tweets"] * _READ_COST_USD, 2),
         "dry_run": bool(dry_run),
     }
