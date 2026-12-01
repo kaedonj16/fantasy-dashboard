@@ -32,6 +32,8 @@ function extract(name) {
 const fnNames = [
   '_dirMarginLabel', '_dirLeagueCounts', '_dirScoreLineup',
   '_dirScoreFollow', '_dirDriveKey', '_dirScoringSeqs',
+  '_dirSit', '_dirRelevantFinal', '_dirClosestFinish',
+  '_dirBest', '_dirActiveView',
 ];
 const fnSrc = fnNames.map(extract).join('\n');
 const consts = ['_DIR_CLOSE_MARGIN', '_DIR_CLUTCH_MARGIN'].map((n) => {
@@ -59,15 +61,26 @@ const factory = new Function(`
   var _gamesById = {};
   function _nflGameInfo(gid) { return _gamesById[gid] || null; }
   function _dirLoadWatchlist() {}
+  var _pgs = {};
+  function _playerGameState(pid) { return { type: _pgs[pid] || 'unknown' }; }
+  var _options = [];
+  function _nflMatchupOptions() { return _options; }
+  function _normGameStatus(g) { return g._norm || 'unknown'; }
+  function _isInRedZone() { return false; }
+  function _quarterRank(q) { return parseInt(q, 10) || 0; }
+  function _clockSecs() { return 0; }
   ${consts}
   ${fnSrc}
   return {
     _dirMarginLabel, _dirLeagueCounts, _dirScoreLineup, _dirScoreFollow,
-    _dirDriveKey, _dirScoringSeqs,
+    _dirDriveKey, _dirScoringSeqs, _dirRelevantFinal, _dirClosestFinish,
+    _dirBest, _dirActiveView,
     setState(s) { _state = s; },
     setMyRids(ids) { _myRids = new Set(ids.map(String)); },
     setGames(g) { _gamesById = g; },
     setWatchlist(pids) { _dir.watchlist = pids === null ? null : new Set(pids); },
+    setPgs(m) { _pgs = m; },
+    setOptions(o) { _options = o; },
   };
 `);
 const D = factory();
@@ -237,5 +250,140 @@ const seqs = D._dirScoringSeqs();
 assert.equal(seqs.g1, 5);
 assert.equal(seqs.g2, 3);
 assert.equal(seqs.g3, -1);
+
+// ── Bug 1: settle gate counts the bench; settle target is live-first ──────
+// Reported scenario: my starters are all in a high-scoring FINAL game, my
+// bench player is still playing. _playersLeft (starters only) said 0 left,
+// the old gate settled, and the settle picker took the tight final.
+D.setPgs({ s1: 'final', s2: 'final', b1: 'live' });
+assert.equal(
+  D._dirRelevantFinal([{ myStarters: ['s1', 's2'], myBench: ['b1'] }]),
+  false, 'a live bench player blocks settling');
+D.setPgs({ s1: 'final', b1: 'upcoming' });
+assert.equal(
+  D._dirRelevantFinal([{ myStarters: ['s1'], myBench: ['b1'] }]),
+  false, 'a bench player still to play blocks settling');
+D.setPgs({ s1: 'final', s2: 'final', b1: 'final' });
+assert.equal(
+  D._dirRelevantFinal([{ myStarters: ['s1', 's2'], myBench: ['b1'] }]),
+  true, 'starters and bench all final: settle allowed');
+D.setPgs({ s1: 'final', b1: 'bye' });
+assert.equal(
+  D._dirRelevantFinal([{ myStarters: ['s1'], myBench: ['b1'] }]),
+  true, 'a bye bench player has no game and does not block');
+assert.equal(
+  D._dirRelevantFinal([{ myStarters: [], myBench: [] }]),
+  false, 'no relevant players at all: never settle');
+
+const gFinalTight = { away: 'BUF', home: 'MIA', away_pts: 31, home_pts: 31,
+  _norm: 'final', possession: '', yard_line: '', game_quarter: '4', game_clock: '0:00' };
+const gLiveWide = { away: 'KC', home: 'DEN', away_pts: 10, home_pts: 24,
+  _norm: 'live', possession: 'KC', yard_line: 'DEN 40', game_quarter: '3', game_clock: '5:00' };
+D.setOptions([{ id: 'gFin', label: 'BUF at MIA' }, { id: 'gLive', label: 'KC at DEN' }]);
+D.setGames({ gFin: gFinalTight, gLive: gLiveWide });
+assert.equal(D._dirClosestFinish(), 'gLive',
+  'settle target: a live game outranks a tighter final');
+D.setGames({ gFin: gFinalTight, gLive: { ...gLiveWide, _norm: 'final' } });
+assert.equal(D._dirClosestFinish(), 'gFin',
+  'settle target: with nothing live, the closest final is used');
+
+// ── Bench tier rule: bench only when no starter game is live ─────────────
+// The scorer tags each game with its best tier.
+lineupState();
+assert.equal(D._dirScoreLineup('g1', sitRz, ctxBench, {}, false).tier, 'bench',
+  'bench-only game is bench tier');
+assert.equal(D._dirScoreLineup('g1', noSit, ctxClose, {}, false).tier, 'starter',
+  'starter game is starter tier');
+// A game holding both: the bench player in the red zone outscores the idle
+// blowout starter (240 vs 200) but the game is still a starter game.
+const ctxBoth = [{ margin: 45.0, myStarters: ['myBlow'], oppStarters: [], myBench: ['myBench'], myLeft: 5, oppLeft: 5 }];
+assert.equal(D._dirScoreLineup('g1', sitRz, ctxBoth, {}, false).tier, 'starter',
+  'any starter in a game makes it a starter game');
+// (b) Live starter game + live bench game: the bench game's raw score is
+// higher, but the tiered view excludes it, so the starter game is picked.
+const metaTier = {
+  gStart: { gid: 'gStart', score: 200, tier: 'starter', reason: 'starter' },
+  gBench: { gid: 'gBench', score: 240, tier: 'bench', reason: 'bench in the red zone' },
+};
+const viewTier = D._dirActiveView(metaTier);
+assert.deepEqual(Object.keys(viewTier), ['gStart'],
+  'bench game is ineligible while a starter game is live');
+assert.equal(D._dirBest(viewTier).gid, 'gStart',
+  'starter game wins despite the lower raw score');
+// (a) No starter game live: the bench tier activates and the bench game
+// is the pick (the reported scenario: starters final, bench still playing).
+const viewBenchOnly = D._dirActiveView({ gBench: metaTier.gBench });
+assert.equal(D._dirBest(viewBenchOnly).gid, 'gBench',
+  'bench game is selected when no starter game is live');
+// Follow mode entries are chosen players: starter tier, never gated out.
+lineupState();
+D.setWatchlist(['myBench']);
+assert.equal(D._dirScoreFollow('g1', sitBall).tier, 'starter',
+  'followed players count as chosen players, above bench tier');
+
+// ── Bug 2: control clicks are delegated once, taps flip exactly once ──────
+const clickFnSrc = ['_dirWireControls', '_dirOnClick'].map(extract).join('\n');
+const delegatedVar = SRC.match(/var _dirDelegated = [^;]+;/)[0];
+const clickFactory = new Function(`
+  var _dir = { on: false, mode: 'mine', pinned: false, paused: false,
+    logOpen: false, pending: null, stayDriveKey: null, settled: false,
+    metaStamp: 'x' };
+  var _filters = { nfl: 'g1' };
+  var _pushState = 'default';
+  var calls = { render: 0, evaluate: 0 };
+  var root = {
+    listeners: [],
+    addEventListener(type, fn) { this.listeners.push(fn); },
+    querySelector() { return null; },
+  };
+  function _render() { calls.render++; }
+  function _dirEvaluate() { calls.evaluate++; }
+  function _dirSavePrefs() {}
+  function _dirLoadWatchlist() {}
+  function _dirLog() {}
+  function _dirSyncBanner() {}
+  function _dirSyncLog() {}
+  function _dirDoSwitch() { _dir.pending = null; }
+  function _dirDriveKey() { return 'dk1'; }
+  ${delegatedVar}
+  ${clickFnSrc}
+  return {
+    wire: _dirWireControls,
+    state() { return _dir; },
+    calls() { return calls; },
+    listenerCount() { return root.listeners.length; },
+    click(map) {
+      const ev = { target: { closest(sel) { return map[sel] || null; } } };
+      root.listeners.slice().forEach((fn) => fn(ev));
+    },
+  };
+`);
+const C = clickFactory();
+const btn = {};
+// Wiring runs after every render AND every banner/log sync; the old code
+// stacked one listener set per call on the same node.
+C.wire(); C.wire(); C.wire();
+assert.equal(C.listenerCount(), 1, 'delegation binds exactly one root listener');
+// Tap on the knob: flips on, exactly once.
+C.click({ '#rz-dir-toggle': btn });
+assert.equal(C.state().on, true, 'knob tap turns Director on');
+assert.equal(C.calls().render, 1, 'one tap, one render');
+// Simulated re-render between taps (fresh nodes, wiring re-runs), then a
+// tap on the track (target is the switch itself): flips off, exactly once.
+C.wire();
+C.click({ '#rz-dir-toggle': btn });
+assert.equal(C.state().on, false, 'track tap after re-render turns Director off');
+assert.equal(C.calls().render, 2, 'second tap, second render only');
+// No silent no-op states: settled + paused still toggles.
+C.state().settled = true; C.state().paused = true;
+C.click({ '#rz-dir-toggle': btn });
+assert.equal(C.state().on, true, 'toggle flips while settled and paused');
+// Pin flips exactly once no matter how often wiring re-ran.
+C.wire(); C.wire();
+C.click({ '#rz-dir-pin': btn });
+assert.equal(C.state().pinned, true, 'pin flips exactly once');
+// Mode tap reads the mode off the tapped button.
+C.click({ '[data-dir-mode]': { getAttribute: (n) => (n === 'data-dir-mode' ? 'clutch' : null) } });
+assert.equal(C.state().mode, 'clutch', 'mode tap applies the tapped mode');
 
 console.log('scorezone_director_harness: PASS');

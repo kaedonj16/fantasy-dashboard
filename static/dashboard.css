@@ -46007,14 +46007,28 @@ a.rz-demo-link:hover {
    banner overlay, the board foot line, the switch log, and game-pill
    relevance tags. Tokens are the page's own rz tokens. */
 .rz-dir-card {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin: 0 0 10px;
-    padding: 8px 10px;
+    box-sizing: border-box;
+    margin: 10px 14px 0;
+    padding: 10px 12px;
     background: var(--rz-card);
     border: 1px solid var(--rz-border);
     border-radius: var(--radius);
+}
+.rz-dir-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-width: 0;
+    margin-bottom: 8px;
+}
+.rz-dir-title {
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: .07em;
+    text-transform: uppercase;
+    color: var(--rz-muted, var(--text-muted));
+    white-space: nowrap;
 }
 .rz-dir-switch {
     appearance: none;
@@ -46039,6 +46053,14 @@ a.rz-demo-link:hover {
     background: var(--rz-muted);
     transition: left .2s ease, background .2s ease;
 }
+/* Generous tap target: the visible switch is 40x22, but taps anywhere in a
+   44px-tall, full-width-plus band around it count (the pseudo-element is
+   part of the button, so track and knob taps both toggle). */
+.rz-dir-switch::after {
+    content: '';
+    position: absolute;
+    inset: -11px -2px;
+}
 .rz-dir-switch.is-on { background: #122d4b; border-color: #122d4b; }
 .rz-dir-switch.is-on .rz-dir-knob { left: 20px; background: #38bdf8; }
 .rz-dir-switch:focus-visible,
@@ -46051,7 +46073,8 @@ a.rz-demo-link:hover {
 }
 .rz-dir-modes {
     display: flex;
-    flex: 1 1 auto;
+    box-sizing: border-box;
+    width: 100%;
     min-width: 0;
     background: var(--rz-card-soft, rgba(148, 163, 184, .10));
     border: 1px solid var(--rz-border);
@@ -46075,9 +46098,11 @@ a.rz-demo-link:hover {
     white-space: nowrap;
 }
 .rz-dir-mode.active { background: #122d4b; color: #fff; }
-.rz-dir-actions { display: flex; gap: 4px; flex: 0 0 auto; }
+.rz-dir-actions { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; min-width: 0; }
+.rz-dir-actions .rz-dir-switch { margin-left: 6px; }
 .rz-dir-iconbtn {
     appearance: none;
+    flex: 0 0 auto;
     width: 32px;
     height: 32px;
     display: inline-flex;

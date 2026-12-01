@@ -35,11 +35,118 @@ def test_director_harness_passes():
 
 def test_director_control_card_mounts_and_modes_labelled():
     assert "_dirControlHtml()" in RZ
-    # The only visible text on the control card is the mode labels.
+    # The only visible text on the control card is the title and mode labels.
     assert "['mine', 'My Team'], ['follow', 'Follow'], ['clutch', 'Clutch Time']" in RZ
     assert 'id="rz-dir-toggle"' in RZ
     assert 'id="rz-dir-pin"' in RZ and 'id="rz-dir-pause"' in RZ
     assert 'id="rz-dir-alerts"' in RZ
+
+
+def _css_rule(selector):
+    """Body of the first top-level rule for ``selector`` in dashboard.css."""
+    start = CSS.index(selector + " {")
+    end = CSS.index("}", start)
+    return CSS[start:end]
+
+
+def test_director_bar_has_title_row_and_two_row_structure():
+    fn = RZ[RZ.index("function _dirControlHtml()"):]
+    fn = fn[: fn.index("function _dirWireControls")]
+    # Title row first: DIRECTOR label, then the actions cluster (icon-only
+    # Pin / Pause / Alerts plus the toggle) inside the head row.
+    assert '<span class="rz-dir-title">Director</span>' in fn
+    head = fn[fn.index('class="rz-dir-head"'): fn.index('class="rz-dir-modes"')]
+    for frag in ('id="rz-dir-pin"', 'id="rz-dir-pause"',
+                 'id="rz-dir-alerts"', 'id="rz-dir-toggle"'):
+        assert frag in head, frag
+    # The segmented control is its own row: nothing but mode buttons in it,
+    # so no icon button can sit inside or over the pill.
+    modes = fn[fn.index('class="rz-dir-modes"'):]
+    assert "rz-dir-iconbtn" not in modes and "rz-dir-switch" not in modes
+    # Mode buttons are generated from the 3-entry modes array, one per mode.
+    assert "data-dir-mode=" in modes
+    assert "'mine', 'My Team'" in fn and "'follow', 'Follow'" in fn
+    assert "'clutch', 'Clutch Time'" in fn
+    # Title uses the page's small section-label grammar (Moments label).
+    title = _css_rule(".rz-dir-title")
+    for frag in ("font-size: 11px", "font-weight: 800",
+                 "letter-spacing: .07em", "text-transform: uppercase"):
+        assert frag in title, frag
+
+
+def test_director_bar_matches_sibling_card_gutter():
+    # The scope toggle is the reference card: 14px side insets. The Director
+    # bar must share that gutter instead of running edge-to-edge inside the
+    # unpadded .rz-content container.
+    assert "margin: 14px 14px 0" in _css_rule(".rz-scope-toggle")
+    card = _css_rule(".rz-dir-card")
+    assert "margin: 10px 14px 0" in card
+    assert "box-sizing: border-box" in card
+    assert "border-radius: var(--radius)" in card
+    # Segmented control spans the card's full inner width in equal thirds.
+    modes = _css_rule(".rz-dir-modes")
+    assert "width: 100%" in modes and "box-sizing: border-box" in modes
+    mode = _css_rule(".rz-dir-mode")
+    assert "flex: 1 1 0" in mode and "min-width: 0" in mode
+    # Flex children in the head row cannot be squeezed into the pill's space.
+    actions = _css_rule(".rz-dir-actions")
+    assert "flex: 0 0 auto" in actions
+    iconbtn = _css_rule(".rz-dir-iconbtn")
+    assert "flex: 0 0 auto" in iconbtn
+
+
+def test_director_settle_gate_counts_bench_players():
+    # Bug: settling was gated on _playersLeft, which counts starters only
+    # (_sideCounts iterates matchup.starters), so Director settled and
+    # parked on an ended game while a bench player was still live.
+    assert "var allFinal = _dirRelevantFinal(ctxs);" in RZ
+    gate = RZ[RZ.index("function _dirRelevantFinal"):]
+    gate = gate[: gate.index("\n  }", gate.index("return any;")) + 4]
+    assert "myStarters.concat(ctxs[i].myBench)" in gate
+    assert "_playerGameState(pids[j]).type" in gate
+
+
+def test_director_settle_target_never_prefers_final_over_live():
+    # The settle picker used to score finals and live games in one pool
+    # (diff*10 + 1 for finals), so a tight final beat a live game.
+    fn = RZ[RZ.index("function _dirClosestFinish"):]
+    fn = fn[: fn.index("function _dirTick")]
+    assert "['live', 'final'].forEach(function(pass)" in fn
+    assert "diff * 10" not in fn
+
+
+def test_director_controls_use_single_delegated_click_handler():
+    # Bug: _dirSyncBanner/_dirSyncLog re-ran per-node wiring on every sync,
+    # stacking click listeners on the toggle so a tap flipped state once
+    # per listener (an even count read as "nothing happens"). Controls are
+    # now delegated once on the persistent root.
+    assert "root.addEventListener('click', _dirOnClick)" in RZ
+    assert "if (_dirDelegated) return;" in RZ
+    wire = RZ[RZ.index("function _dirWireControls"):]
+    wire = wire[: wire.index("function _dirOnClick")]
+    assert "addEventListener('click', function" not in wire
+    assert "querySelector('#rz-dir-toggle')" not in wire
+
+
+def test_director_bench_tier_gate():
+    # Kaedon's rule: bench games are eligible only when no starter game is
+    # live. Selection, the scoring-play interrupt, and On deck all read the
+    # tiered view; a bench scoring play can never interrupt a starter game.
+    assert "function _dirActiveView(meta)" in RZ
+    assert "tier: role === 'bench' ? 'bench' : 'starter'" in RZ
+    ev = RZ[RZ.index("function _dirEvaluate"):]
+    ev = ev[: ev.index("function _dirClosestFinish")]
+    assert "var view = _dirActiveView(meta);" in ev
+    assert "var best = _dirBest(view);" in ev
+    assert "view[gid]" in ev  # interrupt is tier-gated too
+    assert "meta[cur] && !view[cur]" in ev  # bench game on screen hands off
+
+
+def test_director_toggle_has_44px_tap_target():
+    # The visible switch is 40x22; a pseudo-element band grows the tap
+    # target to 44px tall without changing the visual.
+    after = _css_rule(".rz-dir-switch::after")
+    assert "inset: -11px -2px" in after
 
 
 def test_director_evaluates_on_applied_payloads_and_ticks():

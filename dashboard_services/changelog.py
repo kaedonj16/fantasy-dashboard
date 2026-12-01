@@ -7,6 +7,18 @@ CHANGELOG = [
     {
         "date": "2026-11-30",
         "tag": "fix",
+        "text": "ScoreZone Director no longer parks on a finished game while one of your players is still playing: it stays with live starter games first, turns to your bench only when no starter game is live, and its switch now answers every tap.",
+        "link": "/scorezone"
+    },
+    {
+        "date": "2026-11-30",
+        "tag": "fix",
+        "text": "ScoreZone's Director bar now has its name on it and lines up with the rest of the page on phones, with My Team, Follow and Clutch Time each getting a full, uncrowded tap target.",
+        "link": "/scorezone"
+    },
+    {
+        "date": "2026-11-30",
+        "tag": "fix",
         "text": "Matchups on phones no longer opens players or games by accident while you scroll: a scroll now never counts as a tap, and a box score opens from its arrow button instead of the whole line.",
         "link": "/weekly"
     },
