@@ -3174,7 +3174,7 @@ def _next_week_gotw_game(ctx: dict, week: int, platform: str, league_id: str,
             return None
         payload = build_weekly_recap_payload(
             df_weekly, matchups_by_week, int(week), team_by_rid,
-            league, next_week_ctx=nctx)
+            league, next_week_ctx=nctx, platform=str(platform or "sleeper"))
         game = (payload.get("next_week_preview") or {}).get("game_of_the_week") or {}
         if not game or not game.get("team_a") or not game.get("team_b"):
             return None

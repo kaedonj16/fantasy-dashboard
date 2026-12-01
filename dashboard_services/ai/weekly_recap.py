@@ -234,7 +234,8 @@ def compute_historical_gotw_selection(
         }
         preview = _build_next_week_preview(
             df_weekly, {str(s["rid"]): s for s in storylines}, source_week,
-            playoff_start, playoff_teams, len(storylines), nctx)
+            playoff_start, playoff_teams, len(storylines), nctx,
+            is_dynasty=_league_is_dynasty(league))
     except Exception:
         logger.warning("[gotw] historical recovery failed", exc_info=True)
         return None
@@ -836,6 +837,86 @@ def _regular_stakes(
     return min(1.0, value), label
 
 
+def _league_is_dynasty(league: dict | None, platform: str | None = None) -> bool:
+    """True when the league's draft order next season is a real prize.
+
+    Mirrors app._league_is_redraft's classification, inverted: ESPN and
+    Yahoo are redraft products, Sleeper/Fleaflicker type 2 (or a 'dynasty'
+    league_type) is dynasty, type 0/1 and keeper/redraft strings are not.
+    A missing type on a non-ESPN/Yahoo league defaults to dynasty, the
+    same default the rest of the site uses."""
+    league = league or {}
+    platform = str(platform or league.get("platform") or "").strip().lower()
+    if platform in ("espn", "yahoo"):
+        return False
+    settings = league.get("settings") or {}
+    try:
+        t = settings.get("type")
+        if t is not None and int(t) in (0, 1):
+            return False
+        if t is not None and int(t) == 2:
+            return True
+    except (TypeError, ValueError, AttributeError):
+        pass
+    lt = str(settings.get("league_type") or "").strip().lower()
+    if lt in ("redraft", "keeper", "re-draft", "redraft_keeper"):
+        return False
+    if "dynasty" in lt:
+        return True
+    return True
+
+
+def _last_place_stakes(
+        rank_a: int,
+        rank_b: int,
+        wins_a: int | None,
+        wins_b: int | None,
+        num_teams: int,
+        weeks_left_after: int,
+        is_dynasty: bool,
+) -> tuple[float, str | None]:
+    """Normalized [0,1] stakes at the BOTTOM of the table, plus a label.
+
+    The mirror of _regular_stakes: late in the season a game between the
+    last teams decides who finishes last, and in a dynasty/keeper league
+    who gets the 1.01. Only fires in the last three regular-season weeks,
+    only when both teams sit in the bottom three, and only while last
+    place is still mathematically live between them: the win gap must be
+    closable in the games that remain (this head-to-head included). A
+    team already locked into last by two games in the finale scores 0,
+    because that game decides nothing."""
+    if not num_teams or num_teams < 4:
+        return 0.0, None
+    if weeks_left_after > 2:
+        return 0.0, None
+    worst = num_teams
+    if rank_a < worst - 2 or rank_b < worst - 2:
+        return 0.0, None
+    if wins_a is not None and wins_b is not None:
+        if abs(wins_a - wins_b) > weeks_left_after + 1:
+            return 0.0, None
+    # Bottom races only crystallize late: 2 left -> 1/3, 1 left -> 2/3,
+    # finale -> full urgency.
+    urgency = 1.0 - weeks_left_after / 3.0
+    prox_a = max(0.0, 1.0 - (worst - rank_a) / 2.0)
+    prox_b = max(0.0, 1.0 - (worst - rank_b) / 2.0)
+    value = urgency * (prox_a + prox_b) / 2.0
+    label: str | None = None
+
+    # The exact decider: last vs second-last in the final week.
+    if {rank_a, rank_b} == {worst, worst - 1} and weeks_left_after == 0:
+        value = 1.0
+        label = "Loser locks up the 1.01" if is_dynasty else "Loser finishes last"
+    elif rank_a == worst or rank_b == worst:
+        value = max(value, urgency * 0.8)
+        label = ("Last place and the 1.01 on the line" if is_dynasty
+                 else "Last place on the line")
+    elif value > 0.0:
+        label = "Last-place race" if not is_dynasty else "The race for the 1.01"
+
+    return min(1.0, value), label
+
+
 def _reason_bits(
         top_factor: str | None,
         *,
@@ -872,6 +953,12 @@ def _reason_bits(
             return "Two red-hot teams collide"
         if hot:
             return f"{hot[0]['team']} is rolling ({_streak_phrase(hot[0]['streak'])})"
+        cold = [s for s in (sa, sb) if str(s.get("streak") or "").startswith("L")
+                and int(str(s.get("streak"))[1:] or 0) >= 2]
+        if len(cold) == 2:
+            return "Two teams desperate to stop the slide"
+        if cold:
+            return f"{cold[0]['team']} is desperate to stop the slide"
         return "A momentum swing game"
     if top_factor == "drama" and top_star:
         return f"Star on the shelf: {top_star['name']} ({top_star['status']})"
@@ -887,6 +974,7 @@ def _build_next_week_preview(
         num_teams: int,
         nctx: dict,
         pin_pair: tuple | None = None,
+        is_dynasty: bool = False,
 ) -> dict | None:
     """Score each of next week's matchups on seven normalized signals --
     playoff stakes, projected closeness, team strength (all-play), a rivalry
@@ -927,6 +1015,22 @@ def _build_next_week_preview(
 
         rank_a = sa["rank_after"] or num_teams
         rank_b = sb["rank_after"] or num_teams
+        # Stakes, computed before the signals: the bottom-stakes result
+        # also feeds desperation heat below, and the stakes signal itself
+        # is the max of the playoff race and the last-place race.
+        wins_a, _la, _ta = _parse_record(sa.get("record_after"))
+        wins_b, _lb, _tb = _parse_record(sb.get("record_after"))
+        if is_playoff:
+            stakes_val, stakes_label = 1.0, round_label
+            bottom_val = 0.0
+        else:
+            stakes_val, stakes_label = _regular_stakes(
+                rank_a, rank_b, playoff_teams, weeks_left_after, has_bye_seed)
+            bottom_val, bottom_label = _last_place_stakes(
+                rank_a, rank_b, wins_a, wins_b, num_teams,
+                weeks_left_after, is_dynasty)
+            if bottom_val > stakes_val:
+                stakes_val, stakes_label = bottom_val, bottom_label
         meetings, a_wins, b_wins, last_margin = _prior_series(df_weekly, rid_a, rid_b, selected_week)
         out_a, maybe_a, bye_a, risk_a = _starter_flags(
             _full_roster_pool(left), player_index, proj_by_pid, value_by_pid,
@@ -952,12 +1056,23 @@ def _build_next_week_preview(
         win_prob = _proj_win_prob(left.get("starters"), right.get("starters"), proj_by_pid) if have_proj else 0.5
         signals["closeness"] = max(0.0, 1.0 - 2.0 * abs(win_prob - 0.5)) if have_proj else 0.0
 
-        # Momentum: combined win-streak heat.
+        # Momentum: combined win-streak heat. When the last-place race is
+        # live in this game, long losing streaks count as desperation heat
+        # instead: two teams on skids colliding with last place on the
+        # line is a storyline, not a cold game.
         def _hot(s):
             st = str(s.get("streak") or "")
             n = int(st[1:] or 0) if st.startswith("W") else 0
             return n if n >= 2 else 0
+
+        def _cold(s):
+            st = str(s.get("streak") or "")
+            n = int(st[1:] or 0) if st.startswith("L") else 0
+            return n if n >= 2 else 0
         signals["heat"] = min(1.0, (_hot(sa) + _hot(sb)) / 8.0)
+        if bottom_val > 0.0:
+            signals["heat"] = max(
+                signals["heat"], min(1.0, (_cold(sa) + _cold(sb)) / 8.0))
 
         # Rivalry: a season series already underway, sharpened by how the
         # last meeting went -- a one-score rematch is a grudge game, a
@@ -986,11 +1101,8 @@ def _build_next_week_preview(
         # Drama: projected points at risk from missing / questionable / bye stars.
         signals["drama"] = min(1.0, (risk_a + risk_b) / _DRAMA_FULL)
 
-        # Stakes: playoff picture (elimination in the playoffs themselves).
-        if is_playoff:
-            stakes_val, stakes_label = 1.0, round_label
-        else:
-            stakes_val, stakes_label = _regular_stakes(rank_a, rank_b, playoff_teams, weeks_left_after, has_bye_seed)
+        # Stakes: playoff picture, the bubble race, or the last-place
+        # race, whichever is biggest (computed above the signals).
         signals["stakes"] = stakes_val
 
         # ── Weighted score + which factor drove it ─────────────────────────────
@@ -1019,7 +1131,9 @@ def _build_next_week_preview(
                          else "a division game") if signals["division"] else None,
             "drama": f"{top_star['name']} ({top_star['status']}) in doubt" if top_star else None,
             "heat": (f"{sa['team']} on a {_streak_phrase(sa['streak'])}" if _hot(sa) >= _hot(sb) and _hot(sa)
-                     else (f"{sb['team']} on a {_streak_phrase(sb['streak'])}" if _hot(sb) else None)),
+                     else (f"{sb['team']} on a {_streak_phrase(sb['streak'])}" if _hot(sb) else
+                           (f"{sa['team']} on a {_streak_phrase(sa['streak'])}" if bottom_val > 0.0 and _cold(sa) >= _cold(sb) and _cold(sa)
+                            else (f"{sb['team']} on a {_streak_phrase(sb['streak'])}" if bottom_val > 0.0 and _cold(sb) else None)))),
         }
         reasons = [phrase[k] for k in sorted(contrib, key=lambda k: -contrib[k])
                    if phrase.get(k) and contrib[k] > 0.05]
@@ -1097,6 +1211,7 @@ def build_weekly_recap_payload(
     gotw_pin_pair: tuple | None = None,
     division_by_rid: dict | None = None,
     division_names: dict | None = None,
+    platform: str | None = None,
 ) -> dict:
     storylines = _build_team_storylines(df_weekly, selected_week, team_by_rid)
     for storyline in storylines:
@@ -1191,6 +1306,7 @@ def build_weekly_recap_payload(
         num_teams,
         next_week_ctx or {},
         pin_pair=gotw_pin_pair,
+        is_dynasty=_league_is_dynasty(league, platform),
     )
 
     return {
@@ -1672,7 +1788,8 @@ def get_weekly_ai_recap(
             df_weekly, matchups_by_week, selected_week, team_by_rid, league,
             next_week_ctx=next_week_ctx, team_context=team_context,
             gotw_pin_pair=pin_pair,
-            division_by_rid=division_by_rid, division_names=division_names)
+            division_by_rid=division_by_rid, division_names=division_names,
+            platform=platform)
     except Exception as exc:
         logger.warning("[weekly-recap] payload build failed: %s", exc)
         return "", ""

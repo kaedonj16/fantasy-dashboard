@@ -178,7 +178,7 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
             )
             _payload = build_weekly_recap_payload(
                 df_weekly, matchups_by_week, last_final_week, _team_by_rid,
-                _league_for_preview, next_week_ctx=_nctx,
+                _league_for_preview, next_week_ctx=_nctx, platform=platform,
             )
             _game = (_payload.get("next_week_preview") or {}).get("game_of_the_week") or {}
             _rids = [str(_game.get("roster_id_a") or ""), str(_game.get("roster_id_b") or "")]
