@@ -5266,26 +5266,46 @@ function showLoginGate(target, opts) {
     } catch (e) { return false; }
   }
 
-  // ── Status bar chrome while the modal is open ─────────────────────
-  // The overlay's backdrop blur covers the web viewport only; the iOS
+  // ── Status bar chrome while ANY popover / modal is open ──────────
+  // The overlays' backdrop blur covers the web viewport only; the iOS
   // status bar strip is OS chrome painted from the theme-color meta
-  // (#f8fafc in light mode), so it stayed bright white over the navy
-  // scrim. While the modal is up, point theme-color at the scrim's
-  // solid navy (#0a192a, the rgb of rgba(10, 25, 42, 0.56)) and use
-  // the status-bar style syncThemeColor uses for dark mode ('black':
-  // light icons on an opaque dark bar), so the strip reads as one
-  // surface with the darkened page. The pre-modal values are saved on
-  // window.__brRefreshChrome: syncThemeColor checks that slot while
-  // the modal is open and updates the SAVED values instead of the
-  // live metas, so a theme toggle mid-modal is what gets restored on
-  // dismiss. Every modal exit funnels through showRefreshOverlay(false),
-  // which restores the chrome.
+  // (#f8fafc in light mode), so it stayed bright white over a dimmed
+  // page. While a dimmed/blurred overlay is up, point theme-color at
+  // the scrim's solid navy (#0a192a, the rgb of rgba(10, 25, 42, 0.56))
+  // and use the status-bar style syncThemeColor uses for dark mode
+  // ('black': light icons on an opaque dark bar), so the strip reads
+  // as one surface with the darkened page. The pre-overlay values are
+  // saved on window.__brRefreshChrome: syncThemeColor checks that slot
+  // while an overlay is open and updates the SAVED values instead of
+  // the live metas, so a theme toggle mid-overlay is what gets
+  // restored on dismiss.
+  //
+  // Site-wide pass (Kaedon, 2026-12-01: "any where there is a popover,
+  // the top white bar should get blurred too"): this used to be wired
+  // only to the refresh modal. It is now a shared, owner-refcounted
+  // helper (window.brOverlayChrome) that the refresh modal and the
+  // central br-scroll-lock observer both hold: the first owner to
+  // acquire applies the chrome, the last release restores it, nested
+  // or stacked overlays keep the true originals, and a repeat acquire
+  // by the SAME owner is a no-op (the refresh modal's show funnel can
+  // fire twice for one open).
+  //
+  // SETTINGS EXCLUSION (Kaedon, 2026-12-01: "only place I don't want
+  // it is on the settings like scorezone and other places"): settings
+  // popovers/menus NEVER acquire this chrome. The exclusion is
+  // explicit, not accidental: acquire() refuses opts.settings, and
+  // the br-scroll-lock chrome check skips settings surfaces
+  // (.settings-dropdown, .rz-set-pop / ScoreZone settings,
+  // .otc-settings-dropdown, [data-br-chrome="off"]) even though the
+  // scroll LOCK itself still applies to them as before.
+  //
   // Second pass (2026-11-29): mutating the metas' content was not
   // enough on a real phone (the strip stayed white, icons stayed
   // dark), so the metas are now replaced as elements (setMetaContent)
   // and the html background is tinted to the same navy for the areas
   // browsers paint from the page itself.
   var REFRESH_MODAL_CHROME_COLOR = '#0a192a';
+  var OVERLAY_CHROME_COLOR = REFRESH_MODAL_CHROME_COLOR;
 
   // Set a head meta's content by REPLACING the element, not mutating it:
   // iOS Safari reads theme-color / status-bar style from the element at
@@ -5314,8 +5334,16 @@ function showLoginGate(target, opts) {
     meta.setAttribute('content', value);
   }
 
-  function applyRefreshModalChrome() {
-    if (window.__brRefreshChrome) return; // repeat/nested show: keep the true originals
+  var overlayChromeOwners = {};
+
+  function overlayChromeOwnerCount() {
+    var n = 0;
+    for (var k in overlayChromeOwners) { if (overlayChromeOwners[k]) n++; }
+    return n;
+  }
+
+  function applyOverlayChromeNow() {
+    if (window.__brRefreshChrome) return; // already applied: keep the true originals
     var themeMeta = document.getElementById('br-theme-color');
     var statusMeta = document.getElementById('br-status-bar-style');
     var rootEl = document.documentElement || null;
@@ -5325,12 +5353,12 @@ function showLoginGate(target, opts) {
       status: statusMeta ? statusMeta.getAttribute('content') : null,
       htmlBg: rootEl && rootEl.style ? rootEl.style.backgroundColor : null
     };
-    setMetaContent(themeMeta, REFRESH_MODAL_CHROME_COLOR);
+    setMetaContent(themeMeta, OVERLAY_CHROME_COLOR);
     setMetaContent(statusMeta, 'black');
-    if (rootEl && rootEl.style) rootEl.style.backgroundColor = REFRESH_MODAL_CHROME_COLOR;
+    if (rootEl && rootEl.style) rootEl.style.backgroundColor = OVERLAY_CHROME_COLOR;
   }
 
-  function restoreRefreshModalChrome() {
+  function restoreOverlayChromeNow() {
     var saved = window.__brRefreshChrome;
     if (!saved) return;
     window.__brRefreshChrome = null;
@@ -5340,6 +5368,45 @@ function showLoginGate(target, opts) {
     if (statusMeta && saved.status != null) setMetaContent(statusMeta, saved.status);
     var rootEl = document.documentElement || null;
     if (rootEl && rootEl.style && saved.htmlBg != null) rootEl.style.backgroundColor = saved.htmlBg;
+  }
+
+  // Shared acquire/release. `owner` is a stable token per overlay
+  // family ('refresh-modal', 'scroll-lock', ...). opts.settings is the
+  // explicit settings opt-out: it never acquires, so a settings
+  // popover sharing a generic funnel cannot take the chrome by
+  // accident.
+  function acquireOverlayChrome(owner, opts) {
+    if (opts && opts.settings) return false;
+    var key = (typeof owner === 'string' && owner) ? owner : 'anonymous';
+    if (overlayChromeOwners[key]) return true; // same owner re-acquire: no-op
+    overlayChromeOwners[key] = true;
+    if (overlayChromeOwnerCount() === 1) applyOverlayChromeNow();
+    return true;
+  }
+
+  function releaseOverlayChrome(owner) {
+    var key = (typeof owner === 'string' && owner) ? owner : 'anonymous';
+    if (!overlayChromeOwners[key]) return;
+    delete overlayChromeOwners[key];
+    if (overlayChromeOwnerCount() === 0) restoreOverlayChromeNow();
+  }
+
+  window.brOverlayChrome = {
+    acquire: acquireOverlayChrome,
+    release: releaseOverlayChrome,
+    isActive: function () { return overlayChromeOwnerCount() > 0; },
+    ownerCount: overlayChromeOwnerCount
+  };
+
+  // Refresh-modal wrappers: the modal keeps its historical function
+  // names (and its tests), but the chrome itself is the shared helper
+  // above, held under the 'refresh-modal' owner token.
+  function applyRefreshModalChrome() {
+    acquireOverlayChrome('refresh-modal');
+  }
+
+  function restoreRefreshModalChrome() {
+    releaseOverlayChrome('refresh-modal');
   }
 
   function clearRefreshModalTimer() {
@@ -23699,6 +23766,72 @@ if (typeof window !== 'undefined') {
     '[data-br-modal-open="true"]'
   ].join(', ');
 
+  // Top-bar chrome (Kaedon, 2026-12-01): while a dimmed/blurred overlay
+  // is open, the top white bar gets matched to the scrim too, via the
+  // shared window.brOverlayChrome helper (defined with the refresh
+  // modal in the core). The chrome family is the lock family PLUS the
+  // dimmed backdrops that are not themselves scroll-locked (paywall
+  // gate, tour dim, box-score / sheet / notification scrims).
+  // The scrims that are toggled by opacity alone (.rz-bs-backdrop,
+  // .nt-sheet-backdrop, .br-sheet-scrim, .ni-scrim, .br-asst-scrim)
+  // are deliberately NOT sampled directly: their closed state still
+  // has layout boxes at opacity 0, which would read as "open". Their
+  // sheets/panels ARE in the lock family (.rz-bs-sheet, .nt-sheet,
+  // #brMoreSheet.open, .changelog-dropdown, .br-asst-popup), so the
+  // chrome follows the sheet, and the sheet and its scrim always open
+  // and close together.
+  var CHROME_SELECTOR = [
+    OVERLAY_SELECTOR,
+    '.pp-signin-overlay',      // paywall / sign-in gate (blur 3px)
+    '.tour-overlay-piece'      // guided-tour dim pieces
+  ].join(', ');
+
+  // SETTINGS EXCLUSION (Kaedon, 2026-12-01: "only place I don't want
+  // it is on the settings like scorezone and other places"): settings
+  // popovers/menus never take the top-bar chrome, even though the
+  // scroll lock above still applies to them exactly as before. This is
+  // an explicit opt-out checked on every chrome sample, not an
+  // omission: .settings-dropdown (top-nav settings menu), .rz-set-pop
+  // + its .rz-set-backdrop (ScoreZone Settings popover),
+  // .otc-settings-dropdown (other settings popovers), and anything
+  // stamped data-br-chrome="off".
+  var CHROME_EXCLUDED_SELECTOR = [
+    '.settings-dropdown',
+    '.rz-set-pop',
+    '.rz-set-backdrop',
+    '.otc-settings-dropdown',
+    '[data-br-chrome="off"]'
+  ].join(', ');
+
+  function isChromeExcluded(el) {
+    try {
+      if (el.matches && el.matches(CHROME_EXCLUDED_SELECTOR)) return true;
+      if (el.closest && el.closest(CHROME_EXCLUDED_SELECTOR)) return true;
+    } catch (e) { /* matches/closest unavailable: treat as included */ }
+    return false;
+  }
+
+  function anyChromeOverlayOpen() {
+    var els = null;
+    try { els = document.querySelectorAll(CHROME_SELECTOR); } catch (e) { return false; }
+    for (var i = 0; i < els.length; i++) {
+      if (!isChromeExcluded(els[i]) && isShown(els[i])) return true;
+    }
+    return false;
+  }
+
+  // Hold the shared chrome under this module's own owner token for
+  // exactly as long as a non-settings dimmed overlay is visible. The
+  // helper is owner-refcounted, so an overlay that also acquires
+  // directly (the refresh modal) composes: the chrome restores only
+  // when the LAST owner releases.
+  function reconcileChrome() {
+    var chrome = window.brOverlayChrome;
+    if (!chrome) return;
+    if (anyChromeOverlayOpen()) chrome.acquire('scroll-lock');
+    else chrome.release('scroll-lock');
+  }
+
   var manualCount = 0;
   var locked = false;
   var saved = null; // { y, position, top, left, right, width, overflow }
@@ -23804,6 +23937,7 @@ if (typeof window !== 'undefined') {
   function reconcile() {
     if (manualCount > 0 || anyOverlayOpen()) applyLock();
     else releaseLock();
+    reconcileChrome();
   }
 
   // Reconcile at most once per frame no matter how chatty the DOM gets,

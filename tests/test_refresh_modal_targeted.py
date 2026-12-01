@@ -1058,12 +1058,17 @@ def test_refresh_chrome_replaces_metas_and_tints_html_background():
     # tinted to the same navy and restored on hide.
     assert "function setMetaContent(meta, value)" in src
     assert "parent.replaceChild(fresh, meta)" in src
-    apply = src[src.index("function applyRefreshModalChrome"):src.index("function restoreRefreshModalChrome")]
-    assert "setMetaContent(themeMeta, REFRESH_MODAL_CHROME_COLOR)" in apply
+    # Site-wide pass (2026-12-01): the implementation now lives in the
+    # shared overlay-chrome helper the refresh modal delegates to
+    # (applyRefreshModalChrome -> acquireOverlayChrome('refresh-modal')),
+    # under the same color constant.
+    assert "REFRESH_MODAL_CHROME_COLOR = '#0a192a'" in src
+    apply = src[src.index("function applyOverlayChromeNow"):src.index("function restoreOverlayChromeNow")]
+    assert "setMetaContent(themeMeta, OVERLAY_CHROME_COLOR)" in apply
     assert "setMetaContent(statusMeta, 'black')" in apply
-    assert "rootEl.style.backgroundColor = REFRESH_MODAL_CHROME_COLOR" in apply
+    assert "rootEl.style.backgroundColor = OVERLAY_CHROME_COLOR" in apply
     assert "htmlBg" in apply
-    restore = src[src.index("function restoreRefreshModalChrome"):src.index("function clearRefreshModalTimer")]
+    restore = src[src.index("function restoreOverlayChromeNow"):src.index("function acquireOverlayChrome")]
     assert "setMetaContent(themeMeta, saved.theme)" in restore
     assert "rootEl.style.backgroundColor = saved.htmlBg" in restore
 
