@@ -6,6 +6,12 @@ Each entry represents a user-facing change.
 CHANGELOG = [
     {
         "date": "2026-11-30",
+        "tag": "feature",
+        "text": "ScoreZone now shows punts and kickoffs: routine ones appear as a quick possession change line and animate on the field board, while return touchdowns, big returns, onside recoveries and turnovers on returns get their own special teams cards.",
+        "link": "/scorezone"
+    },
+    {
+        "date": "2026-11-30",
         "tag": "update",
         "text": "Tables on phones are cleaner: in Advanced Metrics the player column and metric columns now size to how many metrics you picked, with the bar back under a single metric, and rankings boards keep their numbers in fixed columns with badges on the name line.",
         "link": "/advanced-metrics"

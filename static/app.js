@@ -36156,12 +36156,20 @@ window._rzReadPlay = function(gr, away, home) {
     fumbleLost = s.fumLost > 0 || !!(rm && offense && norm(rm[1]) !== offense
       && (norm(rm[1]) === away || norm(rm[1]) === home));
   }
+  // A retained punt / kickoff row carries its play_kind: booth text
+  // alone cannot identify a kickoff ("kicks 63 yards from NE 35" never
+  // says the word), so the stamped kind wins when present.
+  var kickKind = '';
+  for (var ki = 0; ki < rows.length; ki++) {
+    if (rows[ki].play_kind) { kickKind = rows[ki].play_kind; break; }
+  }
   var kind;
   if (noPlay) kind = pen ? 'penalty' : 'other';
   else if (s.int > 0 || /intercepted/i.test(text)) kind = 'int';
   else if (fumbleLost) kind = 'fumble';
   else if (/field goal/i.test(text)) kind = 'fg';
-  else if (/\bpunts?\b/i.test(text)) kind = 'punt';
+  else if (kickKind === 'punt' || /\bpunts?\b/i.test(text)) kind = 'punt';
+  else if (kickKind === 'kickoff' || /kickoff|kicks off|onside/i.test(text)) kind = 'kickoff';
   else if (/sacked/i.test(text)) kind = 'sack';
   else if (s.carries > 0) kind = 'run';
   else if (s.rec > 0 || s.passYds !== 0) kind = 'pass';
@@ -36637,6 +36645,33 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
     }
   }
 
+  // ── Live kick flight: the latest play IS a punt / kickoff --------------
+  // Every kick animates on arrival: the ball arcs from the kick spot to
+  // the return / end spot and possession flips with it. The finished-
+  // drive outcome arc above already draws a punt once the board settles
+  // into the ended state, so this covers the arrival render itself --
+  // and kickoffs, which start drives and never get an outcome arc.
+  var kickSvg = '';
+  if (latestCurrent && latest && (latest.kind === 'punt' || latest.kind === 'kickoff')
+      && !(ended && ended.outcome && ended.outcome.type === 'punt')) {
+    var kGr = groupsBySeq[latest.seq];
+    var kHead = kGr && kGr.rows && kGr.rows[0];
+    if (kHead) {
+      var kRow = null;
+      for (var kri = 0; kri < kGr.rows.length; kri++) {
+        if (kGr.rows[kri].kick) { kRow = kGr.rows[kri]; break; }
+      }
+      var kFrom = (kRow && kRow.kick) ? window._rzSpotAbs(kRow.kick.from_label, away, home) : null;
+      if (kFrom == null) kFrom = window._rzSpotAbs(kHead.yard_line, away, home);
+      var kTo = window._rzSpotAbs(kHead.end_yard_line, away, home);
+      if (kFrom != null && kTo != null) {
+        var kx1 = X(kFrom), kx2 = X(kTo);
+        kickSvg = '<path class="rz-fb2-kick is-' + latest.kind + '" pathLength="1" d="M' + kx1 + ' ' + G.MY
+          + ' Q' + r1((kx1 + kx2) / 2) + ' 13 ' + kx2 + ' ' + G.MY + '"/>';
+      }
+    }
+  }
+
   // ── Field lines ----------------------------------------------------------
   var fdSvg = (fp.ltg != null) ? lineAt(fp.ltg + 10, 'rz-fb-fd' + ((fbAnim && fbAnim.fd) ? ' rz-fb-fd-pulse' : '')) : '';
   var losSvg = lineAt(fp.spot + 10, 'rz-fb-los');
@@ -36807,7 +36842,7 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
     + '<text class="rz-fb-ezt" x="' + ezL[0] + '" y="' + ezL[1] + '" transform="rotate(-76 ' + ezL[0] + ' ' + ezL[1] + ')" style="fill:' + ezInk(away) + '">' + esc(away) + '</text>'
     + '<text class="rz-fb-ezt" x="' + ezR[0] + '" y="' + ezR[1] + '" transform="rotate(76 ' + ezR[0] + ' ' + ezR[1] + ')" style="fill:' + ezInk(home) + '">' + esc(home) + '</text>'
     + fdSvg + losSvg + post(false) + post(true)
-    + endSvg + hl + driveSvg + incSvg + dotsSvg
+    + endSvg + hl + driveSvg + incSvg + kickSvg + dotsSvg
     + '</svg>';
   var cls = 'rz-fb' + (fbAnim ? ' rz-fb-anim rz-fb-anim-' + fbAnim.type : '')
     + ((fbAnim && fbAnim.event) ? ' rz-fb-ev-' + fbAnim.event : '') + (flight === 'fly' ? ' rz-fb-fly' : '')
@@ -36916,7 +36951,7 @@ window._rzLastDriveEnd = function(game, fp, plays) {
       out = { type: 'fg', good: good, dist: dm ? Number(dm[1]) : null,
         label: good ? 'FG GOOD' : 'FG NO GOOD', summary: good ? 'Field goal, 3 pts.' : 'Missed field goal.',
         holdAbs: los != null ? los - dirO * 7 : null };
-    } else if (/kicks? off|kickoff/i.test(text)) {
+    } else if (reads[k].kind === 'kickoff' || /kicks? off|kickoff/i.test(text)) {
       break;
     }
   }
@@ -37000,7 +37035,7 @@ window._rzRenderGameBoard = function(game, options) {
     var fbLastKey=fbKey+'#last', fbPrevLast=fbReg[fbLastKey];
     var fbCurLast=fbLatest?fbLatest.seq:null;
     if(options.fbLive&&fbLatest&&fbPrevLast!=null&&fbCurLast!==fbPrevLast
-      &&/^(penalty|int|fumble|sack|inc|punt|fg)$/.test(fbLatest.kind)){
+      &&/^(penalty|int|fumble|sack|inc|punt|kickoff|fg)$/.test(fbLatest.kind)){
       if(!fbAnim) fbAnim={type:'event',fromAbs:fp.spot,fd:false};
       fbAnim.event=fbLatest.kind==='fumble'?'int':fbLatest.kind;
     }

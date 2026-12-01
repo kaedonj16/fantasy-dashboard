@@ -2165,6 +2165,45 @@ def extract_sleeper_pbp_plays(
         stat_by_pid = _stat_lines_by_pid(
             parse_text, abbrev_idx, team=_s(play.get("team"))
         )
+        # Punt / kickoff classification from the booth text (Sleeper
+        # rows carry no play type; a fake punt reads as a pass / rush
+        # line and does not match the kick patterns). The play's team
+        # is the kicking team -- for a punt that is the possessing
+        # team giving it away; Sleeper's kickoff team tagging is not
+        # separately verified, so the same convention is applied and
+        # the other team is read off the game id.
+        _sl_low = parse_text.lower()
+        kick = None
+        if re.search(r"\bpunts\b", _sl_low) or re.search(
+            r"\bkickoff\b|\bkicks off\b", _sl_low
+        ):
+            _sl_kind = "punt" if re.search(r"\bpunts\b", _sl_low) else "kickoff"
+            _sl_kick_team = _s(play.get("team"))
+            _sl_away_home = parse_game_id(game_id)
+            _sl_recv = ""
+            for _gt in (_sl_away_home[1], _sl_away_home[2]):
+                if _gt and _gt != _sl_kick_team:
+                    _sl_recv = _gt
+            kick = _kick_info(
+                parse_text,
+                kind=_sl_kind,
+                is_td=base["is_td"],
+                kick_team=_sl_kick_team,
+                recv_team=_sl_recv,
+                end_yard_line=end_yard_line,
+                stat_yardage=play.get("statYardage"),
+            )
+            _resolve_kick_actor(
+                kick, full_idx=full_idx, abbrev_idx=abbrev_idx,
+                player_meta_by_pid=None,
+            )
+            kick["from_label"] = (
+                yard_line if _sl_kind == "punt" else ""
+            )
+            if _sl_kind == "kickoff":
+                _fm = _KICK_FROM_SPOT_RE.search(parse_text)
+                if _fm:
+                    kick["from_label"] = f"{_fm.group(1)} {_fm.group(2)}"
         # Strip parenthetical tackle credits before resolving mentions so a
         # defender who only made the stop never headlines the play (see
         # _text_without_credits). Also strip the two-point conversion / PAT
@@ -2202,8 +2241,29 @@ def extract_sleeper_pbp_plays(
                 })
         else:
             play_rows.append({**base, "pid": "", "name": long_name, "team": _s(play.get("team"))})
+        if kick and not stat_by_pid and not base["is_td"]:
+            # A routine kick's mentions (returner, tacklers) are not
+            # player events -- the kick row below carries the play.
+            play_rows = []
+        if kick and kick["special"] == "turnover" and kick.get("returner_pid"):
+            _rpid = kick["returner_pid"]
+            if not any(
+                r.get("pid") == _rpid
+                and (r.get("stat_line") or {}).get("fum_lost")
+                for r in play_rows
+            ):
+                play_rows.append({
+                    **base, "pid": _rpid, "name": "",
+                    "team": kick["recv_team"] or _s(play.get("team")),
+                    "stat_line": {"fum_lost": 1}, "is_td": False,
+                })
         _apply_td_flag_guard(play_rows, _s(play.get("team")))
         out.extend(play_rows)
+        if kick:
+            out.append({
+                **base, "pid": "", "name": "", "team": _s(play.get("team")),
+                "stat_line": {}, "play_kind": kick["kind"], "kick": kick,
+            })
     return attach_cumulative(out)
 
 
@@ -2473,11 +2533,14 @@ def espn_payload_completed(payload: dict) -> bool:
 
 
 def _espn_skip_play(play: dict) -> bool:
-    """Drop non-action noise (kickoff, timeout, end quarter, etc.)."""
+    """Drop non-action noise (timeout, end quarter, etc.).
+
+    Kickoffs are NOT noise: they move the ball and flip possession, so
+    they are retained and classified by ``_kick_info`` like punts.
+    """
     typ = play.get("type") or {}
     text = _s(typ.get("text") or typ.get("abbreviation")).lower()
     skip = (
-        "kickoff",
         "timeout",
         "end period",
         "end of",
@@ -2498,6 +2561,226 @@ _REVERSED_SPLIT_RE = re.compile(r"\bplay was reversed\.\s*", re.IGNORECASE)
 # yards from KC 35"); made FG/XP texts credit the kicker in the parser,
 # so they never reach the stat-less branch this gates.
 _KICK_PLAY_RE = re.compile(r"\b(?:punts|kickoff|kicks off|kicks \d)", re.IGNORECASE)
+
+# ── Punt / kickoff retention ─────────────────────────────────────────────
+# Punts and kickoffs are real plays: they flip possession and move the
+# ball, so the feed and the field board must see them even though the
+# stat parser models no part of a routine one. Every kick play emits ONE
+# play-level row (pid "") carrying a ``kick`` dict; the client renders a
+# routine kick as a thin possession/spot transition, a special one as a
+# compact special-teams card, and the field board animates the ball's
+# flight to the end spot. A return of 25+ yards -- or one that sets the
+# offense up inside the red zone -- is a big return (Kaedon's spec,
+# 2026-11-29).
+_BIG_RETURN_MIN_YARDS = 25
+
+_KICK_FROM_SPOT_RE = re.compile(r"\bfrom\s+([A-Z]{2,3})\s+(-?\d+)\b")
+_KICK_RECOVERED_BY_RE = re.compile(r"recovered by\s+([A-Z]{2,3})-", re.IGNORECASE)
+_KICK_FAIR_CATCH_RE = re.compile(
+    rf"fair catch by\s+(?:[A-Z]{{2,3}}-)?({_NAME_TOK})", re.IGNORECASE
+)
+_KICK_TEAM_PREFIXED_RE = re.compile(r"[A-Z]{2,3}-$")
+
+
+def _kick_return_yards_from_text(parse_text: str) -> int | None:
+    """Return yards from booth text (fallback when no ``statYardage``).
+
+    The kick's own distance ("punts 79 yards" / "kicks 63 yards") is
+    stripped first; the first remaining "for N yards" / "for no gain"
+    belongs to the return segment. None when the text shows no return
+    (touchback, fair catch, downed, out of bounds).
+    """
+    t = re.sub(
+        r"\b(?:punts|kicks(?: off)?)\s+\d+\s+yards?\b", " ",
+        parse_text or "", count=1, flags=re.IGNORECASE,
+    )
+    m = re.search(r"\bfor\s+(\d+)\s+yards?\b", t, re.IGNORECASE)
+    if m:
+        return int(m.group(1))
+    if re.search(r"\bfor\s+no\s+gain\b", t, re.IGNORECASE):
+        return 0
+    return None
+
+
+def _kick_actor_abbrev(parse_text: str, *, special_hint: str = "") -> str:
+    """The returner / recoverer abbreviation in a kick booth line.
+
+    Positional, not a mention sweep: the kicker leads the line, the
+    snapper rides a "Center-" prefix, tacklers sit in parentheses
+    (already stripped by the caller) or behind a "TEAM-" prefix
+    ("downed by MIN-J.Jones" is coverage, not the returner). The first
+    bare abbreviation after the kicker is the returner. A fair-catch or
+    RECOVERED-BY name is read from its own clause when present.
+    """
+    text = parse_text or ""
+    if special_hint == "onside":
+        m = _KICK_RECOVERED_BY_RE.search(text)
+        if m:
+            nm = re.search(
+                rf"recovered by\s+[A-Z]{{2,3}}-({_NAME_TOK})", text, re.IGNORECASE
+            )
+            if nm:
+                return nm.group(1)
+    m = _KICK_FAIR_CATCH_RE.search(text)
+    if m:
+        return m.group(1)
+    matches = list(_ABBREV_RE.finditer(text))
+    for i, mm in enumerate(matches):
+        if i == 0:
+            continue  # the kicker / punter himself
+        # A booth abbreviation's initial is uppercase and its surname is
+        # never an all-caps keyword -- without this, "out of
+        # bounds.PENALTY on ..." reads "bounds.PENALTY" as a player.
+        if not mm.group(1).isupper() or mm.group(2).isupper():
+            continue
+        start = mm.start()
+        prefix = text[max(0, start - 10):start]
+        if prefix.rstrip().lower().endswith("center-"):
+            continue  # the snapper
+        if _KICK_TEAM_PREFIXED_RE.search(text[:start].rstrip()):
+            continue  # "downed by TEAM-Name" coverage credit
+        return f"{mm.group(1)}.{mm.group(2)}"
+    return ""
+
+
+def _kick_info(
+    parse_text: str,
+    *,
+    kind: str,
+    is_td: bool,
+    kick_team: str,
+    recv_team: str,
+    end_yard_line: str = "",
+    stat_yardage=None,
+) -> dict:
+    """Classify one punt / kickoff play for retention.
+
+    ``kind`` is "punt" or "kickoff"; ``kick_team`` kicked it and
+    ``recv_team`` received it (either may be "" when the source cannot
+    say). Returns the ``kick`` dict stamped on the play-level row:
+    the special classification (None for a routine kick), the return
+    yardage (ESPN's ``statYardage`` when the payload carries it -- it
+    is the officially credited return gain -- else parsed from the
+    booth text), the return segment's actor abbreviation, and the
+    teams / spots the client needs for the transition, the card and
+    the field-board flight.
+    """
+    low = (parse_text or "").lower()
+    if isinstance(stat_yardage, (int, float)) and not isinstance(stat_yardage, bool):
+        return_yards: int | None = int(stat_yardage)
+    else:
+        return_yards = _kick_return_yards_from_text(parse_text)
+    if re.search(
+        r"\bto\s+[A-Z]{2,3}\s+-?\d+\s*,\s*out of bounds", parse_text or ""
+    ):
+        # The KICK went out of bounds -- there was no return at all,
+        # whatever the payload's yardage field claims (verified: ESPN
+        # stamps a nonzero statYardage on exactly this shape).
+        return_yards = None
+    rec_m = _KICK_RECOVERED_BY_RE.search(parse_text or "")
+    rec_team = _espn_norm_team(rec_m.group(1)) if rec_m else ""
+    special = None
+    headline_team = recv_team
+    if "blocked" in low:
+        special = "blocked"
+        headline_team = rec_team or recv_team
+    elif is_td:
+        special = "return_td"
+    elif ("fumble" in low or "muff" in low) and rec_team and _kick_same_team(rec_team, kick_team):
+        # The returner lost it to the kicking team. (A muff or fumble
+        # the return team keeps -- including the returner recovering
+        # his own muff -- is routine.)
+        special = "turnover"
+        headline_team = kick_team
+    elif "onside" in low:
+        special = "onside"
+        headline_team = rec_team or recv_team
+    elif return_yards is not None and (
+        return_yards >= _BIG_RETURN_MIN_YARDS
+        or _kick_end_in_red_zone(end_yard_line, kick_team)
+    ):
+        special = "big_return"
+    return {
+        "kind": kind,
+        "special": special,
+        "return_yards": return_yards,
+        "returner_abbrev": _kick_actor_abbrev(
+            parse_text, special_hint="onside" if special == "onside" else ""
+        ),
+        "kick_team": kick_team,
+        "recv_team": recv_team,
+        "headline_team": headline_team if special else "",
+        "touchback": "touchback" in low,
+        "fair_catch": "fair catch" in low,
+        "downed": "downed" in low,
+        "out_of_bounds": "out of bounds" in low,
+    }
+
+
+def _kick_same_team(a: str, b: str) -> bool:
+    """Team equality tolerant of ESPN's own ARZ (booth text) vs ARI
+    (drive objects) split for Arizona."""
+    if not a or not b:
+        return False
+    fold = lambda t: "ARI" if t in ("ARZ", "ARI") else t
+    return fold(a) == fold(b)
+
+
+def _kick_end_in_red_zone(end_yard_line: str, kick_team: str) -> bool:
+    """True when the takeover spot is inside the kicking team's 20 --
+    i.e. the return set the offense up in the red zone."""
+    m = re.match(r"^([A-Z]{2,3})\s+(\d{1,2})$", _s(end_yard_line).upper())
+    if not m or not kick_team:
+        return False
+    return _kick_same_team(_espn_norm_team(m.group(1)), kick_team) and int(m.group(2)) <= 20
+
+
+def _resolve_kick_actor(
+    kick: dict,
+    *,
+    full_idx: dict,
+    abbrev_idx: dict,
+    player_meta_by_pid: dict | None,
+) -> None:
+    """Resolve the kick dict's actor abbreviation to a pid in place.
+
+    Resolution mirrors the stat-line path (shared index, then the
+    team-scoped exact fallback). The display name comes from the
+    player index when resolved; an unresolved actor keeps his booth
+    abbreviation as the name -- honest, and never a different player.
+    """
+    abbrev = _s(kick.get("returner_abbrev"))
+    kick["returner_pid"] = ""
+    kick["returner_name"] = abbrev
+    if not abbrev:
+        return
+    team = _s(kick.get("recv_team"))
+    if kick.get("special") == "onside":
+        team = _s(kick.get("headline_team")) or team
+    pid, _n = _resolve_abbrev_pid(
+        abbrev, abbrev_index=abbrev_idx, team=team,
+        player_meta_by_pid=player_meta_by_pid,
+    )
+    if not pid:
+        pid, _n = _team_exact_abbrev_pid(abbrev, team, player_meta_by_pid)
+    if pid:
+        kick["returner_pid"] = pid
+        name = _s((player_meta_by_pid or {}).get(pid, {}).get("name"))
+        if name:
+            kick["returner_name"] = name
+    if kick.get("special") == "turnover" and kick.get("returner_pid"):
+        # Guard parity with _stat_lines_by_pid's muffed-punt rule: a
+        # lost-fumble credit landing on a player from the KICKING team
+        # is the known mis-attribution (the returner cannot be on the
+        # team that just kicked), so the turnover call is not credible
+        # -- the play stays a routine kick rather than headlining the
+        # wrong player with a fumble he did not lose.
+        _meta_team = _s(
+            (player_meta_by_pid or {}).get(kick["returner_pid"], {}).get("team")
+        ).upper()
+        _meta_team = _ESPN_TEAM_ALIAS.get(_meta_team, _meta_team)
+        if _meta_team and _kick_same_team(_meta_team, _s(kick.get("kick_team"))):
+            kick["special"] = None
 
 
 def _post_reversal_text(text: str) -> str:
@@ -2649,6 +2932,64 @@ def extract_espn_pbp_plays(
                 parse_text, abbrev_idx, team=drive_team,
                 player_meta_by_pid=player_meta_by_pid, play_id=play_id,
             )
+            # Punt / kickoff classification, from the play TYPE: a fake
+            # punt is a pass / rush play and never classifies, so it
+            # keeps surfacing as the scrimmage play it is. ESPN drive
+            # semantics (verified on captured payloads): a punt is the
+            # last play of the PUNTING team's drive, a kickoff is the
+            # first play of the RECEIVING team's drive.
+            _type_text = _s((play.get("type") or {}).get("text")).lower()
+            kick = None
+            if "punt" in _type_text or "kickoff" in _type_text:
+                _other_team = ""
+                # The game id's teams come from the box-score feed
+                # (ARZ) while ESPN drives carry ESPN's abbreviation
+                # (ARI); match tolerantly and answer in the drive's
+                # own convention, which is what team_to_def_pid keys on.
+                _gid_match = ""
+                for _gt in (_away_team, _home_team):
+                    if _gt and (
+                        _gt == drive_team
+                        or {"ARZ": "ARI", "ARI": "ARZ"}.get(_gt) == drive_team
+                    ):
+                        _gid_match = _gt
+                        break
+                if _gid_match:
+                    _other_raw = (
+                        _home_team if _gid_match == _away_team else _away_team
+                    )
+                    _other_team = {"ARZ": "ARI"}.get(_other_raw, _other_raw)
+                if "punt" in _type_text:
+                    _kick_kind = "punt"
+                    _kick_team, _recv_team = drive_team, _other_team
+                else:
+                    _kick_kind = "kickoff"
+                    _kick_team, _recv_team = _other_team, drive_team
+                kick = _kick_info(
+                    parse_text,
+                    kind=_kick_kind,
+                    is_td=is_td,
+                    kick_team=_kick_team,
+                    recv_team=_recv_team,
+                    end_yard_line=end_yard_line,
+                    stat_yardage=play.get("statYardage"),
+                )
+                _resolve_kick_actor(
+                    kick, full_idx=full_idx, abbrev_idx=abbrev_idx,
+                    player_meta_by_pid=player_meta_by_pid,
+                )
+                # Kick spot for the field-board flight: a punt's snap
+                # spot is the row's own yard line; a kickoff's start
+                # carries no possessionText, so read "kicks N yards
+                # from XX 35" out of the booth line.
+                if _kick_kind == "punt":
+                    kick["from_label"] = yard_line
+                else:
+                    _fm = _KICK_FROM_SPOT_RE.search(parse_text)
+                    kick["from_label"] = (
+                        f"{_espn_norm_team(_fm.group(1))} {_fm.group(2)}"
+                        if _fm else ""
+                    )
             # Resolve mentioned players from the action clause only -- never the
             # parenthetical tackle credit -- so a defender who merely made the
             # stop does not become a standalone card headlining the ball
@@ -2736,8 +3077,62 @@ def extract_espn_pbp_plays(
                             "team": _def_team, "stat_line": _dst_stat,
                             "is_td": _dst_td,
                         })
+            if kick and kick["special"] == "turnover" and kick.get("returner_pid"):
+                # A return fumble / muff lost to the kicking team: the
+                # returner is charged fum_lost, the same credit the
+                # booth parser gives a punt returner on a FUMBLES /
+                # RECOVERED BY line. The parser cannot see the kickoff
+                # case (its kick branch keys on the punting-team drive)
+                # or a bare "MUFFS ... recovered by" line, so emit the
+                # row here -- once, and only when the parser did not
+                # already credit him.
+                _rpid = kick["returner_pid"]
+                if not any(
+                    r.get("pid") == _rpid
+                    and (r.get("stat_line") or {}).get("fum_lost")
+                    for r in play_rows
+                ):
+                    play_rows.append({
+                        **base, "pid": _rpid, "name": "",
+                        "team": kick["recv_team"] or drive_team,
+                        "stat_line": {"fum_lost": 1}, "is_td": False,
+                    })
+            if (
+                kick and is_td and team_to_def_pid
+                and kick["special"] == "return_td"
+            ):
+                # A return TD is the RETURNING team's special-teams
+                # score: credit its fantasy DST with def_td, the same
+                # handling defensive TDs get above. The returner's own
+                # row keeps the TD flag (existing mention behavior);
+                # his card headlines the play, the DST row carries the
+                # points.
+                _dst_pid = team_to_def_pid.get(kick["recv_team"]) or ""
+                if _dst_pid and not any(
+                    r.get("pid") == _dst_pid
+                    and (r.get("stat_line") or {}).get("def_td")
+                    for r in play_rows
+                ):
+                    play_rows.append({
+                        **base, "pid": _dst_pid,
+                        "name": (kick["recv_team"] + " DEF")
+                        if kick["recv_team"] else "Defense",
+                        "team": kick["recv_team"],
+                        "stat_line": {"def_td": 1}, "is_td": True,
+                    })
             _apply_td_flag_guard(play_rows, drive_team)
             out.extend(play_rows)
+            if kick:
+                # The play-level retention row: no player, no stats --
+                # it carries the kick classification so the feed can
+                # render the transition / special card and the field
+                # board can advance and animate the kick. Emitted for
+                # EVERY punt / kickoff, routine ones included.
+                out.append({
+                    **base, "pid": "", "name": "", "team": drive_team,
+                    "stat_line": {}, "is_td": is_td,
+                    "play_kind": kick["kind"], "kick": kick,
+                })
     return attach_cumulative(out)
 
 
