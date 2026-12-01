@@ -10,6 +10,12 @@ leave it out.
 CHANGELOG = [
     {
         "date": "2026-12-01",
+        "tag": "feature",
+        "text": "Every matchup in the carousel now carries a game line: the favorite and spread, the moneyline, and the over/under, priced off the same simulation behind the win probability bar. Check it under the team names on any upcoming or live matchup.",
+        "link": "/dashboard"
+    },
+    {
+        "date": "2026-12-01",
         "tag": "new",
         "text": "Season Wrapped grew to a 15-slide story: a Season Timeline, Player Awards, Best Trade and Best Waiver Claims slides, three more Hardware awards, Front Office honors, and a History teaser for leagues with past seasons.",
         "link": "/history"
