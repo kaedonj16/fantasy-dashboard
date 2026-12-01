@@ -2221,6 +2221,321 @@ def compute_win_prob(
     return analytic
 
 
+# --- Lineup Lab simulation: win probability + the matchup line ---------------
+# The carousel slide's win probability and its line (spread / moneyline /
+# total) come from ONE Monte Carlo run on the Lineup Lab's model, not from
+# the analytic approximation in compute_win_prob (which stays in place for
+# the League Scores tab and every other caller). The Lab model lives in
+# data_building.player_distributions: each player's projection is the mean
+# of a distribution whose shape (std, skew_alpha, dud_risk) is fit from his
+# empirical game logs, and data_building.lineup_lab ships those profiles to
+# the browser, which draws skew-normal samples with a dud mixture and a
+# Gaussian copula over correlation_pairs. This is the same draw, ported to
+# numpy server-side:
+#   * skew-normal params exactly as the Lab's wvLabSkewParams:
+#     delta = alpha / sqrt(1 + alpha^2),
+#     omega = std / sqrt(1 - 2*delta^2/pi), xi = mean - omega*delta*sqrt(2/pi);
+#     draw = xi + omega * (delta*|u0| + sqrt(1-delta^2)*u1).
+#   * dud mixture exactly as wvLabDrawPlayer: when the dud uniform falls
+#     under dud_risk, the draw is xi*0.25 + omega*0.3*u1 (a lost week).
+#   * u0/u1 are correlated across the whole pending pool (both teams) via
+#     one Cholesky of the correlation_pairs matrix, as in wvLabBuildSamples.
+# Banked points are fixed: final players contribute their actual score, and
+# an in-progress player banks what he has scored and draws only his
+# remaining slice (pace-blended remaining mean from live_final_from_frac,
+# std scaled by sqrt(frac), dud risk scaled by frac), so pregame and live
+# slides run the same engine.
+_LINE_SIMS = 2000
+# Per-slide results are cached on the exact score state: the cache key is a
+# digest of every input that can move the line (league, week, and each
+# starter's status / banked points / remaining mean / fraction), so a poll
+# that changes a score misses and re-sims, and an unchanged poll hits.
+# Bounded size + TTL, in-memory only: no background compute on reads.
+_LINE_CACHE_MAX = 256
+_LINE_CACHE_TTL = 600.0
+_LINE_CACHE: "OrderedDict[str, tuple]" = OrderedDict()
+_LINE_CACHE_LOCK = threading.Lock()
+
+
+def _round_to_half(value: float) -> float:
+    """Round to the nearest 0.5 (halves away from zero)."""
+    from math import floor
+
+    v = float(value)
+    sign = -1.0 if v < 0 else 1.0
+    return sign * floor(abs(v) * 2.0 + 0.5) / 2.0
+
+
+def _american_odds(prob: float) -> int:
+    """Fair American odds for a win probability (no vig).
+
+    The probability is clamped to [0.01, 0.99] so a near-lock still prices
+    as a finite line instead of dividing by zero.
+    """
+    p = max(0.01, min(0.99, float(prob)))
+    if p >= 0.5:
+        return -int(round(100.0 * p / (1.0 - p)))
+    return int(round(100.0 * (1.0 - p) / p))
+
+
+def _line_pending_slices(team, status_by_pid, proj_map, frac_lookup, margin_lookup):
+    """Split one team into (locked points, pending player slices).
+
+    Mirrors the decomposition in compute_win_prob._stats: final players
+    bank their actual score; in-progress players bank their score and
+    carry the pace-blended remaining slice; everyone else carries his
+    full projection. Each pending entry also carries the full pregame
+    projection (the Lab profile is fit on the full game, then scaled
+    down to the remaining slice) and the fraction of the game left.
+    """
+    locked = 0.0
+    pending = []
+    for p in (team.get("starters") or []):
+        if p is None:
+            continue  # empty slot placeholder (see _normalize_starter_slots)
+        pid = p.get("pid")
+        raw_actual = p.get("pts")
+        actual = (
+            float(raw_actual)
+            if isinstance(raw_actual, (int, float))
+            and not isinstance(raw_actual, bool)
+            else 0.0
+        )
+        status = status_by_pid.get(pid, STATUS_NOT_STARTED)
+        if pid is not None and status == STATUS_NOT_STARTED:
+            status = status_by_pid.get(str(pid), status)
+        proj = _proj_value_for_pid(proj_map, pid)
+        pos = p.get("pos") or ""
+        if status == STATUS_FINAL:
+            locked += actual
+        elif status == STATUS_IN_PROGRESS:
+            frac = frac_lookup(p) if frac_lookup else None
+            if frac is None:
+                locked += actual
+            else:
+                locked += actual
+                frac = max(0.0, min(1.0, float(frac)))
+                final = live_final_from_frac(actual, proj, frac, pos)
+                remaining_proj = max(0.0, final - actual)
+                if margin_lookup is not None:
+                    try:
+                        margin = margin_lookup(p)
+                    except Exception:
+                        margin = None
+                    if margin is not None:
+                        remaining_proj *= _script_mean_factor(margin, pos)
+                pending.append({
+                    "pid": pid, "pos": pos, "nfl": p.get("nfl"),
+                    "mean": remaining_proj, "full_proj": proj, "frac": frac,
+                })
+        else:
+            pending.append({
+                "pid": pid, "pos": pos, "nfl": p.get("nfl"),
+                "mean": proj, "full_proj": proj, "frac": 1.0,
+            })
+    return locked, pending
+
+
+def simulate_matchup_line(
+        left: dict,
+        right: dict,
+        status_by_pid: dict[str, str],
+        proj_map: dict[str, float],
+        *,
+        season,
+        week,
+        league_id=None,
+        frac_lookup=None,
+        margin_lookup=None,
+        n_sims: int = _LINE_SIMS,
+        seed: Optional[int] = None,
+) -> Optional[dict]:
+    """Monte Carlo win probability + line for one matchup, Lab model.
+
+    Returns {"win_prob", "spread", "total", "fav_side", "fav_ml",
+    "dog_ml"} where win_prob is the LEFT team's win probability, spread
+    is the favorite's line as a negative number (0.0 = pick'em), and
+    total is the median combined final score. Spread and total are
+    rounded to the nearest 0.5; the moneylines are the fair American
+    odds of the favorite and the underdog from the sim win probability.
+
+    Returns None when either team has no usable projection data (no
+    pending slice and no banked points), when the profiles cannot be
+    built, or on any engine failure: the caller then falls back to
+    compute_win_prob for the win bar and renders no line.
+    """
+    try:
+        import numpy as np
+
+        l_lock, l_pending = _line_pending_slices(
+            left, status_by_pid, proj_map, frac_lookup, margin_lookup)
+        r_lock, r_pending = _line_pending_slices(
+            right, status_by_pid, proj_map, frac_lookup, margin_lookup)
+
+        def _usable(lock, pending):
+            return lock > 0.0 or any(e["mean"] > 0.0 for e in pending)
+
+        if not _usable(l_lock, l_pending) or not _usable(r_lock, r_pending):
+            return None
+
+        # Deterministic seed + cache key from the exact sim inputs, so
+        # identical score states return identical lines and the win bar
+        # never jitters between polls.
+        spec = (
+            str(league_id or ""), str(season), int(week), int(n_sims),
+            None if seed is None else int(seed),
+            round(l_lock, 2), round(r_lock, 2),
+            tuple((str(e["pid"]), round(e["mean"], 2), round(e["frac"], 3))
+                  for e in l_pending),
+            tuple((str(e["pid"]), round(e["mean"], 2), round(e["frac"], 3))
+                  for e in r_pending),
+        )
+        digest = _small_pool_seed(spec)
+        cache_key = f"{digest:x}"
+        now = time.time()
+        with _LINE_CACHE_LOCK:
+            hit = _LINE_CACHE.get(cache_key)
+            if hit and now - hit[0] < _LINE_CACHE_TTL:
+                _LINE_CACHE.move_to_end(cache_key)
+                return hit[1]
+
+        from data_building.player_distributions import (
+            build_profiles, correlation_pairs,
+        )
+
+        pool = l_pending + r_pending
+        requests = [
+            {"player_id": str(e["pid"]), "pos": e["pos"],
+             "mean": e["full_proj"]}
+            for e in pool if e["pid"] is not None
+        ]
+        profiles = build_profiles(requests, int(season), int(week)) if requests else {}
+
+        k = len(pool)
+        mean = np.zeros(k, dtype=np.float64)
+        std = np.zeros(k, dtype=np.float64)
+        alpha = np.zeros(k, dtype=np.float64)
+        dud = np.zeros(k, dtype=np.float64)
+        for i, e in enumerate(pool):
+            prof = profiles.get(str(e["pid"])) if e["pid"] is not None else None
+            frac = e["frac"]
+            if prof is not None:
+                full_std = float(prof.get("std") or 0.0)
+                mean[i] = e["mean"]
+                std[i] = full_std * (frac ** 0.5)
+                alpha[i] = float(prof.get("skew_alpha") or 0.0)
+                dud[i] = float(prof.get("dud_risk") or 0.0) * frac
+            else:
+                # No profile (pid-less placeholder): keep the old model's
+                # per-position sigma so the slice still carries spread.
+                mean[i] = e["mean"]
+                std[i] = _winprob_sigma(e["pos"], e["full_proj"]) * (frac ** 0.5)
+                alpha[i] = 2.0
+                dud[i] = 0.0
+
+        rng = np.random.default_rng(
+            digest if seed is None else int(seed))
+        u0 = rng.standard_normal((n_sims, k))
+        u1 = rng.standard_normal((n_sims, k))
+        dud_u = rng.random((n_sims, k))
+
+        # Gaussian copula over the full pending pool, as the Lab builds
+        # it: one Cholesky, applied to both normal streams.
+        if k > 1:
+            try:
+                pairs = correlation_pairs(
+                    [str(e["pid"]) for e in pool if e["pid"] is not None],
+                    int(season))
+            except Exception:
+                pairs = {}
+            if pairs:
+                idx = {str(e["pid"]): i for i, e in enumerate(pool)
+                       if e["pid"] is not None}
+                corr = np.eye(k)
+                for (a, b), rho in pairs.items():
+                    if a in idx and b in idx:
+                        corr[idx[a], idx[b]] = rho
+                        corr[idx[b], idx[a]] = rho
+                try:
+                    chol = np.linalg.cholesky(corr)
+                    u0 = u0 @ chol.T
+                    u1 = u1 @ chol.T
+                except np.linalg.LinAlgError:
+                    pass  # non-PSD pair set: independent draws
+
+        from math import pi, sqrt
+
+        delta = alpha / np.sqrt(1.0 + alpha * alpha)
+        omega = std / np.sqrt(np.maximum(1e-6, 1.0 - 2.0 * delta * delta / pi))
+        xi = mean - omega * delta * sqrt(2.0 / pi)
+        w2 = np.sqrt(np.maximum(0.0, 1.0 - delta * delta))
+        draws = xi + omega * (delta * np.abs(u0) + w2 * u1)
+        dud_draws = xi * 0.25 + omega * 0.3 * u1
+        draws = np.where(dud_u < dud, dud_draws, draws)
+        draws = np.maximum(draws, 0.0)
+
+        n_left = len(l_pending)
+        l_totals = l_lock + draws[:, :n_left].sum(axis=1)
+        r_totals = r_lock + draws[:, n_left:].sum(axis=1)
+        margin = l_totals - r_totals
+        win_prob = float(
+            (margin > 0).mean() + 0.5 * (margin == 0).mean())
+        median_margin = float(np.median(margin))
+        median_total = float(np.median(l_totals + r_totals))
+
+        spread_mag = abs(_round_to_half(median_margin))
+        fav_side = "left" if median_margin >= 0 else "right"
+        fav_prob = win_prob if fav_side == "left" else 1.0 - win_prob
+        result = {
+            "win_prob": win_prob,
+            "spread": -spread_mag,
+            "total": _round_to_half(median_total),
+            "fav_side": fav_side,
+            "fav_ml": _american_odds(fav_prob),
+            "dog_ml": _american_odds(1.0 - fav_prob),
+        }
+        with _LINE_CACHE_LOCK:
+            _LINE_CACHE[cache_key] = (now, result)
+            _LINE_CACHE.move_to_end(cache_key)
+            while len(_LINE_CACHE) > _LINE_CACHE_MAX:
+                _LINE_CACHE.popitem(last=False)
+        return result
+    except Exception:
+        logging.getLogger(__name__).debug(
+            "matchup line sim failed; falling back to analytic win prob",
+            exc_info=True,
+        )
+        return None
+
+
+def render_matchup_line_html(line: Optional[dict], left: dict, right: dict) -> str:
+    """The slim line under a carousel slide's team names.
+
+    One muted line, favorite's full name and the values in bold:
+    ``Caleb's Casting Couch -31.5 · ML -556/+556 · O/U 258.0``. A 0.0
+    spread renders as PK. No label, no sim points: the projected totals
+    already sit in the score row above it.
+    """
+    if not line:
+        return ""
+    fav = left if line.get("fav_side") == "left" else right
+    fav_name = html.escape(str(fav.get("name") or ""))
+    spread = float(line.get("spread") or 0.0)
+    spread_txt = "PK" if spread == 0.0 else f"{spread:.1f}"
+    total = float(line.get("total") or 0.0)
+    return (
+        "<div class=\"m-line\">"
+        f"<span class=\"m-line-v\"><b class=\"m-line-fav\">{fav_name}</b> "
+        f"<b>{spread_txt}</b></span>"
+        "<span class=\"m-line-dot\">&middot;</span>"
+        f"<span class=\"m-line-v\">ML <b>{int(line.get('fav_ml') or 0):+d}/"
+        f"{int(line.get('dog_ml') or 0):+d}</b></span>"
+        "<span class=\"m-line-dot\">&middot;</span>"
+        f"<span class=\"m-line-v\">O/U <b>{total:.1f}</b></span>"
+        "</div>"
+    )
+
+
 def compute_team_projections_for_weeks(
         matchups_by_week: dict[int, list[dict]],
         statuses_by_week: dict[int, dict],
@@ -3783,6 +4098,7 @@ def render_matchup_slide(
 
     # Win probability: only for live/projection weeks (skip completed weeks)
     win_bar_html = ""
+    line_html = ""
     drama_html = ""
     # Per-side win percentages for the compact mobile header, where the
     # percentage rides on the projection line instead of beside the bar
@@ -3790,10 +4106,25 @@ def render_matchup_slide(
     # display:none outside the Weekly Hub's mobile layout).
     _wp_by_side: dict = {}
     if proj:
-        l_prob = compute_win_prob(
+        # Win probability from the Lineup Lab simulation (the same run
+        # prices the spread / moneyline / total line under the team
+        # names). Any sim failure falls back to the analytic model for
+        # the win bar and renders no line.
+        _line = simulate_matchup_line(
             m["left"], m["right"], _status_by_pid, week_proj_map,
+            season=season, week=w, league_id=league_id,
             frac_lookup=_frac_lookup, margin_lookup=_margin_lookup,
         )
+        if _line is not None:
+            l_prob = _line["win_prob"]
+            if not compact:
+                line_html = render_matchup_line_html(
+                    _line, m["left"], m["right"])
+        else:
+            l_prob = compute_win_prob(
+                m["left"], m["right"], _status_by_pid, week_proj_map,
+                frac_lookup=_frac_lookup, margin_lookup=_margin_lookup,
+            )
         if l_prob is not None:
             lp = round(l_prob * 100)
             rp = 100 - lp
@@ -4039,6 +4370,7 @@ def render_matchup_slide(
           {_espn_team_info(m['right'], 'right')}
         </div>
         {h2h_under_html}
+        {line_html}
       </div>
       {dots_html}
       {rzm_hub_html}
