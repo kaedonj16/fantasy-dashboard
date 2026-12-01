@@ -703,11 +703,12 @@ def attach_clips_to_plays(plays_by_game: dict, clips: dict) -> int:
     """Stamp clip fields onto play rows in a {game_id: [plays]} map.
 
     Pure: mutates the play dicts in place, returns how many rows gained a
-    clip. Clips only exist for wanted plays (TDs, 40+ gains, turnovers),
-    so clip presence is the only gate: any row of a matched play is
-    stamped. Rows without a stored clip are left exactly as they were,
-    so the payload (and the client) cannot tell clips exist for
-    unmatched plays.
+    clip. Clips only exist for wanted plays (any stored play the matcher
+    could claim: TDs, 40+ gains, turnovers, ordinary plays), so clip
+    presence is the only gate: any row of a matched play is stamped.
+    Rows without a stored clip are left exactly as they were, so the
+    payload (and the client) cannot tell clips exist for unmatched
+    plays.
     """
     n = 0
     for gid, plays in (plays_by_game or {}).items():

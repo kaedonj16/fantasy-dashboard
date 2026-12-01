@@ -412,7 +412,9 @@ def test_wanted_includes_big_gain_and_turnover_plays():
         _nrow("g1", "chase", {"rec_yds": 47}, "2026-11-08T15:00:00Z"),
         # 52-yd run: big gain, rusher featured.
         _nrow("g2", "bijan", {"rush_yds": 52}, "2026-11-08T15:10:00Z"),
-        # 39-yd gain: below the bar, not wanted.
+        # 39-yd gain: below the big-gain bar, so not a highlight kind --
+        # but still wanted as an ordinary play (any clipped play is a
+        # Moment now), with the receiver featured and the passer noted.
         _nrow("g3", "burrow", {"pass_yds": 39}, "2026-11-08T15:20:00Z"),
         _nrow("g3", "higgins", {"rec_yds": 39}, "2026-11-08T15:20:00Z"),
         # Interception: turnover, the QB is the featured name.
@@ -437,7 +439,10 @@ def test_wanted_includes_big_gain_and_turnover_plays():
     wanted = clips.build_wanted_plays(
         "20261108_CIN@ATL", rows, _NAMES_EXT, away="CIN", home="ATL")
     by_id = {w["play_id"]: w for w in wanted}
-    assert set(by_id) == {"g1", "g2", "g4", "g5", "g6", "g7"}
+    assert set(by_id) == {"g1", "g2", "g3", "g4", "g5", "g6", "g7"}
+    assert by_id["g3"]["kind"] == "play"
+    assert by_id["g3"]["scorers"] == ["Tee Higgins"]
+    assert by_id["g3"]["passers"] == ["Joe Burrow"]
     assert by_id["g1"]["kind"] == "big_gain"
     assert by_id["g1"]["scorers"] == ["Ja'Marr Chase"]
     assert by_id["g1"]["passers"] == ["Joe Burrow"]
@@ -479,6 +484,101 @@ def test_big_gain_and_turnover_captions_match():
     assert by_play["g1"]["scorer"] == "Ja'Marr Chase"
     assert by_play["g4"]["scorer"] == "Joe Burrow"
     assert by_play["g5"]["scorer"] == "Bijan Robinson"
+
+
+# ---------------------------------------------------------------------------
+# Ordinary plays: any clipped play is a Moment (Kaedon, 2026-11-30)
+# ---------------------------------------------------------------------------
+
+def test_ordinary_play_caption_matches_and_stamps(fake_clips_db):
+    # A routine 12-yard catch: no TD, no turnover, well under the 40+
+    # big-gain bar. It is wanted as kind="play", and an official caption
+    # describing it (yardage line = play signal) claims it.
+    rows = [
+        _nrow("p1", "burrow", {"pass_yds": 12}, "2026-11-08T15:00:00Z"),
+        _nrow("p1", "higgins", {"rec_yds": 12}, "2026-11-08T15:00:00Z"),
+    ]
+    wanted = clips.build_wanted_plays(
+        "20261108_CIN@ATL", rows, _NAMES_EXT, away="CIN", home="ATL")
+    assert len(wanted) == 1
+    assert wanted[0]["kind"] == "play"
+    assert wanted[0]["scorers"] == ["Tee Higgins"]
+    assert wanted[0]["passers"] == ["Joe Burrow"]
+    tweet = dict(
+        _tweet("op1", "Burrow finds Higgins for 12 yards and a first down.",
+               "2026-11-08T15:01:30Z"),
+        video_url="https://video.twimg.com/amplify_video/12/vid/avc1/1280x720/c.mp4",
+        poster_url="https://pbs.twimg.com/amplify_video_thumb/c.jpg",
+    )
+    matches = clips.match_tweets([tweet], wanted)
+    assert [m["play_id"] for m in matches] == ["p1"]
+    assert matches[0]["scorer"] == "Tee Higgins"
+    # The matched clip stamps onto the play's rows, which is what puts
+    # the play in the Moments rail.
+    clip = matches[0]
+    assert store.upsert_play_clip(2026, clip["game_id"], clip["play_id"], clip)
+    clips_map = store.get_play_clips(2026, ["20261108_CIN@ATL"])
+    plays_by_game = {"20261108_CIN@ATL": [
+        {"play_id": "p1", "pid": "higgins"},
+        {"play_id": "p1", "pid": "burrow"},
+        {"play_id": "p9", "pid": "higgins"},
+    ]}
+    n = store.attach_clips_to_plays(plays_by_game, clips_map)
+    assert n == 2
+    assert plays_by_game["20261108_CIN@ATL"][0]["clip_video_url"]
+    assert "clip_tweet_id" not in plays_by_game["20261108_CIN@ATL"][2]
+
+
+def test_highlight_match_not_blocked_by_ordinary_play_same_player():
+    # Higgins catches a TD and, three minutes later, a routine 8-yard
+    # pass. The TD caption lands inside BOTH windows. Before the tiered
+    # gate, widening the wanted list would have made that caption
+    # ambiguous (two Higgins plays) and stored nothing; the highlight
+    # tier is consulted first, so the TD still wins outright.
+    rows = [
+        _row("t1", "burrow", {"pass_td": 1, "pass_yds": 20},
+             "2026-11-08T15:00:00Z"),
+        _row("t1", "higgins", {"rec_td": 1, "rec_yds": 20},
+             "2026-11-08T15:00:00Z"),
+        _nrow("p1", "burrow", {"pass_yds": 8}, "2026-11-08T15:03:00Z"),
+        _nrow("p1", "higgins", {"rec_yds": 8}, "2026-11-08T15:03:00Z"),
+    ]
+    wanted = clips.build_wanted_plays(
+        "20261108_CIN@ATL", rows, _NAMES_EXT, away="CIN", home="ATL")
+    assert {w["play_id"] for w in wanted} == {"t1", "p1"}
+    tweet = _tweet("td1", "Burrow finds Higgins for the touchdown!",
+                   "2026-11-08T15:05:00Z")
+    matches = clips.match_tweets([tweet], wanted)
+    assert [m["play_id"] for m in matches] == ["t1"]
+
+
+def test_two_ordinary_plays_same_player_stay_ambiguous():
+    # The exactly-one rule is unchanged for ordinary plays: two routine
+    # Higgins catches inside one window, a caption naming him fits both,
+    # so nothing is stored (precision over coverage, same as TDs).
+    rows = [
+        _nrow("p1", "burrow", {"pass_yds": 8}, "2026-11-08T15:00:00Z"),
+        _nrow("p1", "higgins", {"rec_yds": 8}, "2026-11-08T15:00:00Z"),
+        _nrow("p2", "burrow", {"pass_yds": 15}, "2026-11-08T15:04:00Z"),
+        _nrow("p2", "higgins", {"rec_yds": 15}, "2026-11-08T15:04:00Z"),
+    ]
+    wanted = clips.build_wanted_plays(
+        "20261108_CIN@ATL", rows, _NAMES_EXT, away="CIN", home="ATL")
+    assert len(wanted) == 2
+    # The caption carries a real play signal (a yardage line) and names
+    # Higgins, so it reaches the candidate gate -- and fits both plays.
+    tweet = _tweet("op2", "Tee Higgins hauls it in for 15 yards!",
+                   "2026-11-08T15:06:00Z")
+    assert clips.has_play_signal(tweet["text"])
+    assert clips.match_tweets([tweet], wanted) == []
+
+
+def test_play_signal_covers_ordinary_yardage_captions():
+    # Ordinary-play captions carry the same play signals as highlight
+    # captions (a yardage line, "finds X for ..."); hype alone is not
+    # a signal, for ordinary plays exactly as for TDs.
+    assert clips.has_play_signal("Burrow finds Higgins for 12 yards")
+    assert not clips.has_play_signal("Tee Higgins is that dude")
 
 
 def test_play_signal_big_gain_and_turnover_shapes():
