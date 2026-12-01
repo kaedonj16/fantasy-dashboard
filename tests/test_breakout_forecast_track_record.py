@@ -888,6 +888,61 @@ def test_weekly_board_attaches_forecast_for_open_calls(monkeypatch):
     assert candidates[0]["forecast"]["band"] == "tracking_to_hit"
 
 
+def _overlap_payload():
+    # Jonah Coleman, Week 12 2026: main-board eligible with no rejection
+    # reasons, but classified early_watch after dropping from emerging.
+    # He sits in BOTH the breakouts group and the early_watch group.
+    def _row(pid, name, classification, eligible, score):
+        return {
+            "player_id": pid, "player_name": name, "team": "DEN",
+            "position": "RB", "breakout_score": score, "confidence": 90.0,
+            "classification": classification, "as_of_week": 12,
+            "evidence": {
+                "score_basis": "role_change",
+                "main_board_eligible": eligible,
+                "early_watch": classification == "early_watch",
+                "provisional": False,
+                "fantasy": {"baseline_ppg": 8.0, "recent_ppg": 14.0},
+                "signals": {},
+            },
+        }
+    return {
+        "season": 2026, "as_of_week": 12, "as_of_date": "2026-12-01",
+        "count": 3,
+        "candidates": [
+            _row("201", "Emerging Player", "emerging_breakout", True, 85.0),
+            _row("13345", "Overlap Player", "early_watch", True, 76.9),
+            _row("202", "Watch Only Player", "early_watch", False, 55.0),
+        ],
+        "scoring_version": "weekly-v7", "data_available": True,
+        "data_status": "available",
+    }
+
+
+def test_weekly_board_dedupes_main_board_eligible_early_watch(monkeypatch):
+    import dashboard_services.breakout_api as api
+    from data_building.breakout_engine import weekly_store
+
+    monkeypatch.setattr(weekly_store, "load_weekly_candidates",
+                        lambda season, **kw: _overlap_payload())
+    monkeypatch.setattr(forecasts, "weekly_forecasts_for_calls",
+                        lambda season, calls: {})
+    monkeypatch.setattr(api, "_recently_surfaced_player_ids",
+                        lambda season, week: set())
+
+    payload = api.get_weekly_breakout_candidates(2026, min_score=0, limit=None)
+    ids = [c["player_id"] for c in payload["candidates"]]
+
+    # Each player served exactly once, ranked by score; the overlapping
+    # early-watch player keeps his Early Watch label, and the
+    # early-watch-only player still makes the board.
+    assert ids == ["201", "13345", "202"]
+    assert payload["count"] == 3
+    overlap = payload["candidates"][1]
+    assert overlap["classification"] == "early_watch"
+    assert overlap["main_board_eligible"] is True
+
+
 def test_weekly_board_attaches_forecast_on_explicit_week_view(monkeypatch):
     # Explicit week views attach forecasts for open calls too: a week 2
     # board whose outcome window is still open is forecast business,

@@ -1032,6 +1032,21 @@ def get_weekly_breakout_candidates(season: int, min_score: float = 0.0,
     # belong on the served board with an explicit label; hiding this cohort made
     # a single misclassified veteran appear to be the entire candidate set.
     candidates = groups["breakouts"] + groups["early_watch"]
+    # The two groups overlap: a main-board-eligible row can also carry
+    # the early_watch classification (Jonah Coleman, Week 12 2026:
+    # eligible with no rejection reasons, classified early_watch after
+    # dropping from emerging). Dedupe by player_id, first copy wins, so
+    # an overlapping player is never served twice on the board.
+    _seen_pids = set()
+    _deduped = []
+    for _candidate in candidates:
+        _pid = str(_candidate.get("player_id") or "")
+        if _pid and _pid in _seen_pids:
+            continue
+        if _pid:
+            _seen_pids.add(_pid)
+        _deduped.append(_candidate)
+    candidates = _deduped
     # Surfaced board: every player at or above the surfaced floor (30), no
     # cap. The floor applies to historical snapshots too, so the Week N view
     # shows exactly the calls the track record counts for that week.
