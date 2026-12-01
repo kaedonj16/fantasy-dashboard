@@ -197,6 +197,52 @@ def test_director_toggle_has_44px_tap_target():
     assert "inset: -11px -2px" in after
 
 
+def test_scope_row_restored_above_matchup_strip_compact():
+    # Follow-up fix: This League / My Leagues is selectable again as its
+    # own slim row above the matchup strip (like the pre-compact layout,
+    # but compact), in addition to the popover's Scope section. Both
+    # render from the same _renderScopeToggle/_scope state and clicks
+    # are wired via querySelectorAll, so the two stay in sync.
+    assert "function _renderScopeToggle(row)" in RZ
+    assert "rz-scope-toggle-row" in RZ
+    render = RZ[RZ.index("root.innerHTML ="):]
+    render = render[: render.index("_syncFeed();")]
+    assert "_renderScopeToggle(true)" in render
+    # The row sits above the hero (matchup strip) in the content stack.
+    assert render.index("_renderScopeToggle(true)") < render.index("+ summary")
+    # Popover keeps its own (non-row) copy.
+    pop = RZ[RZ.index("function _settingsPopoverHtml()"):]
+    assert "var scopeHtml = _renderScopeToggle();" in pop
+    # Compact sizing: slimmer padding than the base toggle (~36px tall).
+    row_css = _css_rule(".rz-scope-toggle-row")
+    assert "padding: 3px" in row_css
+    btn_css = _css_rule(".rz-scope-toggle-row .rz-scope-btn")
+    assert "padding: 5px 6px" in btn_css
+    # One delegated per-render wiring covers every scope button instance.
+    assert "root.querySelectorAll('.rz-scope-btn')" in RZ
+
+
+def test_dir_iconbtn_active_state_is_visible():
+    # Follow-up fix: the selected Alerts button rendered as an empty
+    # teal-outlined box on the dark popover. Its active rule set navy
+    # text (#122d4b) on a translucent sky tint, so the bell icon (stroke:
+    # currentColor) and the label were navy-on-near-dark = invisible.
+    # The active state now matches the popover's other selected
+    # segments (Director modes, Appearance): navy fill, white content,
+    # readable in dark and light.
+    active = _css_rule(".rz-dir-iconbtn.active")
+    assert "background: #122d4b" in active
+    assert "color: #fff" in active
+    assert "rgba(56, 189, 248, .16)" not in active
+    # Sibling selected states use the same navy/white pairing.
+    for selector in (".rz-dir-mode.active", ".rz-appear-btn.active"):
+        rule = _css_rule(selector)
+        assert "background: #122d4b" in rule and "color: #fff" in rule, selector
+    # The Alerts button still carries its icon + label in markup.
+    pop = RZ[RZ.index("function _settingsPopoverHtml()"):]
+    assert "_DIR_ICONS.bell + '<span>Alerts</span>" in pop
+
+
 def test_director_evaluates_on_applied_payloads_and_ticks():
     # League refresh path and My Leagues stream completion both evaluate.
     assert RZ.count("_dirEvaluate();") >= 2

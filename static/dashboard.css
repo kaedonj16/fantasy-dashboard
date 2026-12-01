@@ -42036,6 +42036,17 @@ button:disabled {
     box-shadow: var(--shadow-sm);
 }
 
+/* Compact scope row restored above the matchup strip (the Settings
+   popover keeps its own full-size copy; both render from _scope). */
+.rz-scope-toggle-row {
+    margin-top: 10px;
+    padding: 3px;
+}
+
+.rz-scope-toggle-row .rz-scope-btn {
+    padding: 5px 6px;
+}
+
 .rz-scope-btn:hover:not(.active) {
     color: var(--rz-text);
 }
@@ -42372,14 +42383,20 @@ button:disabled {
     outline-offset: 2px;
 }
 
-/* Compact header: one-line matchup score strip (default hero state).
+/* Compact header: matchup score strip (default hero state), two tight
+   rows (one per team) so both names stay fully readable at phone
+   widths; the one-line form ellipsized names to a character or two.
    Tap expands the full cards above. Same carousel row as .rz-mc-hero. */
 .rz-mc-strip {
     flex: 0 0 auto;
-    width: 62vw;
+    /* Wider than the 62vw hero cards: at 62vw the second row (name +
+       score + status) still ellipsized a 16-char name at 360px. This
+       width leaves a ~52px carousel peek of the next strip at phone
+       widths and caps at the cards' 300px. */
+    width: calc(100vw - 90px);
     min-width: 190px;
     max-width: 300px;
-    min-height: 44px;
+    min-height: 52px;
     box-sizing: border-box;
     display: flex;
     align-items: center;
@@ -42387,11 +42404,10 @@ button:disabled {
     background: var(--rz-card);
     border: 1px solid var(--rz-border);
     border-radius: var(--radius);
-    padding: 8px 12px;
+    padding: 7px 12px;
     cursor: pointer;
     user-select: none;
     scroll-snap-align: start;
-    white-space: nowrap;
     overflow: hidden;
     color: var(--rz-text);
 }
@@ -42406,32 +42422,51 @@ button:disabled {
     border-color: var(--rz-accent, #6366f1);
     background: color-mix(in srgb, var(--rz-accent, #6366f1) 6%, var(--rz-card));
 }
+.rz-mcs-main {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+.rz-mcs-row {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+}
 .rz-mcs-league {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 40%;
     font-size: 11px;
     font-weight: 700;
     color: var(--rz-muted);
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
 }
 .rz-mcs-name {
+    flex: 1 1 auto;
     font-size: 13px;
     font-weight: 700;
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
     min-width: 0;
 }
 .rz-mcs-score {
+    flex: 0 0 auto;
     font-size: 14px;
     font-weight: 900;
     font-variant-numeric: tabular-nums;
 }
 .rz-mcs-status {
-    font-size: 12px;
+    flex: 0 0 auto;
+    font-size: 11px;
     font-weight: 700;
     color: var(--rz-muted);
 }
-.rz-mcs-status::before { content: '· '; }
-.rz-mcs-status::after { content: ' ·'; }
 .rz-mc-strip.is-live .rz-mcs-status { color: var(--rz-live); }
 .rz-mcs-chev {
     margin-left: auto;
@@ -46371,7 +46406,11 @@ a.rz-demo-link:hover {
     cursor: pointer;
     padding: 0;
 }
-.rz-dir-iconbtn.active { color: #122d4b; background: rgba(56, 189, 248, .16); border-color: rgba(56, 189, 248, .45); }
+/* Active state matches the popover's other selected segments (Director
+   modes, Appearance): navy fill + white content. The old sky tint with
+   navy text rendered the selected button (Alerts) as an empty box on
+   the dark popover: navy icon + label on a near-dark tint. */
+.rz-dir-iconbtn.active { color: #fff; background: #122d4b; border-color: #122d4b; }
 .rz-dir-banner-anchor { position: relative; height: 0; z-index: 10; }
 .rz-dir-banner {
     position: absolute;

@@ -275,7 +275,7 @@ def test_strip_pill_layout_status_above_score_centered():
     assert "padding: 3px 8px" in pill  # thinner than the old 7px 10px
 
 
-def test_matchup_hero_defaults_to_one_line_strip():
+def test_matchup_hero_defaults_to_two_row_strip():
     hero = SCOREZONE_JS.split("function _renderHeroCards()", 1)[1].split(
         "function _renderLeaguesSummary", 1
     )[0]
@@ -289,7 +289,35 @@ def test_matchup_hero_defaults_to_one_line_strip():
     assert "rz-mc-strip" in wire and "_heroExpanded = true" in wire
     assert "_heroExpanded = false" in wire  # selected full card collapses
     strip_css = DASHBOARD_CSS.split(".rz-mc-strip {", 1)[1].split("}", 1)[0]
-    assert "min-height: 44px" in strip_css
+    assert "min-height: 52px" in strip_css
+
+
+def test_matchup_strip_two_rows_keep_names_readable():
+    # Follow-up fix: the one-line strip ellipsized team names to a
+    # character or two ("hoodiekj1" -> "h..."). The strip is now two
+    # rows (one per team): the name flexes across the row, the score
+    # sits right, and the status rides the second row. No dot
+    # separators compete for the line anymore.
+    hero = SCOREZONE_JS.split("function _renderHeroCards()", 1)[1].split(
+        "function _renderLeaguesSummary", 1
+    )[0]
+    item = hero[hero.index("var stripItem"):]
+    item = item[: item.index("if (_scope === 'user')")]
+    assert item.count('class="rz-mcs-row"') == 2
+    assert 'class="rz-mcs-main"' in item
+    # Team A row precedes team B row; status is on the second row.
+    assert item.index("_esc(nameA)") < item.index("_esc(nameB)") < item.index("rz-mcs-status")
+    main_css = DASHBOARD_CSS.split(".rz-mcs-main {", 1)[1].split("}", 1)[0]
+    assert "flex-direction: column" in main_css
+    row_css = DASHBOARD_CSS.split(".rz-mcs-row {", 1)[1].split("}", 1)[0]
+    assert "display: flex" in row_css
+    name_css = DASHBOARD_CSS.split(".rz-mcs-name {", 1)[1].split("}", 1)[0]
+    assert "flex: 1 1 auto" in name_css and "white-space: nowrap" in name_css
+    score_css = DASHBOARD_CSS.split(".rz-mcs-score {", 1)[1].split("}", 1)[0]
+    assert "flex: 0 0 auto" in score_css  # scores never shrink or wrap
+    # The old '·' separators around the status are gone.
+    assert ".rz-mcs-status::before" not in DASHBOARD_CSS
+    assert ".rz-mcs-status::after" not in DASHBOARD_CSS
 
 
 # ── Behavioral matrix via Node (task §22 G-M) ────────────────────────────────
