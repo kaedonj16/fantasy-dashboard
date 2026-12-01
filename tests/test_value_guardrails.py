@@ -2,9 +2,13 @@
 import pytest
 
 from data_building.value_guardrails import (
+    basket_mean,
     blend_wls_value,
+    headroom_capped,
     overmarket_capped,
+    qb_te_fc_capped,
     quantile_map_to_reference,
+    scarcity_curve_correct,
 )
 
 
@@ -121,3 +125,59 @@ def test_quantile_map_empty_inputs():
     assert quantile_map_to_reference([], [1.0]) == []
     assert quantile_map_to_reference([3.0, 2.0], []) == [0.0, 0.0]
     assert quantile_map_to_reference(None, None) == []
+
+
+# ── 1QB QB/TE structural caps (2026-11-30 fix) ──────────────────────────────
+
+def test_basket_mean_top_n():
+    assert basket_mean([100.0, 90.0, 80.0, 70.0, 60.0, 50.0]) == pytest.approx(80.0)
+    assert basket_mean([100.0, 50.0], n=5) == pytest.approx(75.0)
+    assert basket_mean([]) == 0.0
+    assert basket_mean([0.0, -5.0]) == 0.0
+
+
+def test_headroom_cap_bounds_the_float():
+    # Gibbs case: 1313.9 over a 999.9 basket mean caps to 1.22x the basket.
+    assert headroom_capped(1313.9, 999.9) == pytest.approx(1.22 * 999.9)
+    # Values under the cap are untouched (model's own spread preserved).
+    assert headroom_capped(1100.0, 999.9) == 1100.0
+    assert headroom_capped(500.0, 999.9) == 500.0
+
+
+def test_headroom_cap_no_basket_is_noop():
+    assert headroom_capped(1313.9, 0.0) == 1313.9
+    assert headroom_capped(1313.9, None) == 1313.9
+
+
+def test_qb_te_fc_cap_binds_above_trigger():
+    # Allen case: WLS-blended 726 vs FC read ~538 -> capped at 1.25x FC.
+    assert qb_te_fc_capped(726.2, 538.0) == pytest.approx(1.25 * 538.0)
+    # Inside the band the model's own view stands.
+    assert qb_te_fc_capped(600.0, 538.0) == 600.0
+    assert qb_te_fc_capped(538.0, 538.0) == 538.0
+
+
+def test_qb_te_fc_cap_no_fc_read_is_noop():
+    assert qb_te_fc_capped(726.2, 0.0) == 726.2
+    assert qb_te_fc_capped(0.0, 538.0) == 0.0
+
+
+# ── scarcity curve correction (second-source QB/TE reads) ───────────────────
+
+def test_scarcity_curve_top_nearly_intact_midtier_pulled_down():
+    # The very top of the scale barely moves...
+    assert scarcity_curve_correct(999.9) == pytest.approx(999.9)
+    assert scarcity_curve_correct(950.0) > 930.0
+    # ...while the flat mid-tier drops toward the 1QB scarcity shape:
+    # DP's QB1 sat at ~0.69 of scale; corrected it prices ~0.63.
+    assert scarcity_curve_correct(690.0) == pytest.approx(
+        999.9 * (690.0 / 999.9) ** 1.25)
+    assert scarcity_curve_correct(690.0) < 690.0
+    assert scarcity_curve_correct(400.0) < 400.0
+
+
+def test_scarcity_curve_monotonic_and_zero_safe():
+    vals = [scarcity_curve_correct(v) for v in (0.0, 100.0, 300.0, 700.0, 999.9)]
+    assert vals[0] == 0.0
+    assert vals == sorted(vals)
+    assert scarcity_curve_correct(None) == 0.0

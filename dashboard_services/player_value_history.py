@@ -437,6 +437,13 @@ def load_current_values_from_db() -> list[dict]:
     Result is memoized for _CURRENT_VALUES_CACHE_TTL; each caller gets an
     isolated copy (rows are mutated downstream), so this is a drop-in speedup
     with the same semantics as the uncached build.
+
+    Size columns: only sizes 10/12 carry a maintained calibrated track —
+    cron runs the WLS calibration for league sizes 10 and 12 only, so the
+    calibrated_value_8 / calibrated_value_14 columns are frozen leftovers
+    from an old run and must NOT shadow the daily-rebuilt raw values
+    (they served months-stale numbers, e.g. a player at 717 in 8-team
+    while his live value was 379). Sizes 8/14 therefore read raw.
     """
     from utils.utils import normalize_name
 
@@ -456,12 +463,12 @@ def load_current_values_from_db() -> list[dict]:
                         COALESCE(calibrated_value_sf, value_sf, value_1qb)  AS sf_value,
                         value_1qb  AS model_value,
                         value_sf   AS model_sf_value,
-                        COALESCE(calibrated_value_8,      value_8)      AS value_8,
+                        value_8                                         AS value_8,
                         COALESCE(calibrated_value_12,     value_12)     AS value_12,
-                        COALESCE(calibrated_value_14,     value_14)     AS value_14,
-                        COALESCE(calibrated_sf_value_8,   sf_value_8)   AS sf_value_8,
+                        value_14                                        AS value_14,
+                        sf_value_8                                      AS sf_value_8,
                         COALESCE(calibrated_sf_value_12,  sf_value_12)  AS sf_value_12,
-                        COALESCE(calibrated_sf_value_14,  sf_value_14)  AS sf_value_14,
+                        sf_value_14                                     AS sf_value_14,
                         calibration_source,
                         calibration_weight,
                         position,

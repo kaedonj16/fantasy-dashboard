@@ -218,6 +218,10 @@ def record_calibrated_history_snapshot() -> int:
 
     with get_conn() as conn:
         try:
+            # Sizes 8/14 read raw: cron's WLS calibration runs sizes 10/12
+            # only, so calibrated_value_8/14 are frozen stale leftovers and
+            # must not shadow the daily-rebuilt raw size values here either
+            # (same rule as load_current_values_from_db).
             rows = conn.execute(
                 """
                 SELECT
@@ -226,12 +230,12 @@ def record_calibrated_history_snapshot() -> int:
                     team,
                     COALESCE(calibrated_value_1qb, value_1qb)                    AS value,
                     COALESCE(calibrated_value_sf,  value_sf, value_1qb)          AS value_sf,
-                    COALESCE(calibrated_value_8,   GREATEST(value_8,  value_1qb)) AS value_8,
+                    GREATEST(value_8,  value_1qb) AS value_8,
                     COALESCE(calibrated_value_12,  GREATEST(value_12, value_1qb)) AS value_12,
-                    COALESCE(calibrated_value_14,  GREATEST(value_14, value_1qb)) AS value_14,
-                    COALESCE(calibrated_sf_value_8,  sf_value_8,  value_sf) AS sf_value_8,
+                    GREATEST(value_14, value_1qb) AS value_14,
+                    COALESCE(sf_value_8,  value_sf) AS sf_value_8,
                     COALESCE(calibrated_sf_value_12, sf_value_12, value_sf) AS sf_value_12,
-                    COALESCE(calibrated_sf_value_14, sf_value_14, value_sf) AS sf_value_14,
+                    COALESCE(sf_value_14, value_sf) AS sf_value_14,
                     redraft_value_1qb    AS redraft_value,
                     redraft_value_sf     AS redraft_sf_value,
                     redraft_value_8,

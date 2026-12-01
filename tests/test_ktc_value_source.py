@@ -307,3 +307,45 @@ def test_blend_with_quantile_mapped_ktc_lands_near_fc_for_ferguson():
     assert blended < 140.0
     old_blend, _ = vmt.market_blend_value(126.1, 350.8, 0.0, dp_weight=0.20)
     assert old_blend == pytest.approx(201.0, abs=0.5)
+
+
+# ── 1QB QB/TE position-aware blend (2026-11-30 fix) ─────────────────────────
+# QB/TE stay a genuine multi-source blend (never a single source): the
+# second source is steepened by scarcity_curve_correct and carries a
+# minority weight (0.10 vs FC's 0.40), so its flat curve cannot lead 1QB
+# QB/TE pricing but still moves the value.
+
+def test_blend_qb_te_second_source_corrected_and_minority():
+    from data_building.value_guardrails import scarcity_curve_correct
+    blended, sec = vmt.market_blend_value(450.0, 900.0, 800.0,
+                                          dp_weight=0.20, position="QB")
+    assert sec == pytest.approx(scarcity_curve_correct(900.0))
+    assert blended == pytest.approx(
+        (0.40 * 450.0 + 0.10 * scarcity_curve_correct(900.0)) / 0.50)
+    # The corrected minority blend sits far below the old uniform blend
+    # ((0.4*450 + 0.2*900)/0.6 = 600) yet above FC alone: multi-input.
+    assert 450.0 < blended < 600.0
+    blended_te, _ = vmt.market_blend_value(650.0, 900.0, 800.0,
+                                           dp_weight=0.20, position="TE")
+    assert blended_te == pytest.approx(
+        (0.40 * 650.0 + 0.10 * scarcity_curve_correct(900.0)) / 0.50)
+
+
+def test_blend_qb_te_falls_back_to_second_source_without_fc():
+    # No FC coverage: the (corrected) second source is the only signal,
+    # never zeroed.
+    from data_building.value_guardrails import scarcity_curve_correct
+    blended, sec = vmt.market_blend_value(0.0, 0.0, 300.0,
+                                          dp_weight=0.20, position="QB")
+    assert sec == pytest.approx(scarcity_curve_correct(300.0))
+    assert blended == pytest.approx(scarcity_curve_correct(300.0))
+
+
+def test_blend_rb_wr_unchanged_by_position_arg():
+    blended, sec = vmt.market_blend_value(800.0, 900.0, 300.0,
+                                          dp_weight=0.20, position="RB")
+    assert sec == 900.0
+    assert blended == pytest.approx((0.40 * 800.0 + 0.20 * 900.0) / 0.60)
+    blended_wr, _ = vmt.market_blend_value(800.0, 0.0, 300.0,
+                                           dp_weight=0.20, position="WR")
+    assert blended_wr == pytest.approx(_legacy_blend(800.0, 300.0))
