@@ -1211,6 +1211,23 @@ def test_chart_card_without_split_is_unchanged():
     assert '[["09-29", 4]]' in card
 
 
+def test_analytics_css_keeps_page_at_viewport_width_on_mobile():
+    pytest.importorskip("flask")
+    from routes import internal_bp as abp
+
+    css = abp._ANX_CSS
+    # dashboard.css lays body out as a flex column: the wrap is a flex item
+    # and must be pinned to the viewport, or its widest table stretches the
+    # whole page past the phone screen (measured 647px on a 390px viewport).
+    assert ".anx-wrap { width: 100%; min-width: 0;" in css
+    # Every table wrapper scrolls inside its card, including the plain
+    # .tablewrap used by the breakdown/rank/stat/retention helpers, which
+    # previously had no overflow rule anywhere.
+    assert ".anx-tablewrap, .anx .tablewrap { overflow-x: auto;" in css
+    # dashboard.css pins thead th to nowrap; phone headers must wrap.
+    assert ".anx thead th { white-space: normal; }" in css
+
+
 def test_analytics_page_shows_exclusion_status(monkeypatch):
     flask = pytest.importorskip("flask")
     from routes import internal_bp as abp
