@@ -34,12 +34,17 @@ def test_game_pills_bind_to_the_single_nfl_filter():
 
 def test_game_strip_sits_below_chip_bar_and_above_feed_header():
     render = SCOREZONE_JS.split("root.innerHTML =", 1)[1]
-    # Order in the main card: filter chips (.rz-chip-bar) -> game strip -> board.
-    i_chips = render.index("_renderFilterChips()")
+    # Compact header: the filter chips live in the Settings popover (rendered
+    # by _dirControlHtml before the main card); inside the main card the
+    # order is game strip -> board -> panels.
     i_strip = render.index("_renderGameStrip()")
     i_board = render.index("_renderNflBoard()")
     i_panels = render.index("+ panels")
-    assert i_chips < i_strip < i_board < i_panels
+    assert i_strip < i_board < i_panels
+    pop = SCOREZONE_JS.split("function _settingsPopoverHtml()", 1)[1].split(
+        "function _dirWireControls", 1
+    )[0]
+    assert "_renderFilterChips()" in pop
     # #rz-feed-hdr lives inside panels, so the strip is above it by construction.
     assert 'id="rz-feed-hdr"' in SCOREZONE_JS
 
@@ -209,7 +214,12 @@ def test_strip_uses_shared_real_gutters_at_both_scroll_edges():
     assert "padding: 3px var(--rz-content-gutter) 7px" in strip
     assert "scroll-padding-inline: var(--rz-content-gutter)" in strip
     assert "transform" not in strip and "margin-left" not in strip
-    for selector in (".rz-chip-bar {", ".rz-mt-list {", ".rz-feed-hdr {"):
+    # The chip bar's base rule is the line-start one (scoped variants --
+    # the main-card rule and the Settings popover's zero-padding override
+    # -- intentionally differ); the others are pinned by last occurrence.
+    block = DASHBOARD_CSS.split("\n.rz-chip-bar {", 1)[1].split("}", 1)[0]
+    assert "var(--rz-content-gutter)" in block
+    for selector in (".rz-mt-list {", ".rz-feed-hdr {"):
         block = DASHBOARD_CSS.rsplit(selector, 1)[1].split("}", 1)[0]
         assert "var(--rz-content-gutter)" in block
 
@@ -247,6 +257,39 @@ def test_selected_matchup_style_is_not_loud_green(selector=".rz-mc-hero.selected
     # Selection uses the neutral accent, not a green (win-state) color.
     assert "--rz-accent" in block
     assert "var(--rz-green)" not in block
+
+
+def test_strip_pill_layout_status_above_score_centered():
+    # Compact header contract: pill lines are (1) quarter/FINAL status,
+    # centered, (2) teams + score, (3) the Director relevance line,
+    # centered. Status markup precedes the versus line in the pill.
+    strip = SCOREZONE_JS.split("function _renderGameStrip()", 1)[1].split(
+        "function _renderFilterChips", 1
+    )[0]
+    assert strip.index("rz-gp-status") < strip.index("rz-gp-versus") < strip.index("rz-gp-dirtag")
+    status = DASHBOARD_CSS.split(".rz-gp-status {", 1)[1].split("}", 1)[0]
+    assert "text-align: center" in status
+    tag = DASHBOARD_CSS.split(".rz-gp-dirtag {", 1)[1].split("}", 1)[0]
+    assert "text-align: center" in tag
+    pill = DASHBOARD_CSS.split(".rz-game-pill {", 1)[1].split("}", 1)[0]
+    assert "padding: 3px 8px" in pill  # thinner than the old 7px 10px
+
+
+def test_matchup_hero_defaults_to_one_line_strip():
+    hero = SCOREZONE_JS.split("function _renderHeroCards()", 1)[1].split(
+        "function _renderLeaguesSummary", 1
+    )[0]
+    assert "var _heroExpanded = false;" in SCOREZONE_JS
+    assert "if (!_heroExpanded)" in hero
+    assert "rz-mc-strip" in hero and "data-heromid=" in hero
+    assert "data-score-rid=" in hero  # live score sync keeps strips fresh
+    wire = SCOREZONE_JS.split("function _wireHeroCards()", 1)[1].split(
+        "function _updateHeroArrows", 1
+    )[0]
+    assert "rz-mc-strip" in wire and "_heroExpanded = true" in wire
+    assert "_heroExpanded = false" in wire  # selected full card collapses
+    strip_css = DASHBOARD_CSS.split(".rz-mc-strip {", 1)[1].split("}", 1)[0]
+    assert "min-height: 44px" in strip_css
 
 
 # ── Behavioral matrix via Node (task §22 G-M) ────────────────────────────────

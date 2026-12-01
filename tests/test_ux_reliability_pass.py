@@ -20,7 +20,11 @@ def test_scorezone_polling_preserves_mounted_controls_and_recovers():
     assert "if (wasLoading) _render(); else _partialUpdate();" in js
     assert "Could not load ScoreZone" in js
     assert "id=\"rz-load-retry\"" in js
-    assert "aria-label=\"Refresh ScoreZone data\"" in js
+    # The mounted controls polling must preserve are the compact header's:
+    # the Director toggle and the Settings button (the old header refresh
+    # pill left the bar in the compact-header build).
+    assert "id=\"rz-settings-btn\"" in js
+    assert "id=\"rz-dir-toggle\"" in js
     assert "_pendingNewPlays" in js and "id=\"rz-new-plays\"" in js
     assert "AbortController" in js
 
