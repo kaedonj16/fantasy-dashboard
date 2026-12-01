@@ -4062,8 +4062,11 @@
     (_feed || []).forEach(function(ev) {
       if (!ev || items.length >= 10) return;
       if (!_eventMatches(ev)) return;
-      var isTurnover = /interception|fumble/i.test(ev.desc || '');
-      if (!(ev.kind === 'td' || (ev.pts || 0) >= 4 || isTurnover)) return;
+      // Any play with a clip is a Moment (Kaedon, 2026-11-30): there is
+      // no play-size gate -- a TD, a 4+ point play and a turnover earn
+      // nothing here that an ordinary clipped play does not. The clip
+      // fields are the only gate (a tweet-matched play whose video is
+      // still processing counts: clipTweetId alone qualifies).
       if (!(ev.clipTweetId || ev.clipVideoUrl || ev.clipPosterUrl)) return;
       var k = String(ev.playId || _eid(ev));
       if (seen[k]) return;

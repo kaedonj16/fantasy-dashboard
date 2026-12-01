@@ -3,8 +3,10 @@
 Pipeline (runs inside the scorezone-store poll, see ``poll_once``):
 
 1. Wanted list: plays already in the play store (``redzone_plays``) that
-   carry an ESPN ``wallclock``, have no clip yet, and are a TD, a 40+
-   yard gain, or a turnover (the kinds ScoreZone Moments surfaces).
+   carry an ESPN ``wallclock`` and have no clip yet. TDs, 40+ yard gains
+   and turnovers are the highlight kinds; every other play is wanted as
+   an ordinary play, because Moments surfaces any play with a video.
+   Highlight kinds keep match priority (see step 3).
 2. Fetch: recent tweets from @NFL plus the two team accounts of each game
    with an open wanted play, via the X API v2 user-tweets endpoint with
    ``since_id`` incremental reads (smallest reads possible; X reads are
@@ -20,6 +22,10 @@ Pipeline (runs inside the scorezone-store poll, see ``poll_once``):
    fan moment on 2026-11-08), the caption is not a multi-play roundup, and
    exactly one wanted play in the whole slate fits. Anything ambiguous
    stores nothing, so a Watch button can never point at the wrong play.
+   Candidates are tiered: highlight plays (TD / turnover / big gain) are
+   considered first, and an ordinary play is consulted only when no
+   highlight play fits the caption, so the wider wanted list can never
+   change a highlight match.
 4. Store: ``redzone_play_clips`` via utils.scorezone_store; the feed and
    moments payloads stamp the clip onto the play at read time.
 
@@ -274,10 +280,15 @@ def build_wanted_plays(
     """Wanted plays for one game from stored play rows.
 
     A play is wanted when some row carries an ESPN wallclock (the window
-    anchor) and the play is one of the kinds ScoreZone Moments surfaces:
-    a TD (``kind="td"``), a 40+ yard gain (``"big_gain"``), or a turnover
+    anchor). The highlight kinds classify as before -- a TD
+    (``kind="td"``), a 40+ yard gain (``"big_gain"``), or a turnover
     (``"turnover"``; a play that is both a big gain and a turnover is a
-    turnover, mirroring the Moments priority td > turnover > big_gain).
+    turnover, mirroring the Moments priority td > turnover > big_gain)
+    -- and every other play is wanted as ``kind="play"``: Moments takes
+    any play with a video (Kaedon, 2026-11-30), so an ordinary play a
+    clip names must be matchable too. ``match_tweets`` consults the
+    highlight kinds first, so a ``"play"`` entry can only claim a tweet
+    no highlight play fits.
 
     Scorers are the featured playmakers: for a TD, the players credited
     with it in their stat line (rec/rush/def); for a big gain, the
@@ -350,7 +361,12 @@ def build_wanted_plays(
             elif is_big_gain:
                 kind = "big_gain"
             else:
-                continue
+                # Ordinary play: still wanted (Kaedon, 2026-11-30: any
+                # play with a video belongs in Moments, so any play a
+                # clip can name must be matchable). match_tweets keeps
+                # these in a lower tier so they can never block or steal
+                # a TD / turnover / big-gain match.
+                kind = "play"
             credit_rows = group
         scorer_pids: list[str] = []
         passer_pids: list[str] = []
@@ -374,6 +390,18 @@ def build_wanted_plays(
                     ):
                         scorer_pids.append(pid)
                     if float(stat.get("pass_yds") or 0) >= _BIG_GAIN_YDS:
+                        passer_pids.append(pid)
+                elif kind == "play":
+                    # Ordinary play: whoever gained the yards is the
+                    # featured name (any positive rec/rush line); the
+                    # passer is recorded separately, exactly as for a
+                    # big gain without the yardage bar.
+                    if (
+                        float(stat.get("rec_yds") or 0) > 0
+                        or float(stat.get("rush_yds") or 0) > 0
+                    ):
+                        scorer_pids.append(pid)
+                    if float(stat.get("pass_yds") or 0) > 0:
                         passer_pids.append(pid)
                 else:  # turnover
                     # Both sides of the takeaway are featured names:
@@ -509,6 +537,8 @@ def match_tweets(tweets: list[dict], wanted: list[dict]) -> list[dict]:
         caption_tokens = _caption_tokens(text)
         scorer_hits = []
         passer_hits = []
+        play_scorer_hits = []
+        play_passer_hits = []
         for plays in by_game.values():
             for w in plays:
                 if w["play_id"] in matched_play_ids:
@@ -517,17 +547,31 @@ def match_tweets(tweets: list[dict], wanted: list[dict]) -> list[dict]:
                     continue
                 if not (w["wallclock"] <= ts <= w["wallclock"] + _WINDOW_S):
                     continue
+                # Highlight kinds (td / turnover / big_gain) form the
+                # first tier; ordinary plays (kind="play") are collected
+                # apart and consulted only when the highlight tier fits
+                # nothing, so they can never block or steal a highlight
+                # match (the same receiver's routine catch inside his
+                # TD's window must not make the TD caption ambiguous).
+                if w.get("kind") == "play":
+                    s_list, p_list = play_scorer_hits, play_passer_hits
+                else:
+                    s_list, p_list = scorer_hits, passer_hits
                 if _any_surname_in_tokens(
                         w["scorer_surnames"], caption_tokens):
-                    scorer_hits.append(w)
+                    s_list.append(w)
                 elif _any_surname_in_tokens(
                         w.get("passer_surnames") or (), caption_tokens):
-                    passer_hits.append(w)
+                    p_list.append(w)
         # A caption naming the scorer outranks one naming only the
         # passer: with two of the QB's TDs inside one window, "Burrow
         # finds Higgins" must land on Higgins' play, not die as
         # ambiguous against the earlier play the passer also fits.
         candidates = scorer_hits if scorer_hits else passer_hits
+        if not candidates:
+            # No highlight play fits: an ordinary play may claim the
+            # clip under the identical exactly-one rule.
+            candidates = play_scorer_hits if play_scorer_hits else play_passer_hits
         if len(candidates) != 1:
             # Zero fits: not a clip for anything wanted. Two or more fits:
             # ambiguous (same scorer twice in a window, a cross-game surname
@@ -1141,6 +1185,12 @@ def maybe_run_clip_pass(
                 eligible = [
                     w for w in wanted
                     if account in w["accounts"]
+                    # Ordinary plays never trigger a re-read: there is
+                    # one every few snaps, so the second look would fire
+                    # on nearly every pass and multiply paid reads. They
+                    # still match off the incremental read above, and
+                    # the backfill's time-range read covers them later.
+                    and w.get("kind") != "play"
                     and ts_now - w["wallclock"] >= _RESCAN_AFTER_S
                     and (w["game_id"], w["play_id"]) not in pending
                     and f'{w["game_id"]}:{w["play_id"]}' not in rescan_state

@@ -13,6 +13,12 @@ CHANGELOG = [
     {
         "date": "2026-11-30",
         "tag": "update",
+        "text": "ScoreZone Moments now includes any play that has a video clip, not just touchdowns and big plays.",
+        "link": "/scorezone"
+    },
+    {
+        "date": "2026-11-30",
+        "tag": "update",
         "text": "Tables on phones are cleaner: in Advanced Metrics the player column and metric columns now size to how many metrics you picked, with the bar back under a single metric, and rankings boards keep their numbers in fixed columns with badges on the name line.",
         "link": "/advanced-metrics"
     },
