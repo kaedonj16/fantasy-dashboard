@@ -17,7 +17,7 @@ from dashboard_services.api import get_nfl_state
 from dashboard_services.picks import load_pick_value_table
 from data_building.external_data.player_history import load_player_history_df, build_player_history_features
 from data_building.external_data.player_investment import load_player_investment_context
-from data_building.value_guardrails import basket_mean, blend_wls_value, headroom_capped, overmarket_capped, qb_te_fc_capped, quantile_map_to_reference, scarcity_curve_correct, sf_nonqb_floor
+from data_building.value_guardrails import basket_mean, blend_wls_value, ema_anchor_scale, headroom_capped, overmarket_capped, qb_te_fc_capped, quantile_map_to_reference, scarcity_curve_correct, sf_nonqb_floor
 from utils.paths import DATA_DIR
 from utils.utils import load_teams_index, bucket_for_slot, normalize_name, load_players_index, load_model_value_table
 from utils.coerce import safe_int as _safe_int
@@ -55,6 +55,8 @@ _SCALE_EMA_ALPHA = 0.15
 _ANCHOR_BASKET_N        = 5
 _BASKET_STATE_KEY       = "value_basket_1qb"      # smoothed basket mean
 _HEADROOM_STATE_KEY     = "value_headroom_1qb"    # smoothed top1/basket ratio
+_ANCHOR_SCALE_1QB_STATE_KEY = "value_anchor_scale_1qb"  # EMA-smoothed 1QB anchor scale factor
+_ANCHOR_SCALE_SF_STATE_KEY  = "value_anchor_scale_sf"   # EMA-smoothed SF anchor scale factor
 _BASKET_EMA_ALPHA       = 0.15   # basket tracks genuine tier drift over ~2 weeks
 _HEADROOM_EMA_ALPHA     = 0.04   # headroom is near-fixed: a #1 pulling away just
                                  # rides the 999.9 cap rather than compressing all
@@ -240,6 +242,8 @@ def reset_basket_state() -> None:
     """
     _save_state(_BASKET_STATE_KEY, 0.0)
     _save_state(_HEADROOM_STATE_KEY, 0.0)
+    _save_state(_ANCHOR_SCALE_1QB_STATE_KEY, 0.0)
+    _save_state(_ANCHOR_SCALE_SF_STATE_KEY, 0.0)
     print("[value_model] Basket/headroom pipeline state reset to 0 — next run uses raw basket")
 
 
@@ -1374,6 +1378,12 @@ def rewrite_value_table_with_model() -> Path:
             "age": age,
             "value": round(float(final_value), 1),
             "sf_value": round(float(sf_value), 1),
+            # Vendor components behind the blend (normalized 0-999.9, pre-
+            # anchor), persisted into player_value_history so a future
+            # value slide can be attributed to a source instead of guessed
+            # at. None when the source does not cover the player.
+            "fc_value": round(float(fc_val), 1) if fc_val and fc_val > 0 else None,
+            "second_value": round(float(sec_val), 1) if sec_val and sec_val > 0 else None,
             "search_name": normalize_name(name) if name else "",
             "pos_rank": None,
             "pos_rank_label": None,
@@ -1473,11 +1483,16 @@ def rewrite_value_table_with_model() -> Path:
                 pick_asset[f"sf_value_{n}"] = float(val)
         cleaned_assets.append(pick_asset)
 
-    # ── Anchor each board so the TOP-5 average = 999.9, fresh every day ───────
-    # No EMA on the scale: the anchor is recomputed from today's values so the
-    # board reflects the current market and the top 2-3 float above 999.9 when
-    # they're worth more than the top-5 average. Day-to-day stability is handled
-    # solely by the per-player ±10% move clamp applied afterwards.
+    # ── Anchor each board so the TOP-5 average = 999.9 ───────────────────────
+    # The scale factor (999.9 / top-5 basket mean) is EMA-smoothed across
+    # runs (alpha 0.3, value_guardrails.ema_anchor_scale; persisted factor in
+    # pipeline_state): recomputing it fresh every day meant a rising basket
+    # mechanically dragged every mid-board value down that day even when
+    # nothing about those players changed. A genuine scale shift still fully
+    # lands - over a few runs instead of one - and the per-player ±10% move
+    # clamp applied afterwards bounds any single day's step, including the
+    # first run after a state reset (no persisted factor = today's raw
+    # scale, the pre-EMA behavior).
     #   • 1QB board anchors to the top-5 RB/WR average (QBs aren't premium in
     #     1QB, and TEs are out of the basket since 2026-11-30: an inflated
     #     TE1 inside the basket raised the scale it was measured against).
@@ -1494,14 +1509,20 @@ def rewrite_value_table_with_model() -> Path:
         basket = sum(top) / len(top)
         return (999.9 / basket) if basket > 0 else 1.0
 
-    _1qb_scale = _anchor_scale([
-        float(a.get("value") or 0) for a in cleaned_assets
-        if str(a.get("position") or "").upper() in _ANCHOR_POS_1QB
-    ])
-    _sf_scale = _anchor_scale([
-        float(a.get("sf_value") or 0) for a in cleaned_assets
-        if str(a.get("position") or "").upper() in _SKILL_POS
-    ])
+    _1qb_scale = ema_anchor_scale(
+        _anchor_scale([
+            float(a.get("value") or 0) for a in cleaned_assets
+            if str(a.get("position") or "").upper() in _ANCHOR_POS_1QB
+        ]),
+        _load_state(_ANCHOR_SCALE_1QB_STATE_KEY))
+    _save_state(_ANCHOR_SCALE_1QB_STATE_KEY, _1qb_scale)
+    _sf_scale = ema_anchor_scale(
+        _anchor_scale([
+            float(a.get("sf_value") or 0) for a in cleaned_assets
+            if str(a.get("position") or "").upper() in _SKILL_POS
+        ]),
+        _load_state(_ANCHOR_SCALE_SF_STATE_KEY))
+    _save_state(_ANCHOR_SCALE_SF_STATE_KEY, _sf_scale)
     _persist_scale(_1qb_scale)  # kept for back-compat / external tooling
     for _a in cleaned_assets:
         if str(_a.get("position") or "").upper() not in _SKILL_POS:
@@ -1542,11 +1563,12 @@ def rewrite_value_table_with_model() -> Path:
                     if _a.get(_k) is not None:
                         _a[_k] = round(float(_a[_k]) * _ratio, 1)
 
-    # ── Per-player ±10% day-over-day move clamp (the only smoothing) ──────────
+    # ── Per-player ±10% day-over-day move clamp ──────────────────────────────
     # A player's value may move at most ±10% vs. yesterday's stored value; within
     # that band it moves freely. Prevents a single hot trade from swinging the
-    # board overnight without the weeks-long lag an EMA introduces. New players
-    # (no prior) are left as-is.
+    # board overnight; the anchor-scale EMA above damps board-wide scale drift,
+    # this clamp bounds each player's own step. New players (no prior) are
+    # left as-is.
     if _prev_board:
         _clamp_keys = _1qb_keys + _sf_keys
         for _a in cleaned_assets:

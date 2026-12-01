@@ -111,6 +111,33 @@ def init_value_history_db() -> None:
             # are the per-size solves. The daily cron only solves 10 and 12,
             # so 8/14 stay NULL until a run for that size exists - never
             # backfilled from the base columns.
+            # Value-component diagnostics (2026-12-01): the pieces behind
+            # each day's final value, so a future slide can be attributed
+            # (vendor A moved / vendor B moved / WLS calibrated it / the
+            # player's trade market went stale) instead of guessed at.
+            # fc_value / second_value are the normalized vendor components
+            # written by record_model_value_snapshot from the model build;
+            # calibrated_value / calibration_backing / newest_trade_age_days
+            # are carried by record_calibrated_history_snapshot from
+            # player_values after the WLS run. All nullable, additive only.
+            for col in [
+                "fc_value", "second_value", "calibrated_value",
+                "calibration_backing", "newest_trade_age_days",
+            ]:
+                cur.execute(
+                    f"""
+                    DO $$
+                    BEGIN
+                        IF NOT EXISTS (
+                            SELECT 1 FROM information_schema.columns
+                            WHERE table_name = 'player_value_history'
+                            AND column_name = '{col}'
+                        ) THEN
+                            ALTER TABLE player_value_history ADD COLUMN {col} NUMERIC;
+                        END IF;
+                    END $$;
+                    """
+                )
             for col in [
                 "redraft_value", "redraft_sf_value",
                 "redraft_value_8", "redraft_value_12", "redraft_value_14",
@@ -208,11 +235,24 @@ def record_model_value_snapshot(
             except (TypeError, ValueError):
                 return default
 
+        def safe_float_or_none(key):
+            v = p.get(key)
+            if v is None:
+                return None
+            try:
+                return float(v)
+            except (TypeError, ValueError):
+                return None
+
         player_list.append({
             "pid": pid,
             "name": p.get("name"),
             "position": p.get("position"),
             "team": p.get("team"),
+            # Vendor components (diagnostics; written raw, never EMA-blended
+            # or change-gated - they describe THIS run's inputs).
+            "fc_value": safe_float_or_none("fc_value"),
+            "second_value": safe_float_or_none("second_value"),
             "value": safe_float("value"),
             "sf_value": safe_float("sf_value", safe_float("value")),
             "value_8": safe_float("value_8"),
@@ -274,7 +314,7 @@ def record_model_value_snapshot(
             blended["value"], blended["sf_value"],
             blended["value_8"], blended["value_12"], blended["value_14"],
             blended["sf_value_8"], blended["sf_value_12"], blended["sf_value_14"],
-            source,
+            source, p["fc_value"], p["second_value"],
         ))
 
     if not rows_to_insert:
@@ -286,8 +326,9 @@ def record_model_value_snapshot(
                 """
                 INSERT INTO player_value_history
                     (as_of_date, player_id, name, position, team, value, sf_value,
-                     value_8, value_12, value_14, sf_value_8, sf_value_12, sf_value_14, source)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                     value_8, value_12, value_14, sf_value_8, sf_value_12, sf_value_14,
+                     source, fc_value, second_value)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 ON CONFLICT(as_of_date, player_id, source)
                 DO UPDATE SET
                     name = excluded.name,
@@ -300,7 +341,9 @@ def record_model_value_snapshot(
                     value_14 = excluded.value_14,
                     sf_value_8 = excluded.sf_value_8,
                     sf_value_12 = excluded.sf_value_12,
-                    sf_value_14 = excluded.sf_value_14
+                    sf_value_14 = excluded.sf_value_14,
+                    fc_value = COALESCE(excluded.fc_value, player_value_history.fc_value),
+                    second_value = COALESCE(excluded.second_value, player_value_history.second_value)
                 """,
                 rows_to_insert,
             )

@@ -1,13 +1,19 @@
-"""Thin-segment WLS robustness (2026-10-29).
+"""Thin-segment WLS robustness (2026-10-29; retuned 2026-12-01).
 
 At the top of the dynasty board the native WLS segment (one SF flag x one
 size bucket) can be too thin to steer values: Bijan Robinson passed Jahmyr
 Gibbs at #1 on a tied prior because a +0.58% vs +0.19% calibration
 difference survived on ~2.9 decayed backing each, with no native trade
-newer than 23 days. These tests pin the three guards in
-data_building/trade_intel/trade_value_model.py (segment borrowing,
-freshness shrink, top flip guard) and the DynastyProcess staleness
-down-weight in data_building/value_model_training.py.
+newer than 23 days. These tests pin the guards in
+data_building/trade_intel/trade_value_model.py (segment borrowing, top
+flip guard) and the DynastyProcess staleness down-weight in
+data_building/value_model_training.py.
+
+2026-12-01 retune: the third 2026-10-29 guard, the freshness shrink, was
+removed (it double-counted trade age already priced into the decay
+weights), LAMBDA_REG was cut 20 -> 5, and doubly-adjacent borrowing
+(opposite SF flag AND another size bucket) was admitted at 0.20x. The
+tuning-specific pins live in tests/test_wls_tuning.py.
 """
 from datetime import date
 
@@ -25,32 +31,14 @@ from data_building import value_model_training as vmt
 from data_building.trade_intel import trade_value_model as tvm
 
 
-# ── Freshness shrink ────────────────────────────────────────────────────────
+# ── Freshness shrink: removed 2026-12-01 ────────────────────────────────
 
-def test_freshness_factor_curve():
-    assert tvm._freshness_factor(0.0) == pytest.approx(1.0)
-    assert tvm._freshness_factor(21.0) == pytest.approx(1.0)
-    assert tvm._freshness_factor(81.0) == pytest.approx(0.3)
-    assert tvm._freshness_factor(200.0) == pytest.approx(0.3)
-    # Midpoint of the 21-81 ramp: 1.0 - (30/60) * 0.7 = 0.65.
-    assert tvm._freshness_factor(51.0) == pytest.approx(0.65)
-
-
-def test_freshness_factor_no_native_trade():
-    # No dated native trade in a segment that has trades -> floor.
-    assert tvm._freshness_factor(None, segment_has_trades=True) == pytest.approx(0.3)
-    # Nothing traded anywhere -> leave the deviation alone.
-    assert tvm._freshness_factor(None, segment_has_trades=False) == pytest.approx(1.0)
-
-
-def test_freshness_shrink_moves_value_toward_prior():
-    cal = np.array([1200.0, 1000.0])
-    prior = np.array([1000.0, 1000.0])
-    out = tvm._apply_freshness_shrink(
-        cal, prior, [81.0, 5.0], segment_has_trades=True)
-    # Stale player keeps 30% of the +200 deviation; fresh player untouched.
-    assert out[0] == pytest.approx(1060.0)
-    assert out[1] == pytest.approx(1000.0)
+def test_freshness_shrink_is_gone():
+    # Trade age is priced once, in the decay weights; there is no separate
+    # post-solve freshness multiplier anymore.
+    assert not hasattr(tvm, "_freshness_factor")
+    assert not hasattr(tvm, "_apply_freshness_shrink")
+    assert tvm.LAMBDA_REG == pytest.approx(5.0)
 
 
 # ── Top flip guard ──────────────────────────────────────────────────────────
@@ -139,9 +127,12 @@ def test_dp_weight_missing_or_unparseable_scrape_date():
 def test_borrow_discount_tiers():
     assert tvm._borrow_discount(same_sf=True, same_size=False) == pytest.approx(0.5)
     assert tvm._borrow_discount(same_sf=False, same_size=True) == pytest.approx(0.35)
-    # Native (same/same) is not borrowed; doubly-adjacent (neither) neither.
+    # Doubly-adjacent (opposite SF flag AND another size bucket) is borrowed
+    # at the steepest discount since 2026-12-01 - it is the most common
+    # dynasty segment and excluding it starved the solve.
+    assert tvm._borrow_discount(same_sf=False, same_size=False) == pytest.approx(0.20)
+    # Only native (same/same) is not borrowed.
     assert tvm._borrow_discount(same_sf=True, same_size=True) is None
-    assert tvm._borrow_discount(same_sf=False, same_size=False) is None
 
 
 def test_borrowed_trade_gating_requires_a_thin_player():

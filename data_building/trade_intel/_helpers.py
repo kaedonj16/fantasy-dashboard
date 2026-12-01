@@ -7,19 +7,24 @@ without risk of an import cycle.
 """
 from __future__ import annotations
 
+# Exponential time decay for trade weights (2026-12-01 tuning): a smooth
+# half-life curve replaces the old 4-step cliff (1.0 / 0.4 / 0.1 / 0.02 at
+# 14/30/60 days). The cliffs made a player's backing collapse overnight when
+# his newest trades crossed a step boundary - exactly when a segment goes
+# quiet - and the steps double-counted trade age alongside the (now removed)
+# freshness shrink. Half-life 21 days: ~0.63 at 14d, ~0.37 at 30d, ~0.14 at
+# 60d, floored at DECAY_FLOOR so the oldest in-window trades still count a
+# little. Trades beyond the callers' lookback window are never loaded, so
+# the floor is the effective weight at the window edge (~120d).
+DECAY_HALF_LIFE_DAYS = 21.0
+DECAY_FLOOR = 0.02
+
 
 def _decay_weight(days_ago: float) -> float:
-    # Steepened so the large mass of older trades can't outvote the recent
-    # window: a player's weighted market value should track the current market,
-    # not a 90-day-old level. (Thousands of 60+day trades at a high weight
-    # previously anchored the value to stale prices.)
-    if days_ago <= 14:
-        return 1.0
-    if days_ago <= 30:
-        return 0.4
-    if days_ago <= 60:
-        return 0.1
-    return 0.02
+    if days_ago is None:
+        return DECAY_FLOOR
+    age = max(0.0, float(days_ago))
+    return max(0.5 ** (age / DECAY_HALF_LIFE_DAYS), DECAY_FLOOR)
 
 
 def _size_bucket(num_teams: int) -> str:
