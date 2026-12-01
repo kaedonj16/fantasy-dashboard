@@ -420,10 +420,16 @@ def test_game_pills_use_versus_line_with_day_status_for_pregame():
         assert "rz-gp-versus" in segment
         assert "_gamePillTeamRow" in segment
         assert '<span class="rz-gp-at" aria-hidden="true">@</span>' in segment
-        # Versus order inside the line, status line after it.
+        # Versus order inside the line.
         assert segment.index("_gamePillTeamRow") < segment.index("rz-gp-at") < segment.rindex("_gamePillTeamRow")
-        assert segment.index("rz-gp-versus") < segment.index("rz-gp-status")
         assert "_gamePillStatus" in segment and ", true)" in segment
+    # Compact header (Kaedon's approved mock): in the game strip the status
+    # line sits ABOVE the versus line, centered; the pregame schedule pills
+    # keep the versus-then-status order.
+    strip_seg = sz[sz.index("function _renderGameStrip()") : sz.index("function _renderFilterChips")]
+    assert strip_seg.index("rz-gp-status") < strip_seg.index("rz-gp-versus")
+    pre_seg = sz[sz.index("function _pregameScheduleHtml()") : sz.index("function _syncFeed")]
+    assert pre_seg.index("rz-gp-versus") < pre_seg.index("rz-gp-status")
     strip = sz[sz.index("function _renderGameStrip()") : sz.index("function _renderFilterChips")]
     # Aria keeps the original time-only status; the visible line adds the day.
     assert "var ariaStatus = _gamePillStatus(g, norm);" in strip
@@ -432,13 +438,15 @@ def test_game_pills_use_versus_line_with_day_status_for_pregame():
     # Scores still obey the existing showScore rule (absent pregame).
     assert "var showScore = norm !== 'pregame' && norm !== 'unknown';" in strip
     # CSS: versus line exists in both .rz-game-pill definitions (ScoreZone
-    # page + homepage preview), status is left-aligned, pills size to content.
+    # page + homepage preview), pills size to content. Compact header: the
+    # ScoreZone strip's status is centered above the score; the homepage
+    # preview keeps its left-aligned status.
     assert ".rz-gp-versus {" in DASHBOARD_CSS
     assert ".hp-rz .rz-gp-versus {" in DASHBOARD_CSS
     assert ".rz-gp-at {" in DASHBOARD_CSS and ".hp-rz .rz-gp-at {" in DASHBOARD_CSS
     main_status = DASHBOARD_CSS.split(".rz-gp-status {", 1)[1].split("}", 1)[0]
     hp_status = DASHBOARD_CSS.split(".hp-rz .rz-gp-status {", 1)[1].split("}", 1)[0]
-    assert "text-align: left" in main_status and "text-align: left" in hp_status
+    assert "text-align: center" in main_status and "text-align: left" in hp_status
     assert ".rz-gp-versus .rz-gp-score { margin-left: 0; }" in DASHBOARD_CSS
     assert ".hp-rz .rz-gp-versus .rz-gp-score { margin-left: 0; }" in DASHBOARD_CSS
 

@@ -36,6 +36,8 @@
   var _bigPlaysOnly = false; // TD or >=4 fantasy pts
   var _heroMid    = null;
   var _heroTouched = false; // true once the viewer explicitly picks/clears the hero matchup
+  var _heroExpanded = false; // matchup hero shows full cards (default: one-line score strip)
+  var _settingsOpen = false; // compact-header Settings popover visibility
   var _seenPlayIds = new Set(); // live / demo play ids already in the feed
   var _seenContributions = new Set(); // contribution keys (play + pid) for deduping
   var _pbpGames = {}; // game_id → true once we have real PBP for that game
@@ -3508,26 +3510,60 @@
     pause: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M9 5v14"/><path d="M15 5v14"/></svg>',
     play: '<svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>',
     bell: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/></svg>',
-    chev: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>'
+    chev: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>',
+    gear: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.51 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9c.23.6.86 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/></svg>'
   };
 
+  // Compact header: the Director card is gone. The control row carries
+  // only the Director label + master toggle and the Settings button;
+  // every other header control (view tabs, filters, scope, Director
+  // settings, appearance) lives in the Settings popover.
   function _dirControlHtml() {
+    return '<div class="rz-ctrl-wrap">'
+      + '<div class="rz-ctrl-row">'
+      + '<div class="rz-ctrl-dir"><span class="rz-dir-title">Director</span>'
+      + '<button type="button" class="rz-dir-switch' + (_dir.on ? ' is-on' : '') + '" id="rz-dir-toggle" role="switch" aria-checked="' + (_dir.on ? 'true' : 'false') + '" aria-label="Director"><span class="rz-dir-knob"></span></button>'
+      + '</div>'
+      + '<button type="button" class="rz-settings-btn" id="rz-settings-btn" aria-haspopup="true" aria-expanded="' + (_settingsOpen ? 'true' : 'false') + '">' + _DIR_ICONS.gear + '<span>Settings</span></button>'
+      + '</div>'
+      + (_settingsOpen ? _settingsPopoverHtml() : '')
+      + '</div>';
+  }
+
+  function _settingsPopoverHtml() {
     var modes = [['mine', 'My Team'], ['follow', 'Follow'], ['clutch', 'Clutch Time']];
     var alertsOn = _pushState === 'granted';
-    return '<div class="rz-dir-card" id="rz-dir-card">'
-      + '<div class="rz-dir-head">'
-      + '<span class="rz-dir-title">Director</span>'
-      + '<div class="rz-dir-actions">'
-      + '<button type="button" class="rz-dir-iconbtn' + (_dir.pinned ? ' active' : '') + '" id="rz-dir-pin" aria-label="Pin current game" aria-pressed="' + (_dir.pinned ? 'true' : 'false') + '">' + _DIR_ICONS.pin + '</button>'
-      + '<button type="button" class="rz-dir-iconbtn' + (_dir.paused ? ' active' : '') + '" id="rz-dir-pause" aria-label="Pause Director" aria-pressed="' + (_dir.paused ? 'true' : 'false') + '">' + (_dir.paused ? _DIR_ICONS.play : _DIR_ICONS.pause) + '</button>'
-      + '<button type="button" class="rz-dir-iconbtn' + (alertsOn ? ' active' : '') + '" id="rz-dir-alerts" aria-label="Touchdown alerts" aria-pressed="' + (alertsOn ? 'true' : 'false') + '">' + _DIR_ICONS.bell + '</button>'
-      + '<button type="button" class="rz-dir-switch' + (_dir.on ? ' is-on' : '') + '" id="rz-dir-toggle" role="switch" aria-checked="' + (_dir.on ? 'true' : 'false') + '" aria-label="Director"><span class="rz-dir-knob"></span></button>'
-      + '</div></div>'
+    var tabs = _tabsFor().map(function(t) {
+      var badge = (t.key === 'plays' && _unreadCount > 0 && _activeTab !== 'plays')
+        ? '<span class="rz-tab-badge">' + (_unreadCount > 99 ? '99+' : _unreadCount) + '</span>' : '';
+      return '<button type="button" class="rz-tab-btn' + (_activeTab === t.key ? ' active' : '') + '" data-tab="' + t.key + '">' + t.label + badge + '</button>';
+    }).join('');
+    var scopeHtml = _renderScopeToggle();
+    var darkOn = _liveDarkOn(_anyLive());
+    return '<div class="rz-set-backdrop" id="rz-set-backdrop"></div>'
+      + '<div class="rz-set-pop" role="dialog" aria-label="ScoreZone settings">'
+      + '<div class="rz-set-sec"><div class="rz-set-label">View</div>'
+      + '<div class="rz-set-tabs">' + tabs + '</div></div>'
+      + '<div class="rz-set-sec"><div class="rz-set-label">Filters</div>'
+      + _renderFilterChips() + '</div>'
+      + (scopeHtml ? '<div class="rz-set-sec"><div class="rz-set-label">Scope</div>' + scopeHtml + '</div>' : '')
+      + '<div class="rz-set-sec' + (_dir.on ? '' : ' is-off') + '"><div class="rz-set-label">Director</div>'
       + '<div class="rz-dir-modes" role="group" aria-label="Director mode">'
       + modes.map(function(m) {
-          return '<button type="button" class="rz-dir-mode' + (_dir.mode === m[0] ? ' active' : '') + '" data-dir-mode="' + m[0] + '" aria-pressed="' + (_dir.mode === m[0] ? 'true' : 'false') + '">' + m[1] + '</button>';
+          return '<button type="button" class="rz-dir-mode' + (_dir.mode === m[0] ? ' active' : '') + '" data-dir-mode="' + m[0] + '" aria-pressed="' + (_dir.mode === m[0] ? 'true' : 'false') + '"' + (_dir.on ? '' : ' disabled') + '>' + m[1] + '</button>';
         }).join('')
-      + '</div></div>';
+      + '</div>'
+      + '<div class="rz-set-dir-actions">'
+      + '<button type="button" class="rz-dir-iconbtn' + (_dir.pinned ? ' active' : '') + '" id="rz-dir-pin" aria-label="Pin current game" aria-pressed="' + (_dir.pinned ? 'true' : 'false') + '"' + (_dir.on ? '' : ' disabled') + '>' + _DIR_ICONS.pin + '<span>Pin</span></button>'
+      + '<button type="button" class="rz-dir-iconbtn' + (_dir.paused ? ' active' : '') + '" id="rz-dir-pause" aria-label="Pause Director" aria-pressed="' + (_dir.paused ? 'true' : 'false') + '"' + (_dir.on ? '' : ' disabled') + '>' + (_dir.paused ? _DIR_ICONS.play : _DIR_ICONS.pause) + '<span>' + (_dir.paused ? 'Resume' : 'Pause') + '</span></button>'
+      + '<button type="button" class="rz-dir-iconbtn' + (alertsOn ? ' active' : '') + '" id="rz-dir-alerts" aria-label="Touchdown alerts" aria-pressed="' + (alertsOn ? 'true' : 'false') + '">' + _DIR_ICONS.bell + '<span>Alerts</span></button>'
+      + '</div></div>'
+      + '<div class="rz-set-sec"><div class="rz-set-label">Appearance</div>'
+      + '<div class="rz-set-appear" role="group" aria-label="Appearance">'
+      + '<button type="button" class="rz-appear-btn' + (darkOn ? ' active' : '') + '" data-appearance="dark" aria-pressed="' + (darkOn ? 'true' : 'false') + '">Dark</button>'
+      + '<button type="button" class="rz-appear-btn' + (!darkOn ? ' active' : '') + '" data-appearance="light" aria-pressed="' + (!darkOn ? 'true' : 'false') + '">Light</button>'
+      + '</div></div>'
+      + '</div>';
   }
 
   // Control clicks are delegated ONCE on the persistent page root, never
@@ -4334,12 +4370,12 @@
         + (selected ? ' is-selected' : '') + '" data-nfl-gid="' + o.id + '"'
         + ' aria-pressed="' + (selected ? 'true' : 'false') + '"'
         + ' aria-label="' + _esc(aria) + '">'
+        + '<span class="rz-gp-status">' + status + '</span>'
         + '<span class="rz-gp-versus">'
         + _gamePillTeamRow(o.away, aPts, 'away', showScore)
         + '<span class="rz-gp-at" aria-hidden="true">@</span>'
         + _gamePillTeamRow(o.home, hPts, 'home', showScore)
         + '</span>'
-        + '<span class="rz-gp-status">' + status + '</span>'
         + (_dir.on ? (function() { var dm = _dirMeta()[o.id]; return dm && dm.tag ? '<span class="rz-gp-dirtag">' + _esc(dm.tag) + '</span>' : ''; })() : '')
         + '</button>';
     }).join('');
@@ -4382,16 +4418,14 @@
       ? '<button class="rz-myteam-btn' + (_myTeamOnly ? ' active' : '') + '" id="rz-myteam-btn">My Team</button>'
       : '';
     var bigBtn = '<button class="rz-bigplays-btn' + (_bigPlaysOnly ? ' active' : '') + '" id="rz-bigplays-btn">Big Plays</button>';
-    var histCount = _notifHistory.length;
-    var histBtn = histCount > 0
-      ? '<button class="rz-hist-btn" id="rz-hist-btn">Alerts <span class="rz-hist-count">' + histCount + '</span></button>'
-      : '';
+    // Compact header: no Alerts history button in the filter row (Kaedon
+    // removed it with the old chip row); the history panel markup still
+    // exists for any other opener.
     return '<div class="rz-chip-bar">'
       + myTeamBtn
       + bigBtn
       + '<button class="rz-filter-toggle' + (_filterOpen ? ' open' : '') + '" id="rz-filter-btn">'
       + (activeCount ? '⊞ Filter (' + activeCount + ')' : '⊞ Filter') + '</button>'
-      + histBtn
       + '<span class="br-chip-pop" style="display:contents">' + chips + '</span>'
       + '</div>'
       + panel;
@@ -4635,6 +4669,68 @@
       var _gain = _dMe - _dOpp;
       var _gainStr = (_gain >= 0 ? '+' : '') + _gain.toFixed(1);
       _deltaHtml = '<div class="rz-delta-strip"><span class="rz-delta ' + (_gain >= 0 ? 'pos' : 'neg') + '">' + _gainStr + ' this update</span></div>';
+    }
+    // Compact header: until expanded, matchups render as one-line score
+    // strips in the same carousel wrap (tap a strip to expand the full
+    // cards; tap the selected full card to collapse back).
+    if (!_heroExpanded) {
+      var stripStatus = function(ms) {
+        return ms.state === 'final' ? 'Final' : ms.state === 'live' ? 'Live'
+          : ms.state === 'toplay' ? 'To play' : '–';
+      };
+      var stripItem = function(id, nameA, ptsA, ridA, nameB, ptsB, ridB, ms, selected, leagueName, isViewer) {
+        var aLead = ptsA >= ptsB;
+        return '<div class="rz-mc-strip' + (selected ? ' selected' : '') + (ms.state === 'live' ? ' is-live' : '') + (isViewer ? ' viewer-matchup' : '') + '" data-heromid="' + id + '"'
+          + ' role="button" tabindex="0" aria-pressed="' + (selected ? 'true' : 'false') + '"'
+          + ' aria-label="' + _esc(_matchupAria(nameA, ptsA, nameB, ptsB, ms)) + '">'
+          + (leagueName ? '<span class="rz-mcs-league">' + _esc(leagueName) + '</span>' : '')
+          + '<span class="rz-mcs-name">' + _esc(nameA) + '</span>'
+          + '<span class="rz-mcs-score' + (aLead ? ' lead' : '') + '" data-score-rid="' + ridA + '">' + _fmt(ptsA) + '</span>'
+          + '<span class="rz-mcs-status">' + stripStatus(ms) + '</span>'
+          + '<span class="rz-mcs-score' + (!aLead ? ' lead' : '') + '" data-score-rid="' + ridB + '">' + _fmt(ptsB) + '</span>'
+          + '<span class="rz-mcs-name">' + _esc(nameB) + '</span>'
+          + '<span class="rz-mcs-chev">' + _DIR_ICONS.chev + '</span>'
+          + '</div>';
+      };
+      if (_scope === 'user') {
+        var sMine = _myMatchups();
+        var sPending = (_mlLoaded || _mlFailed) && _mlNames.length && sMine.length < _mlNames.length;
+        if (sMine.length && !sPending) {
+          var sCards = sMine.map(function(m) {
+            var opp = _oppOf(m);
+            var myPts = parseFloat(m.points || 0), oppPts = parseFloat(opp ? opp.points || 0 : 0);
+            var ms = _matchupState(m, opp);
+            var oppName = opp ? (_ownerName(opp.roster_id) || 'Opp') : 'Opp';
+            return stripItem(String(m.roster_id), 'Me', myPts, String(m.roster_id),
+              oppName, oppPts, opp ? String(opp.roster_id) : '', ms,
+              _heroMid === String(m.roster_id), m.league_name || '', true);
+          }).join('');
+          return _heroCardsWrap(_deltaHtml, sCards);
+        }
+      } else {
+        var sGroups = {};
+        (_state.matchups || []).forEach(function(m) {
+          var mid = String(m.matchup_id);
+          (sGroups[mid] = sGroups[mid] || []).push(m);
+        });
+        var sMyMid = null;
+        var sMine2 = _myMatchups();
+        if (sMine2[0]) sMyMid = String(sMine2[0].matchup_id);
+        var sMids = Object.keys(sGroups).sort(function(a, b) {
+          if (a === sMyMid) return -1;
+          if (b === sMyMid) return 1;
+          return parseInt(a) - parseInt(b);
+        });
+        var sCards2 = sMids.map(function(mid) {
+          var pair = sGroups[mid], a = pair[0], b = pair[1];
+          if (!b) return '';
+          var ms = _matchupState(a, b);
+          return stripItem(mid, _ownerName(a.roster_id) || 'Team', parseFloat(a.points || 0), String(a.roster_id),
+            _ownerName(b.roster_id) || 'Team', parseFloat(b.points || 0), String(b.roster_id), ms,
+            _heroMid === mid, '', mid === sMyMid);
+        }).filter(Boolean).join('');
+        if (sCards2) return _heroCardsWrap(_deltaHtml, sCards2);
+      }
     }
     if (_scope === 'user') {
       var mine = _myMatchups();
@@ -6136,6 +6232,23 @@
       });
       el.addEventListener('click', function() {
         var mid = el.dataset.heromid;
+        // Compact header: tapping a score strip expands the full cards
+        // (and selects that matchup); tapping the selected full card
+        // collapses back to the strip.
+        if (el.classList.contains('rz-mc-strip')) {
+          _heroExpanded = true;
+          _heroMid = mid;
+          _heroTouched = true;
+          _savePrefs();
+          _feedPage = 0;
+          _render();
+          return;
+        }
+        if (_heroExpanded && _heroMid === mid) {
+          _heroExpanded = false;
+          _render();
+          return;
+        }
         var prevMid = _heroMid;
         var order = [];
         root.querySelectorAll('[data-heromid]').forEach(function(c) { order.push(c.dataset.heromid); });
@@ -6550,12 +6663,6 @@
         : _renderSkeletonHero())
       : _renderHeroCards();
 
-    var tabBar = '<div class="rz-tab-bar">' + TABS.map(function(t) {
-      var badge = (t.key === 'plays' && _unreadCount > 0 && _activeTab !== 'plays')
-        ? '<span class="rz-tab-badge">' + (_unreadCount > 99 ? '99+' : _unreadCount) + '</span>' : '';
-      return '<button class="rz-tab-btn' + (_activeTab === t.key ? ' active' : '') + '" data-tab="' + t.key + '">' + t.label + badge + '</button>';
-    }).join('') + '</div>';
-
     var minePanel = _scope === 'user' ? _renderMyTeams() : _rosterCard(myMatchup);
 
     // Pinned score bar for the Plays tab
@@ -6580,16 +6687,14 @@
     var sbChip = (_state.scoreboard_status === 'stale' || _state.scoreboard_status === 'failed')
       ? '<span class="rz-stale-badge" title="ESPN scoreboard unavailable; some games may show delayed scores.">Scores delayed</span>' : '';
     // Borrow the real site dark mode for this view (no scoped class):
-    // the button reflects the effective theme, the borrow syncs it.
+    // the Appearance control lives in the Settings popover now; the
+    // borrow syncs from the same rzLiveDark preference it always used.
     _syncLiveDark(live);
-    var darkOn = _globalDark();
-    var darkBtn = live ? '<button class="rz-live-dark-btn' + (darkOn ? ' active' : '') + '" id="rz-live-dark-btn" aria-pressed="' + (darkOn ? 'true' : 'false') + '">Dark</button>' : '';
     if (!_dynEntered) {
       _dynEntered = true;
       root.classList.add('rz-theme-fade');
       setTimeout(function() { root.classList.remove('rz-theme-fade'); }, 420);
     }
-    var timerLabel = _lastPollFailed ? '↻' : (idle ? '↻' : _fmtTimer(_countdown));
     // Show the CTA based on REAL push readiness, not merely whether permission
     // was requested. 'granted' (subscribed) shows nothing; a browser-level
     // block shows a useful disabled state instead of silently doing nothing.
@@ -6613,16 +6718,13 @@
       notifCta
       + '<div class="rz-header">'
       + '<div class="rz-brand"><div class="rz-brand-dot' + (live ? ' is-live' : '') + '"></div><span class="rz-brand-name">BR ScoreZone</span><span class="rz-brand-week">Wk ' + (_state.week || '') + '</span>' + demoPill + '</div>'
-      + '<div class="rz-header-right">' + exitBtn + demoLink + staleChip + sbChip + liveChip + darkBtn + '<button class="rz-refresh-timer" id="rz-timer" aria-label="Refresh ScoreZone data">' + timerLabel + '</button></div>'
+      + '<div class="rz-header-right">' + exitBtn + demoLink + staleChip + sbChip + liveChip + '</div>'
       + '</div>'
       + '<div class="rz-content">'
-      + _renderScopeToggle()
-      + _dirControlHtml()
       + summary
+      + _dirControlHtml()
       + _onDeckHtml()
       + '<div class="rz-main-card">'
-      + tabBar
-      + (showFilters ? _renderFilterChips() : '')
       + (showFilters ? _renderGameStrip() : '')
       + '<div class="rz-dir-banner-anchor"><div class="rz-dir-banner" id="rz-dir-banner" aria-live="polite"></div></div>'
       + (showFilters ? _renderNflBoard() : '')
@@ -6637,20 +6739,35 @@
     _dynAfterRender();
     if (typeof _dirAfterRender === 'function') _dirAfterRender();
 
-    // Live-dark toggle (rebuilt each render). Moments rail cards need
-    // no per-render wiring: the root click delegation owns them
-    // (_toggleRailCard), so they survive rail rebuilds by construction.
-    var darkBtnEl = root.querySelector('#rz-live-dark-btn');
-    if (darkBtnEl) darkBtnEl.addEventListener('click', function() {
-      // Flip the ScoreZone preference, then reconcile the borrow. When
-      // the user's own global theme is dark the page stays dark either
-      // way (ScoreZone never overrides it); the pref still records the
-      // choice for visits that start in light mode.
-      var on = !_liveDarkOn(live);
-      try { localStorage.setItem('rzLiveDark', on ? '1' : '0'); } catch (e) {}
-      _syncLiveDark(live);
-      darkBtnEl.classList.toggle('active', _globalDark());
-      darkBtnEl.setAttribute('aria-pressed', _globalDark() ? 'true' : 'false');
+    // Settings popover (rebuilt each render). The toggle handler is bound
+    // directly on the button and there is NO document-level outside-tap
+    // closer: dismissal happens only via the popover's own backdrop
+    // element or a second tap on the button, so the opening tap can
+    // never dismiss the popover in the same event (the mock's dead
+    // Filters button bug). Moments rail cards need no per-render wiring:
+    // the root click delegation owns them (_toggleRailCard).
+    var setBtn = root.querySelector('#rz-settings-btn');
+    if (setBtn) setBtn.addEventListener('click', function() {
+      _settingsOpen = !_settingsOpen;
+      _render();
+    });
+    var setBackdrop = root.querySelector('#rz-set-backdrop');
+    if (setBackdrop) setBackdrop.addEventListener('click', function() {
+      _settingsOpen = false;
+      _render();
+    });
+    // Appearance (Dark / Light) from the popover: writes the same
+    // ScoreZone preference the old header Dark pill wrote, then
+    // reconciles the borrow. When the user's own global theme is dark
+    // the page stays dark either way (ScoreZone never overrides it);
+    // the pref still records the choice for light-mode visits.
+    root.querySelectorAll('[data-appearance]').forEach(function(btn) {
+      btn.addEventListener('click', function() {
+        var on = btn.getAttribute('data-appearance') === 'dark';
+        try { localStorage.setItem('rzLiveDark', on ? '1' : '0'); } catch (e) {}
+        _syncLiveDark(live);
+        _render();
+      });
     });
     // Sync sticky header top to actual nav height (prevents overlap on scroll)
     var topNav = document.querySelector('.top-nav');

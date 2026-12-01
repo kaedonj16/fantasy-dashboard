@@ -6,6 +6,12 @@ Each entry represents a user-facing change.
 CHANGELOG = [
     {
         "date": "2026-11-30",
+        "tag": "update",
+        "text": "ScoreZone's header is compact: your matchup is a one-line score strip (tap to expand), Director is a single toggle, and views, filters, scope and appearance now live in one Settings popover, so games and plays start higher on the page.",
+        "link": "/scorezone"
+    },
+    {
+        "date": "2026-11-30",
         "tag": "fix",
         "text": "ScoreZone's box score no longer makes the page jump when it opens: it slides up at its full height and the game behind it stays exactly where you left it.",
         "link": "/scorezone"

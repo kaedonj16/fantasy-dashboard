@@ -50,23 +50,30 @@ def _css_rule(selector):
 
 
 def test_director_bar_has_title_row_and_two_row_structure():
+    # Compact header: the Director card is gone. _dirControlHtml renders a
+    # slim control row (DIRECTOR label + toggle, Settings button) and, when
+    # open, the Settings popover holding the Director section.
     fn = RZ[RZ.index("function _dirControlHtml()"):]
     fn = fn[: fn.index("function _dirWireControls")]
-    # Title row first: DIRECTOR label, then the actions cluster (icon-only
-    # Pin / Pause / Alerts plus the toggle) inside the head row.
     assert '<span class="rz-dir-title">Director</span>' in fn
-    head = fn[fn.index('class="rz-dir-head"'): fn.index('class="rz-dir-modes"')]
+    row = fn[fn.index('class="rz-ctrl-row"'): fn.index("_settingsPopoverHtml()")]
+    assert 'id="rz-dir-toggle"' in row
+    assert 'id="rz-settings-btn"' in row
+    # No Alerts bell and no Director settings on the row itself.
     for frag in ('id="rz-dir-pin"', 'id="rz-dir-pause"',
-                 'id="rz-dir-alerts"', 'id="rz-dir-toggle"'):
-        assert frag in head, frag
-    # The segmented control is its own row: nothing but mode buttons in it,
-    # so no icon button can sit inside or over the pill.
-    modes = fn[fn.index('class="rz-dir-modes"'):]
-    assert "rz-dir-iconbtn" not in modes and "rz-dir-switch" not in modes
-    # Mode buttons are generated from the 3-entry modes array, one per mode.
+                 'id="rz-dir-alerts"', "data-dir-mode="):
+        assert frag not in row, frag
+    # The popover's Director section carries modes + Pin / Pause / Alerts.
+    pop = fn[fn.index("function _settingsPopoverHtml()"):]
+    for frag in ('id="rz-dir-pin"', 'id="rz-dir-pause"', 'id="rz-dir-alerts"'):
+        assert frag in pop, frag
+    modes = pop[pop.index('class="rz-dir-modes"'):]
+    assert "rz-dir-switch" not in modes
     assert "data-dir-mode=" in modes
-    assert "'mine', 'My Team'" in fn and "'follow', 'Follow'" in fn
-    assert "'clutch', 'Clutch Time'" in fn
+    assert "'mine', 'My Team'" in pop and "'follow', 'Follow'" in pop
+    assert "'clutch', 'Clutch Time'" in pop
+    # Director section is inert while the outside toggle is off.
+    assert "' disabled'" in pop
     # Title uses the page's small section-label grammar (Moments label).
     title = _css_rule(".rz-dir-title")
     for frag in ("font-size: 11px", "font-weight: 800",
@@ -75,24 +82,26 @@ def test_director_bar_has_title_row_and_two_row_structure():
 
 
 def test_director_bar_matches_sibling_card_gutter():
-    # The scope toggle is the reference card: 14px side insets. The Director
-    # bar must share that gutter instead of running edge-to-edge inside the
-    # unpadded .rz-content container.
+    # The control row shares the page's 14px side gutter with the scope
+    # toggle and matchup strip instead of running edge-to-edge.
     assert "margin: 14px 14px 0" in _css_rule(".rz-scope-toggle")
-    card = _css_rule(".rz-dir-card")
-    assert "margin: 10px 14px 0" in card
-    assert "box-sizing: border-box" in card
-    assert "border-radius: var(--radius)" in card
-    # Segmented control spans the card's full inner width in equal thirds.
+    wrap = _css_rule(".rz-ctrl-wrap")
+    assert "margin: 8px 14px 0" in wrap
+    assert "position: relative" in wrap
+    row = _css_rule(".rz-ctrl-row")
+    assert "min-height: 44px" in row
+    # Segmented control spans the popover section's full inner width in
+    # equal thirds.
     modes = _css_rule(".rz-dir-modes")
     assert "width: 100%" in modes and "box-sizing: border-box" in modes
     mode = _css_rule(".rz-dir-mode")
     assert "flex: 1 1 0" in mode and "min-width: 0" in mode
-    # Flex children in the head row cannot be squeezed into the pill's space.
-    actions = _css_rule(".rz-dir-actions")
-    assert "flex: 0 0 auto" in actions
-    iconbtn = _css_rule(".rz-dir-iconbtn")
-    assert "flex: 0 0 auto" in iconbtn
+    iconbtn = _css_rule(".rz-set-dir-actions .rz-dir-iconbtn")
+    assert "height: 36px" in iconbtn and "width: auto" in iconbtn
+    # Popover grammar: card surface, hairline border, page radius.
+    pop_css = _css_rule(".rz-set-pop")
+    assert "border-radius: var(--radius)" in pop_css
+    assert "position: absolute" in pop_css
 
 
 def test_director_settle_gate_counts_bench_players():
@@ -140,6 +149,45 @@ def test_director_bench_tier_gate():
     assert "var best = _dirBest(view);" in ev
     assert "view[gid]" in ev  # interrupt is tier-gated too
     assert "meta[cur] && !view[cur]" in ev  # bench game on screen hands off
+
+
+def test_settings_popover_cannot_be_dismissed_by_its_opening_tap():
+    # Mock lesson: the first popover shipped dead because the opening tap
+    # bubbled into a document-level outside-tap closer. The real wiring
+    # binds the toggle directly on the button, keeps open state in
+    # _settingsOpen (render-driven), and gives dismissal to the popover's
+    # own backdrop element only -- no document click closer exists.
+    assert "var _settingsOpen = false;" in RZ
+    assert "root.querySelector('#rz-settings-btn')" in RZ
+    assert "_settingsOpen = !_settingsOpen;" in RZ
+    assert "root.querySelector('#rz-set-backdrop')" in RZ
+    assert "_settingsOpen = false;" in RZ
+    assert "setBackdrop.addEventListener('click'" in RZ
+    wiring = RZ[RZ.index("var setBtn = root.querySelector('#rz-settings-btn');"):]
+    wiring = wiring[: wiring.index("root.querySelectorAll('[data-appearance]')")]
+    assert "document.addEventListener" not in wiring
+    # Popover renders only from state, anchored inside the control wrap.
+    assert "(_settingsOpen ? _settingsPopoverHtml() : '')" in RZ
+    assert 'class="rz-set-backdrop" id="rz-set-backdrop"' in RZ
+
+
+def test_settings_popover_holds_view_filters_scope_appearance():
+    pop = RZ[RZ.index("function _settingsPopoverHtml()"):]
+    pop = pop[: pop.index("function _dirWireControls")]
+    assert ">View<" in pop and ">Filters<" in pop and ">Scope<" in pop
+    assert ">Appearance<" in pop
+    assert 'data-appearance="dark"' in pop and 'data-appearance="light"' in pop
+    # Appearance writes the same rzLiveDark preference the old header
+    # Dark pill wrote.
+    assert "localStorage.setItem('rzLiveDark'" in RZ
+
+
+def test_header_bar_is_slim_brand_week_live_only():
+    render = RZ[RZ.index("root.innerHTML ="):]
+    render = render[: render.index("_syncFeed();")]
+    assert 'id="rz-live-dark-btn"' not in render
+    assert 'id="rz-timer"' not in render
+    assert "rz-brand-name" in render and "liveChip" in render
 
 
 def test_director_toggle_has_44px_tap_target():

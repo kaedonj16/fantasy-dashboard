@@ -42372,6 +42372,74 @@ button:disabled {
     outline-offset: 2px;
 }
 
+/* Compact header: one-line matchup score strip (default hero state).
+   Tap expands the full cards above. Same carousel row as .rz-mc-hero. */
+.rz-mc-strip {
+    flex: 0 0 auto;
+    width: 62vw;
+    min-width: 190px;
+    max-width: 300px;
+    min-height: 44px;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    background: var(--rz-card);
+    border: 1px solid var(--rz-border);
+    border-radius: var(--radius);
+    padding: 8px 12px;
+    cursor: pointer;
+    user-select: none;
+    scroll-snap-align: start;
+    white-space: nowrap;
+    overflow: hidden;
+    color: var(--rz-text);
+}
+.rz-mc-strip:focus-visible {
+    outline: 2px solid var(--rz-accent, #6366f1);
+    outline-offset: 2px;
+}
+.rz-mc-strip.viewer-matchup {
+    box-shadow: inset 3px 0 0 var(--rz-accent, #6366f1);
+}
+.rz-mc-strip.selected {
+    border-color: var(--rz-accent, #6366f1);
+    background: color-mix(in srgb, var(--rz-accent, #6366f1) 6%, var(--rz-card));
+}
+.rz-mcs-league {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--rz-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.rz-mcs-name {
+    font-size: 13px;
+    font-weight: 700;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+}
+.rz-mcs-score {
+    font-size: 14px;
+    font-weight: 900;
+    font-variant-numeric: tabular-nums;
+}
+.rz-mcs-status {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--rz-muted);
+}
+.rz-mcs-status::before { content: '· '; }
+.rz-mcs-status::after { content: ' ·'; }
+.rz-mc-strip.is-live .rz-mcs-status { color: var(--rz-live); }
+.rz-mcs-chev {
+    margin-left: auto;
+    display: inline-flex;
+    color: var(--rz-muted);
+    flex: 0 0 auto;
+}
+
 /* Viewer's own matchup: a subtle neutral accent, deliberately NOT green --
    selection and win/loss are kept conceptually separate (§16). */
 .rz-mc-hero.viewer-matchup {
@@ -45952,8 +46020,8 @@ a.rz-demo-link:hover {
     flex-direction: column;
     align-items: stretch;
     justify-content: center;
-    gap: 4px;
-    padding: 7px 10px;
+    gap: 2px;
+    padding: 3px 8px;
     background: var(--rz-card);
     border: 1px solid var(--rz-border);
     border-radius: var(--radius);
@@ -45995,6 +46063,7 @@ a.rz-demo-link:hover {
 .rz-gp-versus {
     display: flex;
     align-items: center;
+    justify-content: center;
     gap: 6px;
     min-width: 0;
     white-space: nowrap;
@@ -46013,8 +46082,8 @@ a.rz-demo-link:hover {
     min-width: 0;
 }
 .rz-gp-logo {
-    width: 18px;
-    height: 18px;
+    width: 14px;
+    height: 14px;
     object-fit: contain;
     flex: 0 0 auto;
 }
@@ -46033,15 +46102,15 @@ a.rz-demo-link:hover {
 }
 .rz-gp-score {
     margin-left: auto;
-    font-size: 13px;
+    font-size: 12px;
     font-weight: 900;
     color: var(--rz-text);
     font-variant-numeric: tabular-nums;
 }
 .rz-gp-versus .rz-gp-score { margin-left: 0; }
 .rz-gp-status {
-    text-align: left;
-    font-size: 11px;
+    text-align: center;
+    font-size: 10px;
     font-weight: 800;
     letter-spacing: .05em;
     text-transform: uppercase;
@@ -46085,22 +46154,131 @@ a.rz-demo-link:hover {
    Control card (toggle, labelled modes, icon-only actions), the switching
    banner overlay, the board foot line, the switch log, and game-pill
    relevance tags. Tokens are the page's own rz tokens. */
-.rz-dir-card {
-    box-sizing: border-box;
-    margin: 10px 14px 0;
-    padding: 10px 12px;
-    background: var(--rz-card);
-    border: 1px solid var(--rz-border);
-    border-radius: var(--radius);
+/* Compact header: control row (Director label + toggle, Settings
+   button) and the Settings popover that holds view / filters / scope /
+   Director / appearance controls. */
+.rz-ctrl-wrap {
+    position: relative;
+    margin: 8px 14px 0;
 }
-.rz-dir-head {
+.rz-ctrl-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
+    min-height: 44px;
+    box-sizing: border-box;
     min-width: 0;
-    margin-bottom: 8px;
 }
+.rz-ctrl-dir {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: 0 0 auto;
+    min-width: 0;
+}
+.rz-settings-btn {
+    appearance: none;
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 36px;
+    padding: 6px 12px;
+    background: var(--rz-card);
+    border: 1px solid var(--rz-border);
+    border-radius: 99px;
+    color: var(--rz-text);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.rz-settings-btn:focus-visible {
+    outline: 2px solid var(--rz-accent, #38bdf8);
+    outline-offset: 2px;
+}
+.rz-set-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    background: transparent;
+}
+.rz-set-pop {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    z-index: 61;
+    width: min(340px, calc(100vw - 28px));
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 12px;
+    background: var(--rz-card);
+    border: 1px solid var(--rz-border);
+    border-radius: var(--radius);
+    box-shadow: 0 18px 40px -18px rgba(2, 6, 23, .45);
+}
+.rz-set-label {
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: .07em;
+    text-transform: uppercase;
+    color: var(--rz-muted, var(--text-muted));
+    margin-bottom: 6px;
+}
+.rz-set-tabs {
+    display: flex;
+    background: var(--rz-surface);
+    border: 1px solid var(--rz-border);
+    border-radius: var(--radius);
+    padding: 4px;
+}
+.rz-set-pop .rz-chip-bar { padding: 0; }
+.rz-set-pop .rz-scope-toggle { margin: 0; }
+.rz-set-dir-actions {
+    display: flex;
+    gap: 6px;
+    margin-top: 8px;
+    flex-wrap: wrap;
+}
+.rz-set-dir-actions .rz-dir-iconbtn {
+    width: auto;
+    height: 36px;
+    padding: 0 10px;
+    gap: 6px;
+    border-color: var(--rz-border);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--rz-text);
+}
+.rz-dir-mode:disabled,
+.rz-dir-iconbtn:disabled { opacity: .45; cursor: default; }
+.rz-set-appear {
+    display: flex;
+    background: var(--rz-card-soft, rgba(148, 163, 184, .10));
+    border: 1px solid var(--rz-border);
+    border-radius: 99px;
+    padding: 2px;
+    gap: 2px;
+}
+.rz-appear-btn {
+    appearance: none;
+    flex: 1 1 0;
+    border: none;
+    background: transparent;
+    color: var(--rz-muted);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 800;
+    padding: 5px 4px;
+    border-radius: 99px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+.rz-appear-btn.active { background: #122d4b; color: #fff; }
 .rz-dir-title {
     font-size: 11px;
     font-weight: 800;
@@ -46177,8 +46355,7 @@ a.rz-demo-link:hover {
     white-space: nowrap;
 }
 .rz-dir-mode.active { background: #122d4b; color: #fff; }
-.rz-dir-actions { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; min-width: 0; }
-.rz-dir-actions .rz-dir-switch { margin-left: 6px; }
+
 .rz-dir-iconbtn {
     appearance: none;
     flex: 0 0 auto;
@@ -46253,6 +46430,7 @@ a.rz-demo-link:hover {
     font-size: 10px;
     font-weight: 700;
     color: #38bdf8;
+    text-align: center;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
