@@ -41,6 +41,7 @@
   var _pbpGames = {}; // game_id → true once we have real PBP for that game
   var _pbpHistory = []; // full PBP contribution history (not capped)
   var _playGroupsByKey = {}; // canonical play groups: nflPlayKey → {contributionsByKey, primaryEvent, playState}
+  var _kickEventsByKey = {}; // synthetic punt/kickoff events: nflPlayKey → {sig, event} (transitions + special cards with no player rows)
   var _openClipKey = null; // playId of the TD clip embed currently open (one at a time)
   var _openClipSurface = null; // surface that owns the open clip: 'feed' | 'rail'
   var _railCloseTimer = null; // pending cleanup for a shrinking rail card
@@ -937,6 +938,7 @@
     _pbpGames = {};
     _pbpHistory = [];
     _playGroupsByKey = {};
+    _kickEventsByKey = {};
     _contributionsByKey = {};
     // A scope switch rehydrates from scratch -- re-arm alerts only after it does.
     _alertsArmed = false;
@@ -958,6 +960,7 @@
       seenPlayIds: new Set(_seenPlayIds),
       seenContributions: new Set(_seenContributions),
       playGroupsByKey: Object.assign({}, _playGroupsByKey),
+      kickEventsByKey: Object.assign({}, _kickEventsByKey),
       contributionsByKey: Object.assign({}, _contributionsByKey),
       prevStats: Object.assign({}, _prevStats),
       prevPts: Object.assign({}, _prevPts),
@@ -974,6 +977,7 @@
     _seenPlayIds = new Set(saved.seenPlayIds);
     _seenContributions = new Set(saved.seenContributions);
     _playGroupsByKey = Object.assign({}, saved.playGroupsByKey);
+    _kickEventsByKey = Object.assign({}, saved.kickEventsByKey || {});
     _contributionsByKey = Object.assign({}, saved.contributionsByKey);
     _prevStats = Object.assign({}, saved.prevStats);
     _prevPts = Object.assign({}, saved.prevPts);
@@ -1850,11 +1854,106 @@
     return _cumeToFantasyPts(cume, scoring, pos);
   }
 
+  // Synthetic event for a punt / kickoff play that produced no player
+  // contributions (the common case: the extractor retains every kick as
+  // one play-level row). A routine kick becomes a thin possession / spot
+  // transition -- never a card. A special kick (return TD, turnover on
+  // the return, blocked punt, onside recovery, big return) becomes a
+  // compact special-teams card headlined by the returner when he
+  // resolved, else by the D/ST unit; a special kick with neither still
+  // gets the card, because the play itself is the news.
+  function _kickSyntheticEvent(playKey, play, kick, gid, newData, tags, scFor) {
+    var epoch = _kickoffEpoch(gid, newData, '');
+    var base = {
+      playId: playKey, fromPbp: true, gameId: gid,
+      seq: play.seq != null ? play.seq : 0,
+      playSortTs: _playWallTime(epoch, play.quarter, play.clock),
+      detectedAt: Date.now(),
+      gameQuarter: play.quarter || '', gameClock: play.clock || '',
+      down: play.down || '', distance: play.distance || '',
+      yardLine: play.yard_line || '',
+      contributions: [], isNullified: false,
+      playState: play.play_state || 'VALID',
+      scoreHome: play.score_home != null ? play.score_home : null,
+      scoreAway: play.score_away != null ? play.score_away : null,
+      line: {}, statLine: {}, cume: null, cumeStatLine: null,
+      clipTweetId: '', clipUrl: '', clipVideoUrl: '', clipPosterUrl: '',
+      impact: '', kick: kick
+    };
+    if (!kick.special) {
+      var recv = kick.recv_team || '';
+      var spot = String(play.end_yard_line || '');
+      var spotTxt = '';
+      if (spot && recv) {
+        var sm = spot.match(/^([A-Z]{2,3})\s+(.+)$/);
+        spotTxt = sm && sm[1] === recv ? 'at its ' + sm[2] : 'at the ' + spot;
+      } else if (spot) {
+        spotTxt = 'at the ' + spot;
+      }
+      var note = kick.touchback ? 'Touchback'
+        : kick.fair_catch ? 'Fair catch'
+        : kick.downed ? 'Downed'
+        : kick.out_of_bounds ? 'Out of bounds' : '';
+      var desc = (kick.kind === 'punt' ? 'Punt' : 'Kickoff')
+        + (note ? ' · ' + note : '')
+        + (recv ? ' · ' + recv + ' ball' : '')
+        + (spotTxt ? ' ' + spotTxt : '');
+      return Object.assign(base, {
+        pid: '', name: '', pos: '', nflTeam: '', rosterId: '', owner: '', league: '',
+        mine: false, opp: false, kind: 'transition', transition: true,
+        stats: [], pts: 0, totalPts: 0, desc: desc
+      });
+    }
+    var headlineTeam = kick.headline_team || kick.recv_team || '';
+    var headlinePid = kick.returner_pid || '';
+    if (!headlinePid && headlineTeam) {
+      var info = newData.player_info || {};
+      Object.keys(info).some(function(p) {
+        var pi = info[p] || {};
+        if (String(pi.pos || '').toUpperCase() === 'DEF'
+            && String(pi.team || '').toUpperCase() === String(headlineTeam).toUpperCase()) {
+          headlinePid = p;
+          return true;
+        }
+        return false;
+      });
+    }
+    var rid = headlinePid ? (tags.pidToRoster[headlinePid] || '') : '';
+    return Object.assign(base, {
+      pid: headlinePid,
+      name: headlinePid ? _name(headlinePid)
+        : (kick.returner_name || (headlineTeam ? headlineTeam + ' DEF' : 'Special teams')),
+      pos: headlinePid ? _pos(headlinePid) : '',
+      nflTeam: headlinePid ? _team(headlinePid) : headlineTeam,
+      rosterId: rid, owner: rid ? _ownerName(rid) : '',
+      league: rid ? _leagueOfRid(rid) : '',
+      mine: rid ? tags.my.has(rid) : false,
+      opp: rid ? tags.opp.has(rid) : false,
+      kind: 'special', specialTeams: kick.special,
+      stats: [], pts: 0,
+      totalPts: headlinePid
+        ? parseFloat(_totalPtsForPid(headlinePid, scFor(headlinePid), newData).toFixed(2)) : 0,
+      desc: play.play_text || ''
+    });
+  }
+
   function _eventsFromPbp(newData, tags, scFor) {
     var byGame = newData.pbp_by_game || {};
     var newContributions = [];
     var revisedPlayKeys = new Set(); // Track plays that need updates
-    
+
+    // Play-level punt / kickoff rows (pid-less by design): index them by
+    // play key so group cards can be stamped and row-less kicks can get
+    // their synthetic transition / special-teams events below.
+    var kickByKey = {};
+    Object.keys(byGame).forEach(function(gid) {
+      (byGame[gid] || []).forEach(function(play) {
+        if (play && play.play_kind && play.kick) {
+          kickByKey[_nflPlayKey(play, gid)] = { play: play, kick: play.kick, gid: gid };
+        }
+      });
+    });
+
     // Process new contributions
     Object.keys(byGame).forEach(function(gid) {
       _pbpGames[gid] = true;
@@ -2166,8 +2265,42 @@
         gameId: group.gameId || primary.gameId,
         seq: group.seq != null ? group.seq : primary.seq
       };
+      // A special punt / kickoff that also produced player rows (a
+      // return TD's D/ST row, a lost fumble) keeps its normal card --
+      // stamp it so the card renders as the special-teams play it is.
+      var kickEnt = kickByKey[playKey];
+      if (kickEnt && kickEnt.kick.special) {
+        event.specialTeams = kickEnt.kick.special;
+        event.kick = kickEnt.kick;
+      }
       group.primaryEvent = event;
       events.push(event);
+    });
+
+    // Punt / kickoff plays with no player-card event of their own:
+    // routine ones surface as thin transitions, special ones as
+    // special-teams cards. A kick row that arrives after its play's
+    // card already exists stamps that card in place instead.
+    Object.keys(kickByKey).forEach(function(playKey) {
+      var ent = kickByKey[playKey];
+      var group = _playGroupsByKey[playKey];
+      if (group && group.primaryEvent) {
+        if (ent.kick.special && !group.primaryEvent.isNullified
+            && group.primaryEvent.specialTeams !== ent.kick.special) {
+          group.primaryEvent.specialTeams = ent.kick.special;
+          group.primaryEvent.kick = ent.kick;
+          events.push(Object.assign({}, group.primaryEvent, { isUpdate: true }));
+        }
+        return;
+      }
+      var sig = [ent.kick.special || '', ent.kick.return_yards,
+                 ent.play.end_yard_line || '', ent.play.play_text || ''].join('|');
+      var prev = _kickEventsByKey[playKey];
+      if (prev && prev.sig === sig) return;
+      var ev = _kickSyntheticEvent(playKey, ent.play, ent.kick, ent.gid, newData, tags, scFor);
+      ev.isUpdate = !!prev;
+      _kickEventsByKey[playKey] = { sig: sig, event: ev };
+      events.push(ev);
     });
 
     // Reconcile each player's MOST RECENT running total to their authoritative
@@ -2668,6 +2801,11 @@
     });
     var best = ordered.find(function(pl) {
       pl = pl || {};
+      // Play-level punt / kickoff rows carry the PRE-kick situation
+      // (the punting team's 4th down, the kick snap spot): they must
+      // never pose as the current situation -- the next scrimmage
+      // play (or the scoreboard) owns that.
+      if (pl.play_kind) return false;
       return !!(playTeam(pl) || pl.down || pl.distance || pl.yard_line || pl.clock || pl.quarter);
     }) || null;
     if (best) {
@@ -2698,11 +2836,22 @@
                     ['pass','Pass'], ['target','Target'], ['int','INT'], ['lead_change','Lead']];
 
   function _eventMatches(ev) {
+    // Punt / kickoff transitions are possession / spot dividers, not
+    // player cards: they belong to the plain stream only, so every
+    // player-oriented filter (mine, big plays, hero, rostered, pos,
+    // stat) hides them; the NFL game filter still applies by game.
+    if (ev.transition) {
+      if (_myTeamOnly || _bigPlaysOnly || _heroMid) return false;
+      if (_filters.nfl !== 'all' && ev.gameId !== _filters.nfl) return false;
+      if (_filters.rostered === 'rostered') return false;
+      if (_filters.pos !== 'all' || _filters.stat !== 'all') return false;
+      return true;
+    }
     // Ownership filters inspect ALL contributions (QB + receiver both count)
     if (_myTeamOnly && !ev.mine) return false;
     if (_bigPlaysOnly && !_isBigPlay(ev)) return false;
     if (_filters.nfl !== 'all') {
-      var gid = ((_state.player_info || {})[ev.pid] || {}).game_id || '';
+      var gid = ev.gameId || ((_state.player_info || {})[ev.pid] || {}).game_id || '';
       if (gid !== _filters.nfl) return false;
     }
     // Events are headed by their primary actor. This keeps the rostered-only
@@ -5386,6 +5535,13 @@
   }
 
   function _eventHtml(ev, animate) {
+    // Punt / kickoff transition: a one-line divider (possession + spot),
+    // never a card.
+    if (ev.transition) {
+      return '<div class="rz-transition"><span class="rz-transition-line"></span>'
+        + '<span class="rz-transition-text">' + _esc(ev.desc || '') + '</span>'
+        + '<span class="rz-transition-line"></span></div>';
+    }
     var tagLabel = ev.mine ? (_scope === 'user' && ev.league ? ev.league : 'MY TEAM')
                  : ev.opp  ? (_scope === 'user' && ev.league ? ('OPP · ' + ev.league) : 'OPP')
                  : (_scope === 'user' && ev.league ? ev.league : '');
@@ -5401,7 +5557,19 @@
     var deltaSecondary = totalStr;
     var deltaCls = d > 0.0001 ? 'pos' : (d < -0.0001 ? 'neg' : 'zero');
     var posKey = (ev.pos || 'x').toLowerCase().replace(/[^a-z]/g, '');
-    var initials = (ev.name || '?').trim().split(/\s+/).map(function(w) { return w[0] || ''; }).join('').slice(0, 2).toUpperCase();
+    // On a return TD the card's points ride with the D/ST row (the
+    // existing def_td handling), but the headline is the returner --
+    // his name and photo carry the card.
+    var stHead = (ev.specialTeams === 'return_td' && ev.kick && ev.kick.returner_pid)
+      ? { pid: ev.kick.returner_pid, name: ev.kick.returner_name || _name(ev.kick.returner_pid) }
+      : null;
+    var headName = stHead ? stHead.name : ev.name;
+    var stChip = ev.specialTeams
+      ? '<span class="rz-event-stchip">SPECIAL TEAMS'
+        + (ev.specialTeams === 'return_td' ? ' · TD'
+          : ev.specialTeams === 'turnover' ? ' · TURNOVER' : '') + '</span>'
+      : '';
+    var initials = (headName || '?').trim().split(/\s+/).map(function(w) { return w[0] || ''; }).join('').slice(0, 2).toUpperCase();
     // ── Sleeper-style situation strip ──────────────────────────────────────
     // Left: down & distance @ field spot, with a red-zone flag. Right: quarter
     // + clock over a compact score. (No reactions / replies.)
@@ -5451,7 +5619,7 @@
         + secondaryHtml
         + '</div>'
       : '';
-    var isDef = String(ev.pos || '').toUpperCase() === 'DEF';
+    var isDef = !stHead && String(ev.pos || '').toUpperCase() === 'DEF';
     var defTeam = ev.nflTeam || (isDef ? ev.pid : '') || '';
     var avSrc, avOnErr, avBadgeHtml;
     if (isDef && defTeam && window.brTeamBadge) {
@@ -5465,7 +5633,7 @@
       avSrc = '/static/images/team_logos/' + _dt + '.png';
       avOnErr = "var t=this.getAttribute('data-team');if(t&&!this._espnFallback){this._espnFallback=1;this.src='https://a.espncdn.com/i/teamlogos/nfl/500/'+(String(t).toUpperCase()==='WAS'?'wsh':String(t).toLowerCase())+'.png';}else{this.parentNode.classList.add('img-err');}";
     } else {
-      avSrc = 'https://sleepercdn.com/content/nfl/players/thumb/' + ev.pid + '.jpg';
+      avSrc = 'https://sleepercdn.com/content/nfl/players/thumb/' + (stHead ? stHead.pid : ev.pid) + '.jpg';
       avOnErr = "this.parentNode.classList.add('img-err')";
     }
     var avInner = avBadgeHtml
@@ -5499,13 +5667,13 @@
         + _esc(ev.playId) + '">' + (clipOpen ? _clipFrameHtml(ev) : '') + '</div>'
       : '';
     return (
-      '<div class="rz-event ' + ev.kind + (ev.mine ? ' is-mine' : '') + (_isBigPlay(ev) ? ' is-big' : '') + (hasClip ? ' has-clip' : '') + (animate ? '' : ' rz-event-old') + '" data-pid="' + ev.pid + '">'
+      '<div class="rz-event ' + ev.kind + (ev.mine ? ' is-mine' : '') + (ev.specialTeams ? ' rz-event-st' : '') + (_isBigPlay(ev) ? ' is-big' : '') + (hasClip ? ' has-clip' : '') + (animate ? '' : ' rz-event-old') + '" data-pid="' + ev.pid + '">'
       + '<div class="rz-event-avatar rz-av-' + posKey + '" data-init="' + initials + '">'
       + avInner
       + '</div>'
       + '<div class="rz-event-body">'
       + situationHtml
-      + '<div class="rz-event-main"><span class="rz-event-name">' + ev.name + '</span>' + tag + '</div>'
+      + '<div class="rz-event-main"><span class="rz-event-name">' + headName + '</span>' + tag + stChip + '</div>'
       + '<div class="rz-event-desc">' + ev.desc + ydChip + '</div>'
       + cumeHtml
       + '</div>'

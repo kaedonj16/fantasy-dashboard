@@ -335,6 +335,15 @@ def build_wanted_plays(
             is_big_gain = any(
                 _row_yards(r.get("stat_line") or {}) >= _BIG_GAIN_YDS
                 for r in group
+            ) or any(
+                # Return yardage qualifies on the same basis as
+                # scrimmage yardage: a 40+ yard punt / kickoff return
+                # is a big play even though the stat model carries no
+                # return stat line.
+                isinstance((r.get("kick") or {}).get("return_yards"), (int, float))
+                and not isinstance((r.get("kick") or {}).get("return_yards"), bool)
+                and float((r.get("kick") or {}).get("return_yards")) >= _BIG_GAIN_YDS
+                for r in group
             )
             if is_turnover:
                 kind = "turnover"
@@ -385,6 +394,22 @@ def build_wanted_plays(
                         passer_pids.append(pid)
             except (TypeError, ValueError):
                 continue
+        if kind == "big_gain":
+            # The play-level kick row carries no pid, so the loop above
+            # never sees it: the returner of a 40+ yard return is the
+            # play's scorer for matching purposes.
+            for r in credit_rows:
+                kick = r.get("kick") or {}
+                ret_pid = str(kick.get("returner_pid") or "")
+                ry = kick.get("return_yards")
+                if (
+                    ret_pid and ret_pid not in def_pids
+                    and isinstance(ry, (int, float))
+                    and not isinstance(ry, bool)
+                    and float(ry) >= _BIG_GAIN_YDS
+                    and ret_pid not in scorer_pids
+                ):
+                    scorer_pids.append(ret_pid)
         scorers: list[str] = []
         for pid in (scorer_pids or involved_pids):
             name = str((pid_to_name or {}).get(pid) or "")

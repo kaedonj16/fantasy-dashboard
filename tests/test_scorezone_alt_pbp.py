@@ -610,8 +610,12 @@ def test_extract_espn_pbp_maps_abbreviated_names():
         "20260909_NE@SEA",
         name_to_pid={"rhamondre stevenson": "8155"},
     )
-    assert len(plays) == 1
+    # The rush row, plus the kickoff's play-level retention row (pid ""
+    # -- kickoffs are retained since the punt/kickoff fix, as transitions
+    # rather than player cards).
+    assert len(plays) == 2
     assert plays[0]["pid"] == "8155"
+    assert plays[1]["pid"] == "" and plays[1]["play_kind"] == "kickoff"
     assert plays[0]["play_text"].startswith("R.Stevenson")
     assert plays[0]["source"] == "espn"
     assert plays[0]["clock"] == "11:32"
@@ -988,19 +992,27 @@ def test_espn_reversed_punt_fumble_emits_no_player_rows():
         _espn_single_play(_REVERSED_PUNT_TEXT), "20261018_KC@LAC",
         name_to_pid=_PUNT_PLAYERS, player_meta_by_pid=_PUNT_META,
     )
-    assert plays == []
+    # No player rows (the reversal stands: the return team kept the
+    # ball, so no fum_lost) -- only the play-level kick row remains.
+    assert [p for p in plays if p.get("pid")] == []
+    kicks = [p for p in plays if p.get("play_kind") == "punt"]
+    assert len(kicks) == 1 and kicks[0]["kick"]["special"] is None
 
 
 def test_espn_plain_punt_emits_no_player_rows():
     # The same gap without any review: a punt/return is an unmodeled play
     # type, so the punter and returner must not become stat-less rows.
+    # The play itself is retained as one play-level kick row (the feed's
+    # possession/spot transition), never as player rows.
     text = ("(9:12) J.Scott punts 41 yards to KC 25, Center-J.Harris. "
             "N.Remigio to KC 29 for 4 yards (T.Dye).")
     plays = extract_espn_pbp_plays(
         _espn_single_play(text), "20261018_KC@LAC",
         name_to_pid=_PUNT_PLAYERS, player_meta_by_pid=_PUNT_META,
     )
-    assert plays == []
+    assert [p for p in plays if p.get("pid")] == []
+    kicks = [p for p in plays if p.get("play_kind") == "punt"]
+    assert len(kicks) == 1 and kicks[0]["kick"]["special"] is None
 
 
 def test_espn_modeled_run_still_emits_its_row():

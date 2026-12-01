@@ -43765,6 +43765,43 @@ button:disabled {
     color: var(--rz-muted);
 }
 
+/* Punt / kickoff transition: a one-line possession / spot divider in the
+   feed, not a card -- hairlines either side of muted text. */
+.rz-transition {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 2px 4px;
+}
+
+.rz-transition-line {
+    flex: 1;
+    height: 1px;
+    background: var(--rz-border);
+}
+
+.rz-transition-text {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: .04em;
+    color: var(--rz-muted);
+    white-space: nowrap;
+}
+
+/* Special-teams card chip: sky pill in the card's main line, matching the
+   mock's SPECIAL TEAMS marker in the site grammar. */
+.rz-event-stchip {
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: .09em;
+    padding: 2px 8px;
+    border-radius: var(--radius-sm);
+    background: var(--info);
+    color: #082f49;
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
 /* ── Points ───────────────────────────── */
 /* v3 look: no box inside the card -- the delta column is borderless and
    separated from the play body by one hairline divider. */
@@ -45532,6 +45569,7 @@ a.rz-demo-link:hover {
 .rz-fb2-enddot { fill: var(--text-muted); fill-opacity: .7; }
 .rz-fb2-kick { fill: none; stroke-width: 1.6; stroke-linecap: round; }
 .rz-fb2-kick.is-punt { stroke: var(--text-muted); stroke-opacity: .65; }
+.rz-fb2-kick.is-kickoff { stroke: var(--text-muted); stroke-opacity: .65; }
 .rz-fb2-kick.is-fg { stroke: var(--gold); }
 .rz-fb2-kick.is-miss { stroke: var(--loss); stroke-opacity: .85; }
 .rz-fb2-hold { fill: var(--text-muted); }
@@ -45722,8 +45760,8 @@ a.rz-demo-link:hover {
 @keyframes rz-fb-pin-pop { from { transform: translateX(-50%) scale(0); } }
 .rz-fb-ev-sack .rz-fb-pin-fly { animation: rz-fb-pin-shake .5s ease-in-out .9s; }
 @keyframes rz-fb-pin-shake { 20%, 60% { transform: translateX(-3px); } 40%, 80% { transform: translateX(3px); } }
-/* Punt / field goal: the kick draws in, the result tag pops, good posts glow. */
-.rz-fb-ev-punt .rz-fb2-kick, .rz-fb-ev-fg .rz-fb2-kick { stroke-dasharray: 1; animation: rz-fb-draw 1.1s ease-out backwards; }
+/* Punt / kickoff / field goal: the kick draws in, the result tag pops, good posts glow. */
+.rz-fb-ev-punt .rz-fb2-kick, .rz-fb-ev-kickoff .rz-fb2-kick, .rz-fb-ev-fg .rz-fb2-kick { stroke-dasharray: 1; animation: rz-fb-draw 1.1s ease-out backwards; }
 .rz-fb-ev-punt .rz-fb-outcome, .rz-fb-ev-fg .rz-fb-outcome { animation: rz-fb-settle .4s ease-out 1s backwards; }
 .rz-fb-ev-fg .rz-fb-fg { animation: rz-fb-pts-pop .5s cubic-bezier(.3, 1.7, .5, 1) 1s backwards; }
 .rz-fb-ev-fg .rz-fb-post { animation: rz-fb-post-glow 1.4s ease-out 1s; }
@@ -45739,9 +45777,9 @@ a.rz-demo-link:hover {
     .rz-fb-anim-td .rz-fb-tdflash, .rz-fb-anim-td .rz-fb-td, .rz-nfl-score.rz-fb-score-pop,
     .rz-fb2-inc.is-new, .rz-fb-ev-inc .rz-fb-inc, .rz-fb-ev-penalty .rz-fb-penflag, .rz-fb-ev-penalty .rz-fb-tag,
     .rz-fb-ev-int .rz-fb-to, .rz-fb-ev-int .rz-fb-svg, .rz-fb-ev-int .rz-fb-pin-head, .rz-fb-ev-sack .rz-fb-pin-fly,
-    .rz-fb-ev-punt .rz-fb2-kick, .rz-fb-ev-fg .rz-fb2-kick, .rz-fb-ev-punt .rz-fb-outcome, .rz-fb-ev-fg .rz-fb-outcome,
+    .rz-fb-ev-punt .rz-fb2-kick, .rz-fb-ev-kickoff .rz-fb2-kick, .rz-fb-ev-fg .rz-fb2-kick, .rz-fb-ev-punt .rz-fb-outcome, .rz-fb-ev-fg .rz-fb-outcome,
     .rz-fb-ev-fg .rz-fb-fg, .rz-fb-ev-fg .rz-fb-post, .rz-fb-pop.is-open { animation: none; }
-    .rz-fb2-line.is-new, .rz-fb2-glow.is-new, .rz-fb-ev-punt .rz-fb2-kick, .rz-fb-ev-fg .rz-fb2-kick { stroke-dasharray: none; }
+    .rz-fb2-line.is-new, .rz-fb2-glow.is-new, .rz-fb-ev-punt .rz-fb2-kick, .rz-fb-ev-kickoff .rz-fb2-kick, .rz-fb-ev-fg .rz-fb2-kick { stroke-dasharray: none; }
 }
 
 .rz-nfl-board--modal { margin: 10px 12px 8px; }
