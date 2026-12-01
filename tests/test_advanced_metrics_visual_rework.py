@@ -159,7 +159,9 @@ def test_field_averages_collapse_to_one_liner():
 def test_results_table_has_fade_and_sticky_player_column():
     html = _html()
     css = _rework_css(html)
-    assert ".am-table-wrap {" in css
+    # Table redesign: the edge fade only applies while the table actually
+    # overflows (JS toggles .am-has-overflow on the wrap).
+    assert ".am-table-wrap.am-has-overflow {" in css
     assert "mask-image:linear-gradient(to right,#000 92%,transparent 100%);" in css
     # Sticky player column lives in the base table CSS so it applies on all
     # viewports (promoted from the old mobile-only rule).

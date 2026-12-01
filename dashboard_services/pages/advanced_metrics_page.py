@@ -965,6 +965,12 @@ def build_advanced_metrics_body(
         font-size:13px; font-weight:600; white-space:nowrap;
       }
       .am-roster-toggle input { width:14px; height:14px; margin:0; accent-color:var(--accent,#2563eb); cursor:pointer; }
+      /* Registered custom properties for the mobile column morph: the
+         schema JS publishes column widths as --am-pw / --am-mw on #amTable
+         and the <=600px block transitions them (see amLayoutTableColumns).
+         Browsers without @property support jump to the end state. */
+      @property --am-mw { syntax:'<length>'; inherits:true; initial-value:76px; }
+      @property --am-pw { syntax:'<length>'; inherits:true; initial-value:148px; }
       .am-table { width:100%; border-collapse:collapse; }
       .am-table th { text-align:left; font-size:11px; text-transform:uppercase; letter-spacing:.04em;
         color:var(--text-muted); padding:8px 10px; border-bottom:1px solid var(--border); }
@@ -1042,42 +1048,91 @@ def build_advanced_metrics_body(
       @media (max-width:600px){
         .am-games, .am-table th.am-games,
         .am-weeks, .am-table th.am-weeks { display:none !important; }
-        /* Fit 3 columns: fixed layout pins every column to its declared
-           width, so Player (148px) + the first three metric columns
-           (68px each) = 352px sit fully visible in the ~372px phone wrap
-           and sideways scroll only starts at the fourth metric. */
-        .am-table { table-layout:fixed; }
-        .am-table td { padding:9px 6px; }
+        /* Table redesign (supersedes the Fit 3 columns geometry): column
+           widths are keyed to the ACTUAL metric-column count, which the
+           schema JS publishes as --am-pw / --am-mw on #amTable together
+           with an am-cols-1 / am-cols-2 / am-cols-many mode class:
+             1 metric:  Player flexes (JS-sized), metric pinned at 132px,
+                        value right-aligned, bar visible under the value.
+             2 metrics: Player flexes, two 76px metric columns, values
+                        centered inside their fixed columns.
+             3+:        Player pinned at 148px, metrics at 76px, sideways
+                        scroll (the Fit 3 behaviour, kept).
+           The Fit 3 block sized everything for exactly 3 metrics, so at
+           1-2 metrics fixed layout stretched both visible columns, the
+           lone value centered, and YOURS wrapped onto its own line. One
+           synchronized 320ms transition morphs every width together
+           when the count changes; nothing staggers or slides. */
+        .am-table {
+          table-layout:fixed;
+          transition:width .32s cubic-bezier(.4,0,.2,1),
+            --am-mw .32s cubic-bezier(.4,0,.2,1),
+            --am-pw .32s cubic-bezier(.4,0,.2,1);
+        }
+        .am-table.am-noanim { transition:none !important; }
+        .am-table td { padding:8px 6px; }
         .am-table th { padding:8px 6px; }
+        /* Header row sticks at the top of the scroll region; the Player
+           header is the corner cell: sticky left from the base rules,
+           same var width, card background and divider as its column. */
+        .am-table thead th { position:sticky; top:0; z-index:3; background:var(--card); }
+        .am-table thead th.am-player { z-index:4; }
         /* The # column folds into the player cell subline (below). */
         .am-rank, .am-table th.am-rank { display:none !important; }
-        .am-player { width:148px; max-width:148px; }
-        .am-player-inner { flex-wrap:wrap; }
-        .am-player-main { flex:1 1 100%; }
+        .am-player { width:var(--am-pw,148px); max-width:var(--am-pw,148px); }
+        .am-player-inner { flex-wrap:nowrap; }
+        .am-player-main { flex:1 1 auto; min-width:0; }
         .am-player-right { display:none; }
+        /* YOURS rides the subline (the render JS puts a badge inside
+           .am-player-sub for phones); the desktop sibling badge hides
+           here so it can never wrap onto a line of its own. */
+        .am-player-inner > .am-owned-badge { display:none; }
         .am-player-sub {
           display:block; margin-top:2px; font-size:11px; line-height:1.25;
           color:var(--text-muted); white-space:nowrap; overflow:hidden;
           text-overflow:ellipsis;
         }
-        .am-metric-bar { display:none; }
+        .am-player-sub .am-owned-badge { margin-left:5px; vertical-align:1px; }
+        .am-metric-bar { display:none; transition:opacity .15s ease; }
+        /* Leaving single-metric mode fades the on-screen bars out first
+           (JS adds .am-bar-out for one beat before the re-render). */
+        .am-table.am-bar-out .am-metric-bar { opacity:0; }
         .am-metric-cell { gap:0; justify-content:center; }
         .am-val-wrap { width:auto; align-items:center; }
         .am-val-row { justify-content:center; }
         .am-val { min-width:0; font-size:13px; text-align:center; }
+        /* Single-metric mode: the bar, with its positional-average tick,
+           comes back UNDER the right-aligned value. */
+        .am-table.am-cols-1 .am-metric-cell {
+          flex-direction:column-reverse; align-items:stretch;
+          justify-content:flex-start; gap:4px;
+        }
+        .am-table.am-cols-1 .am-metric-bar { display:block; flex:none; width:100%; }
+        .am-table.am-cols-1 .am-bar-track { height:6px; }
+        .am-table.am-cols-1 .am-val-wrap { width:auto; align-items:flex-end; }
+        .am-table.am-cols-1 .am-val-row { justify-content:flex-end; }
+        .am-table.am-cols-1 .am-val { font-size:15px; text-align:right; }
         .am-controls { gap:10px; }
         .am-ctrl:first-child { flex:1 0 100%; }
         .am-ctrl-search { flex:1 0 100%; }
         .am-ctrl-season { flex:1 0 100%; }
         .am-select { min-width:0; width:100%; }
         .am-roster-toggle { padding:5px 10px; font-size:11px; }
-        .am-barcell { width:68px; min-width:68px; max-width:68px; }
+        .am-barcell { width:var(--am-mw,76px); min-width:var(--am-mw,76px); max-width:var(--am-mw,76px); }
         /* No short-label field exists in the metric catalog, so headers
-           wrap inside their 68px instead of forcing the column wider. */
+           wrap inside their column instead of forcing it wider. The
+           single-metric header right-aligns over its right-aligned
+           values; multi-metric headers center over theirs. */
         .am-table th.am-barcell {
           font-size:11px; white-space:normal; text-align:center;
           line-height:1.2; letter-spacing:0; overflow-wrap:break-word;
         }
+        .am-table.am-cols-1 th.am-barcell { text-align:right; }
+      }
+      /* The column morph is motion, so reduced-motion users skip it. */
+      @media (prefers-reduced-motion: reduce){
+        .am-table { transition:none !important; }
+        .am-metric-bar { transition:none !important; }
       }
       .am-pagination { display:flex; align-items:center; justify-content:center; gap:16px; padding:16px 0 4px; }
       .am-page-btn {
@@ -1782,8 +1837,11 @@ def build_advanced_metrics_body(
           padding:2px 2px 10px; font-size:13px; color:var(--text-muted);
         }
         .am-avg-cell b, .am-avg-cell strong { color:var(--text); font-weight:600; }
-        /* 7. Results table: edge fade on horizontal scroll. */
-        .am-table-wrap {
+        /* 7. Results table: edge fade on horizontal scroll, ONLY while
+           the table actually overflows (the schema JS toggles
+           .am-has-overflow from the wrap's scrollWidth). A table that
+           fits keeps its last column fully opaque. */
+        .am-table-wrap.am-has-overflow {
           -webkit-mask-image:linear-gradient(to right,#000 92%,transparent 100%);
           mask-image:linear-gradient(to right,#000 92%,transparent 100%);
         }
@@ -3958,6 +4016,81 @@ _AM_JS = r"""
       tr.appendChild(th);
     });
     updateSortHeaders();
+    if (typeof amLayoutTableColumns === 'function') amLayoutTableColumns();
+  }
+  // Table redesign (mobile): key the column widths to the ACTUAL metric
+  // column count and morph between counts. The mode class and the two
+  // registered custom properties live on the persistent #amTable element,
+  // so the 320ms width transition in the <=600px block survives the
+  // thead/tbody rebuilds a column change triggers. Desktop never consumes
+  // the vars (every consuming rule is phone-only) and the inline table
+  // width is cleared again off-phone.
+  let _amPrevColMode = null;
+  let _amLayoutBound = false;
+  function amLayoutTableColumns() {
+    const table = document.getElementById('amTable');
+    if (!table) return;
+    const wrap = table.closest('.am-table-wrap');
+    const n = tableColumnSchema().filter(function(c) { return c.kind === 'metric'; }).length;
+    const mode = n <= 1 ? '1' : (n === 2 ? '2' : 'many');
+    // Leaving single-metric mode: fade the bars currently on screen
+    // before the re-render replaces them (150ms opacity transition).
+    if (_amPrevColMode === '1' && mode !== '1') {
+      table.classList.add('am-bar-out');
+      setTimeout(function() { table.classList.remove('am-bar-out'); }, 200);
+    }
+    const firstRun = _amPrevColMode === null;
+    _amPrevColMode = mode;
+    table.classList.toggle('am-cols-1', mode === '1');
+    table.classList.toggle('am-cols-2', mode === '2');
+    table.classList.toggle('am-cols-many', mode === 'many');
+    if (!_amLayoutBound) {
+      _amLayoutBound = true;
+      let rzTimer = null;
+      window.addEventListener('resize', function() {
+        // Recompute the flexed Player width for the new wrap size, but
+        // do not morph on a resize: suppress the transition for a beat.
+        table.classList.add('am-noanim');
+        clearTimeout(rzTimer);
+        rzTimer = setTimeout(function() {
+          amLayoutTableColumns();
+          requestAnimationFrame(function() { table.classList.remove('am-noanim'); });
+        }, 120);
+      });
+      window.matchMedia('(max-width: 600px)').addEventListener('change', function() {
+        amLayoutTableColumns();
+      });
+    }
+    if (firstRun) table.classList.add('am-noanim');
+    const mq = window.matchMedia('(max-width: 600px)');
+    if (!mq.matches) {
+      table.style.width = '';
+      if (firstRun) table.classList.remove('am-noanim');
+      if (typeof amUpdateOverflowFade === 'function') amUpdateOverflowFade();
+      return;
+    }
+    const wrapW = wrap ? wrap.clientWidth : 0;
+    // Non-metric extras that can ride along on phones: the trend column
+    // and the Each-year season column reserve their share too.
+    const extraW = (state.showTrends ? 88 : 0) + (amIsEachYear() ? 52 : 0);
+    let mw, pw;
+    if (mode === '1') { mw = 132; pw = Math.max(120, wrapW - mw - extraW); }
+    else if (mode === '2') { mw = 76; pw = Math.max(120, wrapW - 2 * mw - extraW); }
+    else { mw = 76; pw = 148; }
+    table.style.setProperty('--am-mw', mw + 'px');
+    table.style.setProperty('--am-pw', pw + 'px');
+    const total = pw + n * mw + extraW;
+    table.style.width = (mode === 'many' && total > wrapW) ? total + 'px' : '';
+    if (firstRun) requestAnimationFrame(function() { table.classList.remove('am-noanim'); });
+    if (typeof amUpdateOverflowFade === 'function') amUpdateOverflowFade();
+    // The mask state depends on the END width, so recheck once the
+    // morph has settled as well as immediately.
+    setTimeout(function() { if (typeof amUpdateOverflowFade === 'function') amUpdateOverflowFade(); }, 360);
+  }
+  function amUpdateOverflowFade() {
+    const wrap = document.querySelector('.am-table-wrap');
+    if (!wrap) return;
+    wrap.classList.toggle('am-has-overflow', wrap.scrollWidth > wrap.clientWidth + 1);
   }
   function schemaSkeletonRows() {
     const ids = tableColumnSchema().map(c => c.id);
@@ -4508,7 +4641,13 @@ _AM_JS = r"""
       const _posNow = _posList();
       const _subPos = (r.position && !(_posNow.length === 1 && _posNow[0] === r.position))
         ? ' <span style="color:' + col + ';font-weight:600">' + r.position + '</span>' : '';
-      const playerSub = '<span class="am-player-sub">' + pinBtn + '#' + rank + ' · ' + amTeamLabel(r) + _subPos + '</span>';
+      // Table redesign: on phones YOURS rides this subline (the sibling
+      // badge beside .am-player-main is display:none at <=600px, where it
+      // used to wrap onto a line of its own and stretch the row). The
+      // subline never renders on desktop, so the desktop badge is
+      // untouched.
+      const playerSub = '<span class="am-player-sub">' + pinBtn + '#' + rank + ' · ' + amTeamLabel(r) + _subPos
+        + (owned ? ' <span class="am-owned-badge">YOURS</span>' : '') + '</span>';
       const playerCell = '<td class="am-player" data-column-id="player"><div class="am-player-inner">'
         + '<span class="am-player-main"><span class="am-name">' + (r.name || '') + '</span>'
         + playerSub + '</span>'
@@ -4645,6 +4784,7 @@ _AM_JS = r"""
     if (window.brTableSortSwap) window.brTableSortSwap(tbody, _rowsHtml, 'data-rk-key');
     else tbody.innerHTML = _rowsHtml;
     verifyRenderedSchema();
+    if (typeof amUpdateOverflowFade === 'function') amUpdateOverflowFade();
 
     updateComparePinnedBtn();
 

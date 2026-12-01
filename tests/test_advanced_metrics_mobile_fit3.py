@@ -1,13 +1,24 @@
-"""Fit 3 columns contracts for the Advanced Metrics table on phones.
+"""Mobile table contracts for the Advanced Metrics table on phones.
 
-Approved mock A: on mobile the frozen pane used to eat 272px (# column
-52px + Player 220px), leaving room for exactly one metric column. The
-Fit 3 geometry shrinks Player to 148px, folds the rank into a subline
-under the player name, and pins every metric column to exactly 68px, so
-Player + the first three metrics (148 + 3*68 = 352px) fit inside the
-~372px phone table wrap with no sideways scroll. Desktop geometry is
-untouched: every Fit 3 rule lives inside the max-width:600px block and
-the subline is display:none outside it.
+History: the Fit 3 rework shrank Player to 148px, folded the rank into a
+subline under the player name, and pinned every metric column to 68px so
+Player + three metrics fit the phone wrap. That geometry only worked at
+exactly 3 metrics: at 1-2 metrics fixed layout stretched both visible
+columns, the lone value centered, and YOURS wrapped onto its own line.
+
+The table redesign (Kaedon-approved mock, 2026-11-30) keys the widths to
+the ACTUAL metric-column count, published by the schema JS as --am-pw /
+--am-mw on #amTable plus an am-cols-1 / am-cols-2 / am-cols-many class:
+  1 metric:  Player flexes (JS-sized), metric pinned at 132px, value
+             right-aligned, the bar (with its average tick) back under
+             the value, YOURS riding the player subline.
+  2 metrics: Player flexes, two 76px metric columns.
+  3+:        Player pinned at 148px, metrics at 76px, sideways scroll.
+Column-count changes morph with one synchronized 320ms transition on
+the registered custom properties; the wrap's edge fade only applies
+while the table actually overflows. Desktop geometry is untouched:
+every rule lives inside the max-width:600px block and the subline is
+display:none outside it.
 """
 import re
 
@@ -27,9 +38,9 @@ def _script(html):
     return html[html.index("<script>"):html.index("</script>", html.index("<script>"))]
 
 
-def _fit3_block(css):
-    """The balanced-brace @media block carrying the Fit 3 comment."""
-    marker = css.index("Fit 3 columns")
+def _mobile_table_block(css):
+    """The balanced-brace @media block carrying the redesign comment."""
+    marker = css.index("Table redesign (supersedes the Fit 3 columns")
     start = css.rindex("@media (max-width:600px)", 0, marker)
     depth = 0
     i = css.index("{", start)
@@ -44,52 +55,140 @@ def _fit3_block(css):
         i += 1
 
 
-def test_fit3_player_column_is_148px_on_mobile():
-    block = _fit3_block(_style(_html()))
-    assert ".am-player { width:148px; max-width:148px; }" in block
+def test_player_column_width_comes_from_the_count_keyed_var():
+    block = _mobile_table_block(_style(_html()))
+    # JS sizes --am-pw per mode: flexed at 1-2 metrics, 148px at 3+.
+    assert ".am-player { width:var(--am-pw,148px); max-width:var(--am-pw,148px); }" in block
 
 
-def test_fit3_rank_column_hidden_on_mobile():
-    block = _fit3_block(_style(_html()))
+def test_rank_column_hidden_on_mobile():
+    block = _mobile_table_block(_style(_html()))
     assert ".am-rank, .am-table th.am-rank { display:none !important; }" in block
 
 
-def test_fit3_metric_columns_are_exactly_68px():
-    block = _fit3_block(_style(_html()))
-    assert ".am-barcell { width:68px; min-width:68px; max-width:68px; }" in block
+def test_metric_columns_come_from_the_count_keyed_var():
+    block = _mobile_table_block(_style(_html()))
+    assert ".am-barcell { width:var(--am-mw,76px); min-width:var(--am-mw,76px); max-width:var(--am-mw,76px); }" in block
     # The value wrap (78px on desktop) and the val min-width must release,
-    # or the cell content would overflow the 68px column.
+    # or the cell content would overflow the fixed column.
     assert ".am-val-wrap { width:auto;" in block
     assert ".am-val { min-width:0;" in block
     # Fixed layout is what pins the columns to the declared widths.
-    assert ".am-table { table-layout:fixed; }" in block
-    # Cell padding tightens to ~6px horizontal.
-    assert ".am-table td { padding:9px 6px; }" in block
+    assert ".am-table {" in block
+    assert "table-layout:fixed;" in block
+    # Compact rows: ~8px vertical padding around name + subline.
+    assert ".am-table td { padding:8px 6px; }" in block
 
 
-def test_fit3_geometry_fits_three_metrics_at_rest():
-    # Player 148 + three metrics at 68 = 352, inside the 372px phone wrap.
-    assert 148 + 3 * 68 == 352
-    assert 148 + 3 * 68 <= 372
+def test_js_publishes_widths_keyed_to_actual_metric_count():
+    js = _script(_html())
+    assert "function amLayoutTableColumns()" in js
+    # The count comes from the schema's metric columns, nothing else.
+    assert "c.kind === 'metric'" in js
+    assert "mode = n <= 1 ? '1' : (n === 2 ? '2' : 'many')" in js
+    # Per-mode widths: 132px single metric, 76px multi, Player 148px at 3+.
+    assert "mw = 132" in js
+    assert "mw = 76" in js
+    assert "pw = 148" in js
+    assert "table.style.setProperty('--am-mw'" in js
+    assert "table.style.setProperty('--am-pw'" in js
+    assert "'am-cols-1'" in js and "'am-cols-2'" in js and "'am-cols-many'" in js
+    # Header sync is the choke point: every column change flows through it.
+    assert "amLayoutTableColumns();" in js
 
 
-def test_fit3_headers_wrap_inside_68px():
-    block = _fit3_block(_style(_html()))
+def test_mode_geometry():
+    # 3+ metrics: Player 148 + three metrics at 76, sideways scroll past that.
+    assert 148 + 3 * 76 == 376
+    # Single metric on a 372px wrap: Player takes what the 132px leaves.
+    assert 372 - 132 == 240
+
+
+def test_headers_match_their_columns():
+    block = _mobile_table_block(_style(_html()))
+    # Multi-metric headers center over their centered values.
     assert ".am-table th.am-barcell {" in block
     assert "white-space:normal" in block
     assert "text-align:center" in block
+    # The single-metric header right-aligns over its right-aligned values.
+    assert ".am-table.am-cols-1 th.am-barcell { text-align:right; }" in block
+    # Header row sticks at the top; the Player header is the corner cell
+    # above the sticky body cells of its own column.
+    assert ".am-table thead th { position:sticky; top:0;" in block
+    assert ".am-table thead th.am-player { z-index:4; }" in block
 
 
-def test_fit3_subline_renders_only_on_mobile():
+def test_single_metric_mode_restores_bar_under_right_aligned_value():
+    block = _mobile_table_block(_style(_html()))
+    assert ".am-table.am-cols-1 .am-metric-bar { display:block;" in block
+    assert ".am-table.am-cols-1 .am-metric-cell {" in block
+    assert "flex-direction:column-reverse" in block
+    assert ".am-table.am-cols-1 .am-val { font-size:15px; text-align:right; }" in block
+    # The bar markup still carries the positional-average tick, so the
+    # single-metric bar shows it with no new data plumbing.
+    js = _script(_html())
+    assert "am-bar-avg" in js
+
+
+def test_yours_rides_the_subline_on_mobile():
+    block = _mobile_table_block(_style(_html()))
+    # The player cell no longer wraps, and the name block flexes instead
+    # of taking a full line that pushed the badge underneath.
+    assert ".am-player-inner { flex-wrap:nowrap; }" in block
+    assert ".am-player-main { flex:1 1 auto; min-width:0; }" in block
+    # The desktop sibling badge hides on phones...
+    assert ".am-player-inner > .am-owned-badge { display:none; }" in block
+    # ...because the render JS puts a badge inside the subline itself.
+    js = _script(_html())
+    sub = js[js.index("const playerSub"):js.index("const playerCell")]
+    assert "am-owned-badge" in sub
+    assert "YOURS" in sub
+
+
+def test_subline_renders_only_on_mobile():
     css = _style(_html())
     # Base rule keeps the subline off desktop entirely.
     assert ".am-player-sub { display:none; }" in css
-    block = _fit3_block(css)
+    block = _mobile_table_block(css)
     assert ".am-player-sub {" in block
     assert "display:block" in block
     assert "font-size:11px" in block
     # The desktop right-hand team/pos meta hides on mobile (subline has it).
     assert ".am-player-right { display:none; }" in block
+
+
+def test_fade_mask_only_applies_when_the_table_overflows():
+    css = _style(_html())
+    # The mask is gated behind the JS-toggled overflow class now.
+    assert ".am-table-wrap.am-has-overflow {" in css
+    assert "mask-image:linear-gradient(to right,#000 92%,transparent 100%);" in css
+    # The old unconditional wrap mask is gone.
+    assert ".am-table-wrap {\n          -webkit-mask-image" not in css
+    js = _script(_html())
+    assert "function amUpdateOverflowFade()" in js
+    assert "wrap.scrollWidth > wrap.clientWidth" in js
+    assert "'am-has-overflow'" in js
+
+
+def test_column_count_changes_morph_with_one_synchronized_transition():
+    css = _style(_html())
+    # Registered properties are what make the width transition real.
+    assert "@property --am-mw { syntax:'<length>'; inherits:true; initial-value:76px; }" in css
+    assert "@property --am-pw { syntax:'<length>'; inherits:true; initial-value:148px; }" in css
+    block = _mobile_table_block(css)
+    # One duration, one easing, applied to the table width and both vars.
+    assert "transition:width .32s cubic-bezier(.4,0,.2,1)," in block
+    assert "--am-mw .32s cubic-bezier(.4,0,.2,1)," in block
+    assert "--am-pw .32s cubic-bezier(.4,0,.2,1);" in block
+    # Leaving single-metric mode fades the on-screen bars out first.
+    assert ".am-table.am-bar-out .am-metric-bar { opacity:0; }" in block
+    assert ".am-metric-bar { display:none; transition:opacity .15s ease; }" in block
+    js = _script(_html())
+    assert "'am-bar-out'" in js
+    # Reduced motion: no morph, no bar fade.
+    assert "@media (prefers-reduced-motion: reduce)" in css
+    rm = css[css.index("@media (prefers-reduced-motion: reduce)"):]
+    assert ".am-table { transition:none !important; }" in rm
 
 
 def test_desktop_geometry_is_unchanged():
@@ -117,5 +216,5 @@ def test_static_header_keeps_rank_and_player_columns():
     assert '<th class="am-rank">#</th>' in body
     assert '<th class="am-player">Player</th>' in body
     # Games/Weeks stay hidden on mobile via the same block.
-    block = _fit3_block(_style(_html()))
+    block = _mobile_table_block(_style(_html()))
     assert ".am-games, .am-table th.am-games," in block

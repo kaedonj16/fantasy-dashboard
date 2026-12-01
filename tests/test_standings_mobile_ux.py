@@ -267,8 +267,13 @@ def test_css_mobile_team_column_has_blink_clamp():
 def test_css_no_fixed_layout_on_standings():
     # table-layout:fixed mis-distributes free space when the division/clinch
     # colspan rows are present (Team collapsed to ~13px). It must not come back
-    # as a declaration (the words appear in an explanatory comment).
+    # on the STANDINGS table (the words appear in an explanatory comment).
+    # Scoped to blocks that actually target the standings table: other tables
+    # (e.g. .rnk-table, whose columns are all fixed-count data columns with
+    # no colspan rows) legitimately use fixed layout on mobile.
     for block in _mobile_blocks():
+        if ".standings-table" not in block:
+            continue
         stripped = re.sub(r"/\*.*?\*/", "", block, flags=re.S)
         assert not re.search(r"table-layout\s*:", stripped)
 
