@@ -1,11 +1,47 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
+from contextlib import contextmanager
 from datetime import date, timedelta
 from typing import Optional, Iterable
 
 from dashboard_services.db import get_conn
+
+logger = logging.getLogger(__name__)
+
+# The shared pool sets a 60s statement_timeout per connection
+# (dashboard_services.db, tuned so a wedged WEB query fails fast). This
+# snapshot's previous-value read runs a DISTINCT ON over the full player
+# set against the ever-growing player_value_history table, and in the
+# 2026-12-01 manual daily run it was cancelled by that timeout
+# (record_model_value_snapshot exited 1) even though the values
+# themselves were saved by other paths. Batch work therefore gets a
+# generous timeout, applied with SET LOCAL so it is scoped to the
+# current transaction and can never leak onto a pooled connection's
+# next borrower -- the same pattern as
+# dashboard_services.player_value_history._snapshot_conn and
+# trade_value_model._wls_conn (#3345). Same env knob as the
+# dashboard_services copy, so one setting governs both modules.
+_SNAPSHOT_STATEMENT_TIMEOUT_MS = int(
+    os.getenv("SNAPSHOT_STATEMENT_TIMEOUT_MS", "600000"))
+_SNAPSHOT_BATCH = 250
+
+
+@contextmanager
+def _snapshot_conn():
+    """get_conn() with a batch-appropriate statement_timeout for this
+    transaction (SET LOCAL: applies until commit/rollback, then the
+    pooled connection reverts to the shared 60s default on its own)."""
+    with get_conn() as conn:
+        try:
+            conn.execute(
+                f"SET LOCAL statement_timeout = {_SNAPSHOT_STATEMENT_TIMEOUT_MS}")
+        except Exception:
+            logger.debug("could not set snapshot statement_timeout",
+                         exc_info=True)
+        yield conn
 
 _db_initialized = False
 _latest_snapshot_cache: dict = {}  # source -> (date_str, cached_at_ts)
@@ -266,26 +302,31 @@ def record_model_value_snapshot(
     if not player_list:
         return 0
 
-    # Batch-fetch the most recent previous values for all players in one query
+    # Fetch the most recent previous values in bounded player batches:
+    # the DISTINCT ON is per-player independent, so batching by
+    # player_id returns identical results while keeping each
+    # statement's scan proportional to the batch, not the full roster.
     all_pids = [row["pid"] for row in player_list]
     prev_rows: dict[str, dict] = {}
-    with get_conn() as conn:
-        rows = conn.execute(
-            """
-            SELECT DISTINCT ON (player_id)
-                player_id, value, sf_value,
-                value_8, value_12, value_14,
-                sf_value_8, sf_value_12, sf_value_14
-            FROM player_value_history
-            WHERE source = %s
-              AND player_id = ANY(%s)
-              AND as_of_date < %s
-            ORDER BY player_id, as_of_date DESC
-            """,
-            (source, all_pids, snapshot_date),
-        ).fetchall()
-        for r in rows:
-            prev_rows[r["player_id"]] = {col: (float(r[col]) if r[col] is not None else 0.0) for col in _VALUE_COLS}
+    with _snapshot_conn() as conn:
+        for i in range(0, len(all_pids), _SNAPSHOT_BATCH):
+            pid_batch = all_pids[i:i + _SNAPSHOT_BATCH]
+            rows = conn.execute(
+                """
+                SELECT DISTINCT ON (player_id)
+                    player_id, value, sf_value,
+                    value_8, value_12, value_14,
+                    sf_value_8, sf_value_12, sf_value_14
+                FROM player_value_history
+                WHERE source = %s
+                  AND player_id = ANY(%s)
+                  AND as_of_date < %s
+                ORDER BY player_id, as_of_date DESC
+                """,
+                (source, pid_batch, snapshot_date),
+            ).fetchall()
+            for r in rows:
+                prev_rows[r["player_id"]] = {col: (float(r[col]) if r[col] is not None else 0.0) for col in _VALUE_COLS}
 
     rows_to_insert: list[tuple] = []
     for p in player_list:
@@ -320,33 +361,34 @@ def record_model_value_snapshot(
     if not rows_to_insert:
         return 0
 
-    with get_conn() as conn:
+    with _snapshot_conn() as conn:
         with conn.cursor() as cur:
-            cur.executemany(
-                """
-                INSERT INTO player_value_history
-                    (as_of_date, player_id, name, position, team, value, sf_value,
-                     value_8, value_12, value_14, sf_value_8, sf_value_12, sf_value_14,
-                     source, fc_value, second_value)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                ON CONFLICT(as_of_date, player_id, source)
-                DO UPDATE SET
-                    name = excluded.name,
-                    position = excluded.position,
-                    team = excluded.team,
-                    value = excluded.value,
-                    sf_value = excluded.sf_value,
-                    value_8 = excluded.value_8,
-                    value_12 = excluded.value_12,
-                    value_14 = excluded.value_14,
-                    sf_value_8 = excluded.sf_value_8,
-                    sf_value_12 = excluded.sf_value_12,
-                    sf_value_14 = excluded.sf_value_14,
-                    fc_value = COALESCE(excluded.fc_value, player_value_history.fc_value),
-                    second_value = COALESCE(excluded.second_value, player_value_history.second_value)
-                """,
-                rows_to_insert,
-            )
+            for i in range(0, len(rows_to_insert), _SNAPSHOT_BATCH):
+                cur.executemany(
+                    """
+                    INSERT INTO player_value_history
+                        (as_of_date, player_id, name, position, team, value, sf_value,
+                         value_8, value_12, value_14, sf_value_8, sf_value_12, sf_value_14,
+                         source, fc_value, second_value)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT(as_of_date, player_id, source)
+                    DO UPDATE SET
+                        name = excluded.name,
+                        position = excluded.position,
+                        team = excluded.team,
+                        value = excluded.value,
+                        sf_value = excluded.sf_value,
+                        value_8 = excluded.value_8,
+                        value_12 = excluded.value_12,
+                        value_14 = excluded.value_14,
+                        sf_value_8 = excluded.sf_value_8,
+                        sf_value_12 = excluded.sf_value_12,
+                        sf_value_14 = excluded.sf_value_14,
+                        fc_value = COALESCE(excluded.fc_value, player_value_history.fc_value),
+                        second_value = COALESCE(excluded.second_value, player_value_history.second_value)
+                    """,
+                    rows_to_insert[i:i + _SNAPSHOT_BATCH],
+                )
 
     return len(rows_to_insert)
 
