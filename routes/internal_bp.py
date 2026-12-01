@@ -1509,7 +1509,12 @@ def api_paywall_viewed():
 # ── Analytics v2 page styles (dashboard.css design tokens) ───────────────────
 
 _ANX_CSS = """
-.anx-wrap { max-width: 1060px; margin: 0 auto; padding: var(--space-6) var(--space-4) var(--space-8); }
+/* dashboard.css lays body out as a flex column, so this wrap is a flex
+   item: without width:100% + min-width:0 it sizes to its widest child's
+   min-content (a wide table) and the whole page renders ~650px wide on a
+   phone, clipped by the body's overflow-x guard. Pin it to the viewport. */
+.anx-wrap { width: 100%; min-width: 0; max-width: 1060px; margin: 0 auto; padding: var(--space-6) var(--space-4) var(--space-8); }
+.anx-tabpage, .anx .card, .anx-chart-wrap { min-width: 0; }
 .anx-head h1 { font-size: var(--text-xl); margin: 0 0 4px; letter-spacing: -0.01em; }
 .anx-sub { color: var(--text-muted); font-size: var(--text-sm); margin: 0 0 var(--space-4); }
 .anx-status { margin-bottom: var(--space-4); }
@@ -1553,7 +1558,11 @@ _ANX_CSS = """
 .anx-leg { display: inline-flex; align-items: center; gap: 6px; }
 .anx-swatch { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
 /* Tables */
-.anx-tablewrap { overflow-x: auto; }
+/* Both wrapper classes must scroll internally: .anx-tablewrap (v2 helpers)
+   and .tablewrap (the plain section helpers: breakdown, rank, stat and
+   retention tables). .tablewrap previously had no rule anywhere, so its
+   tables stretched the page on mobile. */
+.anx-tablewrap, .anx .tablewrap { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }
 .anx table { border-collapse: collapse; width: 100%; font-size: var(--text-base); }
 .anx th, .anx td { border: 1px solid var(--border); padding: 7px 10px; text-align: right; }
 .anx th[scope=row], .anx thead th { text-align: left; background: var(--card-soft); }
@@ -1585,6 +1594,20 @@ th[aria-sort="descending"] .anx-sort-arrow::after { content: "\\25BC"; }
   .anx-fstep { grid-template-columns: 1fr; gap: var(--space-1); }
   .anx-flabel { text-align: left; }
   .anx-fconv { margin-left: 0; }
+  /* Compact tables: tighter cells, and long row labels (landing paths,
+     feature event names) wrap instead of forcing a sideways scroll. */
+  .anx th, .anx td { padding: 6px 8px; font-size: var(--text-sm); }
+  .anx th[scope=row] { overflow-wrap: anywhere; }
+  .anx thead th { overflow-wrap: break-word; }
+  /* dashboard.css pins every thead th to white-space:nowrap, which defeats
+     the wrapping above; headers must be allowed to wrap on phones. */
+  .anx thead th { white-space: normal; }
+  /* Heatmap row labels stay whole; that table scrolls sideways by design. */
+  .anx-heat th[scope=row] { overflow-wrap: normal; }
+  .anx-heat td { font-size: var(--text-xs); }
+  .anx-heat td, .anx-heat th { min-width: 42px; }
+  .anx-fbar { font-size: var(--text-base); padding: 8px 10px; }
+  .anx-seg button { padding: 6px 9px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .anx-fbar { transition: none; }
