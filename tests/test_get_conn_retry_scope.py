@@ -149,16 +149,21 @@ def test_acquisition_failure_exhausts_retries(monkeypatch):
 
 
 def test_compute_adp_raises_statement_timeout(monkeypatch):
-    """compute_adp must SET LOCAL statement_timeout before the big upsert so
-    the recompute is not killed by the pooled 60s default."""
+    """compute_adp must SET LOCAL statement_timeout before its upserts so
+    the recompute is not killed by the pooled 60s default, then run one
+    upsert per segment (the Dec 2026 segmentation fix)."""
     import data_building.trade_intel.draft_adp_crawler as crawler
 
     executed = []
 
     class FakeC:
         def execute(self, sql, params=None):
-            executed.append(sql)
+            executed.append((sql, params))
             return self
+
+        def fetchall(self):
+            return [{"draft_type": "startup", "season": 2025,
+                     "seg_is_superflex": False, "seg_num_teams": 12}]
 
         def fetchone(self):
             return {"n": 7}
@@ -170,6 +175,8 @@ def test_compute_adp_raises_statement_timeout(monkeypatch):
     monkeypatch.setattr(crawler, "get_conn", fake_get_conn)
     assert crawler.compute_adp() == 7
 
-    assert executed[0].strip().upper().startswith("SET LOCAL STATEMENT_TIMEOUT")
-    assert "10MIN" in executed[0].upper().replace(" ", "")
-    assert "INSERT INTO draft_adp" in executed[1]
+    assert executed[0][0].strip().upper().startswith("SET LOCAL STATEMENT_TIMEOUT")
+    assert str(crawler._DRAFT_ADP_STATEMENT_TIMEOUT_MS) in executed[0][0]
+    assert "DISTINCT" in executed[1][0] and "draft_adp_drafts" in executed[1][0]
+    assert "INSERT INTO draft_adp" in executed[2][0]
+    assert executed[2][1] == ("startup", 2025, False, 12)
