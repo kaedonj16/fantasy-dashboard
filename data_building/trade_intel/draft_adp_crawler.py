@@ -4,7 +4,8 @@ Draft ADP crawler for the Trade Intelligence Engine.
 For every dynasty (league_type 2) and true-redraft (league_type 0) league in
 trade_intel_leagues, fetches completed drafts from the Sleeper API and stores the
 raw pick data.  After each batch the aggregated ADP table (draft_adp) is
-recomputed via a single SQL upsert so callers always get up-to-date numbers.
+recomputed via per-segment SQL upserts so callers always get up-to-date
+numbers.
 
 Classification (depends on Sleeper league type - a redraft full draft looks like
 a dynasty startup by round count):
@@ -21,6 +22,7 @@ the daily run only re-checks leagues whose stamp is older than RECRAWL_DAYS.
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -549,48 +551,81 @@ def _mark_leagues_crawled(league_ids: list[str]) -> None:
         )
 
 
+# The shared pool sets a 60s statement_timeout per connection
+# (dashboard_services.db, tuned so a wedged WEB query fails fast). The
+# ADP recompute aggregates the whole draft_adp_picks corpus; the batch
+# gets a generous timeout, applied with SET LOCAL so it is scoped to
+# this transaction and can never leak onto a pooled connection's next
+# borrower -- the same pattern as trade_value_model._wls_conn (#3345).
+_DRAFT_ADP_STATEMENT_TIMEOUT_MS = int(
+    os.getenv("DRAFT_ADP_STATEMENT_TIMEOUT_MS", "600000"))
+
+
 def compute_adp() -> int:
     """
     Recompute the draft_adp aggregate table from raw pick data.
 
-    Uses a single SQL upsert so this is safe to call repeatedly.
+    The recompute runs one upsert per segment (draft_type, season,
+    is_superflex, num_teams -- exactly the aggregate's GROUP BY key
+    dimensions) inside a single transaction, so it is safe to call
+    repeatedly and produces rows identical to the old single full-table
+    upsert. Segmentation is the real fix for the recurring production
+    QueryCanceled: the single-statement version was cancelled by the
+    pooled 60s timeout in Oct 2026, and by Dec 2026 the corpus had grown
+    enough to cancel it even under the 10-minute SET LOCAL it carried.
+    Each per-segment statement scans only that segment's picks.
+
     Returns the total number of rows in draft_adp after the update.
     """
     with get_conn() as conn:
-        # The full-table recompute outgrows the pooled 60s statement_timeout
-        # as draft_adp_picks grows (production QueryCanceled 2026-10-10 and
-        # 2026-10-12). SET LOCAL dies with this transaction, so every other
-        # checkout keeps the fail-fast default.
-        conn.execute("SET LOCAL statement_timeout = '10min'")
         conn.execute(
+            f"SET LOCAL statement_timeout = {_DRAFT_ADP_STATEMENT_TIMEOUT_MS}")
+        segments = conn.execute(
             """
-            INSERT INTO draft_adp
-                (player_id, draft_type, season, is_superflex, num_teams,
-                 avg_pick, std_pick, avg_round, sample_size, updated_at)
-            SELECT
-                p.player_id,
-                d.draft_type,
-                d.season,
-                COALESCE(d.is_superflex, FALSE),
-                COALESCE(d.num_teams, 12),
-                ROUND(AVG(p.pick_no)::numeric, 2),
-                ROUND(STDDEV(p.pick_no)::numeric, 2),
-                ROUND(AVG(p.round)::numeric, 2),
-                COUNT(*),
-                NOW()
-            FROM draft_adp_picks p
-            JOIN draft_adp_drafts d ON d.draft_id = p.draft_id
-            GROUP BY p.player_id, d.draft_type, d.season,
-                     COALESCE(d.is_superflex, FALSE), COALESCE(d.num_teams, 12)
-            ON CONFLICT (player_id, draft_type, season, is_superflex, num_teams)
-            DO UPDATE SET
-                avg_pick    = EXCLUDED.avg_pick,
-                std_pick    = EXCLUDED.std_pick,
-                avg_round   = EXCLUDED.avg_round,
-                sample_size = EXCLUDED.sample_size,
-                updated_at  = EXCLUDED.updated_at
+            SELECT DISTINCT
+                draft_type,
+                season,
+                COALESCE(is_superflex, FALSE) AS seg_is_superflex,
+                COALESCE(num_teams, 12) AS seg_num_teams
+            FROM draft_adp_drafts
             """
-        )
+        ).fetchall()
+        for seg in segments:
+            conn.execute(
+                """
+                INSERT INTO draft_adp
+                    (player_id, draft_type, season, is_superflex, num_teams,
+                     avg_pick, std_pick, avg_round, sample_size, updated_at)
+                SELECT
+                    p.player_id,
+                    d.draft_type,
+                    d.season,
+                    COALESCE(d.is_superflex, FALSE),
+                    COALESCE(d.num_teams, 12),
+                    ROUND(AVG(p.pick_no)::numeric, 2),
+                    ROUND(STDDEV(p.pick_no)::numeric, 2),
+                    ROUND(AVG(p.round)::numeric, 2),
+                    COUNT(*),
+                    NOW()
+                FROM draft_adp_picks p
+                JOIN draft_adp_drafts d ON d.draft_id = p.draft_id
+                WHERE d.draft_type IS NOT DISTINCT FROM %s
+                  AND d.season IS NOT DISTINCT FROM %s
+                  AND COALESCE(d.is_superflex, FALSE) = %s
+                  AND COALESCE(d.num_teams, 12) = %s
+                GROUP BY p.player_id, d.draft_type, d.season,
+                         COALESCE(d.is_superflex, FALSE), COALESCE(d.num_teams, 12)
+                ON CONFLICT (player_id, draft_type, season, is_superflex, num_teams)
+                DO UPDATE SET
+                    avg_pick    = EXCLUDED.avg_pick,
+                    std_pick    = EXCLUDED.std_pick,
+                    avg_round   = EXCLUDED.avg_round,
+                    sample_size = EXCLUDED.sample_size,
+                    updated_at  = EXCLUDED.updated_at
+                """,
+                (seg["draft_type"], seg["season"],
+                 seg["seg_is_superflex"], seg["seg_num_teams"]),
+            )
         row = conn.execute("SELECT COUNT(*) AS n FROM draft_adp").fetchone()
         return row["n"] if row else 0
 
