@@ -38,6 +38,13 @@ _EXTRA_STORES = (
     ("dashboard_services.market_intelligence.repository", "_TABLE_CACHE", "market_tables"),
     ("data_building.simulate_playoff_odds", "_SIM_STATE_CACHE", "sim_states"),
     ("data_building.simulate_playoff_odds", "_SIM_FREEZE_CACHE", "sim_freezes"),
+    # Portfolio-actions scan stores (routes/user_pages_bp): _ACTIONS_LATEST
+    # was unbounded and uncounted until the Nov 30 round-2 fix -- full
+    # board payloads per (viewer, season, week), freshness-checked on read
+    # only. _ACTIONS_CACHE is TTL-pruned on write but counted here too so
+    # the snapshot shows the whole scan family.
+    ("routes.user_pages_bp", "_ACTIONS_LATEST", "actions_latest"),
+    ("routes.user_pages_bp", "_ACTIONS_CACHE", "actions_cache"),
 )
 
 

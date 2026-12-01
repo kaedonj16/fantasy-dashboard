@@ -1786,6 +1786,7 @@ def api_portfolio_actions():
                     # the hardcoded-zero deferred payload; a pass that
                     # scanned nothing never replaces it.
                     _ACTIONS_LATEST[_actions_key] = (time.time(), payload)
+                    _prune_actions_latest_locked()
                 if not (payload.get("scan") or {}).get("incomplete"):
                     _now_s = time.time()
                     _ACTIONS_CACHE[_actions_key] = (_now_s, payload)
@@ -2930,6 +2931,30 @@ def _latest_partial_payload(actions_key):
         if ent and time.time() - ent[0] < _ACTIONS_FRAGMENT_TTL:
             return ent[1]
     return None
+
+
+_ACTIONS_LATEST_MAX = 128  # entries; full board payloads per (viewer, season, week)
+
+
+def _prune_actions_latest_locked() -> None:
+    """Drop stale finished-pass payloads and cap _ACTIONS_LATEST.
+
+    Call with _ACTIONS_LOCK held (the store site holds it).
+    _ACTIONS_LATEST is only freshness-checked on read
+    (_latest_partial_payload, 300s), so without a write-side prune every
+    (viewer, season, week) that ever ran an actions scan kept its full
+    board payload resident for the worker's lifetime -- an uncounted,
+    unbounded store in the background-compute family behind the Nov 30
+    OOMs. Prune entries older than the serve window, then cap
+    oldest-first.
+    """
+    now = time.time()
+    for k in [k for k, (ts, _p) in _ACTIONS_LATEST.items()
+              if now - ts >= _ACTIONS_FRAGMENT_TTL]:
+        _ACTIONS_LATEST.pop(k, None)
+    while len(_ACTIONS_LATEST) > _ACTIONS_LATEST_MAX:
+        oldest = min(_ACTIONS_LATEST, key=lambda k: _ACTIONS_LATEST[k][0])
+        _ACTIONS_LATEST.pop(oldest, None)
 
 
 def _reattach_done_states(payload, user_key, season, week):
