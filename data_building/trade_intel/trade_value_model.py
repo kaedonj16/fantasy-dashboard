@@ -12,7 +12,8 @@ Formulation
 
     A[t, i] = +1  if asset i is on side A of trade t
               −1  if asset i is on side B of trade t
-    w_t      = time-decay weight (≤14d=1.0, 15-30d=0.6, 31-60d=0.25, 61+d=0.08)
+    w_t      = time-decay weight (exponential, half-life 21d, floor 0.02;
+               see data_building/trade_intel/_helpers.py::_decay_weight)
     λ        = regularization strength  (LAMBDA_REG)
     prior_i  = model value for player i  /  FantasyCalc value for pick bucket i
 
@@ -29,7 +30,12 @@ Properties
 • External pick table (FantasyCalc / DynastyProcess blend) serves as the
   regularization prior for picks, anchoring the solution when data is thin.
 • Players with no trade data stay at their model prior (λ term dominates).
-• LAMBDA_REG=15 → ~50 trades ≈ 65% market influence.
+• LAMBDA_REG=5 → a player with decayed backing W keeps ~W/(W+5) of the
+  trade-implied deviation at the solve layer (backing 3 ≈ 37%, backing
+  ~12 ≈ 70%). The board-level confidence blend
+  (value_guardrails.blend_wls_value, conf = backing/(backing+6)) is the
+  single explicit confidence mechanism downstream; trade age is priced
+  ONCE, in the decay weights - there is no separate freshness multiplier.
 """
 from __future__ import annotations
 
@@ -48,8 +54,8 @@ from dashboard_services.db import get_conn
 from dashboard_services.picks import load_pick_value_table
 from data_building.trade_intel._helpers import _decay_weight
 from data_building.trade_intel.league_types import LeagueType, calibration_mode
-from data_building.value_guardrails import HEADROOM_CAP_RATIO
-from data_building.value_model_training import _save_state
+from data_building.value_guardrails import HEADROOM_CAP_RATIO, ema_anchor_scale
+from data_building.value_model_training import _load_state, _save_state
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +86,13 @@ def _wls_conn():
                          exc_info=True)
         yield conn
 
-LAMBDA_REG         = 20.0  # regularization strength (higher = stronger pull toward model prior when trade data is thin)
+LAMBDA_REG         = 5.0   # regularization strength (higher = stronger pull toward model prior
+                           # when trade data is thin). Cut 20 -> 5 on 2026-12-01: at λ=20 a
+                           # top RB with decayed backing ~3 kept only ~13% of his trade
+                           # market's deviation at the solve layer, and the freshness
+                           # shrink + board conf blend then discounted the same thinness
+                           # twice more (~4-5% end-to-end). λ=5 keeps ~37% at backing 3;
+                           # the board conf blend is now the sole explicit confidence.
 MAX_VALUE          = 999.9
 MAX_LIFT           = 1.25  # trade market may lift a player up to +25% vs the prior
 MIN_LIFT           = 0.75  # ...and cut down to -25%. Symmetric ±25% band around the
@@ -92,7 +104,8 @@ MIN_LIFT           = 0.75  # ...and cut down to -25%. Symmetric ±25% band aroun
                            # solve as 1QB (no ratio override).
 ANCHOR_BASKET_N    = 5     # anchor the top-N basket MEAN (not a single #1) to MAX_VALUE so
                            # one player's day-to-day WLS solve can't drag the whole board
-TRADES_LOOKBACK_DAYS = 120 # only load trades from the last N days; >60d = weight 0.08
+TRADES_LOOKBACK_DAYS = 120 # only load trades from the last N days; decay is
+                           # exponential (half-life 21d, floor 0.02 at the window edge)
 MIN_REDRAFT_NATIVE_TRADES = int(os.environ.get("MIN_REDRAFT_NATIVE_TRADES", "500"))
 # max fractional day-over-day change in a calibrated value. 0.10 = ±10%/day, so a
 # player mid-re-rating tops out near +95%/week. Raised from ±2%/day on
@@ -109,30 +122,37 @@ MIN_REDRAFT_NATIVE_TRADES = int(os.environ.get("MIN_REDRAFT_NATIVE_TRADES", "500
 DAILY_MOVE_CAP     = float(os.environ.get("VALUE_MOVE_CAP_OVERRIDE", "0.10"))
 
 # ---------------------------------------------------------------------------
-# Thin-segment robustness (2026-10-29)
+# Thin-segment robustness (2026-10-29, retuned 2026-12-01)
 #
 # At the top of the board the native segment (one SF flag x one size bucket)
 # can be extremely thin: on 2026-10-29 Bijan Robinson and Jahmyr Gibbs each
 # had decayed native backing of ~2.9 in the default dynasty/1QB/10-team
 # segment and no native trade newer than 23 days, yet a +0.58% vs +0.19%
-# calibration difference flipped #1 overall on a tied prior. Three guards
-# keep a thin, stale segment from steering the board:
+# calibration difference flipped #1 overall on a tied prior. Two guards
+# keep a thin segment from steering the board:
 #   1. Segment borrowing - thin players (native backing below
 #      THIN_BACKING_THRESHOLD) also draw on adjacent-segment trades at a
 #      discounted decay weight, so a trade that happened in the "wrong"
-#      bucket still counts for something.
-#   2. Freshness shrink - a player's calibration deviation decays toward
-#      their prior as their newest native trade ages.
-#   3. Top flip guard - calibration may not invert two top-50 players whose
+#      bucket still counts for something. Doubly-adjacent trades (opposite
+#      SF flag AND another size bucket - e.g. 12-team SF trades feeding the
+#      1QB 10-team board) count too, at the steepest discount; that segment
+#      is the most common dynasty format and excluding it entirely starved
+#      the solve.
+#   2. Top flip guard - calibration may not invert two top-50 players whose
 #      priors are within FLIP_GUARD_MAX_GAP unless the flip is earned with
 #      real, fresh native backing.
+# The third 2026-10-29 guard, the freshness shrink, was REMOVED on
+# 2026-12-01: it multiplied the solved deviation by trade age even though
+# age is already priced into the decay weights (and into backing itself),
+# so staleness was counted three times end-to-end. Newest-trade age is
+# still tracked - the flip guard's "earned flip" test and the persisted
+# newest_trade_age_days diagnostic both use it - it just no longer scales
+# values.
 # ---------------------------------------------------------------------------
 THIN_BACKING_THRESHOLD = 5.0   # native decayed backing below which a player is "thin"
 BORROW_DISCOUNT_SIZE   = 0.5   # tier A: same SF flag, sizes outside the native bucket
 BORROW_DISCOUNT_SF     = 0.35  # tier B: opposite SF flag, native size bucket
-FRESHNESS_FULL_DAYS    = 21    # newest native trade <= this old: deviation kept whole
-FRESHNESS_FLOOR_DAYS   = 81    # newest native trade >= this old (or none): floor factor
-FRESHNESS_FLOOR        = 0.3   # fraction of the deviation kept at/past the floor age
+BORROW_DISCOUNT_DOUBLE = 0.20  # tier C: opposite SF flag AND another size bucket
 FLIP_GUARD_TOP_N       = 50    # only the top-N players by prior are flip-guarded
 FLIP_GUARD_MAX_GAP     = 0.01  # prior gap (relative to the higher prior) under 1%
 FLIP_GUARD_MIN_BACKING = 10.0  # native backing that can earn a flip
@@ -143,62 +163,23 @@ def _borrow_discount(*, same_sf: bool, same_size: bool) -> float | None:
     """Decay-weight discount for a borrowed (adjacent-segment) trade.
 
     Tier A (same SF flag, different size bucket) keeps BORROW_DISCOUNT_SIZE;
-    tier B (opposite SF flag, same size bucket) keeps BORROW_DISCOUNT_SF.
-    Native trades (same/same) and doubly-adjacent trades (neither) are not
-    borrowed: returns None for those combinations.
+    tier B (opposite SF flag, same size bucket) keeps BORROW_DISCOUNT_SF;
+    tier C (doubly-adjacent: opposite SF flag AND different size bucket)
+    keeps BORROW_DISCOUNT_DOUBLE. Only native trades (same/same) are not
+    borrowed: returns None for that combination.
     """
-    if same_sf and not same_size:
+    if same_sf and same_size:
+        return None
+    if same_sf:
         return BORROW_DISCOUNT_SIZE
-    if not same_sf and same_size:
+    if same_size:
         return BORROW_DISCOUNT_SF
-    return None
+    return BORROW_DISCOUNT_DOUBLE
 
 
 def _terms_touch_thin(terms: list[tuple[int, float]], thin_idx: set[int]) -> bool:
     """True when any term (unknown index) of a trade belongs to a thin player."""
     return any(idx in thin_idx for idx, _sign in terms)
-
-
-def _freshness_factor(age_days: float | None, *, segment_has_trades: bool = True) -> float:
-    """Fraction of a calibration deviation kept, by newest-native-trade age.
-
-    1.0 at <= FRESHNESS_FULL_DAYS, FRESHNESS_FLOOR at >= FRESHNESS_FLOOR_DAYS,
-    linear in between. A player with no dated native trade gets the floor
-    when the segment has trades at all; when the segment is empty the
-    deviation is left alone (there is nothing to shrink toward stale data).
-    """
-    if age_days is None:
-        return FRESHNESS_FLOOR if segment_has_trades else 1.0
-    if age_days <= FRESHNESS_FULL_DAYS:
-        return 1.0
-    if age_days >= FRESHNESS_FLOOR_DAYS:
-        return FRESHNESS_FLOOR
-    span = FRESHNESS_FLOOR_DAYS - FRESHNESS_FULL_DAYS
-    return 1.0 - (age_days - FRESHNESS_FULL_DAYS) / span * (1.0 - FRESHNESS_FLOOR)
-
-
-def _apply_freshness_shrink(
-    cal_players: np.ndarray,
-    prior_players: np.ndarray,
-    newest_age_days: list,
-    *,
-    segment_has_trades: bool,
-) -> np.ndarray:
-    """Shrink calibrated player values toward their priors by trade freshness.
-
-    cal' = prior + (cal - prior) * _freshness_factor(age). Operates on the
-    player slice only; pick buckets are not freshness-shrunk.
-    """
-    out = np.array(cal_players, dtype=float)
-    prior = np.asarray(prior_players, dtype=float)
-    for i in range(len(out)):
-        if prior[i] <= 0:
-            continue
-        age = newest_age_days[i] if i < len(newest_age_days) else None
-        factor = _freshness_factor(age, segment_has_trades=segment_has_trades)
-        if factor < 1.0:
-            out[i] = prior[i] + (out[i] - prior[i]) * factor
-    return out
 
 
 def _apply_flip_guard(
@@ -666,7 +647,7 @@ def _stream_normal_equations(
       thin_idx      - when set, only trades touching one of these unknown
                       indices are folded in (thin-player gating).
       newest_out    - when given, updated in place with the newest accepted
-                      trade's created_at per unknown index (freshness age).
+                      trade's created_at per unknown index (newest-trade age).
     """
     clause = _teams_filter(league_size) if teams_clause is None else teams_clause
     AtWA = np.zeros((N, N))
@@ -786,13 +767,17 @@ def _stream_borrowed_into(
     Tier A: same SF flag as the target segment, league sizes OUTSIDE the
     native bucket, at BORROW_DISCOUNT_SIZE of the decay weight.
     Tier B: opposite SF flag, native size bucket, at BORROW_DISCOUNT_SF.
-    Both tiers are disjoint from each other and from the native segment by
-    construction (the tier-A teams clause is the exact complement of the
-    native one), so no trade is double-counted within a matrix. A borrowed
-    trade is folded in only when it touches a thin player (thin_idx).
-    Streams like the native pass; returns accepted counts per tier.
+    Tier C: opposite SF flag AND sizes outside the native bucket (the
+    doubly-adjacent segment, e.g. 12-team SF for a 1QB 10-team target), at
+    BORROW_DISCOUNT_DOUBLE.
+    All three tiers are disjoint from each other and from the native
+    segment by construction (the borrowed teams clause is the exact
+    complement of the native one, and the SF flag splits each side), so no
+    trade is double-counted within a matrix. A borrowed trade is folded in
+    only when it touches a thin player (thin_idx). Streams like the native
+    pass; returns accepted counts per tier.
     """
-    counts = {"size": 0, "cross_sf": 0}
+    counts = {"size": 0, "cross_sf": 0, "double": 0}
     if not thin_idx:
         return counts
 
@@ -813,6 +798,16 @@ def _stream_borrowed_into(
             weight_scale=sf_scale, thin_idx=thin_idx)
         AtWA += tmp
         counts["cross_sf"] = int(stats_b.get("accepted", 0))
+        del tmp
+
+    double_scale = _borrow_discount(same_sf=False, same_size=False)
+    if double_scale is not None and clause is not None:
+        tmp, _atwb, stats_c = _stream_normal_equations(
+            season, not target_is_sf, league_type, league_size, all_idx, N,
+            season, teams_clause=clause, weight_scale=double_scale,
+            thin_idx=thin_idx)
+        AtWA += tmp
+        counts["double"] = int(stats_c.get("accepted", 0))
         del tmp
 
     return counts
@@ -897,6 +892,10 @@ def _write_calibrated(rows: list[dict], league_size: int = 10) -> int:
                 "ADD COLUMN IF NOT EXISTS calibration_backing NUMERIC, "
                 "ADD COLUMN IF NOT EXISTS calibration_backing_sf NUMERIC"
             )
+            conn.execute(
+                "ALTER TABLE player_values "
+                "ADD COLUMN IF NOT EXISTS calibration_newest_trade_age_days NUMERIC"
+            )
             prev = _prev_values(conn, col_1qb, col_sf, [r["player_id"] for r in batch])
             for r in batch:
                 p1, psf = prev.get(str(r["player_id"]), (None, None))
@@ -910,11 +909,13 @@ def _write_calibrated(rows: list[dict], league_size: int = 10) -> int:
                     extra = (", calibration_weight = %(calibration_weight)s"
                              ", calibration_source = %(calibration_source)s"
                              ", calibration_backing = %(calibration_backing)s"
-                             ", calibration_backing_sf = %(calibration_backing_sf)s")
+                             ", calibration_backing_sf = %(calibration_backing_sf)s"
+                             ", calibration_newest_trade_age_days = %(newest_trade_age_days)s")
                     params["calibration_weight"] = r["calibration_weight"]
                     params["calibration_source"] = r["calibration_source"]
                     params["calibration_backing"] = r.get("calibration_backing", 0.0)
                     params["calibration_backing_sf"] = r.get("calibration_backing_sf", 0.0)
+                    params["newest_trade_age_days"] = r.get("newest_trade_age_days")
                 conn.execute(
                     f"""
                     UPDATE player_values SET
@@ -1009,7 +1010,8 @@ def run_trade_value_model(
     league_type=0 (redraft):  writes redraft_value_{size} / redraft_sf_value_{size}.
     league_size: 8, 10 (default), 12, or 14 - filters trades by league num_teams.
 
-    lambda_reg: regularization strength (default 8 ≈ 30 trades → 65% market influence).
+    lambda_reg: regularization strength (default LAMBDA_REG=5; a player with
+        decayed backing W keeps ~W/(W+λ) of the trade-implied deviation).
 
     SF is derived by the SAME guarded WLS solve as 1QB — banded to
         [min_lift, max_lift] × the external SF prior — with no ratio override.
@@ -1113,7 +1115,7 @@ def run_trade_value_model(
     # only the streaming batch and the current trade add to peak memory.
     # newest_*_map tracks each unknown's newest trade in the stream that fed
     # its matrix (the native segment, or the whole-segment fallback source
-    # when the native segment was empty) for the freshness shrink below.
+    # when the native segment was empty) for the flip guard + age diagnostics below.
     newest_1qb_map: dict[int, datetime] = {}
     AtWA_1qb, AtWb_1qb, stats_1qb = _stream_normal_equations(
         season, src_1qb_is_sf, league_type, league_size, all_idx, N, season,
@@ -1121,7 +1123,7 @@ def run_trade_value_model(
     # Native backing BEFORE any borrowing: it decides who is thin, and it is
     # what the flip guard treats as "earned" backing.
     backing_1qb_native = np.diag(AtWA_1qb)[:n_pl].copy()
-    borrowed_1qb = {"size": 0, "cross_sf": 0}
+    borrowed_1qb = {"size": 0, "cross_sf": 0, "double": 0}
     if has_1qb:
         thin_1qb = {i for i in range(n_pl)
                     if backing_1qb_native[i] < THIN_BACKING_THRESHOLD}
@@ -1132,15 +1134,16 @@ def run_trade_value_model(
                 all_idx=all_idx, N=N, thin_idx=thin_1qb)
             logger.info(
                 "[trade_value_model] 1QB borrowing: %d size-tier + %d SF-tier "
-                "trades folded in for %d thin players",
-                borrowed_1qb["size"], borrowed_1qb["cross_sf"], len(thin_1qb))
+                "+ %d doubly-adjacent trades folded in for %d thin players",
+                borrowed_1qb["size"], borrowed_1qb["cross_sf"],
+                borrowed_1qb["double"], len(thin_1qb))
     gc.collect()
     newest_sf_map: dict[int, datetime] = {}
     AtWA_sf,  AtWb_sf,  stats_sf  = _stream_normal_equations(
         season, src_sf_is_sf, league_type, league_size, all_idx, N, season,
         newest_out=newest_sf_map)
     backing_sf_native = np.diag(AtWA_sf)[:n_pl].copy()
-    borrowed_sf = {"size": 0, "cross_sf": 0}
+    borrowed_sf = {"size": 0, "cross_sf": 0, "double": 0}
     if has_sf:
         thin_sf = {i for i in range(n_pl)
                    if backing_sf_native[i] < THIN_BACKING_THRESHOLD}
@@ -1151,8 +1154,9 @@ def run_trade_value_model(
                 all_idx=all_idx, N=N, thin_idx=thin_sf)
             logger.info(
                 "[trade_value_model] SF borrowing: %d size-tier + %d 1QB-tier "
-                "trades folded in for %d thin players",
-                borrowed_sf["size"], borrowed_sf["cross_sf"], len(thin_sf))
+                "+ %d doubly-adjacent trades folded in for %d thin players",
+                borrowed_sf["size"], borrowed_sf["cross_sf"],
+                borrowed_sf["double"], len(thin_sf))
     gc.collect()
     M_1qb = stats_1qb["accepted"]
     M_sf = stats_sf["accepted"]
@@ -1171,8 +1175,10 @@ def run_trade_value_model(
         "source_sf": source_sf,
         "borrowed_into_1qb_size": borrowed_1qb["size"],
         "borrowed_into_1qb_cross_sf": borrowed_1qb["cross_sf"],
+        "borrowed_into_1qb_double": borrowed_1qb["double"],
         "borrowed_into_sf_size": borrowed_sf["size"],
         "borrowed_into_sf_cross_1qb": borrowed_sf["cross_sf"],
+        "borrowed_into_sf_double": borrowed_sf["double"],
         **{f"{key}_1qb": value for key, value in stats_1qb.items() if key != "accepted"},
         **{f"{key}_sf": value for key, value in stats_sf.items() if key != "accepted"},
     }
@@ -1210,11 +1216,17 @@ def run_trade_value_model(
     v_sf_pos[n_pl:]  = np.clip(v_sf[n_pl:],  0.0, None)
 
     # Normalize by anchoring the top-N basket MEAN to MAX_VALUE (not a single #1
-    # player) and smoothing that basket across runs via EMA, persisted per
-    # (mode, league_size, segment). A single unsmoothed anchor means one
-    # player's day-to-day WLS solve (e.g. a fresh hot trade) divides through
-    # every other player's calibrated value, including players with zero
-    # trade data of their own - this is what caused board-wide value swings.
+    # player). The scale factor (MAX_VALUE / basket mean) is smoothed across
+    # runs with an EMA (alpha 0.3, value_guardrails.ema_anchor_scale),
+    # persisted per (mode, league_size, segment): a single unsmoothed anchor
+    # means one player's day-to-day WLS solve (e.g. a fresh hot trade)
+    # divides through every other player's calibrated value, including
+    # players with zero trade data of their own - the board-wide seesaw the
+    # audit found dragging mid-board players when the top basket rose. The
+    # historical objection to smoothing the anchor (a stale factor after a
+    # board reset over-scales the next clean rebuild) is bounded here by
+    # the per-player daily move clamp in _write_calibrated, and a reset of
+    # the persisted factor (state value 0) restores raw first-run behavior.
     # Top players float above MAX_VALUE proportionally, bounded by the
     # headroom cap (HEADROOM_CAP_RATIO x the basket mean), same as the raw
     # model's basket-anchored scale.
@@ -1240,18 +1252,16 @@ def run_trade_value_model(
             return np.clip(vec, 0.0, None)
         basket = sorted_desc[:k]
         raw_basket = float(basket.mean()) if basket.mean() > 0 else (float(player_vec.max()) or MAX_VALUE)
-        # Anchor to TODAY's top-5 basket mean, fresh each run - do NOT smooth the
-        # anchor. The values being scaled (vec) are today's, so EMA-smoothing the
-        # anchor against a stale prior lags the numerator: when the raw WLS scale
-        # jumps (e.g. the first clean rebuild after a pipeline outage), the lagged
-        # anchor over-scales the whole board and roughly doubles the lower tiers.
-        # The top-5 MEAN already absorbs single-player trade noise - the swing the
-        # EMA was meant to guard against - and downstream calibration is bounded to
-        # a sane band around the model value. This mirrors the main value model,
-        # which dropped basket EMA for the same reason (2026-06-17).
         _save_state(state_key, raw_basket)  # keep state current for inspection/tooling
-        anchor = raw_basket if raw_basket > 0 else MAX_VALUE
-        out = np.clip(vec / anchor * MAX_VALUE, 0.0, None)
+        # EMA on the scale FACTOR (not the basket level): the persisted
+        # factor moves 30% toward today's raw factor each run. No persisted
+        # factor (first run / reset) = today's raw factor, exactly the
+        # pre-EMA behavior.
+        raw_scale = MAX_VALUE / raw_basket if raw_basket > 0 else 1.0
+        scale_key = f"{state_key}_scale_ema"
+        smoothed_scale = ema_anchor_scale(raw_scale, _load_state(scale_key))
+        _save_state(scale_key, smoothed_scale)
+        out = np.clip(vec * smoothed_scale, 0.0, None)
         # Headroom cap: the basket mean is MAX_VALUE after scaling, so no
         # player may float above HEADROOM_CAP_RATIO x MAX_VALUE (the model
         # board's cap, value_guardrails.HEADROOM_CAP_RATIO). Picks are not
@@ -1287,26 +1297,23 @@ def run_trade_value_model(
                 v_sf_norm[:n_pl] = np.minimum(
                     v_sf_norm[:n_pl], HEADROOM_CAP_RATIO * MAX_VALUE)
 
-    # --- Thin-segment guards: freshness shrink, then the top flip guard ---
-    # Each segment shrinks by the age of ITS OWN newest native trade (the
-    # newest_*_map built while that segment's matrix streamed). The shrink
-    # runs before the flip guard and before rows are written, so the daily
-    # move clamp in _write_calibrated/_write_redraft_values still bounds the
-    # final day-over-day step on top of the shrunk value. Players with no
-    # trades anywhere in either segment are untouched in practice: their
-    # solved value already sits at the prior, so shrinking is a no-op.
+    # --- Thin-segment guard: the top flip guard ---
+    # Ages are each segment's OWN newest native trade age (the newest_*_map
+    # built while that segment's matrix streamed). They feed ONLY the flip
+    # guard's earned-flip test and the persisted newest_trade_age_days
+    # diagnostic - since 2026-12-01 they no longer scale values (the old
+    # freshness shrink double-counted age already priced into the decay
+    # weights). The flip guard runs before rows are written, so the daily
+    # move clamp in _write_calibrated/_write_redraft_values still bounds
+    # the final day-over-day step.
+    ages_1qb: list = []
+    ages_sf: list = []
     if n_pl > 0:
         _now_run = datetime.now(tz=timezone.utc)
         ages_1qb = [_newest_age_days(newest_1qb_map, i, _now_run)
                     for i in range(n_pl)]
         ages_sf = [_newest_age_days(newest_sf_map, i, _now_run)
                    for i in range(n_pl)]
-        v_1qb_norm[:n_pl] = _apply_freshness_shrink(
-            v_1qb_norm[:n_pl], prior_1qb[:n_pl], ages_1qb,
-            segment_has_trades=bool(np.any(backing_1qb_native > 0)))
-        v_sf_norm[:n_pl] = _apply_freshness_shrink(
-            v_sf_norm[:n_pl], prior_sf[:n_pl], ages_sf,
-            segment_has_trades=bool(np.any(backing_sf_native > 0)))
         v_1qb_norm[:n_pl] = _apply_flip_guard(
             v_1qb_norm[:n_pl], prior_1qb[:n_pl], backing_1qb_native, ages_1qb)
         v_sf_norm[:n_pl] = _apply_flip_guard(
@@ -1334,6 +1341,11 @@ def run_trade_value_model(
                 "calibration_source":    "trade_wls",
                 "calibration_backing":    round(float(backing_1qb[i]), 4) if i < len(backing_1qb) else 0.0,
                 "calibration_backing_sf": round(float(sf_backing[i]), 4) if i < len(sf_backing) else 0.0,
+                # Diagnostic for the history snapshot: age of this player's
+                # newest native 1QB-segment trade (None = no dated trade).
+                "newest_trade_age_days":  (round(float(ages_1qb[i]), 1)
+                                           if i < len(ages_1qb) and ages_1qb[i] is not None
+                                           else None),
             })
 
     val_key = "redraft_value_1qb" if mode == "redraft" else "calibrated_value_1qb"

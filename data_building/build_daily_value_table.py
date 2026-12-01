@@ -171,6 +171,12 @@ def record_calibrated_history_snapshot() -> int:
     the only redraft history writer, and it must stay after the WLS step -
     the earlier record_model_value_snapshot runs pre-WLS and would snapshot
     the FantasyCalc prior instead of the solved values.
+
+    Also carries the WLS component diagnostics from player_values
+    (calibrated_value_1qb, calibration_backing, and the newest native
+    trade's age) into the matching player_value_history columns, so a
+    served-value slide can later be split into vendor vs calibration
+    moves from history alone.
     """
     from datetime import date
     from dashboard_services.db import get_conn
@@ -243,7 +249,10 @@ def record_calibrated_history_snapshot() -> int:
                     redraft_value_14,
                     redraft_sf_value_8,
                     redraft_sf_value_12,
-                    redraft_sf_value_14
+                    redraft_sf_value_14,
+                    calibrated_value_1qb AS calibrated_value,
+                    calibration_backing,
+                    calibration_newest_trade_age_days AS newest_trade_age_days
                 FROM player_values
                 WHERE COALESCE(calibrated_value_1qb, value_1qb) > 0
                 """
@@ -299,9 +308,10 @@ def record_calibrated_history_snapshot() -> int:
                                  redraft_value, redraft_sf_value,
                                  redraft_value_8, redraft_value_12, redraft_value_14,
                                  redraft_sf_value_8, redraft_sf_value_12, redraft_sf_value_14,
+                                 calibrated_value, calibration_backing, newest_trade_age_days,
                                  source)
                             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                                    %s, %s, %s, %s, %s, %s, %s, %s, 'model')
+                                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'model')
                             ON CONFLICT (as_of_date, player_id, source)
                             DO UPDATE SET
                                 name        = EXCLUDED.name,
@@ -321,6 +331,9 @@ def record_calibrated_history_snapshot() -> int:
                                 redraft_sf_value_8  = COALESCE(EXCLUDED.redraft_sf_value_8, player_value_history.redraft_sf_value_8),
                                 redraft_sf_value_12 = COALESCE(EXCLUDED.redraft_sf_value_12, player_value_history.redraft_sf_value_12),
                                 redraft_sf_value_14 = COALESCE(EXCLUDED.redraft_sf_value_14, player_value_history.redraft_sf_value_14),
+                                calibrated_value    = COALESCE(EXCLUDED.calibrated_value, player_value_history.calibrated_value),
+                                calibration_backing = COALESCE(EXCLUDED.calibration_backing, player_value_history.calibration_backing),
+                                newest_trade_age_days = COALESCE(EXCLUDED.newest_trade_age_days, player_value_history.newest_trade_age_days),
                                 position    = EXCLUDED.position,
                                 team        = EXCLUDED.team
                             """,
@@ -342,6 +355,9 @@ def record_calibrated_history_snapshot() -> int:
                                 _rd(r, "redraft_sf_value_8"),
                                 _rd(r, "redraft_sf_value_12"),
                                 _rd(r, "redraft_sf_value_14"),
+                                _rd(r, "calibrated_value"),
+                                _rd(r, "calibration_backing"),
+                                _rd(r, "newest_trade_age_days"),
                             ),
                         )
                         batch_written += 1

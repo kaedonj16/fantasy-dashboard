@@ -65,6 +65,33 @@ HEADROOM_CAP_RATIO   = 1.22  # board #1 may exceed the anchor basket mean by at 
 QB_TE_SCARCITY_EXPONENT = 1.25  # steepening applied to second-source QB/TE reads (1QB)
 
 
+ANCHOR_EMA_ALPHA = 0.3  # weight on today's raw anchor scale in the EMA below
+
+
+def ema_anchor_scale(raw_scale, prior_scale, *, alpha: float = ANCHOR_EMA_ALPHA) -> float:
+    """Smooth a board's top-5 anchor scale factor across runs (EMA).
+
+    Both boards (model + WLS) rescale so the top-5 basket mean lands on
+    999.9. Recomputing that scale fresh every run means a rising basket
+    (one hot player) mechanically drags every other player's value down
+    that day even when nothing about them changed. Blending the scale
+    FACTOR toward yesterday's persisted factor (alpha on today) damps
+    that board-wide seesaw: a genuine scale shift still fully lands, it
+    just takes a few runs instead of one.
+
+    No prior factor (first run / reset state) returns today's raw scale
+    unchanged - identical to the pre-EMA behavior. A non-positive raw
+    scale is returned as-is so callers keep their existing fallbacks.
+    """
+    raw = float(raw_scale or 0.0)
+    if raw <= 0:
+        return raw
+    prior = float(prior_scale or 0.0)
+    if prior <= 0:
+        return raw
+    return prior + float(alpha) * (raw - prior)
+
+
 def scarcity_curve_correct(value: float,
                            *, exponent: float = QB_TE_SCARCITY_EXPONENT,
                            scale: float = 999.9) -> float:
