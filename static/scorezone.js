@@ -3517,7 +3517,9 @@
   // Compact header: the Director card is gone. The control row carries
   // only the Director label + master toggle and the Settings button;
   // every other header control (view tabs, filters, scope, Director
-  // settings, appearance) lives in the Settings popover.
+  // settings, appearance) lives in the Settings popover. Scope also has
+  // a slim standalone row above the matchup strip; both render from
+  // _scope and stay in sync through _render().
   function _dirControlHtml() {
     return '<div class="rz-ctrl-wrap">'
       + '<div class="rz-ctrl-row">'
@@ -4670,7 +4672,7 @@
       var _gainStr = (_gain >= 0 ? '+' : '') + _gain.toFixed(1);
       _deltaHtml = '<div class="rz-delta-strip"><span class="rz-delta ' + (_gain >= 0 ? 'pos' : 'neg') + '">' + _gainStr + ' this update</span></div>';
     }
-    // Compact header: until expanded, matchups render as one-line score
+    // Compact header: until expanded, matchups render as two-row score
     // strips in the same carousel wrap (tap a strip to expand the full
     // cards; tap the selected full card to collapse back).
     if (!_heroExpanded) {
@@ -4680,15 +4682,25 @@
       };
       var stripItem = function(id, nameA, ptsA, ridA, nameB, ptsB, ridB, ms, selected, leagueName, isViewer) {
         var aLead = ptsA >= ptsB;
+        // Two compact rows (one per team: name flexes, score right) so
+        // team names stay fully readable at phone widths; the one-line
+        // form ellipsized names to a character or two. Status rides the
+        // second row after the score.
         return '<div class="rz-mc-strip' + (selected ? ' selected' : '') + (ms.state === 'live' ? ' is-live' : '') + (isViewer ? ' viewer-matchup' : '') + '" data-heromid="' + id + '"'
           + ' role="button" tabindex="0" aria-pressed="' + (selected ? 'true' : 'false') + '"'
           + ' aria-label="' + _esc(_matchupAria(nameA, ptsA, nameB, ptsB, ms)) + '">'
+          + '<div class="rz-mcs-main">'
+          + '<div class="rz-mcs-row">'
           + (leagueName ? '<span class="rz-mcs-league">' + _esc(leagueName) + '</span>' : '')
           + '<span class="rz-mcs-name">' + _esc(nameA) + '</span>'
           + '<span class="rz-mcs-score' + (aLead ? ' lead' : '') + '" data-score-rid="' + ridA + '">' + _fmt(ptsA) + '</span>'
-          + '<span class="rz-mcs-status">' + stripStatus(ms) + '</span>'
-          + '<span class="rz-mcs-score' + (!aLead ? ' lead' : '') + '" data-score-rid="' + ridB + '">' + _fmt(ptsB) + '</span>'
+          + '</div>'
+          + '<div class="rz-mcs-row">'
           + '<span class="rz-mcs-name">' + _esc(nameB) + '</span>'
+          + '<span class="rz-mcs-score' + (!aLead ? ' lead' : '') + '" data-score-rid="' + ridB + '">' + _fmt(ptsB) + '</span>'
+          + '<span class="rz-mcs-status">' + stripStatus(ms) + '</span>'
+          + '</div>'
+          + '</div>'
           + '<span class="rz-mcs-chev">' + _DIR_ICONS.chev + '</span>'
           + '</div>';
       };
@@ -6322,11 +6334,11 @@
     _updateHeroArrows();
   }
 
-  function _renderScopeToggle() {
+  function _renderScopeToggle(row) {
     var canUser = _isDemo || (_state.viewer_roster_ids && _state.viewer_roster_ids.length) || window._isSignedIn;
     if (!canUser) return '';
     return (
-      '<div class="rz-scope-toggle">'
+      '<div class="rz-scope-toggle' + (row ? ' rz-scope-toggle-row' : '') + '">'
       + '<button class="rz-scope-btn' + (_scope === 'league' ? ' active' : '') + '" data-scope="league">This League</button>'
       + '<button class="rz-scope-btn' + (_scope === 'user'   ? ' active' : '') + '" data-scope="user">My Leagues</button>'
       + '</div>'
@@ -6721,6 +6733,7 @@
       + '<div class="rz-header-right">' + exitBtn + demoLink + staleChip + sbChip + liveChip + '</div>'
       + '</div>'
       + '<div class="rz-content">'
+      + _renderScopeToggle(true)
       + summary
       + _dirControlHtml()
       + _onDeckHtml()
