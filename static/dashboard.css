@@ -41349,6 +41349,47 @@ button:disabled {
         display: none;
     }
 
+    /* Table redesign: with Games/Sched gone the surviving data columns
+       pin to fixed widths (headers carry the same classes, so header
+       and column stay matched) and the name column takes exactly the
+       space left over, instead of the value columns drifting apart
+       across a stretched auto layout. Fixed layout is what makes the
+       pins real: in auto layout a long name's min-content holds the
+       name column open and squeezes the values below their widths. */
+    .rnk-table {
+        table-layout: fixed;
+    }
+
+    .rnk-table .rnk-val {
+        width: 76px;
+        min-width: 76px;
+    }
+
+    .rnk-table .rnk-age {
+        width: 56px;
+        min-width: 56px;
+    }
+
+    /* Badges ride the name line: the old flex-wrap let the pos badge /
+       team / role drop under the name on narrow screens and stretch
+       the row. The name truncates instead; chips never shrink. */
+    .rnk-table td.rnk-name-cell {
+        flex-wrap: nowrap;
+    }
+
+    .rnk-player-link {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .rnk-pos-badge,
+    .rnk-team {
+        flex-shrink: 0;
+        white-space: nowrap;
+    }
+
     .rnk-table-wrap {
         max-height: none;
         overflow: visible;

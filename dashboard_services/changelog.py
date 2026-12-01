@@ -6,6 +6,12 @@ Each entry represents a user-facing change.
 CHANGELOG = [
     {
         "date": "2026-11-30",
+        "tag": "update",
+        "text": "Tables on phones are cleaner: in Advanced Metrics the player column and metric columns now size to how many metrics you picked, with the bar back under a single metric, and rankings boards keep their numbers in fixed columns with badges on the name line.",
+        "link": "/advanced-metrics"
+    },
+    {
+        "date": "2026-11-30",
         "tag": "fix",
         "text": "ScoreZone Director no longer parks on a finished game while one of your players is still playing: it stays with live starter games first, turns to your bench only when no starter game is live, and its switch now answers every tap.",
         "link": "/scorezone"
