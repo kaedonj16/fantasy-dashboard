@@ -3740,14 +3740,26 @@ def render_matchup_slide(
             # tap on the stats opens the sheet with the box score. The
             # "Stats unavailable" marker and team-less rows stay inert.
             gs_attrs = ""
+            gs_btn = ""
             if stats_val and not unavailable and team:
                 gs_attrs = (
                     f" data-gs-team='{html.escape(str(team))}'"
                     " role='button' tabindex='0'"
                 )
+                # Mobile tap-target shrink: on phones the full-width row
+                # is inert scroll surface and only this explicit button
+                # opens the game sheet (the client handler gates stat-row
+                # clicks to it at <=640px). Hidden on desktop, where the
+                # whole row stays tappable. It carries no data-gs-team of
+                # its own: the handler resolves the team from the row.
+                gs_btn = (
+                    "<button type='button' class='mb-gs-btn' "
+                    "aria-label='Open game sheet'>"
+                    "<span aria-hidden='true'>&#8250;</span></button>"
+                )
             return (
                 f"<div class='mb-stat-row {span_cls} {side_cls}'{gs_attrs}>"
-                f"{inner}</div>"
+                f"{inner}{gs_btn}</div>"
             )
 
         left_stat_row = _stat_row(_left_stats, "mb-fld-span-l", team=left_nfl)

@@ -54672,6 +54672,9 @@ a, button, [role="button"], [role="tab"], summary, label,
 .mb-stat-row[data-gs-team] { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .mb-stat-row[data-gs-team]:active { opacity: .65; }
 .mb-stat-row[data-gs-team]:focus-visible { outline: 2px solid var(--accent, #122d4b); outline-offset: 2px; border-radius: 6px; }
+/* The stat row's explicit game-sheet button: phones only. On desktop the
+   whole stat row is the tap target, so the button stays hidden there. */
+.mb-gs-btn { display: none; }
 .mb-row:has(> .mb-fld:not(:empty)) .mb-stat-row { margin-top: -2px; }
 .mb-stat-row .mb-stat {
     display: block;
@@ -54786,6 +54789,19 @@ a, button, [role="button"], [role="tab"], summary, label,
 @media (max-width: 640px) {
     .mb-cell { padding: 7px 8px; }
     .mb-a { font-size: 15px; }
+    /* Phone tap targets on the matchup board: a scroll should be able to
+       start anywhere. The stat row becomes inert scroll surface (the
+       client handler only honours its .mb-gs-btn at this width), laid
+       out as a flex row so the button sits at the centre-rail edge of
+       the line, and the drive bar loses the invisible ::after strip
+       that grew its hit area 6px above and below the track. */
+    .mb-stat-row[data-gs-team] { display: flex; align-items: center; gap: 6px; cursor: default; }
+    .mb-stat-row[data-gs-team] .mb-stat { flex: 1 1 auto; min-width: 0; }
+    .mb-stat-row.mb-cell-r[data-gs-team] { flex-direction: row-reverse; }
+    .mb-gs-btn { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; min-width: 44px; min-height: 26px; padding: 0 6px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card-soft); color: var(--accent); font-size: 16px; font-weight: 800; line-height: 1; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+    .mb-gs-btn:active { opacity: .65; }
+    .mb-gs-btn:focus-visible { outline: 2px solid var(--accent, #122d4b); outline-offset: 2px; }
+    .mb-fld-link::after { inset: 0; }
     /* Keep the desktop chip width: at 30px the FLEX label (~28px of
        glyphs) had under 1px per side even centred. The centre column
        is 44px at every width, so 34px fits the same way it does on

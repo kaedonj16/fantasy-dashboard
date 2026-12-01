@@ -515,10 +515,31 @@ def _heavy_kick_acquire():
     return "slot"
 
 
+def _release_heavy_slot() -> None:
+    """Release one aggregate slot, tolerating a foreign or stale release.
+
+    _BG_HEAVY_SEM is a BoundedSemaphore shared by every heavy mechanism
+    in the process, so one mismatched release (a worker body ending after
+    its slot was already returned, a thread outliving the test that
+    swapped the semaphore) raises ValueError. When that raise lands
+    inside a worker body's finally it aborts the rest of the cleanup --
+    the mechanism's dedupe / in-flight mark is never discarded and that
+    key can never be kicked again for the life of the process, which is
+    how one bad release used to starve every later background scan in
+    the process (the 43-failure CI run on PR #3334). A release must
+    therefore never raise: an over-release attempt means the slot is
+    already back, which is the state the caller wanted anyway.
+    """
+    try:
+        _BG_HEAVY_SEM.release()
+    except ValueError:
+        logger.debug("heavy slot release ignored (already full)", exc_info=True)
+
+
 def _heavy_kick_release(token) -> None:
     """Undo a _heavy_kick_acquire when the kicked thread never starts."""
     if token == "slot":
-        _BG_HEAVY_SEM.release()
+        _release_heavy_slot()
 
 
 def _heavy_job_start(token) -> int:
@@ -536,7 +557,7 @@ def _heavy_job_end(token, prev: int) -> None:
     finally, alongside the per-mechanism semaphore release."""
     _BG_HEAVY_LOCAL.depth = prev
     if token == "slot":
-        _BG_HEAVY_SEM.release()
+        _release_heavy_slot()
 
 
 def _bg_heavy_target(fn, *args) -> None:

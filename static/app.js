@@ -67,6 +67,67 @@ function escapeHtml(s) {
   });
 })();
 
+// ── Scroll-intent tap guard ─────────────────────────────────────────────────
+// Dense mobile pages (the matchup board above all) are mostly tappable
+// rows, so a finger put down to scroll often lands on a player name, a
+// stat row or a drive bar. A real browser cancels the click when the
+// gesture moves, but short flicks and lifted-mid-scroll taps still fire
+// one, opening a modal the user never asked for. This guard remembers a
+// touch that travelled past the slop distance and swallows the single
+// click that gesture produces, in the capture phase, before any page
+// handler (player modal, game sheet, carousel) can act on it. Genuine
+// taps never move past the slop, so they are untouched; mouse and
+// keyboard clicks carry no touch and are never suppressed.
+// Defined before the @public-js:core-end marker so every bundle and
+// every page gets it. Guarded so a double include registers it once.
+(function installScrollTapGuard() {
+  if (window.__brScrollTapGuardInstalled) return;
+  window.__brScrollTapGuardInstalled = true;
+  var SLOP_PX = 10;
+  var SUPPRESS_MS = 500;
+  var startX = 0;
+  var startY = 0;
+  var tracking = false;
+  var moved = false;
+  var suppressUntil = 0;
+  document.addEventListener('touchstart', function (e) {
+    if (!e.touches || e.touches.length !== 1) {
+      tracking = false;
+      moved = false;
+      return;
+    }
+    tracking = true;
+    moved = false;
+    startX = e.touches[0].clientX;
+    startY = e.touches[0].clientY;
+  }, { passive: true });
+  document.addEventListener('touchmove', function (e) {
+    if (!tracking || !e.touches || !e.touches.length) return;
+    var t = e.touches[0];
+    if (Math.abs(t.clientX - startX) > SLOP_PX
+        || Math.abs(t.clientY - startY) > SLOP_PX) {
+      moved = true;
+    }
+  }, { passive: true });
+  document.addEventListener('touchend', function () {
+    if (tracking && moved) suppressUntil = Date.now() + SUPPRESS_MS;
+    tracking = false;
+    moved = false;
+  }, { passive: true });
+  document.addEventListener('touchcancel', function () {
+    tracking = false;
+    moved = false;
+  }, { passive: true });
+  document.addEventListener('click', function (e) {
+    if (!suppressUntil || Date.now() > suppressUntil) return;
+    suppressUntil = 0;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+  }, true);
+  window.__brScrollTapGuard = { slopPx: SLOP_PX, suppressMs: SUPPRESS_MS };
+})();
+
 // ── Guest league view recorder ──────────────────────────────────────────────
 // When a guest (not signed in) views a league dashboard, remember which league
 // it was in localStorage. If they later sign in with zero saved leagues, the
@@ -37877,6 +37938,18 @@ window.__brSzLiveCache = (function () {
   document.addEventListener('click', function (e) {
     var link = e.target && e.target.closest ? e.target.closest('.mb-fld-link, .mb-stat-row[data-gs-team]') : null;
     if (!link) return;
+    // Mobile: the stat row is no longer a full-width tap target. It spans
+    // the player's whole cell, so any scroll that starts on a box score
+    // opened the sheet. On phones only the row's explicit game-sheet
+    // button (.mb-gs-btn, rendered by render_matchup_slide) opens it;
+    // taps elsewhere on the row fall through and do nothing. Desktop
+    // keeps the full-row tap.
+    if (link.classList && link.classList.contains('mb-stat-row')
+        && window.matchMedia
+        && window.matchMedia('(max-width: 640px)').matches
+        && !(e.target && e.target.closest && e.target.closest('.mb-gs-btn'))) {
+      return;
+    }
     e.stopPropagation();
     e.preventDefault();
     openSheetForTeam(link.getAttribute('data-gs-team'));

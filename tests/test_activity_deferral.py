@@ -196,6 +196,15 @@ def test_activity_route_pending_ctx_shows_loading_skeleton(monkeypatch):
             response = client.get("/sleeper/2026/L1/activity")
     finally:
         appmod.DASHBOARD_CACHE.pop(key, None)
+        # The fake thread never runs the kicked build, so the aggregate
+        # heavy slot and the building mark it took would leak for the
+        # rest of this process and starve every later background kick
+        # in the shard. Return both, exactly as the worker body's
+        # finally would have.
+        if _FakeThread.started:
+            with appmod._ACTIVITY_BUILDING_LOCK:
+                appmod._ACTIVITY_BUILDING.discard("sleeper:2026:L1")
+            appmod._heavy_kick_release("slot")
 
     body = response.get_data(as_text=True)
     # Explicit loading state + a background build was kicked off -- the
