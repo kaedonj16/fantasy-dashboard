@@ -1,11 +1,16 @@
-"""Dashboard hero "Your record" card: division record + place in division.
+"""Dashboard hero "Your record" card: division record + standing line.
 
 The hero used to show a plain Wins-Losses record and a global Wins/PF rank,
 while the standings rail on the same page shows "2-1 (2-0)" and groups
 teams by division. The hero now shows the division record too, and the
-rank under it is the viewer's place inside his own division.
+line under it shows BOTH the viewer's place inside his own division and
+his playoff seed, e.g. "2nd in East • 3rd seed". Flat leagues keep the
+plain record and a single overall ordinal.
 """
-from dashboard_services.pages.dashboard_page import hero_record_and_rank
+from dashboard_services.pages.dashboard_page import (
+    hero_record_and_rank,
+    hero_record_and_standing,
+)
 
 
 _ROWS = [
@@ -82,6 +87,108 @@ def test_hero_single_division_stays_flat():
     )
     assert record == "9-3"
     assert rank == 2
+
+
+_DIV_NAMES = {1: "East", 2: "West"}
+
+
+def test_hero_standing_shows_division_place_and_seed():
+    # The original bug case: Bravo is 2nd in his division but only the
+    # 3rd seed (both division winners seed ahead of wild cards). The
+    # standing line must show both numbers, labeled.
+    record, standing = hero_record_and_standing(
+        _ROWS, "Bravo", owner_to_rid=_OWNER_TO_RID,
+        by_rid=_BY_RID, div_records=_DIV_RECORDS, div_names=_DIV_NAMES,
+    )
+    assert record == "9-3 (2-2)"
+    assert standing == "2nd in East • 3rd seed"
+
+
+def test_hero_standing_division_leader_shows_both():
+    # Charlie leads the West at 8-4 but seeds 2nd behind 10-2 Alpha:
+    # both parts show, with different numbers.
+    record, standing = hero_record_and_standing(
+        _ROWS, "Charlie", owner_to_rid=_OWNER_TO_RID,
+        by_rid=_BY_RID, div_records=_DIV_RECORDS, div_names=_DIV_NAMES,
+    )
+    assert record == "8-4 (3-1)"
+    assert standing == "1st in West • 2nd seed"
+    # Alpha leads the East AND is the top seed: both parts still show
+    # for consistency, even though the numbers match.
+    record, standing = hero_record_and_standing(
+        _ROWS, "Alpha", owner_to_rid=_OWNER_TO_RID,
+        by_rid=_BY_RID, div_records=_DIV_RECORDS, div_names=_DIV_NAMES,
+    )
+    assert record == "10-2 (4-0)"
+    assert standing == "1st in East • 1st seed"
+
+
+def test_hero_standing_without_division_name_falls_back():
+    # No name map at all: generic "division" label, seed still shown.
+    _record, standing = hero_record_and_standing(
+        _ROWS, "Bravo", owner_to_rid=_OWNER_TO_RID,
+        by_rid=_BY_RID, div_records=_DIV_RECORDS,
+    )
+    assert standing == "2nd in division • 3rd seed"
+    # Name map present but missing the viewer's division: same fallback.
+    _record, standing = hero_record_and_standing(
+        _ROWS, "Bravo", owner_to_rid=_OWNER_TO_RID,
+        by_rid=_BY_RID, div_records=_DIV_RECORDS, div_names={2: "West"},
+    )
+    assert standing == "2nd in division • 3rd seed"
+    # String keys (as some providers hand back) still resolve.
+    _record, standing = hero_record_and_standing(
+        _ROWS, "Bravo", owner_to_rid=_OWNER_TO_RID,
+        by_rid=_BY_RID, div_records=_DIV_RECORDS,
+        div_names={"1": "East", "2": "West"},
+    )
+    assert standing == "2nd in East • 3rd seed"
+
+
+def test_hero_standing_flat_league_unchanged():
+    record, standing = hero_record_and_standing(
+        _ROWS, "Bravo", owner_to_rid=_OWNER_TO_RID, div_names=_DIV_NAMES,
+    )
+    assert record == "9-3"
+    assert standing == "2nd"
+
+
+def test_hero_standing_single_division_stays_flat():
+    by_rid = {1: 1, 2: 1, 3: 1, 4: 1}
+    record, standing = hero_record_and_standing(
+        _ROWS, "Bravo", owner_to_rid=_OWNER_TO_RID,
+        by_rid=by_rid, div_records=_DIV_RECORDS, div_names={1: "Only"},
+    )
+    assert record == "9-3"
+    assert standing == "2nd"
+
+
+def test_hero_standing_missing_division_mapping_falls_back_to_seed():
+    # Division records exist but no roster-to-division mapping: the
+    # helper cannot place the viewer in a division, so the line is the
+    # plain overall seed, as before divisions were wired in.
+    record, standing = hero_record_and_standing(
+        _ROWS, "Bravo", owner_to_rid=_OWNER_TO_RID,
+        div_records=_DIV_RECORDS, div_names=_DIV_NAMES,
+    )
+    assert record == "9-3"
+    assert standing == "2nd"
+    # A viewer with no division while others have one also stays flat.
+    by_rid = {1: 1, 3: 2, 4: 2}
+    record, standing = hero_record_and_standing(
+        _ROWS, "Bravo", owner_to_rid=_OWNER_TO_RID,
+        by_rid=by_rid, div_records=_DIV_RECORDS, div_names=_DIV_NAMES,
+    )
+    assert record == "9-3"
+    assert standing == "2nd"
+
+
+def test_hero_standing_missing_viewer():
+    assert hero_record_and_standing(
+        _ROWS, "Nobody", owner_to_rid=_OWNER_TO_RID,
+        by_rid=_BY_RID, div_records=_DIV_RECORDS, div_names=_DIV_NAMES,
+    ) is None
+    assert hero_record_and_standing([], "Alpha") is None
 
 
 def test_hero_ties_and_missing_viewer():

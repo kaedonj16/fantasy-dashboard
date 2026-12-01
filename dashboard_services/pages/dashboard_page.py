@@ -6,21 +6,19 @@ live in app.py are lazy-imported inside the builder (request time).
 from __future__ import annotations
 
 
-def hero_record_and_rank(team_rows, viewer_owner, owner_to_rid=None,
+def _hero_record_details(team_rows, viewer_owner, owner_to_rid=None,
                          by_rid=None, div_records=None):
-    """``(record, rank)`` for the dashboard hero's "Your record" card.
+    """Shared math for the dashboard hero's "Your record" card.
 
-    The record respects divisions the same way the standings tables do:
-    in a league with 2+ divisions it reads ``"8-2 (5-0)"`` (overall, then
-    vs division opponents). The rank is the viewer's place *inside his own
-    division*, ordered the way the standings table orders a division:
-    overall wins, then division win%, then PF, then PA. So 2nd in his
-    division reads "2nd" even when his playoff seed is lower. Flat
-    leagues get the plain record and the overall standings seed from
-    ``assign_playoff_seeds`` (wins, division win%, PF, PA).
+    Returns a dict with ``record`` (overall record, plus the division
+    record in parens in a league with 2+ divisions, e.g. ``"8-2 (5-0)"``),
+    ``seed`` (playoff seed from ``assign_playoff_seeds``: division winners
+    ahead of wild cards, then wins, division win%, PF, PA), ``div_place``
+    (the viewer's place inside his own division in the standings table's
+    within-division order, or ``None`` when divisions do not apply),
+    ``div_id`` and ``use_div``. Returns ``None`` when the viewer has no row.
 
     ``team_rows`` are mappings with owner/Wins/Losses/Ties/PF/PA keys.
-    Returns ``None`` when the viewer has no row.
     """
     from utils.standings_divisions import (
         assign_playoff_seeds,
@@ -74,21 +72,6 @@ def hero_record_and_rank(team_rows, viewer_owner, owner_to_rid=None,
             int(_num(_row, "Ties")), _div_record_for(_row.get("owner")),
         )
         _viewer_div = _div_for(_row.get("owner"))
-        if _use_div and _viewer_div:
-            # Place inside the viewer's own division, in the standings
-            # table's within-division order.
-            _group = [r for r in rows if _div_for(r.get("owner")) == _viewer_div]
-            _group.sort(key=lambda r: (
-                -_num(r, "Wins"),
-                -division_win_pct(_div_record_for(r.get("owner"))),
-                -_num(r, "PF"),
-                _num(r, "PA"),
-            ))
-            _rank = next(
-                i + 1 for i, r in enumerate(_group)
-                if str(r.get("owner")) == str(viewer_owner)
-            )
-            return _record, int(_rank)
         _seed_teams = [
             {"wins": _num(r, "Wins"), "ties": _num(r, "Ties"),
              "pf": _num(r, "PF"), "pa": _num(r, "PA"),
@@ -101,8 +84,94 @@ def hero_record_and_rank(team_rows, viewer_owner, owner_to_rid=None,
             i for i, r in enumerate(rows)
             if str(r.get("owner")) == str(viewer_owner)
         )
-        return _record, int(_seeds[_idx])
+        _seed = int(_seeds[_idx])
+        _div_place = None
+        if _use_div and _viewer_div:
+            # Place inside the viewer's own division, in the standings
+            # table's within-division order.
+            _group = [r for r in rows if _div_for(r.get("owner")) == _viewer_div]
+            _group.sort(key=lambda r: (
+                -_num(r, "Wins"),
+                -division_win_pct(_div_record_for(r.get("owner"))),
+                -_num(r, "PF"),
+                _num(r, "PA"),
+            ))
+            _div_place = next(
+                i + 1 for i, r in enumerate(_group)
+                if str(r.get("owner")) == str(viewer_owner)
+            )
+        return {
+            "record": _record,
+            "seed": _seed,
+            "div_place": (int(_div_place) if _div_place is not None else None),
+            "div_id": int(_viewer_div or 0),
+            "use_div": bool(_use_div and _viewer_div),
+        }
     return None
+
+
+def hero_record_and_rank(team_rows, viewer_owner, owner_to_rid=None,
+                         by_rid=None, div_records=None):
+    """``(record, rank)`` for the dashboard hero's "Your record" card.
+
+    The record respects divisions the same way the standings tables do:
+    in a league with 2+ divisions it reads ``"8-2 (5-0)"`` (overall, then
+    vs division opponents). The rank is the viewer's place *inside his own
+    division*, ordered the way the standings table orders a division:
+    overall wins, then division win%, then PF, then PA. So 2nd in his
+    division reads "2nd" even when his playoff seed is lower. Flat
+    leagues get the plain record and the overall standings seed from
+    ``assign_playoff_seeds`` (wins, division win%, PF, PA).
+
+    ``team_rows`` are mappings with owner/Wins/Losses/Ties/PF/PA keys.
+    Returns ``None`` when the viewer has no row.
+    """
+    _details = _hero_record_details(
+        team_rows, viewer_owner, owner_to_rid=owner_to_rid,
+        by_rid=by_rid, div_records=div_records,
+    )
+    if not _details:
+        return None
+    _rank = _details["div_place"] if _details["use_div"] else _details["seed"]
+    return _details["record"], int(_rank)
+
+
+def hero_record_and_standing(team_rows, viewer_owner, owner_to_rid=None,
+                             by_rid=None, div_records=None, div_names=None):
+    """``(record, standing)`` for the dashboard hero's "Your record" card.
+
+    ``standing`` is the line shown under the record. In a league with 2+
+    divisions it shows BOTH races: the viewer's place inside his own
+    division and his playoff seed, e.g. ``"2nd in East • 3rd seed"``.
+    The division label is ``div_names[div_id]`` when a real name is
+    available, otherwise the line falls back to ``"2nd in division •
+    3rd seed"``. Both parts show even when they are the same number
+    (a division leader who is also the top seed reads ``"1st in East •
+    1st seed"``). Flat leagues get just the overall ordinal, e.g.
+    ``"2nd"``, exactly as the hero showed before.
+
+    Returns ``None`` when the viewer has no row.
+    """
+    from utils.format import ordinal as _ordinal
+
+    _details = _hero_record_details(
+        team_rows, viewer_owner, owner_to_rid=owner_to_rid,
+        by_rid=by_rid, div_records=div_records,
+    )
+    if not _details:
+        return None
+    if not _details["use_div"]:
+        return _details["record"], _ordinal(_details["seed"])
+    _div_id = _details["div_id"]
+    _label = None
+    for _key in (_div_id, str(_div_id)):
+        _candidate = (div_names or {}).get(_key)
+        if isinstance(_candidate, str) and _candidate.strip():
+            _label = _candidate.strip()
+            break
+    _place = f"{_ordinal(_details['div_place'])} in {_label or 'division'}"
+    _standing = f"{_place} • {_ordinal(_details['seed'])} seed"
+    return _details["record"], _standing
 
 
 def build_dashboard_body(ctx: dict, defer_injury: bool = False) -> str:
@@ -336,24 +405,26 @@ def build_dashboard_body(ctx: dict, defer_injury: bool = False) -> str:
         _vmask = (_hs["owner"].astype(str) == _vname) if _vname else None
         if _vname and _vmask is not None and bool(_vmask.any()):
             _vrow = _hs[_vmask].iloc[0]
-            # Record + rank respect divisions, matching the standings rail:
-            # "8-2 (5-0)", and the rank is his place in his own division.
-            # Fall back to the plain record / overall rank if the mapping
-            # needed for the division math is unavailable.
-            _hero_rs = hero_record_and_rank(
+            # Record + standing respect divisions, matching the standings
+            # rail: "8-2 (5-0)", and the line under it shows both his place
+            # in his own division and his playoff seed ("2nd in East •
+            # 3rd seed"). Fall back to the plain record / overall rank if
+            # the mapping needed for the division math is unavailable.
+            _hero_rs = hero_record_and_standing(
                 _hs.to_dict("records"), _vname,
                 owner_to_rid=_owner_to_rid,
                 by_rid=(_div_info or {}).get("by_rid") or {},
                 div_records=_div_records,
+                div_names=(_div_info or {}).get("names") or {},
             )
             if _hero_rs:
-                _rec, _rank = _hero_rs
+                _rec, _standing = _hero_rs
             else:
                 _rec = f"{int(_vrow['Wins'])}-{int(_vrow['Losses'])}"
                 if int(_vrow.get("Ties", 0) or 0):
                     _rec += f"-{int(_vrow['Ties'])}"
-                _rank = int(_vrow['Rank'])
-            _hero_cards.append(("Your record", _rec, _dash_ord(_rank)))
+                _standing = _dash_ord(int(_vrow['Rank']))
+            _hero_cards.append(("Your record", _rec, _standing))
             _pf = _hs.sort_values("PF", ascending=False).reset_index(drop=True)
             _pf_rank = int(_pf.index[_pf["owner"].astype(str) == _vname][0]) + 1
             _hero_cards.append(("Points for", f"{float(_vrow['PF']):.0f}", _dash_ord(_pf_rank)))

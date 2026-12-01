@@ -5,6 +5,12 @@ Each entry represents a user-facing change.
 
 CHANGELOG = [
     {
+        "date": "2026-12-01",
+        "tag": "update",
+        "text": "The line under your record on the league dashboard now shows both your place in your division and your playoff seed in division leagues, so you can follow both races at a glance.",
+        "link": "/dashboard"
+    },
+    {
         "date": "2026-11-30",
         "tag": "fix",
         "text": "ScoreZone polish: matchup names in the score strip are fully readable, This League / My Leagues is back as a compact row above the matchups, and the selected Alerts button in Settings shows properly again.",
