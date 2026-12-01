@@ -1312,6 +1312,14 @@ def compute_ros_vor_tier_thresholds(ros_by_pid: Dict[str, dict],
 
 _ROS_CACHE: dict = {"key": None, "payload": None}
 
+# Last-good payload for the stale-serve fallback in load_ros_map: the
+# most recent payload with players for one (season, start_week, build
+# version) window. Deliberately keyed WITHOUT the file signature: its
+# whole job is to cover the moment the signature has moved (new feed
+# files landing) and the rebuild then fails, where the exact-signature
+# caches above are both misses by design.
+_ROS_LAST_GOOD: dict = {"key": None, "payload": None}
+
 # Build-logic version, carried in the load_ros_map cache key. The data
 # signature alone cannot see a code change: a disk payload persisted by
 # an older build under the same file signature would otherwise be
@@ -1390,6 +1398,72 @@ def _write_ros_disk_cache(season: int, key: tuple, payload: dict) -> None:
         logger.debug("[ros] disk cache write failed", exc_info=True)
 
 
+def _ros_window_key(season: int, start_week: int) -> tuple:
+    """Identity of a ROS window for the last-good fallback: same
+    season, same start week, same build logic. The file signature is
+    excluded on purpose (see _ROS_LAST_GOOD), but the build version is
+    not: numbers built by older logic are never served, even stale."""
+    return (int(season), int(start_week), ROS_BUILD_VERSION)
+
+
+def _record_ros_last_good(season: int, start_week: int, payload) -> None:
+    """Remember a payload with players as this window's last good, in
+    process. The on-disk copy is the disk cache _write_ros_disk_cache
+    already persists for successful builds (and _ros_last_good reads
+    back through _read_ros_last_good_disk), so a cold worker that has
+    never built successfully can still serve it."""
+    if isinstance(payload, dict) and payload.get("players"):
+        _ROS_LAST_GOOD["key"] = _ros_window_key(season, start_week)
+        _ROS_LAST_GOOD["payload"] = payload
+
+
+def _read_ros_last_good_disk(season: int, start_week: int) -> Optional[dict]:
+    """The persisted payload for this exact window, whatever file
+    signature it was built under. Failure-only companion to
+    _read_ros_disk_cache: that reader's signature gate stands for the
+    normal read path, and this one is consulted ONLY after a build has
+    failed, so a stale serve here never displaces a real build. A
+    payload from a different window, a pre-version key, a different
+    build version, or an empty pool is a miss, never a stale serve."""
+    try:
+        import json as _json
+
+        with open(_ros_disk_cache_path(season)) as fh:
+            blob = _json.load(fh)
+        if not isinstance(blob, dict):
+            return None
+        stored = blob.get("key")
+        if not isinstance(stored, (list, tuple)) or len(stored) != 4:
+            return None
+        if (int(stored[0]), int(stored[1]), int(stored[2])) != \
+                _ros_window_key(season, start_week):
+            return None
+        payload = blob.get("payload")
+        if not isinstance(payload, dict) or not payload.get("players"):
+            return None
+        window = payload.get("window") or {}
+        if int(window.get("start_week") or 0) != int(start_week):
+            return None
+        return payload
+    except Exception:
+        return None
+
+
+def _ros_last_good(season: int, start_week: int) -> Optional[dict]:
+    """This window's last good payload: the in-process copy first,
+    then the persisted disk copy (which also warms the in-process
+    slot). None when no build for this window has ever succeeded, so a
+    true cold start keeps the honest empty shape."""
+    if _ROS_LAST_GOOD.get("key") == _ros_window_key(season, start_week):
+        payload = _ROS_LAST_GOOD.get("payload")
+        if isinstance(payload, dict) and payload.get("players"):
+            return payload
+    payload = _read_ros_last_good_disk(season, start_week)
+    if payload is not None:
+        _record_ros_last_good(season, start_week, payload)
+    return payload
+
+
 def _files_signature(season: int, start_week: int) -> tuple:
     """mtime signature over every cached file the ROS compute reads."""
     from utils.data_cache import CACHE_DIR, path_week_proj, path_week_schedule
@@ -1427,7 +1501,12 @@ def load_ros_map(season: Optional[int] = None) -> dict:
     Serves the precomputed payload (in-process signature cache, then the
     on-disk cache a previous build persisted under the same signature);
     the heavy pass runs at most once per data change across all workers,
-    and its result is persisted for the next cold read. Never raises.
+    and its result is persisted for the next cold read. When the build
+    fails, the last good payload for the same window is served instead
+    of the empty shape (never cached under the current signature, so
+    the next read retries the build); the empty shape remains only for
+    a closed window or a window with no successful build yet. Never
+    raises.
     """
     try:
         if not season:
@@ -1459,20 +1538,32 @@ def load_ros_map(season: Optional[int] = None) -> dict:
     if disk is not None:
         _ROS_CACHE["key"] = key
         _ROS_CACHE["payload"] = disk
+        _record_ros_last_good(season, start_week, disk)
         return disk
 
     payload = _build_ros_map(season, start_week, updated)
-    if payload is None:
-        # Build failed: serve the empty shape for this call but do NOT
-        # cache it, so the next request retries instead of pinning an
-        # empty board to this data signature.
-        return {"players": {}, "window": {"start_week": start_week,
-                                          "end_week": ROS_END_WEEK},
-                "tier_thresholds_ros": {}, "tier_thresholds_ros_vor": {},
-                "updated": updated}
+    if payload is None or not payload.get("players"):
+        # Build failed (None) or came back with no players: serve this
+        # window's last good payload when one exists, so a transient
+        # build/feed failure never blanks the board for whoever lands
+        # on this worker. The stale payload is NOT cached under the
+        # current signature and does NOT overwrite the disk cache, so
+        # the next request retries the real build exactly as before.
+        stale = _ros_last_good(season, start_week)
+        if stale is not None:
+            return stale
+        if payload is None:
+            # No last good anywhere (true cold start, feeds genuinely
+            # not published yet): the honest empty shape, uncached so
+            # the next request retries.
+            return {"players": {}, "window": {"start_week": start_week,
+                                              "end_week": ROS_END_WEEK},
+                    "tier_thresholds_ros": {}, "tier_thresholds_ros_vor": {},
+                    "updated": updated}
     _ROS_CACHE["key"] = key
     _ROS_CACHE["payload"] = payload
     if payload.get("players"):
+        _record_ros_last_good(season, start_week, payload)
         _write_ros_disk_cache(season, key, payload)
     return payload
 

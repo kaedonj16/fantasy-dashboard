@@ -2403,3 +2403,166 @@ def test_load_ros_map_serves_precomputed_disk_cache(tmp_path, monkeypatch):
     finally:
         rr._ROS_CACHE["key"] = None
         rr._ROS_CACHE["payload"] = None
+
+
+# ── Last-good stale serve on a failed build ────────────────────────────────
+# Kaedon, 2026-12-01: he landed on the ROS QB page's 503 fallback
+# ("temporarily unavailable") minutes before the same page rendered
+# fine. One failed build on one worker blanked the page even though a
+# good payload existed. load_ros_map now serves the window's last good
+# payload on a failed/empty build; with no last good anywhere, or a
+# legitimately closed window, the honest empty shape still returns.
+
+def _last_good_payload(start_week=11):
+    return {"players": {"1": {"ros_ppg": 20.0, "ros_total": 120.0}},
+            "window": {"start_week": start_week, "end_week": 17},
+            "tier_thresholds_ros": {}, "tier_thresholds_ros_vor": {},
+            "updated": "November 22, 2026"}
+
+
+def _ros_env(tmp_path, monkeypatch, rr, completed=(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)):
+    """Deterministic load_ros_map environment: completed weeks pinned
+    (so start_week is 11, or past 17 when completed runs to 18), the
+    data signature stubbed, both caches reset."""
+    from types import SimpleNamespace
+
+    monkeypatch.setattr("utils.data_cache.CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "utils.season_qualification.qualification_policy",
+        lambda season: SimpleNamespace(completed_weeks=list(completed)))
+    monkeypatch.setattr(rr, "_files_signature", lambda s, w: (("f.json", 1.0),))
+    rr._ROS_CACHE["key"] = None
+    rr._ROS_CACHE["payload"] = None
+    rr._ROS_LAST_GOOD["key"] = None
+    rr._ROS_LAST_GOOD["payload"] = None
+
+
+def _reset_ros_caches(rr):
+    rr._ROS_CACHE["key"] = None
+    rr._ROS_CACHE["payload"] = None
+    rr._ROS_LAST_GOOD["key"] = None
+    rr._ROS_LAST_GOOD["payload"] = None
+
+
+def test_load_ros_map_failed_build_serves_last_good_from_disk(
+        tmp_path, monkeypatch):
+    import utils.ros_rankings as rr
+
+    _ros_env(tmp_path, monkeypatch, rr)
+    payload = _last_good_payload()
+    # Persisted under an OLDER file signature (the feeds have since
+    # moved): the exact-signature read misses by design, so only the
+    # last-good fallback can serve this after a failed build. This is
+    # also the cold-worker case: nothing has built in this process.
+    old_key = (2026, 11, rr.ROS_BUILD_VERSION, (("old.json", 0.5),))
+    rr._write_ros_disk_cache(2026, old_key, payload)
+    builds = {"n": 0}
+
+    def failing_build(season, start_week, updated):
+        builds["n"] += 1
+        return None
+
+    monkeypatch.setattr(rr, "_build_ros_map", failing_build)
+    try:
+        out = rr.load_ros_map(2026)
+        assert out == payload and out["players"]
+        # The stale payload is not pinned under the current signature:
+        # the next read retries the real build.
+        assert rr._ROS_CACHE["payload"] is None
+        out2 = rr.load_ros_map(2026)
+        assert builds["n"] == 2 and out2 == payload
+    finally:
+        _reset_ros_caches(rr)
+
+
+def test_load_ros_map_failed_build_serves_inprocess_last_good(
+        tmp_path, monkeypatch):
+    import utils.ros_rankings as rr
+
+    _ros_env(tmp_path, monkeypatch, rr)
+    payload = _last_good_payload()
+    state = {"fail": False}
+
+    def build(season, start_week, updated):
+        return None if state["fail"] else payload
+
+    monkeypatch.setattr(rr, "_build_ros_map", build)
+    try:
+        assert rr.load_ros_map(2026) == payload
+        # New data lands (signature moves) and the rebuild fails, with
+        # the disk copy unreadable: the in-process last good serves.
+        monkeypatch.setattr(rr, "_files_signature",
+                            lambda s, w: (("f.json", 2.0),))
+        monkeypatch.setattr(rr, "_read_ros_last_good_disk",
+                            lambda season, start_week: None)
+        rr._ROS_CACHE["key"] = None
+        rr._ROS_CACHE["payload"] = None
+        state["fail"] = True
+        assert rr.load_ros_map(2026) == payload
+    finally:
+        _reset_ros_caches(rr)
+
+
+def test_load_ros_map_failed_build_no_last_good_returns_empty(
+        tmp_path, monkeypatch):
+    import utils.ros_rankings as rr
+
+    _ros_env(tmp_path, monkeypatch, rr)
+    monkeypatch.setattr(rr, "_build_ros_map",
+                        lambda season, start_week, updated: None)
+    try:
+        out = rr.load_ros_map(2026)
+        assert out["players"] == {}
+        assert out["window"] == {"start_week": 11, "end_week": 17}
+    finally:
+        _reset_ros_caches(rr)
+
+
+def test_load_ros_map_failed_build_never_serves_another_window(
+        tmp_path, monkeypatch):
+    import utils.ros_rankings as rr
+
+    _ros_env(tmp_path, monkeypatch, rr)
+    # Last good exists, but for the PREVIOUS window (start_week 10):
+    # it must not be served as this window's board.
+    old_payload = _last_good_payload(start_week=10)
+    rr._write_ros_disk_cache(
+        2026, (2026, 10, rr.ROS_BUILD_VERSION, (("f.json", 1.0),)),
+        old_payload)
+    rr._record_ros_last_good(2026, 10, old_payload)
+    monkeypatch.setattr(rr, "_build_ros_map",
+                        lambda season, start_week, updated: None)
+    try:
+        out = rr.load_ros_map(2026)
+        assert out["players"] == {}
+        assert out["window"]["start_week"] == 11
+    finally:
+        _reset_ros_caches(rr)
+
+
+def test_load_ros_map_closed_window_never_serves_last_good(
+        tmp_path, monkeypatch):
+    import utils.ros_rankings as rr
+
+    # Completed weeks run through 18: start_week 19 > ROS_END_WEEK,
+    # the window has legitimately closed and stays empty even with a
+    # last good on hand, and no build is attempted.
+    _ros_env(tmp_path, monkeypatch, rr, completed=tuple(range(1, 19)))
+    payload = _last_good_payload()
+    rr._write_ros_disk_cache(
+        2026, (2026, 11, rr.ROS_BUILD_VERSION, (("f.json", 1.0),)), payload)
+    rr._record_ros_last_good(2026, 11, payload)
+    builds = {"n": 0}
+
+    def build(season, start_week, updated):
+        builds["n"] += 1
+        return payload
+
+    monkeypatch.setattr(rr, "_build_ros_map", build)
+    try:
+        out = rr.load_ros_map(2026)
+        assert out["players"] == {}
+        assert out["window"]["start_week"] == 19
+        assert builds["n"] == 0
+    finally:
+        _reset_ros_caches(rr)
