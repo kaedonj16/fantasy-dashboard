@@ -6288,7 +6288,19 @@
     if (focusId) { var restored = panel.querySelector('#' + CSS.escape(focusId)); if (restored) restored.focus(); }
   }
 
+  // While the box-score sheet is open, poll/stream DOM patches are
+  // deferred (state still updates; only the paint waits): a re-render
+  // behind the sheet can shift the locked page's layout, and the sheet
+  // is modal -- the viewer cannot act on fresher numbers until it
+  // closes. _closeBoxScore flushes exactly one catch-up patch. The
+  // flags themselves are declared with the sheet's state below (the
+  // box-score harness extracts that block standalone).
+  function _boxSheetIsOpen() {
+    return (typeof _boxSheetEls !== 'undefined' && !!_boxSheetEls);
+  }
+
   function _partialUpdate() {
+    if (_boxSheetIsOpen()) { _boxDeferredPatch = true; return; }
     _resetGameCache();
     // Update timer text
     var timerEl = document.getElementById('rz-timer');
@@ -6516,6 +6528,7 @@
 
   // ── Full render ───────────────────────────────────────────────────────────────
   function _render() {
+    if (_boxSheetIsOpen()) { _boxDeferredPatch = true; _boxDeferredRender = true; return; }
     _resetGameCache();
     var TABS = _tabsFor();
     if (!TABS.some(function(t) { return t.key === _activeTab; })) _activeTab = 'plays';
@@ -7564,6 +7577,12 @@
   // which side's tables render. Skill positions only (QB/RB/WR/TE).
   var _boxSheet = null; // { gameId, team, data } | { gameId, error }
   var _boxSheetEls = null;
+  // Poll/stream paints deferred while this sheet is open (set by the
+  // gates at the top of _render/_partialUpdate, flushed by
+  // _closeBoxScore). Declared here so the extracted sheet block the
+  // box-score harness runs is self-contained.
+  var _boxDeferredPatch = false;
+  var _boxDeferredRender = false;
   // Per-session box-score cache keyed by game id, FINALS ONLY: a final's
   // numbers never change, so reopening a finished game reuses the fetched
   // sheet instead of refetching it. Live/scheduled games mutate per play
@@ -7718,7 +7737,19 @@
     }
     _boxSheet = null;
     document.removeEventListener('keydown', _boxSheetKey);
-    document.body.style.overflow = '';
+    // No body overflow restore here: the sheet never sets one. The
+    // central br-scroll-lock (app.js) owns the background lock for
+    // .rz-bs-sheet and releases it when the nodes leave the DOM.
+    // Flush one catch-up patch for any poll/stream paints deferred
+    // while the sheet was open (see _partialUpdate).
+    if (_boxDeferredRender) {
+      _boxDeferredRender = false;
+      _boxDeferredPatch = false;
+      if (typeof _render === 'function') _render();
+    } else if (_boxDeferredPatch) {
+      _boxDeferredPatch = false;
+      if (typeof _partialUpdate === 'function') _partialUpdate();
+    }
   }
 
   function _boxSheetKey(e) {
@@ -7757,7 +7788,13 @@
         sheet.classList.add('open');
       });
     });
-    document.body.style.overflow = 'hidden';
+    // No body overflow lock here: the central br-scroll-lock (app.js)
+    // already locks the background for .rz-bs-sheet via its overlay
+    // observer. Setting body overflow:hidden in this open path made
+    // the lock misread the page as a window-scroller (body's computed
+    // overflow-y flips from auto to hidden before its reconcile ran)
+    // and pin a body-scrolled page, shifting the background up by
+    // exactly the scroll offset for the whole time the sheet was open.
     document.addEventListener('keydown', _boxSheetKey);
     backdrop.addEventListener('click', _closeBoxScore);
     // Pull down to close: the sheet has always rendered a grab handle, but

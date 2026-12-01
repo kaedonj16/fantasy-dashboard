@@ -66,13 +66,23 @@ let fetchImpl = () => Promise.reject(new Error('no fetch stub'));
 const fetch = (...args) => fetchImpl(...args);
 const requestAnimationFrame = (fn) => { fn(); return 0; };
 
+// Patch stubs: _closeBoxScore flushes paints that _render/_partialUpdate
+// deferred while the sheet was open. In production those are the real
+// functions from the same IIFE; here they are counters so the flush
+// contract is observable.
+let renderCalls = 0;
+let patchCalls = 0;
+const _renderStub = () => { renderCalls++; };
+const _patchStub = () => { patchCalls++; };
+
 // new Function body is sloppy mode: the block's `var`s stay function-scoped,
 // and the trailing return exposes the real functions.
 const factory = new Function(
   '_esc', 'document', 'window', 'fetch', 'requestAnimationFrame',
-  block + '\nreturn { _openBoxScore, _closeBoxScore, _boxStatusLine, _getSheet: function() { return _boxSheet; }, _getEls: function() { return _boxSheetEls; } };',
+  '_render', '_partialUpdate',
+  block + '\nreturn { _openBoxScore, _closeBoxScore, _boxStatusLine, _getSheet: function() { return _boxSheet; }, _getEls: function() { return _boxSheetEls; }, _getDeferred: function() { return { patch: _boxDeferredPatch, render: _boxDeferredRender }; }, _setDeferred: function(p, r) { _boxDeferredPatch = p; _boxDeferredRender = r; } };',
 );
-const api = factory(_esc, document, window, fetch, requestAnimationFrame);
+const api = factory(_esc, document, window, fetch, requestAnimationFrame, _renderStub, _patchStub);
 
 // ── Fixture: shaped /api/player-team-boxscore payload ────────────────────
 function group(pos, cols, players) {
@@ -233,5 +243,47 @@ assert.equal(dragSheet.style.transform, 'translateY(140px)', 'sheet follows a he
 dragSheet._fire('touchend', {});
 assert.equal(api._getSheet(), null, 'pull past the threshold closes the sheet');
 assert.equal(api._getEls(), null, 'pull-down clears sheet elements');
+
+// ── 8. Scroll preservation: the sheet never touches body overflow ───────
+// The background scroll lock belongs to the central br-scroll-lock in
+// app.js, which engages off the sheet's DOM presence. The sheet's own
+// open path used to set body overflow:hidden synchronously, which made
+// the lock misread a body-scrolled page as a window-scrolled one and
+// pin it -- shifting the background up by exactly the scroll offset
+// for as long as the sheet was open (Playwright-measured: board top
+// moved -600px at scroll 600, -1200px at scroll 1200). Open and close
+// must now leave body.style.overflow exactly as they found it.
+fetchImpl = () => ok(LIVE);
+api._openBoxScore('20240905_DET@GB');
+await tick(); await tick();
+assert.equal(document.body.style.overflow, undefined,
+  'open must not set body overflow (the central lock owns it)');
+api._closeBoxScore();
+assert.equal(document.body.style.overflow, undefined,
+  'close must not rewrite body overflow either');
+
+// ── 9. Deferred poll paints flush exactly once on close ─────────────────
+api._openBoxScore('20240905_DET@GB');
+await tick(); await tick();
+// A poll landed while the sheet was open and deferred a partial patch.
+api._setDeferred(true, false);
+api._closeBoxScore();
+assert.equal(patchCalls, 1, 'deferred partial patch flushes once on close');
+assert.equal(renderCalls, 0, 'partial deferral does not escalate to a render');
+assert.deepEqual(api._getDeferred(), { patch: false, render: false },
+  'deferral flags clear after the flush');
+// A deferred full render wins over a partial patch.
+api._openBoxScore('20240905_DET@GB');
+await tick(); await tick();
+api._setDeferred(true, true);
+api._closeBoxScore();
+assert.equal(renderCalls, 1, 'deferred render flushes once on close');
+assert.equal(patchCalls, 1, 'render flush does not also run a partial patch');
+// A close with nothing deferred flushes nothing.
+api._openBoxScore('20240905_DET@GB');
+await tick(); await tick();
+api._closeBoxScore();
+assert.equal(renderCalls, 1, 'clean close runs no render');
+assert.equal(patchCalls, 1, 'clean close runs no patch');
 
 console.log('box score harness: all assertions passed');

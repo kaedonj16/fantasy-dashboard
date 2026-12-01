@@ -46404,6 +46404,14 @@ a.rz-demo-link:hover {
     z-index: var(--z-modal);
     max-width: 480px;
     margin: 0 auto;
+    /* Fixed height, not just a max: the sheet's height used to be
+       content-driven, so it opened at the short "Loading…" height
+       (~200px) and then snapped ~365px taller the moment the box-score
+       tables landed -- the visible jump on open. At a stable 88dvh the
+       slide-in and the data landing are height-neutral; the body
+       scrolls internally for shorter games. */
+    height: 88vh;
+    height: 88dvh;
     max-height: 88vh;
     max-height: 88dvh;
     display: flex;
