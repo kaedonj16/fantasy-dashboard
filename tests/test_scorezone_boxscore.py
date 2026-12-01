@@ -158,6 +158,52 @@ def test_boxscore_css_exists_without_pill_radii():
     assert "border-radius: var(--radius)" in block  # button radius, not a pill
 
 
+# ── No-jump contracts (scroll lock ownership, stable height, deferral) ──
+def _sheet_block():
+    start = SCOREZONE_JS.index("// ── Game box score sheet ──")
+    end = SCOREZONE_JS.index("// ── End game box score sheet ──")
+    return SCOREZONE_JS[start:end]
+
+
+def test_sheet_never_sets_body_overflow():
+    # The background scroll lock belongs to the central br-scroll-lock in
+    # app.js (its overlay observer already covers .rz-bs-sheet). The
+    # sheet's own synchronous body overflow:hidden made that lock
+    # misdetect a body-scrolled page as window-scrolled and pin it,
+    # shifting the background up by exactly the scroll offset while the
+    # sheet was open (Playwright-measured at scroll 300/600/1200).
+    block = _sheet_block()
+    assert "document.body.style.overflow" not in block
+
+
+def test_poll_paints_defer_while_sheet_open():
+    # _render and _partialUpdate are the only DOM paint paths a poll or
+    # stream refresh can take; both must defer (state still updates)
+    # while the sheet is open, and _closeBoxScore flushes one catch-up.
+    render_head = SCOREZONE_JS.split("function _render() {", 1)[1][:200]
+    assert "_boxSheetIsOpen()" in render_head
+    assert "_boxDeferredRender = true" in render_head
+    patch_head = SCOREZONE_JS.split("function _partialUpdate() {", 1)[1][:200]
+    assert "_boxSheetIsOpen()" in patch_head
+    assert "_boxDeferredPatch = true" in patch_head
+    block = _sheet_block()
+    assert "var _boxDeferredPatch = false;" in block
+    assert "var _boxDeferredRender = false;" in block
+    close = block.split("function _closeBoxScore()", 1)[1].split(
+        "function _boxSheetKey", 1)[0]
+    assert "_boxDeferredRender" in close and "_render()" in close
+    assert "_boxDeferredPatch" in close and "_partialUpdate()" in close
+
+
+def test_sheet_height_is_fixed_not_content_driven():
+    # A content-driven height opened at the ~200px Loading sheet and
+    # snapped ~365px taller when the tables landed. The sheet must open
+    # at its final height.
+    sheet = DASHBOARD_CSS.split(".rz-bs-sheet {", 1)[1].split("}", 1)[0]
+    assert "height: 88vh;" in sheet
+    assert "height: 88dvh;" in sheet
+
+
 # ── Behavioral harness (real shipped JS, extracted by source) ────────────
 def test_frontend_boxscore_harness_passes():
     node = shutil.which("node")

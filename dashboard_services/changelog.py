@@ -6,6 +6,12 @@ Each entry represents a user-facing change.
 CHANGELOG = [
     {
         "date": "2026-11-30",
+        "tag": "fix",
+        "text": "ScoreZone's box score no longer makes the page jump when it opens: it slides up at its full height and the game behind it stays exactly where you left it.",
+        "link": "/scorezone"
+    },
+    {
+        "date": "2026-11-30",
         "tag": "feature",
         "text": "ScoreZone now shows punts and kickoffs: routine ones appear as a quick possession change line and animate on the field board, while return touchdowns, big returns, onside recoveries and turnovers on returns get their own special teams cards.",
         "link": "/scorezone"

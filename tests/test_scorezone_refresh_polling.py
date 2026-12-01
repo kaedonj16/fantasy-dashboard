@@ -69,7 +69,10 @@ def test_first_load_kicks_off_immediate_catchup_on_game_day():
     it paints the server-injected snapshot, then immediately reconciles to the
     latest plays (self-healing a stale service-worker-cached shell). Off-days
     with a fresh snapshot skip the reconcile entirely: zero extra requests."""
-    boot = SCOREZONE_JS.rsplit("_render();", 1)[1]  # the boot tail after first paint
+    # The boot tail after first paint: anchor on the boot sequence itself
+    # (not the LAST "_render();" in the file -- later features legitimately
+    # call _render() too, e.g. the box-score sheet's deferred-paint flush).
+    boot = SCOREZONE_JS.split("_applyGameLink();", 1)[1].split("_render();", 1)[1]
     assert "setTimeout(_visitReconcile, 250);" in boot
     reconcile = SCOREZONE_JS.split("function _visitReconcile() {", 1)[1].split("\n  }", 1)[0]
     # Game days always reconcile; off-days only when the snapshot is stale.
