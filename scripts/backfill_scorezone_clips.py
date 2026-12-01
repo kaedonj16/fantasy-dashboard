@@ -17,7 +17,11 @@ Usage:
         --game 20261029_CAR@GB
 
 To evict a wrongly matched clip and re-match its play in the same run,
-pass --drop-tweet <tweet_id> (repeatable).
+pass --drop-tweet <tweet_id> (repeatable). To evict every stored clip
+whose tweet carries no video at all (photo/GIF "clips" stored before
+the non-video gate), pass --purge-nonvideo: suspect rows are re-read
+by tweet id, only confirmed non-video rows are deleted, and their
+plays re-match in the same run.
 
 X reads are pay-per-use ($0.005/post); the run prints its tweets-read
 total and the estimated read cost. Exit 2 when X_BEARER_TOKEN is unset,
@@ -65,6 +69,11 @@ def main(argv=None) -> int:
         help="evict any stored clip with this tweet id before matching, "
              "so its play is re-wanted and re-matched in this run "
              "(repeatable; for removing a wrongly matched clip)")
+    parser.add_argument(
+        "--purge-nonvideo", action="store_true",
+        help="first evict stored clips whose tweet carries no video "
+             "(photo/GIF posts stored as clips), so their plays are "
+             "re-wanted and re-matched in this run")
     parser.add_argument(
         "--dry-run", action="store_true",
         help="match and report only; write nothing")
@@ -127,6 +136,7 @@ def main(argv=None) -> int:
         dry_run=args.dry_run,
         week=week,
         drop_tweet_ids=args.drop_tweet,
+        purge_nonvideo=args.purge_nonvideo,
     )
     failed = 0
     for g in stats["games"]:
@@ -140,9 +150,10 @@ def main(argv=None) -> int:
         )
     logger.info(
         "[backfill-clips] done: games=%s wanted=%s tweets_read=%s "
-        "matched=%s stored=%s dropped=%s est_read_cost=$%.2f%s",
+        "matched=%s stored=%s dropped=%s purged=%s est_read_cost=$%.2f%s",
         len(stats["games"]), stats["wanted"], stats["tweets"],
         stats["matched"], stats["stored"], stats.get("dropped", 0),
+        stats.get("purged", 0),
         stats["read_cost_usd"],
         " (dry run, nothing written)" if args.dry_run else "",
     )

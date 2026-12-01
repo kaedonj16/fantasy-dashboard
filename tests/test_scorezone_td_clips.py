@@ -1568,3 +1568,246 @@ def test_tnf_hype_captions_match_their_tds():
     # still lands on Collins' play with Collins as the stored scorer.
     collins = next(m for m in matches if m["play_id"] == "c1")
     assert collins["scorer"] == "Nico Collins"
+
+
+# ---------------------------------------------------------------------------
+# Non-video tweets are not clips (Kaedon, 2026-11-30: the finder kept
+# surfacing PICTURES as clips) + the missed Egbuka TD (CAR@TB, MNF
+# 2026-11-30). All captions / ids / timestamps / media shapes below are
+# the REAL ones, read back from the X API and ESPN's summary on
+# 2026-12-01: ESPN play 4018730942114, Mayfield to Egbuka for 8 yards,
+# Q2 0:20, wallclock 2026-12-01T02:39:45Z.
+# ---------------------------------------------------------------------------
+
+EGBUKA_GAME = "20261130_CAR@TB"
+
+
+def _egbuka_wanted():
+    rows = [
+        _row("4018730942114", "mayfield", {"pass_td": 1, "pass_yds": 8},
+             "2026-12-01T02:39:45Z", "2", "0:20"),
+        _row("4018730942114", "egbuka", {"rec_td": 1, "rec_yds": 8},
+             "2026-12-01T02:39:45Z", "2", "0:20"),
+    ]
+    names = {"mayfield": "Baker Mayfield", "egbuka": "Emeka Egbuka"}
+    return clips.build_wanted_plays(
+        EGBUKA_GAME, rows, names, away="CAR", home="TB")
+
+
+# The real @NFL clip: landscape video, posted 51s after the play, but
+# the caption carries no TD vocabulary at all -- "Baker to Egbuka" is
+# the whole play description.
+NFL_EGBUKA_CAPTION = (
+    "Baker to Egbuka at the end of the first half!\n\n"
+    "CARvsTB on ESPN\u2028Stream on @NFLPlus https://t.co/NCz37XTLsf")
+
+# The real @Buccaneers post, 2s earlier: first name only, and the video
+# is a portrait 1080x1350 crop (all MP4 variants portrait).
+BUCS_EGBUKA_CAPTION = "Emeka finishes the drive for 6\ufe0f\u20e3! https://t.co/WgmAiE3IT2"
+BUCS_EGBUKA_MEDIA = {"13_1": {
+    "media_key": "13_1", "type": "video",
+    "preview_image_url": "https://pbs.twimg.com/media/HSrBV7mWYAEzjnw.jpg",
+    "variants": [
+        {"bit_rate": 950000, "content_type": "video/mp4",
+         "url": "https://video.twimg.com/amplify_video/2101691549801197568/vid/avc1/480x600/a.mp4"},
+        {"bit_rate": 632000, "content_type": "video/mp4",
+         "url": "https://video.twimg.com/amplify_video/2101691549801197568/vid/avc1/320x400/b.mp4"},
+        {"bit_rate": 10368000, "content_type": "video/mp4",
+         "url": "https://video.twimg.com/amplify_video/2101691549801197568/vid/avc1/1080x1350/c.mp4"},
+        {"content_type": "application/x-mpegURL",
+         "url": "https://video.twimg.com/amplify_video/2101691549801197568/pl/x.m3u8"},
+        {"bit_rate": 2176000, "content_type": "video/mp4",
+         "url": "https://video.twimg.com/amplify_video/2101691549801197568/vid/avc1/720x900/d.mp4"},
+    ]}}
+NFL_EGBUKA_MEDIA = {"16_1": {
+    "media_key": "16_1", "type": "video",
+    "preview_image_url": "https://pbs.twimg.com/amplify_video_thumb/2127593605409701888/img/p.jpg",
+    "variants": [
+        {"bit_rate": 10368000, "content_type": "video/mp4",
+         "url": "https://video.twimg.com/amplify_video/2127593605409701888/vid/avc1/1920x1080/a.mp4"},
+        {"bit_rate": 2176000, "content_type": "video/mp4",
+         "url": "https://video.twimg.com/amplify_video/2127593605409701888/vid/avc1/1280x720/b.mp4"},
+    ]}}
+
+
+def test_name_to_name_caption_is_a_play_signal():
+    assert clips.has_play_signal(NFL_EGBUKA_CAPTION)
+    assert clips.has_play_signal("Burrow to Chase for the win")
+    assert clips.has_play_signal("STROUD TO NICO FOR THE WIN")
+    # Prose "to" is not a completion: both names must be capitalised.
+    assert not clips.has_play_signal(
+        "The road to the playoffs runs through Tampa")
+    assert not clips.has_play_signal("Happy birthday to Egbuka")
+
+
+def test_egbuka_td_matches_the_real_nfl_clip():
+    bucs = clips._tweet_dict(
+        {"id": "2127593668575953263", "text": BUCS_EGBUKA_CAPTION,
+         "created_at": "2026-12-01T02:40:34.000Z",
+         "attachments": {"media_keys": ["13_1"]}},
+        "Buccaneers", BUCS_EGBUKA_MEDIA)
+    # The Bucs post is a portrait crop: the graphic rule skips it, as
+    # designed -- it is not the landscape broadcast clip.
+    assert bucs.get("graphic_media") is True
+    nfl = clips._tweet_dict(
+        {"id": "2127593677174239411", "text": NFL_EGBUKA_CAPTION,
+         "created_at": "2026-12-01T02:40:36.000Z",
+         "attachments": {"media_keys": ["16_1"]}},
+        "NFL", NFL_EGBUKA_MEDIA)
+    assert nfl["video_url"].endswith("1280x720/b.mp4")
+    matches = clips.match_tweets([bucs, nfl], _egbuka_wanted())
+    assert len(matches) == 1
+    assert matches[0]["play_id"] == "4018730942114"
+    assert matches[0]["tweet_id"] == "2127593677174239411"
+    assert matches[0]["scorer"] == "Emeka Egbuka"
+    assert matches[0]["video_url"].endswith("1280x720/b.mp4")
+
+
+def test_first_name_only_caption_matches_as_last_tier():
+    # The real Bucs caption shape (scorer's first name, a play signal,
+    # nothing else) with a landscape video: the first-name tier claims
+    # it when no surname caption fits.
+    tweet = dict(
+        _tweet("2127593668575953263", BUCS_EGBUKA_CAPTION,
+               "2026-12-01T02:40:34.000Z", author="Buccaneers"),
+        video_url="https://video.twimg.com/x/1280x720/v.mp4")
+    matches = clips.match_tweets([tweet], _egbuka_wanted())
+    assert [m["play_id"] for m in matches] == ["4018730942114"]
+    assert matches[0]["scorer"] == "Emeka Egbuka"
+
+
+def test_first_name_tier_stays_ambiguous_and_loses_to_surnames():
+    rows = [
+        _row("e1", "mayfield", {"pass_td": 1}, "2026-12-01T02:39:45Z"),
+        _row("e1", "egbuka", {"rec_td": 1}, "2026-12-01T02:39:45Z"),
+        _row("e2", "mayfield", {"pass_td": 1}, "2026-12-01T02:44:45Z"),
+        _row("e2", "egbuka-e", {"rec_td": 1}, "2026-12-01T02:44:45Z"),
+    ]
+    names = {"mayfield": "Baker Mayfield", "egbuka": "Emeka Egbuka",
+             "egbuka-e": "Emeka Eze"}
+    wanted = clips.build_wanted_plays(
+        EGBUKA_GAME, rows, names, away="CAR", home="TB")
+    # Two Emekas inside one window: a first-name caption fits both.
+    vague = _tweet("f1", "Emeka finishes the drive for 6!",
+                   "2026-12-01T02:45:30.000Z", author="Buccaneers")
+    assert clips.match_tweets([vague], wanted) == []
+    # A surname caption still lands precisely on its own play.
+    specific = _tweet("f2", "Baker to Egbuka at the end of the first half!",
+                      "2026-12-01T02:40:36.000Z")
+    matches = clips.match_tweets([specific], wanted)
+    assert [m["play_id"] for m in matches] == ["e1"]
+
+
+def test_first_name_of_requires_four_chars():
+    assert clips.first_name_of("Emeka Egbuka") == "emeka"
+    assert clips.first_name_of("Tee Higgins") == ""
+    assert clips.first_name_of("Ja'Marr Chase") == ""
+    assert clips.first_name_of("") == ""
+
+
+def test_best_video_flags_photo_only_media():
+    media = {"k1": {"media_key": "k1", "type": "photo",
+                    "preview_image_url": "https://pbs.twimg.com/media/x.jpg"}}
+    out = clips._best_video({"attachments": {"media_keys": ["k1"]}}, media)
+    assert out.get("non_video_media") is True
+    assert "video_url" not in out
+
+
+def test_best_video_flags_gif_only_and_medialess_tweets():
+    media = {"k1": {"media_key": "k1", "type": "animated_gif",
+                    "variants": [{"content_type": "video/mp4",
+                                  "url": "https://video.twimg.com/x/720x720/g.mp4"}]}}
+    out = clips._best_video({"attachments": {"media_keys": ["k1"]}}, media)
+    assert out.get("non_video_media") is True
+    assert clips._best_video({}, {}).get("non_video_media") is True
+    assert clips._best_video(
+        {"attachments": {"media_keys": []}}, {}).get(
+            "non_video_media") is True
+
+
+def test_best_video_transcoding_video_is_not_flagged():
+    # Video media present, MP4 variants not published yet: unknown,
+    # not non-video -- the matcher may store it and the fill pass
+    # completes it later.
+    media = {"k1": {"media_key": "k1", "type": "video",
+                    "preview_image_url": "https://pbs.twimg.com/thumb/p.jpg",
+                    "variants": []}}
+    out = clips._best_video({"attachments": {"media_keys": ["k1"]}}, media)
+    assert out == {}
+
+
+def test_photo_tweet_never_matches_and_real_clip_still_wins():
+    photo = dict(
+        _tweet("p1", "Baker to Egbuka at the end of the first half!",
+               "2026-12-01T02:40:36.000Z"),
+        non_video_media=True)
+    assert clips.match_tweets([photo], _egbuka_wanted()) == []
+    real = dict(
+        _tweet("2127593677174239411", NFL_EGBUKA_CAPTION,
+               "2026-12-01T02:40:36.000Z"),
+        video_url="https://video.twimg.com/amplify_video/2127593605409701888/vid/avc1/1280x720/b.mp4")
+    matches = clips.match_tweets([photo, real], _egbuka_wanted())
+    assert len(matches) == 1
+    assert matches[0]["tweet_id"] == "2127593677174239411"
+
+
+def test_fetcher_shapes_photo_tweet_as_non_video():
+    payload = {
+        "data": [{
+            "id": "2127594768393801854", "text": "At the half https://t.co/x",
+            "created_at": "2026-12-01T02:44:56.000Z",
+            "attachments": {"media_keys": ["3_1"]},
+        }],
+        "includes": {"media": [{
+            "media_key": "3_1", "type": "photo",
+            "preview_image_url": "https://pbs.twimg.com/media/half.jpg",
+        }]},
+    }
+
+    def _http(url, params, bearer):
+        if "/users/by/username/" in url:
+            return {"data": {"id": "1"}}
+        return payload
+
+    fetcher = clips.XClipFetcher("test-bearer", http_get=_http)
+    out = fetcher.user_tweets("Buccaneers")
+    assert out[0].get("non_video_media") is True
+    assert "video_url" not in out[0]
+
+
+def test_purge_nonvideo_clips_evicts_only_confirmed_pictures(
+        fake_clips_db):
+    # A picture "clip" stored before the gate (empty video_url) and a
+    # still-transcoding real clip (also empty video_url): the purge
+    # re-reads both tweets and evicts only the picture.
+    base = {"tweet_url": "https://x.com/NFL/status/111", "author": "NFL",
+            "scorer": "Emeka Egbuka", "tweet_ts": 1796092836.0}
+    assert store.upsert_play_clip(
+        2026, EGBUKA_GAME, "4018730942114", dict(base, tweet_id="111"))
+    assert store.upsert_play_clip(
+        2026, EGBUKA_GAME, "4018730942999", dict(base, tweet_id="222"))
+
+    class _PurgeFetcher:
+        def lookup_media(self, tweet_ids):
+            return {
+                "111": {"non_video_media": True},
+                "222": {"video_url": "https://video.twimg.com/x/1280x720/v.mp4",
+                        "poster_url": ""},
+            }
+
+    stats = clips.purge_nonvideo_clips(
+        2026, [EGBUKA_GAME], fetcher=_PurgeFetcher())
+    assert stats["checked"] == 2
+    assert stats["purged"] == 1
+    got = store.get_play_clips(2026, [EGBUKA_GAME])
+    assert (EGBUKA_GAME, "4018730942114") not in got
+    assert got[(EGBUKA_GAME, "4018730942999")]["tweet_id"] == "222"
+    # Dry run flags without deleting.
+    assert store.upsert_play_clip(
+        2026, EGBUKA_GAME, "4018730942114", dict(base, tweet_id="111"))
+    stats = clips.purge_nonvideo_clips(
+        2026, [EGBUKA_GAME], fetcher=_PurgeFetcher(), dry_run=True)
+    assert stats["purged"] == 0
+    assert stats["flagged"] == 1
+    assert (EGBUKA_GAME, "4018730942114") in store.get_play_clips(
+        2026, [EGBUKA_GAME])
