@@ -1506,6 +1506,40 @@ def _maybe_log_memory_snapshot() -> None:
         logger.debug("memory snapshot failed", exc_info=True)
 
 
+# Release retained allocator memory after long reads. _release_build_memory
+# (gc.collect + malloc_trim) is called after league-context builds and sim
+# warms, but the long read endpoints that preceded the Nov 30 OOMs
+# (/api/league-players up to 212s, /api/player-indicators ~74-83s, the
+# Sleeper dashboard and the dynasty trade-value chart ~90s) build their own
+# full-pool transients outside those paths and never release: Python frees
+# the objects but the allocator keeps the arenas, so RSS climbs while every
+# counted store is flat. _perf_record already times every request; after a
+# request slow enough to have built big transients, release at most once a
+# minute per worker so the collect/trim cost never lands on fast traffic.
+_SLOW_RELEASE_LAST = 0.0
+_SLOW_RELEASE_INTERVAL = 60.0  # seconds
+_SLOW_RELEASE_MIN_MS = 10000.0  # only requests this slow built big transients
+
+
+def _maybe_release_after_slow_request(dur_ms: float) -> bool:
+    """Best-effort memory release after a long request; True if it ran.
+
+    Never raises: release bookkeeping must never break a serve.
+    """
+    global _SLOW_RELEASE_LAST
+    if dur_ms < _SLOW_RELEASE_MIN_MS:
+        return False
+    now = time.monotonic()
+    if now - _SLOW_RELEASE_LAST < _SLOW_RELEASE_INTERVAL:
+        return False
+    _SLOW_RELEASE_LAST = now
+    try:
+        _release_build_memory()
+    except Exception:
+        logger.debug("slow-request memory release failed", exc_info=True)
+    return True
+
+
 @app.before_request
 def _perf_start():
     # Cheap monotonic stamp; read back in _perf_record to time the request.
@@ -1531,6 +1565,7 @@ def _perf_record(response):
                     request.method, request.path, dur_ms, response.status_code,
                 )
             _maybe_log_memory_snapshot()
+            _maybe_release_after_slow_request(dur_ms)
     except Exception:
         logger.debug("perf record failed", exc_info=True)
     return response
