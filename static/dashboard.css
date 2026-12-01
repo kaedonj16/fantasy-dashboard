@@ -56056,6 +56056,44 @@ table.po-table thead th.po-team {
 table.po-table tr.team-clickable:hover td.po-team {
     background: var(--accent-soft);
 }
+
+/* Playoff Odds: Title column on mobile. The Title column renders at every
+   width, but at phone widths it landed past the scroll edge: it is the last
+   data column and its SF/F sub-line keeps the cell wide, so on a phone the
+   whole funnel measured ~540px inside a ~390px scroll view and Title never
+   showed without swiping. Tighten the funnel at phone widths so Team,
+   Record, Playoff %, Bye, Top Seed and Title all fit on screen; the table
+   can still scroll (with the sticky Team column) when the Outlook column
+   is appended after Title. Selectors carry the table prefix so they win
+   over the base .po-* rules that follow the older phone block. */
+@media (max-width: 640px) {
+    .po-table {
+        min-width: 0;
+    }
+
+    .po-table th,
+    .po-table td {
+        padding-left: 4px;
+        padding-right: 4px;
+    }
+
+    table.po-table th.po-team,
+    table.po-table td.po-team {
+        max-width: 92px;
+    }
+
+    .po-table .po-odds {
+        min-width: 68px;
+    }
+
+    .po-table .po-top {
+        white-space: normal;
+    }
+
+    .po-table .po-title {
+        white-space: normal;
+    }
+}
 /* ── ScoreZone box-score sheet: sticky Player column ─────────────────────────────
    Staging file. The parent merges this block into static/dashboard.css
    (appended after the existing box-score section, ~line 36303) so the
