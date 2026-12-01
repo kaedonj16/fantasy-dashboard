@@ -36536,6 +36536,44 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
   // label says the play is updating, and a dashed stretch joins the last
   // confirmed spot to the ball. A later penalty is not lag.
   var lagging = !!(drive && drive.pending && (!latest || latest.seq === drive.lastSeq));
+  if (lagging) {
+    // Pending expiry (2026-11-30): the lag treatment covers a brief gap
+    // while play-by-play catches up, but when the missing play never
+    // arrives (an omitted punt/kickoff, a stalled feed) PBP never catches
+    // up and the label used to stick for the rest of the drive. Track each
+    // pending mismatch in a per-game registry keyed by the drive's play
+    // span and offence; once the SAME mismatch has persisted past 45s of
+    // wall clock or 3 board renders (ScoreZone polls about every 15s, so
+    // the two bounds land together; the render count also expires it when
+    // renders outrun the clock), trust the scoreboard spot and render the
+    // board normally. A genuinely new play changes the span and starts a
+    // fresh entry; a possession flip starts the new offence's entry
+    // already expired, so it never wears the old drive's lag phase.
+    var pendReg = window._rzFbPend || (window._rzFbPend = {});
+    var pendKey = String(extra.key || (away + '@' + home));
+    var pendSig = drive.firstSeq + ':' + drive.lastSeq + ':' + poss;
+    var pendEnt = pendReg[pendKey];
+    if (!pendEnt || pendEnt.sig !== pendSig) {
+      pendEnt = pendReg[pendKey] = { sig: pendSig, poss: poss,
+        since: window._rzFbNow ? window._rzFbNow() : Date.now(), polls: 0,
+        expired: !!(pendEnt && pendEnt.poss && pendEnt.poss !== poss) };
+    }
+    pendEnt.polls += 1;
+    if (!pendEnt.expired && (pendEnt.polls >= 3
+        || (window._rzFbNow ? window._rzFbNow() : Date.now()) - pendEnt.since >= 45000)) {
+      pendEnt.expired = true;
+    }
+    if (pendEnt.expired) lagging = false;
+  } else if (window._rzFbPend) {
+    // Not lagging: the mismatch resolved or a newer play landed. Clear the
+    // tracked entry -- except in the gap right after a possession flip,
+    // where the new offence has no confirmed play yet: keep it there so
+    // the flip check above can still see which offence the pending
+    // belonged to when the new drive forms.
+    if (drive || (latestCurrent && latest && latest.offense === poss)) {
+      delete window._rzFbPend[String(extra.key || (away + '@' + home))];
+    }
+  }
   var reduced = false;
   try { reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) {}
   var ballX = X(fp.spot);

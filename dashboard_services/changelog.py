@@ -31,6 +31,12 @@ CHANGELOG = [
     {
         "date": "2026-11-30",
         "tag": "fix",
+        "text": "ScoreZone's field board no longer gets stuck on \"Updating play\": when the play feed falls behind and never catches up, the board now trusts the scoreboard spot and shows the play normally again.",
+        "link": "/scorezone"
+    },
+    {
+        "date": "2026-11-30",
+        "tag": "fix",
         "text": "ScoreZone Director no longer parks on a finished game while one of your players is still playing: it stays with live starter games first, turns to your bench only when no starter game is live, and its switch now answers every tap.",
         "link": "/scorezone"
     },
