@@ -13,6 +13,37 @@ from utils.utils import load_model_value_table
 from data_building.save_player_values import save_daily_values_to_db
 
 
+def _size_or_fallback(row, key, headline):
+    """League-size value from a model-table row, or the headline value when
+    the size entry is missing.
+
+    The value model guarantees a size entry per player (its league-size
+    ratio curve falls back to ratio 1.0 when a size-specific feed lacks the
+    player); this mirrors that fallback at the save boundary so a player
+    with a headline value ALWAYS carries size values into the DB write.
+    Returning None here is what silently nulled the raw value_8/value_14
+    columns daily: save_daily_values_to_db reads sizes with row.get(...),
+    and its upsert wrote the missing keys back as NULL.
+    """
+    v = None
+    try:
+        v = row.get(key)
+    except Exception:
+        v = None
+    if v is not None:
+        try:
+            if not (isinstance(v, float) and pd.isna(v)):
+                return round(float(v), 2)
+        except (TypeError, ValueError):
+            pass
+    if headline is None:
+        return None
+    try:
+        return round(float(headline), 2)
+    except (TypeError, ValueError):
+        return None
+
+
 def _load_fc_redraft_values() -> dict[str, tuple[float | None, float | None]]:
     """
     Build a sleeper_id -> (redraft_value_1qb, redraft_value_sf) map from the
@@ -358,6 +389,18 @@ def update_player_values_with_rankings() -> int:
         else:
             rd_sf = rd_sf_raw
 
+        # League-size values must ride along into the save dicts. The model
+        # table carries value_{n}/sf_value_{n} for every player; dropping
+        # them here made save_daily_values_to_db overwrite the raw size
+        # columns with NULL for every player it saved (sizes 8/14 have no
+        # calibrated track to mask the loss, unlike size 12).
+        size_fields = {}
+        for _n in (8, 12, 14):
+            size_fields[f'value_{_n}'] = _size_or_fallback(
+                row, f'value_{_n}', row['value'])
+            size_fields[f'sf_value_{_n}'] = _size_or_fallback(
+                row, f'sf_value_{_n}', row['sf_value'])
+
         updated_players.append({
             'id': pid,
             'name': row['name'],
@@ -366,6 +409,7 @@ def update_player_values_with_rankings() -> int:
             'age': row['age'],
             'value': round(row['value'], 2),
             'sf_value': round(row['sf_value'], 2),
+            **size_fields,
             'redraft_value_1qb': rd_1qb,
             'redraft_value_sf':  rd_sf,
             'overall_rank': cur_overall,
