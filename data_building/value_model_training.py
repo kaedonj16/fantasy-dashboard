@@ -17,7 +17,7 @@ from dashboard_services.api import get_nfl_state
 from dashboard_services.picks import load_pick_value_table
 from data_building.external_data.player_history import load_player_history_df, build_player_history_features
 from data_building.external_data.player_investment import load_player_investment_context
-from data_building.value_guardrails import blend_wls_value, overmarket_capped, quantile_map_to_reference, sf_nonqb_floor
+from data_building.value_guardrails import basket_mean, blend_wls_value, headroom_capped, overmarket_capped, qb_te_fc_capped, quantile_map_to_reference, scarcity_curve_correct, sf_nonqb_floor
 from utils.paths import DATA_DIR
 from utils.utils import load_teams_index, bucket_for_slot, normalize_name, load_players_index, load_model_value_table
 from utils.coerce import safe_int as _safe_int
@@ -696,6 +696,12 @@ _MARKET_TEAM_CANON = {
 # slot DP held: 0.20 in the 1QB blend; SF uses its own 0.30 below).
 KTC_FRESH_WEIGHT = 0.20
 
+# Minority weight the (curve-corrected) second source carries for QB/TE
+# on the 1QB board, against FC's 0.40 — a 20% share of the two-source
+# blend instead of 33%, so the flatter second-source curve cannot lead
+# 1QB QB/TE pricing (see market_blend_value).
+QB_TE_SECOND_WEIGHT = 0.10
+
 
 def market_match_key(name, team) -> tuple[str, str]:
     """Canonical (name, team) key for name-matched market sources.
@@ -739,7 +745,8 @@ def second_source_pick(ktc_norm: float, dp_norm: float) -> tuple[float, bool]:
 
 
 def market_blend_value(fc_val: float, ktc_norm: float, dp_norm: float,
-                       *, dp_weight: float) -> tuple[float, float]:
+                       *, dp_weight: float,
+                       position: str | None = None) -> tuple[float, float]:
     """The 1QB market blend for one player.
 
     FantasyCalc at 0.40 plus the second source at 0.20, renormalized over
@@ -747,8 +754,34 @@ def market_blend_value(fc_val: float, ktc_norm: float, dp_norm: float,
     the full weight when present; a DP fill carries DP's staleness-aware
     weight instead, so with no fresh KTC anywhere this is exactly the
     old FC+DP blend. Returns (blended_value, second_source_value_used).
+
+    QB/TE pricing (2026-11-30): QBs and TEs stay a genuine multi-source
+    blend — no position is ever priced from a single source — but the
+    second source enters differently than for RB/WR, because its curve
+    is far flatter at those positions and systematically lifted 1QB
+    QB/TE values (QB1 reached #6 overall, TE1 #5). Two general
+    corrections apply to every QB/TE identically: (1) the second-source
+    read is steepened by scarcity_curve_correct toward the 1QB scarcity
+    shape, and (2) it carries a minority weight (QB_TE_SECOND_WEIGHT
+    against FC's 0.40), so FC's trade-priced 1QB scarcity leads while
+    the second source and, downstream, the WLS trade market still move
+    the value. When FC does not cover a QB/TE, the (corrected) second
+    source remains as the only signal rather than zeroing the player.
     """
     sec_val, from_ktc = second_source_pick(ktc_norm, dp_norm)
+    if (position or "").upper() in ("QB", "TE"):
+        sec_val = scarcity_curve_correct(sec_val)
+        w_sec = QB_TE_SECOND_WEIGHT
+        weighted_sum = 0.0
+        total_weight = 0.0
+        if fc_val and float(fc_val) > 0:
+            weighted_sum += 0.40 * float(fc_val)
+            total_weight += 0.40
+        if sec_val > 0:
+            weighted_sum += w_sec * sec_val
+            total_weight += w_sec
+        blended = weighted_sum / total_weight if total_weight > 0 else 0.0
+        return blended, sec_val
     w_sec = KTC_FRESH_WEIGHT if from_ktc else dp_weight
     weighted_sum = 0.0
     total_weight = 0.0
@@ -1245,7 +1278,8 @@ def rewrite_value_table_with_model() -> Path:
         # quantile-mapped DP read at DP's staleness-aware weight.
         # Neither source covering the player means no signal: value 0.
         final_value, sec_val = market_blend_value(
-            fc_val, _ktc_1qb_norm(_key), dp_norm, dp_weight=_DP_WEIGHT)
+            fc_val, _ktc_1qb_norm(_key), dp_norm, dp_weight=_DP_WEIGHT,
+            position=player_position)
 
         # Confidence-weighted WLS blend (1QB): lean on the trade market in
         # proportion to how much trade history backs this player. Heavy backing →
@@ -1264,6 +1298,14 @@ def rewrite_value_table_with_model() -> Path:
             final_value = overmarket_capped(
                 final_value, fc_val, sec_val,
                 trigger=_OVERMARKET_TRIGGER, min_gap=_OVERMARKET_MIN_GAP)
+
+        # 1QB QB/TE structural cap: the over-market guardrail above only
+        # fires at 2.5x both markets, which a heavily traded QB/TE never
+        # reaches — the WLS blend can still push one far above the FC 1QB
+        # read that prices 1QB scarcity directly. Cap QB/TE at 1.25x the
+        # FC read (see qb_te_fc_capped); re-applied after anchoring below.
+        if player_position in ("QB", "TE"):
+            final_value = qb_te_fc_capped(final_value, fc_val)
 
         # Superflex value: the market vendor blend (FC SF + second source). The usage
         # engine's former SF-primary role was removed — SF is now purely market-derived.
@@ -1436,10 +1478,12 @@ def rewrite_value_table_with_model() -> Path:
     # board reflects the current market and the top 2-3 float above 999.9 when
     # they're worth more than the top-5 average. Day-to-day stability is handled
     # solely by the per-player ±10% move clamp applied afterwards.
-    #   • 1QB board anchors to the top-5 NON-QB average (QBs aren't premium in 1QB).
+    #   • 1QB board anchors to the top-5 RB/WR average (QBs aren't premium in
+    #     1QB, and TEs are out of the basket since 2026-11-30: an inflated
+    #     TE1 inside the basket raised the scale it was measured against).
     #   • SF board anchors to the top-5 overall average (QBs are premium in SF).
     _SKILL_POS   = {"QB", "RB", "WR", "TE"}
-    _NON_QB_POS  = {"RB", "WR", "TE"}
+    _ANCHOR_POS_1QB = {"RB", "WR"}
     _1qb_keys    = ["value", "value_8", "value_12", "value_14"]
     _sf_keys     = ["sf_value", "sf_value_8", "sf_value_12", "sf_value_14"]
 
@@ -1452,7 +1496,7 @@ def rewrite_value_table_with_model() -> Path:
 
     _1qb_scale = _anchor_scale([
         float(a.get("value") or 0) for a in cleaned_assets
-        if str(a.get("position") or "").upper() in _NON_QB_POS
+        if str(a.get("position") or "").upper() in _ANCHOR_POS_1QB
     ])
     _sf_scale = _anchor_scale([
         float(a.get("sf_value") or 0) for a in cleaned_assets
@@ -1468,6 +1512,35 @@ def rewrite_value_table_with_model() -> Path:
         for _k in _sf_keys:
             if _a.get(_k) is not None:
                 _a[_k] = round(float(_a[_k]) * _sf_scale, 1)
+
+    # ── Headroom cap: #1 may float at most HEADROOM_CAP_RATIO × the basket ──
+    # The basket mean sits at 999.9 after scaling, but the top player used to
+    # float without limit (Gibbs reached 1.31x the basket mean, stretching
+    # his lead over #2 to +26% where the market's own spread is low-teens).
+    # Cap the float per board; size variants move with the base value's cap
+    # ratio so every league-size board keeps the same shape.
+    for _base_key, _keys, _basket_pos in (
+        ("value", _1qb_keys, _ANCHOR_POS_1QB),
+        ("sf_value", _sf_keys, _SKILL_POS),
+    ):
+        _basket = basket_mean([
+            float(a.get(_base_key) or 0) for a in cleaned_assets
+            if str(a.get("position") or "").upper() in _basket_pos
+        ], n=_ANCHOR_BASKET_N)
+        if _basket <= 0:
+            continue
+        for _a in cleaned_assets:
+            if str(_a.get("position") or "").upper() not in _SKILL_POS:
+                continue
+            _base = _a.get(_base_key)
+            if _base is None or float(_base) <= 0:
+                continue
+            _capped = headroom_capped(float(_base), _basket)
+            if _capped < float(_base):
+                _ratio = _capped / float(_base)
+                for _k in _keys:
+                    if _a.get(_k) is not None:
+                        _a[_k] = round(float(_a[_k]) * _ratio, 1)
 
     # ── Per-player ±10% day-over-day move clamp (the only smoothing) ──────────
     # A player's value may move at most ±10% vs. yesterday's stored value; within
@@ -1500,6 +1573,17 @@ def rewrite_value_table_with_model() -> Path:
     # drastically above BOTH external markets, whatever the smoothing did.
     # Market refs are scaled by the same anchor factors as the board itself;
     # size variants move with their base value's cap ratio.
+    # The headroom cap is re-applied here too: the day-over-day clamp above
+    # measures against yesterday's (possibly over-cap) board and would
+    # otherwise resurrect a capped #1 at 90% of its inflated prior.
+    _sanity_basket_1qb = basket_mean([
+        float(a.get("value") or 0) for a in cleaned_assets
+        if str(a.get("position") or "").upper() in _ANCHOR_POS_1QB
+    ], n=_ANCHOR_BASKET_N)
+    _sanity_basket_sf = basket_mean([
+        float(a.get("sf_value") or 0) for a in cleaned_assets
+        if str(a.get("position") or "").upper() in _SKILL_POS
+    ], n=_ANCHOR_BASKET_N)
     for _a in cleaned_assets:
         _refs = _mkt_refs.get(str(_a.get("id") or ""))
         if _refs is None:
@@ -1515,6 +1599,19 @@ def rewrite_value_table_with_model() -> Path:
             _capped = overmarket_capped(
                 float(_base), _fc_x * _scale, _dp_x * _scale,
                 trigger=_OVERMARKET_TRIGGER, min_gap=_OVERMARKET_MIN_GAP)
+            # Same 1QB QB/TE structural cap as the build loop, on the
+            # finished board: anchoring and the day-over-day clamp must not
+            # resurrect a QB/TE value above 1.25x its (scaled) FC 1QB read.
+            if _base_key == "value" and str(
+                    _a.get("position") or "").upper() in ("QB", "TE"):
+                _capped = min(_capped, qb_te_fc_capped(
+                    float(_base), _fc_x * _scale))
+            # Headroom cap on the finished board (see note above the loop).
+            _sanity_basket = (_sanity_basket_1qb if _base_key == "value"
+                              else _sanity_basket_sf)
+            if _sanity_basket > 0:
+                _capped = min(_capped, headroom_capped(
+                    float(_base), _sanity_basket))
             if _capped < float(_base):
                 _ratio = _capped / float(_base)
                 for _k in _keys:

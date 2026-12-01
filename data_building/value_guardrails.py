@@ -54,6 +54,78 @@ OVERMARKET_TRIGGER = 2.5     # model must be >= this x the external consensus to
 OVERMARKET_MIN_GAP = 100.0   # ...and at least this many points above it (skip low-stakes)
 SF_NONQB_FLOOR_RATIO = 0.85  # non-QB SF safety floor, as a fraction of 1QB value
 
+# 1QB QB/TE structural caps (2026-11-30 fix). In 1QB, a QB or TE's value is
+# bounded by positional scarcity, which FantasyCalc's 1QB feed already prices.
+# The second market source's flatter curve and the WLS trade blend both lean
+# the other way for these two positions (heavy trade volume, flat ECR curve),
+# which put QB1 at #6 overall and TE1 at #5 on the 1QB board. These caps are
+# structural, not player-specific: they bind every QB/TE identically.
+QB_TE_FC_CAP_TRIGGER = 1.25  # a 1QB QB/TE may sit at most 25% above its FC read
+HEADROOM_CAP_RATIO   = 1.22  # board #1 may exceed the anchor basket mean by at most 22%
+QB_TE_SCARCITY_EXPONENT = 1.25  # steepening applied to second-source QB/TE reads (1QB)
+
+
+def scarcity_curve_correct(value: float,
+                           *, exponent: float = QB_TE_SCARCITY_EXPONENT,
+                           scale: float = 999.9) -> float:
+    """Steepen a second-source QB/TE read toward a 1QB scarcity shape.
+
+    The second market sources price QBs/TEs on a flatter curve than 1QB
+    scarcity warrants (their QB1 sits ~0.69x their #1 asset, where FC's
+    1QB feed — priced from actual 1QB trades — puts QB1 at ~0.44x). A
+    power curve on the normalized read leaves the very top nearly intact
+    (0.99^1.25 ≈ 0.99) while pulling the flat mid-tier down toward the
+    scarcity shape (0.69^1.25 ≈ 0.63, 0.55^1.25 ≈ 0.47). Applied to every
+    QB/TE second-source read identically — a curve correction, not a
+    per-player adjustment — before the read enters the blend at a
+    minority weight, so QB/TE values stay a genuine multi-source blend.
+    """
+    if value is None or float(value) <= 0:
+        return 0.0
+    frac = min(float(value), scale) / scale
+    return scale * (frac ** exponent)
+
+
+def basket_mean(values, n: int = 5) -> float:
+    """Mean of the top-n values (the anchor basket). 0.0 when empty."""
+    vals = sorted((float(v) for v in (values or []) if v and float(v) > 0),
+                  reverse=True)[:n]
+    return sum(vals) / len(vals) if vals else 0.0
+
+
+def headroom_capped(value: float, basket: float,
+                    *, ratio: float = HEADROOM_CAP_RATIO) -> float:
+    """Cap a board value at ``ratio`` × the anchor basket mean.
+
+    The anchor pins the basket mean to the scale ceiling (999.9) but lets
+    the #1 player float without limit, so one hot player stretches the
+    whole top of the board (Gibbs sat +31% over the basket mean where the
+    market's #1 sits ~+22%). Capping the float keeps the model's own
+    ordering and spread below the cap untouched.
+    """
+    if value is None or basket is None or float(basket) <= 0:
+        return value
+    return min(float(value), ratio * float(basket))
+
+
+def qb_te_fc_capped(value: float, fc_val: float,
+                    *, trigger: float = QB_TE_FC_CAP_TRIGGER) -> float:
+    """Cap a 1QB QB/TE value at ``trigger`` × its FantasyCalc 1QB read.
+
+    Applied after the WLS blend (and again after anchoring, with the FC
+    read scaled by the same factor) so trade volume alone cannot push a
+    1QB QB/TE far above the vendor that prices 1QB scarcity directly.
+    The WLS blend still moves these players freely INSIDE the band —
+    the model's own trade-market view is preserved, just bounded.
+    A missing FC read (0) leaves the value untouched: no signal, no cap.
+    """
+    if value is None or value <= 0:
+        return value
+    fc = float(fc_val or 0.0)
+    if fc <= 0:
+        return value
+    return min(float(value), trigger * fc)
+
 
 def sf_nonqb_floor(sf_value: float, value_1qb: float,
                    *, ratio: float = SF_NONQB_FLOOR_RATIO) -> float:

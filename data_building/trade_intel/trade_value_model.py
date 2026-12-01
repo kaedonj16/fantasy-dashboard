@@ -47,6 +47,7 @@ from dashboard_services.db import get_conn
 from dashboard_services.picks import load_pick_value_table
 from data_building.trade_intel._helpers import _decay_weight
 from data_building.trade_intel.league_types import LeagueType, calibration_mode
+from data_building.value_guardrails import HEADROOM_CAP_RATIO
 from data_building.value_model_training import _save_state
 
 logger = logging.getLogger(__name__)
@@ -1172,11 +1173,26 @@ def run_trade_value_model(
     # player's day-to-day WLS solve (e.g. a fresh hot trade) divides through
     # every other player's calibrated value, including players with zero
     # trade data of their own - this is what caused board-wide value swings.
-    # No upper clip: top players float above MAX_VALUE proportionally, same
-    # as the raw model's basket-anchored scale.
-    def _normalize(vec: np.ndarray, state_key: str) -> np.ndarray:
+    # Top players float above MAX_VALUE proportionally, bounded by the
+    # headroom cap (HEADROOM_CAP_RATIO x the basket mean), same as the raw
+    # model's basket-anchored scale.
+    def _normalize(vec: np.ndarray, state_key: str,
+                   basket_positions: set | None = None) -> np.ndarray:
         player_vec  = vec[:n_pl]
-        sorted_desc = np.sort(player_vec)[::-1]
+        # 1QB solve anchors to a non-QB basket, like the model board: with
+        # QBs inside the basket, the 1QB WLS scale was set by the very QB
+        # values it was supposed to discipline, and the two scales disagreed.
+        if basket_positions:
+            basket_pool = np.array([
+                player_vec[i] for i in range(n_pl)
+                if str(player_prior[player_ids[i]].get("position") or "").upper()
+                in basket_positions
+            ]) if n_pl else player_vec
+            if len(basket_pool) == 0:
+                basket_pool = player_vec
+        else:
+            basket_pool = player_vec
+        sorted_desc = np.sort(basket_pool)[::-1]
         k = min(ANCHOR_BASKET_N, len(sorted_desc))
         if k == 0:
             return np.clip(vec, 0.0, None)
@@ -1193,9 +1209,16 @@ def run_trade_value_model(
         # which dropped basket EMA for the same reason (2026-06-17).
         _save_state(state_key, raw_basket)  # keep state current for inspection/tooling
         anchor = raw_basket if raw_basket > 0 else MAX_VALUE
-        return np.clip(vec / anchor * MAX_VALUE, 0.0, None)
+        out = np.clip(vec / anchor * MAX_VALUE, 0.0, None)
+        # Headroom cap: the basket mean is MAX_VALUE after scaling, so no
+        # player may float above HEADROOM_CAP_RATIO x MAX_VALUE (the model
+        # board's cap, value_guardrails.HEADROOM_CAP_RATIO). Picks are not
+        # capped — only the player segment.
+        out[:n_pl] = np.minimum(out[:n_pl], HEADROOM_CAP_RATIO * MAX_VALUE)
+        return out
 
-    v_1qb_norm = _normalize(v_1qb_pos, f"wls_basket_{mode}_{league_size}_1qb")
+    v_1qb_norm = _normalize(v_1qb_pos, f"wls_basket_{mode}_{league_size}_1qb",
+                            basket_positions={"RB", "WR"})
     v_sf_norm  = _normalize(v_sf_pos,  f"wls_basket_{mode}_{league_size}_sf")
 
     # SF is derived by the SAME guarded WLS solve as 1QB: the joint trade solve
@@ -1218,6 +1241,9 @@ def run_trade_value_model(
             _sf_basket_mean = float(_sf_sorted[:_sf_k].mean())
             if _sf_basket_mean > 0:
                 v_sf_norm = np.clip(v_sf_norm / _sf_basket_mean * MAX_VALUE, 0.0, None)
+                # Re-anchor must not undo the headroom cap from _normalize.
+                v_sf_norm[:n_pl] = np.minimum(
+                    v_sf_norm[:n_pl], HEADROOM_CAP_RATIO * MAX_VALUE)
 
     # --- Thin-segment guards: freshness shrink, then the top flip guard ---
     # Each segment shrinks by the age of ITS OWN newest native trade (the
