@@ -190,7 +190,7 @@ var window = globalThis;
 var location = { href: 'http://x/sleeper/2026/abc/dashboard', pathname: '/sleeper/2026/abc/dashboard', reload: function(){} };
 window.location = location;
 var navigator = { serviceWorker: null };
-var staleTs = String(Date.now() - 10 * 60000);
+var staleTs = String(Date.now() - 20 * 60000);
 var root = { dataset: { cacheTs: staleTs, season: '2026' }, querySelectorAll: function(){ return []; } };
 var sheetTime = { textContent: '', classList: { toggle: function(){} } };
 var button = { disabled: false, _brWired: false, setAttribute: function(){}, removeAttribute: function(){}, addEventListener: function(){} };
@@ -289,7 +289,7 @@ function wait(ms){ return new Promise(function(resolve){ realSetTimeout(resolve,
   // Phase 4: reduced motion gets the instant show, no entrance class.
   expireMode = 'ok';
   reduced = true;
-  root.dataset.cacheTs = String(Date.now() - 10 * 60000);
+  root.dataset.cacheTs = String(Date.now() - 20 * 60000);
   var p2 = window.brMaybeAutoRevalidate();
   if (overlay.style.display !== 'flex') process.exit(17);
   if (overlay.classList.contains('br-refresh-entering')) process.exit(18);

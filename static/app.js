@@ -5996,7 +5996,7 @@ function showLoginGate(target, opts) {
   // server-rendered league pages (standings, teams, weekly, dashboard, ...).
   //
   // Cost is bounded: it only fires when the served snapshot is older than
-  // AUTO_REVALIDATE_MS, it reuses the same per-league context cache key (so
+  // AWAY_REFRESH_MS, it reuses the same per-league context cache key (so
   // hopping between pages of one league rebuilds at most once per window), and
   // the server rate-limits /api/refresh-league. When a pass actually runs
   // it is NOT silent (Kaedon, 2026-11-29): it shows the refresh modal
@@ -6004,7 +6004,18 @@ function showLoginGate(target, opts) {
   // refresh in progress, not a frozen old page. On failure the cached
   // page stays and the modal's failure card offers a manual retry; the
   // next eligible navigation retries the pass itself.
-  var AUTO_REVALIDATE_MS = 60 * 1000;
+  //
+  // AWAY_REFRESH_MS is the "been gone long enough" gate for every
+  // automatic refresh on app open / resume (Kaedon, 2026-12-01: only
+  // refresh on open if the user has been gone over 15 minutes). A quick
+  // bounce out and back must resume with no refresh and no modal. The
+  // gate is applied per trigger below: a fresh load has no absence
+  // timer, so the snapshot's own age stands in for it (data younger
+  // than the gate cannot have been left behind longer than the gate);
+  // a visibility resume measures the hidden time directly; a bfcache
+  // restore measures from the hidden stamp when one exists. Manual
+  // Refresh Data and pull-to-refresh never consult this gate.
+  var AWAY_REFRESH_MS = 15 * 60 * 1000;
 
   function autoRevalidateEligible() {
     if (doRefresh._busy) return false;             // a manual/auto refresh is already running
@@ -6017,7 +6028,7 @@ function showLoginGate(target, opts) {
     var parts = location.pathname.split('/').filter(Boolean);
     if (parts.length < 3) return false;
     var ts = normalizeTimestamp(cacheTs());
-    if (!ts || Date.now() - ts < AUTO_REVALIDATE_MS) return false;  // fresh enough already
+    if (!ts || Date.now() - ts < AWAY_REFRESH_MS) return false;  // snapshot younger than the away gate: fresh enough already
     // Past seasons are frozen; only the current season's data still changes.
     var season = parseInt(root.dataset.season || '0', 10);
     if (season && season < new Date().getFullYear()) return false;
@@ -6122,9 +6133,11 @@ function showLoginGate(target, opts) {
   // as that visit until the user navigates or taps Refresh Data. Treat a
   // return after a real absence the same as a fresh landing: run the same
   // eligibility-gated pass (league routes only, stale snapshots only, live
-  // surfaces excluded). A quick app-switch does not qualify, matching the
-  // app-version resume window in initUpdatePrompt.
-  var RESUME_REVALIDATE_MS = 60 * 1000;
+  // surfaces excluded). Only a real absence qualifies: the hidden time
+  // must reach AWAY_REFRESH_MS (15 minutes), so a quick app-switch or a
+  // brief bounce to another app resumes with no refresh and no modal.
+  // (The app-version resume window in initUpdatePrompt keeps its own
+  // shorter timer; that check is silent and is not a data refresh.)
   var resumeHiddenAt = 0;
 
   // Home ("/") has no league to expire, so autoRevalidate above can never
@@ -6159,14 +6172,23 @@ function showLoginGate(target, opts) {
       if (document.visibilityState !== 'visible') return;
       var awayMs = resumeHiddenAt ? Date.now() - resumeHiddenAt : 0;
       resumeHiddenAt = 0;
-      if (awayMs >= RESUME_REVALIDATE_MS) { autoRevalidate(); homeResumeRefresh(); }
+      if (awayMs >= AWAY_REFRESH_MS) { autoRevalidate(); homeResumeRefresh(); }
     });
   }
   if (typeof window.addEventListener === 'function') {
     window.addEventListener('pageshow', function (e) {
-      // A bfcache restore repaints the exact page the user left, however
-      // long ago; the load-time pass never ran for it.
-      if (e && e.persisted) { autoRevalidate(); homeResumeRefresh(); }
+      // A bfcache restore repaints the exact page the user left; the
+      // load-time pass never ran for it. When the page was hidden before
+      // entering the cache, that stamp measures the absence, so the same
+      // away gate applies and a quick back-navigation does not refresh.
+      // With no stamp (the restore path never hid the page) fall back to
+      // running the pass: the league side is still gated by the snapshot
+      // age inside autoRevalidateEligible.
+      if (e && e.persisted) {
+        var awayMs = resumeHiddenAt ? Date.now() - resumeHiddenAt : null;
+        resumeHiddenAt = 0;
+        if (awayMs === null || awayMs >= AWAY_REFRESH_MS) { autoRevalidate(); homeResumeRefresh(); }
+      }
     });
   }
 

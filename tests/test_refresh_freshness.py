@@ -386,8 +386,8 @@ def test_home_resume_refresh_wired():
     assert "window.refreshHomeLeagues({ force: true })" in src
     assert "window.__homeTickerHtml = ''" in src
     assert "window.brHomeResumeRefresh = homeResumeRefresh" in src
-    assert "if (awayMs >= RESUME_REVALIDATE_MS) { autoRevalidate(); homeResumeRefresh(); }" in src
-    assert "if (e && e.persisted) { autoRevalidate(); homeResumeRefresh(); }" in src
+    assert "if (awayMs >= AWAY_REFRESH_MS) { autoRevalidate(); homeResumeRefresh(); }" in src
+    assert "if (awayMs === null || awayMs >= AWAY_REFRESH_MS) { autoRevalidate(); homeResumeRefresh(); }" in src
 
 
 def test_sw_late_network_notifies_after_explicit_refresh_fallback():
@@ -723,7 +723,7 @@ var location = { href: 'http://x/sleeper/2026/abc/metrics', pathname: '/sleeper/
 window.location = location;
 var navigator = { serviceWorker: null };
 var postCount = 0, getCount = 0, swapCount = 0;
-var staleTs = String(Date.now() - 120000);
+var staleTs = String(Date.now() - 20 * 60000);
 var root = { dataset: { cacheTs: staleTs, season: String(new Date().getFullYear()) }, querySelectorAll: function(){ return []; } };
 var sheetTime = { textContent: '', classList: { toggle: function(){} } };
 var button = { disabled: false, _brWired: false, setAttribute: function(){}, removeAttribute: function(){}, addEventListener: function(){} };
@@ -800,7 +800,7 @@ var location = { href: 'http://x/sleeper/2026/abc/trade-database', pathname: '/s
 window.location = location;
 var navigator = { serviceWorker: null };
 var postCount = 0, getCount = 0, swapCount = 0;
-var staleTs = String(Date.now() - 120000);
+var staleTs = String(Date.now() - 20 * 60000);
 var root = { dataset: { cacheTs: staleTs, season: String(new Date().getFullYear()) }, querySelectorAll: function(){ return []; } };
 var sheetTime = { textContent: '', classList: { toggle: function(){} } };
 var button = { disabled: false, _brWired: false, setAttribute: function(){}, removeAttribute: function(){}, addEventListener: function(){} };
@@ -903,7 +903,7 @@ var location = { href: DASH, pathname: '/sleeper/2026/abc/dashboard', reload: fu
 window.location = location;
 var navigator = { serviceWorker: null };
 var postCount = 0, getUrls = [], swapCount = 0;
-var root = { dataset: { cacheTs: String(Date.now() - 120000), season: String(new Date().getFullYear()) }, querySelectorAll: function(){ return []; } };
+var root = { dataset: { cacheTs: String(Date.now() - 20 * 60000), season: String(new Date().getFullYear()) }, querySelectorAll: function(){ return []; } };
 var sheetTime = { textContent: '', classList: { toggle: function(){} } };
 var button = { disabled: false, _brWired: false, setAttribute: function(){}, removeAttribute: function(){}, addEventListener: function(){} };
 var elements = { 'page-root': root, 'brSheetRefreshTime': sheetTime, 'brSheetRefresh': button };
@@ -950,7 +950,7 @@ function wait(ms){ return new Promise(function(resolve){ realSetTimeout(resolve,
   // Control: same stale snapshot, no navigation -- the swap still happens.
   location.href = DASH;
   location.pathname = '/sleeper/2026/abc/dashboard';
-  root.dataset.cacheTs = String(Date.now() - 120000);
+  root.dataset.cacheTs = String(Date.now() - 20 * 60000);
   var p2 = window.brMaybeAutoRevalidate();
   await wait(50);
   if (!resolveGet) process.exit(7);
@@ -1036,7 +1036,7 @@ var timers = {}, nextTimerId = 1;
 var realSetTimeout = globalThis.setTimeout;
 var setTimeout = function(fn, ms){ var id = nextTimerId++; timers[id] = { fn: fn, ms: ms, cleared: false }; return id; };
 var clearTimeout = function(id){ if (timers[id]) timers[id].cleared = true; };
-var root = { dataset: { cacheTs: String(Date.now() - 120000), season: String(new Date().getFullYear()) }, querySelectorAll: function(){ return []; } };
+var root = { dataset: { cacheTs: String(Date.now() - 20 * 60000), season: String(new Date().getFullYear()) }, querySelectorAll: function(){ return []; } };
 var sheetTime = { textContent: '', classList: { toggle: function(){} } };
 var btnLabel = { textContent: 'Refresh Data' };
 var button = { disabled: false, _brWired: false, setAttribute: function(){}, removeAttribute: function(){}, addEventListener: function(){}, querySelector: function(){ return btnLabel; } };
@@ -1320,20 +1320,102 @@ def test_resume_revalidate_hooks_present():
     loading it, so the load-time auto-revalidate never runs and the data
     (and its Updated label) stay as old as the last visit. The freshness
     IIFE must therefore re-run the same pass on a real resume: returning
-    visible after RESUME_REVALIDATE_MS hidden, or a bfcache pageshow."""
+    visible after AWAY_REFRESH_MS hidden, or a bfcache pageshow. The away
+    gate is 15 minutes (Kaedon, 2026-12-01): only refresh on app open
+    when the user has been gone over 15 minutes, so the old 60s resume
+    constant is gone and both the resume hooks and the load-time
+    snapshot-age gate share the one named gate."""
     src = _freshness_iife()
-    assert "RESUME_REVALIDATE_MS = 60 * 1000" in src
+    assert "AWAY_REFRESH_MS = 15 * 60 * 1000" in src
+    assert "RESUME_REVALIDATE_MS" not in src
+    assert "AUTO_REVALIDATE_MS" not in src
     assert "document.addEventListener('visibilitychange'" in src
-    assert "if (awayMs >= RESUME_REVALIDATE_MS) { autoRevalidate(); homeResumeRefresh(); }" in src
+    assert "if (awayMs >= AWAY_REFRESH_MS) { autoRevalidate(); homeResumeRefresh(); }" in src
     assert "window.addEventListener('pageshow'" in src
-    assert "if (e && e.persisted) { autoRevalidate(); homeResumeRefresh(); }" in src
+    assert "if (awayMs === null || awayMs >= AWAY_REFRESH_MS) { autoRevalidate(); homeResumeRefresh(); }" in src
+    # The load-time pass uses the snapshot's age as its away proxy.
+    assert "Date.now() - ts < AWAY_REFRESH_MS" in src
+
+
+@pytest.mark.skipif(os.environ.get("SKIP_NODE") == "1", reason="node skipped")
+def test_open_snapshot_age_gate_behavior_node():
+    """Behavioral: the load-time pass uses the snapshot's age as the
+    away proxy (Kaedon, 2026-12-01: refresh on open only after 15+
+    minutes gone). A landing whose snapshot is 10 minutes old stands
+    down entirely (no expire, no fetch, no swap, no modal); one whose
+    snapshot is 16 minutes old runs the full pass."""
+    import shutil
+    import subprocess
+
+    if shutil.which("node") is None:
+        pytest.skip("Node.js not available")
+    src = _freshness_iife()
+    harness = r"""
+var window = globalThis;
+var location = { href: 'http://x/sleeper/2026/abc/dashboard', pathname: '/sleeper/2026/abc/dashboard', reload: function(){} };
+window.location = location;
+var navigator = { serviceWorker: null };
+var postCount = 0, getCount = 0, swapCount = 0;
+var root = { dataset: { cacheTs: String(Date.now() - 10 * 60000), season: String(new Date().getFullYear()) }, querySelectorAll: function(){ return []; } };
+var sheetTime = { textContent: '', classList: { toggle: function(){} } };
+var button = { disabled: false, _brWired: false, setAttribute: function(){}, removeAttribute: function(){}, addEventListener: function(){} };
+var elements = { 'page-root': root, 'brSheetRefreshTime': sheetTime, 'brSheetRefresh': button };
+var document = {
+  visibilityState: 'visible',
+  getElementById: function(id){ return elements[id] || null; },
+  querySelector: function(){ return null; },
+  addEventListener: function(){},
+  createElement: function(){ return { style: {}, setAttribute: function(){}, innerHTML: '' }; },
+  body: { appendChild: function(el){ elements[el.id] = el; } }
+};
+window.matchMedia = function(){ return { matches: true }; };
+var setInterval = function(){ return 0; };
+var DOMParser = function(){};
+DOMParser.prototype.parseFromString = function(html){
+  var m = /data-cache-ts=["'](\d+)/.exec(html);
+  return { getElementById: function(id){ return id === 'page-root' && m ? { dataset: { cacheTs: m[1] } } : null; } };
+};
+window.brSwapPageRoot = function(html){
+  swapCount++;
+  var m = /data-cache-ts=["'](\d+)/.exec(html);
+  if (!m) return false;
+  root.dataset.cacheTs = m[1];
+  return true;
+};
+function response(ok, body){ return { ok: ok, status: ok ? 200 : 500, text: function(){ return Promise.resolve(body || ''); } }; }
+window.brFetchWithTimeout = function(url, opts){
+  if (url === '/api/refresh-league') { postCount++; return Promise.resolve(response(true)); }
+  getCount++;
+  return Promise.resolve(response(true, '<main id="page-root" data-cache-ts="' + Date.now() + '"></main>'));
+};
+""" + src + r"""
+(async function(){
+  // Snapshot 10 minutes old: under the away gate, the pass stands down.
+  await window.brMaybeAutoRevalidate();
+  if (postCount !== 0 || getCount !== 0 || swapCount !== 0) process.exit(2);
+  if (window.brRefreshLeague._busy) process.exit(3);
+  // Snapshot 16 minutes old: over the gate, the full pass runs.
+  root.dataset.cacheTs = String(Date.now() - 16 * 60000);
+  await window.brMaybeAutoRevalidate();
+  if (postCount !== 1 || getCount !== 1 || swapCount !== 1) process.exit(4);
+  process.exit(0);
+})().catch(function(e){ console.error(e); process.exit(5); });
+"""
+    with tempfile.TemporaryDirectory() as td:
+        fp = os.path.join(td, "open_snapshot_age_gate.js")
+        with open(fp, "w", encoding="utf-8") as fh:
+            fh.write(harness)
+        res = subprocess.run(["node", fp], capture_output=True, text=True, timeout=8)
+    assert res.returncode == 0, res.stderr or res.stdout
 
 
 @pytest.mark.skipif(os.environ.get("SKIP_NODE") == "1", reason="node skipped")
 def test_resume_revalidate_behavior_node():
-    """Behavioral: a quick app-switch (30s away) does not revalidate; a
-    return after 60s+ away runs the silent pass (expire + refetch + swap);
-    a bfcache pageshow revalidates, a plain pageshow does not."""
+    """Behavioral: quick and medium absences (30s, 5 min, 14 min away) do
+    not revalidate; a return after 15+ min away runs the silent pass
+    (expire + refetch + swap); a bfcache pageshow is gated by the same
+    15-minute away stamp when one exists and revalidates without one,
+    while a plain pageshow does not."""
     import shutil
     import subprocess
 
@@ -1397,6 +1479,14 @@ function vis(state){
   vis('hidden'); fakeNow += 30000; vis('visible');
   await wait(30);
   if (postCount !== 0 || getCount !== 0) process.exit(4);
+  // A real break that is still under the 15-minute away gate (5 min,
+  // then 14 min): no revalidate, no modal, resume as-is.
+  vis('hidden'); fakeNow += 300000; vis('visible');
+  await wait(30);
+  if (postCount !== 0 || getCount !== 0) process.exit(12);
+  vis('hidden'); fakeNow += 840000; vis('visible');
+  await wait(30);
+  if (postCount !== 0 || getCount !== 0) process.exit(13);
   // Away over an hour (the 9h-old label case): returning runs the pass.
   vis('hidden'); fakeNow += 3600000; vis('visible');
   await wait(50);
@@ -1407,10 +1497,24 @@ function vis(state){
   winListeners['pageshow']({ persisted: false });
   await wait(30);
   if (postCount !== 1) process.exit(7);
-  // bfcache restore: the pass runs for the repainted old page.
+  // bfcache restore after a short stamped absence (5 min): gated out.
+  vis('hidden'); fakeNow += 300000;
+  document.visibilityState = 'visible';
+  winListeners['pageshow']({ persisted: true });
+  await wait(30);
+  if (postCount !== 1 || getCount !== 1) process.exit(10);
+  // bfcache restore after a long stamped absence (16 min): the pass runs.
+  vis('hidden'); fakeNow += 960000;
+  document.visibilityState = 'visible';
   winListeners['pageshow']({ persisted: true });
   await wait(50);
   if (postCount !== 2 || getCount !== 2 || swapCount !== 2) process.exit(8);
+  // bfcache restore with no hidden stamp: the fallback still runs the
+  // pass for the repainted old page.
+  root.dataset.cacheTs = String(fakeNow - 3600000);
+  winListeners['pageshow']({ persisted: true });
+  await wait(50);
+  if (postCount !== 3 || getCount !== 3 || swapCount !== 3) process.exit(11);
   process.exit(0);
 })().catch(function(e){ console.error(e); process.exit(9); });
 """
