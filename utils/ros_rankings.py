@@ -16,6 +16,25 @@ and 2.584 for the originally pitched 65/35 blend):
     + 30% season PPG. A thin form sample (< 4 played games in the window)
     shrinks the form weight toward the projection, the same shrinkage the
     start-score base blend uses.
+  * RB / WR / TE: the projection PPG then passes through the role-trend
+    adjustment (2026-12-01, see recent_role_ratio): when the player's
+    opportunity share over his recent played-games window has fallen
+    materially against the window before it (ratio < 0.90), the feed
+    price takes a damped markdown toward the current role, floored
+    so share evidence alone never cuts more than a fifth. The share
+    basis is the pie the player competes for: a back's rush + target
+    share of his own backfield's opportunity, a receiver's target
+    share of team targets. The feed reprices role
+    changes weeks late and only partway, and the divergence guard
+    cannot see a role collapse at all (it reads points; a decliner's
+    banked early-season production holds his season PPG up while his
+    role is already gone). Opportunity share is the forward-looking
+    input that has already moved. The markdown is decline-only by
+    backtest verdict (the feed prices rises promptly; lifting risers
+    made their error worse at every strength tested). The
+    adjustment corrects the PPG input itself, pool-wide; it is not the
+    role-trend z-factor the 2026-11-21 audit stripped from the score,
+    and the factor model's weights are unchanged.
   * ROS Pts = ROS PPG x expected games left. Scheduled games left counts
     the window weeks where the player's team plays (non-bye) and a
     projection feed exists, minus the leading zero-run of weeks out for an
@@ -690,6 +709,140 @@ def divergence_guard_cap(ppg: float, *, played_games: int,
     return ppg
 
 
+# ── Role-trend PPG adjustment (2026-12-01) ──────────────────────────────────
+# Kaedon (2026-12-01, "fix the code for that"): the divergence guard
+# reads POINTS, so it structurally cannot see a role collapse — a
+# decliner's banked early-season production holds his season PPG up
+# while the role is already gone (Kyren Williams 2026: season PPG
+# 16.4 through Week 12 against a feed price of 14.39, so the guard's
+# 1.25x prongs never come close). The feed itself reprices role
+# changes weeks late and only partway: Williams's Week 13 projection
+# held at 14.6 from the Nov 22 snapshot through Nov 29 — after
+# Corum's Week 10 takeover (32% room touch share for Williams in
+# Week 10, 33% in Week 12) — and only fell to 12.31 after Week 12,
+# still a starter's price for a back sharing his room. Chase Brown
+# is the same shape in the other room direction (room touch share
+# from the 70-89% band early to ~50% by Week 12, targets 9 -> 2,
+# while the feed held 12.53).
+#
+# The adjustment keys on the input the feed is stale on: opportunity
+# share. A player's recent-window share against his own prior-window
+# share is computed pool-wide, every build, no per-player edits. The
+# share basis is the pie the player actually competes for: for RB,
+# his rush + target share of his own backfield's rush + targets
+# (room_share_series) — the team-share series role_share_series
+# builds dilutes a takeover exactly when it matters, because a team
+# going run-heavy grows the denominator while the room's split
+# flips (Williams Week 12: the Rams' backs took 76% of team
+# opportunity, his slice of the room fell to 33%, and his team share
+# barely moved); for WR/TE, his target share of team targets (the
+# role_share_series basis — targets are allocated across every
+# pass-catcher, so the team pool is the pie). It is deliberately NOT
+# the v3 role-trend z-factor the 2026-11-21 audit stripped from the
+# score: that read the trend as a cross-pool signal added on top of
+# an already-stale price; this corrects the price input itself, the
+# same input-surgery family as the divergence guard, and it leaves
+# the tournament-winning score (z(PPG) + w*z(games)) untouched. QBs
+# are exempt: their role series is pass attempts, a game-script
+# number rather than a share of a room, and the QB PPG already
+# blends form and season.
+#
+# The application is one-directional and damped, because the
+# in-season backtest said so (cuts after Weeks 7-10, projected PPG
+# vs actual PPG over the played remainder, n=391 priced RB/WR/TE):
+# scaling the price by the full ratio in both directions made both
+# mover cohorts WORSE (decliners MAE 3.06 -> 4.06, risers 2.80 ->
+# 4.77) — week-to-week share is noisy, and the feed already prices
+# most of a rise by the time a ratio can see it (risers got worse
+# at every strength tested, so the rise side is a deliberate
+# non-goal here, not an oversight). The decline side is where the
+# feed is measurably slow, and only damped: this decline-only 0.35
+# form improved the decliner cohort at the three most recent cuts
+# (pooled 3.06 -> 3.03; Week-10 cut 4.23 -> 4.11) and slightly
+# worsened the earliest one (Week-7 cut 2.23 -> 2.46), while
+# leaving risers and stable players untouched by construction.
+# The gain is modest — this is a stale-price drag, not a repricing
+# engine. A floor bounds the cut: a role signal alone never takes
+# more than a fifth off a price — deeper cuts have to come from
+# the production channels agreeing.
+ROLE_RATIO_DEADBAND_HI = 0.90
+ROLE_DECLINE_STRENGTH = 0.35
+ROLE_DECLINE_FLOOR = 0.80
+
+
+def room_share_series(position: str, weeks, usage_by_week,
+                      room_week_opportunity, team: str) -> List[float]:
+    """Per-played-game share of the player's own room, RB basis.
+
+    The player's rush attempts + targets as a percent of his team's
+    RB room's rush attempts + targets that week (the denominator the
+    caller sums over the team's backs from the weekly stat feed).
+    ``usage_by_week`` is the same week -> (targets, rushes, attempts)
+    map role_share_series reads; ``room_week_opportunity`` maps
+    (team, week) -> the room's total opportunity. A week with no
+    room denominator reads 0.0. Only RB is defined on this basis —
+    other positions return zeros; the builder reads WR/TE on the
+    team target-share series instead (see the adjustment note above).
+    """
+    if str(position or "").upper() != "RB":
+        return [0.0 for _ in (weeks or [])]
+    out: List[float] = []
+    for w in weeks or []:
+        tgt, rush, _att = (usage_by_week or {}).get(w, (0.0, 0.0, 0.0))
+        den = float((room_week_opportunity or {}).get((team, w)) or 0)
+        out.append(100.0 * (float(tgt) + float(rush)) / den if den else 0.0)
+    return out
+
+
+def recent_role_ratio(role_series) -> Optional[float]:
+    """Recent opportunity share / prior-window opportunity share.
+
+    The windows mirror role_trend exactly (window = min(3, len // 2):
+    3v3 at 6+ played games, 2v2 at 4-5), read as a ratio instead of a
+    difference: the level the player's role sits at now against the
+    level it sat at just before. None under 4 played games (under two
+    games a side there is no trend to read), and None when the prior
+    window's share is zero: a from-zero emergence has no ratio, and
+    the adjustment never guesses (the divergence guard's missing-
+    input conservatism). A traded player's shares are read against
+    his current team's denominators, the role_share_series basis.
+    """
+    vals = [float(v) for v in (role_series or [])]
+    if len(vals) < 4:
+        return None
+    window = min(ROLE_TREND_WINDOW, len(vals) // 2)
+    recent = sum(vals[-window:]) / window
+    prior = sum(vals[-2 * window:-window]) / window
+    if prior <= 0:
+        return None
+    return recent / prior
+
+
+def role_trend_adjusted_ppg(ppg: float, ratio: Optional[float]) -> float:
+    """Damped decline-only markdown of one window's PPG input.
+
+    At or above ROLE_RATIO_DEADBAND_HI the input is untouched: the
+    deadband keeps stable roles still (one noisy week inside a 2-3
+    game window cannot drag a price by itself), and rising roles are
+    deliberately not lifted — the backtest found the feed prices
+    rises promptly and every tested lift strength made riser error
+    worse. Below the deadband the price is scaled by
+    1 + ROLE_DECLINE_STRENGTH * (ratio - 1), floored at
+    ROLE_DECLINE_FLOOR: a sustained role loss pulls the stale feed
+    price partway toward the level the current role implies, never
+    all the way on share evidence alone. A missing ratio leaves the
+    input untouched.
+    """
+    ppg = float(ppg or 0.0)
+    if ratio is None:
+        return ppg
+    ratio = float(ratio)
+    if ratio >= ROLE_RATIO_DEADBAND_HI:
+        return ppg
+    return ppg * max(ROLE_DECLINE_FLOOR,
+                     1.0 + ROLE_DECLINE_STRENGTH * (ratio - 1.0))
+
+
 def compute_player_ros(position: str, *, played_games: int,
                        season_ppg: Optional[float], last4_ppg: Optional[float],
                        last4_games: int, touches_per_game: Optional[float],
@@ -699,7 +852,8 @@ def compute_player_ros(position: str, *, played_games: int,
                        windows: Dict[str, List[Optional[float]]],
                        sched_rank: Optional[int],
                        availability_rate: Optional[float] = None,
-                       played_last4_team_games: Optional[int] = None) -> Optional[dict]:
+                       played_last4_team_games: Optional[int] = None,
+                       role_ratio: Optional[float] = None) -> Optional[dict]:
     """ROS fields for one player, or None when he is not ROS-eligible.
 
     ``windows`` maps "all" / "stretch" / "playoffs" to that window's weekly
@@ -716,6 +870,17 @@ def compute_player_ros(position: str, *, played_games: int,
     input (see divergence_guard_cap): how many of his team's last 4
     game weeks the player appeared in. Callers that do not track it
     pass None and the guard never fires for their players.
+
+    ``role_ratio`` is the role-trend adjustment's input (see
+    recent_role_ratio): the player's recent opportunity share against
+    his prior-window share. For RB/WR/TE it markdowns each window's
+    PPG input before the divergence guard reads it when the ratio
+    shows a sustained decline, so a stale feed price is first pulled
+    toward the current role and then capped against actual
+    production. Callers that do not track it pass None and the price
+    is the feed's, untouched. QBs never read it: their series is pass
+    attempts, not a room share, and their PPG already blends form
+    and season.
     """
     pos = str(position or "").upper()
     if pos not in ROS_POSITIONS or season_out:
@@ -742,6 +907,12 @@ def compute_player_ros(position: str, *, played_games: int,
             ppg = qb_ros_ppg(stats["fwd_ppg"], last4_ppg, last4_games, season_ppg)
         else:
             ppg = stats["fwd_ppg"]
+            # The role-trend adjustment corrects the feed price toward
+            # the player's current opportunity share before anything
+            # downstream reads it (see recent_role_ratio): the feed
+            # reprices role changes weeks late, and this is the one
+            # input that has already moved.
+            ppg = role_trend_adjusted_ppg(ppg, role_ratio)
         # The divergence guard caps the final PPG input (for QB, the
         # blended line above — the backtest's feed_ppg is exactly this
         # production input at every position) before anything
@@ -1326,7 +1497,8 @@ _ROS_LAST_GOOD: dict = {"key": None, "payload": None}
 # served as current. Bump this whenever the build's math changes so
 # the first read after a deploy rebuilds instead of serving the old
 # logic's numbers. v1: the divergence guard (2026-11-23).
-ROS_BUILD_VERSION = 1
+# v2: the role-trend PPG adjustment (2026-12-01).
+ROS_BUILD_VERSION = 2
 
 
 def _ros_disk_cache_path(season: int) -> str:
@@ -1606,6 +1778,7 @@ def _build_ros_map(season: int, start_week: int, updated: str) -> Optional[dict]
         game_usage: Dict[str, Dict[int, Tuple[float, float, float]]] = {}
         team_week_targets: Dict[Tuple[str, int], float] = {}
         team_week_rushes: Dict[Tuple[str, int], float] = {}
+        team_week_rb_room: Dict[Tuple[str, int], float] = {}
         team_week_points: Dict[Tuple[str, int], float] = {}
         stat_paths: List[str] = []
         for yr in (season - 1, season):
@@ -1659,6 +1832,16 @@ def _build_ros_map(season: int, start_week: int, updated: str) -> Optional[dict]
                         team_week_rushes[(team, week)] = \
                             team_week_rushes.get((team, week), 0.0) \
                             + float(st.get("rush_att") or 0)
+                        # The RB room's total opportunity that week,
+                        # the room-share adjustment's denominator:
+                        # every back's rushes + targets, played or
+                        # not (a back who sat contributes his zeros).
+                        if str(meta.get("pos") or meta.get("position")
+                               or "").upper() == "RB":
+                            team_week_rb_room[(team, week)] = \
+                                team_week_rb_room.get((team, week), 0.0) \
+                                + float(st.get("rush_att") or 0) \
+                                + float(st.get("rec_tgt") or 0)
                     if _played:
                         try:
                             _pts = float(week_stat_points(
@@ -1901,6 +2084,21 @@ def _build_ros_map(season: int, start_week: int, updated: str) -> Optional[dict]
             }
             if not windows["all"]:
                 continue
+            # The player's opportunity series, built once here: the
+            # factor model below reads the team-share series for its
+            # form / role factors, and the role-trend adjustment
+            # reads its recent-vs-prior ratio into the PPG — on the
+            # room basis for RB (room_share_series), on the same
+            # team target-share series for WR/TE, and never for QB
+            # (a QB's series is pass attempts, not a room share).
+            _log = game_points.get(pid) or {}
+            _role_series = role_share_series(
+                pos, sorted(_log.keys()), game_usage.get(pid) or {},
+                team_week_targets, team_week_rushes, team)
+            _adj_series = (room_share_series(
+                pos, sorted(_log.keys()), game_usage.get(pid) or {},
+                team_week_rb_room, team)
+                if pos == "RB" else _role_series)
             fields = compute_player_ros(
                 pos,
                 played_games=played_games,
@@ -1924,6 +2122,8 @@ def _build_ros_map(season: int, start_week: int, updated: str) -> Optional[dict]
                 played_last4_team_games=sum(
                     1 for w in (team_game_weeks.get(team) or [])[-4:]
                     if w in (game_points.get(pid) or {})),
+                role_ratio=(recent_role_ratio(_adj_series)
+                            if pos != "QB" else None),
             )
             if fields:
                 if pos == "QB":
@@ -1940,7 +2140,6 @@ def _build_ros_map(season: int, start_week: int, updated: str) -> Optional[dict]
                         pid, pos, team, playoff_weeks)
                 ros_by_pid[pid] = fields
                 positions_by_pid[pid] = pos
-                _log = game_points.get(pid) or {}
                 factors_by_pid[pid] = player_model_factors(
                     pos,
                     ppg=fields.get("ros_ppg"),
@@ -1948,9 +2147,7 @@ def _build_ros_map(season: int, start_week: int, updated: str) -> Optional[dict]
                     sched_rank=far_sched_rank.get(
                         (pos, norm_sched_team(team))),
                     game_points=_log,
-                    role_series=role_share_series(
-                        pos, sorted(_log.keys()), game_usage.get(pid) or {},
-                        team_week_targets, team_week_rushes, team),
+                    role_series=_role_series,
                     offense=team_offense_ppg.get(team),
                 )
 
