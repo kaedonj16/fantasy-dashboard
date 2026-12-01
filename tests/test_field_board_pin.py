@@ -325,3 +325,86 @@ console.log(JSON.stringify(o));
     assert '<span class="rz-fb-who">S.Diggs</span>' in out["syncedBoard"]
     assert "rz-fb-sync" not in out["penBoard"] and "rz-fb-pen" in out["penBoard"]
     assert out["td"] is False
+
+
+@needs_node
+def test_feed_lag_pending_expires_and_never_sticks():
+    """Pending used to clear only when play-by-play caught up, so a play
+    the feed never delivers (an omitted punt/kickoff, a stalled feed) left
+    the board on "Updating play" for the rest of the drive. The same
+    mismatch now expires (45s of wall clock or 3 board renders, tracked
+    per game + drive span in window._rzFbPend): the board then trusts the
+    scoreboard spot and renders normally. A possession flip starts the
+    new offence already expired, and a genuinely new play resets it."""
+    out = _run("""
+function boardK(game, plays, meta, key) {
+  var fp = window._rzFieldPosition(game);
+  var d = window._rzDeriveDrive(game, fp, plays);
+  return window._rzFieldBoardHtml(game, fp, d, colors, null,
+    {latest: window._rzLatestPlay(game, plays), meta: meta, groups: window._rzPlayGroups(plays),
+     ended: d ? null : window._rzLastDriveEnd(game, fp, plays), key: key});
+}
+var o = {};
+var meta = function(row) { return {pid: row.pid, name: row.name}; };
+var fakeNow = 0;
+window._rzFbNow = function() { return fakeNow; };
+var runNoEnd = [R(1, 1, 'NE', 'LAC 33', '', '7611', 'Rhamondre Stevenson', {carries: 1, rush_yds: 4})];
+var gPend = G('NE', 'LAC 20', 1, '10');
+// (a) First sight of the mismatch: the lag treatment, as designed.
+// (b) The same mismatch past the wall-clock bound: normal board.
+o.first = boardK(gPend, runNoEnd, meta, 'kc');
+fakeNow = 20000;
+o.stillLag = boardK(gPend, runNoEnd, meta, 'kc');
+fakeNow = 46000;
+o.expired = boardK(gPend, runNoEnd, meta, 'kc');
+o.expiredAgain = boardK(gPend, runNoEnd, meta, 'kc');
+// (b) The render-count bound alone, clock frozen.
+fakeNow = 0;
+o.poll1 = boardK(gPend, runNoEnd, meta, 'kp');
+o.poll2 = boardK(gPend, runNoEnd, meta, 'kp');
+o.poll3 = boardK(gPend, runNoEnd, meta, 'kp');
+// (d) A genuinely new play lands and resolves the mismatch: pending is
+// gone at once, and a later mismatch starts fresh (not pre-expired).
+o.pendD = boardK(gPend, runNoEnd, meta, 'kd');
+var resolved = runNoEnd.concat([R(2, 2, 'NE', 'LAC 29', 'LAC 20', '7611', 'Rhamondre Stevenson', {carries: 1, rush_yds: 9})]);
+o.resolved = boardK(gPend, resolved, meta, 'kd');
+o.pendAgain = boardK(gPend, runNoEnd, meta, 'kd');
+// (c) Possession flip while pending: NE punts, LAC's first play is in
+// PBP but the scoreboard is already ahead of it. The new offence must
+// not wear the old drive's "Updating play" phase at all.
+o.beforeFlip = boardK(gPend, runNoEnd, meta, 'kf');
+var flipPlays = runNoEnd.concat([
+  R(2, 2, 'NE', 'LAC 33', 'LAC 12', '', '', {}, 'B.Baringer punts 55 yards to LAC 12, fair catch.'),
+  R(3, 3, 'LAC', 'LAC 12', '', '50', 'Omarion Hampton', {carries: 1, rush_yds: 6})]);
+o.afterFlip = boardK(G('LAC', 'LAC 25', 1, '10'), flipPlays, meta, 'kf');
+console.log(JSON.stringify(o));
+""")
+    sync = '<span class="rz-fb-sync">Updating play</span>'
+    # (a) Brief lag is unchanged: sync label, dashed stretch, team pin,
+    # no player credited, aria calls it out.
+    for key in ("first", "stillLag", "poll1", "poll2", "pendD", "beforeFlip"):
+        assert sync in out[key], key
+        assert "is-player" not in out[key], key
+    assert "rz-fb-pend" in out["first"] and "Latest play updating" in out["first"]
+    assert ">+4 run<" not in out["first"]  # last-play chip held while lagging
+    # (b) Expired by clock and by render count alike: normal tag with the
+    # ball carrier and his chip, player pin back, no sync text anywhere.
+    for key in ("expired", "expiredAgain", "poll3"):
+        b = out[key]
+        assert "Updating play" not in b and "Latest play updating" not in b, key
+        assert "rz-fb-pend" not in b, key
+        assert '<span class="rz-fb-who">R.Stevenson</span>' in b, key
+        assert ">+4 run<" in b and "is-player" in b, key
+    # (d) The new play clears pending immediately; the next mismatch is a
+    # fresh first sight, not a pre-expired one.
+    r = out["resolved"]
+    assert "Updating play" not in r and '<span class="rz-fb-who">R.Stevenson</span>' in r
+    assert ">+9 run<" in r and "is-player" in r
+    assert sync in out["pendAgain"]
+    # (c) Flip: the new offence renders from the scoreboard spot at once,
+    # its ball carrier named, no lag phase.
+    f = out["afterFlip"]
+    assert "Updating play" not in f and "rz-fb-pend" not in f
+    assert '<span class="rz-fb-who">O.Hampton</span>' in f and "is-player" in f
+    # The expiry registry and its bounds ship in the source.
+    assert "window._rzFbPend" in APP_JS and "45000" in APP_JS
