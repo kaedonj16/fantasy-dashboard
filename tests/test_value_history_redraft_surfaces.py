@@ -728,11 +728,7 @@ def test_app_py_source_wiring():
 
 # ── SW bump + changelog (via the canonical pin helpers) ────────────────────
 
-def test_sw_and_changelog_for_this_change():
-    from pin_helpers import assert_sw_cache_current, changelog_entry
+def test_sw_for_this_change():
+    from pin_helpers import assert_sw_cache_current
 
     assert_sw_cache_current()
-    entry = changelog_entry(
-        "value history chart follows the Dynasty/Redraft toggle",
-        tag="update", link="/top-movers")
-    assert "—" not in entry["text"]

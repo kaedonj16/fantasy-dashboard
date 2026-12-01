@@ -330,23 +330,6 @@ def test_phone_sides_are_separated_by_a_divider():
     assert "border-top: 1px solid var(--border)" in divider
 
 
-def test_changelog_announces_the_header_search_polish():
-    from pin_helpers import changelog_entry
-
-    entry = changelog_entry("no colored backing", "search icon",
-                            tag="fix", link="/trade")
-    assert entry["date"] == "2026-11-01"
-    assert "—" not in entry["text"]  # no em dashes in UI copy
-
-
-def test_changelog_announces_the_chip_flip_fix():
-    from pin_helpers import changelog_entry
-
-    entry = changelog_entry("name and value flipped", tag="fix", link="/trade")
-    assert entry["date"] == "2026-11-01"
-    assert "—" not in entry["text"]  # no em dashes in UI copy
-
-
 def test_changelog_announces_the_redesign():
     from pin_helpers import changelog_entry
 

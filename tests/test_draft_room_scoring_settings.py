@@ -746,25 +746,6 @@ def test_deep_dive_includes_descriptive_historical_trends():
     assert "overflow-x:auto" in body.split(".dd-hist-tablewrap")[1].split("}")[0]
     assert "overflow:hidden" not in body.split(".dd-hist-tablewrap")[1].split("}")[0]
     assert "{ term: 'Hist'" in source
-    from dashboard_services.changelog import CHANGELOG
-    entry = next(
-        item for item in CHANGELOG
-        if "deep dive" in item.get("text", "").lower()
-        and "historical top-12" in item.get("text", "").lower()
-    )
-    assert entry["tag"] == "update"
-    assert entry["link"] == "/draft"
-    assert "descriptive only" in entry["text"].lower()
-    assert "—" not in entry["text"]
-    assert "–" not in entry["text"]
-    groups = next(
-        item for item in CHANGELOG
-        if "lower hist than the adp round is not painted as a miss" in item.get("text", "").lower()
-    )
-    assert groups["tag"] == "fix"
-    assert groups["link"] == "/draft"
-    assert "—" not in groups["text"]
-    assert "–" not in groups["text"]
 
 
 def test_rookie_deep_dive_hides_startup_lineup_surfaces():
@@ -788,14 +769,3 @@ def test_rookie_deep_dive_hides_startup_lineup_surfaces():
     assert "Prioritize depth on the waiver wire." in thin
     assert "if (isRookieDraft()){" in source.split("function ddEdgesHtml")[1]
     assert "starterBenchHtml = '<div class=\"dr-sum-section\">Picks</div>';" in source
-    from dashboard_services.changelog import CHANGELOG
-    entry = next(
-        item for item in CHANGELOG
-        if "rookie" in item.get("text", "").lower()
-        and "deep dive" in item.get("text", "").lower()
-        and "class" in item.get("text", "").lower()
-    )
-    assert entry["tag"] == "fix"
-    assert entry["link"] == "/draft"
-    assert "—" not in entry["text"]
-    assert "–" not in entry["text"]

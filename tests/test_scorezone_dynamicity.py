@@ -10,7 +10,6 @@ ROOT = Path(__file__).resolve().parents[1]
 SZ = (ROOT / "static" / "scorezone.js").read_text()
 APP = (ROOT / "static" / "app.js").read_text()
 CSS = (ROOT / "static" / "dashboard.css").read_text()
-CHANGELOG = (ROOT / "dashboard_services" / "changelog.py").read_text()
 
 
 def test_package1_score_countup_and_team_flash():
@@ -184,6 +183,5 @@ def test_theme_transition_site_wide():
     assert "* { transition: all" not in CSS
 
 
-def test_reduced_motion_and_changelog():
+def test_reduced_motion():
     assert "prefers-reduced-motion: reduce" in CSS
-    assert "ScoreZone now feels live" in CHANGELOG

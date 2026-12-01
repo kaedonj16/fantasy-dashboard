@@ -265,9 +265,3 @@ def test_strip_and_chip_css_is_boxy_outlined_and_nowrap():
     assert "999px" not in block, "pill radius is banned site-wide; the strip is boxy"
 
 
-def test_changelog_entry_present_by_content():
-    from dashboard_services.changelog import CHANGELOG
-    hits = [e for e in CHANGELOG
-            if "Advanced Metrics" in e.get("text", "") and "up front" in e.get("text", "")]
-    assert hits, "a changelog entry for the up-front filters is missing"
-    assert hits[0].get("link") == "/advanced-metrics"

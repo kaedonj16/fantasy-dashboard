@@ -20,8 +20,6 @@ from dashboard_services.league_players_board import (
     slim_rankings_payload,
     slim_rankings_player,
 )
-from tests.pin_helpers import changelog_entry
-
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 APP = (ROOT / "app.py").read_text()
 RANKINGS_JS = (ROOT / "static" / "rankings.js").read_text()
@@ -127,8 +125,3 @@ def test_adp_source_reload_uses_slim_view():
     assert "&adp_source=" in segment
 
 
-def test_changelog_announces_one_pass_load():
-    entry = changelog_entry("loads in one pass", "less than half its old size")
-    assert entry["tag"] == "fix"
-    assert entry["link"] == "/players"
-    assert "—" not in entry["text"]

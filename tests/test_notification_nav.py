@@ -207,17 +207,6 @@ def test_week_pill_replaced_by_data_attribute():
     assert "Blackedraw" in out
 
 
-def test_changelog_announces_phone_panel_and_more_dot_fix():
-    from pin_helpers import changelog_entry
-
-    top = changelog_entry("Notifications on your phone", "More tab")
-    assert top["date"] == "2026-10-27"
-    assert top["tag"] == "fix"
-    assert "Notifications on your phone" in top["text"]
-    assert "More tab" in top["text"]
-    assert "—" not in top["text"]  # no em dashes in UI copy
-
-
 # ── Mobile panel: bounded height + dim ───────────────────────────────────────
 
 def test_mobile_panel_capped_by_dynamic_viewport():

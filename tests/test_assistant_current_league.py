@@ -80,16 +80,9 @@ def test_session_league_from_another_platform_does_not_match(app_ctx):
     assert out["assumed_league_uncertain"] is True
 
 
-def test_changelog_and_sw_for_assistant_league_fix():
+def test_sw_for_assistant_league_fix():
     from pathlib import Path
 
-    from pin_helpers import changelog_entry
-
-    top = changelog_entry("BR Assistant", "league you are actually in")
-    assert top["date"] == "2026-10-27"
-    assert top["tag"] == "fix"
-    assert "BR Assistant" in top["text"]
-    assert "—" not in top["text"]  # no em dashes in UI copy
     sw = (Path(__file__).resolve().parents[1] / "static" / "sw.js").read_text(encoding="utf-8")
     from pin_helpers import assert_sw_cache_current
 

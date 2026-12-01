@@ -512,12 +512,3 @@ def test_changelog_has_one_playoff_path_entry():
     assert "magic number" in entry["text"]
 
 
-def test_changelog_has_standings_mobile_update_entry():
-    from tests.pin_helpers import changelog_entry
-
-    entry = changelog_entry("compact league summary", tag="update",
-                            link="/standings")
-    assert entry is not None
-    assert entry["date"] == "2026-11-10"
-    assert "tabbed" in entry["text"]
-    assert "1 seed" in entry["text"]

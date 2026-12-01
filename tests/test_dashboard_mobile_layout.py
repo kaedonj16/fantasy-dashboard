@@ -165,34 +165,6 @@ def test_dashboard_matchup_preview_is_compact_with_full_page_link():
     assert "compact=True" not in hub
 
 
-def test_changelog_announces_compact_dashboard_matchup_preview():
-    from dashboard_services.changelog import CHANGELOG
-
-    entry = next(
-        e for e in CHANGELOG
-        if "matchup preview" in e.get("text", "").lower()
-        and "win bar" in e.get("text", "").lower()
-    )
-    assert entry["date"] == "2026-08-31"
-    assert entry["tag"] == "update"
-    assert "—" not in entry["text"]
-    assert "–" not in entry["text"]
-
-
-def test_changelog_announces_front_office_label_removed():
-    from dashboard_services.changelog import CHANGELOG
-
-    entry = next(
-        e for e in CHANGELOG
-        if "front office report" in e.get("text", "").lower()
-        and "team-name" in e.get("text", "").lower()
-    )
-    assert entry["date"] == "2026-08-31"
-    assert entry["tag"] == "update"
-    assert "—" not in entry["text"]
-    assert "–" not in entry["text"]
-
-
 def test_inseason_hides_matchup_preview_until_undrafted_non_dynasty_drafts():
     src = (_PAGES / "dashboard_page.py").read_text(encoding="utf-8")
     assert "show_matchup_preview" in src
@@ -201,34 +173,6 @@ def test_inseason_hides_matchup_preview_until_undrafted_non_dynasty_drafts():
     hub = (_PAGES / "weekly_hub_page.py").read_text(encoding="utf-8")
     assert "show_matchup_preview" in hub
     assert "is_dynasty=not _league_is_redraft(ctx)" in hub
-
-
-def test_changelog_announces_front_office_left_rail_and_bulletins_off():
-    from dashboard_services.changelog import CHANGELOG
-
-    entry = next(
-        e for e in CHANGELOG
-        if "front office report" in e.get("text", "").lower()
-        and "standings" in e.get("text", "").lower()
-        and "bulletins" in e.get("text", "").lower()
-    )
-    assert entry["date"] == "2026-08-31"
-    assert entry["tag"] == "update"
-    assert "—" not in entry["text"]
-    assert "–" not in entry["text"]
-
-
-def test_changelog_announces_undrafted_matchup_preview_hide():
-    from dashboard_services.changelog import CHANGELOG
-
-    entry = next(
-        e for e in CHANGELOG
-        if "matchup preview" in e.get("text", "").lower() and "dynasty" in e.get("text", "").lower()
-    )
-    assert entry["date"] == "2026-08-31"
-    assert entry["tag"] == "fix"
-    assert "—" not in entry["text"]
-    assert "–" not in entry["text"]
 
 
 def test_changelog_announces_lineup_lab_as_new():

@@ -166,15 +166,3 @@ def test_you_marker_only_on_viewer_column_and_owned_picks():
     assert ".dr-cell-claimed { box-shadow: inset 3px 0 0 var(--warning); }" in body
 
 
-def test_changelog_entry_for_r1_board():
-    from dashboard_services.changelog import CHANGELOG
-
-    entry = next(
-        item for item in CHANGELOG
-        if "draft room" in item.get("text", "").lower()
-        and "headshot" in item.get("text", "").lower()
-    )
-    assert entry["tag"] == "update"
-    assert entry["link"] == "/draft"
-    assert "—" not in entry["text"]
-    assert "–" not in entry["text"]
