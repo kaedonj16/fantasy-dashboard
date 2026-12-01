@@ -20,6 +20,8 @@ from dashboard_services.ai.weekly_recap import (  # noqa: E402
     _all_play_strength,
     _build_next_week_preview,
     _full_roster_pool,
+    _last_place_stakes,
+    _league_is_dynasty,
     _proj_win_prob,
     _prior_series,
     _regular_stakes,
@@ -121,6 +123,95 @@ def test_regular_stakes_flags_a_win_and_in_finale():
     val, label = _regular_stakes(6, 7, playoff_teams=6, weeks_left_after=0, has_bye_seed=True)
     assert label == "Win-and-in"
     assert val >= 0.9
+
+
+# ── bottom stakes (last place / the 1.01) ─────────────────────────────────────
+
+def test_last_place_stakes_dynasty_finale_decider():
+    # Last (12th, 2 wins) vs second-last (11th, 3 wins), final week, dynasty:
+    # the loser finishes last and takes the 1.01.
+    val, label = _last_place_stakes(12, 11, 2, 3, num_teams=12,
+                                    weeks_left_after=0, is_dynasty=True)
+    assert val == pytest.approx(1.0)
+    assert label == "Loser locks up the 1.01"
+
+
+def test_last_place_stakes_redraft_label_has_no_draft_claim():
+    val, label = _last_place_stakes(12, 11, 2, 3, num_teams=12,
+                                    weeks_left_after=0, is_dynasty=False)
+    assert val == pytest.approx(1.0)
+    assert label == "Loser finishes last"
+
+
+def test_last_place_stakes_locked_last_scores_zero():
+    # Last is two wins behind with only the finale left: even winning the
+    # head-to-head cannot save them, so the game decides nothing.
+    val, label = _last_place_stakes(12, 11, 1, 3, num_teams=12,
+                                    weeks_left_after=0, is_dynasty=True)
+    assert val == 0.0
+    assert label is None
+
+
+def test_last_place_stakes_silent_before_the_last_three_weeks():
+    val, label = _last_place_stakes(12, 11, 2, 3, num_teams=12,
+                                    weeks_left_after=3, is_dynasty=True)
+    assert val == 0.0
+    assert label is None
+
+
+def test_last_place_stakes_ignores_mid_table_games():
+    val, label = _last_place_stakes(6, 7, 5, 5, num_teams=12,
+                                    weeks_left_after=0, is_dynasty=True)
+    assert val == 0.0
+    assert label is None
+
+
+def test_league_is_dynasty_classification():
+    assert _league_is_dynasty({"settings": {"type": 2}}) is True
+    assert _league_is_dynasty({"settings": {"type": 0}}) is False
+    assert _league_is_dynasty({"settings": {"type": 1}}) is False
+    assert _league_is_dynasty({"settings": {}}, platform="espn") is False
+    assert _league_is_dynasty({"settings": {}}, platform="yahoo") is False
+    assert _league_is_dynasty({"settings": {"league_type": "keeper"}}) is False
+
+
+def test_bottom_two_finale_beats_a_mid_table_game():
+    # Week 14 GOTW case: #11 vs #12 in the finale (both on losing skids,
+    # low all-play strength) must beat a generic mid-table game, because
+    # the loser locks up last place and the 1.01.
+    df = pd.DataFrame([
+        _fin_row(1, 1, "11", 80, 120), _fin_row(1, 1, "12", 75, 120),
+        _fin_row(1, 2, "5", 110, 100), _fin_row(1, 2, "6", 105, 100),
+    ])
+    storylines = {
+        "11": _storyline(11, "Kilo", 11, record="3-10", streak="L4"),
+        "12": _storyline(12, "Lima", 12, record="2-11", streak="L5"),
+        "5": _storyline(5, "Echo", 7, record="6-7", streak="W1"),
+        "6": _storyline(6, "Foxtrot", 8, record="6-7", streak="L1"),
+    }
+    k = [_starter("k1", "K1"), _starter("k2", "K2")]
+    li = [_starter("l1", "L1"), _starter("l2", "L2")]
+    e = [_starter("e1", "E1"), _starter("e2", "E2")]
+    f = [_starter("f1", "F1"), _starter("f2", "F2")]
+    proj = {p: 15 for p in ("k1", "k2", "l1", "l2", "e1", "e2", "f1", "f2")}
+    nctx = _nctx([_matchup("11", "12", k, li), _matchup("5", "6", e, f)],
+                 proj_by_pid=proj)
+    preview = _build_next_week_preview(
+        df, storylines, selected_week=13, playoff_start=15, playoff_teams=6,
+        num_teams=12, nctx=nctx, is_dynasty=True,
+    )
+    got = preview["game_of_the_week"]
+    assert {got["team_a"], got["team_b"]} == {"Kilo", "Lima"}
+    assert got["why"] == "Loser locks up the 1.01"
+    assert got["top_factor"] == "stakes"
+
+
+def test_bottom_two_game_is_quiet_early_in_the_season():
+    # Same pairing in Week 6 (8 weeks left after): no bottom stakes, so
+    # the game must NOT be carried by a last-place storyline.
+    val, _label = _last_place_stakes(12, 11, 1, 1, num_teams=12,
+                                     weeks_left_after=8, is_dynasty=True)
+    assert val == 0.0
 
 
 # ── selection ──────────────────────────────────────────────────────────────────
