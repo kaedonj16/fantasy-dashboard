@@ -1,24 +1,35 @@
 """
-Opponent-adjusted defense-vs-position matchup ratings.
+Defense-vs-position matchup ratings (recency FPA).
 
 Methodology
 -----------
-Each qualifying player's actual points are compared with a rolling expectation
-built exclusively from games before the evaluated game. RB/WR/TE are summed to
-position units before defense effects are aggregated, winsorized and shrunk.
+For each defense and position, take the fantasy points the opposing
+offense's position unit (all of its players at that position, summed)
+scored in each of the defense's games this season. Weight those games
+with a 4-game half-life (most recent game weighs most), shrink the
+weighted points-allowed average toward the league average with a
+constant 4 games of league-average evidence, and express the result as
+a multiplier of the league average: 1.10 = allows 10% more than league
+average (an easier matchup), .90 = 10% less.
+
+This replaced the old player-baseline opponent-adjusted machinery
+(opponent_adjusted_v1) after a walk-forward backtest over 2019-2025
+found the per-player baselines added noise rather than signal, while
+recency weighting + constant shrinkage was the best adjusted indicator
+tested (see ~/workspace/schedule-rankings-backtest/REPORT.md).
 
 Window
 ------
-Up to 16 weeks of regular-season play across the current + prior season(s),
-current season weighted 2x, excluding the final-week "rest" game (the modern
-analog of the old week-17 exclusion). Position groups are used (team totals per
-position), so bench players scoring zero don't drag z-scores toward the mean.
+Current season only, regular season only, excluding the final-week
+"rest" game (week 18, the modern analog of the old week-17 exclusion).
+No completed games yet means no ratings: consumers fall back gracefully
+rather than serving invented prior-season numbers.
 
 Output
 ------
 cache/matchup_ratings_s{season}.json:
     {
-      "season": 2025, "through_week": 6, "window": [[2025,6],...],
+      "season": 2025, "through_week": 6, "method": "recency_fpa_v2",
       "generated_at": "...",
       "ratings": { "DEN": { "QB": {"adjusted_multiplier": .91, ...}, ... } }
     }
@@ -35,12 +46,11 @@ from datetime import datetime, timezone
 from utils.paths import CACHE_DIR
 
 # Kickers are intentionally excluded: the nflverse weekly stats asset doesn't
-# carry kicker fantasy points (fantasy_points_ppr is 0 for K), so z-scores would
-# be meaningless. Consumers fall back to raw points-allowed for K.
+# carry kicker fantasy points (fantasy_points_ppr is 0 for K), so a points-
+# allowed rating would be meaningless. Consumers fall back to raw
+# points-allowed for K.
 POSITIONS = ("QB", "RB", "WR", "TE")
-WINDOW_WEEKS = 16
 EXCLUDE_WEEKS = {18}            # modern analog of the old week-17 "rest" week
-CURRENT_SEASON_WEIGHT = 2.0
 
 # Map historical/alternate abbreviations to the codes used by the schedule files.
 _TEAM_ALIAS = {
@@ -223,10 +233,9 @@ def _normalize_weekly(d, pd, scoring_settings=None):
 
 def build_matchup_ratings(season: int, through_week: int | None = None, save: bool = True,
                           scoring_settings: dict | None = None) -> dict:
-    """Compute and atomically cache leak-free opponent-adjusted ratings."""
+    """Compute and atomically cache recency-weighted points-allowed ratings."""
     from utils.defensive_matchup_ratings import (
-        aggregate_defense_games, meaningful_participation, pregame_baseline,
-        scoring_profile_hash, season_weights,
+        recency_fpa_multiplier, scoring_profile_hash,
     )
     import pandas as pd
     try:
@@ -234,83 +243,80 @@ def build_matchup_ratings(season: int, through_week: int | None = None, save: bo
     except Exception:
         nfl = None
 
-    years = [y for y in (season, season - 1, season - 2) if y >= 1999]
+    # Current season only: the recency-FPA formula has no prior-season
+    # component, so there is nothing to load from earlier years.
     frames = []
-    for y in years:
-        d = _load_weekly_year(y, pd, nfl)
-        if d is None or d.empty:
-            print(f"[matchup_ratings] skipping {y}: no data")
-            continue
+    d = _load_weekly_year(season, pd, nfl)
+    if d is not None and not d.empty:
         nd = _normalize_weekly(d, pd, scoring_settings)
-        if nd is None or nd.empty:
-            print(f"[matchup_ratings] skipping {y}: unusable schema")
-            continue
-        frames.append(nd)
-        print(f"[matchup_ratings] loaded {y}: {len(nd)} rows")
+        if nd is not None and not nd.empty:
+            frames.append(nd)
+            print(f"[matchup_ratings] loaded {season}: {len(nd)} rows")
     if not frames:
         print("[matchup_ratings] no weekly data available")
         return {}
     df = pd.concat(frames, ignore_index=True)
 
+    df = df[df["season"] == season]
     df = df[df["season_type"] == "REG"]
     df = df[df["pos"].isin(POSITIONS)]
     df = df[~df["week"].isin(EXCLUDE_WEEKS)]
     if through_week:
-        df = df[~((df["season"] == season) & (df["week"] > through_week))]
+        df = df[df["week"] <= through_week]
     df = df.dropna(subset=["season", "week", "team", "opp"])
     if df.empty:
         return {}
 
-    df = df.sort_values(["season", "week"])
-    position_baselines = {}
-    for p in POSITIONS:
-        median = df.loc[(df.pos == p) & (df.pts > 0), "pts"].median()
-        position_baselines[p] = float(median) if median == median else 1.0
-    histories = defaultdict(list)
-    units = defaultdict(lambda: {"actual": 0., "expected": 0., "reliability": [], "opportunities": 0.})
-    for row in df.to_dict("records"):
-        row["position"], row["fantasy_points"] = row["pos"], row["pts"]
-        row["touches"] = float(row.get("carries", 0)) + float(row.get("targets", 0))
-        if int(row["season"]) == season and meaningful_participation(row):
-            # History cannot contain this game or future games: append happens below.
-            hist = [{**h, "is_current_season": int(h["season"]) == season}
-                    for h in histories[row["player_id"]]]
-            expected, reliability = pregame_baseline(hist, position_baselines[row["pos"]])
-            key = (row["opp"], int(row["week"]), row["pos"])
-            units[key]["actual"] += float(row["pts"])
-            units[key]["expected"] += expected
-            units[key]["reliability"].append(reliability)
-            units[key]["opportunities"] += max(float(row.get("attempts", 0)),
-                                                 float(row.get("touches", 0)),
-                                                 float(row.get("targets", 0)))
-        if meaningful_participation(row):
-            histories[row["player_id"]].append(row)
-
+    df = df.sort_values(["week"])
+    # Position-unit totals: for each (defense, week, position), the total
+    # points scored by the opposing offense's players at that position.
+    units = df.groupby(["opp", "week", "pos"], as_index=False)["pts"].sum()
+    # League average per position: the plain mean unit-game total.
+    league_avg = {pos: float(vals.mean())
+                  for pos, vals in units.groupby("pos")["pts"]}
+    # Each defense's game totals per position, chronological (groupby on
+    # week-sorted rows preserves order within each defense/position).
     games = defaultdict(lambda: defaultdict(list))
-    for (defense, week, pos), unit in units.items():
-        unit["week"] = week
-        unit["reliability"] = sum(unit["reliability"]) / len(unit["reliability"])
-        games[defense][pos].append(unit)
-    completed = int(through_week or max((w for _, w, _ in units), default=0))
-    prior_w, current_w = season_weights(completed)
+    for row in units.sort_values(["week"]).to_dict("records"):
+        games[row["opp"]][row["pos"]].append(float(row["pts"]))
+    completed = int(through_week or units["week"].max())
     ratings = {}
     for defense, positions in games.items():
         ratings[defense] = {}
         for pos, pos_games in positions.items():
-            result = aggregate_defense_games(pos_games, prior_multiplier=1., prior_weight=4. * prior_w)
-            if result:
-                result.update({"completed_through_week": completed, "prior_season_weight": prior_w,
-                               "current_season_weight": current_w,
-                               "scoring_profile": scoring_profile_hash(scoring_settings or {"rec": 1}),
-                               "season": season, "fpts": round(result["raw_allowed_per_game"], 1),
-                               "n": result["sample_size"]})
-                ratings[defense][pos] = result
+            avg = league_avg.get(pos) or 0.
+            result = recency_fpa_multiplier(pos_games, avg)
+            if not result:
+                continue
+            mult = result["multiplier"]
+            n = result["games"]
+            ratings[defense][pos] = {
+                "adjusted_multiplier": mult,
+                "observed_multiplier": result["weighted_fpa"] / avg,
+                "adjusted_percent": (mult - 1.) * 100.,
+                "raw_allowed_per_game": result["raw_fpa"],
+                "weighted_allowed_per_game": result["weighted_fpa"],
+                "shrunk_allowed_per_game": result["shrunk_fpa"],
+                "expected_opponent_points": avg,
+                "adjusted_points_over_expected": result["shrunk_fpa"] - avg,
+                "sample_size": n,
+                "reliable_sample_weight": result["weight_sum"],
+                "prior_weight": 4.,
+                "confidence": "high" if n >= 8 else "medium" if n >= 4 else "low",
+                "completed_through_week": completed,
+                "prior_season_weight": 0.,
+                "current_season_weight": 1.,
+                "scoring_profile": scoring_profile_hash(scoring_settings or {"rec": 1}),
+                "season": season,
+                "fpts": round(result["raw_fpa"], 1),
+                "n": n,
+            }
 
     out = {
         "season": season,
         "through_week": completed,
         "scoring_profile": scoring_profile_hash(scoring_settings or {"rec": 1}),
-        "method": "opponent_adjusted_v1",
+        "method": "recency_fpa_v2",
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "ratings": ratings,
     }

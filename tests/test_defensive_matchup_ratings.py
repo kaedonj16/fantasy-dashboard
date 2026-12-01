@@ -10,6 +10,7 @@ from utils.defensive_matchup_ratings import (
     meaningful_participation,
     normalize_schedule,
     pregame_baseline,
+    recency_fpa_multiplier,
 )
 
 
@@ -107,6 +108,55 @@ def test_position_unit_shrinkage_and_schedule_normalization():
     assert result["adjusted_multiplier"] < 1
     assert result["confidence"] == "low"
     assert normalize_schedule({"easy": 1.2, "hard": .8}) == {"easy": 100.0, "hard": 0.0}
+
+
+def test_aggregate_defense_games_zero_reliability_is_unrated_not_a_crash():
+    # A defense whose only sample is Week 1 has every reliability at 0;
+    # the weighted average has no denominator and must not divide by it.
+    result = aggregate_defense_games([{"actual": 10, "expected": 10,
+                                       "opportunities": 10, "reliability": 0}],
+                                      prior_multiplier=1, prior_weight=4)
+    assert result is None
+
+
+def test_normalize_schedule_is_percentile_not_min_max():
+    # Min-max would score b at 97.5 (it sits near the top of the range);
+    # percentile scores it at 50 (easier than exactly one of two others).
+    scores = normalize_schedule({"a": 1.20, "b": 1.19, "c": 0.80})
+    assert scores == {"a": 100.0, "b": 50.0, "c": 0.0}
+
+
+def test_normalize_schedule_ties_share_and_equal_sets_are_50():
+    scores = normalize_schedule({"a": 1.0, "b": 1.0, "c": 0.5})
+    assert scores["a"] == scores["b"] == 75.0
+    assert scores["c"] == 0.0
+    assert normalize_schedule({"a": 1.0, "b": 1.0}) == {"a": 50.0, "b": 50.0}
+    assert normalize_schedule({"a": 1.0}) == {"a": 50.0}
+    assert normalize_schedule({}) == {}
+    assert normalize_schedule({"a": None, "b": 1.0}) == {"b": 50.0}
+
+
+def test_recency_fpa_multiplier_shrinks_a_single_game_toward_league_average():
+    result = recency_fpa_multiplier([20], 10)
+    # One game, weight 1: (1*20 + 4*10) / (1 + 4) = 12 -> 1.2x league average.
+    assert result["weighted_fpa"] == 20
+    assert result["shrunk_fpa"] == 12
+    assert result["multiplier"] == 1.2
+    assert result["games"] == 1
+
+
+def test_recency_fpa_multiplier_weights_recent_games_more():
+    recent_hot = recency_fpa_multiplier([0, 40], 20)
+    old_hot = recency_fpa_multiplier([40, 0], 20)
+    assert recent_hot["multiplier"] > 1 > old_hot["multiplier"]
+    assert recent_hot["weighted_fpa"] > old_hot["weighted_fpa"]
+
+
+def test_recency_fpa_multiplier_league_average_games_stay_neutral():
+    result = recency_fpa_multiplier([20, 20, 20, 20], 20)
+    assert result["multiplier"] == 1.0
+    assert recency_fpa_multiplier([], 20) is None
+    assert recency_fpa_multiplier([20], 0) is None
 
 
 def test_barely_active_player_is_excluded():

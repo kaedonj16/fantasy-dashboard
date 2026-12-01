@@ -648,11 +648,14 @@ def build_defense_vs_position(season, schedule_rows, get_week_stats, players_ind
 # From utils/defensive_matchup_ratings.py
 # ======================================================================
 
-"""Authoritative opponent-adjusted defense-vs-position calculations.
+"""Authoritative defense-vs-position rating calculations.
 
-All Schedule Assistant consumers use the multiplier produced here.  A value of
-1.10 means a defense increased its opponents' pre-game expectation by 10%; a
-value of .90 means it suppressed it by 10%.  Functions are deliberately pure
+All Schedule Assistant consumers use the multiplier produced here.  A value
+of 1.10 means a defense allowed 10% more than the league-average expectation;
+a value of .90 means it allowed 10% less.  The shipped rating is
+``recency_fpa_multiplier`` (recency-weighted points allowed, shrunk toward
+the league average); the older opponent-adjusted helpers remain for the
+consumers that still blend with them.  Functions are deliberately pure
 so rebuilds and corrected-stat replays are deterministic and idempotent.
 """
 
@@ -716,14 +719,29 @@ def rank_values(values):
 
 
 def normalize_schedule(values):
-    """Return 0..100 scores from full-precision schedule multipliers."""
-    usable = [float(v) for v in values.values() if v is not None]
-    if not usable:
+    """Return 0..100 percentile scores from full-precision schedule values.
+
+    Average-rank percentile: a team's Ease is the share of the *other*
+    teams whose schedule value is strictly lower, plus half the share
+    tied with it, scaled to 0..100. 100 = easiest schedule, 0 = hardest,
+    ties share one score, and a lone team (or an all-equal set) scores 50.
+    Unlike the old min-max scale this means the same thing every week: a
+    75 is easier than three quarters of the league whether the underlying
+    multipliers are tightly packed or widely spread.
+    """
+    usable = {k: float(v) for k, v in values.items() if v is not None}
+    n = len(usable)
+    if not n:
         return {}
-    lo, hi = min(usable), max(usable)
-    if math.isclose(lo, hi):
-        return {k: 50. for k, v in values.items() if v is not None}
-    return {k: 100. * (float(v) - lo) / (hi - lo) for k, v in values.items() if v is not None}
+    if n == 1:
+        return {k: 50. for k in usable}
+    out = {}
+    all_values = list(usable.values())
+    for k, v in usable.items():
+        lower = sum(1 for other in all_values if other < v)
+        tied = sum(1 for other in all_values if other == v) - 1  # exclude self
+        out[k] = 100. * (lower + .5 * tied) / (n - 1)
+    return out
 
 
 def rank_team_schedules(team_opponents, values):
@@ -805,6 +823,11 @@ def aggregate_defense_games(games, prior_multiplier=1., prior_weight=4.):
         weighted += clipped * weight
         weight_sum += weight
         opps += opportunity
+    if weight_sum <= 0:
+        # Every game carried zero reliability (e.g. a defense whose only
+        # sample is Week 1, before any player has a current-season game):
+        # there is no weighted evidence to aggregate.
+        return None
     observed = weighted / weight_sum
     shrunk = (weight_sum * observed + prior_weight * float(prior_multiplier)) / (weight_sum + prior_weight)
     actual = sum(float(g["actual"]) for g in valid)
@@ -817,6 +840,45 @@ def aggregate_defense_games(games, prior_multiplier=1., prior_weight=4.):
             "adjusted_percent": (shrunk - 1.) * 100., "sample_size": len(valid),
             "opportunity_count": opps, "reliable_sample_weight": weight_sum,
             "prior_weight": prior_weight, "confidence": confidence}
+
+
+def recency_fpa_multiplier(games_pts_chronological, league_avg, *,
+                           half_life=4., prior_games=4.):
+    """Recency-weighted points-allowed multiplier for one defense/position.
+
+    ``games_pts_chronological`` is the position-unit fantasy points the
+    defense allowed in each of its games this season, oldest first. Games
+    are weighted with an exponential half-life of ``half_life`` games (the
+    most recent game weighs 1, the one four games earlier 0.5, ...), the
+    weighted per-game average is shrunk toward ``league_avg`` by
+    ``prior_games`` games of league-average evidence (constant all season,
+    in weighted-games space), and the result is expressed as a multiplier
+    of the league average: 1.10 allows 10% more than league average
+    (an easier matchup), .90 allows 10% less.
+
+    This is the recency_fpa_v2 rating the matchup builder ships: a
+    walk-forward backtest (2019-2025) found it beat the old player-baseline
+    opponent-adjusted machinery, which added noise rather than signal.
+
+    Returns a dict with the multiplier and its components, or None when
+    there are no games or no usable league average.
+    """
+    games = [float(p) for p in games_pts_chronological or []]
+    league_avg = float(league_avg or 0)
+    if not games or league_avg <= 0:
+        return None
+    m = len(games)
+    weights = [.5 ** ((m - 1 - i) / float(half_life)) for i in range(m)]
+    weight_sum = sum(weights)
+    weighted_fpa = sum(w * p for w, p in zip(weights, games)) / weight_sum
+    shrunk_fpa = ((weight_sum * weighted_fpa + float(prior_games) * league_avg)
+                  / (weight_sum + float(prior_games)))
+    return {"multiplier": shrunk_fpa / league_avg,
+            "weighted_fpa": weighted_fpa,
+            "shrunk_fpa": shrunk_fpa,
+            "raw_fpa": sum(games) / m,
+            "weight_sum": weight_sum,
+            "games": m}
 
 
 # ======================================================================

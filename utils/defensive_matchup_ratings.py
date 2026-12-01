@@ -19,9 +19,10 @@ from utils.nfl import (  # noqa: F401,F403
     pregame_baseline,
     game_adjustment,
     aggregate_defense_games,
+    recency_fpa_multiplier,
 )
 
-__all__ = ['BASELINE_WEIGHTS', 'MIN_PARTICIPATION', 'WINSOR_MULTIPLIER', 'EARLY_SEASON_CURRENT_WEIGHTS', 'season_weights', 'scoring_profile_hash', 'rating_cache_key', 'blend_value', 'rank_values', 'normalize_schedule', 'rank_team_schedules', 'meaningful_participation', 'pregame_baseline', 'game_adjustment', 'aggregate_defense_games']
+__all__ = ['BASELINE_WEIGHTS', 'MIN_PARTICIPATION', 'WINSOR_MULTIPLIER', 'EARLY_SEASON_CURRENT_WEIGHTS', 'season_weights', 'scoring_profile_hash', 'rating_cache_key', 'blend_value', 'rank_values', 'normalize_schedule', 'rank_team_schedules', 'meaningful_participation', 'pregame_baseline', 'game_adjustment', 'aggregate_defense_games', 'recency_fpa_multiplier']
 
 
 # --- monkeypatch propagation (see utils/_shim.py) ---
