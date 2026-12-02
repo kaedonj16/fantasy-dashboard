@@ -519,6 +519,162 @@ class TestFetchComposition:
         assert bo2["car_inside5"] == 3
 
 
+class TestAdoptCompositionGuard:
+    """The zone/PBP adopt merge must never sum a fresh fold onto a
+    stored composition it overlaps (the Texas / Texas A&M doubling):
+    when the stored splits cover games whose week marks were lost,
+    an adopt-mode run re-derives those games, and the emit must
+    REPLACE the stored composition with the fresh fold.  A stored
+    composition that merely disagrees with the stored targets column
+    trips the loud composition-invariant warning instead."""
+
+    def _run_fetch(self, monkeypatch, plays_payload, box_by_week,
+                   tracked, stored, stored_zones, stored_cov, stored_pbp,
+                   zone_sink, pbp_sink):
+        import datetime
+
+        roster = [
+            {"firstName": "Jeremiah", "lastName": "Smith", "jersey": 4},
+            {"firstName": "Bo", "lastName": "Jackson", "jersey": 25},
+            {"firstName": "Julian", "lastName": "Sayin", "jersey": 10},
+        ]
+
+        def _get(path, params=None, **kw):
+            if path == "/roster":
+                return roster
+            if path == "/plays":
+                return plays_payload
+            if path == "/games/players":
+                return box_by_week.get((params or {}).get("week"))
+            return None
+
+        monkeypatch.setattr(ing, "_cfbd_get", _get)
+        monkeypatch.setattr(ing, "CFBD_KEY", "test")
+        monkeypatch.setattr(ing, "_today",
+                            lambda: datetime.date(2027, 1, 15))
+        monkeypatch.setattr(ing, "_get_existing_targets", lambda *a: stored)
+        monkeypatch.setattr(ing, "_get_fetched_weeks",
+                            lambda *a: tracked)
+        monkeypatch.setattr(ing, "_get_team_targets_baselines",
+                            lambda *a: {})
+        monkeypatch.setattr(ing, "_get_existing_target_zones",
+                            lambda *a: stored_zones)
+        monkeypatch.setattr(ing, "_get_existing_target_zone_coverage",
+                            lambda *a: stored_cov)
+        monkeypatch.setattr(ing, "_get_existing_pbp_derived",
+                            lambda *a: stored_pbp)
+        monkeypatch.setattr(ing, "_record_team_targets",
+                            lambda *a, **k: None)
+        monkeypatch.setattr(ing, "_mark_weeks_fetched",
+                            lambda *a, **k: None)
+        return ing.fetch_cfbd_targets_from_plays(
+            2027, {2026: ["Ohio State"]}, zone_sink=zone_sink,
+            pbp_sink=pbp_sink)
+
+    def _fresh_composition(self, monkeypatch):
+        """Run one clean composition of game A; return its emits."""
+        game_a = [dict(p, week=6) for p in _game_plays()]
+        box_a = _box_payload(9001, {"Jeremiah Smith": 4}, 6)
+        zones_out, pbp_out = {}, {}
+
+        def _zsink(season, team, zones, cov):
+            zones_out.update(zones)
+            zones_out["__cov__"] = cov
+
+        def _psink(season, team, rows):
+            pbp_out.update(rows)
+
+        self._run_fetch(monkeypatch, game_a, {6: box_a}, {}, {}, {}, {},
+                        {}, _zsink, _psink)
+        return game_a, box_a, zones_out, pbp_out
+
+    def test_adopt_recomposition_replaces_never_sums(self, monkeypatch,
+                                                     capsys):
+        game_a, box_a, zones1, pbp1 = self._fresh_composition(monkeypatch)
+        cov1 = zones1.pop("__cov__")
+        smith_cov1 = cov1["jeremiah smith"]
+        assert smith_cov1["games_covered"] == 1
+        fresh_total = smith_cov1["total"]
+        smith_pbp1 = pbp1["jeremiah smith"]
+        fresh_pbp_targets = smith_pbp1["plays_targets"]
+
+        # Second run: the stored composition survives but its week
+        # marks are (partially) lost - only an unrelated week remains
+        # tracked - so the adopt-mode fold re-derives game A.  The
+        # emits must yield the fresh composition, not stored + fresh.
+        stored_targets = {
+            n: {2026: {"targets": fresh_total, "team": "Ohio State"}}
+            for n in ("jeremiah smith",)}
+        stored_zones = {"jeremiah smith": {2026: dict(zones1[
+            "jeremiah smith"])}}
+        stored_cov = {"jeremiah smith": {2026: dict(smith_cov1)}}
+        stored_pbp = {n: {2026: dict(r)} for n, r in pbp1.items()}
+        zones2, pbp2 = {}, {}
+
+        def _zsink2(season, team, zones, cov):
+            zones2.update(zones)
+            zones2["__cov__"] = cov
+
+        result = self._run_fetch(
+            monkeypatch, game_a, {6: box_a},
+            {2026: {"Ohio State": {3}}}, stored_targets, stored_zones,
+            stored_cov, stored_pbp, _zsink2,
+            lambda s, t, rows: pbp2.update(rows))
+        out = capsys.readouterr().out
+        assert "double-count guard" in out
+        cov2 = zones2.pop("__cov__")
+        assert cov2["jeremiah smith"]["games_covered"] == 1
+        assert cov2["jeremiah smith"]["total"] == fresh_total  # not 2x
+        assert zones2["jeremiah smith"] == zones1["jeremiah smith"]
+        assert pbp2["jeremiah smith"]["games_covered"] == 1
+        assert (pbp2["jeremiah smith"]["plays_targets"]
+                == fresh_pbp_targets)                          # not 2x
+        assert pbp2["bo jackson"]["games_covered"] == 1
+        # The targets path keeps its adopt composition (stored + new)
+        # exactly as before - only the zone/PBP merges changed.
+        assert result["jeremiah smith"][2026]["targets"] == 2 * fresh_total
+
+    def test_invariant_warning_on_asymmetric_stored_state(
+            self, monkeypatch, capsys):
+        game_a = [dict(p, week=6) for p in _game_plays()]
+        game_b = [
+            _play("Shotgun #10 J.Sayin pass complete short left to "
+                  "#4 J.Smith caught at Maryla08, for 8 yards",
+                  id="t1", gameId=9002, week=7, yardsToGoal=10,
+                  yardsGained=8, down=2, offenseScore=14,
+                  defenseScore=7),
+        ]
+        box_a = _box_payload(9001, {"Jeremiah Smith": 4}, 6)
+        box_b = _box_payload(9002, {"Jeremiah Smith": 1}, 7)
+        # Stored state is asymmetric: coverage claims 30 targets over
+        # 1 game while the targets column says 22.  Games accounting
+        # is consistent (1 stored + 1 new == 2 seen), so no overlap
+        # replacement fires - but the composed totals disagree and
+        # the invariant warning must fire loudly.
+        stored_targets = {"jeremiah smith": {2026: {
+            "targets": 22, "team": "Ohio State"}}}
+        stored_zones = {"jeremiah smith": {2026: {("short", "left"):
+                                                  (30, 100)}}}
+        stored_cov = {"jeremiah smith": {2026: {
+            "games_covered": 1, "classified": 30, "total": 30}}}
+        zones_out = {}
+
+        def _zsink(season, team, zones, cov):
+            zones_out.update(cov)
+
+        self._run_fetch(
+            monkeypatch, game_a + game_b, {6: box_a, 7: box_b},
+            {2026: {"Ohio State": {6}}}, stored_targets, stored_zones,
+            stored_cov, {}, _zsink, lambda s, t, rows: None)
+        out = capsys.readouterr().out
+        assert "composition invariant violated" in out
+        assert "jeremiah smith" in out
+        # Log-only: the composed composition is still handed off
+        # (stored 30 + 1 new == 31 coverage vs 22 + 1 == 23 targets).
+        assert zones_out["jeremiah smith"]["total"] == 31
+        assert zones_out["jeremiah smith"]["games_covered"] == 2
+
+
 # ── API payload ────────────────────────────────────────────────────
 
 def _agg_row(**over):

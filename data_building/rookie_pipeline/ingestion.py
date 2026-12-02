@@ -4303,8 +4303,13 @@ def fetch_cfbd_targets_from_plays(
     zone_sink (optional): callable(season, team, zones_by_name,
     coverage_by_name) invoked alongside on_team_season for every
     team-season this run actually derived games for, carrying the
-    COMPOSED target-zone splits (stored + new when adopt_stored, fresh
-    on a recomposition): zones_by_name is {name_lower: {(depth,
+    COMPOSED target-zone splits (stored + new when adopt_stored and
+    the stored composition does not overlap this run's fold, fresh
+    on a recomposition): when the stored splits cover games this run
+    re-derived (their weeks lost their marks while the splits
+    survived), summing would double-count them, so the fresh
+    composition replaces the stored one and a warning logs.
+    zones_by_name is {name_lower: {(depth,
     direction): (targets, yards)}} and coverage_by_name is
     {name_lower: {"games_covered": n, "classified": n, "total": n}} -
     games the composition covers, targets classifiable into a zone,
@@ -4319,7 +4324,9 @@ def fetch_cfbd_targets_from_plays(
     aggregates (see _derive_game_targets' "pbp" and migration 065):
     rows_by_name is {name_lower: row} with every counter on
     rookie_prospect_pbp_derived, the team denominators composed the
-    same way, and games_covered counted from the validated game set.
+    same way (including the zones' overlap guard: an overlapping
+    stored composition is replaced, never summed), and games_covered
+    counted from the validated game set.
     Same validated games as the counts and zones, by construction.
     Callback exceptions are logged, never fatal.
 
@@ -4544,6 +4551,18 @@ def fetch_cfbd_targets_from_plays(
         additions: Dict[str, Tuple[int, str]] = {}   # name → (added, team)
         team_additions: Dict[str, Dict[str, int]] = {}  # team → name → added
 
+        # Distinct validated games this run has SEEN per team (folded
+        # or skipped as already tracked), and whether that count
+        # enumerates the team-season's validated games completely.
+        # The finished-season branch validates every game from one
+        # season-level payload before the tracked-week skip, so its
+        # count is complete; the current-season branch fetches only
+        # unmarked weeks, so its count is partial.  The zone/PBP
+        # overlap guard (_stored_overlap) decides on complete counts
+        # only.
+        validated_seen: Dict[str, int] = {}
+        seen_complete: Dict[str, bool] = {}
+
         def _add_targets(tgts: Dict[str, int], team: str) -> None:
             for n, c in tgts.items():
                 prev_add, _ = additions.get(n, (0, team))
@@ -4572,6 +4591,27 @@ def fetch_cfbd_targets_from_plays(
                     acc[0] += int(cell.get("targets") or 0)
                     acc[1] += int(cell.get("yards") or 0)
 
+        def _stored_overlap(team: str, stored_games: int,
+                            new_games: int) -> bool:
+            """True when adopting the stored zone/PBP composition for
+            this team-season would double-count: the stored splits
+            cover games this run re-derived (their weeks lost their
+            marks while the splits survived), so stored + fresh would
+            count those games twice.  Decidable only when this run
+            enumerated the team-season's validated games completely
+            (finished season, season-level payload): then stored
+            games + new games must equal the validated games seen,
+            and any excess is overlap.  When the guard fires, the
+            emit replaces the stored composition with the fresh fold
+            instead of summing onto it (the writers are already
+            replace-semantics; this merge is the only additive step).
+            """
+            if not adopt_stored or stored_games <= 0:
+                return False
+            if not seen_complete.get(team):
+                return False
+            return (stored_games + new_games) > validated_seen.get(team, 0)
+
         def _emit_zones(team: str) -> None:
             """Compose and hand off the team-season's zone splits."""
             if zone_sink is None:
@@ -4581,8 +4621,30 @@ def fetch_cfbd_targets_from_plays(
                 return  # nothing derived this run; stored splits stand
             per_team_zones = zone_additions.get(team) or {}
             per_team_derived = zone_derived.get(team) or {}
-            player_names = set(per_team_zones) | set(per_team_derived)
+            # Adopt the stored composition only when it does not
+            # overlap this run's fold; on overlap the fresh fold
+            # replaces it wholesale (never a sum over re-derived
+            # games - the Texas / Texas A&M doubling).
+            stored_games = 0
             if adopt_stored:
+                for n, yrs in stored_zone_cov.items():
+                    entry = (stored.get(n, {}).get(season_year) or {})
+                    if season_year in yrs and entry.get("team") == team:
+                        stored_games = max(
+                            stored_games,
+                            int((yrs.get(season_year) or {}).get(
+                                "games_covered", 0)))
+            adopt_zones = adopt_stored and not _stored_overlap(
+                team, stored_games, new_games)
+            if adopt_stored and not adopt_zones:
+                print(f"[targets-plays] WARNING: stored zone composition "
+                      f"for {team} {season_year} overlaps this run's fold "
+                      f"(stored {stored_games} games + {new_games} new > "
+                      f"{validated_seen.get(team, 0)} validated games seen) "
+                      f"- replacing the stored splits with the fresh "
+                      f"composition instead of summing (double-count guard)")
+            player_names = set(per_team_zones) | set(per_team_derived)
+            if adopt_zones:
                 # Stored compositions join only for players whose
                 # stored targets belong to THIS team-season (a
                 # transfer's splits stay with the team that made them).
@@ -4598,7 +4660,7 @@ def fetch_cfbd_targets_from_plays(
             composed_cov: Dict[str, Dict[str, int]] = {}
             for n in player_names:
                 cells: Dict[Tuple[str, str], List[int]] = {}
-                if adopt_stored:
+                if adopt_zones:
                     for k, (t, y) in ((stored_zones.get(n, {}).get(
                             season_year) or {}).items()):
                         cells[k] = [t, y]
@@ -4609,7 +4671,7 @@ def fetch_cfbd_targets_from_plays(
                 composed_zones[n] = {
                     k: (v[0], v[1]) for k, v in cells.items() if v[0] > 0}
                 base_cov = ((stored_zone_cov.get(n, {}).get(season_year)
-                             if adopt_stored else None) or {})
+                             if adopt_zones else None) or {})
                 composed_cov[n] = {
                     "games_covered": (int(base_cov.get("games_covered", 0))
                                       + new_games),
@@ -4618,6 +4680,28 @@ def fetch_cfbd_targets_from_plays(
                     "total": (int(base_cov.get("total", 0))
                               + int(per_team_derived.get(n, 0))),
                 }
+            # Composition invariant: the composed targets total (the
+            # targets path's own stored + fresh composition for this
+            # team-season) must equal the composed coverage total -
+            # both count the same validated derived targets.  A
+            # mismatch means the stored state was already asymmetric
+            # (e.g. splits doubled by an additive write the targets
+            # column never took); log it loudly rather than letting
+            # the write pass silently.
+            per_team_adds = team_additions.get(team) or {}
+            for n, cov in composed_cov.items():
+                comp_targets = (
+                    ((stored.get(n, {}).get(season_year) or {}).get(
+                        "targets", 0) if adopt_stored else 0)
+                    + int(per_team_adds.get(n, 0)))
+                if int(cov.get("total", 0)) != int(comp_targets):
+                    print(f"[targets-plays] WARNING: composition "
+                          f"invariant violated for {n} ({team} "
+                          f"{season_year}): composed targets "
+                          f"{comp_targets} != coverage total "
+                          f"{cov.get('total', 0)} - stored splits and "
+                          f"stored targets disagree; inspect before "
+                          f"trusting either")
             try:
                 zone_sink(season_year, team, composed_zones, composed_cov)
             except Exception as exc:
@@ -4677,6 +4761,20 @@ def fetch_cfbd_targets_from_plays(
                     if srow and srow.get("team") == team:
                         player_names.add(n)
                         stored_rows[n] = srow
+            # Same overlap guard as the zones: when the stored rows
+            # cover games this run re-derived, the fresh fold replaces
+            # them (and their team denominators) instead of summing.
+            if stored_rows and _stored_overlap(
+                    team,
+                    max(int(r.get("games_covered") or 0)
+                        for r in stored_rows.values()),
+                    new_games):
+                print(f"[targets-plays] WARNING: stored pbp composition "
+                      f"for {team} {season_year} overlaps this run's fold "
+                      f"- replacing the stored aggregates with the fresh "
+                      f"composition instead of summing (double-count guard)")
+                player_names = set(per_team)
+                stored_rows = {}
             # Team denominators as stored: every row of this
             # team-season carries them in full, so any stored row
             # supplies them.
@@ -4768,6 +4866,13 @@ def fetch_cfbd_targets_from_plays(
                     continue
                 by_jersey, by_name, roster_names = maps
                 games = _group_plays_by_game(_fetch_plays(season_year, team))
+                if games:
+                    # The season-level payload enumerates every game
+                    # of the team-season, so the validated games seen
+                    # below are a complete count (the zone/PBP overlap
+                    # guard's basis).  The per-week fallback enumerates
+                    # only unmarked weeks, so its count stays partial.
+                    seen_complete[team] = True
                 if not games:
                     # Season-level yielded nothing (endpoint may demand a
                     # week): fall back to per-week calls for unprocessed
@@ -4793,6 +4898,7 @@ def fetch_cfbd_targets_from_plays(
                                             roster_names, derived)
                     if not ok or wk is None:
                         continue  # discarded whole; week stays unmarked
+                    validated_seen[team] = validated_seen.get(team, 0) + 1
                     if adopt_stored and wk in done:
                         continue  # already folded in; never double count
                     _add_targets(derived["targets"], team)
@@ -4853,6 +4959,8 @@ def fetch_cfbd_targets_from_plays(
                         week_derived.append(derived)
                     if not week_ok:
                         continue  # whole week unmarked; retried next run
+                    validated_seen[team] = (validated_seen.get(team, 0)
+                                            + len(week_derived))
                     for der in week_derived:
                         _add_targets(der["targets"], team)
                         _add_zones(der, team)
@@ -4942,10 +5050,15 @@ def backfill_cfbd_targets_from_plays(draft_year: int) -> Dict[str, Any]:
     seasons once their source rows exist - so a normal pipeline run only
     ever derives play-text targets for the current season.  This entry
     point instead reads the team set from the stored source rows
-    themselves and runs fetch_cfbd_targets_from_plays over all of them;
-    its week tracking, per-game box-score validation, team-totals
-    bookkeeping and additive composition apply unchanged (with stored
-    targets NULL, the composed totals are exactly the validated sums).
+    themselves and runs fetch_cfbd_targets_from_plays over all of them
+    with adopt_stored=False: every sink (targets, zones, PBP) receives
+    a fresh from-scratch composition of the validated games, and the
+    replace-semantics writers overwrite any stored composition
+    wholesale.  An adopt-mode run could instead sum a fresh fold onto
+    stored splits whose weeks lost their marks, doubling them (the
+    Texas / Texas A&M zone state); a backfill recomposes, it does not
+    increment.  Week tracking, per-game box-score validation and
+    team-totals bookkeeping apply unchanged.
 
     Persisted by resolving each name in the targets map to the
     prospect's ACTUAL stored player_id (see _stored_player_id_resolver:
@@ -5004,8 +5117,8 @@ def backfill_cfbd_targets_from_plays(draft_year: int) -> Dict[str, Any]:
               f"{team} {season_year}: {n} players")
 
     targets_map = fetch_cfbd_targets_from_plays(
-        draft_year, teams_by_year, zone_sink=_persist_zones,
-        pbp_sink=_persist_pbp)
+        draft_year, teams_by_year, adopt_stored=False,
+        zone_sink=_persist_zones, pbp_sink=_persist_pbp)
     _persist_derived_game_logs(draft_year, teams_by_year)
     if not targets_map:
         print(f"[targets-plays] backfill: no validated targets derived "
