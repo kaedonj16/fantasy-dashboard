@@ -35249,7 +35249,6 @@ table.mid-table {
 .rc-kv { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-top: 1px solid var(--border); font-size: 12.5px; }
 .rc-kv:first-of-type { border-top: none; padding-top: 2px; }
 .rc-kv .rc-k { color: var(--text-muted); font-weight: 500; white-space: nowrap; }
-.rc-metric-row .rc-d-detail { display: block; font-weight: 400; font-size: 11px; white-space: normal; color: var(--text-muted); }
 .rc-kv .rc-v { font-weight: 800; color: var(--text); text-align: right; }
 .rc-kv .rc-v.sky { color: #0284c7; }
 [data-theme="dark"] .rc-kv .rc-v.sky { color: #38bdf8; }
@@ -35407,16 +35406,16 @@ table.mid-table {
 .rc-metric-row { padding: 9px 0; border-bottom: 1px solid var(--border); }
 .rc-metric-row:last-child { border-bottom: none; }
 .rc-m-name { font-size: 13px; font-weight: 600; color: var(--text); }
-.rc-metric-row .rc-d-detail { display: block; font-size: 11px; font-weight: 500; color: var(--text-muted); margin-top: 2px; line-height: 1.35; }
-.rc-m-val { font-size: 13.5px; font-weight: 800; color: var(--text); text-align: right; font-variant-numeric: tabular-nums; }
+.rc-m-val { font-size: 13.5px; font-weight: 800; color: var(--text); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* The fraction behind a share value ("9 of 24"), muted same-line
+   text after the value; only derived share rows carry one. */
+.rc-m-frac { font-size: 11.5px; font-weight: 500; color: var(--text-muted); }
 .rc-mbar { height: 8px; background: color-mix(in srgb, var(--text-muted) 14%, transparent); border-radius: 99px; display: block; position: relative; }
 .rc-mbar i { display: block; height: 100%; background: #38bdf8; border-radius: 99px; }
 /* Midpoint tick at the 50% mark on every percentile bar. */
 .rc-mbar::after { content: ""; position: absolute; left: 50%; top: -2px; margin-left: -1px; width: 2px; height: 12px; border-radius: 1px; background: var(--text-muted); opacity: .55; pointer-events: none; }
-.rc-mbar.empty { background: transparent; }
 .rc-mpct { font-size: 12.5px; font-weight: 700; color: var(--text); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .rc-mpct.high { color: #60a5fa; font-weight: 800; }
-.rc-mpct.none { color: var(--text-subtle); font-weight: 500; }
 
 /* Scouting notes */
 .rc-notes { list-style: none; margin: 0; padding: 0; }
@@ -35463,16 +35462,17 @@ table.mid-table {
   .rc-arch-conf-label { font-size: 9.5px; }
   .rc-body { display: flex; flex-direction: column; padding: 2px 20px 10px; }
   .rc-rail, .rc-main, .rc-comps-section { display: contents; }
-  .rc-section { margin-top: 34px; margin-bottom: 0; }
+  .rc-section { margin-top: 26px; margin-bottom: 0; }
   #rkRcStanding { order: 1; margin-top: 26px; }
   .rc-sec-grade { order: 2; }
   .rc-sec-notes { order: 3; }
   .rc-sec-prod { order: 4; }
   .rc-sec-season { order: 5; }
-  .rc-sec-metrics { order: 6; }
-  .rc-comps-head { order: 7; margin-top: 34px; }
-  .rc-comps-sub { order: 7; }
-  #rkRcComps { order: 7; }
+  .rc-sec-zones { order: 6; }
+  .rc-sec-metrics { order: 7; }
+  .rc-comps-head { order: 8; margin-top: 26px; }
+  .rc-comps-sub { order: 8; }
+  #rkRcComps { order: 8; }
   .rc-chart, .rc-barlabels { gap: 10px; }
   .rc-barval { font-size: 18px; }
   /* The live season reads from the sky year + games text alone. */
@@ -35482,17 +35482,19 @@ table.mid-table {
   /* Season Lines: the strict phone grid replaces the table. */
   .rc-season-desktop { display: none; }
   .rc-season-grid { display: block; }
-  /* Metric Breakdown: plain group headers over two-line rows
-     (name + value, then the bar with a compact percentile label). */
+  /* Metric Breakdown: plain group headers over one-line rows
+     (name, value, a slim bar and a compact percentile label);
+     rows without a percentile collapse to name + value. */
   .rc-metric-head { display: none; }
   .rc-group { grid-template-columns: 1fr; border: none; background: transparent; margin-bottom: 14px; }
   .rc-group-label { background: transparent; justify-content: flex-start; text-align: left; padding: 8px 0 6px; border-right: none; border-bottom: 1px solid var(--border); }
   .rc-group-rows { padding: 0; }
-  .rc-metric-row { grid-template-columns: minmax(0,1fr) auto; grid-template-areas: "name val" "bar pct"; column-gap: 10px; row-gap: 7px; align-items: center; padding: 11px 0 12px; }
+  .rc-metric-row { grid-template-columns: minmax(0,1fr) auto 54px auto; grid-template-areas: "name val bar pct"; column-gap: 10px; row-gap: 0; align-items: center; padding: 8px 0; }
+  .rc-metric-row.rc-row-nopct { grid-template-columns: minmax(0,1fr) auto; grid-template-areas: "name val"; }
   .rc-m-name { grid-area: name; font-size: 13.5px; }
   .rc-m-val { grid-area: val; }
-  .rc-mbar { grid-area: bar; }
-  .rc-mbar.empty { background: color-mix(in srgb, var(--text-muted) 14%, transparent); }
+  .rc-mbar { grid-area: bar; height: 5px; }
+  .rc-mbar::after { height: 9px; }
   .rc-mpct { grid-area: pct; font-size: 11px; min-width: 30px; }
   .rc-mpct .rc-mpct-word { display: none; }
   .rc-table th, .rc-table td { padding: 8px 6px; }

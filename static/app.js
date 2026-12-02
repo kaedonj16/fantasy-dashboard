@@ -26366,18 +26366,31 @@ var rcfDraftYear = null;
   }
 
 
+  // One line per metric: name, value, then the percentile bar and
+  // label where the row has one (a row without a percentile renders
+  // no bar at all, never an empty track or a dash).  A leading
+  // "N of M" in a derived row's detail is the fraction behind its
+  // share value and rides the value as muted same-line text; every
+  // other detail is provenance, stated once over the section by
+  // rcfRcRenderMetrics instead of stacked under each name.
   function rcfRcMetricRow(a) {
     var pct = a.percentile != null && a.percentile !== '' && !isNaN(+a.percentile)
       ? +a.percentile : null;
-    return '<div class="rc-metric-row"><span class="rc-m-name">' + rcfEsc(a.label) +
-      (a.detail ? '<span class="rc-d-detail">' + rcfEsc(a.detail) + '</span>' : '') +
+    var frac = null;
+    if (a.detail) {
+      var fm = /^(\d+) of (\d+)\b/.exec(String(a.detail));
+      if (fm) frac = fm[1] + ' of ' + fm[2];
+    }
+    return '<div class="rc-metric-row' + (pct == null ? ' rc-row-nopct' : '') + '">' +
+      '<span class="rc-m-name">' + rcfEsc(a.label) + '</span>' +
+      '<span class="rc-m-val">' + rcfEsc(a.raw) +
+        (frac ? '<span class="rc-m-frac"> &middot; ' + frac + '</span>' : '') +
       '</span>' +
-      '<span class="rc-m-val">' + rcfEsc(a.raw) + '</span>' +
       (pct != null
         ? '<span class="rc-mbar"><i style="width:' + pct + '%"></i></span>' +
           '<span class="rc-mpct' + (pct >= 90 ? ' high' : '') + '">' +
             rcfOrdinal(pct) + '<span class="rc-mpct-word"> percentile</span></span>'
-        : '<span class="rc-mbar empty"></span><span class="rc-mpct none">-</span>') +
+        : '') +
       '</div>';
   }
 
@@ -26412,6 +26425,38 @@ var rcfDraftYear = null;
     var ok = z && (pos === 'WR' || pos === 'TE') && z.games_played > 0 &&
       z.games_covered >= 0.6 * z.games_played && classified > 0;
     if (!ok) { section.style.display = 'none'; host.innerHTML = ''; return; }
+    var tm = z.target_map;
+    if (tm && tm.zones && typeof _cmpRoleMapHTML === 'function' &&
+        typeof _roleDrawHeat === 'function' &&
+        typeof _cmpRoleState === 'function') {
+      // Parity composition (migration 069): render the Roles target
+      // map itself - same shell, heat surface and summary strip -
+      // registered where its mode toggle and zone popover look
+      // payloads up (the prospect id is a non-numeric slug, so it
+      // can never collide with an NFL player id in the registry).
+      // The shell carries its own "Target map" head, so the
+      // section's sec-head hides on this path only.  The coverage
+      // line stays under the canvas: college splits are
+      // coverage-gated in a way NFL play-by-play is not.
+      var pid = String(r.player_id || '');
+      var view = { player_id: pid, target_map: tm };
+      window._roleDataByPid = window._roleDataByPid || {};
+      window._roleDataByPid[pid] = view;
+      var head = section.querySelector('.rc-sec-head');
+      if (head) head.style.display = 'none';
+      host.innerHTML = _cmpRoleMapHTML(view, false) +
+        '<p class="rc-zmap-cap">' + z.season + ' season &middot; from ' +
+        z.games_covered + ' of ' + z.games_played + ' games</p>';
+      section.style.display = '';
+      var canvas = host.querySelector('canvas[data-rolecanvas]');
+      if (canvas) {
+        _roleDrawHeat(canvas, view,
+                      _cmpRoleState().mapMode[pid] || 'primary');
+      }
+      return;
+    }
+    var head2 = section.querySelector('.rc-sec-head');
+    if (head2) head2.style.display = '';
     var byCell = {};
     var maxShare = 0;
     z.cells.forEach(function(c) {
@@ -26491,6 +26536,30 @@ var rcfDraftYear = null;
         '</div><div class="rc-group-rows">' +
         byGroup[i].map(rcfRcMetricRow).join('') + '</div></div>';
     });
+    // Provenance for the derived rows, stated once here instead of
+    // stacked under every row: each derived detail carries its
+    // season, and the line names the season (or seasons) in play.
+    var prov = document.getElementById('rcfRcMetricsProv');
+    if (prov) {
+      var years = {};
+      ((d && d.derived_metrics) || []).forEach(function(e) {
+        var ym = e && e.detail ? /(\d{4})/.exec(String(e.detail)) : null;
+        if (ym) years[ym[1]] = true;
+      });
+      var ylist = Object.keys(years).sort();
+      if (ylist.length === 1) {
+        prov.textContent = 'Play-by-play rows from the ' + ylist[0] + ' season.';
+        prov.style.display = '';
+      } else if (ylist.length > 1) {
+        prov.textContent = 'Play-by-play rows from the ' +
+          ylist.slice(0, -1).join(', ') + ' and ' + ylist[ylist.length - 1] +
+          ' seasons.';
+        prov.style.display = '';
+      } else {
+        prov.textContent = '';
+        prov.style.display = 'none';
+      }
+    }
     host.innerHTML = html;
     if (section) section.style.display = html ? '' : 'none';
   }
@@ -26753,6 +26822,7 @@ var rcfDraftYear = null;
           '<section class="rc-section rc-sec-metrics" id="rcfRcMetricsSection">' +
             '<div class="rc-sec-head"><h3>Metric Breakdown</h3>' +
               '<span class="rc-side">Percentile</span></div>' +
+            '<p class="rc-subline rc-metrics-prov" id="rcfRcMetricsProv" style="display:none"></p>' +
             '<div class="rc-metric-head"><span>Metric</span><span class="r">Value</span>' +
               '<span></span><span class="r">Percentile</span></div>' +
             '<div id="rcfRcMetrics">' + rcfLoadingHtml() + '</div>' +

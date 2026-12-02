@@ -837,8 +837,13 @@ class TestSurfaces:
             assert "Red-zone target share" in src
             assert "Air yards per catch" in src
             assert "Median game" in src
-            assert "rc-d-detail" in src
-        assert ".rc-metric-row .rc-d-detail" in css
+            # Compact rows (2026-12-02): the entry detail no longer
+            # stacks under the name; its leading fraction rides the
+            # value as rc-m-frac text and the provenance moved to the
+            # section's one-line MetricsProv statement.
+            assert "rc-m-frac" in src
+            assert "MetricsProv" in src
+        assert ".rc-m-frac" in css
         # The API appends the play rows to derived_metrics itself.
         assert 'detail["derived_metrics"] = list(detail["derived_metrics"]) + _pbp_rows' in api
 
