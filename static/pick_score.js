@@ -25,11 +25,13 @@
   // startup 0.05 -> 0.10 (taken from ADP). Need weights are unchanged. Keep in
   // lockstep with PS_WEIGHTS in utils/pick_score.py. Redraft model value is
   // deliberately DB-only (not an ADP blend); its explicit market weight starts
-  // at .18 and decays with round depth, with the released weight redistributed
+  // at .2554 (learning loop 2026-12-02: the ADP +0.10 renormalized nudge of the
+  // old .18 table — price discipline is redraft's validated separator) and
+  // decays with round depth, with the released weight redistributed
   // exactly. Live timing (survival, handcuff, late-round upside) is NOT here.
   var WEIGHTS = {
     rookie:  { vor: 0.06, value: 0.20, adp: 0.30, tier: 0.18, need: 0.05, youth: 0.10, mom: 0.03, ppg: 0.13 },
-    redraft: { vor: 0.15, value: 0.25, adp: 0.18, tier: 0.12, need: 0.09, youth: 0.00, mom: 0.03, ppg: 0.22 },
+    redraft: { vor: 0.1368, value: 0.2281, adp: 0.2554, tier: 0.1095, need: 0.0821, youth: 0.00, mom: 0.0274, ppg: 0.2007 },
     startup: { vor: 0.07, value: 0.24, adp: 0.25, tier: 0.15, need: 0.09, youth: 0.10, mom: 0.03, ppg: 0.12 },
   };
   var AGE_PEAKS = { RB: 24, WR: 27, TE: 27, QB: 29 };

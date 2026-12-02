@@ -368,6 +368,7 @@ def dr_team_grade_score(
     peer_value_ps: Optional[float] = None,
     value_weight: Optional[float] = None, starter_weight: Optional[float] = None,
     balance_weight: Optional[float] = None,
+    rb_depth_weight: Optional[float] = None,
     sf: Optional[bool] = None, tep: float = 0.0,
 ) -> Optional[float]:
     """Mirror gradePicks() (startup/redraft branch) -> raw 0-100 composite.
@@ -507,6 +508,36 @@ def dr_team_grade_score(
             graded_picks += counts[pos]
         cov_w, bal_w, eff_w = dr_construction_mix(draft_type)
         construction_raw = clamp01(cov_w * coverage + bal_w * (bsum / 4) + eff_w * (useful_picks / graded_picks if graded_picks else 1.0))
+        # Learning loop (2026-12-02), startup only: credit early RB depth.
+        # RBs through rounds 6/10 are the loop's strongest validated
+        # construction signal for startup drafts (held-out confirmed at the
+        # season AND +1-season horizons, SF strongest). Blend a depth score
+        # (full credit at 3 RBs by round 6 and 4 by round 10) into
+        # construction_raw, weighted 0.20 SF / 0.10 1QB by format evidence.
+        # ``rb_depth_weight`` overrides the blend (backtest sets 0.0 to
+        # reproduce the pre-loop shipped construction). Redraft and rookie
+        # never see this term. Picks without a pick number can't be placed
+        # in a round, so the term is skipped when no RB pick carries one.
+        if draft_type == "startup":
+            rb_w = rb_depth_weight if rb_depth_weight is not None else (0.20 if is_sf else 0.10)
+            if rb_w > 0:
+                rb6 = rb10 = 0
+                seen_rb_pn = False
+                for p in picks:
+                    if str(p.get("pos") or "").upper() != "RB":
+                        continue
+                    pn = p.get("pn")
+                    if pn is None:
+                        continue
+                    seen_rb_pn = True
+                    _rnd = math.ceil(float(pn) / max(1, int(num_teams or 12)))
+                    if _rnd <= 6:
+                        rb6 += 1
+                    if _rnd <= 10:
+                        rb10 += 1
+                if seen_rb_pn:
+                    rb_depth = clamp01(0.5 * (min(rb6, 3) / 3) + 0.5 * (min(rb10, 4) / 4))
+                    construction_raw = clamp01((1 - rb_w) * construction_raw + rb_w * rb_depth)
     ramp = min(1.0, len(picks) / 8)
     balance_pts = math.floor(((1 - ramp) * 0.85 + ramp * construction_raw) * balance_weight + 0.5)
 
@@ -588,9 +619,21 @@ the client-side Draft Room. Pure — reuses ``clamp01`` from utils.draft_grade.
 # run established the direction (ADP down; PPG/tier up); CI parity tests pin the
 # shipped JS/Python implementation. Re-running the external evaluation requires
 # its league portfolio, DATABASE_URL, and completed-season outcome data.
+#
+# Learning loop (2026-12-02): the redraft row below is the ADP +0.10 nudge of
+# the 0.18-ADP table above, renormalized to the same 1.04 sum via the backtest
+# harness's _perturb rule (effective ADP 0.2554). The loop's corpus analysis
+# (77k team-drafts) found price discipline is redraft's strongest separator,
+# confirmed on held-out 2025; the harness sweep on 220 frozen Tier-2 leagues
+# improved grade->points-for Spearman in every redraft cell (1QB/SF x
+# train<=2024/2025) on both mean pick score and the composite, with no cell
+# regressing. Startup/rookie rows are deliberately untouched: their evidence
+# differs (rookie ADP discipline predicts ~nothing). The round-decay of the
+# ADP weight in the live path (weights=None) is unchanged. See
+# ~/workspace/draft-learning-loop/candidate-results.md.
 PS_WEIGHTS = {
     "rookie":  {"vor": 0.06, "value": 0.20, "adp": 0.30, "tier": 0.18, "need": 0.05, "youth": 0.10, "mom": 0.03, "ppg": 0.13},
-    "redraft": {"vor": 0.15, "value": 0.25, "adp": 0.18, "tier": 0.12, "need": 0.09, "youth": 0.00, "mom": 0.03, "ppg": 0.22},
+    "redraft": {"vor": 0.1368, "value": 0.2281, "adp": 0.2554, "tier": 0.1095, "need": 0.0821, "youth": 0.00, "mom": 0.0274, "ppg": 0.2007},
     "startup": {"vor": 0.07, "value": 0.24, "adp": 0.25, "tier": 0.15, "need": 0.09, "youth": 0.10, "mom": 0.03, "ppg": 0.12},
 }
 PS_AGE_PEAKS = {"RB": 24, "WR": 27, "TE": 27, "QB": 29}

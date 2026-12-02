@@ -130,7 +130,20 @@ def test_youth_weight_is_the_backtest_winner():
     # Need was not part of this change.
     assert PS_WEIGHTS["rookie"]["need"] == pytest.approx(0.05)
     assert PS_WEIGHTS["startup"]["need"] == pytest.approx(0.09)
-    assert PS_WEIGHTS["redraft"]["need"] == pytest.approx(0.09)
+    # Redraft need moved 0.09 -> 0.0821 as a renormalization consequence of the
+    # learning-loop ADP +0.10 nudge (2026-12-02): _perturb rescales every other
+    # component to hold the row sum, so need was not independently retuned.
+    assert PS_WEIGHTS["redraft"]["need"] == pytest.approx(0.0821)
+
+
+def test_redraft_adp_weight_is_the_learning_loop_winner():
+    # Learning loop (2026-12-02): price discipline is redraft's validated
+    # separator (corpus + held-out 2025 + harness sweep on 220 frozen leagues,
+    # no segment regressed). The shipped redraft row is the ADP +0.10 nudge of
+    # the prior table, renormalized to the same 1.04 sum. Don't move it
+    # without re-running the sweep in ~/workspace/draft-learning-loop.
+    assert PS_WEIGHTS["redraft"]["adp"] == pytest.approx(0.2554)
+    assert sum(PS_WEIGHTS["redraft"].values()) == pytest.approx(1.04)
 
 
 def test_kernel_has_no_live_timing_parameters():
