@@ -8,7 +8,6 @@ from data_building.rookie_pipeline.rookie_metric_derivations import (
     derive_nfl_passer_rating,
     derive_performance_vs_top_defenses,
     derive_player_level_sos,
-    derive_routes_run_proxy,
     derive_true_early_declare,
 )
 from data_building.rookie_pipeline.rookie_storage import utc_now_iso
@@ -236,7 +235,14 @@ class DerivedRookieMetricsSource(RookieSource):
             "player_level_sos": lambda: derive_player_level_sos(season_record),
             "performance_vs_top_defenses": lambda: derive_performance_vs_top_defenses(season_record),
             "true_early_declare": lambda: (self._get_sportradar_season_count_and_derive_early_declare(player)),
-            "routes_run": lambda: derive_routes_run_proxy(season_record, position),
+            # routes_run is no longer derived here: it was a
+            # manufactured estimate (targets or receptions divided by
+            # a hardcoded league-average rate constant), and Kaedon's
+            # rule is no estimates in prospect data. The
+            # derive_routes_run_proxy function remains in
+            # rookie_metric_derivations.py, unwired, like the other
+            # retired proxies. The Sportradar source's routes_run /
+            # yprr / tprr estimates were removed at the same time.
             # adjusted_comp_pct and twp_rate DROPPED: were PFF-only, no free replacement.
             # Their derivation proxies are retained in rookie_metric_derivations.py
             # for potential future use but are not wired into the pipeline.
@@ -255,9 +261,6 @@ class DerivedRookieMetricsSource(RookieSource):
             "player_level_sos": 0.55,
             "performance_vs_top_defenses": 0.40,
             "true_early_declare": 0.80,
-            # routes_run uses receptions fallback when targets absent (CFBD)
-            # → lower confidence than the targets-path to reflect extra indirection
-            "routes_run": 0.30,
             "nfl_passer_rating": 0.95,
         }
 
@@ -275,7 +278,6 @@ class DerivedRookieMetricsSource(RookieSource):
             if value is None:
                 # Log which inputs were present/missing for this derivation
                 _DERIVE_INPUTS = {
-                    "routes_run":  ["targets", "games_played"],
                     "yprr":        ["receiving_yards", "targets", "games_played"],
                     "tprr":        ["targets", "games_played"],
                     "yac_per_att": ["yds_per_carry", "rush_attempts"],
@@ -312,9 +314,16 @@ class SportradarNCAAFBSource(RookieSource):
     """
     Real college stats from the Sportradar NCAAFB API.
 
-    Provides routes_run, yprr, tprr, and snap_counts computed from real
-    target counts - significantly more accurate than the CFBD-based proxies
-    that must estimate routes from receptions.
+    Provides counted stats from the feed: targets, games_played, and
+    snap_counts (the feed's games count, the same games fallback
+    ProspectSeasonStatsSource's DIRECT_MAP uses).
+
+    It no longer produces routes_run, yprr, or tprr. Routes were never
+    counted: they were estimated by dividing targets (or receptions)
+    by a hardcoded league-average rate constant, so yprr (real yards
+    over estimated routes) and tprr (which algebraically recovered the
+    constant itself) were manufactured estimates. Kaedon's rule is no
+    estimates in prospect data, so the fields are not written at all.
 
     Requires a SportradarNCAAIndex built by build_sportradar_ncaa_index().
     When no index is provided (API key absent), this source returns {} for
@@ -324,14 +333,7 @@ class SportradarNCAAFBSource(RookieSource):
     source_name = "sportradar_ncaafb"
     source_type = "api"
 
-    # Metric → (confidence_with_targets, confidence_fallback)
-    # routes_run: target-path uses real numerator; tprr baseline is still estimated
-    # yprr: real yards ÷ estimated routes = good directional signal
-    # tprr: targets ÷ estimated routes = close to baseline (less useful), low conf
     _METRIC_CONF: Dict[str, float] = {
-        "routes_run": 0.60,
-        "yprr":       0.58,
-        "tprr":       0.40,
         "snap_counts": 0.85,
         "games_played": 0.90,
         "targets":    0.95,
@@ -361,8 +363,7 @@ class SportradarNCAAFBSource(RookieSource):
 
         name = player.get("name", "")
         season = int(season_record.get("season") or player.get("draft_class_year") or 0)
-        pos = (player.get("position") or "").upper()
-        
+
         # Check cache first
         cache_key = (name, season)
         cache_hit = cache_key in self._cache
@@ -375,74 +376,21 @@ class SportradarNCAAFBSource(RookieSource):
         if not sr_stats:
             return {}
 
-        from data_building.rookie_pipeline.rookie_metric_derivations import (
-            _TPRR_BASELINE,
-            _RPRR_BASELINE,
-        )
-
         out: Dict[str, Dict[str, Any]] = {}
         targets = sr_stats.get("targets")
-        rec_yards = sr_stats.get("receiving_yards", 0) or 0
         games = sr_stats.get("games_played")
-
-        baseline = _TPRR_BASELINE.get(pos)
-        routes_estimated: Optional[float] = None
-        _via_receptions = False
-        if baseline and targets is not None and targets > 0:
-            routes_estimated = round(targets / baseline, 1)
-
-        if routes_estimated is None:
-            receptions = sr_stats.get("receptions") or 0
-            rprr_base = _RPRR_BASELINE.get(pos)
-            if rprr_base and receptions > 0:
-                routes_estimated = round(receptions / rprr_base, 1)
-                _via_receptions = True
 
         player_key = player.get("player_id") or name
 
         for metric in requested_metrics:
             payload = None
 
-            if metric.name == "routes_run":
-                if routes_estimated is not None:
-                    payload = base_metric_payload(
-                        value=routes_estimated,
-                        season=season,
-                        source_name=self.source_name,
-                        source_type=self.source_type,
-                        source_url=None,
-                        confidence=0.45 if _via_receptions else self._METRIC_CONF["routes_run"],
-                    )
+            # routes_run / yprr / tprr are intentionally not handled:
+            # they were manufactured estimates built on an estimated
+            # routes denominator (see the class docstring) and are no
+            # longer written to the eval store.
 
-            elif metric.name == "yprr":
-                if routes_estimated and routes_estimated > 0:
-                    yprr = round(rec_yards / routes_estimated, 3)
-                    payload = base_metric_payload(
-                        value=yprr,
-                        season=season,
-                        source_name=self.source_name,
-                        source_type=self.source_type,
-                        source_url=None,
-                        confidence=0.40 if _via_receptions else self._METRIC_CONF["yprr"],
-                    )
-
-            elif metric.name == "tprr":
-                # tprr = targets / routes; routes derived from targets → result ≈ baseline.
-                # Suppress when using receptions fallback: receptions / routes_from_receptions
-                # would just recover the catch-rate baseline, not a meaningful target rate.
-                if not _via_receptions and routes_estimated and routes_estimated > 0 and targets is not None:
-                    tprr = round(targets / routes_estimated, 4)
-                    if tprr > 0:
-                        payload = base_metric_payload(
-                            value=tprr,
-                            season=season,
-                            source_name=self.source_name,
-                            source_type=self.source_type,
-                            source_url=None,
-                            confidence=self._METRIC_CONF["tprr"],
-                        )
-
-            elif metric.name == "snap_counts":
+            if metric.name == "snap_counts":
                 if games is not None:
                     payload = base_metric_payload(
                         value=games,

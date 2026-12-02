@@ -4,7 +4,10 @@ Covers:
 - derive_nfl_passer_rating: exact NFL formula from box-score stats
 - derive_avg_depth_of_target_proxy: YPR-based aDOT proxy
 - derive_yac_per_reception_proxy: YPR-based YAC/rec proxy
-- PPA-to-grade mapping lambdas in rookie_sources.py
+
+(TestPpaToGradeMapping was removed with this cleanup: it tested a
+PPA-to-PFF-grade lambda that model 3.17 removed from rookie_sources.py
+DIRECT_MAP, mirrored locally in the test, so it tested dead code.)
 """
 import pytest
 
@@ -116,32 +119,3 @@ class TestYacPerReceptionProxy:
     def test_insufficient_receptions(self):
         stats = {"receiving_yards": 100, "receptions": 5}
         assert derive_yac_per_reception_proxy(stats) is None
-
-
-class TestPpaToGradeMapping:
-    """Test the PPA -> PFF-grade-scale mapping used in rookie_sources.py."""
-
-    def _ppa_to_grade(self, ppa):
-        # Mirror the lambda in rookie_sources.py DIRECT_MAP
-        if ppa is None:
-            return None
-        return round(max(50.0, min(99.0, 70.0 + float(ppa) * 35.0)), 1)
-
-    def test_average(self):
-        assert self._ppa_to_grade(0.0) == 70.0
-
-    def test_elite(self):
-        # PPA 0.43 -> ~85 (elite threshold)
-        assert self._ppa_to_grade(0.43) == 85.0
-
-    def test_poor(self):
-        assert self._ppa_to_grade(-0.5) == 52.5
-
-    def test_clamp_high(self):
-        assert self._ppa_to_grade(2.0) == 99.0
-
-    def test_clamp_low(self):
-        assert self._ppa_to_grade(-2.0) == 50.0
-
-    def test_none(self):
-        assert self._ppa_to_grade(None) is None
