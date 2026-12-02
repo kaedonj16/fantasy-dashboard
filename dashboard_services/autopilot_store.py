@@ -132,6 +132,7 @@ def init_autopilot_tables() -> None:
                     swaps           JSONB NOT NULL DEFAULT '[]'::jsonb,
                     lineup_items    JSONB NOT NULL DEFAULT '[]'::jsonb,
                     issues          JSONB NOT NULL DEFAULT '[]'::jsonb,
+                    coverage_gaps   JSONB NOT NULL DEFAULT '[]'::jsonb,
                     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
                     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
                     CONSTRAINT valid_autopilot_plan_status CHECK (
@@ -144,6 +145,15 @@ def init_autopilot_tables() -> None:
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_autopilot_plans_league "
                 "ON autopilot_plans(account_id, platform, league_id, season, status)"
+            )
+            # Coverage gaps (bye / no-game holes with ranked pickup
+            # targets) ride the plan row like swaps and issues; the
+            # column postdates the original table, so add it
+            # idempotently for existing installs (migration 068).
+            conn.execute(
+                "ALTER TABLE autopilot_plans "
+                "ADD COLUMN IF NOT EXISTS coverage_gaps "
+                "JSONB NOT NULL DEFAULT '[]'::jsonb"
             )
             conn.execute(
                 """
@@ -334,7 +344,7 @@ def _plan_from_row(row) -> Optional[Dict[str, Any]]:
     if row is None:
         return None
     out = dict(row)
-    for key in ("snapshot", "swaps", "lineup_items", "issues"):
+    for key in ("snapshot", "swaps", "lineup_items", "issues", "coverage_gaps"):
         value = out.get(key)
         if isinstance(value, str):
             try:
@@ -361,9 +371,9 @@ def save_plan(account_id, platform, league_id, season, plan: Dict[str, Any]) -> 
             """INSERT INTO autopilot_plans
                    (account_id, platform, league_id, season, team_id,
                     scoring_period, mode, status, snapshot, snapshot_hash,
-                    swaps, lineup_items, issues)
+                    swaps, lineup_items, issues, coverage_gaps)
                VALUES (%s, %s, %s, %s, %s, %s, %s, 'open', %s::jsonb, %s,
-                       %s::jsonb, %s::jsonb, %s::jsonb)
+                       %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb)
                RETURNING *""",
             (
                 int(account_id), str(platform), str(league_id), int(season),
@@ -372,6 +382,7 @@ def save_plan(account_id, platform, league_id, season, plan: Dict[str, Any]) -> 
                 json.dumps(plan.get("swaps") or []),
                 json.dumps(plan.get("lineup_items") or []),
                 json.dumps(plan.get("issues") or []),
+                json.dumps(plan.get("coverage_gaps") or []),
             ),
         ).fetchone()
         conn.commit()

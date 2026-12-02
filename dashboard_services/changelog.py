@@ -16,6 +16,12 @@ CHANGELOG = [
     },
     {
         "date": "2026-12-02",
+        "tag": "feature",
+        "text": "Autopilot now handles bye weeks and IR: when no rostered player can fill a starting slot, the plan names the coverage gap with a ranked list of pickup targets, and players who cannot play are moved to the IR slot (and healthy players activated off it) as part of the plan.",
+        "link": "/portfolio"
+    },
+    {
+        "date": "2026-12-02",
         "tag": "update",
         "text": "Autopilot now watches its own runs: if a scheduled Auto run ever misses its window, you get a push and an email naming the league and the window, and Run now on the league's Autopilot page can still set your lineup.",
         "link": "/portfolio"

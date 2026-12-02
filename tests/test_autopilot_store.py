@@ -76,7 +76,7 @@ class FakeConn:
             return FakeCursor()
         if "INSERT INTO autopilot_plans" in sql_n:
             (account_id, platform, league_id, season, team_id, period, mode,
-             snapshot, snap_hash, swaps, items, issues) = params
+             snapshot, snap_hash, swaps, items, issues, gaps) = params
             pid = self._next_plan_id
             self._next_plan_id += 1
             row = {
@@ -86,6 +86,7 @@ class FakeConn:
                 "snapshot": json.loads(snapshot), "snapshot_hash": snap_hash,
                 "swaps": json.loads(swaps), "lineup_items": json.loads(items),
                 "issues": json.loads(issues),
+                "coverage_gaps": json.loads(gaps),
             }
             self.plans[pid] = row
             return FakeCursor(one=dict(row))

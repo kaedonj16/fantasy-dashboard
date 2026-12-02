@@ -50,6 +50,10 @@ def _group_label(plan: Dict[str, Any], index: int) -> str:
     if index is None or index >= len(swaps):
         return "Lineup move"
     group = swaps[index]
+    if group.get("kind") == "ir":
+        names = ", ".join(
+            str(e.get("name") or "a player") for e in group.get("ir") or [])
+        return f"Move {names} to IR" if names else "Move a player to IR"
     ins = ", ".join(str(e.get("name") or "a player") for e in group.get("in") or [])
     outs = ", ".join(str(e.get("name") or "a player") for e in group.get("out") or [])
     if ins and outs:
@@ -95,6 +99,32 @@ def _week(plan: Dict[str, Any]) -> Optional[int]:
     except (TypeError, ValueError):
         return None
     return week if week > 0 else None
+
+
+def _gap_line(gap: Dict[str, Any]) -> str:
+    """One coverage-gap notification line with its ranked targets."""
+    slot = str(gap.get("slot") or "a slot")
+    starter = str(gap.get("starter_name") or "")
+    if gap.get("reason") == "bye" and starter:
+        what = f"{starter} is on bye"
+    elif gap.get("reason") == "no_game" and starter:
+        what = f"{starter} has no game this week"
+    else:
+        what = "the slot is empty"
+    line = (
+        f"Coverage gap at {slot}: {what}, and no rostered player "
+        "can fill the slot."
+    )
+    targets = gap.get("targets") or []
+    if targets:
+        names = ", ".join(
+            f"{t.get('name') or 'a player'} ({float(t['score']):.1f})"
+            if isinstance(t.get("score"), (int, float))
+            else str(t.get("name") or "a player")
+            for t in targets
+        )
+        line += f" Top pickup targets: {names}."
+    return line
 
 
 def _swap_delta(plan: Dict[str, Any], index) -> Optional[float]:
@@ -182,7 +212,9 @@ def notify_execution(account_id, platform, league_id, season,
     """Notify after an execute_plan run (manual Accept or scheduled Auto).
 
     Silent when nothing executed, nothing failed, and nothing needs
-    attention. Informational skips (a move overtaken by a kickoff or a
+    attention. Coverage gaps on an Auto-mode plan (a starting slot no
+    rostered player can fill) always report too, with their ranked
+    pickup targets, even when the run had no moves at all. Informational skips (a move overtaken by a kickoff or a
     status change: outcomes "skipped_locked" / "skipped_status") are
     never failures: on their own they send nothing at all, and when a
     run also executed moves they appear as plain "Not applied" lines
@@ -202,9 +234,19 @@ def notify_execution(account_id, platform, league_id, season,
         ]
         needs_attention = bool((result or {}).get("needs_attention"))
         status = (result or {}).get("status")
-        if not executed and not failed and not needs_attention and status not in (
-            "rejected", "verification_failed",
-        ):
+        # Coverage gaps (Auto runs only): a starting slot no rostered
+        # player can fill is reported with its ranked pickup targets
+        # instead of the run silently starting a zero. Approve-mode
+        # plans carry the same gaps, but there they render in the
+        # page queue and never force a notification.
+        gap_lines: List[str] = []
+        if (plan or {}).get("mode") == "auto":
+            for gap in (plan or {}).get("coverage_gaps") or []:
+                gap_lines.append(_gap_line(gap))
+        if not executed and not failed and not needs_attention \
+                and not gap_lines and status not in (
+                    "rejected", "verification_failed",
+                ):
             return {"push": False, "email": False, "sent": False}
         settings = store.get_settings(account_id, platform, league_id, season)
         plan = plan or {}
@@ -225,6 +267,7 @@ def notify_execution(account_id, platform, league_id, season,
         for g in failed:
             detail = g.get("detail") or "The move failed."
             lines.append(f"{_group_label(plan, g.get('index'))}. Failed: {detail}")
+        lines.extend(gap_lines)
         if status == "rejected" and not failed and result.get("detail"):
             lines.append(f"ESPN rejected the lineup write: {result['detail']}")
         if status == "verification_failed":
@@ -304,6 +347,7 @@ def notify_plan_waiting(account_id, platform, league_id, season,
         lines = [
             f"{_group_label(plan, i)} (+{g.get('delta'):.1f} start score)"
             if isinstance(g.get("delta"), (int, float))
+            and g.get("kind") != "ir"
             else _group_label(plan, i)
             for i, g in enumerate(swaps)
         ]
