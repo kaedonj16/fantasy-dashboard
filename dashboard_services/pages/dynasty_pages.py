@@ -989,6 +989,79 @@ def _position_analysis_html(pos_filter: str | None) -> str:
 
 # ── Rankings Hub ──────────────────────────────────────────────────────────────
 
+# Signed-out league conversion block: a full-width row inside the board,
+# between rank 5 and rank 6, rendered only when the route passes a
+# sign-in href (guests only; signed-in readers never get it). The row's
+# first cell carries a colspan, so the generic table sorter treats it as
+# a pinned divider and the block stays put when columns are re-sorted.
+# Dismissal is session-scoped (sessionStorage) and reversible: hiding the
+# block reveals an Undo row (site rule: dismissible needs Undo).
+_RANKINGS_CTA_SCRIPT = """
+<script>
+(function () {
+  var KEY = 'br_rnk_cta_dismissed';
+  var row = document.querySelector('.rnk-cta-row');
+  if (!row) return;
+  var undoRow = document.querySelector('.rnk-cta-undo-row');
+  function isDismissed() {
+    try { return sessionStorage.getItem(KEY) === '1'; } catch (e) { return false; }
+  }
+  if (isDismissed()) row.style.display = 'none';
+  var dismissBtn = row.querySelector('.rnk-cta-dismiss');
+  if (dismissBtn) {
+    dismissBtn.addEventListener('click', function () {
+      try { sessionStorage.setItem(KEY, '1'); } catch (e) {}
+      row.style.display = 'none';
+      if (undoRow) undoRow.hidden = false;
+    });
+  }
+  if (undoRow) {
+    var undoBtn = undoRow.querySelector('.rnk-cta-undo-btn');
+    if (undoBtn) {
+      undoBtn.addEventListener('click', function () {
+        try { sessionStorage.removeItem(KEY); } catch (e) {}
+        undoRow.hidden = true;
+        row.style.display = '';
+      });
+    }
+  }
+})();
+</script>
+"""
+
+
+def _rankings_league_cta_rows(colspan: int, signin_href: str) -> str:
+    """The conversion block row plus its hidden Undo row, spanning the
+    full board width (``colspan`` = the board's column count)."""
+    href = html.escape(signin_href, quote=True)
+    return (
+        '<tr class="rnk-cta-row">'
+        f'<td class="rnk-cta-cell" colspan="{colspan}">'
+        '<div class="rnk-cta-panel">'
+        '<button type="button" class="rnk-cta-dismiss" aria-label="Dismiss">&times;</button>'
+        '<div class="rnk-cta-copy">'
+        '<p class="rnk-cta-title">These rankings, through your league</p>'
+        '<p class="rnk-cta-sub">Link your league and this board becomes yours: '
+        'your players highlighted, values set to your scoring, your trade '
+        'targets flagged.</p>'
+        '</div>'
+        '<div class="rnk-cta-action">'
+        f'<a class="rnk-cta-btn" href="{href}">Link your league</a>'
+        '<p class="rnk-cta-note">Free. Sign in with Google, pick your league, '
+        'land right back here.</p>'
+        '</div>'
+        '</div>'
+        '</td>'
+        '</tr>'
+        '<tr class="rnk-cta-undo-row" hidden>'
+        f'<td class="rnk-cta-undo-cell" colspan="{colspan}">'
+        '<span>League banner hidden for this session.</span>'
+        '<button type="button" class="rnk-cta-undo-btn">Undo</button>'
+        '</td>'
+        '</tr>'
+    )
+
+
 # Rows rendered on the default rankings-hub view. The full board (264+
 # players overall) made the page ~291KB; the server still sorts the FULL
 # dataset before truncating, so the top 100 is correct for either format,
@@ -1003,6 +1076,7 @@ def build_rankings_hub_body(
     as_of_date: str | None = None,
     format: str | None = None,
     show_all: bool = False,
+    cta_signin_href: str | None = None,
 ) -> str:
     """Dynasty rankings hub page, optionally filtered to a single position.
 
@@ -1085,6 +1159,7 @@ def build_rankings_hub_body(
         show_toggle = ""
 
     table_rows = ""
+    cta_inserted = False
     for rank, row in enumerate(visible_rows, 1):
         name   = row.get("name") or "Unknown"
         pos    = (row.get("position") or "").upper()
@@ -1115,6 +1190,9 @@ def build_rankings_hub_body(
             f'<td data-sort-value="{int(change) if change else 0}">{_rank_arrow(change)}</td>'
             f'</tr>'
         )
+        if rank == 5 and cta_signin_href and len(visible_rows) > 5:
+            table_rows += _rankings_league_cta_rows(6, cta_signin_href)
+            cta_inserted = True
 
     # ItemList JSON-LD for SEO: top 50 ranked players with positions
     import json as _json
@@ -1171,6 +1249,7 @@ def build_rankings_hub_body(
   <script type="application/ld+json">
   {json_ld}
   </script>
+  {_RANKINGS_CTA_SCRIPT if cta_inserted else ""}
 </div>
 """
 
@@ -1307,7 +1386,8 @@ def build_ros_rankings_body(ros_payload: dict, value_table: list[dict],
                             position: str | None = None,
                             role_labels: dict | None = None,
                             league_type: str = "1qb",
-                            league_size: int = 12) -> str:
+                            league_size: int = 12,
+                            cta_signin_href: str | None = None) -> str:
     """Public rest-of-season rankings page body (overall or one position).
 
     ``ros_payload`` is utils.ros_rankings.load_ros_map's output; player
@@ -1479,6 +1559,7 @@ def build_ros_rankings_body(ros_payload: dict, value_table: list[dict],
         from dashboard_services.player_roles import role_label_text as _role_text
 
     table_rows = ""
+    cta_inserted = False
     for rank, row in enumerate(rows, 1):
         name = row.get("name") or "Unknown"
         pos = (row.get("position") or "").upper()
@@ -1510,6 +1591,9 @@ def build_ros_rankings_body(ros_payload: dict, value_table: list[dict],
             f'<td class="rnk-age rnk-col-sched">{sched_html}</td>'
             f'</tr>'
         )
+        if rank == 5 and cta_signin_href and len(rows) > 5:
+            table_rows += _rankings_league_cta_rows(4, cta_signin_href)
+            cta_inserted = True
     if not table_rows:
         table_rows = ('<tr><td colspan="4" style="text-align:center;padding:24px;">'
                       'Rest-of-season rankings are not available right now. '
@@ -1567,5 +1651,6 @@ def build_ros_rankings_body(ros_payload: dict, value_table: list[dict],
   <script type="application/ld+json">
   {json_ld}
   </script>
+  {_RANKINGS_CTA_SCRIPT if cta_inserted else ""}
 </div>
 """

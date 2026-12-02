@@ -520,6 +520,24 @@ def page_compare(platform: str | None = None, season: int | None = None,
 
 # ── Rankings Hub ──────────────────────────────────────────────────────────────
 
+def _rankings_cta_href() -> str | None:
+    """Google sign-in href for the rankings board conversion block.
+
+    Signed-out visitors only (same session signal the compare page uses
+    for its connect banner): the existing /auth/google flow with ``next``
+    set to this exact page, query string included, so sign-in returns
+    here and the league linking chrome takes it from there. Signed-in
+    readers (account or Sleeper viewer) get None and never see the block.
+    """
+    if session.get("account_id") or session.get("viewer_username"):
+        return None
+    from urllib.parse import quote as _url_quote
+    nxt = request.path + (
+        ("?" + request.query_string.decode()) if request.query_string else ""
+    )
+    return "/auth/google?intent=login&next=" + _url_quote(nxt, safe="")
+
+
 def _rankings_page(position: str | None = None):
     from dashboard_services.pages.dynasty_pages import build_rankings_hub_body
     # Use the shared 15-min cache (it already loads from the DB and applies the
@@ -555,7 +573,7 @@ def _rankings_page(position: str | None = None):
     # No role job labels on the dynasty hub: dynasty value is a
     # multi-year asset price, so a current-season job label would
     # mislead here. Labels live on /players, the ROS hub and Start/Sit.
-    body   = build_rankings_hub_body(value_table, position=position, as_of_date=as_of, format=fmt, show_all=show_all)
+    body   = build_rankings_hub_body(value_table, position=position, as_of_date=as_of, format=fmt, show_all=show_all, cta_signin_href=_rankings_cta_href())
     pos_lbl = f" {position}" if position else ""
     return render_page(
         f"Dynasty{pos_lbl} Rankings {year} | BR Fantasy",
@@ -646,7 +664,8 @@ def _ros_rankings_page(position: str | None = None):
     body = build_ros_rankings_body(
         ros_payload, value_table, position=position,
         role_labels=role_labels,
-        league_type=league_type, league_size=league_size)
+        league_type=league_type, league_size=league_size,
+        cta_signin_href=_rankings_cta_href())
     pos_lbl = f" {position}" if position else ""
     return render_page(
         f"ROS{pos_lbl} Rankings {year} | BR Fantasy",
