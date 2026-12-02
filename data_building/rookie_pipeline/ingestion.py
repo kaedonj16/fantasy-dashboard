@@ -1086,6 +1086,74 @@ def _name_key_from_player_id(player_id: str, draft_year: int) -> Optional[str]:
     return name or None
 
 
+def _name_keyed_get(mapping: Dict[str, Any], name: Any) -> Optional[Any]:
+    """Look a name up in a {name key: value} map under the raw key
+    form first, then the normalize_name form.  Composed maps are keyed
+    by raw roster spellings ("k.c. concepcion", "audric estimé") while
+    stored-data maps are keyed by the _name_key_from_player_id
+    inversion ("kc concepcion", "audric estime"); both sides of a join
+    must try both forms or punctuation/diacritic names silently miss."""
+    if not mapping or not name:
+        return None
+    raw = str(name).strip().lower()
+    if raw in mapping:
+        return mapping[raw]
+    return mapping.get(normalize_name(raw))
+
+
+def _stored_player_id_resolver(cur, draft_year: int,
+                               season: int) -> Dict[str, str]:
+    """
+    {name key: actual stored player_id} for one season of the class,
+    built from the stored source rows themselves.
+
+    The composed target / zone / PBP maps are keyed by lowercase roster
+    name, but stored player_ids are NOT that slug: they are built by
+    _slug() - UPPERCASE, punctuation stripped (ROOKIE_2027_JEREMIAH_SMITH)
+    - so a writer that constructs prefix + name_lower.replace(" ", "_")
+    produces a lowercase id that matches no stored row, and the write
+    silently lands nowhere (the live-class targets disease found by
+    the December 2026 program: class 2026 ids are 189/189
+    uppercase-suffixed, class 2027 81/143).  Resolve the real ids by
+    inverting the stored ones through _name_key_from_player_id, the
+    same inversion the readers use, and index each id under both its
+    raw inverted key and its normalize_name form so roster spellings
+    with punctuation or diacritics resolve too.  A key that two
+    distinct stored ids claim is ambiguous and dropped: writing to a
+    guessed id is worse than skipping the player.
+    """
+    prefix = _player_id_prefix(draft_year)
+    cur.execute("""
+        SELECT player_id FROM rookie_prospect_source_data
+        WHERE player_id LIKE %s AND season = %s
+    """, (prefix + "%", int(season)))
+    resolver: Dict[str, str] = {}
+    ambiguous: Set[str] = set()
+    for _row in cur.fetchall():
+        pid = _row["player_id"]
+        raw_key = _name_key_from_player_id(pid, draft_year)
+        if not raw_key:
+            continue
+        for key in {raw_key, normalize_name(raw_key)}:
+            if not key:
+                continue
+            if key in resolver and resolver[key] != pid:
+                ambiguous.add(key)
+            else:
+                resolver[key] = pid
+    for key in ambiguous:
+        resolver.pop(key, None)
+    return resolver
+
+
+def _resolve_player_id(resolver: Dict[str, str],
+                       name: Any) -> Optional[str]:
+    """A composed map's name key -> the stored player_id, or None
+    when the name is not a stored prospect of the season (or its key
+    is ambiguous).  See _stored_player_id_resolver."""
+    return _name_keyed_get(resolver, name)
+
+
 def _get_existing_games_played(draft_year: int, years: List[int]) -> Dict[str, Dict[int, int]]:
     """Get existing games_played from DB: {name_lower: {year: count}}"""
     try:
@@ -1269,21 +1337,24 @@ def _write_player_targets(
     """
     from dashboard_services.db import get_conn
 
-    prefix = _player_id_prefix(draft_year)
     updated = 0
     skipped = 0
     with get_conn() as conn:
         with conn.cursor() as cur:
+            resolver = _stored_player_id_resolver(cur, draft_year, season)
             for name_lower, targets in totals_by_name.items():
                 if not name_lower or targets is None:
                     continue
-                rec = ((receptions_by_name or {}).get(name_lower) or {}).get(season)
+                rec = ((_name_keyed_get(receptions_by_name or {}, name_lower)
+                        or {}).get(season))
                 if rec is not None and int(targets) < int(rec):
                     print(f"[targets] GUARD: skipping {name_lower} {season}: "
                           f"targets {targets} < receptions {rec}")
                     skipped += 1
                     continue
-                player_id = prefix + str(name_lower).strip().replace(" ", "_")
+                player_id = _resolve_player_id(resolver, name_lower)
+                if player_id is None:
+                    continue
                 cur.execute("""
                     UPDATE rookie_prospect_source_data
                     SET targets = %s
@@ -1411,7 +1482,6 @@ def _write_player_target_zones(
     """
     from dashboard_services.db import get_conn
 
-    prefix = _player_id_prefix(draft_year)
     names = set(zones_by_name or {}) | set(coverage_by_name or {})
     if not names:
         return 0
@@ -1419,16 +1489,12 @@ def _write_player_target_zones(
     with get_conn() as conn:
         with conn.cursor() as cur:
             _ensure_target_zone_tables(cur)
-            cur.execute("""
-                SELECT player_id FROM rookie_prospect_source_data
-                WHERE player_id LIKE %s AND season = %s
-            """, (prefix + "%", int(season)))
-            valid = {_row["player_id"] for _row in cur.fetchall()}
+            resolver = _stored_player_id_resolver(cur, draft_year, season)
             for name_lower in sorted(names):
                 if not name_lower:
                     continue
-                player_id = prefix + str(name_lower).strip().replace(" ", "_")
-                if player_id not in valid:
+                player_id = _resolve_player_id(resolver, name_lower)
+                if player_id is None:
                     continue
                 cur.execute("""
                     DELETE FROM rookie_prospect_target_zones
@@ -1608,7 +1674,6 @@ def _write_player_pbp_derived(
     """
     from dashboard_services.db import get_conn
 
-    prefix = _player_id_prefix(draft_year)
     if not rows_by_name:
         return 0
     written = 0
@@ -1617,16 +1682,12 @@ def _write_player_pbp_derived(
     with get_conn() as conn:
         with conn.cursor() as cur:
             _ensure_pbp_derived_tables(cur)
-            cur.execute("""
-                SELECT player_id FROM rookie_prospect_source_data
-                WHERE player_id LIKE %s AND season = %s
-            """, (prefix + "%", int(season)))
-            valid = {_row["player_id"] for _row in cur.fetchall()}
+            resolver = _stored_player_id_resolver(cur, draft_year, season)
             for name_lower in sorted(rows_by_name):
                 if not name_lower:
                     continue
-                player_id = prefix + str(name_lower).strip().replace(" ", "_")
-                if player_id not in valid:
+                player_id = _resolve_player_id(resolver, name_lower)
+                if player_id is None:
                     continue
                 row = rows_by_name[name_lower] or {}
                 cur.execute("""
@@ -1696,7 +1757,6 @@ def _write_player_game_logs(
     """
     from dashboard_services.db import get_conn
 
-    prefix = _player_id_prefix(draft_year)
     if not logs_by_name:
         return 0
     existing = _get_existing_game_logs(draft_year, [int(season)])
@@ -1704,19 +1764,21 @@ def _write_player_game_logs(
     with get_conn() as conn:
         with conn.cursor() as cur:
             _ensure_pbp_derived_tables(cur)
-            cur.execute("""
-                SELECT player_id FROM rookie_prospect_source_data
-                WHERE player_id LIKE %s AND season = %s
-            """, (prefix + "%", int(season)))
-            valid = {_row["player_id"] for _row in cur.fetchall()}
+            resolver = _stored_player_id_resolver(cur, draft_year, season)
             for name_lower in sorted(logs_by_name):
                 if not name_lower:
                     continue
-                player_id = prefix + str(name_lower).strip().replace(" ", "_")
-                if player_id not in valid:
+                player_id = _resolve_player_id(resolver, name_lower)
+                if player_id is None:
                     continue
+                # Stored logs are keyed by the stored id's own inverted
+                # name; the composed map may spell it differently.
+                stored_key = _name_key_from_player_id(player_id, draft_year)
+                existing_for = _name_keyed_get(existing, name_lower)
+                if existing_for is None and stored_key:
+                    existing_for = existing.get(stored_key)
                 merged: Dict[Any, Dict[str, Any]] = {}
-                for line in (existing.get(name_lower, {}).get(int(season))
+                for line in ((existing_for or {}).get(int(season))
                              or []):
                     if line.get("g") is not None:
                         merged[line["g"]] = line
@@ -2006,6 +2068,14 @@ CFBD_NAME_MAPPINGS = {
     "mitch trubisky": "Mitchell Trubisky",
     "nathaniel dell": "Tank Dell",
     "chatarius atwell": "Tutu Atwell",
+    # Name-variant failures found by the December 2026 matcher
+    # backfill: CFBD carries these players ONLY under these spellings
+    # (a misspelling, a legal middle name, a birth name), so without
+    # an alias their seasons die at the name join exactly like the
+    # diminutives above.
+    "isaih pacheco": "Isiah Pacheco",
+    "skylar john thompson": "Skylar Thompson",
+    "mar'keise irving": "Bucky Irving",
     # Add more mappings as needed
     # "cfbd_name": "Display Name"
 }
@@ -4877,10 +4947,11 @@ def backfill_cfbd_targets_from_plays(draft_year: int) -> Dict[str, Any]:
     bookkeeping and additive composition apply unchanged (with stored
     targets NULL, the composed totals are exactly the validated sums).
 
-    Persisted with the games-played backfill's match pattern: player_id =
-    ROOKIE_<year>_<name_lower with spaces as underscores>.  A name in the
-    targets map whose slug has no stored row updates nothing (counted via
-    rowcount).  Only the `targets` column is ever written.
+    Persisted by resolving each name in the targets map to the
+    prospect's ACTUAL stored player_id (see _stored_player_id_resolver:
+    stored ids are _slug() output, not the lowercase name slug, so a
+    constructed id matches nothing).  A name that resolves to no stored
+    row updates nothing.  Only the `targets` column is ever written.
 
     Returns {"updated": total_rows, "teams": team_seasons,
              "by_season": {season: rows}}.
@@ -4941,12 +5012,14 @@ def backfill_cfbd_targets_from_plays(draft_year: int) -> Dict[str, Any]:
               f"for class {draft_year}")
         return summary
 
-    # Flatten to per-season (targets, player_id, season) update rows.
+    # Flatten to per-season (targets, name, season) update rows; the
+    # name is resolved to the stored player_id per season at write
+    # time (stored ids are not the lowercase slug - see
+    # _stored_player_id_resolver).
     updates: Dict[int, List[Tuple[int, str, int]]] = {}
     for name_lower, by_year in targets_map.items():
         if not name_lower or not by_year:
             continue
-        player_id = prefix + str(name_lower).strip().replace(" ", "_")
         for season, entry in by_year.items():
             if not entry:
                 continue
@@ -4954,14 +5027,19 @@ def backfill_cfbd_targets_from_plays(draft_year: int) -> Dict[str, Any]:
             if targets is None:
                 continue
             updates.setdefault(int(season), []).append(
-                (int(targets), player_id, int(season)))
+                (int(targets), name_lower, int(season)))
 
     try:
         with get_conn() as conn:
             with conn.cursor() as cur:
                 for season in sorted(updates):
+                    resolver = _stored_player_id_resolver(
+                        cur, draft_year, season)
                     season_updated = 0
-                    for targets, player_id, seas in updates[season]:
+                    for targets, name_lower, seas in updates[season]:
+                        player_id = _resolve_player_id(resolver, name_lower)
+                        if player_id is None:
+                            continue
                         cur.execute(
                             """
                             UPDATE rookie_prospect_source_data

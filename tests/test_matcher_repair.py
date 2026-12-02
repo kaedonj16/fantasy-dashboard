@@ -16,7 +16,8 @@ no DB - same fixture pattern as test_derive_games_played.py):
   delegates to ingestion.normalize_name and joins the CFBD result
   through canonical_prospect_key, like every other consumer.
 - CFBD_NAME_MAPPINGS gains the verified diminutive/legal-name pairs
-  (Trubisky / Dell / Atwell), and normalize_name folds diacritics
+  (Trubisky / Dell / Atwell) and the December 2026 name-variant pairs
+  (Pacheco / Thompson / Irving), and normalize_name folds diacritics
   instead of deleting them (Estimé).
 - An FCS season whose games_played covers an implausibly small share
   of the team's games is flagged partial_coverage at fetch time
@@ -79,6 +80,11 @@ class TestNameMappings:
         ("Mitch Trubisky", "Mitchell Trubisky"),
         ("Nathaniel Dell", "Tank Dell"),
         ("Chatarius Atwell", "Tutu Atwell"),
+        # December 2026 matcher backfill: CFBD carries these players
+        # ONLY under a misspelling / legal middle name / birth name.
+        ("Isaih Pacheco", "Isiah Pacheco"),
+        ("Skylar John Thompson", "Skylar Thompson"),
+        ("Mar'Keise Irving", "Bucky Irving"),
     ])
     def test_verified_pairs_share_a_key(self, cfbd_name, listing_name):
         assert (ing.canonical_prospect_key(cfbd_name)

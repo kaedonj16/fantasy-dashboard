@@ -244,6 +244,20 @@ class _FakeCursor:
                     if pair not in seen:
                         seen.append(pair)
             self._rows = seen
+        elif s.startswith("SELECT PLAYER_ID FROM ROOKIE_PROSPECT_SOURCE_DATA"):
+            # The sink writers' stored-id resolution (and their
+            # pre-fix valid-id probe): every stored player_id of the
+            # season, drawn from both of this fake's source-row lists.
+            pattern, season = params
+            prefix = pattern[:-1]  # strip trailing %
+            pids = []
+            for row in (self.state["target_rows"]
+                        + self.state["source_rows"]):
+                pid, row_season = row[0], row[1]
+                if (pid.startswith(prefix) and row_season == season
+                        and pid not in pids):
+                    pids.append(pid)
+            self._rows = [{"player_id": pid} for pid in pids]
         elif s.startswith("UPDATE ROOKIE_PROSPECT_SOURCE_DATA"):
             targets, pid, season = params
             self.rowcount = 0
