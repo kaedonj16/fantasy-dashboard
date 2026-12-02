@@ -9,6 +9,12 @@ leave it out.
 
 CHANGELOG = [
     {
+        "date": "2026-12-02",
+        "tag": "update",
+        "text": "Draft Database is fixed and rebuilt for phones: the page had been loading blank, and now drafts start right at the top with filters behind one Filters button, loading cards while the list loads, and a retry if a load fails.",
+        "link": "/draft-database"
+    },
+    {
         "date": "2026-12-01",
         "tag": "feature",
         "text": "Every matchup in the carousel now carries a game line: the favorite and spread, the moneyline, and the over/under, priced off the same simulation behind the win probability bar. Check it under the team names on any upcoming or live matchup.",

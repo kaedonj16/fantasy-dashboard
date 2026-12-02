@@ -609,18 +609,56 @@ _PAGE_CSS = """
       .ddb-tab:hover { color: var(--text); }
       .ddb-tab.active { background: var(--accent); color: #fff; }
       .ddb-toolbar { display: block; margin-bottom: 16px; background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px; box-shadow: 0 1px 3px rgba(18,45,75,.05); }
-      .ddb-search-row { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
-      .ddb-search-wrap { flex: 1; min-width: 200px; display: flex; flex-direction: column; gap: 6px; }
+      .ddb-toolbar-row { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
+      .ddb-search-wrap { flex: 1; min-width: 150px; display: flex; flex-direction: column; gap: 6px; }
       .ddb-side-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--text-muted); line-height: 15px; }
       .ddb-search-outer { border: 1px solid var(--border); border-radius: 8px; background: var(--card); }
       .ddb-search-outer:focus-within { border-color: var(--accent, #3b82f6); }
       .ddb-search { width: 100%; height: 38px; padding: 0 12px; border: none !important; background: transparent; color: var(--text); font-size: 15px; outline: none; box-sizing: border-box; border-radius: 8px; appearance: none; }
-      .ddb-filter-row { display: flex; gap: 28px; align-items: flex-end; flex-wrap: wrap; margin-top: 13px; padding-top: 13px; border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent); }
+      .ddb-filters-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 38px; padding: 0 14px; font: inherit; font-size: 13.5px; font-weight: 700; line-height: 1; white-space: nowrap; color: var(--text); background: var(--card); border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }
+      .ddb-filters-btn:hover { border-color: var(--accent); }
+      .ddb-filters-btn[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
+      .ddb-filters-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 19px; height: 19px; padding: 0 5px; border-radius: var(--radius-pill); background: var(--accent); color: #fff; font-size: 11px; font-weight: 800; line-height: 1; }
+      .ddb-sort-group { display: flex; flex-direction: column; gap: 6px; margin-left: auto; }
+      .ddb-active-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
+      .ddb-active-chip { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 4px 0 10px; font-size: 12.5px; font-weight: 700; color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); border-radius: var(--radius-pill); }
+      .ddb-active-chip button { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0; font: inherit; font-size: 11px; line-height: 1; color: inherit; background: transparent; border: none; border-radius: var(--radius-pill); cursor: pointer; }
+      .ddb-filter-panel { margin-top: 13px; padding-top: 13px; border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent); }
+      .ddb-panel-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+      .ddb-panel-title { font-size: 14px; font-weight: 800; }
+      .ddb-panel-close { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; font: inherit; font-size: 14px; color: var(--text-muted); background: transparent; border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }
+      .ddb-panel-close:hover { color: var(--text); border-color: var(--accent); }
+      .ddb-panel-groups { display: flex; gap: 18px 28px; align-items: flex-start; flex-wrap: wrap; }
+      .ddb-panel-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+      .ddb-panel-clear { display: inline-flex; align-items: center; justify-content: center; height: 36px; padding: 0 14px; font: inherit; font-size: 13px; font-weight: 700; line-height: 1; color: var(--text-muted); background: transparent; border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }
+      .ddb-panel-clear:hover { color: var(--text); border-color: var(--accent); }
+      .ddb-panel-apply { display: inline-flex; align-items: center; justify-content: center; height: 36px; padding: 0 16px; font: inherit; font-size: 13px; font-weight: 700; line-height: 1; color: #fff; background: var(--accent); border: 1px solid var(--accent); border-radius: 8px; cursor: pointer; }
+      .ddb-sheet-backdrop { display: none; }
+      .ddb-filters-badge[hidden], .ddb-active-chips[hidden], .ddb-filter-panel[hidden] { display: none; }
+      @media(max-width: 700px) {
+        .ddb-filter-panel { position: fixed; left: 0; right: 0; bottom: 0; z-index: 210; margin: 0; padding: 16px 16px calc(14px + env(safe-area-inset-bottom)); background: var(--card); border-top: 1px solid var(--border); border-radius: 16px 16px 0 0; box-shadow: 0 -12px 32px rgba(10,25,42,.25); max-height: 84vh; overflow-y: auto; }
+        .ddb-filter-panel[hidden] { display: none; }
+        .ddb-sheet-backdrop { display: block; position: fixed; inset: 0; z-index: 200; background: rgba(10,25,42,.45); }
+        .ddb-sheet-backdrop[hidden] { display: none; }
+        .ddb-panel-groups { flex-direction: column; gap: 16px; }
+        .ddb-panel-foot { position: sticky; bottom: 0; background: var(--card); padding: 10px 0 2px; }
+      }
       .ddb-fgroup { display: flex; flex-direction: column; gap: 6px; }
       .ddb-fgroup-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--text-muted); }
-      .ddb-fgroup-sort { margin-left: auto; }
       .ddb-chip-row { display: flex; gap: 6px; flex-wrap: wrap; }
-      .ddb-select { height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); color: var(--text); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+      .ddb-select { height: 38px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); color: var(--text); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+      .ddb-sort-group .ddb-select { height: 38px; }
+      .ddb-skel { border: 1px solid var(--border); border-radius: 14px; background: var(--card); padding: 14px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 1px 3px rgba(18,45,75,.05); }
+      .ddb-skel-line { height: 13px; border-radius: 6px; background: linear-gradient(90deg, var(--bg-alt) 25%, color-mix(in srgb, var(--border) 50%, var(--bg-alt)) 50%, var(--bg-alt) 75%); background-size: 200% 100%; animation: ddb-shimmer 1.3s linear infinite; }
+      .ddb-skel-line.w40 { width: 40%; }
+      .ddb-skel-line.w60 { width: 60%; }
+      .ddb-skel-cells { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; margin-top: 2px; }
+      @keyframes ddb-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+      @media (prefers-reduced-motion: reduce) { .ddb-skel-line { animation: none; } }
+      .ddb-error { grid-column: 1 / -1; border: 1px solid var(--border); border-radius: 12px; padding: 26px 22px; text-align: center; background: var(--card); }
+      .ddb-error h3 { margin: 0 0 6px; font-size: 16px; font-weight: 800; }
+      .ddb-error p { margin: 0 0 14px; font-size: 13px; color: var(--text-muted); }
+      .ddb-retry-btn { display: inline-flex; align-items: center; justify-content: center; height: 36px; padding: 0 18px; font: inherit; font-size: 13px; font-weight: 700; line-height: 1; color: #fff; background: var(--accent); border: 1px solid var(--accent); border-radius: 8px; cursor: pointer; }
       .ddb-status { font-size: 13px; color: var(--text-muted); margin-bottom: 14px; min-height: 16px; }
       .ddb-summary-line { font-size: 13px; color: var(--text-muted); margin: 0 0 10px; }
       .ddb-list { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
@@ -660,6 +698,10 @@ _PAGE_CSS = """
         .ddb-tab { min-height: 44px; }
         .ddb-board-btn, .ddb-back { min-height: 44px; }
         .ddb-search { min-height: 44px; }
+        .ddb-filters-btn, .ddb-panel-clear, .ddb-panel-apply, .ddb-retry-btn { min-height: 44px; }
+        .ddb-select { min-height: 44px; }
+        .ddb-panel-close { min-width: 44px; min-height: 44px; }
+        .ddb-active-chip button { min-width: 28px; min-height: 28px; }
       }
 """
 
@@ -701,6 +743,22 @@ _PAGE_JS = """
       function scoreLabel(s) { return ({ ppr: 'PPR', half: 'Half PPR', std: 'Standard' })[String(s || '').toLowerCase()] || ''; }
       function cap(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : ''; }
 
+      function renderSkeletons() {
+        let html = '';
+        for (let i = 0; i < 4; i++) {
+          html += '<div class="ddb-skel" aria-hidden="true"><div class="ddb-skel-line w60"></div><div class="ddb-skel-line w40"></div>' +
+            '<div class="ddb-skel-cells"><div class="ddb-skel-line"></div><div class="ddb-skel-line"></div><div class="ddb-skel-line"></div></div></div>';
+        }
+        listEl.innerHTML = html;
+      }
+
+      function showListError() {
+        listEl.innerHTML = '<div class="ddb-error" id="ddbListError"><h3>Couldn\\'t load drafts</h3>' +
+          '<p>The draft list did not come back. Check your connection and try again.</p>' +
+          '<button class="ddb-retry-btn" id="ddbRetryBtn">Try again</button></div>';
+        document.getElementById('ddbRetryBtn').addEventListener('click', () => loadPage(currentPage));
+      }
+
       function loadPage(page) {
         if (typeof page === 'string') {
           if (page === 'prev' && currentPage > 1) page = currentPage - 1;
@@ -710,7 +768,9 @@ _PAGE_JS = """
         currentPage = page;
         if (abortCtl) abortCtl.abort();
         abortCtl = new AbortController();
-        statusEl.textContent = 'Loading drafts...';
+        statusEl.textContent = '';
+        renderSkeletons();
+        document.getElementById('ddbPagination').style.display = 'none';
         return fetch('/api/draft-database?' + params(page - 1), { signal: abortCtl.signal })
           .then(r => r.json())
           .then(data => {
@@ -722,14 +782,12 @@ _PAGE_JS = """
             if (!drafts.length) {
               listEl.innerHTML = '<div class="ddb-empty">No Sleeper drafts match these filters yet. The corpus grows with every crawl; try a wider segment.</div>';
               document.getElementById('ddbPagination').style.display = 'none';
-              statusEl.textContent = '';
               return;
             }
             renderCards(drafts);
             updatePagination();
-            statusEl.textContent = '';
           })
-          .catch(err => { if (err && err.name !== 'AbortError') statusEl.textContent = 'Error loading drafts'; });
+          .catch(err => { if (err && err.name !== 'AbortError') showListError(); });
       }
 
       function superCell(label, pick, fam) {
@@ -845,7 +903,7 @@ _PAGE_JS = """
             const pos = String(c.position || '').toUpperCase();
             const col = POS_COLORS[pos] || '#94a3b8';
             const photo = c.headshot
-              ? '<span class="dr-ph"><img loading="lazy" alt="" src="' + esc(c.headshot) + '" onerror="this.parentElement.style.display=\'none\'"></span>'
+              ? '<span class="dr-ph"><img loading="lazy" alt="" src="' + esc(c.headshot) + '" onerror="this.parentElement.style.display=\\'none\\'"></span>'
               : '<span class="dr-ph-init" style="--pos:' + col + '">' + esc(initials(c.name)) + '</span>';
             let chip = '';
             if (c.grade || c.verdict) {
@@ -920,21 +978,105 @@ _PAGE_JS = """
       }
       document.querySelectorAll('.ddb-tab').forEach(b => b.addEventListener('click', () => setTab(b.dataset.view)));
 
-      function chipWire(cls, key) {
+      // ── Filter panel ──
+      // Search and sort stay live in the toolbar; every other filter is
+      // staged inside the panel and only reaches `state` on Show drafts
+      // (or Clear all), so a half-edited sheet never reloads the list.
+      const DEFAULT_FILTERS = { season: DDB_SEASON, draft_type: 'all', format: 'all',
+                                league_type: 'all', num_teams: '' };
+      let staged = Object.assign({}, DEFAULT_FILTERS);
+      const panelEl = document.getElementById('ddbFilterPanel');
+      const backdropEl = document.getElementById('ddbSheetBackdrop');
+      const filtersBtn = document.getElementById('ddbFiltersBtn');
+      const badgeEl = document.getElementById('ddbFiltersBadge');
+      const chipsEl = document.getElementById('ddbActiveChips');
+      const seasonSel = document.getElementById('ddbSeason');
+      const CHIP_GROUPS = [
+        ['ddb-dt', 'draft_type'], ['ddb-fm', 'format'],
+        ['ddb-lt', 'league_type'], ['ddb-tm', 'num_teams'],
+      ];
+
+      function syncPanelFromStaged() {
+        seasonSel.value = String(staged.season);
+        CHIP_GROUPS.forEach(([cls, key]) => {
+          document.querySelectorAll('.' + cls).forEach(x =>
+            x.classList.toggle('active', x.dataset.v === String(staged[key])));
+        });
+      }
+      function panelChipWire(cls, key) {
         document.querySelectorAll('.' + cls).forEach(b => b.addEventListener('click', () => {
           document.querySelectorAll('.' + cls).forEach(x => x.classList.toggle('active', x === b));
-          state[key] = b.dataset.v;
-          if (view === 'adp') loadAdp(); else if (view !== 'board') loadPage(1);
+          staged[key] = b.dataset.v;
         }));
       }
-      chipWire('ddb-dt', 'draft_type');
-      chipWire('ddb-fm', 'format');
-      chipWire('ddb-lt', 'league_type');
-      chipWire('ddb-tm', 'num_teams');
-      document.getElementById('ddbSeason').addEventListener('change', function() {
-        state.season = this.value;
+      CHIP_GROUPS.forEach(([cls, key]) => panelChipWire(cls, key));
+      seasonSel.addEventListener('change', function() { staged.season = this.value; });
+
+      function activeFilters() {
+        const out = [];
+        if (String(state.season) !== String(DEFAULT_FILTERS.season)) out.push(['season', 'Season ' + state.season]);
+        if (state.draft_type !== 'all') out.push(['draft_type', cap(state.draft_type)]);
+        if (state.format !== 'all') out.push(['format', cap(state.format)]);
+        if (state.league_type !== 'all') out.push(['league_type', state.league_type === 'sf' ? 'SF' : '1QB']);
+        if (state.num_teams) out.push(['num_teams', state.num_teams + ' teams']);
+        return out;
+      }
+      function refreshFilterChrome() {
+        const act = activeFilters();
+        badgeEl.hidden = !act.length;
+        badgeEl.textContent = act.length || '';
+        chipsEl.hidden = !act.length;
+        chipsEl.innerHTML = '';
+        act.forEach(([key, label]) => {
+          const chip = document.createElement('span');
+          chip.className = 'ddb-active-chip';
+          chip.innerHTML = esc(label) + '<button type="button" aria-label="Remove filter"><i class="fa-solid fa-xmark"></i></button>';
+          chip.querySelector('button').addEventListener('click', () => {
+            state[key] = DEFAULT_FILTERS[key];
+            staged[key] = DEFAULT_FILTERS[key];
+            syncPanelFromStaged();
+            refreshFilterChrome();
+            reloadForFilters();
+          });
+          chipsEl.appendChild(chip);
+        });
+      }
+      function reloadForFilters() {
         if (view === 'adp') loadAdp(); else if (view !== 'board') loadPage(1);
+      }
+      function openPanel() {
+        staged = { season: state.season, draft_type: state.draft_type, format: state.format,
+                   league_type: state.league_type, num_teams: state.num_teams };
+        syncPanelFromStaged();
+        panelEl.hidden = false;
+        backdropEl.hidden = false;
+        filtersBtn.setAttribute('aria-expanded', 'true');
+        if (window.matchMedia('(max-width: 700px)').matches) document.body.style.overflow = 'hidden';
+      }
+      function closePanel() {
+        panelEl.hidden = true;
+        backdropEl.hidden = true;
+        filtersBtn.setAttribute('aria-expanded', 'false');
+        document.body.style.overflow = '';
+      }
+      filtersBtn.addEventListener('click', () => { if (panelEl.hidden) openPanel(); else closePanel(); });
+      document.getElementById('ddbPanelClose').addEventListener('click', closePanel);
+      backdropEl.addEventListener('click', closePanel);
+      document.addEventListener('keydown', e => { if (e.key === 'Escape' && !panelEl.hidden) closePanel(); });
+      document.getElementById('ddbApplyFilters').addEventListener('click', () => {
+        Object.assign(state, staged);
+        closePanel();
+        refreshFilterChrome();
+        reloadForFilters();
       });
+      document.getElementById('ddbClearFilters').addEventListener('click', () => {
+        staged = Object.assign({}, DEFAULT_FILTERS);
+        Object.assign(state, DEFAULT_FILTERS);
+        syncPanelFromStaged();
+        refreshFilterChrome();
+        reloadForFilters();
+      });
+      refreshFilterChrome();
       document.getElementById('ddbSort').addEventListener('change', function() {
         state.sort = this.value;
         loadPage(1);
@@ -962,12 +1104,28 @@ _PAGE_JS = """
           if (bv && bv.textContent.indexOf('could not be loaded') !== -1) throw new Error('board load failed');
         });
         return loadPage(currentPage).then(() => {
-          if (statusEl.textContent === 'Error loading drafts') throw new Error('draft database load failed');
+          if (document.getElementById('ddbListError')) throw new Error('draft database load failed');
         });
       };
       loadPage(1);
     })();
 """
+
+
+def _corpus_count():
+    """Total completed drafts for the page header, rendered server-side
+    so the header never sits on a placeholder while a fetch is in
+    flight. Uses the same fingerprint cache as the list API; returns
+    None when the DB is unreachable (the header then keeps its
+    placeholder and the client fetch fills it, as before)."""
+    try:
+        f = parse_filters({})
+        from dashboard_services.db import get_conn
+        with get_conn() as conn:
+            return _cached_count(conn, f, None)
+    except Exception:
+        logger.debug("[draft-db] corpus count render failed", exc_info=True)
+        return None
 
 
 @draft_db_bp.route("/<platform>/<int:season>/<league_id>/draft-database")
@@ -977,13 +1135,15 @@ def page_draft_database(platform: str, season: int, league_id: str):
         f'<option value="{y}"{" selected" if y == season else ""}>{y}</option>'
         for y in range(season + 1, season - 5, -1)
     )
+    _count = _corpus_count()
+    _count_label = f"{_count:,}" if _count is not None else "…"
     body_html = f"""
     <div class="card central ddb-page-card">
       <div class="card-header ddb-page-header">
         <h2>Draft Database</h2>
         <div class="ddb-page-sub">
           Explore real Sleeper drafts: full boards, at-draft grades, performance verdicts and ADP.
-          <br><span data-draft-count>…</span> completed Sleeper drafts indexed
+          <br><span data-draft-count>{_count_label}</span> completed Sleeper drafts indexed
         </div>
       </div>
       <div class="card-body ddb-page-body">
@@ -992,57 +1152,18 @@ def page_draft_database(platform: str, season: int, league_id: str):
           <button class="ddb-tab" data-view="adp">ADP</button>
         </div>
         <div class="ddb-toolbar">
-          <div class="ddb-search-row">
+          <div class="ddb-toolbar-row">
             <div class="ddb-search-wrap">
               <div class="ddb-side-label">Search</div>
               <div class="ddb-search-outer">
                 <input id="ddbSearch" type="text" placeholder="Search player or league…" class="ddb-search" autocomplete="off">
               </div>
             </div>
-          </div>
-          <div class="ddb-filter-row">
-            <div class="ddb-fgroup">
-              <div class="ddb-fgroup-label">Season</div>
-              <select id="ddbSeason" class="ddb-select">{_season_opts}</select>
-            </div>
-            <div class="ddb-fgroup">
-              <div class="ddb-fgroup-label">Draft type</div>
-              <div class="ddb-chip-row">
-                <button class="otc-day-filter ddb-dt active" data-v="all">All</button>
-                <button class="otc-day-filter ddb-dt" data-v="startup">Startup</button>
-                <button class="otc-day-filter ddb-dt" data-v="rookie">Rookie</button>
-                <button class="otc-day-filter ddb-dt" data-v="redraft">Redraft</button>
-              </div>
-            </div>
-            <div class="ddb-fgroup">
-              <div class="ddb-fgroup-label">League type</div>
-              <div class="ddb-chip-row">
-                <button class="otc-day-filter ddb-fm active" data-v="all">All</button>
-                <button class="otc-day-filter ddb-fm" data-v="dynasty">Dynasty</button>
-                <button class="otc-day-filter ddb-fm" data-v="redraft">Redraft</button>
-                <button class="otc-day-filter ddb-fm" data-v="keeper">Keeper</button>
-              </div>
-            </div>
-            <div class="ddb-fgroup">
-              <div class="ddb-fgroup-label">Format</div>
-              <div class="ddb-chip-row">
-                <button class="otc-day-filter ddb-lt active" data-v="all">All</button>
-                <button class="otc-day-filter ddb-lt" data-v="1qb">1QB</button>
-                <button class="otc-day-filter ddb-lt" data-v="sf">SF</button>
-              </div>
-            </div>
-            <div class="ddb-fgroup">
-              <div class="ddb-fgroup-label">Teams</div>
-              <div class="ddb-chip-row">
-                <button class="otc-day-filter ddb-tm active" data-v="">All</button>
-                <button class="otc-day-filter ddb-tm" data-v="8">8</button>
-                <button class="otc-day-filter ddb-tm" data-v="10">10</button>
-                <button class="otc-day-filter ddb-tm" data-v="12">12</button>
-                <button class="otc-day-filter ddb-tm" data-v="14">14</button>
-                <button class="otc-day-filter ddb-tm" data-v="16">16</button>
-              </div>
-            </div>
-            <div class="ddb-fgroup ddb-fgroup-sort">
+            <button id="ddbFiltersBtn" class="ddb-filters-btn" aria-expanded="false" aria-controls="ddbFilterPanel">
+              <i class="fa-solid fa-sliders"></i> Filters
+              <span id="ddbFiltersBadge" class="ddb-filters-badge" hidden></span>
+            </button>
+            <div class="ddb-sort-group">
               <label class="ddb-fgroup-label" for="ddbSort">Sort</label>
               <select id="ddbSort" class="ddb-select">
                 <option value="recent">Most recent</option>
@@ -1051,7 +1172,62 @@ def page_draft_database(platform: str, season: int, league_id: str):
               </select>
             </div>
           </div>
+          <div id="ddbActiveChips" class="ddb-active-chips" hidden></div>
+          <div id="ddbFilterPanel" class="ddb-filter-panel" hidden>
+            <div class="ddb-panel-head">
+              <span class="ddb-panel-title">Filters</span>
+              <button id="ddbPanelClose" class="ddb-panel-close" aria-label="Close filters"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div class="ddb-panel-groups">
+              <div class="ddb-fgroup">
+                <div class="ddb-fgroup-label">Season</div>
+                <select id="ddbSeason" class="ddb-select">{_season_opts}</select>
+              </div>
+              <div class="ddb-fgroup">
+                <div class="ddb-fgroup-label">Draft type</div>
+                <div class="ddb-chip-row">
+                  <button class="otc-day-filter ddb-dt active" data-v="all">All</button>
+                  <button class="otc-day-filter ddb-dt" data-v="startup">Startup</button>
+                  <button class="otc-day-filter ddb-dt" data-v="rookie">Rookie</button>
+                  <button class="otc-day-filter ddb-dt" data-v="redraft">Redraft</button>
+                </div>
+              </div>
+              <div class="ddb-fgroup">
+                <div class="ddb-fgroup-label">League type</div>
+                <div class="ddb-chip-row">
+                  <button class="otc-day-filter ddb-fm active" data-v="all">All</button>
+                  <button class="otc-day-filter ddb-fm" data-v="dynasty">Dynasty</button>
+                  <button class="otc-day-filter ddb-fm" data-v="redraft">Redraft</button>
+                  <button class="otc-day-filter ddb-fm" data-v="keeper">Keeper</button>
+                </div>
+              </div>
+              <div class="ddb-fgroup">
+                <div class="ddb-fgroup-label">Format</div>
+                <div class="ddb-chip-row">
+                  <button class="otc-day-filter ddb-lt active" data-v="all">All</button>
+                  <button class="otc-day-filter ddb-lt" data-v="1qb">1QB</button>
+                  <button class="otc-day-filter ddb-lt" data-v="sf">SF</button>
+                </div>
+              </div>
+              <div class="ddb-fgroup">
+                <div class="ddb-fgroup-label">Teams</div>
+                <div class="ddb-chip-row">
+                  <button class="otc-day-filter ddb-tm active" data-v="">All</button>
+                  <button class="otc-day-filter ddb-tm" data-v="8">8</button>
+                  <button class="otc-day-filter ddb-tm" data-v="10">10</button>
+                  <button class="otc-day-filter ddb-tm" data-v="12">12</button>
+                  <button class="otc-day-filter ddb-tm" data-v="14">14</button>
+                  <button class="otc-day-filter ddb-tm" data-v="16">16</button>
+                </div>
+              </div>
+            </div>
+            <div class="ddb-panel-foot">
+              <button id="ddbClearFilters" class="ddb-panel-clear">Clear all</button>
+              <button id="ddbApplyFilters" class="ddb-panel-apply">Show drafts</button>
+            </div>
+          </div>
         </div>
+        <div id="ddbSheetBackdrop" class="ddb-sheet-backdrop" hidden></div>
 
         <div id="ddbListView">
           <div id="ddbStatus" class="ddb-status"></div>
