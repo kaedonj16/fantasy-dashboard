@@ -2524,6 +2524,131 @@ input[type="search"] {
     background-color: var(--row);
 }
 
+/* Signed-out league conversion block: a full-width row inside the
+   rankings board (after rank 5), rendered for guests only. Navy panel;
+   the sky top border rides the --info token. */
+.rnk-cta-cell {
+    padding: 14px 10px;
+}
+
+.rnk-table tr:hover td.rnk-cta-cell {
+    background: var(--card);
+}
+
+.rnk-cta-panel {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    flex-wrap: wrap;
+    background: #122d4b;
+    border-top: 3px solid var(--info);
+    border-radius: 12px;
+    padding: 18px 20px;
+    text-align: left;
+}
+
+.rnk-cta-copy {
+    flex: 1 1 300px;
+    min-width: 0;
+}
+
+.rnk-cta-title {
+    margin: 0;
+    color: #ffffff;
+    font-size: 17px;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+}
+
+.rnk-cta-sub {
+    margin: 6px 0 0;
+    color: #c9d6e8;
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.rnk-cta-action {
+    flex: 0 0 auto;
+}
+
+.rnk-cta-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 32px;
+    padding: 0 18px;
+    border-radius: 99px;
+    background: #ffffff;
+    color: #122d4b;
+    font-size: 14px;
+    font-weight: 700;
+    text-decoration: none;
+    white-space: nowrap;
+}
+
+.rnk-cta-btn:hover {
+    background: #e9eef5;
+}
+
+.rnk-cta-note {
+    margin: 8px 0 0;
+    color: #9fb3cc;
+    font-size: 12px;
+}
+
+.rnk-cta-dismiss {
+    position: absolute;
+    top: 6px;
+    right: 8px;
+    padding: 4px 6px;
+    background: none;
+    border: none;
+    color: #9fb3cc;
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.rnk-cta-dismiss:hover {
+    color: #ffffff;
+}
+
+.rnk-cta-undo-row[hidden] {
+    display: none;
+}
+
+.rnk-cta-undo-cell {
+    padding: 10px;
+    text-align: center;
+    color: var(--text-muted);
+    font-size: 13px;
+}
+
+.rnk-cta-undo-btn {
+    padding: 0 0 0 6px;
+    background: none;
+    border: none;
+    color: var(--accent);
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+@media (max-width: 640px) {
+    .rnk-cta-panel {
+        padding: 16px;
+    }
+
+    .rnk-cta-action {
+        flex: 1 1 100%;
+    }
+
+    .rnk-cta-btn {
+        width: 100%;
+    }
+}
+
 /* ════════════════════════════════════════════════════════════════
    Guest first-paint completion (2026-11-20): player pages, static
    pages, top movers, compare chrome, breakouts, prospects, the
