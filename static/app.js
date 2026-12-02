@@ -18423,6 +18423,15 @@ window.initTradePage = function initTradePage(root = document) {
       infoTooltip.style.display = otcInfoPinned ? "block" : "none";
     });
 
+    // Tapping anywhere outside the wrapper closes a pinned tooltip:
+    // on touch there is no mouseleave or Escape to dismiss it with.
+    bindOnce(document, "otcInfoOutsideClick", "click", (e) => {
+      if (otcInfoPinned && !infoWrapper.contains(e.target)) {
+        otcInfoPinned = false;
+        infoTooltip.style.display = "none";
+      }
+    });
+
     // Focus shows the tooltip; focus leaving the whole wrapper hides it
     bindOnce(infoBtn, "otcInfoFocus", "focus", (e) => {
       infoTooltip.style.display = "block";
