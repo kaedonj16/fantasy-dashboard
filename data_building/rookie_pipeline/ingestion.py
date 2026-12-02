@@ -1365,12 +1365,21 @@ def _write_player_targets(
     return updated, skipped
 
 
-# ── Target zone storage (migration 064) ────────────────────────────
+# ── Target zone storage (migrations 064 + 069) ────────────────────
 # Zone splits compose per team-season from validated games exactly
 # like target counts, and a composition REPLACES the player-season's
 # rows (delete + insert), so a recomposition can never double-add.
 # Coverage (validated games composed, classified of total derived
 # targets) is stored alongside, counted at write time.
+#
+# Migration 069 adds the per-cell parity fields the Roles target map
+# consumes: receptions, receiving touchdowns, 20+ yard catches and
+# air yards per cell, plus the team-season air-yards totals (the
+# air-yards-share denominator).  The parity columns are NULLABLE and
+# stay NULL on rows composed before 069: NULL means "this composition
+# predates the fields", never zero, and a composition that adopts a
+# NULL-parity stored cell keeps the composed cell's parity fields
+# NULL (unknown stays unknown) until a full recomposition fills them.
 
 _TARGET_ZONES_DDL = (
     """
@@ -1381,6 +1390,10 @@ _TARGET_ZONES_DDL = (
         direction   TEXT    NOT NULL,
         targets     INTEGER NOT NULL DEFAULT 0,
         yards       INTEGER NOT NULL DEFAULT 0,
+        receptions  INTEGER,
+        touchdowns  INTEGER,
+        big_catches INTEGER,
+        air_yards   INTEGER,
         PRIMARY KEY (player_id, season, depth, direction)
     )
     """,
@@ -1395,7 +1408,49 @@ _TARGET_ZONES_DDL = (
         PRIMARY KEY (player_id, season)
     )
     """,
+    """
+    ALTER TABLE rookie_prospect_target_zones
+        ADD COLUMN IF NOT EXISTS receptions INTEGER
+    """,
+    """
+    ALTER TABLE rookie_prospect_target_zones
+        ADD COLUMN IF NOT EXISTS touchdowns INTEGER
+    """,
+    """
+    ALTER TABLE rookie_prospect_target_zones
+        ADD COLUMN IF NOT EXISTS big_catches INTEGER
+    """,
+    """
+    ALTER TABLE rookie_prospect_target_zones
+        ADD COLUMN IF NOT EXISTS air_yards INTEGER
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS rookie_prospect_target_zone_team_totals (
+        season    INT NOT NULL,
+        team      TEXT NOT NULL,
+        air_yards INT NOT NULL DEFAULT 0,
+        updated_at TIMESTAMPTZ DEFAULT NOW(),
+        PRIMARY KEY (season, team)
+    )
+    """,
 )
+
+# Zone cell fields in storage order: (targets, yards, receptions,
+# touchdowns, big_catches, air_yards).  The first two are always
+# known; the parity fields may be None (see the 069 note above).
+_ZONE_CELL_FIELDS = ("targets", "yards", "receptions", "touchdowns",
+                     "big_catches", "air_yards")
+
+
+def _zone_cell6(value) -> Tuple:
+    """Normalize a zone cell value to the 6-field form.  Short
+    values (a pre-069 (targets, yards) pair) pad the parity fields
+    with None - unknown, never a fabricated zero."""
+    vals = list(value or ())
+    vals += [None] * (6 - len(vals))
+    out = [int(vals[0] or 0), int(vals[1] or 0)]
+    out += [None if v is None else int(v) for v in vals[2:6]]
+    return tuple(out)
 
 
 def _ensure_target_zone_tables(cur) -> None:
@@ -1405,31 +1460,79 @@ def _ensure_target_zone_tables(cur) -> None:
 
 def _get_existing_target_zones(
     draft_year: int, years: List[int],
-) -> Dict[str, Dict[int, Dict[Tuple[str, str], Tuple[int, int]]]]:
+) -> Dict[str, Dict[int, Dict[Tuple[str, str], Tuple]]]:
     """Stored zone splits: {name_lower: {season: {(depth, direction):
-    (targets, yards)}}}.  Empty when the tables do not exist yet."""
+    (targets, yards, receptions, touchdowns, big_catches, air_yards)}}}
+    with the parity fields None on pre-069 rows.  Empty when the
+    tables do not exist yet."""
     try:
         from dashboard_services.db import get_conn
         with get_conn() as conn:
             with conn.cursor() as cur:
                 _ensure_target_zone_tables(cur)
                 cur.execute("""
-                    SELECT player_id, season, depth, direction, targets, yards
+                    SELECT player_id, season, depth, direction, targets,
+                           yards, receptions, touchdowns, big_catches,
+                           air_yards
                     FROM rookie_prospect_target_zones
                     WHERE player_id LIKE %s AND season = ANY(%s)
                 """, (_player_id_prefix(draft_year) + "%", years))
-                result: Dict[str, Dict[int, Dict[Tuple[str, str], Tuple[int, int]]]] = {}
+                result: Dict[str, Dict[int, Dict[Tuple[str, str], Tuple]]] = {}
                 for _row in cur.fetchall():
                     name = _name_key_from_player_id(_row["player_id"], draft_year)
                     if not name:
                         continue
                     result.setdefault(name, {}).setdefault(
                         int(_row["season"]), {})[
-                        (_row["depth"], _row["direction"])] = (
-                        int(_row["targets"]), int(_row["yards"]))
+                        (_row["depth"], _row["direction"])] = _zone_cell6((
+                            _row["targets"], _row["yards"],
+                            _row["receptions"], _row["touchdowns"],
+                            _row["big_catches"], _row["air_yards"]))
                 return result
     except Exception:
         return {}
+
+
+def _get_team_zone_air_totals(years: List[int]) -> Dict[Tuple[int, str], int]:
+    """Composed team-season air-yards totals (migration 069):
+    {(season, team): air_yards} over every classified target in the
+    team-season's validated games, roster-wide - the denominator
+    for a player's air-yards share.  Only team-seasons a parity-era
+    composition has recorded appear; absence means unknown."""
+    try:
+        from dashboard_services.db import get_conn
+        with get_conn() as conn:
+            with conn.cursor() as cur:
+                _ensure_target_zone_tables(cur)
+                cur.execute("""
+                    SELECT season, team, air_yards
+                    FROM rookie_prospect_target_zone_team_totals
+                    WHERE season = ANY(%s)
+                """, (years,))
+                return {(int(_r["season"]), _r["team"]): int(_r["air_yards"])
+                        for _r in cur.fetchall()}
+    except Exception:
+        return {}
+
+
+def _record_team_zone_air_totals(season: int, team: str,
+                                 air_yards: int) -> None:
+    """Persist the composed team-season air-yards total."""
+    try:
+        from dashboard_services.db import get_conn
+        with get_conn() as conn:
+            with conn.cursor() as cur:
+                _ensure_target_zone_tables(cur)
+                cur.execute("""
+                    INSERT INTO rookie_prospect_target_zone_team_totals
+                        (season, team, air_yards)
+                    VALUES (%s, %s, %s)
+                    ON CONFLICT (season, team) DO UPDATE
+                    SET air_yards = EXCLUDED.air_yards, updated_at = NOW()
+                """, (season, team, int(air_yards)))
+    except Exception as exc:
+        print(f"[targets-plays] WARNING: could not record team zone "
+              f"air total for {team} {season}: {exc}")
 
 
 def _get_existing_target_zone_coverage(
@@ -1467,7 +1570,7 @@ def _get_existing_target_zone_coverage(
 def _write_player_target_zones(
     draft_year: int,
     season: int,
-    zones_by_name: Dict[str, Dict[Tuple[str, str], Tuple[int, int]]],
+    zones_by_name: Dict[str, Dict[Tuple[str, str], Tuple]],
     coverage_by_name: Dict[str, Dict[str, int]],
 ) -> int:
     """
@@ -1478,7 +1581,11 @@ def _write_player_target_zones(
     so a recomposition never double-adds.  Only players with a stored
     source row for the season are written (a roster name that is not
     a prospect of this class has nowhere to land).  Coverage is
-    upserted from the same composition.  Returns players written.
+    upserted from the same composition.  Cell values are the 6-field
+    form (targets, yards, receptions, touchdowns, big_catches,
+    air_yards); a short or None-parity value writes NULL parity
+    fields (pre-069 semantics: unknown, never zero).  Returns
+    players written.
     """
     from dashboard_services.db import get_conn
 
@@ -1500,16 +1607,19 @@ def _write_player_target_zones(
                     DELETE FROM rookie_prospect_target_zones
                     WHERE player_id = %s AND season = %s
                 """, (player_id, int(season)))
-                for (depth, direction), (t, y) in sorted(
+                for (depth, direction), cell in sorted(
                         (zones_by_name.get(name_lower) or {}).items()):
+                    t, y, rec, td, big, air = _zone_cell6(cell)
                     if t <= 0:
                         continue
                     cur.execute("""
                         INSERT INTO rookie_prospect_target_zones
-                            (player_id, season, depth, direction, targets, yards)
-                        VALUES (%s, %s, %s, %s, %s, %s)
+                            (player_id, season, depth, direction, targets,
+                             yards, receptions, touchdowns, big_catches,
+                             air_yards)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     """, (player_id, int(season), depth, direction,
-                          int(t), int(y)))
+                          t, y, rec, td, big, air))
                 cov = (coverage_by_name or {}).get(name_lower)
                 if cov is not None:
                     cur.execute("""
@@ -3668,6 +3778,22 @@ def _play_air_yards(play):
     return ytg - target_y2g
 
 
+def _is_receiving_td(play) -> bool:
+    """
+    True when a completed pass play scored, on the feed's own
+    signals: typed "Passing Touchdown" or flagged scoring.  The
+    play TEXT is deliberately not a signal - a TD nullified by
+    penalty still reads "... to the Mich00 TOUCHDOWN nullified by
+    penalty" while the feed types it "Penalty" with scoring false
+    (real Ohio State-Michigan 2026 payload), and the box score
+    sides with the feed.
+    """
+    ptype = str(play.get("playType") or play.get("play_type") or "").lower()
+    if ptype == "passing touchdown":
+        return True
+    return bool(play.get("scoring"))
+
+
 def _classify_target_zone(play):
     """
     (depth, direction) for one targeted play, or None when the play
@@ -3821,7 +3947,8 @@ def _derive_game_targets(plays, team, by_jersey, by_name, roster_names=None):
     Returns {"targets": {name: n}, "receptions": {name: n},
              "summary": {name: n}, "attempts": int, "named": int,
              "zones": {name: {(depth, direction): {"targets": n,
-             "yards": n}}},
+             "yards": n, "receptions": n, "touchdowns": n,
+             "big_catches": n, "air_yards": n}}},
              "pbp": {name: {counter: n, ..., "rec_top": [yds],
              "rush_top": [yds]}}} - or None
     when the payload carries no offense field at all, in which case plays
@@ -3918,11 +4045,29 @@ def _derive_game_targets(plays, team, by_jersey, by_name, roster_names=None):
             receptions[name] = receptions.get(name, 0) + 1
         zone = _classify_target_zone(play)
         if zone is not None:
+            # Per-cell parity fields (migration 069): receptions,
+            # receiving TDs and 20+ yard catches ride the same
+            # classified play, and air yards accumulate over every
+            # classified target whose target point is derivable
+            # (completions and incompletions alike - the aDOT basis;
+            # the PBP pack's air_yards is completions-only, a
+            # per-catch basis that cannot serve aDOT).
             cell = zones.setdefault(name, {}).setdefault(
-                zone, {"targets": 0, "yards": 0})
+                zone, {"targets": 0, "yards": 0, "receptions": 0,
+                       "touchdowns": 0, "big_catches": 0,
+                       "air_yards": 0})
             cell["targets"] += 1
+            air = _play_air_yards(play)
+            if air is not None:
+                cell["air_yards"] += int(round(air))
             if completed:
-                cell["yards"] += _safe_int(play.get("yardsGained")) or 0
+                cell["receptions"] += 1
+                gyds = _safe_int(play.get("yardsGained")) or 0
+                cell["yards"] += gyds
+                if gyds >= 20:
+                    cell["big_catches"] += 1
+                if _is_receiving_td(play):
+                    cell["touchdowns"] += 1
         # Derived metrics for this targeted play (detailed parse
         # only; see the conventions block above _RUSH_JERSEY_RE).
         pentry = _pbp_entry(pbp, name)
@@ -4310,7 +4455,10 @@ def fetch_cfbd_targets_from_plays(
     survived), summing would double-count them, so the fresh
     composition replaces the stored one and a warning logs.
     zones_by_name is {name_lower: {(depth,
-    direction): (targets, yards)}} and coverage_by_name is
+    direction): (targets, yards, receptions, touchdowns, big_catches,
+    air_yards)}} - the parity fields None where an adopted pre-069
+    stored composition leaves them unknown (migration 069) - and
+    coverage_by_name is
     {name_lower: {"games_covered": n, "classified": n, "total": n}} -
     games the composition covers, targets classifiable into a zone,
     and derived targets overall (their difference is the honestly
@@ -4386,6 +4534,8 @@ def fetch_cfbd_targets_from_plays(
     baselines = _get_team_targets_baselines(seasons)
     stored_zones = (_get_existing_target_zones(draft_year, seasons)
                     if zone_sink is not None else {})
+    stored_zone_air = (_get_team_zone_air_totals(seasons)
+                       if zone_sink is not None else {})
     stored_zone_cov = (_get_existing_target_zone_coverage(draft_year, seasons)
                        if zone_sink is not None else {})
     stored_pbp = (_get_existing_pbp_derived(draft_year, seasons)
@@ -4572,11 +4722,15 @@ def fetch_cfbd_targets_from_plays(
 
         # Zone accumulators, folded ONLY from games that passed the
         # same validation as the counts above: team → name → cell →
-        # [targets, yards], team → name → derived targets folded
-        # (classified + unclassified), team → validated games folded.
+        # [targets, yards, receptions, touchdowns, big_catches,
+        # air_yards], team → name → derived targets folded
+        # (classified + unclassified), team → validated games folded,
+        # team → air yards folded (roster-wide, the air-share
+        # denominator).
         zone_additions: Dict[str, Dict[str, Dict[Tuple[str, str], List[int]]]] = {}
         zone_derived: Dict[str, Dict[str, int]] = {}
         zone_games: Dict[str, int] = {}
+        zone_team_air: Dict[str, int] = {}
 
         def _add_zones(derived: Dict[str, Any], team: str) -> None:
             zone_games[team] = zone_games.get(team, 0) + 1
@@ -4587,9 +4741,12 @@ def fetch_cfbd_targets_from_plays(
                 derived_per[n] = derived_per.get(n, 0) + total
                 for cell_key, cell in (zones.get(n) or {}).items():
                     acc = per_team.setdefault(n, {}).setdefault(
-                        cell_key, [0, 0])
-                    acc[0] += int(cell.get("targets") or 0)
-                    acc[1] += int(cell.get("yards") or 0)
+                        cell_key, [0, 0, 0, 0, 0, 0])
+                    for i, field in enumerate(_ZONE_CELL_FIELDS):
+                        acc[i] += int(cell.get(field) or 0)
+                    zone_team_air[team] = (
+                        zone_team_air.get(team, 0)
+                        + int(cell.get("air_yards") or 0))
 
         def _stored_overlap(team: str, stored_games: int,
                             new_games: int) -> bool:
@@ -4656,20 +4813,32 @@ def fetch_cfbd_targets_from_plays(
                     entry = (stored.get(n, {}).get(season_year) or {})
                     if season_year in yrs and entry.get("team") == team:
                         player_names.add(n)
-            composed_zones: Dict[str, Dict[Tuple[str, str], Tuple[int, int]]] = {}
+            composed_zones: Dict[str, Dict[Tuple[str, str], Tuple]] = {}
             composed_cov: Dict[str, Dict[str, int]] = {}
             for n in player_names:
-                cells: Dict[Tuple[str, str], List[int]] = {}
+                cells: Dict[Tuple[str, str], List] = {}
                 if adopt_zones:
-                    for k, (t, y) in ((stored_zones.get(n, {}).get(
+                    for k, v in ((stored_zones.get(n, {}).get(
                             season_year) or {}).items()):
-                        cells[k] = [t, y]
-                for k, (t, y) in (per_team_zones.get(n) or {}).items():
-                    acc = cells.setdefault(k, [0, 0])
-                    acc[0] += t
-                    acc[1] += y
+                        cells[k] = list(_zone_cell6(v))
+                for k, v in (per_team_zones.get(n) or {}).items():
+                    fresh = _zone_cell6(v)
+                    if k not in cells:
+                        cells[k] = list(fresh)
+                        continue
+                    acc = cells[k]
+                    acc[0] += fresh[0]
+                    acc[1] += fresh[1]
+                    for i in range(2, 6):
+                        # A stored cell whose parity fields are NULL
+                        # (a pre-069 composition) keeps them NULL:
+                        # the fresh fold cannot speak for games it
+                        # did not derive, so unknown stays unknown
+                        # until a full recomposition fills it.
+                        if acc[i] is not None:
+                            acc[i] += fresh[i]
                 composed_zones[n] = {
-                    k: (v[0], v[1]) for k, v in cells.items() if v[0] > 0}
+                    k: tuple(v) for k, v in cells.items() if v[0] > 0}
                 base_cov = ((stored_zone_cov.get(n, {}).get(season_year)
                              if adopt_zones else None) or {})
                 composed_cov[n] = {
@@ -4702,11 +4871,34 @@ def fetch_cfbd_targets_from_plays(
                           f"{cov.get('total', 0)} - stored splits and "
                           f"stored targets disagree; inspect before "
                           f"trusting either")
+            # The team air-yards total (the air-yards-share
+            # denominator) composes with the same adopt discipline
+            # as the splits: stored + fresh when adopting onto a
+            # recorded total, fresh alone on a replacement, an
+            # overlap-guard firing, or a first composition (nothing
+            # stored, so the fold is the whole total).  The one
+            # unknown: adopting a pre-069 stored composition, which
+            # recorded no team total - record nothing rather than a
+            # partial sum.
+            fold_air = int(zone_team_air.get(team, 0))
+            stored_air = stored_zone_air.get((season_year, team))
+            if not adopt_zones:
+                team_air = fold_air
+            elif stored_air is not None:
+                team_air = int(stored_air) + fold_air
+            elif stored_games > 0:
+                team_air = None
+            else:
+                team_air = fold_air
+            sink_ok = True
             try:
                 zone_sink(season_year, team, composed_zones, composed_cov)
             except Exception as exc:
+                sink_ok = False
                 print(f"[targets-plays] WARNING: zone_sink callback failed "
                       f"for {team} {season_year}: {exc}")
+            if sink_ok and team_air is not None:
+                _record_team_zone_air_totals(season_year, team, team_air)
 
         # PBP derived-metric accumulators, folded ONLY from games
         # that passed the same validation as the counts and zones:

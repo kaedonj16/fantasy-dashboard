@@ -127,8 +127,11 @@ class TestUppercaseStoredIds:
             {"jeremiah smith": {"games_covered": 3, "classified": 5,
                                 "total": 6}})
         assert n == 1
+        # Migration 069 widened the INSERT with the parity columns;
+        # a (targets, yards) composition writes them NULL.
         assert _inserts(conn, "rookie_prospect_target_zones") == [
-            (UPPER_SMITH, 2026, "deep", "left", 5, 120)]
+            (UPPER_SMITH, 2026, "deep", "left", 5, 120,
+             None, None, None, None)]
         cov = _inserts(conn, "rookie_prospect_target_zone_coverage")
         assert cov and cov[0][0] == UPPER_SMITH
 
@@ -176,7 +179,8 @@ class TestResolutionForms:
                                 "total": 6}})
         assert n == 1
         assert _inserts(conn, "rookie_prospect_target_zones") == [
-            (pid, 2026, "deep", "left", 5, 120)]
+            (pid, 2026, "deep", "left", 5, 120,
+             None, None, None, None)]
 
     def test_punctuation_roster_spelling_resolves(self, monkeypatch):
         # Stored slug strips the periods (KC_CONCEPCION); the roster
@@ -191,7 +195,8 @@ class TestResolutionForms:
                                  "total": 4}})
         assert n == 1
         assert _inserts(conn, "rookie_prospect_target_zones") == [
-            (pid, 2025, "short", "middle", 4, 33)]
+            (pid, 2025, "short", "middle", 4, 33,
+             None, None, None, None)]
 
     def test_non_prospect_names_write_nothing(self, monkeypatch):
         conn = _FakeConn({UPPER_SMITH})

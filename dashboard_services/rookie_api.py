@@ -1936,6 +1936,118 @@ _TARGET_ZONE_DEPTHS = ("deep", "intermediate", "short", "behind")
 _TARGET_ZONE_DIRECTIONS = ("left", "middle", "right")
 
 
+_TARGET_ZONE_ROW_LABELS = {"deep": "Deep", "intermediate": "Inter",
+                           "short": "Short", "behind": "Behind"}
+
+
+def _target_map_payload(by_cell, season, team, conn):
+    """The Roles-shaped target map (player_roles._zone_payload's
+    field set) built from parity-composed zone cells, or None when
+    the stored composition predates the parity fields (migration
+    069: receptions / touchdowns / big_catches / air_yards NULL).
+
+    Mirrors the Roles semantics on the classified-target basis the
+    prospect composition honestly has: shares, catch rate, yards
+    per target and aDOT all divide by classified targets; aDOT is
+    summed air yards over those targets (air is derivable for
+    nearly every classified target - 53 of 54 in a sampled real
+    game).  Fields with no prospect source stay None, exactly as
+    the Roles payload emits None for its own missing rates:
+    first_downs (not composed per cell), league baselines and
+    trend windows (season aggregates only).  The team air-yards
+    total (the air-share denominator) comes from the composed
+    team totals table; absence reads as None, never a guess.
+    """
+    # Sound only when EVERY stored cell carries the parity fields:
+    # an adopt-merge over a pre-069 composition can leave a mixed
+    # player-season (new cells filled, adopted cells NULL), and
+    # reading the NULL cells as zeros would understate them.  A
+    # full recomposition makes the season uniform and the map
+    # appears.
+    if not by_cell or any(c[2] is None for c in by_cell.values()):
+        return None
+
+    def _cell(depth, direction):
+        # A cell absent from storage in a parity composition is a
+        # true zero (the composition wrote every targeted cell).
+        return by_cell.get((depth, direction), (0, 0, 0, 0, 0, 0))
+
+    total_primary = sum(c[0] for c in by_cell.values())
+    total_secondary = sum(c[2] or 0 for c in by_cell.values())
+    total_yards = sum(c[1] for c in by_cell.values())
+    total_air = sum(c[5] or 0 for c in by_cell.values())
+
+    def _share(part, whole):
+        return round(part / whole * 100.0, 1) if whole else 0.0
+
+    zones, td_cells, big_cells = [], [], []
+    for depth in _TARGET_ZONE_DEPTHS:
+        for direction in _TARGET_ZONE_DIRECTIONS:
+            t, y, rec, td, big, air = _cell(depth, direction)
+            rec = rec or 0
+            td = td or 0
+            big = big or 0
+            air = air or 0
+            row_label = _TARGET_ZONE_ROW_LABELS[depth]
+            zones.append({
+                "row": row_label, "col": direction,
+                "primary": int(t), "secondary": int(rec),
+                "share_primary": _share(t, total_primary),
+                "share_secondary": _share(rec, total_secondary),
+                "yards": int(y),
+                "td": int(td), "int": 0,
+                "first_downs": None,
+                "avg_depth": round(air / t, 1) if t else 0.0,
+                "catch_rate": (round(rec / t * 100.0, 1) if t else None),
+                "rating": None,
+                "league_catch_rate": None, "league_rating": None,
+                "trend_last4": None, "trend_base": None,
+                "trend_label": None,
+            })
+            if td > 0:
+                td_cells.append({"row": row_label, "col": direction,
+                                 "count": int(td)})
+            if big > 0:
+                big_cells.append({"row": row_label, "col": direction})
+    team_air = None
+    if team:
+        try:
+            trow = conn.execute(
+                """SELECT air_yards
+                   FROM rookie_prospect_target_zone_team_totals
+                   WHERE season = %s AND team = %s""",
+                (season, team),
+            ).fetchone()
+            if trow is not None:
+                team_air = int(trow["air_yards"])
+        except Exception:
+            team_air = None
+    catch_rate = (round(total_secondary / total_primary * 100.0, 1)
+                  if total_primary else 0.0)
+    deep_targets = sum(_cell("deep", d)[0]
+                       for d in _TARGET_ZONE_DIRECTIONS)
+    summary = {
+        "adot": (round(total_air / total_primary, 1)
+                 if total_primary else 0.0),
+        "air_yards_share": (round(total_air / team_air * 100.0, 1)
+                            if team_air else None),
+        "catch_rate": catch_rate,
+        "ypt_or_ypa": (round(total_yards / total_primary, 1)
+                       if total_primary else 0.0),
+        "deep_rate": _share(deep_targets, total_primary),
+        "comp_pct": catch_rate,
+    }
+    return {
+        "kind": "receiving",
+        "zones": zones,
+        "summary": summary,
+        "td_cells": td_cells,
+        "big_cells": big_cells,
+        "volume": int(total_primary),
+        "thin": total_primary < 10,
+    }
+
+
 def _target_zones_payload(player_id: str, seasons: list):
     """Target-map payload for the player's LATEST season with zone
     splits (migration 064), or None when he has none.
@@ -1945,18 +2057,39 @@ def _target_zones_payload(player_id: str, seasons: list):
     games_played is the season line's own GP.  classified_share is
     the share of derived targets that carried a classifiable zone.
     All 12 depth x direction cells are emitted, zero-filled, so the
-    renderer is a plain lookup.  Any DB problem degrades to None:
-    the modal simply omits the section.
+    renderer is a plain lookup.  When the stored composition
+    carries the migration-069 parity fields, a Roles-shaped
+    "target_map" rides alongside (the legacy "cells" shape is
+    untouched - the current modal renders from it).  Any DB
+    problem degrades to None: the modal simply omits the section.
     """
+    team = None
     try:
         from dashboard_services.db import get_conn
         with get_conn() as conn:
-            zrows = conn.execute(
-                """SELECT season, depth, direction, targets, yards
-                   FROM rookie_prospect_target_zones
-                   WHERE player_id = %s""",
-                (player_id,),
-            ).fetchall()
+            try:
+                zrows = conn.execute(
+                    """SELECT season, depth, direction, targets, yards,
+                              receptions, touchdowns, big_catches,
+                              air_yards
+                       FROM rookie_prospect_target_zones
+                       WHERE player_id = %s""",
+                    (player_id,),
+                ).fetchall()
+            except Exception:
+                # The parity columns do not exist yet on this DB
+                # (migration 069 not reached): read the legacy
+                # shape; the parity fields stay absent.
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+                zrows = conn.execute(
+                    """SELECT season, depth, direction, targets, yards
+                       FROM rookie_prospect_target_zones
+                       WHERE player_id = %s""",
+                    (player_id,),
+                ).fetchall()
             if not zrows:
                 return None
             season = max(int(r["season"]) for r in zrows)
@@ -1966,18 +2099,25 @@ def _target_zones_payload(player_id: str, seasons: list):
                    WHERE player_id = %s AND season = %s""",
                 (player_id, season),
             ).fetchone()
+            for s in seasons or []:
+                if int(s.get("season") or 0) == season:
+                    team = s.get("team")
+                    break
+            by_cell = {}
+            for r in zrows:
+                if int(r["season"]) != season:
+                    continue
+                by_cell[(r["depth"], r["direction"])] = (
+                    int(r["targets"]), int(r["yards"]),
+                    r.get("receptions"), r.get("touchdowns"),
+                    r.get("big_catches"), r.get("air_yards"))
+            target_map = _target_map_payload(by_cell, season, team, conn)
     except Exception:
         return None
-    by_cell = {}
-    for r in zrows:
-        if int(r["season"]) != season:
-            continue
-        by_cell[(r["depth"], r["direction"])] = (
-            int(r["targets"]), int(r["yards"]))
     cells = []
     for depth in _TARGET_ZONE_DEPTHS:
         for direction in _TARGET_ZONE_DIRECTIONS:
-            t, y = by_cell.get((depth, direction), (0, 0))
+            t, y = by_cell.get((depth, direction), (0, 0))[:2]
             cells.append({"depth": depth, "direction": direction,
                           "targets": t, "yards": y})
     games_played = None
@@ -1995,6 +2135,7 @@ def _target_zones_payload(player_id: str, seasons: list):
         "games_played": games_played,
         "classified_share": round(classified / total, 4) if total else None,
         "cells": cells,
+        "target_map": target_map,
     }
 
 
