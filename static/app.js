@@ -26762,6 +26762,7 @@ var rcfDraftYear = null;
         '<span class="rc-mini-name">' + rcfEsc(name) + '</span>' +
         '<span class="rc-mini-grade"><span class="rc-mini-num" id="rcfRcMiniGrade">-</span>' +
         '<span class="rc-mini-band" id="rcfRcMiniBand"></span></span>' +
+        '<button class="rc-mini-close" onclick="rkCloseModal()" aria-label="Close">×</button>' +
       '</div>' +
       '<div class="rc-headwrap">' +
       '<div class="rc-hero">' +

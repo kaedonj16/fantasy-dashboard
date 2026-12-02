@@ -289,11 +289,8 @@ def build_prospects_body(is_admin: bool = False) -> str:
         </div>
       </div>
 
-      <!-- Row 2: Active setting tags + sort -->
+      <!-- Row 2: Class + sort -->
       <div class="filter-row filter-row-secondary">
-        <div class="active-settings-indicator" id="rkActiveSettings" style="display:none">
-          <span class="active-setting-tag" id="rkClassTag"></span>
-        </div>
         <div class="filter-sort-group">
           <div class="filter-sort">
             <label class="filter-label" for="rkClass">Class</label>
@@ -398,13 +395,11 @@ def build_prospects_body(is_admin: bool = False) -> str:
   .filter-controls-container { display: flex; flex-direction: column; gap: 10px; padding: 14px 0 12px; border-bottom: 1px solid var(--border); margin-bottom: 10px; }
   .filter-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: space-between; }
   .filter-row-primary { gap: 12px; }
-  .filter-row-secondary { padding-top: 2px; flex-wrap: nowrap; align-items: center; }
+  .filter-row-secondary { padding-top: 2px; flex-wrap: nowrap; align-items: center; justify-content: flex-end; }
   .filter-search { position: relative; flex: 1; min-width: 200px; }
   .filter-search input { width: 100%; height: 36px; padding: 8px 32px 8px 34px; border-radius: 8px; border: 1px solid var(--border); background: var(--card-bg); color: var(--text); font-size: 13px; outline: none; box-sizing: border-box; font-family: inherit; }
   .filter-search .mag { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--text-muted); font-size: 13px; pointer-events: none; }
   .filter-positions { display: flex; gap: 6px; flex-wrap: wrap; }
-  .active-settings-indicator { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; flex: 1; min-width: 0; }
-  .active-setting-tag { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; line-height: 1; border-radius: var(--radius-pill, 8px); background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 600; white-space: nowrap; }
   .filter-sort-group { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
   .filter-sort { display: flex; align-items: center; gap: 8px; }
   .filter-label { font-size: 11px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: .04em; }
@@ -470,12 +465,19 @@ def build_prospects_body(is_admin: bool = False) -> str:
     .m-early { font-size: 11px; }
     .filter-row-primary { flex-direction: column; align-items: stretch; }
     .filter-search { max-width: 100%; }
+    /* One consistent 44px control height across the whole bar on
+       phones (the coarse-pointer floors already push the selects and
+       CSD triggers there; the search field was the odd one out). */
+    .filter-search input { height: 44px; }
     .filter-positions { justify-content: flex-start; gap: 6px; }
     .filter-row-secondary { flex-wrap: wrap; gap: 8px; }
-    .active-settings-indicator { justify-content: center; order: -1; width: 100%; }
     .filter-sort-group { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); gap: 10px; width: 100%; }
-    .filter-sort { min-width: 0; flex-direction: column; align-items: stretch; gap: 5px; }
-    .filter-sort select { width: 100%; min-width: 0; }
+    /* Label inline with its select, not stacked above it: the stacked
+       form-field look cost ~23px per column and made the two selects
+       read as unrelated inputs instead of one sort row. */
+    .filter-sort { min-width: 0; flex-direction: row; align-items: center; gap: 6px; }
+    .filter-sort select { flex: 1; width: auto; min-width: 0; }
+    #prospectsCard .filter-sort .csd-wrap { flex: 1; min-width: 0; }
     /* board: the breakout column yields first, like Age on the players board
        (scoped to #prospectsCard: dashboard.css carries global players-board
        .pr-grid-row phone rules that must not leak into this board) */
@@ -483,10 +485,20 @@ def build_prospects_body(is_admin: bool = False) -> str:
     .pr-brk, #rkBrkHeader { display: none !important; }
   }
   @media (max-width: 600px) {
-    .filter-row-primary { display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto auto; gap: 8px; }
-    .filter-search { grid-column: 1 / -1; min-width: 0; }
-    .filter-positions { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; min-width: 0; align-items: center; }
-    .filter-positions::-webkit-scrollbar { display: none; }
+    /* Header: Export stays on the title row (top right) instead of
+       wrapping onto its own row under the subtitle. */
+    #prospectsCard .card-header { flex-wrap: nowrap !important; }
+    #prospectsCard .card-header .btn-ghost { flex: none; margin-top: 2px; }
+    .filter-controls-container { gap: 8px; padding: 10px 0; }
+    .filter-row-primary { flex-direction: column; align-items: stretch; gap: 8px; }
+    .filter-search { min-width: 0; }
+    /* Position pills as one even segmented row: at their natural
+       width the short labels (QB/RB/WR/TE) plus the 44px coarse
+       floors rendered as five near-square tiles stranded on the
+       left of the row. Equal flex widths fill the row and read as
+       a single control. */
+    .filter-positions { flex-wrap: nowrap; width: 100%; min-width: 0; align-items: center; }
+    .filter-positions .pos-pill { flex: 1 1 0; min-width: 0; padding-left: 4px; padding-right: 4px; }
     #prospectsCard .pr-grid-row { grid-template-columns: 64px minmax(0,1fr) 50px 50px 56px !important; column-gap: 0; }
     .m-early { display: none; }
   }
@@ -2132,6 +2144,7 @@ def build_prospects_body(is_admin: bool = False) -> str:
         '<span class="rc-mini-name">' + rkEsc(name) + '</span>' +
         '<span class="rc-mini-grade"><span class="rc-mini-num" id="rkRcMiniGrade">-</span>' +
         '<span class="rc-mini-band" id="rkRcMiniBand"></span></span>' +
+        '<button class="rc-mini-close" onclick="rkCloseModal()" aria-label="Close">×</button>' +
       '</div>' +
       '<div class="rc-headwrap">' +
       '<div class="rc-hero">' +
@@ -2487,13 +2500,6 @@ def build_prospects_body(is_admin: bool = False) -> str:
       var clsLabel = rkViewSel === 'all' ? 'All draft classes' :
         (rkViewSel || rkDraftYear) + ' draft class';
       poolEl.textContent = clsLabel + '. ' + data.percentile_pool + '.';
-    }
-    // Active-setting tag: the class on show.
-    var settingsEl = document.getElementById('rkActiveSettings');
-    if (settingsEl && rkViewSel) {
-      document.getElementById('rkClassTag').textContent =
-        rkViewSel === 'all' ? 'All Classes' : rkViewSel + ' Class';
-      settingsEl.style.display = '';
     }
     // Past-class honesty line: archive boards are graded with the
     // current model, not the board as it stood on draft day.
