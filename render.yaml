@@ -375,9 +375,13 @@ services:
     # Thanksgiving Thursday 12:00 ET window ahead of the 13:00 kickoff,
     # Black Friday / Christmas-week Friday afternoon windows (14:00 ET
     # ahead of 15:00-style kickoffs, plus Friday-evening coverage).
+    # Hour 2 UTC (Thu/Fri 21:00 ET) is the missed-run watchdog's prompt
+    # check on the Wed-evening and Thu-night windows: it lands just
+    # after those kickoffs plus the watchdog grace, so a missed run is
+    # flagged the same night instead of at the next day's firing.
     # Days 3,4,5 = Wed, Thu, Fri UTC. Same manual-deploy note as
     # autopilot-thu (cron auto-deploy OFF under the cost cut).
-    schedule: 0 0,16,17,18,19,23 * * 3,4,5
+    schedule: 0 0,2,16,17,18,19,23 * * 3,4,5
     plan: starter
     buildCommand: python -c "print('autopilot - no Python deps')"
     startCommand: python scripts/trigger_autopilot.py
@@ -401,9 +405,14 @@ services:
     # bracket both Eastern regimes for: international Sunday games
     # (08:30 ET window ahead of 09:30 kickoffs, 12:30/13:30 UTC),
     # late-season Saturday windows (12:00 ET and 19:15 ET ahead of
-    # Saturday slates). Days 0,6 = Sun, Sat UTC. Same manual-deploy
+    # Saturday slates). Hour 18 UTC (Sun 14:00 EDT / 13:00 EST) is the
+    # missed-run watchdog's prompt check on the Sunday late-morning
+    # window: in daylight time it lands just after the 13:00 kickoff
+    # plus the watchdog grace, so a missed Sunday run is flagged the
+    # same afternoon (in standard time the 23:00 UTC firing catches
+    # it the same evening). Days 0,6 = Sun, Sat UTC. Same manual-deploy
     # note as autopilot-thu (cron auto-deploy OFF under the cost cut).
-    schedule: 0,15,30 0,12,13,16,17,23 * * 0,6
+    schedule: 0,15,30 0,12,13,16,17,18,23 * * 0,6
     plan: starter
     buildCommand: python -c "print('autopilot - no Python deps')"
     startCommand: python scripts/trigger_autopilot.py

@@ -14,6 +14,10 @@ following the accounts.py / start_score_bundle pattern):
   LINEUP items live as JSONB on the plan row.
 - ``autopilot_audit``: append-only event log (guardrail 10). There is no
   update or delete function for it in this module, by design.
+- ``autopilot_watchdog_notices``: append-only record of the missed-run
+  watchdog's notifications, one row per (league, window). The unique
+  constraint is the dedup: a window can be claimed exactly once, so a
+  second watchdog pass can never re-notify the same miss.
 
 All functions take the acting account's id explicitly; nothing here reads
 Flask session state.
@@ -171,6 +175,22 @@ def init_autopilot_tables() -> None:
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_autopilot_audit_league "
                 "ON autopilot_audit(account_id, platform, league_id, season, created_at DESC)"
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS autopilot_watchdog_notices (
+                    id              SERIAL PRIMARY KEY,
+                    account_id      INTEGER NOT NULL,
+                    platform        TEXT NOT NULL,
+                    league_id       TEXT NOT NULL,
+                    season          INTEGER NOT NULL,
+                    scoring_period  INTEGER NOT NULL,
+                    window_start    TIMESTAMPTZ NOT NULL,
+                    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    UNIQUE (account_id, platform, league_id, season,
+                            scoring_period, window_start)
+                )
+                """
             )
             conn.commit()
         _TABLES_READY = True
@@ -475,3 +495,49 @@ def list_audit(account_id, platform, league_id, season, limit: int = 50) -> List
              int(limit)),
         ).fetchall()
     return [dict(r) for r in rows or []]
+
+
+# ---------------------------------------------------------------------------
+# Watchdog notices (append-only dedup for missed-run alerts)
+# ---------------------------------------------------------------------------
+
+def watchdog_notice_exists(account_id, platform, league_id, season,
+                           scoring_period, window_start) -> bool:
+    """Whether a missed-run notice was already recorded for this window."""
+    init_autopilot_tables()
+    with _conn() as conn:
+        row = conn.execute(
+            """SELECT 1 FROM autopilot_watchdog_notices
+               WHERE account_id = %s AND platform = %s AND league_id = %s
+                 AND season = %s AND scoring_period = %s
+                 AND window_start = %s
+               LIMIT 1""",
+            (int(account_id), str(platform), str(league_id), int(season),
+             int(scoring_period), window_start),
+        ).fetchone()
+    return row is not None
+
+
+def claim_watchdog_notice(account_id, platform, league_id, season,
+                          scoring_period, window_start) -> bool:
+    """Claim the right to notify a missed window. Append-only insert;
+    the table's unique constraint makes the claim atomic, so exactly
+    one caller ever wins it for a given (league, window). Returns True
+    when this caller claimed it (and must send the notification),
+    False when it was already claimed."""
+    init_autopilot_tables()
+    with _conn() as conn:
+        row = conn.execute(
+            """INSERT INTO autopilot_watchdog_notices
+                   (account_id, platform, league_id, season,
+                    scoring_period, window_start)
+               VALUES (%s, %s, %s, %s, %s, %s)
+               ON CONFLICT (account_id, platform, league_id, season,
+                            scoring_period, window_start)
+               DO NOTHING
+               RETURNING id""",
+            (int(account_id), str(platform), str(league_id), int(season),
+             int(scoring_period), window_start),
+        ).fetchone()
+        conn.commit()
+    return row is not None

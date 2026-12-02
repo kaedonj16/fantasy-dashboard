@@ -11,7 +11,11 @@ The render.yaml cron services fire at every candidate trigger time
 the slate-derived windows can need (the legacy Thu-evening and
 Sunday passes plus weekday/weekend slate specials); the web endpoint
 due-gates each firing against the week's real schedule, so a firing
-with no window due is a cheap no-op.
+with no window due is a cheap no-op. The same hook then runs the
+missed-run watchdog (autopilot_watchdog), which alerts the owner
+once for any Auto league whose closed window never produced a run;
+a couple of the slate firings exist mainly to give the watchdog a
+prompt look just after a window closes.
 
 Env: APP_URL (web service base URL), CRON_SECRET (shared with the
 web service). Stdlib only; no project imports.

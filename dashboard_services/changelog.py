@@ -17,6 +17,12 @@ CHANGELOG = [
     {
         "date": "2026-12-02",
         "tag": "update",
+        "text": "Autopilot now watches its own runs: if a scheduled Auto run ever misses its window, you get a push and an email naming the league and the window, and Run now on the league's Autopilot page can still set your lineup.",
+        "link": "/portfolio"
+    },
+    {
+        "date": "2026-12-02",
+        "tag": "update",
         "text": "Draft Database is fixed and rebuilt for phones: the page had been loading blank, and now drafts start right at the top with filters behind one Filters button, loading cards while the list loads, and a retry if a load fails.",
         "link": "/draft-database"
     },

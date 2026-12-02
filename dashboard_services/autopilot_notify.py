@@ -5,6 +5,9 @@ Events (Phase 1 plan Step 6):
 - A run failed (ESPN rejection, verification mismatch, superseded plan,
   revalidation failures): the reason, verbatim from the execute result.
 - A scheduled Approve run queued a plan with moves waiting.
+- The missed-run watchdog found an Auto league whose scheduled window
+  closed with no run at all (autopilot_watchdog): the needs-attention
+  frame, naming the window, with Run now as the remedy.
 
 Channels are gated by the league's stored per-league preferences
 (autopilot_store settings notify_push / notify_email; both default on,
@@ -328,4 +331,47 @@ def notify_plan_waiting(account_id, platform, league_id, season,
         return report
     except Exception:
         logger.warning("autopilot notify_plan_waiting failed", exc_info=True)
+        return {"push": False, "email": False, "sent": False}
+
+
+def notify_missed_run(account_id, platform, league_id, season,
+                      window_label: str, week: Optional[int] = None
+                      ) -> Dict[str, Any]:
+    """Notify that a scheduled Auto window closed with no run at all.
+
+    Sent by the missed-run watchdog (autopilot_watchdog), at most once
+    per (league, window): the watchdog claims the window in the store
+    before calling this. Uses the needs-attention frame: push title
+    "Autopilot · <League Name>", subject "Autopilot needs your
+    attention · <League Name>". ``window_label`` is the window's start
+    in Eastern, e.g. "Sunday 11:30 AM ET". Never raises.
+    """
+    try:
+        settings = store.get_settings(account_id, platform, league_id, season)
+        league_name = _league_name(account_id, platform, league_id)
+        week_clause = f" for Week {week}" if week else ""
+        lead = (
+            f"The {window_label} window run never happened{week_clause}, "
+            "so your lineup was not set."
+        )
+        lines = [
+            "Run now is available on the league's Autopilot page.",
+        ]
+        subject = (
+            f"Autopilot needs your attention · {league_name}"
+            if league_name else "Autopilot needs your attention"
+        )
+        opener = (
+            f"Autopilot missed a scheduled run in {league_name}."
+            if league_name
+            else "Autopilot missed a scheduled run."
+        )
+        report = _send(
+            account_id, platform, league_id, season, settings,
+            _push_title(league_name), [lead] + lines, subject, opener, lines,
+        )
+        report["sent"] = True
+        return report
+    except Exception:
+        logger.warning("autopilot notify_missed_run failed", exc_info=True)
         return {"push": False, "email": False, "sent": False}
