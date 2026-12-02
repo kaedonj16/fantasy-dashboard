@@ -28,16 +28,18 @@ from data_building.rookie_pipeline.ingestion import (
 
 class TestModelVersion:
     def test_version_bumped_for_grading_change(self):
-        assert MODEL_VERSION == "3.18"
+        assert MODEL_VERSION == "3.19"
 
     def test_recruiting_weight_present_and_sums_to_one(self):
         # Weights change only (F12 fold, 2026-11-24): recruiting is
         # no longer a flat 5% carved at import (the retired
-        # _RECRUITING_WEIGHT); it is a fitted per-position leg of the
+        # _RECRUITING_WEIGHT); it is a per-position leg of the
         # gate-validated F12 set, pinned exactly in
-        # test_prospect_v37.TestFittedWeights. Here: present at its
-        # fitted value per position, and every table sums to 1.0.
-        fitted_recruiting = {"QB": 0.0332, "RB": 0.0332,
+        # test_prospect_v37.TestFittedWeights. RB diverges from F12
+        # since 3.19 (pedigree dose 0.06; test_prospect_v319).
+        # Here: present at its shipped value per position, and
+        # every table sums to 1.0.
+        fitted_recruiting = {"QB": 0.0332, "RB": 0.06,
                              "WR": 0.0345, "TE": 0.0324}
         for pos, weights in POSITION_WEIGHTS.items():
             assert weights["recruiting"] == pytest.approx(
@@ -179,7 +181,7 @@ class TestScoreProspectV3:
 
     def test_v2_fields_in_output(self):
         out = score_prospect(self._prospect())
-        assert out["model_version"] == "3.18"
+        assert out["model_version"] == "3.19"
         assert out["recruiting_score"] > 90
 
     def test_recruiting_moves_final_score(self):
@@ -197,7 +199,7 @@ class TestScoreProspectV3:
         del p["recruiting"]
         out = score_prospect(p)
         assert out["recruiting_score"] is None
-        assert out["model_version"] == "3.18"
+        assert out["model_version"] == "3.19"
 
 
 # ─────────────────────────────────────────────────────────────────────────────

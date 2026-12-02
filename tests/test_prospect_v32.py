@@ -120,7 +120,7 @@ def _score(prospect, dc):
 
 class TestVersion:
     def test_model_version_bumped(self):
-        assert pm.MODEL_VERSION == "3.18"
+        assert pm.MODEL_VERSION == "3.19"
 
 
 class TestMissingCapital:
