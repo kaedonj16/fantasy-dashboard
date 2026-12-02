@@ -20,7 +20,6 @@ from utils.ros_rankings import (
     ROS_MODEL_WEIGHTS,
     apply_qb_calibration,
     assign_ros_ranks,
-    availability_rate,
     ceiling_ppg,
     compute_player_ros,
     _ros_gap_tier_thresholds,
@@ -375,37 +374,22 @@ def test_weeks_out_applies_inside_each_window_independently():
     assert fields["ros_games"] == 4
 
 
-# ── Expected games (availability) ───────────────────────────────────────────
+# ── Expected games (scheduled games; no availability discount) ──────────────
 
-def test_availability_rate_shrink_and_clamp():
-    # Full attendance over two seasons still shrinks a touch toward the
-    # positional mean: (34 + 17*0.9) / (34 + 17).
-    assert availability_rate(34, 34, 0.9) == pytest.approx((34 + 15.3) / 51)
-    # A half-missed record over the same span hits the 0.70 floor instead
-    # of pricing the raw 0.29 share: availability alone never writes off
-    # more than 30% of a player's remaining games.
-    assert availability_rate(10, 34, 0.9) == pytest.approx(0.70)
-    assert availability_rate(2, 34, 0.8) == pytest.approx(0.70)
-    # No data -> no rate (caller prices scheduled games unweighted).
-    assert availability_rate(0, 0, 0.9) is None
-    assert availability_rate(None, 34, 0.9) is None
-    assert availability_rate(5, 34, None) is None
-
-
-def test_expected_games_scale_totals_not_ppg():
-    fragile = _ros("RB", availability_rate=0.8)
-    # 3 scheduled games x 0.8 = 2.4 expected games; PPG untouched, the
-    # stamped games ARE the expected games the total is built on.
-    assert fragile["ros_games"] == pytest.approx(2.4)
-    assert fragile["ros_total"] == pytest.approx(20.0 * 2.4)
-    assert fragile["ros_ppg"] == pytest.approx(20.0)
-    # The rate applies inside each window on its own scheduled count.
-    assert fragile["ros_stretch_games"] == pytest.approx(1.6)
-    assert fragile["ros_playoff_games"] == pytest.approx(0.8)
-    durable = _ros("RB", availability_rate=1.0)
-    assert durable["ros_games"] == 3 and durable["ros_total"] == pytest.approx(60.0)
-    unrated = _ros("RB")
-    assert unrated["ros_games"] == 3 and unrated["ros_total"] == pytest.approx(60.0)
+def test_expected_games_are_the_scheduled_games():
+    # Kaedon, 2026-12-01: "players can't play half a game though so
+    # assume players will play." Expected games are each window's
+    # scheduled games in full — no availability discount anywhere — and
+    # the totals are PPG x scheduled games. The stamped games are whole
+    # counts, the same numbers the totals are built on.
+    out = _ros("RB")
+    assert out["ros_games"] == 3
+    assert out["ros_total"] == pytest.approx(60.0)
+    assert out["ros_ppg"] == pytest.approx(20.0)
+    assert out["ros_stretch_games"] == 2
+    assert out["ros_stretch_total"] == pytest.approx(40.0)
+    assert out["ros_playoff_games"] == 1
+    assert out["ros_playoff_total"] == pytest.approx(20.0)
 
 
 # ── Eligibility gates ───────────────────────────────────────────────────────
@@ -672,31 +656,36 @@ def test_three_game_floor_admits_jacobs_shape(tmp_path, monkeypatch):
     assert "thin" not in payload["players"]
 
 
-def test_rookie_availability_denominator_first_season_only(tmp_path, monkeypatch):
-    # Audit D4: the rookie appeared in all 9 of his team's 2026 games.
-    # His denominator must be those 9 games, not 9 + the team's 17
-    # games from 2025, a season he was not in the league: at the old
-    # denominator his rate clamped to 0.70 (4.9 expected games); on
-    # the first-season denominator it is 1.0 (7.0 expected games).
-    rows25 = {w: {"f25": {"gms_active": 1, "position": "RB"},
-                  "vet": {"gms_active": 1, "position": "RB"}}
+def test_poor_availability_history_priced_at_full_scheduled_games(
+        tmp_path, monkeypatch):
+    # Kaedon, 2026-12-01: expected games = scheduled games, the
+    # availability discount is out. "frag" has the record the old rate
+    # punished hardest: active for only 4 of his team's 17 games in
+    # 2025 and out again for Weeks 6-9 of 2026 after playing Weeks 1-5
+    # (the Bucky Irving shape: a prior-season absence pricing a
+    # currently priced player at a fraction of his schedule). At the
+    # old two-season rate his 7 remaining games would have been cut to
+    # roughly 5; under the ruling he is priced at all 7, exactly like
+    # his durable teammate.
+    rows25 = {w: {"f25": {"gms_active": 1, "position": "RB"}}
               for w in range(1, 18)}
+    for w in range(1, 5):
+        rows25[w]["frag"] = {"gms_active": 1, "position": "RB"}
     weeks26 = {}
     for w in range(1, 10):
-        rows = {"vet": {"gms_active": 1, "position": "RB"},
-                "rook": {"gms_active": 1, "position": "RB"}}
+        rows = {"vet": _rb_line(130, 13)}
         if w <= 5:
-            rows["rook"] = _rb_line(130, 13)
-        if w <= 6:
-            rows["vet"] = _rb_line(130, 13)
+            rows["frag"] = _rb_line(150, 15)
         weeks26[w] = rows
-    index = {"rook": {"pos": "RB", "team": "DEN"},
+    index = {"frag": {"pos": "RB", "team": "DEN"},
              "vet": {"pos": "RB", "team": "DEN"},
              "f25": {"pos": "RB", "team": "DEN"}}
     payload = _fixture_build(tmp_path, monkeypatch, index=index,
                              rows_by_year={2025: rows25, 2026: weeks26})
-    assert payload["players"]["rook"]["ros_games"] == pytest.approx(7.0)
-    assert payload["players"]["vet"]["ros_games"] == pytest.approx(7.0)
+    frag = payload["players"]["frag"]
+    assert frag["ros_games"] == 7
+    assert frag["ros_total"] == pytest.approx(frag["ros_ppg"] * 7)
+    assert payload["players"]["vet"]["ros_games"] == 7
 
 
 def test_live_ir_status_excludes_despite_blank_index(tmp_path, monkeypatch):
