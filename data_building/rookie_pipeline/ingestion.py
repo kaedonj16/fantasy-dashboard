@@ -1121,6 +1121,16 @@ def _stored_player_id_resolver(cur, draft_year: int,
     with punctuation or diacritics resolve too.  A key that two
     distinct stored ids claim is ambiguous and dropped: writing to a
     guessed id is worse than skipping the player.
+
+    Apostrophe names need one more index form (the December 2026
+    targets-sweep residuals): _slug() turns the apostrophe in
+    "Que'Sean" into a word boundary (QUE_SEAN), so the inversion is
+    "que sean brown", while normalize_name DELETES the apostrophe
+    outright, so the roster form "que'sean brown" normalizes to
+    "quesean brown" - a key the inversion never produces.  Index
+    each id under every one-space-deleted variant of its keys too,
+    so the collapsed form resolves; the ambiguity drop above keeps
+    a variant two ids claim from resolving to either.
     """
     prefix = _player_id_prefix(draft_year)
     cur.execute("""
@@ -1134,7 +1144,12 @@ def _stored_player_id_resolver(cur, draft_year: int,
         raw_key = _name_key_from_player_id(pid, draft_year)
         if not raw_key:
             continue
-        for key in {raw_key, normalize_name(raw_key)}:
+        keys = {raw_key, normalize_name(raw_key)}
+        for base in list(keys):
+            for i, ch in enumerate(base):
+                if ch == " ":
+                    keys.add(base[:i] + base[i + 1:])
+        for key in keys:
             if not key:
                 continue
             if key in resolver and resolver[key] != pid:
@@ -2186,6 +2201,37 @@ CFBD_NAME_MAPPINGS = {
     "isaih pacheco": "Isiah Pacheco",
     "skylar john thompson": "Skylar Thompson",
     "mar'keise irving": "Bucky Irving",
+    # Name-form residuals from the December 2026 targets sweep
+    # (adjudicated 2026-12-02 against the cached CFBD roster and
+    # box-score payloads): CFBD files these players under a name form
+    # whose raw spelling - a generational suffix, punctuated initials,
+    # an apostrophe, a hyphen - the stored player_id slug strips, so
+    # a composition keyed by the raw roster form missed the stored
+    # row under exact-match resolution and their targets never wrote
+    # (coverage/zones landed through the normalizing resolver; the
+    # targets column stayed NULL).  Each pair below is the payload
+    # form exactly as CFBD carries it, verified against the player's
+    # own team-season composition (targets/coverage reproduced from
+    # the cached payloads) - no pair is a guess.
+    "bryant wesco jr.": "Bryant Wesco",
+    "t.j. moore": "TJ Moore",
+    "trey'dez green": "Trey'Dez Green",
+    "lynn wyche-el": "Lynn Wyche-El",
+    "que'sean brown": "Que'Sean Brown",
+    "emmanuel henderson jr.": "Emmanuel Henderson Jr.",
+    "kevin coleman jr.": "Kevin Coleman Jr.",
+    "chris hilton jr.": "Chris Hilton Jr.",
+    "dae'quan wright": "Dae'Quan Wright",
+    "de'zhaun stribling": "De'Zhaun Stribling",
+    "e.j. williams jr.": "E.J. Williams Jr.",
+    "omar cooper jr.": "Omar Cooper Jr.",
+    "ja'kobi lane": "Ja'Kobi Lane",
+    # Miami's ROSTER payload carries him as "CJ Daniels" but its
+    # BOX-SCORE payloads file him as "C.J. Daniels" (verified in the
+    # cached /games/players payloads: 7 REC / 74 YDS in the sampled
+    # 2025 game) - the two CFBD feeds disagree, and the box form is
+    # the one the targets composition validates against.
+    "c.j. daniels": "CJ Daniels",
     # Add more mappings as needed
     # "cfbd_name": "Display Name"
 }
