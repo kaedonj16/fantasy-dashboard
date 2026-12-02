@@ -86,6 +86,36 @@ def test_otc_info_tooltip_is_width_capped():
     assert "max-width" in body
 
 
+def _all_rule_bodies(css, selector):
+    return re.findall(re.escape(selector) + r"\s*\{([^}]*)\}", css)
+
+
+def test_otc_info_tooltip_is_never_viewport_centered():
+    # Regression (2026-12-02 screenshot): the <=640px rule made the tooltip
+    # position:fixed at top/left 50%, so on phones it floated mid-screen
+    # over the trade builder, detached from the info button.
+    for body in _all_rule_bodies(_CSS, ".otc-info-tooltip"):
+        assert "top: 50%" not in body
+        assert "translate(-50%, -50%)" not in body
+
+
+def test_otc_info_tooltip_mobile_rule_is_anchored_under_title_wrap():
+    bodies = _all_rule_bodies(_CSS, ".otc-info-tooltip")
+    anchored = [
+        b for b in bodies
+        if "top: calc(100% + 8px)" in b and "left: 0" in b
+    ]
+    assert anchored, "no anchored mobile .otc-info-tooltip rule found"
+    # The wrapper is position:static on phones, so the tooltip anchors to
+    # the title wrap: some .otc-page-title-wrap rule must position it.
+    wrap_bodies = _all_rule_bodies(_CSS, ".otc-page-title-wrap")
+    assert any("position: relative" in b for b in wrap_bodies)
+
+
+def test_otc_info_tooltip_closes_on_outside_tap():
+    assert "otcInfoOutsideClick" in _APP_JS
+
+
 # ── landing / seo bundles ────────────────────────────────────────────────
 
 def test_lite_bundles_do_not_grow_nav_icons():

@@ -21891,6 +21891,8 @@ img, svg, canvas {
 
     .otc-page-title-wrap {
         width: 100%;
+        /* Anchor for the mobile info tooltip (its wrapper is static). */
+        position: relative;
     }
 
     .otc-page-title-wrap > div {
@@ -21978,13 +21980,20 @@ img, svg, canvas {
         flex-shrink: 0;
     }
 
+    /* Anchored popover, not a viewport-centered card: the wrapper is
+       position:static here, so the tooltip positions against the
+       title wrap (position:relative below) and opens full-width
+       directly under the page head instead of floating over the
+       trade builder mid-screen. */
     .otc-info-tooltip {
-        position: fixed;
-        top: 50%;
-        left: 50%;
-        transform: translate(-50%, -50%);
-        max-width: 90vw;
-        z-index: var(--z-chrome);
+        position: absolute;
+        top: calc(100% + 8px);
+        left: 0;
+        right: auto;
+        transform: none;
+        width: 100%;
+        max-width: min(340px, calc(100vw - 32px));
+        z-index: 200;
     }
 
     .otc-side-panel {
