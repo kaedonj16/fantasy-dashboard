@@ -124,12 +124,17 @@ def test_rookie_momentum_is_down_weighted():
 
 
 def test_youth_weight_is_the_backtest_winner():
-    # 600-league multi-year sweep: youth 0.10 was #1 for startup and rookie.
+    # 600-league multi-year sweep: youth 0.10 was #1 for rookie (unchanged).
     assert PS_WEIGHTS["rookie"]["youth"] == pytest.approx(0.10)
-    assert PS_WEIGHTS["startup"]["youth"] == pytest.approx(0.10)
+    # Startup youth was cut by the learning loop (pass 2, 2026-12-02): proven
+    # production, not youth, separates startup winners; the freed mass moved
+    # to ppg (see the PS_WEIGHTS note in utils/draft.py). Don't restore 0.10
+    # without re-running the loop gate in candidate2-results.md.
+    assert PS_WEIGHTS["startup"]["youth"] == pytest.approx(0.0477)
+    assert PS_WEIGHTS["startup"]["ppg"] == pytest.approx(0.1704)
     # Need was not part of this change.
     assert PS_WEIGHTS["rookie"]["need"] == pytest.approx(0.05)
-    assert PS_WEIGHTS["startup"]["need"] == pytest.approx(0.09)
+    assert PS_WEIGHTS["startup"]["need"] == pytest.approx(0.0902)  # renormalized by the pass-2 transfer above
     # Redraft need moved 0.09 -> 0.0821 as a renormalization consequence of the
     # learning-loop ADP +0.10 nudge (2026-12-02): _perturb rescales every other
     # component to hold the row sum, so need was not independently retuned.

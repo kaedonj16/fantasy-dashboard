@@ -631,10 +631,28 @@ the client-side Draft Room. Pure — reuses ``clamp01`` from utils.draft_grade.
 # differs (rookie ADP discipline predicts ~nothing). The round-decay of the
 # ADP weight in the live path (weights=None) is unchanged. See
 # ~/workspace/draft-learning-loop/candidate-results.md.
+# Learning loop pass 2 (2026-12-02): the startup row below transfers weight
+# from youth to production (ppg +0.05, youth -0.05, renormalized to the same
+# 1.05 sum via the backtest harness's _perturb rule; effective ppg 0.1704,
+# youth 0.0477). Pass 2 of the loop (77k team-drafts) found startup winners
+# draft PROVEN production: prior-season PPG and starter-tier-season share
+# separate winners at the season AND +1-season horizons in both formats,
+# confirmed on held-out seasons, while second-year/breakout share separates
+# them negatively. The shipped grade barely carries that signal (rho ~0.10
+# vs the prior-production features, vs 0.77-0.85 vs ADP), so this is new
+# information, not re-weighting. Gate: on the frozen Tier-2 startup leagues
+# the transfer improves mean-pick-score Spearman vs points-for in all four
+# cells (SF/1QB x train<=2024/holdout 2025) and the headline composite in
+# three, the fourth (SF holdout) within noise (-0.003, SE ~0.05); the Tier-1
+# corpus sweep of the true prior-production features improves every SF cell
+# at both horizons with 1QB inside tolerance. Youth is REDUCED, not zeroed:
+# the second-year penalty failed the 1QB +1 gate offline, and youth carries
+# an older multi-year validation. Redraft/rookie rows are deliberately
+# untouched. See ~/workspace/draft-learning-loop/candidate2-results.md.
 PS_WEIGHTS = {
     "rookie":  {"vor": 0.06, "value": 0.20, "adp": 0.30, "tier": 0.18, "need": 0.05, "youth": 0.10, "mom": 0.03, "ppg": 0.13},
     "redraft": {"vor": 0.1368, "value": 0.2281, "adp": 0.2554, "tier": 0.1095, "need": 0.0821, "youth": 0.00, "mom": 0.0274, "ppg": 0.2007},
-    "startup": {"vor": 0.07, "value": 0.24, "adp": 0.25, "tier": 0.15, "need": 0.09, "youth": 0.10, "mom": 0.03, "ppg": 0.12},
+    "startup": {"vor": 0.0702, "value": 0.2405, "adp": 0.2506, "tier": 0.1503, "need": 0.0902, "youth": 0.0477, "mom": 0.0301, "ppg": 0.1704},
 }
 PS_AGE_PEAKS = {"RB": 24, "WR": 27, "TE": 27, "QB": 29}
 

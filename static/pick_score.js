@@ -32,7 +32,9 @@
   var WEIGHTS = {
     rookie:  { vor: 0.06, value: 0.20, adp: 0.30, tier: 0.18, need: 0.05, youth: 0.10, mom: 0.03, ppg: 0.13 },
     redraft: { vor: 0.1368, value: 0.2281, adp: 0.2554, tier: 0.1095, need: 0.0821, youth: 0.00, mom: 0.0274, ppg: 0.2007 },
-    startup: { vor: 0.07, value: 0.24, adp: 0.25, tier: 0.15, need: 0.09, youth: 0.10, mom: 0.03, ppg: 0.12 },
+    // Learning loop pass 2 (2026-12-02): startup transfers youth -> ppg
+    // (proven production separates startup winners; see utils/draft.py note).
+    startup: { vor: 0.0702, value: 0.2405, adp: 0.2506, tier: 0.1503, need: 0.0902, youth: 0.0477, mom: 0.0301, ppg: 0.1704 },
   };
   var AGE_PEAKS = { RB: 24, WR: 27, TE: 27, QB: 29 };
   var CORE = { QB: 1, RB: 1, WR: 1, TE: 1 };
