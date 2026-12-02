@@ -299,7 +299,26 @@
       ? clamp01(0.45 * coverage + 0.35 * functionalDepth + 0.20 * efficiency)
       : (function(){
           var bsum=0,useful=0,graded=0; ['QB','RB','WR','TE'].forEach(function(pos){var t=targets[pos]||0;bsum+=t?Math.min(counts[pos],t)/t:0;useful+=Math.min(counts[pos],t+1);graded+=counts[pos];});
-          var mix=CONSTRUCTION_STARTUP; return clamp01(mix[0]*coverage+mix[1]*(bsum/4)+mix[2]*(graded?useful/graded:1));
+          var mix=CONSTRUCTION_STARTUP; var raw=mix[0]*coverage+mix[1]*(bsum/4)+mix[2]*(graded?useful/graded:1);
+          // Learning loop (2026-12-02), startup only: credit early RB depth
+          // (RBs through rounds 6/10 — the loop's strongest validated startup
+          // construction signal, held-out confirmed). Must match
+          // dr_team_grade_score in utils/draft.py exactly (parity-pinned).
+          if (draftType === 'startup') {
+            var rbW = sf ? 0.20 : 0.10, rb6 = 0, rb10 = 0, seenRbPn = false;
+            picks.forEach(function(p){
+              if (String(p.pos || '').toUpperCase() !== 'RB' || p.pn == null) return;
+              seenRbPn = true;
+              var rd = Math.ceil((+p.pn) / Math.max(1, numTeams || 12));
+              if (rd <= 6) rb6++;
+              if (rd <= 10) rb10++;
+            });
+            if (seenRbPn) {
+              var rbDepth = clamp01(0.5 * (Math.min(rb6, 3) / 3) + 0.5 * (Math.min(rb10, 4) / 4));
+              raw = clamp01((1 - rbW) * raw + rbW * rbDepth);
+            }
+          }
+          return clamp01(raw);
         })();
     var ramp = Math.min(1, picks.length / 8);
     var balancePts = rnd(((1 - ramp) * 0.85 + ramp * constructionRaw) * balanceWeight);
