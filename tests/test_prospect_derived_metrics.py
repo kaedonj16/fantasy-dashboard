@@ -152,7 +152,7 @@ class TestRenderers:
         # The merge lives in the Metric Breakdown renderer and its
         # row builder carries the entry detail.
         region = page[page.index("function rkRcMetricRow"):
-                      page.index("function rkTargetsImpossible")]
+                      page.index("function rkRcRenderNotes")]
         assert "derived_metrics" in region
         assert "rc-d-detail" in region
         assert "rkRcRenderMetrics(r, d);" in page
@@ -166,7 +166,7 @@ class TestRenderers:
         assert "RenderDerived" not in app
         assert "RcDerived" not in app
         region = app[app.index("function rcfRcMetricRow"):
-                     app.index("function rcfTargetsImpossible")]
+                     app.index("function rcfRcRenderNotes")]
         assert "derived_metrics" in region
         assert "rc-d-detail" in region
         assert "rcfRcRenderMetrics(r, d);" in app

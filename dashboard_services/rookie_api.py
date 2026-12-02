@@ -428,6 +428,18 @@ def _fmt1(v):
     return ("%g" % round(f, 1))
 
 
+def _fmt_rate(v):
+    """One-decimal format for per-play / per-game rate rows (Yds/Att,
+    AY/A, Yds/Rec, ...). _fmt1's %g strips the trailing zero, so the
+    same rate printed as "9.0" in a scouting note showed as "10" here
+    (2026-12-01 audit); rate rows always carry the decimal."""
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f"{f:.1f}"
+
+
 def _season_shares(s):
     """(dominator, yard_share, td_share) for one stored season row.
 
@@ -532,14 +544,41 @@ def _build_advanced_metrics(position, seasons, athleticism, row, wepa_score=None
     Efficiency's grade is the component score itself (no mid-to-C rescale),
     so the advanced table and the Grade Breakdown bar show one number for
     the component. Production keeps the rescale.
+
+    Cross-season rows are best-season values: they carry a "Best "
+    label prefix and the sample floors in _rate_eligible, so they can
+    never be mistaken for the latest-season figures the scouting
+    notes cite (2026-12-01 consistency audit).
     """
     pos = (position or "").upper()
     best = {}
+    # Sample floors for the best-season rate rows (2026-12-01 audit):
+    # the notes and the model gate their per-touch claims (QB >= 100
+    # pass attempts, RB >= 50 rush attempts, WR/TE >= 20 receptions),
+    # but these display bests took an ungated per-field maximum, so a
+    # 41-attempt cameo season could headline the modal and contradict
+    # the note beside it. A floor applies only when the season's
+    # denominator is actually stored: an absent denominator cannot
+    # prove a small sample, so the season stays eligible.
+    def _rate_eligible(s, field):
+        if field in ("yds_per_attempt", "completion_pct", "td_int_ratio"):
+            denom = _safe_float(s.get("pass_attempts"))
+            return denom is None or denom >= 100
+        if field == "yds_per_carry":
+            denom = _safe_float(s.get("rush_attempts"))
+            return denom is None or denom >= 50
+        if field == "yds_per_reception":
+            denom = _safe_float(s.get("receptions"))
+            return denom is None or denom >= 20
+        return True
+
     for s in seasons or []:
         for k in ("dominator_rating", "market_share_yards", "market_share_tds",
                   "yds_per_reception",
                   "yds_per_carry", "completion_pct", "td_int_ratio", "yds_per_attempt",
                   "targets", "receptions", "rush_tds"):
+            if not _rate_eligible(s, k):
+                continue
             try:
                 v = float(s.get(k)) if s.get(k) is not None else None
             except (TypeError, ValueError):
@@ -549,7 +588,7 @@ def _build_advanced_metrics(position, seasons, athleticism, row, wepa_score=None
         # Derived per-season bests (all from real stored fields).
         try:
             gp = float(s.get("games_played") or 0)
-            if gp > 0:
+            if gp >= 5:
                 scrim = (float(s.get("rush_yards") or 0) +
                          float(s.get("receiving_yards") or 0)) / gp
                 if "scrimmage_per_game" not in best or scrim > best["scrimmage_per_game"]:
@@ -561,10 +600,12 @@ def _build_advanced_metrics(position, seasons, athleticism, row, wepa_score=None
                 # Targets per game and catch rate (WR/TE opportunity metrics).
                 # A stored targets value below receptions is a pipeline
                 # failure, not data: skip the season so Tgt/Gm and Catch%
-                # stay hidden instead of printing a garbage ratio.
+                # stay hidden instead of printing a garbage ratio. The
+                # 20-target floor keeps a cameo's catch rate from
+                # headlining the same way.
                 tgt = float(s.get("targets") or 0)
                 rec = float(s.get("receptions") or 0)
-                if tgt > 0 and tgt >= rec:
+                if tgt >= 20 and tgt >= rec:
                     tpg = tgt / gp
                     if "targets_per_game" not in best or tpg > best["targets_per_game"]:
                         best["targets_per_game"] = tpg
@@ -572,7 +613,7 @@ def _build_advanced_metrics(position, seasons, athleticism, row, wepa_score=None
                     if catch_rate is not None and ("catch_rate" not in best or catch_rate > best["catch_rate"]):
                         best["catch_rate"] = catch_rate
             att = float(s.get("pass_attempts") or 0)
-            if att > 0:
+            if att >= 100:
                 aya = (float(s.get("pass_yards") or 0)
                        + 20.0 * float(s.get("pass_tds") or 0)
                        - 45.0 * float(s.get("interceptions") or 0)) / att
@@ -610,17 +651,20 @@ def _build_advanced_metrics(position, seasons, athleticism, row, wepa_score=None
     marks = _advanced_marks(seasons)
     metrics = []
     if pos == "QB":
+        # "Best" rows are best-season values (sample-floored above),
+        # labeled as such so they never read as the latest-season
+        # figures the scouting notes cite (2026-12-01 audit).
         metrics = [
-            ("Cmp%", _fmt_pct1(best.get("completion_pct") / 100) if best.get("completion_pct") is not None else None,
+            ("Best Cmp%", _fmt_pct1(best.get("completion_pct") / 100) if best.get("completion_pct") is not None else None,
              _grade_cmp(best.get("completion_pct"))),
-            ("TD:INT", _fmt1(best.get("td_int_ratio")), _grade_td_int(best.get("td_int_ratio"))),
-            ("Yds/Att", _fmt1(best.get("yds_per_attempt")), _grade_ypa(best.get("yds_per_attempt"))),
-            ("AY/A", _fmt1(best.get("aya")), _grade_aya(best.get("aya"))),
+            ("Best TD:INT", _fmt_rate(best.get("td_int_ratio")), _grade_td_int(best.get("td_int_ratio"))),
+            ("Best Yds/Att", _fmt_rate(best.get("yds_per_attempt")), _grade_ypa(best.get("yds_per_attempt"))),
+            ("Best AY/A", _fmt_rate(best.get("aya")), _grade_aya(best.get("aya"))),
             # v3.2: QB rushing rows. No display-grade helper exists for
             # rush yds/g or rush TDs, so those two are raw-only.
-            ("Rush Yds/Gm", _fmt1(best.get("rush_yards_per_game")), None),
-            ("Yds/Carry", _fmt1(best.get("yds_per_carry")), _grade_ypc(best.get("yds_per_carry"))),
-            ("Rush TDs", str(int(best["rush_tds"])) if best.get("rush_tds") is not None else None, None),
+            ("Best Rush Yds/Gm", _fmt_rate(best.get("rush_yards_per_game")), None),
+            ("Best Yds/Carry", _fmt_rate(best.get("yds_per_carry")), _grade_ypc(best.get("yds_per_carry"))),
+            ("Best Rush TDs", str(int(best["rush_tds"])) if best.get("rush_tds") is not None else None, None),
             ("Breakout Age", _fmt1(breakout_age), _grade_breakout_age(breakout_age, pos)),
             ("Efficiency", _fmt1(eff), _clip100(eff)),
             ("Production", _fmt1(prod), _rescale_mid_to_c(prod)),
@@ -629,12 +673,12 @@ def _build_advanced_metrics(position, seasons, athleticism, row, wepa_score=None
             metrics.append(wepa_row)
     elif pos == "RB":
         metrics = [
-            ("Dominator", _fmt_pct1(best.get("dominator_rating")), _grade_dominator(best.get("dominator_rating"))),
+            ("Best Dominator", _fmt_pct1(marks.get("best_dominator")), _grade_dominator(marks.get("best_dominator"))),
             ("Breakout Age", _fmt1(breakout_age), _grade_breakout_age(breakout_age, pos)),
-            ("Yds/Carry", _fmt1(best.get("yds_per_carry")), _grade_ypc(best.get("yds_per_carry"))),
-            ("Scrim Yds/Gm", _fmt1(best.get("scrimmage_per_game")), _grade_scrim(best.get("scrimmage_per_game"))),
-            ("Mkt Share", _fmt_pct1(best.get("market_share_yards")), _grade_market_share(best.get("market_share_yards"))),
-            ("TD Share", _fmt_pct1(best.get("market_share_tds")), _grade_td_share(best.get("market_share_tds"))),
+            ("Best Yds/Carry", _fmt_rate(best.get("yds_per_carry")), _grade_ypc(best.get("yds_per_carry"))),
+            ("Best Scrim Yds/Gm", _fmt_rate(best.get("scrimmage_per_game")), _grade_scrim(best.get("scrimmage_per_game"))),
+            ("Best Mkt Share", _fmt_pct1(best.get("market_share_yards")), _grade_market_share(best.get("market_share_yards"))),
+            ("Best TD Share", _fmt_pct1(best.get("market_share_tds")), _grade_td_share(best.get("market_share_tds"))),
             ("Speed Score", _fmt1(speed), _grade_speed_score(speed)),
         ]
         if wepa_row:
@@ -644,13 +688,12 @@ def _build_advanced_metrics(position, seasons, athleticism, row, wepa_score=None
         ])
     else:  # WR / TE
         metrics = [
-            ("Dominator", _fmt_pct1(best.get("dominator_rating")), _grade_dominator(best.get("dominator_rating"))),
             ("Breakout Age", _fmt1(breakout_age), _grade_breakout_age(breakout_age, pos)),
-            ("Yds/Rec", _fmt1(best.get("yds_per_reception")), _grade_ypr(best.get("yds_per_reception"))),
-            ("Mkt Share", _fmt_pct1(best.get("market_share_yards")), _grade_market_share(best.get("market_share_yards"))),
-            ("TD Share", _fmt_pct1(best.get("market_share_tds")), _grade_td_share(best.get("market_share_tds"))),
-            ("Tgt/Gm", _fmt1(best.get("targets_per_game")), _grade_tpg(best.get("targets_per_game"))),
-            ("Catch%", _fmt_pct1(best.get("catch_rate")), _grade_catch_rate(best.get("catch_rate"))),
+            ("Best Yds/Rec", _fmt_rate(best.get("yds_per_reception")), _grade_ypr(best.get("yds_per_reception"))),
+            ("Best Mkt Share", _fmt_pct1(best.get("market_share_yards")), _grade_market_share(best.get("market_share_yards"))),
+            ("Best TD Share", _fmt_pct1(best.get("market_share_tds")), _grade_td_share(best.get("market_share_tds"))),
+            ("Best Tgt/Gm", _fmt_rate(best.get("targets_per_game")), _grade_tpg(best.get("targets_per_game"))),
+            ("Best Catch%", _fmt_pct1(best.get("catch_rate")), _grade_catch_rate(best.get("catch_rate"))),
             ("Speed Score", _fmt1(speed), _grade_speed_score(speed)),
         ]
         # v3.2 fix: the WEPA row was built above but never appended in
@@ -662,11 +705,14 @@ def _build_advanced_metrics(position, seasons, athleticism, row, wepa_score=None
             # Best/career marks, graded with the same-stat display formulas
             # already used above: dominator, Yds/Rec, and the yards-per-game
             # grade (the Scrim Yds/Gm formula). No new anchors invented.
+            # "Best Dominator" is the ONE dominator row (2026-12-01
+            # audit): the old list also carried a plain "Dominator" row
+            # built from the same stat, so the modal showed it twice.
             ("Best Dominator", _fmt_pct1(marks.get("best_dominator")),
              _grade_dominator(marks.get("best_dominator"))),
-            ("Career Yds/Rec", _fmt1(marks.get("career_yds_per_rec")),
+            ("Career Yds/Rec", _fmt_rate(marks.get("career_yds_per_rec")),
              _grade_ypr(marks.get("career_yds_per_rec"))),
-            ("Rec Yds/Gm", _fmt1(marks.get("latest_rec_yards_per_game")),
+            ("Rec Yds/Gm", _fmt_rate(marks.get("latest_rec_yards_per_game")),
              _grade_scrim(marks.get("latest_rec_yards_per_game"))),
         ])
     # Numeric value behind each row, for the population percentiles the
@@ -675,23 +721,22 @@ def _build_advanced_metrics(position, seasons, athleticism, row, wepa_score=None
     # percentile-only surfaces exclude them (the percentile design
     # supersedes the old advanced-grade cell for Efficiency).
     _value_of = {
-        "Cmp%": best.get("completion_pct"),
-        "TD:INT": best.get("td_int_ratio"),
-        "Yds/Att": best.get("yds_per_attempt"),
-        "AY/A": best.get("aya"),
-        "Rush Yds/Gm": best.get("rush_yards_per_game"),
-        "Yds/Carry": best.get("yds_per_carry"),
-        "Rush TDs": best.get("rush_tds"),
+        "Best Cmp%": best.get("completion_pct"),
+        "Best TD:INT": best.get("td_int_ratio"),
+        "Best Yds/Att": best.get("yds_per_attempt"),
+        "Best AY/A": best.get("aya"),
+        "Best Rush Yds/Gm": best.get("rush_yards_per_game"),
+        "Best Yds/Carry": best.get("yds_per_carry"),
+        "Best Rush TDs": best.get("rush_tds"),
         "Breakout Age": breakout_age,
-        "Dominator": best.get("dominator_rating"),
-        "Scrim Yds/Gm": best.get("scrimmage_per_game"),
-        "Mkt Share": best.get("market_share_yards"),
-        "TD Share": best.get("market_share_tds"),
+        "Best Scrim Yds/Gm": best.get("scrimmage_per_game"),
+        "Best Mkt Share": best.get("market_share_yards"),
+        "Best TD Share": best.get("market_share_tds"),
         "Speed Score": speed,
         "WEPA": wepa,
-        "Yds/Rec": best.get("yds_per_reception"),
-        "Tgt/Gm": best.get("targets_per_game"),
-        "Catch%": best.get("catch_rate"),
+        "Best Yds/Rec": best.get("yds_per_reception"),
+        "Best Tgt/Gm": best.get("targets_per_game"),
+        "Best Catch%": best.get("catch_rate"),
         "Best Dominator": marks.get("best_dominator"),
         "Career Yds/Rec": marks.get("career_yds_per_rec"),
         "Rec Yds/Gm": marks.get("latest_rec_yards_per_game"),
@@ -773,8 +818,15 @@ def _fill_advanced_percentiles(detail, position):
             a["percentile"] = None
             if a.get("component") or a.get("value") is None:
                 continue
+            # Best-season rows are labeled "Best X" on the player side
+            # (2026-12-01), while reference marks stored before the
+            # rename key the same stat "X": try the exact label first,
+            # then the unprefixed one, so either storage era resolves.
+            vals = dist.get(a["label"])
+            if not vals and str(a["label"]).startswith("Best "):
+                vals = dist.get(str(a["label"])[5:])
             a["percentile"] = _percentile_of(
-                a["value"], dist.get(a["label"]) or [],
+                a["value"], vals or [],
                 a["label"] in _ADV_LOWER_BETTER)
     except Exception:
         for a in detail.get("advanced") or []:
@@ -989,31 +1041,28 @@ def _season_lines(position, seasons):
     return lines
 
 
-def _targets_impossible(seasons) -> bool:
-    """True when any stored season's targets are impossible data:
-    recorded targets below recorded receptions. The same rule
-    _cell_tgt_g dashes target rates with; a reason line built from
-    such a season's targets cannot be trusted."""
-    for s in seasons or []:
-        if not s:
-            continue
-        tgt = _safe_float(s.get("targets"))
-        rec = _safe_float(s.get("receptions"))
-        if tgt is not None and rec is not None and tgt < rec:
-            return True
-    return False
+def _season_has_counting_stats(s) -> bool:
+    """True when a stored season row carries any real counting volume.
+
+    Local mirror of prospect_model.season_has_counting_stats (same six
+    keys): the eval pipeline writes placeholder rows for the draft year
+    with every stat field NULL, and those rows are storage artifacts,
+    not seasons."""
+    if not s:
+        return False
+    return any((_safe_float(s.get(k)) or 0) > 0 for k in (
+        "receiving_yards", "rush_yards", "pass_yards",
+        "receptions", "rush_attempts", "pass_attempts"))
 
 
-def _guard_key_reasons(key_reasons, seasons):
-    """Drop stored reason lines that cite target volume when the
-    player's target data is impossible (see _targets_impossible):
-    those lines were built from the impossible data. Every other
-    line passes through untouched."""
-    if not key_reasons or not _targets_impossible(seasons):
-        return key_reasons
-    lines = [l for l in str(key_reasons).split("\n")
-             if "target" not in l.lower()]
-    return "\n".join(lines)
+def _drop_placeholder_seasons(seasons):
+    """The detail payload's season filter, mirroring the grading
+    assembly (pipeline.load_prospects_from_db): rows sourced from
+    'rookie_eval' and placeholder rows with no counting stats never
+    reach the modal as season lines."""
+    return [s for s in (seasons or [])
+            if s and s.get("source") != "rookie_eval"
+            and _season_has_counting_stats(s)]
 
 
 def _production_prices(position, seasons):
@@ -1266,6 +1315,18 @@ _PCT_EFFICIENCY_DRIVER = {  # position -> (season field, advanced mark)
 }
 _PCT_BREAKOUT_FIELD = "dominator_rating"
 _PCT_BREAKOUT_MARK = "Dominator"
+
+
+def _mark_value(marks, label):
+    """Stored advanced-mark lookup tolerant of the 2026-12-01 label
+    rename: marks stored before it key best-season stats plainly
+    ("Yds/Att", "Dominator"); marks stored after it use the "Best "
+    prefix the modal now displays. Either era resolves."""
+    if not isinstance(marks, dict):
+        return None
+    if label in marks:
+        return marks.get(label)
+    return marks.get("Best " + label)
 _PCT_RAW_COMPONENTS = ("production", "efficiency", "breakout")
 PCT_MIN_POPULATION = 30
 # Model versions whose component scores are on a comparable scale.
@@ -1415,10 +1476,10 @@ def reference_population(position, ref_rows=None):
                 drivers["production"].append(max(rvals))
         marks = _json_obj(r.get("advanced_marks"), {})
         if isinstance(marks, dict):
-            v = _safe_float(marks.get(_eff_mark))
+            v = _safe_float(_mark_value(marks, _eff_mark))
             if v is not None:
                 drivers["efficiency"].append(v)
-            v = _safe_float(marks.get(_PCT_BREAKOUT_MARK))
+            v = _safe_float(_mark_value(marks, _PCT_BREAKOUT_MARK))
             if v is not None:
                 drivers["breakout"].append(v)
         yr = r.get("draft_class_year")
@@ -2238,25 +2299,65 @@ def _get_prospect_detail(player_id: str, row: dict) -> dict:
         from dashboard_services.db import get_conn
         with get_conn() as conn:
             try:
-                srows = conn.execute(
-                    "SELECT " + ", ".join(_SEASON_COLS) +
-                    " FROM rookie_prospect_source_data"
-                    " WHERE player_id = %s ORDER BY season",
-                    (player_id,),
-                ).fetchall()
-                seasons = [_row_to_dict(s) for s in srows]
+                # The source column rides along so placeholder /
+                # rookie_eval rows can be dropped below (the grading
+                # assembly excludes them the same way); environments
+                # without the column fall back to the plain query.
+                try:
+                    srows = conn.execute(
+                        "SELECT " + ", ".join(_SEASON_COLS) + ", source" +
+                        " FROM rookie_prospect_source_data"
+                        " WHERE player_id = %s ORDER BY season",
+                        (player_id,),
+                    ).fetchall()
+                except Exception:
+                    try:
+                        conn.rollback()
+                    except Exception:
+                        pass
+                    srows = conn.execute(
+                        "SELECT " + ", ".join(_SEASON_COLS) +
+                        " FROM rookie_prospect_source_data"
+                        " WHERE player_id = %s ORDER BY season",
+                        (player_id,),
+                    ).fetchall()
+                seasons = _drop_placeholder_seasons(
+                    [_row_to_dict(s) for s in srows])
+                for s in seasons:
+                    s.pop("source", None)
             except Exception:
                 seasons = []
             # Self-derived columns (PBP rushing reads + team pass
             # rate): separate query so _SEASON_COLS stays untouched.
+            # Same placeholder exclusions as the season query.
             try:
-                drows = conn.execute(
-                    "SELECT " + ", ".join(_DERIVED_COLS) +
-                    " FROM rookie_prospect_source_data"
-                    " WHERE player_id = %s ORDER BY season",
-                    (player_id,),
-                ).fetchall()
+                try:
+                    drows = conn.execute(
+                        "SELECT " + ", ".join(_DERIVED_COLS) + ", source" +
+                        " FROM rookie_prospect_source_data"
+                        " WHERE player_id = %s ORDER BY season",
+                        (player_id,),
+                    ).fetchall()
+                except Exception:
+                    try:
+                        conn.rollback()
+                    except Exception:
+                        pass
+                    drows = conn.execute(
+                        "SELECT " + ", ".join(_DERIVED_COLS) +
+                        " FROM rookie_prospect_source_data"
+                        " WHERE player_id = %s ORDER BY season",
+                        (player_id,),
+                    ).fetchall()
                 derived_rows = [_row_to_dict(r) for r in drows]
+                derived_rows = [r for r in derived_rows
+                                if r.get("source") != "rookie_eval"]
+                if seasons:
+                    _kept = {s.get("season") for s in seasons}
+                    derived_rows = [r for r in derived_rows
+                                    if r.get("season") in _kept]
+                for r in derived_rows:
+                    r.pop("source", None)
             except Exception:
                 derived_rows = []
             try:
@@ -2447,14 +2548,15 @@ def _get_prospect_detail(player_id: str, row: dict) -> dict:
         for comp, field in _PCT_SCORE_FIELD.items()
         if comp in ("production", "efficiency", "breakout", "competition")
     }
-    # Reasons guard: stored lines citing target volume are dropped
-    # when the player's target data is impossible (targets below
-    # receptions), the same guard the season table applies. Only
-    # attached when the guard actually removes a line, so the row's
-    # key_reasons otherwise passes through untouched.
-    _kr = _guard_key_reasons(row.get("key_reasons"), seasons)
-    if _kr != row.get("key_reasons"):
-        detail["key_reasons"] = _kr
+    # Scouting notes pass through untouched (2026-12-01 audit): the
+    # old prose guard dropped every line containing "target" when any
+    # season's stored targets were below its receptions, which also
+    # deleted unrelated lines (the "Big target at 6-4, 222" portrait)
+    # and could hide the whole notes section. It was also redundant:
+    # the notes builder already refuses to build a line from such a
+    # season (prospect_model's targets guard in _build_reasons), and
+    # the metrics that actually consume targets skip the offending
+    # season in _build_advanced_metrics. No prose guard lives here.
     # Season lines (rate + completed-season percentile) and the Testing
     # table rows for the modal's Production / Overview surfaces.
     try:
@@ -2667,9 +2769,10 @@ def _archive_percentiles(row, population, ref_row):
         if isinstance(marks, dict):
             eff_mark = _PCT_EFFICIENCY_DRIVER.get(
                 pos, _PCT_EFFICIENCY_DRIVER["WR"])[1]
-            drivers["efficiency"] = _safe_float(marks.get(eff_mark))
+            drivers["efficiency"] = _safe_float(
+                _mark_value(marks, eff_mark))
             drivers["breakout"] = _safe_float(
-                marks.get(_PCT_BREAKOUT_MARK))
+                _mark_value(marks, _PCT_BREAKOUT_MARK))
     dists = population.get("drivers") or {}
     out = {}
     for comp in _PCT_RAW_COMPONENTS:

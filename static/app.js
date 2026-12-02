@@ -26486,25 +26486,19 @@ var rcfDraftYear = null;
     if (section) section.style.display = html ? '' : 'none';
   }
 
-  function rcfTargetsImpossible(d) {
-    var seasons = (d && d.seasons) || [];
-    return seasons.some(function(s) {
-      if (!s) return false;
-      var t = s.targets, rec = s.receptions;
-      return t != null && rec != null && !isNaN(+t) && !isNaN(+rec) && +t < +rec;
-    });
-  }
-
+  // Scouting Notes render exactly as stored (2026-12-01 audit): the
+  // old prose guard that deleted every "target" line when a season's
+  // stored targets were impossible is gone - it also deleted the
+  // "Big target" portrait line, and the builder already refuses to
+  // build notes from such seasons.
   function rcfRcRenderNotes(r, d) {
     var host = document.getElementById('rcfRcNotes');
     var section = document.getElementById('rcfRcNotesSection');
     if (!host) return;
     var src = (d && d.key_reasons) || r.key_reasons || '';
-    var badTgt = rcfTargetsImpossible(d);
     var lines = String(src).split('\n')
       .map(function(l) { return l.trim().replace(/^[·\-•*]\s*/, ''); })
       .filter(function(l) { return l && !/projected pick/i.test(l); })
-      .filter(function(l) { return !(badTgt && /target/i.test(l)); })
       .slice(0, 5);
     if (!lines.length) {
       host.innerHTML = '';
@@ -27029,11 +27023,9 @@ var rcfDraftYear = null;
   function rcfCmpNoteCol(side) {
     var r = (side && side.row) || {}, d = (side && side.detail) || {};
     var src = d.key_reasons || r.key_reasons || '';
-    var badTgt = rcfTargetsImpossible(d);
     var lines = String(src).split('\n')
       .map(function(l) { return l.trim().replace(/^[·\-•*]\s*/, ''); })
       .filter(function(l) { return l && !/projected pick/i.test(l); })
-      .filter(function(l) { return !(badTgt && /target/i.test(l)); })
       .slice(0, 5);
     var body = lines.length
       ? '<ul class="rc-cmp-note-list">' + lines.map(function(l) {
@@ -27195,12 +27187,16 @@ var RCF_RC_COMPONENTS = [
 
 var RCF_RC_GROUPS = [
     { label: 'Production', keys: ['Dominator', 'Best Dominator', 'Mkt Share', 'Market Share',
-        'TD Share', 'Rec Yds/Gm', 'Rec Yds/Game', 'Scrim Yds/Gm', 'Rush Yds/Gm', 'Rush TDs'] },
+        'Best Mkt Share', 'Best TD Share',
+        'TD Share', 'Rec Yds/Gm', 'Rec Yds/Game', 'Scrim Yds/Gm', 'Rush Yds/Gm', 'Rush TDs',
+        'Best Scrim Yds/Gm', 'Best Rush Yds/Gm', 'Best Rush TDs'] },
     { label: 'Efficiency', keys: ['Yds/Rec', 'Career Yds/Rec', 'Catch%', 'Catch Rate',
+        'Best Yds/Rec', 'Best Catch%', 'Best Yds/Carry', 'Best Cmp%', 'Best TD:INT',
+        'Best Yds/Att', 'Best AY/A',
         'Yds/Carry', 'Cmp%', 'TD:INT', 'Yds/Att', 'AY/A', 'WEPA',
         'Carries of 12+ yards', 'Carries of 20+ yards', 'Stuff rate vs. teammates',
         'Air yards per catch', 'YAC per reception'] },
-    { label: 'Context', keys: ['Breakout Age', 'Tgt/Gm', 'Targets/Game', 'Speed Score',
+    { label: 'Context', keys: ['Breakout Age', 'Tgt/Gm', 'Best Tgt/Gm', 'Targets/Game', 'Speed Score',
         'Median game', 'Boom games', 'Vs top-10 defenses', 'Top-3 play share'] },
     { label: 'Usage', keys: ['Red-zone target share', 'Red-zone carry share',
         'Carries inside the 5', 'Third-down target share', 'Third-down carry share',

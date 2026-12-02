@@ -562,8 +562,8 @@ class TestAdvancedPercentileOnly:
         by_label = {a["label"]: a for a in adv}
         assert by_label["Efficiency"]["component"] is True
         assert by_label["Efficiency"]["value"] is None
-        assert by_label["Dominator"]["component"] is False
-        assert by_label["Dominator"]["value"] == 0.38
+        assert by_label["Best Dominator"]["component"] is False
+        assert by_label["Best Dominator"]["value"] == 0.38
 
     def test_advanced_tab_excludes_component_rows(self):
         html = build_prospects_body(False)

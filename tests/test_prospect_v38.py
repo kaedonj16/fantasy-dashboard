@@ -545,7 +545,7 @@ class TestPoolScreen:
                                        marks_row)
         # The 1-game fragment's 195.0 Scrim Yds/Gm must not appear;
         # the real season's 100.0 does.
-        assert marks.get("Scrim Yds/Gm") == pytest.approx(100.0)
+        assert marks.get("Best Scrim Yds/Gm") == pytest.approx(100.0)
 
 
 def _ref_row(i, quality="ok", base=40.0):

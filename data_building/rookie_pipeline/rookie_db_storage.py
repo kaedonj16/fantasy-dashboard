@@ -229,7 +229,14 @@ def save_rookie_evaluation_to_db(
                             eval_perf_vs_top_def    = EXCLUDED.eval_perf_vs_top_def,
                             eval_true_early_declare = EXCLUDED.eval_true_early_declare,
                             games_played            = COALESCE(EXCLUDED.games_played, rookie_prospect_source_data.games_played),
-                            targets                 = COALESCE(EXCLUDED.targets, rookie_prospect_source_data.targets),
+                            -- targets follows the counting-stat rule below
+                            -- (existing wins), not the eval-metric rule:
+                            -- new-wins here mixed a fresh targets value
+                            -- with kept-existing receptions and could
+                            -- manufacture targets < receptions, the
+                            -- impossible state the display layer used
+                            -- to guard against (2026-12-01 audit).
+                            targets                 = COALESCE(rookie_prospect_source_data.targets, EXCLUDED.targets),
                             receptions      = COALESCE(rookie_prospect_source_data.receptions,      EXCLUDED.receptions),
                             receiving_yards = COALESCE(rookie_prospect_source_data.receiving_yards, EXCLUDED.receiving_yards),
                             receiving_tds   = COALESCE(rookie_prospect_source_data.receiving_tds,   EXCLUDED.receiving_tds),

@@ -466,20 +466,21 @@ class TestDeriveAdvancedDistributions:
         artifact = drv.build_reference(
             population, {}, {}, {"fixture_sample": True})
         adv = artifact["advanced"]["WR"]
-        for label in ("Dominator", "Breakout Age", "Mkt Share",
-                      "TD Share", "Tgt/Gm", "Catch%", "Yds/Rec",
+        for label in ("Breakout Age", "Best Mkt Share",
+                      "Best TD Share", "Best Tgt/Gm", "Best Catch%",
+                      "Best Yds/Rec",
                       "Best Dominator", "Career Yds/Rec", "Rec Yds/Gm"):
             assert label in adv, label
             assert len(adv[label]) == 12
         pops = artifact["populations"]["advanced"]["WR"]
-        assert pops["Dominator"] == 3
-        assert pops["Tgt/Gm"] == 3
+        assert pops["Best Dominator"] == 3
+        assert pops["Best Tgt/Gm"] == 3
         # Component-score rows never enter the advanced pools.
         assert "Efficiency" not in adv
         assert "Production" not in adv
         assert artifact["advanced_lower_better"]["WR"] == ["Breakout Age"]
         # Marks are the recorded values in ascending order.
-        dom_marks = [m for _p, m in adv["Dominator"]]
+        dom_marks = [m for _p, m in adv["Best Dominator"]]
         assert dom_marks == sorted(dom_marks)
         assert dom_marks[0] == 0.20 and dom_marks[-1] == 0.41
 
@@ -488,7 +489,7 @@ class TestDeriveAdvancedDistributions:
         out = str(tmp_path / "v4_reference_dry.json")
         artifact = drv.run_dry(out)
         assert artifact["provenance"]["fixture_sample"] is True
-        assert "Dominator" in artifact["advanced"]["WR"]
+        assert "Best Dominator" in artifact["advanced"]["WR"]
         assert "Breakout Age" in artifact["advanced"]["QB"]
         with open(out, "r", encoding="utf-8") as fh:
             written = json.load(fh)
