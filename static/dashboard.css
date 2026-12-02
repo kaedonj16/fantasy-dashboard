@@ -52202,6 +52202,497 @@ table.rz-bs-table tr[data-pid]:not([data-pid=""]) td.rz-bs-pname { cursor: point
     }
 }
 
+/* ══ Timo-style Wrapped restyle (2026-12) ═══════════════════════════════
+   The approved mock's system over both Wrapped scopes: full-bleed flat
+   slide colors rotating per slide (the renderer stamps --tbg / --tacc
+   and a light/dark theme class on each slide), monospace header/footer
+   micro-type, and the share card flattened onto the slide ground like
+   every other card. Semantic colors (positions, signals, gold awards)
+   keep the site tokens; only the slide grounds and ink change. */
+.wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo {
+    --wa: var(--tacc);
+    background: var(--tbg);
+    box-shadow: none;
+}
+
+.wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo::before {
+    display: none;
+}
+
+/* Monospace micro header: site left, deck subject right, sitting in the
+   chrome band between the progress ticks and the control row. */
+.wrapped-mono-head {
+    position: absolute;
+    top: calc(max(14px, env(safe-area-inset-top)) + 21px);
+    left: 16px;
+    right: 16px;
+    z-index: 3;
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    font-size: 9.5px;
+    font-weight: 600;
+    letter-spacing: .14em;
+    color: #fff;
+    mix-blend-mode: difference;
+    pointer-events: none;
+    white-space: nowrap;
+    overflow: hidden;
+}
+
+.wrapped-kicker-txt,
+.wrapped-foot-season {
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    letter-spacing: .14em;
+}
+
+/* Chrome stays visible on every slide color, cream and lime included:
+   the icon circles take a dark translucent backing that reads on light
+   and dark grounds alike. */
+.wrapped-overlay .wrapped-share,
+.wrapped-overlay .wrapped-link,
+.wrapped-overlay .wrapped-pause,
+.wrapped-overlay .wrapped-close {
+    background: rgba(7, 17, 29, .62);
+    border: 1px solid rgba(255, 255, 255, .28);
+    color: #fff;
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+}
+
+.wrapped-overlay .wrapped-share:hover,
+.wrapped-overlay .wrapped-link:hover,
+.wrapped-overlay .wrapped-pause:hover,
+.wrapped-overlay .wrapped-close:hover {
+    background: rgba(7, 17, 29, .82);
+}
+
+.wrapped-overlay .wrapped-bar {
+    background: rgba(128, 144, 160, .45);
+}
+
+.wrapped-overlay .wrapped-bar i {
+    background: var(--wa, #fff);
+}
+
+/* League | Personal scope switcher: bottom-center dock, the one zone
+   no slide and no chrome control uses (the footer bug's text sits at
+   the edges, its hairline runs behind the dock), so Share / Link /
+   Pause / Close keep their exact places and hit areas. The team panel
+   opens upward from the dock. Dark backing, readable on every slide
+   color. */
+.wrapped-scope {
+    position: absolute;
+    bottom: calc(14px + env(safe-area-inset-bottom));
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 7;
+    display: flex;
+    flex-direction: column-reverse;
+    align-items: center;
+}
+
+.wrapped-scope-seg {
+    display: flex;
+    background: rgba(7, 17, 29, .62);
+    border: 1px solid rgba(255, 255, 255, .28);
+    border-radius: var(--radius-sm);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    overflow: hidden;
+}
+
+.wrapped-scope-btn {
+    border: 0;
+    background: transparent;
+    color: rgba(255, 255, 255, .72);
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: .04em;
+    padding: 0 14px;
+    height: 38px;
+    cursor: pointer;
+}
+
+.wrapped-scope-btn.wrapped-scope-on {
+    background: #38bdf8;
+    color: #081a2d;
+}
+
+.wrapped-scope-teams {
+    margin-bottom: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-height: 46vh;
+    overflow-y: auto;
+    min-width: 210px;
+    max-width: 78vw;
+    background: rgba(7, 17, 29, .92);
+    border: 1px solid rgba(255, 255, 255, .22);
+    border-radius: var(--radius);
+    padding: 6px;
+}
+
+.wrapped-scope-teams[hidden] {
+    display: none;
+}
+
+.wrapped-scope-team {
+    border: 0;
+    background: transparent;
+    color: #fff;
+    text-align: left;
+    font-size: 13.5px;
+    font-weight: 700;
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    white-space: normal;
+}
+
+.wrapped-scope-team:hover {
+    background: rgba(56, 189, 248, .18);
+}
+
+.wrapped-scope-team.wrapped-scope-on {
+    background: #38bdf8;
+    color: #081a2d;
+}
+
+/* Light slides take navy ink: text, hairlines and translucent panels
+   flip from white-on-dark to navy-on-light in one theme block. */
+.wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo-light {
+    color: #122d4b;
+}
+
+.wrapped-timo-light .wrapped-kicker-txt,
+.wrapped-timo-light .wrapped-foot-season {
+    color: rgba(18, 45, 75, .78);
+}
+
+.wrapped-timo-light .wrapped-kicker-rule,
+.wrapped-timo-light .wrapped-divider {
+    background: rgba(18, 45, 75, .55);
+}
+
+.wrapped-timo-light .wrapped-sub,
+.wrapped-timo-light .wrapped-note,
+.wrapped-timo-light .wrapped-lede,
+.wrapped-timo-light .wrapped-hero-meta,
+.wrapped-timo-light .wrapped-row-mgr,
+.wrapped-timo-light .wrapped-row-vnote,
+.wrapped-timo-light .wrapped-row-vsub,
+.wrapped-timo-light .wrapped-perf-k,
+.wrapped-timo-light .wrapped-om-note,
+.wrapped-timo-light .wrapped-award-s span,
+.wrapped-timo-light .wrapped-standing-mgr,
+.wrapped-timo-light .wrapped-standing-pf,
+.wrapped-timo-light .wrapped-drow-mgr,
+.wrapped-timo-light .wrapped-duel-m,
+.wrapped-timo-light .wrapped-match-meta,
+.wrapped-timo-light .wrapped-final-opp,
+.wrapped-timo-light .wrapped-road-g,
+.wrapped-timo-light .wrapped-posmix-meta {
+    color: rgba(18, 45, 75, .66);
+}
+
+.wrapped-timo-light .wrapped-big,
+.wrapped-timo-light .wrapped-cname,
+.wrapped-timo-light .wrapped-name,
+.wrapped-timo-light .wrapped-slide-title,
+.wrapped-timo-light .wrapped-league,
+.wrapped-timo-light .wrapped-word,
+.wrapped-timo-light .wrapped-headline-txt,
+.wrapped-timo-light .wrapped-row-n,
+.wrapped-timo-light .wrapped-row-v,
+.wrapped-timo-light .wrapped-box-v,
+.wrapped-timo-light .wrapped-award-n,
+.wrapped-timo-light .wrapped-award-s,
+.wrapped-timo-light .wrapped-om-n,
+.wrapped-timo-light .wrapped-standing-n,
+.wrapped-timo-light .wrapped-standing-rec,
+.wrapped-timo-light .wrapped-score-w,
+.wrapped-timo-light .wrapped-score-l,
+.wrapped-timo-light .wrapped-match-t,
+.wrapped-timo-light .wrapped-match-s,
+.wrapped-timo-light .wrapped-drow-team,
+.wrapped-timo-light .wrapped-vs-t,
+.wrapped-timo-light .wrapped-vs-s,
+.wrapped-timo-light .wrapped-duel-n,
+.wrapped-timo-light .wrapped-recap-champ-name,
+.wrapped-timo-light .wrapped-sharecard-big,
+.wrapped-timo-light .wrapped-story h3 {
+    color: #122d4b;
+}
+
+.wrapped-timo-light .wrapped-cover-headline {
+    color: #122d4b;
+}
+
+.wrapped-timo-light .wrapped-cover-line {
+    border-bottom-color: rgba(18, 45, 75, .25);
+}
+
+.wrapped-timo-light .wrapped-box-k,
+.wrapped-timo-light .wrapped-award-k,
+.wrapped-timo-light .wrapped-om-k,
+.wrapped-timo-light .wrapped-row-k,
+.wrapped-timo-light .wrapped-row-sec,
+.wrapped-timo-light .wrapped-trade-sec,
+.wrapped-timo-light .wrapped-final-k,
+.wrapped-timo-light .wrapped-unit {
+    color: var(--tacc);
+}
+
+.wrapped-timo-light .wrapped-box,
+.wrapped-timo-light .wrapped-award,
+.wrapped-timo-light .wrapped-om-block,
+.wrapped-timo-light .wrapped-bestmove,
+.wrapped-timo-light .wrapped-match,
+.wrapped-timo-light .wrapped-sharecard,
+.wrapped-timo-light .wrapped-story,
+.wrapped-timo-light .wrapped-stake,
+.wrapped-timo-light .wrapped-cover-hero {
+    background: rgba(18, 45, 75, .07);
+    border-color: rgba(18, 45, 75, .22);
+    box-shadow: none;
+}
+
+.wrapped-timo-light .wrapped-row,
+.wrapped-timo-light .wrapped-standing,
+.wrapped-timo-light .wrapped-drow {
+    background: rgba(18, 45, 75, .05);
+    border-color: rgba(18, 45, 75, .16);
+}
+
+.wrapped-timo-light .wrapped-row {
+    border-bottom-color: rgba(18, 45, 75, .16);
+}
+
+.wrapped-timo-light .wrapped-foot-line {
+    background: rgba(18, 45, 75, .3);
+}
+
+.wrapped-timo-light .wrapped-winbar {
+    background: rgba(18, 45, 75, .22);
+}
+
+.wrapped-timo-light .wrapped-count strong,
+.wrapped-timo-light .wrapped-form-v,
+.wrapped-timo-light .wrapped-series,
+.wrapped-timo-light .wrapped-why,
+.wrapped-timo-light .wrapped-alive,
+.wrapped-timo-light .wrapped-road-r,
+.wrapped-timo-light .wrapped-road-s,
+.wrapped-timo-light .wrapped-sharecard-l,
+.wrapped-timo-light .wrapped-sharecard-b,
+.wrapped-timo-light .wrapped-story p {
+    color: rgba(18, 45, 75, .85);
+}
+
+/* Light-slide supplement: the season/weekly skins pin several text
+   colors near-white at higher specificity than the theme block above
+   (row values, hero numerals, Oh My names, scoreboard winners). Restate
+   the light ink for those elements on the full overlay chain so light
+   slides (cream, pink, lime, orange) stay readable. */
+.wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo-light .wrapped-num {
+    color: #122d4b;
+}
+
+.wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo-light .wrapped-row .wrapped-row-v {
+    color: #122d4b;
+}
+
+.wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo-light .wrapped-row-top .wrapped-row-v,
+.wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo-light .wrapped-row-crown .wrapped-row-n {
+    color: #9a7414;
+}
+
+.wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo-light .wrapped-om-n,
+.wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo-light .wrapped-score-w {
+    color: #122d4b;
+}
+
+.wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo-light .wrapped-score-l,
+.wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo-light .wrapped-row .wrapped-row-note,
+.wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo-light .wrapped-row .wrapped-row-lb {
+    color: rgba(18, 45, 75, .66);
+}
+
+/* Share card finale, flattened onto the slide ground like every other
+   card in the deck: no nested filled panel, highlight rows are
+   hairline-separated on the ground, and the weekly outro panel goes
+   border-only. */
+.wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo[data-kind="recap"] .wrapped-sharecard {
+    background: transparent;
+    border: 1px solid rgba(128, 144, 160, .45);
+    box-shadow: none;
+}
+
+.wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo[data-kind="recap"] .wrapped-recap-champ {
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    padding-left: 0;
+    padding-right: 0;
+}
+
+.wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo[data-kind="recap"] .wrapped-row {
+    background: transparent;
+    border: 0;
+    border-bottom: 1px solid rgba(128, 144, 160, .4);
+    border-radius: 0;
+    box-shadow: none;
+}
+
+/* Personal components: position mix bars and the scoring heatmap. */
+.wrapped-posmix {
+    align-self: stretch;
+    margin-top: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.wrapped-posmix-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.wrapped-posmix-pos {
+    flex: 0 0 auto;
+    min-width: 40px;
+    text-align: center;
+    color: #fff;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: .05em;
+    padding: 3px 6px;
+    border-radius: var(--radius-sm);
+}
+
+.wrapped-posmix-main {
+    flex: 1;
+    min-width: 0;
+}
+
+.wrapped-posmix-track {
+    height: 10px;
+    border-radius: var(--radius-sm);
+    background: rgba(128, 144, 160, .35);
+    overflow: hidden;
+}
+
+.wrapped-posmix-track i {
+    display: block;
+    height: 100%;
+}
+
+.wrapped-posmix-meta {
+    margin-top: 3px;
+    font-size: 12px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, .62);
+    white-space: normal;
+}
+
+.wrapped-posmix-v {
+    font-family: "Barlow Condensed", "Archivo", sans-serif;
+    font-size: 24px;
+    font-weight: 700;
+}
+
+.wrapped-posmix-share {
+    font-size: 12px;
+    font-weight: 800;
+    opacity: .75;
+    min-width: 34px;
+    text-align: right;
+}
+
+.wrapped-heat {
+    align-self: stretch;
+    margin-top: 14px;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+}
+
+.wrapped-heat-cell {
+    border: 1px solid rgba(128, 144, 160, .4);
+    border-radius: var(--radius-sm);
+    background: rgba(56, 189, 248, var(--ha, .3));
+    padding: 8px 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    align-items: flex-start;
+}
+
+.wrapped-heat-w {
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    font-size: 9.5px;
+    letter-spacing: .1em;
+    opacity: .8;
+}
+
+.wrapped-heat-p {
+    font-family: "Barlow Condensed", "Archivo", sans-serif;
+    font-size: 22px;
+    font-weight: 700;
+    line-height: 1;
+}
+
+.wrapped-heat-best {
+    border: 2px solid #e9b949;
+}
+
+.wrapped-heat-worst {
+    border-style: dashed;
+}
+
+/* The specified team's row in personal standings / rows slides. */
+.wrapped-row-you {
+    outline: 2px solid #e9b949;
+    outline-offset: -2px;
+}
+
+/* Phone fit: dense block slides (Records, Oh My) breathe a little less
+   so the last block stays on the stage at short viewports. Season
+   slides also start lower: the production 64px top pad puts the kicker
+   inside the chrome band (46-84px), where the restyle's backed chrome
+   buttons would mask it; 96px clears the band with room to spare. */
+@media (max-width: 768px) {
+    .wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo .wrapped-om-block {
+        padding: 9px 12px 8px;
+        margin-top: 8px;
+    }
+
+    .wrapped-overlay-season .wrapped-stage .wrapped-slide.wrapped-timo {
+        padding-top: calc(env(safe-area-inset-top) + 96px);
+    }
+}
+
+/* Very narrow stages: the weekly cover's 64px condensed word steps
+   down a notch so WEEK / WRAPPED never clips at 360px and below, and
+   long recap values (an archetype name rides the value slot on
+   personal share cards) step down so the row never clips either. */
+@media (max-width: 380px) {
+    .wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo[data-kind="recap"] .wrapped-row-v {
+        font-size: 18px;
+    }
+    .wrapped-overlay-wk .wrapped-stage .wrapped-slide.wrapped-timo .wrapped-cover-hero .wrapped-word {
+        font-size: 54px;
+    }
+
+    .wrapped-overlay-wk .wrapped-stage .wrapped-slide.wrapped-timo .wrapped-cover-hero {
+        padding: 14px;
+    }
+}
+
 /* ============================================
    APP-LIKE INTERACTION FEEL (PWA)
    ============================================
