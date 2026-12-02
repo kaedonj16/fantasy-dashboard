@@ -103,24 +103,24 @@ class TestComponentScoresPayload:
 
 
 class TestReasonsGuard:
-    def test_payload_guard_drops_target_lines_on_impossible_data(self):
-        from dashboard_services.rookie_api import _guard_key_reasons
-        reasons = (
-            "Volume and explosiveness at the same time: "
-            "102 receiving yards a game on 18.9 yards per catch\n"
-            "Only 2.9 targets a game - a role player or committee "
-            "share, not a featured role"
-        )
-        out = _guard_key_reasons(reasons, BECKER_SEASONS)
-        assert "targets a game" not in out
-        assert "Volume and explosiveness" in out
+    """2026-12-01 consistency audit: the payload prose guard is GONE.
+    It dropped every line containing "target" when any season's
+    stored targets were impossible, which deleted unrelated lines
+    (the "Big target" portrait) on the detail re-render and could
+    hide the whole notes section. The builder-side guard below is
+    the one that matters: no note is ever BUILT from impossible
+    target data."""
 
-    def test_payload_guard_leaves_valid_data_alone(self):
-        from dashboard_services.rookie_api import _guard_key_reasons
-        seasons = [dict(BECKER_SEASONS[-1], targets=110)]
-        reasons = ("Only 10.0 targets a game - a role player or "
-                   "committee share, not a featured role")
-        assert _guard_key_reasons(reasons, seasons) == reasons
+    def test_payload_prose_guard_removed(self):
+        from dashboard_services import rookie_api
+        assert not hasattr(rookie_api, "_guard_key_reasons")
+
+    def test_detail_does_not_attach_filtered_reasons(self):
+        from dashboard_services.rookie_api import _get_prospect_detail
+        detail = _get_prospect_detail("becker-test", dict(BECKER_ROW))
+        # No DB in the test env: the detail carries no key_reasons
+        # override, so the row's stored notes reach the modal as-is.
+        assert "key_reasons" not in detail
 
     def test_builder_never_builds_the_bogus_flag(self):
         from data_building.rookie_pipeline.prospect_model import _build_reasons
@@ -165,11 +165,16 @@ class TestRenderers:
             assert "rc-priced" in src, rel
             assert "rc-prod-dash" in src, rel
 
-    def test_notes_renderers_carry_the_targets_guard(self):
+    def test_notes_renderers_have_no_targets_prose_guard(self):
+        # 2026-12-01: the renderers must not delete note lines by
+        # substring; notes render identically before and after the
+        # detail bundle loads.
         page = _read("dashboard_services/pages/rookies_page.py")
         app = _read("static/app.js")
-        assert "function rkTargetsImpossible" in page
-        assert "function rcfTargetsImpossible" in app
+        assert "TargetsImpossible" not in page
+        assert "TargetsImpossible" not in app
+        assert "/target/i" not in page
+        assert "/target/i" not in app
 
     def test_board_still_renders_percentiles(self):
         # The board is byte-identical by design: its columns still

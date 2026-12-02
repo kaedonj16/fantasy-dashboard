@@ -98,26 +98,27 @@ class TestAdvancedMetrics:
                     "market_share_yards": 0.34, "market_share_tds": 0.28,
                     "yds_per_reception": 15.9}]
         adv = _build_advanced_metrics("WR", seasons, {"speed_score": 112}, self._row())
+        # 2026-12-01 consistency pass: cross-season rows carry "Best "
+        # labels, and dominator appears exactly once (the old list had
+        # both "Dominator" and "Best Dominator" for the same stat).
         assert [a["label"] for a in adv] == [
-            "Dominator", "Breakout Age", "Yds/Rec",
-            "Mkt Share", "TD Share", "Tgt/Gm", "Catch%",
+            "Breakout Age", "Best Yds/Rec",
+            "Best Mkt Share", "Best TD Share", "Best Tgt/Gm", "Best Catch%",
             "Speed Score", "Efficiency",
             "Best Dominator", "Career Yds/Rec", "Rec Yds/Gm",
         ]
-        assert adv[0]["raw"] == "38%"
-        assert adv[0]["grade"] == 99.9  # 0.38 / 0.267, capped below 100
-        assert adv[2]["raw"] == "15.9"
-        assert adv[7]["raw"] == "112"
-        assert adv[4]["raw"] == "28%"
-        assert adv[4]["grade"] == 99.9  # 0.28 / 0.20, capped below 100
+        by_label = {a["label"]: a for a in adv}
+        assert by_label["Best Dominator"]["raw"] == "38%"
+        assert by_label["Best Dominator"]["grade"] == 99.9  # 0.38 / 0.267, capped below 100
+        assert by_label["Best Yds/Rec"]["raw"] == "15.9"
+        assert by_label["Speed Score"]["raw"] == "112"
+        assert by_label["Best TD Share"]["raw"] == "28%"
+        assert by_label["Best TD Share"]["grade"] == 99.9  # 0.28 / 0.20, capped below 100
         # Efficiency grade is the component score itself (84), not the
         # mid-to-C rescale, so it matches the Grade Breakdown bar.
         eff = next(a for a in adv if a["label"] == "Efficiency")
         assert eff["raw"] == "84"
         assert eff["grade"] == 84.0
-        # Best Dominator is the same stat as Dominator: same formula, same grade.
-        bd = next(a for a in adv if a["label"] == "Best Dominator")
-        assert bd["grade"] == adv[0]["grade"]
 
     def test_decimal_inputs_from_psycopg(self):
         # Regression: psycopg returns NUMERIC columns as Decimal. A Decimal
@@ -135,16 +136,16 @@ class TestAdvancedMetrics:
         row["recruit_stars"] = Decimal("5")
         adv = _build_advanced_metrics("WR", seasons, {}, row)
         by_label = {a["label"]: a for a in adv}
-        assert by_label["Dominator"]["raw"] == "32%"
-        assert by_label["Dominator"]["grade"] is not None
-        assert by_label["Mkt Share"]["raw"] == "30%"
+        assert by_label["Best Dominator"]["raw"] == "32%"
+        assert by_label["Best Dominator"]["grade"] is not None
+        assert by_label["Best Mkt Share"]["raw"] == "30%"
         # Recruiting is a Grade Breakdown component, never an advanced row,
         # even when the rankings row carries recruiting data.
         assert "Recruiting" not in by_label
 
     def test_te_uses_wr_set(self):
         adv = _build_advanced_metrics("TE", [], {}, self._row("TE"))
-        assert [a["label"] for a in adv][2] == "Yds/Rec"
+        assert [a["label"] for a in adv][1] == "Best Yds/Rec"
 
     def test_rb_metric_set(self):
         seasons = [{"season": 2025, "dominator_rating": 0.33,
@@ -153,11 +154,11 @@ class TestAdvancedMetrics:
         adv = _build_advanced_metrics("RB", seasons, {"speed_score": 118},
                                       self._row("RB"))
         assert [a["label"] for a in adv] == [
-            "Dominator", "Breakout Age", "Yds/Carry", "Scrim Yds/Gm",
-            "Mkt Share", "TD Share", "Speed Score", "Efficiency",
+            "Best Dominator", "Breakout Age", "Best Yds/Carry", "Best Scrim Yds/Gm",
+            "Best Mkt Share", "Best TD Share", "Speed Score", "Efficiency",
         ]
         assert adv[2]["raw"] == "6.8"
-        scrim = next(a for a in adv if a["label"] == "Scrim Yds/Gm")
+        scrim = next(a for a in adv if a["label"] == "Best Scrim Yds/Gm")
         assert scrim["raw"] == "141.7"  # 1700 / 12
         assert scrim["grade"] == 99.9  # capped below 100
 
@@ -171,13 +172,13 @@ class TestAdvancedMetrics:
             {"position": "QB", "age": 21.1,
              "efficiency_score": 90, "production_score": 90})
         assert [a["label"] for a in adv] == [
-            "Cmp%", "TD:INT", "Yds/Att", "AY/A",
-            "Rush Yds/Gm", "Yds/Carry", "Rush TDs",
+            "Best Cmp%", "Best TD:INT", "Best Yds/Att", "Best AY/A",
+            "Best Rush Yds/Gm", "Best Yds/Carry", "Best Rush TDs",
             "Breakout Age", "Efficiency", "Production",
         ]
         assert adv[0]["raw"] == "67%"
         assert adv[1]["raw"] == "3.1"
-        aya = next(a for a in adv if a["label"] == "AY/A")
+        aya = next(a for a in adv if a["label"] == "Best AY/A")
         assert aya["raw"] == "9.3"  # (3500 + 600 - 360) / 400
         assert aya["grade"] == 89.0  # 9.35 / 10.5
         # Efficiency shows the component score itself; Production (also a
@@ -191,7 +192,7 @@ class TestAdvancedMetrics:
         adv = _build_advanced_metrics(
             "WR", [], {}, {"position": "WR", "age": None,
                            "efficiency_score": None, "production_score": None})
-        assert len(adv) == 12  # v3.2 marks rows in, Recruiting row out
+        assert len(adv) == 11  # v3.2 marks rows in, Recruiting row out, duplicate Dominator row out (2026-12-01)
         assert all(a["raw"] is None and a["grade"] is None for a in adv)
 
     def test_speed_score_derived_from_forty_and_weight(self):

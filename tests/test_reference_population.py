@@ -167,12 +167,15 @@ class TestAdvancedHistoricalCoverage:
              "production_score": 90.0, "weight_lbs": 205})}
         ra._fill_advanced_percentiles(detail, "WR")
         by_label = {a["label"]: a for a in detail["advanced"]}
+        # The pool's stored marks use the pre-rename keys ("Yds/Rec");
+        # the player's rows are labeled "Best Yds/Rec" since the
+        # 2026-12-01 rename and resolve through the prefix fallback.
         # 25 of 35 pool values at or below 14.0 -> 71.
-        assert by_label["Yds/Rec"]["percentile"] == 71
+        assert by_label["Best Yds/Rec"]["percentile"] == 71
         # 26 of 40 pool values at or below his 0.295 share -> 65.
-        assert by_label["Mkt Share"]["percentile"] == 65
+        assert by_label["Best Mkt Share"]["percentile"] == 65
         # Only 12 Dominator values in the pool: dash, never faked.
-        assert by_label["Dominator"]["percentile"] is None
+        assert by_label["Best Dominator"]["percentile"] is None
         # Component rows never get a percentile.
         assert by_label["Efficiency"]["percentile"] is None
         ra._advanced_dist_cache.pop("WR", None)
@@ -262,7 +265,7 @@ class TestBackfillRowAssembly:
         assert wr["testing_marks"]["forty_yard"] == 4.45
         # Marks come from the modal's own code path: Dominator is the
         # stored season's best, the season rate is yards per game.
-        assert wr["advanced_marks"]["Dominator"] == 0.34
+        assert wr["advanced_marks"]["Best Dominator"] == 0.34
         assert wr["season_rates"] == [92.3]
         # Untested: the model's floor score is NOT stored as an anchor.
         assert rb["tested"] is False
@@ -295,7 +298,7 @@ class TestBackfillRowAssembly:
         smith = by_name["Jeremiah Smith"]
         assert smith["position"] == "WR"
         assert smith["actual_pick"] == 2
-        assert smith["advanced_marks"]["Dominator"] == 0.36
+        assert smith["advanced_marks"]["Best Dominator"] == 0.36
         # 2024 (82.2) and 2025 (95.6) completed rates; the 7-game 2026
         # season is in progress and never anchors the pool.
         assert smith["season_rates"] == [82.2, 95.6]

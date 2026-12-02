@@ -617,13 +617,22 @@ def fetch_espn_headshots_via_roster(
         return t
 
     def _norm_player(p):
-        """Normalize player name: lowercase, strip suffixes."""
-        p = p.lower().strip()
-        # Remove suffixes
-        for suffix in [" jr.", " sr.", " ii", " iii", " iv", " jr", " sr"]:
-            if p.endswith(suffix):
-                p = p[:-len(suffix)].strip()
-        return p
+        """Normalize player name with the pipeline's canonical key
+        (ingestion.normalize_name: folds diacritics, drops periods /
+        apostrophes, hyphens become spaces, suffixes stripped), so a
+        name ESPN spells "Trey'Dez" or with a hyphen matches the
+        prospect on file. Lazy import: ingestion imports this module
+        lazily too, and a top-level import here would cycle. Falls
+        back to the old suffix-only rule if the import ever fails."""
+        try:
+            from .ingestion import normalize_name
+            return normalize_name(p or "")
+        except Exception:
+            p = (p or "").lower().strip()
+            for suffix in [" jr.", " sr.", " ii", " iii", " iv", " jr", " sr"]:
+                if p.endswith(suffix):
+                    p = p[:-len(suffix)].strip()
+            return p
 
     # Build normalized team map
     norm_team_map = {_norm_team(k): v for k, v in team_id_map.items()}

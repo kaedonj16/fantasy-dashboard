@@ -573,10 +573,10 @@ class TestAdvancedMetricsApi:
         }]
         rows = {m["label"]: m for m in api._build_advanced_metrics(
             "QB", seasons, {}, {"efficiency_score": 80.0})}
-        assert rows["Rush Yds/Gm"]["raw"] == "40"
-        assert rows["Yds/Carry"]["grade"] is not None
-        assert rows["Rush TDs"]["raw"] == "9"
-        assert rows["Rush TDs"]["grade"] is None  # raw-only, no helper
+        assert rows["Best Rush Yds/Gm"]["raw"] == "40.0"
+        assert rows["Best Yds/Carry"]["grade"] is not None
+        assert rows["Best Rush TDs"]["raw"] == "9"
+        assert rows["Best Rush TDs"]["grade"] is None  # raw-only, no helper
 
     def test_invalid_targets_hide_tgt_and_catch(self):
         api = self._api()
@@ -588,8 +588,8 @@ class TestAdvancedMetricsApi:
         }]
         rows = {m["label"]: m for m in api._build_advanced_metrics(
             "WR", seasons, {}, {})}
-        assert rows["Tgt/Gm"]["raw"] is None
-        assert rows["Catch%"]["raw"] is None
+        assert rows["Best Tgt/Gm"]["raw"] is None
+        assert rows["Best Catch%"]["raw"] is None
 
     def test_marks_definitions(self):
         api = self._api()
@@ -632,7 +632,9 @@ class TestAdvancedMetricsApi:
         # dominator, Yds/Rec, and the yards-per-game (Scrim Yds/Gm) formula.
         assert rows["Best Dominator"]["grade"] == api._grade_dominator(
             marks["best_dominator"])
-        assert rows["Best Dominator"]["grade"] == rows["Dominator"]["grade"]
+        # 2026-12-01: the duplicate plain "Dominator" row is gone;
+        # exactly one dominator row remains.
+        assert "Dominator" not in rows
         assert rows["Career Yds/Rec"]["grade"] == api._grade_ypr(
             marks["career_yds_per_rec"])
         assert rows["Rec Yds/Gm"]["grade"] == api._grade_scrim(
