@@ -340,3 +340,61 @@ def test_grade_summary_rookie_pending_note():
                             draft_type="rookie")
     assert s["performance"] is None
     assert s["performance_note"] == "Performance grades land after Week 18."
+
+
+# ── Page header count + improved list chrome ────────────────────────────────
+
+def test_corpus_count_uses_default_filters(monkeypatch):
+    import dashboard_services.db as dbmod
+    conn = _FakeConn([_draft(), _draft(draft_id="d2")])
+    monkeypatch.setattr(dbmod, "get_conn", lambda: conn)
+    ddb._COUNT_CACHE.clear()
+    assert ddb._corpus_count() == 2
+
+
+def test_corpus_count_returns_none_when_db_down(monkeypatch):
+    import dashboard_services.db as dbmod
+
+    def _boom():
+        raise RuntimeError("no db")
+
+    monkeypatch.setattr(dbmod, "get_conn", _boom)
+    assert ddb._corpus_count() is None
+
+
+def test_page_renders_count_server_side():
+    src = open("routes/draft_db_bp.py").read()
+    assert "_corpus_count()" in src
+    assert "<span data-draft-count>{_count_label}</span>" in src
+
+
+def test_page_toolbar_is_compact_with_filter_panel():
+    src = open("routes/draft_db_bp.py").read()
+    for marker in ('id="ddbFiltersBtn"', 'id="ddbFilterPanel"',
+                   'id="ddbActiveChips"', 'id="ddbSheetBackdrop"',
+                   'id="ddbApplyFilters"', 'id="ddbClearFilters"',
+                   ">Show drafts<"):
+        assert marker in src, marker
+    # The old always-open stacked filter row is gone.
+    assert "ddb-filter-row" not in src
+    assert "ddb-search-row" not in src
+
+
+def test_page_js_has_loading_and_error_states():
+    src = open("routes/draft_db_bp.py").read()
+    for marker in ("renderSkeletons", "showListError", "ddbListError",
+                   "ddbRetryBtn", "refreshFilterChrome", "openPanel",
+                   "closePanel"):
+        assert marker in src, marker
+    # The bare status-text failure mode (blank page, one small line) is gone.
+    assert "Error loading drafts" not in src
+
+
+def test_page_js_escapes_survive_python_string():
+    # _PAGE_JS lives inside a Python triple-quoted string: a lone \'
+    # in the source is eaten by Python, and the browser then receives
+    # an unescaped quote that kills the whole page script (the board
+    # headshot onerror shipped exactly that bug, so the page's JS never
+    # ran at all). The runtime string must carry the backslash.
+    assert "display=\\'none\\'" in ddb._PAGE_JS
+    assert "Couldn\\'t load drafts" in ddb._PAGE_JS
