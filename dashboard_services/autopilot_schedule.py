@@ -514,6 +514,19 @@ def run_league_pass(
         plan = built.get("plan") or {}
         swaps = plan.get("swaps") or []
         if not swaps:
+            # No moves, but an Auto league can still have a hole the
+            # run could not fill: report the coverage gaps rather
+            # than letting the week start a silent zero.
+            gaps = plan.get("coverage_gaps") or []
+            if settings["mode"] == "auto" and gaps:
+                autopilot_notify.notify_execution(
+                    account_id, platform, league_id, season,
+                    {"status": "no_moves", "groups": []}, plan,
+                )
+                return {
+                    "outcome": "no_moves", "league_id": str(league_id),
+                    "gaps": len(gaps),
+                }
             return {"outcome": "no_moves", "league_id": str(league_id)}
         if settings["mode"] == "auto":
             result = autopilot_execute.execute_plan(

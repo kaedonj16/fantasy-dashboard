@@ -7,10 +7,13 @@ verify by re-reading the roster from lm-api-reads.
 
 Hard rules baked into this module:
 
-- Exactly two operations exist: ``submit_lineup`` and ``read_lineup_state``
-  (plus the payload builder and verify helper they use). There is no
-  waiver, add/drop, or trade function here, and there never will be
-  (guardrail 1; waivers are a separate Phase 1.5 probe).
+- Exactly two WRITE operations exist: ``submit_lineup`` and the verify
+  re-read behind it (plus the payload builder they use). There is no
+  waiver, add/drop, or trade transaction function here, and there never
+  will be (guardrail 1; waivers are a separate Phase 1.5 probe). The one
+  additional read, ``read_free_agent_pool``, is read-only: the plan
+  builder uses it to rank pickup targets for coverage gaps. It builds
+  no transaction and writes nothing.
 - Credentials resolve ONLY for the acting account: the caller passes an
   explicit ``account_id`` and resolution goes through
   ``accounts.get_espn_league_credentials(account_id, ...)`` with the
@@ -165,13 +168,17 @@ class EspnTransport:
         self._requests = requests
         self._cookies = {"SWID": _braced_swid(swid), "espn_s2": espn_s2}
 
-    def get_league(self, season: int, league_id: str, params) -> dict:
+    def get_league(self, season: int, league_id: str, params,
+                   extra_headers: Optional[dict] = None) -> dict:
         url = READ_URL.format(season=int(season), league_id=int(league_id))
+        headers = dict(BROWSER_HEADERS)
+        if extra_headers:
+            headers.update(extra_headers)
         resp = self._requests.get(
             url,
             params=params,
             cookies=self._cookies,
-            headers=BROWSER_HEADERS,
+            headers=headers,
             timeout=REQUEST_TIMEOUT,
         )
         if resp.status_code in (401, 403):
@@ -185,6 +192,20 @@ class EspnTransport:
         if not isinstance(data, dict):
             raise EspnReadError("ESPN roster read returned a non-object payload.")
         return data
+
+    def get_free_agents(self, season: int, league_id: str, filter_obj: dict) -> dict:
+        """kona_player_info read: this league's free-agent pool.
+
+        Same view + X-Fantasy-Filter pattern global_adp.py uses against
+        leaguedefaults and the Phase 1.5 waiver probe uses against the
+        league URL, so statuses reflect this league's rosters and
+        waiver state. Read-only; never part of any write path.
+        """
+        params = [("view", "kona_player_info")]
+        return self.get_league(
+            season, league_id, params,
+            extra_headers={"X-Fantasy-Filter": json.dumps(filter_obj)},
+        )
 
     def post_transaction(self, season: int, league_id: str, payload: dict):
         """Return (http_status, body_dict). Never raises for HTTP errors:
@@ -416,6 +437,109 @@ def submit_lineup(
         "transaction_id": body.get("id"),
         "payload": payload,
     }
+
+
+#: How many pool entries the coverage-gap target read asks ESPN for,
+#: most-owned first. Mirrors the Phase 1.5 waiver probe's pool read.
+POOL_LIMIT = 100
+
+
+def free_agent_pool_filter() -> dict:
+    """X-Fantasy-Filter for the pool read: free agents + players on
+    waivers, most-owned first (the shape the waiver probe uses)."""
+    return {
+        "players": {
+            "filterStatus": {"value": ["FREEAGENT", "WAIVERS"]},
+            "limit": POOL_LIMIT,
+            "sortPercOwned": {"sortPriority": 1, "sortAsc": False},
+        }
+    }
+
+
+def parse_free_agent_pool(payload: dict) -> List[Dict[str, Any]]:
+    """Pool entries from a kona_player_info payload.
+
+    Entry shape follows the waiver probe's parser (status and
+    waiverProcessDate at entry level per the captured ESPN model, with
+    fallbacks into the player object and to onTeamId), extended with
+    eligibleSlots and the player's team. A shape surprise degrades the
+    affected entry, never the whole read.
+    """
+    players = (payload or {}).get("players")
+    if isinstance(players, dict):
+        players = list(players.values())
+    out: List[Dict[str, Any]] = []
+    for entry in players or []:
+        if not isinstance(entry, dict):
+            continue
+        player = entry.get("player") if isinstance(entry.get("player"), dict) else {}
+        pid = entry.get("id")
+        if pid is None:
+            pid = player.get("id")
+        try:
+            pid_i = int(pid)
+        except (TypeError, ValueError):
+            continue
+        status = str(entry.get("status") or player.get("status") or "").upper()
+        on_team = entry.get("onTeamId")
+        if on_team is None:
+            on_team = player.get("onTeamId")
+        try:
+            on_team_i = int(on_team)
+        except (TypeError, ValueError):
+            on_team_i = 0
+        if not status:
+            status = "ONTEAM" if on_team_i else "FREEAGENT"
+        elif on_team_i:
+            status = "ONTEAM"
+        if status == "ONTEAM":
+            continue  # rostered by someone; not a pickup target
+        clear_ms = entry.get("waiverProcessDate")
+        if clear_ms is None:
+            clear_ms = player.get("waiverProcessDate")
+        pos_id = player.get("defaultPositionId")
+        try:
+            pos_id = int(pos_id)
+        except (TypeError, ValueError):
+            pos_id = None
+        eligible = []
+        for s in player.get("eligibleSlots") or []:
+            try:
+                eligible.append(int(s))
+            except (TypeError, ValueError):
+                continue
+        out.append({
+            "player_id": pid_i,
+            "name": str(player.get("fullName") or f"player {pid_i}"),
+            "status": status,
+            "waiver_clear_ms": clear_ms,
+            "position_id": pos_id,
+            "position": ESPN_POSITION_NAMES.get(pos_id) if pos_id is not None else None,
+            "eligible_slots": eligible,
+            "injury_status": str(player.get("injuryStatus") or ""),
+            "team": str(player.get("proTeamId") or ""),
+        })
+    return out
+
+
+def read_free_agent_pool(
+    account_id, league_id, season, *, transport=None,
+) -> List[Dict[str, Any]]:
+    """Read-only free-agent pool for the acting account's league.
+
+    Used by the plan builder to rank pickup targets for coverage gaps;
+    builds no transaction and writes nothing. Raises EspnReadError
+    when the transport cannot serve the pool read (callers that treat
+    targets as best-effort catch it).
+    """
+    transport, _creds = _transport_for(account_id, league_id, season, transport)
+    getter = getattr(transport, "get_free_agents", None)
+    if getter is None:
+        raise EspnReadError("This transport cannot read the free-agent pool.")
+    payload = getter(int(season), str(league_id), free_agent_pool_filter())
+    if not isinstance(payload, dict):
+        raise EspnReadError("ESPN free-agent pool read returned a non-object payload.")
+    return parse_free_agent_pool(payload)
 
 
 def verify_lineup(

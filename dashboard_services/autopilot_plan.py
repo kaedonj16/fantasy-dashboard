@@ -35,6 +35,24 @@ Guardrails applied at plan time (re-checked again at execution):
 - ``problem_slots_only`` (the Auto scope setting): only swap groups that
   fill an empty slot or bench an empty/bye/injured problem starter are
   kept (guardrail 5).
+- IR slots ride the same proven ROSTER/LINEUP path (a LINEUP item's
+  slot ids are generic; IR is slot 21): a healthy, scored player
+  sitting on IR joins the optimizer pool like a bench player and can
+  be activated into the lineup, and a cannot-play player (Out / IR /
+  PUP / NFI, with slot 21 in his ESPN eligibleSlots) who is displaced
+  from the lineup or parked on the bench is proposed to the IR slot
+  instead of the bench when one is free. Protected and locked players
+  are never moved to IR. No new transaction shape is involved.
+- Coverage gaps: when the plan's final lineup still starts a player
+  on bye (or with no game this week), or leaves a starting slot
+  empty, because no rostered player can fill the slot at a real
+  score, the plan carries an explicit ``coverage_gaps`` item for the
+  slot instead of silently starting the zero. Each gap names a
+  RANKED list of free-agent pickup targets (best first, up to
+  ``MAX_GAP_TARGETS``, by the same start score, from a read-only
+  pool read) for the Phase 1.5 waiver cascade to walk down. Gaps are
+  information, never executable moves: no pickup is ever planned as
+  a LINEUP item.
 
 Plans are keyed to ESPN's ``scoringPeriodId`` from the roster read, never
 the site's week number (plan doc risk note). For ESPN the scoring period
@@ -83,6 +101,17 @@ _CANONICAL_SLOT_IDS = {
 }
 
 _PLAN_POSITIONS = ("QB", "RB", "WR", "TE", "K", "DEF")
+
+#: Live statuses (site vocabulary) that make a player IR-move
+#: eligible when ESPN also lists the IR slot in his eligibleSlots:
+#: the Start/Sit pool exclusion set (Out / IR / PUP / NFI).
+_IR_MOVE_STATUSES = {"Out", "IR", "PUP", "NFI"}
+
+#: Pickup targets carried per coverage gap, best first: the Phase 1.5
+#: waiver cascade claims the top target, then walks down this list on
+#: later days when a claim fails, so the list is a short ranked bench
+#: of options, not a single name.
+MAX_GAP_TARGETS = 5
 
 
 def _slot_canonical_name(slot_id: int) -> str:
@@ -290,10 +319,16 @@ def _group_items(items: List[Dict[str, Any]], by_pid: Dict[int, dict]) -> List[D
                 "from_slot": it["from_slot"],
                 "to_slot": it["to_slot"],
             }
-            if it["from_slot"] == BENCH_SLOT and it["to_slot"] != BENCH_SLOT:
+            # IR counts as "off the active roster" on both sides: a
+            # player entering the lineup from the bench OR the IR slot
+            # is an "in"; a starter shelved to the bench OR the IR
+            # slot is an "out".
+            if it["from_slot"] in (BENCH_SLOT, IR_SLOT) \
+                    and it["to_slot"] not in (BENCH_SLOT, IR_SLOT):
                 ins.append(entry)
                 delta += float(info.get("score") or 0.0)
-            elif it["to_slot"] == BENCH_SLOT and it["from_slot"] != BENCH_SLOT:
+            elif it["to_slot"] in (BENCH_SLOT, IR_SLOT) \
+                    and it["from_slot"] not in (BENCH_SLOT, IR_SLOT):
                 outs.append(entry)
                 delta -= float(info.get("score") or 0.0)
         swaps.append({
@@ -304,6 +339,137 @@ def _group_items(items: List[Dict[str, Any]], by_pid: Dict[int, dict]) -> List[D
         })
     swaps.sort(key=lambda s: -s["delta"])
     return swaps
+
+
+def _ir_capacity(payload: dict) -> int:
+    """How many IR slots the league has (0 when it has none)."""
+    counts = (
+        ((payload or {}).get("settings") or {}).get("rosterSettings") or {}
+    ).get("lineupSlotCounts") or {}
+    try:
+        return int(counts.get(str(IR_SLOT)) or counts.get(IR_SLOT) or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _ir_move_eligible(info: dict, protected: Set[int]) -> bool:
+    """Whether a cannot-play player may be proposed to the IR slot.
+
+    All four gates are hard: his live status is an IR-class status
+    (Out / IR / PUP / NFI), ESPN itself lists the IR slot among his
+    eligible slots (the league's own eligibility rule, and the same
+    check execution revalidation applies), he is not protected
+    (protected players are never shelved by Autopilot), and he is not
+    locked by either ESPN's flag or the real schedule.
+    """
+    entry = info["entry"]
+    if entry["player_id"] in protected:
+        return False
+    if entry["locked"] or info["sched_locked"]:
+        return False
+    if info.get("injury_status") not in _IR_MOVE_STATUSES:
+        return False
+    return IR_SLOT in (entry.get("eligible_slots") or [])
+
+
+def _waiver_clear_label(clear_ms) -> Optional[str]:
+    """Human label for a waiver clear timestamp (epoch ms), ET."""
+    try:
+        ms = int(clear_ms)
+    except (TypeError, ValueError):
+        return None
+    from datetime import datetime, timezone
+
+    dt = datetime.fromtimestamp(ms / 1000, tz=timezone.utc)
+    try:
+        from zoneinfo import ZoneInfo
+
+        dt = dt.astimezone(ZoneInfo("America/New_York"))
+        return dt.strftime("%a %-I:%M %p ET")
+    except Exception:
+        return dt.strftime("%a %H:%M UTC")
+
+
+def _rank_gap_targets(account_id, league_id, season, period,
+                      scoring_settings, gaps, entries, bundles,
+                      espn_to_canon, *, transport=None):
+    """Fill each gap's ranked pickup target list from the FA pool.
+
+    One read-only pool read serves every gap. Targets are ranked by
+    the same blended start score the lineup optimizer uses (bundles
+    loaded under the league's own scoring settings, exactly like the
+    roster bundles), best first, capped at MAX_GAP_TARGETS per gap; a
+    player who cannot play himself (pool-excluded status) or has no
+    honest score is never a target. Any failure (no pool read,
+    unmapped players) leaves the gaps with whatever targets could be
+    scored, possibly none: the gap itself is the plan item, targets
+    are best-effort. Mutates the gap dicts in place.
+    """
+    if not gaps:
+        return
+    try:
+        pool = espn_writes.read_free_agent_pool(
+            account_id, league_id, season, transport=transport
+        )
+    except Exception:
+        logger.debug("autopilot FA pool read failed", exc_info=True)
+        return
+    from dashboard_services.providers.espn_api import resolve_espn_player_id
+    from utils.lineups import slot_eligible_positions
+
+    rostered = {e["player_id"] for e in entries}
+    candidates: Dict[str, dict] = {}
+    for p in pool:
+        if p["player_id"] in rostered:
+            continue
+        try:
+            canon = resolve_espn_player_id(p["player_id"], espn_to_canon)
+        except Exception:
+            canon = None
+        if not canon:
+            continue
+        candidates.setdefault(str(canon), p)
+
+    merged = dict(bundles)
+    if candidates:
+        try:
+            from data_building.start_score_bundle import (
+                load_start_score_bundles_for_scoring,
+            )
+
+            fa_bundles = load_start_score_bundles_for_scoring(
+                int(season), int(period), scoring_settings,
+                list(candidates),
+            ) or {}
+            merged.update(fa_bundles)
+        except Exception:
+            logger.debug("autopilot FA bundle load failed", exc_info=True)
+
+    scored_targets: List[dict] = []
+    for canon, p in candidates.items():
+        live_status = _ESPN_INJURY_MAP.get(
+            str(p.get("injury_status") or "").upper(), p.get("injury_status") or ""
+        )
+        scored = _player_score(canon, merged, int(season), live_status)
+        if scored is None or scored["excluded"] or float(scored["score"]) <= 0:
+            continue
+        scored_targets.append({
+            "player_id": p["player_id"],
+            "canon_id": canon,
+            "name": p["name"],
+            "pos": scored["pos"],
+            "score": round(float(scored["score"]), 2),
+            "availability": (
+                "free_agent" if p["status"] == "FREEAGENT" else "waivers"
+            ),
+            "waiver_clear": _waiver_clear_label(p.get("waiver_clear_ms")),
+        })
+
+    for gap in gaps:
+        eligible_pos = slot_eligible_positions(gap["slot"])
+        ranked = [t for t in scored_targets if t["pos"] in eligible_pos]
+        ranked.sort(key=lambda t: (-t["score"], t["name"]))
+        gap["targets"] = ranked[:MAX_GAP_TARGETS]
 
 
 def build_plan(account_id, platform, league_id, season, *, transport=None,
@@ -543,7 +709,7 @@ def build_plan(account_id, platform, league_id, season, *, transport=None,
             pos_map[info["canon_id"]] = info["pos"]
             pool_pids.append(info["canon_id"])
     for e in entries:
-        if e["slot"] != BENCH_SLOT:
+        if e["slot"] not in (BENCH_SLOT, IR_SLOT):
             continue
         info = by_pid[e["player_id"]]
         if info["canon_id"] is None or info["score"] is None:
@@ -552,6 +718,10 @@ def build_plan(account_id, platform, league_id, season, *, transport=None,
             continue  # his game has kicked off; he cannot be promoted
         if info["excluded"] or float(info["score"]) <= 0:
             continue  # never promote an excluded or zero-score bench player
+        # Bench players and healthy IR players alike: an IR occupant
+        # who passes these same checks is an activation candidate. An
+        # IR player the optimizer does not assign keeps his IR slot
+        # (see the target assignment below); he is never benched.
         pts_map[info["canon_id"]] = float(info["score"])
         pos_map[info["canon_id"]] = info["pos"]
         pool_pids.append(info["canon_id"])
@@ -572,6 +742,34 @@ def build_plan(account_id, platform, league_id, season, *, transport=None,
         for pid in pool_espn:
             if pid not in assigned_espn and by_pid[pid]["entry"]["slot"] != IR_SLOT:
                 target_slot[pid] = BENCH_SLOT
+
+    # --- IR fold-in: displaced cannot-play starters ---------------------
+    # A starter this plan benches who cannot play (Out / IR / PUP /
+    # NFI) and is IR-eligible goes to the IR slot instead of the bench
+    # when one is free: same swap group, same LINEUP item shape,
+    # strictly better roster state. Activations in this same plan
+    # free their IR slots first.
+    ir_capacity = _ir_capacity(payload)
+    if ir_capacity > 0:
+        ir_free = ir_capacity - sum(
+            1 for e in entries if e["slot"] == IR_SLOT
+        )
+        ir_free += sum(
+            1 for e in entries
+            if e["slot"] == IR_SLOT
+            and target_slot.get(e["player_id"]) != IR_SLOT
+        )
+        for e in entries:
+            if ir_free <= 0:
+                break
+            pid = e["player_id"]
+            if target_slot.get(pid) != BENCH_SLOT:
+                continue
+            if e["slot"] in (BENCH_SLOT, IR_SLOT):
+                continue  # only starters displaced by this plan
+            if _ir_move_eligible(by_pid[pid], protected):
+                target_slot[pid] = IR_SLOT
+                ir_free -= 1
 
     # --- Diff into LINEUP items, group into swaps ------------------------
     items: List[Dict[str, Any]] = []
@@ -606,12 +804,103 @@ def build_plan(account_id, platform, league_id, season, *, transport=None,
                                 and instances[idx]["occupant"]["player_id"] in problem_pids)
                         ):
                             touches_problem = True
-                if it["to_slot"] == BENCH_SLOT and it["player_id"] in problem_pids:
+                if it["to_slot"] in (BENCH_SLOT, IR_SLOT) \
+                        and it["player_id"] in problem_pids:
                     touches_problem = True
             if touches_problem:
                 kept.append(swap)
         swaps = kept
         items = [it for swap in swaps for it in swap["items"]]
+
+    # --- Standalone IR moves (bench players) ----------------------------
+    # A cannot-play player parked on the bench gets his own IR group
+    # when a slot is free after the lineup swaps are settled (the
+    # surviving items fix the projected IR occupancy exactly).
+    # Skipped under problem_slots_only: that scope is starters only.
+    if not settings["problem_slots_only"] and ir_capacity > 0:
+        occupancy = sum(1 for e in entries if e["slot"] == IR_SLOT)
+        for it in items:
+            if it["to_slot"] == IR_SLOT:
+                occupancy += 1
+            if it["from_slot"] == IR_SLOT:
+                occupancy -= 1
+        ir_free = ir_capacity - occupancy
+        moved = {it["player_id"] for it in items}
+        for e in entries:
+            if ir_free <= 0:
+                break
+            pid = e["player_id"]
+            if e["slot"] != BENCH_SLOT or pid in moved:
+                continue
+            info = by_pid[pid]
+            if not _ir_move_eligible(info, protected):
+                continue
+            item = {"player_id": pid, "from_slot": BENCH_SLOT,
+                    "to_slot": IR_SLOT}
+            items.append(item)
+            swaps.append({
+                "kind": "ir",
+                "items": [item],
+                "in": [],
+                "out": [],
+                "ir": [{
+                    "player_id": pid,
+                    "canon_id": info.get("canon_id"),
+                    "name": info.get("name"),
+                    "pos": info.get("pos"),
+                    "score": info.get("score"),
+                    "from_slot": BENCH_SLOT,
+                    "to_slot": IR_SLOT,
+                }],
+                "delta": 0.0,
+            })
+            ir_free -= 1
+
+    # --- Coverage gaps ----------------------------------------------------
+    # The lineup this plan leaves behind: the snapshot with the plan's
+    # items applied. A starting slot whose final occupant is on bye or
+    # has no game this week (or which ends empty) is a hole no
+    # rostered player could fill at a real score: name it, with ranked
+    # pickup targets, instead of silently starting the zero.
+    final_slot = {e["player_id"]: e["slot"] for e in entries}
+    for it in items:
+        final_slot[it["player_id"]] = it["to_slot"]
+    final_by_slot: Dict[int, List[int]] = {}
+    for e in entries:
+        final_by_slot.setdefault(final_slot[e["player_id"]], []).append(
+            e["player_id"])
+    coverage_gaps: List[Dict[str, Any]] = []
+    for inst in instances:
+        if inst["espn_slot_id"] is None:
+            continue  # a slot id we cannot learn: never guess about it
+        slot_pool = final_by_slot.get(inst["espn_slot_id"]) or []
+        occupant_pid = slot_pool.pop(0) if slot_pool else None
+        if occupant_pid is None:
+            coverage_gaps.append({
+                "kind": "coverage_gap", "slot": inst["name"],
+                "slot_id": inst["espn_slot_id"], "reason": "empty",
+                "starter_id": None, "starter_name": None, "targets": [],
+            })
+            continue
+        info = by_pid[occupant_pid]
+        reason = None
+        if info["on_bye"]:
+            reason = "bye"
+        elif info.get("no_game"):
+            reason = "no_game"
+        if reason:
+            coverage_gaps.append({
+                "kind": "coverage_gap", "slot": inst["name"],
+                "slot_id": inst["espn_slot_id"], "reason": reason,
+                "starter_id": occupant_pid, "starter_name": info["name"],
+                "targets": [],
+            })
+    if coverage_gaps:
+        _rank_gap_targets(
+            account_id, league_id, season, period,
+            globals_["scoring_settings"], coverage_gaps, entries, bundles,
+            espn_to_canon, transport=transport,
+        )
 
     plan = {
         "team_id": state["team_id"],
@@ -621,6 +910,7 @@ def build_plan(account_id, platform, league_id, season, *, transport=None,
         "swaps": swaps,
         "lineup_items": items,
         "issues": issues,
+        "coverage_gaps": coverage_gaps,
     }
     if not persist:
         return {"status": "planned" if swaps else "no_moves", "plan": plan}
@@ -637,6 +927,39 @@ def build_plan(account_id, platform, league_id, season, *, transport=None,
                 detail=f"Start score {entry.get('score')} in, "
                        f"{', '.join(o['name'] for o in swap['out'])} out",
             )
+    for swap in swaps:
+        for entry in swap.get("ir") or []:
+            store.record_audit(
+                account_id, platform, league_id, season, "planned",
+                plan_id=saved["id"], scoring_period=period, mode=mode,
+                player_id=entry["player_id"], player_name=entry["name"],
+                from_slot=entry["from_slot"], to_slot=entry["to_slot"],
+                score_delta=0.0,
+                detail=f"Move to IR: {entry['name']} is "
+                       f"{by_pid[entry['player_id']]['injury_status']} "
+                       "and the IR slot is open",
+            )
+    for gap in coverage_gaps:
+        if gap["reason"] == "bye":
+            what = f"{gap['starter_name']} is on bye"
+        elif gap["reason"] == "no_game":
+            what = f"{gap['starter_name']} has no game this week"
+        else:
+            what = "the slot is empty"
+        detail = (
+            f"Coverage gap at {gap['slot']}: {what}; no rostered "
+            "player can fill the slot"
+        )
+        if gap["targets"]:
+            detail += f". Top pickup target: {gap['targets'][0]['name']}"
+        store.record_audit(
+            account_id, platform, league_id, season, "planned",
+            plan_id=saved["id"], scoring_period=period, mode=mode,
+            player_id=gap.get("starter_id"),
+            player_name=gap.get("starter_name"),
+            from_slot=gap["slot_id"], to_slot=gap["slot_id"],
+            detail=detail,
+        )
     return {
         "status": "planned" if swaps else "no_moves",
         "plan": saved,

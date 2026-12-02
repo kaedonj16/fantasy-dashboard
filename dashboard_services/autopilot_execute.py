@@ -16,7 +16,13 @@ execution time against fresh reads, never trusted from plan time:
    rostered at the planned from_slot, is not lineup-locked now (ESPN's
    flag, or his NFL team's game has kicked off per the real slate in
    autopilot_schedule), is eligible for the target slot, and no group
-   benches a protected player. Two kinds of revalidation outcomes are
+   benches a protected player. IR moves ride the same items: a move
+   to the IR slot is exempt from the cannot-start / no-game skips
+   (shelving a player who cannot play is its purpose), a protected
+   player is never moved to IR either, and a move to IR additionally
+   revalidates against the league's IR capacity from the fresh
+   payload, tracked across the surviving groups. Two kinds of
+   revalidation outcomes are
    NOT failures: a group whose player locked since planning (his game
    started; nothing can be done about him this week, hurt or not) is
    audited "skipped" with outcome "skipped_locked", and a group that
@@ -75,7 +81,7 @@ def _intended_final_state(plan: Dict[str, Any], groups: Sequence[dict]) -> Dict[
 
 def _audit_group(account_id, platform, league_id, season, plan, action, group,
                  *, detail=None, verification=None, espn_status=None):
-    for entry in group["in"] or group["items"]:
+    for entry in group["in"] or group.get("ir") or group["items"]:
         store.record_audit(
             account_id, platform, league_id, season, action,
             plan_id=plan["id"], scoring_period=plan["scoring_period"],
@@ -263,6 +269,25 @@ def execute_plan(account_id, platform, league_id, season, plan_id, *,
     def _cannot_start(entry: dict) -> bool:
         return _live_status(entry) in _CANNOT_START_STATUSES
 
+    # IR capacity from the fresh payload's own slot counts, tracked
+    # across the surviving groups: a move to IR is only valid while
+    # an IR slot stays free. Unknown capacity (the payload carries no
+    # roster settings) skips the check: the planner already gated on
+    # the real settings, and ESPN's own rejection remains the backstop.
+    ir_capacity: Optional[int] = None
+    try:
+        counts = (
+            ((state.get("payload") or {}).get("settings") or {})
+            .get("rosterSettings") or {}
+        ).get("lineupSlotCounts") or {}
+        raw_ir = counts.get(str(IR_SLOT), counts.get(IR_SLOT))
+        ir_capacity = int(raw_ir) if raw_ir is not None else None
+    except (TypeError, ValueError):
+        ir_capacity = None
+    projected_ir = sum(
+        1 for e in state["entries"] if int(e["slot"]) == IR_SLOT
+    )
+
     live_groups: List[dict] = []
     outcomes: List[Dict[str, Any]] = []
     for group in chosen:
@@ -289,11 +314,17 @@ def execute_plan(account_id, platform, league_id, season, plan_id, *,
                     and int(item["to_slot"]) not in entry["eligible_slots"]:
                 problem = "Player is not eligible for the target slot."
                 break
-            if int(item["to_slot"]) == BENCH_SLOT \
+            if int(item["to_slot"]) in (BENCH_SLOT, IR_SLOT) \
                     and int(item["player_id"]) in protected:
-                problem = "Protected players are never benched by Autopilot."
+                problem = ("Protected players are never benched or "
+                           "moved to IR by Autopilot.")
                 break
-            if int(item["to_slot"]) != BENCH_SLOT and _cannot_start(entry):
+            # A move TO the IR slot is the one move whose whole point
+            # is a player who cannot play: the cannot-start and
+            # no-game skips below judge moves that would START him,
+            # so they exempt the IR destination.
+            if int(item["to_slot"]) not in (BENCH_SLOT, IR_SLOT) \
+                    and _cannot_start(entry):
                 problem = (
                     f"{entry['name']} was ruled out "
                     f"({_live_status(entry)}) after the plan was built; "
@@ -301,13 +332,23 @@ def execute_plan(account_id, platform, league_id, season, plan_id, *,
                 )
                 kind = "skipped_status"
                 break
-            if int(item["to_slot"]) != BENCH_SLOT and _no_game(entry):
+            if int(item["to_slot"]) not in (BENCH_SLOT, IR_SLOT) \
+                    and _no_game(entry):
                 problem = (
                     f"{entry['name']}'s game was moved out of this week "
                     "after the plan was built; the move was skipped."
                 )
                 kind = "skipped_status"
                 break
+        group_ir_delta = 0
+        if problem is None and ir_capacity is not None:
+            group_ir_delta = sum(
+                (1 if int(it["to_slot"]) == IR_SLOT else 0)
+                - (1 if int(it["from_slot"]) == IR_SLOT else 0)
+                for it in group["items"]
+            )
+            if projected_ir + group_ir_delta > ir_capacity:
+                problem = "The IR slot is no longer free for this move."
         if problem:
             if kind == "failed":
                 _audit_group(account_id, platform, league_id, season, plan,
@@ -322,6 +363,7 @@ def execute_plan(account_id, platform, league_id, season, plan_id, *,
                 "detail": problem,
             })
         else:
+            projected_ir += group_ir_delta
             live_groups.append(group)
 
     # --- Stale-starter scan (+ one replan in Auto) -----------------------

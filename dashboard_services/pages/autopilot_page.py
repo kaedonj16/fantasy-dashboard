@@ -82,6 +82,11 @@ transform:translateX(-100%)}
 background:var(--win);transform:scaleY(0);transition:transform .3s ease}
 .ap-move.ap-done::before{transform:scaleY(1)}
 .ap-move.ap-failed::before{background:var(--loss,var(--text-subtle))}
+.ap-gaprow{border:1px dashed var(--grid);border-radius:10px;padding:12px;margin-top:10px;
+background:var(--row)}
+.ap-gap-t{font-size:12.5px;color:var(--text-muted);margin-top:3px;line-height:1.4}
+.ap-gap-t b{color:var(--text)}
+.ap-gap-list{margin-top:7px}
 .ap-move-top{display:flex;align-items:flex-start;gap:10px}
 .ap-tag{font-size:10px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--accent);
 background:var(--accent-soft);border-radius:6px;padding:3px 7px;flex:0 0 auto;margin-top:2px}
@@ -219,7 +224,85 @@ def _swap_title(swap: dict) -> str:
     return "Lineup move"
 
 
+def _ir_title(swap: dict) -> str:
+    entries = swap.get("ir") or []
+    if entries:
+        return f"Move {entries[0].get('name') or 'Player'} to IR"
+    return "Move a player to IR"
+
+
+def _gap_title(gap: dict) -> str:
+    return f"No {gap.get('slot') or 'player'} available"
+
+
+def _gap_why(gap: dict) -> str:
+    starter = gap.get("starter_name")
+    if gap.get("reason") == "bye" and starter:
+        what = f"{html.escape(str(starter))} is on bye"
+    elif gap.get("reason") == "no_game" and starter:
+        what = f"{html.escape(str(starter))} has no game this week"
+    else:
+        what = "This slot is empty"
+    return f"{what}, and no rostered player can fill the slot."
+
+
+def _gap_rows(gaps: List[dict]) -> str:
+    """Coverage-gap blocks: informational, never Accept-able.
+
+    Each gap names its ranked pickup targets (best first) for the
+    Phase 1.5 waiver cascade. There is deliberately no Accept button:
+    Autopilot cannot execute a pickup yet, so the row informs and
+    points at the targets instead of offering a move it cannot run.
+    """
+    rows = ""
+    for gap in gaps or []:
+        targets = gap.get("targets") or []
+        if targets:
+            lines = ""
+            for i, t in enumerate(targets, 1):
+                avail = (
+                    "Free agent"
+                    if t.get("availability") == "free_agent"
+                    else "On waivers"
+                )
+                clear = t.get("waiver_clear")
+                if t.get("availability") != "free_agent" and clear:
+                    avail += f", clears {html.escape(str(clear))}"
+                lines += (
+                    f'<div class="ap-gap-t">{i}. <b>'
+                    f'{html.escape(str(t.get("name") or "Player"))}</b>'
+                    f' ({html.escape(str(t.get("pos") or ""))})'
+                    f' &middot; start score {_fmt_score(t.get("score"))}'
+                    f' &middot; {avail}</div>'
+                )
+            targets_html = (
+                '<div class="ap-gap-list">'
+                '<div class="ap-gap-t"><b>Pickup targets, best first:</b></div>'
+                f"{lines}</div>"
+            )
+        else:
+            targets_html = (
+                '<div class="ap-gap-list"><div class="ap-gap-t">'
+                "No pickup target found in the free-agent pool.</div></div>"
+            )
+        rows += f"""
+      <div class="ap-gaprow">
+        <div class="ap-move-top">
+          <span class="ap-tag">Coverage</span>
+          <div class="ap-move-main">
+            <div class="ap-move-title">{html.escape(_gap_title(gap))}</div>
+            <div class="ap-move-why">{_gap_why(gap)}</div>
+            {targets_html}
+          </div>
+        </div>
+      </div>"""
+    return rows
+
+
 def _swap_why(swap: dict, issues_by_canon: Dict[str, dict]) -> str:
+    if swap.get("kind") == "ir":
+        return ("He cannot play this week, and the IR slot is open. "
+                "Frees a bench spot.")
     ins = swap.get("in") or []
     outs = swap.get("out") or []
     parts: List[str] = []
@@ -229,6 +312,12 @@ def _swap_why(swap: dict, issues_by_canon: Dict[str, dict]) -> str:
             parts.append(f"Start score <b>{si}</b> vs {so}")
     elif ins:
         parts.append("Raises the lineup's blended start score")
+    for entry in outs:
+        if entry.get("to_slot") is not None and int(entry["to_slot"]) == 21:
+            parts.append(
+                f"{html.escape(str(entry.get('name') or 'He'))} moves to "
+                "the IR slot, not the bench")
+            break
     for entry in list(outs) + list(ins):
         issue = issues_by_canon.get(str(entry.get("canon_id") or ""))
         if issue and issue.get("detail"):
@@ -666,22 +755,30 @@ def build_autopilot_body(platform: str, season: int, league_id: str,
     swaps = (plan or {}).get("swaps") or []
 
     # --- Queue (Approve) ------------------------------------------------
+    gaps = (plan or {}).get("coverage_gaps") or []
+    gap_rows = _gap_rows(gaps)
     queue_rows = ""
     for i, swap in enumerate(swaps):
+        is_ir = swap.get("kind") == "ir"
         delta = swap.get("delta")
         delta_cls = "ap-delta" + (" ap-delta-neg" if (delta or 0) < 0 else "")
+        title = _ir_title(swap) if is_ir else _swap_title(swap)
+        delta_html = (
+            "" if is_ir
+            else f'<span class="{delta_cls}">{e(_fmt_delta(delta))}</span>'
+        )
         queue_rows += f"""
       <div class="ap-move" data-ap-group="{i}">
         <span class="ap-sheen"><i></i></span>
         <div class="ap-move-top">
-          <span class="ap-tag">Lineup</span>
+          <span class="ap-tag">{'IR' if is_ir else 'Lineup'}</span>
           <div class="ap-move-main">
-            <div class="ap-move-title">{e(_swap_title(swap))}</div>
+            <div class="ap-move-title">{e(title)}</div>
             <div class="ap-move-why">{_swap_why(swap, issues_by_canon)}</div>
           </div>
         </div>
         <div class="ap-move-actions">
-          <span class="{delta_cls}">{e(_fmt_delta(delta))}</span>
+          {delta_html}
           <span class="ap-spacer"></span>
           <span class="ap-status ap-st-ok" data-ap-outcome hidden></span>
           <button class="ap-btn" type="button" data-ap-accept>Accept</button>
@@ -699,9 +796,17 @@ def build_autopilot_body(platform: str, season: int, league_id: str,
     elif swaps:
         queue_inner = f"""
       <p class="ap-card-sub" style="margin-bottom:2px"><b style="color:var(--text)"><span class="ap-qcount" data-ap-qcount="{len(swaps)}">{len(swaps)}</span> lineup move{'s' if len(swaps) != 1 else ''} queued for {e(week_label)}.</b> Nothing runs until you accept it. Accept the moves you want, dismiss the ones you don't.</p>
-      {queue_rows}
+      {queue_rows}{gap_rows}
       <div class="ap-actions">
         <button class="ap-btn" type="button" id="apAcceptAll">Accept all</button>
+        <button class="ap-btn ap-btn-ghost" type="button" id="apReplan">Rebuild plan</button>
+        <span class="ap-flash" role="status"></span>
+      </div>"""
+    elif gaps:
+        queue_inner = f"""
+      <div class="ap-quiet"><b>Your lineup matches the recommended optimal lineup for {e(week_label)}, but it has a hole Autopilot cannot fill from your roster.</b><br>No moves are queued. The gap and its pickup targets are below.</div>
+      {gap_rows}
+      <div class="ap-actions">
         <button class="ap-btn ap-btn-ghost" type="button" id="apReplan">Rebuild plan</button>
         <span class="ap-flash" role="status"></span>
       </div>"""
@@ -755,22 +860,32 @@ def build_autopilot_body(platform: str, season: int, league_id: str,
     elif mode == "auto":
         auto_queue = ""
         if swaps:
-            rows = "".join(
-                f"""
+            def _auto_row(swap):
+                is_ir = swap.get("kind") == "ir"
+                title = _ir_title(swap) if is_ir else _swap_title(swap)
+                delta_html = (
+                    "" if is_ir else
+                    f'<span class="ap-delta{" ap-delta-neg" if (swap.get("delta") or 0) < 0 else ""}">'
+                    f'{e(_fmt_delta(swap.get("delta")))}</span>'
+                )
+                return f"""
       <div class="ap-move">
         <div class="ap-move-top">
-          <span class="ap-tag">Lineup</span>
+          <span class="ap-tag">{'IR' if is_ir else 'Lineup'}</span>
           <div class="ap-move-main">
-            <div class="ap-move-title">{e(_swap_title(swap))}</div>
+            <div class="ap-move-title">{e(title)}</div>
             <div class="ap-move-why">{_swap_why(swap, issues_by_canon)}</div>
           </div>
-          <span class="ap-delta{' ap-delta-neg' if (swap.get('delta') or 0) < 0 else ''}">{e(_fmt_delta(swap.get('delta')))}</span>
+          {delta_html}
         </div>
       </div>"""
-                for swap in swaps
-            )
+
+            rows = "".join(_auto_row(swap) for swap in swaps)
             auto_queue = f"""
       <p class="ap-card-sub" style="margin:10px 0 2px"><b style="color:var(--text)">Queued for the next run:</b></p>{rows}"""
+        if gaps:
+            auto_queue += f"""
+      <p class="ap-card-sub" style="margin:10px 0 2px"><b style="color:var(--text)">Coverage gaps the next run cannot fill:</b></p>{gap_rows}"""
         mode_view = f"""
       <div class="ap-view" data-ap-view="auto">
       <p class="ap-card-sub" style="margin-bottom:10px"><b style="color:var(--text)">Auto is on. Full autonomy, inside the guardrails below.</b> Plans execute on schedule with no approval step. You get a push and an email after every executed move.</p>
