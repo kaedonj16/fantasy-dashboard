@@ -8,6 +8,12 @@ Events (Phase 1 plan Step 6):
 - The missed-run watchdog found an Auto league whose scheduled window
   closed with no run at all (autopilot_watchdog): the needs-attention
   frame, naming the window, with Run now as the remedy.
+- Waiver cascade events (Phase 1.5, autopilot_cascade): a claim was
+  placed, a free agent was added, a claim was won, a claim missed and
+  the cascade moved to its next target, the cascade ran out of
+  targets, or the cascade stopped on a rejection or a guardrail.
+  Routine progress uses its own subjects; running out of targets and
+  stopping use the needs-attention frame.
 
 Channels are gated by the league's stored per-league preferences
 (autopilot_store settings notify_push / notify_email; both default on,
@@ -395,6 +401,163 @@ def notify_plan_waiting(account_id, platform, league_id, season,
         return report
     except Exception:
         logger.warning("autopilot notify_plan_waiting failed", exc_info=True)
+        return {"push": False, "email": False, "sent": False}
+
+
+def notify_cascade_event(account_id, platform, league_id, season, event, *,
+                         week: Optional[int] = None, slot: Optional[str] = None,
+                         target_name: Optional[str] = None,
+                         drop_name: Optional[str] = None,
+                         process_label: Optional[str] = None,
+                         next_target_name: Optional[str] = None,
+                         reason: Optional[str] = None) -> Dict[str, Any]:
+    """Notify one waiver-cascade event. Never raises.
+
+    Events: "placed" (a WAIVER claim is in, awaiting processing),
+    "added" (a free agent was picked up instantly), "won" (a placed
+    claim processed into the roster), "failed_next" (a claim missed
+    and the cascade advanced to its next target), "exhausted" (no
+    targets left; the gap stays open), "stopped" (a rejection or a
+    guardrail halted the cascade). Copy follows the standing frames:
+    push title "Autopilot · <League Name>", progress events carry
+    their own subjects, and exhausted / stopped use the
+    needs-attention frame.
+    """
+    try:
+        settings = store.get_settings(account_id, platform, league_id, season)
+        league_name = _league_name(account_id, platform, league_id)
+        week_clause = f" for Week {week}" if week else ""
+        slot_label = slot or "a starting slot"
+        target_label = target_name or "A player"
+        drop_line = (
+            f"Dropping {drop_name} to make room." if drop_name
+            else "No drop was needed: the roster had room."
+        )
+        attention = event in ("exhausted", "stopped")
+        if event == "placed":
+            lead = (
+                f"Waiver claim placed{week_clause}: {target_label} "
+                f"for the {slot_label} gap."
+            )
+            lines = [drop_line]
+            if process_label:
+                lines.append(
+                    f"The claim processes {process_label}. If it does "
+                    "not go through, Autopilot moves to the next "
+                    "target tomorrow evening."
+                )
+            subject = (
+                f"Autopilot placed a waiver claim · {league_name}"
+                if league_name else "Autopilot placed a waiver claim"
+            )
+            opener = (
+                f"Autopilot placed a waiver claim in {league_name}{week_clause}."
+                if league_name
+                else f"Autopilot placed a waiver claim{week_clause}."
+            )
+        elif event == "added":
+            lead = (
+                f"Pickup added{week_clause}: {target_label} fills "
+                f"the {slot_label} gap."
+            )
+            lines = [
+                drop_line,
+                "Added as a free agent and verified by re-reading "
+                "your roster.",
+            ]
+            subject = (
+                f"Autopilot added a player · {league_name}"
+                if league_name else "Autopilot added a player"
+            )
+            opener = (
+                f"Autopilot added a player in {league_name}{week_clause}."
+                if league_name
+                else f"Autopilot added a player{week_clause}."
+            )
+        elif event == "won":
+            lead = (
+                f"Waiver claim won{week_clause}: {target_label} is "
+                "on your roster."
+            )
+            lines = [drop_line]
+            subject = (
+                f"Autopilot won a waiver claim · {league_name}"
+                if league_name else "Autopilot won a waiver claim"
+            )
+            opener = (
+                f"Autopilot won a waiver claim in {league_name}{week_clause}."
+                if league_name
+                else f"Autopilot won a waiver claim{week_clause}."
+            )
+        elif event == "failed_next":
+            lead = (
+                f"The waiver claim for {target_label} did not go "
+                f"through{week_clause}."
+            )
+            lines = []
+            if next_target_name:
+                lines.append(
+                    f"Next target for the {slot_label} gap: "
+                    f"{next_target_name}. The cascade keeps working "
+                    "the list until the spot is filled or the "
+                    "targets run out."
+                )
+            subject = (
+                f"Autopilot waiver claim missed · {league_name}"
+                if league_name else "Autopilot waiver claim missed"
+            )
+            opener = (
+                f"Autopilot's waiver claim missed in {league_name}{week_clause}."
+                if league_name
+                else f"Autopilot's waiver claim missed{week_clause}."
+            )
+        elif event == "exhausted":
+            lead = "A move needs your attention."
+            lines = [
+                f"Autopilot ran out of pickup targets for the "
+                f"{slot_label} gap{week_clause}, and the spot is "
+                "still open. The ranked targets are on the league's "
+                "Autopilot page if you want to claim one yourself."
+            ]
+            subject = (
+                f"Autopilot needs your attention · {league_name}"
+                if league_name else "Autopilot needs your attention"
+            )
+            opener = (
+                f"Autopilot needs your attention in {league_name}."
+                if league_name
+                else "Autopilot needs your attention."
+            )
+        elif event == "stopped":
+            lead = "A move needs your attention."
+            lines = [
+                f"Autopilot stopped working the {slot_label} "
+                f"coverage gap{week_clause}: {reason or 'a guardrail stopped it.'}"
+            ]
+            subject = (
+                f"Autopilot needs your attention · {league_name}"
+                if league_name else "Autopilot needs your attention"
+            )
+            opener = (
+                f"Autopilot needs your attention in {league_name}."
+                if league_name
+                else "Autopilot needs your attention."
+            )
+        else:
+            return {"push": False, "email": False, "sent": False}
+        if attention:
+            push_lines = ["A move needs your attention."] + lines
+        else:
+            push_lines = [lead] + lines
+        report = _send(
+            account_id, platform, league_id, season, settings,
+            _push_title(league_name), push_lines, subject, opener, lines,
+            league_name=league_name,
+        )
+        report["sent"] = True
+        return report
+    except Exception:
+        logger.warning("autopilot notify_cascade_event failed", exc_info=True)
         return {"push": False, "email": False, "sent": False}
 
 

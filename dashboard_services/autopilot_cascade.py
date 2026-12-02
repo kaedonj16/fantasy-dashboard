@@ -1,0 +1,1069 @@
+"""Autopilot waiver cascade (Phase 1.5): coverage gaps become claims.
+
+The plan builder (PR #3377) names the starting slots no rostered
+player can fill (bye / no game / empty) and ranks up to five pickup
+targets per gap. This module works that list on Kaedon's cadence
+(2026-12-02):
+
+- Claims go in Tuesday nights.
+- If a claim fails at processing, the next evening re-checks and
+  claims the next target, cascading day by day until the spot is
+  filled or the targets run out.
+- A target who is a free agent (not on waivers) is added instantly at
+  the placement pass instead of claimed.
+
+State lives in autopilot_store's autopilot_waiver_cascades table: one
+row per (league, week, gap slot), with the ordered targets, the
+current index, the placed claim's id, and a per-attempt history.
+
+Modes and gates bind exactly like lineup execution: Off does nothing,
+Approve proposes each step in the page queue for the user's Accept,
+Auto places on schedule with no tap. The PRO gate, the pilot
+allowlist (autopilot_access), both kill switches (account + league
+pause), and the league's waivers_enabled toggle are re-checked before
+every step. Credentials resolve strictly per acting account through
+espn_writes, as everywhere else in Autopilot.
+
+Guardrails enforced here, at placement time, against fresh reads:
+
+- No trades, ever (there is no trade shape in espn_writes).
+- Protected players are never dropped; neither is the gap's own
+  starter (the cascade fills a roster spot, it does not churn the
+  starter) nor a player the source plan is about to start.
+- The x1.05 waiver bar: when a pickup needs a drop, the target's
+  blended start score must clear 1.05 x the drop candidate's score.
+  A target who cannot clear it is skipped for the next target, the
+  same way an unavailable target is. With an open roster slot there
+  is no displaced player, so any honestly scored target clears.
+- FAAB caps bind at execution: the bid is the league's minimum bid,
+  and a claim is not placed when the bid would breach the per-claim
+  cap, the weekly cap (bids on this week's pending + won claims), or
+  the team's remaining budget.
+- Verify by re-read after every write; a failed verification pauses
+  the league, exactly like a lineup verification failure.
+- Any ESPN rejection stops the cascade for that gap and surfaces it.
+  Nothing is retried blind and no fallback drop is ever chained.
+"""
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional
+from zoneinfo import ZoneInfo
+
+from dashboard_services import (
+    autopilot_notify,
+    autopilot_preview,
+    autopilot_store as store,
+)
+from dashboard_services.providers import espn_writes
+
+logger = logging.getLogger(__name__)
+
+ET = ZoneInfo("America/New_York")
+
+#: The waiver bar (spec guardrail 3): a pickup that displaces a
+#: rostered player must beat that player's blended start score by
+#: this factor.
+WAIVER_BAR = 1.05
+
+#: Cascade work happens on evening passes (ET): Tuesday-evening
+#: placement, then a daily evening outcome check + next placement.
+EVENING_HOUR_ET = 17
+
+_DAY_INDEX = {
+    "MONDAY": 0, "TUESDAY": 1, "WEDNESDAY": 2, "THURSDAY": 3,
+    "FRIDAY": 4, "SATURDAY": 5, "SUNDAY": 6,
+}
+
+BENCH_SLOT = espn_writes.BENCH_SLOT
+
+
+# ---------------------------------------------------------------------------
+# Small helpers
+# ---------------------------------------------------------------------------
+
+def _as_utc(now: Optional[datetime]) -> datetime:
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    return now.astimezone(timezone.utc)
+
+
+def next_process_instant(acq: Dict[str, Any],
+                         after: datetime) -> Optional[datetime]:
+    """The next waiver processing instant (ET) strictly after
+    ``after``, from the league's own acquisition settings
+    (waiverProcessDays + waiverProcessHour). None when the payload
+    does not carry the schedule: callers say so instead of inventing
+    a time. Ported from the waiver probe."""
+    days_raw = (acq or {}).get("waiver_process_days")
+    hour_raw = (acq or {}).get("waiver_process_hour")
+    if not isinstance(days_raw, list) or hour_raw is None:
+        return None
+    weekdays = {_DAY_INDEX[str(d).strip().upper()] for d in days_raw
+                if str(d).strip().upper() in _DAY_INDEX}
+    try:
+        hour = int(hour_raw)
+    except (TypeError, ValueError):
+        return None
+    if not weekdays or not (0 <= hour <= 23):
+        return None
+    after_et = after.astimezone(ET)
+    for offset in range(0, 8):
+        day = (after_et + timedelta(days=offset)).date()
+        if day.weekday() not in weekdays:
+            continue
+        candidate = datetime(day.year, day.month, day.day, hour, 0,
+                             tzinfo=ET)
+        if candidate > after_et:
+            return candidate
+    return None
+
+
+def _process_label(acq: Dict[str, Any], now: datetime) -> Optional[str]:
+    """Human label for the next processing run, e.g. "Wed 11:00 AM ET"."""
+    nxt = next_process_instant(acq, now)
+    if nxt is None:
+        return None
+    return nxt.strftime("%a %-I:%M %p ET")
+
+
+def _gates(account_id, platform, league_id, season):
+    """(settings, None) when the cascade may act for this league,
+    else (settings-or-None, refusal reason). Every gate lineup
+    execution checks, plus the waivers toggle."""
+    if not autopilot_preview.autopilot_access(
+            account_id, platform, league_id, season):
+        return None, "no_access"
+    settings = store.get_settings(account_id, platform, league_id, season)
+    if str(settings.get("mode") or "off") == "off":
+        return settings, "off"
+    if store.get_kill_switch(account_id):
+        return settings, "kill_switch"
+    if settings.get("paused"):
+        return settings, "paused"
+    if not settings.get("waivers_enabled"):
+        return settings, "waivers_off"
+    return settings, None
+
+
+def _audit(account_id, platform, league_id, season, action, cascade, *,
+           player_id=None, player_name=None, detail=None,
+           verification=None, espn_status=None):
+    store.record_audit(
+        account_id, platform, league_id, season, action,
+        plan_id=cascade.get("plan_id"),
+        scoring_period=cascade.get("scoring_period"),
+        mode=None, player_id=player_id, player_name=player_name,
+        from_slot=cascade.get("gap_slot_id"),
+        to_slot=cascade.get("gap_slot_id"),
+        detail=detail, verification=verification, espn_status=espn_status,
+    )
+
+
+def _append_attempt(cascade: Dict[str, Any], now: datetime, **attempt) -> Dict[str, Any]:
+    """Append one attempt record to the cascade and persist it."""
+    now_et = _as_utc(now).astimezone(ET)
+    record = {
+        "at": now_et.isoformat(),
+        "day": now_et.date().isoformat(),
+    }
+    record.update(attempt)
+    attempts = list(cascade.get("attempts") or []) + [record]
+    updated = store.update_cascade(cascade["id"], attempts=attempts)
+    if updated is not None:
+        cascade.update(updated)
+    else:
+        cascade["attempts"] = attempts
+    return cascade
+
+
+def _current_period(account_id, league_id, season, transport) -> int:
+    payload, _creds = espn_writes.read_league_payload(
+        account_id, league_id, season, transport=transport)
+    return espn_writes.current_scoring_period(payload)
+
+
+def _scores(account_id, league_id, season, period, state,
+            pool_entries=()) -> Dict[int, Dict[str, Any]]:
+    """Blended start scores for the roster entries in ``state`` plus
+    any pool entries, keyed by ESPN player id: {score, excluded,
+    canon}. Mirrors the plan builder's bundle loading exactly (same
+    scoring settings from the payload, same _player_score), so a
+    cascade decision prices players the way the planner did. Any
+    failure leaves scores empty: callers treat unscored as 0.0 for
+    drop ranking and as unavailable for targets."""
+    out: Dict[int, Dict[str, Any]] = {}
+    try:
+        from dashboard_services import autopilot_plan
+        from dashboard_services.providers.espn_api import (
+            _espn_to_canon_cached,
+            resolve_espn_player_id,
+        )
+        from data_building.start_score_bundle import (
+            load_start_score_bundles_for_scoring,
+        )
+
+        globals_ = autopilot_plan._league_globals_from_payload(
+            state.get("payload") or {})
+        espn_to_canon = _espn_to_canon_cached()
+        wanted: Dict[int, Optional[str]] = {}
+        live_status: Dict[int, str] = {}
+        for entry in state.get("entries") or []:
+            pid = int(entry["player_id"])
+            try:
+                wanted[pid] = resolve_espn_player_id(pid, espn_to_canon)
+            except Exception:
+                wanted[pid] = None
+            live_status[pid] = autopilot_plan._ESPN_INJURY_MAP.get(
+                str(entry.get("injury_status") or "").upper(),
+                entry.get("injury_status") or "")
+        for entry in pool_entries or []:
+            pid = int(entry["player_id"])
+            if pid in wanted:
+                continue
+            try:
+                wanted[pid] = resolve_espn_player_id(pid, espn_to_canon)
+            except Exception:
+                wanted[pid] = None
+            live_status[pid] = autopilot_plan._ESPN_INJURY_MAP.get(
+                str(entry.get("injury_status") or "").upper(),
+                entry.get("injury_status") or "")
+        canon_pids = [c for c in wanted.values() if c]
+        bundles: Dict[str, dict] = {}
+        if canon_pids:
+            bundles = load_start_score_bundles_for_scoring(
+                int(season), int(period), globals_["scoring_settings"],
+                canon_pids,
+            ) or {}
+        for pid, canon in wanted.items():
+            if not canon:
+                out[pid] = {"score": None, "excluded": False, "canon": None}
+                continue
+            scored = autopilot_plan._player_score(
+                canon, bundles, int(season), live_status.get(pid))
+            if scored is None:
+                out[pid] = {"score": None, "excluded": False, "canon": canon}
+            else:
+                out[pid] = {
+                    "score": float(scored["score"]),
+                    "excluded": bool(scored["excluded"]),
+                    "canon": canon,
+                }
+    except Exception:
+        logger.debug("autopilot cascade scoring failed", exc_info=True)
+    return out
+
+
+def _slot_counts(payload: dict) -> Dict[int, int]:
+    counts = (
+        ((payload or {}).get("settings") or {}).get("rosterSettings") or {}
+    ).get("lineupSlotCounts") or {}
+    out: Dict[int, int] = {}
+    for key, val in counts.items():
+        try:
+            out[int(key)] = int(val)
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def _plan_promoted_ids(cascade: Dict[str, Any]) -> set:
+    """Players the cascade's source plan is about to start: never
+    drop candidates (dropping one would fight the lineup plan)."""
+    plan_id = cascade.get("plan_id")
+    if not plan_id:
+        return set()
+    try:
+        plan = store.get_plan(plan_id)
+    except Exception:
+        return set()
+    if not plan:
+        return set()
+    promoted = set()
+    for group in plan.get("swaps") or []:
+        for entry in group.get("in") or []:
+            try:
+                promoted.add(int(entry["player_id"]))
+            except (TypeError, ValueError, KeyError):
+                continue
+    return promoted
+
+
+def _weekly_bid_total(account_id, platform, league_id, season,
+                      period: int) -> int:
+    """FAAB bids committed this week: claims placed this scoring
+    period that are still pending or were won. Lost claims never
+    consume budget, so they do not count against the weekly cap."""
+    total = 0
+    for other in store.list_cascades(
+            account_id, platform, league_id, season,
+            scoring_period=period):
+        for attempt in other.get("attempts") or []:
+            if attempt.get("action") == "claim" \
+                    and attempt.get("outcome") in ("placed", "won"):
+                try:
+                    total += int(attempt.get("bid") or 0)
+                except (TypeError, ValueError):
+                    continue
+    return total
+
+
+# ---------------------------------------------------------------------------
+# Terminal transitions
+# ---------------------------------------------------------------------------
+
+def _stop(account_id, platform, league_id, season, cascade, reason, *,
+          now, audit_action="failed", notify=True):
+    """Halt the cascade for this gap and surface it."""
+    store.update_cascade(
+        cascade["id"], status="stopped", stop_reason=reason,
+        claim_id=None, claim_target_id=None, claim_drop_id=None,
+        claim_bid=None, claim_placed_at=None,
+    )
+    cascade["status"] = "stopped"
+    cascade["stop_reason"] = reason
+    targets = cascade.get("targets") or []
+    index = int(cascade.get("current_index") or 0)
+    current = targets[index] if index < len(targets) else {}
+    _audit(account_id, platform, league_id, season, audit_action, cascade,
+           player_id=current.get("player_id"),
+           player_name=current.get("name"),
+           detail=f"Waiver cascade for the {cascade.get('gap_slot')} gap "
+                  f"stopped: {reason}")
+    if notify:
+        autopilot_notify.notify_cascade_event(
+            account_id, platform, league_id, season, "stopped",
+            week=cascade.get("scoring_period"),
+            slot=cascade.get("gap_slot"), reason=reason)
+    return {"outcome": "stopped", "cascade_id": cascade["id"],
+            "detail": reason}
+
+
+def _exhaust(account_id, platform, league_id, season, cascade, *, now):
+    store.update_cascade(
+        cascade["id"], status="exhausted",
+        claim_id=None, claim_target_id=None, claim_drop_id=None,
+        claim_bid=None, claim_placed_at=None,
+    )
+    cascade["status"] = "exhausted"
+    _audit(account_id, platform, league_id, season, "skipped", cascade,
+           detail=f"Waiver cascade for the {cascade.get('gap_slot')} gap "
+                  "ran out of targets; the spot is still open.")
+    autopilot_notify.notify_cascade_event(
+        account_id, platform, league_id, season, "exhausted",
+        week=cascade.get("scoring_period"), slot=cascade.get("gap_slot"))
+    return {"outcome": "exhausted", "cascade_id": cascade["id"]}
+
+
+def _fill(account_id, platform, league_id, season, cascade, target, *,
+          now, how: str, drop_name: Optional[str] = None):
+    store.update_cascade(cascade["id"], status="filled")
+    cascade["status"] = "filled"
+    _audit(account_id, platform, league_id, season, "executed", cascade,
+           player_id=target.get("player_id"),
+           player_name=target.get("name"),
+           detail=f"{target.get('name')} fills the "
+                  f"{cascade.get('gap_slot')} gap ({how}); verified by "
+                  "re-reading the roster.",
+           verification="verified")
+    if how in ("added", "won"):
+        autopilot_notify.notify_cascade_event(
+            account_id, platform, league_id, season, how,
+            week=cascade.get("scoring_period"),
+            slot=cascade.get("gap_slot"),
+            target_name=target.get("name"), drop_name=drop_name)
+    return {"outcome": "filled", "cascade_id": cascade["id"]}
+
+
+# ---------------------------------------------------------------------------
+# Seeding (Tuesday): coverage gaps from a fresh plan become cascades
+# ---------------------------------------------------------------------------
+
+def seed_cascades_from_plan(account_id, platform, league_id, season,
+                            plan: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Create one cascade per coverage gap with targets on ``plan``.
+
+    The store's unique constraint dedups: re-seeding the same week
+    never creates a second cascade for a gap. Gaps without targets
+    seed nothing (there is no list to walk). Each created cascade is
+    audited "planned". Returns the created rows.
+    """
+    created: List[Dict[str, Any]] = []
+    if not plan:
+        return created
+    for gap in plan.get("coverage_gaps") or []:
+        targets = gap.get("targets") or []
+        if not targets:
+            continue
+        row = store.create_cascade(account_id, platform, league_id, season, {
+            "scoring_period": int(plan.get("scoring_period") or 0),
+            "plan_id": plan.get("id"),
+            "gap_slot": gap.get("slot"),
+            "gap_slot_id": gap.get("slot_id"),
+            "gap_reason": gap.get("reason"),
+            "starter_id": gap.get("starter_id"),
+            "starter_name": gap.get("starter_name"),
+            "targets": targets,
+            "status": "proposed",
+        })
+        if row is None:
+            continue
+        created.append(row)
+        _audit(account_id, platform, league_id, season, "planned", row,
+               player_id=targets[0].get("player_id"),
+               player_name=targets[0].get("name"),
+               detail=f"Waiver cascade for the {gap.get('slot')} gap: "
+                      f"{len(targets)} ranked targets, top target "
+                      f"{targets[0].get('name')}.")
+    return created
+
+
+# ---------------------------------------------------------------------------
+# Placement: claim or add the current target
+# ---------------------------------------------------------------------------
+
+def place_current_target(account_id, platform, league_id, season,
+                         cascade_id, *, transport=None, now=None,
+                         actor: str = "auto") -> Dict[str, Any]:
+    """Place the cascade's current step: a WAIVER claim when the
+    target is on waivers, an instant FREEAGENT add when he is not.
+
+    Targets who vanished from the pool, lost their honest score, or
+    cannot clear the x1.05 bar against the drop they would displace
+    are skipped inside this same pass (the next target is tried
+    immediately: those are placement-time facts, not claim failures).
+    An ESPN rejection stops the cascade. Returns an outcome dict;
+    never raises.
+    """
+    now = _as_utc(now)
+    cascade = store.get_cascade(cascade_id)
+    if cascade is None or int(cascade["account_id"]) != int(account_id) \
+            or str(cascade["league_id"]) != str(league_id) \
+            or str(cascade["platform"]) != str(platform):
+        return {"outcome": "not_found", "cascade_id": cascade_id}
+    if cascade["status"] != "proposed":
+        return {"outcome": f"status_{cascade['status']}",
+                "cascade_id": cascade_id}
+    settings, refusal = _gates(account_id, platform, league_id, season)
+    if refusal:
+        return {"outcome": f"gated_{refusal}", "cascade_id": cascade_id}
+    protected = {int(p) for p in (settings.get("protected_player_ids") or [])}
+    period = int(cascade["scoring_period"])
+    try:
+        current = _current_period(account_id, league_id, season, transport)
+    except Exception:
+        logger.warning("autopilot cascade period read failed", exc_info=True)
+        return {"outcome": "error", "cascade_id": cascade_id}
+    if current > period:
+        return _stop(account_id, platform, league_id, season, cascade,
+                     "The week ended before the cascade could fill "
+                     "this spot.", now=now, audit_action="skipped",
+                     notify=False)
+
+    targets = cascade.get("targets") or []
+    while True:
+        index = int(cascade.get("current_index") or 0)
+        if index >= len(targets):
+            return _exhaust(account_id, platform, league_id, season,
+                            cascade, now=now)
+        target = targets[index]
+        target_id = int(target["player_id"])
+        try:
+            state = espn_writes.read_lineup_state(
+                account_id, league_id, season,
+                scoring_period_id=period, transport=transport)
+        except Exception:
+            logger.warning("autopilot cascade roster read failed",
+                           exc_info=True)
+            return {"outcome": "error", "cascade_id": cascade_id}
+        entries = state["entries"]
+        roster_ids = {int(e["player_id"]) for e in entries}
+        if target_id in roster_ids:
+            _append_attempt(cascade, now, action="check",
+                            target_id=target_id, outcome="already_rostered",
+                            detail="Target was already on the roster.")
+            return _fill(account_id, platform, league_id, season,
+                         cascade, target, now=now, how="already_rostered")
+        try:
+            pool = espn_writes.read_free_agent_pool(
+                account_id, league_id, season, transport=transport)
+        except Exception:
+            logger.warning("autopilot cascade pool read failed",
+                           exc_info=True)
+            return {"outcome": "error", "cascade_id": cascade_id}
+        pool_entry = next(
+            (p for p in pool if int(p["player_id"]) == target_id), None)
+        if pool_entry is None:
+            _append_attempt(cascade, now, action="check",
+                            target_id=target_id, outcome="unavailable",
+                            detail="Target left the free-agent pool "
+                                   "before placement.")
+            store.update_cascade(cascade["id"], current_index=index + 1)
+            cascade["current_index"] = index + 1
+            continue
+        scores = _scores(account_id, league_id, season, period, state,
+                         pool_entries=[pool_entry])
+        target_score = (scores.get(target_id) or {}).get("score")
+        target_excluded = (scores.get(target_id) or {}).get("excluded")
+        if target_score is None or target_excluded or target_score <= 0:
+            _append_attempt(cascade, now, action="check",
+                            target_id=target_id, outcome="unavailable",
+                            detail="Target has no honest start score "
+                                   "or cannot play this week.")
+            store.update_cascade(cascade["id"], current_index=index + 1)
+            cascade["current_index"] = index + 1
+            continue
+
+        # --- Drop decision -------------------------------------------
+        payload = state.get("payload") or {}
+        counts = _slot_counts(payload)
+        bench = [e for e in entries if int(e["slot"]) == BENCH_SLOT]
+        roster_limit = sum(counts.values()) if counts else None
+        bench_cap = counts.get(BENCH_SLOT)
+        has_room = (
+            roster_limit is not None and len(entries) < roster_limit
+            and (bench_cap is None or len(bench) < bench_cap)
+        )
+        drop_entry: Optional[dict] = None
+        drop_score = 0.0
+        if not has_room:
+            promoted = _plan_promoted_ids(cascade)
+            starter_id = cascade.get("starter_id")
+            candidates = []
+            for entry in bench:
+                pid = int(entry["player_id"])
+                if pid in protected or pid in promoted:
+                    continue
+                if starter_id is not None and pid == int(starter_id):
+                    continue
+                if entry.get("locked"):
+                    continue
+                score = (scores.get(pid) or {}).get("score")
+                candidates.append((pid, 0.0 if score is None else score,
+                                     entry))
+            if not candidates:
+                return _stop(
+                    account_id, platform, league_id, season, cascade,
+                    "No legal drop: every bench player is protected, "
+                    "locked, or needed, so no roster spot can be "
+                    "opened for a pickup.", now=now)
+            candidates.sort(key=lambda c: (c[1], str(c[2].get("name") or "")))
+            drop_pid, drop_score, drop_entry = candidates[0]
+            if target_score < WAIVER_BAR * drop_score:
+                _append_attempt(
+                    cascade, now, action="check", target_id=target_id,
+                    drop_id=drop_pid, outcome="below_bar",
+                    detail=f"Target scores {target_score:.1f}; the "
+                           f"x{WAIVER_BAR} bar against the drop "
+                           f"({drop_entry.get('name')}, {drop_score:.1f}) "
+                           f"needs {WAIVER_BAR * drop_score:.1f}.")
+                store.update_cascade(cascade["id"], current_index=index + 1)
+                cascade["current_index"] = index + 1
+                continue
+
+        acq = espn_writes.parse_acquisition_settings(payload)
+        team_id = int(state["team_id"])
+        drop_id = int(drop_entry["player_id"]) if drop_entry else None
+        drop_name = drop_entry.get("name") if drop_entry else None
+
+        # --- Instant free agent --------------------------------------
+        if pool_entry["status"] == "FREEAGENT":
+            try:
+                if drop_entry is not None:
+                    espn_writes.submit_drop(
+                        account_id, league_id, season, team_id, period,
+                        drop_id, transport=transport)
+                    after = espn_writes.read_lineup_state(
+                        account_id, league_id, season,
+                        scoring_period_id=period, transport=transport)
+                    if drop_id in {int(e["player_id"])
+                                   for e in after["entries"]}:
+                        store.set_paused(
+                            account_id, platform, league_id, season, True)
+                        return _stop(
+                            account_id, platform, league_id, season,
+                            cascade,
+                            "The drop was accepted but verification "
+                            "failed, so this league's Autopilot is "
+                            "paused.", now=now)
+                espn_writes.submit_free_agent_add(
+                    account_id, league_id, season, team_id, period,
+                    target_id, transport=transport)
+            except espn_writes.EspnWriteRejected as exc:
+                _append_attempt(
+                    cascade, now, action="add", target_id=target_id,
+                    drop_id=drop_id, outcome="rejected",
+                    detail=str(exc))
+                return _stop(
+                    account_id, platform, league_id, season, cascade,
+                    f"ESPN rejected the pickup: {exc}", now=now)
+            after = espn_writes.read_lineup_state(
+                account_id, league_id, season,
+                scoring_period_id=period, transport=transport)
+            after_ids = {int(e["player_id"]) for e in after["entries"]}
+            if target_id not in after_ids or (
+                    drop_id is not None and drop_id in after_ids):
+                store.set_paused(
+                    account_id, platform, league_id, season, True)
+                return _stop(
+                    account_id, platform, league_id, season, cascade,
+                    "The pickup was accepted but verification failed, "
+                    "so this league's Autopilot is paused.", now=now)
+            _append_attempt(cascade, now, action="add",
+                            target_id=target_id, drop_id=drop_id,
+                            outcome="added",
+                            detail="Free-agent add executed and "
+                                   "verified by re-read.")
+            return _fill(account_id, platform, league_id, season,
+                         cascade, target, now=now, how="added",
+                         drop_name=drop_name)
+
+        # --- Waiver claim --------------------------------------------
+        bid: Optional[int] = None
+        if acq.get("system") == "faab":
+            try:
+                bid = int(acq.get("minimum_bid") or 0)
+            except (TypeError, ValueError):
+                bid = 0
+            cap_claim = settings.get("faab_cap_per_claim")
+            if cap_claim is not None and bid > int(cap_claim):
+                return _stop(
+                    account_id, platform, league_id, season, cascade,
+                    f"The minimum bid (${bid}) exceeds the per-claim "
+                    f"FAAB cap (${int(cap_claim)}).", now=now)
+            cap_week = settings.get("faab_cap_per_week")
+            if cap_week is not None and \
+                    _weekly_bid_total(account_id, platform, league_id,
+                                      season, period) + bid > int(cap_week):
+                return _stop(
+                    account_id, platform, league_id, season, cascade,
+                    "This claim would exceed the weekly FAAB cap "
+                    f"(${int(cap_week)}).", now=now)
+            budget = acq.get("budget")
+            spent = None
+            try:
+                creds = espn_writes.resolve_account_credentials(
+                    account_id, league_id, season)
+                team_obj = espn_writes.find_team(payload, creds["swid"])
+                spent = espn_writes.team_faab_state(team_obj).get(
+                    "faab_spent")
+            except Exception:
+                spent = None
+            if budget is not None and spent is not None:
+                try:
+                    if int(spent) + bid > int(budget):
+                        return _stop(
+                            account_id, platform, league_id, season,
+                            cascade,
+                            "This claim would exceed the team's "
+                            "remaining FAAB budget.", now=now)
+                except (TypeError, ValueError):
+                    pass
+        try:
+            placed = espn_writes.submit_waiver_claim(
+                account_id, league_id, season, team_id, period,
+                target_id, drop_id, bid=bid, transport=transport)
+        except espn_writes.EspnWriteRejected as exc:
+            _append_attempt(cascade, now, action="claim",
+                            target_id=target_id, drop_id=drop_id,
+                            bid=bid, outcome="rejected", detail=str(exc))
+            return _stop(account_id, platform, league_id, season,
+                         cascade, f"ESPN rejected the claim: {exc}",
+                         now=now)
+        claim_id = placed.get("transaction_id")
+        # Verify by re-read: the claim must be visible in pending.
+        pending = espn_writes.read_pending_transactions(
+            account_id, league_id, season, team_id, transport=transport)
+        visible = any(
+            (claim_id and tx["id"] == str(claim_id))
+            or target_id in tx["adds"]
+            for tx in pending)
+        if not visible:
+            return _stop(
+                account_id, platform, league_id, season, cascade,
+                "The claim was accepted but does not appear in the "
+                "pending transactions on re-read, so the cascade "
+                "stopped rather than assume it is in.", now=now)
+        store.update_cascade(
+            cascade["id"], status="awaiting_processing",
+            claim_id=str(claim_id) if claim_id else None,
+            claim_target_id=target_id, claim_drop_id=drop_id,
+            claim_bid=bid, claim_placed_at=_as_utc(now))
+        cascade["status"] = "awaiting_processing"
+        _append_attempt(cascade, now, action="claim",
+                        target_id=target_id, drop_id=drop_id, bid=bid,
+                        drop_name=drop_name, outcome="placed",
+                        detail="Claim placed and verified in pending "
+                               "transactions.")
+        _audit(account_id, platform, league_id, season, "executed",
+               cascade, player_id=target_id,
+               player_name=target.get("name"),
+               detail=f"Waiver claim placed: {target.get('name')} "
+                      f"for the {cascade.get('gap_slot')} gap"
+                      + (f", dropping {drop_name}." if drop_name
+                         else ", no drop needed."),
+               verification="pending_verified", espn_status="PENDING")
+        autopilot_notify.notify_cascade_event(
+            account_id, platform, league_id, season, "placed",
+            week=period, slot=cascade.get("gap_slot"),
+            target_name=target.get("name"), drop_name=drop_name,
+            process_label=_process_label(acq, now))
+        return {"outcome": "placed", "cascade_id": cascade_id,
+                "claim_id": claim_id}
+
+
+# ---------------------------------------------------------------------------
+# Outcome check: did the placed claim process?
+# ---------------------------------------------------------------------------
+
+def check_cascade(account_id, platform, league_id, season, cascade_id, *,
+                  transport=None, now=None) -> Dict[str, Any]:
+    """Resolve an awaiting_processing cascade against fresh reads.
+
+    Claim gone + target rostered = won (filled). Claim still pending
+    = still waiting. Claim gone + target not rostered = the claim
+    failed: the attempt is recorded, the owner is told, and the
+    cascade advances (Auto places the next target in this same pass;
+    Approve re-proposes it for Accept). Never raises.
+    """
+    now = _as_utc(now)
+    cascade = store.get_cascade(cascade_id)
+    if cascade is None or int(cascade["account_id"]) != int(account_id) \
+            or str(cascade["league_id"]) != str(league_id) \
+            or str(cascade["platform"]) != str(platform):
+        return {"outcome": "not_found", "cascade_id": cascade_id}
+    if cascade["status"] != "awaiting_processing":
+        return {"outcome": f"status_{cascade['status']}",
+                "cascade_id": cascade_id}
+    settings, refusal = _gates(account_id, platform, league_id, season)
+    if refusal:
+        return {"outcome": f"gated_{refusal}", "cascade_id": cascade_id}
+    period = int(cascade["scoring_period"])
+    target_id = cascade.get("claim_target_id")
+    targets = cascade.get("targets") or []
+    index = int(cascade.get("current_index") or 0)
+    target = next(
+        (t for t in targets if int(t["player_id"]) == int(target_id or 0)),
+        targets[index] if index < len(targets) else {},
+    )
+    try:
+        state = espn_writes.read_lineup_state(
+            account_id, league_id, season,
+            scoring_period_id=period, transport=transport)
+        pending = espn_writes.read_pending_transactions(
+            account_id, league_id, season, int(state["team_id"]),
+            transport=transport)
+    except Exception:
+        logger.warning("autopilot cascade outcome read failed",
+                       exc_info=True)
+        return {"outcome": "error", "cascade_id": cascade_id}
+    roster_ids = {int(e["player_id"]) for e in state["entries"]}
+    if target_id is not None and int(target_id) in roster_ids:
+        _append_attempt(cascade, now, action="check",
+                        target_id=int(target_id), outcome="won",
+                        detail="Claim processed: the target is on "
+                               "the roster (verified by re-read).")
+        drop_name = _name_of(cascade) if cascade.get("claim_drop_id") \
+            else None
+        return _fill(account_id, platform, league_id, season, cascade,
+                     target, now=now, how="won", drop_name=drop_name)
+    claim_id = cascade.get("claim_id")
+    still_pending = any(
+        (claim_id and tx["id"] == str(claim_id))
+        or (target_id is not None and int(target_id) in tx["adds"])
+        for tx in pending)
+    if still_pending:
+        return {"outcome": "waiting", "cascade_id": cascade_id}
+    # The claim is gone and the target is not rostered: it failed.
+    _append_attempt(cascade, now, action="check",
+                    target_id=int(target_id) if target_id else None,
+                    outcome="claim_failed",
+                    detail="The claim left pending transactions "
+                           "without the target joining the roster.")
+    _audit(account_id, platform, league_id, season, "failed", cascade,
+           player_id=int(target_id) if target_id else None,
+           player_name=target.get("name"),
+           detail=f"Waiver claim for {target.get('name')} did not go "
+                  "through at processing.")
+    next_index = index + 1
+    store.update_cascade(
+        cascade["id"], current_index=next_index, status="proposed",
+        claim_id=None, claim_target_id=None, claim_drop_id=None,
+        claim_bid=None, claim_placed_at=None)
+    cascade["current_index"] = next_index
+    cascade["status"] = "proposed"
+    if next_index >= len(targets):
+        return _exhaust(account_id, platform, league_id, season,
+                        cascade, now=now)
+    autopilot_notify.notify_cascade_event(
+        account_id, platform, league_id, season, "failed_next",
+        week=period, slot=cascade.get("gap_slot"),
+        target_name=target.get("name"),
+        next_target_name=targets[next_index].get("name"))
+    if str(settings.get("mode")) == "auto":
+        return place_current_target(
+            account_id, platform, league_id, season, cascade_id,
+            transport=transport, now=now, actor="auto")
+    return {"outcome": "advanced", "cascade_id": cascade_id}
+
+
+def _name_of(cascade) -> Optional[str]:
+    """The dropped player's name, recorded on the placed attempt."""
+    for attempt in reversed(cascade.get("attempts") or []):
+        if attempt.get("action") == "claim" \
+                and attempt.get("outcome") == "placed":
+            return attempt.get("drop_name")
+    return None
+
+
+# ---------------------------------------------------------------------------
+# User actions (Approve queue + claim dismissal)
+# ---------------------------------------------------------------------------
+
+def accept_cascade(account_id, platform, league_id, season, cascade_id, *,
+                   transport=None, now=None) -> Dict[str, Any]:
+    """Approve mode: the user's Accept places the proposed step."""
+    cascade = store.get_cascade(cascade_id)
+    if cascade is None or int(cascade["account_id"]) != int(account_id) \
+            or str(cascade["league_id"]) != str(league_id) \
+            or str(cascade["platform"]) != str(platform):
+        return {"outcome": "not_found", "cascade_id": cascade_id}
+    settings = store.get_settings(account_id, platform, league_id, season)
+    if str(settings.get("mode") or "off") != "approve":
+        return {"outcome": "not_approve_mode", "cascade_id": cascade_id}
+    if cascade["status"] != "proposed":
+        return {"outcome": f"status_{cascade['status']}",
+                "cascade_id": cascade_id}
+    targets = cascade.get("targets") or []
+    index = int(cascade.get("current_index") or 0)
+    if index < len(targets):
+        _audit(account_id, platform, league_id, season, "approved",
+               cascade, player_id=targets[index].get("player_id"),
+               player_name=targets[index].get("name"),
+               detail="Cascade step accepted by the user.")
+    return place_current_target(
+        account_id, platform, league_id, season, cascade_id,
+        transport=transport, now=now, actor="user")
+
+
+def skip_cascade_target(account_id, platform, league_id, season,
+                        cascade_id, *, now=None) -> Dict[str, Any]:
+    """Skip the proposed target: the cascade advances to the next
+    one (or ends) without placing anything. Never writes to ESPN."""
+    now = _as_utc(now)
+    cascade = store.get_cascade(cascade_id)
+    if cascade is None or int(cascade["account_id"]) != int(account_id) \
+            or str(cascade["league_id"]) != str(league_id) \
+            or str(cascade["platform"]) != str(platform):
+        return {"outcome": "not_found", "cascade_id": cascade_id}
+    if cascade["status"] != "proposed":
+        return {"outcome": f"status_{cascade['status']}",
+                "cascade_id": cascade_id}
+    targets = cascade.get("targets") or []
+    index = int(cascade.get("current_index") or 0)
+    if index < len(targets):
+        target = targets[index]
+        _append_attempt(cascade, now, action="skip",
+                        target_id=int(target["player_id"]),
+                        outcome="skipped_by_user",
+                        detail="Target skipped by the user.")
+        _audit(account_id, platform, league_id, season, "skipped",
+               cascade, player_id=target.get("player_id"),
+               player_name=target.get("name"),
+               detail=f"Cascade target {target.get('name')} skipped "
+                      "by the user.")
+    store.update_cascade(cascade["id"], current_index=index + 1)
+    cascade["current_index"] = index + 1
+    if index + 1 >= len(targets):
+        return _exhaust(account_id, platform, league_id, season,
+                        cascade, now=now)
+    return {"outcome": "advanced", "cascade_id": cascade_id}
+
+
+def cancel_cascade_claim(account_id, platform, league_id, season,
+                         cascade_id, *, transport=None, now=None
+                         ) -> Dict[str, Any]:
+    """Dismiss a placed claim: cancel it on ESPN (the proven CANCEL
+    envelope), verify it left the pending list, and stop the
+    cascade. Used by an Approve user dismissing a placed claim and
+    available in Auto too: a user cancelling a claim means this
+    cascade is done. Never raises."""
+    now = _as_utc(now)
+    cascade = store.get_cascade(cascade_id)
+    if cascade is None or int(cascade["account_id"]) != int(account_id) \
+            or str(cascade["league_id"]) != str(league_id) \
+            or str(cascade["platform"]) != str(platform):
+        return {"outcome": "not_found", "cascade_id": cascade_id}
+    if cascade["status"] != "awaiting_processing" \
+            or not cascade.get("claim_id"):
+        return {"outcome": f"status_{cascade['status']}",
+                "cascade_id": cascade_id}
+    settings, refusal = _gates(account_id, platform, league_id, season)
+    if refusal:
+        return {"outcome": f"gated_{refusal}", "cascade_id": cascade_id}
+    period = int(cascade["scoring_period"])
+    try:
+        state = espn_writes.read_lineup_state(
+            account_id, league_id, season,
+            scoring_period_id=period, transport=transport)
+        espn_writes.cancel_claim(
+            account_id, league_id, season, int(state["team_id"]),
+            period, str(cascade["claim_id"]), transport=transport)
+        pending = espn_writes.read_pending_transactions(
+            account_id, league_id, season, int(state["team_id"]),
+            transport=transport)
+    except espn_writes.EspnWriteRejected as exc:
+        return _stop(account_id, platform, league_id, season, cascade,
+                     f"ESPN rejected the claim cancellation: {exc}",
+                     now=now)
+    except Exception:
+        logger.warning("autopilot cascade cancel failed", exc_info=True)
+        return {"outcome": "error", "cascade_id": cascade_id}
+    if any(tx["id"] == str(cascade["claim_id"]) for tx in pending):
+        return _stop(account_id, platform, league_id, season, cascade,
+                     "The cancellation was sent but the claim still "
+                     "appears in pending transactions on re-read.",
+                     now=now)
+    _append_attempt(cascade, now, action="cancel",
+                    target_id=cascade.get("claim_target_id"),
+                    outcome="cancelled_by_user",
+                    detail="Pending claim cancelled by the user and "
+                           "verified gone from pending transactions.")
+    return _stop(account_id, platform, league_id, season, cascade,
+                 "The pending claim was cancelled by the user.",
+                 now=now, audit_action="skipped", notify=False)
+
+
+# ---------------------------------------------------------------------------
+# The evening pass (rides the cron hook)
+# ---------------------------------------------------------------------------
+
+def _cascade_candidate_leagues() -> List[Dict[str, Any]]:
+    """Stored-settings leagues with mode not Off and waivers on."""
+    store.init_autopilot_tables()
+    from dashboard_services.db import get_conn
+
+    with get_conn() as conn:
+        rows = conn.execute(
+            """SELECT account_id, platform, league_id, season
+               FROM autopilot_settings
+               WHERE mode <> 'off' AND waivers_enabled
+               ORDER BY account_id, league_id"""
+        ).fetchall()
+    return [dict(r) for r in rows or []]
+
+
+def run_cascade_pass(*, now: Optional[datetime] = None,
+                     transport_factory=None) -> Dict[str, Any]:
+    """One waiver-cascade pass over every eligible league.
+
+    Evening-gated (ET): outside the evening the pass is a quiet
+    no-op, so the existing cron firings (which mostly serve lineup
+    windows) cost nothing. On Tuesday evenings it seeds cascades
+    from a fresh plan's coverage gaps; every evening it resolves
+    placed claims and, in Auto leagues, places the next step.
+    Approve leagues only ever get outcome checks here: their steps
+    wait for the user's Accept. Per-league failures never stop the
+    others. Never raises.
+    """
+    summary: Dict[str, Any] = {
+        "ran": False, "leagues": 0, "seeded": 0, "placed": 0,
+        "filled": 0, "advanced": 0, "stopped": 0, "errors": 0,
+        "details": [],
+    }
+    now_utc = _as_utc(now)
+    now_et = now_utc.astimezone(ET)
+    if now_et.hour < EVENING_HOUR_ET:
+        summary["reason"] = "not_evening"
+        return summary
+    summary["ran"] = True
+    try:
+        candidates = _cascade_candidate_leagues()
+    except Exception:
+        logger.warning("autopilot cascade: candidate query failed",
+                       exc_info=True)
+        summary["errors"] += 1
+        return summary
+    from dashboard_services import autopilot_schedule
+
+    for cand in candidates:
+        account_id = cand["account_id"]
+        platform = cand["platform"]
+        league_id = cand["league_id"]
+        season = cand["season"]
+        summary["leagues"] += 1
+        lock = autopilot_schedule._league_lock(
+            autopilot_schedule._league_key(
+                account_id, platform, league_id, season))
+        if not lock.acquire(blocking=False):
+            continue
+        try:
+            settings, refusal = _gates(
+                account_id, platform, league_id, season)
+            if refusal:
+                continue
+            transport = None
+            if transport_factory is not None:
+                transport = transport_factory(account_id, league_id, season)
+            if now_et.weekday() == 1:  # Tuesday: seed from a fresh plan
+                try:
+                    from dashboard_services import autopilot_plan
+
+                    built = autopilot_plan.build_plan(
+                        account_id, platform, league_id, season,
+                        transport=transport)
+                    plan = built.get("plan") or {}
+                    if plan:
+                        created = seed_cascades_from_plan(
+                            account_id, platform, league_id, season, plan)
+                        summary["seeded"] += len(created)
+                except Exception:
+                    logger.warning(
+                        "autopilot cascade: seed failed for league %s",
+                        league_id, exc_info=True)
+                    summary["errors"] += 1
+            for cascade in store.list_cascades(
+                    account_id, platform, league_id, season,
+                    active_only=True):
+                try:
+                    if cascade["status"] == "awaiting_processing":
+                        outcome = check_cascade(
+                            account_id, platform, league_id, season,
+                            cascade["id"], transport=transport,
+                            now=now_utc)
+                    elif cascade["status"] == "proposed" \
+                            and str(settings.get("mode")) == "auto":
+                        outcome = place_current_target(
+                            account_id, platform, league_id, season,
+                            cascade["id"], transport=transport,
+                            now=now_utc)
+                    else:
+                        continue
+                except Exception:
+                    logger.warning(
+                        "autopilot cascade: step failed for cascade %s",
+                        cascade.get("id"), exc_info=True)
+                    summary["errors"] += 1
+                    continue
+                o = outcome.get("outcome")
+                summary["details"].append(
+                    {"league_id": league_id,
+                     "cascade_id": cascade["id"], "outcome": o})
+                if o == "placed":
+                    summary["placed"] += 1
+                elif o == "filled":
+                    summary["filled"] += 1
+                elif o in ("advanced", "exhausted"):
+                    summary["advanced"] += 1
+                elif o == "stopped":
+                    summary["stopped"] += 1
+        except Exception:
+            logger.warning(
+                "autopilot cascade: league %s failed", league_id,
+                exc_info=True)
+            summary["errors"] += 1
+        finally:
+            lock.release()
+    return summary

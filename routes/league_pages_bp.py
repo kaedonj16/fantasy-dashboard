@@ -261,6 +261,13 @@ def page_autopilot(platform: str, season: int, league_id: str):
         "plan_error": None,
     }
     settings = data["settings"]
+    # Waiver cascades for the current week (Phase 1.5): the queue
+    # renders their proposed steps, placed claims, and outcomes.
+    try:
+        data["cascades"] = store.list_cascades(
+            account_id, platform, league_id, season)
+    except Exception:
+        data["cascades"] = []
     # Next scheduled run (Thu/Sun windows from autopilot_schedule, the
     # single source of truth shared with render.yaml's cron services).
     try:

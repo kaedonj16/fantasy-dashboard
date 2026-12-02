@@ -7,7 +7,14 @@ cron hook all write through here:
         {mode: off|approve|auto} - the shared per-league mode.
     POST /api/autopilot/<platform>/<season>/<league_id>/settings
         Any of lineups_enabled, problem_slots_only, notify_push,
-        notify_email, paused, protected_player_ids.
+        notify_email, paused, protected_player_ids, waivers_enabled,
+        faab_cap_per_claim, faab_cap_per_week.
+    POST /api/autopilot/<platform>/<season>/<league_id>/cascade/<id>/accept
+        Approve mode: place the cascade's proposed claim or add.
+    POST /api/autopilot/<platform>/<season>/<league_id>/cascade/<id>/skip
+        Skip the cascade's proposed target; the next one is proposed.
+    POST /api/autopilot/<platform>/<season>/<league_id>/cascade/<id>/cancel-claim
+        Cancel the cascade's placed claim on ESPN and stop it.
     POST /api/autopilot/<platform>/<season>/<league_id>/execute
         {plan_id, groups: [swap indexes]} - runs autopilot_execute on
         the accepted groups, then notifies per the league's prefs.
@@ -96,9 +103,20 @@ def api_autopilot_settings(platform: str, season: int, league_id: str):
     body = _json_body()
     updates = {}
     for key in ("lineups_enabled", "problem_slots_only", "notify_push",
-                "notify_email", "paused"):
+                "notify_email", "paused", "waivers_enabled"):
         if key in body:
             updates[key] = bool(body[key])
+    for key in ("faab_cap_per_claim", "faab_cap_per_week"):
+        if key in body:
+            value = body[key]
+            if value is None or value == "":
+                updates[key] = None
+            else:
+                try:
+                    updates[key] = int(value)
+                except (TypeError, ValueError):
+                    return jsonify({
+                        "ok": False, "error": f"Invalid {key}"}), 400
     if "protected_player_ids" in body:
         try:
             updates["protected_player_ids"] = [
@@ -119,7 +137,8 @@ def api_autopilot_settings(platform: str, season: int, league_id: str):
     return jsonify({"ok": True, "settings": {
         k: settings[k] for k in (
             "mode", "lineups_enabled", "problem_slots_only", "notify_push",
-            "notify_email", "paused", "protected_player_ids")
+            "notify_email", "paused", "protected_player_ids",
+            "waivers_enabled", "faab_cap_per_claim", "faab_cap_per_week")
     }})
 
 
@@ -228,6 +247,67 @@ def api_autopilot_run_now(platform: str, season: int, league_id: str):
     })
 
 
+def _cascade_action(platform: str, season: int, league_id: str,
+                    cascade_id: int, action: str):
+    """Shared handler for the cascade queue actions. The cascade
+    module re-checks every gate and guardrail itself; this layer only
+    authenticates the league surface and shapes the response."""
+    account_id, err = _gate(platform, season, league_id)
+    if err:
+        return err
+    from dashboard_services import autopilot_cascade
+
+    fn = {
+        "accept": autopilot_cascade.accept_cascade,
+        "skip": autopilot_cascade.skip_cascade_target,
+        "cancel-claim": autopilot_cascade.cancel_cascade_claim,
+    }[action]
+    outcome = fn(account_id, platform, league_id, season, cascade_id)
+    o = outcome.get("outcome")
+    if o == "not_found":
+        return jsonify({"error": "Not found"}), 404
+    if o and o.startswith("gated_"):
+        return jsonify({"ok": False, "status": o,
+                        "error": "Autopilot cannot act on this league "
+                                 "right now."}), 409
+    if o == "error":
+        return jsonify({"ok": False, "status": o,
+                        "error": "The action did not complete. "
+                                 "Try again."}), 502
+    return jsonify({"ok": True, "result": outcome})
+
+
+@autopilot_bp.route(
+    "/api/autopilot/<platform>/<int:season>/<league_id>/cascade/<int:cascade_id>/accept",
+    methods=["POST"],
+)
+@limiter.limit("12 per minute")
+def api_autopilot_cascade_accept(platform: str, season: int,
+                                 league_id: str, cascade_id: int):
+    return _cascade_action(platform, season, league_id, cascade_id, "accept")
+
+
+@autopilot_bp.route(
+    "/api/autopilot/<platform>/<int:season>/<league_id>/cascade/<int:cascade_id>/skip",
+    methods=["POST"],
+)
+@limiter.limit("12 per minute")
+def api_autopilot_cascade_skip(platform: str, season: int,
+                               league_id: str, cascade_id: int):
+    return _cascade_action(platform, season, league_id, cascade_id, "skip")
+
+
+@autopilot_bp.route(
+    "/api/autopilot/<platform>/<int:season>/<league_id>/cascade/<int:cascade_id>/cancel-claim",
+    methods=["POST"],
+)
+@limiter.limit("12 per minute")
+def api_autopilot_cascade_cancel(platform: str, season: int,
+                                 league_id: str, cascade_id: int):
+    return _cascade_action(
+        platform, season, league_id, cascade_id, "cancel-claim")
+
+
 @autopilot_bp.route("/api/autopilot/kill-switch", methods=["POST"])
 @limiter.limit("30 per minute")
 def api_autopilot_kill_switch():
@@ -290,6 +370,18 @@ def _run_schedule_background():
             logger.info("[cron/autopilot] watchdog %s", watchdog_summary)
     except Exception:
         logger.warning("[cron/autopilot] watchdog failed", exc_info=True)
+    try:
+        # Waiver cascade (Phase 1.5): Tuesday-evening seeding from
+        # coverage gaps plus the daily evening outcome check and
+        # next placement. The pass evening-gates itself, so firings
+        # outside the evening are quiet no-ops; it never raises.
+        from dashboard_services.autopilot_cascade import run_cascade_pass
+
+        cascade_summary = run_cascade_pass()
+        if cascade_summary.get("ran"):
+            logger.info("[cron/autopilot] cascade %s", cascade_summary)
+    except Exception:
+        logger.warning("[cron/autopilot] cascade pass failed", exc_info=True)
     finally:
         _run_lock.release()
 

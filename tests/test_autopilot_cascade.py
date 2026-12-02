@@ -1,0 +1,791 @@
+"""Waiver cascade (Phase 1.5): state machine, guardrails, modes, page.
+
+Fixtures mirror test_autopilot_bye_ir.py: bundles are crafted so a
+player's blended score equals his proj_pts, and the fake transport
+applies waiver-family posts to a mutable payload + pending list, so
+verify-by-re-read sees real post-write state. Cascade persistence is
+an in-memory fake of autopilot_store's cascade functions; the real
+store functions are covered by test_autopilot_store.py's patterns
+against the same SQL the fake mirrors (unique gap per week).
+"""
+import copy
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+import pytest
+
+pytest.importorskip("pandas")
+
+from dashboard_services import autopilot_cascade as cascade_mod
+from dashboard_services import autopilot_notify as notify_mod
+from dashboard_services import autopilot_plan as plan_mod
+from dashboard_services import autopilot_preview
+from dashboard_services import autopilot_store as store
+from dashboard_services.pages.autopilot_page import build_autopilot_body
+
+SWID = "{11111111-2222-3333-4444-555555555555}"
+ACCOUNT = 42
+LEAGUE = "887776065"
+SEASON = 2026
+ET = ZoneInfo("America/New_York")
+
+CANON = {
+    "101": "q1", "102": "rb1", "103": "rb2", "104": "wr1", "105": "wr2",
+    "106": "te1", "107": "wr3", "108": "k1", "-16007": "KC",
+    "110": "rb3", "111": "wr4", "112": "qb2", "113": "rb4", "114": "te2",
+    "115": "wr5", "116": "wr6",
+    "201": "fte1", "202": "fte2", "203": "fte3",
+}
+POS = {
+    "q1": "QB", "rb1": "RB", "rb2": "RB", "rb3": "RB", "rb4": "RB",
+    "wr1": "WR", "wr2": "WR", "wr3": "WR", "wr4": "WR", "wr5": "WR",
+    "wr6": "WR", "te1": "TE", "te2": "TE", "k1": "K", "KC": "DEF",
+    "qb2": "QB", "fte1": "TE", "fte2": "TE", "fte3": "TE",
+}
+POS_ID = {"QB": 1, "RB": 2, "WR": 3, "TE": 4, "K": 5, "DEF": 16}
+ELIGIBLE = {
+    "QB": [0, 20], "RB": [2, 23, 20, 21], "WR": [4, 23, 20, 21],
+    "TE": [6, 23, 20, 21], "K": [17, 20], "DEF": [16, 20],
+}
+SCORES = {
+    "q1": 20, "rb1": 8, "rb2": 15, "wr1": 14, "wr2": 13, "te1": 10,
+    "wr3": 12, "k1": 8, "KC": 7, "rb3": 18, "wr4": 9, "qb2": 18,
+    "rb4": 5, "te2": 6, "wr5": 11, "wr6": 4,
+    "fte1": 11, "fte2": 14, "fte3": 12,
+}
+BASE_SLOTS = {
+    101: 0, 102: 2, 103: 2, 104: 4, 105: 4, 106: 6, 107: 23, 108: 17,
+    -16007: 16, 110: 20, 111: 20, 112: 20, 113: 20, 114: 20, 115: 20,
+    116: 21,
+}
+SLOT_COUNTS = {"0": 1, "2": 2, "4": 2, "6": 1, "23": 1, "17": 1, "16": 1,
+               "20": 6, "21": 1}
+ACQ_PRIORITY = {
+    "isUsingAcquisitionBudget": False,
+    "acquisitionType": "WAIVERS_TRADITIONAL",
+    "acquisitionBudget": 100, "minimumBid": 1,
+    "waiverProcessDays": ["MONDAY", "WEDNESDAY", "THURSDAY", "FRIDAY",
+                          "SATURDAY", "SUNDAY"],
+    "waiverProcessHour": 11,
+}
+TARGETS = [
+    {"player_id": 201, "canon_id": "fte1", "name": "Player fte1",
+     "pos": "TE", "score": 11.0, "availability": "free_agent",
+     "waiver_clear": None},
+    {"player_id": 202, "canon_id": "fte2", "name": "Player fte2",
+     "pos": "TE", "score": 14.0, "availability": "waivers",
+     "waiver_clear": "Thu 3:00 AM ET"},
+    {"player_id": 203, "canon_id": "fte3", "name": "Player fte3",
+     "pos": "TE", "score": 12.0, "availability": "waivers",
+     "waiver_clear": "Thu 3:00 AM ET"},
+]
+
+
+def make_bundles(scores=None):
+    scores = dict(SCORES if scores is None else scores)
+    return {
+        canon: {
+            "pos": POS[canon], "proj_pts": float(score),
+            "recent_ppg": float(score), "season_ppg": float(score),
+            "last4_ppg": float(score), "played_games": 8,
+            "on_bye": canon == "te1", "injury_status": None,
+            "team": "KC", "opponent": "DEN",
+        }
+        for canon, score in scores.items()
+    }
+
+
+def entry_for(pid, slot):
+    canon = CANON[str(pid)]
+    return {
+        "playerId": pid, "lineupSlotId": slot, "lineupLocked": False,
+        "playerPoolEntry": {
+            "id": pid, "lineupSlotId": slot, "lineupLocked": False,
+            "player": {
+                "id": pid, "fullName": f"Player {canon}",
+                "eligibleSlots": ELIGIBLE[POS[canon]],
+                "defaultPositionId": POS_ID[POS[canon]],
+                "injuryStatus": "ACTIVE", "proTeamId": 1,
+            },
+        },
+    }
+
+
+def make_payload(slots=None, *, acq=None, faab_spent=0):
+    slots = dict(BASE_SLOTS if slots is None else slots)
+    return {
+        "id": int(LEAGUE),
+        "scoringPeriodId": 13,
+        "teams": [{
+            "id": 2, "name": "Cook and Ball Torture", "owners": [SWID],
+            "transactionCounter": {
+                "acquisitionBudgetSpent": faab_spent, "acquisitions": 3},
+            "waiverRank": 6,
+            "roster": {"entries": [entry_for(p, s) for p, s in slots.items()]},
+        }],
+        "settings": {
+            "scoringSettings": {"scoringItems": []},
+            "rosterSettings": {"lineupSlotCounts": SLOT_COUNTS},
+            "acquisitionSettings": dict(ACQ_PRIORITY if acq is None else acq),
+        },
+    }
+
+
+def pool_payload(statuses=None):
+    statuses = statuses or {201: "FREEAGENT", 202: "WAIVERS", 203: "WAIVERS"}
+    players = []
+    for pid, status in statuses.items():
+        canon = CANON[str(pid)]
+        entry = {
+            "id": pid, "status": status, "onTeamId": 0,
+            "player": {
+                "id": pid, "fullName": f"Player {canon}",
+                "defaultPositionId": POS_ID[POS[canon]],
+                "eligibleSlots": [6, 23, 20], "injuryStatus": "ACTIVE",
+                "proTeamId": 1,
+            },
+        }
+        if status == "WAIVERS":
+            entry["waiverProcessDate"] = 1796500000000
+        players.append(entry)
+    return {"players": players}
+
+
+class FakeTransport:
+    """Applies waiver posts to the payload + pending list."""
+
+    def __init__(self, payload, pool=None, *, reject_types=()):
+        self.payload = payload
+        self.pool = pool if pool is not None else pool_payload()
+        self.pending = []
+        self.reject_types = set(reject_types)
+        self.posts = []
+        self._claim_seq = 0
+
+    # reads
+    def get_league(self, season, league_id, params):
+        out = copy.deepcopy(self.payload)
+        out["pendingTransactions"] = copy.deepcopy(self.pending)
+        return out
+
+    def get_free_agents(self, season, league_id, filter_obj):
+        return copy.deepcopy(self.pool)
+
+    # roster mutation helpers
+    def _entries(self):
+        return self.payload["teams"][0]["roster"]["entries"]
+
+    def _add(self, pid):
+        self._entries().append(entry_for(pid, 20))
+
+    def _drop(self, pid):
+        entries = self._entries()
+        entries[:] = [e for e in entries if e["playerId"] != pid]
+
+    # writes
+    def post_transaction(self, season, league_id, payload):
+        self.posts.append(copy.deepcopy(payload))
+        tx_type = payload["type"]
+        if tx_type in self.reject_types:
+            return 409, {
+                "status": "FAILED",
+                "messages": ["TRAN_REJECTED_BY_TEST"],
+                "details": [{"type": "TRAN_TEST",
+                             "message": "rejected by the fake"}],
+            }
+        if tx_type == "FREEAGENT":
+            for item in payload["items"]:
+                if item["type"] == "ADD":
+                    self._add(item["playerId"])
+            return 200, {"status": "EXECUTED", "id": "txn-add"}
+        if tx_type == "ROSTER":
+            for item in payload["items"]:
+                if item["type"] == "DROP":
+                    self._drop(item["playerId"])
+                elif item["type"] == "LINEUP":
+                    for e in self._entries():
+                        if e["playerId"] == item["playerId"]:
+                            e["lineupSlotId"] = item["toLineupSlotId"]
+            return 200, {"status": "EXECUTED", "id": "txn-roster"}
+        if tx_type == "WAIVER" and payload["executionType"] == "CANCEL":
+            rid = payload["relatedTransactionId"]
+            self.pending = [tx for tx in self.pending if tx["id"] != rid]
+            return 200, {"status": "CANCELED", "id": rid}
+        if tx_type == "WAIVER":
+            self._claim_seq += 1
+            claim_id = f"claim-{self._claim_seq}"
+            self.pending.append({
+                "id": claim_id, "teamId": payload["teamId"],
+                "type": "WAIVER", "status": "PENDING",
+                "items": copy.deepcopy(payload["items"]),
+                "bidAmount": payload["bidAmount"],
+            })
+            return 200, {"status": "PENDING", "id": claim_id}
+        return 200, {"status": "EXECUTED", "id": "txn"}
+
+    def process_pending(self, *, win=True):
+        """Simulate a waiver processing run over the pending list."""
+        for tx in list(self.pending):
+            self.pending.remove(tx)
+            if not win:
+                continue
+            for item in tx["items"]:
+                if item["type"] == "ADD":
+                    self._add(item["playerId"])
+                elif item["type"] == "DROP":
+                    self._drop(item["playerId"])
+
+
+class FakeCascadeStore:
+    def __init__(self):
+        self.rows = {}
+        self._next = 1
+
+    def create(self, account_id, platform, league_id, season, cascade):
+        key = (account_id, platform, str(league_id), season,
+               cascade["scoring_period"], cascade.get("gap_slot_id"))
+        for row in self.rows.values():
+            if (row["account_id"], row["platform"], row["league_id"],
+                    row["season"], row["scoring_period"],
+                    row["gap_slot_id"]) == key:
+                return None
+        row = dict(cascade)
+        row.update({
+            "id": self._next, "account_id": account_id,
+            "platform": platform, "league_id": str(league_id),
+            "season": season, "current_index": 0,
+            "claim_id": None, "claim_target_id": None,
+            "claim_drop_id": None, "claim_bid": None,
+            "claim_placed_at": None, "attempts": [],
+            "stop_reason": None,
+        })
+        row["targets"] = copy.deepcopy(cascade.get("targets") or [])
+        self.rows[self._next] = row
+        self._next += 1
+        return copy.deepcopy(row)
+
+    def get(self, cascade_id):
+        row = self.rows.get(int(cascade_id))
+        return copy.deepcopy(row) if row else None
+
+    def list(self, account_id, platform, league_id, season, *,
+             scoring_period=None, active_only=False):
+        out = []
+        for row in self.rows.values():
+            if row["account_id"] != account_id \
+                    or row["league_id"] != str(league_id) \
+                    or row["season"] != season:
+                continue
+            if scoring_period is not None \
+                    and row["scoring_period"] != scoring_period:
+                continue
+            if active_only and row["status"] not in (
+                    "proposed", "awaiting_processing"):
+                continue
+            out.append(copy.deepcopy(row))
+        return sorted(out, key=lambda r: r["id"])
+
+    def update(self, cascade_id, **fields):
+        row = self.rows[int(cascade_id)]
+        row.update(fields)
+        return copy.deepcopy(row)
+
+
+@pytest.fixture
+def harness(monkeypatch):
+    h = {
+        "settings": dict(store.DEFAULT_SETTINGS, mode="auto",
+                         waivers_enabled=True),
+        "kill": False,
+        "audit": [],
+        "notes": [],
+        "bundles": make_bundles(),
+        "cascades": FakeCascadeStore(),
+        "cred_calls": [],
+    }
+    monkeypatch.setattr(
+        "dashboard_services.accounts.get_espn_league_credentials",
+        lambda account_id, league_id, season: (
+            h["cred_calls"].append(account_id),
+            {"espn_s2": "s2", "swid": SWID})[1])
+    monkeypatch.setattr(
+        "dashboard_services.accounts.get_any_espn_account_credentials",
+        lambda account_id: {"espn_s2": "s2", "swid": SWID})
+    monkeypatch.setattr(
+        "dashboard_services.providers.espn_api._espn_to_canon_cached",
+        lambda: {})
+    monkeypatch.setattr(
+        "dashboard_services.providers.espn_api.resolve_espn_player_id",
+        lambda pid, m, player=None: CANON.get(str(pid)))
+    monkeypatch.setattr(
+        "data_building.start_score_bundle.load_start_score_bundles_for_scoring",
+        lambda season, week, scoring, pids: {
+            p: h["bundles"][p] for p in pids if p in h["bundles"]})
+    monkeypatch.setattr(plan_mod, "_def_rank", lambda *a: (None, 32))
+    monkeypatch.setattr(autopilot_preview, "autopilot_access",
+                        lambda *a: True)
+    monkeypatch.setattr(store, "get_settings",
+                        lambda *a: dict(h["settings"]))
+    monkeypatch.setattr(store, "get_kill_switch", lambda *a: h["kill"])
+    monkeypatch.setattr(store, "set_paused", lambda *a: None)
+    monkeypatch.setattr(store, "get_plan", lambda plan_id: None)
+    monkeypatch.setattr(
+        store, "record_audit",
+        lambda *a, **k: h["audit"].append((a, k)))
+    monkeypatch.setattr(store, "create_cascade", h["cascades"].create)
+    monkeypatch.setattr(store, "get_cascade", h["cascades"].get)
+    monkeypatch.setattr(store, "list_cascades", h["cascades"].list)
+    monkeypatch.setattr(store, "update_cascade", h["cascades"].update)
+    monkeypatch.setattr(
+        notify_mod, "notify_cascade_event",
+        lambda *a, **k: h["notes"].append((a, k)))
+    return h
+
+
+def seed(h, *, targets=None, mode=None):
+    if mode:
+        h["settings"]["mode"] = mode
+    plan = {
+        "id": 77, "scoring_period": 13,
+        "coverage_gaps": [{
+            "kind": "coverage_gap", "slot": "TE", "slot_id": 6,
+            "reason": "bye", "starter_id": 106,
+            "starter_name": "Player te1",
+            "targets": copy.deepcopy(targets or TARGETS),
+        }],
+    }
+    created = cascade_mod.seed_cascades_from_plan(
+        ACCOUNT, "espn", LEAGUE, SEASON, plan)
+    assert len(created) == 1
+    return created[0]
+
+
+def events(h):
+    return [a[1].get("event") if len(a) > 1 else k.get("event")
+            for a, k in [(n[0], n[1]) for n in h["notes"]]]
+
+
+def note_events(h):
+    out = []
+    for args, kwargs in h["notes"]:
+        out.append(args[4] if len(args) > 4 else kwargs.get("event"))
+    return out
+
+
+TUE_EVENING = datetime(2026, 12, 1, 19, 0, tzinfo=ET).astimezone(timezone.utc)
+WED_EVENING = datetime(2026, 12, 2, 19, 0, tzinfo=ET).astimezone(timezone.utc)
+THU_EVENING = datetime(2026, 12, 3, 19, 0, tzinfo=ET).astimezone(timezone.utc)
+
+
+# ── Placement: instant free agent ─────────────────────────────────────
+
+def test_instant_free_agent_add_fills_gap(harness):
+    cascade = seed(harness)
+    transport = FakeTransport(make_payload())
+    out = cascade_mod.place_current_target(
+        ACCOUNT, "espn", LEAGUE, SEASON, cascade["id"],
+        transport=transport, now=TUE_EVENING)
+    assert out["outcome"] == "filled"
+    # Bench was full: the proven drop (ROSTER) goes first, then the
+    # proven FREEAGENT add. The drop is the lowest-value bench player.
+    assert [p["type"] for p in transport.posts] == ["ROSTER", "FREEAGENT"]
+    assert transport.posts[0]["items"] == [
+        {"playerId": 113, "type": "DROP", "fromTeamId": 2}]
+    assert transport.posts[1]["items"] == [
+        {"playerId": 201, "type": "ADD", "toTeamId": 2}]
+    row = harness["cascades"].get(cascade["id"])
+    assert row["status"] == "filled"
+    assert row["attempts"][-1]["outcome"] == "added"
+    assert note_events(harness) == ["added"]
+
+
+def test_open_bench_slot_adds_without_drop(harness):
+    slots = {p: s for p, s in BASE_SLOTS.items() if p != 115}
+    cascade = seed(harness)
+    transport = FakeTransport(make_payload(slots))
+    out = cascade_mod.place_current_target(
+        ACCOUNT, "espn", LEAGUE, SEASON, cascade["id"],
+        transport=transport, now=TUE_EVENING)
+    assert out["outcome"] == "filled"
+    assert [p["type"] for p in transport.posts] == ["FREEAGENT"]
+
+
+# ── Placement: waiver claim lifecycle ─────────────────────────────────
+
+def test_claim_placed_then_won(harness):
+    cascade = seed(harness, targets=TARGETS[1:])
+    transport = FakeTransport(make_payload())
+    out = cascade_mod.place_current_target(
+        ACCOUNT, "espn", LEAGUE, SEASON, cascade["id"],
+        transport=transport, now=TUE_EVENING)
+    assert out["outcome"] == "placed"
+    claim = transport.posts[0]
+    assert claim["type"] == "WAIVER"
+    assert claim["bidAmount"] is None  # priority league
+    assert claim["items"] == [
+        {"playerId": 202, "type": "ADD", "toTeamId": 2},
+        {"playerId": 113, "type": "DROP", "fromTeamId": 2},
+    ]
+    row = harness["cascades"].get(cascade["id"])
+    assert row["status"] == "awaiting_processing"
+    assert row["claim_id"] == "claim-1"
+    assert note_events(harness) == ["placed"]
+
+    transport.process_pending(win=True)
+    out = cascade_mod.check_cascade(
+        ACCOUNT, "espn", LEAGUE, SEASON, cascade["id"],
+        transport=transport, now=WED_EVENING)
+    assert out["outcome"] == "filled"
+    row = harness["cascades"].get(cascade["id"])
+    assert row["status"] == "filled"
+    assert note_events(harness) == ["placed", "won"]
+
+
+def test_claim_still_pending_waits(harness):
+    cascade = seed(harness, targets=TARGETS[1:])
+    transport = FakeTransport(make_payload())
+    cascade_mod.place_current_target(
+        ACCOUNT, "espn", LEAGUE, SEASON, cascade["id"],
+        transport=transport, now=TUE_EVENING)
+    out = cascade_mod.check_cascade(
+        ACCOUNT, "espn", LEAGUE, SEASON, cascade["id"],
+        transport=transport, now=WED_EVENING)
+    assert out["outcome"] == "waiting"
+    assert harness["cascades"].get(cascade["id"])["status"] == \
+        "awaiting_processing"
+
+
+def test_claim_failure_advances_and_places_next_target(harness):
+    cascade = seed(harness, targets=TARGETS[1:])
+    transport = FakeTransport(make_payload())
+    cascade_mod.place_current_target(
+        ACCOUNT, "espn", LEAGUE, SEASON, cascade["id"],
+        transport=transport, now=TUE_EVENING)
+    transport.process_pending(win=False)
+    out = cascade_mod.check_cascade(
+        ACCOUNT, "espn", LEAGUE, SEASON, cascade["id"],
+        transport=transport, now=WED_EVENING)
+    # Auto mode: the next target's claim goes in during the same pass.
+    assert out["outcome"] == "placed"
+    row = harness["cascades"].get(cascade["id"])
+    assert row["status"] == "awaiting_processing"
+    assert row["claim_target_id"] == 203
+    assert row["current_index"] == 1
+    outcomes = [a["outcome"] for a in row["attempts"]]
+    assert "claim_failed" in outcomes and outcomes[-1] == "placed"
+    assert note_events(harness) == ["placed", "failed_next", "placed"]
+
+
+def test_claim_failure_exhausts_targets(harness):
+    cascade = seed(harness, targets=TARGETS[1:2])
+    transport = FakeTransport(make_payload())
+    cascade_mod.place_current_target(
+        ACCOUNT, "espn", LEAGUE, SEASON, cascade["id"],
+        transport=transport, now=TUE_EVENING)
+    transport.process_pending(win=False)
+    out = cascade_mod.check_cascade(
+        ACCOUNT, "espn", LEAGUE, SEASON, cascade["id"],
+        transport=transport, now=WED_EVENING)
+    assert out["outcome"] == "exhausted"
+    assert harness["cascades"].get(cascade["id"])["status"] == "exhausted"
+    assert note_events(harness) == ["placed", "exhausted"]
+
+
+def test_rejection_stops_cascade_without_retry(harness):
+    cascade = seed(harness, targets=TARGETS[1:])
+    transport = FakeTransport(make_payload(), reject_types={"WAIVER"})
+    out = cascade_mod.place_current_target(
+        ACCOUNT, "espn", LEAGUE, SEASON, cascade["id"],
+        transport=transport, now=TUE_EVENING)
+    assert out["outcome"] == "stopped"
+    row = harness["cascades"].get(cascade["id"])
+    assert row["status"] == "stopped"
+    assert "TRAN_REJECTED_BY_TEST" in row["stop_reason"]
+    assert len(transport.posts) == 1  # no blind retry
+    assert note_events(harness) == ["stopped"]
+
+
+# ── Guardrails ────────────────────────────────────────────────────────
+
+def test_below_bar_target_is_skipped_for_next(harness):
+    # Every bench player scores 12+: the cheapest drop costs 12, so
+    # fte1 at 11 cannot clear the 1.05 x 12 = 12.6 bar, but fte2 at
+    # 14 can.
+    harness["bundles"] = make_bundles({
+        **SCORES, "rb4": 12, "te2": 12, "wr4": 12, "wr5": 13})
+    cascade = seed(harness)
+    transport = FakeTransport(make_payload())
+    out = cascade_mod.place_current_target(
+        ACCOUNT, "espn", LEAGUE, SEASON, cascade["id"],
+        transport=transport, now=TUE_EVENING)
+    assert out["outcome"] == "placed"
+    row = harness["cascades"].get(cascade["id"])
+    assert row["claim_target_id"] == 202
+    assert row["attempts"][0]["outcome"] == "below_bar"
+
+
+def test_protected_player_is_never_the_drop(harness):
+    harness["settings"]["protected_player_ids"] = [113]
+    cascade = seed(harness, targets=TARGETS[1:2])
+    transport = FakeTransport(make_payload())
+    cascade_mod.place_current_target(
+        ACCOUNT, "espn", LEAGUE, SEASON, cascade["id"],
+        transport=transport, now=TUE_EVENING)
+    # Next-lowest bench player (te2, 114) is dropped instead.
+    assert transport.posts[0]["items"][1] == {
+        "playerId": 114, "type": "DROP", "fromTeamId": 2}
+
+
+def test_all_bench_protected_stops_without_a_write(harness):
+    harness["settings"]["protected_player_ids"] = [
+        110, 111, 112, 113, 114, 115]
+    cascade = seed(harness, targets=TARGETS[1:2])
+    transport = FakeTransport(make_payload())
+    out = cascade_mod.place_current_target(
+        ACCOUNT, "espn", LEAGUE, SEASON, cascade["id"],
+        transport=transport, now=TUE_EVENING)
+    assert out["outcome"] == "stopped"
+    assert "No legal drop" in harness["cascades"].get(
+        cascade["id"])["stop_reason"]
+    assert transport.posts == []
+
+
+def test_gap_starter_is_never_the_drop(harness):
+    # Pathological roster: the bye starter sits on the bench with the
+    # lowest score on the team. He is still never the drop.
+    slots = dict(BASE_SLOTS)
+    slots[106] = 20
+    slots[115] = 6  # wr5 starts at TE slot in this fixture's world
+    harness["bundles"] = make_bundles({**SCORES, "te1": 1})
+    cascade = seed(harness, targets=TARGETS[1:2])
+    transport = FakeTransport(make_payload(slots))
+    cascade_mod.place_current_target(
+        ACCOUNT, "espn", LEAGUE, SEASON, cascade["id"],
+        transport=transport, now=TUE_EVENING)
+    dropped = transport.posts[0]["items"][1]["playerId"]
+    assert dropped != 106
+    assert dropped == 113
+
+
+def test_faab_per_claim_cap_stops_before_any_write(harness):
+    faab_acq = dict(ACQ_PRIORITY, isUsingAcquisitionBudget=True,
+                    acquisitionBudget=100, minimumBid=5)
+    harness["settings"]["faab_cap_per_claim"] = 3
+    cascade = seed(harness, targets=TARGETS[1:2])
+    transport = FakeTransport(make_payload(acq=faab_acq))
+    out = cascade_mod.place_current_target(
+        ACCOUNT, "espn", LEAGUE, SEASON, cascade["id"],
+        transport=transport, now=TUE_EVENING)
+    assert out["outcome"] == "stopped"
+    assert "per-claim" in harness["cascades"].get(
+        cascade["id"])["stop_reason"]
+    assert transport.posts == []
+
+
+def test_faab_bid_is_league_minimum_and_weekly_cap_binds(harness):
+    faab_acq = dict(ACQ_PRIORITY, isUsingAcquisitionBudget=True,
+                    acquisitionBudget=100, minimumBid=5)
+    harness["settings"]["faab_cap_per_week"] = 5
+    transport = FakeTransport(make_payload(acq=faab_acq))
+    first = seed(harness, targets=TARGETS[1:2])
+    out = cascade_mod.place_current_target(
+        ACCOUNT, "espn", LEAGUE, SEASON, first["id"],
+        transport=transport, now=TUE_EVENING)
+    assert out["outcome"] == "placed"
+    assert transport.posts[0]["bidAmount"] == 5
+    # A second cascade in the same week: 5 already committed, the
+    # next 5 bid would breach the weekly cap of 5.
+    plan = {
+        "id": 78, "scoring_period": 13,
+        "coverage_gaps": [{
+            "kind": "coverage_gap", "slot": "K", "slot_id": 17,
+            "reason": "bye", "starter_id": 108,
+            "starter_name": "Player k1",
+            "targets": [dict(TARGETS[1])],
+        }],
+    }
+    created = cascade_mod.seed_cascades_from_plan(
+        ACCOUNT, "espn", LEAGUE, SEASON, plan)
+    assert len(created) == 1
+    out = cascade_mod.place_current_target(
+        ACCOUNT, "espn", LEAGUE, SEASON, created[0]["id"],
+        transport=transport, now=TUE_EVENING)
+    assert out["outcome"] == "stopped"
+    assert "weekly FAAB cap" in harness["cascades"].get(
+        created[0]["id"])["stop_reason"]
+
+
+def test_credentials_resolve_for_acting_account_only(harness):
+    cascade = seed(harness, targets=TARGETS[1:2])
+    transport = FakeTransport(make_payload())
+    cascade_mod.place_current_target(
+        ACCOUNT, "espn", LEAGUE, SEASON, cascade["id"],
+        transport=transport, now=TUE_EVENING)
+    assert harness["cred_calls"], "credentials were resolved"
+    assert set(harness["cred_calls"]) == {ACCOUNT}
+
+
+# ── Modes ─────────────────────────────────────────────────────────────
+
+def test_waivers_off_gates_placement(harness):
+    harness["settings"]["waivers_enabled"] = False
+    cascade = seed(harness)
+    transport = FakeTransport(make_payload())
+    out = cascade_mod.place_current_target(
+        ACCOUNT, "espn", LEAGUE, SEASON, cascade["id"],
+        transport=transport, now=TUE_EVENING)
+    assert out["outcome"] == "gated_waivers_off"
+    assert transport.posts == []
+
+
+def test_kill_switch_gates_placement(harness):
+    harness["kill"] = True
+    cascade = seed(harness)
+    transport = FakeTransport(make_payload())
+    out = cascade_mod.place_current_target(
+        ACCOUNT, "espn", LEAGUE, SEASON, cascade["id"],
+        transport=transport, now=TUE_EVENING)
+    assert out["outcome"] == "gated_kill_switch"
+    assert transport.posts == []
+
+
+def test_approve_proposes_and_accept_places(harness, monkeypatch):
+    cascade = seed(harness, targets=TARGETS[1:], mode="approve")
+    transport = FakeTransport(make_payload())
+    monkeypatch.setattr(
+        cascade_mod, "_cascade_candidate_leagues",
+        lambda: [{"account_id": ACCOUNT, "platform": "espn",
+                  "league_id": LEAGUE, "season": SEASON}])
+    summary = cascade_mod.run_cascade_pass(
+        now=WED_EVENING, transport_factory=lambda *a: transport)
+    assert summary["ran"] is True
+    assert transport.posts == []  # Approve never places on schedule
+    out = cascade_mod.accept_cascade(
+        ACCOUNT, "espn", LEAGUE, SEASON, cascade["id"],
+        transport=transport, now=WED_EVENING)
+    assert out["outcome"] == "placed"
+    assert transport.posts[0]["type"] == "WAIVER"
+
+
+def test_skip_advances_without_writing(harness):
+    cascade = seed(harness, mode="approve")
+    out = cascade_mod.skip_cascade_target(
+        ACCOUNT, "espn", LEAGUE, SEASON, cascade["id"], now=WED_EVENING)
+    assert out["outcome"] == "advanced"
+    row = harness["cascades"].get(cascade["id"])
+    assert row["current_index"] == 1
+    assert row["attempts"][-1]["outcome"] == "skipped_by_user"
+
+
+def test_cancel_placed_claim(harness):
+    cascade = seed(harness, targets=TARGETS[1:])
+    transport = FakeTransport(make_payload())
+    cascade_mod.place_current_target(
+        ACCOUNT, "espn", LEAGUE, SEASON, cascade["id"],
+        transport=transport, now=TUE_EVENING)
+    out = cascade_mod.cancel_cascade_claim(
+        ACCOUNT, "espn", LEAGUE, SEASON, cascade["id"],
+        transport=transport, now=WED_EVENING)
+    assert out["outcome"] == "stopped"
+    cancel = transport.posts[-1]
+    assert cancel["type"] == "WAIVER"
+    assert cancel["executionType"] == "CANCEL"
+    assert cancel["relatedTransactionId"] == "claim-1"
+    assert "items" not in cancel and "bidAmount" not in cancel
+    assert transport.pending == []
+    row = harness["cascades"].get(cascade["id"])
+    assert row["attempts"][-1]["outcome"] == "cancelled_by_user"
+
+
+# ── The evening pass ──────────────────────────────────────────────────
+
+def test_pass_outside_evening_is_quiet(harness):
+    morning = datetime(2026, 12, 1, 10, 0, tzinfo=ET).astimezone(
+        timezone.utc)
+    summary = cascade_mod.run_cascade_pass(now=morning)
+    assert summary["ran"] is False
+    assert summary["reason"] == "not_evening"
+
+
+def test_tuesday_pass_seeds_and_places_in_auto(harness, monkeypatch):
+    transport = FakeTransport(make_payload())
+    plan = {
+        "id": 77, "scoring_period": 13, "mode": "auto",
+        "coverage_gaps": [{
+            "kind": "coverage_gap", "slot": "TE", "slot_id": 6,
+            "reason": "bye", "starter_id": 106,
+            "starter_name": "Player te1",
+            "targets": copy.deepcopy(TARGETS[1:]),
+        }],
+    }
+    monkeypatch.setattr(
+        "dashboard_services.autopilot_plan.build_plan",
+        lambda *a, **k: {"status": "planned", "plan": plan})
+    monkeypatch.setattr(
+        cascade_mod, "_cascade_candidate_leagues",
+        lambda: [{"account_id": ACCOUNT, "platform": "espn",
+                  "league_id": LEAGUE, "season": SEASON}])
+    summary = cascade_mod.run_cascade_pass(
+        now=TUE_EVENING, transport_factory=lambda *a: transport)
+    assert summary["seeded"] == 1
+    assert summary["placed"] == 1
+    rows = harness["cascades"].list(ACCOUNT, "espn", LEAGUE, SEASON)
+    assert rows[0]["status"] == "awaiting_processing"
+
+
+def test_seeding_dedups_per_gap(harness):
+    first = seed(harness)
+    plan = {
+        "id": 78, "scoring_period": 13,
+        "coverage_gaps": [{
+            "kind": "coverage_gap", "slot": "TE", "slot_id": 6,
+            "reason": "bye", "starter_id": 106,
+            "starter_name": "Player te1",
+            "targets": copy.deepcopy(TARGETS),
+        }],
+    }
+    again = cascade_mod.seed_cascades_from_plan(
+        ACCOUNT, "espn", LEAGUE, SEASON, plan)
+    assert again == []
+    assert len(harness["cascades"].list(
+        ACCOUNT, "espn", LEAGUE, SEASON)) == 1
+    assert first["id"]
+
+
+# ── Page ──────────────────────────────────────────────────────────────
+
+def _page_data(harness, cascades, mode="approve"):
+    return {
+        "settings": dict(harness["settings"], mode=mode),
+        "kill_switch": False, "audit": [], "roster": [], "plan": None,
+        "plan_status": "", "plan_error": None, "cascades": cascades,
+        "scoring_period": 13, "next_run_label": "Tue, Dec 1 · 7:00 PM ET",
+    }
+
+
+def test_page_renders_cascade_queue_in_approve(harness):
+    cascade = seed(harness, mode="approve")
+    body = build_autopilot_body(
+        "espn", SEASON, LEAGUE, {}, _page_data(harness, [cascade]))
+    assert "Waivers" in body
+    assert "Player fte1" in body
+    assert f'data-ap-cascade-accept="{cascade["id"]}"' in body
+    assert f'data-ap-cascade-skip="{cascade["id"]}"' in body
+    assert "Cascade target 1 of 3" in body
+    # The waivers guardrail controls render too.
+    assert 'data-ap-setting="waivers_enabled"' in body
+    assert 'data-ap-cap="faab_cap_per_claim"' in body
+
+
+def test_page_auto_shows_status_without_accept(harness):
+    cascade = seed(harness, targets=TARGETS[1:])
+    transport = FakeTransport(make_payload())
+    cascade_mod.place_current_target(
+        ACCOUNT, "espn", LEAGUE, SEASON, cascade["id"],
+        transport=transport, now=TUE_EVENING)
+    row = harness["cascades"].get(cascade["id"])
+    body = build_autopilot_body(
+        "espn", SEASON, LEAGUE, {}, _page_data(harness, [row], mode="auto"))
+    assert "Claim placed" in body
+    assert "data-ap-cascade-accept=\"" not in body
+    assert f'data-ap-cascade-cancel="{cascade["id"]}"' in body

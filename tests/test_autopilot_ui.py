@@ -170,15 +170,17 @@ class FakeConn:
             return FakeCursor()
         if "INSERT INTO autopilot_settings" in sql_n:
             (account_id, platform, league_id, season, mode, lineups,
-             problem_only, push, email, protected, paused) = params
+             problem_only, push, email, protected, paused, waivers,
+             cap_claim, cap_week) = params
             self.settings[(account_id, platform, league_id, season)] = {
                 "account_id": account_id, "platform": platform,
                 "league_id": league_id, "season": season, "mode": mode,
                 "lineups_enabled": lineups, "problem_slots_only": problem_only,
                 "notify_push": push, "notify_email": email,
                 "protected_player_ids": json.loads(protected),
-                "paused": paused, "waivers_enabled": False,
-                "faab_cap_per_claim": None, "faab_cap_per_week": None,
+                "paused": paused, "waivers_enabled": waivers,
+                "faab_cap_per_claim": cap_claim,
+                "faab_cap_per_week": cap_week,
             }
             return FakeCursor()
         if "SELECT * FROM autopilot_settings" in sql_n:

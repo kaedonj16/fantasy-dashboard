@@ -1,19 +1,34 @@
-"""ESPN write client for Autopilot: lineup transactions only.
+"""ESPN write client for Autopilot: lineup + waiver transactions.
 
 Productionizes the Phase 0 probe (~/workspace/autopilot-probe/espn_probe.py,
 proven live 2026-11-24 on league 887776065): POST a ROSTER transaction with
 LINEUP items to lm-api-writes, success = HTTP 2xx + body status "EXECUTED",
 verify by re-reading the roster from lm-api-reads.
 
-Hard rules baked into this module:
+Phase 1.5 adds the waiver family, ported shape-for-shape from the
+waiver probe (~/workspace/autopilot-probe/espn_waiver_probe.py, proven
+live 2026-12-02 on leagues 2129982245 and 887776065):
 
-- Exactly two WRITE operations exist: ``submit_lineup`` and the verify
-  re-read behind it (plus the payload builder they use). There is no
-  waiver, add/drop, or trade transaction function here, and there never
-  will be (guardrail 1; waivers are a separate Phase 1.5 probe). The one
-  additional read, ``read_free_agent_pool``, is read-only: the plan
-  builder uses it to rank pickup targets for coverage gaps. It builds
-  no transaction and writes nothing.
+- ``submit_free_agent_add``: type FREEAGENT, a single ADD item,
+  bidAmount 0. Executed immediately (HTTP 200, status EXECUTED).
+- ``submit_drop``: a standalone drop is type ROSTER with a single DROP
+  item. A drop-only FREEAGENT transaction is rejected by ESPN with
+  409 TRAN_INVALID_ITEM_TYPE_COUNT (its validator demands exactly one
+  ADD item), so the drop never rides that type.
+- ``submit_waiver_claim``: type WAIVER, items ADD-then-DROP (the DROP
+  item is omitted when the roster has an open slot for the claim),
+  bidAmount null in priority leagues and the bid in FAAB leagues.
+  Placement returns status PENDING with a transaction id.
+- ``cancel_claim``: type WAIVER, executionType CANCEL with
+  relatedTransactionId, NO items key and NO bidAmount key. Returned
+  status CANCELED in the probe.
+
+There is no trade transaction function here, and there never will be
+(guardrail 1). The one additional read family, ``read_free_agent_pool``
+plus the pending-transaction and acquisition-settings parsers, is
+read-only: the plan builder uses the pool to rank pickup targets for
+coverage gaps, and the waiver cascade reads pending claims to detect
+claim outcomes after a processing run.
 - Credentials resolve ONLY for the acting account: the caller passes an
   explicit ``account_id`` and resolution goes through
   ``accounts.get_espn_league_credentials(account_id, ...)`` with the
@@ -437,6 +452,268 @@ def submit_lineup(
         "transaction_id": body.get("id"),
         "payload": payload,
     }
+
+
+# ---------------------------------------------------------------------------
+# Waiver transactions (Phase 1.5): envelopes ported from the proven probe
+# ---------------------------------------------------------------------------
+
+def _envelope(team_id: int, swid: str, scoring_period_id: int,
+              tx_type: str) -> dict:
+    """The transaction envelope every proven shape shares."""
+    return {
+        "isLeagueManager": False,
+        "teamId": int(team_id),
+        "type": tx_type,
+        "memberId": _braced_swid(swid),
+        "scoringPeriodId": int(scoring_period_id),
+        "executionType": "EXECUTE",
+    }
+
+
+def build_add_payload(team_id: int, swid: str, scoring_period_id: int,
+                      add_player_id: int, bid: int = 0) -> dict:
+    """FREEAGENT add of one player (probe-proven shape).
+
+    Exactly one ADD item; bidAmount rides the envelope (0 in the
+    probe's priority league, and the standing value for instant adds:
+    FAAB caps bind claims, not free-agent pickups).
+    """
+    payload = _envelope(team_id, swid, scoring_period_id, "FREEAGENT")
+    payload["items"] = [
+        {"playerId": int(add_player_id), "type": "ADD",
+         "toTeamId": int(team_id)},
+    ]
+    payload["bidAmount"] = int(bid)
+    return payload
+
+
+def build_drop_payload(team_id: int, swid: str, scoring_period_id: int,
+                       drop_player_id: int) -> dict:
+    """Standalone drop of one player: a ROSTER transaction (see the
+    module docstring for why FREEAGENT cannot carry it). Mirrors the
+    proven lineup envelope's key set exactly: no bidAmount."""
+    payload = _envelope(team_id, swid, scoring_period_id, "ROSTER")
+    payload["items"] = [
+        {"playerId": int(drop_player_id), "type": "DROP",
+         "fromTeamId": int(team_id)},
+    ]
+    return payload
+
+
+def build_claim_payload(team_id: int, swid: str, scoring_period_id: int,
+                        add_player_id: int,
+                        drop_player_id: Optional[int] = None,
+                        bid: Optional[int] = None) -> dict:
+    """WAIVER claim (probe-proven shape): ADD item first, then the
+    DROP item when the claim needs one. bidAmount is null in priority
+    leagues and the integer bid in FAAB leagues."""
+    payload = _envelope(team_id, swid, scoring_period_id, "WAIVER")
+    items = [
+        {"playerId": int(add_player_id), "type": "ADD",
+         "toTeamId": int(team_id)},
+    ]
+    if drop_player_id is not None:
+        items.append(
+            {"playerId": int(drop_player_id), "type": "DROP",
+             "fromTeamId": int(team_id)}
+        )
+    payload["items"] = items
+    payload["bidAmount"] = None if bid is None else int(bid)
+    return payload
+
+
+def build_cancel_payload(team_id: int, swid: str, scoring_period_id: int,
+                         transaction_id: str) -> dict:
+    """Cancel a pending claim (probe-proven shape): executionType
+    CANCEL + relatedTransactionId, NO items key, NO bidAmount key."""
+    payload = _envelope(team_id, swid, scoring_period_id, "WAIVER")
+    payload["executionType"] = "CANCEL"
+    payload["relatedTransactionId"] = str(transaction_id)
+    return payload
+
+
+def _submit(account_id, league_id, season, payload: dict,
+            accepted_statuses: Sequence[str], *, transport=None) -> Dict[str, Any]:
+    """POST one transaction. Raises EspnWriteRejected on any refusal
+    (non-2xx, or a status outside ``accepted_statuses``); never retries."""
+    transport, _creds = _transport_for(account_id, league_id, season, transport)
+    http_status, body = transport.post_transaction(
+        int(season), str(league_id), payload)
+    if not (200 <= http_status < 300 and body.get("status") in accepted_statuses):
+        raise EspnWriteRejected(http_status, body)
+    return {
+        "http_status": http_status,
+        "status": body.get("status"),
+        "transaction_id": body.get("id"),
+        "payload": payload,
+    }
+
+
+def submit_free_agent_add(
+    account_id, league_id, season, team_id: int, scoring_period_id: int,
+    add_player_id: int, *, bid: int = 0, transport=None,
+) -> Dict[str, Any]:
+    """POST one FREEAGENT add. Executes immediately; success is
+    status EXECUTED. Raises EspnWriteRejected on any refusal."""
+    transport, creds = _transport_for(account_id, league_id, season, transport)
+    payload = build_add_payload(
+        team_id, creds["swid"], scoring_period_id, add_player_id, bid=bid)
+    return _submit(account_id, league_id, season, payload,
+                   ("EXECUTED",), transport=transport)
+
+
+def submit_drop(
+    account_id, league_id, season, team_id: int, scoring_period_id: int,
+    drop_player_id: int, *, transport=None,
+) -> Dict[str, Any]:
+    """POST one standalone ROSTER drop. Success is status EXECUTED.
+    Raises EspnWriteRejected on any refusal."""
+    transport, creds = _transport_for(account_id, league_id, season, transport)
+    payload = build_drop_payload(
+        team_id, creds["swid"], scoring_period_id, drop_player_id)
+    return _submit(account_id, league_id, season, payload,
+                   ("EXECUTED",), transport=transport)
+
+
+def submit_waiver_claim(
+    account_id, league_id, season, team_id: int, scoring_period_id: int,
+    add_player_id: int, drop_player_id: Optional[int] = None, *,
+    bid: Optional[int] = None, transport=None,
+) -> Dict[str, Any]:
+    """POST one WAIVER claim. Placement success is status PENDING
+    (EXECUTED is also accepted: a league that processes instantly
+    reports the claim already done, and the caller's outcome check
+    reads the roster either way). The returned transaction_id is the
+    pending claim's id. Raises EspnWriteRejected on any refusal."""
+    transport, creds = _transport_for(account_id, league_id, season, transport)
+    payload = build_claim_payload(
+        team_id, creds["swid"], scoring_period_id, add_player_id,
+        drop_player_id, bid=bid)
+    return _submit(account_id, league_id, season, payload,
+                   ("PENDING", "EXECUTED"), transport=transport)
+
+
+def cancel_claim(
+    account_id, league_id, season, team_id: int, scoring_period_id: int,
+    transaction_id: str, *, transport=None,
+) -> Dict[str, Any]:
+    """Cancel one pending claim. Success is status CANCELED. Raises
+    EspnWriteRejected on any refusal; callers verify by re-reading
+    the pending list."""
+    transport, creds = _transport_for(account_id, league_id, season, transport)
+    payload = build_cancel_payload(
+        team_id, creds["swid"], scoring_period_id, transaction_id)
+    return _submit(account_id, league_id, season, payload,
+                   ("CANCELED",), transport=transport)
+
+
+# ---------------------------------------------------------------------------
+# Pending transactions + acquisition settings (read-only parsers)
+# ---------------------------------------------------------------------------
+
+def parse_pending_transactions(payload: dict, team_id: int) -> List[Dict[str, Any]]:
+    """One team's pending transactions from a league payload (the
+    probe's parser): [{id, type, status, adds, drops, bid_amount}].
+    The stored past-tense item forms (ADDED / DROPPED) are accepted
+    alongside ADD / DROP, defensively, exactly as the probe did."""
+    out: List[Dict[str, Any]] = []
+    for tx in (payload or {}).get("pendingTransactions") or []:
+        if not isinstance(tx, dict):
+            continue
+        try:
+            tid = int(tx.get("teamId") or 0)
+        except (TypeError, ValueError):
+            continue
+        if tid != int(team_id):
+            continue
+        adds: List[int] = []
+        drops: List[int] = []
+        for item in tx.get("items") or []:
+            if not isinstance(item, dict):
+                continue
+            itype = str(item.get("type") or "").upper()
+            try:
+                pid = int(item.get("playerId"))
+            except (TypeError, ValueError):
+                continue
+            if itype in ("ADD", "ADDED"):
+                adds.append(pid)
+            elif itype in ("DROP", "DROPPED"):
+                drops.append(pid)
+        out.append({
+            "id": str(tx.get("id") or ""),
+            "type": str(tx.get("type") or ""),
+            "status": str(tx.get("status") or ""),
+            "adds": adds,
+            "drops": drops,
+            "bid_amount": tx.get("bidAmount"),
+        })
+    return out
+
+
+def read_pending_transactions(
+    account_id, league_id, season, team_id: int, *, transport=None,
+) -> List[Dict[str, Any]]:
+    """The acting account's pending transactions, fresh from
+    lm-api-reads (the mPendingTransactions view rides the payload's
+    top-level pendingTransactions list)."""
+    payload, _creds = read_league_payload(
+        account_id, league_id, season,
+        views=("mTeam", "mSettings", "mRoster", "mPendingTransactions"),
+        transport=transport,
+    )
+    return parse_pending_transactions(payload, team_id)
+
+
+def parse_acquisition_settings(payload: dict) -> Dict[str, Any]:
+    """Waiver system facts from settings.acquisitionSettings (the
+    probe's parser, plus waiverProcessHour): {system: "faab" |
+    "priority" | "unknown", budget, minimum_bid, waiver_process_days,
+    waiver_process_hour, acquisition_limit, acquisition_type,
+    waiver_order_reset, raw}. The raw block rides along so callers
+    never invent a field name."""
+    settings = (payload or {}).get("settings") or {}
+    acq = settings.get("acquisitionSettings") or {}
+    info: Dict[str, Any] = {"raw": acq if isinstance(acq, dict) else {}}
+    if not isinstance(acq, dict) or not acq:
+        info["system"] = "unknown"
+        return info
+    using_budget = acq.get("isUsingAcquisitionBudget")
+    if using_budget is True:
+        info["system"] = "faab"
+    elif using_budget is False:
+        info["system"] = "priority"
+    else:
+        info["system"] = "unknown"
+    for key, out_key in (
+        ("acquisitionBudget", "budget"),
+        ("minimumBid", "minimum_bid"),
+        ("waiverProcessDays", "waiver_process_days"),
+        ("waiverProcessHour", "waiver_process_hour"),
+        ("acquisitionLimit", "acquisition_limit"),
+        ("acquisitionType", "acquisition_type"),
+        ("waiverOrderReset", "waiver_order_reset"),
+    ):
+        if acq.get(key) is not None:
+            info[out_key] = acq.get(key)
+    return info
+
+
+def team_faab_state(team: dict) -> Dict[str, Any]:
+    """A team's FAAB spend / acquisitions / waiver rank from its
+    mTeam fields, when present (the probe's parser)."""
+    out: Dict[str, Any] = {}
+    counter = (team or {}).get("transactionCounter") or {}
+    if isinstance(counter, dict):
+        spent = counter.get("acquisitionBudgetSpent")
+        if spent is not None:
+            out["faab_spent"] = spent
+        if counter.get("acquisitions") is not None:
+            out["acquisitions"] = counter.get("acquisitions")
+    if (team or {}).get("waiverRank") is not None:
+        out["waiver_rank"] = team.get("waiverRank")
+    return out
 
 
 #: How many pool entries the coverage-gap target read asks ESPN for,
