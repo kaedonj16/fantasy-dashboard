@@ -35,15 +35,20 @@ and 2.584 for the originally pitched 65/35 blend):
     adjustment corrects the PPG input itself, pool-wide; it is not the
     role-trend z-factor the 2026-11-21 audit stripped from the score,
     and the factor model's weights are unchanged.
-  * ROS Pts = ROS PPG x expected games left. Scheduled games left counts
-    the window weeks where the player's team plays (non-bye) and a
-    projection feed exists, minus the leading zero-run of weeks out for an
-    injured returner (the waiver path's weeks-out read on the projection
-    series). Expected games then weights that count by the player's
-    availability rate: how often he actually suits up (see
-    availability_rate). A total built on scheduled games prices every
-    player as if he plays every week, which systematically overstates
-    fragile players against durable ones.
+  * ROS Pts = ROS PPG x expected games left, and expected games ARE
+    the scheduled games left (Kaedon, 2026-12-01: "players can't play
+    half a game though so assume players will play"). Scheduled games
+    left counts the window weeks where the player's team plays
+    (non-bye) and a projection feed exists, minus the leading zero-run
+    of weeks out for an injured returner (the waiver path's weeks-out
+    read on the projection series). There is NO availability discount:
+    the two-season appearances rate that used to weight this count is
+    gone — it priced a currently healthy player down for a prior
+    season's absence (Bucky Irving at 3.8 of 5 games off his 2025
+    eight-week absence, despite a clean 2026). A player the model
+    prices at all is assumed to play every scheduled game he has left;
+    players done for the year are excluded by the season-out gate
+    below, which is a different mechanism and stays.
   * Two sub-windows ride along on the same weekly numbers: Stretch (window
     start through Week 14) and Playoffs (Weeks 15-17), each with its own
     PPG / total / games and positional rank. Weeks-out and bye handling
@@ -64,8 +69,9 @@ and 2.584 for the originally pitched 65/35 blend):
     whose bye or expected games came up short. The model stamps
     ``ros_score`` and ``ros_pos_rank`` follows it; the Stretch and
     Playoff windows keep the total-points order. There is NO
-    availability floor on the ranking: a returner priced at 2.5 expected
-    games stays ranked, discounted by the games factor alone.
+    availability floor on the ranking: a returner stays ranked on his
+    post-return scheduled games, differentiated by the games factor
+    alone.
 
 Eligibility (the playoff boards' gates): at least 3 games played this
 season AND a real role: the team's #1 at his position (by points per
@@ -164,15 +170,6 @@ QB_W_PROJ = 0.40
 QB_W_FORM = 0.30
 QB_W_SEASON = 0.30
 FORM_WINDOW = 4
-
-# Availability (expected games): the rate is shrunk toward the positional
-# mean with a prior of one full season of team games, so a player needs
-# roughly a season of evidence before his own record moves him far off
-# the positional norm, and clamped to [0.70, 1.00]: nobody is priced as
-# missing more than 30% of his remaining games on availability alone
-# (longer absences already come out through the weeks-out zero-run).
-AVAILABILITY_PRIOR_GAMES = 17.0
-AVAILABILITY_FLOOR = 0.70
 
 PPR_SCORING = {"rec": 1.0}
 
@@ -325,29 +322,6 @@ def qb_ros_ppg(fwd_ppg: float, form_ppg: Optional[float],
     return (w_proj * fwd
             + w_form * float(form_ppg or 0.0)
             + w_season * float(season_ppg or 0.0))
-
-
-def availability_rate(appearances: Optional[int], team_games: Optional[int],
-                      pos_mean_rate: Optional[float]) -> Optional[float]:
-    """Share of his team's games a player actually appears in, shrunk
-    toward the positional mean.
-
-    appearances / team_games, where the caller's team_games counts only
-    the seasons in which the player actually appeared (a week counts as
-    an appearance when the weekly stat feed marks the player active):
-    a rookie is rated on his first season only, never against a prior
-    season of team games he could not have played in. The raw share is
-    shrunk with a prior of AVAILABILITY_PRIOR_GAMES team games at the
-    positional mean rate, then clamped to [AVAILABILITY_FLOOR, 1.00].
-    None when there is no data to rate (the caller then prices
-    scheduled games unweighted).
-    """
-    if not team_games or appearances is None or pos_mean_rate is None:
-        return None
-    prior = AVAILABILITY_PRIOR_GAMES
-    shrunk = (float(appearances) + prior * float(pos_mean_rate)) / (
-        float(team_games) + prior)
-    return max(AVAILABILITY_FLOOR, min(1.0, shrunk))
 
 
 # ── Positional factor model (full window) ───────────────────────────────────
@@ -851,7 +825,6 @@ def compute_player_ros(position: str, *, played_games: int,
                        pass_attempts_per_game: Optional[float] = None,
                        windows: Dict[str, List[Optional[float]]],
                        sched_rank: Optional[int],
-                       availability_rate: Optional[float] = None,
                        played_last4_team_games: Optional[int] = None,
                        role_ratio: Optional[float] = None) -> Optional[dict]:
     """ROS fields for one player, or None when he is not ROS-eligible.
@@ -861,10 +834,10 @@ def compute_player_ros(position: str, *, played_games: int,
     NOT set here: assign_ros_ranks fills them once the whole pool exists.
     A sub-window with no playable week left simply carries no fields.
 
-    ``availability_rate`` (see the module-level helper of the same name)
-    converts each window's scheduled games into expected games; the
-    stamped *_games fields ARE the expected games the totals are built
-    on, so the number the board displays is the number the total uses.
+    Each window's expected games ARE its scheduled games (Kaedon,
+    2026-12-01: assume players will play — no availability discount);
+    the stamped *_games fields are the games the totals are built on,
+    so the number the board displays is the number the total uses.
 
     ``played_last4_team_games`` is the divergence guard's recency
     input (see divergence_guard_cap): how many of his team's last 4
@@ -923,8 +896,7 @@ def compute_player_ros(position: str, *, played_games: int,
             played_last4_team_games=played_last4_team_games)
         if ppg <= 0:
             continue
-        exp_games = stats["games"] * (
-            availability_rate if availability_rate is not None else 1.0)
+        exp_games = float(stats["games"])
         out[f"{prefix}_ppg"] = round(ppg, 2)
         out[f"{prefix}_total"] = round(ppg * exp_games, 1)
         out[f"{prefix}_games"] = (
@@ -1498,7 +1470,9 @@ _ROS_LAST_GOOD: dict = {"key": None, "payload": None}
 # the first read after a deploy rebuilds instead of serving the old
 # logic's numbers. v1: the divergence guard (2026-11-23).
 # v2: the role-trend PPG adjustment (2026-12-01).
-ROS_BUILD_VERSION = 2
+# v3: expected games = scheduled games, the availability discount is
+# out (Kaedon, 2026-12-01).
+ROS_BUILD_VERSION = 3
 
 
 def _ros_disk_cache_path(season: int) -> str:
@@ -1642,8 +1616,7 @@ def _files_signature(season: int, start_week: int) -> tuple:
 
     parts: List[Tuple[str, float]] = []
     stats_dir = os.path.join(CACHE_DIR, "sleeper_stats")
-    stat_prefixes = (f"sleeper_stats_s{season}_w",
-                     f"sleeper_stats_s{season - 1}_w")  # availability window
+    stat_prefixes = (f"sleeper_stats_s{season}_w",)
     try:
         for name in sorted(os.listdir(stats_dir)):
             if name.startswith(stat_prefixes):
@@ -1758,19 +1731,9 @@ def _build_ros_map(season: int, start_week: int, updated: str) -> Optional[dict]
         # Usage + team-points pass over the completed weeks' stat files:
         # touches / targets / pass attempts per game for the role gate,
         # and each team's #1 at a position by points PER PLAYED GAME
-        # (decided after the pass, below). The same pass also collects
-        # the availability inputs over the current AND prior seasons: a
-        # week is an appearance when the feed marks the player active
-        # (gms_active), and a team game week when any of the team's
-        # players was active that week (bye weeks never appear). Prior
-        # season team attribution uses the player's current team: every
-        # team plays the same number of games, so the only error is which
-        # week the bye fell on, and the shrinkage prior absorbs it.
+        # (decided after the pass, below).
         usage: Dict[str, dict] = {}
         team_points: Dict[Tuple[str, str], Dict[str, float]] = {}
-        appearances: Dict[str, int] = {}
-        appearance_seasons: Dict[str, set] = {}
-        team_weeks: Dict[Tuple[int, str], set] = {}
         # Factor-model inputs (full-window order), this season only:
         # per-player played-game logs, team-week opportunity denominators
         # for the role trend, and team-week offensive output.
@@ -1780,10 +1743,8 @@ def _build_ros_map(season: int, start_week: int, updated: str) -> Optional[dict]
         team_week_rushes: Dict[Tuple[str, int], float] = {}
         team_week_rb_room: Dict[Tuple[str, int], float] = {}
         team_week_points: Dict[Tuple[str, int], float] = {}
-        stat_paths: List[str] = []
-        for yr in (season - 1, season):
-            stat_paths += sorted(_glob.glob(os.path.join(
-                CACHE_DIR, "sleeper_stats", f"sleeper_stats_s{yr}_w*.json")))
+        stat_paths: List[str] = sorted(_glob.glob(os.path.join(
+            CACHE_DIR, "sleeper_stats", f"sleeper_stats_s{season}_w*.json")))
         for path in stat_paths:
             try:
                 yr = int(path.rsplit("sleeper_stats_s", 1)[1].split("_w")[0])
@@ -1815,11 +1776,6 @@ def _build_ros_map(season: int, start_week: int, updated: str) -> Optional[dict]
                         or st.get("off_snp") is not None
                 except (TypeError, ValueError):
                     _played = st.get("off_snp") is not None
-                if float(st.get("gms_active") or 0) > 0:
-                    appearances[pid] = appearances.get(pid, 0) + 1
-                    appearance_seasons.setdefault(pid, set()).add(yr)
-                    if team:
-                        team_weeks.setdefault((yr, team), set()).add(week)
                 if yr == season:
                     # Played-game log on the participation rule (gp >= 1
                     # or a snap count present; a played game with no
@@ -1908,37 +1864,6 @@ def _build_ros_map(season: int, start_week: int, updated: str) -> Optional[dict]
             _off_by_team.setdefault(_t, []).append(_pts)
         team_offense_ppg = {t: sum(v) / len(v)
                             for t, v in _off_by_team.items() if v}
-
-        # Availability: each player's team-games denominator counts ONLY
-        # the seasons in which he actually appeared (2026-11-20 audit
-        # D4): the old two-season sum rated a 2026 rookie against ~17
-        # prior-season team games he could never have played in, pinning
-        # Coleman and Love at the 0.70 clamp (Coleman ~72.6 ROS pts
-        # instead of ~92 at a veteran-like rate). A veteran with
-        # appearances in both seasons keeps the two-season denominator.
-        # The positional mean (the shrinkage prior in availability_rate)
-        # is recomputed on the same per-player denominators. The prior
-        # population is the board's own population, players who clear
-        # the same games floor this season: the mean over every indexed
-        # name with a stat row would mostly measure roster churn
-        # (deep-bench players active a few weeks a year) and drag every
-        # regular's rate toward it.
-        def _player_team_games(pid: str, team: str) -> int:
-            return sum(len(team_weeks.get((yr, team)) or ())
-                       for yr in appearance_seasons.get(pid) or ())
-
-        raw_rates: Dict[str, List[float]] = {}
-        for pid, apps in appearances.items():
-            if int((played_inputs.get(pid) or {}).get("played_games") or 0) \
-                    < MIN_GAMES_PLAYED:
-                continue
-            meta = index.get(pid) or {}
-            pos = str(meta.get("pos") or meta.get("position") or "").upper()
-            tg = _player_team_games(pid, str(meta.get("team") or "").upper())
-            if pos in ROS_POSITIONS and tg > 0:
-                raw_rates.setdefault(pos, []).append(apps / tg)
-        pos_mean_rate = {pos: sum(v) / len(v)
-                         for pos, v in raw_rates.items() if v}
 
         # Remaining schedules: team -> {week: opponent} over the window.
         team_opps: Dict[str, Dict[int, str]] = {}
@@ -2116,9 +2041,6 @@ def _build_ros_map(season: int, start_week: int, updated: str) -> Optional[dict]
                     windows["all"]),
                 windows=windows,
                 sched_rank=sched_rank.get((pos, norm_sched_team(team))),
-                availability_rate=availability_rate(
-                    appearances.get(pid), _player_team_games(pid, team),
-                    pos_mean_rate.get(pos)),
                 played_last4_team_games=sum(
                     1 for w in (team_game_weeks.get(team) or [])[-4:]
                     if w in (game_points.get(pid) or {})),
