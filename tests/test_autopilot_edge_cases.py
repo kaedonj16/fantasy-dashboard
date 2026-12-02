@@ -209,7 +209,7 @@ def notify_harness(monkeypatch):
                                         mode="approve"))
     monkeypatch.setattr(
         notify_mod, "_send",
-        lambda *a: sent.append(a) or {"push": True, "email": True})
+        lambda *a, **kw: sent.append(a) or {"push": True, "email": True})
     return sent
 
 
@@ -266,9 +266,9 @@ def test_executed_run_reports_lock_skip_as_informational(harness,
     report = notify_mod.notify_execution(
         ACCOUNT, "espn", LEAGUE, SEASON, out, NOTIFY_PLAN)
     assert report["sent"] is True
-    # _send's post-#3308 signature: (account, platform, league,
-    # season, settings, push_title, push_lines, email_subject,
-    # email_opener, email_lines).
+    # _send's signature: (account, platform, league, season,
+    # settings, push_title, push_lines, email_subject, email_opener,
+    # email_lines), with league_name passed as a keyword.
     (_acct, _plat, _lg, _sn, _settings, _push_title, push_lines,
      subject, _opener, detail_lines) = notify_harness[0]
     assert subject.startswith("Autopilot set your lineup")

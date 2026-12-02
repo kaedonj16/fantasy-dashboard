@@ -437,7 +437,7 @@ class _EmailResult:
 @pytest.fixture
 def sent(monkeypatch):
     """Capture push + email payloads out of autopilot_notify."""
-    captured = {"push": [], "email": []}
+    captured = {"push": [], "email": [], "inbox": []}
     monkeypatch.setattr(
         notify.store, "get_settings",
         lambda *a: {"notify_push": True, "notify_email": True})
@@ -455,6 +455,13 @@ def sent(monkeypatch):
     monkeypatch.setattr(
         "dashboard_services.accounts.get_saved_league_name",
         lambda account_id, platform, league_id: "Josh Allen's Twitter")
+    monkeypatch.setattr(
+        "utils.push_notifications.record_user_notification",
+        lambda account_key, notif_type, title, body, url="/",
+        league_id="", league_name="": captured["inbox"].append(
+            {"account_key": account_key, "notif_type": notif_type,
+             "title": title, "body": body, "url": url,
+             "league_id": league_id, "league_name": league_name}) or True)
     return captured
 
 
@@ -477,6 +484,20 @@ def test_missed_run_notification_copy(sent):
         in mail["text"]
 
 
+def test_missed_run_records_one_inbox_entry(sent):
+    notify.notify_missed_run(
+        ACCOUNT, "espn", LEAGUE, SEASON, "Sunday 11:30 AM ET", week=12)
+    assert len(sent["inbox"]) == 1
+    entry = sent["inbox"][0]
+    assert entry["account_key"] == str(ACCOUNT)
+    assert entry["notif_type"] == "autopilot"
+    assert entry["title"] == "Autopilot · Josh Allen's Twitter"
+    assert entry["body"] == sent["push"][0]["body"]
+    assert entry["url"] == f"/espn/{SEASON}/{LEAGUE}/autopilot"
+    assert entry["league_id"] == LEAGUE
+    assert entry["league_name"] == "Josh Allen's Twitter"
+
+
 def test_missed_run_notification_respects_channel_prefs(sent, monkeypatch):
     monkeypatch.setattr(
         notify.store, "get_settings",
@@ -485,3 +506,16 @@ def test_missed_run_notification_respects_channel_prefs(sent, monkeypatch):
         ACCOUNT, "espn", LEAGUE, SEASON, "Sunday 11:30 AM ET", week=12)
     assert report["sent"] and report["push"] is False and report["email"]
     assert sent["push"] == []
+    # Email still on means the event dispatched, so the bell records it.
+    assert len(sent["inbox"]) == 1
+
+
+def test_missed_run_no_inbox_entry_when_both_channels_off(sent, monkeypatch):
+    monkeypatch.setattr(
+        notify.store, "get_settings",
+        lambda *a: {"notify_push": False, "notify_email": False})
+    report = notify.notify_missed_run(
+        ACCOUNT, "espn", LEAGUE, SEASON, "Sunday 11:30 AM ET", week=12)
+    assert report["sent"]
+    assert sent["push"] == [] and sent["email"] == []
+    assert sent["inbox"] == []

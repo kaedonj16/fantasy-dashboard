@@ -10,6 +10,12 @@ leave it out.
 CHANGELOG = [
     {
         "date": "2026-12-02",
+        "tag": "update",
+        "text": "Autopilot activity now shows in your notifications bell: lineups it sets, moves waiting for your approval, and runs that need your attention each appear there with the league named.",
+        "link": "/portfolio"
+    },
+    {
+        "date": "2026-12-02",
         "tag": "new",
         "text": "Season and Weekly Wrapped get a bold new look with a League or Personal deck for every team in the league.",
         "link": "/history"
