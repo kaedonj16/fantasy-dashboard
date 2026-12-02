@@ -277,6 +277,19 @@ def _run_schedule_background():
         logger.info("[cron/autopilot] %s", summary)
     except Exception:
         logger.warning("[cron/autopilot] run failed", exc_info=True)
+    try:
+        # Missed-run watchdog: after the pass, check that every Auto
+        # league's closed windows actually produced a run, and alert
+        # the owner once per missed window. Runs on this same firing
+        # (no extra cron service); the watchdog fails quiet when the
+        # slate is unavailable and never raises.
+        from dashboard_services.autopilot_watchdog import run_watchdog
+
+        watchdog_summary = run_watchdog()
+        if watchdog_summary.get("missed"):
+            logger.info("[cron/autopilot] watchdog %s", watchdog_summary)
+    except Exception:
+        logger.warning("[cron/autopilot] watchdog failed", exc_info=True)
     finally:
         _run_lock.release()
 
@@ -289,6 +302,9 @@ def api_cron_autopilot():
     The pass due-gates against the week's real slate in
     autopilot_schedule: leagues run only inside a due window that has
     not been served yet, so the extra candidate firings are no-ops.
+    After the pass, the missed-run watchdog (autopilot_watchdog)
+    checks the windows that just closed and alerts the owner once
+    for any Auto league that never ran.
 
     Answers 202 immediately and runs on a background thread, with the
     same non-blocking overlap guard as /api/cron/notifications, so a
