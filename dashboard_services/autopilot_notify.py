@@ -13,7 +13,11 @@ Channels are gated by the league's stored per-league preferences
 (autopilot_store settings notify_push / notify_email; both default on,
 Kaedon's 2026-11-24 decision). Push goes through the existing account
 broadcast in utils.push_notifications; email through utils.email to the
-account's own address.
+account's own address. Every dispatched event also lands once in the
+account's notifications bell inbox (record_user_notification, type
+"autopilot", league named), so a user with no push subscription still
+has an in-app trace; when both channels are off in settings, no inbox
+entry is recorded either.
 
 Every message names its league (the stored user_leagues display name):
 an account can run Autopilot on several leagues, and a notification
@@ -152,13 +156,16 @@ def _account_email(account_id) -> Optional[str]:
 
 def _send(account_id, platform, league_id, season, settings,
           push_title, push_lines, email_subject, email_opener,
-          email_lines) -> Dict[str, Any]:
+          email_lines, league_name="") -> Dict[str, Any]:
     """Dispatch one notification over the enabled channels. Never raises.
 
     Push and email carry different frames (see module docstring): the
     push gets its own title and lead line; the email gets its own
     subject and an opening sentence, then the shared detail lines and
-    the standing Autopilot-page call to action.
+    the standing Autopilot-page call to action. When at least one
+    channel is enabled in settings the event is also recorded once in
+    the account's bell inbox, mirroring the push frame; when both are
+    off, nothing is recorded.
     """
     report = {"push": False, "email": False}
     url = _page_url(platform, season, league_id)
@@ -203,6 +210,17 @@ def _send(account_id, platform, league_id, season, settings,
                 report["email"] = bool(getattr(result, "ok", False))
         except Exception:
             logger.warning("autopilot email failed", exc_info=True)
+    if settings.get("notify_push", True) or settings.get("notify_email", True):
+        try:
+            from utils.push_notifications import record_user_notification
+
+            record_user_notification(
+                str(account_id), "autopilot", push_title,
+                "\n".join(push_lines), url,
+                league_id=str(league_id), league_name=league_name,
+            )
+        except Exception:
+            logger.warning("autopilot inbox record failed", exc_info=True)
     return report
 
 
@@ -328,6 +346,7 @@ def notify_execution(account_id, platform, league_id, season,
         report = _send(
             account_id, platform, league_id, season, settings,
             _push_title(league_name), push_lines, subject, opener, lines,
+            league_name=league_name,
         )
         report["sent"] = True
         return report
@@ -370,6 +389,7 @@ def notify_plan_waiting(account_id, platform, league_id, season,
         report = _send(
             account_id, platform, league_id, season, settings,
             _push_title(league_name), [lead] + lines, subject, opener, lines,
+            league_name=league_name,
         )
         report["sent"] = True
         return report
@@ -413,6 +433,7 @@ def notify_missed_run(account_id, platform, league_id, season,
         report = _send(
             account_id, platform, league_id, season, settings,
             _push_title(league_name), [lead] + lines, subject, opener, lines,
+            league_name=league_name,
         )
         report["sent"] = True
         return report

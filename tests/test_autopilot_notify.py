@@ -45,7 +45,7 @@ class _EmailResult:
 @pytest.fixture
 def sent(monkeypatch):
     """Capture push + email payloads; fake settings, email, and names."""
-    captured = {"push": [], "email": []}
+    captured = {"push": [], "email": [], "inbox": []}
     monkeypatch.setattr(
         notify.store, "get_settings",
         lambda *a: {"notify_push": True, "notify_email": True})
@@ -62,6 +62,13 @@ def sent(monkeypatch):
     monkeypatch.setattr(
         "dashboard_services.accounts.get_saved_league_name",
         lambda account_id, platform, league_id: NAMES.get(str(league_id), ""))
+    monkeypatch.setattr(
+        "utils.push_notifications.record_user_notification",
+        lambda account_key, notif_type, title, body, url="/",
+        league_id="", league_name="": captured["inbox"].append(
+            {"account_key": account_key, "notif_type": notif_type,
+             "title": title, "body": body, "url": url,
+             "league_id": league_id, "league_name": league_name}) or True)
     return captured
 
 
@@ -147,6 +154,109 @@ def test_name_lookup_failure_never_blocks_the_notification(sent, monkeypatch):
         ACCOUNT, "espn", LEAGUE, SEASON, EXECUTED, PLAN)
     assert report["sent"] and report["push"] and report["email"]
     assert sent["push"][0]["title"] == "Autopilot"
+
+
+def _assert_one_inbox_entry(sent, league=LEAGUE):
+    assert len(sent["inbox"]) == 1
+    entry = sent["inbox"][0]
+    assert entry["account_key"] == str(ACCOUNT)
+    assert entry["notif_type"] == "autopilot"
+    assert entry["title"] == f"Autopilot · {NAMES[league]}"
+    # The inbox body mirrors the push body exactly.
+    assert entry["body"] == sent["push"][0]["body"]
+    assert entry["url"] == f"/espn/{SEASON}/{league}/autopilot"
+    assert entry["league_id"] == league
+    assert entry["league_name"] == NAMES[league]
+    return entry
+
+
+def test_execution_records_one_inbox_entry(sent):
+    notify.notify_execution(ACCOUNT, "espn", LEAGUE, SEASON, EXECUTED, PLAN)
+    entry = _assert_one_inbox_entry(sent)
+    assert "Start Player rb3 over Player rb1" in entry["body"]
+
+
+def test_execution_records_inbox_for_the_other_league(sent):
+    notify.notify_execution(
+        ACCOUNT, "espn", OTHER_LEAGUE, SEASON, EXECUTED, PLAN)
+    _assert_one_inbox_entry(sent, league=OTHER_LEAGUE)
+
+
+def test_failure_records_one_inbox_entry(sent):
+    failed = {
+        "status": "partial",
+        "groups": [{"index": 0, "outcome": "failed", "detail": "ESPN said no."}],
+    }
+    notify.notify_execution(ACCOUNT, "espn", LEAGUE, SEASON, failed, PLAN)
+    entry = _assert_one_inbox_entry(sent)
+    assert entry["body"].splitlines()[0] == "A move needs your attention."
+
+
+def test_plan_waiting_records_one_inbox_entry(sent):
+    notify.notify_plan_waiting(ACCOUNT, "espn", LEAGUE, SEASON, PLAN)
+    entry = _assert_one_inbox_entry(sent)
+    assert entry["body"].splitlines()[0] == (
+        "1 lineup move is ready for your approval.")
+
+
+def test_coverage_gap_run_records_one_inbox_entry(sent):
+    plan = {
+        "mode": "auto",
+        "scoring_period": 13,
+        "swaps": [],
+        "coverage_gaps": [{
+            "slot": "WR", "reason": "bye", "starter_name": "Player wr1",
+            "targets": [{"name": "Player fa1", "score": 12.3}],
+        }],
+    }
+    result = {"status": "executed", "groups": []}
+    report = notify.notify_execution(
+        ACCOUNT, "espn", LEAGUE, SEASON, result, plan)
+    assert report["sent"]
+    entry = _assert_one_inbox_entry(sent)
+    assert "Coverage gap at WR: Player wr1 is on bye" in entry["body"]
+    assert "Top pickup targets: Player fa1 (12.3)." in entry["body"]
+
+
+def test_no_inbox_entry_when_both_channels_off(sent, monkeypatch):
+    monkeypatch.setattr(
+        notify.store, "get_settings",
+        lambda *a: {"notify_push": False, "notify_email": False})
+    report = notify.notify_execution(
+        ACCOUNT, "espn", LEAGUE, SEASON, EXECUTED, PLAN)
+    assert report == {"push": False, "email": False, "sent": True}
+    assert sent["push"] == [] and sent["email"] == []
+    assert sent["inbox"] == []
+
+
+def test_inbox_entry_recorded_when_only_one_channel_on(sent, monkeypatch):
+    monkeypatch.setattr(
+        notify.store, "get_settings",
+        lambda *a: {"notify_push": False, "notify_email": True})
+    notify.notify_execution(ACCOUNT, "espn", LEAGUE, SEASON, EXECUTED, PLAN)
+    assert sent["push"] == [] and len(sent["email"]) == 1
+    assert len(sent["inbox"]) == 1
+    assert sent["inbox"][0]["league_name"] == NAMES[LEAGUE]
+
+
+def test_silent_run_records_no_inbox_entry(sent):
+    report = notify.notify_execution(
+        ACCOUNT, "espn", LEAGUE, SEASON,
+        {"status": "executed", "groups": []}, PLAN)
+    assert report["sent"] is False
+    assert sent["push"] == [] and sent["email"] == []
+    assert sent["inbox"] == []
+
+
+def test_inbox_record_failure_never_breaks_the_send(sent, monkeypatch):
+    def _boom(*a, **kw):
+        raise RuntimeError("history down")
+
+    monkeypatch.setattr(
+        "utils.push_notifications.record_user_notification", _boom)
+    report = notify.notify_execution(
+        ACCOUNT, "espn", LEAGUE, SEASON, EXECUTED, PLAN)
+    assert report["sent"] and report["push"] and report["email"]
 
 
 def test_channel_failures_stay_isolated(sent, monkeypatch):
