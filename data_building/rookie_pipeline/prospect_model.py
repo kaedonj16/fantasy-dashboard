@@ -146,6 +146,24 @@ Model version: 3.15 (see MODEL_VERSION)
         talent grade while board snapshots collect; the blend reversing
         3.7's capital-free rule waits on a refit against real boards.
 
+  v3.19: RB pedigree dose. The RB recruiting leg moves from its F12
+        fitted 0.0332 to 0.0600, every other RB leg scaled by
+        (1-0.06)/(1-0.0332) so the RB table still sums to 1.0; QB/WR/TE
+        tables are untouched. Chosen from the dose ladder measured on
+        the recruiting-carrying gate frame (gate_rows_v6: 401 of 564 RB
+        profiles carry a priced recruiting leg; the standard gate frame
+        carries no recruiting data, so the dose is inert there) at the
+        shipped 3.18 code: dose 0.06 is the highest-Pearson dose whose
+        Spearman stays within 0.005 of the shipped dose's and whose
+        Poor>=70 does not worsen (RB P .4793 -> .4831, S .4888 -> .4857,
+        Poor 8.6 -> 6.9). Higher doses keep gaining Pearson but bleed
+        Spearman past the band from 0.08 on. Kaedon delegated the dial
+        2026-12-02 ("you do what correlates best") after the December
+        program measured the curve report-only; the ladder was
+        re-measured on the live 3.18 model because the December sweep
+        ran on the 3.11-era lab worktree. Full ladder:
+        ~/workspace/prospect-runs/pedigree319_ladder.json.
+
 Component weights (F12 fitted set; exact per-position values and
 provenance above POSITION_WEIGHTS):
     production_score             ~19-24%  college production volume
@@ -155,7 +173,8 @@ provenance above POSITION_WEIGHTS):
     athleticism_score            ~8-15%   combine / speed score / RAS
     utilization_score            ~5-14%   opportunity share
     competition_score            ~4-10%   conference + opponent quality (+SP+ SOS)
-    recruiting_score             ~3.2-3.5% 247 Composite pedigree (stars/rating)
+    recruiting_score             ~3.2-3.5% 247 Composite pedigree (stars/rating);
+                                          RB 6.0% since v3.19 (see above)
     environment_adjustment       ~0-4%    team scheme / usage context
     experience_score (QB only)   ~4.4%    college starting experience
     durability_score             ~0-0.6%  games missed, injury history
@@ -181,7 +200,7 @@ from typing import Any, Dict, List, Optional
 
 
 # Grading-model version. Bump on ANY change to scoring logic or weights.
-MODEL_VERSION = "3.18"
+MODEL_VERSION = "3.19"
 
 
 def active_season_year_for_run(today=None) -> Optional[int]:
@@ -4816,16 +4835,16 @@ POSITION_WEIGHTS = {
         "recruiting": 0.0332,
     },
     "RB": {
-        "production": 0.2305,
-        "utilization": 0.1367,
-        "efficiency": 0.1433,
-        "age": 0.1587,
-        "breakout": 0.146,
-        "athleticism": 0.0936,
-        "competition": 0.0472,
-        "environment": 0.0044,
-        "durability": 0.0063,
-        "recruiting": 0.0332,
+        "production": 0.2241,
+        "utilization": 0.1329,
+        "efficiency": 0.1393,
+        "age": 0.1543,
+        "breakout": 0.142,
+        "athleticism": 0.091,
+        "competition": 0.0459,
+        "environment": 0.0043,
+        "durability": 0.0061,
+        "recruiting": 0.06,
     },
     "WR": {
         "production": 0.2382,

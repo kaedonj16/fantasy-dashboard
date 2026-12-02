@@ -48,7 +48,7 @@ from test_prospect_v32 import SMITH
 class TestVersion:
     def test_model_version_is_314(self):
         # 3.14 re-pin (was test_model_version_is_313).
-        assert pm.MODEL_VERSION == "3.18"
+        assert pm.MODEL_VERSION == "3.19"
 
     def test_rb2b_cfgs(self):
         assert pm.PROD_EVIDENCE_CFG["release_min_price"] == 0.0
@@ -199,7 +199,7 @@ class TestAthleticismReanchorAndFill:
                                    pm.POSITION_WEIGHTS["RB"])
         ath = [t for t in out if t[0] == "athleticism"]
         assert len(ath) == 1
-        assert ath[0][1] == pytest.approx(0.0936)
+        assert ath[0][1] == pytest.approx(0.091)  # RB table weight (3.19 rescale)
         assert ath[0][2] == pytest.approx(pm.RB_ATH_FILL_P40)
 
     def test_tested_athleticism_gets_no_fill(self):

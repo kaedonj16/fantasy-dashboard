@@ -109,7 +109,7 @@ def _prospect(name, pos, school, seasons):
 
 class TestVersion:
     def test_model_version_is_314(self):
-        assert pm.MODEL_VERSION == "3.18"
+        assert pm.MODEL_VERSION == "3.19"
 
     def test_f1e_cfg_arms_te_only(self):
         assert pm.PROD_EVIDENCE_CFG[

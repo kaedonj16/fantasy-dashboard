@@ -173,7 +173,7 @@ def _score(prospect, dc, **kw):
 
 class TestVersion:
     def test_model_version_is_current(self):
-        assert pm.MODEL_VERSION == "3.18"
+        assert pm.MODEL_VERSION == "3.19"
 
 
 class TestCapitalInvariance:
@@ -221,7 +221,7 @@ class TestPayloadContract:
         assert r["projected_draft_capital_score"] is None
         assert r["capital_delta"] is None
         assert r["talent_score"] == r["prospect_score"]
-        assert r["model_version"] == "3.18"
+        assert r["model_version"] == "3.19"
 
     def test_capital_derived_payload_diagnostics_are_zero(self):
         # late_round_upside's only input was the projected round and
@@ -336,17 +336,21 @@ class TestPanelGrades:
 # The F12 fitted set, exactly as validated by the weights gate
 # (~/workspace/prospect-runs/gate_v37_weights.log; the artifact the
 # gate consumed is ~/workspace/prospect-runs/fitted_weights.json).
+# RB DIVERGES from F12 since model 3.19: the pedigree dose moved the
+# RB recruiting leg to 0.06 with the other RB legs rescaled by
+# (1-0.06)/(1-0.0332) (see test_prospect_v319.py); the RB entry below
+# is the shipped 3.19 set, not the F12 original.
 FITTED_WEIGHTS = {
     "QB": {"production": 0.1869, "utilization": 0.0537,
            "efficiency": 0.1891, "age": 0.2012, "breakout": 0.0705,
            "athleticism": 0.1473, "competition": 0.0613,
            "environment": 0.0126, "durability": 0.0,
            "experience": 0.0442, "recruiting": 0.0332},
-    "RB": {"production": 0.2305, "utilization": 0.1367,
-           "efficiency": 0.1433, "age": 0.1587, "breakout": 0.146,
-           "athleticism": 0.0936, "competition": 0.0472,
-           "environment": 0.0044, "durability": 0.0063,
-           "recruiting": 0.0332},
+    "RB": {"production": 0.2241, "utilization": 0.1329,
+           "efficiency": 0.1393, "age": 0.1543, "breakout": 0.142,
+           "athleticism": 0.091, "competition": 0.0459,
+           "environment": 0.0043, "durability": 0.0061,
+           "recruiting": 0.06},
     "WR": {"production": 0.2382, "utilization": 0.1094,
            "efficiency": 0.1162, "age": 0.1415, "breakout": 0.1369,
            "athleticism": 0.0802, "competition": 0.1037,

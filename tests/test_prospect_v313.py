@@ -59,7 +59,7 @@ from data_building.rookie_pipeline import prospect_model as pm
 
 class TestVersionAndConstants:
     def test_model_version_is_314(self):
-        assert pm.MODEL_VERSION == "3.18"
+        assert pm.MODEL_VERSION == "3.19"
 
     def test_pools_are_the_pinned_frozen_frame(self):
         assert len(pm.RB_AGE_POOL) == 481
