@@ -150,11 +150,12 @@ class TestRenderers:
         assert "RenderDerived" not in page
         assert "RcDerived" not in page
         # The merge lives in the Metric Breakdown renderer and its
-        # row builder carries the entry detail.
+        # row builder carries the entry's fraction (the compact
+        # one-line rows replaced the stacked detail line).
         region = page[page.index("function rkRcMetricRow"):
                       page.index("function rkRcRenderNotes")]
         assert "derived_metrics" in region
-        assert "rc-d-detail" in region
+        assert "rc-m-frac" in region
         assert "rkRcRenderMetrics(r, d);" in page
         # The RB rushing reads group with Efficiency by name.
         assert "'Carries of 12+ yards'" in page
@@ -168,11 +169,14 @@ class TestRenderers:
         region = app[app.index("function rcfRcMetricRow"):
                      app.index("function rcfRcRenderNotes")]
         assert "derived_metrics" in region
-        assert "rc-d-detail" in region
+        assert "rc-m-frac" in region
         assert "rcfRcRenderMetrics(r, d);" in app
         assert "'Carries of 12+ yards'" in app
         assert "'Stuff rate vs. teammates'" in app
 
-    def test_detail_style_lives_in_dashboard_css(self):
+    def test_fraction_style_lives_in_dashboard_css(self):
         css = _read("static/dashboard.css")
-        assert ".rc-metric-row .rc-d-detail" in css
+        assert ".rc-m-frac" in css
+        # The stacked per-row detail line is gone with the compact
+        # one-line rows.
+        assert ".rc-d-detail" not in css

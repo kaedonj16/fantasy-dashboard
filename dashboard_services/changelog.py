@@ -17,6 +17,12 @@ CHANGELOG = [
     {
         "date": "2026-12-02",
         "tag": "update",
+        "text": "Prospect target maps now match the Roles tab: a heat map over the field with target share by zone, touchdown and big-play markers, and the summary strip. The Metric Breakdown is one compact line per metric on phones, and the target map sits above it.",
+        "link": "/prospects"
+    },
+    {
+        "date": "2026-12-02",
+        "tag": "update",
         "text": "Autopilot activity now shows in your notifications bell: lineups it sets, moves waiting for your approval, and runs that need your attention each appear there with the league named.",
         "link": "/portfolio"
     },

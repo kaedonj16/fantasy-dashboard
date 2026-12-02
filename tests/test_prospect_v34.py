@@ -657,9 +657,11 @@ class TestStorageAndDisplay:
         # rows only (raw value present, component rows excluded);
         # athleticism is never an advanced row, so a missing or
         # redistributed athleticism score can never surface there. A
-        # row whose pool cannot support a percentile shows the empty
-        # bar, never a fabricated number.
+        # row whose pool cannot support a percentile renders no bar
+        # at all (compact rows, 2026-12-02), never a fabricated
+        # number and never an empty placeholder track.
         from dashboard_services.pages.rookies_page import build_prospects_body
         body = build_prospects_body()
         assert "a.raw != null && !a.component" in body
-        assert "rc-mbar empty" in body
+        assert "rc-mbar empty" not in body
+        assert "rc-row-nopct" in body
