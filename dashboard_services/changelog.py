@@ -10,6 +10,12 @@ leave it out.
 CHANGELOG = [
     {
         "date": "2026-12-02",
+        "tag": "feature",
+        "text": "Autopilot now works the waiver wire: turn on Waivers in a league's Autopilot guardrails and it files claims on Tuesday nights for bye and injury coverage gaps, then cascades to the next ranked target each evening until the spot is filled.",
+        "link": "/portfolio"
+    },
+    {
+        "date": "2026-12-02",
         "tag": "update",
         "text": "Autopilot activity now shows in your notifications bell: lineups it sets, moves waiting for your approval, and runs that need your attention each appear there with the league named.",
         "link": "/portfolio"

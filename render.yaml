@@ -429,6 +429,38 @@ services:
         sync: false
 
   - type: cron
+    name: autopilot-cascade
+    runtime: python
+    # Autopilot waiver cascade (Phase 1.5), daily evening pass: the
+    # cascade seeds coverage-gap claims on Tuesday nights and checks
+    # claim outcomes / places the next target on the following
+    # evenings. 00:00 UTC is 19:00 EST / 20:00 EDT, inside the
+    # cascade's evening gate in every regime; the endpoint's other
+    # passes (lineup windows, watchdog) due-gate as usual, so this
+    # firing is a cheap no-op for them. The existing slate/weekend
+    # services already land in the Tue-Sat evenings, so until this
+    # service is deployed the cascade still runs most evenings; the
+    # Sunday and Monday evening passes are what it adds. Same
+    # manual-deploy note as autopilot-thu (cron auto-deploy OFF
+    # under the cost cut): THIS SERVICE MUST BE DEPLOYED MANUALLY IN
+    # RENDER before it runs.
+    schedule: 0 0 * * *
+    plan: starter
+    buildCommand: python -c "print('autopilot - no Python deps')"
+    startCommand: python scripts/trigger_autopilot.py
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: TZ
+        value: America/New_York
+      - key: PYTHON_ENV
+        value: production
+      - key: APP_URL
+        sync: false
+      - key: CRON_SECRET
+        sync: false
+
+  - type: cron
     name: injury-flip-check
     runtime: python
     # Every 15 min so a starter/bench player flipping to Out/Doubtful/IR close

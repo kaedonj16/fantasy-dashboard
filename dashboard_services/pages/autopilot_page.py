@@ -250,9 +250,9 @@ def _gap_rows(gaps: List[dict]) -> str:
     """Coverage-gap blocks: informational, never Accept-able.
 
     Each gap names its ranked pickup targets (best first) for the
-    Phase 1.5 waiver cascade. There is deliberately no Accept button:
-    Autopilot cannot execute a pickup yet, so the row informs and
-    points at the targets instead of offering a move it cannot run.
+    waiver cascade. The gap row itself carries no Accept button: the
+    executable surface is the cascade row below it (seeded Tuesday
+    nights when waivers are on), which walks this same target list.
     """
     rows = ""
     for gap in gaps or []:
@@ -295,6 +295,117 @@ def _gap_rows(gaps: List[dict]) -> str:
             {targets_html}
           </div>
         </div>
+      </div>"""
+    return rows
+
+
+_CASCADE_STATUS = {
+    "awaiting_processing": ("Claim placed", "ap-st-queue"),
+    "filled": ("Filled", "ap-st-ok"),
+    "exhausted": ("Out of targets", "ap-st-skip"),
+    "stopped": ("Stopped", "ap-st-fail"),
+}
+
+
+def _cascade_rows(cascades: List[dict], mode: str, period) -> str:
+    """Waiver cascade rows for the current week: one per coverage gap.
+
+    Distinct from lineup rows and gap rows: the title names the
+    pickup, the why line carries the target's availability and the
+    cascade's position in its list, and the actions follow the mode:
+    Accept / Skip in Approve while a step is proposed, a Cancel claim
+    action while a claim is placed, and status only in Auto.
+    """
+    rows = ""
+    for cascade in cascades or []:
+        if period and cascade.get("scoring_period") \
+                and int(cascade["scoring_period"]) != int(period):
+            continue
+        targets = cascade.get("targets") or []
+        index = int(cascade.get("current_index") or 0)
+        status = str(cascade.get("status") or "")
+        slot = html.escape(str(cascade.get("gap_slot") or "a slot"))
+        target = targets[index] if index < len(targets) else {}
+        tname = html.escape(str(target.get("name") or "A player"))
+        tpos = html.escape(str(target.get("pos") or ""))
+        position = f" ({tpos})" if tpos else ""
+        cascade_id = int(cascade.get("id") or 0)
+        actions = ""
+        chip = ""
+        if status == "proposed":
+            if target.get("availability") == "free_agent":
+                avail = "Free agent: added right away when the step runs."
+            else:
+                avail = "On waivers: the claim goes in when the step runs."
+                clear = target.get("waiver_clear")
+                if clear:
+                    avail += f" Clears {html.escape(str(clear))}."
+            why = (
+                f"Cascade target {index + 1} of {len(targets)} for the "
+                f"{slot} gap. {avail} If a roster spot is needed, "
+                "Autopilot drops your lowest-value bench player "
+                "(protected players are never dropped)."
+            )
+            title = f"Add {tname}{position} for the {slot} gap"
+            if mode == "approve":
+                actions = f"""
+        <div class="ap-move-actions">
+          <span class="ap-spacer"></span>
+          <span class="ap-status ap-st-ok" data-ap-outcome hidden></span>
+          <button class="ap-btn" type="button" data-ap-cascade-accept="{cascade_id}">Accept</button>
+          <button class="ap-dismiss" type="button" data-ap-cascade-skip="{cascade_id}" aria-label="Skip this target">&times;</button>
+        </div>"""
+            else:
+                chip = '<span class="ap-status ap-st-queue">Queued</span>'
+        elif status == "awaiting_processing":
+            placed = next(
+                (t for t in targets
+                 if int(t.get("player_id") or 0)
+                 == int(cascade.get("claim_target_id") or 0)),
+                target)
+            pname = html.escape(str(placed.get("name") or "A player"))
+            title = f"Claim in for {pname} for the {slot} gap"
+            why = (
+                "The claim processes at the league's next waiver run. "
+                "If it does not go through, the cascade moves to the "
+                "next target the following evening."
+            )
+            chip = '<span class="ap-status ap-st-queue">Claim placed</span>'
+            actions = f"""
+        <div class="ap-move-actions">
+          <span class="ap-spacer"></span>
+          <button class="ap-btn ap-btn-ghost" type="button" data-ap-cascade-cancel="{cascade_id}">Cancel claim</button>
+        </div>"""
+        elif status == "filled":
+            title = f"{slot} gap filled"
+            why = "The pickup is on your roster, verified by re-read."
+            label, cls = _CASCADE_STATUS["filled"]
+            chip = f'<span class="ap-status {cls}">{label}</span>'
+        elif status == "exhausted":
+            title = f"No targets left for the {slot} gap"
+            why = ("The cascade worked its whole ranked list and the "
+                   "spot is still open.")
+            label, cls = _CASCADE_STATUS["exhausted"]
+            chip = f'<span class="ap-status {cls}">{label}</span>'
+        elif status == "stopped":
+            title = f"Cascade stopped for the {slot} gap"
+            reason = cascade.get("stop_reason") or ""
+            why = html.escape(str(reason)) if reason else \
+                "A guardrail or a rejection stopped this cascade."
+            label, cls = _CASCADE_STATUS["stopped"]
+            chip = f'<span class="ap-status {cls}">{label}</span>'
+        else:
+            continue
+        rows += f"""
+      <div class="ap-move" data-ap-cascade="{cascade_id}">
+        <div class="ap-move-top">
+          <span class="ap-tag">Waivers</span>
+          <div class="ap-move-main">
+            <div class="ap-move-title">{title}</div>
+            <div class="ap-move-why">{why}</div>
+          </div>
+          {chip}
+        </div>{actions}
       </div>"""
     return rows
 
@@ -621,6 +732,40 @@ _JS = """
       flash('Move dismissed. It stays unexecuted; running the rest logs it as skipped.');
       return;
     }
+    var cascadeAccept=t.closest('[data-ap-cascade-accept]');
+    if(cascadeAccept){
+      var cidA=cascadeAccept.getAttribute('data-ap-cascade-accept');
+      setBusy(cascadeAccept,true,'Placing');
+      post(base+'/cascade/'+cidA+'/accept',{}).then(function(res){
+        setBusy(cascadeAccept,false);
+        if(!res.ok){flash((res.data&&res.data.error)||'The claim could not be placed.'); return;}
+        flash('Cascade step placed.');
+        softRefresh();
+      }).catch(function(){setBusy(cascadeAccept,false); flash('The claim could not be placed.');});
+      return;
+    }
+    var cascadeSkip=t.closest('[data-ap-cascade-skip]');
+    if(cascadeSkip){
+      var cidS=cascadeSkip.getAttribute('data-ap-cascade-skip');
+      post(base+'/cascade/'+cidS+'/skip',{}).then(function(res){
+        if(!res.ok){flash('Could not skip that target.'); return;}
+        flash('Target skipped. The next one is proposed.');
+        softRefresh();
+      }).catch(function(){flash('Could not skip that target.');});
+      return;
+    }
+    var cascadeCancel=t.closest('[data-ap-cascade-cancel]');
+    if(cascadeCancel){
+      var cidC=cascadeCancel.getAttribute('data-ap-cascade-cancel');
+      setBusy(cascadeCancel,true,'Cancelling');
+      post(base+'/cascade/'+cidC+'/cancel-claim',{}).then(function(res){
+        setBusy(cascadeCancel,false);
+        if(!res.ok){flash((res.data&&res.data.error)||'The claim could not be cancelled.'); return;}
+        flash('Claim cancelled.');
+        softRefresh();
+      }).catch(function(){setBusy(cascadeCancel,false); flash('The claim could not be cancelled.');});
+      return;
+    }
     if(t.closest('#apAcceptAll')){
       var queue=document.getElementById('apQueue'); if(!queue){return;}
       var rows=$all('.ap-move',queue).filter(function(r){return !r.hidden;});
@@ -656,6 +801,15 @@ _JS = """
       post(base+'/settings',body).then(function(res){
         if(!res.ok){t.checked=!t.checked; flash('Could not save that setting.');}
       }).catch(function(){t.checked=!t.checked;});
+    }
+    if(t.hasAttribute&&t.hasAttribute('data-ap-cap')){
+      var capKey=t.getAttribute('data-ap-cap'), capBody={};
+      var raw=(t.value||'').trim();
+      capBody[capKey]=(raw==='')?null:parseInt(raw,10);
+      if(raw!==''&&isNaN(capBody[capKey])){flash('Enter a whole dollar amount, or leave it blank.'); return;}
+      post(base+'/settings',capBody).then(function(res){
+        if(!res.ok){flash('Could not save that cap.');}
+      }).catch(function(){flash('Could not save that cap.');});
     }
   });
   // --- Protected players ------------------------------------------------------
@@ -757,6 +911,14 @@ def build_autopilot_body(platform: str, season: int, league_id: str,
     # --- Queue (Approve) ------------------------------------------------
     gaps = (plan or {}).get("coverage_gaps") or []
     gap_rows = _gap_rows(gaps)
+    cascade_rows = _cascade_rows(data.get("cascades") or [], mode, period)
+    if cascade_rows:
+        cascade_rows = (
+            '<p class="ap-card-sub" style="margin:12px 0 2px">'
+            '<b style="color:var(--text)">Waiver cascade:</b> claims '
+            "for the coverage gaps, worked one target per day "
+            "until the spot is filled.</p>" + cascade_rows
+        )
     queue_rows = ""
     for i, swap in enumerate(swaps):
         is_ir = swap.get("kind") == "ir"
@@ -796,7 +958,7 @@ def build_autopilot_body(platform: str, season: int, league_id: str,
     elif swaps:
         queue_inner = f"""
       <p class="ap-card-sub" style="margin-bottom:2px"><b style="color:var(--text)"><span class="ap-qcount" data-ap-qcount="{len(swaps)}">{len(swaps)}</span> lineup move{'s' if len(swaps) != 1 else ''} queued for {e(week_label)}.</b> Nothing runs until you accept it. Accept the moves you want, dismiss the ones you don't.</p>
-      {queue_rows}{gap_rows}
+      {queue_rows}{gap_rows}{cascade_rows}
       <div class="ap-actions">
         <button class="ap-btn" type="button" id="apAcceptAll">Accept all</button>
         <button class="ap-btn ap-btn-ghost" type="button" id="apReplan">Rebuild plan</button>
@@ -805,7 +967,7 @@ def build_autopilot_body(platform: str, season: int, league_id: str,
     elif gaps:
         queue_inner = f"""
       <div class="ap-quiet"><b>Your lineup matches the recommended optimal lineup for {e(week_label)}, but it has a hole Autopilot cannot fill from your roster.</b><br>No moves are queued. The gap and its pickup targets are below.</div>
-      {gap_rows}
+      {gap_rows}{cascade_rows}
       <div class="ap-actions">
         <button class="ap-btn ap-btn-ghost" type="button" id="apReplan">Rebuild plan</button>
         <span class="ap-flash" role="status"></span>
@@ -813,6 +975,7 @@ def build_autopilot_body(platform: str, season: int, league_id: str,
     else:
         queue_inner = f"""
       <div class="ap-quiet"><b>Your lineup already matches the recommended optimal lineup for {e(week_label)}.</b><br>No moves are queued. A fresh plan is built at the Thursday and Sunday checks, or rebuild one now.</div>
+      {cascade_rows}
       <div class="ap-actions">
         <button class="ap-btn ap-btn-ghost" type="button" id="apReplan">Rebuild plan</button>
         <span class="ap-flash" role="status"></span>
@@ -893,8 +1056,8 @@ def build_autopilot_body(platform: str, season: int, league_id: str,
       <div class="ap-sumrow"><span>Scope</span><b>{'Problem slots only' if settings.get('problem_slots_only') else 'Full optimal lineup'}</b></div>
       <div class="ap-sumrow"><span>Protected players</span><b>Never benched, never dropped</b></div>
       <div class="ap-sumrow"><span>Notifications</span><b>Push and email, after every move</b></div>
-      <div class="ap-sumrow"><span>Waivers</span><b>Not included yet. Lineups only for now.</b></div>
-      {auto_queue}
+      <div class="ap-sumrow"><span>Waivers</span><b>{'On: coverage-gap claims cascade from Tuesday nights' if settings.get('waivers_enabled') else 'Off. Turn on Waivers in the guardrails to include claims.'}</b></div>
+      {auto_queue}{cascade_rows}
       <div class="ap-actions">
         <button class="ap-btn ap-btn-ghost" type="button" data-ap-pause="{'0' if paused else '1'}" data-label-pause="Pause Autopilot" data-label-resume="Resume Autopilot">{'Resume Autopilot' if paused else 'Pause Autopilot'}</button>
         <span class="ap-flash" role="status"></span>
@@ -951,6 +1114,12 @@ def build_autopilot_body(platform: str, season: int, league_id: str,
     <p class="ap-card-sub">Hard rules, checked again at execution time.</p>
     <div class="ap-rowline"><div class="ap-lab">Lineups<small>Autopilot may set your starting lineup</small></div>
       {switch('lineups_enabled', settings.get('lineups_enabled', True), 'Lineups on')}</div>
+    <div class="ap-rowline"><div class="ap-lab">Waivers<small>Claims for coverage gaps, filed Tuesday nights and cascaded daily until the spot is filled</small></div>
+      {switch('waivers_enabled', settings.get('waivers_enabled', False), 'Waivers on')}</div>
+    <div class="ap-rowline"><div class="ap-lab">FAAB cap per claim<small>FAAB leagues only. Blank means no cap beyond your budget</small></div>
+      <span>$ <input type="number" min="0" step="1" data-ap-cap="faab_cap_per_claim" value="{e(str(settings.get('faab_cap_per_claim'))) if settings.get('faab_cap_per_claim') is not None else ''}" style="width:76px;font:inherit;padding:4px 8px;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--text)" aria-label="FAAB cap per claim"></span></div>
+    <div class="ap-rowline"><div class="ap-lab">FAAB cap per week<small>FAAB leagues only. Blank means no weekly cap</small></div>
+      <span>$ <input type="number" min="0" step="1" data-ap-cap="faab_cap_per_week" value="{e(str(settings.get('faab_cap_per_week'))) if settings.get('faab_cap_per_week') is not None else ''}" style="width:76px;font:inherit;padding:4px 8px;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--text)" aria-label="FAAB cap per week"></span></div>
     <div class="ap-rowline"><div class="ap-lab">Problem slots only<small>In Auto, fix only empty, bye, or injured starters</small></div>
       {switch('problem_slots_only', settings.get('problem_slots_only', False), 'Problem slots only on')}</div>
     <div class="ap-rowline"><div class="ap-lab">Notifications: push<small>After every executed or failed move</small></div>
@@ -968,7 +1137,7 @@ def build_autopilot_body(platform: str, season: int, league_id: str,
       <p class="ap-card-sub" style="margin:12px 0 0">Tap a roster player to protect him:</p>
       <div class="ap-roster" id="apRosterList"></div>
     </div>
-    <p class="ap-note">Waivers and FAAB arrive in Phase 1.5. Autopilot never makes trades.</p>
+    <p class="ap-note">Waiver claims only ever target the ranked list on a coverage gap, and a protected player is never the drop. Autopilot never makes trades.</p>
   </section>"""
 
     # --- Schedule + activity --------------------------------------------------
@@ -1004,6 +1173,7 @@ def build_autopilot_body(platform: str, season: int, league_id: str,
       <div>
         <h2 class="ap-h2">Next runs</h2>
         <p class="ap-card-sub">Eastern time. In Approve, runs queue moves for your tap. In Auto, runs execute.</p>
+        <div class="ap-run"><span class="ap-when">Tuesday</span><span class="ap-what"><b>Waiver claims.</b> Evening pass files claims for coverage gaps; a claim that misses cascades to the next target on the following evenings.</span></div>
         <div class="ap-run"><span class="ap-when">Thursday</span><span class="ap-what"><b>Lineup check.</b> Evening pass before the week's first games.</span></div>
         <div class="ap-run"><span class="ap-when">Sunday</span><span class="ap-what"><b>Final check, 12:30 PM.</b> Late inactives, then lineups lock.</span></div>
       </div>

@@ -35,7 +35,9 @@ class FakeConn:
         self.account_state = {}
         self.plans = {}
         self.audit = []
+        self.cascades = {}
         self._next_plan_id = 1
+        self._next_cascade_id = 1
         self.commits = 0
 
     def commit(self):
@@ -48,15 +50,17 @@ class FakeConn:
             return FakeCursor()
         if "INSERT INTO autopilot_settings" in sql_n:
             (account_id, platform, league_id, season, mode, lineups,
-             problem_only, push, email, protected, paused) = params
+             problem_only, push, email, protected, paused, waivers,
+             cap_claim, cap_week) = params
             self.settings[(account_id, platform, league_id, season)] = {
                 "account_id": account_id, "platform": platform,
                 "league_id": league_id, "season": season, "mode": mode,
                 "lineups_enabled": lineups, "problem_slots_only": problem_only,
                 "notify_push": push, "notify_email": email,
                 "protected_player_ids": json.loads(protected),
-                "paused": paused, "waivers_enabled": False,
-                "faab_cap_per_claim": None, "faab_cap_per_week": None,
+                "paused": paused, "waivers_enabled": waivers,
+                "faab_cap_per_claim": cap_claim,
+                "faab_cap_per_week": cap_week,
             }
             return FakeCursor()
         if "SELECT * FROM autopilot_settings" in sql_n:
@@ -117,6 +121,50 @@ class FakeConn:
                         r["season"]) == tuple(params[:4])]
             rows.sort(key=lambda r: -r["id"])
             return FakeCursor(all_=rows[:params[4]])
+        if "INSERT INTO autopilot_waiver_cascades" in sql_n:
+            keys = ("account_id", "platform", "league_id", "season",
+                    "scoring_period", "plan_id", "gap_slot", "gap_slot_id",
+                    "gap_reason", "starter_id", "starter_name", "targets",
+                    "current_index", "status", "attempts")
+            row = dict(zip(keys, params))
+            dupe = any(
+                (c["account_id"], c["platform"], c["league_id"],
+                 c["season"], c["scoring_period"], c["gap_slot_id"])
+                == (row["account_id"], row["platform"], row["league_id"],
+                    row["season"], row["scoring_period"], row["gap_slot_id"])
+                for c in self.cascades.values())
+            if dupe:
+                return FakeCursor()
+            row.update({
+                "id": self._next_cascade_id,
+                "claim_id": None, "claim_target_id": None,
+                "claim_drop_id": None, "claim_bid": None,
+                "claim_placed_at": None, "stop_reason": None,
+                "targets": json.loads(row["targets"]),
+                "attempts": json.loads(row["attempts"]),
+            })
+            self.cascades[row["id"]] = row
+            self._next_cascade_id += 1
+            return FakeCursor(one=dict(row))
+        if "SELECT * FROM autopilot_waiver_cascades WHERE id = %s" in sql_n:
+            row = self.cascades.get(params[0])
+            return FakeCursor(one=dict(row) if row else None)
+        if "SELECT * FROM autopilot_waiver_cascades" in sql_n:
+            rows = [r for r in self.cascades.values()
+                    if (r["account_id"], r["platform"], r["league_id"],
+                        r["season"]) == tuple(params[:4])]
+            rows.sort(key=lambda r: r["id"])
+            return FakeCursor(all_=[dict(r) for r in rows])
+        if sql_n.startswith("UPDATE autopilot_waiver_cascades SET"):
+            assignments = sql_n.split(" SET ", 1)[1].split(" WHERE ")[0]
+            cols = [part.split(" = ")[0].strip()
+                    for part in assignments.split(", ")]
+            row = self.cascades[params[-1]]
+            for col, value in zip(cols, params[:-1]):
+                row[col] = json.loads(value) if col in (
+                    "targets", "attempts") and isinstance(value, str) \
+                    else value
+            return FakeCursor(one=dict(row))
         raise AssertionError(f"Unexpected SQL: {sql_n}")
 
 
@@ -160,13 +208,23 @@ def test_settings_round_trip_and_league_independence(fake_db):
     assert b["protected_player_ids"] == []
 
 
-def test_mode_validation_and_phase15_refusal(fake_db):
+def test_mode_validation_and_phase15_settings(fake_db):
     with pytest.raises(ValueError):
         store.save_settings(ACCOUNT, "espn", LEAGUE, SEASON, {"mode": "turbo"})
+    # Phase 1.5 (waiver cascade) un-refused the waiver settings: they
+    # save and round-trip; only invalid cap values still raise.
+    saved = store.save_settings(ACCOUNT, "espn", LEAGUE, SEASON, {
+        "waivers_enabled": True, "faab_cap_per_claim": 10,
+        "faab_cap_per_week": 50})
+    assert saved["waivers_enabled"] is True
+    assert saved["faab_cap_per_claim"] == 10
+    assert saved["faab_cap_per_week"] == 50
+    cleared = store.save_settings(ACCOUNT, "espn", LEAGUE, SEASON, {
+        "faab_cap_per_week": None})
+    assert cleared["faab_cap_per_week"] is None
     with pytest.raises(ValueError):
-        store.save_settings(ACCOUNT, "espn", LEAGUE, SEASON, {"faab_cap_per_week": 50})
-    with pytest.raises(ValueError):
-        store.save_settings(ACCOUNT, "espn", LEAGUE, SEASON, {"waivers_enabled": True})
+        store.save_settings(ACCOUNT, "espn", LEAGUE, SEASON,
+                            {"faab_cap_per_claim": -5})
 
 
 def test_kill_switch_defaults_off(fake_db):
@@ -199,3 +257,39 @@ def test_audit_is_append_only_and_ordered(fake_db):
     assert not hasattr(store, "update_audit") and not hasattr(store, "delete_audit")
     with pytest.raises(ValueError):
         store.record_audit(ACCOUNT, "espn", LEAGUE, SEASON, "edited")
+
+
+# ── Waiver cascades (Phase 1.5) ───────────────────────────────────────
+
+def _cascade_payload(**over):
+    payload = {
+        "scoring_period": 13, "plan_id": 77, "gap_slot_id": 6,
+        "gap_slot": "TE", "gap_reason": "bye", "starter_id": 106,
+        "starter_name": "Player te1",
+        "targets": [{"player_id": 201, "score": 11.0}],
+        "status": "proposed",
+    }
+    payload.update(over)
+    return payload
+
+
+def test_cascade_create_get_update_round_trip(fake_db):
+    row = store.create_cascade(ACCOUNT, "espn", LEAGUE, SEASON,
+                               _cascade_payload())
+    assert row["status"] == "proposed"
+    assert row["targets"][0]["player_id"] == 201
+    assert row["current_index"] == 0
+    # One cascade per gap per week: the duplicate create is a no-op.
+    assert store.create_cascade(ACCOUNT, "espn", LEAGUE, SEASON,
+                                 _cascade_payload()) is None
+    updated = store.update_cascade(
+        row["id"], status="awaiting_processing", claim_id="claim-1",
+        claim_target_id=201, attempts=[{"outcome": "placed"}])
+    assert updated["status"] == "awaiting_processing"
+    assert updated["claim_id"] == "claim-1"
+    assert updated["attempts"] == [{"outcome": "placed"}]
+    listed = store.list_cascades(ACCOUNT, "espn", LEAGUE, SEASON)
+    assert [c["id"] for c in listed] == [row["id"]]
+    assert store.get_cascade(row["id"])["claim_target_id"] == 201
+    with pytest.raises(ValueError):
+        store.update_cascade(row["id"], not_a_column=1)

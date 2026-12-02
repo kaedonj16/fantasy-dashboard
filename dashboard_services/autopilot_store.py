@@ -6,8 +6,8 @@ following the accounts.py / start_score_bundle pattern):
 - ``autopilot_settings``: one row per user_leagues identity
   (account_id, platform, league_id, season): mode, guardrail toggles,
   notification preferences, protected player ids, paused flag. Waiver and
-  FAAB columns exist now so Phase 1.5 needs no second migration, but the
-  Phase 1 write path refuses to set them.
+  FAAB columns exist from the start so Phase 1.5 needed no second
+  migration; the write path refused to set them until Phase 1.5 landed.
 - ``autopilot_account_state``: the account-wide kill switch.
 - ``autopilot_plans``: one open plan per league at a time (guardrail 9);
   building a new plan supersedes the old one. Swap groups and the raw
@@ -18,6 +18,11 @@ following the accounts.py / start_score_bundle pattern):
   watchdog's notifications, one row per (league, window). The unique
   constraint is the dedup: a window can be claimed exactly once, so a
   second watchdog pass can never re-notify the same miss.
+- ``autopilot_waiver_cascades`` (Phase 1.5, migration 070): one row
+  per coverage gap per week, carrying the gap's ranked target list,
+  the current target index, the placed claim's id, the cascade status,
+  and the per-attempt history. The waiver cascade engine
+  (autopilot_cascade) is the only writer.
 
 All functions take the acting account's id explicitly; nothing here reads
 Flask session state.
@@ -37,8 +42,10 @@ MODES = ("off", "approve", "auto")
 PLAN_STATUSES = ("open", "executed", "partial", "failed", "superseded", "already_applied")
 AUDIT_ACTIONS = ("planned", "approved", "executed", "skipped", "failed")
 
-#: Settings a caller may write in Phase 1. Waivers / FAAB keys are refused
-#: (Phase 1.5) so a stored value can never imply claims are supported.
+#: Settings a caller may write. The waiver / FAAB keys joined the
+#: writable set in Phase 1.5, when the waiver probe proved the claim
+#: path and the cascade started binding them; before that they were
+#: refused so a stored value could never imply claims were supported.
 _WRITABLE_SETTINGS = {
     "mode",
     "lineups_enabled",
@@ -47,8 +54,10 @@ _WRITABLE_SETTINGS = {
     "notify_email",
     "protected_player_ids",
     "paused",
+    "waivers_enabled",
+    "faab_cap_per_claim",
+    "faab_cap_per_week",
 }
-_PHASE_15_SETTINGS = {"waivers_enabled", "faab_cap_per_claim", "faab_cap_per_week"}
 
 DEFAULT_SETTINGS: Dict[str, Any] = {
     "mode": "off",
@@ -202,6 +211,47 @@ def init_autopilot_tables() -> None:
                 )
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS autopilot_waiver_cascades (
+                    id              SERIAL PRIMARY KEY,
+                    account_id      INTEGER NOT NULL,
+                    platform        TEXT NOT NULL,
+                    league_id       TEXT NOT NULL,
+                    season          INTEGER NOT NULL,
+                    scoring_period  INTEGER NOT NULL,
+                    plan_id         INTEGER,
+                    gap_slot        TEXT NOT NULL,
+                    gap_slot_id     INTEGER,
+                    gap_reason      TEXT,
+                    starter_id      INTEGER,
+                    starter_name    TEXT,
+                    targets         JSONB NOT NULL DEFAULT '[]'::jsonb,
+                    current_index   INTEGER NOT NULL DEFAULT 0,
+                    status          TEXT NOT NULL DEFAULT 'proposed',
+                    claim_id        TEXT,
+                    claim_target_id INTEGER,
+                    claim_drop_id   INTEGER,
+                    claim_bid       INTEGER,
+                    claim_placed_at TIMESTAMPTZ,
+                    attempts        JSONB NOT NULL DEFAULT '[]'::jsonb,
+                    stop_reason     TEXT,
+                    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    CONSTRAINT valid_autopilot_cascade_status CHECK (
+                        status IN ('proposed', 'awaiting_processing',
+                                   'filled', 'exhausted', 'stopped')
+                    ),
+                    UNIQUE (account_id, platform, league_id, season,
+                            scoring_period, gap_slot_id)
+                )
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_autopilot_cascades_league "
+                "ON autopilot_waiver_cascades"
+                "(account_id, platform, league_id, season, status)"
+            )
             conn.commit()
         _TABLES_READY = True
     except Exception:
@@ -256,13 +306,8 @@ def get_settings(account_id, platform, league_id, season) -> Dict[str, Any]:
 
 
 def save_settings(account_id, platform, league_id, season, updates: Dict[str, Any]) -> Dict[str, Any]:
-    """Upsert settings. Unknown keys raise; Phase 1.5 keys are refused."""
+    """Upsert settings. Unknown keys raise."""
     updates = dict(updates or {})
-    refused = _PHASE_15_SETTINGS & set(updates)
-    if refused:
-        raise ValueError(
-            f"Phase 1 cannot set waiver/FAAB settings: {sorted(refused)} (Phase 1.5)"
-        )
     unknown = set(updates) - _WRITABLE_SETTINGS
     if unknown:
         raise ValueError(f"Unknown autopilot settings: {sorted(unknown)}")
@@ -272,6 +317,15 @@ def save_settings(account_id, platform, league_id, season, updates: Dict[str, An
         updates["protected_player_ids"] = [
             int(p) for p in (updates["protected_player_ids"] or [])
         ]
+    for cap_key in ("faab_cap_per_claim", "faab_cap_per_week"):
+        if cap_key in updates and updates[cap_key] is not None:
+            try:
+                cap = int(updates[cap_key])
+            except (TypeError, ValueError):
+                raise ValueError(f"Invalid {cap_key}: {updates[cap_key]!r}")
+            if cap < 0:
+                raise ValueError(f"Invalid {cap_key}: {cap} (must be >= 0)")
+            updates[cap_key] = cap
     current = get_settings(account_id, platform, league_id, season)
     current.update(updates)
     init_autopilot_tables()
@@ -280,8 +334,11 @@ def save_settings(account_id, platform, league_id, season, updates: Dict[str, An
             """INSERT INTO autopilot_settings
                    (account_id, platform, league_id, season, mode,
                     lineups_enabled, problem_slots_only, notify_push,
-                    notify_email, protected_player_ids, paused, updated_at)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, now())
+                    notify_email, protected_player_ids, paused,
+                    waivers_enabled, faab_cap_per_claim, faab_cap_per_week,
+                    updated_at)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s,
+                       %s, %s, %s, now())
                ON CONFLICT (account_id, platform, league_id, season)
                DO UPDATE SET mode = EXCLUDED.mode,
                              lineups_enabled = EXCLUDED.lineups_enabled,
@@ -290,6 +347,9 @@ def save_settings(account_id, platform, league_id, season, updates: Dict[str, An
                              notify_email = EXCLUDED.notify_email,
                              protected_player_ids = EXCLUDED.protected_player_ids,
                              paused = EXCLUDED.paused,
+                             waivers_enabled = EXCLUDED.waivers_enabled,
+                             faab_cap_per_claim = EXCLUDED.faab_cap_per_claim,
+                             faab_cap_per_week = EXCLUDED.faab_cap_per_week,
                              updated_at = now()""",
             (
                 int(account_id), str(platform), str(league_id), int(season),
@@ -297,7 +357,8 @@ def save_settings(account_id, platform, league_id, season, updates: Dict[str, An
                 bool(current["problem_slots_only"]), bool(current["notify_push"]),
                 bool(current["notify_email"]),
                 json.dumps(current["protected_player_ids"]),
-                bool(current["paused"]),
+                bool(current["paused"]), bool(current["waivers_enabled"]),
+                current["faab_cap_per_claim"], current["faab_cap_per_week"],
             ),
         )
         conn.commit()
@@ -527,6 +588,143 @@ def watchdog_notice_exists(account_id, platform, league_id, season,
              int(scoring_period), window_start),
         ).fetchone()
     return row is not None
+
+
+# ---------------------------------------------------------------------------
+# Waiver cascades (Phase 1.5)
+# ---------------------------------------------------------------------------
+
+CASCADE_STATUSES = (
+    "proposed", "awaiting_processing", "filled", "exhausted", "stopped",
+)
+#: A cascade in one of these statuses still has work to do.
+CASCADE_ACTIVE_STATUSES = ("proposed", "awaiting_processing")
+
+_CASCADE_JSON_KEYS = ("targets", "attempts")
+_CASCADE_WRITABLE = {
+    "current_index", "status", "claim_id", "claim_target_id",
+    "claim_drop_id", "claim_bid", "claim_placed_at", "attempts",
+    "stop_reason", "targets",
+}
+
+
+def _cascade_from_row(row) -> Optional[Dict[str, Any]]:
+    if row is None:
+        return None
+    out = dict(row)
+    for key in _CASCADE_JSON_KEYS:
+        value = out.get(key)
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except Exception:
+                value = []
+        out[key] = value if isinstance(value, list) else []
+    return out
+
+
+def create_cascade(account_id, platform, league_id, season,
+                   cascade: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Insert one cascade row. The unique (league, week, gap slot)
+    constraint is the dedup: when a cascade already exists for the
+    gap, returns None and the existing row stands."""
+    init_autopilot_tables()
+    with _conn() as conn:
+        row = conn.execute(
+            """INSERT INTO autopilot_waiver_cascades
+                   (account_id, platform, league_id, season,
+                    scoring_period, plan_id, gap_slot, gap_slot_id,
+                    gap_reason, starter_id, starter_name, targets,
+                    current_index, status, attempts)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                       %s::jsonb, %s, %s, %s::jsonb)
+               ON CONFLICT (account_id, platform, league_id, season,
+                            scoring_period, gap_slot_id)
+               DO NOTHING
+               RETURNING *""",
+            (
+                int(account_id), str(platform), str(league_id), int(season),
+                int(cascade["scoring_period"]),
+                int(cascade["plan_id"]) if cascade.get("plan_id") is not None else None,
+                str(cascade.get("gap_slot") or ""),
+                int(cascade["gap_slot_id"]) if cascade.get("gap_slot_id") is not None else None,
+                cascade.get("gap_reason"),
+                int(cascade["starter_id"]) if cascade.get("starter_id") is not None else None,
+                cascade.get("starter_name"),
+                json.dumps(cascade.get("targets") or []),
+                int(cascade.get("current_index") or 0),
+                str(cascade.get("status") or "proposed"),
+                json.dumps(cascade.get("attempts") or []),
+            ),
+        ).fetchone()
+        conn.commit()
+    return _cascade_from_row(row)
+
+
+def get_cascade(cascade_id) -> Optional[Dict[str, Any]]:
+    init_autopilot_tables()
+    with _conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM autopilot_waiver_cascades WHERE id = %s",
+            (int(cascade_id),),
+        ).fetchone()
+    return _cascade_from_row(row)
+
+
+def list_cascades(account_id, platform, league_id, season, *,
+                  scoring_period=None, active_only: bool = False
+                  ) -> List[Dict[str, Any]]:
+    """Cascade rows for one league identity, oldest first. Optionally
+    restricted to one scoring period and/or to active statuses."""
+    init_autopilot_tables()
+    sql = (
+        "SELECT * FROM autopilot_waiver_cascades"
+        " WHERE account_id = %s AND platform = %s AND league_id = %s"
+        " AND season = %s"
+    )
+    params: List[Any] = [
+        int(account_id), str(platform), str(league_id), int(season),
+    ]
+    if scoring_period is not None:
+        sql += " AND scoring_period = %s"
+        params.append(int(scoring_period))
+    if active_only:
+        sql += " AND status IN ('proposed', 'awaiting_processing')"
+    sql += " ORDER BY id ASC"
+    with _conn() as conn:
+        rows = conn.execute(sql, params).fetchall()
+    return [_cascade_from_row(r) for r in rows or []]
+
+
+def update_cascade(cascade_id, **fields) -> Optional[Dict[str, Any]]:
+    """Update the mutable cascade fields. Unknown fields raise."""
+    unknown = set(fields) - _CASCADE_WRITABLE
+    if unknown:
+        raise ValueError(f"Unknown cascade fields: {sorted(unknown)}")
+    if "status" in fields and fields["status"] not in CASCADE_STATUSES:
+        raise ValueError(f"Invalid cascade status: {fields['status']!r}")
+    if not fields:
+        return get_cascade(cascade_id)
+    init_autopilot_tables()
+    sets = []
+    params: List[Any] = []
+    for key, value in fields.items():
+        if key in _CASCADE_JSON_KEYS:
+            sets.append(f"{key} = %s::jsonb")
+            params.append(json.dumps(value or []))
+        else:
+            sets.append(f"{key} = %s")
+            params.append(value)
+    sets.append("updated_at = now()")
+    params.append(int(cascade_id))
+    with _conn() as conn:
+        row = conn.execute(
+            f"UPDATE autopilot_waiver_cascades SET {', '.join(sets)}"
+            " WHERE id = %s RETURNING *",
+            params,
+        ).fetchone()
+        conn.commit()
+    return _cascade_from_row(row)
 
 
 def claim_watchdog_notice(account_id, platform, league_id, season,

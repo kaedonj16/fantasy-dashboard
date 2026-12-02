@@ -218,3 +218,164 @@ def test_verify_lineup_reports_match_and_mismatch(creds):
     ok, _ = espn_writes.verify_lineup(
         ACCOUNT, LEAGUE, SEASON, {1: 2, 2: 20, 3: 23}, transport=transport)
     assert ok is False
+
+
+# ── Phase 1.5 waiver envelopes (ported from the proven probe) ─────────
+
+
+def test_add_payload_matches_probe_envelope():
+    payload = espn_writes.build_add_payload(2, SWID, 13, 201)
+    assert payload == {
+        "isLeagueManager": False,
+        "teamId": 2,
+        "type": "FREEAGENT",
+        "memberId": SWID,
+        "scoringPeriodId": 13,
+        "executionType": "EXECUTE",
+        "items": [{"playerId": 201, "type": "ADD", "toTeamId": 2}],
+        "bidAmount": 0,
+    }
+
+
+def test_drop_payload_is_roster_with_single_drop_item():
+    payload = espn_writes.build_drop_payload(2, SWID, 13, 113)
+    assert payload == {
+        "isLeagueManager": False,
+        "teamId": 2,
+        "type": "ROSTER",
+        "memberId": SWID,
+        "scoringPeriodId": 13,
+        "executionType": "EXECUTE",
+        "items": [{"playerId": 113, "type": "DROP", "fromTeamId": 2}],
+    }
+    assert "bidAmount" not in payload
+
+
+def test_claim_payload_priority_league_bid_null_add_then_drop():
+    payload = espn_writes.build_claim_payload(2, SWID, 13, 202, 113)
+    assert payload["type"] == "WAIVER"
+    assert payload["executionType"] == "EXECUTE"
+    assert payload["bidAmount"] is None
+    assert payload["items"] == [
+        {"playerId": 202, "type": "ADD", "toTeamId": 2},
+        {"playerId": 113, "type": "DROP", "fromTeamId": 2},
+    ]
+
+
+def test_claim_payload_without_drop_and_with_faab_bid():
+    payload = espn_writes.build_claim_payload(2, SWID, 13, 202, None, bid=7)
+    assert payload["items"] == [
+        {"playerId": 202, "type": "ADD", "toTeamId": 2}]
+    assert payload["bidAmount"] == 7
+
+
+def test_cancel_payload_matches_probe_envelope():
+    payload = espn_writes.build_cancel_payload(2, SWID, 13, "claim-9")
+    assert payload == {
+        "isLeagueManager": False,
+        "teamId": 2,
+        "type": "WAIVER",
+        "memberId": SWID,
+        "scoringPeriodId": 13,
+        "executionType": "CANCEL",
+        "relatedTransactionId": "claim-9",
+    }
+    assert "items" not in payload and "bidAmount" not in payload
+
+
+class WaiverTransport:
+    """Applies waiver-family posts to a payload + pending list."""
+
+    def __init__(self, payload, pending=None, *, reject=None):
+        self.payload = payload
+        self.pending = pending or []
+        self.reject = reject
+        self.posts = []
+
+    def get_league(self, season, league_id, params):
+        out = copy.deepcopy(self.payload)
+        out["pendingTransactions"] = copy.deepcopy(self.pending)
+        return out
+
+    def post_transaction(self, season, league_id, payload):
+        self.posts.append(copy.deepcopy(payload))
+        if self.reject is not None:
+            return self.reject
+        if payload["type"] == "WAIVER" and payload["executionType"] == "CANCEL":
+            rid = payload["relatedTransactionId"]
+            self.pending = [tx for tx in self.pending if tx["id"] != rid]
+            return 200, {"status": "CANCELED", "id": rid}
+        if payload["type"] == "WAIVER":
+            tx = {
+                "id": "claim-1", "teamId": payload["teamId"],
+                "type": "WAIVER", "status": "PENDING",
+                "items": payload["items"],
+                "bidAmount": payload["bidAmount"],
+            }
+            self.pending.append(tx)
+            return 200, {"status": "PENDING", "id": "claim-1"}
+        return 200, {"status": "EXECUTED", "id": "txn-1"}
+
+
+def test_submit_waiver_claim_returns_pending_id(creds):
+    transport = WaiverTransport(make_payload(BASE_PLAYERS))
+    out = espn_writes.submit_waiver_claim(
+        ACCOUNT, LEAGUE, SEASON, 2, 13, 202, 113, transport=transport)
+    assert out["status"] == "PENDING"
+    assert out["transaction_id"] == "claim-1"
+    assert len(transport.posts) == 1
+    # The pending re-read sees the claim for this team only.
+    pending = espn_writes.read_pending_transactions(
+        ACCOUNT, LEAGUE, SEASON, 2, transport=transport)
+    assert pending == [{
+        "id": "claim-1", "type": "WAIVER", "status": "PENDING",
+        "adds": [202], "drops": [113], "bid_amount": None,
+    }]
+    assert espn_writes.read_pending_transactions(
+        ACCOUNT, LEAGUE, SEASON, 7, transport=transport) == []
+
+
+def test_cancel_claim_posts_cancel_envelope(creds):
+    pending = [{
+        "id": "claim-1", "teamId": 2, "type": "WAIVER",
+        "status": "PENDING",
+        "items": [{"playerId": 202, "type": "ADD", "toTeamId": 2}],
+        "bidAmount": None,
+    }]
+    transport = WaiverTransport(make_payload(BASE_PLAYERS), pending)
+    out = espn_writes.cancel_claim(
+        ACCOUNT, LEAGUE, SEASON, 2, 13, "claim-1", transport=transport)
+    assert out["status"] == "CANCELED"
+    assert transport.pending == []
+
+
+def test_waiver_rejection_raises_verbatim(creds):
+    body = {"status": "FAILED", "messages": ["TRAN_INVALID_ITEM_TYPE_COUNT"]}
+    transport = WaiverTransport(make_payload(BASE_PLAYERS),
+                                reject=(409, body))
+    with pytest.raises(espn_writes.EspnWriteRejected) as excinfo:
+        espn_writes.submit_waiver_claim(
+            ACCOUNT, LEAGUE, SEASON, 2, 13, 202, 113, transport=transport)
+    assert excinfo.value.http_status == 409
+    assert len(transport.posts) == 1
+
+
+def test_parse_acquisition_settings_priority_and_faab():
+    priority = espn_writes.parse_acquisition_settings({"settings": {
+        "acquisitionSettings": {
+            "isUsingAcquisitionBudget": False,
+            "acquisitionType": "WAIVERS_TRADITIONAL",
+            "waiverProcessDays": ["MONDAY", "WEDNESDAY"],
+            "waiverProcessHour": 11,
+        }}})
+    assert priority["system"] == "priority"
+    assert priority["waiver_process_days"] == ["MONDAY", "WEDNESDAY"]
+    assert priority["waiver_process_hour"] == 11
+    faab = espn_writes.parse_acquisition_settings({"settings": {
+        "acquisitionSettings": {
+            "isUsingAcquisitionBudget": True,
+            "acquisitionBudget": 100, "minimumBid": 5,
+        }}})
+    assert faab["system"] == "faab"
+    assert faab["budget"] == 100 and faab["minimum_bid"] == 5
+    assert espn_writes.parse_acquisition_settings({})["system"] == "unknown"
