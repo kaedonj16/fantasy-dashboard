@@ -1058,7 +1058,38 @@ def _wrapped_player_leaders(history_ctx: dict) -> dict:
                 e["pos_rank"] = _i + 1
         top = sorted(entries, key=lambda x: -x["pts"])[:5]
 
-        leaders = {"mvp": mvp, "by_pos": by_pos, "top": top}
+        # Per-team aggregates for the Personal Season deck: each roster's
+        # own MVP (most starter points scored FOR that roster), its best
+        # starter at each position, and its starter points by position
+        # (the position-mix slide). Starter points only, matching the
+        # Your Season roster-MVP metric.
+        _entry_by_pid = {e["pid"]: e for e in entries}
+        by_team: dict = {}
+        for _pid, _sp in starter_pts.items():
+            _e = _entry_by_pid.get(_pid)
+            if _e is None:
+                continue
+            for _rid, _pts in _sp.items():
+                if _pts <= 0:
+                    continue
+                _bt = by_team.setdefault(str(_rid), {"mvp": None,
+                                                     "pos_pts": {},
+                                                     "pos_best": {}})
+                _cand = {"name": _e["name"], "pos": _e["pos"],
+                         "nfl": _e["nfl"], "pid": _pid,
+                         "pts": round(_pts, 1)}
+                if _bt["mvp"] is None or _pts > _bt["mvp"]["pts"]:
+                    _bt["mvp"] = _cand
+                _pos = _e["pos"]
+                if _pos:
+                    _bt["pos_pts"][_pos] = round(
+                        _bt["pos_pts"].get(_pos, 0.0) + _pts, 1)
+                    _cur = _bt["pos_best"].get(_pos)
+                    if _cur is None or _pts > _cur["pts"]:
+                        _bt["pos_best"][_pos] = _cand
+
+        leaders = {"mvp": mvp, "by_pos": by_pos, "top": top,
+                   "by_team": by_team}
         _wrapped_cache_put(_WRAPPED_PLAYER_CACHE, ckey, leaders)
         return leaders
     except Exception:
@@ -1411,28 +1442,27 @@ def _wrapped_post_points(by_player: dict, pid: str, after_week: int) -> float:
                if w > after_week)
 
 
-def _wrapped_best_trade(history_ctx: dict):
-    """Best Trade verdict: for every completed trade in the activity log,
-    each side's net is (starter points its received players scored after
-    the trade week) minus (starter points its sent players scored after
-    the trade week), counted league-wide from the boxscore sweep. The
-    winner is the team with the largest positive net. Returns
-    {team, rid, week, partner, got, gave, got_pts, gave_pts, net} with
-    got/gave as [{name, pos, pid, pts}] sorted by points, or None when
-    there is no trade with player assets and post-trade scoring to score
-    (no activity, picks-only deals, or boxscores unavailable)."""
+def _wrapped_all_trades(history_ctx: dict) -> list:
+    """Every scored trade side in the activity log: for every completed
+    trade, each side's net is (starter points its received players scored
+    after the trade week) minus (starter points its sent players scored
+    after the trade week), counted league-wide from the boxscore sweep.
+    Returns [{team, rid, week, partner, got, gave, got_pts, gave_pts,
+    net}] (one entry per side per trade, got/gave as [{name, pos, pid,
+    pts}] sorted by points). [] when there is nothing scoreable (no
+    activity, picks-only deals, or boxscores unavailable)."""
     try:
         if history_ctx.get("activity_df") is None and "activity_df" in history_ctx:
             from app import ensure_activity_bits
             ensure_activity_bits(history_ctx)
         adf = history_ctx.get("activity_df")
         if adf is None or getattr(adf, "empty", True) or "kind" not in getattr(adf, "columns", []):
-            return None
+            return []
         by_player = _wrapped_starter_points_by_player(history_ctx)
         if not by_player:
-            return None
+            return []
         players_map = history_ctx.get("players_map") or history_ctx.get("players_index") or {}
-        best = None
+        out = []
         for _, row in adf.iterrows():
             if row.get("kind") != "trade":
                 continue
@@ -1478,13 +1508,25 @@ def _wrapped_best_trade(history_ctx: dict):
                         "week": wk, "partner": partner,
                         "got": got, "gave": gave,
                         "got_pts": got_pts, "gave_pts": gave_pts, "net": net}
-                if best is None or cand["net"] > best["net"]:
-                    best = cand
-        if best is None or best["net"] <= 0:
-            return None
-        return best
+                out.append(cand)
+        return out
     except Exception:
+        return []
+
+
+def _wrapped_best_trade(history_ctx: dict):
+    """Best Trade verdict: the largest positive net among every scored
+    trade side (see _wrapped_all_trades). Returns the winning side's
+    {team, rid, week, partner, got, gave, got_pts, gave_pts, net}, or
+    None when no side netted positive (no scoreable trades, or every
+    deal lost points for both sides)."""
+    best = None
+    for cand in _wrapped_all_trades(history_ctx):
+        if best is None or cand["net"] > best["net"]:
+            best = cand
+    if best is None or best["net"] <= 0:
         return None
+    return best
 
 
 def _wrapped_waiver_claims(history_ctx: dict, limit: int = 5) -> list:
@@ -2026,6 +2068,48 @@ def _wrapped_your_season(history_ctx: dict, summary: dict, games: list, viewer):
             "pf_rank": pf_rank, "best_week": best_week, "mvp": mvp, "h2h": h2h}
 
 
+def _wrapped_team_names(history_ctx: dict) -> list:
+    """Every team name in the league, in final-standings order when the
+    standings aggregation is available, else roster-map order. Drives
+    the Wrapped scope switcher's team picker."""
+    league = history_ctx.get("league") or {}
+    try:
+        stats = sort_team_stats(build_regular_season_team_stats(
+            history_ctx.get("df_weekly", pd.DataFrame()), league))
+        if stats is not None and not stats.empty and "owner" in stats.columns:
+            return [str(o) for o in stats["owner"]]
+    except Exception:
+        pass
+    rmap = history_ctx.get("roster_map") or {}
+    return [str(v) for v in rmap.values() if v]
+
+
+def _wrapped_resolve_team(history_ctx: dict, team_param):
+    """Resolve a specified team (by display name or roster id) to
+    (roster_id str, team name). (None, None) when nothing matches.
+    Personal Wrapped decks are built for a SPECIFIED team, so the team
+    comes from the request / picker, never from the viewer's session."""
+    want = str(team_param or "").strip()
+    if not want:
+        return None, None
+    rmap = history_ctx.get("roster_map") or {}
+    for _rid, _nm in rmap.items():
+        if str(_rid) == want or str(_nm) == want:
+            return str(_rid), str(_nm)
+    df = history_ctx.get("df_weekly")
+    try:
+        if (df is not None and not getattr(df, "empty", True)
+                and "owner" in df.columns):
+            _rows = df[df["owner"].astype(str) == want]
+            if not _rows.empty:
+                _rid = (str(_rows.iloc[0]["roster_id"])
+                        if "roster_id" in df.columns else "")
+                return (_rid or None), want
+    except Exception:
+        pass
+    return None, None
+
+
 def _build_wrapped_slides(history_ctx: dict, summary: dict, league_name: str, season,
                           include_players: bool = True, viewer: dict | None = None) -> list:
     """Ordered 'Season Wrapped' story slides, rebuilt slide-for-slide on the
@@ -2265,7 +2349,6 @@ def _build_wrapped_slides(history_ctx: dict, summary: dict, league_name: str, se
                 _e.get("pos"), _e.get("nfl"), history_ctx.get("platform"))
         slides.append(_slide("performers", "TOP PERFORMERS",
                              title="THE BEST OF THE YEAR",
-                             sub="The five highest scorers of the season",
                              rows=_perf_rows, faces=_perf_faces, bgword="STARS"))
 
     # ── 7. Manager Awards: The Hardware (plaques, one winner each) ────────
@@ -2352,7 +2435,6 @@ def _build_wrapped_slides(history_ctx: dict, summary: dict, league_name: str, se
                 history_ctx.get("platform"))
         slides.append(_slide(
             "waivers", "BEST WAIVER CLAIMS", title="THE WIRE'S BEST",
-            sub="Ranked by points scored for the claiming team after the claim",
             rows=_claim_rows, faces=_claim_faces, bgword="WIRE"))
 
     # ── 8. Draft & Trades (Moves) + Front Office plaques ──────────────────
@@ -2520,6 +2602,407 @@ def _build_wrapped_slides(history_ctx: dict, summary: dict, league_name: str, se
                              bgword="STANDINGS"))
 
     return slides
+
+
+def _wrapped_personal_archetype(history_ctx: dict, team: str, rid,
+                                stats_row, pf_rank: int, n_teams: int):
+    """A specified team's manager archetype + evidence badges, from real
+    per-team data: transaction counts from the activity log, lineup
+    efficiency, scoring consistency (standings STD) and points rank.
+    Returns (archetype_name, [badge blocks]). The archetype is whichever
+    league-leading trait the team actually owns, in a fixed priority;
+    badges are only facts that are true of this team."""
+    trades_by_owner: dict = {}
+    adds_by_owner: dict = {}
+    try:
+        if history_ctx.get("activity_df") is None and "activity_df" in history_ctx:
+            from app import ensure_activity_bits
+            ensure_activity_bits(history_ctx)
+        adf = history_ctx.get("activity_df")
+        if adf is not None and not getattr(adf, "empty", True) and "kind" in getattr(adf, "columns", []):
+            for _, _row in adf.iterrows():
+                _data = _row.get("data") or {}
+                if _row.get("kind") == "trade":
+                    for _t in (_data.get("teams") or []):
+                        if isinstance(_t, dict) and _t.get("name"):
+                            trades_by_owner[str(_t["name"])] = trades_by_owner.get(str(_t["name"]), 0) + 1
+                elif _row.get("kind") == "waiver":
+                    _nm = str(_data.get("name") or "")
+                    if _nm:
+                        adds_by_owner[_nm] = adds_by_owner.get(_nm, 0) + len(_data.get("adds") or [])
+    except Exception:
+        trades_by_owner, adds_by_owner = {}, {}
+    n_trades = trades_by_owner.get(team, 0)
+    n_adds = adds_by_owner.get(team, 0)
+    eff = None
+    try:
+        from dashboard_services.season_efficiency import compute_league_season_efficiency
+        _eff = compute_league_season_efficiency(history_ctx) or {}
+        _mine = (_eff.get("by_rid") or {}).get(str(rid)) or {}
+        if _mine.get("eff") is not None:
+            eff = float(_mine["eff"])
+    except Exception:
+        eff = None
+    std = _safe_float(stats_row.get("STD")) if stats_row is not None else 0.0
+    max_adds = max(adds_by_owner.values()) if adds_by_owner else 0
+    max_trades = max(trades_by_owner.values()) if trades_by_owner else 0
+
+    badges = []
+    if max_adds and n_adds == max_adds and n_adds > 0:
+        badges.append({"k": "WAIVER KING", "n": f"{n_adds} adds",
+                       "note": "Most waiver adds in the league"})
+    if max_trades and n_trades == max_trades and n_trades > 0:
+        badges.append({"k": "DEALMAKER", "n": f"{n_trades} trades",
+                       "note": "Most trades in the league"})
+    if pf_rank == 1:
+        badges.append({"k": "TOP SCORER", "n": "No. 1 in points for",
+                       "note": "Outscored every team in the league"})
+    if eff is not None and eff >= 95.0:
+        badges.append({"k": "LINEUP SURGEON", "n": f"{eff:.1f}% efficiency",
+                       "note": "Nearly every point the roster offered, started"})
+    if std and std <= 12.0:
+        badges.append({"k": "METRONOME", "n": f"±{std:.1f} a week",
+                       "note": "The league's steadiest scoring swing"})
+
+    if max_adds and n_adds == max_adds and n_adds >= 10:
+        arch = "THE WAIVER HAWK"
+    elif max_trades and n_trades == max_trades and n_trades >= 2:
+        arch = "THE DEALMAKER"
+    elif pf_rank == 1:
+        arch = "THE JUGGERNAUT"
+    elif eff is not None and eff >= 95.0:
+        arch = "THE COACH"
+    elif std and std <= 12.0:
+        arch = "THE STEADY HAND"
+    else:
+        arch = "THE GRINDER"
+    return arch, badges[:4]
+
+
+def _build_season_personal_slides(history_ctx: dict, summary: dict,
+                                  league_name: str, season, team: str,
+                                  rid) -> list:
+    """The Personal Season Wrapped deck for ONE specified team (13 slides
+    when the data supports them): Cover, Archetype, Position Mix, Scoring
+    Heatmap, Team MVP, Best Week, Drought, Hardware (or the empty shelf),
+    Best Trade (won / lost / never dealt), Best Waiver Claim (ranked
+    league-wide), Draft Revisited, Final Standing, and the Share Card
+    finale appended by the render function. Slides gate on their own
+    data exactly like the league deck's do."""
+    def _slide(kind, eyebrow, **kw):
+        s = {"kind": kind, "eyebrow": eyebrow, "num": False, "big": "",
+             "dp": 0, "suffix": "", "label": "", "sub": ""}
+        s.update(kw)
+        return s
+
+    league = history_ctx.get("league") or {}
+    managers = _wrapped_team_managers(history_ctx)
+    mgr = managers.get(team, "")
+    games = _wrapped_all_games(history_ctx.get("df_weekly", pd.DataFrame()))
+    try:
+        stats = sort_team_stats(build_regular_season_team_stats(
+            history_ctx.get("df_weekly", pd.DataFrame()), league))
+    except Exception:
+        stats = pd.DataFrame()
+    if stats is None or stats.empty:
+        return []
+    _mine = stats[stats["owner"] == team]
+    if _mine.empty:
+        return []
+    srow = _mine.iloc[0]
+    record = _record_str(srow)
+    pf = _safe_float(srow.get("PF"))
+    pf_rank = int((stats["PF"] > pf).sum()) + 1
+    n_teams = int(len(stats))
+    champ = str(summary.get("champion") or "")
+    runner_up = str(summary.get("runner_up") or "")
+    _placement = [t for t in (champ, runner_up) if t and t != "-"]
+    _placement += [str(o) for o in stats["owner"] if str(o) not in _placement]
+    finish = _placement.index(team) + 1 if team in _placement else pf_rank
+
+    df = _filtered_season_df(history_ctx.get("df_weekly", pd.DataFrame()))
+    tdf = df[df["owner"] == team].sort_values("week") if not df.empty else df
+    slides = []
+
+    # 1. Cover (cover boxes are count-up numerics, like the league cover)
+    slides.append(_slide(
+        "cover", f"{season} SEASON · {league_name}",
+        big=team, word1="YOUR", word2="SEASON",
+        boxes=[{"num": str(_safe_int(srow.get("Wins"), 0)), "dp": 0,
+                "label": "Wins"},
+               {"num": f"{pf:.0f}", "dp": 0, "label": "Points for"},
+               {"num": str(finish), "dp": 0, "label": "Finish"}]))
+
+    # 2. Archetype + badges
+    _arch, _badges = _wrapped_personal_archetype(
+        history_ctx, team, rid, srow, pf_rank, n_teams)
+    if _badges:
+        slides.append(_slide("archetype", "YOUR ARCHETYPE", title=_arch,
+                             blocks=_badges, bgword="STYLE"))
+    else:
+        slides.append(_slide("archetype", "YOUR ARCHETYPE", title=_arch,
+                             blocks=[{"k": "THE SEASON",
+                                      "n": f"{record} · #{finish} of {n_teams}",
+                                      "note": f"{pf:.1f} points for"}],
+                             bgword="STYLE"))
+
+    leaders = _wrapped_player_leaders(history_ctx) or {}
+    _bt = (leaders.get("by_team") or {}).get(str(rid)) or {}
+    _pmap = history_ctx.get("players_map") or history_ctx.get("players_index") or {}
+
+    # 3. Position mix
+    if _bt.get("pos_pts"):
+        _order = ["QB", "RB", "WR", "TE", "K", "DEF"]
+        _mix = []
+        for _pos in _order:
+            _pts = _safe_float((_bt.get("pos_pts") or {}).get(_pos))
+            if _pts <= 0:
+                continue
+            _best = (_bt.get("pos_best") or {}).get(_pos) or {}
+            _mix.append({"pos": _pos, "pts": _pts,
+                         "best": str(_best.get("name") or "")})
+        if _mix:
+            slides.append(_slide("posmix", "POSITION MIX",
+                                 title="WHERE THE POINTS CAME FROM",
+                                 mix=_mix, bgword="MIX"))
+
+    # 4. Scoring heatmap + best/worst weeks
+    best_week = worst_week = None
+    if not tdf.empty:
+        _bi = tdf["points"].idxmax()
+        best_week = {"week": _safe_int(tdf.loc[_bi].get("week"), 0),
+                     "pts": _safe_float(tdf.loc[_bi].get("points"))}
+        _wi = tdf["points"].idxmin()
+        worst_week = {"week": _safe_int(tdf.loc[_wi].get("week"), 0),
+                      "pts": _safe_float(tdf.loc[_wi].get("points"))}
+        _lo = float(tdf["points"].min())
+        _hi = float(tdf["points"].max())
+        _span = (_hi - _lo) or 1.0
+        _cells = [{"week": _safe_int(_r.get("week"), 0),
+                   "pts": _safe_float(_r.get("points")),
+                   "alpha": 0.15 + 0.85 * (_safe_float(_r.get("points")) - _lo) / _span,
+                   "best": _safe_int(_r.get("week"), 0) == best_week["week"],
+                   "worst": _safe_int(_r.get("week"), 0) == worst_week["week"]}
+                  for _, _r in tdf.iterrows()]
+        slides.append(_slide(
+            "pheat", "SCORING BY WEEK", title="THE HEATMAP", cells=_cells,
+            sub=(f"Best: Week {best_week['week']}, {best_week['pts']:.1f} · "
+                 f"Worst: Week {worst_week['week']}, {worst_week['pts']:.1f}"),
+            bgword="WEEKS"))
+
+    # 5. Team MVP (signature player)
+    _tmvp = _bt.get("mvp")
+    if _tmvp and _tmvp.get("pts"):
+        _meta = " · ".join(x for x in [_tmvp.get("pos"), team, mgr] if x)
+        _share = (_safe_float(_tmvp["pts"]) / pf * 100.0) if pf else 0.0
+        slides.append(_slide(
+            "mvp", "TEAM MVP", title="THE SIGNATURE PLAYER",
+            label=str(_tmvp["name"]), big=f"{_safe_float(_tmvp['pts']):.1f}",
+            hero={"name": str(_tmvp["name"]), "meta": _meta,
+                  "img": _wrapped_face_url(
+                      _tmvp.get("pid"),
+                      _pmap.get(str(_tmvp.get("pid") or "")),
+                      _tmvp.get("pos"), _tmvp.get("nfl"),
+                      history_ctx.get("platform")),
+                  "boxes": [
+                      {"num": f"{_safe_float(_tmvp['pts']):.1f}", "dp": 1,
+                       "label": f"Starter points for {team}"},
+                      {"num": f"{_share:.0f}", "dp": 0, "suffix": "%",
+                       "label": "Share of the team's points"}],
+                  "case": (f"Scored {_share:.0f}% of {team}'s starter "
+                           f"points all season.")},
+            bgword="MVP"))
+
+    # 6. Best week (hero number)
+    if best_week:
+        _opp = ""
+        for _g in games:
+            if _g["week"] == best_week["week"] and team in (_g["winner"], _g["loser"]):
+                _opp = _g["loser"] if _g["winner"] == team else _g["winner"]
+                break
+        slides.append(_slide(
+            "bestweek", "BEST WEEK", num=True, big=f"{best_week['pts']:.1f}",
+            dp=1, suffix="PTS", label=team,
+            sub=(f"Week {best_week['week']}" + (f" against {_opp}" if _opp else "")),
+            bgword="PEAK"))
+
+    # 7. Drought: longest winless run; the quietest week when there is none
+    _seq = []
+    for _g in sorted((g for g in games if team in (g["winner"], g["loser"])),
+                     key=lambda g: g["week"]):
+        _seq.append((_g["week"], _g["winner"] == team))
+    _run = _best_run = 0
+    _run_start = _best_start = _best_end = None
+    for _wk, _won in _seq:
+        if not _won:
+            if _run == 0:
+                _run_start = _wk
+            _run += 1
+            if _run > _best_run:
+                _best_run, _best_start, _best_end = _run, _run_start, _wk
+        else:
+            _run = 0
+    if _best_run >= 2:
+        slides.append(_slide(
+            "drought", "THEN, NOTHING", num=True, big=str(_best_run), dp=0,
+            suffix="GAMES", label="without a win",
+            sub=f"Weeks {_best_start} to {_best_end}", bgword="COLD"))
+    elif worst_week:
+        slides.append(_slide(
+            "drought", "THEN, NOTHING", num=True,
+            big=f"{worst_week['pts']:.1f}", dp=1, suffix="PTS",
+            label="The quietest week",
+            sub=f"Week {worst_week['week']}", bgword="COLD"))
+
+    # 8. Hardware won (or the empty shelf)
+    _won = []
+    try:
+        _league_slides = _build_wrapped_slides(
+            history_ctx, summary, league_name, season, viewer=None)
+    except Exception:
+        _league_slides = []
+    for _ls in _league_slides:
+        if _ls.get("kind") == "hardware":
+            _won += [_p for _p in (_ls.get("plaques") or [])
+                     if str(_p.get("team") or "") == team]
+        elif _ls.get("kind") == "playerawards":
+            _won += [_p for _p in (_ls.get("plaques") or [])
+                     if team in str(_p.get("mgr") or "")]
+        elif _ls.get("kind") == "moves":
+            for _p in (_ls.get("plaques") or []):
+                if str(_p.get("team") or "") == team or str(_p.get("mgr") or "") == f"dropped by {team}":
+                    _won.append(_p)
+    if _won:
+        slides.append(_slide("hardware", "YOUR HARDWARE",
+                             title="THE TROPHY CASE", plaques=_won[:6],
+                             compact=len(_won) > 3, bgword="AWARDS"))
+    else:
+        slides.append(_slide("hardware", "YOUR HARDWARE",
+                             title="THE TROPHY CASE", plaques=[],
+                             sub="The shelf is empty. No league plaques this year.",
+                             bgword="AWARDS"))
+
+    # 9. Best trade (won / lost / never dealt)
+    _mine_trades = [_c for _c in _wrapped_all_trades(history_ctx)
+                    if _c.get("team") == team or str(_c.get("rid") or "") == str(rid)]
+    if _mine_trades:
+        _bt_best = max(_mine_trades, key=lambda c: c["net"])
+        slides.append(_slide(
+            "besttrade", "YOUR BEST TRADE",
+            title=("THE TRADE THAT PAID" if _bt_best["net"] >= 0
+                   else "THE TRADE THAT COST"),
+            trade=_bt_best, mgr=mgr, bgword="TRADE"))
+    else:
+        slides.append(_slide(
+            "besttrade", "YOUR BEST TRADE", big=team, label="Never dealt",
+            sub="0 trades this season", bgword="TRADE"))
+
+    # 10. Best waiver claim, ranked league-wide
+    _claims = _wrapped_waiver_claims(history_ctx, limit=0)
+    _my_claim = None
+    _my_rank = 0
+    for _i, _c in enumerate(_claims):
+        if _c.get("team") == team or str(_c.get("rid") or "") == str(rid):
+            _my_claim, _my_rank = _c, _i + 1
+            break
+    if _my_claim:
+        _kbits = [_my_claim.get("pos"), team,
+                  f"claimed Week {_my_claim['week']}",
+                  f"{_my_claim['starts']} starts"]
+        slides.append(_slide(
+            "waivers", "YOUR BEST CLAIM", title="OFF THE WIRE",
+            sub=f"No. {_my_rank} claim in the league",
+            rows=[(" · ".join(x for x in _kbits if x), _my_claim["name"],
+                   f"{_my_claim['pts']:.1f}", "", True)],
+            faces={str(_my_claim["name"]): _wrapped_face_url(
+                _my_claim.get("pid"),
+                _pmap.get(str(_my_claim.get("pid") or "")),
+                _my_claim.get("pos"),
+                (_pmap.get(str(_my_claim.get("pid") or "")) or {}).get("team"),
+                history_ctx.get("platform"))},
+            bgword="WIRE"))
+    else:
+        slides.append(_slide(
+            "waivers", "YOUR BEST CLAIM", big=team,
+            label="No waiver claim scored", sub="", bgword="WIRE"))
+
+    # 11. Draft revisited (this team's picks only)
+    _draft = _wrapped_draft_map(history_ctx)
+    _series = _wrapped_player_series(history_ctx)
+    if _draft and _series:
+        _n_teams = max(1, len(history_ctx.get("roster_map") or {}) or 1)
+        _picks = []
+        for _pid, _d in _draft.items():
+            if str(_d.get("rid")) != str(rid) or _pid not in _series:
+                continue
+            _rnd = _d.get("round") or (
+                (_d["pick_no"] - 1) // _n_teams + 1 if _d.get("pick_no") else 0)
+            _pm = _pmap.get(_pid) or {}
+            _picks.append({"pid": _pid, "round": _rnd,
+                           "name": str(_pm.get("name") or _pm.get("full_name") or ""),
+                           "pos": str(_pm.get("pos") or _pm.get("position") or ""),
+                           "pts": _safe_float(_series[_pid].get("total"))})
+        _picks = [_p for _p in _picks if _p["name"]]
+        if _picks:
+            _plaques = []
+            _best_pick = max(_picks, key=lambda p: p["pts"])
+            _plaques.append({"award": "BEST PICK", "tone": "gold",
+                             "team": _best_pick["name"], "mgr": team,
+                             "stat": f"{_best_pick['pts']:.1f}",
+                             "stat_label": f"pts · round {_best_pick['round']}"})
+            _late = [_p for _p in _picks if _p["round"] >= 5]
+            if _late:
+                _steal = max(_late, key=lambda p: p["pts"])
+                if _steal["pid"] != _best_pick["pid"]:
+                    _plaques.append({"award": "DRAFT STEAL", "tone": "green",
+                                     "team": _steal["name"], "mgr": team,
+                                     "stat": f"{_steal['pts']:.1f}",
+                                     "stat_label": f"pts · round {_steal['round']}"})
+            _first = [_p for _p in _picks if _p["round"] == 1]
+            if len(_first) >= 2:
+                # A lone first-rounder is never its own "worst" plaque
+                # (it is usually the best pick too).
+                _worst1 = min(_first, key=lambda p: p["pts"])
+                if _worst1["pid"] != _best_pick["pid"]:
+                    _plaques.append({"award": "WORST FIRST-ROUNDER", "tone": "red",
+                                     "team": _worst1["name"], "mgr": team,
+                                     "stat": f"{_worst1['pts']:.1f}",
+                                     "stat_label": "pts from the first round"})
+            slides.append(_slide("playerawards", "DRAFT REVISITED",
+                                 title="THE DRAFT, REVISITED",
+                                 plaques=_plaques, compact=True,
+                                 bgword="DRAFT"))
+
+    # 12. Final standing
+    slides.append(_slide(
+        "pstanding", "FINAL STANDING", big=f"#{finish}", label=team,
+        sub=f"{record} · {pf:.1f} points for · No. {pf_rank} in scoring",
+        bgword="FINAL"))
+    return slides
+
+
+def _wrapped_personal_share_data(team: str, slides: list, league_name: str,
+                                 season) -> dict:
+    """Share payload for a Personal Season deck: the team's own headline
+    numbers, so the Share card and the public link name the team."""
+    highlights = []
+    for _s in slides:
+        if _s.get("kind") == "pstanding":
+            highlights.append({"k": "FINISH", "n": team,
+                               "v": str(_s.get("big") or "")})
+        elif _s.get("kind") == "mvp" and _s.get("hero"):
+            highlights.append({"k": "TEAM MVP",
+                               "n": str(_s["hero"].get("name") or ""),
+                               "v": str(_s.get("big") or "")})
+        elif _s.get("kind") == "bestweek":
+            highlights.append({"k": "BEST WEEK", "n": team,
+                               "v": str(_s.get("big") or "")})
+        elif _s.get("kind") == "archetype":
+            highlights.append({"k": "ARCHETYPE", "n": team,
+                               "v": str(_s.get("title") or "")})
+    return {"league": str(league_name), "season": str(season),
+            "team": str(team), "champion": None, "champion_record": "",
+            "highlights": highlights[:5]}
 
 
 def _wrapped_mgr_by_rid(ctx: dict) -> dict:
@@ -2837,10 +3320,34 @@ def _wrapped_bustcard_html(b) -> str:
             "</div>")
 
 
+# Timo-style slide palette (2026-12 restyle, approved mock): full-bleed
+# flat backgrounds rotating per slide, each with the accent that tints
+# its progress tick and hero details. Light slides (cream / pink / lime /
+# orange) take navy ink via the wrapped-timo-light theme class; semantic
+# colors inside slides (positions, signals) stay the site's tokens.
+_WRAPPED_TIMO_PALETTE = [
+    {"bg": "#101014", "theme": "dark", "acc": "#d7e94a"},
+    {"bg": "#f4ead8", "theme": "light", "acc": "#2563eb"},
+    {"bg": "#14532d", "theme": "dark", "acc": "#f9a8d4"},
+    {"bg": "#f6a8c1", "theme": "light", "acc": "#1d4ed8"},
+    {"bg": "#f04e23", "theme": "light", "acc": "#122d4b"},
+    {"bg": "#2456e6", "theme": "dark", "acc": "#d7e94a"},
+    {"bg": "#d7e94a", "theme": "light", "acc": "#122d4b"},
+    {"bg": "#122d4b", "theme": "dark", "acc": "#38bdf8"},
+]
+
+_WRAPPED_POS_COLORS = {
+    "QB": "#2563eb", "RB": "#22c55e", "WR": "#f59e0b", "TE": "#8b5cf6",
+    "K": "#38bdf8", "DEF": "#64748b",
+}
+
+
 def _wrapped_overlay_markup(slides: list, share_data: dict | None = None,
                             season=None, ns: str = "wrapped",
                             footer_label: str | None = None,
-                            show_pro_cta: bool = False) -> str:
+                            show_pro_cta: bool = False,
+                            scope: str = "league", team: str = "",
+                            teams: list | None = None) -> str:
     """Return the Season Wrapped overlay markup (no launch button, no script) so
     it can be fetched and injected lazily. '' when there isn't enough to tell a
     story. Editorial layout: left-aligned content on a strict margin, a kicker
@@ -2872,7 +3379,7 @@ def _wrapped_overlay_markup(slides: list, share_data: dict | None = None,
     )
 
     slide_html = []
-    for s in slides:
+    for _si, s in enumerate(slides):
         kind = s["kind"]
         kicker = (f"<div class='wrapped-kicker'><span class='wrapped-kicker-rule'></span>"
                   f"<span class='wrapped-kicker-txt'>{_esc(str(s['eyebrow']))}</span></div>")
@@ -3264,12 +3771,17 @@ def _wrapped_overlay_markup(slides: list, share_data: dict | None = None,
 
             _partner = (f" with {_esc(str(_t.get('partner')))}"
                         if _t.get("partner") else "")
+            _net = _safe_float(_t.get("net"))
+            _verdict = (f"Won the Week {_esc(str(_t.get('week') or ''))} trade{_partner} "
+                        f"by {_net:.1f} points the rest of the way"
+                        if _net >= 0 else
+                        f"Lost the Week {_esc(str(_t.get('week') or ''))} trade{_partner} "
+                        f"by {abs(_net):.1f} points the rest of the way")
             body = (
                 kicker + _title_html
                 + f"<div class='wrapped-cname'>{_esc(str(_t.get('team') or ''))}</div>"
                 + _mgr_html
-                + f"<div class='wrapped-sub'>Won the Week {_esc(str(_t.get('week') or ''))} trade{_partner} "
-                  f"by {_safe_float(_t.get('net')):.1f} points the rest of the way</div>"
+                + f"<div class='wrapped-sub'>{_verdict}</div>"
                 + "<div class='wrapped-trade-sec'>GAVE</div>"
                 + f"<div class='wrapped-rows'>{_trade_rows(_t.get('gave'))}</div>"
                 + "<div class='wrapped-trade-sec'>GOT</div>"
@@ -3279,9 +3791,54 @@ def _wrapped_overlay_markup(slides: list, share_data: dict | None = None,
                      "label": "Points received after"},
                     {"text": f"{_safe_float(_t.get('gave_pts')):.1f}",
                      "label": "Points sent after"},
-                    {"text": f"+{_safe_float(_t.get('net')):.1f}",
+                    {"text": f"{_safe_float(_t.get('net')):+.1f}",
                      "label": "Net benefit"},
                 ]))
+        elif kind == "posmix":
+            # Personal position mix: starter points by position as share
+            # bars in the site's position colors.
+            _pm_total = sum(_safe_float(_r.get("pts"))
+                            for _r in (s.get("mix") or [])) or 1.0
+            _pm_rows = []
+            for _r in (s.get("mix") or []):
+                _pos = str(_r.get("pos") or "").upper()
+                _pts = _safe_float(_r.get("pts"))
+                _share = _pts / _pm_total * 100.0
+                _col = _WRAPPED_POS_COLORS.get(_pos, "#38bdf8")
+                _pm_rows.append(
+                    "<div class='wrapped-posmix-row'>"
+                    f"<span class='wrapped-posmix-pos' style='background:{_col}'>{_esc(_pos)}</span>"
+                    "<div class='wrapped-posmix-main'>"
+                    "<div class='wrapped-posmix-track'>"
+                    f"<i style='width:{_share:.1f}%;background:{_col}'></i></div>"
+                    f"<div class='wrapped-posmix-meta'>{_esc(str(_r.get('best') or ''))}</div>"
+                    "</div>"
+                    f"<span class='wrapped-posmix-v'>{_pts:.1f}</span>"
+                    f"<span class='wrapped-posmix-share'>{_share:.0f}%</span>"
+                    "</div>")
+            body = (kicker + _wrapped_title_html(s)
+                    + f"<div class='wrapped-posmix'>{''.join(_pm_rows)}</div>"
+                    + (sub if str(s.get("sub") or "").strip() else ""))
+        elif kind == "pheat":
+            # Personal scoring heatmap: one cell per week played, tinted
+            # by points (sky scale on the slide's own ground), best week
+            # ringed, worst week dashed.
+            _cells = []
+            for _c in (s.get("cells") or []):
+                _cls = "wrapped-heat-cell"
+                if _c.get("best"):
+                    _cls += " wrapped-heat-best"
+                elif _c.get("worst"):
+                    _cls += " wrapped-heat-worst"
+                _alpha = _safe_float(_c.get("alpha"))
+                _cells.append(
+                    f"<div class='{_cls}' style='--ha:{_alpha:.2f}'>"
+                    f"<span class='wrapped-heat-w'>W{_esc(str(_c.get('week') or ''))}</span>"
+                    f"<span class='wrapped-heat-p'>{_safe_float(_c.get('pts')):.0f}</span>"
+                    "</div>")
+            body = (kicker + _wrapped_title_html(s)
+                    + f"<div class='wrapped-heat'>{''.join(_cells)}</div>"
+                    + (sub if str(s.get("sub") or "").strip() else ""))
         elif kind in ("timeline", "history") and s.get("blocks"):
             _title_html = _wrapped_title_html(s)
             _badge_html = ""
@@ -3292,7 +3849,7 @@ def _wrapped_overlay_markup(slides: list, share_data: dict | None = None,
                     "<span class='wrapped-record-txt'>The all-time highest week fell this year</span></div>")
             body = (kicker + _title_html + _badge_html
                     + "".join(_wrapped_block_html(_b) for _b in (s.get("blocks") or [])))
-        elif kind == "ohmy" or (kind == "records" and s.get("blocks")):
+        elif kind in ("ohmy", "archetype") or (kind == "records" and s.get("blocks")):
             _title_html = _wrapped_title_html(s)
             body = (kicker + _title_html
                     + "".join(_wrapped_block_html(_b) for _b in (s.get("blocks") or [])))
@@ -3355,7 +3912,8 @@ def _wrapped_overlay_markup(slides: list, share_data: dict | None = None,
                         # Mock-grammar dict row (Standings): seed, avatar
                         # disc, manager, right-side mover tag, record +
                         # PF inline on one line.
-                        parts.append(_wrapped_dict_row_html(_r))
+                        parts.append(_wrapped_dict_row_html(
+                            _r, str(_r.get("cls") or "")))
                     elif isinstance(_r, dict):
                         parts.append(_wrapped_row_html(
                             _r.get("k", ""), _r.get("n", ""), _r.get("v"),
@@ -3501,20 +4059,59 @@ def _wrapped_overlay_markup(slides: list, share_data: dict | None = None,
 
         _bgw = (f" data-bgword='{_esc(str(s['bgword']))}'"
                 if s.get("bgword") else "")
+        _pal = _WRAPPED_TIMO_PALETTE[_si % len(_WRAPPED_TIMO_PALETTE)]
         slide_html.append(
-            f"<section class='wrapped-slide{' wrapped-mvp' if s.get('mvp') else ''}{' wrapped-compact' if s.get('compact') else ''}' data-kind='{kind}'{_bgw}>{body}{foot}</section>"
+            f"<section class='wrapped-slide wrapped-timo wrapped-timo-{_pal['theme']}"
+            f"{' wrapped-mvp' if s.get('mvp') else ''}{' wrapped-compact' if s.get('compact') else ''}'"
+            f" style='--tbg:{_pal['bg']};--tacc:{_pal['acc']}'"
+            f" data-kind='{kind}'{_bgw}>{body}{foot}</section>"
         )
 
     share_json = json.dumps(share_data or {}).replace("</", "<\\/")
     _pro_cta_attr = ' data-pro-cta="1"' if show_pro_cta else ""
     _wk_cls = " wrapped-overlay-wk" if ns == "weekly-wrapped" else ""
     _sn_cls = " wrapped-overlay-season" if ns == "wrapped" else ""
+    # Monospace deck header (the Timo system's tiny header line): site on
+    # the left, the deck's subject on the right (league, or the named
+    # team for a Personal deck).
+    _mono_right = (team if scope == "personal" and team
+                   else str((share_data or {}).get("league") or ""))
+    _mono_html = (
+        "<div class='wrapped-mono-head' aria-hidden='true'>"
+        "<span>BRFANTASYFOOTBALL.COM</span>"
+        f"<span>{_esc(_mono_right.upper())}</span></div>"
+    )
+    # League | Personal scope switcher: sits in the chrome row's center
+    # so Share / Link / Pause / Close keep their exact places. The team
+    # picker is a panel under it, listing every team in the league; a
+    # Personal deck is always a SPECIFIED team's deck (named here and in
+    # the share data), never just whoever is signed in.
+    _scope_html = ""
+    if teams:
+        _lg_cls = " wrapped-scope-on" if scope != "personal" else ""
+        _ps_cls = " wrapped-scope-on" if scope == "personal" else ""
+        _team_btns = "".join(
+            f"<button type='button' class='wrapped-scope-team"
+            f"{' wrapped-scope-on' if scope == 'personal' and str(_t) == str(team) else ''}'"
+            f" data-team='{_esc(str(_t), quote=True)}'>{_esc(str(_t))}</button>"
+            for _t in teams)
+        _scope_html = (
+            f"<div class='wrapped-scope' id='{ns}Scope'>"
+            "<div class='wrapped-scope-seg' role='group' aria-label='Wrapped scope'>"
+            f"<button type='button' class='wrapped-scope-btn{_lg_cls}' data-scope='league'>League</button>"
+            f"<button type='button' class='wrapped-scope-btn{_ps_cls}' data-scope='personal'>Personal</button>"
+            "</div>"
+            f"<div class='wrapped-scope-teams' id='{ns}ScopeTeams' hidden>{_team_btns}</div>"
+            "</div>"
+        )
     return f"""
-    <div class="wrapped-overlay{_wk_cls}{_sn_cls}" id="{ns}Overlay" hidden aria-hidden="true"{_pro_cta_attr}>
+    <div class="wrapped-overlay{_wk_cls}{_sn_cls}" id="{ns}Overlay" hidden aria-hidden="true"{_pro_cta_attr} data-scope="{_esc(str(scope), quote=True)}" data-team="{_esc(str(team), quote=True)}">
       <link rel="preconnect" href="https://fonts.googleapis.com">
       <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
       <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&display=swap">
       <div class="wrapped-progress">{bars}</div>
+      {_mono_html}
+      {_scope_html}
       <button type="button" class="wrapped-share" id="{ns}Share" aria-label="Share" title="Share">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
       </button>
@@ -3578,19 +4175,50 @@ def _wrapped_share_data(slides: list, summary: dict, league_name: str, season) -
 
 def render_history_wrapped_overlay(history_ctx: dict, selected_history_season,
                                   show_pro_cta: bool = False,
-                                  viewer: dict | None = None) -> str:
+                                  viewer: dict | None = None,
+                                  scope: str = "league",
+                                  team: str = "") -> str:
     """Build the full Season Wrapped overlay markup (including the boxscore-backed
     MVP / position slides). Called by the lazy /wrapped endpoint on first open.
     ``show_pro_cta`` appends the free-user "Unlock the full story with PRO"
     finale slide client-side (never on public share pages). ``viewer`` is the
     signed-in viewer's identity ({user_id, username, roster_id}); it only
-    drives the Your Season slide, which is omitted when no team resolves."""
+    drives the Your Season slide, which is omitted when no team resolves.
+
+    ``scope='personal'`` with a ``team`` name/roster id builds the Personal
+    deck for that SPECIFIED team instead of the league deck; an
+    unresolvable team falls back to the league deck. The scope switcher's
+    team list rides every overlay so the player can switch in place."""
     league = history_ctx.get("league") or {}
     league_name = league.get("name") or "League History"
     summary = history_ctx.get("summary") or _build_summary(history_ctx)
-    slides = _build_wrapped_slides(history_ctx, summary, league_name,
-                                   selected_history_season, viewer=viewer)
-    share_data = _wrapped_share_data(slides, summary, league_name, selected_history_season)
+    teams = _wrapped_team_names(history_ctx)
+    _personal = str(scope or "").lower() == "personal"
+    _rid = _team_name = None
+    if _personal:
+        _rid, _team_name = _wrapped_resolve_team(history_ctx, team)
+        if _team_name is None and viewer:
+            _ys_probe = _wrapped_your_season(history_ctx, summary,
+                                             _wrapped_all_games(
+                                                 history_ctx.get("df_weekly", pd.DataFrame())),
+                                             viewer)
+            if _ys_probe:
+                _rid, _team_name = _wrapped_resolve_team(
+                    history_ctx, _ys_probe.get("team"))
+        if _team_name is None and teams:
+            _rid, _team_name = _wrapped_resolve_team(history_ctx, teams[0])
+    if _personal and _team_name:
+        slides = _build_season_personal_slides(
+            history_ctx, summary, league_name, selected_history_season,
+            _team_name, _rid)
+        share_data = _wrapped_personal_share_data(
+            _team_name, slides, league_name, selected_history_season)
+        _scope, _team_out = "personal", _team_name
+    else:
+        slides = _build_wrapped_slides(history_ctx, summary, league_name,
+                                       selected_history_season, viewer=viewer)
+        share_data = _wrapped_share_data(slides, summary, league_name, selected_history_season)
+        _scope, _team_out = "league", ""
     # Finale: the shareable recap card as a slide in the deck itself, so the deck
     # ends on the same one-card summary you get from the Share button.
     if share_data.get("highlights") or share_data.get("champion"):
@@ -3598,11 +4226,12 @@ def render_history_wrapped_overlay(history_ctx: dict, selected_history_season,
         slides.append({
             "kind": "recap", "num": False, "big": "", "dp": 0, "suffix": "", "label": "",
             "eyebrow": f"{_season_txt} RECAP".strip() or "SEASON RECAP",
-            "sub": "Tap Share to send it to the group chat",
+            "sub": "",
             "recap": share_data,
         })
     return _wrapped_overlay_markup(slides, share_data, season=selected_history_season,
-                                   show_pro_cta=show_pro_cta)
+                                   show_pro_cta=show_pro_cta,
+                                   scope=_scope, team=_team_out, teams=teams)
 
 
 # ── Weekly Wrapped ────────────────────────────────────────────────────────────
@@ -3826,6 +4455,25 @@ def _wrapped_weekly_player_leaders(ctx: dict, week) -> dict:
             top3_mode = "open"
         elif _picked and all(_e["via"] for _e in _picked):
             top3_mode = "race"
+    # Per-team starter aggregates for the Personal Weekly deck: each
+    # roster's top starter, lowest starter (its letdown), and best
+    # starter at each position, from the same starters sweep.
+    by_team: dict = {}
+    for _e in starters_all:
+        _rid = str(_e.get("rid") or "")
+        if not _rid:
+            continue
+        _bt = by_team.setdefault(_rid, {"top": None, "dud": None,
+                                        "pos_best": {}})
+        if _bt["top"] is None or _e["pts"] > _bt["top"]["pts"]:
+            _bt["top"] = _e
+        if _bt["dud"] is None or _e["pts"] < _bt["dud"]["pts"]:
+            _bt["dud"] = _e
+        _pos = str(_e.get("pos") or "").upper()
+        if _pos in _POS:
+            _cur = _bt["pos_best"].get(_pos)
+            if _cur is None or _e["pts"] > _cur["pts"]:
+                _bt["pos_best"][_pos] = _e
     # Resolve headshots only for the entries the deck actually shows.
     for _e in [top, dud, *by_pos.values()]:
         if _e is not None:
@@ -3833,7 +4481,7 @@ def _wrapped_weekly_player_leaders(ctx: dict, week) -> dict:
                                           players_map.get(str(_e.get("pid") or "")),
                                           _e.get("pos"), _e.get("nfl"), platform)
     return {"top": top, "by_pos": by_pos, "dud": dud,
-            "top3": top3, "top3_mode": top3_mode}
+            "top3": top3, "top3_mode": top3_mode, "by_team": by_team}
 
 
 def _next_week_gotw_game(ctx: dict, week: int, platform: str, league_id: str,
@@ -4488,7 +5136,7 @@ def _build_weekly_wrapped_slides(ctx: dict, league_name: str, season, week,
             slides.append({"kind": "coaching", "eyebrow": "COACHING REPORT",
                            "title": "Coaching report", "title_em": "report",
                            "num": False, "big": "", "dp": 0, "suffix": "", "label": "",
-                           "sub": "Efficiency, busts & the week's worst start/sit calls",
+                           "sub": "",
                            "sections": _coach_sections, "bgword": "COACHING"})
 
     # ── Standings: where the league stands after this week ─────────────────
@@ -4591,8 +5239,7 @@ def _build_weekly_wrapped_slides(ctx: dict, league_name: str, season, week,
                                "cut_after": (_spots
                                              if 0 < _spots < len(_shown) else 0),
                                "lede": (f"Top {len(_shown)} through "
-                                        f"Week {week}. Movers show change "
-                                        "from last week.")})
+                                        f"Week {week}.")})
         except Exception:
             pass  # standings slide is best-effort; the deck renders without it
 
@@ -4982,6 +5629,333 @@ def _build_weekly_wrapped_slides(ctx: dict, league_name: str, season, week,
     return slides
 
 
+def _build_weekly_personal_slides(ctx: dict, league_name: str, season,
+                                  week, team: str, rid) -> list:
+    """The Personal Weekly Wrapped deck for ONE specified team (10 slides
+    mirroring the league deck): Cover, Headline (their result), Scoreboard
+    (their game badged), Top Performers (their best at each position, with
+    the league best riding each row), Coaching Report (their efficiency,
+    bust and miss), Standings (their row marked, appended when outside
+    the shown five), Playoff Picture (their situation), GOTW (their
+    preview when they are in it; otherwise the league GOTW plus their own
+    next opponent when the schedule carries it), Oh My (their extremes),
+    and the Share Card finale appended by the render function."""
+    week = int(week)
+    league_slides = _build_weekly_wrapped_slides(ctx, league_name, season, week)
+    if not league_slides:
+        return []
+    by_kind = {s.get("kind"): s for s in league_slides}
+    managers = _wrapped_mgr_by_rid(ctx)
+    mgr = managers.get(str(rid), "")
+
+    def _txt(kind, eyebrow, big, label, sub):
+        return {"kind": kind, "eyebrow": eyebrow, "big": big, "num": False,
+                "dp": 0, "suffix": "", "label": label, "sub": sub}
+
+    # The team's own game this week, from the same finalized frame.
+    wdf = ctx.get("df_weekly")
+    my_pts = opp_name = opp_pts = None
+    my_mid = None
+    try:
+        _w = wdf.copy()
+        _w = _w[pd.to_numeric(_w["week"], errors="coerce") == week]
+        if "finalized" in _w.columns:
+            _fin = _w[_w["finalized"] == True]
+            if not _fin.empty:
+                _w = _fin
+        _w["points"] = pd.to_numeric(_w["points"], errors="coerce").fillna(0.0)
+        _mine = _w[_w["roster_id"].astype(str) == str(rid)]
+        if not _mine.empty:
+            _r0 = _mine.iloc[0]
+            my_pts = float(_r0["points"])
+            my_mid = _r0.get("matchup_id")
+            if my_mid is not None and "matchup_id" in _w.columns:
+                _pair = _w[_w["matchup_id"] == my_mid]
+                _pair = _pair[_pair["roster_id"].astype(str) != str(rid)]
+                if not _pair.empty:
+                    opp_name = str(_pair.iloc[0].get("owner") or "")
+                    opp_pts = float(_pair.iloc[0]["points"])
+    except Exception:
+        my_pts = opp_name = opp_pts = None
+    if my_pts is None:
+        return []
+
+    leaders = _wrapped_weekly_player_leaders(ctx, week) or {}
+    bt = (leaders.get("by_team") or {}).get(str(rid)) or {}
+    won = opp_pts is not None and my_pts > opp_pts
+    tied = opp_pts is not None and my_pts == opp_pts
+    slides = []
+
+    # 1. Cover (their week, their score as the hero box)
+    _boxes = [{"num": f"{my_pts:.1f}", "dp": 1, "suffix": "", "label": "YOUR SCORE"}]
+    if opp_name:
+        _boxes.append({"num": f"{opp_pts:.1f}", "dp": 1, "suffix": "",
+                       "label": f"{opp_name}".upper()[:24]})
+    _boxes.append({"num": str(week + 1), "dp": 0, "suffix": "",
+                   "label": "NEXT WEEK"})
+    slides.append({"kind": "cover", "eyebrow": f"WEEK {week}",
+                   "num": False, "big": str(league_name), "dp": 0, "suffix": "",
+                   "label": "", "sub": "", "boxes": _boxes,
+                   "cover_hero": True,
+                   "cover_headline": (
+                       f"{team} {'won' if won else 'tied' if tied else 'lost'} "
+                       f"{my_pts:.1f}–{opp_pts:.1f} against {opp_name}."
+                       if opp_name else f"{team} scored {my_pts:.1f} in Week {week}."),
+                   "word1": f"WEEK {week}", "word2": "WRAPPED"})
+
+    # 2. Headline: their result as the story
+    if opp_name:
+        _hl = (f"{team} {'beat' if won else 'tied' if tied else 'fell to'} "
+               f"{opp_name} {my_pts:.1f}–{opp_pts:.1f} in Week {week}.")
+    else:
+        _hl = f"{team} put up {my_pts:.1f} in Week {week}."
+    slides.append({"kind": "headline", "eyebrow": "THE HEADLINE",
+                   "num": False, "big": "", "dp": 0, "suffix": "", "label": "",
+                   "sub": "", "text": _hl, "bgword": "HEADLINE",
+                   "stories": []})
+
+    # 3. Scoreboard: the league's games, theirs badged YOUR GAME
+    _sb = by_kind.get("scoreboard")
+    if _sb:
+        _games = []
+        for _g in (_sb.get("games") or []):
+            _g2 = dict(_g)
+            if team in (_g2.get("winner"), _g2.get("loser")):
+                _g2["badge"], _g2["badge_tone"] = "YOUR GAME", "blue"
+            _games.append(_g2)
+        slides.append({**_sb, "games": _games})
+
+    # 4. Top Performers: their best at each position vs the league best
+    if bt.get("pos_best"):
+        _rows = []
+        _league_best = leaders.get("by_pos") or {}
+        for _pos in ("QB", "RB", "WR", "TE", "K", "DEF"):
+            _e = bt["pos_best"].get(_pos)
+            if not _e:
+                continue
+            _lb = _league_best.get(_pos) or {}
+            _rows.append({
+                "k": _pos, "n": str(_e.get("name") or ""),
+                "v": f"{_safe_float(_e.get('pts')):.1f}",
+                "vnote": (f"League best {_safe_float(_lb.get('pts')):.1f}"
+                          if _lb.get("pts") is not None else ""),
+                "cls": "wrapped-row-pos",
+            })
+        if _rows:
+            slides.append({"kind": "performers", "eyebrow": "TOP PERFORMERS",
+                           "title": "Your best, by position",
+                           "num": False, "big": "", "dp": 0, "suffix": "",
+                           "label": "", "sub": "", "rows": _rows,
+                           "bgword": "STARS"})
+
+    # 5. Coaching Report: their efficiency, bust and miss
+    _sections = []
+    try:
+        from dashboard_services.season_efficiency import compute_league_season_efficiency
+        from dashboard_services.pages.recap_page import _weekly_efficiency_rows
+        _eff_data = compute_league_season_efficiency({**ctx, "efficiency_weeks": [week]})
+        _eff_rows = _weekly_efficiency_rows(_eff_data, week)
+        _mine_eff = next((_er for _er in _eff_rows
+                          if str(_er.get("rid")) == str(rid)), None)
+        if _mine_eff:
+            _rank = _eff_rows.index(_mine_eff) + 1
+            _sections.append({"title": "LINEUP EFFICIENCY", "rows": [{
+                "k": f"#{_rank}", "n": team,
+                "v": f"{_mine_eff['eff']:.1f}%",
+                "vsub": f"{_mine_eff['actual']:.1f} PTS SCORED",
+                "cls": "wrapped-row-eff"}]})
+    except Exception:
+        pass
+    _analysis = {}
+    try:
+        from dashboard_services.recap_calculations import build_lineup_analysis
+        _analysis = build_lineup_analysis(
+            ctx.get("matchups_by_week") or {}, week,
+            roster_positions=ctx.get("roster_positions")) or {}
+    except Exception:
+        _analysis = {}
+    if _analysis.get("available"):
+        _under = [u for u in (_analysis.get("underperformers") or [])
+                  if str(u.get("team") or "") == team
+                  or str(u.get("owner") or "") == mgr]
+        if _under:
+            _b = _under[0]
+            _bmeta = " · ".join(x for x in [_b.get("pos"), team, mgr] if x)
+            _sections.append({"title": "BIGGEST BUST", "rows": [{
+                "bust": {"n": str(_b.get("name") or "—"), "meta": _bmeta,
+                         "v": f"{float(_b.get('pts') or 0):.1f}"}}]})
+        _miss = [m for m in (_analysis.get("missed_opportunities") or [])
+                 if str(m.get("team") or "") == team]
+        if _miss:
+            _mo = _miss[0]
+            _st, _bn = _mo.get("starter") or {}, _mo.get("bench_player") or {}
+
+            def _pair(_p):
+                _pt = _p.get("pts")
+                if isinstance(_pt, (int, float)):
+                    return f"{_p.get('name') or '?'} ({_pt:.1f})"
+                return str(_p.get("name") or "?")
+            _sections.append({"title": "COACHING MISS", "rows": [{
+                "miss": {"team": team, "mgr": mgr,
+                         "line": f"Started {_pair(_st)} over {_pair(_bn)}",
+                         "gap": f"{float(_mo.get('gap') or 0):.1f}"}}]})
+    if _sections:
+        slides.append({"kind": "coaching", "eyebrow": "COACHING REPORT",
+                       "title": "Coaching report", "title_em": "report",
+                       "num": False, "big": "", "dp": 0, "suffix": "",
+                       "label": "", "sub": "", "sections": _sections,
+                       "bgword": "COACHING"})
+
+    # 6. Standings: league rows with theirs marked (appended if outside 5)
+    _st = by_kind.get("standings")
+    if _st:
+        _rows = [dict(_r) for _r in (_st.get("rows") or [])]
+        _marked = False
+        for _r in _rows:
+            if str(_r.get("n") or "") == team:
+                _r["cls"] = "wrapped-row-you"
+                _marked = True
+        if not _marked:
+            # Their row sits below the shown five: rebuild just their
+            # dict row from the same standings aggregation.
+            try:
+                _sdf = ctx.get("df_weekly")
+                _sdf = _sdf.copy()
+                _sdf = _sdf[pd.to_numeric(_sdf["week"], errors="coerce") <= week]
+                if "finalized" in _sdf.columns:
+                    _sdf = _sdf[_sdf["finalized"] == True]
+                _pts = pd.to_numeric(_sdf["points"], errors="coerce")
+                _opp = pd.to_numeric(_sdf["points_against"], errors="coerce")
+                _sdf = _sdf[_pts.notna() & _opp.notna() & (_pts > 0)]
+                _sdf = _sdf.assign(
+                    _w=(_pts.loc[_sdf.index] > _opp.loc[_sdf.index]).astype(int),
+                    _l=(_pts.loc[_sdf.index] < _opp.loc[_sdf.index]).astype(int),
+                    _t=(_pts.loc[_sdf.index] == _opp.loc[_sdf.index]).astype(int),
+                    _pf=_pts.loc[_sdf.index])
+
+                def _seed_table(_frame):
+                    return (_frame.groupby("roster_id")
+                            .agg(w=("_w", "sum"), l=("_l", "sum"),
+                                 t=("_t", "sum"), pf=("_pf", "sum"))
+                            .sort_values(["w", "t", "pf"],
+                                         ascending=[False, False, False]))
+                _agg = _seed_table(_sdf)
+                _prev_seed = {}
+                if week > 1:
+                    _pw = _sdf[pd.to_numeric(_sdf["week"], errors="coerce") <= week - 1]
+                    if not _pw.empty:
+                        _prev_seed = {str(_rid2): _i + 1 for _i, (_rid2, _r2)
+                                      in enumerate(_seed_table(_pw).iterrows())}
+                for _i, (_rid2, _r2) in enumerate(_agg.iterrows()):
+                    if str(_rid2) != str(rid):
+                        continue
+                    _rec = f"{int(_r2['w'])}-{int(_r2['l'])}"
+                    if int(_r2["t"]):
+                        _rec += f"-{int(_r2['t'])}"
+                    _was = _prev_seed.get(str(_rid2))
+                    _rows.append({
+                        "k": f"#{_i + 1}", "n": team, "v": _rec,
+                        "vnote": f"{float(_r2['pf']):,.1f} PF",
+                        "seed": _i + 1, "mgr": mgr if mgr != team else "",
+                        "pf": f"{float(_r2['pf']):,.1f}",
+                        "move": (_was - (_i + 1)) if _was else None,
+                        "cls": "wrapped-row-you"})
+                    break
+            except Exception:
+                pass
+        slides.append({**_st, "rows": _rows})
+
+    # 7. Playoff Picture: their situation only
+    _pp = by_kind.get("playoffs")
+    if _pp:
+        _my_sections = []
+        for _sec in (_pp.get("sections") or []):
+            _my_rows = [_r for _r in (_sec.get("rows") or [])
+                        if str(_r.get("n") or "") == team]
+            if _my_rows:
+                _my_sections.append({"title": _sec.get("title"),
+                                     "rows": _my_rows})
+        if _my_sections:
+            slides.append({**_pp, "sections": _my_sections, "alive": [],
+                           "title": "Playoff Picture"})
+
+    # 8. GOTW: theirs when they are in it; else the league GOTW, with
+    # their own next opponent riding as the watch card when the schedule
+    # data carries next week's pairings.
+    _gw = by_kind.get("gotw")
+    if _gw:
+        if team not in (_gw.get("preview_teams") or []):
+            try:
+                _pairs = _wrapped_schedule_pairs(
+                    (ctx.get("matchups_by_week") or {}).get(week + 1) or [])
+                _rmap = {str(_k): _v for _k, _v in (ctx.get("roster_map") or {}).items()}
+                for _a, _b in _pairs:
+                    if str(rid) in (_a, _b):
+                        _opp_rid = _b if str(rid) == _a else _a
+                        _opp_nm = str(_rmap.get(_opp_rid) or "")
+                        if _opp_nm:
+                            _gw = {**_gw, "watch": {
+                                "lead": f"Your Week {week + 1}",
+                                "tone": "gold",
+                                "text": f"{team} faces {_opp_nm}."}}
+                        break
+            except Exception:
+                pass
+        slides.append(_gw)
+
+    # 9. Oh My: their extremes (result, letdown, bench miss)
+    _om = []
+    if opp_name:
+        _om.append({
+            "k": "THE RESULT", "n": team,
+            "scoreline": f"{my_pts:.1f}-{opp_pts:.1f}", "opp": opp_name,
+            "note": (f"{'Won' if won else 'Tied' if tied else 'Lost'} "
+                     f"by {abs(my_pts - opp_pts):.1f}")})
+    if bt.get("dud"):
+        _d = bt["dud"]
+        _om.append({"k": "THE LETDOWN", "n": str(_d.get("name") or ""),
+                    "note": (f"{_d.get('pos') or ''} · "
+                             f"{_safe_float(_d.get('pts')):.1f} points as a starter")})
+    if _analysis.get("available"):
+        _miss = [m for m in (_analysis.get("missed_opportunities") or [])
+                 if str(m.get("team") or "") == team]
+        if _miss:
+            _bn = _miss[0].get("bench_player") or {}
+            if _bn.get("name"):
+                _om.append({"k": "BENCH REGRET", "n": str(_bn.get("name") or ""),
+                            "note": (f"{float(_bn.get('pts') or 0):.1f} points "
+                                     f"left on {team}'s bench")})
+    if _om:
+        slides.append({"kind": "ohmy", "eyebrow": "OH MY",
+                       "title": "Oh my", "title_em": "my",
+                       "num": False, "big": "", "dp": 0, "suffix": "",
+                       "label": "", "sub": "", "blocks": _om,
+                       "bgword": "OH MY"})
+    return slides
+
+
+def _wrapped_weekly_personal_share_data(slides: list, team: str,
+                                        league_name: str, season,
+                                        week) -> dict:
+    """Share payload for a Personal Weekly deck: names the team, so the
+    Share card and public link are that team's Week N Wrapped."""
+    highlights = []
+    for _s in slides:
+        if _s.get("kind") == "cover" and _s.get("cover_headline"):
+            highlights.append({"k": "THE RESULT", "n": team,
+                               "v": str(_s["cover_headline"]).split(" against")[0]})
+            break
+    for _s in slides:
+        if _s.get("kind") == "performers" and _s.get("rows"):
+            _top_row = max(_s["rows"], key=lambda r: _safe_float(r.get("v")))
+            highlights.append({"k": "TOP PLAYER", "n": str(_top_row.get("n") or ""),
+                               "v": str(_top_row.get("v") or "")})
+            break
+    return {"league": str(league_name), "season": str(season),
+            "week": int(week), "team": str(team),
+            "highlights": highlights[:5]}
+
+
 def _wrapped_weekly_share_data(slides: list, league_name: str, season, week) -> dict:
     """Curated highlights for the shareable 'Weekly Wrapped' summary card,
     drawn client-side to a canvas. Built from the same slides so the card agrees
@@ -5040,24 +6014,47 @@ def _wrapped_weekly_share_data(slides: list, league_name: str, season, week) -> 
     }
 
 
-def render_weekly_wrapped_overlay(ctx: dict, week, show_pro_cta: bool = False) -> str:
+def render_weekly_wrapped_overlay(ctx: dict, week, show_pro_cta: bool = False,
+                                  scope: str = "league", team: str = "") -> str:
     """Build the full Weekly Wrapped overlay markup (including the boxscore-backed
     top-player / position-leader / dud slides). Called by the lazy /wrapped
     endpoint on first open. ``show_pro_cta`` appends the free-user "Unlock the
-    full story with PRO" finale slide client-side (never on public share pages)."""
+    full story with PRO" finale slide client-side (never on public share pages).
+
+    ``scope='personal'`` with a ``team`` name/roster id builds the Personal
+    deck for that SPECIFIED team; an unresolvable team falls back to the
+    league deck."""
     league = ctx.get("league") or {}
     league_name = league.get("name") or "League"
     season = ctx.get("season")
     week = int(week)
-    slides = _build_weekly_wrapped_slides(ctx, league_name, season, week)
-    share_data = _wrapped_weekly_share_data(slides, league_name, season, week)
+    try:
+        teams = _wrapped_team_names(ctx)
+    except Exception:
+        teams = [str(v) for v in (ctx.get("roster_map") or {}).values() if v]
+    _personal = str(scope or "").lower() == "personal"
+    _rid = _team_name = None
+    if _personal:
+        _rid, _team_name = _wrapped_resolve_team(ctx, team)
+        if _team_name is None and teams:
+            _rid, _team_name = _wrapped_resolve_team(ctx, teams[0])
+    if _personal and _team_name:
+        slides = _build_weekly_personal_slides(ctx, league_name, season,
+                                                week, _team_name, _rid)
+        share_data = _wrapped_weekly_personal_share_data(
+            slides, _team_name, league_name, season, week)
+        _scope, _team_out = "personal", _team_name
+    else:
+        slides = _build_weekly_wrapped_slides(ctx, league_name, season, week)
+        share_data = _wrapped_weekly_share_data(slides, league_name, season, week)
+        _scope, _team_out = "league", ""
     # Finale: the shareable recap card as a slide in the deck itself, so the deck
     # ends on the same one-card summary you get from the Share button.
     if share_data.get("highlights"):
         _recap_slide = {
             "kind": "recap", "num": False, "big": "", "dp": 0, "suffix": "", "label": "",
             "eyebrow": f"WEEK {week} RECAP",
-            "sub": "Tap Share to send it to the group chat",
+            "sub": "",
             "recap": share_data,
             "bgword": "RECAP",
         }
@@ -5068,7 +6065,7 @@ def render_weekly_wrapped_overlay(ctx: dict, week, show_pro_cta: bool = False) -
         # settled picture there is no IN · OUT story, so the slide keeps
         # the highlight-rows finale.
         _pic = next((s for s in slides if s.get("kind") == "playoffs"), None)
-        if _pic is not None:
+        if _pic is not None and _scope == "league":
             _inn = len(_pic.get("clinched") or [])
             _outn = len(_pic.get("eliminated") or [])
             _byes = next((len(_sec.get("rows") or [])
@@ -5112,7 +6109,8 @@ def render_weekly_wrapped_overlay(ctx: dict, week, show_pro_cta: bool = False) -
         slides.append(_recap_slide)
     return _wrapped_overlay_markup(slides, share_data, ns="weekly-wrapped",
                                    footer_label=f"WEEK {week} WRAPPED",
-                                   show_pro_cta=show_pro_cta)
+                                   show_pro_cta=show_pro_cta,
+                                   scope=_scope, team=_team_out, teams=teams)
 
 
 def _week_is_done(ctx: dict, season, week) -> bool:
@@ -5196,8 +6194,9 @@ def _wrapped_bootstrap_js(ns: str = "wrapped") -> str:
     """Bootstrap JS with every element id namespaced to ``ns`` (``wrapped`` by
     default), matching the ids ``_wrapped_overlay_markup(..., ns=ns)`` emits."""
     js = _WRAPPED_BOOTSTRAP_JS
-    for _id in ("Launch", "Mount", "Overlay", "Stage", "Share", "Close",
-                "Next", "Prev", "ShareData", "Link", "Toast", "Pause"):
+    for _id in ("ScopeTeams", "Launch", "Mount", "Overlay", "Stage",
+                "Share", "Close", "Next", "Prev", "ShareData", "Link",
+                "Toast", "Pause", "Scope"):
         js = js.replace(f"'wrapped{_id}'", f"'{ns}{_id}'")
     return js
 
@@ -5860,6 +6859,63 @@ _WRAPPED_BOOTSTRAP_JS = r"""
       document.documentElement.style.overflow = '';
     }
     overlay.__open = open;
+    overlay.__close = close;
+    // League | Personal scope switcher: re-fetches the overlay for the
+    // chosen scope (Personal names a SPECIFIED team) from the same lazy
+    // endpoint the launcher used, swaps the deck in place, and refreshes
+    // the pristine snapshot so the Link button shares the deck on
+    // screen. Hidden on public share pages (no launcher, no endpoint).
+    var scopeEl = document.getElementById('wrappedScope');
+    if (scopeEl) {
+      if (window.__wrappedSharePublic || !launch) {
+        scopeEl.style.display = 'none';
+      } else {
+        var teamsEl = document.getElementById('wrappedScopeTeams');
+        var loadScope = function (teamName) {
+          var url = launch.getAttribute('data-' + 'wrapped-url');
+          if (!url) return;
+          var sep = url.indexOf('?') >= 0 ? '&' : '?';
+          var full = teamName
+            ? (url + sep + 'scope=personal&team=' + encodeURIComponent(teamName))
+            : url;
+          close();
+          launch.classList.add('wrapped-launch-loading');
+          fetch(full, { headers: { 'X-Requested-With': 'fetch' } })
+            .then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); })
+            .then(function (d) {
+              launch.classList.remove('wrapped-launch-loading');
+              if (d && d.html) {
+                mount.innerHTML = d.html;
+                launch.__wrappedPristine = d.html;
+                var ov = bindOverlay();
+                if (ov && ov.__open) ov.__open();
+              } else { toast('Could not load that deck'); }
+            })
+            .catch(function () {
+              launch.classList.remove('wrapped-launch-loading');
+              toast('Could not load that deck');
+            });
+        };
+        scopeEl.querySelectorAll('.wrapped-scope-btn').forEach(function (b) {
+          b.addEventListener('click', function (e) {
+            e.stopPropagation();
+            if (b.getAttribute('data-scope') === 'personal') {
+              if (teamsEl) teamsEl.hidden = !teamsEl.hidden;
+            } else {
+              if (teamsEl) teamsEl.hidden = true;
+              if (overlay.getAttribute('data-scope') !== 'personal') return;
+              loadScope('');
+            }
+          });
+        });
+        scopeEl.querySelectorAll('.wrapped-scope-team').forEach(function (b) {
+          b.addEventListener('click', function (e) {
+            e.stopPropagation();
+            loadScope(b.getAttribute('data-team') || '');
+          });
+        });
+      }
+    }
     // Legacy shared decks (minted before the overlay carried its nav chrome)
     // may lack these buttons; guard so a missing element never kills the deck.
     var closeBtn = document.getElementById('wrappedClose');

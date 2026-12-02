@@ -495,8 +495,7 @@ def test_weekly_gotw_season_series_and_small_league_standings():
     # the lede counts what is shown, and no cut line without settings.
     st = by_kind["standings"]
     assert [r["n"] for r in st["rows"]] == ["Alpha", "Beta", "Gamma", "Delta"]
-    assert st["lede"] == ("Top 4 through Week 3. Movers show change "
-                          "from last week.")
+    assert st["lede"] == "Top 4 through Week 3."
     assert st["cut_after"] == 0
 
 
@@ -1332,8 +1331,7 @@ def test_weekly_deck_matches_mock_order_for_settled_week(offline_client):
     assert [r["n"] for r in st["rows"]] == [
         "Alpha", "Gamma", "Beta", "Delta", "Epsilon"]
     assert st["cut_after"] == 4
-    assert st["lede"] == ("Top 5 through Week 11. Movers show change "
-                          "from last week.")
+    assert st["lede"] == "Top 5 through Week 11."
     gamma_row = next(r for r in st["rows"] if r["n"] == "Gamma")
     beta_row = next(r for r in st["rows"] if r["n"] == "Beta")
     assert "wrapped-move up" in gamma_row["deco"]

@@ -222,9 +222,12 @@ def api_history_wrapped(platform: str, season: int, league_id: str):
             "username": _session.get("viewer_username"),
             "roster_id": _session.get("viewer_roster_id"),
         }
-        html = render_history_wrapped_overlay(history_ctx, history_season,
-                                              show_pro_cta=show_pro_cta,
-                                              viewer=viewer)
+        html = render_history_wrapped_overlay(
+            history_ctx, history_season,
+            show_pro_cta=show_pro_cta,
+            viewer=viewer,
+            scope=str(request.args.get("scope") or "league"),
+            team=str(request.args.get("team") or ""))
         return jsonify({"html": html})
 
     except HTTPException:
@@ -442,7 +445,10 @@ def api_weekly_wrapped(platform: str, season: int, league_id: str, week: int):
 
         show_pro_cta = not _weekly_wrapped_request_has_premium(
             platform, season, league_id)
-        html = render_weekly_wrapped_overlay(ctx, week, show_pro_cta=show_pro_cta)
+        html = render_weekly_wrapped_overlay(
+            ctx, week, show_pro_cta=show_pro_cta,
+            scope=str(request.args.get("scope") or "league"),
+            team=str(request.args.get("team") or ""))
         return jsonify({"html": html})
 
     except Exception as e:
@@ -464,9 +470,14 @@ _VALID_KINDS = ("season", "weekly")
 
 def _share_label(kind: str, share_data: dict) -> str:
     league = str(share_data.get("league") or "League")
+    team = str(share_data.get("team") or "").strip()
     if kind == "weekly" and share_data.get("week"):
+        if team:
+            return f"{league}: {team} Week {share_data['week']} Wrapped"
         return f"{league}: Week {share_data['week']} Wrapped"
     season = str(share_data.get("season") or "").strip()
+    if team:
+        return f"{league}: {team} {season} Season Wrapped".replace("  ", " ").strip(" :")
     return f"{league}: {season} Season Wrapped".replace("  ", " ").strip(" :")
 
 
