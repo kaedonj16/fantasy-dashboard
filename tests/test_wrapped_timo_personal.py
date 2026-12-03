@@ -176,10 +176,12 @@ def test_markup_stamps_timo_palette_scope_and_mono_head():
         _two_slides(), {"league": "League", "season": "2025"}, season=2025,
         scope="personal", team="Beta", teams=["Alpha", "Beta"])
     assert "wrapped-timo" in html
-    assert "--tbg:#101014" in html  # first palette stop (dark)
-    assert "--tbg:#f4ead8" in html  # second stop (cream)
-    assert "wrapped-mono-head" in html
-    assert "BRFANTASYFOOTBALL.COM" in html
+    # Exact-match pass: themes are stamped per slide KIND (the mock's own
+    # assignment), not rotated by index: cover -> navy, archetype -> sky.
+    assert "timo-t-navy" in html
+    assert "timo-t-green" in html  # personal MVP theme
+    assert "tw-head" in html
+    assert "BR FANTASY" in html
     assert "data-scope='personal'" in html
     assert "wrapped-scope" in html
     assert "data-team='Beta'" in html
