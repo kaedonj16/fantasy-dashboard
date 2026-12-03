@@ -11,6 +11,12 @@ CHANGELOG = [
     {
         "date": "2026-12-02",
         "tag": "update",
+        "text": "Autopilot page fixes: the guardrail controls line up cleanly on phones, activity times now show in Eastern time with rounded start scores, and flipping a guardrail like Waivers rebuilds the plan right away so the queue updates on the spot.",
+        "link": "/portfolio"
+    },
+    {
+        "date": "2026-12-02",
+        "tag": "update",
         "text": "Autopilot waivers no longer wait for Tuesday: a coverage gap that shows up mid-week enters the waiver cascade the same evening, free-agent pickups are made right away in Auto mode, and Run now works the cascade too.",
         "link": "/portfolio"
     },
