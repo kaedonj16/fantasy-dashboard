@@ -9061,6 +9061,17 @@ def build_league_context(platform: str, league_id: str, season: int) -> dict:
         ProviderUnavailableError, ProviderAuthenticationError, LeagueNotFoundError,
         ESPNUnavailable, ESPNAccessDenied, ESPNInvalidLeague,
     )
+    # Core-task failures that are NOT in the provider-error taxonomy above
+    # (a Yahoo OAuth failure surfaces as a plain requests.HTTPError, a Yahoo
+    # membership denial as YahooLeagueAccessDenied). Recording them matters:
+    # building on with league={} / users=[] / rosters=[] produces a hollow
+    # context whose standings paint a definitive "No standings data
+    # available for this season yet." -- a false empty for data that was
+    # never successfully checked -- and that hollow context is then cached
+    # as a successful build. After the fan-out, a recorded core failure
+    # raises an honest provider error instead (the cache layer serves
+    # last-known-good when it has one, and nothing hollow is stored).
+    _core_failures: dict = {}
     with _TPE(max_workers=len(_tasks)) as _pool:
         _fmap = {_pool.submit(fn): name for name, fn in _tasks.items()}
         for _fut in _ac(_fmap):
@@ -9077,10 +9088,34 @@ def build_league_context(platform: str, league_id: str, season: int) -> dict:
                     "[build_league_context] task %s failed: %s", _name, _e,
                 )
             except Exception as _e:
+                if _name in ("league", "users", "rosters"):
+                    _core_failures[_name] = _e
                 _warn_league_ctx_once(
                     _name, resolved_league_id,
                     "[build_league_context] task %s failed: %s", _name, _e,
                 )
+
+    if _core_failures:
+        try:
+            from dashboard_services.providers.yahoo_api import (
+                YahooLeagueAccessDenied,
+            )
+        except Exception:
+            YahooLeagueAccessDenied = None
+        for _failed_task, _failed_exc in _core_failures.items():
+            if YahooLeagueAccessDenied is not None and isinstance(
+                _failed_exc, YahooLeagueAccessDenied
+            ):
+                raise ProviderAuthenticationError(
+                    f"Yahoo league access denied while loading {_failed_task} "
+                    f"for league {resolved_league_id}: {_failed_exc}"
+                ) from _failed_exc
+        _first_task = sorted(_core_failures)[0]
+        raise ProviderUnavailableError(
+            f"Core league data failed to load "
+            f"({', '.join(sorted(_core_failures))}) for league "
+            f"{resolved_league_id}: {_core_failures[_first_task]}"
+        ) from _core_failures[_first_task]
 
     league = _results["league"] or {}
     users = _results["users"] or []
@@ -16981,6 +17016,34 @@ def _league_ctx_redis_store(platform, season, league_id, ctx, built_at, generati
         logger.debug("[league-ctx-redis] store failed", exc_info=True)
 
 
+def _league_ctx_is_hollow(ctx) -> bool:
+    """True when a context carries no standings data for an in-season league.
+
+    A build whose core provider fetches failed used to finish with empty
+    rosters and an empty ``team_stats`` and be cached as a success; serving
+    it paints a definitive "No standings data available for this season
+    yet." for data that was never checked. Offseason contexts legitimately
+    carry an empty ``team_stats``, so they are never hollow.
+    """
+    if not ctx or ctx.get("offseason_mode"):
+        return False
+    if "team_stats" not in ctx:
+        # Not a build-shaped context (the store layer also carries minimal
+        # payloads in tests/tools); only a present-but-empty frame is the
+        # hollow-build shape.
+        return False
+    team_stats = ctx.get("team_stats")
+    if team_stats is None:
+        return True
+    empty = getattr(team_stats, "empty", None)
+    if empty is None:
+        try:
+            empty = len(team_stats) == 0
+        except Exception:
+            return False
+    return bool(empty)
+
+
 def _league_ctx_redis_load(platform, league_id, season):
     """Hydrate a serve-ready ctx from Redis, or None to fall through to a build.
 
@@ -17011,6 +17074,15 @@ def _league_ctx_redis_load(platform, league_id, season):
         if int(envelope.get("generation") or 0) < current_generation:
             return None
         ctx = _league_ctx_reattach_globals(dict(envelope["ctx"]))
+        if _league_ctx_is_hollow(ctx):
+            # Never resurrect a hollow build from a sibling worker: fall
+            # through to a real build, which either produces real data or
+            # raises an honest provider error.
+            logger.info(
+                "[league-ctx-redis] rejecting hollow ctx for %s/%s/%s",
+                platform, season, league_id,
+            )
+            return None
         key = _cache_key(platform, season, league_id)
         with _DASHBOARD_CACHE_LOCK:
             _prune_dashboard_cache(keep=key)
