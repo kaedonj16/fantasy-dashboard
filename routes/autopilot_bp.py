@@ -13,6 +13,13 @@ cron hook all write through here:
         notification prefs and paused) rebuilds the league's plan
         immediately, planning only, and the response carries
         plan_refreshed so the page swaps the queue in place.
+    POST /api/autopilot/<platform>/<season>/<league_id>/settings/apply-all
+        Copies this league's stored guardrail values (the seven
+        copyable keys; never protected players, pause, mode, or the
+        kill switch) to every other Autopilot-usable league on the
+        account, refreshing each affected league's plan the same way
+        a local flip would. The response counts updated and refreshed
+        leagues; one league's failure never fails the batch.
     POST /api/autopilot/<platform>/<season>/<league_id>/cascade/<id>/accept
         Approve mode: place the cascade's proposed claim or add.
     POST /api/autopilot/<platform>/<season>/<league_id>/cascade/<id>/skip
@@ -228,6 +235,73 @@ def api_autopilot_settings(platform: str, season: int, league_id: str):
             "notify_email", "paused", "protected_player_ids",
             "waivers_enabled", "faab_cap_per_claim", "faab_cap_per_week")
     }})
+
+
+#: The guardrail values "Apply to all my leagues" copies from one
+#: league to the account's other usable leagues. Protected players
+#: (rosters differ), pause state, mode, and the account kill switch
+#: are deliberately absent: they stay per league (or per account).
+_APPLY_ALL_KEYS = (
+    "lineups_enabled", "waivers_enabled", "problem_slots_only",
+    "faab_cap_per_claim", "faab_cap_per_week",
+    "notify_push", "notify_email",
+)
+
+
+@autopilot_bp.route(
+    "/api/autopilot/<platform>/<int:season>/<league_id>/settings/apply-all",
+    methods=["POST"],
+)
+@limiter.limit("12 per minute")
+def api_autopilot_settings_apply_all(platform: str, season: int, league_id: str):
+    """Copy this league's guardrails to the account's other usable
+    leagues.
+
+    The values come from the source league's STORED settings (the
+    page saves every control the moment it changes, so the store is
+    what the user sees). Each target league is written through the
+    same store path as a local save, then refreshed through the same
+    helper a local flip uses: a plan-affecting diff rebuilds that
+    league's plan exactly once, and waivers-off clears its unplaced
+    cascade proposals (placed claims are untouched). A paused or
+    kill-switched league still receives the settings; its rebuild
+    simply cannot run, exactly like a local flip there. Leagues are
+    independent: one failure is counted and the batch continues.
+    """
+    account_id, err = _gate(platform, season, league_id)
+    if err:
+        return err
+    from dashboard_services import autopilot_store as store
+    from dashboard_services.autopilot_preview import other_usable_leagues
+
+    source = store.get_settings(account_id, platform, league_id, season)
+    values = {key: source.get(key) for key in _APPLY_ALL_KEYS}
+    updated = 0
+    refreshed = 0
+    failed = 0
+    for o_platform, o_league, o_season in other_usable_leagues(
+            account_id, platform, league_id, season):
+        try:
+            before = store.get_settings(
+                account_id, o_platform, o_league, o_season)
+            settings = store.save_settings(
+                account_id, o_platform, o_league, o_season, dict(values))
+            updated += 1
+            if any(values[key] != before.get(key)
+                   for key in _PLAN_AFFECTING_KEYS if key in values):
+                if _refresh_plan_after_guardrail_change(
+                        account_id, o_platform, o_league, o_season,
+                        settings):
+                    refreshed += 1
+        except Exception:
+            failed += 1
+            logger.warning(
+                "autopilot apply-all failed for league %s",
+                o_league, exc_info=True)
+    return jsonify({
+        "ok": True, "updated": updated, "refreshed": refreshed,
+        "failed": failed,
+    })
 
 
 @autopilot_bp.route(

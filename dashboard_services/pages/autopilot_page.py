@@ -155,6 +155,8 @@ background:var(--card);border:1px solid var(--border);border-radius:999px;paddin
 .ap-roster button:hover{color:var(--accent);border-color:var(--accent)}
 .ap-note{font-size:12.5px;color:var(--text-muted);border-top:1px solid var(--grid);
 margin:14px 0 0;padding-top:10px}
+.ap-apply-confirm{padding:10px 0 2px}
+.ap-apply-result{margin-top:8px}
 .ap-grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px 26px}
 @media(max-width:700px){.ap-grid2{grid-template-columns:1fr}}
 .ap-run{display:flex;gap:10px;padding:8px 0;border-top:1px solid var(--grid);font-size:13px}
@@ -784,6 +786,45 @@ _JS = """
       }).catch(function(){setBusy(cascadeCancel,false); flash('The claim could not be cancelled.');});
       return;
     }
+    var applyBtn=t.closest('#apApplyAllBtn');
+    if(applyBtn){
+      var aconf=document.getElementById('apApplyConfirm');
+      if(aconf){aconf.hidden=false;}
+      applyBtn.hidden=true;
+      return;
+    }
+    var applyNo=t.closest('#apApplyNo');
+    if(applyNo){
+      var cconf=document.getElementById('apApplyConfirm');
+      if(cconf){cconf.hidden=true;}
+      var cbtn=document.getElementById('apApplyAllBtn');
+      if(cbtn){cbtn.hidden=false;}
+      return;
+    }
+    var applyYes=t.closest('#apApplyYes');
+    if(applyYes){
+      setBusy(applyYes,true,'Applying');
+      post(base+'/settings/apply-all',{}).then(function(res){
+        setBusy(applyYes,false);
+        var yconf=document.getElementById('apApplyConfirm');
+        if(yconf){yconf.hidden=true;}
+        var ybtn=document.getElementById('apApplyAllBtn');
+        if(ybtn){ybtn.hidden=false;}
+        if(!res.ok){flash('Could not apply those guardrails. Try again.'); return;}
+        var d=res.data||{}, n=d.updated||0, f=d.failed||0;
+        var out=document.getElementById('apApplyResult');
+        if(out){
+          out.textContent=f>0
+            ? 'Applied to '+n+' of '+(n+f)+' other leagues.'
+            : 'Applied to '+n+' other league'+(n===1?'':'s')+'.';
+        }
+        if(d.plan_refreshed){softRefresh();}
+      }).catch(function(){
+        setBusy(applyYes,false);
+        flash('Could not apply those guardrails. Try again.');
+      });
+      return;
+    }
     if(t.closest('#apAcceptAll')){
       var queue=document.getElementById('apQueue'); if(!queue){return;}
       var rows=$all('.ap-move',queue).filter(function(r){return !r.hidden;});
@@ -892,7 +933,9 @@ def build_autopilot_body(platform: str, season: int, league_id: str,
     ``data`` keys (all optional; the route fills them from the store,
     the plan builder, and a fresh roster read): settings, kill_switch,
     plan, plan_status, plan_error, roster (espn_writes entries),
-    team_name, scoring_period, audit.
+    team_name, scoring_period, audit, other_leagues (count of the
+    account's other usable leagues; drives the guardrails
+    apply-to-all action).
     """
     ctx = ctx or {}
     data = data or {}
@@ -1131,6 +1174,31 @@ def build_autopilot_body(platform: str, season: int, league_id: str,
         '<button class="ap-btn ap-btn-ghost" type="button" data-ap-pause="1" '
         'data-label-pause="Pause" data-label-resume="Resume">Pause</button>'
     )
+    # Apply to all: copies this league's guardrail values to the
+    # account's other usable leagues (the count comes from the route;
+    # zero renders nothing, exactly like every other Autopilot
+    # surface on a league that cannot use it).
+    other_count = 0
+    try:
+        other_count = int(data.get("other_leagues") or 0)
+    except (TypeError, ValueError):
+        other_count = 0
+    apply_all = ""
+    if other_count >= 1:
+        other_noun = "league" if other_count == 1 else "leagues"
+        apply_all = f"""
+    <div id="apApplyAll">
+      <div class="ap-rowline"><div class="ap-lab">Apply to all my leagues<small>Copy the guardrails above to your other Autopilot leagues. Protected players, pause, and mode stay per league.</small></div>
+        <span class="ap-ctl"><button class="ap-btn ap-btn-ghost" type="button" id="apApplyAllBtn">Apply to all my leagues</button></span></div>
+      <div class="ap-apply-confirm" id="apApplyConfirm" hidden>
+        <p class="ap-card-sub" style="margin:0 0 8px">Apply to your other {other_count} {other_noun}?</p>
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <button class="ap-btn" type="button" id="apApplyYes">Apply</button>
+          <button class="ap-btn ap-btn-ghost" type="button" id="apApplyNo">Cancel</button>
+        </div>
+      </div>
+      <p class="ap-flash ap-apply-result" id="apApplyResult" role="status"></p>
+    </div>"""
     guardrails = f"""
   <section class="ap-card" aria-label="Guardrails">
     <h2 class="ap-h2">Guardrails</h2>
@@ -1152,7 +1220,7 @@ def build_autopilot_body(platform: str, season: int, league_id: str,
     <div class="ap-rowline"><div class="ap-lab">Pause this league<small>Halts plan runs and executions here until you resume</small></div>
       <span class="ap-ctl">{pause_btn}</span></div>
     <div class="ap-rowline"><div class="ap-lab">Kill switch: all leagues<small>Stops Autopilot everywhere on your account at once</small></div>
-      <span class="ap-ctl"><label class="otc-pill-switch"><input type="checkbox" id="apKillSwitch"{" checked" if kill else ""} aria-label="Account-wide Autopilot kill switch"><span class="otc-pill-track"></span></label></span></div>
+      <span class="ap-ctl"><label class="otc-pill-switch"><input type="checkbox" id="apKillSwitch"{" checked" if kill else ""} aria-label="Account-wide Autopilot kill switch"><span class="otc-pill-track"></span></label></span></div>{apply_all}
     <div style="margin-top:14px">
       <div style="font-size:13.5px;font-weight:700;color:var(--text)">Protected players</div>
       <p class="ap-card-sub" style="margin-top:2px">A protected player is never benched by a plan and never dropped, in any mode.</p>
