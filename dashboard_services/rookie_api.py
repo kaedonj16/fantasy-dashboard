@@ -2884,19 +2884,32 @@ def _archive_store_rows(year=None):
     rows = []
     try:
         from dashboard_services.db import get_conn
-        sql = ("SELECT player_name, position, draft_class_year, school,"
-               " actual_pick, prospect_score, production_score,"
-               " efficiency_score, breakout_profile_score,"
-               " competition_score, model_version"
-               " FROM prospect_class_archive")
+        cols = ("player_name, position, draft_class_year, school,"
+                " actual_pick, prospect_score, production_score,"
+                " efficiency_score, breakout_profile_score,"
+                " competition_score, model_version")
         with get_conn() as conn:
-            if year is None:
-                rows = conn.execute(sql).fetchall() or []
-            else:
-                rows = conn.execute(
-                    sql + " WHERE draft_class_year = %s",
-                    (year,)).fetchall() or []
-        rows = [dict(r) for r in rows]
+            # key_reasons (the stored scouting notes) arrives with
+            # migration 071; a pre-migration deploy falls back to the
+            # legacy column set so the boards keep serving, with the
+            # notes simply absent (the 069 fallback pattern).
+            for select_cols in (cols + ", key_reasons", cols):
+                sql = f"SELECT {select_cols} FROM prospect_class_archive"
+                try:
+                    if year is None:
+                        fetched = conn.execute(sql).fetchall() or []
+                    else:
+                        fetched = conn.execute(
+                            sql + " WHERE draft_class_year = %s",
+                            (year,)).fetchall() or []
+                    rows = [dict(r) for r in fetched]
+                    break
+                except Exception:
+                    rows = []
+                    try:
+                        conn.rollback()
+                    except Exception:
+                        pass
     except Exception:
         log.debug("[rookie_api] archive rows failed", exc_info=True)
         rows = []
@@ -3010,6 +3023,14 @@ def _shape_archive_rows(store_rows):
             "rank_delta": None,
             "in_season": False,
         }
+        # Scouting Notes: the stored key_reasons (migration 071)
+        # ride the row exactly as the live rankings rows carry them,
+        # so the modal renders the same bullet string for an archive
+        # player as for a live one. Attached only when stored: a
+        # NULL/empty column means no notes were generated for his
+        # file, and the section stays absent rather than empty.
+        if r.get("key_reasons"):
+            d["key_reasons"] = r["key_reasons"]
         d["percentiles"] = _archive_percentiles(d | r, pops[pos], ref_row)
         d["tag"] = prospect_tag(score)
         rows.append(d)
@@ -3034,13 +3055,15 @@ def _archive_detail(player_id):
     Everything the archive's own stores carry, in the same payload
     shape the live detail bundle emits: grade, the stored component
     leg scores (the Grade Breakdown), component percentiles, band,
-    pick, school, his standing in his own class, and his stored
-    combine testing (the reference row's testing marks, through the
-    live path's own _testing_rows). Sections whose inputs were never
-    persisted for archive classes (season lines, scouting notes,
-    advanced metrics, target zones, PBP) stay absent: the modal omits
-    the sections that have no data rather than rendering
-    placeholders for them.
+    pick, school, his standing in his own class, his stored
+    scouting notes (key_reasons, migration 071 - carried on the
+    board row by _shape_archive_rows, so the detail inherits them
+    verbatim), and his stored combine testing (the reference row's
+    testing marks, through the live path's own _testing_rows).
+    Sections whose inputs were never persisted for archive classes
+    (season lines, advanced metrics, target zones, PBP) stay
+    absent: the modal omits the sections that have no data rather
+    than rendering placeholders for them.
     """
     parsed = _parse_archive_player_id(player_id)
     if not parsed:

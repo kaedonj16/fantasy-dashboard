@@ -128,12 +128,12 @@ INSERT INTO prospect_class_archive (
     player_name, position, draft_class_year, school, actual_pick,
     prospect_score, production_score, efficiency_score,
     breakout_profile_score, competition_score, model_version,
-    updated_at)
+    key_reasons, updated_at)
 VALUES (
     %(player_name)s, %(position)s, %(draft_class_year)s, %(school)s,
     %(actual_pick)s, %(prospect_score)s, %(production_score)s,
     %(efficiency_score)s, %(breakout_profile_score)s,
-    %(competition_score)s, %(model_version)s, NOW())
+    %(competition_score)s, %(model_version)s, %(key_reasons)s, NOW())
 ON CONFLICT (position, draft_class_year, player_name) DO UPDATE SET
     school                 = EXCLUDED.school,
     actual_pick            = EXCLUDED.actual_pick,
@@ -143,6 +143,7 @@ ON CONFLICT (position, draft_class_year, player_name) DO UPDATE SET
     breakout_profile_score = EXCLUDED.breakout_profile_score,
     competition_score      = EXCLUDED.competition_score,
     model_version          = EXCLUDED.model_version,
+    key_reasons            = EXCLUDED.key_reasons,
     updated_at             = NOW()
 """
 
@@ -374,6 +375,11 @@ def build_archive_rows(
             "efficiency_score": sc.get("efficiency_score"),
             "breakout_profile_score": sc.get("breakout_profile_score"),
             "competition_score": sc.get("competition_score"),
+            # The scouting notes the scorer built for this grade
+            # (migration 071): persisted, not discarded, so the
+            # past-class modal renders the same Scouting Notes the
+            # live classes store in rookie_rankings.key_reasons.
+            "key_reasons": sc.get("key_reasons"),
             "model_version": model_version,
         })
     return rows
