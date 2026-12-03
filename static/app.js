@@ -25828,7 +25828,7 @@ var rcfDraftYear = null;
   }
 
 
-  var RCF_TAG_CLASS = { elite: 'tag-elite', great: 'tag-great', average: 'tag-average', day3: 'tag-day3' };
+  var RCF_TAG_CLASS = { elite: 'tag-elite', great: 'tag-great', good: 'tag-good', average: 'tag-average', day3: 'tag-day3' };
   function rcfTagChip(tag, mini) {
     if (!tag || !tag.label) return '';
     return '<span class="tag-chip' + (mini ? ' tag-mini' : '') + ' ' +
@@ -26365,6 +26365,48 @@ var rcfDraftYear = null;
     host.innerHTML = html;
   }
 
+  // Game Log: the stored per-game lines (play-by-play counted) for
+  // the payload's logs season, in a collapsible section that starts
+  // collapsed: a 12-plus-row table mid-modal must not push the
+  // Target Map and Metric Breakdown a full screen down. The toggle
+  // is the section head itself; expanding flips aria-expanded and
+  // unhides the body. No gated games -> the section stays hidden.
+  function rcfRcRenderGameLog(r, d) {
+    var section = document.getElementById('rcfRcGameLogSection');
+    var host = document.getElementById('rcfRcGameLog');
+    if (!section || !host) return;
+    var pbp = (d && d.pbp_derived) || null;
+    var games = (pbp && pbp.games) || [];
+    if (!games.length) {
+      section.style.display = 'none';
+      host.innerHTML = '';
+      return;
+    }
+    var pos = (r.position || '').toUpperCase();
+    var cols = pos === 'QB'
+      ? [['pass_yds', 'Pass Yds'], ['pass_td', 'Pass TD'], ['rush_yds', 'Rush Yds'], ['rush_td', 'Rush TD']]
+      : pos === 'RB'
+        ? [['rush_yds', 'Rush Yds'], ['rush_td', 'Rush TD'], ['rec_yds', 'Rec Yds'], ['rec_td', 'Rec TD']]
+        : [['rec_yds', 'Rec Yds'], ['rec_td', 'Rec TD'], ['rush_yds', 'Rush Yds'], ['rush_td', 'Rush TD']];
+    var html = '<div class="rk-table-scroll"><table class="rc-table rc-gamelog-table"><thead><tr>' +
+      '<th>Opponent</th>' +
+      cols.map(function(c) { return '<th>' + c[1] + '</th>'; }).join('') +
+      '</tr></thead><tbody>';
+    games.forEach(function(g) {
+      html += '<tr><td>' + rcfEsc(g.opp || '') + '</td>' +
+        cols.map(function(c) { return '<td>' + (g[c[0]] != null ? g[c[0]] : 0) + '</td>'; }).join('') +
+        '</tr>';
+    });
+    html += '</tbody></table></div>';
+    host.innerHTML = html;
+    var meta = document.getElementById('rcfRcGameLogMeta');
+    if (meta) {
+      meta.textContent = (pbp.logs_season ? pbp.logs_season + ' season · ' : '') +
+        games.length + (games.length === 1 ? ' game' : ' games');
+    }
+    section.style.display = '';
+  }
+
 
   // One line per metric: name, value, then the percentile bar and
   // label where the row has one (a row without a percentile renders
@@ -26599,6 +26641,7 @@ var rcfDraftYear = null;
     rcfRcRenderNotes(r, d);
     rcfRcRenderChart(r, d);
     rcfRcRenderSeasonTable(r, d);
+    rcfRcRenderGameLog(r, d);
     rcfRcRenderTargetMap(r, d);
     rcfRcRenderMetrics(r, d);
     if (d && d.archive) rcfRcRenderClassStanding(r, d);
@@ -26816,6 +26859,16 @@ var rcfDraftYear = null;
             '<div class="rc-sec-head"><h3>Season Lines</h3></div>' +
             '<div id="rcfRcSeasonTable">' + rcfLoadingHtml() + '</div>' +
           '</section>' +
+          '<section class="rc-section rc-sec-gamelog" id="rcfRcGameLogSection" style="display:none">' +
+            '<button type="button" class="rc-gamelog-toggle" data-rcf-gamelog-toggle aria-expanded="false" aria-controls="rcfRcGameLogBody">' +
+              '<span class="rc-gamelog-title">Game Log</span>' +
+              '<span class="rc-gamelog-meta" id="rcfRcGameLogMeta"></span>' +
+              '<span class="rc-gamelog-chev" aria-hidden="true">&rsaquo;</span>' +
+            '</button>' +
+            '<div class="rc-gamelog-body" id="rcfRcGameLogBody" hidden>' +
+              '<div id="rcfRcGameLog"></div>' +
+            '</div>' +
+          '</section>' +
           '<section class="rc-section rc-sec-zones" id="rcfRcTargetMapSection" style="display:none">' +
             '<div class="rc-sec-head"><h3>Target Map</h3></div>' +
             '<div id="rcfRcTargetMap"></div>' +
@@ -26840,6 +26893,17 @@ var rcfDraftYear = null;
     var starBtn = content.querySelector('[data-rk-star]');
     if (starBtn) starBtn.addEventListener('click', function(ev) {
       rcfToggleWatchModal(ev, pid, name);
+    });
+    // Game Log disclosure: collapsed by default (the body starts
+    // hidden and the toggle at aria-expanded=false in the markup);
+    // the modal content is rebuilt on every open, so the state
+    // resets with it.
+    var glToggle = content.querySelector('[data-rcf-gamelog-toggle]');
+    if (glToggle) glToggle.addEventListener('click', function() {
+      var body = document.getElementById('rcfRcGameLogBody');
+      var open = glToggle.getAttribute('aria-expanded') === 'true';
+      glToggle.setAttribute('aria-expanded', open ? 'false' : 'true');
+      if (body) body.hidden = open;
     });
     // Compare entry: the left side is this prospect (the merged
     // payload is both its row and its detail); any previous pairing
@@ -26884,9 +26948,10 @@ var rcfDraftYear = null;
     // fills synchronously from the same object.
     rcfFillDetail(r, r);
 
-    // Historical comparables from real past draft classes (stored
-    // prospects only; the archive has no comps surface).
-    if (!r.archive) _advFetch('/api/prospects/comparables/' + encodeURIComponent(pid), 15000)
+    // Historical comparables from real past draft classes; the
+    // endpoint resolves archive prospects from their stored rows
+    // too, so every class fetches.
+    _advFetch('/api/prospects/comparables/' + encodeURIComponent(pid), 15000)
       .then(function(res){ return res.json(); })
       .then(function(cd) { rcfRcRenderComps((cd && cd.comparables) || [], {
         production: r.production_score, efficiency: r.efficiency_score,

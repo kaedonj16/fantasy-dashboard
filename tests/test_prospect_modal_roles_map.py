@@ -152,14 +152,18 @@ class TestPhoneLayout:
 
     def test_target_map_orders_above_metric_breakdown(self):
         orders = self._orders()
-        # Everything else keeps its place around the inserted map.
+        # Everything else keeps its place around the inserted map;
+        # the Game Log section (2026-12-03) sits at 6, directly
+        # under Season Lines, shifting the map and everything below
+        # it down one.
         assert orders["rc-sec-grade"] == 2
         assert orders["rc-sec-notes"] == 3
         assert orders["rc-sec-prod"] == 4
         assert orders["rc-sec-season"] == 5
-        assert orders["rc-sec-zones"] == 6
-        assert orders["rc-sec-metrics"] == 7
-        assert orders["comps"] == 8
+        assert orders["rc-sec-gamelog"] == 6
+        assert orders["rc-sec-zones"] == 7
+        assert orders["rc-sec-metrics"] == 8
+        assert orders["comps"] == 9
         assert orders["rc-sec-zones"] < orders["rc-sec-metrics"]
 
     def test_one_line_row_grid(self):

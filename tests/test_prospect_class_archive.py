@@ -89,6 +89,7 @@ def _fake_ref_rows(pos):
         "player_name": "Alpha Wideout", "draft_class_year": 2020,
         "season_rates": [50.0, 90.0],
         "advanced_marks": {"Yds/Rec": 15.0, "Dominator": 0.35},
+        "testing_marks": {"forty_yard": 4.40, "vertical_inches": 38.0},
     }]
 
 
@@ -124,7 +125,7 @@ class TestArchiveBoardShaping:
         assert alpha["actual_pick"] == 12
         assert alpha["draft_class_year"] == 2020
         assert alpha["player_id"].startswith("ARCHIVE_2020_WR_")
-        assert alpha["tag"]["band"] == "great"  # 80 <= 88 < 92
+        assert alpha["tag"]["band"] == "good"  # 80 <= 88 < 90
 
     def test_driver_percentiles_from_reference_marks(self, monkeypatch):
         _patch_archive(monkeypatch, {2020: _store_rows()})
@@ -223,8 +224,9 @@ class TestCombinedBoard:
 # ── Detail branch ───────────────────────────────────────────────────
 
 class TestArchiveDetail:
-    def test_minimal_detail_no_fabricated_sections(self, monkeypatch):
+    def test_detail_carries_stored_sections_only(self, monkeypatch):
         _patch_archive(monkeypatch, {2020: _store_rows()})
+        ra._testing_dist_cache.clear()
         pid = ra.archive_player_id(2020, "WR", "Alpha Wideout")
         detail = ra._archive_detail(pid)
         assert detail is not None
@@ -233,11 +235,37 @@ class TestArchiveDetail:
         assert detail["archive"] is True
         assert detail["class_size"] == 4
         assert detail["position_class_size"] == 2
+        # Grade Breakdown: the stored leg scores ride the board row
+        # and the detail's component_scores, keyed like the live
+        # detail bundle.
+        assert detail["production_score"] == 90.0
+        assert detail["competition_score"] == 70.0
+        assert detail["component_scores"] == {
+            "production": 90.0, "efficiency": 85.0,
+            "breakout": 80.0, "competition": 70.0}
+        # Testing: the reference row's stored testing marks become
+        # the athleticism block and the Testing rows.
+        assert detail["athleticism"] == {
+            "forty_yard": 4.40, "vertical_inches": 38.0}
+        assert [t["label"] for t in detail["testing"]] == [
+            "40-Yard Dash", "Vertical Jump"]
+        assert detail["testing"][0]["result"] == "4.40"
         # Nothing the archive does not store is attached.
         for absent in ("seasons", "season_lines", "advanced",
                        "archetype", "key_reasons", "value",
                        "display_value"):
             assert absent not in detail
+
+    def test_detail_without_testing_marks_has_no_testing(self, monkeypatch):
+        _patch_archive(monkeypatch, {2020: _store_rows()})
+        pid = ra.archive_player_id(2020, "RB", "Beta Back")
+        detail = ra._archive_detail(pid)
+        assert detail is not None
+        # His leg scores still land; with no reference row at his
+        # position there are no testing marks to attach.
+        assert detail["component_scores"]["production"] == 92.0
+        assert "athleticism" not in detail
+        assert "testing" not in detail
 
     def test_unknown_archive_player_is_none(self, monkeypatch):
         _patch_archive(monkeypatch, {2020: _store_rows()})
@@ -294,6 +322,51 @@ class TestArchiveEndpoints:
         resp404 = _client().get(
             "/api/prospects/player/ARCHIVE_2020_WR_ghost-player")
         assert resp404.status_code == 404
+
+    def test_comparables_resolves_archive_prospect(self, monkeypatch):
+        _patch_archive(monkeypatch, {2020: _store_rows()})
+        cand = {"player_id": "HIST_2019_PRIOR_WIDEOUT",
+                "name": "Prior Wideout", "position": "WR",
+                "draft_class_year": 2019, "school": "Old U",
+                "prospect_score": 86.0, "tier": 2,
+                "tier_label": "Great Prospect", "overall_rank": 20,
+                "position_rank": 5, "production_score": 88.0,
+                "efficiency_score": 83.0, "breakout_profile_score": 78.0,
+                "competition_score": 68.0, "athleticism_score": 70.0,
+                "age_score": 60.0, "draft_capital_score": 55.0,
+                "actual_pick": 45, "actual_round": 2,
+                "actual_nfl_team": "BUF", "headshot_url": None,
+                "sleeper_id": "1234"}
+
+        class _Res:
+            def fetchall(self):
+                return [cand]
+
+        class _Conn:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def execute(self, sql, params=()):
+                return _Res()
+
+        monkeypatch.setattr(
+            "dashboard_services.db.get_conn", lambda: _Conn())
+        pid = ra.archive_player_id(2020, "WR", "Alpha Wideout")
+        resp = _client().get(f"/api/prospects/comparables/{pid}")
+        assert resp.status_code == 200
+        comps = resp.get_json()["comparables"]
+        assert len(comps) == 1
+        assert comps[0]["name"] == "Prior Wideout"
+        assert comps[0]["similarity"] == 87
+        assert comps[0]["components"]["production"] == 88
+        # An unknown archive id resolves to no comps, not an error.
+        resp = _client().get(
+            "/api/prospects/comparables/ARCHIVE_2020_WR_ghost-player")
+        assert resp.status_code == 200
+        assert resp.get_json()["comparables"] == []
 
 
 # ── Build script + migration ────────────────────────────────────────

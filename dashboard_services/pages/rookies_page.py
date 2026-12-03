@@ -47,8 +47,9 @@ _SSR_TTL_SECONDS = 600
 _ssr_cache: dict = {}
 
 _RK_BAND_COLORS = {"elite": "var(--accent)", "great": "#0ea5e9",
+                   "good": "#122d4b",
                    "average": "#64748b", "day3": "#64748b"}
-_RK_BAND_SHORT = {"elite": "Elite", "great": "Great",
+_RK_BAND_SHORT = {"elite": "Elite", "great": "Great", "good": "Good",
                   "average": "Average", "day3": "Day 3"}
 _RK_PCT_CELLS = (("production", ""), ("efficiency", "pr-eff"),
                  ("breakout", "pr-brk"))
@@ -559,9 +560,9 @@ def build_prospects_body(is_admin: bool = False) -> str:
     { key: 'efficiency', label: 'Efficiency', color: '#38bdf8' },
     { key: 'breakout', label: 'Breakout', color: '#38bdf8' }
   ];
-  var RK_TAG_CLASS = { elite: 'tag-elite', great: 'tag-great', average: 'tag-average', day3: 'tag-day3' };
-  var RK_BAND_COLORS = { elite: 'var(--accent)', great: '#0ea5e9', average: '#64748b', day3: '#64748b' };
-  var RK_BAND_SHORT = { elite: 'Elite', great: 'Great', average: 'Average', day3: 'Day 3' };
+  var RK_TAG_CLASS = { elite: 'tag-elite', great: 'tag-great', good: 'tag-good', average: 'tag-average', day3: 'tag-day3' };
+  var RK_BAND_COLORS = { elite: 'var(--accent)', great: '#0ea5e9', good: '#122d4b', average: '#64748b', day3: '#64748b' };
+  var RK_BAND_SHORT = { elite: 'Elite', great: 'Great', good: 'Good', average: 'Average', day3: 'Day 3' };
   function rkTagChip(tag, mini) {
     if (!tag || !tag.label) return '';
     return '<span class="tag-chip' + (mini ? ' tag-mini' : '') + ' ' +
@@ -1836,6 +1837,48 @@ def build_prospects_body(is_admin: bool = False) -> str:
     host.innerHTML = html;
   }
 
+  // Game Log: the stored per-game lines (play-by-play counted) for
+  // the payload's logs season, in a collapsible section that starts
+  // collapsed: a 12-plus-row table mid-modal must not push the
+  // Target Map and Metric Breakdown a full screen down. The toggle
+  // is the section head itself; expanding flips aria-expanded and
+  // unhides the body. No gated games -> the section stays hidden.
+  function rkRcRenderGameLog(r, d) {
+    var section = document.getElementById('rkRcGameLogSection');
+    var host = document.getElementById('rkRcGameLog');
+    if (!section || !host) return;
+    var pbp = (d && d.pbp_derived) || null;
+    var games = (pbp && pbp.games) || [];
+    if (!games.length) {
+      section.style.display = 'none';
+      host.innerHTML = '';
+      return;
+    }
+    var pos = (r.position || '').toUpperCase();
+    var cols = pos === 'QB'
+      ? [['pass_yds', 'Pass Yds'], ['pass_td', 'Pass TD'], ['rush_yds', 'Rush Yds'], ['rush_td', 'Rush TD']]
+      : pos === 'RB'
+        ? [['rush_yds', 'Rush Yds'], ['rush_td', 'Rush TD'], ['rec_yds', 'Rec Yds'], ['rec_td', 'Rec TD']]
+        : [['rec_yds', 'Rec Yds'], ['rec_td', 'Rec TD'], ['rush_yds', 'Rush Yds'], ['rush_td', 'Rush TD']];
+    var html = '<div class="rk-table-scroll"><table class="rc-table rc-gamelog-table"><thead><tr>' +
+      '<th>Opponent</th>' +
+      cols.map(function(c) { return '<th>' + c[1] + '</th>'; }).join('') +
+      '</tr></thead><tbody>';
+    games.forEach(function(g) {
+      html += '<tr><td>' + rkEsc(g.opp || '') + '</td>' +
+        cols.map(function(c) { return '<td>' + (g[c[0]] != null ? g[c[0]] : 0) + '</td>'; }).join('') +
+        '</tr>';
+    });
+    html += '</tbody></table></div>';
+    host.innerHTML = html;
+    var meta = document.getElementById('rkRcGameLogMeta');
+    if (meta) {
+      meta.textContent = (pbp.logs_season ? pbp.logs_season + ' season · ' : '') +
+        games.length + (games.length === 1 ? ' game' : ' games');
+    }
+    section.style.display = '';
+  }
+
   // Metric Breakdown groups: every advanced row the API builds for
   // the position lands in exactly one group by its nature; a row the
   // map does not name falls to Context. Component-score rows never
@@ -2198,6 +2241,16 @@ def build_prospects_body(is_admin: bool = False) -> str:
             '<div class="rc-sec-head"><h3>Season Lines</h3></div>' +
             '<div id="rkRcSeasonTable">' + rkLoadingHtml() + '</div>' +
           '</section>' +
+          '<section class="rc-section rc-sec-gamelog" id="rkRcGameLogSection" style="display:none">' +
+            '<button type="button" class="rc-gamelog-toggle" data-rk-gamelog-toggle aria-expanded="false" aria-controls="rkRcGameLogBody">' +
+              '<span class="rc-gamelog-title">Game Log</span>' +
+              '<span class="rc-gamelog-meta" id="rkRcGameLogMeta"></span>' +
+              '<span class="rc-gamelog-chev" aria-hidden="true">&rsaquo;</span>' +
+            '</button>' +
+            '<div class="rc-gamelog-body" id="rkRcGameLogBody" hidden>' +
+              '<div id="rkRcGameLog"></div>' +
+            '</div>' +
+          '</section>' +
           '<section class="rc-section rc-sec-zones" id="rkRcTargetMapSection" style="display:none">' +
             '<div class="rc-sec-head"><h3>Target Map</h3></div>' +
             '<div id="rkRcTargetMap"></div>' +
@@ -2222,6 +2275,17 @@ def build_prospects_body(is_admin: bool = False) -> str:
     var starBtn = content.querySelector('[data-rk-star]');
     if (starBtn) starBtn.addEventListener('click', function(ev) {
       rkToggleWatchModal(ev, pid, name);
+    });
+    // Game Log disclosure: collapsed by default (the body starts
+    // hidden and the toggle at aria-expanded=false in the markup);
+    // the modal content is rebuilt on every open, so the state
+    // resets with it.
+    var glToggle = content.querySelector('[data-rk-gamelog-toggle]');
+    if (glToggle) glToggle.addEventListener('click', function() {
+      var body = document.getElementById('rkRcGameLogBody');
+      var open = glToggle.getAttribute('aria-expanded') === 'true';
+      glToggle.setAttribute('aria-expanded', open ? 'false' : 'true');
+      if (body) body.hidden = open;
     });
     // Compare entry: the left side is this prospect; any previous
     // pairing is cleared so each modal open starts a fresh compare.
@@ -2273,9 +2337,10 @@ def build_prospects_body(is_admin: bool = False) -> str:
         });
       });
 
-    // Historical comparables from real past draft classes (stored
-    // prospects only; the archive has no comps surface).
-    if (!r.archive) fetch('/api/prospects/comparables/' + encodeURIComponent(pid))
+    // Historical comparables from real past draft classes; the
+    // endpoint resolves archive prospects from their stored rows
+    // too, so every class fetches.
+    fetch('/api/prospects/comparables/' + encodeURIComponent(pid))
       .then(function(res){ return res.json(); })
       .then(function(cd) { rkRcRenderComps((cd && cd.comparables) || [], {
         production: r.production_score, efficiency: r.efficiency_score,
@@ -2296,6 +2361,7 @@ def build_prospects_body(is_admin: bool = False) -> str:
     rkRcRenderNotes(r, d);
     rkRcRenderChart(r, d);
     rkRcRenderSeasonTable(r, d);
+    rkRcRenderGameLog(r, d);
     rkRcRenderTargetMap(r, d);
     rkRcRenderMetrics(r, d);
     if (rkViewSel === 'all') rkRcRenderClassStanding(r, d);

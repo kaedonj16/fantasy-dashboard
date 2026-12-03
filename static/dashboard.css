@@ -35090,6 +35090,7 @@ table.mid-table {
 .tag-chip.tag-mini { font-size: 10px; padding: 2px 7px; }
 .tag-elite { background: color-mix(in srgb, #122d4b 12%, transparent); color: var(--accent); border: 1px solid color-mix(in srgb, #122d4b 30%, transparent); }
 .tag-great { background: rgba(56,189,248,.13); color: color-mix(in srgb, #38bdf8 65%, var(--text)); border: 1px solid rgba(56,189,248,.30); }
+.tag-good { background: color-mix(in srgb, #122d4b 8%, transparent); color: #64748b; border: 1px solid color-mix(in srgb, #122d4b 22%, transparent); }
 .tag-average { background: rgba(148,163,184,.14); color: #94a3b8; border: 1px solid rgba(148,163,184,.30); }
 .tag-day3 { background: rgba(100,116,139,.14); color: #94a3b8; border: 1px solid rgba(100,116,139,.30); }
 
@@ -35208,6 +35209,16 @@ table.mid-table {
 .rc-sec-head .rc-side { font-size: 10px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--text-subtle); }
 .rc-subline { font-size: 12px; color: var(--text-muted); margin: -4px 0 12px; line-height: 1.45; font-weight: 500; }
 .rc-empty { font-size: 13px; color: var(--text-muted); padding: 6px 0; }
+
+/* Game Log: the section head is the disclosure toggle (the modal's
+   own section-head grammar: accent hairline, uppercase label), the
+   body starts hidden, and the chevron rotates open. */
+.rc-gamelog-toggle { display: flex; align-items: baseline; gap: 10px; width: 100%; background: none; border: none; border-bottom: 2px solid var(--accent); padding: 0 0 7px; margin: 0; cursor: pointer; font: inherit; text-align: left; }
+.rc-gamelog-title { font-size: 13px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--text); white-space: nowrap; }
+.rc-gamelog-meta { font-size: 10px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--text-subtle); }
+.rc-gamelog-chev { margin-left: auto; font-size: 16px; line-height: 1; color: var(--text-muted); transition: transform 0.18s var(--ease-out); }
+.rc-gamelog-toggle[aria-expanded="true"] .rc-gamelog-chev { transform: rotate(90deg); }
+.rc-gamelog-body { padding-top: 12px; }
 
 /* Target map: targets by depth (rows) x direction (columns).  Cell
    fill is set inline from the cell's share of classified targets. */
@@ -35470,11 +35481,12 @@ table.mid-table {
   .rc-sec-notes { order: 3; }
   .rc-sec-prod { order: 4; }
   .rc-sec-season { order: 5; }
-  .rc-sec-zones { order: 6; }
-  .rc-sec-metrics { order: 7; }
-  .rc-comps-head { order: 8; margin-top: 26px; }
-  .rc-comps-sub { order: 8; }
-  #rkRcComps { order: 8; }
+  .rc-sec-gamelog { order: 6; }
+  .rc-sec-zones { order: 7; }
+  .rc-sec-metrics { order: 8; }
+  .rc-comps-head { order: 9; margin-top: 26px; }
+  .rc-comps-sub { order: 9; }
+  #rkRcComps { order: 9; }
   .rc-chart, .rc-barlabels { gap: 10px; }
   .rc-barval { font-size: 18px; }
   /* The live season reads from the sky year + games text alone. */
