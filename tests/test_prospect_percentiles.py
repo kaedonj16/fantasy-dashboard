@@ -289,10 +289,12 @@ class TestRawDriverPercentiles:
 class TestProspectTag:
     @pytest.mark.parametrize("score,label", [
         (99.9, "Elite Prospect"),
-        (92.0, "Elite Prospect"),      # top edge of the elite band
-        (91.99, "Great Prospect"),
-        (80.0, "Great Prospect"),      # top edge of the great band
-        (79.9, "Average Prospect"),
+        (94.0, "Elite Prospect"),      # top edge of the elite band
+        (93.99, "Great Prospect"),
+        (90.0, "Great Prospect"),      # top edge of the great band
+        (89.99, "Good Prospect"),
+        (80.0, "Good Prospect"),       # top edge of the good band
+        (79.99, "Average Prospect"),
         (70.0, "Average Prospect"),    # top edge of the average band
         (69.9, "Day 3"),
         (12.0, "Day 3"),
@@ -514,9 +516,10 @@ class TestReportCardBand:
         assert "rkRcContext" in html
 
     def test_band_keys_unchanged(self):
+        # The band key set (the 2026-12-03 ladder added "good").
         for score in (95.0, 85.0, 75.0, 60.0):
             assert ra.prospect_tag(score)["band"] in (
-                "elite", "great", "average", "day3")
+                "elite", "great", "good", "average", "day3")
 
 
 class TestClassStandingGuards:

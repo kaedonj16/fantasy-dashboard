@@ -1633,18 +1633,21 @@ def percentile_pool_line(positions=("QB", "RB", "WR", "TE")):
 def prospect_tag(score):
     """Band tag from the internal prospect_score (v4 band language).
 
-    92+ Elite Prospect, 80-92 Great Prospect, 70-80 Average Prospect,
-    below 70 Day 3. The bands describe what the internal number means;
-    they are not buckets and nothing is forced into one. Returns
-    {"label", "band"} or None when there is no score.
+    94+ Elite Prospect, 90-94 Great Prospect, 80-90 Good Prospect,
+    70-80 Average Prospect, below 70 Day 3. The bands describe what
+    the internal number means; they are not buckets and nothing is
+    forced into one. Returns {"label", "band"} or None when there is
+    no score.
     """
     s = _safe_float(score)
     if s is None:
         return None
-    if s >= 92:
+    if s >= 94:
         return {"label": "Elite Prospect", "band": "elite"}
-    if s >= 80:
+    if s >= 90:
         return {"label": "Great Prospect", "band": "great"}
+    if s >= 80:
+        return {"label": "Good Prospect", "band": "good"}
     if s >= 70:
         return {"label": "Average Prospect", "band": "average"}
     return {"label": "Day 3", "band": "day3"}
@@ -2318,7 +2321,9 @@ def _pbp_derived_payload(player_id: str, seasons: list, position):
     data (migration 065), or (None, []) when he has none.
 
     The block reports the latest season with aggregates, its
-    validated-games coverage, and the raw aggregates.  Rows are the
+    validated-games coverage, the raw aggregates, and (under the
+    same coverage gate) the per-game lines the Game Log section
+    renders.  Rows are the
     Metric Breakdown entries ({label, value, detail}) from the
     latest aggregates season and the latest game-log season, each
     side shown only when its own coverage clears 60% of the games
@@ -2372,8 +2377,9 @@ def _pbp_derived_payload(player_id: str, seasons: list, position):
             int(agg.get("games_covered") or 0),
             played_by_season.get(agg_season)):
         rows.extend(_pbp_aggregate_rows(agg, position, agg_season))
-    if logs and len(logs) >= 3 and _pbp_coverage_ok(
-            len(logs), played_by_season.get(logs_season)):
+    logs_ok = bool(logs) and len(logs) >= 3 and _pbp_coverage_ok(
+        len(logs), played_by_season.get(logs_season))
+    if logs_ok:
         rows.extend(_pbp_log_rows(logs, position, logs_season))
 
     aggregates = {}
@@ -2396,6 +2402,22 @@ def _pbp_derived_payload(player_id: str, seasons: list, position):
         "logs_games": len(logs) if logs else 0,
         "logs_season": logs_season,
         "aggregates": aggregates,
+        # The Game Log section's per-game lines for the logs season,
+        # under the same coverage gate as the summary rows above:
+        # the raw counted lines (opponent + pass/rush/rec yards and
+        # TDs), in stored (chronological) order. Empty when the
+        # gate fails, so the section hides rather than showing a
+        # partial log.
+        "games": ([{
+            "opp": g.get("opp") or "",
+            "pass_yds": int(g.get("pass_yds") or 0),
+            "pass_td": int(g.get("pass_td") or 0),
+            "rush_yds": int(g.get("rush_yds") or 0),
+            "rush_td": int(g.get("rush_td") or 0),
+            "rec_yds": int(g.get("rec_yds") or 0),
+            "rec_td": int(g.get("rec_td") or 0),
+            "vs_top10": bool(g.get("vs_top10")),
+        } for g in logs] if logs_ok else []),
     }
     return block, rows
 
@@ -2974,6 +2996,15 @@ def _shape_archive_rows(store_rows):
             "draft_class_year": yr,
             "actual_pick": r.get("actual_pick"),
             "prospect_score": score,
+            # The stored leg scores ride the board row exactly as the
+            # live rankings rows carry them: the modal's Grade
+            # Breakdown fallback and the comparables profile both read
+            # them off the row.
+            "production_score": _safe_float(r.get("production_score")),
+            "efficiency_score": _safe_float(r.get("efficiency_score")),
+            "breakout_profile_score": _safe_float(
+                r.get("breakout_profile_score")),
+            "competition_score": _safe_float(r.get("competition_score")),
             "model_version": r.get("model_version"),
             "archive": True,
             "rank_delta": None,
@@ -2998,13 +3029,18 @@ def _archive_board_rows(year):
 
 
 def _archive_detail(player_id):
-    """Minimal detail payload for one archive player, or None.
+    """Detail payload for one archive player, or None.
 
-    Only what the archive actually stores: grade, component
-    percentiles, band, pick, school, and his standing in his own
-    class. No seasons, advanced metrics, archetype, or values are
-    attached: the modal omits the sections that have no data rather
-    than rendering placeholders for them.
+    Everything the archive's own stores carry, in the same payload
+    shape the live detail bundle emits: grade, the stored component
+    leg scores (the Grade Breakdown), component percentiles, band,
+    pick, school, his standing in his own class, and his stored
+    combine testing (the reference row's testing marks, through the
+    live path's own _testing_rows). Sections whose inputs were never
+    persisted for archive classes (season lines, scouting notes,
+    advanced metrics, target zones, PBP) stay absent: the modal omits
+    the sections that have no data rather than rendering
+    placeholders for them.
     """
     parsed = _parse_archive_player_id(player_id)
     if not parsed:
@@ -3028,6 +3064,32 @@ def _archive_detail(player_id):
     detail["class_size"] = len(board)
     detail["position_class_size"] = sum(
         1 for d in board if d["position"] == pos)
+    # Grade Breakdown: the stored leg scores themselves, keyed the
+    # way the live detail bundle keys them.
+    detail["component_scores"] = {
+        comp: _safe_float(match.get(field))
+        for comp, field in _PCT_SCORE_FIELD.items()
+        if comp in ("production", "efficiency", "breakout", "competition")
+    }
+    # Testing: the reference row for this player stored his combine
+    # marks at backfill time (testing_marks, keyed by the athleticism
+    # field names). An untested player stored {} and gets no rows.
+    try:
+        ref_row = _archive_ref_lookup(pos).get(
+            ((match.get("player_name") or "").strip().lower(), int(year)))
+        marks = _json_obj(
+            (ref_row or {}).get("testing_marks"), {})
+        if isinstance(marks, dict) and marks:
+            athleticism = {
+                k: v for k, v in (
+                    (k, _safe_float(v)) for k, v in marks.items())
+                if v is not None}
+            if athleticism:
+                detail["athleticism"] = athleticism
+                detail["testing"] = _testing_rows(athleticism, pos)
+    except Exception:
+        log.debug("[rookie_api] archive testing failed for %s",
+                  player_id, exc_info=True)
     return detail
 
 
@@ -3382,8 +3444,8 @@ def rankings():
 def player_detail(player_id: str):
     try:
         # Archive players (past-class boards) resolve from the
-        # archive table alone: a minimal detail with no fabricated
-        # sections (see _archive_detail).
+        # archive stores alone: every section that data supports,
+        # nothing fabricated (see _archive_detail).
         if _parse_archive_player_id(player_id):
             detail = _archive_detail(player_id)
             if detail is None:
@@ -3829,12 +3891,22 @@ def comparables(player_id: str):
         from data_building.rookie_pipeline.pipeline import get_active_rookie_class
         from dashboard_services.db import get_conn
 
-        year = request.args.get("year", type=int) or get_active_rookie_class()
-        rows = _get_rankings(year)
-        prospect = next((r for r in rows if r["player_id"] == player_id), None)
+        if _parse_archive_player_id(player_id):
+            # Archive prospect: his stored archive row is the
+            # prospect (grade + leg scores), and his own class year
+            # bounds the comp pool (classes before his), exactly as
+            # the live branch bounds it by the board year.
+            prospect = _archive_detail(player_id)
+            if not prospect:
+                return jsonify({"comparables": []})
+            year = prospect.get("draft_class_year")
+        else:
+            year = request.args.get("year", type=int) or get_active_rookie_class()
+            rows = _get_rankings(year)
+            prospect = next((r for r in rows if r["player_id"] == player_id), None)
 
-        if not prospect:
-            return jsonify({"comparables": []})
+            if not prospect:
+                return jsonify({"comparables": []})
 
         position = (prospect.get("position") or "").upper()
         score = float(prospect.get("prospect_score") or 0)
