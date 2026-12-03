@@ -245,3 +245,83 @@ class TestResolver:
         assert ing._resolve_player_id(resolver, "jeremiah smith") \
             == UPPER_SMITH
         assert ing._resolve_player_id(resolver, "nobody here") is None
+
+
+# The December 2026 targets-sweep name-form residuals, adjudicated
+# against the cached CFBD roster/box payloads: the composition keys
+# each player by the RAW roster form (suffix, punctuated initials,
+# apostrophe, hyphen intact) while the stored player_id slug strips
+# exactly that punctuation.  Every pair below was proven from the
+# payloads - the composed targets/coverage under the payload form
+# reproduced the player's stored coverage (or, for Que'Sean Brown,
+# a 64-target composition existed that no sink ever wrote).
+# (composed key, stored player_id, draft_year, season, payload
+# display form, stored display name)
+NAME_FORM_RESIDUALS = [
+    ("bryant wesco jr.", "ROOKIE_2027_bryant_wesco", 2027, 2026,
+     "Bryant Wesco Jr.", "Bryant Wesco"),
+    ("t.j. moore", "ROOKIE_2027_tj_moore", 2027, 2026,
+     "T.J. Moore", "TJ Moore"),
+    ("trey'dez green", "ROOKIE_2027_treydez_green", 2027, 2026,
+     "Trey'Dez Green", "Trey'Dez Green"),
+    ("lynn wyche-el", "ROOKIE_2027_LYNN_WYCHE_EL", 2027, 2026,
+     "Lynn Wyche-El", "Lynn Wyche-El"),
+    ("que'sean brown", "ROOKIE_2027_QUE_SEAN_BROWN", 2027, 2026,
+     "Que'Sean Brown", "Que'Sean Brown"),
+    ("emmanuel henderson jr.", "ROOKIE_2026_EMMANUEL_HENDERSON_JR",
+     2026, 2025, "Emmanuel Henderson Jr.", "Emmanuel Henderson Jr."),
+    ("kevin coleman jr.", "ROOKIE_2026_KEVIN_COLEMAN_JR", 2026, 2025,
+     "Kevin Coleman Jr.", "Kevin Coleman Jr."),
+    ("chris hilton jr.", "ROOKIE_2026_CHRIS_HILTON_JR", 2026, 2025,
+     "Chris Hilton Jr.", "Chris Hilton Jr."),
+    ("dae'quan wright", "ROOKIE_2026_DAE_QUAN_WRIGHT", 2026, 2025,
+     "Dae'Quan Wright", "Dae'Quan Wright"),
+    ("de'zhaun stribling", "ROOKIE_2026_DE_ZHAUN_STRIBLING", 2026, 2025,
+     "De'Zhaun Stribling", "De'Zhaun Stribling"),
+    ("e.j. williams jr.", "ROOKIE_2026_EJ_WILLIAMS_JR", 2026, 2025,
+     "E.J. Williams Jr.", "E.J. Williams Jr."),
+    ("omar cooper jr.", "ROOKIE_2026_OMAR_COOPER_JR", 2026, 2025,
+     "Omar Cooper Jr.", "Omar Cooper Jr."),
+    ("ja'kobi lane", "ROOKIE_2026_JA_KOBI_LANE", 2026, 2025,
+     "Ja'Kobi Lane", "Ja'Kobi Lane"),
+    # Miami's box-score payloads file him "C.J. Daniels" (roster
+    # payload: "CJ Daniels"); no composition exists from cache, so
+    # this pair is proven from the box payloads alone.
+    ("c.j. daniels", "ROOKIE_2026_CJ_DANIELS", 2026, 2025,
+     "C.J. Daniels", "CJ Daniels"),
+    # Pre-existing alias (stats feed files him as "Ryan Williams";
+    # the roster form itself is hyphenated where the slug is not).
+    ("ryan coleman-williams", "ROOKIE_2027_ryan_coleman_williams",
+     2027, 2026, "Ryan Coleman-Williams", "Ryan Coleman-Williams"),
+]
+
+
+class TestNameFormResiduals:
+    @pytest.mark.parametrize(
+        "composed_key,stored_id,draft_year,season,payload_form,"
+        "stored_name", NAME_FORM_RESIDUALS)
+    def test_composed_key_resolves_to_stored_id(
+            self, monkeypatch, composed_key, stored_id, draft_year,
+            season, payload_form, stored_name):
+        conn = _FakeConn({stored_id})
+        _patch_db(monkeypatch, conn)
+        import dashboard_services.db as db
+
+        with db.get_conn() as c:
+            with c.cursor() as cur:
+                resolver = ing._stored_player_id_resolver(
+                    cur, draft_year, season)
+        assert ing._resolve_player_id(resolver, composed_key) \
+            == stored_id
+
+    @pytest.mark.parametrize(
+        "composed_key,stored_id,draft_year,season,payload_form,"
+        "stored_name", NAME_FORM_RESIDUALS[:-1])
+    def test_payload_form_registered_in_name_mappings(
+            self, composed_key, stored_id, draft_year, season,
+            payload_form, stored_name):
+        # The registry entry is keyed by the raw CFBD form exactly
+        # as the payloads carry it (the map's established style).
+        assert ing.CFBD_NAME_MAPPINGS[composed_key] == stored_name
+        assert ing.canonical_prospect_key(payload_form) \
+            == ing.canonical_prospect_key(stored_name)

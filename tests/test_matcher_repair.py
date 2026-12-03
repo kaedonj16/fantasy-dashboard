@@ -85,6 +85,27 @@ class TestNameMappings:
         ("Isaih Pacheco", "Isiah Pacheco"),
         ("Skylar John Thompson", "Skylar Thompson"),
         ("Mar'Keise Irving", "Bucky Irving"),
+        # December 2026 targets-sweep name-form residuals: the CFBD
+        # roster/box form carries a suffix, punctuated initials, an
+        # apostrophe or a hyphen that the stored player_id slug
+        # strips; each pair verified against the cached payloads and
+        # the player's own composed targets/coverage.
+        ("Bryant Wesco Jr.", "Bryant Wesco"),
+        ("T.J. Moore", "TJ Moore"),
+        ("Trey'Dez Green", "Trey'Dez Green"),
+        ("Lynn Wyche-El", "Lynn Wyche-El"),
+        ("Que'Sean Brown", "Que'Sean Brown"),
+        ("Emmanuel Henderson Jr.", "Emmanuel Henderson Jr."),
+        ("Kevin Coleman Jr.", "Kevin Coleman Jr."),
+        ("Chris Hilton Jr.", "Chris Hilton Jr."),
+        ("Dae'Quan Wright", "Dae'Quan Wright"),
+        ("De'Zhaun Stribling", "De'Zhaun Stribling"),
+        ("E.J. Williams Jr.", "E.J. Williams Jr."),
+        ("Omar Cooper Jr.", "Omar Cooper Jr."),
+        ("Ja'Kobi Lane", "Ja'Kobi Lane"),
+        # Miami's box-score payloads file him "C.J. Daniels" while
+        # its roster payload and every listing use "CJ Daniels".
+        ("C.J. Daniels", "CJ Daniels"),
     ])
     def test_verified_pairs_share_a_key(self, cfbd_name, listing_name):
         assert (ing.canonical_prospect_key(cfbd_name)
