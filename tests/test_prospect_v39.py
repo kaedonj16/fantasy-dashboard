@@ -362,13 +362,20 @@ class TestCompetitionDiscount:
         # legs' additive parts are untolled): production
         # 93.92 -> 85.87, efficiency 78.83 -> 72.08, grade
         # 76.24 -> 71.98 (drop 4.26).
+        # 3.20 re-pin: 'UAC' is an FCS conference name and now
+        # resolves to the FCS price for QBs, so the Tarleton
+        # State season tolls at the true FCS rate instead of
+        # the neutral default it drew while the name was
+        # unrecognized: competition ~47 -> 28.79, production
+        # 85.87 -> 63.80, efficiency 72.08 -> 53.55, grade
+        # 71.98 -> 59.10 (drop vs discount-off 16.09).
         assert off["prospect_score"] - on["prospect_score"] >= 4.0
         f = self._factor(on["competition_score"])
         assert f < 1.0
         assert on["production_score"] == pytest.approx(
-            85.87, abs=0.6)
+            63.80, abs=0.6)
         assert on["efficiency_score"] == pytest.approx(
-            72.08, abs=0.6)
+            53.55, abs=0.6)
         # Utilization is a share: exempt, byte-identical.
         assert on["utilization_score"] == pytest.approx(
             off["utilization_score"], abs=0.01)
@@ -396,4 +403,4 @@ class TestCompetitionDiscount:
 
 class TestVersion:
     def test_model_version_is_39(self):
-        assert pm.MODEL_VERSION == "3.19"
+        assert pm.MODEL_VERSION == "3.20"
