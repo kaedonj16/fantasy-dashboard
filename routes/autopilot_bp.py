@@ -8,7 +8,11 @@ cron hook all write through here:
     POST /api/autopilot/<platform>/<season>/<league_id>/settings
         Any of lineups_enabled, problem_slots_only, notify_push,
         notify_email, paused, protected_player_ids, waivers_enabled,
-        faab_cap_per_claim, faab_cap_per_week.
+        faab_cap_per_claim, faab_cap_per_week. Flipping a
+        plan-affecting guardrail (all of the above except the
+        notification prefs and paused) rebuilds the league's plan
+        immediately, planning only, and the response carries
+        plan_refreshed so the page swaps the queue in place.
     POST /api/autopilot/<platform>/<season>/<league_id>/cascade/<id>/accept
         Approve mode: place the cascade's proposed claim or add.
     POST /api/autopilot/<platform>/<season>/<league_id>/cascade/<id>/skip
@@ -92,6 +96,84 @@ def api_autopilot_mode(platform: str, season: int, league_id: str):
     return jsonify({"ok": True, "mode": settings["mode"]})
 
 
+#: Guardrail keys whose change can change what the plan should be.
+#: Flipping one rebuilds the league's plan immediately (planning
+#: only) so the visible queue never waits for the next scheduled run
+#: to catch up. Notification prefs and paused are deliberately
+#: absent: they do not change the plan. (The kill switch has its own
+#: endpoint and is absent for the same reason.)
+_PLAN_AFFECTING_KEYS = (
+    "lineups_enabled", "waivers_enabled", "problem_slots_only",
+    "faab_cap_per_claim", "faab_cap_per_week", "protected_player_ids",
+)
+
+
+def _refresh_plan_after_guardrail_change(account_id, platform, league_id,
+                                         season, new_settings) -> bool:
+    """Planning-only plan refresh after a guardrail flip.
+
+    Uses the same build the Run now pass uses (autopilot_plan.
+    build_plan, under the scheduler's per-league lock) but never
+    executes and never notifies: in Auto mode the rebuilt plan simply
+    becomes what the next scheduled run works from, and in Approve
+    mode the rebuilt queue waits for taps. Waivers state is
+    reconciled with the cascade proposals the queue renders: with
+    waivers off, unplaced proposals are deleted (a proposal never
+    touched ESPN); with waivers on, proposals are seeded from the
+    fresh plan's coverage gaps.
+
+    Never raises. When the rebuild cannot run (mode off, league
+    paused, kill switch on, a run already in progress, a failed ESPN
+    read) the stored settings stand and the page quietly keeps the
+    existing plan. Returns True when anything the page renders may
+    have changed, so the caller can swap the queue in place.
+    """
+    changed = False
+    try:
+        from dashboard_services import autopilot_store as store
+
+        if not new_settings.get("waivers_enabled"):
+            try:
+                if store.delete_proposed_cascades(
+                        account_id, platform, league_id, season):
+                    changed = True
+            except Exception:
+                logger.debug(
+                    "autopilot cascade proposal cleanup failed",
+                    exc_info=True)
+        from dashboard_services import autopilot_plan, autopilot_schedule
+
+        lock = autopilot_schedule._league_lock(
+            autopilot_schedule._league_key(
+                account_id, platform, league_id, season))
+        if not lock.acquire(blocking=False):
+            return changed
+        try:
+            built = autopilot_plan.build_plan(
+                account_id, platform, league_id, season)
+        finally:
+            lock.release()
+        if built.get("status") not in ("planned", "no_moves"):
+            return changed
+        changed = True
+        plan = built.get("plan") or {}
+        if plan and new_settings.get("waivers_enabled"):
+            try:
+                from dashboard_services import autopilot_cascade
+
+                autopilot_cascade.seed_cascades_from_plan(
+                    account_id, platform, league_id, season, plan)
+            except Exception:
+                logger.debug(
+                    "autopilot cascade seeding after settings change "
+                    "failed", exc_info=True)
+    except Exception:
+        logger.warning(
+            "autopilot plan refresh after settings change failed",
+            exc_info=True)
+    return changed
+
+
 @autopilot_bp.route(
     "/api/autopilot/<platform>/<int:season>/<league_id>/settings", methods=["POST"]
 )
@@ -128,13 +210,19 @@ def api_autopilot_settings(platform: str, season: int, league_id: str):
         return jsonify({"ok": False, "error": "No settings provided"}), 400
     from dashboard_services import autopilot_store as store
 
+    before = store.get_settings(account_id, platform, league_id, season)
     try:
         settings = store.save_settings(
             account_id, platform, league_id, season, updates
         )
     except ValueError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
-    return jsonify({"ok": True, "settings": {
+    plan_refreshed = False
+    if any(key in updates and updates[key] != before.get(key)
+           for key in _PLAN_AFFECTING_KEYS):
+        plan_refreshed = _refresh_plan_after_guardrail_change(
+            account_id, platform, league_id, season, settings)
+    return jsonify({"ok": True, "plan_refreshed": plan_refreshed, "settings": {
         k: settings[k] for k in (
             "mode", "lineups_enabled", "problem_slots_only", "notify_push",
             "notify_email", "paused", "protected_player_ids",

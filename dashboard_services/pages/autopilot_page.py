@@ -16,7 +16,11 @@ from __future__ import annotations
 
 import html
 import json
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
+from zoneinfo import ZoneInfo
+
+_ET = ZoneInfo("America/New_York")
 
 _CSS = """
 .ap-wrap{max-width:880px;margin:0 auto;padding:6px 2px 96px}
@@ -131,10 +135,14 @@ border-radius:6px;padding:3px 7px;flex:0 0 auto;display:inline-flex;align-items:
 .ap-sumrow{display:flex;justify-content:space-between;gap:14px;padding:8px 0;border-top:1px solid var(--grid);
 font-size:13px;color:var(--text-muted)}
 .ap-sumrow b{color:var(--text);text-align:right}
-.ap-rowline{display:flex;align-items:center;justify-content:space-between;gap:14px;
+.ap-rowline{display:flex;align-items:center;gap:14px;
 padding:9px 0;border-top:1px solid var(--grid)}
 .ap-rowline:first-of-type{border-top:none}
-.ap-lab{font-size:13.5px;font-weight:700;color:var(--text)}
+.ap-lab{flex:1 1 auto;min-width:0;font-size:13.5px;font-weight:700;color:var(--text)}
+.ap-ctl{flex:0 0 auto;display:flex;align-items:center;justify-content:flex-end}
+.ap-faab{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.ap-faab-input{width:76px;box-sizing:border-box;font:inherit;padding:4px 8px;
+border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--text)}
 .ap-lab small{display:block;font-size:12px;font-weight:400;color:var(--text-muted);margin-top:1px}
 .ap-chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 .ap-chip{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:var(--text);
@@ -473,8 +481,18 @@ _AUDIT_LABEL = {
 
 
 def _fmt_time(value) -> str:
+    """Render a stored timestamp in Eastern time.
+
+    Audit rows are stored as TIMESTAMPTZ (UTC); the page's schedule
+    copy is all Eastern, so activity times convert to ET here instead
+    of printing the UTC wall clock. A naive value is read as UTC.
+    """
     try:
-        return value.strftime("%b %-d, %-I:%M %p")
+        if isinstance(value, str):
+            value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value.astimezone(_ET).strftime("%b %-d, %-I:%M %p")
     except Exception:
         return str(value or "")[:16]
 
@@ -800,6 +818,7 @@ _JS = """
       var key=t.getAttribute('data-ap-setting'), body={}; body[key]=t.checked;
       post(base+'/settings',body).then(function(res){
         if(!res.ok){t.checked=!t.checked; flash('Could not save that setting.');}
+        else if(res.data&&res.data.plan_refreshed){softRefresh();}
       }).catch(function(){t.checked=!t.checked;});
     }
     if(t.hasAttribute&&t.hasAttribute('data-ap-cap')){
@@ -809,6 +828,7 @@ _JS = """
       if(raw!==''&&isNaN(capBody[capKey])){flash('Enter a whole dollar amount, or leave it blank.'); return;}
       post(base+'/settings',capBody).then(function(res){
         if(!res.ok){flash('Could not save that cap.');}
+        else if(res.data&&res.data.plan_refreshed){softRefresh();}
       }).catch(function(){flash('Could not save that cap.');});
     }
   });
@@ -851,7 +871,10 @@ _JS = """
   }
   function saveProtected(ids){
     post(base+'/settings',{protected_player_ids:ids}).then(function(res){
-      if(res.ok){protectedIds=ids; renderProtected();}
+      if(res.ok){
+        protectedIds=ids; renderProtected();
+        if(res.data&&res.data.plan_refreshed){softRefresh();}
+      }
       else{flash('Could not save the protected list.');}
     });
   }
@@ -1113,23 +1136,23 @@ def build_autopilot_body(platform: str, season: int, league_id: str,
     <h2 class="ap-h2">Guardrails</h2>
     <p class="ap-card-sub">Hard rules, checked again at execution time.</p>
     <div class="ap-rowline"><div class="ap-lab">Lineups<small>Autopilot may set your starting lineup</small></div>
-      {switch('lineups_enabled', settings.get('lineups_enabled', True), 'Lineups on')}</div>
+      <span class="ap-ctl">{switch('lineups_enabled', settings.get('lineups_enabled', True), 'Lineups on')}</span></div>
     <div class="ap-rowline"><div class="ap-lab">Waivers<small>Claims for coverage gaps, filed Tuesday nights and cascaded daily until the spot is filled</small></div>
-      {switch('waivers_enabled', settings.get('waivers_enabled', False), 'Waivers on')}</div>
+      <span class="ap-ctl">{switch('waivers_enabled', settings.get('waivers_enabled', False), 'Waivers on')}</span></div>
     <div class="ap-rowline"><div class="ap-lab">FAAB cap per claim<small>FAAB leagues only. Blank means no cap beyond your budget</small></div>
-      <span>$ <input type="number" min="0" step="1" data-ap-cap="faab_cap_per_claim" value="{e(str(settings.get('faab_cap_per_claim'))) if settings.get('faab_cap_per_claim') is not None else ''}" style="width:76px;font:inherit;padding:4px 8px;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--text)" aria-label="FAAB cap per claim"></span></div>
+      <span class="ap-ctl"><span class="ap-faab"><span aria-hidden="true">$</span><input class="ap-faab-input" type="number" min="0" step="1" data-ap-cap="faab_cap_per_claim" value="{e(str(settings.get('faab_cap_per_claim'))) if settings.get('faab_cap_per_claim') is not None else ''}" aria-label="FAAB cap per claim"></span></span></div>
     <div class="ap-rowline"><div class="ap-lab">FAAB cap per week<small>FAAB leagues only. Blank means no weekly cap</small></div>
-      <span>$ <input type="number" min="0" step="1" data-ap-cap="faab_cap_per_week" value="{e(str(settings.get('faab_cap_per_week'))) if settings.get('faab_cap_per_week') is not None else ''}" style="width:76px;font:inherit;padding:4px 8px;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--text)" aria-label="FAAB cap per week"></span></div>
+      <span class="ap-ctl"><span class="ap-faab"><span aria-hidden="true">$</span><input class="ap-faab-input" type="number" min="0" step="1" data-ap-cap="faab_cap_per_week" value="{e(str(settings.get('faab_cap_per_week'))) if settings.get('faab_cap_per_week') is not None else ''}" aria-label="FAAB cap per week"></span></span></div>
     <div class="ap-rowline"><div class="ap-lab">Problem slots only<small>In Auto, fix only empty, bye, or injured starters</small></div>
-      {switch('problem_slots_only', settings.get('problem_slots_only', False), 'Problem slots only on')}</div>
+      <span class="ap-ctl">{switch('problem_slots_only', settings.get('problem_slots_only', False), 'Problem slots only on')}</span></div>
     <div class="ap-rowline"><div class="ap-lab">Notifications: push<small>After every executed or failed move</small></div>
-      {switch('notify_push', settings.get('notify_push', True), 'Push notifications on')}</div>
+      <span class="ap-ctl">{switch('notify_push', settings.get('notify_push', True), 'Push notifications on')}</span></div>
     <div class="ap-rowline"><div class="ap-lab">Notifications: email<small>After every executed or failed move</small></div>
-      {switch('notify_email', settings.get('notify_email', True), 'Email notifications on')}</div>
+      <span class="ap-ctl">{switch('notify_email', settings.get('notify_email', True), 'Email notifications on')}</span></div>
     <div class="ap-rowline"><div class="ap-lab">Pause this league<small>Halts plan runs and executions here until you resume</small></div>
-      {pause_btn}</div>
+      <span class="ap-ctl">{pause_btn}</span></div>
     <div class="ap-rowline"><div class="ap-lab">Kill switch: all leagues<small>Stops Autopilot everywhere on your account at once</small></div>
-      <label class="otc-pill-switch"><input type="checkbox" id="apKillSwitch"{" checked" if kill else ""} aria-label="Account-wide Autopilot kill switch"><span class="otc-pill-track"></span></label></div>
+      <span class="ap-ctl"><label class="otc-pill-switch"><input type="checkbox" id="apKillSwitch"{" checked" if kill else ""} aria-label="Account-wide Autopilot kill switch"><span class="otc-pill-track"></span></label></span></div>
     <div style="margin-top:14px">
       <div style="font-size:13.5px;font-weight:700;color:var(--text)">Protected players</div>
       <p class="ap-card-sub" style="margin-top:2px">A protected player is never benched by a plan and never dropped, in any mode.</p>

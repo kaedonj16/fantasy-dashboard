@@ -114,6 +114,16 @@ _IR_MOVE_STATUSES = {"Out", "IR", "PUP", "NFI"}
 MAX_GAP_TARGETS = 5
 
 
+def _score_text(value) -> str:
+    """One-decimal start score for human-facing copy (audit details),
+    matching how the queue renders scores; the raw float never
+    reaches copy."""
+    try:
+        return f"{float(value):.1f}"
+    except (TypeError, ValueError):
+        return str(value)
+
+
 def _slot_canonical_name(slot_id: int) -> str:
     """Canonical slot name for an ESPN lineupSlotId."""
     try:
@@ -924,7 +934,7 @@ def build_plan(account_id, platform, league_id, season, *, transport=None,
                 player_id=entry["player_id"], player_name=entry["name"],
                 from_slot=entry["from_slot"], to_slot=entry["to_slot"],
                 score_delta=swap["delta"],
-                detail=f"Start score {entry.get('score')} in, "
+                detail=f"Start score {_score_text(entry.get('score'))} in, "
                        f"{', '.join(o['name'] for o in swap['out'])} out",
             )
     for swap in swaps:

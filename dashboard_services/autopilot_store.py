@@ -727,6 +727,28 @@ def update_cascade(cascade_id, **fields) -> Optional[Dict[str, Any]]:
     return _cascade_from_row(row)
 
 
+def delete_proposed_cascades(account_id, platform, league_id, season) -> int:
+    """Delete waiver cascades still in 'proposed' status for a league.
+
+    Used when waivers are turned off in the guardrails: a proposal
+    never touched ESPN, so removing the row is the whole cleanup.
+    A cascade with a claim already placed (awaiting_processing) and
+    settled cascades are history and are never deleted here.
+    Returns the number of rows removed.
+    """
+    init_autopilot_tables()
+    with _conn() as conn:
+        rows = conn.execute(
+            """DELETE FROM autopilot_waiver_cascades
+               WHERE account_id = %s AND platform = %s AND league_id = %s
+                 AND season = %s AND status = 'proposed'
+               RETURNING id""",
+            (int(account_id), str(platform), str(league_id), int(season)),
+        ).fetchall()
+        conn.commit()
+    return len(rows or [])
+
+
 def claim_watchdog_notice(account_id, platform, league_id, season,
                           scoring_period, window_start) -> bool:
     """Claim the right to notify a missed window. Append-only insert;
