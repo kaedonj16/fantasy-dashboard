@@ -278,6 +278,155 @@ class TestArchiveDetail:
             2019, "TE", "t-j-hockenson")
 
 
+# ── Archive detail: season lines + advanced from source data ────
+
+def _src_season(**kw):
+    base = {k: None for k in (
+        "season", "games_played", "team", "conference", "pass_yards",
+        "pass_tds", "pass_attempts", "completions", "interceptions",
+        "rush_attempts", "rush_yards", "rush_tds", "receptions",
+        "targets", "receiving_yards", "receiving_tds",
+        "dominator_rating", "market_share_yards", "market_share_tds",
+        "yds_per_carry", "yds_per_reception", "yds_per_attempt",
+        "completion_pct", "td_int_ratio", "source")}
+    base.update(kw)
+    return base
+
+
+_BETA_BACK_SEASONS = [
+    _src_season(season=2018, team="Tech", games_played=13,
+                rush_attempts=180, rush_yards=950, rush_tds=9,
+                receptions=25, targets=34, receiving_yards=210,
+                receiving_tds=2, dominator_rating=0.32,
+                market_share_yards=0.30, market_share_tds=0.35,
+                yds_per_carry=5.3, yds_per_reception=8.4,
+                source="cfbd"),
+    _src_season(season=2019, team="Tech", games_played=14,
+                rush_attempts=220, rush_yards=1350, rush_tds=14,
+                receptions=36, targets=48, receiving_yards=340,
+                receiving_tds=3, dominator_rating=0.40,
+                market_share_yards=0.36, market_share_tds=0.42,
+                yds_per_carry=6.1, yds_per_reception=9.4,
+                source="cfbd"),
+]
+
+
+class _SrcResult:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def fetchall(self):
+        return self._rows
+
+    def fetchone(self):
+        return self._rows[0] if self._rows else None
+
+
+class _SrcConn:
+    """Serves rookie_prospect_source_data rows keyed by the pid the
+    query asks for; every other table raises, which the detail
+    builders fail-soft around by design."""
+
+    def __init__(self, rows_by_pid):
+        self._rows_by_pid = rows_by_pid
+        self.requested_pids = []
+
+    def execute(self, sql, params=None):
+        if "rookie_prospect_source_data" in sql:
+            pid = (params or (None,))[0]
+            self.requested_pids.append(pid)
+            return _SrcResult(
+                [dict(r) for r in self._rows_by_pid.get(pid, [])])
+        raise Exception("table not faked")
+
+    def rollback(self):
+        pass
+
+
+def _patch_source_conn(monkeypatch, rows_by_pid):
+    import contextlib
+
+    import dashboard_services.db as db
+
+    conn = _SrcConn(rows_by_pid)
+
+    @contextlib.contextmanager
+    def fake_get_conn(*a, **kw):
+        yield conn
+
+    monkeypatch.setattr(db, "get_conn", fake_get_conn)
+    return conn
+
+
+class TestArchiveDetailSeasonLines:
+    def test_source_player_id_rule(self):
+        # The id the historical backfill persisted under: regex
+        # slug, apostrophes and periods become separators.
+        assert ra._archive_source_player_id(
+            2021, "Ja'Marr Chase") == "ROOKIE_2021_JA_MARR_CHASE"
+        assert ra._archive_source_player_id(
+            2019, "T.J. Hockenson") == "ROOKIE_2019_T_J_HOCKENSON"
+
+    def test_detail_with_source_rows_carries_both_sections(
+            self, monkeypatch):
+        _patch_archive(monkeypatch, {2020: _store_rows()})
+        ra._advanced_dist_cache.clear()
+        conn = _patch_source_conn(
+            monkeypatch, {"ROOKIE_2020_BETA_BACK": _BETA_BACK_SEASONS})
+        pid = ra.archive_player_id(2020, "RB", "Beta Back")
+        detail = ra._archive_detail(pid)
+        assert detail is not None
+        # The source store was read under the pipeline player id.
+        assert "ROOKIE_2020_BETA_BACK" in conn.requested_pids
+        # Season Lines, in the live payload shape.
+        lines = detail["season_lines"]
+        assert [l["season"] for l in lines] == [2018, 2019]
+        assert lines[1]["gp"] == 14
+        assert lines[1]["rate"] == round((1350 + 340) / 14, 1)
+        assert lines[1]["cells"]
+        assert detail["season_line_columns"]
+        assert all("priced" in l and "prod_price" in l for l in lines)
+        assert "production_basis" in detail
+        # Metric Breakdown: advanced rows plus the per-season and
+        # marks blocks, every row carrying its percentile slot.
+        advanced = detail["advanced"]
+        assert len(advanced) >= 5
+        assert all("label" in a and "percentile" in a for a in advanced)
+        assert len(detail["advanced_seasons"]) == 2
+        assert isinstance(detail["advanced_marks"], dict)
+
+    def test_detail_without_source_rows_keeps_sections_absent(
+            self, monkeypatch):
+        _patch_archive(monkeypatch, {2020: _store_rows()})
+        _patch_source_conn(monkeypatch, {})
+        pid = ra.archive_player_id(2020, "RB", "Beta Back")
+        detail = ra._archive_detail(pid)
+        assert detail is not None
+        for absent in ("season_lines", "season_line_columns",
+                       "production_basis", "advanced",
+                       "advanced_seasons", "advanced_marks"):
+            assert absent not in detail
+
+    def test_archive_sections_match_live_builders(self, monkeypatch):
+        # Same stored seasons in: the archive detail's two sections
+        # equal the live detail path's, key for key.
+        _patch_archive(monkeypatch, {2020: _store_rows()})
+        ra._advanced_dist_cache.clear()
+        _patch_source_conn(
+            monkeypatch, {"ROOKIE_2020_BETA_BACK": _BETA_BACK_SEASONS})
+        live_row = {"player_id": "ROOKIE_2020_BETA_BACK",
+                    "name": "Beta Back", "position": "RB",
+                    "school": "Tech", "production_score": 92.0,
+                    "efficiency_score": 88.0}
+        live = ra._get_prospect_detail("ROOKIE_2020_BETA_BACK", live_row)
+        pid = ra.archive_player_id(2020, "RB", "Beta Back")
+        detail = ra._archive_detail(pid)
+        for key in ("season_lines", "season_line_columns",
+                    "production_basis", "advanced",
+                    "advanced_seasons", "advanced_marks"):
+            assert detail[key] == live[key], key
+
+
 # ── Endpoints ───────────────────────────────────────────────────────
 
 def _client():
