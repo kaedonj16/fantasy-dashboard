@@ -207,3 +207,117 @@ def test_draft_capital_leg_counts_toward_profile():
     sim_same, _ = _comp_similarity(prospect, same_cap)
     sim_no, _ = _comp_similarity(prospect, no_cap)
     assert sim_same > sim_no
+
+
+# ── Route: scarce-band widening ─────────────────────────────────────
+# The candidate selection runs at +-10; only when that band yields
+# fewer than 3 candidate rows does the route re-run it at +-15. The
+# similarity floor (60) applies unchanged inside the widened band.
+
+def _client():
+    from flask import Flask
+    app = Flask(__name__)
+    app.register_blueprint(ra.rookie_bp)
+    return app.test_client()
+
+
+_ROUTE_PROSPECT = {
+    "player_id": "ROOKIE_2026_TEST_PROSPECT", "name": "Test Prospect",
+    "position": "WR", "prospect_score": 90.0,
+    "production_score": 95.0, "efficiency_score": 60.0,
+    "breakout_profile_score": 90.0, "competition_score": 85.0,
+    "athleticism_score": 70.0, "age_score": 80.0,
+}
+
+_TWIN_LEGS = dict(production_score=94.0, efficiency_score=62.0,
+                  breakout_profile_score=88.0, competition_score=84.0,
+                  athleticism_score=71.0, age_score=79.0)
+
+_WEAK_LEGS = dict(production_score=30.0, efficiency_score=30.0,
+                  breakout_profile_score=30.0, competition_score=30.0,
+                  athleticism_score=30.0, age_score=30.0)
+
+
+def _route_cand(name, score, **legs):
+    row = {
+        "player_id": "HIST_" + name.replace(" ", "_").upper(),
+        "name": name, "position": "WR", "draft_class_year": 2020,
+        "school": "State", "prospect_score": score, "tier": 1,
+        "tier_label": "Elite", "overall_rank": 1, "position_rank": 1,
+        "actual_pick": 10, "actual_round": 1, "actual_nfl_team": "DAL",
+        "headshot_url": None, "sleeper_id": "4242",
+    }
+    row.update(legs)
+    return row
+
+
+class _BandRes:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def fetchall(self):
+        return self._rows
+
+
+class _BandConn:
+    """Fake conn serving different rows per band width, recording
+    the band of every candidate query it answers."""
+
+    def __init__(self, narrow, wide):
+        self.narrow = narrow
+        self.wide = wide
+        self.bands = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, sql, params=()):
+        _pos, lo, hi, _year, _score = params
+        band = (hi - lo) / 2
+        self.bands.append(band)
+        return _BandRes(self.narrow if band <= 10.0 else self.wide)
+
+
+def _get_comps(monkeypatch, conn):
+    monkeypatch.setattr(ra, "_get_rankings", lambda yr: [_ROUTE_PROSPECT])
+    monkeypatch.setattr("dashboard_services.db.get_conn", lambda: conn)
+    resp = _client().get(
+        "/api/prospects/comparables/ROOKIE_2026_TEST_PROSPECT?year=2026")
+    assert resp.status_code == 200
+    return resp.get_json()["comparables"]
+
+
+class TestComparablesBandWidening:
+    def test_scarce_band_widens_to_15(self, monkeypatch):
+        weak = _route_cand("Weak", 88.0, **_WEAK_LEGS)
+        twin = _route_cand("Wide Twin", 86.0, **_TWIN_LEGS)
+        conn = _BandConn(narrow=[weak], wide=[weak, twin])
+        comps = _get_comps(monkeypatch, conn)
+        assert conn.bands == [10.0, 15.0]
+        assert [c["name"] for c in comps] == ["Wide Twin"]
+        assert comps[0]["similarity"] == 80
+
+    def test_full_band_does_not_widen(self, monkeypatch):
+        twin_a = _route_cand("Twin A", 86.0, **_TWIN_LEGS)
+        twin_b = _route_cand("Twin B", 88.0, **_TWIN_LEGS)
+        weak = _route_cand("Weak", 88.0, **_WEAK_LEGS)
+        ringer = _route_cand("Ringer", 90.0, **_TWIN_LEGS)
+        conn = _BandConn(narrow=[twin_a, twin_b, weak], wide=[ringer])
+        comps = _get_comps(monkeypatch, conn)
+        assert conn.bands == [10.0]
+        assert [c["name"] for c in comps] == ["Twin B", "Twin A"]
+
+    def test_floor_still_applies_inside_widened_band(self, monkeypatch):
+        weak = _route_cand("Weak", 88.0, **_WEAK_LEGS)
+        # No legs at all: grade-only similarity = 100 * (1 - 4.1/10)
+        # = 59, one point under the floor, reachable only via the
+        # widened selection in this fake.
+        bare59 = _route_cand("Bare Fifty Nine", 85.9)
+        twin = _route_cand("Wide Twin", 86.0, **_TWIN_LEGS)
+        conn = _BandConn(narrow=[weak], wide=[weak, bare59, twin])
+        comps = _get_comps(monkeypatch, conn)
+        assert conn.bands == [10.0, 15.0]
+        assert [c["name"] for c in comps] == ["Wide Twin"]
