@@ -5,7 +5,12 @@ player can fill (bye / no game / empty) and ranks up to five pickup
 targets per gap. This module works that list on Kaedon's cadence
 (2026-12-02):
 
-- Claims go in Tuesday nights.
+- Seeding happens on every evening pass: a fresh plan's coverage
+  gaps become cascades the evening they are first seen. Tuesday is
+  the normal weekly start, but a gap that appears mid-week (late
+  injury news, a plan first built mid-week, a league enabled
+  mid-week) enters the cascade that same evening instead of waiting
+  for the next Tuesday, after the games it was for.
 - If a claim fails at processing, the next evening re-checks and
   claims the next target, cascading day by day until the spot is
   filled or the targets run out.
@@ -378,7 +383,7 @@ def _fill(account_id, platform, league_id, season, cascade, target, *,
 
 
 # ---------------------------------------------------------------------------
-# Seeding (Tuesday): coverage gaps from a fresh plan become cascades
+# Seeding: coverage gaps from a fresh plan become cascades
 # ---------------------------------------------------------------------------
 
 def seed_cascades_from_plan(account_id, platform, league_id, season,
@@ -937,7 +942,7 @@ def cancel_cascade_claim(account_id, platform, league_id, season,
 
 
 # ---------------------------------------------------------------------------
-# The evening pass (rides the cron hook)
+# The per-league step + the evening pass (rides the cron hook)
 # ---------------------------------------------------------------------------
 
 def _cascade_candidate_leagues() -> List[Dict[str, Any]]:
@@ -955,18 +960,154 @@ def _cascade_candidate_leagues() -> List[Dict[str, Any]]:
     return [dict(r) for r in rows or []]
 
 
+def _week_stale(season: int, period: int, now: datetime) -> bool:
+    """True when every game in the week's slate has already kicked
+    off: a coverage gap found then belongs to a week that is
+    effectively over, and a pickup could no longer be put to use in
+    it, so it must not seed a cascade. An unavailable or empty slate
+    proves nothing, so it never blocks seeding (the fail-open
+    convention the schedule locks use)."""
+    try:
+        from dashboard_services import autopilot_schedule
+
+        kickoffs = autopilot_schedule.week_kickoffs(
+            int(season), int(period))
+    except Exception:
+        return False
+    if not kickoffs:
+        return False
+    now_utc = _as_utc(now)
+    return all(kickoff <= now_utc for kickoff in kickoffs)
+
+
+def run_league_cascade(account_id, platform, league_id, season, *,
+                       transport=None, now=None, plan=None
+                       ) -> Dict[str, Any]:
+    """One cascade step for a single league: seed from a fresh plan,
+    then work the league's live cascades.
+
+    The shared entry point for the cron evening pass (which loops
+    it over every eligible league) and the scheduler's per-league
+    Run now path (which passes the plan it just built, so no second
+    plan build happens). The caller holds the league lock.
+
+    Seeding: each coverage gap on the plan with no live cascade
+    becomes one that same evening, whatever the weekday. Tuesday is
+    the normal weekly start, but a gap first seen mid-week enters
+    the cascade the evening it is seen instead of waiting for the
+    next Tuesday, after the games it was for. A week whose games
+    have all kicked off seeds nothing. With no ``plan`` argument a
+    fresh plan is built here; a plan passed in is used as-is.
+
+    Working: awaiting claims get their outcome check, and in Auto
+    leagues a proposed cascade places its current step in the same
+    step (an instant add when the target is a free agent, a claim
+    when he is on waivers). Approve cascades are only seeded and
+    checked here; their placements wait for the user's Accept.
+    Every gate lineup execution checks, plus the waivers toggle,
+    is re-checked before anything happens. Returns a counts dict;
+    never raises.
+    """
+    step: Dict[str, Any] = {
+        "outcome": "ran", "seeded": 0, "placed": 0, "filled": 0,
+        "advanced": 0, "stopped": 0, "errors": 0, "details": [],
+    }
+    now_utc = _as_utc(now)
+    try:
+        settings, refusal = _gates(account_id, platform, league_id, season)
+    except Exception:
+        logger.warning("autopilot cascade: gates failed for league %s",
+                       league_id, exc_info=True)
+        step["outcome"] = "error"
+        step["errors"] += 1
+        return step
+    if refusal:
+        step["outcome"] = f"gated_{refusal}"
+        return step
+    if plan is None:
+        try:
+            from dashboard_services import autopilot_plan
+
+            built = autopilot_plan.build_plan(
+                account_id, platform, league_id, season,
+                transport=transport)
+            plan = built.get("plan") or {}
+        except Exception:
+            logger.warning(
+                "autopilot cascade: seed plan build failed for "
+                "league %s", league_id, exc_info=True)
+            step["errors"] += 1
+            plan = {}
+    if plan and plan.get("coverage_gaps"):
+        period = int(plan.get("scoring_period") or 0)
+        if period and _week_stale(season, period, now_utc):
+            step["details"].append(
+                {"outcome": "stale_week", "scoring_period": period})
+        else:
+            try:
+                created = seed_cascades_from_plan(
+                    account_id, platform, league_id, season, plan)
+                step["seeded"] += len(created)
+            except Exception:
+                logger.warning(
+                    "autopilot cascade: seed failed for league %s",
+                    league_id, exc_info=True)
+                step["errors"] += 1
+    try:
+        active = store.list_cascades(
+            account_id, platform, league_id, season, active_only=True)
+    except Exception:
+        logger.warning(
+            "autopilot cascade: cascade list failed for league %s",
+            league_id, exc_info=True)
+        step["errors"] += 1
+        return step
+    for cascade in active:
+        try:
+            if cascade["status"] == "awaiting_processing":
+                outcome = check_cascade(
+                    account_id, platform, league_id, season,
+                    cascade["id"], transport=transport, now=now_utc)
+            elif cascade["status"] == "proposed" \
+                    and str(settings.get("mode")) == "auto":
+                outcome = place_current_target(
+                    account_id, platform, league_id, season,
+                    cascade["id"], transport=transport, now=now_utc)
+            else:
+                continue
+        except Exception:
+            logger.warning(
+                "autopilot cascade: step failed for cascade %s",
+                cascade.get("id"), exc_info=True)
+            step["errors"] += 1
+            continue
+        o = outcome.get("outcome")
+        step["details"].append(
+            {"cascade_id": cascade["id"], "outcome": o})
+        if o == "placed":
+            step["placed"] += 1
+        elif o == "filled":
+            step["filled"] += 1
+        elif o in ("advanced", "exhausted"):
+            step["advanced"] += 1
+        elif o == "stopped":
+            step["stopped"] += 1
+    return step
+
+
 def run_cascade_pass(*, now: Optional[datetime] = None,
                      transport_factory=None) -> Dict[str, Any]:
     """One waiver-cascade pass over every eligible league.
 
     Evening-gated (ET): outside the evening the pass is a quiet
     no-op, so the existing cron firings (which mostly serve lineup
-    windows) cost nothing. On Tuesday evenings it seeds cascades
-    from a fresh plan's coverage gaps; every evening it resolves
-    placed claims and, in Auto leagues, places the next step.
-    Approve leagues only ever get outcome checks here: their steps
-    wait for the user's Accept. Per-league failures never stop the
-    others. Never raises.
+    windows) cost nothing. Every evening each league gets its
+    cascade step (see run_league_cascade): seed from a fresh plan's
+    coverage gaps, resolve placed claims, and in Auto leagues place
+    the next step. Approve leagues only ever get seeding and
+    outcome checks here: their placements wait for the user's
+    Accept. Per-league failures never stop the others. Never
+    raises.
     """
     summary: Dict[str, Any] = {
         "ran": False, "leagues": 0, "seeded": 0, "placed": 0,
@@ -1000,65 +1141,19 @@ def run_cascade_pass(*, now: Optional[datetime] = None,
         if not lock.acquire(blocking=False):
             continue
         try:
-            settings, refusal = _gates(
-                account_id, platform, league_id, season)
-            if refusal:
-                continue
             transport = None
             if transport_factory is not None:
                 transport = transport_factory(account_id, league_id, season)
-            if now_et.weekday() == 1:  # Tuesday: seed from a fresh plan
-                try:
-                    from dashboard_services import autopilot_plan
-
-                    built = autopilot_plan.build_plan(
-                        account_id, platform, league_id, season,
-                        transport=transport)
-                    plan = built.get("plan") or {}
-                    if plan:
-                        created = seed_cascades_from_plan(
-                            account_id, platform, league_id, season, plan)
-                        summary["seeded"] += len(created)
-                except Exception:
-                    logger.warning(
-                        "autopilot cascade: seed failed for league %s",
-                        league_id, exc_info=True)
-                    summary["errors"] += 1
-            for cascade in store.list_cascades(
-                    account_id, platform, league_id, season,
-                    active_only=True):
-                try:
-                    if cascade["status"] == "awaiting_processing":
-                        outcome = check_cascade(
-                            account_id, platform, league_id, season,
-                            cascade["id"], transport=transport,
-                            now=now_utc)
-                    elif cascade["status"] == "proposed" \
-                            and str(settings.get("mode")) == "auto":
-                        outcome = place_current_target(
-                            account_id, platform, league_id, season,
-                            cascade["id"], transport=transport,
-                            now=now_utc)
-                    else:
-                        continue
-                except Exception:
-                    logger.warning(
-                        "autopilot cascade: step failed for cascade %s",
-                        cascade.get("id"), exc_info=True)
-                    summary["errors"] += 1
-                    continue
-                o = outcome.get("outcome")
-                summary["details"].append(
-                    {"league_id": league_id,
-                     "cascade_id": cascade["id"], "outcome": o})
-                if o == "placed":
-                    summary["placed"] += 1
-                elif o == "filled":
-                    summary["filled"] += 1
-                elif o in ("advanced", "exhausted"):
-                    summary["advanced"] += 1
-                elif o == "stopped":
-                    summary["stopped"] += 1
+            step = run_league_cascade(
+                account_id, platform, league_id, season,
+                transport=transport, now=now_utc)
+            for key in ("seeded", "placed", "filled", "advanced",
+                        "stopped", "errors"):
+                summary[key] += step[key]
+            for detail in step["details"]:
+                entry = {"league_id": league_id}
+                entry.update(detail)
+                summary["details"].append(entry)
         except Exception:
             logger.warning(
                 "autopilot cascade: league %s failed", league_id,
