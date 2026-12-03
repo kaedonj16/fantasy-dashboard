@@ -647,7 +647,14 @@ def build_tables(
     def _fetch_week(week: int) -> list[dict]:
         try:
             week_data = get_matchups(platform, league_id, week, season) or []
-        except Exception:
+        except Exception as exc:
+            # Log it: a silent swallow here can hide a broken matchup feed
+            # behind a seeded 0-0 standings table for a whole league.
+            logger.warning(
+                "[build_tables] get_matchups failed platform=%s league=%s "
+                "week=%s season=%s: %s",
+                platform, league_id, week, season, exc,
+            )
             return []
         rows = []
         for m in week_data:
@@ -657,7 +664,12 @@ def build_tables(
                 "matchup_id": m.get("matchup_id"),
                 "roster_id": rid,
                 "owner": roster_map.get(rid, f"Roster {rid}"),
-                "points": float(m.get("points", 0.0)),
+                # Providers may carry points=None for a team-week with no
+                # published total yet (Yahoo's contract: None means "no
+                # score provided", e.g. the current week before kickoff).
+                # float(None) raised TypeError and killed the whole build,
+                # finalized weeks included; a scoreless week is 0.0 here.
+                "points": float(m.get("points") or 0.0),
             })
         return rows
 
