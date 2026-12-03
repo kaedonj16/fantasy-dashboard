@@ -49,6 +49,10 @@ Checks implemented (spec 3.2 numbering):
    projection, value as fallback), or be a top-2-round pick in
    dynasty/keeper formats. Only partner-starting pieces earn the
    acceptance-fit need bonus (see :func:`acceptance_fit_restricted`).
+   The mirror rule (3b) binds the other direction: the send side's
+   headline piece may not exceed the target's value by more than the
+   fairness band, or the package is a different deal wearing the
+   target's name (``give_caliber_ok``).
 5. Contention window — contender / bubble / seller from record + PF
    against the TRUE playoff line from the Wave 1 league_rules record;
    ``default_unverified`` falls back to record + PF percentile only.
@@ -379,6 +383,32 @@ def evaluate_package(
         target_pos in post_counts
         and post_counts.get(target_pos, 0) > req.get(target_pos, 0))
 
+    # -- Check 3b: give-side caliber (the mirror of check 3) ------------
+    # Check 3 judges the send side's headline against the PARTNER's
+    # lineup; nothing judged it against the TARGET. On a deal that is
+    # really FOR one player (the receive side's value concentrated in
+    # its headline piece), a send headline worth more than that target
+    # by more than the fairness band is not a package for the target
+    # at all: it is the headline piece's deal wearing the target's
+    # name (the live 92916 case: Kyren Williams, a top-tier starting
+    # RB, pitched as the give for Parker Washington and for Matthew
+    # Golden). The band is the engine's own FAIR_BAND_MAX, applied to
+    # the two headline pieces; picks count by value on both sides.
+    # A genuinely spread return (a distribute package of several
+    # starting pieces plus capital) is not a single-target deal and
+    # is exempt: its headline receive piece is a minority of the
+    # return's total by construction.
+    give_caliber_ok = True
+    if send and receive:
+        top_give = max(_f(a.get("value")) for a in send)
+        top_recv = max(_f(a.get("value")) for a in receive)
+        total_recv = sum(_f(a.get("value")) for a in receive)
+        concentrated = total_recv > 0 and top_recv >= 0.75 * total_recv
+        if concentrated and top_give > 0 and top_recv > 0 \
+                and top_give > top_recv * FAIR_BAND_MAX:
+            give_caliber_ok = False
+            reasons.append("give_headline_exceeds_target_band")
+
     viable = not shortfalls
     result = {
         "viable": viable,
@@ -389,6 +419,7 @@ def evaluate_package(
         "headline": headline,
         "headline_starts": headline_starts,
         "headline_ok": headline_ok,
+        "give_caliber_ok": give_caliber_ok,
         "starting_pieces": starting_pieces,
         "target_surplus": target_surplus,
         "post_counts": post_counts,
@@ -424,6 +455,16 @@ def surplus_ok(*, partner_players: list, target: dict, requirements: dict,
     pos = _pos(target)
     if pos not in POSITIONS:
         return True
+    # The check is only meaningful when the partner's roster actually
+    # resolved: if the target himself is not among the partner players
+    # the caller supplied, the counts below are vacuous (pre-trade
+    # count 0 collapses the requirement to 0 and everything passes).
+    # That vacuous pass is how picks-only pitches for a partner's QB1
+    # survived on surfaces whose info layer came back empty. Fail
+    # closed: an unverifiable partner room pitches nothing.
+    if not any(_pid(p) == _pid(target)
+               for p in (partner_players or []) if isinstance(p, dict)):
+        return False
     need = int((requirements or {}).get(pos) or 0)
     if need <= 0:
         return True
@@ -555,8 +596,13 @@ def gate_package(
         )
     except Exception:
         return True, package, None
-    if ev["viable"] and ev["headline_ok"]:
+    if ev["viable"] and ev["headline_ok"] and ev.get("give_caliber_ok", True):
         return True, package, ev
+    # Give-side caliber (check 3b) is not repairable: adding a piece
+    # cannot un-spend a headline give that dwarfs the target. The deal
+    # drops rather than being restructured into a different trade.
+    if not ev.get("give_caliber_ok", True):
+        return False, package, ev
     target = receive[0] if receive else {}
     tpos = _pos(target)
     if set(ev["shortfalls"].keys()) != {tpos}:
@@ -601,7 +647,8 @@ def gate_package(
         )
     except Exception:
         return False, package, ev
-    if not (ev2["viable"] and ev2["headline_ok"]):
+    if not (ev2["viable"] and ev2["headline_ok"]
+            and ev2.get("give_caliber_ok", True)):
         return False, package, ev
     give = sum(_f(a.get("value")) for a in repaired if isinstance(a, dict))
     get = sum(_f(a.get("value")) for a in receive)

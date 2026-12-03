@@ -2885,10 +2885,14 @@ def build_trade_suggestions_context(
     # position could be a pick trade target.
     pick_trade_partners = []
     if viewer_needs:
-        # Include all upcoming picks as potential offers (with or without rookie projection)
+        # Include all upcoming picks as potential offers (with or without
+        # rookie projection). The season cap matches the fallback branch
+        # below: an offer may not reach past next season's picks (the
+        # live 92916 pitch paired a 2027 1st with a 2029 2nd).
         all_picks_as_offers = [
             p for p in _projected_picks
             if p.get("round") in (1, 2)
+            and int(p.get("season") or _cur_yr) <= _cur_yr + 1
         ] or [
             {"season": pk.get("season"), "round": pk.get("round"), "proj_name": "TBD", "proj_pos": "TBD", "proj_val": 0}
             for pk in viewer_picks_list
@@ -2917,16 +2921,23 @@ def build_trade_suggestions_context(
                             projections=_tp_projections or None,
                             value_bars=_tp_value_bars)
                     )
-                # Pick sanity: when the offered picks carry a projected
-                # value, they must be at least in the player's ballpark.
-                _best_pick_val = max(
-                    (_safe_float(p.get("proj_val")) for p in all_picks_as_offers),
-                    default=0.0,
+                # Pick sanity: the offered package is the top-2 picks
+                # below (picks_you_offer), so its combined projected
+                # value is what the partner is actually being offered.
+                # A picks-only package must sit inside the shared
+                # fairness band against the target (FAIR_BAND_MIN on
+                # totals, trade_partner_checks): the old 0.35x floor on
+                # the single best pick pitched a lone early 1st for a
+                # Superflex QB1 with no QB coming back.
+                _offer_val = sum(
+                    _safe_float(p.get("proj_val"))
+                    for p in all_picks_as_offers[:2]
                 )
-                if _best_pick_val > 0:
+                if _offer_val > 0:
                     targets = [
                         t for t in targets
-                        if _best_pick_val >= 0.35 * _safe_float(t.get("value"))
+                        if _offer_val >= _tpc.FAIR_BAND_MIN
+                        * _safe_float(t.get("value"))
                     ]
                 if not targets:
                     continue

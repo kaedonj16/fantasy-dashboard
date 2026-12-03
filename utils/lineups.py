@@ -63,6 +63,16 @@ SUPERFLEX_SLOT_NAMES = {
     "RB_WR_TE_QB", "WR_RB_TE_QB",
 }
 
+# QB/WR/TE flex (Fleaflicker's Superflex shape): a second-QB seat whose
+# eligibility is exactly {QB, WR, TE}, no RB. It is NOT the generic
+# SUPER_FLEX (an RB may never fill it), so it keeps its own canonical
+# token; surfaces that count second-QB seats (superflex_count,
+# starter_need_counts, the trade floors) count it alongside SUPER_FLEX.
+QB_WR_TE_SLOT_NAMES = {
+    "QB_WR_TE", "QB_TE_WR", "WR_QB_TE", "WR_TE_QB",
+    "TE_QB_WR", "TE_WR_QB", "Q_W_T", "Q_T_W",
+}
+
 DEF_SLOT_NAMES = {"DEF", "DST", "D_ST", "D_S_T"}
 
 SKILL_POSITIONS = {"QB", "RB", "WR", "TE"}
@@ -80,6 +90,7 @@ SLOT_ELIGIBILITY: Dict[str, FrozenSet[str]] = {
     "RB_TE": frozenset({"RB", "TE"}),
     "FLEX": frozenset({"RB", "WR", "TE"}),
     "SUPER_FLEX": frozenset({"QB", "RB", "WR", "TE"}),
+    "QB_WR_TE": frozenset({"QB", "WR", "TE"}),
 }
 
 
@@ -105,6 +116,8 @@ def canonicalize_slot(slot) -> str:
         return ""
     if s in SUPERFLEX_SLOT_NAMES:
         return "SUPER_FLEX"
+    if s in QB_WR_TE_SLOT_NAMES:
+        return "QB_WR_TE"
     if s in FLEX_SLOT_NAMES:
         return "FLEX"
     if s in RB_WR_SLOT_NAMES:
@@ -172,9 +185,13 @@ def flex_count(roster_positions: Optional[Iterable] = None,
 
 def superflex_count(roster_positions: Optional[Iterable] = None,
                     slot_counts: Optional[Dict[str, int]] = None) -> int:
+    """Second-QB seats: SUPER_FLEX plus the QB/WR/TE flex shape."""
     if slot_counts is not None:
-        return slot_total(slot_counts, SUPERFLEX_SLOT_NAMES | {"SUPER_FLEX"})
-    return count_lineup_slots(roster_positions).get("SUPER_FLEX", 0)
+        return slot_total(
+            slot_counts,
+            SUPERFLEX_SLOT_NAMES | {"SUPER_FLEX"} | QB_WR_TE_SLOT_NAMES)
+    counts = count_lineup_slots(roster_positions)
+    return counts.get("SUPER_FLEX", 0) + counts.get("QB_WR_TE", 0)
 
 
 def restricted_flex_counts(roster_positions: Optional[Iterable] = None,
@@ -241,7 +258,7 @@ def starter_need_counts(roster_positions: Optional[Iterable],
     """
     counts = count_lineup_slots(roster_positions)
     flex = counts.get("FLEX", 0)
-    sf = counts.get("SUPER_FLEX", 0)
+    sf = counts.get("SUPER_FLEX", 0) + counts.get("QB_WR_TE", 0)
     rb_wr = counts.get("RB_WR", 0)
     wr_te = counts.get("WR_TE", 0)
     rb_te = counts.get("RB_TE", 0)
@@ -256,6 +273,74 @@ def starter_need_counts(roster_positions: Optional[Iterable],
         "WR": max(1, counts.get("WR", 0) + wr_from_flex + wr_from_rb_wr + wr_from_wr_te) + extra,
         "TE": max(1, counts.get("TE", 0) + te_from_wr_te + te_from_rb_te) + extra,
     }
+
+
+def seat_flex_starts(positions_out: Dict[str, list],
+                     lineup_requirements: Optional[Dict[str, int]]):
+    """Seat the flex-type starters on Start/Sit option rows.
+
+    ``positions_out`` maps position -> row dicts whose dedicated-slot
+    ``start`` flags are already set; each row carries ``_score``,
+    ``on_bye``, ``flex_eligible`` (dedicated-bench RB/WR/TE rows) and
+    the flex flags this function owns (``flex_start`` / ``flex_slot``).
+    Seats, in order: FLEX (from the flex-eligible pool), then the
+    QB/WR/TE flex (pool QB/WR/TE only; an RB may never hold it), then
+    SUPER_FLEX (any skill position). QB/WR/TE seats are labeled
+    ``SUPER_FLEX``: that is the seat's job in the lineup, and slot
+    labels downstream key off it. Returns ``(flex_slots, sflex_slots)``
+    with the QB/WR/TE seats counted in ``sflex_slots``.
+    """
+    reqs = lineup_requirements or {}
+    flex_slots = int(reqs.get("FLEX") or 0)
+    qwt_slots = int(reqs.get("QB_WR_TE") or 0)
+    sflex_slots = (
+        int(reqs.get("SUPER_FLEX") or 0) + int(reqs.get("SFLEX") or 0)
+        + qwt_slots)
+
+    def _pool(positions):
+        return sorted(
+            (p for pos in positions_out for p in positions_out[pos]
+             if not p.get("start") and not p.get("on_bye")
+             and pos in positions),
+            key=lambda x: x.get("_score") or 0, reverse=True)
+
+    if flex_slots:
+        all_flex = sorted(
+            (p for pos in positions_out for p in positions_out[pos]
+             if p.get("flex_eligible")),
+            key=lambda x: x.get("_score") or 0, reverse=True)
+        for p in all_flex[:flex_slots]:
+            p["start"] = True
+            p["flex_start"] = True
+            p["flex_slot"] = "FLEX"
+    if qwt_slots:
+        for p in _pool(("QB", "WR", "TE"))[:qwt_slots]:
+            p["start"] = True
+            p["flex_start"] = True
+            p["flex_slot"] = "SUPER_FLEX"
+    if sflex_slots - qwt_slots > 0:
+        for p in _pool(("QB", "RB", "WR", "TE"))[:sflex_slots - qwt_slots]:
+            p["start"] = True
+            p["flex_start"] = True
+            p["flex_slot"] = "SUPER_FLEX"
+    return flex_slots, sflex_slots
+
+
+def filter_locked_swaps(to_start, to_sit, locked_ids):
+    """Drop locked players from both sides of a swap recommendation.
+
+    A player whose game has started or finished cannot move: a locked
+    starter is never a bench recommendation (his points are banked)
+    and a locked bench player can never be swapped in. Returns the
+    filtered ``(to_start, to_sit)`` lists, order preserved.
+    """
+    locked = {str(x) for x in (locked_ids or ())}
+    if not locked:
+        return list(to_start or []), list(to_sit or [])
+    return (
+        [p for p in (to_start or []) if str(p) not in locked],
+        [p for p in (to_sit or []) if str(p) not in locked],
+    )
 
 
 # ======================================================================

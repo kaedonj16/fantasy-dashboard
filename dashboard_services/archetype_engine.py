@@ -3425,6 +3425,13 @@ def _get_archetype_suggestions_impl(
             if isinstance(_a, dict) and not _a.get("is_pick"):
                 _tpos = str(_a.get("position") or "").upper()
                 break
+        # Give-side caliber (check 3b) never takes the flagged branch:
+        # that branch exists for a send headline too WEAK to start for
+        # the partner (a price signal), not for a headline give that
+        # dwarfs the target (Kyren Williams pitched for Parker
+        # Washington). A mispriced pitch drops, flagged or not.
+        if not _ev.get("give_caliber_ok", True):
+            return False, pkg, _ev
         if not _shortfalls:
             return True, pkg, _ev
         # Iteration 3: in a Superflex format (QB requirement >= 2) a

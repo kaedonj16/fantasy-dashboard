@@ -1881,6 +1881,44 @@ class FleaflickerProvider(ProviderAdapter):
         if not adds and not drops:
             return None
         normalized = "waiver" if ("CLAIM" in kind or "WAIVER" in kind) else "free_agent"
+        metadata: dict[str, Any] = {"provider_type": kind}
+        # Waiver resolutions (iteration 4): a processed claim carries
+        # every team that claimed the player, the losers flagged as
+        # such. The normalized row above only records the WINNER's
+        # add, which made a lost claim invisible downstream (the
+        # player simply never appeared, and the site never said the
+        # claim was lost). Preserve the resolution so surfaces can
+        # report the outcome honestly.
+        resolution = tx.get("waiverResolutionTeams")
+        if isinstance(resolution, list) and resolution:
+            losers: list[dict] = []
+            winner_pos = None
+            for entry in resolution:
+                if not isinstance(entry, dict):
+                    continue
+                eteam = entry.get("team") or {}
+                eid = _int(_get(eteam, "id")) if isinstance(eteam, dict) else 0
+                if not eid:
+                    continue
+                try:
+                    epos = int(entry.get("waiverPosition"))
+                except (TypeError, ValueError):
+                    epos = None
+                if entry.get("loser"):
+                    losers.append({
+                        "team_id": eid,
+                        "team_name": _get(eteam, "name") or "",
+                        "waiver_position": epos,
+                    })
+                elif eid == team_id:
+                    winner_pos = epos
+            if losers:
+                metadata["waiver_resolution"] = {
+                    "winner_team_id": team_id,
+                    "winner_team_name": _get(team, "name") or "",
+                    "winner_position": winner_pos,
+                    "losers": losers,
+                }
         return {
             "transaction_id": str(
                 _get(tx, "id") or f"flea-{season}-{ts}-{team_id}-{cid}"
@@ -1893,7 +1931,7 @@ class FleaflickerProvider(ProviderAdapter):
             "drops": drops,
             "draft_picks": [],
             "leg": week,
-            "metadata": {"provider_type": kind},
+            "metadata": metadata,
         }
 
     def _completed_trades(
