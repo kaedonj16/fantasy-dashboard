@@ -489,10 +489,15 @@ def run_league_pass(
 
     Builds a fresh plan, then follows the league's stored mode: Auto
     executes through autopilot_execute and notifies; Approve stores
-    the plan and notifies that moves are waiting. Returns an outcome
-    dict; never raises. Outcomes: "executed", "queued", "no_moves",
-    "already_running", "no_access", "off", a build_plan status
-    ("paused", "kill_switch", ...), or "error".
+    the plan and notifies that moves are waiting. After the lineup
+    handling, the league's waiver-cascade step runs off the plan
+    built here (seed from its coverage gaps + work live cascades;
+    see autopilot_cascade.run_league_cascade), so a manual Run now
+    works the waiver wire too, not just the next scheduled evening
+    pass. Returns an outcome dict; never raises. Outcomes:
+    "executed", "queued", "no_moves", "already_running",
+    "no_access", "off", a build_plan status ("paused",
+    "kill_switch", ...), or "error".
     """
     lock = _league_lock(_league_key(account_id, platform, league_id, season))
     if not lock.acquire(blocking=False):
@@ -512,6 +517,37 @@ def run_league_pass(
         if status not in ("planned", "no_moves"):
             return {"outcome": status, "league_id": str(league_id)}
         plan = built.get("plan") or {}
+
+        def _with_cascade(outcome, cascade_plan=None):
+            """Run the league's waiver-cascade step after the lineup
+            handling, seeded from the plan this pass built. It runs
+            after execution on purpose: a pickup changes the roster,
+            and the executor's snapshot guard would supersede the
+            plan this pass just executed if the add landed first.
+            The step re-checks every gate itself (Off, paused, kill
+            switch and waivers-off all no-op), and a cascade failure
+            never changes the lineup outcome."""
+            try:
+                from dashboard_services import autopilot_cascade
+
+                step = autopilot_cascade.run_league_cascade(
+                    account_id, platform, league_id, season,
+                    transport=transport,
+                    plan=cascade_plan if cascade_plan is not None else plan,
+                )
+                counts = {
+                    key: step.get(key, 0)
+                    for key in ("seeded", "placed", "filled",
+                                "advanced", "stopped")
+                }
+                if any(counts.values()):
+                    outcome["cascade"] = counts
+            except Exception:
+                logger.warning(
+                    "autopilot schedule: cascade step failed for "
+                    "league %s", league_id, exc_info=True)
+            return outcome
+
         swaps = plan.get("swaps") or []
         if not swaps:
             # No moves, but an Auto league can still have a hole the
@@ -523,11 +559,12 @@ def run_league_pass(
                     account_id, platform, league_id, season,
                     {"status": "no_moves", "groups": []}, plan,
                 )
-                return {
+                return _with_cascade({
                     "outcome": "no_moves", "league_id": str(league_id),
                     "gaps": len(gaps),
-                }
-            return {"outcome": "no_moves", "league_id": str(league_id)}
+                })
+            return _with_cascade(
+                {"outcome": "no_moves", "league_id": str(league_id)})
         if settings["mode"] == "auto":
             result = autopilot_execute.execute_plan(
                 account_id, platform, league_id, season, plan["id"],
@@ -539,18 +576,18 @@ def run_league_pass(
                 account_id, platform, league_id, season, result,
                 result.get("plan") or plan,
             )
-            return {
+            return _with_cascade({
                 "outcome": "executed", "league_id": str(league_id),
                 "swaps": len(swaps), "result_status": result.get("status"),
-            }
+            }, cascade_plan=result.get("plan") or plan)
         # approve: queue + tell the owner moves are waiting
         autopilot_notify.notify_plan_waiting(
             account_id, platform, league_id, season, plan
         )
-        return {
+        return _with_cascade({
             "outcome": "queued", "league_id": str(league_id),
             "swaps": len(swaps),
-        }
+        })
     except Exception:
         logger.warning(
             "autopilot schedule: league %s failed", league_id, exc_info=True

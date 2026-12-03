@@ -652,6 +652,13 @@ def test_kill_switch_gates_placement(harness):
 def test_approve_proposes_and_accept_places(harness, monkeypatch):
     cascade = seed(harness, targets=TARGETS[1:], mode="approve")
     transport = FakeTransport(make_payload())
+    # The evening pass now builds a plan for seeding on any weekday;
+    # this test's subject is the pre-seeded cascade, so the build
+    # finds no gaps.
+    monkeypatch.setattr(
+        "dashboard_services.autopilot_plan.build_plan",
+        lambda *a, **k: {"status": "no_moves", "plan": {
+            "id": 88, "scoring_period": 13, "coverage_gaps": []}})
     monkeypatch.setattr(
         cascade_mod, "_cascade_candidate_leagues",
         lambda: [{"account_id": ACCOUNT, "platform": "espn",
@@ -707,6 +714,41 @@ def test_pass_outside_evening_is_quiet(harness):
     assert summary["reason"] == "not_evening"
 
 
+def _patch_slate(monkeypatch, *, when="future"):
+    """Control the week's kickoffs for the stale-week seed guard:
+    one Thursday-night kickoff still ahead of every test evening,
+    or one Monday-night kickoff already behind them all."""
+    kickoff = (datetime(2026, 12, 3, 20, 20, tzinfo=ET)
+               if when == "future"
+               else datetime(2026, 11, 30, 20, 15, tzinfo=ET))
+    monkeypatch.setattr(
+        "dashboard_services.autopilot_schedule.week_kickoffs",
+        lambda season, week, rows=None: [kickoff])
+
+
+def _patch_pass(monkeypatch, plan, *, slate="future"):
+    monkeypatch.setattr(
+        "dashboard_services.autopilot_plan.build_plan",
+        lambda *a, **k: {"status": "planned", "plan": plan})
+    monkeypatch.setattr(
+        cascade_mod, "_cascade_candidate_leagues",
+        lambda: [{"account_id": ACCOUNT, "platform": "espn",
+                  "league_id": LEAGUE, "season": SEASON}])
+    _patch_slate(monkeypatch, when=slate)
+
+
+def _gap_plan(targets, *, plan_id=77):
+    return {
+        "id": plan_id, "scoring_period": 13, "mode": "auto",
+        "coverage_gaps": [{
+            "kind": "coverage_gap", "slot": "TE", "slot_id": 6,
+            "reason": "bye", "starter_id": 106,
+            "starter_name": "Player te1",
+            "targets": copy.deepcopy(targets),
+        }],
+    }
+
+
 def test_tuesday_pass_seeds_and_places_in_auto(harness, monkeypatch):
     transport = FakeTransport(make_payload())
     plan = {
@@ -718,19 +760,121 @@ def test_tuesday_pass_seeds_and_places_in_auto(harness, monkeypatch):
             "targets": copy.deepcopy(TARGETS[1:]),
         }],
     }
-    monkeypatch.setattr(
-        "dashboard_services.autopilot_plan.build_plan",
-        lambda *a, **k: {"status": "planned", "plan": plan})
-    monkeypatch.setattr(
-        cascade_mod, "_cascade_candidate_leagues",
-        lambda: [{"account_id": ACCOUNT, "platform": "espn",
-                  "league_id": LEAGUE, "season": SEASON}])
+    _patch_pass(monkeypatch, plan)
     summary = cascade_mod.run_cascade_pass(
         now=TUE_EVENING, transport_factory=lambda *a: transport)
     assert summary["seeded"] == 1
     assert summary["placed"] == 1
     rows = harness["cascades"].list(ACCOUNT, "espn", LEAGUE, SEASON)
     assert rows[0]["status"] == "awaiting_processing"
+
+
+# ── Mid-week seeding (the gap no longer waits for Tuesday) ────────────
+
+def test_wednesday_pass_seeds_and_adds_free_agent_in_auto(
+        harness, monkeypatch):
+    transport = FakeTransport(make_payload())
+    _patch_pass(monkeypatch, _gap_plan(TARGETS))
+    summary = cascade_mod.run_cascade_pass(
+        now=WED_EVENING, transport_factory=lambda *a: transport)
+    # Seeded and filled in the same Wednesday pass: the top target
+    # is a free agent, so the add lands immediately.
+    assert summary["seeded"] == 1
+    assert summary["filled"] == 1
+    assert [p["type"] for p in transport.posts] == ["ROSTER", "FREEAGENT"]
+    rows = harness["cascades"].list(ACCOUNT, "espn", LEAGUE, SEASON)
+    assert rows[0]["status"] == "filled"
+    assert note_events(harness) == ["added"]
+
+
+def test_wednesday_pass_seeds_proposal_in_approve(harness, monkeypatch):
+    harness["settings"]["mode"] = "approve"
+    transport = FakeTransport(make_payload())
+    _patch_pass(monkeypatch, _gap_plan(TARGETS))
+    summary = cascade_mod.run_cascade_pass(
+        now=WED_EVENING, transport_factory=lambda *a: transport)
+    assert summary["seeded"] == 1
+    assert summary["placed"] == 0 and summary["filled"] == 0
+    assert transport.posts == []  # proposal only, nothing placed
+    rows = harness["cascades"].list(ACCOUNT, "espn", LEAGUE, SEASON)
+    assert rows[0]["status"] == "proposed"
+
+
+def test_wednesday_pass_places_claim_for_waivers_target(
+        harness, monkeypatch):
+    transport = FakeTransport(make_payload())
+    _patch_pass(monkeypatch, _gap_plan(TARGETS[1:]))
+    summary = cascade_mod.run_cascade_pass(
+        now=WED_EVENING, transport_factory=lambda *a: transport)
+    # A claim placed Wednesday night processes at the league's next
+    # processing run just fine; no waiting for Tuesday.
+    assert summary["seeded"] == 1
+    assert summary["placed"] == 1
+    assert transport.posts[0]["type"] == "WAIVER"
+    rows = harness["cascades"].list(ACCOUNT, "espn", LEAGUE, SEASON)
+    assert rows[0]["status"] == "awaiting_processing"
+    assert rows[0]["claim_target_id"] == 202
+
+
+def test_stale_week_gap_does_not_seed(harness, monkeypatch):
+    transport = FakeTransport(make_payload())
+    _patch_pass(monkeypatch, _gap_plan(TARGETS), slate="past")
+    summary = cascade_mod.run_cascade_pass(
+        now=WED_EVENING, transport_factory=lambda *a: transport)
+    assert summary["seeded"] == 0
+    assert transport.posts == []
+    assert harness["cascades"].list(ACCOUNT, "espn", LEAGUE, SEASON) == []
+    assert any(d.get("outcome") == "stale_week"
+               for d in summary["details"])
+
+
+# ── Run now works the cascade too ─────────────────────────────────────
+
+def _patch_run_now(monkeypatch, plan):
+    monkeypatch.setattr(
+        "dashboard_services.autopilot_plan.build_plan",
+        lambda *a, **k: {"status": "no_moves", "plan": plan})
+    monkeypatch.setattr(
+        notify_mod, "notify_execution", lambda *a, **k: {})
+    monkeypatch.setattr(
+        notify_mod, "notify_plan_waiting", lambda *a, **k: {})
+    _patch_slate(monkeypatch)
+
+
+def test_run_now_seeds_and_fills_from_built_plan(harness, monkeypatch):
+    from dashboard_services import autopilot_schedule as sched
+
+    transport = FakeTransport(make_payload())
+    plan = _gap_plan(TARGETS)
+    plan["swaps"] = []
+    _patch_run_now(monkeypatch, plan)
+    out = sched.run_league_pass(
+        ACCOUNT, "espn", LEAGUE, SEASON, transport=transport)
+    assert out["outcome"] == "no_moves"
+    assert out["cascade"] == {"seeded": 1, "placed": 0, "filled": 1,
+                              "advanced": 0, "stopped": 0}
+    assert [p["type"] for p in transport.posts] == ["ROSTER", "FREEAGENT"]
+    rows = harness["cascades"].list(ACCOUNT, "espn", LEAGUE, SEASON)
+    assert rows[0]["status"] == "filled"
+
+
+def test_run_now_approve_seeds_proposal_without_placing(
+        harness, monkeypatch):
+    from dashboard_services import autopilot_schedule as sched
+
+    harness["settings"]["mode"] = "approve"
+    transport = FakeTransport(make_payload())
+    plan = _gap_plan(TARGETS)
+    plan["swaps"] = []
+    plan["mode"] = "approve"
+    _patch_run_now(monkeypatch, plan)
+    out = sched.run_league_pass(
+        ACCOUNT, "espn", LEAGUE, SEASON, transport=transport)
+    assert out["outcome"] == "no_moves"
+    assert out["cascade"]["seeded"] == 1
+    assert transport.posts == []
+    rows = harness["cascades"].list(ACCOUNT, "espn", LEAGUE, SEASON)
+    assert rows[0]["status"] == "proposed"
 
 
 def test_seeding_dedups_per_gap(harness):

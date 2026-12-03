@@ -10,6 +10,12 @@ leave it out.
 CHANGELOG = [
     {
         "date": "2026-12-02",
+        "tag": "update",
+        "text": "Autopilot waivers no longer wait for Tuesday: a coverage gap that shows up mid-week enters the waiver cascade the same evening, free-agent pickups are made right away in Auto mode, and Run now works the cascade too.",
+        "link": "/portfolio"
+    },
+    {
+        "date": "2026-12-02",
         "tag": "feature",
         "text": "Autopilot now works the waiver wire: turn on Waivers in a league's Autopilot guardrails and it files claims on Tuesday nights for bye and injury coverage gaps, then cascades to the next ranked target each evening until the spot is filled.",
         "link": "/portfolio"
