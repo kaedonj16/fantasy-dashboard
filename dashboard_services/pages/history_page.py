@@ -3342,6 +3342,596 @@ _WRAPPED_POS_COLORS = {
 }
 
 
+# ── Timo-exact slide bodies (2026-12 exact-match pass) ─────────────────
+# The approved mock (timo-style-wrapped-mock) is a different DOM system
+# from the legacy Wrapped slides: a mono card-head inside the slide, a
+# centered card-body built from a small component set (kicker, Anton
+# huge, translate line, pill, dashed rows, bordered grids, plaques,
+# standings, heatmap, stackbar, deal groups, final card), and a mono
+# card-foot with the slide counter. This builder renders every deck
+# slide from the same slide dicts the builders already produce, using
+# the mock's components and the mock's per-kind theme assignment, so
+# production matches the mock slide by slide. Kinds it does not know
+# return None and fall back to the legacy body chain.
+
+_TIMO_THEME_BY_KIND = {
+    # (weekly, scope) -> {kind: theme}; scope "" = any
+    (False, "league"): {
+        "cover": "navy", "intro": "navy", "champion": "gold",
+        "road": "orange", "timeline": "navy", "mvp": "royal",
+        "playerawards": "pink", "records": "cream", "performers": "black",
+        "hardware": "paper", "besttrade": "lime", "waivers": "sky",
+        "moves": "orange", "history": "black", "finalstandings": "cream",
+        "yourseason": "sky", "recap": "navy",
+    },
+    (False, "personal"): {
+        "cover": "navy", "intro": "navy", "archetype": "sky",
+        "posmix": "paper", "pheat": "navy", "mvp": "green",
+        "bestweek": "black", "drought": "red", "hardware": "paper",
+        "besttrade": "lime", "waivers": "gold", "playerawards": "royal",
+        "pstanding": "cream", "finalstandings": "cream", "recap": "navy",
+    },
+    (True, "league"): {
+        "cover": "royal", "intro": "royal", "headline": "black",
+        "scoreboard": "cream", "performers": "navy", "posleaders": "navy", "coaching": "pink",
+        "standings": "paper", "playoffs": "green", "gotw": "paper",
+        "ohmy": "orange", "recap": "navy",
+    },
+    (True, "personal"): {
+        "cover": "sky", "intro": "sky", "headline": "black",
+        "scoreboard": "cream", "performers": "navy", "posleaders": "navy", "coaching": "pink",
+        "standings": "paper", "playoffs": "green", "gotw": "paper",
+        "ohmy": "orange", "recap": "navy",
+    },
+}
+_TIMO_LIGHT_THEMES = {"cream", "pink", "lime", "sky", "gold", "paper"}
+_TIMO_THEME_ACC = {
+    "black": "#d7e94a", "navy": "#38bdf8", "gold": "#122d4b",
+    "orange": "#122d4b", "royal": "#d7e94a", "pink": "#1d4ed8",
+    "cream": "#2563eb", "paper": "#2563eb", "lime": "#122d4b",
+    "sky": "#122d4b", "green": "#f9a8d4", "red": "#fca5a5",
+}
+_TIMO_HEAD_BY_KIND = {
+    "cover": None, "intro": None, "champion": "The Champion",
+    "road": "Road to the Title", "timeline": "Season Timeline",
+    "mvp": "League MVP", "playerawards": "Player Awards",
+    "records": "Season Records", "performers": "Top Performers",
+    "hardware": "The Hardware", "besttrade": "Best Trade",
+    "waivers": "Waiver Claims", "moves": "Front Office",
+    "history": "League History", "finalstandings": "Final Standings",
+    "yourseason": "Your Season", "archetype": "Your Archetype",
+    "posmix": "Season Mix", "pheat": "Week by Week",
+    "bestweek": "Biggest Week", "drought": "The Drought",
+    "pstanding": "Final Standing", "headline": "The Headline",
+    "scoreboard": "Scoreboard", "coaching": "Coaching Report",
+    "standings": "Standings", "playoffs": "Playoff Picture",
+    "gotw": "Game of the Week", "ohmy": "Oh My", "recap": None,
+}
+_TIMO_BACKDROP = {"champion": "CHAMPS", "mvp": "MVP"}
+
+
+def _timo_theme(kind, weekly, scope, idx):
+    m = _TIMO_THEME_BY_KIND.get((bool(weekly), str(scope or "league")), {})
+    t = m.get(kind)
+    if t:
+        return t
+    return "navy"
+
+
+def _timo_pos_cls(pos):
+    p = str(pos or "").upper()
+    return {"QB": "qb", "RB": "rb", "WR": "wr", "TE": "te"}.get(p, "kdst")
+
+
+def _wrapped_timo_body(s, *, scope="league", weekly=False, season="",
+                       league_name="", team_name=""):
+    """Mock-exact slide body for one slide dict, or None to fall back."""
+    kind = s.get("kind") or ""
+    E = _esc
+    kick = (f"<p class='tw-kicker'>{E(str(s.get('eyebrow') or ''))}</p>"
+            if s.get("eyebrow") else "")
+    sub = str(s.get("sub") or "").strip()
+    title = str(s.get("title") or "").strip()
+    big = str(s.get("big") or "").strip()
+    label = str(s.get("label") or "").strip()
+
+    def huge(text, cls="tw-huge-sm"):
+        return f"<h2 class='tw-huge {cls}'>{E(text)}</h2>" if text else ""
+
+    def translate(text):
+        return (f"<p class='tw-translate'>{E(text)}</p>" if text else "")
+
+    def pill(text):
+        return (f"<span class='tw-pill'>{E(text)}</span>" if text else "")
+
+    def rows_html(rows):
+        out = []
+        for r in rows or []:
+            if isinstance(r, dict):
+                if r.get("miss"):
+                    _m = r["miss"]
+                    _mt = str(_m.get("team") or "")
+                    if _m.get("mgr") and str(_m["mgr"]) != _mt:
+                        _mt = f"{_mt} · {_m['mgr']}" if _mt else str(_m["mgr"])
+                    out.append(
+                        "<div class='tw-row'><div class='tw-r-main'>"
+                        f"<div class='tw-r-k'>{E(_mt)}</div>"
+                        f"<div class='tw-r-name'>{E(str(_m.get('line') or ''))}</div>"
+                        "</div>"
+                        f"<div class='tw-r-stat'>{E(str(_m.get('gap') or ''))}"
+                        "<br>PTS LEFT BACK</div></div>")
+                    continue
+                if r.get("bust"):
+                    _b = r["bust"]
+                    out.append(
+                        "<div class='tw-row'><div class='tw-r-main'>"
+                        f"<div class='tw-r-name'>{E(str(_b.get('n') or ''))}</div>"
+                        f"<div class='tw-r-sub'>{E(str(_b.get('meta') or ''))}</div>"
+                        "</div>"
+                        f"<div class='tw-r-pts'>{E(str(_b.get('v') or ''))}</div>"
+                        "</div>")
+                    continue
+                k = str(r.get("k") or "")
+                n = str(r.get("n") or "")
+                v = r.get("v")
+                vnote = str(r.get("vnote") or "")
+                mgr = str(r.get("mgr") or "")
+                cls = str(r.get("cls") or "")
+                crowned = " tw-crowned" if ("crown" in cls or "row-top" in cls) else ""
+                pos = (f"<span class='tw-pos tw-pos-{_timo_pos_cls(k)}'>"
+                       f"{E(k)}</span>"
+                       if k.upper() in ("QB", "RB", "WR", "TE", "K", "DEF")
+                       else "")
+                subline = vnote or mgr
+                out.append(
+                    f"<div class='tw-row{crowned}'>{pos}<div class='tw-r-main'>"
+                    f"<div class='tw-r-name'>{E(n)}</div>"
+                    + (f"<div class='tw-r-sub'>{E(subline)}</div>"
+                       if subline else "")
+                    + "</div>"
+                    + (f"<div class='tw-r-pts'>{E(str(v))}</div>"
+                       if v not in (None, "") else "")
+                    + "</div>")
+            else:
+                rr = list(r) + ["", "", "", False]
+                k, n, v = str(rr[0]), str(rr[1]), str(rr[2])
+                crowned = " tw-crowned" if len(r) > 4 and r[4] else ""
+                # Season rows key on "POS · Team · mgr"; weekly rows on POS.
+                pos_txt = k.split("·")[0].strip() if "·" in k else k
+                pos = (f"<span class='tw-pos tw-pos-{_timo_pos_cls(pos_txt)}'>"
+                       f"{E(pos_txt)}</span>"
+                       if pos_txt.upper() in ("QB", "RB", "WR", "TE", "K", "DEF")
+                       else "")
+                subline = k if "·" in k else ""
+                out.append(
+                    f"<div class='tw-row{crowned}'>{pos}<div class='tw-r-main'>"
+                    f"<div class='tw-r-name'>{E(n)}</div>"
+                    + (f"<div class='tw-r-sub'>{E(subline)}</div>"
+                       if subline else "")
+                    + f"</div><div class='tw-r-pts'>{E(v)}</div></div>")
+        return f"<div class='tw-rows'>{''.join(out)}</div>" if out else ""
+
+    def blocks_html(blocks):
+        out = []
+        for b in blocks or []:
+            v = str(b.get("value") or b.get("scoreline") or "")
+            out.append(
+                "<div class='tw-row'><div class='tw-r-main'>"
+                f"<div class='tw-r-k'>{E(str(b.get('k') or ''))}</div>"
+                f"<div class='tw-r-name'>{E(str(b.get('n') or ''))}</div>"
+                + (f"<div class='tw-r-sub'>{E(str(b['note']))}</div>"
+                   if b.get("note") else "")
+                + "</div>"
+                + (f"<div class='tw-r-stat'>{E(v)}</div>" if v else "")
+                + "</div>")
+        return f"<div class='tw-rows'>{''.join(out)}</div>" if out else ""
+
+    def plaques_html(plaques):
+        out = []
+        for p in plaques or []:
+            why = " ".join(x for x in [str(p.get("stat") or ""),
+                                       str(p.get("stat_label") or "")] if x)
+            team = str(p.get("team") or "")
+            if p.get("mgr"):
+                team = f"{team} · {p['mgr']}" if team else str(p["mgr"])
+            out.append(
+                "<div class='tw-plaque'>"
+                f"<div class='tw-pl-award'>{E(str(p.get('award') or ''))}</div>"
+                f"<div class='tw-pl-team'>{E(team)}</div>"
+                + (f"<div class='tw-pl-why'>{E(why)}</div>" if why else "")
+                + "</div>")
+        return f"<div class='tw-plaques'>{''.join(out)}</div>" if out else ""
+
+    def boxes_grid(boxes, cls="tw-totgrid"):
+        out = []
+        for b in boxes or []:
+            num = str(b.get("num") if b.get("num") not in (None, "")
+                      else b.get("text") or "")
+            _cu = ""
+            try:
+                float(num.replace(",", "").replace("%", ""))
+                _cu = (f" data-w-count='{E(num, quote=True)}'"
+                       f" data-w-dp='{int(b.get('dp') or 0)}'"
+                       f" data-w-suffix='{E(str(b.get('suffix') or ''), quote=True)}'")
+            except (TypeError, ValueError):
+                pass
+            out.append(
+                f"<div class='tw-tg'><b{_cu}>{E(num)}</b>"
+                f"<span>{E(str(b.get('label') or ''))}</span></div>")
+        return f"<div class='{cls}'>{''.join(out)}</div>" if out else ""
+
+    body = None
+    if kind in ("cover", "intro"):
+        if weekly:
+            body = (kick
+                    + f"<h2 class='tw-huge tw-huge-word'>{E(str(s.get('word1') or ''))}<br>"
+                      f"<span class='tw-sky'>{E(str(s.get('word2') or ''))}</span></h2>"
+                    + boxes_grid(s.get("boxes"))
+                    + translate(str(s.get("cover_headline") or sub)))
+        else:
+            lines = "".join(
+                f"<div><span>{E(str(h.get('k') or ''))}</span>"
+                f"<b>{E(str(h.get('v') or ''))}</b></div>"
+                for h in (s.get("highlights") or []))
+            lines_html = (f"<div class='tw-final-lines'>{lines}</div>"
+                          if lines else "")
+            body = (kick
+                    + f"<h2 class='tw-huge tw-huge-word'>{E(str(s.get('word1') or ''))}<br>"
+                      f"<span class='tw-sky'>{E(str(s.get('word2') or ''))}</span></h2>"
+                    + boxes_grid(s.get("boxes"))
+                    + lines_html
+                    + f"<div class='tw-cover-team'><div class='tw-team-name'>"
+                      f"{E(big)}</div>"
+                    + (f"<div class='tw-team-meta'>{E(sub)}</div>" if sub else "")
+                    + "</div>")
+    elif kind == "champion":
+        final_row = ""
+        if s.get("scoreline") and s.get("final_opp"):
+            final_row = (
+                "<div class='tw-rows'><div class='tw-row'><div class='tw-r-main'>"
+                f"<div class='tw-r-name'>The Final · Week {E(str(s.get('final_week') or ''))}</div>"
+                f"<div class='tw-r-sub'>over {E(str(s['final_opp']))}</div></div>"
+                f"<div class='tw-r-stat'>{E(str(s['scoreline']).replace('-', ' – '))}</div>"
+                "</div></div>")
+        body = (kick + huge(big, "tw-huge-word")
+                + pill(" · ".join(x for x in [
+                    str(s.get("record") or ""), "League champion"] if x))
+                + translate(sub)
+                + boxes_grid(s.get("boxes"))
+                + final_row)
+    elif kind == "road":
+        out = []
+        for n in s.get("nodes") or []:
+            if n.get("bye"):
+                name, stat = "First-round bye", "BYE"
+                subline = f"{str(n.get('label') or '').title()} · Week {n.get('week')}"
+            else:
+                name = f"Beat {n.get('opp') or ''}"
+                stat = f"{_safe_float(n.get('pf')):.1f} – {_safe_float(n.get('pa')):.1f}"
+                subline = f"{str(n.get('label') or '').title()} · Week {n.get('week')}"
+            out.append(
+                "<div class='tw-row'><div class='tw-r-main'>"
+                f"<div class='tw-r-name'>{E(name)}</div>"
+                f"<div class='tw-r-sub'>{E(subline)}</div></div>"
+                f"<div class='tw-r-stat'>{E(stat)}</div></div>")
+        body = (kick + huge(title or label, "tw-huge-sm")
+                + f"<div class='tw-rows'>{''.join(out)}</div>"
+                + translate(sub)
+                + pill(str(s.get("seed_txt") or "")))
+    elif kind == "mvp" and s.get("hero"):
+        h = s["hero"]
+        _mvp_lead = (f"<div class='tw-num'>{E(big)}</div>" if s.get("num")
+                     else huge(title or "MVP", "tw-huge-sm"))
+        body = (kick + _mvp_lead
+                + f"<div class='tw-sig-name'>{E(str(h.get('name') or label))}</div>"
+                + (f"<div class='tw-r-sub tw-sig-meta'>{E(str(h['meta']))}</div>"
+                   if h.get("meta") else "")
+                + (f"<span class='tw-pill'>{E(label)}</span>"
+                   if scope == "personal" and label else "")
+                + translate(str(h.get("case") or sub)))
+    elif kind in ("timeline", "history", "records", "ohmy", "archetype"):
+        body = kick + huge(title or label, "tw-huge-sm") \
+            + blocks_html(s.get("blocks")) \
+            + (pill("BROKEN THIS SEASON") if s.get("broken") else "") \
+            + translate(sub)
+    elif kind in ("hardware", "playerawards"):
+        body = kick + huge(title or label, "tw-huge-sm") \
+            + plaques_html(s.get("plaques")) + translate(sub)
+    elif kind == "moves":
+        parts = [kick, huge(title or label, "tw-huge-sm"),
+                 blocks_html(s.get("blocks"))]
+        bm = s.get("bestmove") or {}
+        if bm:
+            parts.append(
+                "<div class='tw-rows'><div class='tw-row'><div class='tw-r-main'>"
+                "<div class='tw-r-k'>BEST MOVE</div>"
+                f"<div class='tw-r-name'>{E(str(bm.get('name') or ''))}</div>"
+                f"<div class='tw-r-sub'>{E(str(bm.get('team') or ''))} added him "
+                f"in Week {E(str(bm.get('week') or ''))}</div></div>"
+                f"<div class='tw-r-pts'>{_safe_float(bm.get('pts')):.1f}</div>"
+                "</div></div>")
+        parts.append(plaques_html(s.get("plaques")))
+        parts.append(translate(sub))
+        body = "".join(parts)
+    elif kind == "besttrade" and s.get("trade"):
+        t = s["trade"]
+
+        def deal(lbl, entries):
+            rows = "".join(
+                f"<div class='tw-row'><span class='tw-pos tw-pos-{_timo_pos_cls(e.get('pos'))}'>"
+                f"{E(str(e.get('pos') or ''))}</span><div class='tw-r-main'>"
+                f"<div class='tw-r-name'>{E(str(e.get('name') or ''))}</div></div>"
+                f"<div class='tw-r-pts'>{_safe_float(e.get('pts')):.1f}</div></div>"
+                for e in (entries or []))
+            return (f"<div class='tw-deal'><div class='tw-deal-h'>{E(lbl)}</div>"
+                    f"{rows}</div>") if rows else ""
+
+        net = _safe_float(t.get("net"))
+        _bt_head = (str(t.get("team") or "") if scope != "personal"
+                    else (title or label))
+        body = (kick + huge(_bt_head or title or label, "tw-huge-sm")
+                + f"<div class='tw-num'>{net:+.1f}</div>"
+                + translate(sub or (
+                    f"{t.get('team') or ''} won the Week {t.get('week') or ''} "
+                    f"trade by {abs(net):.1f} points the rest of the way"))
+                + deal("GAVE", t.get("gave")) + deal("GOT", t.get("got")))
+    elif kind == "posmix":
+        mix = s.get("mix") or []
+        total = sum(_safe_float(r.get("pts")) for r in mix) or 1.0
+        segs, legend = [], []
+        for r in mix:
+            pos = str(r.get("pos") or "").upper()
+            share = _safe_float(r.get("pts")) / total * 100.0
+            col = _WRAPPED_POS_COLORS.get(pos, "#38bdf8")
+            segs.append(f"<div style='width:{share:.1f}%;background:{col}'>"
+                        f"{share:.0f}%</div>")
+            legend.append(
+                f"<span><i style='background:{col}'></i>{E(pos)}"
+                f"<small>{E(str(r.get('best') or ''))}</small></span>")
+        body = (kick + huge(title or label, "tw-huge-sm")
+                + f"<div class='tw-stackbar'>{''.join(segs)}</div>"
+                + f"<div class='tw-stack-legend'>{''.join(legend)}</div>"
+                + translate(sub))
+    elif kind == "pheat":
+        cells = s.get("cells") or []
+        vals = [_safe_float(c.get("pts")) for c in cells] or [0.0]
+        lo, hi = min(vals), max(vals)
+        out = []
+        for c in cells:
+            v = _safe_float(c.get("pts"))
+            tt = (v - lo) / ((hi - lo) or 1.0)
+            r_, g_, b_ = (round(18 + tt * 40), round(52 + tt * 106),
+                          round(86 + tt * 162))
+            cls = "tw-cell" + (" tw-best" if c.get("best") else
+                               " tw-worst" if c.get("worst") else "")
+            ink = "#0a192a" if tt > 0.55 else "#dbeafe"
+            out.append(
+                f"<div class='{cls}' style='background:rgb({r_},{g_},{b_});"
+                f"color:{ink}'><span>W{E(str(c.get('week') or ''))}</span>"
+                f"<b>{v:.0f}</b></div>")
+        body = (kick + huge(title or label, "tw-huge-sm")
+                + f"<div class='tw-heat'>{''.join(out)}</div>"
+                + translate(sub))
+    elif kind in ("finalstandings", "pstanding"):
+        rows = s.get("srows") or []
+        out = []
+        for i, r in enumerate(rows):
+            champ = " tw-champ" if r.get("champ") else ""
+            out.append(
+                f"<div class='tw-srow{champ}'><span class='tw-sd'>"
+                f"{E(str(r.get('seed') or i + 1))}</span>"
+                f"<span class='tw-sn'>{E(str(r.get('team') or ''))}</span>"
+                f"<span class='tw-sr'>{E(str(r.get('record') or ''))}</span>"
+                f"<span class='tw-sp'>{_safe_float(r.get('pf')):.1f}</span></div>")
+            if s.get("cut_after") and i + 1 == int(s["cut_after"]):
+                out.append("<div class='tw-cutline'>Playoff cut</div>")
+        body = (kick + huge(title or "Final standings", "tw-huge-sm")
+                + f"<div class='tw-standings'>{''.join(out)}</div>"
+                + translate(sub))
+    elif kind == "headline":
+        stories = "".join(
+            f"<div class='tw-row'><div class='tw-r-main'>"
+            f"<div class='tw-r-name'>{E(str(st.get('t') or ''))}</div>"
+            f"<div class='tw-r-sub'>{E(str(st.get('x') or ''))}</div>"
+            "</div></div>"
+            for st in (s.get("stories") or []))
+        body = (kick
+                + f"<div class='tw-headline'>{E(str(s.get('text') or ''))}</div>"
+                + (f"<div class='tw-rows'>{stories}</div>" if stories else ""))
+    elif kind == "scoreboard":
+        out = []
+        for g in s.get("games") or []:
+            badge = (f"<span class='tw-sb-tag'>{E(str(g['badge']))}</span>"
+                     if g.get("badge") else "")
+            out.append(
+                "<div class='tw-row'><div class='tw-r-main'>"
+                f"<div class='tw-r-name'>{E(str(g.get('winner') or ''))} · "
+                f"{_safe_float(g.get('winner_pts')):.1f}</div>"
+                f"<div class='tw-r-sub'>{E(str(g.get('loser') or ''))} · "
+                f"{_safe_float(g.get('loser_pts')):.1f}</div></div>"
+                f"{badge}<div class='tw-r-pts'>{_safe_float(g.get('margin')):.1f}</div>"
+                "</div>")
+        body = (kick + huge(title or "Scoreboard", "tw-huge-sm")
+                + f"<div class='tw-rows'>{''.join(out)}</div>")
+    elif kind in ("standings",):
+        body = (kick + huge(title or "Standings", "tw-huge-sm")
+                + (f"<p class='tw-translate'>{E(str(s['lede']))}</p>"
+                   if s.get("lede") else "")
+                + rows_html(s.get("rows")))
+        # dict rows in standings carry seed/move: rebuild as srows when rich
+        if s.get("rows") and isinstance(s["rows"][0], dict) \
+                and "seed" in s["rows"][0]:
+            out = []
+            for i, r in enumerate(s["rows"]):
+                mv = r.get("move")
+                mv_html = ""
+                if isinstance(mv, (int, float)) and mv:
+                    mv_html = (f"<span class='tw-mv {'tw-up' if mv > 0 else 'tw-dn'}'>"
+                               f"{'+' if mv > 0 else '-'}{abs(int(mv))}</span>")
+                elif mv is not None:
+                    mv_html = "<span class='tw-mv tw-same'>–</span>"
+                you = " tw-me" if "you" in str(r.get("cls") or "") else ""
+                out.append(
+                    f"<div class='tw-srow{you}'><span class='tw-sd'>"
+                    f"{E(str(r.get('seed') or i + 1))}</span>"
+                    f"<span class='tw-sn'>{E(str(r.get('n') or ''))}</span>"
+                    f"{mv_html}<span class='tw-sr'>{E(str(r.get('v') or ''))}</span>"
+                    f"<span class='tw-sp'>{E(str(r.get('pf') or ''))}</span></div>")
+                if s.get("cut_after") and i + 1 == int(s["cut_after"]):
+                    out.append("<div class='tw-cutline'>Playoff cut</div>")
+            body = (kick + huge(title or "Standings", "tw-huge-sm")
+                    + (f"<p class='tw-translate'>{E(str(s['lede']))}</p>"
+                       if s.get("lede") else "")
+                    + f"<div class='tw-standings'>{''.join(out)}</div>")
+    elif kind in ("performers", "waivers", "posleaders"):
+        body = (kick + huge(title or "Top performers", "tw-huge-sm")
+                + rows_html(s.get("rows")) + translate(sub))
+    elif kind in ("coaching", "playoffs"):
+        body = None  # sections-based: handled below
+        parts = [kick, huge(title or label, "tw-huge-sm")]
+        if s.get("lede"):
+            parts.append(f"<p class='tw-translate'>{E(str(s['lede']))}</p>")
+        if s.get("counts"):
+            parts.append(boxes_grid(
+                [{"num": str(c.get("num") or 0), "label": c.get("label") or ""}
+                 for c in s["counts"]], "tw-totgrid"))
+        for sec in s.get("sections") or []:
+            parts.append(
+                f"<div class='tw-sec'>{E(str(sec.get('title') or ''))}</div>")
+            parts.append(rows_html(sec.get("rows")))
+        if s.get("rows"):
+            parts.append(rows_html(s.get("rows")))
+        if s.get("alive"):
+            parts.append(pill("Still alive · " + " · ".join(
+                str(a) for a in s["alive"])))
+        parts.append(translate(sub))
+        body = "".join(parts)
+    elif kind == "gotw" and s.get("preview_teams"):
+        teams = [str(t) for t in (s.get("preview_teams") or [])[:2]]
+        metas = [str(t) for t in (s.get("duel_meta") or [])[:2]]
+        _form = {str(f.get("team") or ""): f for f in (s.get("form") or [])}
+        vs = "<div class='tw-gotw-vs'>"
+        for i, t in enumerate(teams):
+            if i:
+                vs += "<div class='tw-gv'>VS</div>"
+            _f = _form.get(t) or {}
+            _fline = (f"L{_f.get('n')} AVG {_safe_float(_f.get('avg')):.1f} "
+                      f"· {_f.get('streak')}" if _f else "")
+            vs += (f"<div class='tw-gt'><b>{E(t)}</b>"
+                   + (f"<span>{E(metas[i])}</span>" if i < len(metas) and metas[i] else "")
+                   + (f"<span>{E(_fline)}</span>" if _fline else "")
+                   + "</div>")
+        vs += "</div>"
+        bar = ""
+        wpa = s.get("win_prob_a")
+        if isinstance(wpa, (int, float)):
+            wpi = int(round(wpa))
+            bar = (f"<div class='tw-splitbar'><div style='width:{wpi}%;"
+                   f"background:#38bdf8;color:#0a192a'>{wpi}%</div>"
+                   f"<div style='width:{100 - wpi}%;background:#122d4b;"
+                   f"color:#fff'>{100 - wpi}%</div></div>")
+        _stakes = ""
+        if s.get("stakes"):
+            _stakes = ("<div class='tw-sec'>What's at stake</div>"
+                       "<div class='tw-rows'>" + "".join(
+                           "<div class='tw-row'><div class='tw-r-main'>"
+                           f"<div class='tw-r-name'>{E(str(a))}</div>"
+                           f"<div class='tw-r-sub'>{E(str(b))}</div>"
+                           "</div></div>"
+                           for a, b in s["stakes"]) + "</div>")
+        _watch = s.get("watch") or {}
+        _watch_html = (
+            "<div class='tw-plaques' style='grid-template-columns:1fr'>"
+            "<div class='tw-plaque'>"
+            f"<div class='tw-pl-award'>{E(str(_watch.get('lead') or ''))}</div>"
+            f"<div class='tw-pl-team'>{E(str(_watch.get('subject') or ''))}</div>"
+            f"<div class='tw-pl-why'>{E(str(_watch.get('text') or ''))}</div>"
+            "</div></div>") if _watch.get("text") else ""
+        body = kick + huge(title or "Game of the Week", "tw-huge-sm") \
+            + vs + bar + _stakes + _watch_html \
+            + (translate(f"Season series: {s['series']}")
+               if s.get("series") else "") \
+            + translate(sub) \
+            + (translate(str(s["why"])) if s.get("why") else "")
+    elif kind == "recap":
+        d = s.get("recap") or {}
+        name = str(d.get("team") or d.get("league") or league_name or "")
+        initials = "".join(w[:1] for w in name.split()[:2]).upper() or "BR"
+        arch = str(d.get("archetype") or "")
+        if not arch:
+            arch = next((str(h.get("v") or "") for h in (d.get("highlights") or [])
+                         if h.get("k") == "ARCHETYPE"), "")
+        if not arch and not d.get("team"):
+            arch = f"{d.get('season') or ''} SEASON \u00b7 LEAGUE WRAPPED".strip()
+        elif not arch and weekly:
+            arch = f"WEEK {d.get('week') or ''} \u00b7 PERSONAL WRAPPED".strip()
+        stats = "".join(
+            f"<div class='tw-tg'><b>{E(str(h.get('v') or ''))}</b>"
+            f"<span>{E(str(h.get('k') or ''))}"
+            + (f" · {E(str(h['n']))}" if h.get('n') and
+               str(h['n']) not in (name,) else "")
+            + "</span></div>"
+            for h in (d.get("highlights") or [])[:6])
+        lines = ""
+        if d.get("champion"):
+            _champ = str(d["champion"])
+            if d.get("champion_record"):
+                _champ += f" · {d['champion_record']}"
+            lines += (f"<div><span>Champion</span><b>{E(_champ)}</b></div>")
+        _acr = {"MVP", "QB", "RB", "WR", "TE", "K", "DEF", "PF", "PPG"}
+        for h in (d.get("highlights") or [])[:2]:
+            if h.get("n"):
+                _kl = " ".join(w if w in _acr else w.capitalize()
+                               for w in str(h.get("k") or "").split())
+                lines += (f"<div><span>{E(_kl)}</span>"
+                          f"<b>{E(str(h['n']))}</b></div>")
+        _outro = s.get("outro") or {}
+        _outro_html = ""
+        if _outro:
+            _ocells = "".join(
+                f"<div class='tw-tg'><b>{E(str(b.get('text') or ''))}</b>"
+                f"<span>{E(str(b.get('label') or ''))}</span></div>"
+                for b in (_outro.get("boxes") or []))
+            _outro_html = (
+                huge(str(_outro.get("big") or ""), "tw-huge-sm")
+                + (f"<div class='tw-final-grid'>{_ocells}</div>" if _ocells else "")
+                + translate(str(_outro.get("bold") or ""))
+                + "".join(translate(str(_l)) for _l in (_outro.get("lines") or [])))
+        body = (kick
+                + "<div class='tw-final-profile'>"
+                + f"<div class='tw-avatar'>{E(initials)}</div>"
+                + f"<div><div class='tw-fp-name'>{E(name)}</div>"
+                + (f"<div class='tw-fp-arch'>{E(arch)}</div>" if arch else "")
+                + "</div></div>"
+                + _outro_html
+                + (f"<div class='tw-final-grid'>{stats}</div>" if stats else "")
+                + (f"<div class='tw-final-lines'>{lines}</div>" if lines else "")
+                + translate(sub))
+    elif kind == "yourseason":
+        ys = s.get("ys") or {}
+        boxes = []
+        if ys.get("finish"):
+            boxes.append({"text": _wrapped_ordinal(int(ys["finish"])),
+                          "label": "Finish"})
+        if ys.get("record"):
+            boxes.append({"text": str(ys["record"]), "label": "Record"})
+        if ys.get("pf"):
+            boxes.append({"num": f"{_safe_float(ys['pf']):.0f}",
+                          "label": "Points for"})
+        body = (kick + huge(title or label, "tw-huge-sm")
+                + boxes_grid(boxes) + translate(sub))
+    elif s.get("num"):
+        body = (kick
+                + f"<div class='tw-num'>{E(big)}{E(str(s.get('suffix') or ''))}</div>"
+                + (f"<div class='tw-sig-name'>{E(label)}</div>" if label else "")
+                + translate(sub))
+    elif big and not title:
+        body = kick + huge(big, "tw-huge-word") + translate(sub)
+    if body is None:
+        return None
+    return f"<div class='tw-body'>{body}</div>"
+
+
 def _wrapped_overlay_markup(slides: list, share_data: dict | None = None,
                             season=None, ns: str = "wrapped",
                             footer_label: str | None = None,
@@ -3378,6 +3968,7 @@ def _wrapped_overlay_markup(slides: list, share_data: dict | None = None,
         "</div>"
     )
 
+    league_name_hint = str((share_data or {}).get("league") or "")
     slide_html = []
     for _si, s in enumerate(slides):
         kind = s["kind"]
@@ -3386,7 +3977,13 @@ def _wrapped_overlay_markup(slides: list, share_data: dict | None = None,
         sub = (f"<div class='wrapped-divider'></div>"
                f"<div class='wrapped-sub'>{_esc(str(s['sub']))}</div>")
 
-        if kind == "intro":
+        _timo_body = _wrapped_timo_body(
+            s, scope=scope, weekly=(ns == "weekly-wrapped"),
+            season=season_txt, league_name=str(league_name_hint),
+            team_name=str(team or ""))
+        if _timo_body is not None:
+            body = _timo_body
+        elif kind == "intro":
             _intro_word = s.get("intro_word") or "SEASON<br>WRAPPED"
             body = (
                 "<img src='/static/BR_Logo_dark.png?v=6c0c4828' alt='BR Fantasy' class='wrapped-intro-logo'>"
@@ -4059,12 +4656,39 @@ def _wrapped_overlay_markup(slides: list, share_data: dict | None = None,
 
         _bgw = (f" data-bgword='{_esc(str(s['bgword']))}'"
                 if s.get("bgword") else "")
-        _pal = _WRAPPED_TIMO_PALETTE[_si % len(_WRAPPED_TIMO_PALETTE)]
+        _theme = _timo_theme(kind, ns == "weekly-wrapped", scope, _si)
+        _acc = _TIMO_THEME_ACC.get(_theme, "#38bdf8")
+        _light = " wrapped-timo-light" if _theme in _TIMO_LIGHT_THEMES else ""
+        _head = _TIMO_HEAD_BY_KIND.get(kind)
+        if kind in ("cover", "intro", "recap"):
+            _head = (f"Weekly Wrapped" if ns == "weekly-wrapped"
+                     else f"Wrapped \u00b7 {season_txt}".strip())
+        _foot = "" if _timo_body is not None else foot
+        if _timo_body is not None:
+            _foot_left = ("SAVE THIS ONE" if kind == "recap"
+                          else str(team or "").upper() if scope == "personal"
+                          else league_name_hint.upper())
+            _foot = (
+                "<div class='tw-foot'>"
+                f"<span>{_esc(_foot_left)}</span>"
+                f"<span>{_si + 1:02d} / {len(slides):02d}</span></div>")
+            _bd = _TIMO_BACKDROP.get(kind, "")
+            if scope == "personal":
+                _bd = {"archetype": str(s.get("title") or "").split(" ")[-1].upper(),
+                       "bestweek": "BOOM", "mvp": "HIS GUY",
+                       "waivers": "STEAL"}.get(kind, _bd)
+            _bd_html = (f"<div class='tw-backdrop' aria-hidden='true'>"
+                        f"{_esc(_bd)}</div>" if _bd else "")
+            body = ("<div class='tw-head' aria-hidden='true'>"
+                    "<span>BR FANTASY</span>"
+                    f"<span>{_esc(_head or '')}</span></div>"
+                    + _bd_html + body + _foot)
+            _foot = ""
         slide_html.append(
-            f"<section class='wrapped-slide wrapped-timo wrapped-timo-{_pal['theme']}"
+            f"<section class='wrapped-slide wrapped-timo timo-t-{_theme}{_light}"
             f"{' wrapped-mvp' if s.get('mvp') else ''}{' wrapped-compact' if s.get('compact') else ''}'"
-            f" style='--tbg:{_pal['bg']};--tacc:{_pal['acc']}'"
-            f" data-kind='{kind}'{_bgw}>{body}{foot}</section>"
+            f" style='--tacc:{_acc}'"
+            f" data-kind='{kind}' data-head='{_esc(_head or '', quote=True)}'{_bgw}>{body}{_foot}</section>"
         )
 
     share_json = json.dumps(share_data or {}).replace("</", "<\\/")
@@ -4078,7 +4702,7 @@ def _wrapped_overlay_markup(slides: list, share_data: dict | None = None,
                    else str((share_data or {}).get("league") or ""))
     _mono_html = (
         "<div class='wrapped-mono-head' aria-hidden='true'>"
-        "<span>BRFANTASYFOOTBALL.COM</span>"
+        "<span>BR FANTASY</span>"
         f"<span>{_esc(_mono_right.upper())}</span></div>"
     )
     # League | Personal scope switcher: sits in the chrome row's center
@@ -4108,7 +4732,7 @@ def _wrapped_overlay_markup(slides: list, share_data: dict | None = None,
     <div class="wrapped-overlay{_wk_cls}{_sn_cls}" id="{ns}Overlay" hidden aria-hidden="true"{_pro_cta_attr} data-scope="{_esc(str(scope), quote=True)}" data-team="{_esc(str(team), quote=True)}">
       <link rel="preconnect" href="https://fonts.googleapis.com">
       <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-      <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&display=swap">
+      <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=Archivo:wght@400;500;600;700;800;900&family=IBM+Plex+Mono:wght@500;600;700&display=swap">
       <div class="wrapped-progress">{bars}</div>
       {_mono_html}
       {_scope_html}
@@ -6405,7 +7029,7 @@ def render_wrapped_share_page(*, overlay_html: str, share_data: dict | None,
 <meta property="og:image" content="{_esc(logo_url, quote=True)}">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=Archivo:wght@400;500;600;700;800;900&family=IBM+Plex+Mono:wght@500;600;700&display=swap">
 <link rel="stylesheet" href="{_esc(css_url, quote=True)}">
 <style>
   html, body {{ margin: 0; padding: 0; background: #0b0b16; }}

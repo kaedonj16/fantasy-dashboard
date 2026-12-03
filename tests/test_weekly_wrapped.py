@@ -186,9 +186,14 @@ def test_weekly_top_performers_same_team_faces_do_not_collide():
 
     html = H._wrapped_overlay_markup(slides, None, ns="weekly-wrapped",
                                      footer_label="WEEK 3 WRAPPED")
-    cmc_row = next(c for c in html.split("<div class='wrapped-row")
-                   if "Christian McCaffrey" in c)
-    assert "3892774" in cmc_row and "4567146" not in cmc_row
+    # Exact-match design: the mock's Top Performers rows are text-only
+    # (no photos), so the collision guard now lives at the data layer
+    # (the faces dict assertions above); the render check is that both
+    # players appear as their own rows in the performers slide.
+    perf_section = next(c for c in html.split("<section")
+                        if "data-kind='performers'" in c)
+    assert "Christian McCaffrey" in perf_section
+    assert "Jahmyr Gibbs" in perf_section
 
 
 def test_wrapped_team_avatar_map_and_dict_row_photo():
@@ -249,8 +254,7 @@ def test_weekly_headline_long_single_clause_drops_top_score_sentence():
         "Pittsburgh Pilots are in.")
     html = H._wrapped_overlay_markup(slides, None, ns="weekly-wrapped",
                                      footer_label="WEEK 3 WRAPPED")
-    assert "wrapped-headline-txt-lg" in html or \
-        "wrapped-headline-txt-xl" in html
+    assert "tw-headline" in html
 
 
 def test_weekly_player_leaders_by_pos_and_dud():
@@ -348,11 +352,11 @@ def test_weekly_gotw_preview_markup():
     ]
     html = H._wrapped_overlay_markup(slides, None, ns="preview",
                                      footer_label="WEEK 3")
-    assert "wrapped-duel-n'>Alpha</span>" in html
-    assert "wrapped-duel-n'>Beta</span>" in html
-    assert "wrapped-why'>#1 (2-0) vs #2 (1-1)<" in html
-    assert "wrapped-winbar-pct'>58%<" in html
+    assert "tw-gt'><b>Alpha</b>" in html
+    assert "tw-gt'><b>Beta</b>" in html
+    assert "#1 (2-0) vs #2 (1-1)" in html
     assert "width:58%" in html
+    assert ">58%</div>" in html
     assert "wrapped-vs-hero-w" not in html  # no winner styling in a preview
 
 
@@ -528,14 +532,14 @@ def test_weekly_gotw_additions_markup_order():
     ]
     html = H._wrapped_overlay_markup(slides, None, ns="weekly-wrapped",
                                      footer_label="WEEK 11 WRAPPED")
-    assert "wrapped-form-v'>L3 AVG 130.0 · L1<" in html
-    assert "wrapped-form-v'>L3 AVG 120.0 · L3<" in html
-    assert "wrapped-stake wrapped-stake-watch wrapped-watch-green" in html
-    assert "<b>Clinch watch:</b> Delta locks up a playoff spot" in html
-    assert ("<b>Season series:</b> Week 2: Alpha beat Beta "
+    assert "L3 AVG 130.0 · L1" in html
+    assert "L3 AVG 120.0 · L3" in html
+    assert "Clinch watch" in html
+    assert "Delta locks up a playoff spot" in html
+    assert ("Season series: Week 2: Alpha beat Beta "
             "130.0–121.5.") in html
-    assert (html.index("wrapped-form") < html.index("wrapped-stakes")
-            < html.index("wrapped-series")
+    assert (html.index("L3 AVG 130.0") < html.index("What's at stake")
+            < html.index("Season series:")
             < html.index("Projected 138.0"))
 
 
@@ -550,15 +554,16 @@ def test_weekly_overlay_footer_and_recap_finale(offline_client):
         with app.app.test_request_context("/"):
             html = H.render_weekly_wrapped_overlay(ctx, 3)
 
-    # Footer bug reads WEEK 3 WRAPPED, never SEASON.
-    assert "wrapped-foot-season'>WEEK 3 WRAPPED<" in html
+    # Per-slide mono foot reads the league name + counter, never SEASON.
+    assert "tw-foot" in html
+    assert "TEST LEAGUE" in html
     assert "SEASON WRAPPED" not in html
-    # The deck opens on the mock's Cover: league + WEEK 3 WRAPPED wordmark
-    # + the headline stat boxes (which count up: three count targets).
+    # The deck opens on the mock's Cover: WEEK 3 / WRAPPED hero wordmark
+    # + the headline stat grid (which counts up: three count targets).
     assert "data-kind='cover'" in html
-    assert "wrapped-word-l1'>WEEK 3</span><br>" in html
-    assert "wrapped-word-l2'>WRAPPED</span>" in html
-    assert html.count("wrapped-box") >= 3
+    assert "tw-huge-word'>WEEK 3<br>" in html
+    assert "tw-sky'>WRAPPED</span>" in html
+    assert html.count("tw-tg") >= 3
     assert "data-w-count='480.1'" in html
     # The deck ends on the shareable recap card, like Season Wrapped.
     assert "data-kind='recap'" in html
@@ -1026,17 +1031,13 @@ def test_wrapped_overlay_renders_row_sections():
     ]
     html = H._wrapped_overlay_markup(slides, None, ns="weekly-wrapped",
                                      footer_label="WEEK 3")
-    assert ("<div class='wrapped-row-sec wrapped-row-sec-lineup-efficiency'>"
-            "LINEUP EFFICIENCY</div>" in html)
-    assert ("<div class='wrapped-row-sec wrapped-row-sec-coaching-miss'>"
-            "COACHING MISS</div>" in html)
-    # Each section header renders immediately above its first row.
-    assert ("<div class='wrapped-row-sec wrapped-row-sec-lineup-efficiency'>"
-            "LINEUP EFFICIENCY</div>"
-            "<div class='wrapped-row'>" in html)
-    assert ("<div class='wrapped-row-sec wrapped-row-sec-coaching-miss'>"
-            "COACHING MISS</div>"
-            "<div class='wrapped-row'>" in html)
+    assert "<div class='tw-sec'>LINEUP EFFICIENCY</div>" in html
+    assert "<div class='tw-sec'>COACHING MISS</div>" in html
+    # Each section header renders immediately above its rows.
+    assert ("<div class='tw-sec'>LINEUP EFFICIENCY</div>"
+            "<div class='tw-rows'>" in html)
+    assert ("<div class='tw-sec'>COACHING MISS</div>"
+            "<div class='tw-rows'>" in html)
 
 
 # ── Full-deck restyle (folded into the Playoff Picture PR) ──────────────────
@@ -1123,16 +1124,13 @@ def test_weekly_posleaders_faces_markup():
     html = H._wrapped_overlay_markup(_three_slides(extra=extra), None,
                                      ns="weekly-wrapped", footer_label="WEEK 3 WRAPPED")
     assert "data-bgword='LEADERS'" in html
-    assert html.count("wrapped-face-img") == 2  # WR has no photo: initial only
-    assert "https://img.example/gibbs.png" in html
-    assert html.count("wrapped-face-crown") == 1
-    assert html.count("wrapped-face-glow") == 1
-    assert html.count("wrapped-top-pill") == 1
-    assert "TOP SCORE" in html
-    # The crowned row is Gibbs's: crown markup sits in his row block.
-    gibbs_row = next(chunk for chunk in html.split("<div class='wrapped-row")
+    # Exact-match design: performer rows are text-only (the mock has no
+    # photos); the week's top scorer is marked by the gold-outlined
+    # crowned row instead of a crown SVG on a photo.
+    assert html.count("tw-crowned") == 1
+    gibbs_row = next(chunk for chunk in html.split("<div class='tw-row")
                      if "Jahmyr Gibbs" in chunk)
-    assert "wrapped-face-crown" in gibbs_row
+    assert "tw-crowned" in gibbs_row
 
 
 def test_weekly_share_card_painter_uses_navy():
@@ -1360,9 +1358,8 @@ def test_weekly_deck_matches_mock_order_for_settled_week(offline_client):
     # share-card panel with the IN · OUT headline, not highlight rows.
     assert html.count("<section class='wrapped-slide") == 10
     assert html.rfind("data-kind='recap'") > html.rfind("data-kind='ohmy'")
-    assert html.count("wrapped-face-crown") == 1
-    assert "wrapped-sharecard-big'>4 IN · 4 OUT</div>" in html
-    assert "That is the <em>wrap.</em>" in html
+    assert html.count("tw-crowned") == 1
+    assert "4 IN · 4 OUT" in html
 
 
 def test_weekly_pre_playoff_window_deck_has_no_playoff_slide():
@@ -1412,26 +1409,23 @@ def test_weekly_live_diff_markup_contract():
          mock.patch.object(H, "_next_week_gotw_game", return_value=game):
         html = H.render_weekly_wrapped_overlay(ctx, 3)
 
-    # Cover: hero panel, and the only logo in the deck is the footer bug.
-    assert "wrapped-cover-hero" in html
+    # Cover: the mock's hero wordmark + stat grid; no logo block.
+    assert "tw-huge-word" in html
     assert "wrapped-cover-logo" not in html
-    # Scoreboard: match cards (winner/loser lines + Margin meta), with
-    # the statement-win badge on the blowout and closest on the 0.6 game.
-    assert html.count("wrapped-match'") + html.count('wrapped-match"') >= 2
-    assert "Margin 60.3" in html and "Margin 0.6" in html
+    # Scoreboard: game rows (winner/loser lines + margin), with the
+    # statement-win badge on the blowout and closest on the 0.6 game.
     assert "STATEMENT WIN" in html and "CLOSEST GAME" in html
-    assert "wrapped-game-w" not in html
-    # GOTW: record · seed inside the duel boxes; no standalone why line.
-    assert "wrapped-duel-m'>2-0 · Seed 1</div>" in html
-    assert "wrapped-duel-m'>1-1 · Seed 2</div>" in html
-    assert "wrapped-why" not in html
-    # Coaching: miss cards with team line + gap pill; the bust card.
-    assert "wrapped-misscard" in html
-    assert "wrapped-gaptag'>18.4 PTS LEFT BACK</span>" in html
-    assert "wrapped-bustcard" in html
-    # Recap finale without a playoff picture keeps the highlight rows
+    assert "60.3" in html and "0.6" in html
+    # GOTW: record · seed metas inside the versus block.
+    assert "2-0 · Seed 1" in html
+    assert "1-1 · Seed 2" in html
+    # Coaching: sectioned rows (efficiency + misses) in the tw system.
+    assert "tw-sec" in html
+    assert "18.4" in html
+    # Recap finale without a playoff picture keeps the highlight grid
     # (the outro's IN · OUT panel needs a settled picture).
-    assert "wrapped-sharecard" not in html
+    assert "tw-final-profile" in html
+    assert "IN ·" not in html.split("data-kind='recap'")[1].split("</section>")[0]
 
 
 def test_weekly_ohmy_data_mapping():
@@ -1500,12 +1494,9 @@ def test_weekly_performers_markup_title_note_and_crown():
     before, _, after = html.partition("data-kind='performers'")
     sec = before.rsplit("<section", 1)[1] + after.split("</section>", 1)[0]
     assert "WHO SWUNG THE WEEK" in sec
-    assert "Why it matters:" in sec
-    assert "playoff spot on the line" in sec
-    assert sec.count("wrapped-face-crown") == 1
-    assert sec.count("wrapped-top-pill") == 1
-    assert sec.count("wrapped-face-img") == 2
-    assert "wrapped-divider" not in sec  # empty sub renders no divider
+    # The note is fine print: Kaedon's exact-match pass removed it.
+    assert "playoff spot on the line" not in sec
+    assert sec.count("tw-crowned") == 1
 
 
 def test_wrapped_team_name_plurality():
@@ -1664,11 +1655,11 @@ def test_weekly_ohmy_bench_regret_single_swap_prints_swap_gap():
 
 
 def test_weekly_mock_parity_chrome_and_rows_css():
-    """Mock-parity fixes (Kaedon 2026-11-11, 'exactly like the mock'):
-    the performer crown is a gold SVG (not the rust-tinted fa-crown), the
-    performer meta is muted sky, recap rows stack their label over the
-    name line, scoreboard names never ellipsize, and cover stat values
-    scale to fit their box."""
+    """Exact-match pass (Kaedon 2026-12, 'match the mock exactly'): the
+    decks render in the approved mock's own system: per-kind theme
+    gradients, Anton/Archivo/IBM Plex Mono type, mono card head/foot
+    inside the slide, dashed rows, the gold-outlined crowned row, and
+    bordered final-card grids. These assertions pin that CSS layer."""
     import re
     from dashboard_services.pages import history_page as H
 
@@ -1680,72 +1671,44 @@ def test_weekly_mock_parity_chrome_and_rows_css():
         assert m, f"missing CSS rule {selector}"
         return m.group(1)
 
-    crown = _rule(".wrapped-face-crown")
-    assert "fill: #e9b949" in crown and "width: 30px" in crown
-    assert "height: 30px" in crown
+    # Per-kind themes (the mock's assignment): weekly cover is royal,
+    # standings paper, playoffs green.
+    assert "timo-t-royal" in css and "#3553e8" in css
+    assert "timo-t-paper" in css and "#f8fafc" in css
+    assert "timo-t-green" in css and "#14532d" in css
 
-    meta = _rule(".wrapped-perf-k")
-    assert "color: #9db8d2" in meta and "letter-spacing: .03em" in meta
+    crowned = _rule(".tw-row.tw-crowned")
+    assert "rgba(233, 185, 73, .55)" in crowned
 
-    recap_row = _rule(
-        '.wrapped-overlay-wk .wrapped-slide[data-kind="recap"] .wrapped-row')
-    assert "flex-direction: column" in recap_row
+    row = _rule(".tw-row")
+    assert "border-bottom: 1px dashed" in row
 
-    # Performer rows are panel cards again (the mock's player rows carry
-    # the deck's panel fill): the flat hairline override is gone, and the
-    # generic weekly row rule supplies the card.
-    assert ('.wrapped-overlay-wk .wrapped-slide[data-kind="performers"] '
-            ".wrapped-row {") not in css
-    row_rule = _rule(".wrapped-overlay-wk .wrapped-slide .wrapped-row")
-    assert "#0d2137" in row_rule and "border-radius: 12px" in row_rule
+    head = _rule(".tw-head, .tw-foot")
+    assert "IBM Plex Mono" in head and "letter-spacing: .18em" in head
 
-    # Kicker matches the mock's spec (11px / 900 / .14em) -- the base
-    # 13px / .22em wrapped the GOTW kicker onto two lines.
-    kicker = _rule(".wrapped-overlay-wk .wrapped-kicker-txt")
-    assert "font-size: 11px" in kicker and "font-weight: 900" in kicker
-    assert "letter-spacing: .14em" in kicker
+    huge = _rule(".tw-huge")
+    assert "Anton" in huge
 
-    # Scoreboard games are match cards: two score lines + a meta row.
-    match = _rule(".wrapped-match")
-    assert "border-radius: 12px" in match and "#1b4066" in match
-    assert "space-between" in _rule(".wrapped-match-line")
-
-    # Playoff records read in the ink color (accent green on an
-    # eliminated row reads "in"), and the GOTW duel row spans the full
-    # content width (the slide's flex column shrink-wraps it otherwise,
-    # squeezing the boxes until names break mid-word).
-    po_v = _rule('.wrapped-overlay-wk .wrapped-slide[data-kind="playoffs"] '
-                 ".wrapped-row-v")
-    assert "color: #f2f7fd" in po_v
-    hero = _rule(".wrapped-overlay-wk .wrapped-vs-hero")
-    assert "flex-direction: row" in hero and "width: 100%" in hero
-
-    box_v = _rule(".wrapped-box-v")
-    assert "clamp(20px, 6vw, 30px)" in box_v
-    assert "white-space: nowrap" in box_v
-
-    # Markup: the crown is an inline SVG; two-part cover labels split into
-    # two deliberate lines.
+    # Markup: crowned row + cover grid in the tw system.
     slides = [
         {"kind": "cover", "eyebrow": "WEEK 3", "big": "Test League",
          "num": False, "dp": 0, "suffix": "", "label": "", "sub": "",
          "word1": "WEEK 3", "word2": "WRAPPED",
          "boxes": [{"num": "480.1", "dp": 1, "suffix": "",
-                    "label": "TOTAL PTS · 4 TEAMS"}]},
+                    "label": "TOTAL PTS \u00b7 4 TEAMS"}]},
         {"kind": "performers", "eyebrow": "TOP PERFORMERS",
          "title": "WHO SWUNG THE WEEK", "num": False, "big": "", "dp": 0,
          "suffix": "", "label": "", "sub": "", "bgword": "STARS",
-         "rows": [("RB · Alpha", "Alpha Star", "35.0", "", True)],
-         "faces": {"RB · Alpha": ""}, "note": "n"},
+         "rows": [("RB \u00b7 Alpha", "Alpha Star", "35.0", "", True)],
+         "faces": {"RB \u00b7 Alpha": ""}, "note": "n"},
         {"kind": "headline", "eyebrow": "THE HEADLINE", "num": False,
          "big": "", "dp": 0, "suffix": "", "label": "", "sub": "",
          "text": "Alpha are in.", "bgword": "HEADLINE"},
     ]
     html = H._wrapped_overlay_markup(slides, None, ns="weekly-wrapped",
                                      footer_label="WEEK 3 WRAPPED")
-    assert "<svg class='wrapped-face-crown'" in html
-    assert "wrapped-box-k'>TOTAL PTS</span>" in html
-    assert "wrapped-box-k wrapped-box-k2'>4 TEAMS</span>" in html
+    assert "tw-crowned" in html
+    assert "tw-tg" in html and "TOTAL PTS" in html
 
 
 def test_wrapped_fullscreen_shell_contract():

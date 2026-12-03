@@ -225,7 +225,7 @@ def test_hardware_is_plaques_not_rows():
     assert hw["plaques"][5]["stat"] == "+12.5"
     assert "rows" not in hw
     html = _render([hw])
-    assert "wrapped-award" in html and "BEST COACH" in html
+    assert "tw-plaque" in html and "BEST COACH" in html
 
 
 def test_best_move_is_the_waiver_adds_starter_points_after_pickup():
@@ -295,8 +295,8 @@ def test_final_standings_rows_and_cut_line():
     assert fs["cut_after"] == 2
     assert fs["srows"][0]["champ"] is True
     html = _render([fs])
-    assert "wrapped-cutline" in html
-    assert html.count("wrapped-standing") >= 8
+    assert "tw-cutline" in html
+    assert html.count("tw-srow") >= 4
 
 
 def test_final_standings_top5_for_big_league():
@@ -332,8 +332,8 @@ def test_season_overlay_scope_and_hero_markup():
     html = H._wrapped_overlay_markup(slides, {}, 2025)
     assert "wrapped-overlay-season" in html
     assert "wrapped-overlay-wk" not in html
-    assert "wrapped-hero-crown" in html
-    assert "wrapped-hero-glow" in html
-    assert "wrapped-road" in html
+    assert "tw-huge-word" in html  # champion team as the hero word
+    assert "tw-crowned" in html  # the final road node is crowned
+    assert "data-kind='road'" in html
     # Manager names ride along in full, never truncated server-side.
     assert "mgr2" in html

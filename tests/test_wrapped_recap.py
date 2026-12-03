@@ -30,8 +30,8 @@ def test_wrapped_deck_ends_with_recap_card(offline_client):
     assert "data-kind='recap'" in html
     assert html.rfind("data-kind='recap'") > html.rfind("data-kind='champion'")
     # It carries the champion block and the same highlight rows the Share draws.
-    assert "wrapped-recap-champ-name" in html and "Rebuild from Hell" in html
-    assert "wrapped-record-badge" in html and "11-3" in html
+    assert "tw-fp-name" in html and "Rebuild from Hell" in html
+    assert "11-3" in html  # champion record rides the Champion line
     assert "TOP SCORER" in html
 
 
@@ -161,13 +161,9 @@ def test_weekly_wrapped_top_performers_crowns_top_scorer(monkeypatch):
     html = H.render_weekly_wrapped_overlay(ctx, 1)
     before, _, after = html.partition("data-kind='performers'")
     sec = before.rsplit("<section", 1)[1] + "data-kind='performers'" + after.split("</section>", 1)[0]
-    assert sec.count("wrapped-perf wrapped-row-top") == 1
-    # The top scorer is crowned on his headshot, with the TOP SCORE pill.
-    assert "wrapped-face-crown" in sec
-    assert "TOP SCORE" in sec
-    # The crowned row is the top scorer's row (checked to the row's own
-    # boundary, not a char window: the SVG crown markup is longer than
-    # the font icon it replaced).
-    _top_row = sec[sec.find("wrapped-perf wrapped-row-top"):]
-    _top_row = _top_row.split("<div class='wrapped-row", 1)[0]
+    # Exact-match design: the top scorer's row is the gold-outlined
+    # crowned row (the mock's treatment; no headshots in the rows).
+    assert sec.count("tw-crowned") == 1
+    _top_row = sec[sec.find("tw-crowned"):]
+    _top_row = _top_row.split("<div class='tw-row", 1)[0]
     assert "R Bee" in _top_row

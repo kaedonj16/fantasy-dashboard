@@ -257,7 +257,8 @@ def test_best_trade_arithmetic():
                       "big": "Pad", "dp": 0, "suffix": "", "label": "",
                       "sub": ""}] * 2, {}, 2025)
     assert "data-kind='besttrade'" in html
-    assert "THE TRADE OF THE YEAR" in html
+    # Mock layout: the winning team is the slide's huge line.
+    assert "tw-huge-sm'>Alpha</h2>" in html
 
 
 def test_best_trade_gated_without_player_assets():

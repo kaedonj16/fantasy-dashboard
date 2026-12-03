@@ -64136,6 +64136,681 @@ html.br-scroll-locked body {
     overscroll-behavior: contain;
 }
 
+/* ══ Timo-exact slide system (2026-12 exact-match pass) ═══════════════
+   Ported from the approved mock (timo-style-wrapped-mock) component for
+   component: the mock's themes, Anton/Archivo/IBM Plex Mono type, cqw
+   sizing against the stage, mono card-head/foot inside the slide,
+   centered card-body, dashed rows, bordered grids, plaques, standings,
+   heatmap, stackbar, deal groups and the flattened final card. The
+   renderer stamps .timo-t-<theme> per slide kind (the mock's own
+   assignment) and builds bodies from the .tw-* components below. */
+.wrapped-overlay .wrapped-stage {
+    container-type: size;
+}
+
+.wrapped-overlay .wrapped-mono-head,
+.wrapped-overlay .wrapped-hint {
+    display: none;
+}
+
+.wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo {
+    justify-content: flex-start;
+    padding: calc(env(safe-area-inset-top) + 92px) 6cqw 4.6cqw;
+    font-family: "Archivo", -apple-system, BlinkMacSystemFont, sans-serif;
+    background: #101014;
+    color: #f5f2ea;
+}
+
+@media (min-width: 769px) {
+    .wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo {
+        padding-top: 92px;
+    }
+}
+
+.wrapped-overlay .wrapped-stage .wrapped-slide.timo-t-black { background: #101014; color: #f5f2ea; }
+.wrapped-overlay .wrapped-stage .wrapped-slide.timo-t-cream { background: linear-gradient(168deg, #fbf6ea, #f6efe1 60%, #eee2c8); color: #17130a; }
+.wrapped-overlay .wrapped-stage .wrapped-slide.timo-t-pink { background: linear-gradient(165deg, #fbc2d6, #f6a8c1 60%, #ef8fb4); color: #2b0a18; }
+.wrapped-overlay .wrapped-stage .wrapped-slide.timo-t-orange { background: linear-gradient(160deg, #ff6a3d, #f4481e 55%, #d63a12); color: #fff7ed; }
+.wrapped-overlay .wrapped-stage .wrapped-slide.timo-t-royal { background: linear-gradient(165deg, #3553e8, #2440d8 55%, #1a2fa0); color: #eef2ff; }
+.wrapped-overlay .wrapped-stage .wrapped-slide.timo-t-lime { background: linear-gradient(165deg, #dcfa7e, #c8f04b 55%, #a8d63a); color: #1a2405; }
+.wrapped-overlay .wrapped-stage .wrapped-slide.timo-t-green { background: linear-gradient(160deg, #14532d 0%, #166534 55%, #16a34a 145%); color: #ecfdf5; }
+.wrapped-overlay .wrapped-stage .wrapped-slide.timo-t-navy { background: linear-gradient(160deg, #16324f 0%, #0a192a 62%); color: #f1f7fd; }
+.wrapped-overlay .wrapped-stage .wrapped-slide.timo-t-sky { background: linear-gradient(165deg, #5ec9fa 0%, #38bdf8 55%, #1d9fd8 100%); color: #0a192a; }
+.wrapped-overlay .wrapped-stage .wrapped-slide.timo-t-gold { background: linear-gradient(160deg, #f2cd6b 0%, #e9b949 58%, #d9a92f 100%); color: #231a02; }
+.wrapped-overlay .wrapped-stage .wrapped-slide.timo-t-red { background: linear-gradient(165deg, #1a0505 0%, #450a0a 55%, #7f1d1d 135%); color: #fee2e2; }
+.wrapped-overlay .wrapped-stage .wrapped-slide.timo-t-paper { background: linear-gradient(170deg, #ffffff, #f8fafc 60%, #e8eef5); color: #0a192a; }
+
+.tw-backdrop {
+    position: absolute;
+    left: 50%;
+    top: 52%;
+    transform: translate(-50%, -50%) rotate(-90deg);
+    font-family: "Anton", sans-serif;
+    font-size: 52cqw;
+    letter-spacing: .02em;
+    white-space: nowrap;
+    color: transparent;
+    -webkit-text-stroke: 1.5px rgba(127, 140, 160, .16);
+    pointer-events: none;
+    user-select: none;
+    z-index: 0;
+}
+
+.tw-head, .tw-foot {
+    position: relative;
+    z-index: 2;
+    flex: none;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: clamp(9.5px, 2.5cqw, 11.5px);
+    font-weight: 600;
+    letter-spacing: .18em;
+    text-transform: uppercase;
+    opacity: .85;
+    width: 100%;
+}
+
+.tw-head span, .tw-foot span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tw-head span:last-child, .tw-foot span:last-child { text-align: right; }
+
+.tw-foot {
+    padding-top: 1.8cqw;
+    border-top: 1px solid rgba(127, 140, 160, .35);
+}
+
+.tw-body {
+    position: relative;
+    z-index: 2;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    min-height: 0;
+    overflow: hidden;
+    padding: 2cqw 0;
+    width: 100%;
+    text-align: left;
+}
+
+.tw-kicker {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: clamp(10px, 2.9cqw, 13px);
+    font-weight: 700;
+    letter-spacing: .22em;
+    text-transform: uppercase;
+    opacity: .72;
+    margin: 0 0 1.6cqw;
+}
+
+.tw-huge {
+    font-family: "Anton", sans-serif;
+    font-weight: 400;
+    text-transform: uppercase;
+    line-height: .96;
+    margin: 0;
+    overflow-wrap: break-word;
+}
+
+.tw-huge-word { font-size: min(16.5cqw, 24cqh); }
+.tw-huge-sm { font-size: min(12.5cqw, 19cqh); }
+.tw-sky { color: #38bdf8; }
+
+.tw-num {
+    font-family: "Anton", sans-serif;
+    font-weight: 400;
+    line-height: .9;
+    margin: 0;
+    font-size: min(33cqw, 40cqh);
+}
+
+.tw-sig-name {
+    font-family: "Anton", sans-serif;
+    font-weight: 400;
+    text-transform: uppercase;
+    line-height: 1;
+    margin-top: 2cqw;
+    font-size: min(13cqw, 18cqh);
+    overflow-wrap: break-word;
+}
+
+.tw-sig-meta { margin-top: 1.4cqw; }
+
+.tw-translate {
+    font-size: clamp(14.5px, 4.3cqw, 19px);
+    line-height: 1.5;
+    font-weight: 600;
+    margin: 2.6cqw 0 0;
+    max-width: 36ch;
+}
+
+.tw-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    align-self: flex-start;
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: clamp(10px, 2.7cqw, 12px);
+    font-weight: 700;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+    padding: 2cqw 3.4cqw;
+    border-radius: 99px;
+    margin-top: 3cqw;
+    border: 1.5px solid currentColor;
+}
+
+.tw-headline {
+    font-size: clamp(24px, 7.4cqw, 34px);
+    font-weight: 900;
+    line-height: 1.22;
+    overflow-wrap: break-word;
+}
+
+.tw-pos {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: clamp(9px, 2.4cqw, 11px);
+    font-weight: 700;
+    letter-spacing: .08em;
+    padding: .7cqw 1.9cqw;
+    border-radius: 6px;
+    color: #fff;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+}
+
+.tw-pos-qb { background: #2563eb; }
+.tw-pos-rb { background: #22c55e; }
+.tw-pos-wr { background: #f59e0b; }
+.tw-pos-te { background: #8b5cf6; }
+.tw-pos-kdst { background: #94a3b8; }
+
+.tw-totgrid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 2.2cqw;
+    margin-top: 4cqw;
+}
+
+.tw-totgrid .tw-tg, .tw-final-grid .tw-tg {
+    border: 1.5px solid rgba(127, 140, 160, .4);
+    border-radius: 14px;
+    padding: 2.8cqw 3.2cqw;
+}
+
+.tw-totgrid .tw-tg b {
+    font-family: "Anton", sans-serif;
+    font-weight: 400;
+    font-size: min(11cqw, 13cqh);
+    display: block;
+    line-height: 1;
+}
+
+.tw-totgrid .tw-tg span, .tw-final-grid .tw-tg span {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: clamp(9px, 2.4cqw, 11px);
+    font-weight: 600;
+    letter-spacing: .14em;
+    text-transform: uppercase;
+    opacity: .7;
+    display: block;
+    margin-top: 1cqw;
+}
+
+.tw-cover-team {
+    margin-top: auto;
+    padding-top: 2.6cqw;
+    border-top: 1px solid rgba(127, 140, 160, .4);
+}
+
+.tw-cover-team .tw-team-name {
+    font-size: clamp(18px, 5.4cqw, 24px);
+    font-weight: 900;
+    line-height: 1.2;
+    overflow-wrap: break-word;
+}
+
+.tw-cover-team .tw-team-meta {
+    font-size: clamp(12px, 3.4cqw, 14.5px);
+    font-weight: 600;
+    margin-top: 1cqw;
+    opacity: .85;
+    line-height: 1.5;
+}
+
+.tw-stackbar {
+    display: flex;
+    height: 11cqw;
+    max-height: 64px;
+    border-radius: 14px;
+    overflow: hidden;
+    margin-top: 3.4cqw;
+    box-shadow: inset 0 0 0 1px rgba(10, 25, 42, .18);
+}
+
+.tw-stackbar div {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: "Anton", sans-serif;
+    font-size: clamp(13px, 4cqw, 19px);
+    color: #fff;
+    min-width: 0;
+}
+
+.tw-stack-legend {
+    margin-top: 2.8cqw;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1.6cqw 4cqw;
+}
+
+.tw-stack-legend span {
+    font-size: clamp(12px, 3.4cqw, 14px);
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.tw-stack-legend i { width: 11px; height: 11px; border-radius: 3.5px; flex: none; }
+.tw-stack-legend small { margin-left: auto; font-weight: 600; opacity: .6; }
+
+.tw-heat {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 1.6cqw;
+    margin-top: 3.4cqw;
+}
+
+.tw-heat .tw-cell {
+    aspect-ratio: 1;
+    border-radius: 9px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1px;
+    padding: 2px;
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: clamp(7.5px, 2cqw, 9.5px);
+    font-weight: 600;
+    letter-spacing: .06em;
+}
+
+.tw-heat .tw-cell b {
+    font-family: "Anton", sans-serif;
+    font-weight: 400;
+    font-size: clamp(12px, 3.8cqw, 16px);
+    letter-spacing: 0;
+    line-height: 1;
+}
+
+.tw-heat .tw-cell.tw-best { outline: 2.5px solid #e9b949; outline-offset: 2px; }
+.tw-heat .tw-cell.tw-worst { outline: 2px dashed rgba(127, 140, 160, .6); outline-offset: 2px; }
+
+.tw-rows { margin-top: 3.2cqw; display: grid; }
+
+.tw-row {
+    display: flex;
+    align-items: center;
+    gap: 3cqw;
+    padding: 2.4cqw 0;
+    border-bottom: 1px dashed rgba(127, 140, 160, .45);
+}
+
+.tw-row:last-child { border-bottom: none; }
+.tw-row .tw-r-main { flex: 1; min-width: 0; }
+
+.tw-row .tw-r-k {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: clamp(9px, 2.4cqw, 10.5px);
+    font-weight: 700;
+    letter-spacing: .13em;
+    text-transform: uppercase;
+    opacity: .65;
+    margin-bottom: 3px;
+}
+
+.tw-row .tw-r-name {
+    font-size: clamp(15px, 4.4cqw, 19px);
+    font-weight: 800;
+    line-height: 1.25;
+    overflow-wrap: break-word;
+}
+
+.tw-row .tw-r-sub {
+    font-size: clamp(11px, 3cqw, 12.5px);
+    opacity: .7;
+    font-weight: 600;
+    margin-top: 2px;
+    overflow-wrap: break-word;
+}
+
+.tw-row .tw-r-pts {
+    font-family: "Anton", sans-serif;
+    font-size: clamp(20px, 6cqw, 28px);
+    line-height: 1;
+    flex: none;
+}
+
+.tw-row .tw-r-stat {
+    font-family: "Archivo", sans-serif;
+    font-weight: 800;
+    font-size: clamp(13px, 3.9cqw, 17px);
+    flex: none;
+    text-align: right;
+    line-height: 1.25;
+}
+
+.tw-row.tw-crowned {
+    background: rgba(233, 185, 73, .14);
+    border: 1px solid rgba(233, 185, 73, .55);
+    border-radius: 12px;
+    padding-left: 3cqw;
+    padding-right: 3cqw;
+}
+
+.tw-plaques {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 2cqw;
+    margin-top: 3.2cqw;
+}
+
+.tw-plaque {
+    border: 1.5px solid rgba(127, 140, 160, .45);
+    border-radius: 14px;
+    padding: 2.6cqw 2.8cqw;
+    background: rgba(127, 140, 160, .08);
+}
+
+.tw-plaque .tw-pl-award {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: clamp(9px, 2.4cqw, 10.5px);
+    font-weight: 700;
+    letter-spacing: .13em;
+    text-transform: uppercase;
+    color: #9a7414;
+}
+
+.timo-t-black .tw-plaque .tw-pl-award,
+.timo-t-navy .tw-plaque .tw-pl-award,
+.timo-t-royal .tw-plaque .tw-pl-award,
+.timo-t-red .tw-plaque .tw-pl-award,
+.timo-t-green .tw-plaque .tw-pl-award { color: #e9b949; }
+
+.tw-plaque .tw-pl-team {
+    font-size: clamp(14px, 4.2cqw, 18px);
+    font-weight: 900;
+    margin-top: 5px;
+    line-height: 1.2;
+    overflow-wrap: break-word;
+}
+
+.tw-plaque .tw-pl-why {
+    font-size: clamp(11px, 3.1cqw, 12.5px);
+    line-height: 1.5;
+    opacity: .78;
+    margin-top: 4px;
+    font-weight: 600;
+}
+
+.tw-deal { margin-top: 2.6cqw; }
+
+.tw-deal-h {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: clamp(9.5px, 2.6cqw, 11.5px);
+    font-weight: 700;
+    letter-spacing: .16em;
+    text-transform: uppercase;
+    opacity: .65;
+}
+
+.tw-deal .tw-row { padding: 1.5cqw 0; }
+
+.tw-standings { margin-top: 2.4cqw; }
+
+.tw-standings .tw-srow {
+    display: flex;
+    align-items: center;
+    gap: 3cqw;
+    padding: 1.3cqw 0;
+    border-bottom: 1px dashed rgba(127, 140, 160, .4);
+    font-size: clamp(12.5px, 3.6cqw, 15px);
+}
+
+.tw-standings .tw-srow .tw-sd { font-family: "Anton", sans-serif; width: 8cqw; flex: none; }
+.tw-standings .tw-srow .tw-sn { flex: 1; min-width: 0; font-weight: 800; overflow-wrap: break-word; line-height: 1.25; }
+.tw-standings .tw-srow .tw-sr { font-family: "IBM Plex Mono", ui-monospace, monospace; font-weight: 600; flex: none; font-size: .92em; }
+.tw-standings .tw-srow .tw-sp { font-family: "Anton", sans-serif; flex: none; }
+.tw-standings .tw-srow.tw-champ .tw-sn { color: #9a7414; }
+
+.timo-t-black .tw-standings .tw-srow.tw-champ .tw-sn,
+.timo-t-navy .tw-standings .tw-srow.tw-champ .tw-sn { color: #e9b949; }
+
+.tw-standings .tw-srow.tw-me {
+    background: rgba(56, 189, 248, .13);
+    border: 1px solid rgba(56, 189, 248, .55);
+    border-radius: 10px;
+    padding-left: 2.4cqw;
+    padding-right: 2.4cqw;
+}
+
+.tw-cutline {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: clamp(9px, 2.4cqw, 10.5px);
+    font-weight: 700;
+    letter-spacing: .16em;
+    text-transform: uppercase;
+    color: #dc2626;
+    padding: 1.5cqw 0 .6cqw;
+    border-bottom: 2px solid #dc2626;
+}
+
+.tw-mv {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: clamp(8.5px, 2.3cqw, 10px);
+    font-weight: 700;
+    letter-spacing: .06em;
+    padding: 2px 7px;
+    border-radius: 99px;
+    flex: none;
+}
+
+.tw-mv.tw-up { background: rgba(22, 163, 74, .16); color: #15803d; border: 1px solid rgba(22, 163, 74, .5); }
+.tw-mv.tw-dn { background: rgba(220, 38, 38, .1); color: #b91c1c; border: 1px solid rgba(220, 38, 38, .45); }
+.tw-mv.tw-same { background: rgba(127, 140, 160, .14); color: inherit; opacity: .75; border: 1px solid rgba(127, 140, 160, .4); }
+
+.tw-sb-tag {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: clamp(8px, 2.1cqw, 9.5px);
+    font-weight: 700;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+    padding: 2px 7px;
+    border-radius: 99px;
+    border: 1.2px solid currentColor;
+    flex: none;
+}
+
+.tw-splitbar {
+    display: flex;
+    height: 12cqw;
+    max-height: 66px;
+    border-radius: 14px;
+    overflow: hidden;
+    margin-top: 3.2cqw;
+    box-shadow: inset 0 0 0 1px rgba(10, 25, 42, .2);
+}
+
+.tw-splitbar div {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: "Anton", sans-serif;
+    font-size: clamp(15px, 4.6cqw, 22px);
+    min-width: 0;
+}
+
+.tw-gotw-vs {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    gap: 3cqw;
+    align-items: center;
+    margin-top: 3cqw;
+}
+
+.tw-gotw-vs .tw-gt { text-align: center; }
+.tw-gotw-vs .tw-gt:first-child { text-align: left; }
+.tw-gotw-vs .tw-gt:last-child { text-align: right; }
+
+.tw-gotw-vs .tw-gt b {
+    font-size: clamp(15px, 4.4cqw, 19px);
+    font-weight: 900;
+    display: block;
+    line-height: 1.25;
+    overflow-wrap: break-word;
+}
+
+.tw-gotw-vs .tw-gt span {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: clamp(9px, 2.4cqw, 10.5px);
+    font-weight: 600;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+    opacity: .7;
+    display: block;
+    margin-top: 4px;
+}
+
+.tw-gotw-vs .tw-gv {
+    font-family: "Anton", sans-serif;
+    font-size: clamp(18px, 5.4cqw, 26px);
+    opacity: .55;
+}
+
+.tw-sec {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: clamp(10px, 2.7cqw, 12px);
+    font-weight: 700;
+    letter-spacing: .14em;
+    text-transform: uppercase;
+    opacity: .75;
+    margin-top: 3.4cqw;
+}
+
+.tw-final-profile { display: flex; align-items: center; gap: 3.4cqw; }
+
+.tw-avatar {
+    width: clamp(44px, 13cqw, 56px);
+    height: clamp(44px, 13cqw, 56px);
+    border-radius: 50%;
+    flex: none;
+    background: transparent;
+    display: grid;
+    place-items: center;
+    font-family: "Anton", sans-serif;
+    font-size: clamp(15px, 4.4cqw, 20px);
+    color: inherit;
+    border: 2px solid currentColor;
+}
+
+.tw-final-profile .tw-fp-name {
+    font-family: "Anton", sans-serif;
+    font-weight: 400;
+    text-transform: uppercase;
+    font-size: clamp(24px, 7.6cqw, 38px);
+    line-height: 1.02;
+    overflow-wrap: break-word;
+}
+
+.tw-final-profile .tw-fp-arch {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: clamp(9.5px, 2.6cqw, 11.5px);
+    font-weight: 700;
+    letter-spacing: .13em;
+    text-transform: uppercase;
+    color: #e9b949;
+    margin-top: 4px;
+    overflow-wrap: break-word;
+}
+
+.tw-final-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    grid-auto-rows: 1fr;
+    gap: 2cqw;
+    margin-top: 3.2cqw;
+}
+
+.tw-final-grid .tw-tg b {
+    font-family: "Anton", sans-serif;
+    font-weight: 400;
+    font-size: clamp(19px, 6cqw, 27px);
+    display: block;
+    line-height: 1.05;
+    overflow-wrap: break-word;
+}
+
+.tw-final-lines { margin-top: 3cqw; display: grid; gap: 1.8cqw; }
+
+.tw-final-lines div {
+    display: flex;
+    justify-content: space-between;
+    gap: 14px;
+    font-size: clamp(12.5px, 3.6cqw, 14.5px);
+    border-bottom: 1px dashed rgba(127, 140, 160, .45);
+    padding-bottom: 1.8cqw;
+}
+
+.tw-final-lines div span { opacity: .65; font-weight: 600; flex: none; }
+.tw-final-lines div b { font-weight: 800; text-align: right; overflow-wrap: break-word; }
+
+/* Legacy slide internals must not leak into Timo slides: the old
+   per-slide footer bug and kicker are replaced by the tw-head/tw-foot. */
+.wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo .wrapped-foot {
+    display: none;
+}
+
+.wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo {
+    overflow: hidden;
+}
+
+/* Exact-match fixes: hero type inherits the slide ink (the site's
+   global heading color must not leak in), foot labels ellipsize before
+   the scope dock's zone, and slide bodies clear the dock at the bottom. */
+.wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo .tw-huge,
+.wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo .tw-num,
+.wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo .tw-fp-name {
+    color: inherit;
+}
+
+.wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo .tw-head span,
+.wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo .tw-foot span {
+    max-width: 36%;
+}
+
+.wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo .tw-body {
+    padding-bottom: 13cqw;
+}
+
+.wrapped-overlay .wrapped-scope-seg .wrapped-scope-btn {
+    height: 34px;
+    font-size: 11.5px;
+    padding: 0 12px;
+}
+
+/* The legacy data-bgword ::after backdrop is replaced by the mock's
+   own .tw-backdrop on the slides the mock puts one on. */
+.wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo::after {
+    display: none;
+    content: none;
+}
+
 /* ============================================================
    MERGED: icons.css (PNG-based icon system)
    Do not edit here -- edit static/icons.css and re-run the merge.
