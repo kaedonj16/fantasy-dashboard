@@ -1148,10 +1148,20 @@ def build_prospects_body(is_admin: bool = False) -> str:
     if (!rows) return '<p class="rc-cmp-none">No shared profile data for this comp.</p>';
     return '<div class="rc-cmp-legend">Top bar is the prospect, bottom bar is the comp.</div>' + rows;
   }
-  function rkRcRenderComps(comps, prospectLegs) {
+  function rkRcRenderComps(comps, prospectLegs, isArchive) {
     rkRcCompsState = { comps: comps || [], legs: prospectLegs || {} };
     var host = document.getElementById('rkRcComps');
     if (!host) return;
+    // Archive modals hide this section at open (past classes used
+    // to carry no comparables at all); now that the endpoint
+    // resolves archive prospects from their stored rows too, the
+    // section follows the payload for archive rows: shown when
+    // comps exist, kept absent when they do not. Live rows keep
+    // the open-time behavior untouched.
+    if (isArchive && host.closest) {
+      var section = host.closest('.rc-comps-section');
+      if (section) section.style.display = comps.length ? '' : 'none';
+    }
     if (!comps.length) {
       host.innerHTML = '<div class="rc-empty">No close historical comps found.</div>';
       return;
@@ -2344,7 +2354,7 @@ def build_prospects_body(is_admin: bool = False) -> str:
         production: r.production_score, efficiency: r.efficiency_score,
         breakout: r.breakout_profile_score, competition: r.competition_score,
         athleticism: r.athleticism_score, age: r.age_score,
-        capital: r.projected_draft_capital_score }); })
+        capital: r.projected_draft_capital_score }, !!r.archive); })
       .catch(function() {
         var cb = document.getElementById('rkRcComps');
         if (cb) cb.innerHTML = '<span style="font-size:13px;color:var(--text-muted);">Could not load comparables.</span>';
