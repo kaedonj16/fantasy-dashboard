@@ -103,7 +103,11 @@ class TestStickyMiniHeader:
         html = _html()
         assert 'id="rkRcMini"' in html
         assert 'id="rkRcMiniGrade"' in html
-        assert 'id="rkRcMiniBand"' in html
+        # No tier title on the sticky bar (Kaedon, 2026-12-03): the
+        # band label ("Great Prospect") stays in the hero grade
+        # context only, never mirrored into the mini header.
+        assert 'id="rkRcMiniBand"' not in html
+        assert "rc-mini-band" not in html
         assert "rc-mini-initials" in html
 
     def test_observer_watches_hero_in_scroll_container(self):

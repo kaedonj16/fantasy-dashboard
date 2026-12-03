@@ -35152,7 +35152,6 @@ table.mid-table {
 .rc-mini-name { font-size: 14px; font-weight: 800; letter-spacing: .01em; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rc-mini-grade { margin-left: auto; display: flex; align-items: baseline; gap: 8px; white-space: nowrap; }
 .rc-mini-num { font-size: 17px; font-weight: 800; letter-spacing: -.02em; color: #fff; line-height: 1; font-variant-numeric: tabular-nums; }
-.rc-mini-band { font-size: 10px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: #38bdf8; }
 /* Close on the sticky bar itself: the hero's .rc-actions close scrolls
    away with the content, so once this bar slides in it must carry its
    own way out. */
