@@ -525,6 +525,91 @@ def save_league_owner(league_id: str, season: int, guid: str) -> None:
         logger.warning("[yahoo] save_league_owner failed: %s", exc)
 
 
+def _guid_for_access_token(access_token: str) -> str:
+    """Reverse-lookup the guid whose stored access token this is, or "".
+
+    ``_yahoo_get`` only ever sees the bearer string; after a 401 it needs
+    the owning account to force a refresh. The token row is the only
+    place that mapping lives.
+    """
+    if not access_token:
+        return ""
+    try:
+        from dashboard_services.db import get_conn
+        with get_conn() as conn:
+            row = conn.execute(
+                "SELECT guid FROM yahoo_oauth_tokens WHERE access_token = %s",
+                (access_token,),
+            ).fetchone()
+        if row:
+            return str(row["guid"] if isinstance(row, dict) else row[0] or "")
+    except Exception as exc:
+        logger.warning("[yahoo] guid lookup by token failed: %s", exc)
+    return ""
+
+
+def _league_owner_guids(league_id: str) -> List[str]:
+    """Guids recorded as authorized readers of this league, freshest first."""
+    if not league_id:
+        return []
+    try:
+        from dashboard_services.db import get_conn
+        try:
+            _init_league_owner_table()
+        except Exception:
+            logger.debug("suppressed exception", exc_info=True)
+        with get_conn() as conn:
+            rows = conn.execute(
+                """
+                SELECT guid FROM yahoo_league_owners
+                WHERE league_id = %s
+                ORDER BY updated_at DESC
+                """,
+                (str(league_id),),
+            ).fetchall()
+        return [
+            str(r["guid"] if isinstance(r, dict) else r[0])
+            for r in (rows or [])
+        ]
+    except Exception as exc:
+        logger.warning("[yahoo] league owner guid lookup failed: %s", exc)
+        return []
+
+
+def _force_refreshed_token(path: str, used_token: str) -> str:
+    """A force-refreshed access token for the account behind ``used_token``.
+
+    Recovery for a 401 the proactive refresh never saw coming: Yahoo can
+    revoke or expire an access token while the stored ``expires_at`` is
+    still in the future, so ``get_valid_access_token`` hands out a token
+    Yahoo then rejects, and until now nothing in the fetch path ever
+    retried with a refresh -- every Yahoo league for that account just
+    failed until the stored expiry finally passed. Tries the token's own
+    account first, then the league's recorded owners (account-level
+    tokens, any owner can read the league). Returns "" when no refresh
+    yields a *different* token (refresh token dead -> reauth is the only
+    remaining path, and the caller re-raises the original 401).
+    """
+    guids: List[str] = []
+    own = _guid_for_access_token(used_token)
+    if own:
+        guids.append(own)
+    league_key = _league_key_from_yahoo_path(path)
+    if league_key:
+        for guid in _league_owner_guids(_bare_yahoo_id(league_key)):
+            if guid not in guids:
+                guids.append(guid)
+    for guid in guids:
+        try:
+            new_tok = get_valid_access_token(guid, force_refresh=True)
+        except Exception:
+            logger.debug("[yahoo] force refresh failed", exc_info=True)
+            new_tok = None
+        if new_tok and new_tok != used_token:
+            return new_tok
+    return ""
+
+
 def get_league_token(league_id: str, season: int) -> Optional[str]:
     """Return a valid (auto-refreshed) access token from any authorized owner of
     this league, or None. Prefers an owner who authorized for the exact season,
@@ -726,6 +811,19 @@ def _yahoo_get(
         # apart from a genuine league-membership 403.
         body = (resp.text or "")[:500].replace("\n", " ")
         logger.warning("[yahoo] %s %s -> %s body=%s", "GET", path, resp.status_code, body)
+        if resp.status_code == 401 and not _retried:
+            # Yahoo rejected a token our stored expiry still trusted.
+            # Force one refresh (the token's own account first, then the
+            # league's owners) and retry once; a dead refresh token just
+            # falls through to the original error below.
+            refreshed = _force_refreshed_token(path, access_token)
+            if refreshed:
+                logger.info("[yahoo] retrying %s with force-refreshed token", path)
+                return _yahoo_get(
+                    refreshed, path, params,
+                    _retried=True, _retried_key=_retried_key,
+                    cache_max_age=cache_max_age,
+                )
         if _yahoo_not_in_league(resp.status_code, body):
             _mark_yahoo_access_denied(league_key, access_token)
             if not _retried_key:

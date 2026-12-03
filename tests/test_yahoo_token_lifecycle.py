@@ -198,3 +198,87 @@ def test_yahoo_token_empty_when_nothing_available(monkeypatch):
     monkeypatch.setattr(yahoo_api, "get_valid_access_token", lambda g: None)
     monkeypatch.setattr(yahoo_api, "get_league_token", lambda lid, season: None)
     assert platform_api._yahoo_token("L1", 2026) == ""
+
+
+# ── _yahoo_get 401 recovery: force-refresh and retry once ─────────────────
+
+import requests as _requests
+
+
+class _Resp:
+    def __init__(self, status, payload=None, text=""):
+        self.status_code = status
+        self._payload = payload or {}
+        self.text = text
+
+    def json(self):
+        return self._payload
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise _requests.HTTPError(f"{self.status_code} Client Error")
+
+
+def _stub_http(monkeypatch, responses):
+    """Queue fake responses for requests.get; record the bearer headers."""
+    seen = []
+    queue = list(responses)
+
+    def fake_get(url, params=None, headers=None, timeout=None):
+        seen.append((headers or {}).get("Authorization"))
+        return queue.pop(0)
+
+    monkeypatch.setattr(yahoo_api.requests, "get", fake_get)
+    yahoo_api._clear_yahoo_request_state()
+    return seen
+
+
+def test_yahoo_get_retries_once_with_force_refreshed_token_on_401(monkeypatch):
+    seen = _stub_http(monkeypatch, [
+        _Resp(401, text='oauth_problem="token_expired"'),
+        _Resp(200, {"fantasy_content": {"league": []}}),
+    ])
+    monkeypatch.setattr(
+        yahoo_api, "_force_refreshed_token", lambda path, tok: "TOK_FRESH")
+    out = yahoo_api._yahoo_get("TOK_STALE", "league/470.l.1307110")
+    assert out == {"fantasy_content": {"league": []}}
+    assert seen == ["Bearer TOK_STALE", "Bearer TOK_FRESH"]
+
+
+def test_yahoo_get_raises_original_401_when_refresh_yields_nothing(monkeypatch):
+    seen = _stub_http(monkeypatch, [_Resp(401, text="token_expired")])
+    monkeypatch.setattr(yahoo_api, "_force_refreshed_token", lambda path, tok: "")
+    with pytest.raises(_requests.HTTPError):
+        yahoo_api._yahoo_get("TOK_STALE", "league/470.l.1307111")
+    # No retry is attempted without a different token.
+    assert seen == ["Bearer TOK_STALE"]
+
+
+def test_yahoo_get_does_not_loop_when_refreshed_token_also_401s(monkeypatch):
+    seen = _stub_http(monkeypatch, [_Resp(401), _Resp(401)])
+    monkeypatch.setattr(
+        yahoo_api, "_force_refreshed_token", lambda path, tok: "TOK_FRESH")
+    with pytest.raises(_requests.HTTPError):
+        yahoo_api._yahoo_get("TOK_STALE", "league/470.l.1307112")
+    assert seen == ["Bearer TOK_STALE", "Bearer TOK_FRESH"]
+
+
+def test_force_refreshed_token_uses_token_owner_with_force_flag(monkeypatch):
+    calls = []
+    monkeypatch.setattr(yahoo_api, "_guid_for_access_token", lambda tok: "G1")
+
+    def fake_valid(guid, *, force_refresh=False):
+        calls.append((guid, force_refresh))
+        return "TOK_NEW"
+
+    monkeypatch.setattr(yahoo_api, "get_valid_access_token", fake_valid)
+    # Non-league path: only the token's own account is a candidate.
+    assert yahoo_api._force_refreshed_token("users;use_login=1", "TOK_OLD") == "TOK_NEW"
+    assert calls == [("G1", True)]
+
+
+def test_force_refreshed_token_empty_when_refresh_returns_same_token(monkeypatch):
+    monkeypatch.setattr(yahoo_api, "_guid_for_access_token", lambda tok: "G1")
+    monkeypatch.setattr(
+        yahoo_api, "get_valid_access_token", lambda g, *, force_refresh=False: "TOK_OLD")
+    assert yahoo_api._force_refreshed_token("users;use_login=1", "TOK_OLD") == ""
