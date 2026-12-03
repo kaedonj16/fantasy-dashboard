@@ -3884,6 +3884,29 @@ def _rank_comparables(prospect: dict, db_rows) -> list:
     return result
 
 
+def _comp_candidate_rows(conn, position, score, year, band):
+    """The comparables candidate selection: same position, earlier
+    classes only, inside the grade band, closest grades first."""
+    return conn.execute(
+        """
+        SELECT player_id, name, position, draft_class_year, school,
+               prospect_score, tier, tier_label, overall_rank, position_rank,
+               production_score, efficiency_score, breakout_profile_score,
+               competition_score, athleticism_score, age_score,
+               draft_capital_score,
+               actual_pick, actual_round, actual_nfl_team,
+               headshot_url, sleeper_id
+        FROM historical_prospect_grades
+        WHERE position = %s
+          AND prospect_score BETWEEN %s AND %s
+          AND draft_class_year < %s
+        ORDER BY ABS(prospect_score - %s) ASC, draft_class_year DESC
+        LIMIT 80
+        """,
+        (position, score - band, score + band, year, score),
+    ).fetchall()
+
+
 @rookie_bp.route("/comparables/<player_id>")
 def comparables(player_id: str):
     """Return historical prospects at the same position with a similar prospect score."""
@@ -3914,24 +3937,16 @@ def comparables(player_id: str):
 
         try:
             with get_conn() as conn:
-                db_rows = conn.execute(
-                    """
-                    SELECT player_id, name, position, draft_class_year, school,
-                           prospect_score, tier, tier_label, overall_rank, position_rank,
-                           production_score, efficiency_score, breakout_profile_score,
-                           competition_score, athleticism_score, age_score,
-                           draft_capital_score,
-                           actual_pick, actual_round, actual_nfl_team,
-                           headshot_url, sleeper_id
-                    FROM historical_prospect_grades
-                    WHERE position = %s
-                      AND prospect_score BETWEEN %s AND %s
-                      AND draft_class_year < %s
-                    ORDER BY ABS(prospect_score - %s) ASC, draft_class_year DESC
-                    LIMIT 80
-                    """,
-                    (position, score - band, score + band, year, score),
-                ).fetchall()
+                db_rows = _comp_candidate_rows(
+                    conn, position, score, year, band)
+                if len(db_rows) < 3:
+                    # Scarce band (isolated profiles, thin early
+                    # classes): widen the net once so the prospect
+                    # gets a real candidate pool. The similarity
+                    # floor in _rank_comparables is unchanged, so a
+                    # weak wide-band match still does not qualify.
+                    db_rows = _comp_candidate_rows(
+                        conn, position, score, year, 15.0)
 
             result = _rank_comparables(prospect, db_rows)
         except Exception as db_exc:
