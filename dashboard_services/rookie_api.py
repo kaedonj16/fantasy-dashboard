@@ -3049,6 +3049,56 @@ def _archive_board_rows(year):
     return _shape_archive_rows(_archive_store_rows(year))
 
 
+def _archive_source_player_id(year, name):
+    """The pipeline player id the source-data store keys on
+    (ROOKIE_<year>_<slug>) for an archive player's name: the id the
+    historical season-lines backfill persisted his per-season lines
+    under. Mirrors the backfill's own id rule exactly (regex slug,
+    periods become separators - not ingestion._slug, which strips
+    them first). None when the name slugs to nothing."""
+    slug = re.sub(r"[^A-Z0-9]+", "_", (name or "").upper()).strip("_")
+    return f"ROOKIE_{year}_{slug}" if slug else None
+
+
+def _source_data_seasons(player_id):
+    """Stored per-season lines for one player from
+    rookie_prospect_source_data, read and placeholder-filtered
+    exactly as the live detail path reads them (the source column
+    rides along so placeholder / rookie_eval rows drop the same
+    way; environments without the column fall back to the plain
+    query). [] when the player has no stored seasons, and on any
+    DB error."""
+    seasons = []
+    try:
+        from dashboard_services.db import get_conn
+        with get_conn() as conn:
+            try:
+                srows = conn.execute(
+                    "SELECT " + ", ".join(_SEASON_COLS) + ", source" +
+                    " FROM rookie_prospect_source_data"
+                    " WHERE player_id = %s ORDER BY season",
+                    (player_id,),
+                ).fetchall()
+            except Exception:
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+                srows = conn.execute(
+                    "SELECT " + ", ".join(_SEASON_COLS) +
+                    " FROM rookie_prospect_source_data"
+                    " WHERE player_id = %s ORDER BY season",
+                    (player_id,),
+                ).fetchall()
+            seasons = _drop_placeholder_seasons(
+                [_row_to_dict(s) for s in srows])
+            for s in seasons:
+                s.pop("source", None)
+    except Exception:
+        seasons = []
+    return seasons
+
+
 def _archive_detail(player_id):
     """Detail payload for one archive player, or None.
 
@@ -3060,8 +3110,11 @@ def _archive_detail(player_id):
     board row by _shape_archive_rows, so the detail inherits them
     verbatim), and his stored combine testing (the reference row's
     testing marks, through the live path's own _testing_rows).
-    Sections whose inputs were never persisted for archive classes
-    (season lines, advanced metrics, target zones, PBP) stay
+    Season Lines and the Metric Breakdown join them when the
+    historical season-lines backfill persisted his per-season
+    lines in rookie_prospect_source_data, built through the live
+    detail path's own builders. Sections whose inputs were never
+    persisted for archive classes (target zones, PBP) stay
     absent: the modal omits the sections that have no data rather
     than rendering placeholders for them.
     """
@@ -3113,6 +3166,68 @@ def _archive_detail(player_id):
     except Exception:
         log.debug("[rookie_api] archive testing failed for %s",
                   player_id, exc_info=True)
+    # Season Lines + Metric Breakdown: the historical season-lines
+    # backfill persisted per-player-season counting lines for the
+    # 2016-2025 classes into rookie_prospect_source_data, keyed by
+    # the pipeline player id. When his rows exist, both sections
+    # are built by the live detail path's own builders, in the
+    # live payload shape; when they do not (his file never had a
+    # stored season), the sections stay absent rather than
+    # rendering empty.
+    try:
+        src_id = _archive_source_player_id(year, match.get("player_name"))
+        seasons = _source_data_seasons(src_id) if src_id else []
+    except Exception:
+        seasons = []
+    if seasons:
+        try:
+            detail["season_lines"] = _season_lines(pos, seasons)
+            detail["season_line_columns"] = _season_line_columns(pos)
+            _prices, _priced_season = _production_prices(pos, seasons)
+            for _line in detail["season_lines"]:
+                _is_priced = (_priced_season is not None
+                              and _line.get("season") == _priced_season)
+                _line["priced"] = bool(_is_priced)
+                _line["prod_price"] = (
+                    round(_prices[_priced_season], 1)
+                    if _is_priced else None)
+            detail["production_basis"] = _production_basis(
+                pos, seasons, _priced_season)
+        except Exception:
+            detail.pop("season_lines", None)
+            detail.pop("season_line_columns", None)
+            detail.pop("production_basis", None)
+            log.debug("[rookie_api] archive season lines failed for %s",
+                      player_id, exc_info=True)
+        try:
+            # WEPA opponent-adjusted efficiency, read exactly as the
+            # live path reads it (best stored score for the player).
+            wepa_score = None
+            try:
+                from dashboard_services.db import get_conn
+                with get_conn() as conn:
+                    wrow = conn.execute(
+                        """SELECT adj_efficiency_score FROM rookie_prospect_wepa
+                           WHERE player_id = %s AND adj_efficiency_score IS NOT NULL
+                           ORDER BY adj_efficiency_score DESC LIMIT 1""",
+                        (src_id,),
+                    ).fetchone()
+                    if wrow and wrow.get("adj_efficiency_score") is not None:
+                        wepa_score = float(wrow["adj_efficiency_score"])
+            except Exception:
+                wepa_score = None
+            detail["advanced"] = _build_advanced_metrics(
+                pos, seasons, detail.get("athleticism") or {}, row,
+                wepa_score=wepa_score)
+            _fill_advanced_percentiles(detail, pos)
+            detail["advanced_seasons"] = _advanced_season_rows(seasons)
+            detail["advanced_marks"] = _advanced_marks(seasons)
+        except Exception:
+            detail.pop("advanced", None)
+            detail.pop("advanced_seasons", None)
+            detail.pop("advanced_marks", None)
+            log.debug("[rookie_api] archive advanced failed for %s",
+                      player_id, exc_info=True)
     return detail
 
 

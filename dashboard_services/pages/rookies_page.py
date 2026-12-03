@@ -1778,6 +1778,15 @@ def build_prospects_body(is_admin: bool = False) -> str:
     var host = document.getElementById('rkRcSeasonTable');
     if (!host) return;
     var lines = (d && d.season_lines) || [];
+    // Archive modals hide this section at open (past classes used
+    // to carry no season lines at all); now that archive details
+    // can carry them, the section follows the payload for archive
+    // rows: shown when lines exist, kept absent when they do not.
+    // Live rows keep the open-time behavior untouched.
+    if (r && r.archive && host.closest) {
+      var section = host.closest('.rc-sec-season');
+      if (section) section.style.display = lines.length ? '' : 'none';
+    }
     if (!lines.length) {
       host.innerHTML = '<div class="rc-empty">No season lines yet.</div>';
       return;
