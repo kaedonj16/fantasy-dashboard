@@ -369,6 +369,56 @@ class TestArchiveEndpoints:
         assert resp.get_json()["comparables"] == []
 
 
+# ── Scouting Notes (migration 071) ──────────────────────────────────
+
+class TestArchiveScoutingNotes:
+    NOTES = ("• The offense ran through him: 42% of State U's "
+             "receiving production\n"
+             "• Volume and explosiveness at the same time: 121 "
+             "receiving yards a game on 13.9 yards per catch")
+
+    def _rows_with_notes(self):
+        rows = _store_rows()
+        rows[0]["key_reasons"] = self.NOTES  # Alpha Wideout
+        return rows
+
+    def test_board_row_carries_stored_notes(self, monkeypatch):
+        _patch_archive(monkeypatch, {2020: self._rows_with_notes()})
+        board = ra._archive_board_rows(2020)
+        alpha = next(d for d in board if d["name"] == "Alpha Wideout")
+        assert alpha["key_reasons"] == self.NOTES
+        # A row with nothing stored carries no key at all, so the
+        # modal's fallback chain sees the same absence as a live row
+        # without notes.
+        beta = next(d for d in board if d["name"] == "Beta Back")
+        assert "key_reasons" not in beta
+
+    def test_detail_carries_stored_notes(self, monkeypatch):
+        _patch_archive(monkeypatch, {2020: self._rows_with_notes()})
+        pid = ra.archive_player_id(2020, "WR", "Alpha Wideout")
+        detail = ra._archive_detail(pid)
+        assert detail is not None
+        # Verbatim: the renderer splits the stored bullet string
+        # itself; the payload must not reformat it.
+        assert detail["key_reasons"] == self.NOTES
+
+    def test_detail_omits_notes_section_when_unstored(self, monkeypatch):
+        _patch_archive(monkeypatch, {2020: _store_rows()})
+        pid = ra.archive_player_id(2020, "WR", "Alpha Wideout")
+        detail = ra._archive_detail(pid)
+        assert detail is not None
+        assert "key_reasons" not in detail
+
+    def test_detail_omits_notes_when_column_null(self, monkeypatch):
+        rows = _store_rows()
+        rows[0]["key_reasons"] = None
+        _patch_archive(monkeypatch, {2020: rows})
+        pid = ra.archive_player_id(2020, "WR", "Alpha Wideout")
+        detail = ra._archive_detail(pid)
+        assert detail is not None
+        assert "key_reasons" not in detail
+
+
 # ── Build script + migration ────────────────────────────────────────
 
 class TestBuildArchiveRows:
@@ -423,6 +473,16 @@ class TestBuildArchiveRows:
         assert ("ON CONFLICT (position, draft_class_year, player_name)"
                 in refpop._ARCHIVE_UPSERT_SQL)
 
+    def test_archive_row_carries_key_reasons(self):
+        draft_class, prospects, scores = self._inputs()
+        scores[0]["key_reasons"] = "• Elite production volume"
+        rows = refpop.build_archive_rows(
+            2024, draft_class, prospects, scores, "3.7")
+        assert rows[0]["key_reasons"] == "• Elite production volume"
+        # The upsert persists them (migration 071's column), on both
+        # the insert and the conflict-refresh side.
+        assert "key_reasons" in refpop._ARCHIVE_UPSERT_SQL
+
     def test_archive_years_span_stored_classes(self):
         assert refpop.ARCHIVE_YEARS[0] == 2016
         assert 2025 in refpop.ARCHIVE_YEARS
@@ -442,6 +502,15 @@ class TestMigration058:
                     "breakout_profile_score", "competition_score",
                     "model_version"):
             assert col in sql, col
+
+
+class TestMigration071:
+    def test_migration_shape(self):
+        files = sorted(Path("migrations").glob("071_*.sql"))
+        assert len(files) == 1
+        sql = files[0].read_text().lower()
+        assert "alter table prospect_class_archive" in sql
+        assert "add column if not exists key_reasons" in sql
 
 
 # ── Page ────────────────────────────────────────────────────────────
