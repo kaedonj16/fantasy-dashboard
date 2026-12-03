@@ -986,14 +986,13 @@ def build_prospects_body(is_admin: bool = False) -> str:
     if (lead) parts.push(rkEsc(lead));
     if (tag.label) parts.push('<span class="rc-band-name">' + rkEsc(tag.label) + '</span>');
     el.innerHTML = parts.join('<span class="rc-dot">&middot;</span>');
-    // Sticky mini-header mirrors the grade + band.
+    // Sticky mini-header mirrors the grade only: no tier title
+    // ("Great Prospect" and friends) rides on the sticky bar.
     var mg = document.getElementById('rkRcMiniGrade');
     if (mg) {
       var gv2 = rkRcGradeOf(r, d);
       mg.textContent = gv2 == null ? '-' : gv2.toFixed(1);
     }
-    var mb = document.getElementById('rkRcMiniBand');
-    if (mb) mb.textContent = tag.label || '';
   }
 
   // Header note: the breakout percentile against the drafted pool,
@@ -2185,8 +2184,7 @@ def build_prospects_body(is_admin: bool = False) -> str:
       '<div class="rc-mini" id="rkRcMini" aria-hidden="true">' +
         miniTile +
         '<span class="rc-mini-name">' + rkEsc(name) + '</span>' +
-        '<span class="rc-mini-grade"><span class="rc-mini-num" id="rkRcMiniGrade">-</span>' +
-        '<span class="rc-mini-band" id="rkRcMiniBand"></span></span>' +
+        '<span class="rc-mini-grade"><span class="rc-mini-num" id="rkRcMiniGrade">-</span></span>' +
         '<button class="rc-mini-close" onclick="rkCloseModal()" aria-label="Close">×</button>' +
       '</div>' +
       '<div class="rc-headwrap">' +

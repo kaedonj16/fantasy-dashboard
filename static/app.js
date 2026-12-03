@@ -25919,14 +25919,13 @@ var rcfDraftYear = null;
     if (lead) parts.push(rcfEsc(lead));
     if (tag.label) parts.push('<span class="rc-band-name">' + rcfEsc(tag.label) + '</span>');
     el.innerHTML = parts.join('<span class="rc-dot">&middot;</span>');
-    // Sticky mini-header mirrors the grade + band.
+    // Sticky mini-header mirrors the grade only: no tier title
+    // ("Great Prospect" and friends) rides on the sticky bar.
     var mg = document.getElementById('rcfRcMiniGrade');
     if (mg) {
       var gv2 = rcfRcGradeOf(r, d);
       mg.textContent = gv2 == null ? '-' : gv2.toFixed(1);
     }
-    var mb = document.getElementById('rcfRcMiniBand');
-    if (mb) mb.textContent = tag.label || '';
   }
 
   function rcfRcFillHeroNote(r, d) {
@@ -26803,8 +26802,7 @@ var rcfDraftYear = null;
       '<div class="rc-mini" id="rcfRcMini" aria-hidden="true">' +
         miniTile +
         '<span class="rc-mini-name">' + rcfEsc(name) + '</span>' +
-        '<span class="rc-mini-grade"><span class="rc-mini-num" id="rcfRcMiniGrade">-</span>' +
-        '<span class="rc-mini-band" id="rcfRcMiniBand"></span></span>' +
+        '<span class="rc-mini-grade"><span class="rc-mini-num" id="rcfRcMiniGrade">-</span></span>' +
         '<button class="rc-mini-close" onclick="rkCloseModal()" aria-label="Close">×</button>' +
       '</div>' +
       '<div class="rc-headwrap">' +

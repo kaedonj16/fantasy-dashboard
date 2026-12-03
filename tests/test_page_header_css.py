@@ -66,7 +66,13 @@ def test_prospect_modal_sticky_header_carries_a_close_button():
     assert '<button class="rc-mini-close" onclick="rkCloseModal()"' in body
     app_js = _read("static/app.js")
     assert '<button class="rc-mini-close" onclick="rkCloseModal()"' in app_js
+    # No tier title on the sticky bar in either builder (Kaedon,
+    # 2026-12-03): grade number only, the band label lives in the
+    # hero grade context.
+    assert "MiniBand" not in body
+    assert "MiniBand" not in app_js
     css = _read("static/dashboard.css")
+    assert ".rc-mini-band" not in css
     assert ".rc-mini-close {" in css
     cmp_top = re.search(r"\.rc-cmp-top \{([^}]*)\}", css)
     assert cmp_top and "position: sticky" in cmp_top.group(1)
