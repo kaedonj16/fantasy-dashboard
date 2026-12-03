@@ -113,6 +113,24 @@ def _build_roster_rows(ctx: dict, roster: dict, model_value_lookup: dict) -> lis
         role = "Starter" if value >= threshold else "Depth"
         raw_status = str(full.get("injury_status") or full.get("status") or "").strip().upper()
         injury = "" if raw_status in ("", "ACTIVE", "ACT") else raw_status
+        # The player's own bye week, from whichever player record the
+        # provider populated. This is the ONLY authoritative bye for
+        # the player: the static teams index is a fallback for players
+        # whose records carry none (see _urgent_needs).
+        bye_week = None
+        for _src in (meta, full, mv):
+            for _key in ("bye_week", "byeWeek", "bye", "nflByeWeek"):
+                _bv = _src.get(_key)
+                if _bv in (None, ""):
+                    continue
+                try:
+                    bye_week = int(_bv)
+                except (TypeError, ValueError):
+                    bye_week = None
+                if bye_week:
+                    break
+            if bye_week:
+                break
         trend = mv.get("rank_change_7d")
         try:
             trend = None if trend is None else float(trend)
@@ -130,6 +148,7 @@ def _build_roster_rows(ctx: dict, roster: dict, model_value_lookup: dict) -> lis
             "role": role,
             "trend_7d": trend,
             "injury": injury,
+            "bye_week": bye_week,
         })
     rows.sort(key=lambda r: r["value"], reverse=True)
     return rows
@@ -1098,21 +1117,44 @@ def _build_top_moves(*, trade_targets: list[dict], drop_add_pairs: list[dict],
                      qb: dict, injury_rows: list[dict], roster: dict,
                      ctx: dict, grades: list[dict], holes: list[str],
                      qb_needy_count: int,
-                     direction: str | None = None) -> list[dict]:
+                     direction: str | None = None,
+                     potential_targets: list[dict] | None = None) -> list[dict]:
     """The report's Top Moves, computed and ranked in code. The model
     never chooses these; it only narrates around them. Every candidate
     has already passed the hard gates (QB coverage, injury, drop pairing)
-    before it can be scored here."""
+    before it can be scored here.
+
+    Selection is need-aware (iteration 4): the brief's own grades say
+    which room is worst, so a viable legal target AT that position
+    leads the board, ahead of the suggestions engine's list order and
+    ahead of depth moves at stronger positions. The engine's first
+    target used to win unconditionally, so the brief headlined RB
+    targets (Breece Hall, Bhayshul Tuten) while its own grades put QB
+    last of 12 and the legal Caleb/Love build-around targets sat in
+    the potential list the board never read."""
     moves: list[dict] = []
     worst = max(grades, key=lambda g: g["rank"]) if grades else None
+    worst_pos = str((worst or {}).get("pos") or "").upper()
     rebuilding = str(direction or "").strip().lower() in _REBUILD_DIRECTIONS
-    top_trade = None
+    eligible_trades = []
     for cand_t in trade_targets or []:
         cand_get = (cand_t.get("gets") or [{}])[0]
         if _rebuild_age_block(cand_get.get("age"), rebuilding):
             continue
-        top_trade = cand_t
-        break
+        eligible_trades.append(cand_t)
+    top_trade = None
+    if worst_pos:
+        top_trade = next(
+            (t for t in eligible_trades
+             if str((t.get("gets") or [{}])[0].get("position") or "").upper()
+             == worst_pos),
+            None)
+    if top_trade is None and eligible_trades:
+        top_trade = eligible_trades[0]
+    trade_at_worst = bool(
+        top_trade and worst_pos
+        and str((top_trade.get("gets") or [{}])[0].get("position") or "").upper()
+        == worst_pos)
     if top_trade:
         t = top_trade
         get = (t.get("gets") or [{}])[0]
@@ -1133,12 +1175,42 @@ def _build_top_moves(*, trade_targets: list[dict], drop_add_pairs: list[dict],
             score += float(t.get("acceptance_rate") or 0) / 20.0
         except (TypeError, ValueError):
             pass
+        if trade_at_worst:
+            # The worst room's fix outranks every depth move below.
+            score += 25.0
         moves.append({
             "type": "Trade",
             "line": f"Trade for {get.get('name')} ({get.get('position')})",
             "why": (f"You give {give_names}. " if give_names else "") + " ".join(why_bits),
             "_score": score,
         })
+    if worst_pos and not trade_at_worst:
+        # No priced package addresses the worst room, but a legal
+        # build-around target there still leads the board: the need
+        # is the brief's headline, not an honorable mention under an
+        # RB depth move. Potential targets are pre-gated (keeper
+        # legality + partner viability run in their builder).
+        pot = next(
+            (p for p in (potential_targets or [])
+             if str(p.get("position") or "").upper() == worst_pos
+             and not _rebuild_age_block(p.get("age"), rebuilding)),
+            None)
+        if pot is not None and worst:
+            why_bits = [
+                f"Fixes your {worst_pos} room, ranked {worst['rank']} "
+                f"of {worst['of']}."
+            ]
+            if pot.get("partner"):
+                why_bits.append(f"He is on {pot['partner']}.")
+            if str(pot.get("attainability") or "") == "Reach":
+                why_bits.append(
+                    "His owner has no surplus there, so expect to pay up.")
+            moves.append({
+                "type": "Trade",
+                "line": f"Trade for {pot.get('name')} ({worst_pos})",
+                "why": " ".join(why_bits),
+                "_score": 110.0,
+            })
     top_pair = None
     for cand_p in drop_add_pairs or []:
         cand_add = cand_p.get("add") or {}
@@ -1711,7 +1783,17 @@ def _urgent_needs(ctx: dict, roster: dict, roster_rows: list[dict],
         if entry:
             urgent.append(entry)
             continue
-        bye = bye_by_team.get(str(row.get("team") or "").strip().upper())
+        # The player's own bye week is authoritative when his record
+        # carries one. The teams index is a static file that can lag
+        # or disagree with the feed (it priced SF's bye at 14 while
+        # the feed had McCaffrey's nflByeWeek at 8, inventing a Week
+        # 14 bye for the RB1 in the last regular-season week). The
+        # index is only a fallback for a player whose record carries
+        # no bye data at all; when neither source has one, no bye is
+        # claimed, never a fabricated one.
+        bye = row.get("bye_week")
+        if not bye:
+            bye = bye_by_team.get(str(row.get("team") or "").strip().upper())
         if bye and week and bye in (week + 1, week + 2):
             urgent.append({
                 "position": row.get("position"),
@@ -2464,6 +2546,7 @@ def build_front_office_data(ctx: dict, viewer_roster_id: str, *,
         holes=hole_positions,
         qb_needy_count=_qb_needy_team_count(ctx, viewer_roster_id, model_value_lookup),
         direction=team_ctx.get("direction"),
+        potential_targets=potential_targets,
     )
     decision_moves = _build_decision_moves(
         trade_targets=trade_targets,
@@ -2495,6 +2578,8 @@ def build_front_office_data(ctx: dict, viewer_roster_id: str, *,
         "weakest_positions": weakest,
         "grades": grades,
         "roster_rows": roster_rows,
+        "starter_ids": sorted(
+            str(p) for p in (roster.get("starters") or [])),
         "risers_7d": _movers(roster_rows, rising=True),
         "fallers_7d": _movers(roster_rows, rising=False),
         "last_week": last_week,
@@ -3330,21 +3415,39 @@ def _waivers_cuts_html(data: dict, ai: dict) -> str:
 
 def _watch_text(data: dict) -> str:
     """The Watch line for the board's hold box: a questionable starter
-    (value-based Starter role) at a non-QB position. QB questionables are
-    already covered by the QB note; a questionable starter needs no move
-    unless he is ruled out, and the fill-in is the best healthy bench
-    player at the position."""
+    at a non-QB position. QB questionables are already covered by the
+    QB note; a questionable starter needs no move unless he is ruled
+    out, and the fill-in is the best healthy BENCH player at the
+    position.
+
+    Starter means the actual starting lineup (injury-row ``is_starter``
+    / the report's ``starter_ids``), not the value-based role: the old
+    role check let the fill-in pool include every rostered player at
+    the position, so the brief named Jaxon Smith-Njigba, already a
+    starter, as Christian Watson's fill-in, when the real plug was
+    bench DJ Moore. Hand-built data with neither stamp falls back to
+    the value role on both sides, as before."""
     roster_rows = data.get("roster_rows") or []
+    starter_ids = {str(x) for x in (data.get("starter_ids") or [])}
+
+    def _is_starter(row: dict) -> bool:
+        if "is_starter" in row:
+            return bool(row.get("is_starter"))
+        if starter_ids:
+            return str(row.get("id")) in starter_ids
+        return row.get("role") == "Starter"
+
     for r in data.get("injury_rows") or []:
         if _inj_canonical(str(r.get("injury") or "")) != "QUESTIONABLE":
             continue
         pos = str(r.get("position") or "").upper()
-        if not pos or pos == "QB" or r.get("role") != "Starter":
+        if not pos or pos == "QB" or not _is_starter(r):
             continue
         fills = [
             b for b in roster_rows
             if str(b.get("position") or "").upper() == pos
             and str(b.get("id")) != str(r.get("id"))
+            and not _is_starter(b)
             and not _is_serious_designation(b.get("injury"))
             and _inj_canonical(str(b.get("injury") or "")) != "QUESTIONABLE"
         ]

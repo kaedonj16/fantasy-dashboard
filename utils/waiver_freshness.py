@@ -106,6 +106,64 @@ def _delta_weeks(ctx: dict) -> list:
     return [w for w in (cur - 1, cur, cur + 1) if 1 <= w <= 18]
 
 
+def lost_claims(transactions, viewer_team_id, *,
+                since: Optional[datetime] = None) -> list:
+    """Claims the viewer LOST, from normalized transaction rows.
+
+    A processed claim whose metadata carries a ``waiver_resolution``
+    (the Fleaflicker provider preserves the feed's resolution list:
+    winner plus every losing claimant) and whose losers include the
+    viewer's team is a lost claim: the player went to the winner and
+    the viewer's claim died in the same batch. Returns one dict per
+    lost claim, newest first::
+
+        {"player_id", "winner_team_id", "winner_team_name",
+         "winner_position", "viewer_position", "created"}
+
+    ``player_id`` is the canonical id from the winning add. Pure and
+    fail-soft: rows without a resolution (every other provider, and
+    uncontested claims) simply yield nothing, so callers can run this
+    over any transaction list. ``since`` (UTC datetime) drops older
+    resolutions when given.
+    """
+    try:
+        viewer = int(viewer_team_id)
+    except (TypeError, ValueError):
+        return []
+    out = []
+    for tx in transactions or []:
+        if not isinstance(tx, dict):
+            continue
+        meta = tx.get("metadata") or {}
+        res = meta.get("waiver_resolution") if isinstance(meta, dict) else None
+        if not isinstance(res, dict):
+            continue
+        mine = None
+        for loser in res.get("losers") or []:
+            if isinstance(loser, dict) and loser.get("team_id") == viewer:
+                mine = loser
+                break
+        if mine is None:
+            continue
+        ts = _tx_ts(tx)
+        if since is not None and (ts is None or ts < since):
+            continue
+        adds = tx.get("adds") or {}
+        pid = str(next(iter(adds), "") or "")
+        if not pid:
+            continue
+        out.append({
+            "player_id": pid,
+            "winner_team_id": res.get("winner_team_id"),
+            "winner_team_name": res.get("winner_team_name") or "",
+            "winner_position": res.get("winner_position"),
+            "viewer_position": mine.get("waiver_position"),
+            "created": ts.isoformat() if ts else None,
+        })
+    out.sort(key=lambda r: r.get("created") or "", reverse=True)
+    return out
+
+
 def build_delta(transactions, ctx_ts: Optional[datetime]) -> dict:
     """Net a flat transaction list into adds/drops newer than ``ctx_ts``.
 

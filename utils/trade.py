@@ -1739,7 +1739,10 @@ def derive_league_thresholds(
         s = canonicalize_slot(slot)
         if s in SKILL_POSITIONS:
             pos_counts[s] = pos_counts.get(s, 0) + 1
-        elif s == "SUPER_FLEX":
+        elif s in ("SUPER_FLEX", "QB_WR_TE"):
+            # The QB/WR/TE flex (Fleaflicker's Superflex shape) is a
+            # second-QB seat for floor purposes: its QB requirement
+            # binds exactly like SUPER_FLEX (see trade_partner_checks).
             superflex_count += 1
         elif s == "FLEX":
             flex_count += 1

@@ -15567,6 +15567,62 @@ def _next_steps_attention_actions(ctx: dict, viewer_roster_id, *, now_ts=None) -
                     "score": 25,
                     "player_ids": [],
                 })
+
+        # 4. Lost waiver claims (iteration 4): a claim that lost the
+        # batch used to vanish silently: the player simply never
+        # appeared on the roster and nothing said why (her Shedeur
+        # Sanders claim lost the Wed Dec 2 batch to East Bay). The
+        # Fleaflicker provider preserves each claim's resolution
+        # (winner + losing claimants) on the normalized transactions;
+        # surface the viewer's recent losses so the outcome is stated,
+        # not inferred from an absence. Fail-soft throughout: no
+        # resolution data (other providers, uncontested claims) means
+        # no note.
+        try:
+            from datetime import timedelta as _td4
+            from dashboard_services.service import (
+                get_transactions_by_week as _gtbw4,
+            )
+            from utils.waiver_freshness import lost_claims as _lost4
+            _by_week4 = _gtbw4(
+                league_id,
+                [w for w in (current_week - 1, current_week) if w >= 1],
+                platform=platform, season=season,
+            ) or {}
+            _flat4 = [
+                tx for rows in _by_week4.values() for tx in (rows or [])
+            ]
+            _since4 = _dt.fromtimestamp(now, _ZI("UTC")) - _td4(days=8)
+            for _lc in _lost4(_flat4, viewer_roster_id, since=_since4)[:1]:
+                _lm = _meta(_lc["player_id"])
+                if not _lm["name"]:
+                    continue
+                _prio = ""
+                if _lc.get("winner_position") and _lc.get("viewer_position"):
+                    _prio = (
+                        f" Their waiver priority {_lc['winner_position']} "
+                        f"beat yours ({_lc['viewer_position']}).")
+                actions.append({
+                    "priority": "med",
+                    "tag": "Waivers",
+                    "kind": "waiver",
+                    "action": f"Claim lost: {_lm['name']}",
+                    "why": (
+                        f"Your waiver claim for {_lm['name']} was lost to "
+                        f"{_lc['winner_team_name'] or 'another team'} in "
+                        f"the last processed batch.{_prio}"),
+                    "impact": None,
+                    "cta_label": "See waivers",
+                    "cta_url": url_for(
+                        "league_pages.page_waivers",
+                        platform=platform, season=season, league_id=league_id,
+                    ),
+                    "score": 55,
+                    "player_ids": [_lc["player_id"]],
+                    "player_id": _lc["player_id"],
+                })
+        except Exception:
+            logger.debug("next-steps lost-claim note failed", exc_info=True)
     except Exception:
         logger.debug("next-steps attention actions failed", exc_info=True)
     return actions[:4]
@@ -19231,9 +19287,6 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
             _grow["owner_label"] = _owner_label(pid)
             guest_rows.append((_built[0], _grow))
 
-    flex_slots = lineup_requirements.get("FLEX") or 0
-    sflex_slots = (lineup_requirements.get("SUPER_FLEX") or 0) + (lineup_requirements.get("SFLEX") or 0)
-
     for pos in positions_out:
         positions_out[pos].sort(key=lambda x: (not x["on_bye"], x["_score"]), reverse=True)
         n_start = lineup_requirements.get(pos, 1)
@@ -19249,26 +19302,15 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
             p["flex_slot"] = None
             p["flex_eligible"] = eligible_for_flex and i >= n_start and not p["on_bye"]
 
-    if flex_slots:
-        all_flex = sorted(
-            [p for pos in positions_out for p in positions_out[pos] if p["flex_eligible"]],
-            key=lambda x: x["_score"], reverse=True
-        )
-        for p in all_flex[:flex_slots]:
-            p["start"] = True
-            p["flex_start"] = True
-            p["flex_slot"] = "FLEX"
-
-    if sflex_slots:
-        sflex_cands = sorted(
-            [p for pos in positions_out for p in positions_out[pos]
-             if not p["start"] and not p["on_bye"] and pos in ("QB", "RB", "WR", "TE")],
-            key=lambda x: x["_score"], reverse=True
-        )
-        for p in sflex_cands[:sflex_slots]:
-            p["start"] = True
-            p["flex_start"] = True
-            p["flex_slot"] = "SUPER_FLEX"
+    # Flex-type seating lives in utils.lineups.seat_flex_starts so the
+    # QB/WR/TE flex shape (Fleaflicker's Superflex slot, eligibility
+    # exactly {QB, WR, TE}) is seated too: counting only SUPER_FLEX /
+    # SFLEX keys left that seat invisible here, so Advise judged the
+    # QB2 against a single-QB lineup and said SIT while the Lineup Lab
+    # started him in the same league.
+    from utils.lineups import seat_flex_starts as _seat_flex_starts
+    flex_slots, sflex_slots = _seat_flex_starts(
+        positions_out, lineup_requirements)
 
     _apply_q_flex_safeguard(positions_out, flex_slots)
 
@@ -19329,9 +19371,38 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
     _current_skill = {pid for pid in _current_ids if pid in _score_by_pid}
     _optimal_pts = round(sum(_score_by_pid.get(pid, 0.0) for pid in _optimal_ids), 1)
     _current_pts = round(sum(_score_by_pid.get(pid, 0.0) for pid in _current_skill), 1)
+    # Locked players are fixed (iteration 4): a player whose game has
+    # started or finished cannot move, so he can appear on NEITHER side
+    # of a swap recommendation. The Nov 26 headline told Kaedon to
+    # bench Christian Watson for DJ Moore when Watson's Wednesday game
+    # was already FINAL and his 12.5 points were banked. Fail-soft: no
+    # schedule or no started games leaves the advice exactly as before.
+    _locked_ids: set = set()
+    try:
+        from utils.data_cache import load_week_schedule as _lws_lock
+        from utils.game_status import game_has_started as _ghs_lock
+        from utils.lineups import filter_locked_swaps as _flt_lock
+        _started_teams = set()
+        for _g in (_lws_lock(season, current_week) or []):
+            if isinstance(_g, dict) and _ghs_lock(_g):
+                for _side in ("home", "away"):
+                    _t = str(_g.get(_side) or "").upper()
+                    if _t:
+                        _started_teams.add(_t)
+        if _started_teams:
+            for _pos in positions_out:
+                for _p in positions_out[_pos]:
+                    if str(_p.get("team") or "").upper() in _started_teams:
+                        _locked_ids.add(_p["player_id"])
+    except Exception:
+        _locked_ids = set()
+    _swap_ins, _swap_outs = list(_optimal_ids - _current_ids), list(
+        _current_skill - _optimal_ids)
+    if _locked_ids:
+        _swap_ins, _swap_outs = _flt_lock(_swap_ins, _swap_outs, _locked_ids)
     _swaps = _pair_ss_swaps(
-        list(_optimal_ids - _current_ids),
-        list(_current_skill - _optimal_ids),
+        _swap_ins,
+        _swap_outs,
         _name_by_pid, _pos_by_pid, _score_by_pid,
     )
     lineup_advice = {
@@ -45641,9 +45712,15 @@ def api_trade_intel_player_packages(player_id: str):
             ev = _tp_evaluate_pkg(pkg)
             if ev is None:
                 return pkg
-            if ev["viable"] and ev["headline_ok"]:
+            if ev["viable"] and ev["headline_ok"] \
+                    and ev.get("give_caliber_ok", True):
                 _tp_evals[id(pkg)] = ev
                 return pkg
+            # Give-side caliber (check 3b) is not repairable: the
+            # headline give itself dwarfs the target, and adding a
+            # repair piece cannot un-spend it. Drop, never pitch.
+            if not ev.get("give_caliber_ok", True):
+                return None
             _fpos = str((target_info or {}).get("position") or "").upper()
             if set(ev["shortfalls"].keys()) != {_fpos}:
                 return None
@@ -45685,7 +45762,8 @@ def api_trade_intel_player_packages(player_id: str):
                 and float(pkg.get("send_value") or 0)
                 <= _price_focus_value * _tp.FAIR_BAND_MAX)
             if (_ev2 is not None and _ev2["viable"]
-                    and _ev2["headline_ok"] and _band_ok):
+                    and _ev2["headline_ok"]
+                    and _ev2.get("give_caliber_ok", True) and _band_ok):
                 _tp_evals[id(pkg)] = _ev2
                 return pkg
             pkg["send"] = _orig_send

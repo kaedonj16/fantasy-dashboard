@@ -2102,7 +2102,9 @@ def rank_team_waiver_suggestions(candidates, *, owned_ids=None, roster_pids=None
     try:
         from utils.lineups import count_lineup_slots
         _slots = count_lineup_slots(roster_positions or [])
-        qb_slots = max(1, int(_slots.get("QB") or 0) + int(_slots.get("SUPER_FLEX") or 0))
+        qb_slots = max(1, int(_slots.get("QB") or 0)
+                       + int(_slots.get("SUPER_FLEX") or 0)
+                       + int(_slots.get("QB_WR_TE") or 0))
     except Exception:
         qb_slots = 2 if is_sf else 1
     healthy_qbs = 0
@@ -2114,6 +2116,19 @@ def rank_team_waiver_suggestions(candidates, *, owned_ids=None, roster_pids=None
             healthy_qbs += 1
         elif st == "QUESTIONABLE":
             healthy_qbs += 1  # a game-time call still covers the room this week
+    # QB hole (iteration 4): fewer healthy QBs than the lineup starts,
+    # or a rostered QB carrying a serious designation (OUT/IR/SUSP).
+    # A hole is what makes a projected spot starter a real target: the
+    # room's depth chart has a name in it who will not play.
+    qb_hole = healthy_qbs < qb_slots
+    if not qb_hole:
+        for rpid in roster_pids:
+            if positions_by_pid.get(rpid) != "QB":
+                continue
+            if str(injured_by_pid.get(rpid) or "").upper() \
+                    in SERIOUS_INJURY_STATUSES:
+                qb_hole = True
+                break
     # Drop bars: caller-supplied, else worst rostered value per position.
     bars = dict(drop_bars or {})
     if not bars and roster_values:
@@ -2188,6 +2203,54 @@ def rank_team_waiver_suggestions(candidates, *, owned_ids=None, roster_pids=None
                     gap = max(gap, float(_sr["starter_gap"]))
             except (TypeError, ValueError):
                 pass
+        # QB spot-starter admission (iteration 4): a QB the role layer
+        # never labeled a starter can still BE one this week: the
+        # spot starter named when the nominal starter is out (the
+        # Kedon Slovis case: starting for Arizona with Beck out, a real
+        # 13.8 projection, and no role-state entry, while the viewer's
+        # QB3 was out for the season and the selector said "No waiver
+        # targets" at QB). The evidence is the projection itself: at
+        # or above the QB starter bar, with a hole in the viewer's QB
+        # room, he is judged on projection like a starting-role
+        # candidate instead of dying on the value quality bar.
+        _qb_spot = False
+        _qb_spot_proj = None
+        if pos == "QB" and _sr is None and qb_hole:
+            _cproj = None
+            for _src in (raw.get("weekly_pts"), raw.get("weekly_projections")):
+                if isinstance(_src, (list, tuple)) and _src:
+                    try:
+                        _cproj = float(_src[0])
+                    except (TypeError, ValueError):
+                        _cproj = None
+                    break
+                if isinstance(_src, dict) and _src:
+                    _v0 = _src.get(0, _src.get("0"))
+                    if _v0 is not None:
+                        try:
+                            _cproj = float(_v0)
+                        except (TypeError, ValueError):
+                            _cproj = None
+                        break
+            if _cproj is None and forward_pts_by_pid \
+                    and pid in forward_pts_by_pid:
+                try:
+                    _cproj = float(forward_pts_by_pid[pid])
+                except (TypeError, ValueError):
+                    _cproj = None
+            if _cproj is None and raw.get("projection") is not None:
+                try:
+                    _cproj = float(raw.get("projection"))
+                except (TypeError, ValueError):
+                    _cproj = None
+            if _cproj is not None:
+                try:
+                    from utils.role_state import starter_bar as _spot_bar
+                    _qb_spot = _cproj >= _spot_bar("QB")
+                except Exception:
+                    _qb_spot = False
+                if _qb_spot:
+                    _qb_spot_proj = _cproj
         cand = {
             "player_id": pid, "value": val, "age": age, "position": pos,
             "rank_change_7d": raw.get("rank_change_7d") or 0,
@@ -2205,7 +2268,7 @@ def rank_team_waiver_suggestions(candidates, *, owned_ids=None, roster_pids=None
         # Starting-role candidates skip the value quality bar entirely:
         # their gate is the projection gate below (spec §2.3), because a
         # promoted backup's model value is exactly what is stale.
-        if _sr is not None:
+        if _sr is not None or _qb_spot:
             pass
         elif quality_bar_fn is not None:
             try:
@@ -2237,6 +2300,8 @@ def rank_team_waiver_suggestions(candidates, *, owned_ids=None, roster_pids=None
             from utils.waiver_role import passes_projection_gate as _ppg_gate
             if gap <= 0 and not _ppg_gate(_sr):
                 continue
+        elif _qb_spot:
+            pass  # projection already judged against the QB starter bar
         else:
             bar = bars.get(pos)
             beats_bar = bar is None or val > float(bar) * 1.05
@@ -2307,7 +2372,7 @@ def rank_team_waiver_suggestions(candidates, *, owned_ids=None, roster_pids=None
             except Exception:
                 outcome = "cannot_evaluate"
         if outcome is None and roster_pids and roster_positions and gap <= 0 \
-                and _sr is None:
+                and _sr is None and not _qb_spot:
             # Fail closed when classification could not run (2026-10-16):
             # the caller supplied a roster to judge fit against but no
             # per-week points and no forward points, so this claim would
@@ -2317,7 +2382,7 @@ def rank_team_waiver_suggestions(candidates, *, owned_ids=None, roster_pids=None
             # ranking calls (no roster to judge) are unaffected.
             continue
         if outcome == "cannot_evaluate" and roster_pids and roster_positions \
-                and gap <= 0 and _sr is None:
+                and gap <= 0 and _sr is None and not _qb_spot:
             # Fail closed on the evaluator's own verdict too (2026-10-17):
             # evaluate_pickup returns cannot_evaluate when the candidate
             # has no usable week-0 projection, and that verdict used to be
@@ -2330,7 +2395,8 @@ def rank_team_waiver_suggestions(candidates, *, owned_ids=None, roster_pids=None
             # at all and gets the same treatment; the attested-hole
             # exception (gap > 0) is unchanged.
             continue
-        if outcome == "add_drop" and drop_pid and roster_values and _sr is None:
+        if outcome == "add_drop" and drop_pid and roster_values and _sr is None \
+                and not _qb_spot:
             # Value confirmation against the ACTUAL drop (2026-10-17):
             # the evaluator costs a drop on projected points alone, so a
             # spot-window projection edge can name a far more valuable
@@ -2406,11 +2472,20 @@ def rank_team_waiver_suggestions(candidates, *, owned_ids=None, roster_pids=None
             "claim_guidance_reason": guidance["reason"],
             "faab": faab,
             # Starting-role override (spec §2.3): present only for
-            # candidates admitted/judged by the projection gate.
-            "starting_role": _sr is not None,
-            "signal_kind": (_sr or {}).get("signal_kind") if _sr else None,
-            "role_state": (_sr or {}).get("state") if _sr else None,
-            "role_reason": (_sr or {}).get("reason") if _sr else None,
+            # candidates admitted/judged by the projection gate. The
+            # QB spot-starter admission (iteration 4) stamps its own
+            # kind so renderers can tell the two apart.
+            "starting_role": _sr is not None or _qb_spot,
+            "signal_kind": (
+                (_sr or {}).get("signal_kind") if _sr
+                else ("projected_starter" if _qb_spot else None)),
+            "role_state": (
+                (_sr or {}).get("state") if _sr
+                else ("starter" if _qb_spot else None)),
+            "role_reason": (
+                (_sr or {}).get("reason") if _sr
+                else ("Projects as a starter this week while your QB "
+                      "room has a hole" if _qb_spot else None)),
         })
     _order = {"add": 0, "add_drop": 0, "cannot_evaluate": 1, None: 1, "stash": 2}
     # Deterministic tie-breaks (iteration 3): score ties must resolve
