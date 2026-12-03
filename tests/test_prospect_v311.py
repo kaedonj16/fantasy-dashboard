@@ -191,7 +191,11 @@ class TestEndToEnd:
         # discount keying (his MW seasons toll at their own
         # level; the additive leg parts are no longer tolled
         # a second time at the profile level).
-        assert new["prospect_score"] == pytest.approx(71.98,
+        # 3.20 re-pin: 71.98 -> 59.10 - his Tarleton State
+        # season's 'UAC' label resolves to the FCS price for
+        # QBs (see test_prospect_v320); the step-A delta this
+        # test pins is recomputed below, not assumed.
+        assert new["prospect_score"] == pytest.approx(59.10,
                                                       abs=0.05)
         monkeypatch.setattr(
             pm, "BLEND_CFG",
@@ -203,7 +207,10 @@ class TestEndToEnd:
         # same keying (71.62 -> 72.19); the step-A delta the
         # test exists to pin is unchanged at -0.21
         # (71.98 vs 72.19).
-        assert old["prospect_score"] == pytest.approx(72.19,
+        # 3.20 re-pin: the un-excluded arm moves with the
+        # same FCS resolution (72.19 -> 59.49); the step-A
+        # delta is now -0.39 (59.10 vs 59.49).
+        assert old["prospect_score"] == pytest.approx(59.49,
                                                       abs=0.05)
 
     def test_smith_fixture_moves_only_a_whisker(self):
@@ -229,7 +236,7 @@ class TestEndToEnd:
 
 class TestVersion:
     def test_model_version_is_311(self):
-        assert pm.MODEL_VERSION == "3.19"
+        assert pm.MODEL_VERSION == "3.20"
 
     def test_shipped_revision_cfgs(self):
         # The 3.11 revision (Kaedon's three calibration flags):

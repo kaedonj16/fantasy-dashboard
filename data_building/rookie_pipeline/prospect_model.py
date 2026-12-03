@@ -164,6 +164,38 @@ Model version: 3.15 (see MODEL_VERSION)
         ran on the 3.11-era lab worktree. Full ladder:
         ~/workspace/prospect-runs/pedigree319_ladder.json.
 
+  v3.20: QB FCS conference resolution. The v3.14 backstop prices
+        a profile with NO schedule data from its school's
+        classification of record, but a QB whose rows DO carry
+        schedule data naming real FCS conferences ('CAA',
+        'Coastal Athletic', ...) fell through _conf_quality to
+        the neutral 0.72 default - none of those names is a
+        CONF_QUALITY key - so his FCS seasons took an ~8.6%
+        level toll instead of the FCS ~32%. The December data
+        program populated the real conference strings and
+        silently reopened the hole 3.14 closed: Derek Robertson
+        (Monmouth) graded QB1 of the 2026 class at 82.75 on
+        near-face-value FCS counting production. 3.20 resolves
+        per season at scoring time, QB profiles only: a season
+        at FCS level (an FCS conference name; a label that is
+        no FBS conference in the table, played for the profile's
+        own FCS-classified school; or no label on an
+        FCS-classified school's file) is relabelled "FCS" on
+        copies, and every downstream price reads it exactly
+        like a stored FCS conference. A transfer's FCS seasons
+        price FCS whatever his final school (Joe Fagnano's
+        Maine seasons). Gate (frame v10, full population):
+        QB P .4647 -> .4511, S .5114 -> .5083, Poor>=70 flat at
+        23.8 - the Pearson cost is concentrated in Carson
+        Wentz's one-season frame fragment; RB/WR/TE grades are
+        byte-identical. Robertson reprices to 62.53 (QB12 of
+        the live 2026 class), Mendoza QB1 at an unchanged
+        81.82. The same resolution at all positions was
+        measured and rejected: it taxed the cross-position
+        small-school cohort (TE worst) for no gain there.
+        Diagnosis:
+        ~/workspace/prospect-runs/robertson_qb1_diagnosis_2026-12-02.log.
+
 Component weights (F12 fitted set; exact per-position values and
 provenance above POSITION_WEIGHTS):
     production_score             ~19-24%  college production volume
@@ -200,7 +232,7 @@ from typing import Any, Dict, List, Optional
 
 
 # Grading-model version. Bump on ANY change to scoring logic or weights.
-MODEL_VERSION = "3.19"
+MODEL_VERSION = "3.20"
 
 
 def active_season_year_for_run(today=None) -> Optional[int]:
@@ -581,6 +613,72 @@ def _conf_quality(conference: Optional[str]) -> float:
         if k.lower() in conf_clean:
             return v
     return DEFAULT_CONF_QUALITY
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# v3.20: FCS conference names as the December data stores them.
+# None of these strings is a CONF_QUALITY key, so _conf_quality
+# falls through to the neutral default (0.72) for every one of
+# them: an FCS season carrying its real conference name priced
+# its competition value at ~49 with an ~8.6% level toll instead
+# of the FCS price (0.48 -> competition 5.45, a ~32% toll).
+# ─────────────────────────────────────────────────────────────────────────────
+_FCS_CONFERENCE_NAMES = frozenset({
+    "big sky", "big south", "big south-ovc", "ovc", "ohio valley",
+    "coastal athletic", "caa", "ivy", "ivy league", "meac",
+    "missouri valley", "mvfc", "missouri valley football",
+    "northeast", "nec", "patriot", "patriot league", "pioneer",
+    "southern", "socon", "southland", "swac", "united athletic",
+    "uac", "fcs", "fcs independents",
+})
+
+_FBS_CONF_KEYS = frozenset(k.lower() for k in CONF_QUALITY) - {"fcs"}
+
+
+def _qb_season_is_fcs_level(season: Dict, school_norm: str,
+                            school_is_fcs: bool) -> bool:
+    """Whether one season of a QB profile was played at FCS
+    level (v3.20). The evidences, in order: the season names
+    an FCS conference; the season carries a label that is no
+    FBS conference in CONF_QUALITY and was played for the
+    profile's own FCS-classified school; or the season carries
+    no label at all on an FCS-classified school's file (the
+    team-less early seasons the December data holds). An FBS
+    label, or an unlabelled season on a non-FCS file, is not
+    FCS evidence."""
+    from data_building.rookie_pipeline.school_classification import (
+        _normalize_school)
+    conf = (season.get("conference") or "").strip().lower()
+    if conf in _FCS_CONFERENCE_NAMES:
+        return True
+    if conf and conf not in _FBS_CONF_KEYS:
+        team = _normalize_school(season.get("team") or "")
+        return bool(school_is_fcs and team == school_norm)
+    if not conf:
+        return bool(school_is_fcs)
+    return False
+
+
+def _resolve_qb_fcs_seasons(seasons: List[Dict],
+                            school) -> List[Dict]:
+    """v3.20: relabel a QB profile's FCS-level seasons "FCS",
+    on copies, so every downstream price (the competition
+    leg, the per-season discount) reads the model's existing
+    FCS table value for them - the same treatment the v3.14
+    backstop gives a profile with no schedule data at all,
+    extended to profiles whose schedule data names the FCS
+    conferences. Seasons already labelled "FCS" and non-FCS
+    seasons pass through untouched."""
+    from data_building.rookie_pipeline.school_classification import (
+        FCS_SCHOOLS, _normalize_school)
+    school_norm = _normalize_school(school or "")
+    school_is_fcs = school_norm in FCS_SCHOOLS
+    return [
+        dict(s, conference="FCS")
+        if (s.get("conference") or "").strip() != "FCS"
+        and _qb_season_is_fcs_level(s, school_norm, school_is_fcs)
+        else s
+        for s in seasons]
 
 
 def _sagarin_dom_adj(rating: Optional[float], conference: Optional[str] = None) -> float:
@@ -5400,6 +5498,23 @@ def score_prospect(
                 dict(_s, conference=_lvl)
                 if not (_s.get("conference") or "").strip() else _s
                 for _s in seasons]
+    # v3.20 (Robertson audit): QB-scoped FCS conference
+    # resolution. The backstop above only fires when the
+    # profile carries NO schedule data of its own; a QB whose
+    # rows DO carry schedule data naming real FCS conferences
+    # ('CAA', 'Coastal Athletic') priced those seasons at the
+    # neutral default instead - the December data program
+    # populated the real conference strings and silently
+    # reopened the hole the backstop closed (Derek Robertson,
+    # Monmouth, graded QB1 of the 2026 class at 82.75 on
+    # near-face-value FCS counting production). Resolve per
+    # season, on copies: see _resolve_qb_fcs_seasons. QB only:
+    # the all-positions form was measured and rejected (it
+    # taxed the RB/WR/TE small-school cohort, TE worst, for
+    # no gain at those positions).
+    if pos == "QB" and seasons:
+        seasons = _resolve_qb_fcs_seasons(
+            seasons, prospect.get("school"))
     # v3.8 (M2 role gate): the LEVEL legs (production, utilization -
     # and the career aggregates inside them) read only the seasons
     # from the player's first real role onward. See

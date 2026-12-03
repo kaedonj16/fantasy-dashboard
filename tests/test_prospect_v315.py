@@ -65,7 +65,7 @@ def _prospect(name, pos, school, seasons):
 
 class TestVersion:
     def test_model_version_is_315(self):
-        assert pm.MODEL_VERSION == "3.19"
+        assert pm.MODEL_VERSION == "3.20"
 
 
 class TestCoh55:
