@@ -3,9 +3,15 @@
 The Title column always rendered in JS (gated by
 ``championship_page_visible`` + a present ``title_pct``), but at phone
 widths it landed past the scroll edge of the .po-wrap: last data column,
-~540px into a ~390px scroll view, widened by its SF/F sub-line. The fix
-is a phone-only CSS block that tightens the funnel so Title fits on
-screen. These are source contracts in the repo's usual style.
+~540px into a ~390px scroll view, widened by its SF/F sub-line. Letting
+Title wrap backfired once the Outlook column was appended: Title became
+the only compressible column and was crushed to ~55px, so the SF/F
+sub-line stacked token by token and every row ballooned. The fix gives
+Title a floor width and keeps it (and its sub-line) on one line; the
+table scrolls inside .po-wrap instead of squeezing, and the Outlook
+pill shrinks to phone size. Team names likewise stop truncating: they
+wrap to a second line in a wider sticky column. These are source
+contracts in the repo's usual style.
 """
 import re
 from pathlib import Path
@@ -33,22 +39,52 @@ def test_mobile_title_block_exists_in_phone_media_query():
 
 def test_mobile_block_lets_table_fit_phone_width():
     block = _mobile_block()
-    # The old phone floor (min-width: 420px) is released so the table can
-    # shrink to the viewport instead of forcing Title off-screen.
+    # The old phone floor (min-width: 420px) is released for the plain
+    # funnel so it can shrink to the viewport.
     assert re.search(r"\.po-table\s*\{\s*min-width:\s*0;", block)
-    # Team column narrows (ellipsis already applies) and the Playoff %
-    # column gives up its desktop min-width.
+    # Team column widens and wraps (see the team-name test below) and
+    # the Playoff % column gives up its desktop min-width.
     assert "table.po-table td.po-team" in block
-    assert re.search(r"max-width:\s*92px", block)
+    assert re.search(r"max-width:\s*136px", block)
     assert re.search(r"\.po-table \.po-odds\s*\{\s*min-width:\s*68px", block)
 
 
-def test_mobile_block_wraps_title_subline():
+def test_mobile_team_names_wrap_instead_of_truncating():
     block = _mobile_block()
-    # .po-title is nowrap on desktop, which makes the SF/F sub-line hold
-    # the whole cell wide; on phones it must be allowed to wrap.
-    assert re.search(r"\.po-table \.po-title\s*\{\s*white-space:\s*normal", block)
+    # The older phone block truncates team names (nowrap + ellipsis at
+    # 110px); this block must override it so full names wrap to a second
+    # line in the sticky column instead of ending in "...".
+    team = re.search(r"table\.po-table th\.po-team,\s*table\.po-table td\.po-team\s*\{([^}]*)\}", block)
+    assert team, "mobile .po-team override missing"
+    assert "white-space: normal" in team.group(1)
+    assert "overflow: visible" in team.group(1)
+    assert "text-overflow: clip" in team.group(1)
+    assert "min-width: 118px" in team.group(1)
+
+
+def test_mobile_block_gives_title_a_floor_instead_of_crushing_it():
+    block = _mobile_block()
+    # Title and its SF/F sub-line stay on one line at a floor width; the
+    # table scrolls inside .po-wrap rather than squeezing Title.
+    assert re.search(r"\.po-table \.po-title\s*\{\s*white-space:\s*nowrap;\s*min-width:\s*88px", block)
+    assert re.search(r"\.po-table \.po-title-sub\s*\{\s*white-space:\s*nowrap", block)
+    # Top Seed values stay on one line too (its header may still wrap).
     assert re.search(r"\.po-table \.po-top\s*\{\s*white-space:\s*normal", block)
+    assert re.search(r"table\.po-table td\.po-top\s*\{\s*white-space:\s*nowrap", block)
+    # Floor widths keep the whole funnel readable: Title tables get
+    # ~496px, and tables with the appended Outlook column get ~628px.
+    assert re.search(r"table\.po-table:has\(\.po-title\)\s*\{\s*min-width:\s*496px", block)
+    assert re.search(r"table\.po-table:has\(\.po-outlook\)\s*\{\s*min-width:\s*628px", block)
+
+
+def test_mobile_outlook_pill_shrinks_to_phone_size():
+    block = _mobile_block()
+    # The desktop pill is a fixed 172px wide, which is most of the scroll
+    # on a phone; on phones it sizes to its text instead.
+    pill = re.search(r"\.po-table \.po-out-pill\s*\{([^}]*)\}", block)
+    assert pill, "mobile .po-out-pill override missing"
+    assert "width: auto" in pill.group(1)
+    assert "min-width: 116px" in pill.group(1)
 
 
 def test_no_rule_hides_title_column():
