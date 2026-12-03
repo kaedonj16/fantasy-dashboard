@@ -202,6 +202,50 @@ def autopilot_access(account_id, platform, league_id, season) -> bool:
         return False
 
 
+def other_usable_leagues(account_id, platform, league_id, season):
+    """The account's OTHER Autopilot-usable leagues, as a list of
+    (platform, league_id, season) tuples with the named league
+    excluded.
+
+    The enumeration behind the guardrails "Apply to all my leagues"
+    action: the account's linked leagues (user_leagues via
+    list_user_leagues) for the same season, ESPN only, each passing
+    the same autopilot_access gate every other surface uses (which
+    includes league_is_autopilot_usable). Sleeper/Yahoo/unusable
+    leagues are absent, exactly as they are absent from every
+    Autopilot surface. Fails closed: any error returns [].
+    """
+    try:
+        from dashboard_services.accounts import list_user_leagues
+
+        rows = list_user_leagues(int(account_id)) or []
+    except Exception:
+        return []
+    source = (str(platform or "").lower(), str(league_id), int(season))
+    out = []
+    seen = set()
+    for row in rows:
+        try:
+            key = (
+                str(row.get("platform") or "").lower(),
+                str(row.get("league_id") or ""),
+                int(row.get("season") or 0),
+            )
+        except (TypeError, ValueError):
+            continue
+        if key == source or key in seen:
+            continue
+        if key[0] != "espn" or key[2] != source[2] or not key[1]:
+            continue
+        seen.add(key)
+        try:
+            if autopilot_access(account_id, key[0], key[1], key[2]):
+                out.append(key)
+        except Exception:
+            continue
+    return out
+
+
 def autopilot_surface_mode(platform, league_id, season):
     """Stored Autopilot mode for indicator/control surfaces, or None.
 

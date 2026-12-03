@@ -9,6 +9,12 @@ leave it out.
 
 CHANGELOG = [
     {
+        "date": "2026-12-03",
+        "tag": "update",
+        "text": "Autopilot guardrails can now be applied to all your leagues at once: set them on one league's Autopilot page and copy them to every other usable league with one tap, no need to visit each league.",
+        "link": "/portfolio"
+    },
+    {
         "date": "2026-12-02",
         "tag": "update",
         "text": "Autopilot page fixes: the guardrail controls line up cleanly on phones, activity times now show in Eastern time with rounded start scores, and flipping a guardrail like Waivers rebuilds the plan right away so the queue updates on the spot.",

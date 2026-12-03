@@ -261,6 +261,16 @@ def page_autopilot(platform: str, season: int, league_id: str):
         "plan_error": None,
     }
     settings = data["settings"]
+    # Other usable leagues on the account: drives the guardrails
+    # "Apply to all my leagues" action (the button renders only when
+    # there is at least one other league to copy to).
+    try:
+        from dashboard_services.autopilot_preview import other_usable_leagues
+
+        data["other_leagues"] = len(other_usable_leagues(
+            account_id, platform, league_id, season))
+    except Exception:
+        data["other_leagues"] = 0
     # Waiver cascades for the current week (Phase 1.5): the queue
     # renders their proposed steps, placed claims, and outcomes.
     try:
