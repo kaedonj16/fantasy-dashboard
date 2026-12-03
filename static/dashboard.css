@@ -56794,14 +56794,31 @@ table.po-table tr.team-clickable:hover td.po-team {
    width, but at phone widths it landed past the scroll edge: it is the last
    data column and its SF/F sub-line keeps the cell wide, so on a phone the
    whole funnel measured ~540px inside a ~390px scroll view and Title never
-   showed without swiping. Tighten the funnel at phone widths so Team,
-   Record, Playoff %, Bye, Top Seed and Title all fit on screen; the table
-   can still scroll (with the sticky Team column) when the Outlook column
-   is appended after Title. Selectors carry the table prefix so they win
-   over the base .po-* rules that follow the older phone block. */
+   showed without swiping. The first fix let Title wrap, but once the
+   Outlook column is appended Title is the only compressible column, so the
+   browser crushed it to ~55px: the sub-line stacked token by token
+   (SF / 96.5% / F / 59.7%) and every row ballooned. Title now holds a
+   floor width and never wraps; the table scrolls inside .po-wrap (with
+   the sticky Team column) instead of squeezing, and the Outlook pill
+   gives up its fixed 172px desktop width so the scroll stays short.
+   Team names wrap to a second line in a wider sticky column instead of
+   truncating with an ellipsis (the older phone block's nowrap/ellipsis
+   rule is overridden here). Selectors carry the table prefix so they
+   win over the base .po-* rules that follow the older phone block. */
 @media (max-width: 640px) {
     .po-table {
         min-width: 0;
+    }
+
+    /* Floor widths for the full funnel: with Title present the columns
+       need ~496px, and the appended Outlook column adds ~132px more.
+       Below these floors the wrap scrolls rather than crushing Title. */
+    table.po-table:has(.po-title) {
+        min-width: 496px;
+    }
+
+    table.po-table:has(.po-outlook) {
+        min-width: 628px;
     }
 
     .po-table th,
@@ -56812,7 +56829,13 @@ table.po-table tr.team-clickable:hover td.po-team {
 
     table.po-table th.po-team,
     table.po-table td.po-team {
-        max-width: 92px;
+        min-width: 118px;
+        max-width: 136px;
+        white-space: normal;
+        overflow: visible;
+        text-overflow: clip;
+        line-height: 1.25;
+        overflow-wrap: break-word;
     }
 
     .po-table .po-odds {
@@ -56823,7 +56846,28 @@ table.po-table tr.team-clickable:hover td.po-team {
         white-space: normal;
     }
 
+    table.po-table td.po-top {
+        white-space: nowrap;
+    }
+
     .po-table .po-title {
+        white-space: nowrap;
+        min-width: 88px;
+    }
+
+    .po-table .po-title-sub {
+        white-space: nowrap;
+    }
+
+    .po-table .po-out-pill {
+        width: auto;
+        min-width: 116px;
+        max-width: 148px;
+        height: auto;
+        min-height: 30px;
+        padding: 5px 8px;
+        font-size: 11px;
+        line-height: 1.25;
         white-space: normal;
     }
 }
