@@ -256,6 +256,45 @@ def _gap_why(gap: dict) -> str:
     return f"{what}, and no rostered player can fill the slot."
 
 
+def _slot_keys(row: dict, id_field: str, name_field: str) -> set:
+    keys = set()
+    if row.get(id_field) is not None:
+        keys.add(("id", str(row[id_field])))
+    if row.get(name_field):
+        keys.add(("name", str(row[name_field])))
+    return keys
+
+
+def _reconciled_gaps(gaps: List[dict], cascades: List[dict],
+                     period) -> List[dict]:
+    """Plan gaps the cascade state has moved past.
+
+    The stored plan is built before the cascade step runs, so its
+    coverage gaps can lag the cascade: a gap whose cascade for the
+    same week and slot is filled is not a hole anymore, and a gap
+    with a live cascade (proposed or awaiting processing) is carried
+    by its cascade row. Neither may render as a gap the next run
+    cannot fill. Gaps with no cascade for the slot, or only an
+    exhausted or stopped one, render as before: the hole is real.
+    """
+    if not gaps:
+        return []
+    covered = set()
+    for cascade in cascades or []:
+        if period and cascade.get("scoring_period") \
+                and int(cascade["scoring_period"]) != int(period):
+            continue
+        if str(cascade.get("status") or "") in (
+                "filled", "proposed", "awaiting_processing"):
+            covered |= _slot_keys(cascade, "gap_slot_id", "gap_slot")
+    if not covered:
+        return list(gaps)
+    return [
+        gap for gap in gaps
+        if not (_slot_keys(gap, "slot_id", "slot") & covered)
+    ]
+
+
 def _gap_rows(gaps: List[dict]) -> str:
     """Coverage-gap blocks: informational, never Accept-able.
 
@@ -975,7 +1014,9 @@ def build_autopilot_body(platform: str, season: int, league_id: str,
     swaps = (plan or {}).get("swaps") or []
 
     # --- Queue (Approve) ------------------------------------------------
-    gaps = (plan or {}).get("coverage_gaps") or []
+    gaps = _reconciled_gaps(
+        (plan or {}).get("coverage_gaps") or [],
+        data.get("cascades") or [], period)
     gap_rows = _gap_rows(gaps)
     cascade_rows = _cascade_rows(data.get("cascades") or [], mode, period)
     if cascade_rows:

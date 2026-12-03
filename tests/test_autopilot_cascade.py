@@ -329,6 +329,7 @@ def harness(monkeypatch):
     monkeypatch.setattr(store, "get_kill_switch", lambda *a: h["kill"])
     monkeypatch.setattr(store, "set_paused", lambda *a: None)
     monkeypatch.setattr(store, "get_plan", lambda plan_id: None)
+    monkeypatch.setattr(store, "get_open_plan", lambda *a: None)
     monkeypatch.setattr(
         store, "record_audit",
         lambda *a, **k: h["audit"].append((a, k)))
@@ -933,3 +934,224 @@ def test_page_auto_shows_status_without_accept(harness):
     assert "Claim placed" in body
     assert "data-ap-cascade-accept=\"" not in body
     assert f'data-ap-cascade-cancel="{cascade["id"]}"' in body
+
+
+# ── Post-fill plan refresh ────────────────────────────────────────
+# The plan a pass works from is built before the cascade step runs,
+# so without a refresh the stored plan keeps reporting a gap the
+# cascade has already filled (and keeps listing the pickup as a
+# free-agent target). The fill rebuilds the stored plan when the
+# open plan still carries that gap.
+
+def _open_plan_with_te_gap(period=13):
+    return {
+        "id": 77, "scoring_period": period, "status": "open",
+        "coverage_gaps": [{
+            "kind": "coverage_gap", "slot": "TE", "slot_id": 6,
+            "reason": "bye", "starter_id": 106,
+            "starter_name": "Player te1", "targets": [],
+        }],
+    }
+
+
+def _build_recorder(monkeypatch, *, raises=False):
+    calls = []
+
+    def fake_build(*a, **k):
+        calls.append((a, k))
+        if raises:
+            raise RuntimeError("read failed")
+        return {"status": "planned", "plan": {}}
+
+    monkeypatch.setattr(
+        "dashboard_services.autopilot_plan.build_plan", fake_build)
+    return calls
+
+
+def test_fill_rebuilds_open_plan_carrying_the_gap(harness, monkeypatch):
+    cascade = seed(harness)
+    monkeypatch.setattr(
+        store, "get_open_plan", lambda *a: _open_plan_with_te_gap())
+    calls = _build_recorder(monkeypatch)
+    transport = FakeTransport(make_payload())
+    out = cascade_mod.place_current_target(
+        ACCOUNT, "espn", LEAGUE, SEASON, cascade["id"],
+        transport=transport, now=TUE_EVENING)
+    assert out["outcome"] == "filled"
+    assert len(calls) == 1
+    args, kwargs = calls[0]
+    assert args[:4] == (ACCOUNT, "espn", LEAGUE, SEASON)
+    assert kwargs.get("transport") is transport
+
+
+def test_fill_skips_refresh_when_open_plan_is_another_week(
+        harness, monkeypatch):
+    cascade = seed(harness)
+    monkeypatch.setattr(
+        store, "get_open_plan",
+        lambda *a: _open_plan_with_te_gap(period=14))
+    calls = _build_recorder(monkeypatch)
+    out = cascade_mod.place_current_target(
+        ACCOUNT, "espn", LEAGUE, SEASON, cascade["id"],
+        transport=FakeTransport(make_payload()), now=TUE_EVENING)
+    assert out["outcome"] == "filled"
+    assert calls == []
+
+
+def test_fill_skips_refresh_when_gap_already_gone(harness, monkeypatch):
+    cascade = seed(harness)
+    plan = _open_plan_with_te_gap()
+    plan["coverage_gaps"] = []
+    monkeypatch.setattr(store, "get_open_plan", lambda *a: plan)
+    calls = _build_recorder(monkeypatch)
+    out = cascade_mod.place_current_target(
+        ACCOUNT, "espn", LEAGUE, SEASON, cascade["id"],
+        transport=FakeTransport(make_payload()), now=TUE_EVENING)
+    assert out["outcome"] == "filled"
+    assert calls == []
+
+
+def test_fill_survives_a_failed_plan_refresh(harness, monkeypatch):
+    cascade = seed(harness)
+    monkeypatch.setattr(
+        store, "get_open_plan", lambda *a: _open_plan_with_te_gap())
+    _build_recorder(monkeypatch, raises=True)
+    out = cascade_mod.place_current_target(
+        ACCOUNT, "espn", LEAGUE, SEASON, cascade["id"],
+        transport=FakeTransport(make_payload()), now=TUE_EVENING)
+    assert out["outcome"] == "filled"
+    assert harness["cascades"].get(cascade["id"])["status"] == "filled"
+
+
+def test_end_to_end_fill_rebuilds_plan_without_the_gap(
+        harness, monkeypatch):
+    """The production chain: a real plan build over a roster whose
+    TE starter is on bye reports the gap; the cascade adds the top
+    free-agent target (the fake transport's roster changes with the
+    post); the post-fill refresh rebuilds the plan from the same
+    read path and the new plan reports no TE gap."""
+    saved = []
+
+    def fake_save_plan(account_id, platform, league_id, season, plan):
+        row = dict(plan, id=100 + len(saved), status="open")
+        saved.append(row)
+        return row
+
+    monkeypatch.setattr(store, "save_plan", fake_save_plan)
+    monkeypatch.setattr(
+        store, "get_open_plan", lambda *a: saved[-1] if saved else None)
+    monkeypatch.setattr(
+        "dashboard_services.autopilot_schedule.schedule_locked_teams",
+        lambda *a, **k: set())
+    monkeypatch.setattr(
+        "dashboard_services.autopilot_schedule.kickoffs_by_team",
+        lambda *a, **k: {})
+    monkeypatch.setattr(
+        "dashboard_services.autopilot_schedule.slate_is_complete",
+        lambda *a, **k: False)
+    # The free agent is the top target (mirrors the live case: the
+    # cascade's first target was an instantly addable free agent).
+    scores = dict(SCORES, fte1=15)
+    harness["bundles"] = make_bundles(scores)
+    # No second rostered TE: te1 (on bye) is the only one, so the
+    # slot cannot be filled from the roster.
+    slots = {p: s for p, s in BASE_SLOTS.items() if p != 114}
+    transport = FakeTransport(make_payload(slots))
+    built = plan_mod.build_plan(
+        ACCOUNT, "espn", LEAGUE, SEASON, transport=transport)
+    plan = built["plan"]
+    assert [g["slot"] for g in plan["coverage_gaps"]] == ["TE"]
+    assert plan["coverage_gaps"][0]["targets"][0]["player_id"] == 201
+    created = cascade_mod.seed_cascades_from_plan(
+        ACCOUNT, "espn", LEAGUE, SEASON, plan)
+    assert len(created) == 1
+    out = cascade_mod.place_current_target(
+        ACCOUNT, "espn", LEAGUE, SEASON, created[0]["id"],
+        transport=transport, now=TUE_EVENING)
+    assert out["outcome"] == "filled"
+    roster_ids = {e["playerId"] for e in transport.payload["teams"][0]
+                  ["roster"]["entries"]}
+    assert 201 in roster_ids
+    # The fill refreshed the stored plan exactly once, and the
+    # rebuilt plan (same production read path, post-add roster)
+    # reports no TE gap.
+    assert len(saved) == 2
+    assert all(g["slot"] != "TE" for g in saved[-1]["coverage_gaps"])
+
+
+# ── Page: gap/cascade reconciliation ──────────────────────────────
+
+def _gap_plan_dict():
+    return {
+        "id": 77, "scoring_period": 13, "swaps": [], "issues": [],
+        "coverage_gaps": [{
+            "kind": "coverage_gap", "slot": "TE", "slot_id": 6,
+            "reason": "empty", "starter_id": None, "starter_name": None,
+            "targets": [dict(TARGETS[0])],
+        }],
+    }
+
+
+def _cascade_row(status, *, slot="TE", slot_id=6, period=13, index=0):
+    return {
+        "id": 5, "scoring_period": period, "status": status,
+        "gap_slot": slot, "gap_slot_id": slot_id,
+        "targets": copy.deepcopy(TARGETS), "current_index": index,
+        "claim_target_id": 202, "stop_reason": None,
+    }
+
+
+def _page_with(harness, cascades, plan, mode="auto"):
+    data = _page_data(harness, cascades, mode=mode)
+    data["plan"] = plan
+    return build_autopilot_body("espn", SEASON, LEAGUE, {}, data)
+
+
+def test_page_filled_cascade_suppresses_the_gap_block(harness):
+    body = _page_with(
+        harness, [_cascade_row("filled")], _gap_plan_dict(), mode="auto")
+    assert "TE gap filled" in body
+    assert "Filled" in body
+    assert "Coverage gaps the next run cannot fill" not in body
+    assert "No TE available" not in body
+
+
+def test_page_live_cascade_carries_the_gap_not_the_cannot_fill_block(
+        harness):
+    body = _page_with(
+        harness, [_cascade_row("proposed")], _gap_plan_dict(), mode="approve")
+    assert "Add Player fte1 (TE) for the TE gap" in body
+    assert 'data-ap-cascade-accept="5"' in body
+    assert "Coverage gaps the next run cannot fill" not in body
+    assert "No TE available" not in body
+
+
+def test_page_awaiting_cascade_suppresses_the_gap_block(harness):
+    body = _page_with(
+        harness, [_cascade_row("awaiting_processing")], _gap_plan_dict(),
+        mode="auto")
+    assert "Claim in for Player fte2 for the TE gap" in body
+    assert "Coverage gaps the next run cannot fill" not in body
+    assert "No TE available" not in body
+
+
+def test_page_gap_without_a_cascade_still_renders(harness):
+    body = _page_with(harness, [], _gap_plan_dict(), mode="auto")
+    assert "Coverage gaps the next run cannot fill" in body
+    assert "No TE available" in body
+
+
+def test_page_exhausted_cascade_leaves_the_gap_block(harness):
+    body = _page_with(
+        harness, [_cascade_row("exhausted")], _gap_plan_dict(), mode="auto")
+    assert "No targets left for the TE gap" in body
+    assert "Coverage gaps the next run cannot fill" in body
+    assert "No TE available" in body
+
+
+def test_page_filled_cascade_for_another_slot_keeps_the_gap(harness):
+    body = _page_with(
+        harness, [_cascade_row("filled", slot="K", slot_id=17)],
+        _gap_plan_dict(), mode="auto")
+    assert "Coverage gaps the next run cannot fill" in body
+    assert "No TE available" in body

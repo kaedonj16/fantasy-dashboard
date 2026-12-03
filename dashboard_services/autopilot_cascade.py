@@ -362,8 +362,61 @@ def _exhaust(account_id, platform, league_id, season, cascade, *, now):
     return {"outcome": "exhausted", "cascade_id": cascade["id"]}
 
 
+def _refresh_plan_after_fill(account_id, platform, league_id, season,
+                             cascade, *, transport=None):
+    """Rebuild the stored plan after a fill so its coverage gaps stop
+    reporting the slot the cascade just filled.
+
+    The plan a pass works from is built before the cascade step runs,
+    so the stored plan still shows the filled gap (with the pickup
+    listed as a free-agent target) until something rebuilds it. A
+    rebuild here makes the stored plan match the verified roster
+    right away: the fresh roster read sees the pickup, so the gap is
+    gone and the new player is in the next run's lineup math. Fill
+    paths already run under the caller's per-league lock, so this
+    calls build_plan directly, the same planning-only build the
+    guardrail-flip refresh uses. Best effort: any failure leaves the
+    previous plan in place and never changes the fill outcome (the
+    page also reconciles gaps against cascade state at render).
+    """
+    try:
+        period = int(cascade.get("scoring_period") or 0)
+        if not period:
+            return
+        open_plan = store.get_open_plan(
+            account_id, platform, league_id, season)
+        if not open_plan:
+            return
+        if int(open_plan.get("scoring_period") or 0) != period:
+            return
+        slot_id = cascade.get("gap_slot_id")
+        slot_name = str(cascade.get("gap_slot") or "")
+
+        def _is_filled_gap(gap):
+            if slot_id is not None and gap.get("slot_id") is not None:
+                try:
+                    return int(gap["slot_id"]) == int(slot_id)
+                except (TypeError, ValueError):
+                    pass
+            return str(gap.get("slot") or "") == slot_name
+
+        if not any(_is_filled_gap(gap)
+                   for gap in open_plan.get("coverage_gaps") or []):
+            return
+        from dashboard_services import autopilot_plan
+
+        autopilot_plan.build_plan(
+            account_id, platform, league_id, season,
+            transport=transport)
+    except Exception:
+        logger.warning(
+            "autopilot cascade: plan refresh after fill failed for "
+            "league %s", league_id, exc_info=True)
+
+
 def _fill(account_id, platform, league_id, season, cascade, target, *,
-          now, how: str, drop_name: Optional[str] = None):
+          now, how: str, drop_name: Optional[str] = None,
+          transport=None):
     store.update_cascade(cascade["id"], status="filled")
     cascade["status"] = "filled"
     _audit(account_id, platform, league_id, season, "executed", cascade,
@@ -379,6 +432,9 @@ def _fill(account_id, platform, league_id, season, cascade, target, *,
             week=cascade.get("scoring_period"),
             slot=cascade.get("gap_slot"),
             target_name=target.get("name"), drop_name=drop_name)
+    _refresh_plan_after_fill(
+        account_id, platform, league_id, season, cascade,
+        transport=transport)
     return {"outcome": "filled", "cascade_id": cascade["id"]}
 
 
@@ -490,7 +546,8 @@ def place_current_target(account_id, platform, league_id, season,
                             target_id=target_id, outcome="already_rostered",
                             detail="Target was already on the roster.")
             return _fill(account_id, platform, league_id, season,
-                         cascade, target, now=now, how="already_rostered")
+                         cascade, target, now=now, how="already_rostered",
+                         transport=transport)
         try:
             pool = espn_writes.read_free_agent_pool(
                 account_id, league_id, season, transport=transport)
@@ -623,7 +680,7 @@ def place_current_target(account_id, platform, league_id, season,
                                    "verified by re-read.")
             return _fill(account_id, platform, league_id, season,
                          cascade, target, now=now, how="added",
-                         drop_name=drop_name)
+                         drop_name=drop_name, transport=transport)
 
         # --- Waiver claim --------------------------------------------
         bid: Optional[int] = None
@@ -773,7 +830,8 @@ def check_cascade(account_id, platform, league_id, season, cascade_id, *,
         drop_name = _name_of(cascade) if cascade.get("claim_drop_id") \
             else None
         return _fill(account_id, platform, league_id, season, cascade,
-                     target, now=now, how="won", drop_name=drop_name)
+                     target, now=now, how="won", drop_name=drop_name,
+                     transport=transport)
     claim_id = cascade.get("claim_id")
     still_pending = any(
         (claim_id and tx["id"] == str(claim_id))

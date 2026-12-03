@@ -11,6 +11,12 @@ CHANGELOG = [
     {
         "date": "2026-12-03",
         "tag": "update",
+        "text": "Autopilot no longer shows a filled waiver pickup as an open hole: once the cascade fills a coverage gap, the plan refreshes right away and the league page shows the filled pickup only.",
+        "link": "/portfolio"
+    },
+    {
+        "date": "2026-12-03",
+        "tag": "update",
         "text": "Autopilot guardrails can now be applied to all your leagues at once: set them on one league's Autopilot page and copy them to every other usable league with one tap, no need to visit each league.",
         "link": "/portfolio"
     },
