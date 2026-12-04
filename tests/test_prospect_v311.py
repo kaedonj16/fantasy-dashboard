@@ -195,7 +195,10 @@ class TestEndToEnd:
         # season's 'UAC' label resolves to the FCS price for
         # QBs (see test_prospect_v320); the step-A delta this
         # test pins is recomputed below, not assumed.
-        assert new["prospect_score"] == pytest.approx(59.10,
+        # 3.21 re-pin: 59.10 -> 58.52 - the B2 peak-share
+        # dock binds on his thin file (2+ unpriced legs) in
+        # both arms; see the delta note below.
+        assert new["prospect_score"] == pytest.approx(58.52,
                                                       abs=0.05)
         monkeypatch.setattr(
             pm, "BLEND_CFG",
@@ -210,7 +213,12 @@ class TestEndToEnd:
         # 3.20 re-pin: the un-excluded arm moves with the
         # same FCS resolution (72.19 -> 59.49); the step-A
         # delta is now -0.39 (59.10 vs 59.49).
-        assert old["prospect_score"] == pytest.approx(59.49,
+        # 3.21 re-pin: the un-excluded arm docks too
+        # (59.49 -> 58.65); with the peak share docked in
+        # both arms, the step-A delta this test isolates
+        # compresses to -0.13 (58.52 vs 58.65), recomputed
+        # here, not assumed.
+        assert old["prospect_score"] == pytest.approx(58.65,
                                                       abs=0.05)
 
     def test_smith_fixture_moves_only_a_whisker(self):
@@ -223,20 +231,24 @@ class TestEndToEnd:
         # his best per-game season now anchors the blend - for
         # +0.31, landing the complete read on the in-season
         # read (94.66), which does not move.
+        # 3.21 re-pin: 94.66 -> 94.54 on both reads - the
+        # B2 peak-share dock (the fixture carries 2+ unpriced
+        # legs); the whisker is now the dock, not the ceiling
+        # changes this test originally isolated.
         complete = pm.score_prospect(copy.deepcopy(SMITH), None,
                                      skip_sagarin=True)
         assert complete["prospect_score"] == pytest.approx(
-            94.66, abs=0.1)
+            94.54, abs=0.1)
         nov = pm.score_prospect(copy.deepcopy(SMITH), None,
                                 skip_sagarin=True,
                                 _active_season_year=2026,
                                 _today=date(2026, 11, 24))
-        assert nov["prospect_score"] == pytest.approx(94.66, abs=0.1)
+        assert nov["prospect_score"] == pytest.approx(94.54, abs=0.1)
 
 
 class TestVersion:
     def test_model_version_is_311(self):
-        assert pm.MODEL_VERSION == "3.20"
+        assert pm.MODEL_VERSION == "3.21"
 
     def test_shipped_revision_cfgs(self):
         # The 3.11 revision (Kaedon's three calibration flags):

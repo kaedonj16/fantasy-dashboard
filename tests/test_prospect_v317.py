@@ -72,7 +72,7 @@ from data_building.rookie_pipeline.rookie_sources import (
 
 class TestVersion:
     def test_model_version_is_317(self):
-        assert pm.MODEL_VERSION == "3.20"
+        assert pm.MODEL_VERSION == "3.21"
 
 
 # ── fixtures ─────────────────────────────────────────────────────

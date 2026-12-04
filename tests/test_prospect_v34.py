@@ -195,7 +195,9 @@ class TestFloorRedistribution:
         # v3.11 round 6: -> 94.66 (step C1's rate key reprices
         # his production anchor +0.31; steps A/B do not touch
         # him - S14).
-        assert out["prospect_score"] == 94.66
+        # v3.21 re-pin: -> 94.54 (B2 peak-share dock; the
+        # fixture carries 2+ unpriced legs).
+        assert out["prospect_score"] == 94.54
 
     def test_inseason_suppresses_floor_and_redistributes(self):
         out = _score(SMITH, _dc("WR", 2), _active_season_year=2026)
@@ -223,7 +225,8 @@ class TestFloorRedistribution:
         # mode, 88.97 -> 93.41, worth more here because the shrunk
         # legs raise breakout's effective share of the blend).
         # v3.11: -> 90.76 (the 0.74 peak share on the same legs).
-        assert out["prospect_score"] == 90.76
+        # v3.21 re-pin: -> 90.52 (B2 peak-share dock).
+        assert out["prospect_score"] == 90.52
         # GP 7 confidence discount: round(20 * (1 - 7/12)) = 8.
         # v3.7: 62.0 -> 47.0. The 15-point drop is the removed
         # capital-presence confidence (+10 for a mock-backed pick,
@@ -283,8 +286,13 @@ class TestFloorRedistribution:
         # v3.14 re-pin: -> 84.60 complete / 82.97 in-season
         # under per-season discount keying (same step as
         # test_prospect_v37's Mestemaker pin).
-        assert complete["prospect_score"] == 84.60
-        assert inseason["prospect_score"] == 82.97
+        # v3.21 re-pin: -> 84.08 complete / 82.47 in-season
+        # (B2 dock against the QB peak share 0.30; the floor
+        # claim is unaffected - his athleticism stays
+        # unbound in both modes, and the confidences below
+        # do not move).
+        assert complete["prospect_score"] == 84.08
+        assert inseason["prospect_score"] == 82.47
         assert complete["confidence_score"] == 45.0
         assert inseason["confidence_score"] == 33.0  # GP 5: discount 12
 
@@ -379,8 +387,12 @@ class TestPanelReproduction:
         # prices from the receptions proxy at 83.33 and enters
         # the blend, and production rises 43.59 -> 45.58 on
         # the Phase 4 OR-gate / stretch path.
-        assert complete["prospect_score"] == 77.14
-        assert inseason["prospect_score"] == 75.46
+        # v3.21 re-pin: complete -> 77.26, in-season -> 75.28
+        # (B2 dock: lifts the complete read, whose mean sits
+        # above its peak set; taxes the in-season read,
+        # whose peak set prices above its mean).
+        assert complete["prospect_score"] == 77.26
+        assert inseason["prospect_score"] == 75.28
         # All of Green's seasons are role seasons (13+ receptions):
         # the durability role rule does not touch him.
         assert complete["durability_score"] == 69.44
@@ -405,8 +417,11 @@ class TestPanelReproduction:
         # round 6 (step A: utilization peak-residency removed,
         # same step as the toggle test) -> 84.60 in v3.14
         # (per-season discount keying, same step as the
-        # toggle test).
-        assert out["prospect_score"] == 84.60
+        # toggle test) -> 84.08 in v3.21 (B2 peak-share
+        # dock, same step as the toggle test; the
+        # durability repair itself still contributes
+        # nothing).
+        assert out["prospect_score"] == 84.08
         # v3.3 priced his 2-game, 41-attempt backup season as missed
         # time: durability 6.01. Excluded as a non-role season, his
         # durability is sane; QB durability weight is 0.00, so the

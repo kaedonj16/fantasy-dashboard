@@ -232,7 +232,7 @@ from typing import Any, Dict, List, Optional
 
 
 # Grading-model version. Bump on ANY change to scoring logic or weights.
-MODEL_VERSION = "3.20"
+MODEL_VERSION = "3.21"
 
 
 def active_season_year_for_run(today=None) -> Optional[int]:
@@ -4853,7 +4853,8 @@ def _peak_set(priced, force_override=None, pos=None):
     return top
 
 
-def _blend_grade(priced, pos=None, allow_peak=True, trim_block=()):
+def _blend_grade(priced, pos=None, allow_peak=True, trim_block=(),
+                 miss_n=0, miss_frac=0.0):
     """Blend the priced legs [(name, weight, value), ...] into the
     pre-adjustment grade. Weights renormalize over the legs present,
     which is exactly the post-redistribution total (~1.0).
@@ -4866,7 +4867,13 @@ def _blend_grade(priced, pos=None, allow_peak=True, trim_block=()):
     trim_block names legs that are ineligible for the trimmed-mean
     drop for THIS profile on top of BLEND_CFG's trim_exclude (see
     TRIM_MEASURED_CFG in score_prospect: measured performance legs
-    are not forgivable)."""
+    are not forgivable).
+
+    miss_n / miss_frac carry the caller's missing-leg census for
+    the v3.21 peak-share dock (see the census in score_prospect):
+    with 2+ unpriced legs, the peak share is docked by the
+    missing-weight fraction before the blend. Direct callers that
+    pass no census get the undocked blend, exactly as before."""
     if not priced:
         return 0.0
     total_w = sum(w for _, w, _ in priced)
@@ -4906,6 +4913,17 @@ def _blend_grade(priced, pos=None, allow_peak=True, trim_block=()):
             if _mean_w > 0 else 0.0)
     alpha = float((BLEND_CFG.get("peak_alpha_by_pos") or {}).get(
         pos, BLEND_CFG.get("peak_alpha", 0.0)) or 0.0)
+    if int(miss_n) >= 2:
+        # v3.21 (B2, Dixon labs 2026-12-03): a thin file does not
+        # earn full peak pricing. When 2+ priced legs are missing,
+        # the peak share is docked by the missing-weight fraction
+        # - the share of the file that is unmeasured - floored at
+        # zero. Gated on the live basis (all eight P/S cells
+        # positive, Poor identical at every position, no producer
+        # taxed >= 4); the frame-basis run is recorded in
+        # dixon_labs_2026-12-03.log, the live retest in
+        # b2_live_retest_2026-12-03.log.
+        alpha = max(0.0, alpha - float(miss_frac))
     if alpha <= 0.0 or not allow_peak:
         return mean
     # The peak set: top peak_k eligible legs by value, with
@@ -5992,9 +6010,45 @@ def score_prospect(
              if _n == "production" else _v)
             for (_n, _w, _v) in _priced]
 
+    # v3.21 (B2, Dixon labs 2026-12-03): census this profile's
+    # missing priced legs (positive base weight, no measured
+    # value; QB breakout excluded - it is unpriced by design at
+    # QB) and their combined base-weight fraction. _blend_grade
+    # docks the peak share by that fraction when 2+ legs are
+    # missing: the thinner the file, the less of the grade the
+    # peak term may carry. The census reads the raw leg values,
+    # so blend-stage treatments (the RB p40 fill, the anchored
+    # 52.0 performance prices) do not un-miss a leg that was
+    # never measured.
+    _miss_n = 0
+    _miss_frac = 0.0
+    for _ln, _lv in (
+            ("production", production_score),
+            ("utilization", utilization_score),
+            ("efficiency", efficiency_score),
+            ("breakout", breakout_score),
+            ("athleticism", athleticism_score),
+            ("competition", competition_score),
+            ("environment", environment_score),
+            ("durability", durability_score),
+            ("recruiting", recruiting_score)):
+        if pos == "QB" and _ln == "breakout":
+            continue
+        if pos_weights.get(_ln, 0.0) > 0 and _lv is None:
+            _miss_n += 1
+            _miss_frac += float(pos_weights[_ln])
+    if age is None and pos_weights.get("age", 0.0) > 0:
+        _miss_n += 1
+        _miss_frac += float(pos_weights["age"])
+    if pos == "QB" and experience_score is None \
+            and pos_weights.get("experience", 0.0) > 0:
+        _miss_n += 1
+        _miss_frac += float(pos_weights["experience"])
+
     prospect_score = _blend_grade(_priced, pos,
                                   allow_peak=not _anchor_perf,
-                                  trim_block=_trim_block)
+                                  trim_block=_trim_block,
+                                  miss_n=_miss_n, miss_frac=_miss_frac)
 
     # v3.2 R7: no late-round upside add-on. The final grade is the
     # weighted component sum plus the bounded translation adjustment only.
