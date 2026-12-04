@@ -52,6 +52,18 @@ PROSPECT_MODEL_ENV = "PROSPECT_MODEL"
 # run the pipeline.
 DEFAULT_PROSPECT_MODEL = "v3"
 
+# Rank basis stamped onto rookie_value_history rows (migration 072).
+# "final" means the row's overall_rank / position_rank were stamped
+# on the FINAL published prospect_score (post market blend), by the
+# restamp at the end of _score_prospects (or, under v4/v5, by the
+# scorer itself, which stamps on its final grade). Rows written
+# before the restamp carry NULL: their ranks describe the pre-blend
+# talent grade while their prospect_score is the blended grade, so
+# rank-delta lookups must never use them as baselines. If rank
+# semantics ever change again, change this literal in step with
+# rookie_api._RANK_BASIS (the two must match).
+RANK_BASIS_FINAL = "final"
+
 # Test/dev-only escape hatch: allow the committed fixture sample to
 # satisfy the v4 reference check. Production never sets this.
 _V4_ALLOW_FIXTURE_ENV = "PROSPECT_V4_ALLOW_FIXTURE"
@@ -144,6 +156,10 @@ def _adapt_v4_scores(
     for s in scores:
         p = by_id.get(s.get("player_id")) or {}
         pos = (s.get("position") or p.get("position") or "WR").upper()
+        # The v4/v5 scorers stamp ranks on their final grade and no
+        # post-scoring layer mutates prospect_score, so their ranks
+        # already carry the final basis (see RANK_BASIS_FINAL).
+        s["rank_basis"] = RANK_BASIS_FINAL
         if not s.get("draft_class_year"):
             s["draft_class_year"] = int(
                 p.get("draft_class_year") or draft_year or 0) or None
@@ -216,7 +232,7 @@ def _score_prospects(
             prospects, consensus_map or {}, reference=reference,
             active_season_year=active_season_year)
         return _adapt_v4_scores(prospects, scores, consensus_map, draft_year)
-    from .prospect_model import score_all_prospects
+    from .prospect_model import restamp_ranks, score_all_prospects
     scores = score_all_prospects(
         prospects, consensus_map,
         position_weights_override=position_weights_override,
@@ -259,6 +275,19 @@ def _score_prospects(
         print(f"[pipeline] Realized capital: {r['matched']} drafted, "
               f"{r['below_board']} below board, {r['blended']} blended "
               f"(enabled={r['enabled']})")
+    # Rank restamp (board rank/grade alignment): apply_market has
+    # overwritten prospect_score with the blended grade, so the ranks
+    # score_all_prospects stamped describe the TALENT grade while
+    # every surface (GRADE column, band dividers, position ranks)
+    # reads the blended one. Restamp on the final scores — grades do
+    # not change, ranks only. This must stay the LAST step of the
+    # scoring sequence: any future layer that mutates prospect_score
+    # (e.g. a realized-capital blend) belongs ABOVE this block, never
+    # below it. The basis stamp tells upsert_rankings these rows'
+    # history snapshots are final-grade ranks (see RANK_BASIS_FINAL).
+    restamp_ranks(scores, prospects)
+    for s in scores:
+        s["rank_basis"] = RANK_BASIS_FINAL
     return scores
 
 
@@ -1450,9 +1479,32 @@ def upsert_mock_consensus(consensus_map: Dict[str, Dict], draft_year: int, conn)
     return saved
 
 
+_HISTORY_RANK_BASIS_CACHE: Dict[str, bool] = {}
+
+
+def _history_rank_basis_supported(cur) -> bool:
+    """Whether rookie_value_history has the rank_basis column yet
+    (migration 072). Probed once per process, following the repo's
+    pre-migration fallback pattern (cf. migration 071): on a database
+    that has not reached 072 the history INSERT keeps its legacy
+    shape and the rows simply stay basis-less (NULL), which the
+    rank-delta lookup treats as unusable baselines — the safe side.
+    """
+    if "ok" not in _HISTORY_RANK_BASIS_CACHE:
+        try:
+            cur.execute(
+                """SELECT 1 FROM information_schema.columns
+                   WHERE table_name = 'rookie_value_history'
+                     AND column_name = 'rank_basis'""")
+            _HISTORY_RANK_BASIS_CACHE["ok"] = cur.fetchone() is not None
+        except Exception:
+            _HISTORY_RANK_BASIS_CACHE["ok"] = False
+    return _HISTORY_RANK_BASIS_CACHE["ok"]
+
+
 def upsert_rankings(scores: List[Dict], values: List[Dict], conn) -> int:
     """Merge score + value dicts and upsert into rookie_rankings.
-    
+
     Priority: model_values > calculated rookie values > fallback values
     """
     
@@ -1488,6 +1540,7 @@ def upsert_rankings(scores: List[Dict], values: List[Dict], conn) -> int:
         print(f"[upsert_rankings] Could not load model values: {e}")
     
     with conn.cursor() as cur:
+        history_basis = _history_rank_basis_supported(cur)
         for s in scores:
             pid = s["player_id"]
             # Debug: Check if scores have tier information
@@ -1650,30 +1703,60 @@ def upsert_rankings(scores: List[Dict], values: List[Dict], conn) -> int:
             )
             saved += 1
 
-            # Snapshot value history
+            # Snapshot value history. rank_basis (migration 072)
+            # records the basis the row's ranks were stamped on so
+            # rank-delta lookups never compare across the restamp's
+            # basis change; scores that never passed through
+            # _score_prospects carry no stamp and stay NULL.
             today = date.today()
-            cur.execute(
-                """
-                INSERT INTO rookie_value_history
-                    (player_id, draft_class_year, snapshot_date,
-                     overall_rank, position_rank,
-                     rookie_value, rookie_sf_value, prospect_score)
-                VALUES
-                    (%s, %s, %s, %s, %s, %s, %s, %s)
-                ON CONFLICT (player_id, snapshot_date) DO UPDATE SET
-                    overall_rank    = EXCLUDED.overall_rank,
-                    position_rank   = EXCLUDED.position_rank,
-                    rookie_value    = EXCLUDED.rookie_value,
-                    rookie_sf_value = EXCLUDED.rookie_sf_value,
-                    prospect_score  = EXCLUDED.prospect_score
-                """,
-                (
-                    pid, s["draft_class_year"], today,
-                    s.get("overall_rank"), s.get("position_rank"),
-                    v.get("rookie_value"), v.get("rookie_sf_value"),
-                    s.get("prospect_score"),
-                ),
-            )
+            if history_basis:
+                cur.execute(
+                    """
+                    INSERT INTO rookie_value_history
+                        (player_id, draft_class_year, snapshot_date,
+                         overall_rank, position_rank,
+                         rookie_value, rookie_sf_value, prospect_score,
+                         rank_basis)
+                    VALUES
+                        (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (player_id, snapshot_date) DO UPDATE SET
+                        overall_rank    = EXCLUDED.overall_rank,
+                        position_rank   = EXCLUDED.position_rank,
+                        rookie_value    = EXCLUDED.rookie_value,
+                        rookie_sf_value = EXCLUDED.rookie_sf_value,
+                        prospect_score  = EXCLUDED.prospect_score,
+                        rank_basis      = EXCLUDED.rank_basis
+                    """,
+                    (
+                        pid, s["draft_class_year"], today,
+                        s.get("overall_rank"), s.get("position_rank"),
+                        v.get("rookie_value"), v.get("rookie_sf_value"),
+                        s.get("prospect_score"), s.get("rank_basis"),
+                    ),
+                )
+            else:
+                cur.execute(
+                    """
+                    INSERT INTO rookie_value_history
+                        (player_id, draft_class_year, snapshot_date,
+                         overall_rank, position_rank,
+                         rookie_value, rookie_sf_value, prospect_score)
+                    VALUES
+                        (%s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (player_id, snapshot_date) DO UPDATE SET
+                        overall_rank    = EXCLUDED.overall_rank,
+                        position_rank   = EXCLUDED.position_rank,
+                        rookie_value    = EXCLUDED.rookie_value,
+                        rookie_sf_value = EXCLUDED.rookie_sf_value,
+                        prospect_score  = EXCLUDED.prospect_score
+                    """,
+                    (
+                        pid, s["draft_class_year"], today,
+                        s.get("overall_rank"), s.get("position_rank"),
+                        v.get("rookie_value"), v.get("rookie_sf_value"),
+                        s.get("prospect_score"),
+                    ),
+                )
     return saved
 
 
