@@ -1405,9 +1405,10 @@ print(f"[cron] Scoring: {{len(result.get('prospects', []))}} prospects")
 
     # ------------------------------------------------------------------ #
     # Step 6-boards: weekly draft big-board snapshots (Tuesdays)          #
-    # One request per public board (Stick to the Model, PFN industry     #
-    # consensus) -> prospect_board_snapshots. History for measuring when  #
-    # a pre-draft market read is worth blending in. Display/research only.#
+    # Public boards (Stick to the Model, PFN industry consensus, PFN's    #
+    # own board, DraftTek, NFL Draft Buzz) -> prospect_board_snapshots.   #
+    # History for measuring when a pre-draft market read is worth         #
+    # blending in. Display/research only.                                 #
     # PROSPECT_BOARDS_FORCE=1 runs it on any day.                         #
     # ------------------------------------------------------------------ #
     _boards_force = (os.environ.get("PROSPECT_BOARDS_FORCE") or "0").strip().lower() in (
