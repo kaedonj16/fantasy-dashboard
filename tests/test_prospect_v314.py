@@ -109,7 +109,7 @@ def _prospect(name, pos, school, seasons):
 
 class TestVersion:
     def test_model_version_is_314(self):
-        assert pm.MODEL_VERSION == "3.22"
+        assert pm.MODEL_VERSION == "3.23"
 
     def test_f1e_cfg_arms_te_only(self):
         assert pm.PROD_EVIDENCE_CFG[
@@ -512,15 +512,18 @@ class TestFrameAcceptance:
                 sc["prospect_score"]
 
     def test_anchors_byte_identical_to_313(self):
-        # 3.21 re-pin: Bowers 96.68 -> 96.42 and Burrow
-        # 97.51 -> 97.18 - the B2 peak-share dock binds on
-        # both files (2+ unpriced legs on the frame basis);
+        # 3.23 composed re-pin (2026-12-03, rebase onto
+        # 3.21): Bowers 96.68 -> 96.42 (the 3.21 B2 dock
+        # only; TE is untouched by QB-EFF-RUSH) and Burrow
+        # 97.51 -> 91.65 - both mechanisms bind on his file
+        # (B2-only 97.18; QB-EFF-RUSH-only 91.87; the
+        # composed value is rescored here, not assumed);
         # the other three anchors' files stay byte-identical.
         for k, want in [("Brock Bowers|2024", 96.42),
                         ("Kyle Pitts|2021", 95.90),
                         ("Christian McCaffrey|2017", 96.39),
                         ("Ja'Marr Chase|2021", 98.27),
-                        ("Joe Burrow|2020", 97.18)]:
+                        ("Joe Burrow|2020", 91.65)]:
             assert self.grades[k] == pytest.approx(want, abs=0.01), k
 
     def test_controls_and_mac_prices(self):

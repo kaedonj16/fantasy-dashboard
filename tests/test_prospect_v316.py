@@ -51,7 +51,7 @@ from data_building.rookie_pipeline import prospect_model as pm
 
 class TestVersion:
     def test_model_version_is_316(self):
-        assert pm.MODEL_VERSION == "3.22"
+        assert pm.MODEL_VERSION == "3.23"
 
 
 class TestFunnelGate:
@@ -211,9 +211,12 @@ class TestFrameAcceptance:
         return self.scores[key]["prospect_score"]
 
     def test_anchors_byte_identical(self):
-        # 3.21 re-pin: Bowers 96.68 -> 96.42, Burrow
-        # 97.51 -> 97.18 (B2 peak-share dock); the other
-        # eight anchors are byte-identical.
+        # 3.23 composed re-pin (2026-12-03, rebase onto
+        # 3.21): Bowers 96.68 -> 96.42 (the 3.21 B2 dock
+        # only) and Burrow 97.51 -> 91.65 (B2-only 97.18;
+        # QB-EFF-RUSH-only 91.87; both mechanisms bind -
+        # see test_prospect_v314); the other eight anchors
+        # are byte-identical.
         for k, want in [("Brock Bowers|2024", 96.42),
                         ("Kyle Pitts|2021", 95.90),
                         ("Harold Fannin Jr.|2025", 81.63),
@@ -223,7 +226,7 @@ class TestFrameAcceptance:
                         ("Brevin Jordan|2021", 91.47),
                         ("Christian McCaffrey|2017", 96.39),
                         ("Ja'Marr Chase|2021", 98.27),
-                        ("Joe Burrow|2020", 97.18)]:
+                        ("Joe Burrow|2020", 91.65)]:
             assert self._grade(k) == pytest.approx(want, abs=0.01), k
 
     def test_corroborated_te_cohort_unmoved(self):

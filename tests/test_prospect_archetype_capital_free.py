@@ -329,4 +329,4 @@ class TestArchetypeNeverFeedsGrade:
         # carries 2+ unpriced legs).
         r = _score(SMITH, None)
         assert r["prospect_score"] == 94.54
-        assert pm.MODEL_VERSION == "3.22"
+        assert pm.MODEL_VERSION == "3.23"
