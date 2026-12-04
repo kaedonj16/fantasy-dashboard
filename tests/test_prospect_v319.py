@@ -77,7 +77,7 @@ DOSE = 0.06
 
 class TestVersion:
     def test_model_version_is_319(self):
-        assert pm.MODEL_VERSION == "3.24"
+        assert pm.MODEL_VERSION == "3.25"
 
 
 class TestPedigreeDose:

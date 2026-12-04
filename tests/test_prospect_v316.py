@@ -51,7 +51,7 @@ from data_building.rookie_pipeline import prospect_model as pm
 
 class TestVersion:
     def test_model_version_is_316(self):
-        assert pm.MODEL_VERSION == "3.24"
+        assert pm.MODEL_VERSION == "3.25"
 
 
 class TestFunnelGate:
@@ -216,7 +216,9 @@ class TestFrameAcceptance:
         # only) and Burrow 97.51 -> 91.65 (B2-only 97.18;
         # QB-EFF-RUSH-only 91.87; both mechanisms bind -
         # see test_prospect_v314); the other eight anchors
-        # are byte-identical.
+        # are byte-identical. 3.25 re-pin: McCaffrey
+        # 96.39 -> 96.45 (the RB utilization re-anchor
+        # only; see v314).
         for k, want in [("Brock Bowers|2024", 96.42),
                         ("Kyle Pitts|2021", 95.90),
                         ("Harold Fannin Jr.|2025", 81.63),
@@ -224,7 +226,7 @@ class TestFrameAcceptance:
                         ("Trey McBride|2022", 77.93),
                         ("Sam LaPorta|2023", 76.30),
                         ("Brevin Jordan|2021", 91.47),
-                        ("Christian McCaffrey|2017", 96.39),
+                        ("Christian McCaffrey|2017", 96.45),
                         ("Ja'Marr Chase|2021", 98.27),
                         ("Joe Burrow|2020", 91.65)]:
             assert self._grade(k) == pytest.approx(want, abs=0.01), k

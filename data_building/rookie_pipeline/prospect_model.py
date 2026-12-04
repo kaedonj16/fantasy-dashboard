@@ -355,7 +355,7 @@ from typing import Any, Dict, List, Optional
 
 
 # Grading-model version. Bump on ANY change to scoring logic or weights.
-MODEL_VERSION = "3.24"
+MODEL_VERSION = "3.25"
 
 
 def active_season_year_for_run(today=None) -> Optional[int]:
@@ -2983,6 +2983,34 @@ BREAKOUT_CFG = {"arrival": True,
 def calc_breakout_score(seasons: List[Dict], age: Optional[float], position: str,
                         _inseason_year: Optional[int] = None,
                         _draft_year: Optional[int] = None) -> Optional[float]:
+    """Breakout leg, with the v3.25 age-missing renormalization.
+
+    The leg's adjusted-breakout-age term carries 20% of the leg's
+    weight. When the player's age is unknown that term prices at a
+    literal 0.0 inside _calc_breakout_score_base and the elite
+    underclassman floor cannot fire - while the v3.21 missing-leg
+    census ALSO docks the same profile's peak share for the same
+    hole (the missing age counts toward miss_n). One data hole,
+    two punishments. v3.25 renormalizes the term out for
+    age-missing players: the finished leg is divided by 0.8 (the
+    share of the leg that was actually measured) and capped at
+    100 - the exact form the stack-hardening lab priced as a
+    diagnostic arm (356 players move; every gate cell within
+    +/-0.0002, i.e. gate-neutral). Players WITH an age are
+    byte-identical: the wrapper returns the base value untouched.
+    Lab: prospect-runs/rb_stack_hardening_2026-12-04.log (item 2).
+    """
+    result = _calc_breakout_score_base(
+        seasons, age, position,
+        _inseason_year=_inseason_year, _draft_year=_draft_year)
+    if age is None and result is not None:
+        return min(100.0, result / 0.8)
+    return result
+
+
+def _calc_breakout_score_base(seasons: List[Dict], age: Optional[float], position: str,
+                        _inseason_year: Optional[int] = None,
+                        _draft_year: Optional[int] = None) -> Optional[float]:
     """
     Rewards early-career dominance and upward trajectory.
 
@@ -3628,13 +3656,28 @@ def _utilization_of_season(season: Dict, position: str) -> Optional[float]:
         _tgt_present = rec_tgts > 0
         rec_pg   = (rec_tgts / gp) if _tgt_present else (_safe(ls.get("receptions")) / gp)
         # Combines rush volume + receiving involvement
-        # Elite: 20+ carries + 4+ targets; average: 12 carries + 2 targets
-        rush_util = _scale(carries, 8.0, 22.0)
+        # v3.25 (RB stack, utilization re-anchor): the pre-3.25 scales
+        # were anchored to a bellcow standard - the rush floor (8.0
+        # carries/g) sat at the recorded population's 25th percentile,
+        # so a quarter of all RB seasons earned 0 on the rush component
+        # and a 70 required ~20 carries/g, while the same grade buys
+        # ~2x the realized production at RB in the middle of the board
+        # (mid-band TOT>=300: RB 18% vs WR 8%). The anchors are now the
+        # recorded GP>=10 population's own quantiles, frozen as
+        # constants like the other pools: rush p5/p95, receiving
+        # p10/p90 - the one combination robust in BOTH holdout
+        # directions (fit 2016-2020 / gate 2021-2025 and reverse); the
+        # first-pass p10/p90-everywhere set failed the early-classes
+        # half narrowly. The targets scale moves by the same delta
+        # relation as the receptions proxy. RB only: the TE re-anchor
+        # failed its gate and the WR leg is unpriced on history.
+        # Lab: prospect-runs/rb_stack_hardening_2026-12-04.log.
+        rush_util = _scale(carries, 2.385, 21.5)
         # v3.3 V-C: when targets are missing, receptions per game is read on
-        # a receptions scale (0.5 to 3.5), not the targets scale (1.0 to
-        # 5.0): 1.6 receptions/g is not 1.6 targets/g, and the old read
-        # under-credited every back graded without target data.
-        recv_util = _scale(rec_pg,  1.0,  5.0) if _tgt_present else _scale(rec_pg, 0.5, 3.5)
+        # a receptions scale, not the targets scale: 1.6 receptions/g is not
+        # 1.6 targets/g, and the old read under-credited every back graded
+        # without target data. (Scales re-anchored at v3.25, above.)
+        recv_util = _scale(rec_pg,  0.885,  4.417) if _tgt_present else _scale(rec_pg, 0.385, 2.917)
         # Dynasty: pass-catching usage is more stable and more valued than rush volume
         return _clip(rush_util * 0.55 + recv_util * 0.45)
 
@@ -5634,6 +5677,7 @@ def score_prospect(
     position_weights_override: Optional[Dict[str, Dict[str, float]]] = None,
     _active_season_year: Optional[int] = None,
     _today=None,
+    _rb_split_room_relief: bool = False,
 ) -> Dict[str, Any]:
     """
     Run all component scorers and produce a final prospect_score.
@@ -6186,6 +6230,58 @@ def score_prospect(
             (_n, _w, min(_v, _unpriced_cap)
              if _n == "production" else _v)
             for (_n, _w, _v) in _priced]
+
+    # v3.25 (RB stack, Arms A + B): two blend-stage treatments on
+    # the finished priced list. Like the RB-2b and v3.13 transforms
+    # above, they reprice the BLEND only - the payload legs, the
+    # missing-leg census below and the trim geometry all read the
+    # measured values, untouched.
+    #
+    # Arm B (athleticism lone-outlier exclusion): when an RB's
+    # production is strong (>= 70) but his athleticism print is a
+    # lone outlier (<= 40, and >= 25 points below the second-lowest
+    # of his other core legs), the athleticism entry leaves the
+    # priced list. The cohort evidence: backs with production >= 70
+    # and athleticism <= 40 OUTPRODUCED their production-matched
+    # controls historically (median TOT 310.5 vs 267.4) - the print
+    # was noise on productive files. The production floor is the
+    # binding discipline (every prod-65 configuration failed the
+    # holdout). RB only: the same exclusion is dead at WR (cohort
+    # underproduces), vacuous at TE and anti-evidence at QB.
+    if pos == "RB" and production_score is not None \
+            and athleticism_score is not None \
+            and production_score >= 70.0 and athleticism_score <= 40.0:
+        _core_others = sorted(
+            _v for _v in (production_score, utilization_score,
+                          efficiency_score, age_score, breakout_score,
+                          competition_score, recruiting_score)
+            if _v is not None)
+        if len(_core_others) >= 2 \
+                and _core_others[1] - athleticism_score >= 25.0:
+            _priced = [_t for _t in _priced if _t[0] != "athleticism"]
+    #
+    # Arm A (split-room production relief): priced production moves
+    # 50% toward priced efficiency. The trigger is a POOL property
+    # (a teammate with more carries in the player's latest season
+    # whose own talent grade is >= 90, the player's within-pool
+    # carry share <= 0.45, and a payload efficiency-production gap
+    # >= 25), so it is censused by score_all_prospects, which
+    # re-scores the handful of qualifiers with this flag set. The
+    # blend form - moving one capped priced value - is the shipped
+    # form: the share-adjusted recompute fabricated a season and
+    # paid the invented carries three times (production,
+    # utilization, breakout) for no gate advantage. Fires are rare
+    # by design (2 in a decade historically: Roschon Johnson behind
+    # Bijan Robinson, Kene Nwangwu behind Breece Hall).
+    # Lab: prospect-runs/rb_stack_hardening_2026-12-04.log.
+    if _rb_split_room_relief and pos == "RB":
+        _priced_vals = {_n: _v for _n, _, _v in _priced}
+        if "production" in _priced_vals and "efficiency" in _priced_vals:
+            _relieved = _priced_vals["production"] + 0.5 * (
+                _priced_vals["efficiency"] - _priced_vals["production"])
+            _priced = [
+                (_n, _w, _relieved if _n == "production" else _v)
+                for (_n, _w, _v) in _priced]
 
     # v3.21 (B2, Dixon labs 2026-12-03): census this profile's
     # missing priced legs (positive base weight, no measured
@@ -7169,6 +7265,79 @@ def restamp_ranks(
     return scores
 
 
+def _rb_split_room_relief_triggers(
+    prospects: List[Dict[str, Any]],
+    scores: List[Dict[str, Any]],
+) -> set:
+    """v3.25 Arm A trigger census (see the blend-stage treatment in
+    score_prospect). Returns the player_ids whose priced production
+    earns the split-room relief:
+
+    - RB (at the position the model grades him - the college
+      position governs, exactly as score_prospect resolves it);
+    - payload efficiency - production >= 25 (a clear rate-vs-volume
+      divergence on the measured legs);
+    - in his latest season (by year, among seasons carrying a team),
+      his share of the scored pool's carries for that team-season
+      is <= 0.45;
+    - the pool's top other back in that team-season took MORE
+      carries than he did, and that back's own talent grade from
+      this same scoring pass is >= 90 (an elite suppressor - the
+      condition under which the divergence generalizes; the general
+      committee form failed its gate).
+
+    The census reads the FIRST pass's grades, so a player's relief
+    never depends on his own relieved grade. QB carries never enter
+    the carry table: only graded RBs populate it, so a QB's rushing
+    volume cannot masquerade as a backfield split.
+    """
+    _by_id = {s["player_id"]: s for s in scores}
+    _carry: Dict[Any, Dict[str, float]] = {}
+    _graded_pos: Dict[str, str] = {}
+    for _p in prospects:
+        _pos = (_college_position_for(_p)
+                or (_p.get("position") or "")).upper()
+        _graded_pos[_p["player_id"]] = _pos
+        if _pos != "RB":
+            continue
+        for _s in _p.get("seasons") or []:
+            _team = (_s.get("team") or "").strip()
+            if _team and _s.get("season") is not None:
+                _carry.setdefault(
+                    (_team, int(_s["season"])), {}
+                )[_p["player_id"]] = float(_s.get("rush_attempts") or 0)
+
+    _out = set()
+    for _p in prospects:
+        _pid = _p["player_id"]
+        if _graded_pos.get(_pid) != "RB":
+            continue
+        _sc = _by_id.get(_pid) or {}
+        _prod, _eff = _sc.get("production_score"), _sc.get("efficiency_score")
+        if _prod is None or _eff is None or _eff - _prod < 25:
+            continue
+        _seasons = [_s for _s in (_p.get("seasons") or []) if _s.get("team")]
+        if not _seasons:
+            continue
+        _ls = max(_seasons, key=lambda s: int(s["season"]))
+        _team = (_ls.get("team") or "").strip()
+        _mates = _carry.get((_team, int(_ls["season"])), {})
+        _my_att = float(_ls.get("rush_attempts") or 0)
+        _tot = sum(_mates.values())
+        if _tot <= 0 or _my_att / _tot > 0.45:
+            continue
+        _mate_pid, _mate_att = None, 0.0
+        for _mpid, _att in _mates.items():
+            if _mpid != _pid and _att > _mate_att:
+                _mate_pid, _mate_att = _mpid, _att
+        if _mate_pid is None or _mate_att <= _my_att:
+            continue
+        _mg = (_by_id.get(_mate_pid) or {}).get("prospect_score")
+        if _mg is not None and _mg >= 90:
+            _out.add(_pid)
+    return _out
+
+
 def score_all_prospects(
     prospects: List[Dict[str, Any]],
     consensus_map: Optional[Dict[str, Dict]] = None,
@@ -7211,6 +7380,27 @@ def score_all_prospects(
                 _today=_today,
             )
         )
+
+    # v3.25 Arm A post-pass: the split-room relief trigger is a
+    # pool property (it reads a teammate's grade from this pass),
+    # so qualifiers are re-scored with the blend-stage treatment
+    # switched on. Deterministic and rare (2 historical fires in a
+    # decade); every other row keeps its first-pass dict untouched.
+    _relief = _rb_split_room_relief_triggers(prospects, scores)
+    if _relief:
+        _prospects_by_id = {p["player_id"]: p for p in prospects}
+        for _i, _s in enumerate(scores):
+            if _s["player_id"] in _relief:
+                _p = _prospects_by_id[_s["player_id"]]
+                scores[_i] = score_prospect(
+                    _p,
+                    consensus_map.get(_p["player_id"]),
+                    skip_sagarin=skip_sagarin,
+                    position_weights_override=position_weights_override,
+                    _active_season_year=active_season_year,
+                    _today=_today,
+                    _rb_split_room_relief=True,
+                )
 
     # Sort overall and stamp ranks (shared with the pipeline's
     # post-blend restamp: one implementation, one tie semantics).

@@ -2363,17 +2363,30 @@ def fetch_cfbd_recruiting(draft_year: int) -> List[Dict[str, Any]]:
     A draft class is fed by recruiting classes ~3-5 years earlier, so we pull
     all three and match prospects to their best (highest-rated) entry.
 
+    v3.25: the window is draft-7..draft-3, not draft-5..draft-3.
+    COVID-era seniors signed 6-7 years before their draft and the
+    old window structurally excluded them (33 of the 2026 class's
+    verified matches live in draft-7/draft-6). The matcher
+    (recruiting_matcher.py) keeps the strict pool at draft-5..-3
+    and uses the wider years only with school corroboration.
+
     Returns a list of:
         {name, name_lower, position, stars, rating, ranking,
-         committed_school, recruit_year}
+         committed_school, committed_to, cfbd_id, recruit_year}
+    (committed_to is the RAW commitment, None when CFBD carries
+    none - the matcher corroborates against it, never against the
+    merged committed_school fallback.)
     Returns [] silently if CFBD_API_KEY is not set or the fetch fails.
     Fail-soft: missing recruiting data must never break the pipeline.
+    (The pipeline's attach layer is where a zero-row attach for a
+    populated class is loud - see pipeline.attach_recruiting_for_class.)
     """
     if not CFBD_KEY:
         print("[cfbd_recruit] No CFBD_API_KEY - skipping recruiting fetch")
         return []
 
-    recruit_years = [draft_year - 5, draft_year - 4, draft_year - 3]
+    recruit_years = [draft_year - 7, draft_year - 6, draft_year - 5,
+                     draft_year - 4, draft_year - 3]
     recruits: List[Dict[str, Any]] = []
 
     for yr in recruit_years:
@@ -2397,6 +2410,8 @@ def fetch_cfbd_recruiting(draft_year: int) -> List[Dict[str, Any]]:
                     "rating":           row.get("rating"),      # 247 Composite, ~0.70-1.00
                     "ranking":          row.get("ranking"),     # national rank
                     "committed_school": row.get("committedTo") or row.get("school"),
+                    "committed_to":     row.get("committedTo"),
+                    "cfbd_id":          str(row.get("id") or ""),
                     "recruit_year":     yr,
                 })
                 count += 1

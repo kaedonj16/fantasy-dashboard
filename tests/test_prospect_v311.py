@@ -253,7 +253,7 @@ class TestEndToEnd:
 
 class TestVersion:
     def test_model_version_is_311(self):
-        assert pm.MODEL_VERSION == "3.24"
+        assert pm.MODEL_VERSION == "3.25"
 
     def test_shipped_revision_cfgs(self):
         # The 3.11 revision (Kaedon's three calibration flags):
@@ -583,7 +583,12 @@ class TestTrimForgivesAbsenceNotWeakness:
                           enabled=False)
         assert on["utilization_score"] == pytest.approx(
             off["utilization_score"], abs=0.01)
-        assert on["utilization_score"] < 60.0
+        # 3.25 re-pin: the bound was < 60.0 on the pre-3.25
+        # bellcow anchors; the RB utilization re-anchor reads
+        # the same measured split file at 65.61 - still a mid,
+        # non-featured workload read, and still identical with
+        # the trim block on or off (the point of this test).
+        assert on["utilization_score"] < 70.0
         assert on["prospect_score"] == pytest.approx(
             off["prospect_score"], abs=0.01)
 

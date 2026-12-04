@@ -732,37 +732,28 @@ def upsert_prospect_recruiting(
     recruits: List[Dict[str, Any]], prospects: List[Dict], conn, draft_year: int
 ) -> int:
     """
-    Match 247 Composite recruits to prospects by normalized name and save the
-    best (highest-rated) entry per prospect to rookie_prospect_recruiting.
+    Match 247 Composite recruits to prospects with the verified
+    matcher (recruiting_matcher.py - the December standard) and save
+    the matched entry per prospect to rookie_prospect_recruiting.
 
-    Position rank is computed within (recruit_year, position) cohorts by
-    composite rating. Unmatched prospects are simply skipped - missing
-    recruiting data is neutral in the model, never punitive.
+    Through 3.24 this was a bare exact-name join: no school check
+    (namesake exposure) and no name-form handling (it missed
+    Nicholas Singleton, recruited as "Nick Singleton", entirely).
+    The matcher verifies identity - exact name key plus school /
+    season-team corroboration, alias and punctuation-squash keys -
+    and leaves the genuinely dark (JUCO routes, unrated players)
+    unmatched: missing recruiting data is neutral in the model,
+    never punitive, and never guessed.
     """
-    from .ingestion import normalize_name
+    from .recruiting_matcher import RecruitingMatcher, national_rank
 
+    matcher = RecruitingMatcher(recruits, draft_year)
     saved = 0
-    # Group recruits by (recruit_year, position) for position-rank computation
-    by_cohort: Dict[tuple, List[Dict]] = {}
-    for r in recruits:
-        by_cohort.setdefault((r.get("recruit_year"), r.get("position")), []).append(r)
-    for cohort in by_cohort.values():
-        cohort.sort(key=lambda r: (r.get("rating") is None, -(r.get("rating") or 0)))
-        for i, r in enumerate(cohort, start=1):
-            r["_position_rank"] = i
-
-    by_name: Dict[str, List[Dict]] = {}
-    for r in recruits:
-        by_name.setdefault(r.get("name_lower", ""), []).append(r)
-
     with conn.cursor() as cur:
         for prospect in prospects:
-            key = normalize_name(prospect.get("name", ""))
-            matches = by_name.get(key, [])
-            if not matches:
+            best, _how = matcher.match(prospect)
+            if best is None:
                 continue
-            # Best entry wins (transfers / reclassifications can double-list)
-            best = max(matches, key=lambda r: (r.get("rating") is not None, r.get("rating") or 0))
             try:
                 cur.execute("SAVEPOINT save_recruit")
                 cur.execute(
@@ -789,10 +780,11 @@ def upsert_prospect_recruiting(
                         "draft_class_year": draft_year,
                         "stars": best.get("stars"),
                         "composite_rating": best.get("rating"),
-                        "national_rank": best.get("ranking"),
+                        "national_rank": national_rank(best),
                         "position_rank": best.get("_position_rank"),
                         "recruit_class_year": best.get("recruit_year"),
-                        "committed_school": best.get("committed_school"),
+                        "committed_school": best.get("committed_school")
+                        or best.get("committed_to"),
                     },
                 )
                 cur.execute("RELEASE SAVEPOINT save_recruit")
@@ -801,6 +793,97 @@ def upsert_prospect_recruiting(
                 cur.execute("ROLLBACK TO SAVEPOINT save_recruit")
                 print(f"[pipeline] Failed to save recruiting data for {prospect.get('name')}: {exc}")
     return saved
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Recruiting coverage (model 3.25, the systemic half of the R fix)
+#
+# Why this exists: through 3.24 the recruiting attach (Stage 2b)
+# only ever ran inside a staged run for the ACTIVE class, and it
+# skipped whenever any row already existed for the class. The 2026
+# class was built in April 2026, before the current Stage 2b form
+# existed; after the September rollover no run ever targeted it
+# again, and nothing anywhere verified that a class actually HAS
+# recruiting rows - so all 189 of its prospects were graded with
+# the recruiting leg dark and nobody was told. The functions below
+# make the attach runnable for any class, check coverage for every
+# class that has rankings, and make a zero-row attach for a
+# populated class raise instead of failing soft.
+# ─────────────────────────────────────────────────────────────────────────────
+
+RECRUITING_COVERAGE_FLOOR = 0.5
+
+
+def attach_recruiting_for_class(
+    draft_year: int, prospects: List[Dict], conn
+) -> int:
+    """Fetch (widened draft-7..-3 window) and attach recruiting for
+    ONE class - any class, not just the active one. Returns the
+    rows saved.
+
+    Raises RuntimeError when the class has prospects but the attach
+    saves zero rows: a silent zero-row attach is exactly how the
+    2026 class went dark, so it is loud now."""
+    from .ingestion import fetch_cfbd_recruiting
+
+    recruits = fetch_cfbd_recruiting(draft_year)
+    saved = upsert_prospect_recruiting(recruits, prospects, conn, draft_year)
+    if prospects and saved == 0:
+        raise RuntimeError(
+            f"[pipeline] Recruiting attach for class {draft_year} saved "
+            f"0 rows for {len(prospects)} prospects "
+            f"({len(recruits)} recruits fetched) - refusing to let the "
+            f"class grade with the recruiting leg silently dark")
+    print(f"[pipeline] Recruiting attach for class {draft_year}: "
+          f"saved {saved} rows for {len(prospects)} prospects")
+    return saved
+
+
+def recruiting_coverage(draft_year: int, conn) -> tuple:
+    """(covered, total) for a class: rookie_prospect_recruiting
+    rows over rookie_prospects rows."""
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT COUNT(*) AS count FROM rookie_prospects "
+            "WHERE draft_class_year = %s",
+            (draft_year,),
+        )
+        total = cur.fetchone()["count"]
+        cur.execute(
+            "SELECT COUNT(*) AS count FROM rookie_prospect_recruiting "
+            "WHERE draft_class_year = %s",
+            (draft_year,),
+        )
+        covered = cur.fetchone()["count"]
+    return covered, total
+
+
+def ensure_recruiting_coverage(conn) -> Dict[int, int]:
+    """Coverage sweep: every class WITH rankings but recruiting
+    coverage below RECRUITING_COVERAGE_FLOOR gets the attach run
+    for it - prospects loaded from the DB, so season-team
+    corroboration has its full evidence - however old the class
+    is. Returns {draft_year: rows_saved} for the classes topped
+    up. A zero-row attach raises (see attach_recruiting_for_class);
+    the sweep does not swallow it."""
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT DISTINCT draft_class_year FROM rookie_rankings "
+            "ORDER BY draft_class_year")
+        years = [row["draft_class_year"] for row in cur.fetchall()]
+    topped_up: Dict[int, int] = {}
+    for year in years:
+        covered, total = recruiting_coverage(year, conn)
+        if not total:
+            continue
+        if covered / total >= RECRUITING_COVERAGE_FLOOR:
+            continue
+        print(f"[pipeline] Recruiting coverage for class {year}: "
+              f"{covered}/{total} below the "
+              f"{RECRUITING_COVERAGE_FLOOR:.0%} floor - running attach")
+        prospects = load_prospects_from_db(year, conn)
+        topped_up[year] = attach_recruiting_for_class(year, prospects, conn)
+    return topped_up
 
 
 def upsert_prospect_wepa(
@@ -2636,35 +2719,37 @@ def run_rookie_pipeline_staged(
     # ──────────────────────────────────────────────────────────────────────────
     print("[pipeline] ====== STAGE 2b: Recruiting Pedigree + WEPA + Team Context ======")
 
-    # Skip when this class already has recruiting rows - composite ratings are
-    # immutable once a class is signed, so there is no value in re-fetching.
+    # v3.25: the skip is coverage-based, not any-row-based. The old
+    # guard skipped whenever ANY recruiting row existed for the
+    # class, so a partial attach was never topped up - and it only
+    # ever ran for the active class, so the 2026 class (built
+    # before this stage's current form existed, never re-targeted
+    # after the September rollover) sat at zero rows while every
+    # other stage ran. Below the coverage floor the attach runs,
+    # and a zero-row attach for a populated class raises inside
+    # attach_recruiting_for_class instead of failing soft.
     with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT COUNT(*) AS count FROM rookie_prospect_recruiting "
-                "WHERE draft_class_year = %s",
-                (draft_year,),
-            )
-            existing_recruiting = cur.fetchone()["count"]
+        _rec_covered, _rec_total = recruiting_coverage(draft_year, conn)
+    _rec_coverage = (_rec_covered / _rec_total) if _rec_total else 1.0
 
-    if existing_recruiting > 0:
-        print(f"[pipeline] STAGE 2b SKIPPED: {existing_recruiting} recruiting records already in DB for {draft_year}")
+    if _rec_covered > 0 and _rec_coverage >= RECRUITING_COVERAGE_FLOOR:
+        print(f"[pipeline] STAGE 2b SKIPPED: recruiting coverage "
+              f"{_rec_covered}/{_rec_total} for {draft_year} is at or "
+              f"above the {RECRUITING_COVERAGE_FLOOR:.0%} floor")
         n_recruiting = n_wepa = n_tctx = 0
     else:
         from .ingestion import (
-            fetch_cfbd_recruiting,
             fetch_cfbd_wepa,
             fetch_cfbd_team_context,
         )
-        recruits = fetch_cfbd_recruiting(draft_year)
-        print(f"[pipeline] Fetched {len(recruits)} recruiting records")
         wepa_data = fetch_cfbd_wepa(draft_year)
         print(f"[pipeline] Fetched WEPA data for {len(wepa_data)} players")
         team_context = fetch_cfbd_team_context(draft_year)
         print(f"[pipeline] Fetched team context for {len(team_context)} school-seasons")
 
         with get_conn() as conn:
-            n_recruiting = upsert_prospect_recruiting(recruits, sr_prospects, conn, draft_year)
+            n_recruiting = attach_recruiting_for_class(
+                draft_year, sr_prospects, conn)
             n_wepa = upsert_prospect_wepa(wepa_data, sr_prospects, conn)
             n_tctx = upsert_team_context(team_context, conn)
 
@@ -2846,6 +2931,19 @@ def run_rookie_pipeline_staged(
         )
 
     print(f"[pipeline] STAGE 6 COMPLETE: Saved {n_rankings} rankings to rookie_rankings")
+
+    # v3.25 recruiting coverage sweep: this run graded ONE class,
+    # but the attach defect was never about the active class - it
+    # was that no path re-checked the classes nobody targets
+    # anymore. Every class with rankings but recruiting coverage
+    # below the floor gets its attach here, so a just-drafted class
+    # cannot fall off the schedule at the rollover again. A
+    # zero-row attach raises out of the sweep (loud, by design).
+    with get_conn() as conn:
+        _topped_up = ensure_recruiting_coverage(conn)
+    if _topped_up:
+        print(f"[pipeline] Recruiting coverage sweep topped up: "
+              f"{_topped_up}")
 
     # ──────────────────────────────────────────────────────────────────────────
     print("[pipeline] ====== PIPELINE COMPLETE ======")

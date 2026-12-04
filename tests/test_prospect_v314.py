@@ -109,7 +109,7 @@ def _prospect(name, pos, school, seasons):
 
 class TestVersion:
     def test_model_version_is_314(self):
-        assert pm.MODEL_VERSION == "3.24"
+        assert pm.MODEL_VERSION == "3.25"
 
     def test_f1e_cfg_arms_te_only(self):
         assert pm.PROD_EVIDENCE_CFG[
@@ -519,9 +519,13 @@ class TestFrameAcceptance:
         # (B2-only 97.18; QB-EFF-RUSH-only 91.87; the
         # composed value is rescored here, not assumed);
         # the other three anchors' files stay byte-identical.
+        # 3.25 re-pin: McCaffrey 96.39 -> 96.45 - the RB
+        # utilization re-anchor (U) only; reverting the U
+        # anchors restores 96.39 exactly (attribution
+        # rescored 2026-12-04).
         for k, want in [("Brock Bowers|2024", 96.42),
                         ("Kyle Pitts|2021", 95.90),
-                        ("Christian McCaffrey|2017", 96.39),
+                        ("Christian McCaffrey|2017", 96.45),
                         ("Ja'Marr Chase|2021", 98.27),
                         ("Joe Burrow|2020", 91.65)]:
             assert self.grades[k] == pytest.approx(want, abs=0.01), k
@@ -529,8 +533,10 @@ class TestFrameAcceptance:
     def test_controls_and_mac_prices(self):
         # 3.21 re-pin: Kupp 51.49 -> 50.96, Davis 77.01 ->
         # 75.69 (B2 dock); Hunt and Johnson do not move.
+        # 3.25 re-pin: Hunt 70.86 -> 71.09 (U only; the
+        # U-reverted rescore restores 70.86 exactly).
         for k, want in [("Cooper Kupp|2017", 50.96),
-                        ("Kareem Hunt|2017", 70.86),
+                        ("Kareem Hunt|2017", 71.09),
                         ("Diontae Johnson|2019", 61.46),
                         ("Corey Davis|2017", 75.69)]:
             assert self.grades[k] == pytest.approx(want, abs=0.01), k
