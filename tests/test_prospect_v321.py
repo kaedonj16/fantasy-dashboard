@@ -50,7 +50,7 @@ from data_building.rookie_pipeline import prospect_model as pm
 
 class TestVersion:
     def test_model_version_is_321(self):
-        assert pm.MODEL_VERSION == "3.21"
+        assert pm.MODEL_VERSION == "3.22"
 
 
 # A 4-leg priced list stays below trim_min_legs (5), so the
