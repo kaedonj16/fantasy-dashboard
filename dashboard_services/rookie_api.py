@@ -4110,6 +4110,30 @@ def _comp_headshot(row: dict) -> str:
     return ""
 
 
+def _comp_person_key(row: dict):
+    """Identity of a historical person for comp dedupe: normalized
+    name + draft class. The pool has carried the same player as two
+    rows under id/school variants (Ja'Marr Chase as a 'LSU' row and a
+    'Louisiana State' row), and with identical legs both passed the
+    similarity floor, so the modal rendered him twice."""
+    return (_normalize_player_name(row.get("name") or ""),
+            row.get("draft_class_year"))
+
+
+def _dedupe_comp_candidates(scored) -> list:
+    """One row per person: keep the highest-similarity entry (ties:
+    smallest grade gap, then player_id, so the choice is stable)."""
+    best: dict = {}
+    for sim, gap, r in scored:
+        key = _comp_person_key(r)
+        cur = best.get(key)
+        cand_order = (-sim, gap, str(r.get("player_id") or ""))
+        if cur is None or cand_order < (
+                -cur[0], cur[1], str(cur[2].get("player_id") or "")):
+            best[key] = (sim, gap, r)
+    return list(best.values())
+
+
 def _rank_comparables(prospect: dict, db_rows) -> list:
     """Score, rank and shape the comparable rows for the payload."""
     scored = []
@@ -4119,6 +4143,7 @@ def _rank_comparables(prospect: dict, db_rows) -> list:
             continue
         scored.append((sim, gap, r))
     scored = [s for s in scored if s[0] >= COMP_MIN_SIMILARITY]
+    scored = _dedupe_comp_candidates(scored)
     scored.sort(key=lambda x: (-x[0], x[1], -(x[2].get("draft_class_year") or 0)))
     result = []
     for sim, _gap, r in scored[:5]:
