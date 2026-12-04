@@ -87,7 +87,9 @@ def test_login_wrong_password_denied(app):
     resp = client.post("/admin/login", data={"password": "wrong"})
     assert resp.status_code == 200
     assert "Incorrect password" in resp.get_data(as_text=True)
-    assert client.get("/admin/analytics").status_code == 404
+    resp = client.get("/admin/analytics")
+    assert resp.status_code == 302
+    assert resp.headers["Location"].endswith("/admin/login")
 
 
 def test_login_missing_password_denied(app):
@@ -95,7 +97,9 @@ def test_login_missing_password_denied(app):
     resp = client.post("/admin/login", data={})
     assert resp.status_code == 200
     assert "Incorrect password" in resp.get_data(as_text=True)
-    assert client.get("/admin/analytics").status_code == 404
+    resp = client.get("/admin/analytics")
+    assert resp.status_code == 302
+    assert resp.headers["Location"].endswith("/admin/login")
 
 
 def test_login_post_fails_closed_when_no_password_configured(app, monkeypatch):
@@ -104,7 +108,9 @@ def test_login_post_fails_closed_when_no_password_configured(app, monkeypatch):
     resp = client.post("/admin/login", data={"password": "anything"})
     assert resp.status_code == 200
     assert "Incorrect password" in resp.get_data(as_text=True)
-    assert client.get("/admin/analytics").status_code == 404
+    resp = client.get("/admin/analytics")
+    assert resp.status_code == 302
+    assert resp.headers["Location"].endswith("/admin/login")
 
 
 def test_verify_admin_password_unit(monkeypatch):
@@ -143,7 +149,9 @@ def test_admin_key_header_still_grants_access(app, monkeypatch):
 def test_admin_key_wrong_still_denied(app, monkeypatch):
     monkeypatch.setenv("ADMIN_KEY", "key123")
     client = app.test_client()
-    assert client.get("/admin/analytics?admin_key=nope").status_code == 404
+    resp = client.get("/admin/analytics?admin_key=nope")
+    assert resp.status_code == 302
+    assert resp.headers["Location"].endswith("/admin/login")
 
 
 # ── Rate limiting ─────────────────────────────────────────────────────────────
