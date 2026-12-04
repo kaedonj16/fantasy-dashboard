@@ -115,8 +115,8 @@ def test_ssr_row_markup_matches_client_shape(ssr_rows):
 def test_ssr_band_dividers_follow_band_changes(ssr_rows):
     from dashboard_services.pages.rookies_page import _prospects_ssr
 
-    html, shown, total = _prospects_ssr()
-    assert (shown, total) == (50, 55)
+    html, shown, featured_total, total = _prospects_ssr()
+    assert (shown, featured_total, total) == (50, 55, 55)
     # First divider (Elite) precedes the first row, like the client board.
     assert html.index("pr-tier-divider") < html.index("Fixture Player 1")
     assert "Elite" in html and "Great" in html

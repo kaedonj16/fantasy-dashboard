@@ -158,23 +158,30 @@ def _rk_band_divider_html(band: str) -> str:
 
 
 def _prospects_ssr():
-    """(rows_html, shown, total) for the initial server render.
+    """(rows_html, shown, featured_total, total) for the initial
+    server render.
 
-    Default board order, mirroring rkVisiblePlayers: overall rank
+    The board's default view is the featured pool (rookie_api's
+    _attach_featured flags ride the rows), so the static rows are
+    the featured top rows in default board order: overall rank
     ascending, unranked last, band dividers where the band changes.
-    ("", 0, 0) when no board can be built (no data yet, DB down).
+    An unflagged row counts as featured, matching the client, so a
+    flagless payload renders the full board exactly as before.
+    ("", 0, 0, 0) when no board can be built (no data yet, DB down).
     """
     now = _time.time()
     cached = _ssr_cache.get("v")
-    if cached and now - cached[3] < _SSR_TTL_SECONDS:
-        return cached[0], cached[1], cached[2]
-    rows_html, shown, total = "", 0, 0
+    if cached and now - cached[4] < _SSR_TTL_SECONDS:
+        return cached[0], cached[1], cached[2], cached[3]
+    rows_html, shown, featured_total, total = "", 0, 0, 0
     try:
         from data_building.rookie_pipeline.pipeline import get_active_rookie_class
         from dashboard_services.rookie_api import get_board_rows
 
         rows = get_board_rows(get_active_rookie_class())
         total = len(rows)
+        visible = [r for r in rows if r.get("featured") is not False]
+        featured_total = len(visible)
 
         def _rank_key(r):
             v = r.get("overall_rank")
@@ -186,19 +193,19 @@ def _prospects_ssr():
                 return (1, 0.0)
 
         parts, last_band = [], None
-        for r in sorted(rows, key=_rank_key)[:_SSR_LIMIT]:
+        for r in sorted(visible, key=_rank_key)[:_SSR_LIMIT]:
             band = (r.get("tag") or {}).get("band")
             if band and band != last_band:
                 parts.append(_rk_band_divider_html(band))
                 last_band = band
             parts.append(_rk_board_row_html(r))
         rows_html = "".join(parts)
-        shown = min(total, _SSR_LIMIT)
+        shown = min(featured_total, _SSR_LIMIT)
     except Exception:
-        rows_html, shown, total = "", 0, 0
+        rows_html, shown, featured_total, total = "", 0, 0, 0
     if rows_html:
-        _ssr_cache["v"] = (rows_html, shown, total, now)
-    return rows_html, shown, total
+        _ssr_cache["v"] = (rows_html, shown, featured_total, total, now)
+    return rows_html, shown, featured_total, total
 
 
 def _inject_ssr_rows(body: str) -> str:
@@ -209,15 +216,20 @@ def _inject_ssr_rows(body: str) -> str:
     hidden; the client still replaces #rkList with the full board when
     its fetch lands. Without rows the body is returned untouched.
     """
-    rows_html, shown, total = _prospects_ssr()
+    rows_html, shown, featured_total, total = _prospects_ssr()
     if not rows_html:
         return body
+    if featured_total < total:
+        count_line = (f"Showing {shown} of {featured_total} featured "
+                      f"prospects · {total} total")
+    else:
+        count_line = f"Showing {shown} of {total} prospects"
     body = body.replace(
         '<div id="rkTableHeader" class="pr-grid-row" style="display:none">',
         '<div id="rkTableHeader" class="pr-grid-row">', 1)
     body = body.replace(
         '<div id="rkCount" style="display:none;"></div>',
-        f'<div id="rkCount">Showing {shown} of {total} prospects</div>', 1)
+        f'<div id="rkCount">{count_line}</div>', 1)
     body = body.replace(
         '<div id="rkLoading" class="sk-list" style="margin-top:4px;">',
         '<div id="rkLoading" class="sk-list" style="display:none;margin-top:4px;">', 1)
@@ -290,8 +302,12 @@ def build_prospects_body(is_admin: bool = False) -> str:
         </div>
       </div>
 
-      <!-- Row 2: Class + sort -->
+      <!-- Row 2: View + class + sort -->
       <div class="filter-row filter-row-secondary">
+        <div class="otc-day-filters filter-views">
+          <button class="otc-day-filter view-pill active" data-view="featured" onclick="rkSetView('featured')">Featured</button>
+          <button class="otc-day-filter view-pill" data-view="all" onclick="rkSetView('all')">All prospects</button>
+        </div>
         <div class="filter-sort-group">
           <div class="filter-sort">
             <label class="filter-label" for="rkClass">Class</label>
@@ -397,6 +413,7 @@ def build_prospects_body(is_admin: bool = False) -> str:
   .filter-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: space-between; }
   .filter-row-primary { gap: 12px; }
   .filter-row-secondary { padding-top: 2px; flex-wrap: nowrap; align-items: center; justify-content: flex-end; }
+  .filter-views { margin-right: auto; }
   .filter-search { position: relative; flex: 1; min-width: 200px; }
   .filter-search input { width: 100%; height: 36px; padding: 8px 32px 8px 34px; border-radius: 8px; border: 1px solid var(--border); background: var(--card-bg); color: var(--text); font-size: 13px; outline: none; box-sizing: border-box; font-family: inherit; }
   .filter-search .mag { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--text-muted); font-size: 13px; pointer-events: none; }
@@ -519,6 +536,7 @@ def build_prospects_body(is_admin: bool = False) -> str:
   var rkAllPlayers = [];   // full unfiltered list - never replaced after load
   var rkPercentilePool = '';  // percentile basis line from the rankings payload
   var rkPosFilters = new Set();
+  var rkFeaturedOnly = true;  // board view: featured pool by default, every load
   var rkSearch    = '';
   var rkLoaded    = false;
   var rkPipelinePaused = false;
@@ -665,6 +683,12 @@ def build_prospects_body(is_admin: bool = False) -> str:
   // Filtered + sorted view of the board (shared by render and CSV export).
   function rkVisiblePlayers() {
     var players = rkAllPlayers.slice();
+    // Featured view: a row the server did not flag featured stays out
+    // (an unflagged row counts as featured, so flagless payloads, the
+    // archive included, render exactly as before).
+    if (rkFeaturedOnly) {
+      players = players.filter(function(r) { return r.featured !== false; });
+    }
     if (rkPosFilters.size > 0) {
       players = players.filter(function(r) {
         return rkPosFilters.has((r.position || '').toUpperCase());
@@ -716,6 +740,22 @@ def build_prospects_body(is_admin: bool = False) -> str:
     return players;
   }
 
+  // The count line reflects the active view: in the featured view it
+  // names the featured pool and the full class behind it; in the All
+  // view (or when the whole class is featured) it is the plain line.
+  function rkCountLine(shown) {
+    var total = rkAllPlayers.length;
+    if (rkFeaturedOnly) {
+      var feat = 0;
+      rkAllPlayers.forEach(function(r) { if (r.featured !== false) feat++; });
+      if (feat < total) {
+        return 'Showing ' + shown + ' of ' + feat +
+          ' featured prospects · ' + total + ' total';
+      }
+    }
+    return 'Showing ' + shown + ' of ' + total + ' prospects';
+  }
+
   function rkRender() {
     if (!rkLoaded) return;
     var listEl = document.getElementById('rkList');
@@ -750,7 +790,7 @@ def build_prospects_body(is_admin: bool = False) -> str:
     if (emptyEl) emptyEl.style.display = 'none';
     if (headEl) headEl.style.display = '';
     if (countEl) {
-      countEl.textContent = 'Showing ' + list.length + ' of ' + rkAllPlayers.length + ' prospects';
+      countEl.textContent = rkCountLine(list.length);
       countEl.style.display = '';
     }
 
@@ -885,6 +925,18 @@ def build_prospects_body(is_admin: bool = False) -> str:
     document.querySelectorAll('.pos-pill').forEach(function(b) {
       var p = b.getAttribute('data-pos');
       b.classList.toggle('active', p === 'ALL' ? rkPosFilters.size === 0 : rkPosFilters.has(p));
+    });
+    rkRender();
+  }
+
+  // Board view toggle: the featured pool or the full class. A plain
+  // filter over the same payload; it composes with the position
+  // pills and search, and every page load starts on Featured.
+  function rkSetView(view) {
+    rkFeaturedOnly = view !== 'all';
+    var want = rkFeaturedOnly ? 'featured' : 'all';
+    document.querySelectorAll('.view-pill').forEach(function(b) {
+      b.classList.toggle('active', b.getAttribute('data-view') === want);
     });
     rkRender();
   }
