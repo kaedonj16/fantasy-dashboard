@@ -28,14 +28,15 @@ explicitly set to an off value (0/false/no/off), which remains the
 switch for gate control runs and as a kill switch. render.yaml
 sets PROSPECT_MARKET_BLEND=1 on the services that grade.
 
-A prospect the deep board does not list is priced as below the board
-(pick 262) when that board is fresh, so absence never beats a low rank;
-with no fresh deep board, no read means the talent grade stands. The
-market moves any grade by at most MARKET_MAX_SHIFT points. Unmatched
-prospects graded 70+ are listed in the run summary so a name mismatch
-gets noticed instead of quietly costing a player his points. Every
-score row still gets the market fields (talent_score, market_pick,
-market_sources, projected_draft_capital_score) for display.
+A prospect none of the deep boards lists is priced as below the
+board (pick 262) when at least one deep board is fresh, so absence
+never beats a low rank; with no fresh deep board, no read means the
+talent grade stands. The market moves any grade by at most
+MARKET_MAX_SHIFT points. Unmatched prospects graded 70+ are listed
+in the run summary so a name mismatch gets noticed instead of
+quietly costing a player his points. Every score row still gets
+the market fields (talent_score, market_pick, market_sources,
+projected_draft_capital_score) for display.
 
 Changing the weights is a grading change: bump
 prospect_model.MODEL_VERSION in the same commit.
@@ -73,12 +74,17 @@ MARKET_WEIGHTS: Dict[str, float] = {"QB": 0.30, "RB": 0.20, "WR": 0.30,
 # board rank 150 fell to 63 and a QB to 44 on one weak November read.
 MARKET_MAX_SHIFT = 10.0
 
-# A prospect the class's deep board (Stick to the Model, 734 deep) does
-# not list is priced as below the board, so being absent never beats
-# being ranked low. Only when that board has a fresh snapshot for the
-# class; otherwise absence means "no market read" and the talent grade
-# stands.
-DEEP_BOARD_SOURCE = "sticktothemodel"
+# A prospect none of the class's deep boards lists is priced as below
+# the board, so being absent never beats being ranked low. The deep
+# boards are Stick to the Model (734 deep) and DraftTek (~650 deep):
+# below-board pricing keys on absence from ALL of them, so one site's
+# omission is no longer enough to price a player at 262 -- but a
+# player listed by either one is covered. Only when at least one deep
+# board has a fresh snapshot for the class (latest_market drops stale
+# rows, so presence in the market dict IS freshness); otherwise
+# absence means "no market read" and the talent grade stands.
+DEEP_BOARD_SOURCES = ("sticktothemodel", "drafttek")
+DEEP_BOARD_SOURCE = DEEP_BOARD_SOURCES[0]
 BELOW_BOARD_PICK = 262.0
 
 
@@ -159,7 +165,8 @@ def apply_market(scores: List[Dict[str, Any]],
 
     by_id = {p.get("player_id"): p for p in prospects}
     index = _MarketIndex(market)
-    deep_fresh = any(DEEP_BOARD_SOURCE in v for v in market.values())
+    deep_fresh = any(src in v for v in market.values()
+                     for src in DEEP_BOARD_SOURCES)
     on = summary["enabled"]
     for s in scores:
         p = by_id.get(s.get("player_id")) or {}

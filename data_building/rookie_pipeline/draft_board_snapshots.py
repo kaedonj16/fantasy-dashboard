@@ -10,8 +10,9 @@ snapshot per source per week, in prospect_board_snapshots.
 Since 3.18 the latest snapshots feed the market layer
 (market_blend.py) that blends into the published grade.
 
-Sources (both allow crawling in robots.txt; fetched once a week, one
-request each, with a pause between them):
+Sources (all allow crawling in robots.txt; fetched once a week, with
+a pause between sources and a shorter pause between the pages of one
+source):
 
 - sticktothemodel: 734-deep consensus board. Per row: consensus rank,
   projected round ("Where the consensus has him going"), position,
@@ -19,6 +20,25 @@ request each, with a pause between them):
 - pfn_consensus: PFN Industry Consensus Board, top 100. Per row: the
   average of 7 outlets' ranks (PFN, CBS, ESPN, Foster, The Athletic,
   The Ringer, Yahoo), each outlet's rank, mock-draft ADP and spread.
+- pfn_board: PFN's own two-analyst big board (Cummings & Infante),
+  384 deep. NOT the consensus page above. The rendered table shows
+  only the top 100; the full board ships in the page's embedded
+  Next.js data payload, which is what the parser reads (the table is
+  the fallback). Per row: board rank, the analysts' average rank,
+  fan-mock ADP, PFN score.
+- drafttek: single-staff board, ~650 deep over 150-row pages. The
+  second DESIGNATED DEEP board for below-board pricing (see
+  market_blend.DEEP_BOARD_SOURCES). Its HTTPS listener drops this
+  fetcher's connections, so it is fetched over HTTP, which serves
+  the identical board. Pages past the end 404, which is the stop
+  signal.
+- nfldraftbuzz: the All Scouts Average board, ~860 deep over 12-row
+  pages sorted by the site's own rating; the AVG OVR RANK column is
+  the multi-service average and lands in avg_rank. NOTE: the site
+  sits behind a Cloudflare managed challenge that plain HTTP clients
+  may not pass; when that happens the fetch raises BoardLayoutError
+  naming the challenge and the source simply reports failed for the
+  week (fail-soft, like a layout change) until it lets us through.
 
 Not included: NFL Mock Draft Database. Its pages sit behind a
 Cloudflare bot challenge; it offers a paid API (see its robots.txt,
@@ -43,9 +63,26 @@ SOURCES: Dict[str, str] = {
     "pfn_consensus":
         "https://www.profootballnetwork.com/nfl-draft-hq/"
         "industry-consensus-big-board",
+    "pfn_board":
+        "https://www.profootballnetwork.com/nfl-draft-hq/big-board",
 }
-MIN_ROWS = {"sticktothemodel": 300, "pfn_consensus": 50}
+# Paginated boards: URL templates with {year} (the upcoming draft's
+# year) and {page} (1-based). A run walks pages until one contributes
+# no new players (an empty page, a wrap back to page 1, or DraftTek's
+# past-the-end 404), capped at MAX_PAGES.
+PAGE_TEMPLATES: Dict[str, str] = {
+    "drafttek":
+        "http://www.drafttek.com/{year}-NFL-Draft-Big-Board/"
+        "Top-NFL-Draft-Prospects-{year}-Page-{page}.asp",
+    "nfldraftbuzz":
+        "https://www.nfldraftbuzz.com/positions/ALL/{page}/{year}/"
+        "RATING/DESC",
+}
+MAX_PAGES = {"drafttek": 8, "nfldraftbuzz": 75}
+MIN_ROWS = {"sticktothemodel": 300, "pfn_consensus": 50,
+            "pfn_board": 200, "drafttek": 300, "nfldraftbuzz": 250}
 PAUSE_SECONDS = 15
+PAGE_PAUSE_SECONDS = 2
 USER_AGENT = "Mozilla/5.0 (compatible; board-snapshot/1.0)"
 SKILL = {"QB", "RB", "WR", "TE"}
 
@@ -219,9 +256,271 @@ def parse_pfn_consensus(html: str) -> Dict[str, Any]:
     return {"draft_year": _draft_year(soup), "rows": rows}
 
 
+def _pfn_board_payload(html: str) -> List[Dict[str, Any]]:
+    """PFN's own big board renders only its top 100 as a table; the
+    full board (384) ships as player objects in the page's Next.js
+    data payload. Returns those objects ([] when absent)."""
+    text = ""
+    for chunk in re.findall(
+            r'self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)', html):
+        try:
+            text += json.loads(chunk)
+        except ValueError:
+            continue
+    i = text.find('[{"id":"')
+    if i < 0:
+        return []
+    try:
+        arr, _ = json.JSONDecoder().raw_decode(text[i:])
+    except ValueError:
+        return []
+    return [o for o in arr if isinstance(o, dict) and o.get("name")
+            and isinstance(o.get("rank"), int)]
+
+
+def _pfn_board_table_rows(soup) -> List[Dict[str, Any]]:
+    """Fallback: the rendered top-100 table, used only if the data
+    payload disappears."""
+    table = None
+    for t in soup.find_all("table"):
+        heads = [th.get_text(" ", strip=True) for th in t.find_all("th")]
+        if any("Score" in h for h in heads) and \
+                any("User ADP" in h for h in heads):
+            table = t
+            break
+    if table is None:
+        return []
+    heads = [th.get_text(" ", strip=True) for th in table.find_all("th")]
+
+    def col(label: str) -> Optional[int]:
+        for i, h in enumerate(heads):
+            if h.startswith(label):
+                return i
+        return None
+
+    i_pos, i_score = col("Pos"), col("Score")
+    i_adp = col("User ADP")
+    analyst_cols = {o: col(o) for o in ("Cummings", "Infante")}
+    rows: List[Dict[str, Any]] = []
+    for tr in table.select("tbody tr"):
+        tds = tr.find_all("td")
+        if len(tds) < len(heads) - 1:
+            continue
+        m = re.match(r"\d+", tds[0].get_text(strip=True))
+        a = tds[1].select_one("a.bb-name") or tds[1].find("a")
+        if not m or a is None:
+            continue
+        name = a.get_text(strip=True)
+        school_el = tds[1].select_one("span.max-sm\\:hidden")
+        ranks = {}
+        for o, i in analyst_cols.items():
+            if i is not None and i < len(tds):
+                v = _num(tds[i].get_text(strip=True))
+                if v is not None:
+                    ranks[o] = int(v)
+        rows.append({
+            "player_key": player_key(name),
+            "player_name": name,
+            "position": _norm_pos(tds[i_pos].get_text(strip=True)
+                                  if i_pos is not None else ""),
+            "school": school_el.get_text(strip=True) if school_el else None,
+            "board_rank": int(m.group(0)),
+            "proj_round": None,
+            "avg_rank": (sum(ranks.values()) / len(ranks)) if ranks else None,
+            "mock_adp": _num(tds[i_adp].get_text(strip=True))
+            if i_adp is not None else None,
+            "n_sources": len(ranks) or None,
+            "extra": {
+                "analyst_ranks": ranks,
+                "score": _num(tds[i_score].get_text(strip=True))
+                if i_score is not None else None,
+            },
+        })
+    return rows
+
+
+def parse_pfn_board(html: str) -> Dict[str, Any]:
+    from bs4 import BeautifulSoup
+    soup = BeautifulSoup(html, "html.parser")
+    rows: List[Dict[str, Any]] = []
+    for o in _pfn_board_payload(html):
+        ranks = {k: v for k, v in (o.get("ranks") or {}).items()
+                 if isinstance(v, (int, float))}
+        rows.append({
+            "player_key": player_key(o["name"]),
+            "player_name": o["name"],
+            "position": _norm_pos(o.get("position") or ""),
+            "school": o.get("school"),
+            "board_rank": int(o["rank"]),
+            "proj_round": None,
+            "avg_rank": _num(o.get("avg")),
+            "mock_adp": _num(o.get("adp")),
+            "n_sources": len(ranks) or None,
+            "extra": {
+                "analyst_ranks": ranks,
+                "score": _num(o.get("score")),
+                "position_rank": o.get("positionRank"),
+                "change": o.get("change"),
+            },
+        })
+    if not rows:
+        rows = _pfn_board_table_rows(soup)
+    return {"draft_year": _draft_year(soup), "rows": rows}
+
+
+# DraftTek lists slot receivers as their own position; for the board
+# contract (and the market's skill filter) they are wide receivers.
+_DRAFTTEK_POS_ALIASES = {"WRS": "WR"}
+
+
+def parse_drafttek(html: str) -> Dict[str, Any]:
+    from bs4 import BeautifulSoup
+    soup = BeautifulSoup(html, "html.parser")
+    table = None
+    for t in soup.find_all("table"):
+        heads = [th.get_text(" ", strip=True) for th in t.find_all("th")]
+        if any(h.startswith("Prospect") for h in heads) and \
+                any(h.startswith("Rank") for h in heads):
+            table = t
+            break
+    if table is None:
+        return {"draft_year": _draft_year(soup), "rows": []}
+    heads = [th.get_text(" ", strip=True) for th in table.find_all("th")]
+
+    def col(label: str) -> Optional[int]:
+        for i, h in enumerate(heads):
+            if h.startswith(label):
+                return i
+        return None
+
+    i_rank, i_name, i_school, i_pos = (col("Rank"), col("Prospect"),
+                                       col("College"), col("Pos"))
+    i_cng, i_ht, i_wt, i_cls = (col("CNG"), col("Ht"), col("Wt"),
+                                col("Cls"))
+    if None in (i_rank, i_name, i_school, i_pos):
+        return {"draft_year": _draft_year(soup), "rows": []}
+    rows: List[Dict[str, Any]] = []
+    for tr in table.find_all("tr"):
+        tds = tr.find_all("td")
+        if len(tds) <= max(i_rank, i_name, i_school, i_pos):
+            continue
+        rank = _num(tds[i_rank].get_text(strip=True))
+        name = tds[i_name].get_text(" ", strip=True)
+        if rank is None or not name:
+            continue
+        pos = tds[i_pos].get_text(strip=True).upper()
+        pos = _DRAFTTEK_POS_ALIASES.get(pos, pos)
+        rows.append({
+            "player_key": player_key(name),
+            "player_name": name,
+            "position": _norm_pos(pos),
+            "school": tds[i_school].get_text(" ", strip=True) or None,
+            "board_rank": int(rank),
+            "proj_round": None,
+            "avg_rank": None,
+            "mock_adp": None,
+            "n_sources": None,
+            "extra": {
+                "change": tds[i_cng].get_text(strip=True)
+                if i_cng is not None else None,
+                "ht": tds[i_ht].get_text(strip=True)
+                if i_ht is not None else None,
+                "wt": tds[i_wt].get_text(strip=True)
+                if i_wt is not None else None,
+                "class": tds[i_cls].get_text(strip=True)
+                if i_cls is not None else None,
+            },
+        })
+    return {"draft_year": _draft_year(soup), "rows": rows}
+
+
+_NDB_POS_TEXT = re.compile(r"^[A-Z]{1,5}(/[A-Z]{1,5})?$")
+
+
+def parse_nfldraftbuzz(html: str) -> Dict[str, Any]:
+    """NFL Draft Buzz board pages: 12 rows per page in the site's own
+    rating order. The header row lists Pos before H/W/S but the body
+    cells come in the opposite order, so columns are anchored on cell
+    content, not header position: the rank is the first cell, the
+    player/team cells carry the name spans and the mascot image, the
+    position is the only bare position-shaped cell, and the row ends
+    AVG POS RANK | AVG OVR RANK | Rating | Summary."""
+    from bs4 import BeautifulSoup
+    soup = BeautifulSoup(html, "html.parser")
+    table = None
+    for t in soup.find_all("table"):
+        heads = [th.get_text(" ", strip=True).upper()
+                 for th in t.find_all("th")]
+        if "AVG OVR RANK" in heads:
+            table = t
+            break
+    year = _draft_year(soup)
+    if not year and soup.title:
+        m = re.search(r"NFL\s+DRAFT\s+(20\d\d)",
+                      soup.title.get_text(), re.I)
+        year = int(m.group(1)) if m else None
+    if table is None:
+        return {"draft_year": year, "rows": []}
+    rows: List[Dict[str, Any]] = []
+    for tr in table.find_all("tr"):
+        tds = tr.find_all("td", recursive=False)
+        if len(tds) < 8:
+            continue
+        rank = _num(tds[0].get_text(strip=True))
+        if rank is None:
+            continue
+        cell = next((td for td in tds
+                     if td.select_one("span.firstName")), None)
+        if cell is None:
+            continue
+        first = cell.select_one("span.firstName")
+        last = cell.select_one("span.lastName")
+        name = ((first.get_text(" ", strip=True) if first else "") + " "
+                + (last.get_text(" ", strip=True) if last else "")).strip()
+        school = None
+        pos = ""
+        for td in tds:
+            img = td.find("img")
+            if img is not None and "Mascot" in (img.get("alt") or ""):
+                school = re.sub(r"\s+", " ",
+                                re.sub(r"\s*Mascot\s*$", "",
+                                       img["alt"])).strip() or None
+            txt = td.get_text(strip=True)
+            if not pos and td is not cell and _NDB_POS_TEXT.match(txt):
+                pos = txt
+        if not name:
+            pimg = cell.find("img")
+            if pimg is not None and pimg.get("alt"):
+                name = pimg["alt"].split(" Thumbnail")[0]
+                if school and name.endswith(" " + school):
+                    name = name[: -len(school)].strip()
+        if not name:
+            continue
+        rating_txt = tds[-2].get_text(" ", strip=True)
+        rows.append({
+            "player_key": player_key(name),
+            "player_name": name,
+            "position": _norm_pos(pos),
+            "school": school,
+            "board_rank": int(rank),
+            "proj_round": None,
+            "avg_rank": _num(tds[-3].get_text(strip=True)),
+            "mock_adp": None,
+            "n_sources": None,
+            "extra": {
+                "rating": _num(rating_txt.split()[0]) if rating_txt else None,
+                "avg_pos_rank": _num(tds[-4].get_text(strip=True)),
+            },
+        })
+    return {"draft_year": year, "rows": rows}
+
+
 PARSERS: Dict[str, Callable[[str], Dict[str, Any]]] = {
     "sticktothemodel": parse_sticktothemodel,
     "pfn_consensus": parse_pfn_consensus,
+    "pfn_board": parse_pfn_board,
+    "drafttek": parse_drafttek,
+    "nfldraftbuzz": parse_nfldraftbuzz,
 }
 
 
@@ -237,26 +536,78 @@ def fetch_html(url: str, timeout: int = 45) -> str:
     return r.text
 
 
+def _upcoming_draft_year(today: Optional[date] = None) -> int:
+    """The class the boards are ranking: the next April's draft.
+    In-season boards for it run from May through the draft itself."""
+    t = today or date.today()
+    return t.year + 1 if t.month >= 5 else t.year
+
+
+def _fetch_board_pages(source: str, fetch: Callable[[str], str],
+                       pause: float = PAGE_PAUSE_SECONDS
+                       ) -> List[Dict[str, Any]]:
+    """Fetch and parse every page of a paginated board. Stops at the
+    first page that contributes no new players (an empty page, a wrap
+    back to page 1) or at a past-the-end 404 (DraftTek); any other
+    fetch error aborts the source rather than storing a board that
+    was silently truncated mid-way."""
+    template = PAGE_TEMPLATES[source]
+    year = _upcoming_draft_year()
+    pages: List[Dict[str, Any]] = []
+    seen = set()
+    for page in range(1, MAX_PAGES[source] + 1):
+        if page > 1 and pause:
+            time.sleep(pause)
+        try:
+            html = fetch(template.format(year=year, page=page))
+        except Exception as e:
+            resp = getattr(e, "response", None)
+            if page > 1 and getattr(resp, "status_code", None) == 404:
+                break
+            raise
+        if page == 1 and "Just a moment" in html and \
+                "challenges.cloudflare" in html:
+            raise BoardLayoutError(
+                f"{source}: the site answered with a bot-challenge "
+                "page (Cloudflare), not the board")
+        parsed = PARSERS[source](html)
+        fresh = [r for r in parsed["rows"]
+                 if r["player_key"] not in seen]
+        if not fresh:
+            break
+        seen.update(r["player_key"] for r in fresh)
+        pages.append(parsed)
+    return pages
+
+
 def snapshot_source(source: str, html: Optional[str] = None,
-                    fetch: Callable[[str], str] = fetch_html
+                    fetch: Callable[[str], str] = fetch_html,
+                    pause: float = PAGE_PAUSE_SECONDS
                     ) -> Dict[str, Any]:
-    html = html if html is not None else fetch(SOURCES[source])
-    parsed = PARSERS[source](html)
-    n = len(parsed["rows"])
+    if html is not None:
+        pages = [PARSERS[source](html)]
+    elif source in PAGE_TEMPLATES:
+        pages = _fetch_board_pages(source, fetch, pause)
+    else:
+        pages = [PARSERS[source](fetch(SOURCES[source]))]
+    rows = [r for p in pages for r in p["rows"]]
+    draft_year = next((p["draft_year"] for p in pages
+                       if p.get("draft_year")), None)
+    n = len(rows)
     if n < MIN_ROWS[source]:
         raise BoardLayoutError(
             f"{source}: parsed {n} rows (floor {MIN_ROWS[source]}); "
             "the page layout probably changed")
-    if not parsed["draft_year"]:
+    if not draft_year:
         raise BoardLayoutError(f"{source}: no draft year in the page title")
     # One row per player: a name listed twice keeps the better rank.
     seen: Dict[str, Dict[str, Any]] = {}
-    for r in parsed["rows"]:
+    for r in rows:
         k = r["player_key"]
         if k and (k not in seen or r["board_rank"] < seen[k]["board_rank"]):
             seen[k] = r
-    parsed["rows"] = sorted(seen.values(), key=lambda r: r["board_rank"])
-    return parsed
+    return {"draft_year": draft_year,
+            "rows": sorted(seen.values(), key=lambda r: r["board_rank"])}
 
 
 def save_snapshot(source: str, parsed: Dict[str, Any],
@@ -302,7 +653,7 @@ def run_board_snapshots(sources: Optional[List[str]] = None,
     others; the summary lists failures and the caller decides whether
     that fails the step (the cron step does)."""
     out: Dict[str, Any] = {"ok": {}, "failed": {}}
-    names = sources or list(SOURCES)
+    names = sources or list(SOURCES) + list(PAGE_TEMPLATES)
     for i, src in enumerate(names):
         if i and pause:
             time.sleep(pause)
