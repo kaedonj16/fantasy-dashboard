@@ -101,6 +101,36 @@ def test_indicator_css_lives_before_the_merged_icons_marker():
     assert "font-awesome" not in block.lower()
 
 
+def test_modal_gate_counts_only_visible_overlays():
+    # Regression (2026-12-03): modalOpen() was a presence-only
+    # querySelector. #brRefreshOverlay is created lazily by
+    # showRefreshOverlay() and hidden with display:none only, so it
+    # stays in the DOM forever; after ANY refresh modal in the session
+    # (app-open auto-revalidate, Refresh Data, a first pull), every
+    # later touchstart on ScoreZone read a modal as open and PTR never
+    # started. The gate must test visibility, like the scroll-lock
+    # module's isShown(), while a visible overlay still blocks.
+    start = APP_JS.index("/* br-ptr:start */")
+    end = APP_JS.index("/* br-ptr:end */")
+    block = APP_JS[start:end]
+    assert "function modalShown(el)" in block
+    assert "el.style.display === 'none'" in block
+    assert "cs.display === 'none'" in block
+    assert "cs.visibility === 'hidden'" in block
+    assert "getClientRects" in block
+    assert "querySelectorAll" in block
+    assert "if (modalShown(els[i])) return true;" in block
+    # The refresh overlay really is display-toggled, never removed:
+    # its hide path sets display:none and its show path display:flex.
+    assert "el.style.display = 'none';" in APP_JS
+    assert "el.style.display = 'flex';" in APP_JS
+    # The harness drives both states of the persisted overlay.
+    harness = (ROOT / "tests" / "pull_to_refresh_harness.mjs").read_text(
+        encoding="utf-8")
+    assert "hidden #brRefreshOverlay in DOM = pull still refreshes" in harness
+    assert "visible #brRefreshOverlay = no gesture" in harness
+
+
 # ── ScoreZone hook ────────────────────────────────────────────────────────────
 def test_scorezone_manual_refresh_returns_its_promise():
     assert "return _refreshUserStream({ manual: true })" in SCOREZONE_JS

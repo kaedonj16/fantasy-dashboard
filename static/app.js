@@ -24170,14 +24170,52 @@ if (typeof window !== 'undefined') {
     setY(HIDDEN_Y);
   }
 
+  // An overlay only blocks a pull while it is actually SHOWN. Several
+  // overlays in this list are display-toggled rather than removed on
+  // close — above all #brRefreshOverlay (.br-refresh-modal-overlay):
+  // showRefreshOverlay() creates it lazily and hiding it only sets
+  // display:none, so the element stays in the DOM for the rest of the
+  // session. A presence-only querySelector therefore read "modal open"
+  // forever after the first refresh modal of the session (app-open
+  // auto-revalidate, Refresh Data, a first successful pull, or a
+  // soft-nav from a page that showed it) and pull-to-refresh never
+  // started again — the ScoreZone report of 2026-12-03. The visibility
+  // test mirrors the scroll-lock module's isShown(): inline/computed
+  // display:none is closed, visibility:hidden is closed unless the
+  // element's own .open class says it is mid-open-transition, and a
+  // shown element has layout boxes.
+  function modalShown(el) {
+    if (!el) return false;
+    if (el.style && el.style.display === 'none') return false;
+    var cs = null;
+    try { cs = window.getComputedStyle ? window.getComputedStyle(el) : null; } catch (e) { cs = null; }
+    if (cs && cs.display === 'none') return false;
+    if (cs && cs.visibility === 'hidden' &&
+        !(el.classList && el.classList.contains('open'))) return false;
+    if (typeof el.getClientRects === 'function') {
+      try { return el.getClientRects().length > 0; } catch (e) { return true; }
+    }
+    return true;
+  }
+
   function modalOpen() {
+    var sel =
+      '.player-modal-overlay, .for-modal-overlay, .team-modal-overlay,' +
+      ' .rzm-modal-overlay, .modal-overlay, .modal.open, .sheet.open,' +
+      ' .rz-bs-sheet.open, .br-more-sheet.open, [data-br-modal-open="true"],' +
+      ' .br-refresh-modal-overlay, #brRefreshOverlay';
     try {
-      return !!document.querySelector(
-        '.player-modal-overlay, .for-modal-overlay, .team-modal-overlay,' +
-        ' .rzm-modal-overlay, .modal-overlay, .modal.open, .sheet.open,' +
-        ' .rz-bs-sheet.open, .br-more-sheet.open, [data-br-modal-open="true"],' +
-        ' .br-refresh-modal-overlay, #brRefreshOverlay'
-      );
+      var els = null;
+      if (typeof document.querySelectorAll === 'function') {
+        els = document.querySelectorAll(sel);
+      } else {
+        var one = document.querySelector(sel);
+        els = one ? [one] : [];
+      }
+      for (var i = 0; i < els.length; i++) {
+        if (modalShown(els[i])) return true;
+      }
+      return false;
     } catch (e) { return false; }
   }
 
