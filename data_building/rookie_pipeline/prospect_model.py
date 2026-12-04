@@ -355,7 +355,7 @@ from typing import Any, Dict, List, Optional
 
 
 # Grading-model version. Bump on ANY change to scoring logic or weights.
-MODEL_VERSION = "3.25"
+MODEL_VERSION = "3.26"
 
 
 def active_season_year_for_run(today=None) -> Optional[int]:
@@ -5678,6 +5678,7 @@ def score_prospect(
     _active_season_year: Optional[int] = None,
     _today=None,
     _rb_split_room_relief: bool = False,
+    _wr_split_room_relief: bool = False,
 ) -> Dict[str, Any]:
     """
     Run all component scorers and produce a final prospect_score.
@@ -6278,6 +6279,32 @@ def score_prospect(
         _priced_vals = {_n: _v for _n, _, _v in _priced}
         if "production" in _priced_vals and "efficiency" in _priced_vals:
             _relieved = _priced_vals["production"] + 0.5 * (
+                _priced_vals["efficiency"] - _priced_vals["production"])
+            _priced = [
+                (_n, _w, _relieved if _n == "production" else _v)
+                for (_n, _w, _v) in _priced]
+    #
+    # v3.26 (WR split-room relief): the WR analogue of Arm A, at
+    # the BROADER lab configuration. Priced production moves 25%
+    # toward priced efficiency. The trigger is a POOL property
+    # (a WR/TE teammate with more receiving yards in the player's
+    # latest season whose own talent grade is >= 85, the player's
+    # within-pool receiving-yards share <= 0.45, and a payload
+    # efficiency-production gap >= 25), so it is censused by
+    # score_all_prospects, which re-scores the handful of
+    # qualifiers with this flag set. The shipped RB parameters do
+    # NOT transfer: the floor-90 / dose-0.50 point regresses the
+    # early holdout half (TOT P -0.0014). The broader point -
+    # floor 85, dose 0.25 - is the only family with positive
+    # evidence in BOTH holdout halves (20 historical fires,
+    # Pickens and McConkey among them). The share is receiving
+    # yards, not targets: the historical feed carries no targets,
+    # so a target share is uncomputable on the gated classes.
+    # Lab: prospect-runs/splitroom_wr_rb_lab_2026-12-04.log.
+    if _wr_split_room_relief and pos == "WR":
+        _priced_vals = {_n: _v for _n, _, _v in _priced}
+        if "production" in _priced_vals and "efficiency" in _priced_vals:
+            _relieved = _priced_vals["production"] + 0.25 * (
                 _priced_vals["efficiency"] - _priced_vals["production"])
             _priced = [
                 (_n, _w, _relieved if _n == "production" else _v)
@@ -7338,6 +7365,85 @@ def _rb_split_room_relief_triggers(
     return _out
 
 
+def _wr_split_room_relief_triggers(
+    prospects: List[Dict[str, Any]],
+    scores: List[Dict[str, Any]],
+) -> set:
+    """v3.26 WR split-room trigger census (see the blend-stage
+    treatment in score_prospect). Returns the player_ids whose
+    priced production earns the split-room relief:
+
+    - WR (at the position the model grades him - the college
+      position governs, exactly as score_prospect resolves it);
+    - payload efficiency - production >= 25 (the same clear
+      rate-vs-volume divergence Arm A requires);
+    - in his latest season (by year, among seasons carrying a
+      team), his share of the scored pool's receiving yards for
+      that team-season is <= 0.45, where the pool is the graded
+      WR/TE pass-catchers. The share is receiving yards, not
+      targets: the historical feed carries no targets, so a
+      target share is uncomputable on the classes the gate
+      runs on;
+    - the pool's top other pass-catcher in that team-season
+      took MORE receiving yards than he did, and that
+      pass-catcher's own talent grade from this same scoring
+      pass is >= 85. A TE can be the suppressor - the gated
+      evidence rests on it (three of the mechanism's floor-95
+      fires sit behind Brock Bowers).
+
+    The census reads the FIRST pass's grades, so a player's
+    relief never depends on his own relieved grade. QBs never
+    enter the receiving table: only graded WR/TE populate it,
+    so a quarterback's trick-play catch cannot masquerade as
+    room competition.
+    """
+    _by_id = {s["player_id"]: s for s in scores}
+    _recyds: Dict[Any, Dict[str, float]] = {}
+    _graded_pos: Dict[str, str] = {}
+    for _p in prospects:
+        _pos = (_college_position_for(_p)
+                or (_p.get("position") or "")).upper()
+        _graded_pos[_p["player_id"]] = _pos
+        if _pos not in ("WR", "TE"):
+            continue
+        for _s in _p.get("seasons") or []:
+            _team = (_s.get("team") or "").strip()
+            if _team and _s.get("season") is not None:
+                _recyds.setdefault(
+                    (_team, int(_s["season"])), {}
+                )[_p["player_id"]] = float(_s.get("receiving_yards") or 0)
+
+    _out = set()
+    for _p in prospects:
+        _pid = _p["player_id"]
+        if _graded_pos.get(_pid) != "WR":
+            continue
+        _sc = _by_id.get(_pid) or {}
+        _prod, _eff = _sc.get("production_score"), _sc.get("efficiency_score")
+        if _prod is None or _eff is None or _eff - _prod < 25:
+            continue
+        _seasons = [_s for _s in (_p.get("seasons") or []) if _s.get("team")]
+        if not _seasons:
+            continue
+        _ls = max(_seasons, key=lambda s: int(s["season"]))
+        _team = (_ls.get("team") or "").strip()
+        _mates = _recyds.get((_team, int(_ls["season"])), {})
+        _my_y = float(_ls.get("receiving_yards") or 0)
+        _tot = sum(_mates.values())
+        if _tot <= 0 or _my_y / _tot > 0.45:
+            continue
+        _mate_pid, _mate_y = None, 0.0
+        for _mpid, _y in _mates.items():
+            if _mpid != _pid and _y > _mate_y:
+                _mate_pid, _mate_y = _mpid, _y
+        if _mate_pid is None or _mate_y <= _my_y:
+            continue
+        _mg = (_by_id.get(_mate_pid) or {}).get("prospect_score")
+        if _mg is not None and _mg >= 85:
+            _out.add(_pid)
+    return _out
+
+
 def score_all_prospects(
     prospects: List[Dict[str, Any]],
     consensus_map: Optional[Dict[str, Dict]] = None,
@@ -7400,6 +7506,29 @@ def score_all_prospects(
                     _active_season_year=active_season_year,
                     _today=_today,
                     _rb_split_room_relief=True,
+                )
+
+    # v3.26 WR split-room post-pass: same shape as Arm A - the
+    # trigger is a pool property (it reads a teammate's grade
+    # from this pass), so qualifiers are re-scored with the
+    # blend-stage treatment switched on. The two censuses are
+    # position-disjoint (RB carries vs WR receiving yards), so
+    # the passes cannot interact; every other row keeps its
+    # first-pass dict untouched.
+    _wr_relief = _wr_split_room_relief_triggers(prospects, scores)
+    if _wr_relief:
+        _prospects_by_id = {p["player_id"]: p for p in prospects}
+        for _i, _s in enumerate(scores):
+            if _s["player_id"] in _wr_relief:
+                _p = _prospects_by_id[_s["player_id"]]
+                scores[_i] = score_prospect(
+                    _p,
+                    consensus_map.get(_p["player_id"]),
+                    skip_sagarin=skip_sagarin,
+                    position_weights_override=position_weights_override,
+                    _active_season_year=active_season_year,
+                    _today=_today,
+                    _wr_split_room_relief=True,
                 )
 
     # Sort overall and stamp ranks (shared with the pipeline's
