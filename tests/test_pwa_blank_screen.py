@@ -124,6 +124,38 @@ def test_offline_shell_does_not_claim_offline_when_online():
     assert "You're online, but BR Fantasy is taking longer than usual" in OFFLINE
 
 
+def test_offline_shell_retries_forever_with_backoff():
+    """The shell promises "We'll keep trying" — it must actually keep trying.
+
+    The old cap (maxAutoRetries = 8, ~20s of probes) expired long before a
+    server restart finished, stranding users on the Still connecting screen
+    until they tapped Retry themselves.
+    """
+    assert "maxAutoRetries" not in OFFLINE
+    # Backoff from a base delay up to a ceiling, driven off the retry count.
+    assert "RETRY_BASE_MS" in OFFLINE
+    assert "RETRY_MAX_MS" in OFFLINE
+    assert "Math.pow" in OFFLINE
+
+
+def test_offline_shell_probe_cannot_hang_forever():
+    """One hung /healthz probe must not stop all later retries.
+
+    A bare fetch() against a server that accepts the connection and never
+    answers stays pending forever, and the old code only scheduled its
+    next retry from that fetch's handlers.
+    """
+    assert "AbortController" in OFFLINE
+    assert "PROBE_TIMEOUT_MS" in OFFLINE
+    assert "Promise.race([fetchPromise, timeoutPromise])" in OFFLINE
+
+
+def test_offline_shell_reprobes_on_foreground():
+    """Returning to the app re-probes immediately, not after a backoff wait."""
+    assert "visibilitychange" in OFFLINE
+    assert "probeNow" in OFFLINE
+
+
 @pytest.mark.skipif(
     __import__("os").environ.get("SKIP_NODE") == "1", reason="node skipped"
 )

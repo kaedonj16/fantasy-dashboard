@@ -126,32 +126,83 @@
         if (retryBtn) retryBtn.textContent = online ? 'Retry now' : 'Try again';
         return online;
       }
+      // Probe the server before reloading: only reload when it actually
+      // responds, instead of blindly looping. There is NO retry cap: this
+      // page's copy promises "We'll keep trying," and a server restart
+      // takes longer than any small cap, so a cap (the old limit of 8
+      // tries, ~20s) stranded users on this screen until they happened to
+      // tap Retry themselves. Retries back off from 2.5s to a 30s ceiling
+      // and keep going for as long as the page is open.
       var retryCount = 0;
-      var maxAutoRetries = 8;
-      function scheduleRetry(online) {
+      var probing = false;
+      var PROBE_TIMEOUT_MS = 5000;
+      var RETRY_BASE_MS = 2500;
+      var RETRY_MAX_MS = 30000;
+      function retryDelay() {
+        var d = RETRY_BASE_MS * Math.pow(2, Math.min(retryCount, 4));
+        return Math.min(d, RETRY_MAX_MS);
+      }
+      function scheduleRetry(online, immediate) {
         if (retryTimer) clearTimeout(retryTimer);
         if (!online) return;
-        // Probe the server before reloading: only reload when it actually
-        // responds, instead of blindly looping. After maxAutoRetries, stop
-        // auto-retrying and leave the manual Retry button.
-        retryTimer = setTimeout(function () {
+        retryTimer = setTimeout(probe, immediate ? 0 : retryDelay());
+      }
+      function probe() {
+        if (probing) return;
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+        probing = true;
+        var settled = false;
+        var controller = null;
+        var abortTimer = null;
+        try {
+          if (typeof AbortController !== 'undefined') {
+            controller = new AbortController();
+            abortTimer = setTimeout(function () {
+              try { controller.abort(); } catch (e) {}
+            }, PROBE_TIMEOUT_MS);
+          }
+        } catch (e) {}
+        function done(ok) {
+          if (settled) return;
+          settled = true;
+          probing = false;
+          if (abortTimer) clearTimeout(abortTimer);
+          if (ok) { location.reload(); return; }
           retryCount++;
-          fetch('/healthz/version', { cache: 'no-store', credentials: 'omit' })
-            .then(function (r) {
-              if (r.ok) location.reload();
-              else if (retryCount < maxAutoRetries) scheduleRetry(true);
-            })
-            .catch(function () {
-              if (retryCount < maxAutoRetries) scheduleRetry(true);
-            });
-        }, 2500);
+          scheduleRetry(true);
+        }
+        // A hung probe must not kill the loop: a server that accepts the
+        // connection and never answers leaves a bare fetch() pending
+        // forever, and the old code scheduled its next retry only from
+        // that fetch's handlers — so one hung probe stopped all retrying.
+        // Race the fetch against a hard timeout as well as aborting it.
+        var timeoutPromise = new Promise(function (resolve) {
+          setTimeout(function () { resolve(null); }, PROBE_TIMEOUT_MS + 1000);
+        });
+        var fetchPromise = fetch('/healthz/version', {
+          cache: 'no-store',
+          credentials: 'omit',
+          signal: controller ? controller.signal : undefined
+        }).catch(function () { return null; });
+        Promise.race([fetchPromise, timeoutPromise]).then(function (r) {
+          done(!!(r && r.ok));
+        });
       }
       scheduleRetry(paintCopy());
-      window.addEventListener('online', function () {
-        scheduleRetry(paintCopy());
-      });
+      // Coming back to the app (or back online) is the moment the server
+      // is most likely reachable again: reset the backoff and probe right
+      // away instead of waiting out a long retry delay.
+      function probeNow() {
+        retryCount = 0;
+        scheduleRetry(paintCopy(), true);
+      }
+      window.addEventListener('online', probeNow);
       window.addEventListener('offline', function () {
         scheduleRetry(paintCopy());
+      });
+      window.addEventListener('focus', probeNow);
+      document.addEventListener('visibilitychange', function () {
+        if (!document.hidden) probeNow();
       });
       // The SW serves this shell when a PWA navigation times out with nothing
       // cached. When the in-flight network fetch later succeeds it posts
