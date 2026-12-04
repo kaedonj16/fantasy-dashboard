@@ -113,6 +113,90 @@ def _fake_index(monkeypatch, by_name):
     monkeypatch.setattr(ra, "_players_index_by_name", lambda: by_name)
 
 
+# --- Pool-duplicate guard: one row per person -----------------------
+# The historical pool carried Ja'Marr Chase twice (a 'LSU' row and a
+# 'Louisiana State' row, identical legs), and both rendered in the
+# modal. _rank_comparables now dedupes by normalized name + class.
+
+_CHASE_LEGS = dict(production_score=100.0, efficiency_score=100.0,
+                   breakout_profile_score=85.0, competition_score=100.0,
+                   athleticism_score=78.0, age_score=95.0)
+
+
+def _chase_row(player_id, school, **over):
+    row = _cand("Ja'Marr Chase", 100.0, **_CHASE_LEGS)
+    row.update({"player_id": player_id, "school": school,
+                "draft_class_year": 2021})
+    row.update(over)
+    return row
+
+
+def test_school_variant_duplicate_returns_person_once():
+    elite = {"prospect_score": 98.0, "production_score": 100.0,
+             "efficiency_score": 100.0, "breakout_profile_score": 85.0,
+             "competition_score": 100.0, "athleticism_score": 78.0,
+             "age_score": 95.0}
+    rows = [_chase_row("HIST_2021_JAMARR_CHASE", "LSU"),
+            _chase_row("HIST_2021_JA_MARR_CHASE", "Louisiana State")]
+    ranked = _rank_comparables(elite, rows)
+    names = [r["name"] for r in ranked]
+    assert names == ["Ja'Marr Chase"]
+
+
+def test_duplicate_keeps_highest_similarity_row():
+    elite = {"prospect_score": 98.0, "production_score": 100.0,
+             "efficiency_score": 100.0, "breakout_profile_score": 85.0,
+             "competition_score": 100.0, "athleticism_score": 78.0,
+             "age_score": 95.0}
+    off_profile = _chase_row("HIST_2021_JAMARR_CHASE", "LSU",
+                             efficiency_score=70.0)
+    exact = _chase_row("HIST_2021_JA_MARR_CHASE", "Louisiana State")
+    ranked = _rank_comparables(elite, [off_profile, exact])
+    assert len(ranked) == 1
+    assert ranked[0]["player_id"] == "HIST_2021_JA_MARR_CHASE"
+    assert ranked[0]["similarity"] == 91
+
+
+def test_initials_variant_duplicate_merges():
+    a = _cand("D.J. Moore", 90.0, production_score=94.0,
+              efficiency_score=62.0, breakout_profile_score=88.0,
+              competition_score=84.0, athleticism_score=71.0,
+              age_score=79.0)
+    b = _cand("DJ Moore", 90.0, production_score=94.0,
+              efficiency_score=62.0, breakout_profile_score=88.0,
+              competition_score=84.0, athleticism_score=71.0,
+              age_score=79.0)
+    ranked = _rank_comparables(PROSPECT, [a, b])
+    assert len(ranked) == 1
+
+
+def test_same_name_different_class_years_not_merged():
+    a = _cand("Chris Smith", 90.0, production_score=94.0,
+              efficiency_score=62.0, breakout_profile_score=88.0,
+              competition_score=84.0, athleticism_score=71.0,
+              age_score=79.0)
+    b = _cand("Chris Smith", 90.0, production_score=94.0,
+              efficiency_score=62.0, breakout_profile_score=88.0,
+              competition_score=84.0, athleticism_score=71.0,
+              age_score=79.0)
+    b["draft_class_year"] = 2019
+    ranked = _rank_comparables(PROSPECT, [a, b])
+    assert len(ranked) == 2
+
+
+def test_dedupe_runs_before_the_five_cap():
+    rows = [_cand(f"P{i}", 90.0 - i, production_score=95.0 - i * 5,
+                  efficiency_score=60.0, breakout_profile_score=90.0,
+                  competition_score=85.0, athleticism_score=70.0,
+                  age_score=80.0) for i in range(5)]
+    dupe = dict(rows[0])
+    dupe["player_id"] = "HIST_P0_AGAIN"
+    dupe["school"] = "State University"
+    ranked = _rank_comparables(PROSPECT, rows + [dupe])
+    assert len(ranked) == 5
+    assert len({r["name"] for r in ranked}) == 5
+
+
 class _FakeConn:
     def __init__(self, calls):
         self.calls = calls
