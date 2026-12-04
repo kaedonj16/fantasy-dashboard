@@ -2828,6 +2828,133 @@ def _attach_board_enrichment(result: list[dict]) -> None:
                   exc_info=True)
 
 
+# ── Featured board tier ─────────────────────────────────────────────
+# The board leads with a featured pool; the full class stays one tap
+# away (the client's Featured / All prospects toggle). A row is
+# featured when ANY of:
+#   (a) a fresh big board carries a real read on him — the same
+#       latest_market lookup the market blend prices from, so the
+#       flag and the price can never disagree; a below-board 262
+#       price is NOT a read and never features anyone by itself;
+#   (b) his latest stored season that names a conference was played
+#       in a power conference, on the model's own conference pricing
+#       (_conf_quality at or above the power floor below);
+#   (c) his pre-blend talent grade is 70 or better, so a small-school
+#       player the model loves surfaces even with no board read.
+# Display only: grades, ranks and capital math are untouched, and
+# ranks stay the stored class ranks in both views (a filtered view
+# may skip numbers; it never renumbers). Fail-soft throughout: an
+# unflagged row (archive boards, any classifier error) is treated as
+# featured by the client, so a broken classifier degrades to today's
+# full board, never an empty one.
+
+_FEATURED_TALENT_MIN = 70.0
+# The power floor derives from the model's own conference table:
+# CONF_QUALITY's power entries bottom out at the Big East's 0.82 and
+# the top G5 conference (the American) sits at 0.78, so 0.82 is the
+# table's own power line, not a school list.
+_POWER_CONF_QUALITY_MIN = 0.82
+_FEATURED_MATCH_TTL_SECONDS = 600
+_featured_match_cache: dict = {}
+
+
+def _board_matched_ids(draft_year, rows):
+    """player_ids with a real fresh big-board read for the class.
+
+    Replays apply_market's own lookup (latest_market + _MarketIndex
+    + market_pick) over the board rows, so clause (a) features
+    exactly the players the blend priced off a real read; players
+    the blend priced below-board (no read on any fresh board) are
+    absent by construction. Cached per class for the SSR TTL.
+    Fail-soft: an empty set on any error (clause (a) never fires).
+    """
+    import time as _time
+    try:
+        year = int(draft_year)
+    except (TypeError, ValueError):
+        return set()
+    now = _time.time()
+    cached = _featured_match_cache.get(year)
+    if cached and now - cached[0] < _FEATURED_MATCH_TTL_SECONDS:
+        return cached[1]
+    matched: set = set()
+    try:
+        from data_building.rookie_pipeline.draft_board_snapshots import (
+            latest_market)
+        from data_building.rookie_pipeline.market_blend import (
+            _MarketIndex, market_pick)
+        market = latest_market(year) or {}
+        if market:
+            index = _MarketIndex(market)
+            for r in rows:
+                if market_pick(index.lookup(r)):
+                    pid = r.get("player_id")
+                    if pid:
+                        matched.add(pid)
+    except Exception:
+        log.debug("[rookie_api] featured board-match lookup failed",
+                  exc_info=True)
+        matched = set()
+    _featured_match_cache[year] = (now, matched)
+    return matched
+
+
+def _latest_season_conference(seasons):
+    """The conference of a player's latest stored season that names
+    one (the displayed school's season, in the normal case). Seasons
+    arrive ordered by season ascending. None when no stored season
+    names a conference."""
+    conf = None
+    for s in seasons or []:
+        c = (s or {}).get("conference")
+        if c:
+            conf = c
+    return conf
+
+
+def _is_power_conference(conf) -> bool:
+    if not conf:
+        return False
+    try:
+        from data_building.rookie_pipeline.prospect_model import (
+            _conf_quality)
+        return _conf_quality(conf) >= _POWER_CONF_QUALITY_MIN
+    except Exception:
+        return False
+
+
+def _attach_featured(result, draft_year=None) -> None:
+    """Set the featured flag on board rows (see the tier note
+    above). Runs after board enrichment on the /rankings endpoint
+    and the server-rendered shell alike, so both surfaces agree."""
+    if not result:
+        return
+    try:
+        matched = (_board_matched_ids(draft_year, result)
+                   if draft_year else set())
+        seasons = _get_seasons_map(
+            [d.get("player_id") for d in result])
+        for d in result:
+            feat = d.get("player_id") in matched
+            if not feat:
+                feat = _is_power_conference(
+                    _latest_season_conference(
+                        seasons.get(d.get("player_id"))))
+            if not feat:
+                t = _safe_float(d.get("talent_score"))
+                feat = t is not None and t >= _FEATURED_TALENT_MIN
+            d["featured"] = bool(feat)
+        # A classifier that features nobody is broken, not curated:
+        # fall back to the full board rather than an empty default.
+        if not any(d.get("featured") for d in result):
+            for d in result:
+                d["featured"] = True
+    except Exception:
+        log.debug("[rookie_api] featured attach failed", exc_info=True)
+        for d in result:
+            d.setdefault("featured", True)
+
+
 def get_board_rows(draft_year: int) -> list[dict[str, Any]]:
     """Board rows for the server-rendered /prospects shell.
 
@@ -2846,6 +2973,7 @@ def get_board_rows(draft_year: int) -> list[dict[str, Any]]:
         return []
     _attach_rank_deltas(rows, draft_year)
     _attach_board_enrichment(rows)
+    _attach_featured(rows, draft_year)
     return rows
 
 
@@ -3438,6 +3566,10 @@ def rankings():
         # internal prospect_score stays in the payload (it ranks the
         # board and feeds rookie values); it is simply never rendered.
         _attach_board_enrichment(result)
+
+        # Featured board tier: flag the featured pool on the same
+        # rows the client filters (display only; see _attach_featured).
+        _attach_featured(result, year)
 
         # Overlay dynasty rookie ADP - read directly from dated cache files,
         # no DB connection required. Falls back to adp_service chain if files absent.
