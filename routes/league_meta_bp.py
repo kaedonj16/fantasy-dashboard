@@ -137,7 +137,7 @@ def api_my_leagues():
                 "is_favorite": bool(m.get("is_favorite")),
             }
             # Autopilot mode for usable ESPN leagues under
-            # autopilot_access (both pilot leagues); absent elsewhere.
+            # autopilot_access (PRO + usable league); absent elsewhere.
             try:
                 from dashboard_services.autopilot_preview import autopilot_surface_mode
                 _apm = autopilot_surface_mode(plat, m.get("league_id"), m.get("season"))

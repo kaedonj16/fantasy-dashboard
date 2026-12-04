@@ -23,11 +23,11 @@ current index, the placed claim's id, and a per-attempt history.
 
 Modes and gates bind exactly like lineup execution: Off does nothing,
 Approve proposes each step in the page queue for the user's Accept,
-Auto places on schedule with no tap. The PRO gate, the pilot
-allowlist (autopilot_access), both kill switches (account + league
-pause), and the league's waivers_enabled toggle are re-checked before
-every step. Credentials resolve strictly per acting account through
-espn_writes, as everywhere else in Autopilot.
+Auto places on schedule with no tap. The PRO gate (autopilot_access),
+both kill switches (account + league pause), and the league's
+waivers_enabled toggle are re-checked before every step. Credentials
+resolve strictly per acting account through espn_writes, as everywhere
+else in Autopilot.
 
 Guardrails enforced here, at placement time, against fresh reads:
 

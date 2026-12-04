@@ -1,8 +1,10 @@
-"""Gate-matrix tests for the Phase 1 access seam (autopilot_preview).
+"""Gate-matrix tests for the access seam (autopilot_preview).
 
-autopilot_access = pilot rollout AND PRO AND usable league. Usability is
-data-driven (ESPN + user_leagues link + resolvable credentials), so the
-owner's second ESPN league works and Sleeper/Yahoo never do.
+autopilot_access = PRO AND usable league. (The pilot rollout check that
+used to sit in front of the gate was removed at the all-PRO launch,
+2026-12-03.) Usability is data-driven (ESPN + user_leagues link +
+resolvable credentials), so any PRO account's ESPN leagues work and
+Sleeper/Yahoo never do.
 """
 import pytest
 
@@ -41,8 +43,7 @@ class _Ctx:
 
 @pytest.fixture
 def gate_env(monkeypatch):
-    env = {"linked": True, "creds": True, "premium": True,
-           "pilot": True, "usable": True}
+    env = {"linked": True, "creds": True, "premium": True, "usable": True}
     monkeypatch.setattr(
         "dashboard_services.db.get_conn",
         lambda: _Ctx(_Conn(env["linked"])))
@@ -55,18 +56,28 @@ def gate_env(monkeypatch):
     monkeypatch.setattr(
         "dashboard_services.subscriptions.has_premium_access",
         lambda *a, **k: env["premium"])
-    monkeypatch.setattr(pv, "pilot_account_allowed", lambda aid: env["pilot"])
     monkeypatch.setattr(
         pv, "league_is_autopilot_usable", lambda *a: env["usable"])
     return env
 
 
-def test_access_requires_all_three(gate_env):
+def test_access_requires_pro_and_usable(gate_env):
     assert pv.autopilot_access(ACCOUNT, "espn", "887776065", SEASON) is True
-    for key in ("pilot", "usable", "premium"):
+    for key in ("usable", "premium"):
         gate_env[key] = False
         assert pv.autopilot_access(ACCOUNT, "espn", "887776065", SEASON) is False, key
         gate_env[key] = True
+
+
+def test_access_open_to_any_pro_account_no_allowlist(gate_env, monkeypatch):
+    """Launch (2026-12-03): no pilot allowlist stands in front of the
+    gate. With the preview allowlist envs unset entirely, a PRO account
+    with a usable league passes; a free (non-PRO) account still fails."""
+    monkeypatch.delenv("AUTOPILOT_PREVIEW_EMAILS", raising=False)
+    monkeypatch.delenv("AUTOPILOT_PREVIEW_ACCOUNT_IDS", raising=False)
+    assert pv.autopilot_access(ACCOUNT, "espn", "887776065", SEASON) is True
+    gate_env["premium"] = False
+    assert pv.autopilot_access(ACCOUNT, "espn", "887776065", SEASON) is False
 
 
 def test_usable_league_matrix(monkeypatch):
@@ -97,15 +108,55 @@ def test_usable_league_matrix(monkeypatch):
     assert usable(ACCOUNT, "espn", "887776065", SEASON) is False
 
 
-def test_pilot_rollout_by_email_and_account_id(monkeypatch):
-    monkeypatch.setenv("AUTOPILOT_PREVIEW_EMAILS", "kjenkins3232@gmail.com")
-    monkeypatch.setenv("AUTOPILOT_PREVIEW_ACCOUNT_IDS", "7")
+def test_scheduler_candidates_cover_new_pro_accounts(monkeypatch):
+    """Cron enumeration is account-generic (autopilot_settings rows with
+    mode not Off), and the per-league pass re-checks the real
+    autopilot_access: a PRO account that was never on any pilot list is
+    served, a free account's league is rejected as no_access."""
+    from dashboard_services import autopilot_schedule as sched
+
+    rows = [
+        {"account_id": 42, "platform": "espn", "league_id": "111",
+         "season": SEASON},
+        {"account_id": 77, "platform": "espn", "league_id": "222",
+         "season": SEASON},
+    ]
+
+    class _SchedCursor:
+        def __init__(self, sql):
+            self._sql = sql
+
+        def fetchall(self):
+            return rows if "autopilot_settings" in self._sql else []
+
+        def fetchone(self):
+            return {"id": 1}
+
+    class _SchedConn:
+        def execute(self, sql, params=None):
+            return _SchedCursor(sql)
+
+    monkeypatch.setattr(sched.store, "init_autopilot_tables", lambda: None)
     monkeypatch.setattr(
-        "dashboard_services.admin_auth.is_admin", lambda: False)
+        "dashboard_services.db.get_conn", lambda: _Ctx(_SchedConn()))
     monkeypatch.setattr(
-        pv, "_account_email",
-        lambda aid: {42: "kjenkins3232@gmail.com", 43: "someone@else.com"}.get(aid))
-    assert pv.pilot_account_allowed(42) is True
-    assert pv.pilot_account_allowed(43) is False
-    assert pv.pilot_account_allowed(7) is True   # account-id allowlist
-    assert pv.pilot_account_allowed(None) is False
+        "dashboard_services.accounts.get_espn_league_credentials",
+        lambda *a: {"espn_s2": "s2", "swid": "{S}"})
+    monkeypatch.setattr(
+        "dashboard_services.accounts.get_any_espn_account_credentials",
+        lambda *a: {"espn_s2": "s2", "swid": "{S}"})
+    monkeypatch.setattr(
+        "dashboard_services.subscriptions.has_premium_access",
+        lambda *a, **k: k.get("account_id") == 42)
+    monkeypatch.setattr(
+        sched.store, "get_settings", lambda *a: {"mode": "off"})
+    monkeypatch.delenv("AUTOPILOT_PREVIEW_EMAILS", raising=False)
+    monkeypatch.delenv("AUTOPILOT_PREVIEW_ACCOUNT_IDS", raising=False)
+
+    candidates = sched._candidate_leagues()
+    assert {(c["account_id"], c["league_id"]) for c in candidates} == {
+        (42, "111"), (77, "222")}
+    # PRO account 42 passes the access re-check (mode Off ends the pass);
+    # free account 77 is excluded by it.
+    assert sched.run_league_pass(42, "espn", "111", SEASON)["outcome"] == "off"
+    assert sched.run_league_pass(77, "espn", "222", SEASON)["outcome"] == "no_access"

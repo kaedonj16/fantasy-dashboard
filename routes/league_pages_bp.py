@@ -241,7 +241,7 @@ def page_waivers(platform: str, season: int, league_id: str):
 def page_autopilot(platform: str, season: int, league_id: str):
     # Real Phase 1 page: stored settings, the live plan, the real
     # roster, and the audit log for the acting account's league. Gated
-    # by autopilot_access (pilot + PRO + usable ESPN league); everyone
+    # by autopilot_access (PRO + usable ESPN league); everyone
     # and everywhere else gets a plain 404 so the surface does not
     # exist publicly.
     from dashboard_services import autopilot_store as store

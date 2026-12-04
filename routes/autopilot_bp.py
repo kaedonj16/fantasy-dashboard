@@ -476,13 +476,6 @@ def api_autopilot_kill_switch():
     account_id = session.get("account_id")
     if not account_id:
         return jsonify({"error": "Not found"}), 404
-    try:
-        from dashboard_services.autopilot_preview import pilot_account_allowed
-
-        if not pilot_account_allowed(account_id):
-            return jsonify({"error": "Not found"}), 404
-    except Exception:
-        return jsonify({"error": "Not found"}), 404
     from dashboard_services import autopilot_store as store
 
     on = bool(_json_body().get("on"))

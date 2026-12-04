@@ -4,7 +4,7 @@ Everything runs on fakes shaped like the backend suites: a FakeTransport
 holding mutable per-league payloads (POSTs apply LINEUP items, so
 verify-by-re-read sees real post-write state) and the store-test
 FakeConn behind the real autopilot_store. autopilot_access is patched
-to the pilot matrix (account 42, both usable ESPN leagues); the real
+to an access matrix (account 42, both usable ESPN leagues); the real
 gate has its own suite (test_autopilot_access.py).
 """
 import copy
@@ -257,7 +257,7 @@ class _Ctx:
 
 @pytest.fixture
 def env(monkeypatch):
-    """Real store over FakeConn + fake ESPN + pilot access matrix."""
+    """Real store over FakeConn + fake ESPN + access matrix."""
     conn = FakeConn()
     monkeypatch.setattr(store, "_conn", lambda: _Ctx(conn))
     monkeypatch.setattr(store, "_TABLES_READY", False)
@@ -318,7 +318,7 @@ def test_page_gate_matrix(offline_client, env):
     assert offline_client.get(f"/espn/{SEASON}/{OTHER_LEAGUE}/autopilot").status_code == 200
 
 
-def test_page_404_for_non_pilot_and_other_platforms(offline_client, env):
+def test_page_404_for_other_accounts_and_platforms(offline_client, env):
     _session(offline_client, account_id=7)
     assert offline_client.get(f"/espn/{SEASON}/{LEAGUE}/autopilot").status_code == 404
     _session(offline_client)
@@ -326,7 +326,7 @@ def test_page_404_for_non_pilot_and_other_platforms(offline_client, env):
     assert offline_client.get("/yahoo/2026/1307110/autopilot").status_code == 404
 
 
-def test_api_404_for_non_pilot(offline_client, env):
+def test_api_404_for_other_account(offline_client, env):
     _session(offline_client, account_id=7)
     resp = offline_client.post(
         f"/api/autopilot/espn/{SEASON}/{LEAGUE}/mode", json={"mode": "auto"})
@@ -388,13 +388,14 @@ def test_mode_post_persists_and_surface_mode_reflects_it(offline_client, env, mo
     assert resp.status_code == 200
     assert store.get_settings(ACCOUNT, "espn", LEAGUE, SEASON)["mode"] == "auto"
     # The shared surface helper (portfolio control, hero chip) reads
-    # the same stored mode for the signed-in pilot account.
-    monkeypatch.setenv("AUTOPILOT_PREVIEW_EMAILS", OWNER_EMAIL)
+    # the same stored mode for the signed-in account. Since the
+    # all-PRO launch the surface consults autopilot_access only: a
+    # session email that was never on any pilot allowlist still sees it.
     import app as appmod
     with appmod.app.test_request_context("/"):
         from flask import session
         session["account_id"] = ACCOUNT
-        session["account_email"] = OWNER_EMAIL
+        session["account_email"] = "pro-member@example.com"
         assert autopilot_preview.autopilot_surface_mode(
             "espn", LEAGUE, SEASON) == "auto"
         assert autopilot_preview.autopilot_surface_mode(
@@ -417,7 +418,6 @@ def test_protected_players_editor_persists(offline_client, env):
 
 
 def test_kill_switch_endpoint_blocks_execution(offline_client, env, monkeypatch):
-    monkeypatch.setenv("AUTOPILOT_PREVIEW_EMAILS", OWNER_EMAIL)
     _approve_mode(env)
     _session(offline_client)
     offline_client.get(f"/espn/{SEASON}/{LEAGUE}/autopilot")  # builds plan
@@ -588,7 +588,6 @@ def _pf_bar_entries(body):
 
 
 def test_portfolio_option_b_slim_lines_and_bar(offline_client, env, monkeypatch):
-    monkeypatch.setenv("AUTOPILOT_PREVIEW_EMAILS", OWNER_EMAIL)
     store.save_settings(ACCOUNT, "espn", LEAGUE, SEASON, {"mode": "auto"})
     store.save_settings(ACCOUNT, "espn", OTHER_LEAGUE, SEASON, {"mode": "approve"})
     leagues = [
@@ -630,7 +629,6 @@ def test_portfolio_option_b_slim_lines_and_bar(offline_client, env, monkeypatch)
 
 
 def test_portfolio_option_b_off_mode_line_and_bar(offline_client, env, monkeypatch):
-    monkeypatch.setenv("AUTOPILOT_PREVIEW_EMAILS", OWNER_EMAIL)
     # Default stored mode is off: the line names Off with no next run,
     # and the bar's next-run line starts hidden.
     body = _pf_body([_pf_league(LEAGUE, "espn", "Josh Allen's Twitter")])
@@ -644,7 +642,6 @@ def test_portfolio_option_b_off_mode_line_and_bar(offline_client, env, monkeypat
 
 
 def test_portfolio_option_b_no_usable_leagues_no_bar(offline_client, env, monkeypatch):
-    monkeypatch.setenv("AUTOPILOT_PREVIEW_EMAILS", OWNER_EMAIL)
     body = _pf_body([
         _pf_league("123456789", "sleeper", "Sleeper League"),
         _pf_league("1307110", "yahoo", "Yahoo League"),

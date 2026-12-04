@@ -5471,7 +5471,7 @@ def _mobile_nav(active: str, league_id, platform, season) -> str:
             _sl("optimal", "Lineup Efficiency"),
         ]
         # Autopilot: usable ESPN leagues under autopilot_access only
-        # (both pilot leagues); every other league shows nothing.
+        # (PRO + usable league); every other league shows nothing.
         try:
             from dashboard_services.autopilot_preview import autopilot_surface_visible as _ap_visible_m
             if _ap_visible_m(platform, league_id, season):
@@ -7196,8 +7196,8 @@ def build_nav(league_id: Optional[str], active: str, platform: str, season: int)
             _weekly_items.append(
                 ("Lineup Lab", "league_pages.page_waivers", "lineup-lab", False, "?tab=lab"))
         # Autopilot: in Play, directly after Lineup Lab, whose lineup it
-        # executes. Usable ESPN leagues under autopilot_access only (both
-        # pilot leagues); the gate fails closed, so no other viewer or
+        # executes. Usable ESPN leagues under autopilot_access only (PRO
+        # + usable league); the gate fails closed, so no other viewer or
         # league sees the item.
         # (Kaedon, 2026-11-24: no top-level Autopilot pill of its own.)
         try:
