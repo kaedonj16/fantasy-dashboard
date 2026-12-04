@@ -65,7 +65,7 @@ def _prospect(name, pos, school, seasons):
 
 class TestVersion:
     def test_model_version_is_315(self):
-        assert pm.MODEL_VERSION == "3.24"
+        assert pm.MODEL_VERSION == "3.25"
 
 
 class TestCoh55:
@@ -248,9 +248,11 @@ class TestFrameAcceptance:
         # 3.21): Bowers 96.68 -> 96.42, Burrow 97.51 ->
         # 91.65 (both mechanisms bind; see
         # test_prospect_v314 for the same re-pin).
+        # 3.25 re-pin: McCaffrey 96.39 -> 96.45 (the RB
+        # utilization re-anchor only; see v314).
         for k, want in [("Brock Bowers|2024", 96.42),
                         ("Kyle Pitts|2021", 95.90),
-                        ("Christian McCaffrey|2017", 96.39),
+                        ("Christian McCaffrey|2017", 96.45),
                         ("Ja'Marr Chase|2021", 98.27),
                         ("Joe Burrow|2020", 91.65)]:
             assert self.grades[k] == pytest.approx(want, abs=0.01), k

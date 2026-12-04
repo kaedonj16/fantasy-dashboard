@@ -86,7 +86,7 @@ def _qb_prospect(athleticism):
 
 class TestVersion:
     def test_model_version_is_33(self):
-        assert pm.MODEL_VERSION == "3.24"
+        assert pm.MODEL_VERSION == "3.25"
 
 
 class TestKnotPricing:
@@ -196,17 +196,19 @@ class TestVCReceptionsScale:
         return pm.calc_utilization_score([season], "RB")
 
     def test_missing_targets_reads_receptions_scale(self):
-        # 15 carries/g (rush_util 50) and 2.0 receptions/g.
+        # 15 carries/g and 2.0 receptions/g.
         base = {"season": 2025, "games_played": 10, "rush_attempts": 150,
                 "receptions": 20}
         no_tgts = self._util({**base, "targets": 0})
         with_tgts = self._util({**base, "targets": 20})
-        # No targets: receptions scale _scale(2.0, 0.5, 3.5) = 50
-        #   -> 50 * 0.55 + 50 * 0.45 = 50.0
-        assert no_tgts == pytest.approx(50.0)
-        # Targets present: targets scale _scale(2.0, 1.0, 5.0) = 25
-        #   -> 50 * 0.55 + 25 * 0.45 = 38.75
-        assert with_tgts == pytest.approx(38.75)
+        # 3.25 re-pin (RB utilization re-anchor): rush scale
+        # _scale(15, 2.385, 21.5) = 65.99 for both arms.
+        # No targets: receptions proxy _scale(2.0, 0.385, 2.917)
+        #   = 63.78 -> 65.99 * 0.55 + 63.78 * 0.45 = 65.0
+        assert no_tgts == pytest.approx(65.0)
+        # Targets present: targets scale _scale(2.0, 0.885, 4.417)
+        #   = 31.57 -> 65.99 * 0.55 + 31.57 * 0.45 = 50.51
+        assert with_tgts == pytest.approx(50.51, abs=0.01)
         # The defect's signature was the missing-data back scoring LOWER.
         assert no_tgts > with_tgts
 
