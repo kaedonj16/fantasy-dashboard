@@ -44,10 +44,11 @@ def test_faq_scopes_read_only_and_explains_autopilot(offline_client):
     assert "No. The dashboard is read-only. It just reads public data" not in body
 
 
-def test_pricing_names_autopilot_as_pilot(offline_client):
+def test_pricing_names_autopilot(offline_client):
     body = _text(offline_client, "/pricing")
-    assert "Autopilot (pilot)" in body
-    assert "currently rolling out to pilot leagues" in body
+    assert "Autopilot (pilot)" not in body
+    assert "included with PRO for ESPN leagues" in body
+    assert "currently rolling out to pilot leagues" not in body
 
 
 def test_support_uses_brand_icons_not_emojis(offline_client):

@@ -10,8 +10,9 @@ transport while an Approve league only queues and notifies; paused
 and kill-switched leagues come back skipped with their reasons and
 no ESPN writes; a league already mid-run is skipped, never
 double-run; one league's failure never stops the rest; the endpoint
-fails closed with a 404 for anyone but the pilot owner; and the
-button renders only when at least one usable league is on.
+404s with no session and otherwise only ever runs the caller's own
+leagues; and the button renders only when at least one usable
+league is on.
 """
 import copy
 import json
@@ -506,26 +507,23 @@ def test_run_all_one_failure_does_not_stop_the_rest(env, monkeypatch):
 
 # ── Endpoint gate ──────────────────────────────────────────────────────
 
-def test_run_all_endpoint_refuses_non_owners(offline_client, env,
-                                             monkeypatch):
-    monkeypatch.setenv("AUTOPILOT_PREVIEW_EMAILS", OWNER_EMAIL)
+def test_run_all_endpoint_requires_session_and_runs_only_own_leagues(
+        offline_client, env):
     _seed(LEAGUE, mode="auto")
 
-    # No session at all.
+    # No session at all: the surface does not exist.
     resp = offline_client.post("/api/autopilot/run-all", json={})
     assert resp.status_code == 404
-    # A signed-in account that is not the pilot owner.
+    # A signed-in account gets an answer, but the batch only ever
+    # runs that account's own leagues: this account has none on,
+    # so the owner's seeded league is never touched.
     _session(offline_client, account_id=OTHER_ACCOUNT,
              email="intruder@example.com")
     resp = offline_client.post("/api/autopilot/run-all", json={})
-    assert resp.status_code == 404
-    # The pilot account id without the pilot email does not pass
-    # either (no preview env match, no admin).
-    monkeypatch.delenv("AUTOPILOT_PREVIEW_EMAILS", raising=False)
-    _session(offline_client, account_id=ACCOUNT,
-             email="intruder@example.com")
-    resp = offline_client.post("/api/autopilot/run-all", json={})
-    assert resp.status_code == 404
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["ran"] == 0 and data["skipped"] == 0
+    assert data["failed"] == 0 and data["leagues"] == []
     assert env["conn"].plans == {}
     assert FakeTransport.state["posts"] == []
 

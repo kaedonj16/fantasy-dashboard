@@ -421,9 +421,12 @@ def api_autopilot_run_all():
     account has Autopilot on for (the My Leagues bar's Run all now
     button; NOT the cron hook).
 
-    Gated like the account-wide kill switch below: no session or a
-    non-pilot account answers 404, so for anyone else the surface
-    does not exist. The batch itself lives in autopilot_schedule.
+    Gated like the account-wide kill switch below: no session
+    answers 404, so for anyone signed out the surface does not
+    exist. The batch only ever touches the caller's own leagues
+    (run_account_passes re-checks autopilot_access per league), so
+    a signed-in account with nothing on simply gets an empty
+    summary. The batch itself lives in autopilot_schedule.
     run_account_passes and never raises: each league comes back as
     ran (with executed/queued move counts), skipped (locked, paused,
     kill switch, lineups off), or failed, and one league's failure
@@ -431,13 +434,6 @@ def api_autopilot_run_all():
     """
     account_id = session.get("account_id")
     if not account_id:
-        return jsonify({"error": "Not found"}), 404
-    try:
-        from dashboard_services.autopilot_preview import pilot_account_allowed
-
-        if not pilot_account_allowed(account_id):
-            return jsonify({"error": "Not found"}), 404
-    except Exception:
         return jsonify({"error": "Not found"}), 404
     from dashboard_services import autopilot_schedule
 

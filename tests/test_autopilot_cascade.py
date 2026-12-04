@@ -9,7 +9,7 @@ store functions are covered by test_autopilot_store.py's patterns
 against the same SQL the fake mirrors (unique gap per week).
 """
 import copy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -716,12 +716,25 @@ def test_pass_outside_evening_is_quiet(harness):
 
 
 def _patch_slate(monkeypatch, *, when="future"):
-    """Control the week's kickoffs for the stale-week seed guard:
-    one Thursday-night kickoff still ahead of every test evening,
-    or one Monday-night kickoff already behind them all."""
-    kickoff = (datetime(2026, 12, 3, 20, 20, tzinfo=ET)
-               if when == "future"
-               else datetime(2026, 11, 30, 20, 15, tzinfo=ET))
+    """Control the week's kickoffs for the stale-week seed guard.
+
+    _week_stale() calls a week stale when EVERY kickoff is at or
+    before the pass's clock, and that clock is not one single time:
+    the evening-pass tests pin it (TUE/WED/THU_EVENING), while the
+    Run now tests go through run_league_pass, which takes no `now`
+    and reads the real wall clock. An absolute kickoff date is a
+    time bomb here (the original 2026-12-03 20:20 ET "future"
+    kickoff expired that evening and the Run now tests lost their
+    cascade step). So the kickoff is anchored to BOTH clocks with
+    a two-day margin: "future" sits past the later of the real now
+    and the last pinned evening, "past" before the earlier of the
+    real now and the first pinned evening. It cannot expire."""
+    evenings = (TUE_EVENING, WED_EVENING, THU_EVENING)
+    real_now = datetime.now(timezone.utc)
+    if when == "future":
+        kickoff = max([real_now, *evenings]) + timedelta(days=2)
+    else:
+        kickoff = min([real_now, *evenings]) - timedelta(days=2)
     monkeypatch.setattr(
         "dashboard_services.autopilot_schedule.week_kickoffs",
         lambda season, week, rows=None: [kickoff])
