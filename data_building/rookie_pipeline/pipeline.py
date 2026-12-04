@@ -226,9 +226,10 @@ def _score_prospects(
         # pass an active season year pass the same calendar they
         # derived it from; None keeps the pre-3.9 GP-only shrink.
         _today=run_date)
-    # Market layer (market_blend.py): attaches the weekly board read to
-    # every row; changes prospect_score only when PROSPECT_MARKET_BLEND=1
-    # and gate-fitted weights are set. Fail-soft.
+    # Market layer (market_blend.py, model 3.22): attaches the weekly
+    # board read to every row and post-blends prospect_score with the
+    # board-implied capital score at the canonical weights, unless
+    # PROSPECT_MARKET_BLEND is explicitly set off. Fail-soft.
     from .market_blend import apply_market
     m = apply_market(scores, prospects, draft_year)
     print(f"[pipeline] Market layer: {m['matched']} matched, "

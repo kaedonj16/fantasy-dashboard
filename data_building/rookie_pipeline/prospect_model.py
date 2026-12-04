@@ -196,6 +196,47 @@ Model version: 3.15 (see MODEL_VERSION)
         Diagnosis:
         ~/workspace/prospect-runs/robertson_qb1_diagnosis_2026-12-02.log.
 
+  v3.22: draft capital enters the published grade. Deliberate
+        reversal of the 3.7 capital-free doctrine (Kaedon,
+        2026-12-03, with the full gate and distribution evidence
+        in front of him). The 3.18 market layer stops being
+        dormant: market_blend.apply_market now blends BY DEFAULT
+        in pipeline._score_prospects (PROSPECT_MARKET_BLEND=0 is
+        the explicit off switch, kept for gate control runs), and
+        render.yaml sets PROSPECT_MARKET_BLEND=1 on the services
+        that grade. The form is the harness's tested post-blend,
+        unchanged: score_prospect still produces the pure talent
+        grade (talent_score), and the published prospect_score is
+        (1-w)*talent + w*capital_score(implied pick), w QB .30 /
+        RB .20 / WR .30 / TE .25 (the canonical 3.18 gate fit),
+        the move capped at +/-10 points. The implied pick is the
+        production board read the harness already reads: the
+        latest pre-draft snapshots (PFN mock ADP / average rank,
+        Stick to the Model board rank) combined by geometric mean
+        (market_blend.market_pick, reads no older than 21 days).
+        A prospect with no board read while a fresh deep board
+        exists for his class is priced at pick 262 (below the
+        board); with no fresh deep board, no read means the
+        talent grade stands. On the frame the board is simulated
+        from the actual pick (sigma 0.70 draws), exactly as the
+        prior gate runs did. Gate (frame v10, TOT leg, control
+        3.20 -> 3.22 at sigma .70): QB P .4511 -> .5653, S .5083
+        -> .5975, Poor 23.8 -> 5.0; RB .4813 -> .5464, .5018 ->
+        .5315, 7.0 -> 1.6; WR .3990 -> .4518, .4801 -> .5145,
+        11.9 -> 1.4; TE .4429 -> .5201, .3975 -> .4730, 5.1 ->
+        2.6. Panel (TOT + PEAK + PPG, OPP diagnostic only) shows
+        no meaningful regression at any position. The cost is
+        compression, accepted with eyes open: pool-wide players
+        in the 80s fall 130 -> 61 and 90+ falls 32 -> 23 on the
+        frame at these weights, median move -8.7 among movers
+        (full readout in the PR body). Attainability: the p99
+        chimera is a talent-grade construct with no capital
+        input; score_prospect is untouched, so the chimera
+        contract stands as a talent contract, and under the most
+        favorable honest capital assumption (pick 1, capital
+        score 100) the blended chimera only rises. 3.21 is the
+        separate B2 peak-dock version; 3.22 does not include it.
+
 Component weights (F12 fitted set; exact per-position values and
 provenance above POSITION_WEIGHTS):
     production_score             ~19-24%  college production volume
@@ -210,17 +251,23 @@ provenance above POSITION_WEIGHTS):
     environment_adjustment       ~0-4%    team scheme / usage context
     experience_score (QB only)   ~4.4%    college starting experience
     durability_score             ~0-0.6%  games missed, injury history
-    draft capital                0%       NOT PRICED since v3.7 and no longer
-                                          carried in the tables; the capital
-                                          pop in score_prospect remains as a
-                                          guard for foreign overrides
+    draft capital                post-    NOT a leg inside score_prospect
+                                 blend    (0% there since v3.7); since v3.22
+                                          the published grade post-blends
+                                          the talent grade with the board-
+                                          implied capital score in the
+                                          pipeline (QB .30 / RB .20 /
+                                          WR .30 / TE .25, capped +/-10)
     ──────────────────────────────────
     Total                        100 %
 
 Draft capital was priced by the position pick curve through v3.6
 (v3.6 F4 removed the day-tier round multipliers and the separate
-Day-3 penalty that stacked on top of it). Since v3.7 the curve is
-not consulted at all: no pick, from any source, enters the grade.
+Day-3 penalty that stacked on top of it). From v3.7 through v3.20
+the curve was not consulted at all: no pick, from any source,
+entered the grade. Since v3.22 the curve prices the board-implied
+pick in the post-blend only (see the v3.22 note above);
+score_prospect itself still never reads a pick.
 
 Position-specific adjustments are baked into each scorer to handle the
 different stat profiles of QB / RB / WR / TE.
@@ -232,7 +279,7 @@ from typing import Any, Dict, List, Optional
 
 
 # Grading-model version. Bump on ANY change to scoring logic or weights.
-MODEL_VERSION = "3.21"
+MODEL_VERSION = "3.22"
 
 
 def active_season_year_for_run(today=None) -> Optional[int]:
