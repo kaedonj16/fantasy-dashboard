@@ -71,12 +71,12 @@ from data_building.rookie_pipeline import prospect_model as pm
 
 
 class TestVersion:
-    # Pin swept to the current version at the 3.23 rebase (the
+    # Pin swept to the current version at the 3.24 sweep (the
     # tree-wide convention: every version test asserts the live
     # MODEL_VERSION; 3.22's own pin was swept the same way on the
     # 3.22 branch).
     def test_model_version_is_322(self):
-        assert pm.MODEL_VERSION == "3.23"
+        assert pm.MODEL_VERSION == "3.24"
 
 
 class TestCanonicalWeights:

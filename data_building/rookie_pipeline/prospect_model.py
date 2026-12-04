@@ -273,6 +273,41 @@ Model version: 3.15 (see MODEL_VERSION)
         Version note: 3.23 is an independent parallel PR; the
         number assumes merge order 3.21 -> 3.22 -> 3.23 and is
         renumbered at merge time if the order changes.
+  v3.24: realized draft capital prices completed drafts. The
+        3.22 blend priced EXPECTED capital (pre-draft board
+        snapshots) and lived only in the live pipeline path, so
+        the historical build's stored grades carried no capital
+        at all - and a finished class with no snapshots (2026)
+        got none either, its actual #1 overall pick included
+        (Kaedon, 2026-12-04: "add it for the retroactive
+        grading"). The blend's form is unchanged (canonical
+        weights, +/-10 cap, same pick curve); for a class whose
+        draft is complete the capital input is the player's
+        ACTUAL pick, applied by market_blend.apply_realized_market
+        in the historical build (build_reference_population) and
+        in the live pipeline once the consensus map carries
+        actual picks (the draft-complete overlay is the only
+        writer of is_actual_pick entries, and the realized blend
+        supersedes the board read there). A player absent from
+        the pick record was not drafted and prices at pick 262,
+        the live design's no-read rule. Pre-draft classes keep
+        board-expected capital; score_prospect still never reads
+        a pick; PROSPECT_MARKET_BLEND=0 disables both forms.
+        Gate (stored 3.23 grades vs +realized capital, yardstick
+        panel TOT/PEAK/PPG, OPP diagnostic only): every cell
+        improves on both correlations (TOT P +.054 to +.130,
+        S +.032 to +.099) and Poor improves or is flat in all
+        12 cells. The circularity is on the record:
+        corr(capital_score, TOT) Spearman .58-.63 against
+        corr(capital_score, OPP) -.11 to +.37 - at RB/WR/TE
+        essentially all of the pick's outcome signal is the
+        opportunity channel, the same tradeoff accepted for
+        expected capital in 3.22, carried to its endpoint.
+        Distribution cost on the archive population, accepted
+        with eyes open: 80+ 151 -> 87 while 94+ grows 6 -> 10;
+        blind-spot census 118 -> 167 (Kittle 64.33 -> 54.33,
+        Ekeler 56.37 -> 46.37, both at the -10 cap). Lab:
+        ~/workspace/prospect-runs/realized_capital_2026-12-04.log.
 
 Component weights (F12 fitted set; exact per-position values and
 provenance above POSITION_WEIGHTS):
@@ -294,7 +329,10 @@ provenance above POSITION_WEIGHTS):
                                           the talent grade with the board-
                                           implied capital score in the
                                           pipeline (QB .30 / RB .20 /
-                                          WR .30 / TE .25, capped +/-10)
+                                          WR .30 / TE .25, capped +/-10);
+                                          since v3.24 a completed draft
+                                          prices the ACTUAL pick instead
+                                          (see the v3.24 note above)
     ──────────────────────────────────
     Total                        100 %
 
@@ -303,8 +341,9 @@ Draft capital was priced by the position pick curve through v3.6
 Day-3 penalty that stacked on top of it). From v3.7 through v3.20
 the curve was not consulted at all: no pick, from any source,
 entered the grade. Since v3.22 the curve prices the board-implied
-pick in the post-blend only (see the v3.22 note above);
-score_prospect itself still never reads a pick.
+pick in the post-blend only (see the v3.22 note above), and since
+v3.24 it prices the actual pick for completed drafts (see the
+v3.24 note above); score_prospect itself still never reads a pick.
 
 Position-specific adjustments are baked into each scorer to handle the
 different stat profiles of QB / RB / WR / TE.
@@ -316,7 +355,7 @@ from typing import Any, Dict, List, Optional
 
 
 # Grading-model version. Bump on ANY change to scoring logic or weights.
-MODEL_VERSION = "3.23"
+MODEL_VERSION = "3.24"
 
 
 def active_season_year_for_run(today=None) -> Optional[int]:

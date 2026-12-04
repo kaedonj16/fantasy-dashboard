@@ -28,7 +28,11 @@ the historical classes; pass them explicitly, e.g.
 Machinery is reused, not reimplemented: draft classes, combine
 athleticism, and CFBD college stats come from the backtest loaders
 (scripts/backtest_prospect_model.py, which fetches through the
-pipeline's own ingestion), scoring is score_all_prospects, and the
+pipeline's own ingestion), scoring is score_all_prospects followed
+by the realized-capital blend (market_blend.apply_realized_market,
+model 3.24: every class this script grades is a completed draft, so
+the blend prices actual picks; PROSPECT_MARKET_BLEND=0 leaves the
+talent grades standing), and the
 advanced marks / season rates are computed by the same functions the
 live modal uses (dashboard_services.rookie_api._build_advanced_metrics
 and _season_primary_rate), so a stored mark can never drift from the
@@ -607,6 +611,21 @@ def _merge_scoped_targets(draft_year: int, draft_class, college_stats) -> int:
     return merged
 
 
+def _realized_pick_map(draft_class: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """player_id -> ACTUAL draft pick for the realized-capital blend
+    (model 3.24). Keys match the prospect dicts' player_id exactly as
+    _build_prospect_dicts derives it (gsis_id, else the name slug) -
+    the same keying build_archive_rows uses for its draft-class
+    lookup. Players with no pick in the record are absent from the
+    map: they were not drafted, and apply_realized_market prices
+    absence at pick 262."""
+    return {
+        (p["gsis_id"] or p["name"].lower().replace(" ", "-")):
+            p["draft_pick"]
+        for p in draft_class if p.get("draft_pick")
+    }
+
+
 def _run_year(draft_year: int, force: bool = False,
               scoped_targets: bool = False) -> int:
     from scripts.backtest_prospect_model import (
@@ -666,6 +685,21 @@ def _run_year(draft_year: int, force: bool = False,
           f"current model (version {MODEL_VERSION})…")
     scores = score_all_prospects(prospects, consensus_map,
                                  skip_sagarin=True)
+    # Realized capital (model 3.24): this build grades completed
+    # drafts, so the market blend prices each player's ACTUAL pick
+    # from the draft-class record; a scored player with no pick in
+    # the record was not drafted and prices at 262, the live
+    # design's no-read rule. PROSPECT_MARKET_BLEND=0 disables it
+    # (talent grades stand). The reference rows discard the overall
+    # grade, so in practice this moves the archive rows' grades.
+    from data_building.rookie_pipeline.market_blend import (
+        apply_realized_market,
+    )
+    m = apply_realized_market(scores, prospects,
+                              _realized_pick_map(draft_class))
+    print(f"[refpop] {draft_year}: realized capital: {m['matched']} "
+          f"drafted, {m['below_board']} below board, {m['blended']} "
+          f"blended (enabled={m['enabled']})")
     rows = build_reference_rows(draft_year, draft_class, prospects,
                                 scores, MODEL_VERSION)
     written = _upsert_rows(rows)
@@ -731,6 +765,13 @@ def run_dry_run() -> List[Dict[str, Any]]:
         })
     scores = score_all_prospects(fixtures, consensus_map,
                                  skip_sagarin=True)
+    # Realized capital (model 3.24), same as _run_year: the fixture
+    # consensus entries are actual picks (is_actual_pick=True).
+    from data_building.rookie_pipeline.market_blend import (
+        apply_realized_market,
+    )
+    apply_realized_market(scores, fixtures,
+                          _realized_pick_map(draft_class))
     rows = build_reference_rows(2027, draft_class, fixtures, scores,
                                 MODEL_VERSION)
     for r in rows:
