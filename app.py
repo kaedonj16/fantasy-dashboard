@@ -48849,6 +48849,20 @@ def build_portfolio_body(
             if _ap_first["next"] else
             "<div class='pf-ap-next' data-ap-bar-nextrun hidden></div>"
         )
+        # Run all now: one tap runs the pass for every league the
+        # account has Autopilot on for (Approve or Auto), not just
+        # the bar's current league. Rendered only when at least one
+        # usable league is on; the controller also hides the row in
+        # place if every mode is flipped off without a reload. The
+        # results line fills in place under the button when a run
+        # finishes.
+        _ap_run_row = (
+            "<div class='pf-ap-runrow' data-ap-bar-runrow>"
+            "<button type='button' class='pf-ap-runall' data-ap-bar-runall>"
+            "Run all now</button></div>"
+            "<div class='pf-ap-runres' data-ap-bar-runres hidden></div>"
+            if any(e["mode"] != "off" for e in _ap_bar_entries) else ""
+        )
         # Script-element content is raw text (entities are not
         # decoded), so escape via JSON unicode escapes, not HTML ones.
         _ap_bar_json = (
@@ -48872,6 +48886,7 @@ def build_portfolio_body(
             f"href='{html.escape(_ap_first['href'], quote=True)}'>Open</a></div>"
             f"<div class='pf-ap-seg' role='tablist' aria-label='Autopilot mode'>{_ap_bar_btns}</div>"
             f"{_ap_bar_next}"
+            f"{_ap_run_row}"
             f"<script type='application/json' data-ap-bar-data>"
             f"{_ap_bar_json}</script></div>"
         )
@@ -48901,7 +48916,7 @@ def build_portfolio_body(
         "white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}"
         ".pf-ap-line:hover{color:var(--accent);}"
         ".pf-ap{border-top:1px solid var(--grid);padding-top:8px;display:flex;flex-direction:column;gap:7px;}"
-        ".pf-ap-bar{margin-top:10px;max-height:170px;overflow:hidden;"
+        ".pf-ap-bar{margin-top:10px;max-height:300px;overflow:hidden;"
         "transition:max-height .25s ease,opacity .25s ease,margin-top .25s ease,padding-top .25s ease;}"
         ".pf-ap-bar.pf-ap-collapsed{max-height:0;opacity:0;margin-top:0;padding-top:0;border-top:0;pointer-events:none;}"
         ".pf-ap-head{display:flex;align-items:baseline;gap:8px;}"
@@ -48921,6 +48936,14 @@ def build_portfolio_body(
         "@keyframes pfApSheen{0%{transform:translateX(-100%);opacity:1}100%{transform:translateX(100%);opacity:1}}"
         ".pf-ap-next{font-size:11.5px;color:var(--text-muted);}"
         ".pf-ap-next[hidden]{display:none;}"
+        ".pf-ap-runrow{display:flex;}"
+        ".pf-ap-runrow[hidden]{display:none;}"
+        ".pf-ap-runall{flex:1;border:0;background:var(--accent);color:var(--on-accent);font:inherit;"
+        "font-size:12.5px;font-weight:700;padding:7px 0;min-height:34px;border-radius:7px;cursor:pointer;}"
+        ".pf-ap-runall:disabled{opacity:.55;cursor:default;}"
+        ".pf-ap-runres{font-size:11.5px;color:var(--text-muted);display:flex;flex-direction:column;gap:2px;}"
+        ".pf-ap-runres[hidden]{display:none;}"
+        ".pf-ap-runres div{overflow-wrap:anywhere;}"
         "@media (prefers-reduced-motion: reduce){.pf-ap.pf-ap-arming .pf-ap-seg::after{animation:none;}"
         ".pf-ap-bar{transition:none;}}"
         ".pf-lg-top{display:flex;align-items:flex-start;gap:8px;min-width:0;}"
@@ -49220,6 +49243,7 @@ def build_portfolio_body(
         "var nx=bar.querySelector('[data-ap-bar-nextrun]');"
         "if(nx){if(en.mode!=='off'&&en.next){nx.textContent='Next run · '+en.next;nx.hidden=false;}else{nx.hidden=true;}}"
         "var open=bar.querySelector('[data-ap-bar-open]');if(open)open.setAttribute('href',en.href);"
+        "syncRunRow();"
         "bar.classList.remove('pf-ap-collapsed');bar.removeAttribute('aria-hidden');}"
         "function hide(){cur=null;bar.classList.add('pf-ap-collapsed');bar.setAttribute('aria-hidden','true');}"
         "function entryForCard(card){if(!card)return null;"
@@ -49268,6 +49292,57 @@ def build_portfolio_body(
         "setTimeout(function(){bar.classList.remove('pf-ap-arming');},540);})"
         ".catch(function(){bar.classList.remove('pf-ap-arming');});"
         "});});"
+        # Run all now: posts the account-level endpoint and renders
+        # the per-league results in place under the button (no
+        # reload). The row exists only when a league was on at
+        # render; syncRunRow hides it in place if every mode is
+        # flipped off afterwards. While a run is in flight the
+        # button disables with a working label.
+        "var runRow=bar.querySelector('[data-ap-bar-runrow]');"
+        "var runBtn=bar.querySelector('[data-ap-bar-runall]');"
+        "var runRes=bar.querySelector('[data-ap-bar-runres]');"
+        "function anyOn(){return entries.some(function(e){return e.mode!=='off';});}"
+        "function syncRunRow(){if(runRow)runRow.hidden=!anyOn();}"
+        "function runLine(d){"
+        "var en=byKey[d.platform+':'+d.league_id];"
+        "var name=d.name||(en?en.team:'')||d.league_id;"
+        "var t=name+': ';"
+        "if(d.status==='ran'){"
+        "if(d.executed)t+=d.executed+(d.executed===1?' move':' moves')+' executed';"
+        "else if(d.queued)t+=d.queued+(d.queued===1?' move':' moves')+' waiting for approval';"
+        "else t+='lineup already set';}"
+        "else if(d.status==='skipped')t+='skipped ('+(d.reason||'not run')+')';"
+        "else t+='did not complete';"
+        "return t;}"
+        "function showRunSummary(d){"
+        "if(!runRes)return;"
+        "runRes.innerHTML='';"
+        "var head=document.createElement('div');"
+        "var parts=[];"
+        "if(d.ran)parts.push('Ran '+d.ran+(d.ran===1?' league':' leagues'));"
+        "if(d.executed)parts.push(d.executed+(d.executed===1?' move':' moves')+' executed');"
+        "if(d.queued)parts.push(d.queued+(d.queued===1?' move':' moves')+' waiting');"
+        "if(d.skipped)parts.push(d.skipped+' skipped');"
+        "if(d.failed)parts.push(d.failed+' failed');"
+        "head.textContent=parts.length?parts.join(' · '):'No leagues have Autopilot on.';"
+        "runRes.appendChild(head);"
+        "(d.leagues||[]).forEach(function(l){"
+        "var div=document.createElement('div');div.textContent=runLine(l);runRes.appendChild(div);});"
+        "runRes.hidden=false;}"
+        "if(runBtn)runBtn.addEventListener('click',function(ev){"
+        "ev.preventDefault();ev.stopPropagation();"
+        "if(runBtn.disabled)return;"
+        "runBtn.disabled=true;runBtn.textContent='Running…';"
+        "if(runRes){runRes.hidden=true;runRes.innerHTML='';}"
+        "fetch('/api/autopilot/run-all',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({})})"
+        ".then(function(r){if(!r.ok)throw new Error('run all failed');return r.json();})"
+        ".then(function(d){showRunSummary(d);})"
+        ".catch(function(){if(runRes){runRes.innerHTML='';"
+        "var div=document.createElement('div');div.textContent='The run did not complete. Try again.';"
+        "runRes.appendChild(div);runRes.hidden=false;}})"
+        ".then(function(){runBtn.disabled=false;runBtn.textContent='Run all now';});"
+        "});"
+        "syncRunRow();"
         "refresh();})();</script>"
         # Matchup hydration is part of the consolidated card lifecycle above.
     )
