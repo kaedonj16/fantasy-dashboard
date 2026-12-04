@@ -441,6 +441,22 @@ FORM_SCALES = {"QB": 5.5, "RB": 4.0, "WR": 4.0, "TE": 4.0}
 FORM_BLEND_WEIGHT = 0.20
 #: Games in a full recent-form window for the base blend.
 FORM_BLEND_WINDOW = 4
+#: Matchup tiebreaker amplitude: the matchup factor spans
+#: 1 +/- amplitude / 2 across the defense-rank range. Shipped at ±2%
+#: for every position on 2026-11-07. The QB band widened to ±5% on
+#: 2026-12-03: below the locked tier a QB start is a streaming
+#: decision, and the matchup is the part of that decision the score
+#: most under-weights. Evidence (variant backtests over the Thursday
+#: boards / reconstructed cores): 2026 W6-W12 points Spearman
+#: .210 -> .217, and the gain repeated across 2022-2025 at the same
+#: size (pooled .311 -> .319, up in 3 of 4 seasons) — the only one of
+#: the three 2026 winners that generalized. Honest caveat: the tier
+#: hit rate did not follow it across years (pooled .636 -> .630), so
+#: the widening is a points-correlation call, not a tier-ordering one.
+#: Widening graded as noise at WR and negative at TE, so the wider
+#: band is QB-only.
+MATCHUP_TIEBREAK_AMPLITUDE = 0.04
+QB_MATCHUP_TIEBREAK_AMPLITUDE = 0.10
 #: Elite-form floor lines (last-4-played PPG), 2026-11-13: a player
 #: producing at or above his position's line in absolute terms may not
 #: be form-discounted for running below his own season baseline (the
@@ -863,11 +879,15 @@ def compute_start_score(
 
     ``apply_matchup`` (2026-11-07, Kaedon's call): weekly projections already
     carry most of the opponent signal, so the matchup enters the score only
-    as a capped +/-2% TIEBREAKER residual (``matchup`` factor): it can
+    as a capped TIEBREAKER residual (``matchup`` factor): it can
     reorder players within about a point of each other — the flex coin
     flips a manager decides on matchup — but can never override a real
     projection gap or double-count the matchup the projection already
-    priced. It applies whenever ``def_rank`` / ``def_total`` are supplied;
+    priced. The band is +/-2% (``MATCHUP_TIEBREAK_AMPLITUDE``) except
+    at QB, where it is +/-5% (``QB_MATCHUP_TIEBREAK_AMPLITUDE``,
+    2026-12-03): below the locked tier a QB start is a streaming call
+    and the matchup is the part of that decision the score most
+    under-weights. It applies whenever ``def_rank`` / ``def_total`` are supplied;
     pass ``apply_matchup=False`` to force it off (matchup-neutral scoring),
     or omit the rank inputs to leave the factor neutral. Missing or
     invalid ranks stay neutral: the tiebreaker never invents a matchup.
@@ -967,10 +987,14 @@ def compute_start_score(
 
     if apply_matchup is not False and def_rank and def_total and def_total > 1:
         ease = (float(def_total) - float(def_rank)) / (float(def_total) - 1)
-        # Tiebreaker residual only (±2%): at flex-range scores the widest
+        # Tiebreaker residual only: at flex-range scores the widest
         # possible swing between two players is about a point, so matchup
-        # breaks near-ties and nothing more.
-        mu = 0.98 + ease * 0.04
+        # breaks near-ties and nothing more. QB runs a wider band (±5%
+        # since 2026-12-03 — streaming QBs are decided on matchup more
+        # than the ±2% band credits).
+        _amp = (QB_MATCHUP_TIEBREAK_AMPLITUDE if pos == "QB"
+                else MATCHUP_TIEBREAK_AMPLITUDE)
+        mu = (1.0 - _amp / 2.0) + ease * _amp
 
     usage_scale = USAGE_SCALES.get(pos)
     if usage_delta is not None and usage_scale:
