@@ -93,7 +93,7 @@ def test_slot_cap_for_plan():
 # ── Migration 039 ─────────────────────────────────────────────────────────────
 
 def test_migration_039_adds_plan_key_and_slots_table():
-    sql = (ROOT / "migrations" / "039_plan_restructure.sql").read_text(encoding="utf-8")
+    sql = (ROOT / "migrations" / "_archive" / "039_plan_restructure.sql").read_text(encoding="utf-8")
     assert "plan_key" in sql
     assert "ADD COLUMN IF NOT EXISTS" in sql
     assert "CREATE TABLE IF NOT EXISTS pro_league_slots" in sql

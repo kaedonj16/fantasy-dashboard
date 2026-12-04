@@ -23,7 +23,7 @@ def test_login_and_onboarding_share_one_google_endpoint():
 
 
 def test_account_schema_tracks_lifecycle_and_connection_status():
-    migration = Path("migrations/023_account_lifecycle.sql").read_text()
+    migration = Path("migrations/_archive/023_account_lifecycle.sql").read_text()
     assert "UNIQUE (auth_provider, auth_provider_subject)" in migration
     assert "last_active_league_id" in migration
     assert "last_successful_sync_at" in migration
@@ -46,7 +46,7 @@ def test_last_active_destination_does_not_call_provider():
 
 def test_pending_private_credentials_are_encrypted_server_side():
     accounts = Path("dashboard_services/accounts.py").read_text()
-    migration = Path("migrations/024_pending_provider_connections.sql").read_text()
+    migration = Path("migrations/_archive/024_pending_provider_connections.sql").read_text()
     script = Path("static/app.js").read_text()
     assert "_encrypt_provider_credentials" in accounts
     assert "expires_at" in migration

@@ -210,7 +210,7 @@ def test_trial_copy_has_no_em_dashes():
         root / "dashboard_services" / "subscriptions.py",
         root / "static" / "paywall.js",
         root / "static" / "paywall.css",
-        root / "migrations" / "038_pro_trials.sql",
+        root / "migrations" / "_archive" / "038_pro_trials.sql",
         root / "app.py",
     ]
     bad = []

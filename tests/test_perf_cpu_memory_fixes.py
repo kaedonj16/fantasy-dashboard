@@ -130,7 +130,7 @@ def test_unbounded_caches_pruned_on_write():
 # ── P5: missing DB indexes ────────────────────────────────────────────────────
 
 def test_perf_indexes_exist():
-    mig = (ROOT / "migrations" / "040_perf_indexes.sql").read_text(encoding="utf-8")
+    mig = (ROOT / "migrations" / "_archive" / "040_perf_indexes.sql").read_text(encoding="utf-8")
     assert "idx_pwm_season_player_week" in mig
     assert "player_weekly_metrics (season, player_id, week)" in mig
     wd = (ROOT / "dashboard_services" / "waiver_discoveries.py").read_text(encoding="utf-8")

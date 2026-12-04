@@ -311,7 +311,7 @@ class TestBackfillRowAssembly:
 
 class TestMigration050:
     def test_migration_shape(self):
-        files = sorted(Path("migrations").glob("050_*.sql"))
+        files = sorted(Path("migrations/_archive").glob("050_*.sql"))
         assert len(files) == 1
         sql = files[0].read_text().lower()
         assert "create table if not exists prospect_reference_population" in sql
