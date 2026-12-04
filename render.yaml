@@ -564,7 +564,8 @@ services:
     runtime: python
     # Owns ScoreZone play-store polling (moved out of the gunicorn master, where
     # --preload deploys silently orphaned the in-app thread and froze game
-    # data). One poll_once() per run; the Postgres advisory lock skips the run
+    # data). Each run loops poll_once() every ~15s inside its minute while
+    # games are live; the Postgres advisory lock skips the run
     # cleanly if a previous poll is still going. No APP_URL/CRON_SECRET: this
     # talks to Postgres directly, never the web service.
     schedule: "* * * * *"

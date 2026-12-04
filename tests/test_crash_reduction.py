@@ -4,9 +4,10 @@
    space, so this doubles concurrent request capacity (4 -> 8) with no
    meaningful memory increase. The DB pool default follows WEB_THREADS.
 2. ScoreZone polling moved out of the gunicorn master thread into the
-   ``scorezone-store-poll`` Render cron (``scripts/scorezone_poll.py``): one
-   ``poll_once()`` per run, with the same Postgres advisory lock skipping
-   overlapping runs cleanly.
+   ``scorezone-store-poll`` Render cron (``scripts/scorezone_poll.py``),
+   with the same Postgres advisory lock skipping overlapping runs cleanly.
+   (The run itself now loops ``poll_once()`` inside its minute while
+   games are live -- see tests/test_scorezone_fastpath.py.)
 """
 from __future__ import annotations
 
@@ -127,16 +128,21 @@ def test_poll_skips_cleanly_when_lock_held(monkeypatch, _poll_harness):
     )
 
 
-def test_poll_runs_once_and_unlocks_when_lock_free(monkeypatch, _poll_harness):
+def test_poll_loops_within_the_run_and_unlocks_when_lock_free(monkeypatch, _poll_harness):
     mod, install_conn, store_mod = _poll_harness
     conn = install_conn(lock_held=False)
     calls: list = []
     monkeypatch.setattr(
         store_mod, "poll_once", lambda: calls.append(1) or {"games": 2, "plays": 5}
     )
+    # Fake clock: sleep advances time, so the in-minute loop runs its
+    # full budget instantly instead of really waiting ~a minute.
+    now = [0.0]
+    monkeypatch.setattr(mod, "_clock", lambda: now[0])
+    monkeypatch.setattr(mod, "_sleep", lambda s: now.__setitem__(0, now[0] + s))
 
     assert mod.main() == 0
-    assert len(calls) == 1
+    assert len(calls) > 1, "a live run must poll more than once per cron tick"
     assert conn.closed
     assert any("pg_advisory_unlock" in q for q in conn.queries), (
         "must release the advisory lock after polling"

@@ -21333,16 +21333,64 @@ def _scorezone_collect(platform, league_id, season, week):
 # (expires_ts, etag, collected_at, payload); callers must never mutate the
 # cached payload dict.
 _RZ_COLLECT_CACHE: dict = {}
-# TTL must exceed the worst-case collect build time (~60s of upstream PBP
-# fetches). A shorter TTL can never serve a hit: the entry expires before the
-# build that fills it finishes, so every poll pays the full build price.
-# 60s also matches the client's own freshness window for live data.
+# TTL is per-payload, not one number. A collect with a game live gets the
+# short live TTL: on a store hit a rebuild is cheap (plays come from the
+# Postgres play store, and the upstream pieces it still needs -- matchups,
+# scoreboard, boxscores -- sit behind their own 12-15s caches), so a 60s
+# TTL only bought staleness: the page polls every 8s while live but kept
+# being served the same snapshot for up to a minute after new plays had
+# already landed in the store. Non-live collects keep 60s: nothing is
+# changing play-to-play, and the long TTL is what shields the workers
+# from the worst-case build (~60s of upstream PBP fetches on a store
+# miss). Either way the protections below still apply: single-flight
+# shares one in-progress build across every concurrent poll, and the
+# build semaphore caps how many builds run at once per worker.
 _RZ_COLLECT_TTL = 60.0
+_RZ_COLLECT_LIVE_TTL = 10.0
+
+
+def _rz_payload_has_live_game(payload) -> bool:
+    """True when a ScoreZone payload has any NFL game in progress.
+
+    Mirrors the client's _anyLive: a game row whose normalized status is
+    live/halftime or whose game_code is "1" (in progress), with the
+    player_info game_code as the fallback authority.
+    """
+    if not isinstance(payload, dict):
+        return False
+    games = payload.get("games") or {}
+    rows = list(games.values()) if isinstance(games, dict) else games
+    if isinstance(rows, (list, tuple)):
+        for g in rows:
+            if not isinstance(g, dict):
+                continue
+            if str(g.get("status") or "").lower() in ("live", "halftime"):
+                return True
+            if str(g.get("game_code") or "") == "1":
+                return True
+    info = payload.get("player_info") or {}
+    if isinstance(info, dict):
+        for p in info.values():
+            if isinstance(p, dict) and str(p.get("game_code") or "") == "1":
+                return True
+    return False
+
+
+def _rz_collect_ttl_for(payload) -> float:
+    """Cache lifetime for one league collect: short while a game is live."""
+    return _RZ_COLLECT_LIVE_TTL if _rz_payload_has_live_game(payload) else _RZ_COLLECT_TTL
+
+
+def _rz_user_ttl_for(payload) -> float:
+    """Cache lifetime for one user aggregate: short while a game is live."""
+    return _RZ_USER_LIVE_TTL if _rz_payload_has_live_game(payload) else _RZ_USER_TTL
+
+
 # Single-flight state for in-progress collect builds, keyed like
 # _RZ_COLLECT_CACHE. Each value is a threading.Event set when the build
 # finishes (success or failure). Lets concurrent polls share one build
 # instead of each repeating ~60s of upstream fetches and starving gunicorn's
-# request threads (the 15s live-poll cadence x 60s builds x 4 worker threads
+# request threads (the 8s live-poll cadence x 60s builds x 4 worker threads
 # was queueing requests until Cloudflare 524'd them).
 _RZ_COLLECT_LOCK = threading.Lock()
 _RZ_COLLECT_INFLIGHT: dict = {}
@@ -21399,7 +21447,7 @@ def _rz_collect_build(key, platform, league_id, season, week):
         except Exception:
             etag = '"rz-%d"' % int(collected_at)
         with _RZ_COLLECT_LOCK:
-            _RZ_COLLECT_CACHE[key] = (time.time() + _RZ_COLLECT_TTL, etag, collected_at, d)
+            _RZ_COLLECT_CACHE[key] = (time.time() + _rz_collect_ttl_for(d), etag, collected_at, d)
             _prune_ttl_cache(_RZ_COLLECT_CACHE, _RZ_COLLECT_CACHE_MAX)
         return d, etag, collected_at
     finally:
@@ -21454,12 +21502,15 @@ def _rz_cached_collect(platform, league_id, season, week):
 # Short-TTL per-viewer cache for the user-scope (My Leagues) aggregate. The
 # aggregate re-resolves the viewer's whole portfolio (account league lists,
 # live Sleeper memberships, per-league DB viewer resolution) and stitches up
-# to MAX_USER_LEAGUES league slices, so an uncached 15s poll cadence re-paid
+# to MAX_USER_LEAGUES league slices, so an uncached poll cadence re-paid
 # all of that per viewer per poll. Entries are (expires_ts, etag, payload),
 # keyed by viewer identity + route params; callers must never mutate the
 # cached payload dict (per-request fields are stamped onto a copy, exactly
 # like the league collect cache). Bounds: 8 entries max (pruned oldest
-# ~10% past the cap) and a 60s TTL, matching the collect cache it sits on.
+# ~10% past the cap) and the same per-payload TTL rule as the collect
+# cache it sits on: 60s, or the short live TTL while any game in the
+# aggregate is in progress (its league slices share the store-hit cheap
+# path, so the short TTL buys freshness, not upstream load).
 # Each entry aggregates up to MAX_USER_LEAGUES league slices with their own
 # pbp_by_game, so one entry can outweigh a league collect several times
 # over; the old 32-entry cap was the single largest retention on the worker
@@ -21468,14 +21519,15 @@ _RZ_USER_CACHE: dict = {}
 _RZ_USER_CACHE_LOCK = threading.Lock()
 _RZ_USER_INFLIGHT: dict = {}
 _RZ_USER_TTL = 60.0
+_RZ_USER_LIVE_TTL = 10.0
 _RZ_USER_CACHE_MAX = 8
 
 
 def _rz_user_cache_key(platform, league_id, season, week):
     """Cache key for one viewer's aggregate. Identity comes from the session
     (account id when present, else the viewer user id); the portfolio itself
-    is a function of that identity, and the 60s TTL bounds how long a
-    mid-session portfolio change can lag."""
+    is a function of that identity, and the cache TTL (60s, 10s while a
+    game is live) bounds how long a mid-session portfolio change can lag."""
     try:
         account_id = session.get("account_id")
         viewer_uid = str(session.get("viewer_user_id") or "")
@@ -21500,7 +21552,7 @@ def _rz_user_build(key, platform, league_id, season, week):
         except Exception:
             etag = '"rzu-%d"' % int(time.time())
         with _RZ_USER_CACHE_LOCK:
-            _RZ_USER_CACHE[key] = (time.time() + _RZ_USER_TTL, etag, d)
+            _RZ_USER_CACHE[key] = (time.time() + _rz_user_ttl_for(d), etag, d)
             _prune_ttl_cache(_RZ_USER_CACHE, _RZ_USER_CACHE_MAX)
         return d, etag
     finally:
