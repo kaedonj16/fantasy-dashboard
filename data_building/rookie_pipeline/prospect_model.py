@@ -7137,6 +7137,38 @@ def _build_reasons(
 # Batch scorer
 # ─────────────────────────────────────────────────────────────────────────────
 
+def restamp_ranks(
+    scores: List[Dict[str, Any]],
+    prospects: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """(Re)stamp overall_rank / position_rank from prospect_score.
+
+    Sorts ``scores`` in place by prospect_score descending (stable:
+    tied grades keep their incoming order) and stamps sequential
+    ranks, overall and per position. This is the single rank-stamping
+    implementation: score_all_prospects stamps the talent-grade ranks
+    with it at grade time, and the pipeline calls it again as the
+    FINAL step of a run, after any layer that overwrites
+    prospect_score (the 3.22 market blend), so the stored ranks
+    always describe the final published grade rather than an
+    intermediate one. Grades are never modified here — ranks only.
+    """
+    # Sort overall
+    scores.sort(key=lambda x: x["prospect_score"], reverse=True)
+    for i, s in enumerate(scores):
+        s["overall_rank"] = i + 1
+
+    # Position ranks
+    pos_counters: Dict[str, int] = {}
+    for s in sorted(scores, key=lambda x: x["prospect_score"], reverse=True):
+        # Need position from prospect list
+        pid  = s["player_id"]
+        pos  = next((p["position"].upper() for p in prospects if p["player_id"] == pid), "UNK")
+        pos_counters[pos] = pos_counters.get(pos, 0) + 1
+        s["position_rank"] = pos_counters[pos]
+    return scores
+
+
 def score_all_prospects(
     prospects: List[Dict[str, Any]],
     consensus_map: Optional[Dict[str, Dict]] = None,
@@ -7180,19 +7212,9 @@ def score_all_prospects(
             )
         )
 
-    # Sort overall
-    scores.sort(key=lambda x: x["prospect_score"], reverse=True)
-    for i, s in enumerate(scores):
-        s["overall_rank"] = i + 1
-
-    # Position ranks
-    pos_counters: Dict[str, int] = {}
-    for s in sorted(scores, key=lambda x: x["prospect_score"], reverse=True):
-        # Need position from prospect list
-        pid  = s["player_id"]
-        pos  = next((p["position"].upper() for p in prospects if p["player_id"] == pid), "UNK")
-        pos_counters[pos] = pos_counters.get(pos, 0) + 1
-        s["position_rank"] = pos_counters[pos]
+    # Sort overall and stamp ranks (shared with the pipeline's
+    # post-blend restamp: one implementation, one tie semantics).
+    restamp_ranks(scores, prospects)
 
     # Calculate tiers based on prospect_score
     for s in scores:

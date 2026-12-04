@@ -1211,10 +1211,27 @@ def _breakout_phrase(seasons, breakout_season, breakout_age):
     return "Broke out as a senior"
 
 
+# Rank basis stamped on rookie_value_history rows by the pipeline
+# (migration 072). Must match pipeline.RANK_BASIS_FINAL: rows with
+# this stamp carry ranks computed on the final published grade;
+# legacy rows (NULL) carry pre-blend talent-grade ranks and must
+# never serve as delta baselines for final-basis ranks.
+_RANK_BASIS = "final"
+
+
 def _get_rank_deltas(year) -> dict[str, int]:
     """Rank movement: oldest snapshot in the trailing window vs current rank.
 
     Positive delta = moved up the board. Returns {} when history is absent.
+
+    Only final-basis snapshots (rank_basis = 'final', written since
+    the pipeline rank restamp) count as baselines: legacy rows rank
+    players on the pre-blend talent grade, so comparing one against
+    a current final-grade rank would print movement that is really
+    the basis change. Until a same-basis baseline exists inside the
+    window the delta is absent (no arrow). While the rank_basis
+    column itself is absent (migration 072 not reached) the query
+    fails and this degrades to {} — again, no arrows.
     """
     try:
         from dashboard_services.db import get_conn
@@ -1225,8 +1242,9 @@ def _get_rank_deltas(year) -> dict[str, int]:
                    WHERE draft_class_year = %s
                      AND snapshot_date >= CURRENT_DATE - INTERVAL '40 days'
                      AND overall_rank IS NOT NULL
+                     AND rank_basis = %s
                    ORDER BY player_id, snapshot_date""",
-                (year,),
+                (year, _RANK_BASIS),
             ).fetchall()
     except Exception:
         return {}
