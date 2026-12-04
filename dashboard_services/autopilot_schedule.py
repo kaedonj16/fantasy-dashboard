@@ -597,6 +597,132 @@ def run_league_pass(
         lock.release()
 
 
+# ---------------------------------------------------------------------------
+# Manual "Run all now" (the My Leagues bar): one pass for every league
+# a single account has Autopilot on for.
+# ---------------------------------------------------------------------------
+
+def _account_candidates(account_id) -> List[Dict[str, Any]]:
+    """One account's stored-settings leagues whose mode is not Off:
+    the account-scoped form of _candidate_leagues (same source table,
+    same mode filter)."""
+    store.init_autopilot_tables()
+    from dashboard_services.db import get_conn
+
+    with get_conn() as conn:
+        rows = conn.execute(
+            """SELECT account_id, platform, league_id, season
+               FROM autopilot_settings
+               WHERE account_id = %s AND mode <> 'off'
+               ORDER BY platform, league_id""",
+            (int(account_id),),
+        ).fetchall()
+    return [dict(r) for r in rows or []]
+
+
+#: Skip reasons the Run all summary shows, keyed by run_league_pass /
+#: build_plan outcome. A league landing here is reported skipped,
+#: never forced; anything else that is not a "ran" outcome counts as
+#: a failure.
+_RUN_ALL_SKIP_REASONS = {
+    "already_running": "already running",
+    "paused": "paused",
+    "kill_switch": "the kill switch is on",
+    "lineups_disabled": "lineups are off",
+    "off": "off",
+}
+
+
+def run_account_passes(
+    account_id, *, transport: Optional[Any] = None,
+) -> Dict[str, Any]:
+    """One Autopilot pass for every league this account has it on
+    for: the batch behind the My Leagues bar's "Run all now".
+
+    Enumeration is the scheduler's own source (the stored settings
+    rows with mode not Off) scoped to the acting account, then
+    filtered through autopilot_access, so Off, Sleeper, Yahoo, and
+    unusable leagues are excluded entirely, exactly as they are from
+    every Autopilot surface. Each remaining league runs through
+    run_league_pass itself, so the per-league lock, pause, and the
+    kill switches keep their usual meaning: a locked, paused, or
+    kill-switched league comes back skipped with that reason, never
+    forced. Auto leagues execute; Approve leagues queue and notify.
+    One league's failure never stops the rest. Returns counts plus a
+    per-league result list; never raises.
+    """
+    summary: Dict[str, Any] = {
+        "ran": 0, "skipped": 0, "failed": 0,
+        "executed": 0, "queued": 0, "leagues": [],
+    }
+    try:
+        candidates = _account_candidates(account_id)
+    except Exception:
+        logger.warning(
+            "autopilot run-all: candidate query failed", exc_info=True)
+        return summary
+    for cand in candidates:
+        platform = cand["platform"]
+        league_id = cand["league_id"]
+        season = cand["season"]
+        try:
+            if not autopilot_preview.autopilot_access(
+                account_id, platform, league_id, season
+            ):
+                continue
+        except Exception:
+            continue
+        entry: Dict[str, Any] = {
+            "league_id": str(league_id), "platform": str(platform),
+            "season": int(season),
+            "name": autopilot_notify._league_name(
+                account_id, platform, league_id),
+            "status": "failed", "executed": 0, "queued": 0,
+            "reason": "the run did not complete",
+        }
+        try:
+            outcome = run_league_pass(
+                account_id, platform, league_id, season,
+                transport=transport)
+        except Exception:
+            logger.warning(
+                "autopilot run-all: league %s failed",
+                league_id, exc_info=True)
+            outcome = {"outcome": "error"}
+        o = outcome.get("outcome")
+        entry["outcome"] = o
+        if o == "no_access":
+            # Enumeration already gated on access; a league that
+            # lost it mid-flight is excluded, not reported.
+            continue
+        if o == "executed":
+            entry["status"] = "ran"
+            entry["executed"] = int(outcome.get("swaps") or 0)
+            if outcome.get("result_status") is not None:
+                entry["result_status"] = outcome["result_status"]
+        elif o == "queued":
+            entry["status"] = "ran"
+            entry["queued"] = int(outcome.get("swaps") or 0)
+        elif o == "no_moves":
+            entry["status"] = "ran"
+            if outcome.get("gaps"):
+                entry["gaps"] = int(outcome["gaps"])
+        elif o in _RUN_ALL_SKIP_REASONS:
+            entry["status"] = "skipped"
+            entry["reason"] = _RUN_ALL_SKIP_REASONS[o]
+        # Anything else ("error", an unexpected build status) stays
+        # a failure with the generic reason.
+        if entry["status"] == "ran":
+            entry.pop("reason", None)
+        if outcome.get("cascade"):
+            entry["cascade"] = outcome["cascade"]
+        summary["leagues"].append(entry)
+        summary[entry["status"]] += 1
+        summary["executed"] += entry["executed"]
+        summary["queued"] += entry["queued"]
+    return summary
+
+
 def run_scheduled_runs(
     *, now: Optional[datetime] = None,
     transport_factory: Optional[Callable[..., Any]] = None,

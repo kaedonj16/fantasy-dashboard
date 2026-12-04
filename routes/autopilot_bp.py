@@ -34,6 +34,11 @@ cron hook all write through here:
     POST /api/autopilot/<platform>/<season>/<league_id>/run-now
         Runs this league's scheduled pass immediately (the same
         per-league code path the cron calls) for the signed-in owner.
+    POST /api/autopilot/run-all
+        Runs the pass for every league the signed-in account has
+        Autopilot on for (the My Leagues bar's Run all now) and
+        returns per-league results: ran with executed/queued counts,
+        skipped with a reason, or failed.
     POST /api/autopilot/kill-switch
         {on: bool} - the account-wide switch (store-level; surfaced
         on the Autopilot page).
@@ -407,6 +412,37 @@ def api_autopilot_run_now(platform: str, season: int, league_id: str):
         "ok": True, "status": o, "swaps": outcome.get("swaps", 0),
         "result_status": outcome.get("result_status"),
     })
+
+
+@autopilot_bp.route("/api/autopilot/run-all", methods=["POST"])
+@limiter.limit("6 per minute")
+def api_autopilot_run_all():
+    """Manual trigger of the pass for every league the signed-in
+    account has Autopilot on for (the My Leagues bar's Run all now
+    button; NOT the cron hook).
+
+    Gated like the account-wide kill switch below: no session or a
+    non-pilot account answers 404, so for anyone else the surface
+    does not exist. The batch itself lives in autopilot_schedule.
+    run_account_passes and never raises: each league comes back as
+    ran (with executed/queued move counts), skipped (locked, paused,
+    kill switch, lineups off), or failed, and one league's failure
+    never stops the rest.
+    """
+    account_id = session.get("account_id")
+    if not account_id:
+        return jsonify({"error": "Not found"}), 404
+    try:
+        from dashboard_services.autopilot_preview import pilot_account_allowed
+
+        if not pilot_account_allowed(account_id):
+            return jsonify({"error": "Not found"}), 404
+    except Exception:
+        return jsonify({"error": "Not found"}), 404
+    from dashboard_services import autopilot_schedule
+
+    summary = autopilot_schedule.run_account_passes(account_id)
+    return jsonify({"ok": True, **summary})
 
 
 def _cascade_action(platform: str, season: int, league_id: str,
