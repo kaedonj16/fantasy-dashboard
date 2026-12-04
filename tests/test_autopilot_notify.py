@@ -49,6 +49,32 @@ def sent(monkeypatch):
     monkeypatch.setattr(
         notify.store, "get_settings",
         lambda *a: {"notify_push": True, "notify_email": True})
+    captured["queue"] = []
+
+    def _queue_notification(account_id, platform, league_id, season,
+                            kind, payload):
+        row = {
+            "id": len(captured["queue"]) + 1,
+            "account_id": account_id, "platform": platform,
+            "league_id": league_id, "season": season, "kind": kind,
+            "payload": payload,
+        }
+        captured["queue"].append(row)
+        return row["id"]
+
+    def _delete_queued(ids):
+        ids = set(ids or [])
+        captured["queue"][:] = [
+            r for r in captured["queue"] if r["id"] not in ids]
+        return len(ids)
+
+    monkeypatch.setattr(
+        notify.store, "queue_notification", _queue_notification)
+    monkeypatch.setattr(
+        notify.store, "list_queued_notifications",
+        lambda: list(captured["queue"]))
+    monkeypatch.setattr(
+        notify.store, "delete_queued_notifications", _delete_queued)
     monkeypatch.setattr(notify, "_account_email", lambda account_id: "owner@example.com")
     monkeypatch.setattr(
         "utils.push_notifications._broadcast_account",
@@ -75,7 +101,11 @@ def sent(monkeypatch):
 def test_execution_notification_names_the_league(sent):
     report = notify.notify_execution(
         ACCOUNT, "espn", LEAGUE, SEASON, EXECUTED, PLAN)
-    assert report["sent"] and report["push"] and report["email"]
+    # A clean execution is a routine report: it queues for the
+    # compiled summary instead of emailing instantly.
+    assert report["queued"] and not sent["push"] and not sent["email"]
+    notify.flush_queued_notifications()
+    assert sent["push"] and sent["email"]
     push = sent["push"][0]
     assert push["title"] == "Autopilot · Josh Allen's Twitter"
     assert push["body"].splitlines()[0] == (
@@ -94,6 +124,7 @@ def test_execution_notification_names_the_league(sent):
 
 def test_execution_notification_names_the_other_league(sent):
     notify.notify_execution(ACCOUNT, "espn", OTHER_LEAGUE, SEASON, EXECUTED, PLAN)
+    notify.flush_queued_notifications()
     assert sent["push"][0]["title"] == "Autopilot · The Gridiron"
     assert sent["email"][0]["subject"] == (
         "Autopilot set your lineup · The Gridiron")
@@ -133,6 +164,7 @@ def test_unresolvable_name_falls_back_to_generic_copy(sent, monkeypatch):
         "dashboard_services.accounts.get_saved_league_name",
         lambda *a: "")
     notify.notify_execution(ACCOUNT, "espn", LEAGUE, SEASON, EXECUTED, PLAN)
+    notify.flush_queued_notifications()
     assert sent["push"][0]["title"] == "Autopilot"
     mail = sent["email"][0]
     assert mail["subject"] == "Autopilot set your lineup"
@@ -152,7 +184,9 @@ def test_name_lookup_failure_never_blocks_the_notification(sent, monkeypatch):
         "dashboard_services.accounts.get_saved_league_name", _boom)
     report = notify.notify_execution(
         ACCOUNT, "espn", LEAGUE, SEASON, EXECUTED, PLAN)
-    assert report["sent"] and report["push"] and report["email"]
+    assert report["queued"]
+    notify.flush_queued_notifications()
+    assert sent["push"] and sent["email"]
     assert sent["push"][0]["title"] == "Autopilot"
 
 
@@ -172,6 +206,8 @@ def _assert_one_inbox_entry(sent, league=LEAGUE):
 
 def test_execution_records_one_inbox_entry(sent):
     notify.notify_execution(ACCOUNT, "espn", LEAGUE, SEASON, EXECUTED, PLAN)
+    assert sent["inbox"] == []
+    notify.flush_queued_notifications()
     entry = _assert_one_inbox_entry(sent)
     assert "Start Player rb3 over Player rb1" in entry["body"]
 
@@ -179,6 +215,7 @@ def test_execution_records_one_inbox_entry(sent):
 def test_execution_records_inbox_for_the_other_league(sent):
     notify.notify_execution(
         ACCOUNT, "espn", OTHER_LEAGUE, SEASON, EXECUTED, PLAN)
+    notify.flush_queued_notifications()
     _assert_one_inbox_entry(sent, league=OTHER_LEAGUE)
 
 
@@ -224,9 +261,10 @@ def test_no_inbox_entry_when_both_channels_off(sent, monkeypatch):
         lambda *a: {"notify_push": False, "notify_email": False})
     report = notify.notify_execution(
         ACCOUNT, "espn", LEAGUE, SEASON, EXECUTED, PLAN)
-    assert report == {"push": False, "email": False, "sent": True}
+    assert report == {"push": False, "email": False,
+                      "queued": False, "sent": False}
     assert sent["push"] == [] and sent["email"] == []
-    assert sent["inbox"] == []
+    assert sent["inbox"] == [] and sent["queue"] == []
 
 
 def test_inbox_entry_recorded_when_only_one_channel_on(sent, monkeypatch):
@@ -234,6 +272,7 @@ def test_inbox_entry_recorded_when_only_one_channel_on(sent, monkeypatch):
         notify.store, "get_settings",
         lambda *a: {"notify_push": False, "notify_email": True})
     notify.notify_execution(ACCOUNT, "espn", LEAGUE, SEASON, EXECUTED, PLAN)
+    notify.flush_queued_notifications()
     assert sent["push"] == [] and len(sent["email"]) == 1
     assert len(sent["inbox"]) == 1
     assert sent["inbox"][0]["league_name"] == NAMES[LEAGUE]
@@ -254,8 +293,8 @@ def test_inbox_record_failure_never_breaks_the_send(sent, monkeypatch):
 
     monkeypatch.setattr(
         "utils.push_notifications.record_user_notification", _boom)
-    report = notify.notify_execution(
-        ACCOUNT, "espn", LEAGUE, SEASON, EXECUTED, PLAN)
+    report = notify.notify_plan_waiting(
+        ACCOUNT, "espn", LEAGUE, SEASON, PLAN)
     assert report["sent"] and report["push"] and report["email"]
 
 
@@ -265,6 +304,83 @@ def test_channel_failures_stay_isolated(sent, monkeypatch):
 
     monkeypatch.setattr("utils.push_notifications._broadcast_account", _boom)
     monkeypatch.setattr("utils.email.send_email", _boom)
-    report = notify.notify_execution(
-        ACCOUNT, "espn", LEAGUE, SEASON, EXECUTED, PLAN)
+    report = notify.notify_plan_waiting(
+        ACCOUNT, "espn", LEAGUE, SEASON, PLAN)
     assert report == {"push": False, "email": False, "sent": True}
+
+
+# ── Cascade policy: no miss emails, one compiled summary ────────────
+
+TARGETS = [
+    {"player_id": 201, "name": "Darren Waller"},
+    {"player_id": 202, "name": "Cole Kmet"},
+    {"player_id": 203, "name": "Pat Freiermuth"},
+]
+
+
+def test_placed_and_failed_next_send_nothing(sent):
+    for event in ("placed", "failed_next"):
+        report = notify.notify_cascade_event(
+            ACCOUNT, "espn", LEAGUE, SEASON, event, week=13, slot="TE",
+            target_name="Darren Waller", next_target_name="Cole Kmet")
+        assert report == {"push": False, "email": False, "sent": False}
+    assert sent["push"] == [] and sent["email"] == []
+    assert sent["inbox"] == [] and sent["queue"] == []
+
+
+def test_cascade_won_queues_a_compiled_summary(sent):
+    attempts = [
+        {"outcome": "claim_failed", "target_id": 201},
+        {"outcome": "placed", "target_id": 202},
+        {"outcome": "claim_failed", "target_id": 202},
+        {"outcome": "placed", "target_id": 203},
+        {"outcome": "won", "target_id": 203},
+    ]
+    report = notify.notify_cascade_event(
+        ACCOUNT, "espn", LEAGUE, SEASON, "won", week=13, slot="TE",
+        target_name="Pat Freiermuth", attempts=attempts, targets=TARGETS)
+    # A fill is a routine report: queued, not emailed on the spot.
+    assert report["queued"] and sent["email"] == []
+    notify.flush_queued_notifications()
+    assert len(sent["email"]) == 1
+    mail = sent["email"][0]
+    assert mail["subject"] == (
+        "Autopilot won Pat Freiermuth · Josh Allen's Twitter")
+    assert "Tried Darren Waller: the waiver claim missed" in mail["text"]
+    assert "Tried Cole Kmet: the waiver claim missed" in mail["text"]
+    # The placed steps never appear as outcomes.
+    assert mail["text"].count("Tried ") == 2
+
+
+def test_cascade_exhausted_sends_immediately_with_every_attempt(sent):
+    attempts = [
+        {"outcome": "claim_failed", "target_id": 201},
+        {"outcome": "unavailable", "target_id": 202},
+    ]
+    report = notify.notify_cascade_event(
+        ACCOUNT, "espn", LEAGUE, SEASON, "exhausted", week=13,
+        slot="TE", attempts=attempts, targets=TARGETS)
+    assert report["sent"] and len(sent["email"]) == 1
+    mail = sent["email"][0]
+    assert "needs attention" in mail["subject"]
+    assert "Tried Darren Waller: the waiver claim missed" in mail["text"]
+    assert "Tried Cole Kmet: no longer available" in mail["text"]
+    assert "The slot is still open." in mail["text"]
+
+
+def test_routine_reports_compile_into_one_email(sent):
+    notify.notify_execution(ACCOUNT, "espn", LEAGUE, SEASON, EXECUTED, PLAN)
+    notify.notify_cascade_event(
+        ACCOUNT, "espn", LEAGUE, SEASON, "added", week=13, slot="TE",
+        target_name="Pat Freiermuth", attempts=[], targets=TARGETS)
+    assert sent["email"] == [] and len(sent["queue"]) == 2
+    summary = notify.flush_queued_notifications()
+    assert summary == {"groups": 1, "items": 2}
+    assert len(sent["email"]) == 1 and len(sent["push"]) == 1
+    assert len(sent["inbox"]) == 1
+    mail = sent["email"][0]
+    assert mail["subject"] == "Autopilot update · Josh Allen's Twitter"
+    assert "Autopilot made 2 updates in Josh Allen's Twitter." in mail["text"]
+    assert "Autopilot set your lineup in Josh Allen's Twitter" in mail["text"]
+    assert "Autopilot added Pat Freiermuth" in mail["text"]
+    assert sent["queue"] == []

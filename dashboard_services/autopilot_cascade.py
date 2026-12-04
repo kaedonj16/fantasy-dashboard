@@ -52,7 +52,7 @@ Guardrails enforced here, at placement time, against fresh reads:
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
 
@@ -93,45 +93,6 @@ def _as_utc(now: Optional[datetime]) -> datetime:
     if now.tzinfo is None:
         now = now.replace(tzinfo=timezone.utc)
     return now.astimezone(timezone.utc)
-
-
-def next_process_instant(acq: Dict[str, Any],
-                         after: datetime) -> Optional[datetime]:
-    """The next waiver processing instant (ET) strictly after
-    ``after``, from the league's own acquisition settings
-    (waiverProcessDays + waiverProcessHour). None when the payload
-    does not carry the schedule: callers say so instead of inventing
-    a time. Ported from the waiver probe."""
-    days_raw = (acq or {}).get("waiver_process_days")
-    hour_raw = (acq or {}).get("waiver_process_hour")
-    if not isinstance(days_raw, list) or hour_raw is None:
-        return None
-    weekdays = {_DAY_INDEX[str(d).strip().upper()] for d in days_raw
-                if str(d).strip().upper() in _DAY_INDEX}
-    try:
-        hour = int(hour_raw)
-    except (TypeError, ValueError):
-        return None
-    if not weekdays or not (0 <= hour <= 23):
-        return None
-    after_et = after.astimezone(ET)
-    for offset in range(0, 8):
-        day = (after_et + timedelta(days=offset)).date()
-        if day.weekday() not in weekdays:
-            continue
-        candidate = datetime(day.year, day.month, day.day, hour, 0,
-                             tzinfo=ET)
-        if candidate > after_et:
-            return candidate
-    return None
-
-
-def _process_label(acq: Dict[str, Any], now: datetime) -> Optional[str]:
-    """Human label for the next processing run, e.g. "Wed 11:00 AM ET"."""
-    nxt = next_process_instant(acq, now)
-    if nxt is None:
-        return None
-    return nxt.strftime("%a %-I:%M %p ET")
 
 
 def _gates(account_id, platform, league_id, season):
@@ -341,7 +302,9 @@ def _stop(account_id, platform, league_id, season, cascade, reason, *,
         autopilot_notify.notify_cascade_event(
             account_id, platform, league_id, season, "stopped",
             week=cascade.get("scoring_period"),
-            slot=cascade.get("gap_slot"), reason=reason)
+            slot=cascade.get("gap_slot"), reason=reason,
+            attempts=cascade.get("attempts"),
+            targets=cascade.get("targets"))
     return {"outcome": "stopped", "cascade_id": cascade["id"],
             "detail": reason}
 
@@ -358,7 +321,9 @@ def _exhaust(account_id, platform, league_id, season, cascade, *, now):
                   "ran out of targets; the spot is still open.")
     autopilot_notify.notify_cascade_event(
         account_id, platform, league_id, season, "exhausted",
-        week=cascade.get("scoring_period"), slot=cascade.get("gap_slot"))
+        week=cascade.get("scoring_period"), slot=cascade.get("gap_slot"),
+        attempts=cascade.get("attempts"),
+        targets=cascade.get("targets"))
     return {"outcome": "exhausted", "cascade_id": cascade["id"]}
 
 
@@ -431,7 +396,9 @@ def _fill(account_id, platform, league_id, season, cascade, target, *,
             account_id, platform, league_id, season, how,
             week=cascade.get("scoring_period"),
             slot=cascade.get("gap_slot"),
-            target_name=target.get("name"), drop_name=drop_name)
+            target_name=target.get("name"), drop_name=drop_name,
+            attempts=cascade.get("attempts"),
+            targets=cascade.get("targets"))
     _refresh_plan_after_fill(
         account_id, platform, league_id, season, cascade,
         transport=transport)
@@ -767,11 +734,9 @@ def place_current_target(account_id, platform, league_id, season,
                       + (f", dropping {drop_name}." if drop_name
                          else ", no drop needed."),
                verification="pending_verified", espn_status="PENDING")
-        autopilot_notify.notify_cascade_event(
-            account_id, platform, league_id, season, "placed",
-            week=period, slot=cascade.get("gap_slot"),
-            target_name=target.get("name"), drop_name=drop_name,
-            process_label=_process_label(acq, now))
+        # No notification for a placed claim (Kaedon, 2026-12-04):
+        # intermediate steps never notify; the owner hears once, when
+        # the cascade resolves, with every attempt compiled.
         return {"outcome": "placed", "cascade_id": cascade_id,
                 "claim_id": claim_id}
 
@@ -786,9 +751,10 @@ def check_cascade(account_id, platform, league_id, season, cascade_id, *,
 
     Claim gone + target rostered = won (filled). Claim still pending
     = still waiting. Claim gone + target not rostered = the claim
-    failed: the attempt is recorded, the owner is told, and the
-    cascade advances (Auto places the next target in this same pass;
-    Approve re-proposes it for Accept). Never raises.
+    failed: the attempt is recorded and the cascade advances (Auto
+    places the next target in this same pass; Approve re-proposes it
+    for Accept). The owner is NOT told about the single miss; the
+    resolution summary compiles every attempt. Never raises.
     """
     now = _as_utc(now)
     cascade = store.get_cascade(cascade_id)
@@ -860,11 +826,9 @@ def check_cascade(account_id, platform, league_id, season, cascade_id, *,
     if next_index >= len(targets):
         return _exhaust(account_id, platform, league_id, season,
                         cascade, now=now)
-    autopilot_notify.notify_cascade_event(
-        account_id, platform, league_id, season, "failed_next",
-        week=period, slot=cascade.get("gap_slot"),
-        target_name=target.get("name"),
-        next_target_name=targets[next_index].get("name"))
+    # No notification for the miss itself (Kaedon, 2026-12-04): the
+    # cascade advances on its own, and the owner gets one compiled
+    # summary when it resolves, listing this attempt too.
     if str(settings.get("mode")) == "auto":
         return place_current_target(
             account_id, platform, league_id, season, cascade_id,

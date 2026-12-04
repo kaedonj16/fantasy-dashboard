@@ -252,6 +252,25 @@ def init_autopilot_tables() -> None:
                 "ON autopilot_waiver_cascades"
                 "(account_id, platform, league_id, season, status)"
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS autopilot_notify_queue (
+                    id          SERIAL PRIMARY KEY,
+                    account_id  INTEGER NOT NULL,
+                    platform    TEXT NOT NULL,
+                    league_id   TEXT NOT NULL,
+                    season      INTEGER NOT NULL,
+                    kind        TEXT NOT NULL,
+                    payload     JSONB NOT NULL DEFAULT '{}'::jsonb,
+                    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+                )
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_autopilot_notify_queue_league "
+                "ON autopilot_notify_queue"
+                "(account_id, platform, league_id, season, created_at)"
+            )
             conn.commit()
         _TABLES_READY = True
     except Exception:
@@ -772,3 +791,72 @@ def claim_watchdog_notice(account_id, platform, league_id, season,
         ).fetchone()
         conn.commit()
     return row is not None
+
+
+# ---------------------------------------------------------------------------
+# Notification queue: routine reports wait here for one compiled summary
+# ---------------------------------------------------------------------------
+
+def queue_notification(account_id, platform, league_id, season, kind,
+                       payload: Dict[str, Any]) -> Optional[int]:
+    """Queue one routine Autopilot report for the compiled summary.
+
+    Routine reports (a clean lineup execution, a filled coverage gap)
+    are not emailed one by one (Kaedon, 2026-12-04): they wait here
+    until autopilot_notify.flush_queued_notifications delivers them as
+    one compiled message per league at the end of an Autopilot cron
+    pass. Action-needed events never queue; they dispatch immediately
+    through autopilot_notify._send. Returns the queue row id.
+    """
+    init_autopilot_tables()
+    with _conn() as conn:
+        row = conn.execute(
+            """INSERT INTO autopilot_notify_queue
+                   (account_id, platform, league_id, season, kind, payload)
+               VALUES (%s, %s, %s, %s, %s, %s)
+               RETURNING id""",
+            (int(account_id), str(platform), str(league_id), int(season),
+             str(kind), json.dumps(payload or {})),
+        ).fetchone()
+        conn.commit()
+    return int(row["id"]) if row else None
+
+
+def list_queued_notifications() -> List[Dict[str, Any]]:
+    """Every queued routine report, oldest first."""
+    init_autopilot_tables()
+    with _conn() as conn:
+        rows = conn.execute(
+            """SELECT id, account_id, platform, league_id, season, kind,
+                      payload, created_at
+               FROM autopilot_notify_queue
+               ORDER BY created_at, id"""
+        ).fetchall()
+    out = []
+    for row in rows:
+        item = dict(row)
+        payload = item.get("payload")
+        if isinstance(payload, str):
+            try:
+                payload = json.loads(payload)
+            except (TypeError, ValueError):
+                payload = {}
+        item["payload"] = payload or {}
+        out.append(item)
+    return out
+
+
+def delete_queued_notifications(ids) -> int:
+    """Remove flushed queue rows by id. Returns how many were removed."""
+    ids = [int(i) for i in (ids or [])]
+    if not ids:
+        return 0
+    init_autopilot_tables()
+    with _conn() as conn:
+        row = conn.execute(
+            "DELETE FROM autopilot_notify_queue WHERE id = ANY(%s) "
+            "RETURNING id",
+            (ids,),
+        ).fetchall()
+        conn.commit()
+    return len(row)

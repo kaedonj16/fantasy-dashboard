@@ -36,6 +36,18 @@ The per-move detail lines are unchanged and follow the lead line.
 When the name cannot be resolved the frames drop the league name
 rather than blocking the notification.
 
+Batching (Kaedon's 2026-12-04 direction): routine reports are not
+sent one action at a time. A clean lineup execution and a filled
+coverage gap QUEUE in autopilot_store's notify queue and flush as one
+compiled summary per league at the end of an Autopilot cron pass
+(flush_queued_notifications). Only action-needed events dispatch
+immediately: failed moves, needs-attention runs, rejections and
+verification failures, an exhausted or stopped cascade, a missed
+scheduled run, and Approve moves-waiting (a request, not a report).
+Inside a cascade, intermediate steps never notify at all: a placed
+claim and a missed claim send nothing, and the one summary at
+resolution compiles every target tried and the one that landed.
+
 Nothing in here may fail an execution: every send is wrapped, failures
 are logged, and the functions return a small report instead of raising.
 """
@@ -230,6 +242,116 @@ def _send(account_id, platform, league_id, season, settings,
     return report
 
 
+def _queue(account_id, platform, league_id, season, settings, kind,
+           push_title, push_lines, email_subject, email_opener,
+           email_lines, league_name="") -> Dict[str, Any]:
+    """Queue one routine report for the compiled summary. Never raises.
+
+    The stored payload is exactly the frame an immediate send would
+    have used, so a lone queued item flushes with its original copy;
+    several items for one league compile into one summary message.
+    When both channels are off in settings nothing is queued (and, as
+    with _send, no inbox entry is recorded either).
+    """
+    report = {"push": False, "email": False, "queued": False}
+    if not (settings.get("notify_push", True)
+            or settings.get("notify_email", True)):
+        return report
+    try:
+        store.queue_notification(
+            account_id, platform, league_id, season, kind, {
+                "push_title": push_title,
+                "push_lines": list(push_lines),
+                "email_subject": email_subject,
+                "email_opener": email_opener,
+                "email_lines": list(email_lines),
+                "league_name": league_name,
+            })
+        report["queued"] = True
+    except Exception:
+        logger.warning("autopilot notify queue failed", exc_info=True)
+    return report
+
+
+def flush_queued_notifications() -> Dict[str, Any]:
+    """Deliver every queued routine report, compiled per league.
+
+    Called at the end of each Autopilot cron pass. One queued item
+    flushes with its original frame; several items for the same league
+    compile into one summary (subject "Autopilot update · <League>",
+    each item's lead as a section over its detail lines) across push,
+    email and the bell inbox, exactly as an immediate send would have
+    delivered them, just batched. Queue rows are deleted once their
+    group has been dispatched. Never raises.
+    """
+    summary = {"groups": 0, "items": 0}
+    try:
+        rows = store.list_queued_notifications()
+    except Exception:
+        logger.warning("autopilot notify flush: queue read failed",
+                       exc_info=True)
+        return summary
+    groups: Dict[Any, List[Dict[str, Any]]] = {}
+    for row in rows or []:
+        key = (row.get("account_id"), row.get("platform"),
+               row.get("league_id"), row.get("season"))
+        groups.setdefault(key, []).append(row)
+    for (account_id, platform, league_id, season), items in groups.items():
+        try:
+            settings = store.get_settings(
+                account_id, platform, league_id, season)
+            payloads = [it.get("payload") or {} for it in items]
+            first = payloads[0]
+            league_name = first.get("league_name") or ""
+            if len(payloads) == 1:
+                _send(
+                    account_id, platform, league_id, season, settings,
+                    first.get("push_title") or _push_title(league_name),
+                    first.get("push_lines") or [],
+                    first.get("email_subject") or "Autopilot update",
+                    first.get("email_opener") or "",
+                    first.get("email_lines") or [],
+                    league_name=league_name,
+                )
+            else:
+                push_lines: List[str] = []
+                email_lines: List[str] = []
+                for payload in payloads:
+                    lines = payload.get("push_lines") or []
+                    if lines:
+                        push_lines.append(lines[0])
+                        push_lines.extend(
+                            f"  {line}" for line in lines[1:])
+                    elines = payload.get("email_lines") or []
+                    lead = (payload.get("email_opener")
+                            or (lines[0] if lines else ""))
+                    if lead:
+                        email_lines.append(lead)
+                    email_lines.extend(elines)
+                subject = (
+                    f"Autopilot update · {league_name}"
+                    if league_name else "Autopilot update")
+                opener = (
+                    f"Autopilot made {len(payloads)} updates in "
+                    f"{league_name}."
+                    if league_name
+                    else f"Autopilot made {len(payloads)} updates.")
+                _send(
+                    account_id, platform, league_id, season, settings,
+                    _push_title(league_name), push_lines, subject,
+                    opener, email_lines, league_name=league_name,
+                )
+            store.delete_queued_notifications(
+                [it.get("id") for it in items])
+            summary["groups"] += 1
+            summary["items"] += len(items)
+        except Exception:
+            logger.warning("autopilot notify flush: group failed",
+                           exc_info=True)
+    return summary
+
+
+
 def notify_execution(account_id, platform, league_id, season,
                      result: Dict[str, Any], plan: Optional[Dict[str, Any]] = None
                      ) -> Dict[str, Any]:
@@ -349,6 +471,21 @@ def notify_execution(account_id, platform, league_id, season,
                 if league_name
                 else "Autopilot hit a problem during a lineup run."
             )
+        if status == "executed" and made and not failed \
+                and not needs_attention and not gap_lines:
+            # Routine report: a fully clean lineup set is not worth
+            # an instant email per run (Kaedon, 2026-12-04). Queue it
+            # for the compiled per-league summary at the next cron
+            # flush. Anything partial (even an informational lock
+            # skip) still sends immediately, like every other
+            # action-needed frame.
+            report = _queue(
+                account_id, platform, league_id, season, settings,
+                "execution", _push_title(league_name), push_lines,
+                subject, opener, lines, league_name=league_name,
+            )
+            report["sent"] = bool(report.get("queued"))
+            return report
         report = _send(
             account_id, platform, league_id, season, settings,
             _push_title(league_name), push_lines, subject, opener, lines,
@@ -404,161 +541,148 @@ def notify_plan_waiting(account_id, platform, league_id, season,
         return {"push": False, "email": False, "sent": False}
 
 
-def notify_cascade_event(account_id, platform, league_id, season, event, *,
-                         week: Optional[int] = None, slot: Optional[str] = None,
-                         target_name: Optional[str] = None,
-                         drop_name: Optional[str] = None,
-                         process_label: Optional[str] = None,
-                         next_target_name: Optional[str] = None,
-                         reason: Optional[str] = None) -> Dict[str, Any]:
-    """Notify one waiver-cascade event. Never raises.
+_ATTEMPT_LABELS = {
+    "claim_failed": "the waiver claim missed at processing",
+    "unavailable": "no longer available when Autopilot reached him",
+    "below_bar": "did not clear the bar against the player he would "
+                 "have replaced",
+    "rejected": "ESPN rejected the move",
+}
 
-    Events: "placed" (a WAIVER claim is in, awaiting processing),
-    "added" (a free agent was picked up instantly), "won" (a placed
-    claim processed into the roster), "failed_next" (a claim missed
-    and the cascade advanced to its next target), "exhausted" (no
-    targets left; the gap stays open), "stopped" (a rejection or a
-    guardrail halted the cascade). Copy follows the standing frames:
-    push title "Autopilot · <League Name>", progress events carry
-    their own subjects, and exhausted / stopped use the
-    needs-attention frame.
+
+def _attempt_lines(attempts, targets, got_name=None) -> List[str]:
+    """Compile a cascade's attempt history into summary lines.
+
+    One line per target that was tried and did not land, in the order
+    Autopilot tried them. Placed claims are intermediate steps, not
+    outcomes, so they never appear; the target that landed is the
+    summary's headline, not a line. Names resolve through the
+    cascade's target list.
     """
+    names = {}
+    for target in targets or []:
+        try:
+            names[int(target.get("player_id"))] = target.get("name")
+        except (TypeError, ValueError):
+            continue
+    lines: List[str] = []
+    seen = set()
+    for attempt in attempts or []:
+        outcome = attempt.get("outcome")
+        if outcome not in _ATTEMPT_LABELS:
+            continue
+        target_id = attempt.get("target_id")
+        name = names.get(target_id) if target_id is not None else None
+        name = name or attempt.get("target_name") or "A target"
+        if got_name and name == got_name:
+            continue
+        key = (target_id, outcome)
+        if key in seen:
+            continue
+        seen.add(key)
+        lines.append(f"Tried {name}: {_ATTEMPT_LABELS[outcome]}.")
+    return lines
+
+
+def notify_cascade_event(account_id, platform, league_id, season, event, *,
+                         week=None, slot=None, target_name=None,
+                         drop_name=None, reason=None, process_label=None,
+                         attempts=None, targets=None,
+                         next_target_name=None) -> Dict[str, Any]:
+    """Tell the owner how a waiver cascade resolved. Never raises.
+
+    Notification policy (Kaedon, 2026-12-04): intermediate steps
+    never notify. A placed claim and a missed claim ("failed_next")
+    send nothing at all: the cascade advances to the next target on
+    its own, and a "we missed Darren Waller" email is pointless.
+
+    - "won" / "added" (the gap is filled): a routine report, queued
+      for the compiled per-league summary. When earlier targets were
+      tried first, the summary compiles them: every target tried, in
+      order, and the one who landed.
+    - "exhausted" / "stopped": the cascade needs the owner, so these
+      dispatch immediately, with the full attempt list compiled in.
+    """
+    report = {"push": False, "email": False, "sent": False}
+    if event in ("placed", "failed_next"):
+        return report
     try:
-        settings = store.get_settings(account_id, platform, league_id, season)
+        settings = store.get_settings(
+            account_id, platform, league_id, season)
         league_name = _league_name(account_id, platform, league_id)
-        week_clause = f" for Week {week}" if week else ""
-        slot_label = slot or "a starting slot"
-        target_label = target_name or "A player"
-        drop_line = (
-            f"Dropping {drop_name} to make room." if drop_name
-            else "No drop was needed: the roster had room."
-        )
-        attention = event in ("exhausted", "stopped")
-        if event == "placed":
+        slot_label = slot or "coverage"
+        tried = _attempt_lines(attempts, targets, got_name=target_name)
+        if event == "won":
             lead = (
-                f"Waiver claim placed{week_clause}: {target_label} "
-                f"for the {slot_label} gap."
+                f"Autopilot's waiver claim won {target_name} for your "
+                f"{slot_label} slot in Week {week}."
             )
-            lines = [drop_line]
-            if process_label:
-                lines.append(
-                    f"The claim processes {process_label}. If it does "
-                    "not go through, Autopilot moves to the next "
-                    "target tomorrow evening."
-                )
+            lines = tried + (
+                [f"Dropped {drop_name} to make room."]
+                if drop_name else []
+            )
             subject = (
-                f"Autopilot placed a waiver claim · {league_name}"
-                if league_name else "Autopilot placed a waiver claim"
+                f"Autopilot won {target_name} · {league_name}"
+                if league_name else f"Autopilot won {target_name}"
             )
-            opener = (
-                f"Autopilot placed a waiver claim in {league_name}{week_clause}."
-                if league_name
-                else f"Autopilot placed a waiver claim{week_clause}."
-            )
-        elif event == "added":
+            return _queue(
+                account_id, platform, league_id, season, settings,
+                "cascade_filled", _push_title(league_name), [lead] + lines,
+                subject, lead, lines, league_name=league_name,
+            ) | {"sent": False}
+        if event == "added":
             lead = (
-                f"Pickup added{week_clause}: {target_label} fills "
-                f"the {slot_label} gap."
+                f"Autopilot added {target_name} for your {slot_label} "
+                f"slot in Week {week}."
             )
-            lines = [
-                drop_line,
-                "Added as a free agent and verified by re-reading "
-                "your roster.",
+            lines = tried + (
+                [f"Dropped {drop_name} to make room."]
+                if drop_name else []
+            )
+            subject = (
+                f"Autopilot added {target_name} · {league_name}"
+                if league_name else f"Autopilot added {target_name}"
+            )
+            return _queue(
+                account_id, platform, league_id, season, settings,
+                "cascade_filled", _push_title(league_name), [lead] + lines,
+                subject, lead, lines, league_name=league_name,
+            ) | {"sent": False}
+        if event == "exhausted":
+            lead = (
+                f"Autopilot could not fill your {slot_label} slot in "
+                f"Week {week}: every target on the list was tried."
+            )
+            lines = tried + [
+                "The slot is still open. Pick a player yourself or "
+                "add targets on the Autopilot page."
             ]
             subject = (
-                f"Autopilot added a player · {league_name}"
-                if league_name else "Autopilot added a player"
-            )
-            opener = (
-                f"Autopilot added a player in {league_name}{week_clause}."
-                if league_name
-                else f"Autopilot added a player{week_clause}."
-            )
-        elif event == "won":
-            lead = (
-                f"Waiver claim won{week_clause}: {target_label} is "
-                "on your roster."
-            )
-            lines = [drop_line]
-            subject = (
-                f"Autopilot won a waiver claim · {league_name}"
-                if league_name else "Autopilot won a waiver claim"
-            )
-            opener = (
-                f"Autopilot won a waiver claim in {league_name}{week_clause}."
-                if league_name
-                else f"Autopilot won a waiver claim{week_clause}."
-            )
-        elif event == "failed_next":
-            lead = (
-                f"The waiver claim for {target_label} did not go "
-                f"through{week_clause}."
-            )
-            lines = []
-            if next_target_name:
-                lines.append(
-                    f"Next target for the {slot_label} gap: "
-                    f"{next_target_name}. The cascade keeps working "
-                    "the list until the spot is filled or the "
-                    "targets run out."
-                )
-            subject = (
-                f"Autopilot waiver claim missed · {league_name}"
-                if league_name else "Autopilot waiver claim missed"
-            )
-            opener = (
-                f"Autopilot's waiver claim missed in {league_name}{week_clause}."
-                if league_name
-                else f"Autopilot's waiver claim missed{week_clause}."
-            )
-        elif event == "exhausted":
-            lead = "A move needs your attention."
-            lines = [
-                f"Autopilot ran out of pickup targets for the "
-                f"{slot_label} gap{week_clause}, and the spot is "
-                "still open. The ranked targets are on the league's "
-                "Autopilot page if you want to claim one yourself."
-            ]
-            subject = (
-                f"Autopilot needs your attention · {league_name}"
-                if league_name else "Autopilot needs your attention"
-            )
-            opener = (
-                f"Autopilot needs your attention in {league_name}."
-                if league_name
-                else "Autopilot needs your attention."
+                f"Autopilot needs attention · {league_name}"
+                if league_name else "Autopilot needs attention"
             )
         elif event == "stopped":
-            lead = "A move needs your attention."
-            lines = [
-                f"Autopilot stopped working the {slot_label} "
-                f"coverage gap{week_clause}: {reason or 'a guardrail stopped it.'}"
-            ]
+            lead = (
+                f"Autopilot stopped working on your {slot_label} "
+                f"slot in Week {week}."
+            )
+            lines = tried + ([reason] if reason else [])
             subject = (
-                f"Autopilot needs your attention · {league_name}"
-                if league_name else "Autopilot needs your attention"
-            )
-            opener = (
-                f"Autopilot needs your attention in {league_name}."
-                if league_name
-                else "Autopilot needs your attention."
+                f"Autopilot needs attention · {league_name}"
+                if league_name else "Autopilot needs attention"
             )
         else:
-            return {"push": False, "email": False, "sent": False}
-        if attention:
-            push_lines = ["A move needs your attention."] + lines
-        else:
-            push_lines = [lead] + lines
+            return report
         report = _send(
             account_id, platform, league_id, season, settings,
-            _push_title(league_name), push_lines, subject, opener, lines,
-            league_name=league_name,
+            _push_title(league_name), [lead] + lines, subject, lead,
+            lines, league_name=league_name,
         )
         report["sent"] = True
         return report
     except Exception:
         logger.warning("autopilot notify_cascade_event failed", exc_info=True)
-        return {"push": False, "email": False, "sent": False}
+        return report
 
 
 def notify_missed_run(account_id, platform, league_id, season,
