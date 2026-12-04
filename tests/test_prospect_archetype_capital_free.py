@@ -324,7 +324,9 @@ class TestArchetypeNeverFeedsGrade:
         # age; breakout leg 88.97 -> 93.41 only),
         # 94.35 in 3.11 (peak share 0.74; no trimmable leg),
         # 94.66 in 3.11 round 6 (step C1's rate key reprices
-        # his production anchor; steps A/B do not touch him).
+        # his production anchor; steps A/B do not touch him),
+        # 94.54 in 3.21 (B2 peak-share dock; the fixture
+        # carries 2+ unpriced legs).
         r = _score(SMITH, None)
-        assert r["prospect_score"] == 94.66
-        assert pm.MODEL_VERSION == "3.20"
+        assert r["prospect_score"] == 94.54
+        assert pm.MODEL_VERSION == "3.21"

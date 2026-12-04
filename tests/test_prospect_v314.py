@@ -109,7 +109,7 @@ def _prospect(name, pos, school, seasons):
 
 class TestVersion:
     def test_model_version_is_314(self):
-        assert pm.MODEL_VERSION == "3.20"
+        assert pm.MODEL_VERSION == "3.21"
 
     def test_f1e_cfg_arms_te_only(self):
         assert pm.PROD_EVIDENCE_CFG[
@@ -302,10 +302,10 @@ class TestCapBackstop:
         captured = {}
         orig = pm._blend_grade
 
-        def wrap(priced, pos=None, allow_peak=True, trim_block=()):
+        def wrap(priced, pos=None, allow_peak=True, trim_block=(), **kw):
             captured["priced"] = list(priced)
             return orig(priced, pos, allow_peak=allow_peak,
-                        trim_block=trim_block)
+                        trim_block=trim_block, **kw)
 
         pm._blend_grade = wrap
         try:
@@ -512,18 +512,24 @@ class TestFrameAcceptance:
                 sc["prospect_score"]
 
     def test_anchors_byte_identical_to_313(self):
-        for k, want in [("Brock Bowers|2024", 96.68),
+        # 3.21 re-pin: Bowers 96.68 -> 96.42 and Burrow
+        # 97.51 -> 97.18 - the B2 peak-share dock binds on
+        # both files (2+ unpriced legs on the frame basis);
+        # the other three anchors' files stay byte-identical.
+        for k, want in [("Brock Bowers|2024", 96.42),
                         ("Kyle Pitts|2021", 95.90),
                         ("Christian McCaffrey|2017", 96.39),
                         ("Ja'Marr Chase|2021", 98.27),
-                        ("Joe Burrow|2020", 97.51)]:
+                        ("Joe Burrow|2020", 97.18)]:
             assert self.grades[k] == pytest.approx(want, abs=0.01), k
 
     def test_controls_and_mac_prices(self):
-        for k, want in [("Cooper Kupp|2017", 51.49),
+        # 3.21 re-pin: Kupp 51.49 -> 50.96, Davis 77.01 ->
+        # 75.69 (B2 dock); Hunt and Johnson do not move.
+        for k, want in [("Cooper Kupp|2017", 50.96),
                         ("Kareem Hunt|2017", 70.86),
                         ("Diontae Johnson|2019", 61.46),
-                        ("Corey Davis|2017", 77.01)]:
+                        ("Corey Davis|2017", 75.69)]:
             assert self.grades[k] == pytest.approx(want, abs=0.01), k
 
     def test_anchored_voice_cohort_prices(self):
@@ -539,11 +545,15 @@ class TestFrameAcceptance:
         # Jordan diagnosis lab (McBride 74.92 -> 77.93 is
         # the lab's named mid-pool tax returned). Kincaid
         # and Warren are untouched.
+        # 3.21 re-pin: Kincaid 76.04 -> 76.80 and Warren
+        # 78.97 -> 79.73 move UP - both means sit above
+        # their peak sets, so docking the peak share lifts
+        # them (the B2 rule's known upward case).
         for k, want in [("Harold Fannin Jr.|2025", 81.63),
                         ("Michael Mayer|2023", 86.52),
                         ("Trey McBride|2022", 77.93),
-                        ("Dalton Kincaid|2023", 76.04),
-                        ("Tyler Warren|2025", 78.97),
+                        ("Dalton Kincaid|2023", 76.80),
+                        ("Tyler Warren|2025", 79.73),
                         ("Sam LaPorta|2023", 76.30)]:
             assert self.grades[k] == pytest.approx(want, abs=0.01), k
 
@@ -564,11 +574,11 @@ class TestAttainability6b:
         holder = [None]
         orig = pm._blend_grade
 
-        def wrap(priced, pos=None, allow_peak=True, trim_block=()):
+        def wrap(priced, pos=None, allow_peak=True, trim_block=(), **kw):
             captured[holder[0]] = (list(priced), allow_peak,
                                    tuple(trim_block))
             return orig(priced, pos, allow_peak=allow_peak,
-                        trim_block=trim_block)
+                        trim_block=trim_block, **kw)
 
         pm._blend_grade = wrap
         try:

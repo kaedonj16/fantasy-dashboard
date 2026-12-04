@@ -51,7 +51,7 @@ from data_building.rookie_pipeline import prospect_model as pm
 
 class TestVersion:
     def test_model_version_is_316(self):
-        assert pm.MODEL_VERSION == "3.20"
+        assert pm.MODEL_VERSION == "3.21"
 
 
 class TestFunnelGate:
@@ -211,7 +211,10 @@ class TestFrameAcceptance:
         return self.scores[key]["prospect_score"]
 
     def test_anchors_byte_identical(self):
-        for k, want in [("Brock Bowers|2024", 96.68),
+        # 3.21 re-pin: Bowers 96.68 -> 96.42, Burrow
+        # 97.51 -> 97.18 (B2 peak-share dock); the other
+        # eight anchors are byte-identical.
+        for k, want in [("Brock Bowers|2024", 96.42),
                         ("Kyle Pitts|2021", 95.90),
                         ("Harold Fannin Jr.|2025", 81.63),
                         ("Michael Mayer|2023", 86.52),
@@ -220,7 +223,7 @@ class TestFrameAcceptance:
                         ("Brevin Jordan|2021", 91.47),
                         ("Christian McCaffrey|2017", 96.39),
                         ("Ja'Marr Chase|2021", 98.27),
-                        ("Joe Burrow|2020", 97.51)]:
+                        ("Joe Burrow|2020", 97.18)]:
             assert self._grade(k) == pytest.approx(want, abs=0.01), k
 
     def test_corroborated_te_cohort_unmoved(self):
@@ -238,10 +241,14 @@ class TestFrameAcceptance:
         # (FIU file, 354.4 career PPR): the largest producer
         # the discount taxes, and the reason the dose stays
         # at 10%. Cole Turner is the frame's largest mover.
+        # 3.21 re-pin: Keenen Brown 62.32 -> 63.04 and
+        # Tonyan 51.66 -> 52.67 move UP under the B2 dock
+        # (their means sit above their peak sets); Jonnu
+        # Smith and Cole Turner do not move.
         for k, want in [("Jonnu Smith|2017", 75.14),
                         ("Cole Turner|2022", 68.57),
-                        ("Keenen Brown|2019", 62.32),
-                        ("Robert Tonyan|2017", 51.66)]:
+                        ("Keenen Brown|2019", 63.04),
+                        ("Robert Tonyan|2017", 52.67)]:
             assert self._grade(k) == pytest.approx(want, abs=0.01), k
 
     def test_payload_legs_are_not_discounted(self):
@@ -272,11 +279,11 @@ class TestAttainability6b:
         holder = [None]
         orig = pm._blend_grade
 
-        def wrap(priced, pos=None, allow_peak=True, trim_block=()):
+        def wrap(priced, pos=None, allow_peak=True, trim_block=(), **kw):
             captured[holder[0]] = (list(priced), allow_peak,
                                    tuple(trim_block))
             return orig(priced, pos, allow_peak=allow_peak,
-                        trim_block=trim_block)
+                        trim_block=trim_block, **kw)
 
         pm._blend_grade = wrap
         try:

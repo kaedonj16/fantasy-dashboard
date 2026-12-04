@@ -519,10 +519,14 @@ class TestNoChartedDataClaims:
 
 class TestScoresUnchanged:
     """Panel scores recorded from the pre-v2 code (skip_sagarin, no
-    consensus dict). Notes are text only; these must not move."""
+    consensus dict). Notes are text only; these must not move.
+    (3.21 re-pin: the values below are the B2 peak-share dock's
+    prices - Smith 94.66 -> 94.54, Green 77.12 -> 77.24,
+    Mestemaker 84.6 -> 84.08; the notes layer still moves
+    nothing.)"""
 
     @pytest.mark.parametrize("fixture,expected", [
-        (SMITH, 94.66), (GREEN, 77.12), (MESTEMAKER, 84.6),
+        (SMITH, 94.54), (GREEN, 77.24), (MESTEMAKER, 84.08),
     ])
     def test_panel_scores_byte_identical(self, fixture, expected):
         r = pm.score_prospect(copy.deepcopy(fixture), None,

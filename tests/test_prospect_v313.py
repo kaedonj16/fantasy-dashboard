@@ -59,7 +59,7 @@ from data_building.rookie_pipeline import prospect_model as pm
 
 class TestVersionAndConstants:
     def test_model_version_is_314(self):
-        assert pm.MODEL_VERSION == "3.20"
+        assert pm.MODEL_VERSION == "3.21"
 
     def test_pools_are_the_pinned_frozen_frame(self):
         assert len(pm.RB_AGE_POOL) == 481
@@ -298,10 +298,10 @@ def _priced_legs(monkeypatch, prospect):
     captured = {}
     orig = pm._blend_grade
 
-    def wrap(priced, pos=None, allow_peak=True, trim_block=()):
+    def wrap(priced, pos=None, allow_peak=True, trim_block=(), **kw):
         captured["legs"] = [ln for ln, _, _ in priced]
         return orig(priced, pos, allow_peak=allow_peak,
-                    trim_block=trim_block)
+                    trim_block=trim_block, **kw)
 
     monkeypatch.setattr(pm, "_blend_grade", wrap)
     pm.score_prospect(copy.deepcopy(prospect), None, skip_sagarin=True)
@@ -446,11 +446,11 @@ class TestPhase6bAttainability:
         holder = [None]
         orig = pm._blend_grade
 
-        def wrap(priced, pos=None, allow_peak=True, trim_block=()):
+        def wrap(priced, pos=None, allow_peak=True, trim_block=(), **kw):
             captured[holder[0]] = (list(priced), allow_peak,
                                    tuple(trim_block))
             return orig(priced, pos, allow_peak=allow_peak,
-                        trim_block=trim_block)
+                        trim_block=trim_block, **kw)
 
         pm._blend_grade = wrap
         try:

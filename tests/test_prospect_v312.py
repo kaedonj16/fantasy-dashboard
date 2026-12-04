@@ -48,7 +48,7 @@ from test_prospect_v32 import SMITH
 class TestVersion:
     def test_model_version_is_314(self):
         # 3.14 re-pin (was test_model_version_is_313).
-        assert pm.MODEL_VERSION == "3.20"
+        assert pm.MODEL_VERSION == "3.21"
 
     def test_rb2b_cfgs(self):
         assert pm.PROD_EVIDENCE_CFG["release_min_price"] == 0.0
@@ -244,10 +244,10 @@ class TestEfficiencyTrimProtectionWiring:
         captured = {}
         orig = pm._blend_grade
 
-        def wrap(priced, pos=None, allow_peak=True, trim_block=()):
+        def wrap(priced, pos=None, allow_peak=True, trim_block=(), **kw):
             captured["trim_block"] = tuple(trim_block)
             return orig(priced, pos, allow_peak=allow_peak,
-                        trim_block=trim_block)
+                        trim_block=trim_block, **kw)
 
         monkeypatch.setattr(pm, "_blend_grade", wrap)
         pm.score_prospect(copy.deepcopy(RB_PROSPECT), None,
@@ -280,8 +280,10 @@ class TestOtherPositionsByteIdentical:
     def test_smith_wr_grade_matches_311_pin(self):
         # The same call test_prospect_v311 pins at 94.66 under
         # 3.11; WR is untouched by every RB-2b change.
+        # 3.21 re-pin: 94.66 -> 94.54, the v311 pin's own move
+        # (B2 peak-share dock; see test_prospect_v321).
         nov = pm.score_prospect(copy.deepcopy(SMITH), None,
                                 skip_sagarin=True,
                                 _active_season_year=2026,
                                 _today=date(2026, 11, 24))
-        assert nov["prospect_score"] == pytest.approx(94.66, abs=0.1)
+        assert nov["prospect_score"] == pytest.approx(94.54, abs=0.1)

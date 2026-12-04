@@ -173,7 +173,7 @@ def _score(prospect, dc, **kw):
 
 class TestVersion:
     def test_model_version_is_current(self):
-        assert pm.MODEL_VERSION == "3.20"
+        assert pm.MODEL_VERSION == "3.21"
 
 
 class TestCapitalInvariance:
@@ -221,7 +221,7 @@ class TestPayloadContract:
         assert r["projected_draft_capital_score"] is None
         assert r["capital_delta"] is None
         assert r["talent_score"] == r["prospect_score"]
-        assert r["model_version"] == "3.20"
+        assert r["model_version"] == "3.21"
 
     def test_capital_derived_payload_diagnostics_are_zero(self):
         # late_round_upside's only input was the projected round and
@@ -267,9 +267,12 @@ class TestPanelGrades:
         # v3.11 round 6: -> 94.66 complete (step C1's rate key
         # reprices his production anchor; steps A/B do not touch
         # him - S14).
-        assert _score(SMITH, _dc("WR", 2))["prospect_score"] == 94.66
+        # v3.21 re-pin: -> 94.54 complete / 90.52 in-season
+        # (B2 peak-share dock; the fixture carries 2+
+        # unpriced legs).
+        assert _score(SMITH, _dc("WR", 2))["prospect_score"] == 94.54
         inseason = _score(SMITH, _dc("WR", 2), _active_season_year=2026)
-        assert inseason["prospect_score"] == 90.76
+        assert inseason["prospect_score"] == 90.52
 
     def test_mestemaker(self):
         # v3.9 ceiling redesign: 84.78 -> 86.09 complete, 84.00 ->
@@ -285,11 +288,13 @@ class TestPanelGrades:
         # under per-season discount keying (his North Texas
         # seasons toll at the American's own level instead of
         # his blended profile level).
-        assert _score(MESTEMAKER, _dc("QB", 8))["prospect_score"] == 84.60
+        # v3.21 re-pin: -> 84.08 complete / 82.47 in-season
+        # (B2 dock against the QB peak share 0.30).
+        assert _score(MESTEMAKER, _dc("QB", 8))["prospect_score"] == 84.08
         inseason = _score(MESTEMAKER, _dc("QB", 8), _active_season_year=2026)
         # Round 6 step A also prices his in-season peak set:
         # 85.27 -> 85.13 (3.14: 82.97, as above).
-        assert inseason["prospect_score"] == 82.97
+        assert inseason["prospect_score"] == 82.47
 
     def test_green_pinned_clock(self):
         complete = _score(GREEN, _dc("TE", 35), _today=_AS_OF)
@@ -304,7 +309,9 @@ class TestPanelGrades:
         # mode; see test_prospect_v34 for the split).
         # v3.13 (Phase 7, L1): -> 77.14; his targets-absent
         # utilization leg prices again (see test_prospect_v34).
-        assert complete["prospect_score"] == 77.14
+        # v3.21 re-pin: -> 77.26 complete (the B2 dock lifts
+        # him: his mean sits above his peak set).
+        assert complete["prospect_score"] == 77.26
         # v3.9: 73.77 -> 74.17. At this pinned clock (Oct 19) the
         # season is 6 team games old, above his 3 GP, so the shrink
         # factor doubles (3/12 -> 6/12); see test_prospect_v34 for
@@ -317,7 +324,10 @@ class TestPanelGrades:
         # pricing moves only his in-season read (efficiency
         # 94.51 -> 95.50; see test_prospect_v34 for the split).
         # v3.13 (Phase 7, L1): -> 75.46 (same mechanism).
-        assert inseason["prospect_score"] == 75.46
+        # v3.21 re-pin: -> 75.28 (B2 dock; in-season his
+        # peak set prices above his mean, so the dock taxes
+        # the in-season read while lifting the complete one).
+        assert inseason["prospect_score"] == 75.28
 
     def test_panel_ordering_unchanged_by_the_fold(self):
         # The round-3 audit panel order (Smith > Mestemaker > Green
