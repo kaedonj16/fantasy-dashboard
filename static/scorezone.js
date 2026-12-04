@@ -7545,7 +7545,7 @@
 
   function _pollInterval() {
     if (_isDemo) return 15;
-    if (_anyLive()) return 15;
+    if (_anyLive()) return 8;
     var next = _nextGameEpoch();
     if (next) {
       var minsUntil = (next - Date.now() / 1000) / 60;
