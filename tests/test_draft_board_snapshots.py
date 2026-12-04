@@ -169,19 +169,32 @@ class _FakeCursor:
                 "avg_rank": avg, "mock_adp": adp, "n_sources": n}
             return
         if "FROM PROSPECT_BOARD_SNAPSHOTS" in s:
-            year, positions, max_age = params
+            year, positions, unassigned, max_age, _un2 = params
             cutoff = date.today() - timedelta(days=int(max_age))
+
+            def _unassigned(row):
+                pos = row["position"]
+                return pos is None or pos.upper() in unassigned
+
             best = {}
             for row in self._store.values():
                 if row["draft_year"] != year:
                     continue
-                if row["position"] not in positions:
+                if row["position"] is not None \
+                        and row["position"] not in positions \
+                        and not _unassigned(row):
                     continue
                 if row["snapshot_date"] < cutoff:
                     continue
                 k = (row["source"], row["player_key"])
-                if k not in best or \
-                        row["snapshot_date"] > best[k]["snapshot_date"]:
+                cur = best.get(k)
+                # DISTINCT ON ... classified beats unassigned, then
+                # freshest wins (the production ORDER BY).
+                if cur is None or (
+                        (_unassigned(cur) and not _unassigned(row))
+                        or (_unassigned(cur) == _unassigned(row)
+                            and row["snapshot_date"]
+                            > cur["snapshot_date"])):
                     best[k] = row
             self.description = [_Col(c) for c in _SELECT_COLS]
             # dict_row shape: a list of {column: value} dicts.
@@ -296,6 +309,64 @@ class TestLatestMarketRealLoadPath:
         assert scores[0]["market_pick"] == pytest.approx(2.4, abs=0.1)
         assert scores[0]["prospect_score"] != 90.0
         assert scores[1]["market_pick"] == MB.BELOW_BOARD_PICK
+
+    def test_unassigned_position_rows_are_admitted(self, board_db):
+        # The 2026-12-04 census defect: Stick to the Model lists
+        # real skill prospects in its unclassified tail with the
+        # literal position "NA"; the skill filter dropped the rows
+        # before the matcher ran and the players priced at 262.
+        _save("sticktothemodel",
+              [_row("beaubrungard", "Beau Brungard", "NA", 560,
+                    school="NA")],
+              date.today())
+        market = B.latest_market(2027)
+        row = market["beaubrungard"]["sticktothemodel"]
+        assert row["board_rank"] == 560 and row["position"] == "NA"
+
+    def test_classified_row_beats_unassigned_any_date(self, board_db):
+        today = date.today()
+        # Fresher unassigned must not displace an older classified
+        # read of the same player (the read that matched before the
+        # tail was admitted).
+        _save("sticktothemodel",
+              [_row("eligillman", "Eli Gillman", "RB", 510,
+                    school="Montana")],
+              today - timedelta(days=3))
+        _save("sticktothemodel",
+              [_row("eligillman", "Eli Gillman", "NA", 562,
+                    school="NA")],
+              today)
+        market = B.latest_market(2027)
+        row = market["eligillman"]["sticktothemodel"]
+        assert row["board_rank"] == 510 and row["position"] == "RB"
+        # Reverse: a fresher classified read displaces an older
+        # unassigned one.
+        _save("sticktothemodel",
+              [_row("beaubrungard", "Beau Brungard", "NA", 560,
+                    school="NA")],
+              today - timedelta(days=3))
+        _save("sticktothemodel",
+              [_row("beaubrungard", "Beau Brungard", "QB", 400,
+                    school="Youngstown State")],
+              today)
+        market = B.latest_market(2027)
+        row = market["beaubrungard"]["sticktothemodel"]
+        assert row["board_rank"] == 400 and row["position"] == "QB"
+
+    def test_unassigned_row_blends_end_to_end(self, board_db,
+                                              monkeypatch):
+        from data_building.rookie_pipeline import market_blend as MB
+        monkeypatch.delenv(MB.MARKET_BLEND_ENV, raising=False)
+        _save("sticktothemodel",
+              [_row("beaubrungard", "Beau Brungard", "NA", 560,
+                    school="NA")],
+              date.today())
+        prospects = [{"player_id": "a", "name": "Beau Brungard",
+                      "position": "QB", "school": "Youngstown State"}]
+        scores = [{"player_id": "a", "prospect_score": 70.0}]
+        m = MB.apply_market(scores, prospects, 2027)
+        assert m["error"] is None and m["matched"] == 1
+        assert scores[0]["market_pick"] == 560.0
 
 
 def test_cron_registers_the_step():

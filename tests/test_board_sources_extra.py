@@ -246,10 +246,14 @@ class _FakeCur:
                 "proj_round": rnd, "avg_rank": avg, "mock_adp": adp,
                 "n_sources": n}
         elif "FROM prospect_board_snapshots" in sql:
-            year, positions, _age = params
+            year, positions, unassigned, _age, _un2 = params
             best = {}
             for (source, key), r in self.store.items():
-                if r["draft_year"] != year or r["position"] not in positions:
+                if r["draft_year"] != year:
+                    continue
+                pos = r["position"]
+                if pos is not None and pos not in positions \
+                        and pos.upper() not in unassigned:
                     continue
                 cur = best.get((source, key))
                 if cur is None or r["snapshot_date"] > cur["snapshot_date"]:
