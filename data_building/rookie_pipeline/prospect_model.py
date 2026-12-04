@@ -236,6 +236,43 @@ Model version: 3.15 (see MODEL_VERSION)
         favorable honest capital assumption (pick 1, capital
         score 100) the blended chimera only rises. 3.21 is the
         separate B2 peak-dock version; 3.22 does not include it.
+  v3.23: QB efficiency prices rushing efficiency (QB-EFF-RUSH).
+        The QB efficiency leg was passing-only (YPA / completion %
+        / TD:INT), so it priced none of the rushing efficiency that
+        is a rushing QB's NFL value: on the frame-v10 panel the
+        rushing cohort (career college rushing share of QB fantasy
+        output >= 25%, n=75) read efficiency 46.8 against 56.5 for
+        pocket passers while out-producing them (production already
+        prices rushing since 3.11; only this leg was blind to it).
+        The finished passing leg now blends with a career rushing
+        efficiency read at career attempt weights:
+        eff' = (pass_att * eff_pass + rush_att * eff_rush) /
+        (pass_att + rush_att), where eff_rush = 0.5 * scale(YPC,
+        3, 7) + 0.5 * scale(rush TD/att, .01, .08) on career
+        totals. A QB with no career attempts, or no passing
+        efficiency read, is unchanged; a QB with zero rush
+        attempts is unchanged by construction (zero weight).
+        QB only: RB/WR/TE legs are byte-identical. Gate (frame
+        v10 + yardstick panel, built code vs the 3.20 control):
+        QB TOT +.0159/+.0184/Poor 0.0, PEAK +.0084/+.0081/0.0,
+        PPG +.0017/+.0088/0.0; RB/WR/TE grades byte-identical
+        on every frame row. The lab's transform read TOT
+        +.0172/+.0170, PEAK +.0133/+.0085, PPG +.0078/+.0100
+        with movers Lamar Jackson +4.59, Anthony Richardson
+        +4.57, Malik Willis +3.86, Josh Allen +0.33: its grade
+        recompute was a linear leg-weight approximation, while
+        the built grade also passes through the peak/trim blend
+        and the translation adjustment, so built movers read
+        Lamar +5.98 (76.29 -> 82.27), Willis +4.69, Richardson
+        +3.80, Allen +0.27. The per-player efficiency legs
+        reproduce the lab formula exactly (Lamar 39.54 ->
+        58.05, the lab's 58.0; Allen's college YPC was 3.18, so
+        an honest rushing mechanism barely reprices him). Lab: Item 3 of
+        ~/workspace/prospect-runs/
+        capital_archetype_program_2026-12-03.log (family_diag_gate.py).
+        Version note: 3.23 is an independent parallel PR; the
+        number assumes merge order 3.21 -> 3.22 -> 3.23 and is
+        renumbered at merge time if the order changes.
 
 Component weights (F12 fitted set; exact per-position values and
 provenance above POSITION_WEIGHTS):
@@ -279,7 +316,7 @@ from typing import Any, Dict, List, Optional
 
 
 # Grading-model version. Bump on ANY change to scoring logic or weights.
-MODEL_VERSION = "3.22"
+MODEL_VERSION = "3.23"
 
 
 def active_season_year_for_run(today=None) -> Optional[int]:
@@ -2717,6 +2754,51 @@ def _calc_efficiency_score_impl(
     return _clip(eff)
 
 
+def _qb_rush_efficiency_score(seasons: List[Dict]) -> Optional[float]:
+    """Career rushing efficiency for a QB (v3.23, QB-EFF-RUSH).
+
+    0.5 * scale(career YPC, 3, 7) + 0.5 * scale(career rush
+    TD/attempt, .01, .08), on career totals summed over every
+    season - the lab's exact scales (family_diag_gate.py). A
+    career with zero rush attempts carries no rushing read and
+    returns None: the lab's zero-attempt form (YPC and TD rate
+    read as 0.0, scoring 0.0) enters its blend at zero attempt
+    weight, so returning None here is the same price, stated
+    honestly."""
+    rush_att = sum(_safe(s.get("rush_attempts")) for s in seasons)
+    if rush_att <= 0:
+        return None
+    rush_yards = sum(_safe(s.get("rush_yards")) for s in seasons)
+    rush_tds = sum(_safe(s.get("rush_tds")) for s in seasons)
+    return (0.5 * _scale(rush_yards / rush_att, 3.0, 7.0)
+            + 0.5 * _scale(rush_tds / rush_att, 0.01, 0.08))
+
+
+def _qb_attempt_weighted_efficiency(
+        eff_pass: Optional[float],
+        seasons: List[Dict]) -> Optional[float]:
+    """Blend a QB's finished passing efficiency leg with his
+    career rushing efficiency at career attempt weights (v3.23):
+    eff' = (pass_att * eff_pass + rush_att * eff_rush) /
+    (pass_att + rush_att), career totals over every season.
+
+    Mirrors the lab's edge cases exactly: a missing passing read
+    stays missing, and a career with no attempts at all returns
+    the passing read untouched. Zero rush attempts leave the
+    read untouched by construction (zero weight in the blend)."""
+    if eff_pass is None:
+        return None
+    pass_att = sum(_safe(s.get("pass_attempts")) for s in seasons)
+    rush_att = sum(_safe(s.get("rush_attempts")) for s in seasons)
+    if pass_att + rush_att <= 0:
+        return eff_pass
+    eff_rush = _qb_rush_efficiency_score(seasons)
+    if eff_rush is None:
+        return eff_pass
+    return _clip((pass_att * eff_pass + rush_att * eff_rush)
+                 / (pass_att + rush_att))
+
+
 def calc_efficiency_score(
     seasons: List[Dict],
     position: str,
@@ -2734,13 +2816,22 @@ def calc_efficiency_score(
     same season the leg reads. The impl's own in-season
     recursion resolves to this wrapper, exactly as the leg has
     always re-entered itself for the completed-season
-    baseline."""
+    baseline.
+
+    v3.23 (QB-EFF-RUSH): for QBs the finished passing leg blends
+    with the career rushing efficiency read at career attempt
+    weights (see _qb_attempt_weighted_efficiency). The blend
+    lands here, on the finished leg, because the lab priced it
+    against the finished (stored) leg; no other position is
+    touched."""
     _out = _calc_efficiency_score_impl(
         seasons, position, eval_metrics=eval_metrics, wepa=wepa,
         _inseason_year=_inseason_year, _season_elapsed=_season_elapsed)
     if _out is not None and str(position).upper() == "WR":
         _ls = _latest_season(seasons) or {}
         _out = _clip(_out * _season_competition_factor(_ls))
+    if str(position).upper() == "QB":
+        _out = _qb_attempt_weighted_efficiency(_out, seasons)
     return _out
 
 

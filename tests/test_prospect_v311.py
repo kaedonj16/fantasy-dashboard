@@ -195,10 +195,13 @@ class TestEndToEnd:
         # season's 'UAC' label resolves to the FCS price for
         # QBs (see test_prospect_v320); the step-A delta this
         # test pins is recomputed below, not assumed.
-        # 3.21 re-pin: 59.10 -> 58.52 - the B2 peak-share
-        # dock binds on his thin file (2+ unpriced legs) in
-        # both arms; see the delta note below.
-        assert new["prospect_score"] == pytest.approx(58.52,
+        # 3.23 composed re-pin (2026-12-03, rebase onto
+        # 3.21): 59.10 -> 57.20 - both mechanisms bind
+        # (B2-only 58.52; QB-EFF-RUSH-only 57.75, his
+        # career rushing read 20.33 at 14.0% attempt
+        # weight; see test_prospect_v323); the step-A
+        # delta this test pins is recomputed below.
+        assert new["prospect_score"] == pytest.approx(57.20,
                                                       abs=0.05)
         monkeypatch.setattr(
             pm, "BLEND_CFG",
@@ -213,12 +216,14 @@ class TestEndToEnd:
         # 3.20 re-pin: the un-excluded arm moves with the
         # same FCS resolution (72.19 -> 59.49); the step-A
         # delta is now -0.39 (59.10 vs 59.49).
-        # 3.21 re-pin: the un-excluded arm docks too
-        # (59.49 -> 58.65); with the peak share docked in
-        # both arms, the step-A delta this test isolates
-        # compresses to -0.13 (58.52 vs 58.65), recomputed
-        # here, not assumed.
-        assert old["prospect_score"] == pytest.approx(58.65,
+        # 3.23 composed re-pin (2026-12-03, rebase onto
+        # 3.21): the un-excluded arm moves with both
+        # mechanisms (59.49 -> 57.34; B2-only 58.65,
+        # QB-EFF-RUSH-only 58.14); with the peak share
+        # docked in both arms, the step-A delta this test
+        # isolates compresses to -0.14 (57.20 vs 57.34),
+        # recomputed here, not assumed.
+        assert old["prospect_score"] == pytest.approx(57.34,
                                                       abs=0.05)
 
     def test_smith_fixture_moves_only_a_whisker(self):
@@ -248,7 +253,7 @@ class TestEndToEnd:
 
 class TestVersion:
     def test_model_version_is_311(self):
-        assert pm.MODEL_VERSION == "3.22"
+        assert pm.MODEL_VERSION == "3.23"
 
     def test_shipped_revision_cfgs(self):
         # The 3.11 revision (Kaedon's three calibration flags):

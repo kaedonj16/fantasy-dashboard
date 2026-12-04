@@ -65,7 +65,7 @@ def _prospect(name, pos, school, seasons):
 
 class TestVersion:
     def test_model_version_is_315(self):
-        assert pm.MODEL_VERSION == "3.22"
+        assert pm.MODEL_VERSION == "3.23"
 
 
 class TestCoh55:
@@ -244,33 +244,38 @@ class TestFrameAcceptance:
                 sc["prospect_score"]
 
     def test_anchors_byte_identical(self):
-        # 3.21 re-pin: Bowers 96.68 -> 96.42, Burrow
-        # 97.51 -> 97.18 (B2 peak-share dock; see
+        # 3.23 composed re-pin (2026-12-03, rebase onto
+        # 3.21): Bowers 96.68 -> 96.42, Burrow 97.51 ->
+        # 91.65 (both mechanisms bind; see
         # test_prospect_v314 for the same re-pin).
         for k, want in [("Brock Bowers|2024", 96.42),
                         ("Kyle Pitts|2021", 95.90),
                         ("Christian McCaffrey|2017", 96.39),
                         ("Ja'Marr Chase|2021", 98.27),
-                        ("Joe Burrow|2020", 97.18)]:
+                        ("Joe Burrow|2020", 91.65)]:
             assert self.grades[k] == pytest.approx(want, abs=0.01), k
 
     def test_coh55_movers_and_controls(self):
         # The only two frame QBs the cap moves >= 2: both
         # zero-outcome compilers. The controls (Burrow is in
         # the anchor test) do not move at all.
-        # 3.21 re-pin: the B2 dock moves every name here -
-        # all five carry 2+ unpriced legs on the frame
-        # basis (Webb 69.71 -> 69.04, Fitzgerald 54.26 ->
-        # 50.50, Nix 96.44 -> 96.01, Mac Jones 91.84 ->
-        # 91.48, Allen 45.73 -> 45.27); the COH55 cap
-        # deltas this test was written for are unchanged
-        # underneath (census-stripped rescore reproduces
-        # every 3.20 pin exactly).
-        for k, want in [("Davis Webb|2017", 69.04),
-                        ("Nick Fitzgerald|2019", 50.50),
-                        ("Bo Nix|2024", 96.01),
-                        ("Mac Jones|2021", 91.48),
-                        ("Josh Allen|2018", 45.27)]:
+        # 3.23 composed re-pin (2026-12-03, rebase onto
+        # 3.21): both mechanisms bind on all five files
+        # (every one carries 2+ unpriced legs on the frame
+        # basis, and every one has a career rushing read);
+        # single-mechanism values in parentheses (B2-only /
+        # QB-EFF-RUSH-only), composed values rescored here:
+        # Webb 69.71 (69.04 / 70.38 - the two cancel),
+        # Fitzgerald 54.26 -> 60.86 (50.50 / 63.13),
+        # Nix 96.44 -> 93.89 (96.01 / 94.28), Mac Jones
+        # 91.84 -> 89.26 (91.48 / 89.58), Allen 45.73 ->
+        # 45.55 (45.27 / 45.99). The COH55 cap deltas this
+        # test was written for are unchanged underneath.
+        for k, want in [("Davis Webb|2017", 69.71),
+                        ("Nick Fitzgerald|2019", 60.86),
+                        ("Bo Nix|2024", 93.89),
+                        ("Mac Jones|2021", 89.26),
+                        ("Josh Allen|2018", 45.55)]:
             assert self.grades[k] == pytest.approx(want, abs=0.01), k
 
     def test_cand1_te_cohort(self):

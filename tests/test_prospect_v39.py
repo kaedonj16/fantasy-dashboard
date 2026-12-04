@@ -369,13 +369,19 @@ class TestCompetitionDiscount:
         # unrecognized: competition ~47 -> 28.79, production
         # 85.87 -> 63.80, efficiency 72.08 -> 53.55, grade
         # 71.98 -> 59.10 (drop vs discount-off 16.09).
+        # 3.23 re-pin: efficiency 53.55 -> 48.90, mechanism-only -
+        # QB-EFF-RUSH blends the discounted passing leg with his
+        # career rushing read (2.0 YPC, TD rate .038 -> rush eff
+        # 20.33 at 14.0% attempt weight: (799*53.55 + 130*20.33)
+        # / 929 = 48.90); production and competition unchanged,
+        # grade 59.10 -> 57.75 through the blend.
         assert off["prospect_score"] - on["prospect_score"] >= 4.0
         f = self._factor(on["competition_score"])
         assert f < 1.0
         assert on["production_score"] == pytest.approx(
             63.80, abs=0.6)
         assert on["efficiency_score"] == pytest.approx(
-            53.55, abs=0.6)
+            48.90, abs=0.6)
         # Utilization is a share: exempt, byte-identical.
         assert on["utilization_score"] == pytest.approx(
             off["utilization_score"], abs=0.01)
@@ -403,4 +409,4 @@ class TestCompetitionDiscount:
 
 class TestVersion:
     def test_model_version_is_39(self):
-        assert pm.MODEL_VERSION == "3.22"
+        assert pm.MODEL_VERSION == "3.23"
