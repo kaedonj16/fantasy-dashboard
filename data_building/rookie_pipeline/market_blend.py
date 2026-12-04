@@ -273,44 +273,132 @@ def apply_realized_market(scores: List[Dict[str, Any]],
 
 
 class _MarketIndex:
-    """Name lookup over the latest board rows: exact normalized name
-    first, then last name + school + position (catches "Nick" vs
-    "Nicholas", "CJ" vs "Chris"), never last name alone."""
+    """Name lookup over the latest board rows, hardened to the
+    December matcher standard (2026-12-04):
+
+    1. match_key exact - the canonical normalize_name key (accents
+       folded, punctuation unified, suffixes dropped) computed from
+       the raw names on BOTH sides. The stored player_key deletes
+       accented letters outright, so it cannot be the only key.
+    2. legacy player_key exact - the stored key, for any name form
+       the canonical key folds differently.
+    3. loose - last name + school + position (catches "Nick" vs
+       "Nicholas", "CJ" vs "Chris"), the school compared with the
+       alias-aware school_key; an ambiguous loose key never matches,
+       and last name alone never matches.
+
+    Every exact candidate passes the namesake guard (_verify): a
+    bare-name match is refused when the schools conflict AND the
+    positions conflict - the namesake signature. A school conflict
+    alone (a transfer, one side's stale school) does not refuse a
+    single candidate, and placeholder board schools ("NA",
+    "Transfer") count as unknown, never as conflicts. When several
+    identities share a key, only a school-corroborated one may win;
+    uncorroborated ambiguity is no match."""
 
     def __init__(self, market: Dict[str, Dict]):
-        from .draft_board_snapshots import player_key
+        from .draft_board_snapshots import (UNASSIGNED_POSITIONS,
+                                            match_key, player_key,
+                                            school_key)
+        from .ingestion import normalize_name
         self.exact = market
-        self.loose: Dict[tuple, List[str]] = {}
-        for key, by_src in market.items():
-            for row in by_src.values():
-                k = self._loose(row.get("player_name"), row.get("school"),
-                                row.get("position"))
-                if k and key not in self.loose.setdefault(k, []):
-                    self.loose[k].append(key)
         self._pk = player_key
+        self._mk = match_key
+        self._sk = school_key
+        self._norm = normalize_name
+        self._unassigned = set(UNASSIGNED_POSITIONS)
+        self.by_match: Dict[str, List[Dict]] = {}
+        self.loose: Dict[tuple, List[Dict]] = {}
+        for by_src in market.values():
+            seen_mk, seen_loose = set(), set()
+            for row in by_src.values():
+                mk = match_key(row.get("player_name") or "")
+                if mk and mk not in seen_mk:
+                    seen_mk.add(mk)
+                    self.by_match.setdefault(mk, []).append(by_src)
+                for k in self._loose_keys(row.get("player_name"),
+                                          row.get("school"),
+                                          row.get("position")):
+                    if k not in seen_loose:
+                        seen_loose.add(k)
+                        self.loose.setdefault(k, []).append(by_src)
 
-    @staticmethod
-    def _school(s: Optional[str]) -> str:
-        import re
-        s = (s or "").lower().replace("state", "st")
-        return re.sub(r"[^a-z]", "", s)
+    def _last_forms(self, name) -> List[str]:
+        """Last-name forms for the loose key: the canonical last
+        token, plus the hyphen-joined form ("Wyche-El" keys as both
+        "el" and "wycheel"), so a board that squashes a hyphenated
+        surname still meets a prospect that splits it."""
+        parts = self._norm(name or "").split()
+        if not parts:
+            return []
+        forms = {parts[-1]}
+        raw_last = (name or "").strip().split()
+        if raw_last:
+            joined = self._norm(raw_last[-1]).replace(" ", "")
+            if joined:
+                forms.add(joined)
+        return sorted(forms)
 
-    def _loose(self, name, school, pos):
-        import re
-        parts = re.sub(r"\b(jr|sr|ii|iii|iv|v)\b\.?", "",
-                       (name or "").lower()).split()
-        if not parts or not school:
-            return None
-        last = re.sub(r"[^a-z]", "", parts[-1])
-        return (last, self._school(school), (pos or "").upper())
+    def _loose_keys(self, name, school, pos):
+        """(last name, school_key, position) keys for rows that can
+        corroborate: known school and an assigned position."""
+        sk = self._sk(school)
+        p = (pos or "").upper()
+        if not sk or not p or p in self._unassigned:
+            return []
+        return [(last, sk, p) for last in self._last_forms(name)]
+
+    def _row_facts(self, by_src):
+        schools, poss = set(), set()
+        for r in by_src.values():
+            sk = self._sk(r.get("school"))
+            if sk:
+                schools.add(sk)
+            p = (r.get("position") or "").upper()
+            if p and p not in self._unassigned:
+                poss.add(p)
+        return schools, poss
+
+    def _corroborated(self, prospect, by_src) -> bool:
+        psk = self._sk(prospect.get("school"))
+        if not psk:
+            return False
+        schools, _ = self._row_facts(by_src)
+        return psk in schools
+
+    def _verify(self, prospect, by_src) -> bool:
+        """The namesake guard: refuse only on the double
+        contradiction (school conflicts AND position conflicts)."""
+        psk = self._sk(prospect.get("school"))
+        ppos = (prospect.get("position") or "").upper()
+        schools, poss = self._row_facts(by_src)
+        if psk and psk in schools:
+            return True
+        school_contra = bool(psk and schools and psk not in schools)
+        pos_contra = bool(ppos and poss and ppos not in poss)
+        return not (school_contra and pos_contra)
 
     def lookup(self, prospect: Dict[str, Any]) -> Dict[str, Dict]:
-        hit = self.exact.get(self._pk(prospect.get("name") or ""))
-        if hit:
+        name = prospect.get("name") or ""
+        # 1. Canonical exact, guard-verified.
+        cands = self.by_match.get(self._mk(name)) or []
+        corr = [e for e in cands if self._corroborated(prospect, e)]
+        if len(corr) == 1:
+            return corr[0]
+        if not corr:
+            ok = [e for e in cands if self._verify(prospect, e)]
+            if len(ok) == 1:
+                return ok[0]
+        # 2. Legacy stored-key exact, guard-verified.
+        hit = self.exact.get(self._pk(name))
+        if hit is not None and self._verify(prospect, hit):
             return hit
-        k = self._loose(prospect.get("name"), prospect.get("school"),
-                        prospect.get("position"))
-        keys = self.loose.get(k) if k else None
-        if keys and len(keys) == 1:  # ambiguous loose match: no match
-            return self.exact[keys[0]]
+        # 3. Loose: last name + school + position, unique only.
+        psk = self._sk(prospect.get("school"))
+        if psk:
+            ppos = (prospect.get("position") or "").upper()
+            for last in self._last_forms(name):
+                hits = self.loose.get((last, psk, ppos))
+                if hits and len(hits) == 1:  # ambiguous loose: no match
+                    return hits[0]
         return {}

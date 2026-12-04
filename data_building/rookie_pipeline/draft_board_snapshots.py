@@ -128,6 +128,80 @@ def player_key(name: str) -> str:
     return re.sub(r"[^a-z]", "", n)
 
 
+# Boards list some players without a position: Stick to the Model's
+# unclassified tail carries the literal label "NA" (and a missing
+# data-pos stores ""). Those rows are real board rows for real
+# players, but latest_market's skill-position filter dropped them
+# before the matcher ever saw them, so the players priced as
+# below-board (2026-12-04 census: Beau Brungard, Jordan Cooke,
+# Marquis Willis, Pat McQuaide - exact names on the board, priced
+# 262). latest_market admits unassigned rows and lets the matcher
+# decide identity; for a given (source, player) a classified row
+# always beats an unassigned one, whatever the dates.
+UNASSIGNED_POSITIONS = ("NA", "")
+
+
+def match_key(name: str) -> str:
+    """The match-time identity key (market_blend's matcher).
+
+    The pipeline's canonical normalize_name, squashed: accents are
+    FOLDED to their base letter ("Estime" with or without the accent
+    lands on the same key), punctuation is unified, generational
+    suffixes drop, spaced initials collapse. player_key above cannot
+    serve here: it DELETES accented letters outright, so the same
+    player keys differently on the two sides of the join whenever
+    one side carries an accent the other lacks. Stored snapshot rows
+    keep player_key (the stored key stays stable); the matcher
+    re-derives this key from each row's raw player_name at match
+    time, so no stored snapshot is rewritten.
+    """
+    from .ingestion import normalize_name
+    return normalize_name(name or "").replace(" ", "")
+
+
+# School identity, the December recruiting-matcher standard: the
+# same alias table the recruiting attach verifies against, plus the
+# placeholder labels boards print when they have no school ("NA",
+# "Transfer", "Unaffiliated") counting as UNKNOWN - never as a
+# different school, so a placeholder can neither corroborate nor
+# contradict a match.
+_SCHOOL_ALIASES = {
+    "louisiana state": "lsu", "southern california": "usc",
+    "mississippi": "ole miss", "texas christian": "tcu",
+    "alabama birmingham": "uab", "miami fl": "miami",
+    "north carolina state": "nc state", "central florida": "ucf",
+    "brigham young": "byu", "southern methodist": "smu",
+    "nevada las vegas": "unlv", "texas el paso": "utep",
+    "texas san antonio": "utsa", "louisiana lafayette": "louisiana",
+    "middle tennessee state": "middle tennessee",
+    "florida international": "fiu", "massachusetts": "umass",
+    "connecticut": "uconn", "pittsburgh": "pitt",
+    "southern mississippi": "southern miss",
+    "ul monroe": "louisiana monroe",
+    "louisiana monroe": "louisiana monroe",
+    "miami oh": "miami ohio",
+}
+_SCHOOL_UNKNOWN = {"", "na", "n/a", "none", "unknown", "transfer",
+                   "unaffiliated", "-"}
+
+
+def school_key(s: Optional[str]) -> str:
+    """Alias-aware school key; "" when the school is unknown or a
+    board placeholder."""
+    import html as _html
+    import unicodedata
+    if not s:
+        return ""
+    k = _html.unescape(str(s)).lower()
+    k = unicodedata.normalize("NFKD", k)
+    k = "".join(c for c in k if not unicodedata.combining(c))
+    k = re.sub(r"[^a-z0-9]+", " ", k).strip()
+    k = re.sub(r"\s+", " ", k)
+    if k in _SCHOOL_UNKNOWN:
+        return ""
+    return _SCHOOL_ALIASES.get(k, k)
+
+
 def _norm_pos(raw: str) -> str:
     p = re.sub(r"\d+$", "", (raw or "").strip().upper())
     return _POS_ALIASES.get(p, p)
@@ -691,7 +765,15 @@ def latest_market(draft_year: int, positions=SKILL,
     """{player_key: {source: latest row}} for the class, skill positions
     only. A source's rows older than max_age_days are ignored, so a
     scraper that silently stops cannot keep feeding a months-old board
-    into the market blend."""
+    into the market blend.
+
+    Rows with an unassigned position (UNASSIGNED_POSITIONS - a board
+    that lists the player without classifying him) are admitted too:
+    the read filter cannot tell an unclassified skill player from an
+    unclassified lineman, so identity is the matcher's call, not the
+    filter's. For a given (source, player_key) a classified row beats
+    an unassigned one regardless of date, so admitting the tail never
+    displaces a classified read."""
     from dashboard_services.db import get_conn
     sql = """
         SELECT DISTINCT ON (source, player_key)
@@ -699,14 +781,22 @@ def latest_market(draft_year: int, positions=SKILL,
                board_rank, proj_round, avg_rank, mock_adp, n_sources,
                snapshot_date
         FROM prospect_board_snapshots
-        WHERE draft_year = %s AND position = ANY(%s)
+        WHERE draft_year = %s
+          AND (position = ANY(%s) OR position IS NULL
+               OR UPPER(position) = ANY(%s))
           AND snapshot_date >= CURRENT_DATE - %s::int
-        ORDER BY source, player_key, snapshot_date DESC
+        ORDER BY source, player_key,
+                 CASE WHEN position IS NULL
+                        OR UPPER(position) = ANY(%s) THEN 1 ELSE 0 END,
+                 snapshot_date DESC
     """
     out: Dict[str, Dict] = {}
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(sql, (draft_year, list(positions), int(max_age_days)))
+            cur.execute(sql, (draft_year, list(positions),
+                              list(UNASSIGNED_POSITIONS),
+                              int(max_age_days),
+                              list(UNASSIGNED_POSITIONS)))
             for rec in cur.fetchall():
                 # get_conn connects with row_factory=dict_row, so each
                 # row already arrives as a {column: value} dict. (A
