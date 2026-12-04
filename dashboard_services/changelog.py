@@ -11,7 +11,7 @@ CHANGELOG = [
     {
         "date": "2026-12-03",
         "tag": "feature",
-        "text": "Autopilot is now available to all PRO members with an ESPN league: it sets your lineup on schedule and works waiver pickups for bye and injury coverage gaps, in Approve mode where every move waits for your tap or Auto mode where it runs on its own.",
+        "text": "Introducing Autopilot, new for PRO members with an ESPN league: it sets your lineup on schedule and works waiver pickups for bye and injury coverage gaps, in Approve mode where every move waits for your tap or Auto mode where it runs on its own.",
         "link": "/portfolio"
     },
     {
