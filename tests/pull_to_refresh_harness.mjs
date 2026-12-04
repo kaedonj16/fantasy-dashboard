@@ -53,6 +53,12 @@ class El {
     };
   }
   setAttribute() {}
+  getClientRects() {
+    // A display:none element has no layout boxes; anything else does.
+    if (this.style && this.style.display === 'none') return [];
+    if (this._noRects) return [];
+    return [{}];
+  }
   appendChild(child) {
     child.parentElement = this;
     child.parentNode = this;
@@ -70,13 +76,18 @@ function makeWorld(opts) {
     addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
     createElement(tag) { return new El(tag); },
     querySelector() { return doc._modal; },
+    querySelectorAll() { return doc._modal ? [doc._modal] : []; },
   };
   doc.body.parentElement = null;
   const win = {
     scrollY: 0,
     pageYOffset: 0,
     brPageRefresh: undefined,
-    getComputedStyle: (node) => ({ overflowX: node._overflowX || '' }),
+    getComputedStyle: (node) => ({
+      overflowX: node._overflowX || '',
+      display: (node.style && node.style.display) || node._display || '',
+      visibility: node._visibility || '',
+    }),
   };
   // The pull now delegates to doRefresh (window.brRefreshLeague), the
   // single refresh pipeline. The harness stub stands in for it with the
@@ -550,6 +561,59 @@ async function run() {
     const spans = [...w.timers.values()].map((t) => t.ms);
     assert.deepEqual(spans, [], 'fallback: wait timer cleared on settle');
     console.log('ok - fallback = no pipeline, direct hook with its own modal settle');
+  }
+
+  // 21. Hidden refresh overlay still in the DOM: NO block. Regression
+  //     (2026-12-03, ScoreZone on iPhone): showRefreshOverlay() creates
+  //     #brRefreshOverlay lazily and hiding it only sets display:none —
+  //     the element stays in the DOM for the rest of the session. The
+  //     old modalOpen() was a presence-only querySelector, so after ANY
+  //     refresh modal had been shown once (app-open auto-revalidate,
+  //     Refresh Data, a first successful pull, a soft-nav from a page
+  //     that showed it), every later touchstart read modalOpen()==true
+  //     and pull-to-refresh never started again.
+  {
+    const w = makeWorld();
+    let calls = 0;
+    w.win.brPageRefresh = () => { calls++; return Promise.resolve(); };
+    const overlay = new El('div');
+    overlay.style.display = 'none'; // hidden, but present in the DOM
+    w.doc._modal = overlay;
+    w.pull(plainTarget(), 140);
+    await flush();
+    assert.equal(calls, 1, 'hidden refresh overlay: hook called once');
+    console.log('ok - hidden #brRefreshOverlay in DOM = pull still refreshes');
+  }
+
+  // 22. VISIBLE refresh overlay: still a true modal block.
+  {
+    const w = makeWorld();
+    let calls = 0;
+    w.win.brPageRefresh = () => { calls++; return Promise.resolve(); };
+    const overlay = new El('div');
+    overlay.style.display = 'flex'; // showRefreshOverlay(true) state
+    w.doc._modal = overlay;
+    w.pull(plainTarget(), 140);
+    await flush();
+    assert.equal(calls, 0, 'visible refresh overlay: hook not called');
+    assert.equal(w.indicator(), null, 'visible refresh overlay: no indicator');
+    console.log('ok - visible #brRefreshOverlay = no gesture');
+  }
+
+  // 23. Overlay present but visibility:hidden (closed transition state,
+  //     no .open class): no block, same visibility rule the scroll-lock
+  //     module uses.
+  {
+    const w = makeWorld();
+    let calls = 0;
+    w.win.brPageRefresh = () => { calls++; return Promise.resolve(); };
+    const overlay = new El('div');
+    overlay._visibility = 'hidden';
+    w.doc._modal = overlay;
+    w.pull(plainTarget(), 140);
+    await flush();
+    assert.equal(calls, 1, 'visibility-hidden overlay: hook called once');
+    console.log('ok - visibility:hidden overlay in DOM = pull still refreshes');
   }
 
   console.log('\nALL PULL-TO-REFRESH HARNESS CHECKS PASSED');
