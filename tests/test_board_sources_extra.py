@@ -255,10 +255,15 @@ class _FakeCur:
                 if cur is None or r["snapshot_date"] > cur["snapshot_date"]:
                     best[(source, key)] = r
             self.description = [_Col(c) for c in _LATEST_COLS]
+            # Production get_conn uses row_factory=dict_row, so rows
+            # arrive as {column: value} dicts — the fake must too, or
+            # latest_market's dict(rec) blows up on tuple rows.
             self._rows = [
-                (src, key, r["player_name"], r["position"], r["school"],
-                 r["board_rank"], r["proj_round"], r["avg_rank"],
-                 r["mock_adp"], r["n_sources"], r["snapshot_date"])
+                dict(zip(_LATEST_COLS,
+                         (src, key, r["player_name"], r["position"],
+                          r["school"], r["board_rank"], r["proj_round"],
+                          r["avg_rank"], r["mock_adp"], r["n_sources"],
+                          r["snapshot_date"])))
                 for (src, key), r in best.items()]
 
     def fetchall(self):
