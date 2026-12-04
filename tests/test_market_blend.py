@@ -44,17 +44,31 @@ class TestMarketPick:
 
 
 class TestApplyMarket:
-    def test_off_by_default_leaves_grades(self, monkeypatch):
+    def test_on_by_default_blends(self, monkeypatch):
+        # 3.22: the blend is the shipped grade; no env var needed.
         monkeypatch.delenv(MB.MARKET_BLEND_ENV, raising=False)
         s = _scores()
         m = MB.apply_market(s, _prospects(), 2027, load_market=_market)
-        assert m["matched"] == 1 and m["blended"] == 0
-        assert s[0]["prospect_score"] == 90.0
+        assert m["enabled"] is True and m["matched"] == 1
+        assert m["blended"] == 2
         assert s[0]["market_pick"] == pytest.approx(4.0)
         assert s[0]["projected_draft_capital_score"] == 100.0
+        # WR weight .30 toward a pick-4 capital score of 100.
+        assert s[0]["prospect_score"] == pytest.approx(0.7 * 90 + 0.3 * 100)
+        assert s[0]["talent_score"] == 90.0
         # Absent from a fresh deep board: priced below the board.
         assert s[1]["market_pick"] == MB.BELOW_BOARD_PICK
         assert m["below_board"] == 1
+
+    def test_explicit_off_leaves_grades(self, monkeypatch):
+        for off in ("0", "false", "no", "off"):
+            monkeypatch.setenv(MB.MARKET_BLEND_ENV, off)
+            s = _scores()
+            m = MB.apply_market(s, _prospects(), 2027, load_market=_market)
+            assert m["enabled"] is False and m["blended"] == 0
+            assert s[0]["prospect_score"] == 90.0
+            # Market fields still attach for display when off.
+            assert s[0]["market_pick"] == pytest.approx(4.0)
 
     def test_zero_weights_never_blend_even_when_enabled(self, monkeypatch):
         monkeypatch.setenv(MB.MARKET_BLEND_ENV, "1")
@@ -119,18 +133,18 @@ class TestGateMarket:
         assert G.board_sigma(board, actual) == pytest.approx(0.5, abs=0.03)
 
 
-def test_shipped_318_weights():
+def test_shipped_weights_are_the_canonical_set():
     # Gate fit at sigma 0.70 (see market_blend.MARKET_WEIGHTS).
     assert MB.MARKET_WEIGHTS == {"QB": 0.30, "RB": 0.20, "WR": 0.30,
                                  "TE": 0.25}
     assert MB.MARKET_MAX_SHIFT == 10.0
 
 
-def test_render_keeps_the_blend_off_where_it_grades():
-    # Held off on purpose (Kaedon, 2026-11-29): the blend ships dormant
-    # while board snapshots collect; render.yaml must not enable it.
+def test_render_enables_the_blend_where_it_grades():
+    # 3.22 (Kaedon, 2026-12-03): the blend is the shipped grade;
+    # render.yaml pins it on for the web service and the daily cron.
     src = open("render.yaml").read()
-    assert src.count("key: PROSPECT_MARKET_BLEND") == 0
+    assert src.count("key: PROSPECT_MARKET_BLEND") == 2
 
 
 def test_latest_market_filters_stale_snapshots():

@@ -1,38 +1,44 @@
-"""Market blend: an optional draft-market layer over the talent grade.
+"""Market blend: the draft-capital layer over the talent grade.
 
-The grade has been capital-free since 3.7 (the site's own talent
-rankings). The 2026-11-29 gate showed draft slot predicts NFL output
-better than the grade at every position, so this layer lets a
-pre-draft market read (the weekly big-board snapshots,
-draft_board_snapshots.py) move the published grade:
+Since model 3.22 (Kaedon, 2026-12-03: a deliberate reversal of the
+3.7 capital-free doctrine, taken with the gate and distribution
+evidence in front of him) the published grade is
 
     blended = (1 - w_pos) * talent_grade + w_pos * capital_score(pick)
 
 capital_score is the existing position pick curve
 (mock_draft_consensus.pick_to_draft_capital_score), the same curve
-the grade priced through v3.6.
+the grade priced through v3.6. talent_grade is score_prospect's
+output, unchanged: the blend is a post-blend over the finished
+talent grade, applied in pipeline._score_prospects via
+apply_market. score_prospect itself never reads a pick.
 
-Built in 3.18 but HELD OFF (Kaedon, 2026-11-29): MARKET_WEIGHTS are
-the gate-fitted set below, and the blend applies only when the env
-var PROSPECT_MARKET_BLEND=1 is set. render.yaml deliberately does
-not set it: the offline preview on the live 2027 class put 100 of 143
-grades at the -10 cap (median move -10.0), because deep board ranks
-price near zero on the pick curve. The published grade stays the
-pure talent grade while the weekly snapshots collect a season of
-real boards; refit on a measured board sigma before enabling.
-Either way, every score row still gets the market fields (talent_score,
-market_pick, market_sources, projected_draft_capital_score) for
-display, and prospect_score is untouched.
+The pick is an EXPECTED capital read for live classes: the weekly
+pre-draft big-board snapshots (draft_board_snapshots.py) - PFN mock
+ADP / average rank and the Stick to the Model board rank - combined
+by geometric mean into one implied pick (market_pick), on reads no
+older than 21 days. On the historical gate frame the board is
+simulated from the actual pick (sigma draws), exactly as the prior
+gate runs did.
 
-Changing the weights is a grading change: bump
-prospect_model.MODEL_VERSION in the same commit.
+History: built in 3.18 and HELD OFF (the blend applied only with
+PROSPECT_MARKET_BLEND=1, and render.yaml did not set it). 3.22
+flips the default: the blend is ON unless PROSPECT_MARKET_BLEND is
+explicitly set to an off value (0/false/no/off), which remains the
+switch for gate control runs and as a kill switch. render.yaml
+sets PROSPECT_MARKET_BLEND=1 on the services that grade.
 
 A prospect the deep board does not list is priced as below the board
 (pick 262) when that board is fresh, so absence never beats a low rank;
 with no fresh deep board, no read means the talent grade stands. The
 market moves any grade by at most MARKET_MAX_SHIFT points. Unmatched
 prospects graded 70+ are listed in the run summary so a name mismatch
-gets noticed instead of quietly costing a player his points.
+gets noticed instead of quietly costing a player his points. Every
+score row still gets the market fields (talent_score, market_pick,
+market_sources, projected_draft_capital_score) for display.
+
+Changing the weights is a grading change: bump
+prospect_model.MODEL_VERSION in the same commit.
 """
 
 from __future__ import annotations
@@ -76,9 +82,14 @@ DEEP_BOARD_SOURCE = "sticktothemodel"
 BELOW_BOARD_PICK = 262.0
 
 
+# 3.22: the blend is ON by default. Only an explicit off value
+# disables it (gate control runs, kill switch).
+_BLEND_OFF_VALUES = ("0", "false", "no", "off")
+
+
 def blend_enabled() -> bool:
-    return (os.environ.get(MARKET_BLEND_ENV) or "").strip().lower() in (
-        "1", "true", "yes", "on")
+    v = (os.environ.get(MARKET_BLEND_ENV) or "").strip().lower()
+    return v not in _BLEND_OFF_VALUES
 
 
 def capital_score(pick: float, position: str) -> float:
@@ -127,7 +138,7 @@ def apply_market(scores: List[Dict[str, Any]],
                  draft_year: Optional[int],
                  load_market: Optional[Callable[[int], Dict]] = None
                  ) -> Dict[str, Any]:
-    """Attach market fields to each score row; blend when enabled.
+    """Attach market fields to each score row; blend unless disabled.
 
     Fail-soft: a missing table or database error leaves every score as
     it was (talent grade) and reports it.
