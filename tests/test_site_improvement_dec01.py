@@ -41,7 +41,8 @@ def test_faq_read_only_claim_is_scoped_to_default():
     # The scoped truth: read-only by default, Autopilot the opt-in exception.
     assert "By default, no. The dashboard is read-only" in PUBLIC
     assert "The one exception is Autopilot" in PUBLIC
-    assert "rolling out to pilot accounts" in PUBLIC
+    assert "an opt-in PRO feature for ESPN leagues" in PUBLIC
+    assert "rolling out to pilot" not in PUBLIC
     assert "(Off, Approve, or Auto)" in PUBLIC
     assert "kill switch and protected players" in PUBLIC
     assert "nothing in your league is ever changed" in PUBLIC
@@ -52,15 +53,18 @@ def test_faq_has_autopilot_entry():
     assert "sets your ESPN lineup for you" in PUBLIC
     assert "start/sit scores" in PUBLIC
     assert "You control each league separately" in PUBLIC
-    assert "rolling out to pilot" in PUBLIC
+    assert "works waiver pickups for bye and" in PUBLIC
+    assert "available to all PRO" in PUBLIC
+    assert "rolling out to pilot" not in PUBLIC
 
 
-def test_pricing_has_pilot_framed_autopilot_line():
-    assert "Autopilot (pilot)" in BILLING
+def test_pricing_has_autopilot_line():
+    assert "<h3>Autopilot</h3>" in BILLING
+    assert "Autopilot (pilot)" not in BILLING
     assert "sets your ESPN lineup for you" in BILLING
-    assert "currently rolling out to pilot leagues" in BILLING
-    # No promise of general availability.
-    assert "Autopilot is available to all" not in BILLING
+    assert "works waiver pickups for bye and injury coverage gaps" in BILLING
+    assert "included with PRO for ESPN leagues" in BILLING
+    assert "currently rolling out to pilot leagues" not in BILLING
 
 
 # ── Item 3: no emojis on the public info pages ────────────────────────────────

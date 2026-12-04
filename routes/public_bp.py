@@ -535,8 +535,8 @@ FAQ_SECTIONS = [
         ("Does this change anything in my fantasy league?",
          "By default, no. The dashboard is read-only: it reads public data from "
          "your league's API and never modifies your league, rosters, or settings. "
-         "The one exception is Autopilot, an opt-in PRO feature for ESPN leagues "
-         "that is rolling out to pilot accounts. Only if you turn Autopilot on "
+         "The one exception is Autopilot, an opt-in PRO feature for ESPN leagues. "
+         "Only if you turn Autopilot on "
          "for a league does anything change: it sets your lineup there in the "
          "mode you choose for that league (Off, Approve, or Auto), and you keep "
          "a kill switch and protected players. With Autopilot off, which is the "
@@ -577,10 +577,11 @@ FAQ_SECTIONS = [
          "not your league mates. See the Pricing page for details on what's included."),
         ("What is Autopilot?",
          "Autopilot is a PRO feature that sets your ESPN lineup for you using "
-         "the site's start/sit scores. You control each league separately: Off, "
+         "the site's start/sit scores, and it works waiver pickups for bye and "
+         "injury coverage gaps. You control each league separately: Off, "
          "Approve (it builds the lineup and you confirm it before it is set), "
-         "or Auto (it sets the lineup on schedule). It is rolling out to pilot "
-         "accounts first, so it only appears on eligible leagues for now."),
+         "or Auto (it sets the lineup on schedule). It is available to all PRO "
+         "members with an ESPN league."),
         ("How can I support the site?",
          "You can support the project through a premium subscription, donations, "
          "or by sharing the site with your league mates. "
