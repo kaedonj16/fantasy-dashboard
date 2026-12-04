@@ -162,6 +162,28 @@ def _load_combine_athleticism(draft_year: int) -> Dict[str, Dict[str, Any]]:
             except (TypeError, ValueError):
                 return None
 
+        def _ht(k1: str, k2: str) -> Optional[float]:
+            # nflverse combine "ht" is a feet-inches string ("6-1"),
+            # not a number: float() drops it, which silently starved
+            # the prospect dict's height_inches (and with it model
+            # 3.27's QB stature tax on the archive/refpop path, whose
+            # only height channel is this loader). Parse both forms.
+            for k in (k1, k2):
+                v = row.get(k, "")
+                if v in ("", "NA", "NULL", None):
+                    continue
+                try:
+                    return float(v)
+                except (TypeError, ValueError):
+                    pass
+                parts = str(v).strip().split("-")
+                if len(parts) == 2:
+                    try:
+                        return float(parts[0]) * 12 + float(parts[1])
+                    except ValueError:
+                        continue
+            return None
+
         # Keys must match what calc_athleticism_score() reads:
         #   forty_yard, vertical_inches, broad_jump_in, three_cone, short_shuttle,
         #   ras_score, weight_lbs
@@ -174,7 +196,7 @@ def _load_combine_athleticism(draft_year: int) -> Dict[str, Dict[str, Any]]:
             "three_cone":     _f("three_cone") or _f("cone"),   # CSV column is "cone"
             "short_shuttle":  _f("shuttle"),            # was wrongly keyed as "shuttle"
             "ras_score":      _f("ras_score"),
-            "height_inches":  _f("ht") or _f("height"),
+            "height_inches":  _ht("ht", "height"),
             "weight_lbs":     _f("wt") or _f("weight"),
         }
     return result

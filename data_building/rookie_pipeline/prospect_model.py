@@ -355,7 +355,7 @@ from typing import Any, Dict, List, Optional
 
 
 # Grading-model version. Bump on ANY change to scoring logic or weights.
-MODEL_VERSION = "3.26"
+MODEL_VERSION = "3.27"
 
 
 def active_season_year_for_run(today=None) -> Optional[int]:
@@ -5073,6 +5073,45 @@ def _peak_set(priced, force_override=None, pos=None):
     return top
 
 
+def _qb_stature_adjustment(height_inches) -> float:
+    """v3.27 QB stature tax (stature lab, 2026-12-04): a deficit-only
+    linear price on a quarterback's height - -2.0 talent points per
+    inch below 6'1" (73"), floored at -10, and never a bonus at or
+    above the threshold (5'10" -> -6.0, 6'0" -> -2.0, exactly 6'1"
+    -> 0). Applied in score_prospect to the finished talent grade,
+    NOT as a priced leg: a leg would renormalize every QB weight,
+    enter the B2 missing-leg census (a missing height would dock a
+    thin file a second time for the same hole), and fight the
+    ceiling blend's peak share. Stature is a translation prior, not
+    a performance leg.
+
+    The evidence, briefly: raw height bands show NO gradient (the
+    shortest drafted QBs out-produce everyone - only exceptional
+    short QBs get drafted, a 16-point talent gradient across the
+    bands), and OLS conditional on talent detects nothing; the
+    rank-based view finds a small real gradient, strongest on
+    per-game production (partial Spearman +0.17/+0.19) - exactly
+    where a translation tax should live. Every symmetric form is
+    dead at the gate (rewarding height pays the tall busts: the
+    dose-2 symmetric form hands Paxton Lynch +10 talent). The
+    deficit form improves or holds all 18 pass/fail cells in both
+    holdout halves, LOO-, permutation- and placebo-clean. The
+    DIRECTION is validated; the DOSE is the conservative end of
+    the gate-accepted range - a judgment, not an estimate.
+    Missing or implausible height = NO adjustment (never a
+    default, never a dock). Lab:
+    prospect-runs/stature_lab_2026-12-04.log."""
+    if height_inches is None:
+        return 0.0
+    try:
+        h = float(height_inches)
+    except (TypeError, ValueError):
+        return 0.0
+    if not (60.0 <= h < 90.0):
+        return 0.0
+    return max(-10.0, -2.0 * max(0.0, 73.0 - h))
+
+
 def _blend_grade(priced, pos=None, allow_peak=True, trim_block=(),
                  miss_n=0, miss_frac=0.0):
     """Blend the priced legs [(name, weight, value), ...] into the
@@ -6309,6 +6348,46 @@ def score_prospect(
             _priced = [
                 (_n, _w, _relieved if _n == "production" else _v)
                 for (_n, _w, _v) in _priced]
+    #
+    # v3.27 Arm D (athleticism mid-band half-weight): Arm B's logic
+    # extended one band down. When an RB's priced production is at
+    # least mid-band (>= 55), his priced athleticism is weak
+    # (<= 40), and the gap between them is wide (>= 20), the
+    # athleticism entry's priced weight is HALVED and the freed
+    # weight redistributes pro-rata over the other priced legs.
+    # The trigger reads the priced list (post ceiling cap, post
+    # Arm A relief), exactly as the lab's blend-stage form did.
+    # Interaction with Arm B: B runs first, above - when B fires
+    # (production >= 70) the athleticism entry has already left the
+    # priced list, so D cannot fire; D is the mid-band form for the
+    # files B's production floor excludes. The mid-band lab found
+    # athleticism separating converters NEGATIVELY inside RB 55-75
+    # (d -0.30) - the print is noise on productive mid files too -
+    # and the halving passes the full gate (TOT S +0.0013 full /
+    # +0.0022 gateA, Poor flat, other positions byte-identical;
+    # 25 fires a decade, +0.26..+0.86, rich in real converters:
+    # Kyren Williams, Singletary, Hunt). It moves the band
+    # conversion rate by 0.0 points and is not sold as closing the
+    # mid-band residual - that residual is NFL opportunity
+    # inheritance, with no college-side observable. Lab:
+    # prospect-runs/midband_rb_lab_2026-12-04.log.
+    if pos == "RB":
+        _d_vals = {_n: (_w, _v) for _n, _w, _v in _priced}
+        if "athleticism" in _d_vals and "production" in _d_vals:
+            _d_aw, _d_av = _d_vals["athleticism"]
+            _d_pv = _d_vals["production"][1]
+            if _d_av is not None and _d_pv is not None \
+                    and _d_pv >= 55.0 and _d_av <= 40.0 \
+                    and (_d_pv - _d_av) >= 20.0:
+                _d_freed = _d_aw / 2.0
+                _d_others = sum(
+                    _w for _n, (_w, _v) in _d_vals.items()
+                    if _n != "athleticism")
+                if _d_others > 0:
+                    _priced = [
+                        (_n, _w / 2.0, _v) if _n == "athleticism"
+                        else (_n, _w + _d_freed * _w / _d_others, _v)
+                        for (_n, _w, _v) in _priced]
 
     # v3.21 (B2, Dixon labs 2026-12-03): census this profile's
     # missing priced legs (positive base weight, no measured
@@ -6386,6 +6465,23 @@ def score_prospect(
     prospect_score = _clip(prospect_score, 0.0, 99.9)  # v3.2 V9: no 100s
 
     prospect_score = round(prospect_score, 2)
+
+    # v3.27 (QB stature tax): the deficit-only height price from
+    # _qb_stature_adjustment, applied HERE - on the finished talent
+    # grade, after the blend, the translation adjustment and the
+    # clamp - so the payload legs, the B2 census, the weights and
+    # the trim all read the untaxed file, and capital downstream
+    # blends on the taxed talent exactly as it blends on any
+    # talent grade. Height resolves the same way the notes builder
+    # resolves it (prospect row first, athleticism dict as
+    # fallback); a prospect with no height on either carries no
+    # adjustment. QB only.
+    if pos == "QB":
+        _stature_adj = _qb_stature_adjustment(
+            prospect.get("height_inches") or ath.get("height_inches"))
+        if _stature_adj:
+            prospect_score = round(
+                _clip(prospect_score + _stature_adj, 0.0, 99.9), 2)
 
     # v3.2-v3.6 carried a transparent-capital pair here: talent_score
     # (this profile re-graded with capital excluded) and capital_delta
