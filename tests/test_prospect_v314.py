@@ -109,7 +109,7 @@ def _prospect(name, pos, school, seasons):
 
 class TestVersion:
     def test_model_version_is_314(self):
-        assert pm.MODEL_VERSION == "3.26"
+        assert pm.MODEL_VERSION == "3.27"
 
     def test_f1e_cfg_arms_te_only(self):
         assert pm.PROD_EVIDENCE_CFG[
@@ -535,8 +535,12 @@ class TestFrameAcceptance:
         # 75.69 (B2 dock); Hunt and Johnson do not move.
         # 3.25 re-pin: Hunt 70.86 -> 71.09 (U only; the
         # U-reverted rescore restores 70.86 exactly).
+        # 3.27 re-pin: Hunt 71.09 -> 71.50 (Arm D only - he
+        # is a named fire of the mid-band athleticism halving
+        # on the lab basis too, +0.36 there; attribution
+        # rescored 2026-12-04).
         for k, want in [("Cooper Kupp|2017", 50.96),
-                        ("Kareem Hunt|2017", 71.09),
+                        ("Kareem Hunt|2017", 71.50),
                         ("Diontae Johnson|2019", 61.46),
                         ("Corey Davis|2017", 75.69)]:
             assert self.grades[k] == pytest.approx(want, abs=0.01), k

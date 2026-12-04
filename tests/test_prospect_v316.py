@@ -51,7 +51,7 @@ from data_building.rookie_pipeline import prospect_model as pm
 
 class TestVersion:
     def test_model_version_is_316(self):
-        assert pm.MODEL_VERSION == "3.26"
+        assert pm.MODEL_VERSION == "3.27"
 
 
 class TestFunnelGate:
