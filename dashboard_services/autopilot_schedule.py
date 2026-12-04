@@ -7,7 +7,7 @@ service is where the ESPN credentials, VAPID keys, and email config
 live, so the work runs there, not in the cron container.
 
 Per league with stored Autopilot settings and mode not Off:
-- Access is re-checked through autopilot_access (pilot + PRO + usable);
+- Access is re-checked through autopilot_access (PRO + usable league);
   anything else is skipped silently (it renders no surface either).
 - A fresh plan is built from the live roster.
 - Auto leagues: the plan executes in full through autopilot_execute

@@ -9,6 +9,12 @@ leave it out.
 
 CHANGELOG = [
     {
+        "date": "2026-12-03",
+        "tag": "feature",
+        "text": "Autopilot is now available to all PRO members with an ESPN league: it sets your lineup on schedule and works waiver pickups for bye and injury coverage gaps, in Approve mode where every move waits for your tap or Auto mode where it runs on its own.",
+        "link": "/portfolio"
+    },
+    {
         "date": "2026-12-02",
         "tag": "update",
         "text": "Autopilot page fixes: the guardrail controls line up cleanly on phones, activity times now show in Eastern time with rounded start scores, and flipping a guardrail like Waivers rebuilds the plan right away so the queue updates on the spot.",

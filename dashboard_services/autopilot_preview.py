@@ -1,13 +1,13 @@
-"""Autopilot access gates: the pilot preview check and the Phase 1 seam.
+"""Autopilot access gates.
 
 Autopilot (spec: ~/workspace/autopilot-spec.md) is a PRO-gated feature.
-The session-based preview check below was the gate for the original
-in-site UI mock; the real Phase 1 gate is autopilot_access() further
-down (pilot rollout + PRO + data-driven league usability), and every
-surface now consults it through autopilot_surface_mode(). All checks
-fail closed.
+THE gate is autopilot_access() further down (PRO + data-driven league
+usability), and every surface consults it through
+autopilot_surface_mode(). All checks fail closed.
 
-Visibility is granted when ANY of these holds for the current request:
+The session-based preview check below was the gate for the original
+in-site UI mock. Visibility for the mock is granted when ANY of these
+holds for the current request:
 
 1. The session is admin-authenticated (``dashboard_services.admin_auth``,
    the same mechanism the /admin surfaces use).
@@ -18,8 +18,9 @@ Visibility is granted when ANY of these holds for the current request:
    owner's email in render.yaml).
 
 On top of identity, the mock is scoped to the one proven pilot league
-(ESPN 887776065, where the 2026-11-24 probe proved lineup writes). Every
-other league and platform renders exactly as before.
+(ESPN 887776065, where the 2026-11-24 probe proved lineup writes). The
+mock helpers no longer gate any real surface: since the all-PRO launch
+(Kaedon, 2026-12-03) every real surface goes through autopilot_access.
 """
 from __future__ import annotations
 
@@ -85,68 +86,23 @@ def autopilot_indicator_mode(platform, league_id):
 
 
 # ---------------------------------------------------------------------------
-# Real Phase 1 access seam (backend; the UI mock above still uses the
-# preview-only checks until the UI PR rewires it).
+# Real access seam (backend).
 #
 # autopilot_access(account_id, platform, league_id, season) is THE gate
-# every Phase 1 backend path consults. It is the conjunction of:
+# every Autopilot path consults. It is the conjunction of:
 #
-# 1. Pilot rollout: the account is the site admin session, or its id is in
-#    AUTOPILOT_PREVIEW_ACCOUNT_IDS, or its email is in
-#    AUTOPILOT_PREVIEW_EMAILS (render.yaml sets the owner's email).
-# 2. PRO: subscriptions.has_premium_access for the account + league
+# 1. PRO: subscriptions.has_premium_access for the account + league
 #    (Kaedon's decision 2026-11-24: Autopilot is PRO-gated at every mode).
-# 3. Usable league, data-driven: the platform is ESPN, a user_leagues row
+# 2. Usable league, data-driven: the platform is ESPN, a user_leagues row
 #    links THIS account to the league, and ESPN credentials resolve for
 #    this account (league-attached or same-account fallback). Sleeper and
-#    Yahoo leagues are never usable in Phase 1 and resolve False, so they
-#    render no Autopilot surface at all.
+#    Yahoo leagues are never usable and resolve False, so they render no
+#    Autopilot surface at all.
+#
+# The pilot rollout check that used to sit in front of this gate (site
+# admin session, AUTOPILOT_PREVIEW_ACCOUNT_IDS, AUTOPILOT_PREVIEW_EMAILS)
+# was removed at the all-PRO launch (Kaedon, 2026-12-03).
 # ---------------------------------------------------------------------------
-
-def _account_email(account_id):
-    """The account's email from the accounts table, or None."""
-    if not account_id:
-        return None
-    try:
-        from dashboard_services.db import get_conn
-
-        with get_conn() as conn:
-            row = conn.execute(
-                "SELECT email FROM accounts WHERE id = %s", (int(account_id),)
-            ).fetchone()
-        if row:
-            return str(row["email"] or "").strip().lower() or None
-    except Exception:
-        pass
-    return None
-
-
-def pilot_account_allowed(account_id) -> bool:
-    """Pilot-rollout check for an explicit account id (no session needed)."""
-    try:
-        from dashboard_services.admin_auth import is_admin
-
-        if is_admin():
-            return True
-    except Exception:
-        pass
-    if account_id is None:
-        return False
-    if str(account_id) in _env_set("AUTOPILOT_PREVIEW_ACCOUNT_IDS"):
-        return True
-    email = None
-    try:
-        from flask import has_request_context, session
-
-        if has_request_context() and session.get("account_id") is not None \
-                and str(session.get("account_id")) == str(account_id):
-            email = (session.get("account_email") or "").strip().lower() or None
-    except Exception:
-        email = None
-    if email is None:
-        email = _account_email(account_id)
-    return bool(email and email in _env_set("AUTOPILOT_PREVIEW_EMAILS"))
-
 
 def league_is_autopilot_usable(account_id, platform, league_id, season) -> bool:
     """Data-driven usability: ESPN + linked to this account + credentials
@@ -184,9 +140,7 @@ def league_is_autopilot_usable(account_id, platform, league_id, season) -> bool:
 
 
 def autopilot_access(account_id, platform, league_id, season) -> bool:
-    """The single Phase 1 gate: pilot AND PRO AND usable league."""
-    if not pilot_account_allowed(account_id):
-        return False
+    """The single gate: PRO AND usable league."""
     if not league_is_autopilot_usable(account_id, platform, league_id, season):
         return False
     try:
@@ -258,12 +212,9 @@ def autopilot_surface_mode(platform, league_id, season):
     renders as: no Autopilot element at all (Kaedon, 2026-11-24:
     leagues that can't use it show nothing).
 
-    The session-only preview check runs first as a fast path so ordinary
-    viewers and leagues never pay for the full gate's database work.
-    Fails closed on any error.
+    Signed-out viewers return None before any database work. Fails
+    closed on any error.
     """
-    if not autopilot_preview_allowed():
-        return None
     try:
         from flask import session
 
