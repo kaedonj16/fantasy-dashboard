@@ -21,6 +21,18 @@ older than 21 days. On the historical gate frame the board is
 simulated from the actual pick (sigma draws), exactly as the prior
 gate runs did.
 
+Since model 3.24 (Kaedon, 2026-12-04: "add it for the retroactive
+grading") a class whose draft is complete prices REALIZED capital
+instead: apply_realized_market blends the same form (same weights,
+cap, and curve) off the player's ACTUAL pick, supplied by the
+caller as an explicit pick map. It runs in the historical build
+(scripts/build_reference_population.py, whose stored grades
+previously carried no capital at all) and in the live pipeline
+once the consensus map carries actual picks, where it supersedes
+the board read. A scored player absent from the pick map was not
+drafted and prices at pick 262 - the same no-read rule the board
+path applies. The kill switch disables both forms.
+
 History: built in 3.18 and HELD OFF (the blend applied only with
 PROSPECT_MARKET_BLEND=1, and render.yaml did not set it). 3.22
 flips the default: the blend is ON unless PROSPECT_MARKET_BLEND is
@@ -194,6 +206,68 @@ def apply_market(scores: List[Dict[str, Any]],
         if on and MARKET_WEIGHTS.get(pos) and talent is not None:
             s["prospect_score"] = blend(float(talent), mp["pick"], pos)
             s["capital_delta"] = round(s["prospect_score"] - float(talent), 2)
+            summary["blended"] += 1
+    return summary
+
+
+def apply_realized_market(scores: List[Dict[str, Any]],
+                          prospects: List[Dict[str, Any]],
+                          pick_map: Dict[str, Any]) -> Dict[str, Any]:
+    """Attach realized-capital fields to each score row; blend unless
+    disabled (model 3.24).
+
+    pick_map maps player_id -> the player's ACTUAL draft pick, from
+    the caller's draft record (the historical build's draft-class
+    loader, or the live consensus map's actual-pick overlay). The
+    caller only invokes this for a class whose draft is complete,
+    so EVERY scored skill player is priced: a player absent from
+    the map (or mapped to None) was not drafted and prices at
+    BELOW_BOARD_PICK, exactly the board path's no-read rule.
+
+    Same form and same display fields as apply_market
+    (talent_score, market_pick, market_sources,
+    projected_draft_capital_score, capital_delta), with
+    market_sources {"actual": pick} for drafted players and
+    {"below_board": 262.0} for the undrafted, so storage and the
+    modal treat both capital forms identically. The blend always
+    recomputes from talent_score, never from an already-blended
+    prospect_score, so superseding a board blend is exact and no
+    grade is blended twice. With the kill switch off the fields
+    are still attached and the talent grade stands.
+    """
+    summary = {"matched": 0, "blended": 0, "below_board": 0,
+               "unmatched_high": [], "enabled": blend_enabled(),
+               "error": None, "realized": True}
+    if not scores:
+        return summary
+    by_id = {p.get("player_id"): p for p in prospects}
+    on = summary["enabled"]
+    for s in scores:
+        p = by_id.get(s.get("player_id")) or {}
+        pos = (p.get("position") or s.get("position") or "").upper()
+        talent = s.get("talent_score", s.get("prospect_score"))
+        s["talent_score"] = talent
+        if pos not in MARKET_WEIGHTS:
+            continue
+        raw_pick = pick_map.get(s.get("player_id"))
+        try:
+            pick = float(raw_pick) if raw_pick else None
+        except (TypeError, ValueError):
+            pick = None
+        if pick is None:
+            pick = BELOW_BOARD_PICK
+            sources = {"below_board": BELOW_BOARD_PICK}
+            summary["below_board"] += 1
+        else:
+            sources = {"actual": pick}
+            summary["matched"] += 1
+        s["market_pick"] = pick
+        s["market_sources"] = sources
+        s["projected_draft_capital_score"] = capital_score(pick, pos)
+        if on and MARKET_WEIGHTS.get(pos) and talent is not None:
+            s["prospect_score"] = blend(float(talent), pick, pos)
+            s["capital_delta"] = round(s["prospect_score"]
+                                        - float(talent), 2)
             summary["blended"] += 1
     return summary
 

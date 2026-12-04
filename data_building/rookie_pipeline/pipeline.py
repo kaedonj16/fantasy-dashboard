@@ -238,6 +238,27 @@ def _score_prospects(
           + (f", error={m['error']}" if m["error"] else ""))
     for line in m["unmatched_high"]:
         print(f"[pipeline]   not on any board (check the name): {line}")
+    # Realized capital (market_blend.py, model 3.24): once the class's
+    # draft is complete, the consensus map carries actual picks - the
+    # draft-complete overlay in build_consensus_from_db_entries is the
+    # only writer of is_actual_pick entries - and realized capital
+    # supersedes the board read above: drafted players price at their
+    # actual pick, and every other scored player in the class prices
+    # below the board (pick 262), exactly as the historical build
+    # prices its classes. The realized blend recomputes from
+    # talent_score, so no grade is ever blended twice. Pre-draft
+    # classes (no is_actual_pick entries) are untouched.
+    realized_picks = {
+        pid: c.get("projected_pick")
+        for pid, c in (consensus_map or {}).items()
+        if c.get("is_actual_pick") and c.get("projected_pick")
+    }
+    if realized_picks:
+        from .market_blend import apply_realized_market
+        r = apply_realized_market(scores, prospects, realized_picks)
+        print(f"[pipeline] Realized capital: {r['matched']} drafted, "
+              f"{r['below_board']} below board, {r['blended']} blended "
+              f"(enabled={r['enabled']})")
     return scores
 
 
