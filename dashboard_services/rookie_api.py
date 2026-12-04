@@ -2840,7 +2840,15 @@ def _attach_board_enrichment(result: list[dict]) -> None:
 #       in a power conference, on the model's own conference pricing
 #       (_conf_quality at or above the power floor below);
 #   (c) his pre-blend talent grade is 70 or better, so a small-school
-#       player the model loves surfaces even with no board read.
+#       player the model loves surfaces even with no board read;
+#   (d) he was actually drafted — a known actual pick, read from the
+#       same stored rookie_prospects picks the realized-capital
+#       overlay prices from. Being drafted is the strongest
+#       relevance signal there is, so a first-rounder at an
+#       independent school (Notre Dame stores "FBS Independents",
+#       which clause (b) can never price as power) still leads.
+#       Pre-draft classes store no actual picks, so the clause is
+#       inert there by construction.
 # Display only: grades, ranks and capital math are untouched, and
 # ranks stay the stored class ranks in both views (a filtered view
 # may skip numbers; it never renumbers). Fail-soft throughout: an
@@ -2856,6 +2864,7 @@ _FEATURED_TALENT_MIN = 70.0
 _POWER_CONF_QUALITY_MIN = 0.82
 _FEATURED_MATCH_TTL_SECONDS = 600
 _featured_match_cache: dict = {}
+_featured_pick_cache: dict = {}
 
 
 def _board_matched_ids(draft_year, rows):
@@ -2899,6 +2908,42 @@ def _board_matched_ids(draft_year, rows):
     return matched
 
 
+def _actual_pick_map(draft_year):
+    """player_id -> actual draft pick for the class, from the same
+    stored picks the realized-capital overlay reads
+    (rookie_prospects.actual_pick where draft_confirmed, via
+    pipeline.load_actual_picks_from_db). Completed classes only: a
+    pre-draft class stores no confirmed picks, so the map is empty
+    and clause (d) cannot fire. Cached per class on the match TTL.
+    Fail-soft: an empty map on any error (clause (d) never fires).
+    """
+    import time as _time
+    try:
+        year = int(draft_year)
+    except (TypeError, ValueError):
+        return {}
+    now = _time.time()
+    cached = _featured_pick_cache.get(year)
+    if cached and now - cached[0] < _FEATURED_MATCH_TTL_SECONDS:
+        return cached[1]
+    picks: dict = {}
+    try:
+        from dashboard_services.db import get_conn
+        from data_building.rookie_pipeline.pipeline import (
+            load_actual_picks_from_db)
+        with get_conn() as conn:
+            stored = load_actual_picks_from_db(year, conn) or {}
+        picks = {pid: info.get("actual_pick")
+                 for pid, info in stored.items()
+                 if info.get("actual_pick")}
+    except Exception:
+        log.debug("[rookie_api] featured actual-pick lookup failed",
+                  exc_info=True)
+        picks = {}
+    _featured_pick_cache[year] = (now, picks)
+    return picks
+
+
 def _latest_season_conference(seasons):
     """The conference of a player's latest stored season that names
     one (the displayed school's season, in the normal case). Seasons
@@ -2932,10 +2977,14 @@ def _attach_featured(result, draft_year=None) -> None:
     try:
         matched = (_board_matched_ids(draft_year, result)
                    if draft_year else set())
+        picked = (_actual_pick_map(draft_year)
+                  if draft_year else {})
         seasons = _get_seasons_map(
             [d.get("player_id") for d in result])
         for d in result:
             feat = d.get("player_id") in matched
+            if not feat:
+                feat = d.get("player_id") in picked
             if not feat:
                 feat = _is_power_conference(
                     _latest_season_conference(
