@@ -2484,7 +2484,7 @@ FORM_BODY = """
               <button type="button" class="smart-plat-chip" data-smart-platform="fleaflicker">Fleaflicker</button>
             </div>
           </div>
-          <p class="smart-trust">Free for your first league. Read-only, never touches your lineups.</p>
+          <p class="smart-trust">Free for your first league. Read-only by default. Lineups change only if you turn on Autopilot.</p>
           {% if not session.get('account_id') %}
           <div class="smart-returning">
             <span>Returning? Sign in with Google to load your saved leagues.</span>
@@ -2514,7 +2514,7 @@ FORM_BODY = """
             <button type="button" class="platform-btn" data-platform="fleaflicker"><span class="plat-name">Fleaflicker</span><span class="plat-desc">Link or league ID and season</span></button>
           </div>
         </div>
-          <div class="ld-cardfoot">Read-only · Free for your first league · Redraft and dynasty</div>
+          <div class="ld-cardfoot">Read-only by default · Free for your first league · Redraft and dynasty</div>
         </div>
         <div class="ld-connect-col ld-col-flow">
           <div class="home-step-item ld-col-head" id="hintStep2">
@@ -2715,7 +2715,7 @@ FORM_BODY = """
           </div>
           <div id="fleaError" class="error-message" style="display:none;"></div>
         </div>
-          <div class="ld-cardfoot">Nothing changes on your host site. We only read your league.</div>
+          <div class="ld-cardfoot">We only read your league. Nothing changes on your host site unless you turn on Autopilot.</div>
         </div>
         <div class="ld-connect-col ld-col-finish">
           <div class="home-step-item ld-col-head" id="hintStep3">
@@ -2818,7 +2818,7 @@ FORM_BODY = """
 <p class="hint" id="sleeperHint">
           Pick a league, then <strong>Continue with Google</strong> to save it across devices, or continue without an account for a quick look.
         </p>
-          <div class="ld-cardfoot">Read-only either way. BR Fantasy never touches your lineups, rosters or waivers.</div>
+          <div class="ld-cardfoot">Read-only by default either way. BR Fantasy touches lineups, rosters or waivers only if you turn on Autopilot.</div>
         </div>
         </div>
         </div><!-- /connectPage2 -->
@@ -2914,7 +2914,7 @@ FORM_BODY = """
                 <button type="button" class="home-pro-open-btn" data-home-pro-open>Get PRO</button>
                 <span class="home-pro-cta-note">$10/year. Cancel anytime. A Google account is required to subscribe.</span>
               </div>
-            <p class="home-pro-plans-line">$10/year covers all PRO tools for 1 league. <a class="ld-pro-pricing-link" href="/pricing">See all plans and pricing</a></p>
+            <p class="home-pro-plans-line">$10/year covers all PRO tools for 1 league. <a class="ld-pro-pricing-link" href="/pro-trial/start?next=/">Try PRO free for 7 days</a>, no card required. <a class="ld-pro-pricing-link" href="/pricing">See all plans and pricing</a></p>
   </div>
   </section>
 
@@ -2928,7 +2928,7 @@ FORM_BODY = """
   <h2 class="ld-sec-h">Two quick answers</h2>
   <details class="faq-item">
     <summary>Is it really read-only?</summary>
-    <p>Yes. BR Fantasy reads your league to build your boards. It never sets lineups, makes moves, or changes anything on your platform.</p>
+    <p>Yes, by default. BR Fantasy reads your league to build your boards. The one exception is Autopilot, an opt-in PRO feature that sets your ESPN lineup for you in the mode you choose per league (Off, Approve, or Auto), with a kill switch. With Autopilot off, it never sets lineups, makes moves, or changes anything on your platform.</p>
   </details>
   <details class="faq-item">
     <summary>What if I do not have my league link?</summary>
@@ -8510,7 +8510,7 @@ def _site_json_ld() -> str:
             "email": "admin@brfantasy.com",
             "description": (
                 "Original dynasty fantasy football strategy, daily trade values, "
-                "and league tools for Sleeper, ESPN, MFL, and Fleaflicker."
+                "and league tools for Sleeper, ESPN, Yahoo, MFL, and Fleaflicker."
             ),
         },
         {
@@ -27560,7 +27560,7 @@ def index():
         None, "home", body_html,
         description=(
             "Free fantasy football tools and original dynasty strategy guides "
-            "for Sleeper and ESPN: a trade calculator, daily player trade values, "
+            "for Sleeper, ESPN, and Yahoo: a trade calculator, daily player trade values, "
             "rankings, breakout candidates, and advanced metrics. "
             "MFL and Fleaflicker leagues also supported."
         ),
