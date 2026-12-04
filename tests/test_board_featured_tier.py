@@ -6,7 +6,10 @@ holds: (a) a fresh big board carries a real read on him (the same
 latest_market lookup the market blend prices from; a below-board
 262 price is NOT a read), (b) his latest stored season that names a
 conference was played in a power conference on the model's own
-_conf_quality pricing, or (c) his pre-blend talent grade is 70+.
+_conf_quality pricing, (c) his pre-blend talent grade is 70+, or
+(d) he was actually drafted (a known actual pick, read from the
+same stored rookie_prospects picks the realized-capital overlay
+prices from; inert for pre-draft classes, which store none).
 
 Display only: grades, ranks and capital math are untouched, ranks
 stay the stored class ranks in both views, and the classification
@@ -35,9 +38,11 @@ def _row(pid, name, position="WR", school="State U", talent=None, **kw):
     return r
 
 
-def _attach(rows, monkeypatch, matched=(), seasons=None):
+def _attach(rows, monkeypatch, matched=(), seasons=None, picks=None):
     monkeypatch.setattr(rookie_api, "_board_matched_ids",
                         lambda year, rs: set(matched))
+    monkeypatch.setattr(rookie_api, "_actual_pick_map",
+                        lambda year: dict(picks or {}))
     monkeypatch.setattr(rookie_api, "_get_seasons_map",
                         lambda ids: seasons or {})
     rookie_api._attach_featured(rows, 2027)
@@ -164,6 +169,86 @@ def test_clause_c_small_school_star_surfaces(monkeypatch):
         [_row("P1", "Small School Star", school="Monmouth", talent=91.93)],
         monkeypatch, seasons={"P1": [_season(2025, "CAA")]})
     assert rows[0]["featured"] is True
+
+
+# ── Clause (d): a known actual draft pick ───────────────────────────
+
+def test_clause_d_pick_features_when_all_else_fails(monkeypatch):
+    # FCS school, no board read, talent under the floor: only the
+    # actual pick can feature him, and it does.
+    star = _row("PX", "Companion Star", talent=85.0)
+    rows = _attach(
+        [_row("P1", "Drafted Longshot", school="Monmouth", talent=41.0),
+         star], monkeypatch,
+        seasons={"P1": [_season(2025, "CAA")]}, picks={"P1": 187})
+    assert rows[0]["featured"] is True
+
+
+def test_clause_d_no_pick_no_feature(monkeypatch):
+    # The identical file without a stored pick stays unfeatured:
+    # clause (d) is the pick, nothing else.
+    star = _row("PX", "Companion Star", talent=85.0)
+    rows = _attach(
+        [_row("P1", "Undrafted Longshot", school="Monmouth", talent=41.0),
+         star], monkeypatch,
+        seasons={"P1": [_season(2025, "CAA")]}, picks={})
+    assert rows[0]["featured"] is False
+
+
+def test_clause_d_price_case(monkeypatch):
+    # The named case: a first-round pick whose school clause can
+    # never fire (Notre Dame stores "FBS Independents", priced at
+    # the 0.72 default) and whose talent sits under the floor.
+    price = _row("P_PRICE", "Jadarian Price", position="RB",
+                 school="Notre Dame", talent=62.55)
+    seasons = {"P_PRICE": [_season(2025, "FBS Independents")]}
+    rows = _attach([price], monkeypatch, seasons=seasons,
+                   picks={"P_PRICE": 32})
+    assert rows[0]["featured"] is True
+    # Same file, no pick on record: back behind the toggle.
+    star = _row("PX", "Companion Star", talent=85.0)
+    price2 = _row("P_PRICE", "Jadarian Price", position="RB",
+                  school="Notre Dame", talent=62.55)
+    rows = _attach([price2, star], monkeypatch, seasons=seasons,
+                   picks={})
+    assert rows[0]["featured"] is False
+
+
+def _pick_map(monkeypatch, stored):
+    import contextlib
+    from data_building.rookie_pipeline import pipeline as pl
+
+    @contextlib.contextmanager
+    def _fake_conn():
+        yield object()
+
+    import dashboard_services.db as db_mod
+    monkeypatch.setattr(db_mod, "get_conn", lambda: _fake_conn())
+    monkeypatch.setattr(pl, "load_actual_picks_from_db",
+                        lambda year, conn: stored)
+    rookie_api._featured_pick_cache.clear()
+    return rookie_api._actual_pick_map(2027)
+
+
+def test_pick_map_reads_the_stored_picks(monkeypatch):
+    stored = {"P1": {"actual_pick": 32}, "P2": {"actual_pick": None}}
+    assert _pick_map(monkeypatch, stored) == {"P1": 32}
+
+
+def test_pick_map_predraft_class_is_inert(monkeypatch):
+    # A pre-draft class stores no confirmed picks: the loader's map
+    # is empty and clause (d) has nothing to fire on.
+    assert _pick_map(monkeypatch, {}) == {}
+
+
+def test_pick_map_fail_soft(monkeypatch):
+    import dashboard_services.db as db_mod
+
+    def _boom():
+        raise RuntimeError("db down")
+    monkeypatch.setattr(db_mod, "get_conn", _boom)
+    rookie_api._featured_pick_cache.clear()
+    assert rookie_api._actual_pick_map(2027) == {}
 
 
 def test_no_clause_no_feature_and_never_empty_guard(monkeypatch):
