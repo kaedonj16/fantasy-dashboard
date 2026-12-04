@@ -605,12 +605,12 @@ def test_admin_page_renders_for_admin(monkeypatch):
     assert resp.status_code == 200
     body = resp.get_data(as_text=True)
     for section in (
-        "Daily active users",
-        "Weekly active users",
+        "Users per day",
+        "Users per week",
         "Signups per day",
         "Feature usage by week",
         "Week-over-week return",
-        "Funnel: visitor to PRO",
+        "From visitor to PRO",
     ):
         assert section in body
     assert "<svg" in body
@@ -622,31 +622,49 @@ def test_admin_page_renders_breakdown_section(monkeypatch):
     resp = client.get("/admin/analytics")
     assert resp.status_code == 200
     body = resp.get_data(as_text=True)
-    assert "DAU breakdown: today" in body
+    assert "Users today, broken down" in body
     assert "(diagnostic)" not in body
-    # The breakdown section sits directly under the DAU chart section.
-    assert body.index("Daily active users") < body.index("DAU breakdown: today") \
-        < body.index("Weekly active users")
-    assert "UTC day" in body
-    assert "New York day (chart day)" in body
-    assert "UTC day (current chart)" not in body
-    # Chart notes state the new realistic definition.
-    assert "Signed-in accounts plus anonymous visitors with 2+ pages" in body
-    assert "Same definition per week" in body
+    # The breakdown section sits directly under the users-per-day chart.
+    assert body.index("Users per day") < body.index("Users today, broken down") \
+        < body.index("Users per week")
+    assert "<th>Today</th>" in body
+    assert "UTC day" not in body
+    # Chart notes state the plain definition, with no banned jargon.
+    assert "Signed-in accounts plus visitors who viewed 2 or more pages" in body
+    for banned in ("New York", "NY day", "NYC", "realistic"):
+        assert banned not in body
     for label in (
-        "Raw distinct identities (old definition)",
+        "All visitors, no filter",
         "Signed-in accounts",
         "Anonymous sessions",
-        "Anonymous: one-and-done (1 pageview)",
-        "Anonymous sessions that also signed in (counted twice)",
-        "DAU (current definition: signed-in + engaged anonymous)",
+        "Anonymous: one page only",
+        "Anonymous sessions that also signed in",
+        "Users today (signed in plus engaged visitors)",
         "Total pageviews",
     ):
         assert label in body
-    # UTC and NY values from the stubbed breakdown both render.
-    assert "<td>295</td><td>210</td>" in body
-    assert "<td>90</td><td>70</td>" in body
-    assert "Top one-and-done paths (New York day): /: 120, /pricing: 31" in body
+    # Only today's values from the stubbed breakdown render.
+    assert "<td>210</td>" in body
+    assert "<td>70</td>" in body
+    assert "<td>295</td>" not in body
+    assert "Top one-and-done paths (today): /: 120, /pricing: 31" in body
+
+
+def test_admin_page_shows_today_and_no_jargon(monkeypatch):
+    client = _make_admin_client(monkeypatch, admin=True)
+    resp = client.get("/admin/analytics")
+    assert resp.status_code == 200
+    body = resp.get_data(as_text=True)
+    from dashboard_services import analytics as _svc
+    today = _svc.ny_today()
+    expected = "Today: %s" % today.strftime("%A, %B %d, %Y").replace(" 0", " ")
+    assert expected in body
+    assert "Users today" in body
+    assert "People who used the site today" in body
+    assert "Users this week" in body
+    assert "Linked a league in 7 days" in body
+    for banned in ("New York", "NY day", "NYC", "realistic", "Generated"):
+        assert banned not in body
 
 
 def test_admin_page_breakdown_failure_still_renders(monkeypatch):
@@ -661,9 +679,9 @@ def test_admin_page_breakdown_failure_still_renders(monkeypatch):
     resp = client.get("/admin/analytics")
     assert resp.status_code == 200
     body = resp.get_data(as_text=True)
-    assert "DAU breakdown: today" in body
+    assert "Users today, broken down" in body
     assert "Breakdown unavailable." in body
-    assert "Daily active users" in body
+    assert "Users per day" in body
 
 
 def test_admin_page_dau_chart_carries_the_split(monkeypatch):
@@ -702,10 +720,11 @@ def test_admin_page_dau_chart_carries_the_split(monkeypatch):
     assert re.search(r'\["\d{2}-\d{2}", 10, 6, 4\]', body)
 
 
-def test_admin_page_404_for_non_admin(monkeypatch):
+def test_admin_page_redirects_to_login_for_non_admin(monkeypatch):
     client = _make_admin_client(monkeypatch, admin=False)
     resp = client.get("/admin/analytics")
-    assert resp.status_code == 404
+    assert resp.status_code == 302
+    assert resp.headers["Location"].endswith("/admin/login")
 
 
 def test_admin_page_empty_state(monkeypatch):
@@ -1661,8 +1680,8 @@ def test_admin_page_renders_owner_metric_sections(monkeypatch):
     body = resp.get_data(as_text=True)
     for section in (
         "Most used features (last 30 days)",
-        "Signed-in retention",
-        "Activation: signup to league linked (cohort)",
+        "Returning signed-in users",
+        "How fast new users link a league",
         "Revenue",
         "Paywalls",
         "Traffic sources",
@@ -1673,8 +1692,8 @@ def test_admin_page_renders_owner_metric_sections(monkeypatch):
     assert body.index("Most used features (last 30 days)") \
         < body.index("Feature usage by week")
     assert body.index("Week-over-week return") \
-        < body.index("Signed-in retention") \
-        < body.index("Funnel: visitor to PRO")
+        < body.index("Returning signed-in users") \
+        < body.index("From visitor to PRO")
     # Ranking rows: uses and unique users.
     assert "Unique users" in body
     assert "<td>42</td>" in body
@@ -1691,8 +1710,8 @@ def test_admin_page_renders_owner_metric_sections(monkeypatch):
     assert "sleeper" in body
     # Revenue strip.
     assert "Currently active PRO subscriptions" in body
-    # Cohort heatmap section renders with raw percentages in cells.
-    assert "Signup cohort retention" in body
+    # Return heatmap section renders with raw percentages in cells.
+    assert "Do new users come back?" in body
     assert "100.0%" in body
     assert "4 signups" in body
 
@@ -1711,7 +1730,7 @@ def test_admin_page_owner_section_failure_still_renders(monkeypatch):
     assert "Paywalls" in body
     assert "Paywall data unavailable." in body
     # The rest of the page is unaffected.
-    assert "Daily active users" in body
+    assert "Users per day" in body
     assert "Traffic sources" in body
 
 
@@ -2005,4 +2024,4 @@ def test_admin_page_assistant_failure_still_renders(monkeypatch):
     assert resp.status_code == 200
     body = resp.get_data(as_text=True)
     assert "Assistant data unavailable." in body
-    assert "Daily active users" in body
+    assert "Users per day" in body

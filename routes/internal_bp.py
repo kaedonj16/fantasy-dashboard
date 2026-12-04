@@ -880,37 +880,36 @@ def _retention_table(rows):
 
 
 _BREAKDOWN_ROWS = [
-    ("Raw distinct identities (old definition)", "headline"),
+    ("All visitors, no filter", "headline"),
     ("Signed-in accounts", "signed_in"),
     ("Anonymous sessions", "anon_sessions"),
-    ("Anonymous: one-and-done (1 pageview)", "anon_one_and_done"),
-    ("Anonymous: engaged (2+ pageviews, never signed in)", "anon_engaged"),
-    ("Anonymous sessions that also signed in (counted twice)", "anon_linked_sessions"),
-    ("DAU (current definition: signed-in + engaged anonymous)", "realistic_preview"),
+    ("Anonymous: one page only", "anon_one_and_done"),
+    ("Anonymous: 2 or more pages, never signed in", "anon_engaged"),
+    ("Anonymous sessions that also signed in", "anon_linked_sessions"),
+    ("Users today (signed in plus engaged visitors)", "realistic_preview"),
     ("Total pageviews", "total_pageviews"),
 ]
 
 
 def _breakdown_html(breakdown, top_paths):
-    """DAU decomposition table + top one-and-done paths line.
+    """Today's user breakdown table + top one-and-done paths line.
 
-    Reconciles the chart's realistic DAU against the raw old-definition
-    count. breakdown: {"utc": {...}, "ny": {...}} or None when the
-    breakdown queries failed (the rest of the page must still render).
+    Shows today's counts only. breakdown: {"utc": {...}, "ny": {...}}
+    or None when the breakdown queries failed (the rest of the page
+    must still render).
     """
     if not breakdown:
         return '<p class="muted">Breakdown unavailable.</p>'
-    utc = breakdown.get("utc") or {}
     ny = breakdown.get("ny") or {}
     body_rows = []
     for label, key in _BREAKDOWN_ROWS:
         body_rows.append(
-            "<tr><th scope='row'>%s</th><td>%d</td><td>%d</td></tr>"
-            % (html.escape(label), int(utc.get(key, 0) or 0), int(ny.get(key, 0) or 0))
+            "<tr><th scope='row'>%s</th><td>%d</td></tr>"
+            % (html.escape(label), int(ny.get(key, 0) or 0))
         )
     table = (
         '<div class="tablewrap"><table><thead><tr>'
-        "<th>Metric</th><th>UTC day</th><th>New York day (chart day)</th>"
+        "<th>Metric</th><th>Today</th>"
         "</tr></thead><tbody>%s</tbody></table></div>" % "".join(body_rows)
     )
     paths_html = ""
@@ -920,7 +919,7 @@ def _breakdown_html(breakdown, top_paths):
             for p in top_paths
         )
         paths_html = (
-            '<p class="muted">Top one-and-done paths (New York day): %s</p>' % listed
+            '<p class="muted">Top one-and-done paths (today): %s</p>' % listed
         )
     return table + paths_html
 
@@ -1102,7 +1101,7 @@ def _traffic_html(sources, landings) -> str:
 
 def _activation_html(cohort) -> str:
     if cohort is None:
-        return "<p class='muted'>Activation cohort unavailable.</p>"
+        return "<p class='muted'>League linking data unavailable.</p>"
     parts = [
         _stat_table([
             ("Signups", f"{cohort['signups']:,}"),
@@ -1377,7 +1376,7 @@ def _cohort_heatmap_html(rows) -> str:
     newest cohort on top; future weeks render as muted dashes, never 0%.
     """
     if rows is None:
-        return "<p class='muted'>Cohort heatmap unavailable.</p>"
+        return "<p class='muted'>Return data unavailable.</p>"
     rows = [r for r in rows if r.get("size")]
     if not rows:
         return "<p class='muted'>No data yet.</p>"
@@ -1845,7 +1844,7 @@ _ANX_JS = """
 @internal_bp.route("/admin/analytics")
 def admin_analytics():
     if not is_admin():
-        return Response("Not found", status=404)
+        return redirect("/admin/login")
     try:
         from dashboard_services import analytics as _a
 
@@ -1868,7 +1867,7 @@ def admin_analytics():
     wau_pairs = _a.fill_weekly_gaps(wau, "week", "users", 12, today=_a.ny_today())
     signup_pairs = _a.fill_daily_gaps(signups, "date", "signups", 30)
 
-    # DAU breakdown (reconciliation): fetched separately so a failure here
+    # Today's user breakdown: fetched separately so a failure here
     # can never take down the rest of the page.
     try:
         breakdown = _a.dau_breakdown()
@@ -1955,99 +1954,83 @@ def admin_analytics():
     paywall_pct = (paywall or {}).get("subscribed_pct")
     act_pct = (cohort or {}).get("pct_7d")
     kpi_cards = [
-        (_kpi_num(ny_break.get("realistic_preview")), "DAU today",
-         "NY day: signed-in + engaged"),
-        (_kpi_num(wau_pairs[-1][1]) if wau_pairs else "n/a", "WAU this week",
-         "this week, partial"),
+        (_kpi_num(ny_break.get("realistic_preview")), "Users today",
+         "People who used the site today"),
+        (_kpi_num(wau_pairs[-1][1]) if wau_pairs else "n/a", "Users this week",
+         "So far this week"),
         (_kpi_num(sum(v for _, v in signup_pairs)), "Signups",
-         "last 30 days"),
+         "New accounts, last 30 days"),
         (_kpi_num((revenue or {}).get("active_pro_subscriptions")), "Active PRO",
-         "subscriptions right now"),
+         "Subscriptions right now"),
         (("%.1f%%" % paywall_pct) if paywall_pct is not None else "n/a",
          "Paywall to PRO",
-         "%s viewers, last 30 days" % format((paywall or {}).get("viewers") or 0, ",")),
+         "Share of paywall viewers who went PRO, last 30 days"),
         (("%.1f%%" % act_pct) if act_pct is not None else "n/a",
-         "Linked in 7 days",
-         "%s signups, last 30 days" % format((cohort or {}).get("signups") or 0, ",")),
+         "Linked a league in 7 days",
+         "% of new signups in last 30 days"),
     ]
 
     tab_overview = "".join([
-        _chart_card("dau", "Daily active users",
-                    "Signed-in accounts plus anonymous visitors with 2+ pages, "
-                    "New York day. Hover for values; switch range or chart type.",
+        _chart_card("dau", "Users per day",
+                    "Signed-in accounts plus visitors who viewed 2 or more "
+                    "pages. Hover for values; switch range or chart type.",
                     dau_pairs, bar_color="#3b82f6", ranges=(14, 30),
                     allow_line=True, unit="users", split=True),
-        _section("DAU breakdown: today",
+        _section("Users today, broken down",
                  _breakdown_html(breakdown, breakdown_paths),
-                 "What today's DAU is made of. The chart above uses the "
-                 "realistic definition on a New York day; the raw row is the "
-                 "old definition for comparison."),
+                 "What the user count today is made of."),
     ])
     tab_growth = "".join([
         _chart_card("signups", "Signups per day",
-                    "New accounts from the accounts table, last 30 days. "
+                    "New accounts, last 30 days. "
                     "Hover for values; switch range.",
                     signup_pairs, bar_color="#f5a623", ranges=(14, 30),
                     unit="signups"),
-        _section("Signup cohort retention",
+        _section("Do new users come back?",
                  _cohort_heatmap_html(signup_heatmap),
-                 "Share of each signup week's cohort (signed-in accounts) with "
-                 "at least one pageview in week 0 to 5 after signup. Weeks that "
-                 "have not happened yet show as dashes, not 0%."),
-        _section("Activation: signup to league linked (cohort)",
+                 "For each signup week, the share of those new users who "
+                 "came back in each of the next 5 weeks. Weeks that have "
+                 "not happened yet show as dashes."),
+        _section("How fast new users link a league",
                  _activation_html(cohort),
-                 "Accounts created in the last 30 days and how quickly they "
-                 "linked a first league. Unlike the funnel above, every stage "
-                 "counts the same accounts. Caveat: league rows that predate "
-                 "the added_at backfill carry the migration date, so old links "
-                 "can read as linked on that date."),
+                 "Accounts created in the last 30 days and how quickly "
+                 "they linked their first league."),
         _section("Traffic sources", _traffic_html(traffic, landings),
-                 "First pageview of each session in the last 30 days. "
-                 "Referrers are recorded host-only; sessions with no external "
-                 "referrer are direct. Engaged means 2+ pageviews and never "
-                 "signed in."),
+                 "Where visits came from in the last 30 days. Direct "
+                 "means no other site sent them here."),
     ])
     tab_engagement = "".join([
-        _chart_card("wau", "Weekly active users",
-                    "Same definition per week (signed-in accounts plus engaged "
-                    "anonymous visitors). Hover for values; switch range.",
+        _chart_card("wau", "Users per week",
+                    "Signed-in accounts plus visitors who viewed 2 or more "
+                    "pages, per week. Hover for values; switch range.",
                     wau_pairs, bar_color="#34c98e", ranges=(6, 12),
                     range_suffix="w", unit="users"),
         _section("Most used features (last 30 days)",
                  _feature_ranking_table(feature_ranking),
-                 "Non-pageview events ranked by uses. Click a column header to "
-                 "sort. Unique users counts accounts when signed in, else sessions."),
+                 "Features ranked by how often they were used. Click a "
+                 "column header to sort."),
         _section("Feature usage by week", _feature_heatmap_html(usage),
-                 "Explicit product events per week, last 8 weeks. Pageviews "
-                 "excluded. Raw counts in every cell."),
+                 "How often each feature was used per week, last 8 weeks."),
         _section("Week-over-week return", _retention_table(retention),
-                 "Share of each week's active users who were also active the prior week."),
-        _section("Signed-in retention",
+                 "Share of each week's users who also used the site the week before."),
+        _section("Returning signed-in users",
                  _retention_table(signed_in_retention)
                  if signed_in_retention is not None
-                 else '<p class="muted">Signed-in retention unavailable.</p>',
-                 "Same return rate for signed-in accounts only (no anonymous "
-                 "sessions), New York weeks, last 9 weeks."),
+                 else '<p class="muted">Returning user data unavailable.</p>',
+                 "Same return rate, for signed-in accounts only, last 9 weeks."),
         _section("Assistant", _assistant_html(assistant),
-                 "BR Assistant for the current calendar month, the same "
-                 "window the monthly chat caps use. Chats count asked "
-                 "questions only; proactive digests are counted separately. "
-                 "Cost is the sum of the estimates recorded in the advice "
-                 "log, and users at their cap are counted right now because "
-                 "a rejected ask is never logged."),
+                 "BR Assistant use this month. Chats are questions people "
+                 "asked; proactive digests are counted separately."),
     ])
     tab_revenue = "".join([
-        _section("Funnel: visitor to PRO", _funnel_viz(funnel),
-                 "Period totals for the last 30 days. Not a strict cohort funnel. "
-                 "Bar widths are proportional to stage size; raw counts on every step."),
+        _section("From visitor to PRO", _funnel_viz(funnel),
+                 "Totals for the last 30 days. Bar size shows how many "
+                 "people reached each step."),
         _section("Paywalls", _paywall_html(paywall),
-                 "Last 30 days. One view is one plan-modal open or one inline "
-                 "nudge render. Conversion counts a viewer whose checkout or "
-                 "subscription came after their first view."),
+                 "Last 30 days. Shows how many people saw a paywall, "
+                 "reached checkout, and went PRO."),
         _section("Revenue", _revenue_html(revenue),
-                 "Last 30 days. Subscription counts come from the per-league "
-                 "subscription table. MRR is not shown: stored subscription "
-                 "rows carry no price; the amount charged lives in Stripe."),
+                 "Last 30 days. Payment amounts are in Stripe."),
     ])
 
     tabs_html = (
@@ -2073,7 +2056,15 @@ def admin_analytics():
         + _tabpage("anx-revenue", "Revenue", tab_revenue)
     )
 
-    generated = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    try:
+        from zoneinfo import ZoneInfo
+        _now_et = datetime.now(ZoneInfo("America/New_York"))
+    except Exception:
+        _now_et = datetime.now(timezone.utc)
+    _today = _a.ny_today()
+    # Plain today line from the NY date; weekday/month names in English.
+    today_label = "Today: %s" % _today.strftime("%A, %B %d, %Y").replace(" 0", " ")
+    updated_label = "Updated %s ET" % _now_et.strftime("%I:%M %p").lstrip("0")
     page = (
         '<!DOCTYPE html><html lang="en"><head>'
         '<meta charset="utf-8">'
@@ -2085,7 +2076,7 @@ def admin_analytics():
         '<style>' + _ANX_CSS + '</style></head>'
         '<body class="anx"><div class="anx-wrap">'
         '<header class="anx-head"><h1>Product Analytics</h1>'
-        '<p class="anx-sub">First-party usage stats. Generated ' + html.escape(generated) + '.</p></header>'
+        '<p class="anx-sub">' + html.escape(today_label) + '. ' + html.escape(updated_label) + '.</p></header>'
         + (('<div class="anx-notice">' + html.escape(empty_note) + '</div>') if empty_note else '')
         + status_html
         + body
