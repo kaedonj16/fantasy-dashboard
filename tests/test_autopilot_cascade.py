@@ -430,7 +430,7 @@ def test_claim_placed_then_won(harness):
     row = harness["cascades"].get(cascade["id"])
     assert row["status"] == "awaiting_processing"
     assert row["claim_id"] == "claim-1"
-    assert note_events(harness) == ["placed"]
+    assert note_events(harness) == []
 
     transport.process_pending(win=True)
     out = cascade_mod.check_cascade(
@@ -439,7 +439,7 @@ def test_claim_placed_then_won(harness):
     assert out["outcome"] == "filled"
     row = harness["cascades"].get(cascade["id"])
     assert row["status"] == "filled"
-    assert note_events(harness) == ["placed", "won"]
+    assert note_events(harness) == ["won"]
 
 
 def test_claim_still_pending_waits(harness):
@@ -474,7 +474,7 @@ def test_claim_failure_advances_and_places_next_target(harness):
     assert row["current_index"] == 1
     outcomes = [a["outcome"] for a in row["attempts"]]
     assert "claim_failed" in outcomes and outcomes[-1] == "placed"
-    assert note_events(harness) == ["placed", "failed_next", "placed"]
+    assert note_events(harness) == []
 
 
 def test_claim_failure_exhausts_targets(harness):
@@ -489,7 +489,7 @@ def test_claim_failure_exhausts_targets(harness):
         transport=transport, now=WED_EVENING)
     assert out["outcome"] == "exhausted"
     assert harness["cascades"].get(cascade["id"])["status"] == "exhausted"
-    assert note_events(harness) == ["placed", "exhausted"]
+    assert note_events(harness) == ["exhausted"]
 
 
 def test_rejection_stops_cascade_without_retry(harness):

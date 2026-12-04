@@ -570,6 +570,21 @@ def _run_schedule_background():
     except Exception:
         logger.warning("[cron/autopilot] cascade pass failed", exc_info=True)
     finally:
+        try:
+            # Flush queued routine notifications as one compiled
+            # summary per league (Kaedon, 2026-12-04): clean lineup
+            # executions and filled cascades wait in the notify queue
+            # instead of emailing one action at a time.
+            from dashboard_services.autopilot_notify import (
+                flush_queued_notifications,
+            )
+
+            flushed = flush_queued_notifications()
+            if flushed.get("items"):
+                logger.info("[cron/autopilot] notify flush %s", flushed)
+        except Exception:
+            logger.warning("[cron/autopilot] notify flush failed",
+                           exc_info=True)
         _run_lock.release()
 
 
