@@ -356,8 +356,13 @@ def latest_market(draft_year: int, positions=SKILL,
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(sql, (draft_year, list(positions), int(max_age_days)))
-            cols = [c.name for c in cur.description]
             for rec in cur.fetchall():
-                r = dict(zip(cols, rec))
+                # get_conn connects with row_factory=dict_row, so each
+                # row already arrives as a {column: value} dict. (A
+                # dict(zip(cols, rec)) here iterated the dict's KEYS and
+                # collapsed every row to {colname: colname} — the market
+                # silently reduced to one bogus 'player_key' entry and
+                # the 3.22 blend matched nobody. Fixed 2026-12-03.)
+                r = dict(rec)
                 out.setdefault(r["player_key"], {})[r["source"]] = r
     return out
