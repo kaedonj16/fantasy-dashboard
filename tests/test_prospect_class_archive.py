@@ -640,7 +640,7 @@ class TestBuildArchiveRows:
 
 class TestMigration058:
     def test_migration_shape(self):
-        files = sorted(Path("migrations").glob("058_*.sql"))
+        files = sorted(Path("migrations/_archive").glob("058_*.sql"))
         assert len(files) == 1
         sql = files[0].read_text().lower()
         assert "create table if not exists prospect_class_archive" in sql
@@ -655,7 +655,7 @@ class TestMigration058:
 
 class TestMigration071:
     def test_migration_shape(self):
-        files = sorted(Path("migrations").glob("071_*.sql"))
+        files = sorted(Path("migrations/_archive").glob("071_*.sql"))
         assert len(files) == 1
         sql = files[0].read_text().lower()
         assert "alter table prospect_class_archive" in sql

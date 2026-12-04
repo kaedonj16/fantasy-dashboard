@@ -153,6 +153,6 @@ def test_two_sided_keeps_distinct_on_both_queries(endpoint):
 
 
 def test_migration_adds_season_created_index():
-    sql = (ROOT / "migrations" / "052_trade_db_season_created_index.sql").read_text(encoding="utf-8")
+    sql = (ROOT / "migrations" / "_archive" / "052_trade_db_season_created_index.sql").read_text(encoding="utf-8")
     assert "CREATE INDEX IF NOT EXISTS idx_tit_season_created" in sql
     assert "(season, created_at DESC NULLS LAST, id DESC)" in sql

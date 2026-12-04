@@ -826,14 +826,14 @@ class TestTargetMapPayload:
 
 class TestSurfaces:
     def test_migration_creates_both_tables(self):
-        hits = glob.glob(os.path.join(_REPO, "migrations", "064_*.sql"))
+        hits = glob.glob(os.path.join(_REPO, "migrations", "_archive", "064_*.sql"))
         assert hits, "migration 064 missing"
         sql = open(hits[0]).read()
         assert "rookie_prospect_target_zones" in sql
         assert "rookie_prospect_target_zone_coverage" in sql
 
     def test_parity_migration_adds_the_cell_fields(self):
-        hits = glob.glob(os.path.join(_REPO, "migrations", "069_*.sql"))
+        hits = glob.glob(os.path.join(_REPO, "migrations", "_archive", "069_*.sql"))
         assert hits, "migration 069 missing"
         sql = open(hits[0]).read()
         for col in ("receptions", "touchdowns", "big_catches",

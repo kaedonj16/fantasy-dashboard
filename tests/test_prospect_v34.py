@@ -643,7 +643,7 @@ class TestStorageAndDisplay:
             return f.read()
 
     def test_migration_049_adds_in_season(self):
-        sql = self._read("migrations/049_rookie_in_season.sql")
+        sql = self._read("migrations/_archive/049_rookie_in_season.sql")
         assert "rookie_rankings" in sql
         assert "in_season" in sql
 

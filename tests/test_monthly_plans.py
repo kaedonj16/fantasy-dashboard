@@ -404,7 +404,7 @@ def test_paywall_js_forwards_interval():
 
 def test_migration_038_adds_billing_interval():
     import pathlib
-    sql = pathlib.Path("migrations/038_billing_interval.sql").read_text(encoding="utf-8")
+    sql = pathlib.Path("migrations/_archive/038_billing_interval.sql").read_text(encoding="utf-8")
     for table in ("league_subscriptions", "user_subscriptions", "user_league_subscriptions"):
         assert table in sql
         assert "billing_interval" in sql

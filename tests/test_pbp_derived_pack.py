@@ -816,7 +816,7 @@ class TestPbpPayload:
 
 class TestSurfaces:
     def test_migration_creates_both_tables(self):
-        hits = glob.glob(os.path.join(_REPO, "migrations", "065_*.sql"))
+        hits = glob.glob(os.path.join(_REPO, "migrations", "_archive", "065_*.sql"))
         assert hits, "migration 065 missing"
         sql = open(hits[0]).read()
         assert "rookie_prospect_pbp_derived" in sql
@@ -885,7 +885,7 @@ class TestProvenanceGuard:
 
     def test_backfill_and_migration_are_clean(self):
         for rel in ("scripts/backfill_pbp_derived_from_cache.py",
-                    "migrations/065_prospect_pbp_derived.sql"):
+                    "migrations/_archive/065_prospect_pbp_derived.sql"):
             src = open(os.path.join(_REPO, rel)).read().lower()
             for banned in self.BANNED:
                 assert banned not in src, (rel, banned)

@@ -3,7 +3,7 @@ pattern as test_monthly_plans / test_account_lifecycle_contract)."""
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SQL = (ROOT / "migrations" / "056_draft_database.sql").read_text(encoding="utf-8")
+SQL = (ROOT / "migrations" / "_archive" / "056_draft_database.sql").read_text(encoding="utf-8")
 
 
 def test_migration_is_idempotent():

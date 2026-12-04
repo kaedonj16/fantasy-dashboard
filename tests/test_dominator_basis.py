@@ -349,7 +349,7 @@ class TestMigrationAndVersion:
     def test_migration_051_adds_team_pass_tds(self):
         path = os.path.join(
             os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-            "migrations", "051_rookie_team_pass_tds.sql")
+            "migrations", "_archive", "051_rookie_team_pass_tds.sql")
         with open(path) as fh:
             sql = fh.read()
         assert "rookie_prospect_source_data" in sql
