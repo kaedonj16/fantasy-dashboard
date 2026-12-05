@@ -1929,19 +1929,13 @@ function openPlayerModal(playerId, playerName, opts) {
       if (pmTabBar) pmTabBar.dataset.pmHasTeam = _showTeamTab ? '1' : '';
       const tabProspect = document.getElementById('pmTabProspect');
       // Rookie tab: shown for the whole season for every true rookie,
-      // driven by the player-details is_rookie flag — and for any
-      // veteran whose archive prospect record the payload carries
-      // (prospect_data with a score, archive-backed), since the tab
-      // is where that record renders.
+      // driven solely by the player-details is_rookie flag.
       const _isRookie = data.is_rookie === true;
-      const _hasProspect = !!(data.prospect_data
-        && data.prospect_data.prospect_score != null);
-      const _showProspectTab = _isRookie || _hasProspect;
       if (tabProspect) {
-        tabProspect.style.display = _showProspectTab ? '' : 'none';
-        tabProspect.disabled = !_showProspectTab;
+        tabProspect.style.display = _isRookie ? '' : 'none';
+        tabProspect.disabled = !_isRookie;
         tabProspect.title = '';
-        tabProspect.classList.toggle('pm-tab-disabled', !_showProspectTab);
+        tabProspect.classList.toggle('pm-tab-disabled', !_isRookie);
       }
       if (pmTabBar) pmTabBar.dataset.pmPpg = (data.stats && data.stats.ppg != null) ? String(data.stats.ppg) : '';
       // Breakout tab: HARD RULE. The tab exists only when this player
@@ -1995,11 +1989,7 @@ function openPlayerModal(playerId, playerName, opts) {
 
       // ── Lazy-load prospect comparables for rookies ─────────────────────────
       const _pmLoadComparables = function(pdObj) {
-      // Live-class rookies load comps under their ROOKIE_ id; a
-      // veteran's archive-backed record loads under its ARCHIVE_ id
-      // (pdObj.archive) — the comparables route resolves both forms.
-      if ((data.is_rookie === true || (pdObj && pdObj.archive === true))
-          && pdObj && pdObj.player_id) {
+      if (data.is_rookie === true && pdObj && pdObj.player_id) {
         _pmFetch(`/api/prospects/comparables/${encodeURIComponent(pdObj.player_id)}`, 15000)
           .then(r => r.json())
           .then(cd => {
@@ -2221,15 +2211,9 @@ function openPlayerModal(playerId, playerName, opts) {
         if (pmTabBar) pmTabBar.dataset.pmHasMetrics = hasMetrics ? '1' : '';
 
         // Rookie tab visibility; prospect panel content when it arrives.
-        // A veteran's archive-backed prospect record (prospect_data
-        // with a score) reveals the tab exactly as is_rookie does.
         if (tabProspect) {
-          const _dfdProspect = !!(dfd.prospect_data
-            && dfd.prospect_data.prospect_score != null);
-          const _dfdShow = dfd.is_rookie === true || _dfdProspect;
-          tabProspect.style.display = _dfdShow ? '' : 'none';
-          tabProspect.disabled = !_dfdShow;
-          tabProspect.classList.toggle('pm-tab-disabled', !_dfdShow);
+          tabProspect.style.display = dfd.is_rookie === true ? '' : 'none';
+          tabProspect.disabled = dfd.is_rookie !== true;
         }
         if (dfd.prospect_data && dfd.prospect_data.prospect_score != null) {
           data.prospect_data = dfd.prospect_data;
