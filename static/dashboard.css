@@ -381,6 +381,16 @@
     --radius-sm: 6px; /* badges, chips, small elements */
     --radius: 12px; /* cards, panels, buttons */
     --radius-pill: 8px; /* boxy chips/tags (matches ghost buttons); never stadium */
+    /* Concentric radii: a child nested inside a rounded parent uses
+       inner radius = outer radius - inset (the padding/gap between the
+       parent's edge and the child), floored at 0 -- never the parent's
+       full radius. Flush children (inset 0) keep the parent radius on
+       the touching corners only. The --radius-inner-* tokens cover the
+       common insets inside a var(--radius) shell; rarer pairs use an
+       inline calc() or the computed literal at the rule. */
+    --radius-inner-3: calc(var(--radius) - 3px); /* 9px: child inset 3px in a --radius shell */
+    --radius-inner-4: calc(var(--radius) - 4px); /* 8px: child inset 4px in a --radius shell */
+    --radius-sm-inner: calc(var(--radius-sm) - 2px); /* 4px: child inset 2px in a --radius-sm shell */
     --shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.05);
     --shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
     --shadow-lg: 0 16px 36px rgba(15, 23, 42, 0.12);
@@ -2884,7 +2894,7 @@ html[data-theme="dark"] img[src*="discord-brands-solid.png"] {
     margin: 0;
     padding: 8px 10px;
     border: 0;
-    border-radius: var(--radius-pill);
+    border-radius: calc(var(--radius) - 6px); /* concentric: .br-ctx-menu --radius shell, 6px inset */
     background: none;
     color: var(--text);
     font: inherit;
@@ -6390,7 +6400,7 @@ strong + .player-badge,
     justify-content: space-between;
     gap: 12px;
     padding: 9px 10px;
-    border-radius: var(--radius);
+    border-radius: calc(var(--radius) - 6px); /* concentric: .otc-search-dropdown --radius shell, 6px inset */
     background: var(--card);
     cursor: pointer;
     transition: background 140ms ease;
@@ -7091,7 +7101,7 @@ strong + .player-badge,
     border: none;
     background: transparent;
     color: #64748b;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-sm-inner); /* concentric: .otc-mini-tabs --radius-sm shell, 2px inset */
     cursor: pointer;
     transition: transform 0.2s var(--ease-out, cubic-bezier(.2, .8, .3, 1)), opacity 0.2s ease, background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
 }
@@ -7129,7 +7139,7 @@ strong + .player-badge,
     border: none;
     background: transparent;
     color: #64748b;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-sm-inner); /* concentric: #teamsAnalyticsTabs --radius-sm shell, 2px inset */
     cursor: pointer;
     transition: transform 0.2s var(--ease-out, cubic-bezier(.2, .8, .3, 1)), opacity 0.2s ease, background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
 }
@@ -7770,7 +7780,7 @@ strong + .player-badge,
     border: none;
     background: transparent;
     color: var(--text-muted);
-    border-radius: var(--radius);
+    border-radius: var(--radius-inner-3); /* concentric: .otc-main-tabs --radius shell, 3px inset */
     cursor: pointer;
     transition: background 0.15s, color 0.15s;
     display: flex;
@@ -7808,7 +7818,7 @@ strong + .player-badge,
 .otc-main-tabs .br-slide-ind {
     background: var(--card);
     box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
-    border-radius: var(--radius);
+    border-radius: var(--radius-inner-3); /* concentric: .otc-main-tabs --radius shell, 3px inset */
 }
 
 /* ── Suggestions tab layout ─────────────────────────────────── */
@@ -7929,7 +7939,7 @@ strong + .player-badge,
     align-items: center;
     gap: 8px;
     padding: 8px 10px;
-    border-radius: var(--radius);
+    border-radius: var(--radius-inner-4); /* concentric: .otc-sugg-player-dropdown --radius shell, 4px inset */
     cursor: pointer;
     transition: background 0.12s;
 }
@@ -8585,7 +8595,7 @@ strong + .player-badge,
 .otc-main-tabs.compact .otc-main-tab {
     padding: 3px 10px;
     font-size: 11px;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-sm-inner); /* concentric: .otc-main-tabs.compact --radius-sm shell, 2px inset */
 }
 
 /* Targets side column */
@@ -11294,7 +11304,7 @@ select:focus {
         font-weight: 700;
         font-size: 13px;
         padding: 9px 12px;
-        border-radius: var(--radius);
+        border-radius: calc(var(--radius) - 5px); /* concentric: .os-jump-nav --radius shell, 5px inset */
         white-space: nowrap;
         cursor: pointer;
         transition: background 0.15s, color 0.15s;
@@ -12675,7 +12685,7 @@ select:focus {
     font-weight: 700;
     cursor: pointer;
     border: 0;
-    border-radius: var(--radius-pill);
+    border-radius: var(--radius-inner-3); /* concentric: .pm-trends-mode --radius shell, 3px inset */
     background: transparent;
     color: var(--text-muted);
     transition: background 0.15s ease, color 0.15s ease;
@@ -12707,7 +12717,7 @@ select:focus {
     font-weight: 700;
     cursor: pointer;
     border: 0;
-    border-radius: var(--radius-pill);
+    border-radius: var(--radius-inner-3); /* concentric: .compare-trends-mode --radius shell, 3px inset */
     background: transparent;
     color: var(--text-muted);
     transition: background 0.15s ease, color 0.15s ease;
@@ -24304,7 +24314,7 @@ ins.adsbygoogle[data-ad-status="unfilled"] {
     font-size: 11px;
     font-weight: 600;
     padding: 4px 12px;
-    border-radius: var(--radius-pill);
+    border-radius: calc(var(--radius-pill) - 2px); /* concentric: .seg-light --radius-pill shell, 2px inset */
     color: var(--text-muted);
     cursor: pointer;
     user-select: none;
@@ -25435,7 +25445,7 @@ td.t-g, td.t-o, td.t-r { font-weight: 700; }
     background: transparent;
     border: 0;
     padding: 5px;
-    border-radius: var(--radius-sm);
+    border-radius: calc(var(--radius-pill) - 3px); /* concentric: .pm-adp-tabs --radius-pill shell, 3px inset */
     cursor: pointer;
 }
 .pm-adp-tab.active { background: var(--accent); color: var(--on-accent); }
@@ -26545,7 +26555,7 @@ a.pm-avail-row:hover { background: var(--card); }
     min-width: 210px;
     background: var(--card);
     border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius);
     box-shadow: var(--shadow-lg);
     padding: 6px;
     display: flex;
@@ -26567,7 +26577,7 @@ a.pm-avail-row:hover { background: var(--card); }
     font-size: 13px;
     font-weight: 500;
     padding: 9px 10px;
-    border-radius: var(--radius-pill);
+    border-radius: calc(var(--radius) - 6px); /* concentric: .tm-menu --radius shell, 6px inset */
     cursor: pointer;
 }
 .tm-menu-item:hover {
@@ -35308,7 +35318,7 @@ table.mid-table {
 .rc-cmp-search { position: relative; min-width: 0; }
 .rc-cmp-search input { width: 100%; box-sizing: border-box; padding: 9px 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--card); color: var(--text); font-size: 13px; font-weight: 500; }
 .rc-cmp-results { position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 60; max-height: 264px; overflow-y: auto; background: var(--card); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 12px 32px rgba(2, 12, 27, .18); padding: 4px; }
-.rc-cmp-opt { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border-radius: 7px; cursor: pointer; }
+.rc-cmp-opt { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border-radius: 6px; cursor: pointer; } /* concentric: .rc-cmp-results 10px shell, 4px inset */
 .rc-cmp-opt:hover, .rc-cmp-opt.sel { background: var(--bg-alt); }
 .rc-cmp-opt-main { display: flex; flex-direction: column; min-width: 0; }
 .rc-cmp-opt-name { font-size: 13px; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -36844,7 +36854,7 @@ button:disabled {
     border: none;
     background: transparent;
     color: var(--text-muted);
-    border-radius: var(--radius);
+    border-radius: var(--radius-inner-3); /* concentric: #weeklyLeftTabs .tab-bar --radius shell, 3px inset */
     cursor: pointer;
     transition: background 0.15s, color 0.15s;
     white-space: nowrap;
@@ -37100,7 +37110,7 @@ button:disabled {
 .pm-trades-toggle-btn {
     margin: 0;
     padding: 6px 12px;
-    border-radius: var(--radius);
+    border-radius: var(--radius-inner-3); /* concentric: .pm-trades-toggle --radius shell, 3px inset */
     border: none;
     background: transparent;
     color: var(--text-muted);
@@ -39017,7 +39027,7 @@ button:disabled {
     padding: 6px 14px;
     border: none;
     background: none;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-inner-3); /* concentric: .sched-view-toggle --radius shell, 3px inset */
     font-size: 13px;
     font-weight: 500;
     color: var(--text-muted);
@@ -41229,7 +41239,7 @@ button:disabled {
     display: inline-flex;
     align-items: center;
     padding: 6px 14px;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-inner-3); /* concentric: .rnk-pos-nav --radius shell, 3px inset */
     font-size: 13px;
     font-weight: 600;
     text-decoration: none;
@@ -42221,7 +42231,7 @@ button:disabled {
     font-size: 13px;
     font-weight: 800;
     padding: 9px 6px;
-    border-radius: var(--radius);
+    border-radius: var(--radius-inner-4); /* concentric: .rz-scope-toggle --radius shell, 4px inset */
     cursor: pointer;
     transition: transform .15s var(--ease-out, cubic-bezier(.2, .8, .3, 1)), opacity .15s ease, background-color .15s ease, color .15s ease, border-color .15s ease, box-shadow .15s ease;
 }
@@ -42241,6 +42251,7 @@ button:disabled {
 
 .rz-scope-toggle-row .rz-scope-btn {
     padding: 5px 6px;
+    border-radius: var(--radius-inner-3); /* concentric: .rz-scope-toggle-row --radius shell, 3px inset */
 }
 
 .rz-scope-btn:hover:not(.active) {
@@ -43191,7 +43202,7 @@ button:disabled {
     letter-spacing: .02em;
     padding: 8px 4px;
     cursor: pointer;
-    border-radius: var(--radius);
+    border-radius: var(--radius-inner-4); /* concentric: .rz-tab-bar / .rz-set-tabs --radius shells, 4px inset */
     transition: transform .15s var(--ease-out, cubic-bezier(.2, .8, .3, 1)), opacity .15s ease, background-color .15s ease, color .15s ease, border-color .15s ease, box-shadow .15s ease;
     text-align: center;
     white-space: nowrap;
@@ -57163,7 +57174,7 @@ table.rz-bs-table thead th:not(:first-child) {
 .rzm-row { margin-top: 10px; }
 /* ── League Scores tab ─────────────────────────────────────────────────── */
 .ls-tabs { display: flex; gap: 4px; margin-bottom: 10px; background: var(--card-soft); border-radius: var(--radius-pill); padding: 3px; }
-.ls-tab { flex: 1; border: 0; background: transparent; color: var(--text-muted); font-size: 13px; font-weight: 600; padding: 7px 12px; border-radius: var(--radius-sm); cursor: pointer; }
+.ls-tab { flex: 1; border: 0; background: transparent; color: var(--text-muted); font-size: 13px; font-weight: 600; padding: 7px 12px; border-radius: calc(var(--radius-pill) - 3px); cursor: pointer; } /* concentric: .ls-tabs --radius-pill shell, 3px inset */
 .ls-tab.is-active { background: var(--card); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.25); }
 .ls-view[hidden] { display: none; }
 .ls-loading, .ls-empty { text-align: center; color: var(--text-subtle); font-size: 13px; padding: 18px 8px; }
@@ -58584,7 +58595,7 @@ body.td-lock .br-asst-bubble {
     border: none;
     background: transparent;
     padding: 8px 22px;
-    border-radius: 8px;
+    border-radius: 7px; /* concentric: .teams-ptabs 10px shell, 3px inset */
     font-weight: 700;
     font-size: 13px;
     letter-spacing: .04em;
@@ -58615,7 +58626,7 @@ body.td-lock .br-asst-bubble {
     left: 0;
     height: calc(100% - 6px);
     background: var(--card);
-    border-radius: 8px;
+    border-radius: 7px; /* concentric: .teams-mode-toggle 10px shell, 3px inset (matches top: 3px) */
     box-shadow: 0 1px 3px rgba(0,0,0,.12);
     transition: transform .28s cubic-bezier(.4, 0, .2, 1), width .28s cubic-bezier(.4, 0, .2, 1);
     pointer-events: none;
@@ -58626,7 +58637,7 @@ body.td-lock .br-asst-bubble {
     border: none;
     background: transparent;
     padding: 6px 16px;
-    border-radius: 8px;
+    border-radius: 7px; /* concentric: .teams-mode-toggle 10px shell, 3px inset */
     font-weight: 700;
     font-size: 12px;
     letter-spacing: .04em;
@@ -61759,7 +61770,7 @@ html:has(.home-page) { scroll-behavior: smooth; }
     font-weight: 700;
     color: var(--text-muted);
     padding: 5px 14px;
-    border-radius: 20px;
+    border-radius: 17px; /* concentric: .opt-seg 20px shell, 3px inset */
     cursor: pointer;
 }
 
@@ -62755,7 +62766,7 @@ button.mb-fld-link {
     border: none;
     background: transparent;
     color: var(--text-muted);
-    border-radius: var(--radius);
+    border-radius: var(--radius-inner-3); /* concentric: .gs-tabs .tab-bar --radius shell, 3px inset */
     cursor: pointer;
     transition: background 0.15s, color 0.15s;
     white-space: nowrap;
@@ -63687,7 +63698,7 @@ button.mb-fld-link {
 .path-hairline{border:none;border-top:1px solid var(--border);margin:26px 0}
 .path-subtabs{display:flex;gap:3px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;background:var(--card-soft);border:1px solid var(--border);border-radius:20px;padding:3px;margin-bottom:18px}
 .path-subtabs::-webkit-scrollbar{display:none}
-.path-subtab-btn{flex:1 0 auto;border:0;background:transparent;font:inherit;font-size:13px;font-weight:700;color:var(--text-muted);padding:6px 14px;border-radius:20px;cursor:pointer;white-space:nowrap}
+.path-subtab-btn{flex:1 0 auto;border:0;background:transparent;font:inherit;font-size:13px;font-weight:700;color:var(--text-muted);padding:6px 14px;border-radius:17px;cursor:pointer;white-space:nowrap} /* concentric: .path-subtabs 20px shell, 3px inset */
 .path-subtab-btn.active{background:var(--accent);color:#fff}
 .path-subpanel{display:none}
 .path-subpanel.active{display:block}
@@ -63893,7 +63904,7 @@ button.mb-fld-link {
    the two-column stacking block near the top of this file.) */
 /* Impact metric switcher: same segmented grammar as the Path sub-tabs. */
 .path-metric-seg{display:flex;gap:3px;background:var(--card-soft);border:1px solid var(--border);border-radius:20px;padding:3px;margin-top:14px}
-.path-metric-btn{flex:1;border:0;background:transparent;font:inherit;font-size:13px;font-weight:700;color:var(--text-muted);padding:6px 14px;border-radius:20px;cursor:pointer;white-space:nowrap}
+.path-metric-btn{flex:1;border:0;background:transparent;font:inherit;font-size:13px;font-weight:700;color:var(--text-muted);padding:6px 14px;border-radius:17px;cursor:pointer;white-space:nowrap} /* concentric: .path-metric-seg 20px shell, 3px inset */
 .path-metric-btn.active{background:var(--accent);color:#fff}
 .path-imp-view[hidden]{display:none}
 /* No-path rows mute wholesale; flat (equal but real) rows mute only
@@ -64109,7 +64120,7 @@ html.theme-transition *, html.theme-transition *::before, html.theme-transition 
    calm ease -- no overshoot); a single hairline accent border is its
    only chrome, and the win-green points its only other accent. */
 .rz-moment-card.is-grown { flex-basis: 100%; cursor: default; border-color: var(--rz-accent, var(--accent)); }
-.rz-moment-media { position: relative; height: 52px; border-radius: 8px; background: color-mix(in srgb, var(--rz-muted, #64748b) 14%, transparent); display: flex; align-items: center; justify-content: center; overflow: hidden; margin-bottom: 6px; transition: height .45s var(--ease-soft); }
+.rz-moment-media { position: relative; height: 52px; border-radius: 4px; background: color-mix(in srgb, var(--rz-muted, #64748b) 14%, transparent); display: flex; align-items: center; justify-content: center; overflow: hidden; margin-bottom: 6px; transition: height .45s var(--ease-soft); } /* concentric: .rz-moment-card 12px shell, 8px inset */
 /* The thumbnail IS the player surface (Kaedon, 2026-11-16): on the
    grown card the media box itself is the 16:9 player -- JS animates
    its height from the compact 52px to the rail-width 16:9 height,
