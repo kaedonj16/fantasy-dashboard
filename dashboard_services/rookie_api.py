@@ -5155,10 +5155,14 @@ def refresh():
 # GET /api/prospects/class-strength serves every class from 2016 to the
 # active class, pre-aggregated for the Class Strength view on the
 # Rookie Prospects page: per class x view (All x 1QB/SF, QB, RB, WR,
-# TE), five rank bands (1-3, 4-6, 7-10, 11-15, 16-25) whose cells are
-# the MEAN GRADE of the band's members, a top-30 shape curve, drill
-# stats, and the band's player list. Band membership follows the view's
-# ordering basis, decided per class x view:
+# TE), twelve 4-pick segments covering ranks 1-48 (the four rounds of
+# a 12-team rookie draft, each split early/mid/late) whose cells are
+# the MEAN GRADE of the segment's members, a top-48 shape curve,
+# drill stats, the segment's player list, and an overall class rank
+# per view (classes ordered by the mean grade of their top 48 on the
+# view's own ordering; see _cs_assign_overall_ranks). Segment
+# membership follows the view's ordering basis, decided per class
+# x view:
 #
 #   ADP   - the production rookie ADP series (adp_service
 #           .fetch_league_adp_from_db, draft_type='rookie',
@@ -5194,7 +5198,9 @@ def refresh():
 # daily, grades on pipeline runs, ADP on crawler runs, so a TTL plus
 # the /refresh bust is plenty.
 
-CS_BAND_SLICES = ((0, 3), (3, 6), (6, 10), (10, 15), (15, 25))
+CS_BAND_SLICES = ((0, 4), (4, 8), (8, 12), (12, 16), (16, 20),
+                  (20, 24), (24, 28), (28, 32), (32, 36), (36, 40),
+                  (40, 44), (44, 48))
 CS_MIN_ADP_COVERAGE = 6
 CS_FIRST_CLASS = 2016
 CS_CACHE_TTL_SECONDS = 1800
@@ -5401,8 +5407,8 @@ def _cs_median(vals):
 
 def _cs_view_block(population, is_sf, series):
     """One class x view block: the ordering basis, band aggregates
-    over GRADES (never values), the top-30 shape curve, drill stats,
-    and the ordered player list (top 25) with ADP / live value riding
+    over GRADES (never values), the top-48 shape curve, drill stats,
+    and the ordered player list (top 48) with ADP / live value riding
     for display in the band popover."""
     keyed = []
     for p in population:
@@ -5448,14 +5454,14 @@ def _cs_view_block(population, is_sf, series):
         "n70": sum(1 for p in population if p["grade"] >= 70),
         "med20": (round(_cs_median(grades[:20]), 2)
                   if grades else None),
-        "curve30": [round(g, 2) for g in grades[:30]],
+        "curve48": [round(g, 2) for g in grades[:48]],
         "basis": basis,
         "players": [[
             p["name"], p["pos"], round(p["grade"], 2),
             (p["_adp"] if basis == "adp" else None),
             (int(round(p["_value"])) if p["_value"] is not None
              else None),
-        ] for p in ordered[:25]],
+        ] for p in ordered[:48]],
     }
 
 
@@ -5463,11 +5469,41 @@ def _cs_avg_curve(blocks):
     """The 12-class average shape: per rank, the mean of the classes
     that have a grade at that rank, on the view's own ordering."""
     out = []
-    for r in range(30):
-        vals = [b["curve30"][r] for b in blocks
-                if len(b["curve30"]) > r]
+    for r in range(48):
+        vals = [b["curve48"][r] for b in blocks
+                if len(b["curve48"]) > r]
         out.append(round(sum(vals) / len(vals), 2) if vals else None)
     return out
+
+
+def _cs_top_mean(curve, k):
+    seg = curve[:k]
+    if not seg:
+        return None
+    return sum(seg) / len(seg)
+
+
+def _cs_assign_overall_ranks(blocks):
+    """Overall class rank for one view, stamped onto each block as
+    overall_rank: classes ordered by the mean grade of their top 48
+    on the view's own ordering (the head of the block's ordered
+    curve — the full graded span the map shows; a class with fewer
+    than 48 graded players in the view is measured on all it has).
+    Ties break on the R1-early segment mean (the curve's first
+    four), then the newer class first, so the ranking is fully
+    deterministic. A class with no graded players in the view gets
+    no rank (None)."""
+    scored = []
+    for year_s, blk in blocks.items():
+        curve = blk.get("curve48") or []
+        blk["overall_rank"] = None
+        t48 = _cs_top_mean(curve, 48)
+        if t48 is None:
+            continue
+        scored.append((year_s, t48, _cs_top_mean(curve, 4)))
+    scored.sort(key=lambda t: (-t[1], -t[2], -int(t[0])))
+    for i, (year_s, _t48, _tseg) in enumerate(scored):
+        blocks[year_s]["overall_rank"] = i + 1
 
 
 def _build_class_strength_payload():
@@ -5508,6 +5544,7 @@ def _build_class_strength_payload():
                 1 for p in populations[year]
                 if p["pos"] == "QB" and p["grade"] >= 70)
             blocks[str(year)] = blk
+        _cs_assign_overall_ranks(blocks)
         views["ALL"][fmt] = blocks
         avgs[f"ALL|{fmt}"] = _cs_avg_curve(
             [blocks[str(y)] for y in classes])
@@ -5517,6 +5554,7 @@ def _build_class_strength_payload():
             pop = [p for p in populations[year] if p["pos"] == pos]
             blocks[str(year)] = _cs_view_block(
                 pop, False, series[(year, False)])
+        _cs_assign_overall_ranks(blocks)
         views[pos] = blocks
         avgs[pos] = _cs_avg_curve([blocks[str(y)] for y in classes])
     return {"classes": classes, "live": live,

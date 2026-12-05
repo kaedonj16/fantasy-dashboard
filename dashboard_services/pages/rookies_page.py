@@ -401,12 +401,19 @@ def build_prospects_body(is_admin: bool = False) -> str:
     </div>
 
     <div class="cs-card-label">Heat Map · Mean Grade by Rank Band</div>
-    <div class="cs-hm-head">
-      <div class="hcls">Class</div><div>1–3</div><div>4–6</div><div>7–10</div><div>11–15</div><div>16–25</div>
-    </div>
+    <div class="cs-scroll"><div class="cs-map-inner">
+      <div class="cs-hm-head">
+        <div class="cs-hm-super">
+          <div class="hcls"></div><div class="rnd">Round 1</div><div class="rnd">Round 2</div><div class="rnd">Round 3</div><div class="rnd">Round 4</div>
+        </div>
+        <div class="cs-hm-seg">
+          <div class="hcls">Class</div><div>Early</div><div>Mid</div><div>Late</div><div>Early</div><div>Mid</div><div>Late</div><div>Early</div><div>Mid</div><div>Late</div><div>Early</div><div>Mid</div><div>Late</div>
+        </div>
+      </div>
+      <div id="csMap"></div>
+    </div></div>
     <div id="csLoading" style="font-size:13px;color:var(--text-muted);padding:6px 0;">Loading class strength…</div>
     <div id="csError" style="display:none;font-size:13px;color:var(--text-muted);padding:6px 0;">Failed to load class strength. Please refresh.</div>
-    <div id="csMap"></div>
     <div id="csDrill" hidden>
       <div id="csDrillTitle"></div>
       <div id="csDrillSub"></div>
@@ -423,7 +430,7 @@ def build_prospects_body(is_admin: bool = False) -> str:
     </div>
     <div class="cs-legend">
       <span class="lab">Weakest in band</span><div class="bar"></div><span class="lab">Strongest in band</span>
-      <span class="cap">Shading compares classes within each band — darkest is the band’s strongest class. The number is the band’s mean grade.</span>
+      <span class="cap">Shading compares classes within each band — darkest is the band’s strongest class. The number is the band’s mean grade. Overall rank by top-48 mean grade.</span>
     </div>
     <div class="cs-foot">Bands follow rookie ADP where a series exists, dynasty value once a player has one, and grade otherwise.</div>
   </div><!-- end rk-panel-class -->
