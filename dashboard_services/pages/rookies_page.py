@@ -278,6 +278,14 @@ def build_prospects_body(is_admin: bool = False) -> str:
     <button type="button" class="btn btn-ghost btn-sm" onclick="rkExportCSV()" title="Export CSV" aria-label="Export CSV"><img src="/static/images/download-solid.png" alt="" style="width:14px;height:14px;vertical-align:-2px;opacity:.75;"> Export</button>
   </div>
 
+  <!-- View switch: Players board | Class strength -->
+  <div class="cs-viewbar">
+    <div class="cs-seg" id="csViewSeg">
+      <button type="button" data-csview="players" class="on" onclick="csSetView('players')">Players</button>
+      <button type="button" data-csview="class" onclick="csSetView('class')">Class strength</button>
+    </div>
+  </div>
+
   <!-- Rankings panel -->
   <div id="rk-panel-rankings" class="card-body" style="padding-top:0;">
 
@@ -376,7 +384,54 @@ def build_prospects_body(is_admin: bool = False) -> str:
 
   </div><!-- end rk-panel-rankings -->
 
+  <!-- Class strength panel (data: /api/prospects/class-strength) -->
+  <div id="rk-panel-class" class="card-body" style="display:none;padding-top:14px;">
+    <div class="cs-filters">
+      <div class="cs-seg" id="csPosSeg">
+        <button type="button" data-pos="ALL" class="on" onclick="csSetPos('ALL')">All</button>
+        <button type="button" data-pos="QB" onclick="csSetPos('QB')">QB</button>
+        <button type="button" data-pos="RB" onclick="csSetPos('RB')">RB</button>
+        <button type="button" data-pos="WR" onclick="csSetPos('WR')">WR</button>
+        <button type="button" data-pos="TE" onclick="csSetPos('TE')">TE</button>
+      </div>
+      <div class="cs-seg cs-seg-fmt" id="csFmtSeg">
+        <button type="button" data-fmt="1QB" class="on" onclick="csSetFmt('1QB')">1QB</button>
+        <button type="button" data-fmt="SF" onclick="csSetFmt('SF')">SF</button>
+      </div>
+    </div>
+
+    <div class="cs-card-label">Heat Map · Mean Grade by Rank Band</div>
+    <div class="cs-hm-head">
+      <div class="hcls">Class</div><div>1–3</div><div>4–6</div><div>7–10</div><div>11–15</div><div>16–25</div>
+    </div>
+    <div id="csLoading" style="font-size:13px;color:var(--text-muted);padding:6px 0;">Loading class strength…</div>
+    <div id="csError" style="display:none;font-size:13px;color:var(--text-muted);padding:6px 0;">Failed to load class strength. Please refresh.</div>
+    <div id="csMap"></div>
+    <div id="csDrill" hidden>
+      <div id="csDrillTitle"></div>
+      <div id="csDrillSub"></div>
+      <div class="cs-chart-legend">
+        <span class="cs-lg-item"><i class="cs-lg-s"></i><span id="csLgYear"></span></span>
+        <span class="cs-lg-item" id="csLgCmp" hidden><i class="cs-lg-c"></i><span id="csLgCmpYear"></span></span>
+        <span class="cs-lg-item"><i class="cs-lg-d"></i>12-class avg</span>
+      </div>
+      <div id="csDrillChart">
+        <div id="csDrillSvg"></div>
+        <div id="csChartTip" hidden></div>
+      </div>
+      <div class="cs-drill-stats" id="csDrillStats"></div>
+    </div>
+    <div class="cs-legend">
+      <span class="lab">Weakest in band</span><div class="bar"></div><span class="lab">Strongest in band</span>
+      <span class="cap">Shading compares classes within each band — darkest is the band’s strongest class. The number is the band’s mean grade.</span>
+    </div>
+    <div class="cs-foot">Bands follow rookie ADP where a series exists, dynasty value once a player has one, and grade otherwise.</div>
+  </div><!-- end rk-panel-class -->
+
 </div>
+
+<!-- Class strength band popover -->
+<div class="cs-pop" id="csPop" hidden></div>
 
 <!-- Prospect detail modal -->
 <div id="rkModal" style="display:none;position:fixed;inset:0;z-index:10500;

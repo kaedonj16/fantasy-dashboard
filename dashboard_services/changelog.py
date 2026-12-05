@@ -10,6 +10,12 @@ leave it out.
 CHANGELOG = [
     {
         "date": "2026-12-05",
+        "tag": "feature",
+        "text": "New on Rookie Prospects: a Class Strength view that compares every draft class since 2016 band by band, so you can see which classes are top-heavy and which run deep.",
+        "link": "/prospects"
+    },
+    {
+        "date": "2026-12-05",
         "tag": "update",
         "text": "Prospect game logs now match the player game log: every season, with targets and catches per game, and Metric Breakdown bests show the season they came from.",
         "link": "/prospects"
