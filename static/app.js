@@ -26134,13 +26134,24 @@ var rcfDraftYear = null;
       var av = '<span class="rc-comp-av"><i>' + rcfEsc(rcfInitials(c.name)) + '</i>' +
         (hs ? '<img src="' + rcfEsc(hs) + '" alt="" onerror="this.remove()">' : '') + '</span>';
       var sim = c.similarity ? '<span class="rc-comp-sim"><b>' + c.similarity + '%</b> match</span>' : '';
+      var why = (c.closest || []).map(function(p) {
+        return p.label + ' ' + p.prospect + ' · ' + p.comp;
+      }).join(' · ');
+      var whyHtml = why ? '<div class="rc-comp-why">' + rcfEsc(why) + '</div>' : '';
       return '<div class="rc-comp-wrap"><div class="rc-comp" data-comp-idx="' + idx + '">' + av +
         '<div class="rc-comp-info"><div class="rc-comp-name">' + rcfEsc(c.name) + '</div>' +
-        '<div class="rc-comp-meta">' + rcfEsc(meta) + '</div></div>' + sim +
+        '<div class="rc-comp-meta">' + rcfEsc(meta) + '</div>' + whyHtml + '</div>' + sim +
+        '<button class="rc-comp-cmp" type="button" data-comp-cmp="' + idx + '">Compare</button>' +
         '<span class="rc-comp-chev"></span></div>' +
         '<div class="rc-comp-panel" hidden></div></div>';
     }).join('');
     host.addEventListener('click', function(ev) {
+      var cmpBtn = ev.target.closest('[data-comp-cmp]');
+      if (cmpBtn && host.contains(cmpBtn)) {
+        var cc = rcfRcCompsState.comps[+cmpBtn.getAttribute('data-comp-cmp')];
+        if (cc) rcfRcOpenCompCompare(cc);
+        return;
+      }
       var rowEl = ev.target.closest('[data-comp-idx]');
       if (!rowEl || !host.contains(rowEl)) return;
       var wrap = rowEl.parentElement;
@@ -26151,6 +26162,48 @@ var rcfDraftYear = null;
       if (open && !panel.innerHTML) panel.innerHTML = rcfRcCompPanel(comp);
       panel.hidden = !open;
     });
+  }
+
+  // A comp row's Compare button: load the comp as the right side
+  // of the modal's Prospect Compare (the left side is already the
+  // prospect whose modal this is). The picker pool only carries
+  // the live classes, so a historical comp is loaded directly:
+  // his row is built from the comparables payload (identity, grade
+  // and the same leg values the comp panel pairs), then his
+  // archive detail is fetched from the player endpoint and merged
+  // over it, exactly as a picked player's detail fills his side.
+  // A comp whose detail does not resolve still compares on the
+  // payload profile.
+  function rcfRcOpenCompCompare(c) {
+    var C = c.components || {};
+    var fields = { production: 'production_score', efficiency: 'efficiency_score',
+      breakout: 'breakout_profile_score', competition: 'competition_score',
+      athleticism: 'athleticism_score', age: 'age_score' };
+    var row = { player_id: c.archive_id || c.player_id, name: c.name,
+      position: c.position, school: c.school,
+      draft_class_year: c.draft_class_year, prospect_score: c.prospect_score,
+      actual_pick: c.actual_pick, archive: true,
+      headshot_url: c.headshot || c.headshot_url || '' };
+    Object.keys(fields).forEach(function(k) {
+      if (C[k] != null) row[fields[k]] = C[k];
+    });
+    if (C.capital != null) row.projected_draft_capital_score = C.capital;
+    rcfCmpState.right = { row: row, detail: null };
+    rcfCmpOpen();
+    if (!c.archive_id) return;
+    fetch('/api/prospects/player/' + encodeURIComponent(c.archive_id))
+      .then(function(res){ return res.json(); })
+      .then(function(d) {
+        if (!d || d.error || !rcfCmpState.right ||
+            rcfCmpState.right.row.player_id !== (c.archive_id || c.player_id)) return;
+        var merged = {}, k;
+        for (k in row) merged[k] = row[k];
+        for (k in d) { if (d[k] != null && d[k] !== '') merged[k] = d[k]; }
+        if (!merged.name) merged.name = c.name || '';
+        rcfCmpState.right = { row: merged, detail: d };
+        rcfCmpRender();
+      })
+      .catch(function() {});
   }
 
 
