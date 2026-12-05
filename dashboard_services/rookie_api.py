@@ -3416,6 +3416,58 @@ def _source_data_seasons(player_id):
     return seasons
 
 
+def _sleeper_in_nfl_pool(sleeper_id) -> bool:
+    """True when sleeper_id is in the site's NFL player pool
+    (players_index, the same index the standard player modal
+    resolves through load_players_index). Fail-soft False: a
+    missing or unreadable index hides the bridge rather than
+    offering a profile that cannot open."""
+    if not sleeper_id:
+        return False
+    try:
+        from utils.utils import load_players_index
+        index = load_players_index() or {}
+    except Exception:
+        return False
+    return str(sleeper_id) in index
+
+
+def _live_draft_confirmed(player_id) -> bool:
+    """The stored draft_confirmed flag for a live prospect row.
+    Fail-soft False: the bridge gate fails closed, so a prospect
+    whose confirmation cannot be read never offers a profile."""
+    try:
+        from dashboard_services.db import get_conn
+        with get_conn() as conn:
+            row = conn.execute(
+                "SELECT draft_confirmed FROM rookie_prospects"
+                " WHERE player_id = %s", (player_id,)).fetchone()
+    except Exception:
+        return False
+    return bool(row and row.get("draft_confirmed"))
+
+
+def _attach_profile_bridge(payload, *, draft_confirmed: bool):
+    """The prospect modal's bridge to the standard player modal.
+
+    Normalizes the payload's sleeper_id (string or None) and sets
+    has_player_profile: True only when the stored sleeper_id
+    resolves in the NFL player pool AND the caller vouches the
+    player is drafted. Archive rows are drafted by construction;
+    live rows pass their stored draft_confirmed, so a name-only
+    auto-link to an NFL namesake can never light the bridge for
+    an undrafted prospect (the Class Strength has-value gate's
+    guard, applied to the modal). The sleeper_id rides the
+    payload either way; the modal reads it only when the flag
+    is set."""
+    sid = payload.get("sleeper_id")
+    payload["sleeper_id"] = str(sid) if sid else None
+    payload["has_player_profile"] = bool(
+        payload["sleeper_id"] and draft_confirmed
+        and _sleeper_in_nfl_pool(payload["sleeper_id"]))
+    return payload
+
+
 def _archive_detail(player_id):
     """Detail payload for one archive player, or None.
 
@@ -3565,6 +3617,10 @@ def _archive_detail(player_id):
             detail.pop("pbp_derived", None)
             log.debug("[rookie_api] archive pbp failed for %s",
                       player_id, exc_info=True)
+    # Profile bridge: archive rows are drafted by construction and
+    # their sleeper_id came through the gsis crosswalk, so the
+    # stored id plus a pool hit is the whole gate.
+    _attach_profile_bridge(detail, draft_confirmed=True)
     return detail
 
 
@@ -4158,6 +4214,13 @@ def player_detail(player_id: str):
         except Exception as exc:
             log.error("[rookie_api] /player detail failed for %s: %s", player_id, exc, exc_info=True)
             player_data["_detail_error"] = str(exc)
+
+        # Profile bridge: the stored sleeper_id may be a name-only
+        # auto-link to an NFL namesake, so a live prospect lights
+        # the bridge only once his own draft is confirmed.
+        _attach_profile_bridge(
+            player_data,
+            draft_confirmed=_live_draft_confirmed(player_id))
 
         return jsonify(player_data)
     except Exception as exc:
