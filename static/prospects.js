@@ -2354,3 +2354,618 @@
       }, 120);
     });
   };
+
+/* ════════════════════════════════════════════════════════════════════
+   Class Strength view (Rookie Prospects page, 2026-12-05).
+   Heat map of draft classes x rank bands from
+   /api/prospects/class-strength: cells are mean grades, shading is
+   relative within each band column, band popovers list the players
+   behind a band, and the drill-in charts a class's shape against the
+   12-class average with an optional second-class compare. All state
+   lives in this IIFE; only the three seg handlers are exported for
+   the page's inline onclick attributes.
+   ════════════════════════════════════════════════════════════════════ */
+(function () {
+  var BAND_LABELS = ["1–3", "4–6", "7–10", "11–15", "16–25"];
+  var BAND_RANGES = [[1, 3], [4, 6], [7, 10], [11, 15], [16, 25]];
+  var RAMP = [[233, 240, 247], [185, 211, 235], [127, 174, 216],
+              [74, 134, 182], [35, 84, 133], [18, 45, 75]];
+  var DATA = null;
+  var state = { pos: "ALL", fmt: "1QB", cls: null, band: null,
+                pop: null, cmp: null };
+  var chart = null;
+  var scrubbing = false;
+  var lastNarrow = null;
+  var popAnchor = null;
+
+  function el(id) { return document.getElementById(id); }
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+  function rampColor(t) {
+    t = Math.max(0, Math.min(1, t));
+    var x = t * (RAMP.length - 1);
+    var i = Math.min(RAMP.length - 2, Math.floor(x));
+    var f = x - i;
+    var c = RAMP[i].map(function (v, j) {
+      return Math.round(v + (RAMP[i + 1][j] - v) * f);
+    });
+    return "rgb(" + c[0] + "," + c[1] + "," + c[2] + ")";
+  }
+  function viewData() {
+    if (state.pos === "ALL") return DATA.views.ALL[state.fmt];
+    return DATA.views[state.pos];
+  }
+  function avgCurve() {
+    if (state.pos === "ALL") return DATA.avg["ALL|" + state.fmt];
+    return DATA.avg[state.pos];
+  }
+  function fmt1(v) {
+    return v === null || v === undefined ? "–" : Number(v).toFixed(1);
+  }
+  function medianOf(vals) {
+    var s = vals.slice().sort(function (a, b) { return a - b; });
+    var m = Math.floor(s.length / 2);
+    return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+  }
+  function bandMembers(a, i) {
+    var lo = BAND_RANGES[i][0], hi = BAND_RANGES[i][1];
+    return a.players.slice(lo - 1, hi);
+  }
+  function colStatsFor(vd) {
+    return BAND_LABELS.map(function (_, i) {
+      var vals = DATA.classes.map(function (c) {
+        return vd[c].bands[i].mean;
+      }).filter(function (v) { return v !== null && v !== undefined; });
+      if (!vals.length) return null;
+      return { min: Math.min.apply(null, vals),
+               max: Math.max.apply(null, vals), n: vals.length };
+    });
+  }
+  function colRank(vd, cls, i) {
+    var mean = vd[cls].bands[i].mean;
+    var above = DATA.classes.filter(function (c) {
+      var m = vd[c].bands[i].mean;
+      return m !== null && m !== undefined && m > mean;
+    }).length;
+    return above + 1;
+  }
+
+  function render() {
+    if (!DATA) return;
+    var vd = viewData();
+    var hm = el("csMap");
+    var panel = el("csDrill");
+    hm.innerHTML = "";
+    // Relative shading: each band column is normalized on its own
+    // min-max across classes, so the darkest cell in a column is that
+    // band's strongest class and the palest its weakest.
+    var colStats = colStatsFor(vd);
+    var selRow = null;
+    DATA.classes.forEach(function (cls) {
+      var a = vd[cls];
+      var row = document.createElement("div");
+      row.className = "cs-hm-row" + (cls === state.cls ? " sel" : "")
+        + (cls === state.cmp ? " cmp" : "");
+      var isLive = DATA.live.indexOf(cls) >= 0;
+      var meta = isLive
+        ? '<span class="live">LIVE</span><span class="sep"> · </span><span>n=' + a.n + "</span>"
+        : "<span>n=" + a.n + "</span>";
+      var counts = a.n80 + " at 80+ · " + a.n70 + " at 70+";
+      if (state.pos === "ALL" && state.fmt === "SF") {
+        counts += "<br>" + a.qb80 + " QB at 80+ · " + a.qb70 + " QB at 70+";
+      }
+      var basisTag = a.basis === "adp"
+        ? '<span class="cs-basis-tag">ADP</span>' : "";
+      var cmpDot = cls === state.cmp ? '<span class="cs-cmp-dot"></span>' : "";
+      var html = '<div class="cs-cls"><div class="yr">' + cls + basisTag
+        + cmpDot + '</div><div class="meta">' + meta
+        + '</div><div class="counts">' + counts + "</div></div>";
+      a.bands.forEach(function (b, i) {
+        if (b.mean === null || b.mean === undefined) {
+          html += '<div class="cs-cell empty" title="Ranks '
+            + BAND_LABELS[i] + ' — no prospects in this band">–</div>';
+        } else {
+          var cs = colStats[i];
+          var t = cs.max > cs.min ? (b.mean - cs.min) / (cs.max - cs.min) : 0.5;
+          var bg = rampColor(t);
+          var fg = t >= 0.6 ? "#ffffff" : "#122d4b";
+          var on = (state.pop && state.pop.cls === cls && state.pop.band === i)
+            || (state.cls === cls && state.band === i) ? " on" : "";
+          html += '<div class="cs-cell' + on + '" data-cls="' + cls
+            + '" data-band="' + i + '" style="background:' + bg + ";color:"
+            + fg + '" title="Ranks ' + BAND_LABELS[i] + " · mean grade "
+            + b.mean.toFixed(1) + " · " + b.n + " prospects · #"
+            + colRank(vd, cls, i) + " of " + cs.n
+            + ' classes in this band">' + b.mean.toFixed(1) + "</div>";
+        }
+      });
+      row.innerHTML = html;
+      row.querySelectorAll(".cs-cell[data-band]").forEach(function (cellEl) {
+        cellEl.addEventListener("click", function (e) {
+          e.stopPropagation();
+          cellTap(cls, Number(cellEl.dataset.band), cellEl);
+        });
+      });
+      row.querySelectorAll(".cs-cell.empty").forEach(function (cellEl) {
+        cellEl.addEventListener("click", function (e) {
+          e.stopPropagation(); closePop();
+        });
+      });
+      row.addEventListener("click", function () { labelTap(cls); });
+      hm.appendChild(row);
+      if (cls === state.cls) selRow = row;
+    });
+    if (selRow) {
+      selRow.after(panel);
+      panel.hidden = false;
+    } else {
+      hm.appendChild(panel);
+      panel.hidden = true;
+    }
+    el("csFmtSeg").classList.toggle("disabled", state.pos !== "ALL");
+    renderDrill();
+  }
+
+  /* ── Shape chart: zoomed axis, legend above, pointer scrub ──
+     Releasing the pointer leaves the last readout in place; on
+     desktop, moving the mouse off the chart clears it. Any re-render
+     resets the scrub. */
+  function renderDrill() {
+    if (state.cls === null || !DATA) { chart = null; return; }
+    var vd = viewData();
+    var a = vd[state.cls];
+    var avg = avgCurve();
+    var posTxt = state.pos === "ALL" ? "All positions" : state.pos;
+    el("csDrillTitle").textContent = state.cls + " class shape";
+    el("csDrillSub").textContent =
+      (state.pos === "ALL"
+        ? posTxt + " · " + (state.fmt === "SF" ? "Superflex" : "1QB")
+        : posTxt)
+      + " · Bands by " + (a.basis === "adp" ? "ADP"
+                          : a.basis === "value" ? "value" : "grade")
+      + (state.band !== null
+         ? " · band " + BAND_LABELS[state.band] + " highlighted" : "");
+    el("csLgYear").textContent = state.cls;
+    var cmpA = state.cmp !== null ? vd[state.cmp] : null;
+    var cmpCurve = cmpA ? cmpA.curve30 : null;
+    var lgc = el("csLgCmp");
+    if (cmpA) {
+      lgc.hidden = false;
+      el("csLgCmpYear").textContent = state.cmp;
+    } else {
+      lgc.hidden = true;
+    }
+    var curve = a.curve30;
+    var n = curve.length;
+    var avgN = avg.slice(0, n);
+    // Zoom the y-axis to the data: range across all curves, padded,
+    // floor/ceiling snapped to round numbers.
+    var lo = Infinity, hi = -Infinity;
+    [curve, avgN, cmpCurve].forEach(function (c) {
+      if (!c) return;
+      c.forEach(function (v) {
+        if (v !== null && v !== undefined) {
+          if (v < lo) lo = v;
+          if (v > hi) hi = v;
+        }
+      });
+    });
+    if (!isFinite(lo)) { lo = 0; hi = 100; }
+    var yMin = Math.max(0, Math.floor((lo - 4) / 5) * 5);
+    var yMax = Math.min(100, Math.ceil((hi + 4) / 5) * 5);
+    if (yMax - yMin < 20) {
+      yMin = Math.max(0, yMin - 5);
+      yMax = Math.min(100, yMax + 5);
+      if (yMax - yMin < 20) {
+        yMax = Math.min(100, yMin + 20);
+        yMin = Math.max(0, yMax - 20);
+      }
+    }
+    var host = el("csDrillSvg");
+    var hostW = host.clientWidth || 720;
+    var narrow = hostW <= 560;
+    lastNarrow = narrow;
+    var W = narrow ? Math.max(300, Math.round(hostW)) : 720;
+    var H = narrow ? 300 : 272;
+    var PL = narrow ? 30 : 38, PR = 10, PT = 16, PB = 24;
+    var iw = W - PL - PR, ih = H - PT - PB;
+    var X = function (r) { return PL + (r - 1) / (n - 1) * iw; };
+    var Y = function (g) { return PT + (yMax - g) / (yMax - yMin) * ih; };
+    chart = { curve: curve, avg: avgN, cmp: cmpCurve, n: n, W: W,
+              PL: PL, PT: PT, iw: iw, ih: ih, X: X, Y: Y };
+    var tickF = narrow ? 11.5 : 11;
+    var yStep = (yMax - yMin) > 50 ? 20 : (yMax - yMin) > 25 ? 10 : 5;
+    var s = '<svg viewBox="0 0 ' + W + " " + H
+      + '" style="width:100%;height:auto;display:block" role="img">';
+    for (var g = Math.ceil(yMin / yStep) * yStep; g <= yMax; g += yStep) {
+      s += '<line x1="' + PL + '" y1="' + Y(g).toFixed(1) + '" x2="'
+        + (W - PR) + '" y2="' + Y(g).toFixed(1)
+        + '" stroke="#e3ebf3" stroke-width="1"/>';
+      s += '<text x="' + (PL - 5) + '" y="' + (Y(g) + 4).toFixed(1)
+        + '" font-size="' + tickF
+        + '" fill="#8ba1b5" text-anchor="end" font-weight="600">'
+        + g + "</text>";
+    }
+    var xTicks = [1, 5, 10, 15, 20, 25, 30].filter(function (r) {
+      return r <= n;
+    });
+    if (n > 1 && xTicks.indexOf(n) < 0) xTicks.push(n);
+    xTicks.forEach(function (r) {
+      s += '<text x="' + X(r).toFixed(1) + '" y="' + (H - 6)
+        + '" font-size="' + tickF
+        + '" fill="#8ba1b5" text-anchor="middle" font-weight="600">'
+        + r + "</text>";
+    });
+    if (state.band !== null) {
+      var bLo = BAND_RANGES[state.band][0];
+      var bHi = Math.min(BAND_RANGES[state.band][1], n);
+      if (bLo <= n) {
+        var stepX = iw / (n - 1);
+        var x1 = Math.max(PL, X(bLo) - stepX / 2);
+        var x2 = Math.min(W - PR, X(bHi) + stepX / 2);
+        s += '<rect x="' + x1.toFixed(1) + '" y="' + PT + '" width="'
+          + (x2 - x1).toFixed(1) + '" height="' + ih
+          + '" fill="#4a97d4" opacity="0.13"/>';
+        s += '<text x="' + ((x1 + x2) / 2).toFixed(1) + '" y="'
+          + (PT + 13) + '" font-size="' + tickF
+          + '" font-weight="800" fill="#122d4b" text-anchor="middle">'
+          + BAND_LABELS[state.band] + "</text>";
+      }
+    }
+    function pts(c) {
+      return c.map(function (g, i) {
+        return (g === null || g === undefined) ? null : [X(i + 1), Y(g)];
+      }).filter(Boolean);
+    }
+    function line(c, attrs) {
+      var p = pts(c);
+      if (!p.length) return "";
+      return '<polyline points="' + p.map(function (q) {
+        return q[0].toFixed(1) + "," + q[1].toFixed(1);
+      }).join(" ") + '" fill="none" ' + attrs + "/>";
+    }
+    var ap = pts(curve);
+    if (ap.length) {
+      s += '<path d="M ' + ap[0][0].toFixed(1) + ","
+        + Y(yMin).toFixed(1) + " L " + ap.map(function (q) {
+          return q[0].toFixed(1) + "," + q[1].toFixed(1);
+        }).join(" L ") + " L " + ap[ap.length - 1][0].toFixed(1) + ","
+        + Y(yMin).toFixed(1) + ' Z" fill="#4a97d4" opacity="0.16"/>';
+    }
+    s += line(avgN, 'stroke="#93a9bd" stroke-width="'
+      + (narrow ? 2 : 1.8) + '" stroke-dasharray="5 4"');
+    if (cmpCurve) {
+      s += line(cmpCurve, 'stroke="#4a97d4" stroke-width="'
+        + (narrow ? 2.6 : 2.4)
+        + '" stroke-linejoin="round" stroke-linecap="round"');
+    }
+    s += line(curve, 'stroke="#122d4b" stroke-width="'
+      + (narrow ? 3.2 : 2.8)
+      + '" stroke-linejoin="round" stroke-linecap="round"');
+    [1, 3, 5, 10, 15, 20, 25, 30].forEach(function (r) {
+      if (curve.length >= r && curve[r - 1] !== null
+          && curve[r - 1] !== undefined) {
+        s += '<circle cx="' + X(r).toFixed(1) + '" cy="'
+          + Y(curve[r - 1]).toFixed(1) + '" r="' + (narrow ? 3 : 3.2)
+          + '" fill="#122d4b"/>';
+      }
+    });
+    s += '<g id="csScrubG" style="display:none">'
+      + '<line id="csScrubLine" y1="' + PT + '" y2="' + (PT + ih)
+      + '" stroke="#122d4b" stroke-width="1" opacity="0.4"/>'
+      + '<circle id="csScrubDotB" r="' + (narrow ? 4.5 : 4)
+      + '" fill="#ffffff" stroke="#7d97ad" stroke-width="2"/>'
+      + '<circle id="csScrubDotC" r="' + (narrow ? 4.5 : 4)
+      + '" fill="#4a97d4" stroke="#ffffff" stroke-width="1.5" style="display:none"/>'
+      + '<circle id="csScrubDotA" r="' + (narrow ? 5 : 4.5)
+      + '" fill="#122d4b" stroke="#ffffff" stroke-width="1.5"/>'
+      + "</g>";
+    s += "</svg>";
+    host.innerHTML = s;
+    el("csChartTip").hidden = true;
+    var svg = host.querySelector("svg");
+    svg.addEventListener("pointerdown", function (e) {
+      scrubbing = true;
+      try { svg.setPointerCapture(e.pointerId); } catch (err) {}
+      scrubTo(e.clientX);
+      e.preventDefault();
+    });
+    svg.addEventListener("pointermove", function (e) {
+      if (scrubbing || e.pointerType === "mouse") scrubTo(e.clientX);
+    });
+    var endScrub = function () { scrubbing = false; };
+    svg.addEventListener("pointerup", endScrub);
+    svg.addEventListener("pointercancel", endScrub);
+    svg.addEventListener("pointerleave", function (e) {
+      if (e.pointerType === "mouse" && !scrubbing) clearScrub();
+    });
+    var st = '<div class="cs-stat"><b>' + fmt1(a.med20)
+      + "</b><span>Median top 20</span></div>"
+      + '<div class="cs-stat"><b>' + a.n90 + "</b><span>90+ elite</span></div>"
+      + '<div class="cs-stat"><b>' + a.n80 + "</b><span>80+</span></div>"
+      + '<div class="cs-stat"><b>' + a.n70 + "</b><span>70+</span></div>";
+    if (state.pos === "ALL" && state.fmt === "SF") {
+      st += '<div class="cs-stat"><b>' + a.qb80 + "</b><span>QB 80+</span></div>"
+        + '<div class="cs-stat"><b>' + a.qb70 + "</b><span>QB 70+</span></div>";
+    }
+    el("csDrillStats").innerHTML = st;
+  }
+
+  function scrubTo(clientX) {
+    if (!chart) return;
+    var svg = document.querySelector("#csDrillSvg svg");
+    if (!svg) return;
+    var rect = svg.getBoundingClientRect();
+    if (!rect.width) return;
+    var vx = (clientX - rect.left) / rect.width * chart.W;
+    var idx = Math.round((vx - chart.PL) / chart.iw * (chart.n - 1));
+    idx = Math.max(0, Math.min(chart.n - 1, idx));
+    var rank = idx + 1;
+    var gx = chart.X(rank);
+    var g = el("csScrubG");
+    if (!g) return;
+    g.style.display = "";
+    var ln = el("csScrubLine");
+    ln.setAttribute("x1", gx.toFixed(1));
+    ln.setAttribute("x2", gx.toFixed(1));
+    var cv = chart.curve[idx], av = chart.avg[idx];
+    var cm = chart.cmp ? chart.cmp[idx] : null;
+    var dA = el("csScrubDotA"), dB = el("csScrubDotB");
+    if (cv !== null && cv !== undefined) {
+      dA.setAttribute("cx", gx.toFixed(1));
+      dA.setAttribute("cy", chart.Y(cv).toFixed(1));
+      dA.style.display = "";
+    } else dA.style.display = "none";
+    if (av !== null && av !== undefined) {
+      dB.setAttribute("cx", gx.toFixed(1));
+      dB.setAttribute("cy", chart.Y(av).toFixed(1));
+      dB.style.display = "";
+    } else dB.style.display = "none";
+    var dC = el("csScrubDotC");
+    if (dC) {
+      if (cm !== null && cm !== undefined) {
+        dC.setAttribute("cx", gx.toFixed(1));
+        dC.setAttribute("cy", chart.Y(cm).toFixed(1));
+        dC.style.display = "";
+      } else dC.style.display = "none";
+    }
+    var tip = el("csChartTip");
+    tip.innerHTML = '<div class="ct-rk">Rank ' + rank + "</div>"
+      + "<div>" + state.cls + " · " + fmt1(cv) + "</div>"
+      + (chart.cmp
+         ? '<div class="ct-cmp">' + state.cmp + " · " + fmt1(cm) + "</div>"
+         : "")
+      + '<div class="ct-avg">Avg · ' + fmt1(av) + "</div>";
+    tip.hidden = false;
+    var wrapW = el("csDrillChart").clientWidth || rect.width;
+    var cssX = gx / chart.W * rect.width;
+    var half = tip.offsetWidth / 2;
+    tip.style.left = Math.max(half + 1,
+      Math.min(cssX, wrapW - half - 1)) + "px";
+  }
+
+  function clearScrub() {
+    var g = el("csScrubG");
+    if (g) g.style.display = "none";
+    var tip = el("csChartTip");
+    if (tip) tip.hidden = true;
+  }
+
+  /* ── Band popover + tap interactions ── */
+  function markPopCell() {
+    document.querySelectorAll(".cs-cell.on").forEach(function (c) {
+      var isDrillBand = state.cls !== null
+        && Number(c.dataset.cls) === state.cls
+        && Number(c.dataset.band) === state.band;
+      var isPopCell = popAnchor === c;
+      if (!isDrillBand && !isPopCell) c.classList.remove("on");
+    });
+    if (popAnchor) popAnchor.classList.add("on");
+  }
+  function closePop() {
+    state.pop = null;
+    var popEl = el("csPop");
+    if (popEl) popEl.hidden = true;
+    if (popAnchor) {
+      popAnchor.classList.remove("on");
+      popAnchor = null;
+    }
+    markPopCell();
+  }
+  function positionPop(cellEl) {
+    var popEl = el("csPop");
+    var r = cellEl.getBoundingClientRect();
+    var pw = popEl.offsetWidth, ph = popEl.offsetHeight;
+    var vw = document.documentElement.clientWidth;
+    var left = r.left + window.scrollX + r.width / 2 - pw / 2;
+    left = Math.max(window.scrollX + 8,
+      Math.min(left, window.scrollX + vw - pw - 8));
+    var top = r.bottom + window.scrollY + 6;
+    if (r.bottom + 6 + ph > window.innerHeight && r.top - 6 - ph > 0) {
+      top = r.top + window.scrollY - 6 - ph;
+    }
+    popEl.style.left = left + "px";
+    popEl.style.top = top + "px";
+  }
+  function openPop(cls, i, cellEl) {
+    var vd = viewData();
+    var a = vd[cls];
+    var b = a.bands[i];
+    if (b.mean === null || b.mean === undefined) return;
+    var popEl = el("csPop");
+    var cs = colStatsFor(vd)[i];
+    var rank = colRank(vd, cls, i);
+    var members = bandMembers(a, i);
+    var grades = members.map(function (m) { return m[2]; });
+    var med = medianOf(grades), best = Math.max.apply(null, grades);
+    var colMeans = DATA.classes.map(function (c) {
+      return vd[c].bands[i].mean;
+    }).filter(function (v) { return v !== null && v !== undefined; });
+    var colAvg = colMeans.reduce(function (s, v) { return s + v; }, 0)
+      / colMeans.length;
+    var d = b.mean - colAvg;
+    var dTxt = (d >= 0 ? "+" : "−") + Math.abs(d).toFixed(1);
+    var basisTxt = a.basis === "adp" ? "ADP"
+      : a.basis === "value" ? "Value" : "Grade";
+    var posInfix = state.pos === "ALL" ? "" : " · " + state.pos;
+    var html = '<div class="pop-h">' + cls + posInfix + " · " + basisTxt
+      + " ranks " + BAND_RANGES[i][0] + "–" + BAND_RANGES[i][1] + "</div>"
+      + '<div class="pop-stats">'
+      + '<div class="cs-stat"><span>Players</span><b>' + b.n + "</b></div>"
+      + '<div class="cs-stat"><span>Median</span><b>' + med.toFixed(1)
+      + "</b></div>"
+      + '<div class="cs-stat"><span>Best</span><b>' + best.toFixed(1)
+      + "</b></div>"
+      + '<div class="cs-stat"><span>Vs avg</span><b>' + dTxt + "</b></div>"
+      + "</div>"
+      + '<div class="pop-rank">#' + rank + " of " + cs.n
+      + " classes in this band</div>";
+    html += '<div class="pop-list">' + members.map(function (m) {
+      var posTag = state.pos === "ALL"
+        ? '<span class="pl-pos"> · ' + esc(m[1]) + "</span>" : "";
+      var right;
+      if (m[3] !== null && m[3] !== undefined) {
+        right = '<span class="pl-adp">ADP ' + Number(m[3]).toFixed(1)
+          + '</span><span class="pl-vl">' + Number(m[2]).toFixed(1)
+          + "</span>";
+      } else if (m[4] !== null && m[4] !== undefined) {
+        right = '<span class="pl-adp">Value ' + m[4]
+          + ' · Grade</span><span class="pl-vl">'
+          + Number(m[2]).toFixed(1) + "</span>";
+      } else {
+        right = '<span class="pl-vl">' + Number(m[2]).toFixed(1)
+          + "</span>";
+      }
+      return '<div class="pl-row"><span class="pl-nm">' + esc(m[0])
+        + posTag + '</span><span class="pl-right">' + right
+        + "</span></div>";
+    }).join("") + "</div>";
+    html += '<div class="pop-act"><button type="button" id="csPopShape">'
+      + "View class shape</button></div>";
+    popEl.innerHTML = html;
+    var wide = members.length > 5 && window.innerWidth >= 720;
+    popEl.classList.toggle("wide", wide);
+    state.pop = { cls: cls, band: i };
+    popAnchor = cellEl;
+    popEl.hidden = false;
+    positionPop(cellEl);
+    markPopCell();
+    el("csPopShape").addEventListener("click", function () {
+      var c = state.pop.cls, bIdx = state.pop.band;
+      closePop();
+      if (state.cmp === c) state.cmp = null;
+      state.cls = c;
+      state.band = bIdx;
+      render();
+      el("csDrill").scrollIntoView({ block: "nearest",
+                                     behavior: "smooth" });
+    });
+  }
+  function cellTap(cls, i, cellEl) {
+    if (state.pop && state.pop.cls === cls && state.pop.band === i) {
+      closePop();
+      return;
+    }
+    openPop(cls, i, cellEl);
+  }
+  function labelTap(cls) {
+    closePop();
+    if (state.cls === null) {
+      state.cls = cls; state.band = null;
+    } else if (cls === state.cls && state.band !== null) {
+      state.band = null;
+    } else if (cls === state.cls) {
+      state.cls = null; state.cmp = null;
+    } else if (cls === state.cmp) {
+      state.cmp = null;
+    } else {
+      state.cmp = cls;
+    }
+    render();
+  }
+
+  /* ── View switching + data load ── */
+  var loadStarted = false;
+  function loadData() {
+    if (loadStarted) return;
+    loadStarted = true;
+    fetch("/api/prospects/class-strength")
+      .then(function (r) {
+        if (!r.ok) throw new Error("class-strength " + r.status);
+        return r.json();
+      })
+      .then(function (data) {
+        DATA = data;
+        if (state.cls === null && DATA.classes.length) {
+          state.cls = DATA.classes[0];
+        }
+        var ld = el("csLoading");
+        if (ld) ld.style.display = "none";
+        render();
+      })
+      .catch(function () {
+        var ld = el("csLoading");
+        if (ld) ld.style.display = "none";
+        var er = el("csError");
+        if (er) er.style.display = "";
+      });
+  }
+
+  window.csSetView = function (view) {
+    closePop();
+    state.cmp = null;
+    document.querySelectorAll("#csViewSeg button").forEach(function (x) {
+      x.classList.toggle("on", x.dataset.csview === view);
+    });
+    el("rk-panel-rankings").style.display =
+      view === "players" ? "" : "none";
+    el("rk-panel-class").style.display =
+      view === "class" ? "" : "none";
+    if (view === "class") {
+      loadData();
+      if (DATA) render();
+    }
+  };
+  window.csSetPos = function (pos) {
+    closePop();
+    state.cmp = null;
+    state.pos = pos;
+    document.querySelectorAll("#csPosSeg button").forEach(function (x) {
+      x.classList.toggle("on", x.dataset.pos === pos);
+    });
+    render();
+  };
+  window.csSetFmt = function (fmt) {
+    closePop();
+    state.cmp = null;
+    state.fmt = fmt;
+    document.querySelectorAll("#csFmtSeg button").forEach(function (x) {
+      x.classList.toggle("on", x.dataset.fmt === fmt);
+    });
+    if (state.pos === "ALL") render();
+  };
+
+  document.addEventListener("click", function (e) {
+    if (!state.pop) return;
+    var popEl = el("csPop");
+    if (popEl && popEl.contains(e.target)) return;
+    if (e.target.closest && e.target.closest(".cs-cell[data-band]")) {
+      return;
+    }
+    closePop();
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") closePop();
+  });
+  window.addEventListener("resize", function () {
+    closePop();
+    var panel = el("csDrill");
+    if (state.cls !== null && DATA && panel && !panel.hidden) {
+      var w = el("csDrillSvg").clientWidth || 720;
+      if ((w <= 560) !== lastNarrow) renderDrill();
+    }
+  });
+})();

@@ -1,0 +1,323 @@
+"""Class Strength endpoint: band aggregates, ordering bases, gates.
+
+The view orders each class's graded population and cuts it into five
+rank bands; cells always aggregate GRADES. Ordering basis per class x
+view: ADP when the production rookie series covers >= 6 of the
+population, else VALUE when any population player has a live dynasty
+value, else GRADE. Has-value is a serve-time test (draft_confirmed +
+stored sleeper_id + present with value > 0 in the live main-pool
+value map) — never the stored rookie_value snapshot. Archive classes
+are grade regime permanently.
+"""
+
+import pytest
+
+pytest.importorskip("flask")
+pytest.importorskip("pandas")
+
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from dashboard_services import rookie_api
+
+
+def _p(name, pos="WR", grade=80.0, sid=None, v1=None, vsf=None):
+    return {"name": name, "pos": pos, "grade": grade,
+            "adp_sid": sid, "v1": v1, "vsf": vsf}
+
+
+@pytest.fixture
+def flat_translation(monkeypatch):
+    """Deterministic translation key (grade x 10) so block-logic
+    tests isolate ordering/banding from the real value curve. The
+    real translation is exercised separately below."""
+    monkeypatch.setattr(
+        rookie_api, "_cs_translation_value",
+        lambda grade, position, is_sf: float(grade) * 10.0)
+
+
+# ── Band aggregates ──────────────────────────────────────────────────
+
+def test_band_aggregates_from_grades(flat_translation):
+    pop = [_p(f"W{i:02d}", grade=100.0 - i) for i in range(25)]
+    blk = rookie_api._cs_view_block(pop, False, {})
+    assert blk["basis"] == "grade"
+    assert blk["n"] == 25
+    # Bands over the grade-ordered grades 100..76.
+    assert blk["bands"][0] == {"mean": 99.0, "n": 3,
+                               "med": 99.0, "best": 100.0}
+    assert blk["bands"][1] == {"mean": 96.0, "n": 3,
+                               "med": 96.0, "best": 97.0}
+    assert blk["bands"][2] == {"mean": 92.5, "n": 4,
+                               "med": 92.5, "best": 94.0}
+    assert blk["bands"][3] == {"mean": 88.0, "n": 5,
+                               "med": 88.0, "best": 90.0}
+    assert blk["bands"][4] == {"mean": 80.5, "n": 10,
+                               "med": 80.5, "best": 85.0}
+    assert blk["curve30"] == [100.0 - i for i in range(25)]
+    assert blk["n90"] == 11 and blk["n80"] == 21 and blk["n70"] == 25
+    assert blk["med20"] == 90.5
+    assert [p[0] for p in blk["players"][:3]] == ["W00", "W01", "W02"]
+    # Grade regime: no ADP, no value rides the player lines.
+    assert all(p[3] is None and p[4] is None for p in blk["players"])
+
+
+def test_empty_bands_are_dashes(flat_translation):
+    pop = [_p("A", grade=90.0), _p("B", grade=85.0),
+           _p("C", grade=80.0), _p("D", grade=75.0)]
+    blk = rookie_api._cs_view_block(pop, False, {})
+    assert blk["bands"][0]["mean"] == 85.0 and blk["bands"][0]["n"] == 3
+    assert blk["bands"][1] == {"mean": 75.0, "n": 1,
+                               "med": 75.0, "best": 75.0}
+    for b in blk["bands"][2:]:
+        assert b == {"mean": None, "n": 0, "med": None, "best": None}
+    assert len(blk["curve30"]) == 4
+    assert blk["med20"] == 82.5
+
+
+# ── Grade regime ordering: the real translation ─────────────────────
+
+def test_all_view_grade_regime_uses_translation():
+    """Equal grades: in 1QB the WR's translation beats the QB's
+    (QB -20); in SF the QB's beats the WR's (QB +90). This is the
+    site's own value translation of the grade, not raw grade order."""
+    pop = [_p("Qb", pos="QB", grade=93.5), _p("Wr", pos="WR", grade=93.5)]
+    blk1 = rookie_api._cs_view_block(pop, False, {})
+    assert blk1["basis"] == "grade"
+    assert [p[0] for p in blk1["players"]] == ["Wr", "Qb"]
+    blksf = rookie_api._cs_view_block(pop, True, {})
+    assert [p[0] for p in blksf["players"]] == ["Qb", "Wr"]
+
+
+def test_position_view_grade_regime_is_grade_order(flat_translation):
+    pop = [_p("Lo", pos="RB", grade=70.0), _p("Hi", pos="RB", grade=95.0),
+           _p("Mid", pos="RB", grade=82.0)]
+    blk = rookie_api._cs_view_block(pop, False, {})
+    assert [p[0] for p in blk["players"]] == ["Hi", "Mid", "Lo"]
+
+
+# ── Value regime ─────────────────────────────────────────────────────
+
+def test_value_regime_flips_order_and_labels_basis(flat_translation):
+    """A live main value outranks the grade translation on the same
+    0-999 scale, and one valued player flips the class x view label
+    to VALUE. The valued player's line carries his value; the
+    grade-regime player's line does not invent one."""
+    pop = [_p("Graded", grade=95.0),
+           _p("Valued", grade=80.0, v1=990.0)]
+    blk = rookie_api._cs_view_block(pop, False, {})
+    assert blk["basis"] == "value"
+    assert [p[0] for p in blk["players"]] == ["Valued", "Graded"]
+    assert blk["players"][0][4] == 990
+    assert blk["players"][1][4] is None
+    # Cells still aggregate grades: the top band's mean is the mean of
+    # the two grades in value order, not of values.
+    assert blk["bands"][0]["mean"] == 87.5
+
+
+def test_value_test_is_per_format(flat_translation):
+    """A player valued only in 1QB is grade regime in the SF view:
+    his key there is the SF translation, not his 1QB value."""
+    pop = [_p("OneWay", grade=60.0, v1=990.0, vsf=None),
+           _p("Steady", grade=95.0)]
+    blk_sf = rookie_api._cs_view_block(pop, True, {})
+    assert blk_sf["basis"] == "grade"
+    assert [p[0] for p in blk_sf["players"]] == ["Steady", "OneWay"]
+    assert blk_sf["players"][1][4] is None
+    blk_1qb = rookie_api._cs_view_block(pop, False, {})
+    assert blk_1qb["basis"] == "value"
+    assert blk_1qb["players"][0][0] == "OneWay"
+
+
+# ── ADP basis + coverage gate ────────────────────────────────────────
+
+def _adp_pop(n_in_series, n_total=10):
+    pop = []
+    for i in range(n_total):
+        sid = f"s{i}" if i < n_in_series else None
+        pop.append(_p(f"P{i}", grade=70.0 + i, sid=sid))
+    series = {f"s{i}": float(i + 1) for i in range(n_in_series)}
+    return pop, series
+
+
+def test_adp_coverage_gate(flat_translation):
+    pop, series = _adp_pop(5)
+    blk = rookie_api._cs_view_block(pop, False, series)
+    assert blk["basis"] == "grade"  # 5 < 6: the gate holds
+    pop, series = _adp_pop(6)
+    blk = rookie_api._cs_view_block(pop, False, series)
+    assert blk["basis"] == "adp"
+
+
+def test_adp_ordering_members_first_then_key(flat_translation):
+    pop, series = _adp_pop(6, n_total=8)
+    blk = rookie_api._cs_view_block(pop, False, series)
+    names = [p[0] for p in blk["players"]]
+    # Series members by ADP (s0 pick 1 .. s5 pick 6), then the two
+    # non-members by ordering key (grade x 10): P7 (77) over P6 (76).
+    assert names == ["P0", "P1", "P2", "P3", "P4", "P5", "P7", "P6"]
+    # ADP numbers ride only on series members' lines.
+    assert blk["players"][0][3] == 1.0
+    assert blk["players"][6][3] is None
+
+
+def test_adp_numbers_hidden_outside_adp_basis(flat_translation):
+    pop, series = _adp_pop(3)
+    blk = rookie_api._cs_view_block(pop, False, series)
+    assert blk["basis"] == "grade"
+    assert all(p[3] is None for p in blk["players"])
+
+
+# ── Has-value gate at assembly (the false-namesake guard) ───────────
+
+class _FakeResult:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def fetchall(self):
+        return self._rows
+
+
+class _FakeConn:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def execute(self, sql, params=None):
+        return _FakeResult(self._rows)
+
+
+class _FakeCtx:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def __enter__(self):
+        return _FakeConn(self._rows)
+
+    def __exit__(self, *exc):
+        return False
+
+
+def test_has_value_gate(monkeypatch):
+    rows = [
+        # Drafted + linked + valued: has-value in both formats.
+        {"name": "Drafted", "position": "RB", "sleeper_id": "111",
+         "draft_confirmed": True, "prospect_score": 90.0},
+        # Linked but NOT draft-confirmed (false namesake): never.
+        {"name": "Namesake", "position": "WR", "sleeper_id": "222",
+         "draft_confirmed": False, "prospect_score": 88.0},
+        # Drafted + linked but the pool prices him at 0: no value.
+        {"name": "Zeroed", "position": "TE", "sleeper_id": "333",
+         "draft_confirmed": True, "prospect_score": 70.0},
+        # Drafted, never linked: no value.
+        {"name": "Unlinked", "position": "QB", "sleeper_id": None,
+         "draft_confirmed": True, "prospect_score": 85.0},
+    ]
+    monkeypatch.setattr("dashboard_services.db.get_conn",
+                        lambda: _FakeCtx(rows))
+    mv_map = {"111": {"value": 541.0, "sf_value": 600.0},
+              "222": {"value": 800.0, "sf_value": 900.0},
+              "333": {"value": 0.0, "sf_value": 0.0}}
+    players = rookie_api._cs_live_class_players(2026, mv_map, ({}, {}))
+    by_name = {p["name"]: p for p in players}
+    assert by_name["Drafted"]["v1"] == 541.0
+    assert by_name["Drafted"]["vsf"] == 600.0
+    assert by_name["Namesake"]["v1"] is None
+    assert by_name["Namesake"]["vsf"] is None
+    assert by_name["Zeroed"]["v1"] is None
+    assert by_name["Unlinked"]["v1"] is None
+    # The stored id still bridges ADP membership for the drafted set.
+    assert by_name["Drafted"]["adp_sid"] == "111"
+
+
+def test_archive_players_never_carry_values(monkeypatch):
+    monkeypatch.setattr(rookie_api, "_archive_store_rows", lambda year: [
+        {"player_name": "Old Timer", "position": "WR",
+         "prospect_score": 91.0},
+        {"player_name": "No Grade", "position": "RB",
+         "prospect_score": None},
+    ])
+    players = rookie_api._cs_archive_class_players(2020, ({}, {}))
+    assert len(players) == 1
+    assert players[0]["v1"] is None and players[0]["vsf"] is None
+    assert players[0]["grade"] == 91.0
+
+
+# ── Payload assembly + route ─────────────────────────────────────────
+
+def _fake_payload_env(monkeypatch):
+    import types
+    fake_pipeline = types.ModuleType("data_building.rookie_pipeline.pipeline")
+    fake_pipeline.get_active_rookie_class = lambda: 2027
+    monkeypatch.setitem(
+        sys.modules, "data_building.rookie_pipeline.pipeline",
+        fake_pipeline)
+    monkeypatch.setattr(rookie_api, "_cs_mv_map", lambda: {})
+    monkeypatch.setattr(rookie_api, "_cs_bridge_maps", lambda: ({}, {}))
+    monkeypatch.setattr(rookie_api, "_cs_adp_series",
+                        lambda year, is_sf: {})
+
+    def live(year, mv_map, maps):
+        if year == 2027:
+            return [_p("Top Prospect", pos="WR", grade=98.0),
+                    _p("Second", pos="QB", grade=93.0)]
+        return []
+
+    monkeypatch.setattr(rookie_api, "_cs_live_class_players", live)
+    monkeypatch.setattr(rookie_api, "_cs_archive_class_players",
+                        lambda year, maps: [])
+
+
+def test_payload_shape(monkeypatch):
+    _fake_payload_env(monkeypatch)
+    payload = rookie_api._build_class_strength_payload()
+    assert payload["classes"] == [2027]
+    assert payload["live"] == [2027]
+    blk = payload["views"]["ALL"]["1QB"]["2027"]
+    assert blk["n"] == 2 and blk["bands"][0]["n"] == 2
+    assert blk["qb80"] == 1 and blk["qb70"] == 1
+    assert payload["views"]["QB"]["2027"]["n"] == 1
+    assert payload["views"]["TE"]["2027"]["bands"][0]["mean"] is None
+    assert len(payload["avg"]["ALL|1QB"]) == 30
+    assert payload["avg"]["ALL|1QB"][0] == blk["curve30"][0]
+
+
+def test_route_serves_and_caches(monkeypatch):
+    from flask import Flask
+    calls = {"n": 0}
+
+    def builder():
+        calls["n"] += 1
+        return {"classes": [2027], "live": [2027],
+                "views": {}, "avg": {}}
+
+    monkeypatch.setattr(rookie_api, "_build_class_strength_payload",
+                        builder)
+    rookie_api._cs_cache["data"] = None
+    rookie_api._cs_cache["ts"] = 0.0
+    app = Flask(__name__)
+    app.register_blueprint(rookie_api.rookie_bp)
+    client = app.test_client()
+    r1 = client.get("/api/prospects/class-strength")
+    assert r1.status_code == 200
+    assert r1.get_json()["classes"] == [2027]
+    r2 = client.get("/api/prospects/class-strength")
+    assert r2.status_code == 200
+    assert calls["n"] == 1  # second hit served from the TTL cache
+    rookie_api._cs_cache["data"] = None
+
+
+# ── Page smoke ───────────────────────────────────────────────────────
+
+def test_page_carries_class_strength_view():
+    from dashboard_services.pages.rookies_page import build_prospects_body
+    body = build_prospects_body()
+    assert "Class strength" in body
+    assert 'id="rk-panel-class"' in body
+    assert 'id="csPop"' in body
+    assert "csSetView('class')" in body
+    # The Players panel and its controls are untouched.
+    assert 'id="rk-panel-rankings"' in body
+    assert 'id="rkList"' in body

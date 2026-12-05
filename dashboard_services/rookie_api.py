@@ -10,6 +10,7 @@ Endpoints:
          (archive players carry ARCHIVE_<year>_<pos>_<name-slug> ids
          and resolve to the archive detail branch)
     GET  /api/prospects/active-class
+    GET  /api/prospects/class-strength
     POST /api/prospects/prospects        (add/update one or more prospects)
     POST /api/prospects/refresh          (triggers pipeline re-run)
 """
@@ -19,6 +20,7 @@ import hashlib
 import logging
 import os
 import re
+import time
 from typing import Any
 
 from flask import Blueprint, current_app, jsonify, request
@@ -5046,10 +5048,397 @@ def refresh():
         _cache.pop(year, None)
         run_rookie_pipeline(year)
         _cache.pop(year, None)  # force fresh DB read on next request
+        _cs_cache["data"] = None  # class-strength payload rebuilds too
 
         return jsonify({"status": "ok", "draft_class_year": year})
     except Exception as exc:
         log.exception("[rookie_api] /refresh error")
+        return jsonify({"error": str(exc)}), 500
+
+
+# ── Class Strength ───────────────────────────────────────────────────
+# GET /api/prospects/class-strength serves every class from 2016 to the
+# active class, pre-aggregated for the Class Strength view on the
+# Rookie Prospects page: per class x view (All x 1QB/SF, QB, RB, WR,
+# TE), five rank bands (1-3, 4-6, 7-10, 11-15, 16-25) whose cells are
+# the MEAN GRADE of the band's members, a top-30 shape curve, drill
+# stats, and the band's player list. Band membership follows the view's
+# ordering basis, decided per class x view:
+#
+#   ADP   - the production rookie ADP series (adp_service
+#           .fetch_league_adp_from_db, draft_type='rookie',
+#           min_samples=40) covers at least CS_MIN_ADP_COVERAGE graded
+#           players of the population: series members order by ADP,
+#           the rest follow by the ordering key below.
+#   VALUE - any population player HAS a dynasty value (below).
+#   GRADE - everyone else; archive classes are grade regime
+#           permanently (no rookie-era values exist for them).
+#
+# Has-value is resolved at serve time, never from the stored
+# rookie_value columns (write-time snapshots that go stale within
+# weeks, and pre-draft a grade-only translation): a player has a value
+# iff he is draft_confirmed AND carries a stored sleeper_id AND that id
+# is present, with value > 0, in the live main-pool value map (the
+# mv_map overlay the /rankings serve path builds). The draft_confirmed
+# gate keeps name-only auto-link false namesakes (a same-name NFL
+# player's id attached pre-draft) from flipping a prospect into the
+# value regime. The ordering key is the live main value when the
+# player has one, else his grade's translation
+# (value_translation.translate_score_to_value at full confidence: the
+# calibrated grade->value curve plus the per-format position
+# adjustment, no confidence haircut) — the same 0-999 scale, so one
+# ordering stays coherent across a mixed class. Cells and stats always
+# show GRADES; value and ADP decide order only.
+#
+# Populations: live classes read rookie_rankings x rookie_prospects
+# unfiltered (the whole stored class, not the board's drafted-only
+# cut); a year with no live rows falls back to the archive store, the
+# same live-first pattern as /rankings. Position views ride the
+# non-SF ADP series and the 1QB value (the format toggle does not
+# apply there). The whole payload is cached in memory; values move
+# daily, grades on pipeline runs, ADP on crawler runs, so a TTL plus
+# the /refresh bust is plenty.
+
+CS_BAND_SLICES = ((0, 3), (3, 6), (6, 10), (10, 15), (15, 25))
+CS_MIN_ADP_COVERAGE = 6
+CS_FIRST_CLASS = 2016
+CS_CACHE_TTL_SECONDS = 1800
+_cs_cache: dict = {"ts": 0.0, "data": None}
+
+
+def _cs_translation_value(grade, position, is_sf):
+    """The grade's dynasty-value translation (0-999 scale): the
+    calibrated curve + per-format position adjustment at full
+    confidence, i.e. the ordering key for grade-regime players."""
+    from data_building.rookie_pipeline.value_translation import (
+        translate_score_to_value)
+    out = translate_score_to_value(
+        {"prospect_score": float(grade), "confidence_score": 100.0},
+        {"player_id": "", "position": (position or "WR").upper()})
+    v = out.get("rookie_sf_value" if is_sf else "rookie_value")
+    return float(v) if v is not None else 0.0
+
+
+def _cs_mv_map():
+    """The live main-pool value map, built exactly as /rankings builds
+    it: model value table first, current DB values over it (the DB is
+    the calibrated source of truth), keyed by sleeper id."""
+    mv_map: dict = {}
+    try:
+        from utils.utils import load_model_value_table as _lmvt
+        for p in list(_lmvt() or []):
+            if p.get("id"):
+                mv_map[str(p["id"])] = p
+    except Exception:
+        log.debug("[rookie_api] class-strength mv table failed",
+                  exc_info=True)
+    try:
+        from dashboard_services.player_value_history import (
+            load_current_values_from_db as _lcvdb)
+        for p in list(_lcvdb() or []):
+            if p.get("id"):
+                mv_map[str(p["id"])] = p
+    except Exception:
+        log.debug("[rookie_api] class-strength mv db failed",
+                  exc_info=True)
+    return mv_map
+
+
+def _cs_bridge_maps():
+    """players_index lookups for the sleeper bridge:
+    ((draft_year, normalized name) -> [(sid, row)], name -> [...])."""
+    by_year_name: dict = {}
+    by_name: dict = {}
+    try:
+        import json as _json
+        from utils.paths import CACHE_DIR as _CD
+        path = _CD / "players_index.json"
+        if not path.exists():
+            return by_year_name, by_name
+        index = _json.loads(path.read_text())
+    except Exception:
+        log.debug("[rookie_api] class-strength players_index failed",
+                  exc_info=True)
+        return by_year_name, by_name
+    for sid, p in (index or {}).items():
+        key = _normalize_player_name(p.get("name") or "")
+        if not key:
+            continue
+        by_name.setdefault(key, []).append((str(sid), p))
+        dy = p.get("draft_year")
+        if dy:
+            try:
+                by_year_name.setdefault(
+                    (int(dy), key), []).append((str(sid), p))
+            except (TypeError, ValueError):
+                continue
+    return by_year_name, by_name
+
+
+def _cs_bridge(name, position, year, direct_sid, maps):
+    """Sleeper id for ADP membership: the stored id when present, else
+    the players_index bridge — (draft_year, name) first, then unique
+    name, with a position disambiguation when a level is ambiguous.
+    An unresolved ambiguity returns None (no guessed id)."""
+    if direct_sid:
+        return str(direct_sid)
+    by_year_name, by_name = maps
+    key = _normalize_player_name(name or "")
+    if not key:
+        return None
+    pos = (position or "").upper()
+    for cands in (by_year_name.get((year, key)), by_name.get(key)):
+        if not cands:
+            continue
+        if len(cands) == 1:
+            return cands[0][0]
+        pm = [c for c in cands
+              if (c[1].get("pos") or "").upper() == pos]
+        if len(pm) == 1:
+            return pm[0][0]
+        return None
+    return None
+
+
+def _cs_live_class_players(year, mv_map, bridge_maps):
+    """Every stored live row for one class (rookie_rankings x
+    rookie_prospects, unfiltered). Each player carries his live main
+    values (v1/vsf) only when he passes the has-value test; archive
+    players never carry any (grade regime permanently)."""
+    players = []
+    try:
+        from dashboard_services.db import get_conn
+        with get_conn() as conn:
+            fetched = conn.execute(
+                """SELECT p.name, p.position, p.sleeper_id,
+                          p.draft_confirmed, r.prospect_score
+                   FROM rookie_rankings r
+                   JOIN rookie_prospects p ON p.player_id = r.player_id
+                   WHERE r.draft_class_year = %s
+                     AND r.prospect_score IS NOT NULL""",
+                (year,)).fetchall() or []
+    except Exception:
+        log.debug("[rookie_api] class-strength live rows failed",
+                  exc_info=True)
+        return []
+    for r in fetched:
+        d = dict(r)
+        grade = _safe_float(d.get("prospect_score"))
+        pos = (d.get("position") or "").upper()
+        if grade is None or pos not in ("QB", "RB", "WR", "TE"):
+            continue
+        sid = str(d.get("sleeper_id") or "") or None
+        v1 = vsf = None
+        if d.get("draft_confirmed") and sid:
+            mv = mv_map.get(sid) or {}
+            cand1 = _safe_float(mv.get("value"))
+            candsf = _safe_float(mv.get("sf_value"))
+            if cand1 is not None and cand1 > 0:
+                v1 = cand1
+            if candsf is not None and candsf > 0:
+                vsf = candsf
+        players.append({
+            "name": d.get("name") or "",
+            "pos": pos,
+            "grade": grade,
+            "adp_sid": _cs_bridge(d.get("name"), pos, year, sid,
+                                  bridge_maps),
+            "v1": v1,
+            "vsf": vsf,
+        })
+    return players
+
+
+def _cs_archive_class_players(year, bridge_maps):
+    """Archive-store rows for one class, shaped like live players but
+    with no values: archive classes are grade regime permanently."""
+    players = []
+    for r in _archive_store_rows(year):
+        grade = _safe_float(r.get("prospect_score"))
+        pos = (r.get("position") or "").upper()
+        if grade is None or pos not in ("QB", "RB", "WR", "TE"):
+            continue
+        players.append({
+            "name": r.get("player_name") or "",
+            "pos": pos,
+            "grade": grade,
+            "adp_sid": _cs_bridge(r.get("player_name"), pos, year,
+                                  None, bridge_maps),
+            "v1": None,
+            "vsf": None,
+        })
+    return players
+
+
+def _cs_adp_series(year, is_sf):
+    """{sleeper_id: avg_pick} from the production rookie ADP series
+    (dynasty rookie drafts, 8-16 teams, size-normalized to a 12-team
+    pick, >= 40 samples — adp_service's own definition)."""
+    try:
+        from dashboard_services.adp_service import (
+            fetch_league_adp_from_db)
+        raw = fetch_league_adp_from_db(
+            is_sf, year, "rookie", min_samples=40) or {}
+    except Exception:
+        log.debug("[rookie_api] class-strength ADP failed",
+                  exc_info=True)
+        return {}
+    out = {}
+    for sid, entry in raw.items():
+        if isinstance(entry, dict):
+            v = _safe_float(entry.get("avg_pick"))
+        else:
+            v = _safe_float(entry)
+        if v is not None:
+            out[str(sid)] = v
+    return out
+
+
+def _cs_median(vals):
+    if not vals:
+        return None
+    s = sorted(vals)
+    m = len(s) // 2
+    if len(s) % 2:
+        return s[m]
+    return (s[m - 1] + s[m]) / 2.0
+
+
+def _cs_view_block(population, is_sf, series):
+    """One class x view block: the ordering basis, band aggregates
+    over GRADES (never values), the top-30 shape curve, drill stats,
+    and the ordered player list (top 25) with ADP / live value riding
+    for display in the band popover."""
+    keyed = []
+    for p in population:
+        value = p["vsf"] if is_sf else p["v1"]
+        adp = series.get(p["adp_sid"]) if p.get("adp_sid") else None
+        key = value if value is not None else _cs_translation_value(
+            p["grade"], p["pos"], is_sf)
+        keyed.append({**p, "_value": value, "_adp": adp, "_key": key})
+    coverage = sum(1 for p in keyed if p["_adp"] is not None)
+    if coverage >= CS_MIN_ADP_COVERAGE:
+        basis = "adp"
+        in_series = sorted(
+            (p for p in keyed if p["_adp"] is not None),
+            key=lambda p: (p["_adp"], -p["grade"], p["name"]))
+        rest = sorted(
+            (p for p in keyed if p["_adp"] is None),
+            key=lambda p: (-p["_key"], -p["grade"], p["name"]))
+        ordered = in_series + rest
+    else:
+        basis = ("value" if any(p["_value"] is not None for p in keyed)
+                 else "grade")
+        ordered = sorted(
+            keyed, key=lambda p: (-p["_key"], -p["grade"], p["name"]))
+    grades = [p["grade"] for p in ordered]
+    bands = []
+    for lo, hi in CS_BAND_SLICES:
+        seg = grades[lo:hi]
+        if not seg:
+            bands.append({"mean": None, "n": 0,
+                          "med": None, "best": None})
+        else:
+            bands.append({
+                "mean": round(sum(seg) / len(seg), 2),
+                "n": len(seg),
+                "med": round(_cs_median(seg), 2),
+                "best": round(max(seg), 2),
+            })
+    return {
+        "bands": bands,
+        "n": len(population),
+        "n90": sum(1 for p in population if p["grade"] >= 90),
+        "n80": sum(1 for p in population if p["grade"] >= 80),
+        "n70": sum(1 for p in population if p["grade"] >= 70),
+        "med20": (round(_cs_median(grades[:20]), 2)
+                  if grades else None),
+        "curve30": [round(g, 2) for g in grades[:30]],
+        "basis": basis,
+        "players": [[
+            p["name"], p["pos"], round(p["grade"], 2),
+            (p["_adp"] if basis == "adp" else None),
+            (int(round(p["_value"])) if p["_value"] is not None
+             else None),
+        ] for p in ordered[:25]],
+    }
+
+
+def _cs_avg_curve(blocks):
+    """The 12-class average shape: per rank, the mean of the classes
+    that have a grade at that rank, on the view's own ordering."""
+    out = []
+    for r in range(30):
+        vals = [b["curve30"][r] for b in blocks
+                if len(b["curve30"]) > r]
+        out.append(round(sum(vals) / len(vals), 2) if vals else None)
+    return out
+
+
+def _build_class_strength_payload():
+    from data_building.rookie_pipeline.pipeline import (
+        get_active_rookie_class)
+    active = int(get_active_rookie_class())
+    mv_map = _cs_mv_map()
+    bridge_maps = _cs_bridge_maps()
+    classes: list[int] = []
+    live: list[int] = []
+    populations: dict[int, list] = {}
+    for year in range(active, CS_FIRST_CLASS - 1, -1):
+        players = _cs_live_class_players(year, mv_map, bridge_maps)
+        if players:
+            live.append(year)
+        else:
+            players = _cs_archive_class_players(year, bridge_maps)
+        if not players:
+            continue
+        classes.append(year)
+        populations[year] = players
+    series = {}
+    for year in classes:
+        series[(year, False)] = _cs_adp_series(year, False)
+        series[(year, True)] = _cs_adp_series(year, True)
+    views: dict = {"ALL": {"1QB": {}, "SF": {}},
+                   "QB": {}, "RB": {}, "WR": {}, "TE": {}}
+    avgs: dict = {}
+    for fmt, is_sf in (("1QB", False), ("SF", True)):
+        blocks = {}
+        for year in classes:
+            blk = _cs_view_block(populations[year], is_sf,
+                                 series[(year, is_sf)])
+            blk["qb80"] = sum(
+                1 for p in populations[year]
+                if p["pos"] == "QB" and p["grade"] >= 80)
+            blk["qb70"] = sum(
+                1 for p in populations[year]
+                if p["pos"] == "QB" and p["grade"] >= 70)
+            blocks[str(year)] = blk
+        views["ALL"][fmt] = blocks
+        avgs[f"ALL|{fmt}"] = _cs_avg_curve(
+            [blocks[str(y)] for y in classes])
+    for pos in ("QB", "RB", "WR", "TE"):
+        blocks = {}
+        for year in classes:
+            pop = [p for p in populations[year] if p["pos"] == pos]
+            blocks[str(year)] = _cs_view_block(
+                pop, False, series[(year, False)])
+        views[pos] = blocks
+        avgs[pos] = _cs_avg_curve([blocks[str(y)] for y in classes])
+    return {"classes": classes, "live": live,
+            "views": views, "avg": avgs}
+
+
+@rookie_bp.route("/class-strength")
+def class_strength():
+    try:
+        now = time.time()
+        if (_cs_cache["data"] is None
+                or now - _cs_cache["ts"] > CS_CACHE_TTL_SECONDS):
+            _cs_cache["data"] = _build_class_strength_payload()
+            _cs_cache["ts"] = now
+        return jsonify(_cs_cache["data"])
+    except Exception as exc:
+        log.exception("[rookie_api] /class-strength error")
         return jsonify({"error": str(exc)}), 500
 
 
