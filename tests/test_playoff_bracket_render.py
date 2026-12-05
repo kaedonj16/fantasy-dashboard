@@ -281,6 +281,129 @@ def test_projected_six_team_picture_counts_full_field():
     assert labels[0] != "Finals"
 
 
+META_X = {str(i): {"record": "9-3", "pf": 1500.0} for i in range(1, 11)}
+
+
+def _pills_by_name(html):
+    import re
+    out = {}
+    for chunk in re.split(r"<div class='pb-trow[^']*'>", html)[1:]:
+        seed = re.search(r"pb-seed[^']*'>(\d+)<", chunk)
+        name = re.search(r"data-team-name='([^']+)'", chunk)
+        if seed and name:
+            out[name.group(1)] = int(seed.group(1))
+    return out
+
+
+def test_platform_field_renumbered_when_seed_map_disagrees_at_cutline():
+    # Blackedraw 2026, live Sleeper shape: Sleeper seeds its field on PF
+    # (Make Kamaraca, 4 wins / 1693 PF, is its 6 seed), while the site's
+    # standings seed map breaks the 4-win tie on division record and
+    # numbers Make 7th, Hit the (Sa)Quon 6th. The Picture renders
+    # Sleeper's field, so the display seeds must renumber over that
+    # field: Make shows 6 (vs the 3 seed), and Hit — first team out —
+    # shows 7 in the Toilet Bowl instead of a duplicate 6.
+    names = {
+        "1": "Calebs Casting Couch", "2": "Pittsburgh Pilots",
+        "3": "Hit the (Sa)Quon", "4": "Jeremiah pls save us",
+        "5": "Make Kamaraca Great Again", "6": "Never (Jamar) Chase a Ho!",
+        "7": "I love Riley", "8": "Trustfund QBs", "9": "Veiny Oilers",
+        "10": "Nunky Figgas",
+    }
+    site_seeds = {"7": 1, "2": 2, "1": 3, "10": 4, "8": 5,
+                  "3": 6, "5": 7, "9": 8, "4": 9, "6": 10}
+    wb = [
+        {"r": 1, "m": 1, "t1": 10, "t2": 8, "w": None, "l": None},
+        {"r": 1, "m": 2, "t1": 5, "t2": 1, "w": None, "l": None},
+        {"r": 2, "m": 3, "t1": 7, "t2": None, "t2_from": {"w": 1}, "w": None, "l": None},
+        {"r": 2, "m": 4, "t1": 2, "t2": None, "t2_from": {"w": 2}, "w": None, "l": None},
+        {"r": 2, "m": 5, "t1": None, "t2": None, "t1_from": {"l": 1}, "t2_from": {"l": 2}, "w": None, "l": None, "p": 5},
+        {"r": 3, "m": 6, "t1": None, "t2": None, "t1_from": {"w": 3}, "t2_from": {"w": 4}, "w": None, "l": None, "p": 1},
+        {"r": 3, "m": 7, "t1": None, "t2": None, "t1_from": {"l": 3}, "t2_from": {"l": 4}, "w": None, "l": None, "p": 3},
+    ]
+    lb = [
+        {"r": 1, "m": 1, "t1": 4, "t2": 9, "w": None, "l": None},
+        {"r": 1, "m": 2, "t1": 6, "t2": 3, "w": None, "l": None},
+        {"r": 2, "m": 3, "t1": None, "t2": None, "t1_from": {"w": 1}, "t2_from": {"w": 2}, "w": None, "l": None, "p": 1},
+        {"r": 2, "m": 4, "t1": None, "t2": None, "t1_from": {"l": 1}, "t2_from": {"l": 2}, "w": None, "l": None, "p": 3},
+    ]
+    html = playoff_bracket(wb, names, {}, seed_map=site_seeds,
+                           losers_bracket=lb, team_meta=META_X,
+                           playoff_week_start=15, loser_advances=True)
+    winners_html, _, losers_html = html.partition("pb-tb'")
+    wp = _pills_by_name(winners_html)
+    assert wp == {
+        "I love Riley": 1, "Pittsburgh Pilots": 2,
+        "Calebs Casting Couch": 3, "Nunky Figgas": 4,
+        "Trustfund QBs": 5, "Make Kamaraca Great Again": 6,
+    }
+    lp = _pills_by_name(losers_html)
+    assert lp["Hit the (Sa)Quon"] == 7
+    # No seed repeats across the two trees.
+    assert not set(wp.values()) & set(lp.values())
+
+
+def test_division_winner_with_worse_record_gets_seed_and_bye():
+    # Division league: the Division B winner is 5-5, worse than three
+    # Division A teams, but division winners seed ahead of wild cards —
+    # he takes seed 2 and a bye, and the Round 1 pairings follow the
+    # division-adjusted seeds (3v6, 4v5), not flat wins/PF order (which
+    # would seed him 5th, give the second bye to the 8-2 team, and pair
+    # 3v6 / 4v5 with him playing in Round 1).
+    from utils.standings import assign_playoff_seeds
+    teams = [
+        {"wins": 9, "ties": 0, "pf": 1500.0, "pa": 900.0, "division": 1, "div_record": (4, 0, 0)},
+        {"wins": 8, "ties": 0, "pf": 1400.0, "pa": 900.0, "division": 1, "div_record": (3, 1, 0)},
+        {"wins": 7, "ties": 0, "pf": 1300.0, "pa": 900.0, "division": 1, "div_record": (2, 2, 0)},
+        {"wins": 6, "ties": 0, "pf": 1200.0, "pa": 900.0, "division": 1, "div_record": (1, 3, 0)},
+        {"wins": 5, "ties": 0, "pf": 1100.0, "pa": 900.0, "division": 2, "div_record": (4, 0, 0)},
+        {"wins": 4, "ties": 0, "pf": 1000.0, "pa": 900.0, "division": 2, "div_record": (2, 2, 0)},
+        {"wins": 3, "ties": 0, "pf": 900.0, "pa": 900.0, "division": 2, "div_record": (1, 3, 0)},
+        {"wins": 2, "ties": 0, "pf": 800.0, "pa": 900.0, "division": 2, "div_record": (0, 4, 0)},
+    ]
+    seeds = assign_playoff_seeds(teams)
+    assert seeds == [1, 3, 4, 5, 2, 6, 7, 8]
+    names = {str(i): f"Team {i}" for i in range(1, 9)}
+    field = [str(i) for i in sorted(range(1, 9), key=lambda i: seeds[i - 1])[:6]]
+    assert field == ["1", "5", "2", "3", "4", "6"]
+    bracket = build_full_bracket([int(r) for r in field])
+    r1 = sorted((g["t1"], g["t2"]) for g in bracket if g["r"] == 1)
+    assert r1 == [(2, 6), (3, 4)]
+    seed_map = {str(i): seeds[i - 1] for i in range(1, 9)}
+    html = playoff_bracket(bracket, names, {}, seed_map=seed_map,
+                           team_meta=META_X, playoff_week_start=15)
+    pills = _pills_by_name(html)
+    assert pills["Team 5"] == 2
+    assert pills["Team 2"] == 3
+    # The 5-5 division winner is not in Round 1 (he has the bye).
+    assert "Team 5" not in _first_col(html)
+    assert "Top 2 get a bye" in html
+
+
+def test_no_score_dash_on_projected_bracket():
+    # No match_scores at all (the standings caller never passes any):
+    # rows must not carry the placeholder dash in their corner.
+    html = _render()
+    assert "&ndash;" not in html
+    assert "pb-tscore" not in html
+    # A scored match whose other side has no score yet keeps the dash.
+    html = _render(match_scores={"1": {"t1_score": 100.0, "t2_score": None}})
+    assert "100.00" in html
+    assert "&ndash;" in html
+
+
+def test_tiles_connector_width_gives_names_room():
+    import pathlib
+    import re
+    css = pathlib.Path(__file__).resolve().parent.parent.joinpath(
+        "static", "dashboard.css").read_text()
+    assert ".pb-scroll--tiles .pb-conn { flex-basis: 12px; }" in css
+    assert ".pb-scroll--tiles .pb-head-sp { flex-basis: 12px; }" in css
+    tiles_name = re.search(
+        r"\.pb-scroll--tiles \.pb-tname \{([^}]*)\}", css).group(1)
+    assert "overflow-wrap: anywhere" in tiles_name
+
+
 def test_tiles_gate_by_round_count():
     # 3-round winners bracket gets the phone tile layout; a 4-round
     # (16-team) bracket keeps the scrolling tree.

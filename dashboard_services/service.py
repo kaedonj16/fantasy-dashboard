@@ -1941,6 +1941,45 @@ def playoff_bracket(
     seed_map = seed_map or {}
     team_meta = team_meta or {}
 
+    # --- display-seed normalization -----------------------------------
+    # A platform-supplied bracket decides the FIELD (who is in), but the
+    # caller's seed_map numbers teams by the site's standings order over
+    # the whole league. When the platform's field disagrees with that
+    # order at the cut line (Blackedraw 2026: Sleeper seeds on PF, the
+    # site breaks the 4-win tie on division record, so Sleeper's 6 seed
+    # is the site's 7 seed), the raw map stamps a playoff team with a
+    # seed outside the field ("7" in a 6-team bracket, playing the 3
+    # seed) while the site's 6 seed appears only in the losers tree.
+    # Renumber for display: seeded bracket-field teams first, in
+    # seed_map order, then the remaining seeded teams in seed_map
+    # order, so winners pills run 1..field-size and every seed stays
+    # unique across both trees. Teams with no seed_map entry stay
+    # seedless (the Wins/PF fallback map only ever seeded the top 6).
+    if seed_map and winners_bracket:
+        def _seed_val(rid):
+            s = seed_map.get(str(rid))
+            if s is None and str(rid).isdigit():
+                s = seed_map.get(int(rid))
+            try:
+                return int(s) if s is not None else None
+            except (TypeError, ValueError):
+                return None
+
+        _field = []
+        for _m in winners_bracket:
+            if isinstance(_m, dict):
+                for _side in ("t1", "t2"):
+                    _rid = _m.get(_side)
+                    if _rid is not None and str(_rid) not in _field:
+                        _field.append(str(_rid))
+        _seeded_field = [r for r in _field if _seed_val(r) is not None]
+        if _seeded_field:
+            _rest = [str(k) for k in seed_map
+                     if str(k) not in _field and _seed_val(k) is not None]
+            _ordered = (sorted(_seeded_field, key=_seed_val)
+                        + sorted(_rest, key=_seed_val))
+            seed_map = {rid: i + 1 for i, rid in enumerate(_ordered)}
+
     def _k(x):
         return str(x) if x is not None else None
 
@@ -2021,11 +2060,19 @@ def playoff_bracket(
             if sc is None:
                 sc = match_scores.get(str(mid))
         if not isinstance(sc, dict):
-            return "&ndash;"
+            # No score recorded for this match at all (a projected
+            # "if playoffs started today" bracket, or an unplayed
+            # round): render nothing instead of a placeholder dash in
+            # every row's corner.
+            return ""
         v = sc.get(f"{side}_score")
         if isinstance(v, bool) or not isinstance(v, (int, float)):
             return "&ndash;"
         return f"{v:.2f}"
+
+    def score_span(match, side):
+        txt = score_text(match, side)
+        return f"<span class='pb-tscore'>{txt}</span>" if txt else ""
 
     # ------------------------------------------------------------------ tree
     def build_tree(bracket, champ_label, final_name, losers=False):
@@ -2214,7 +2261,7 @@ def playoff_bracket(
             cls = "pb-trow pb-trow--winner" if is_win else "pb-trow"
             return (f"<div class='{cls}'>{pill}{av}<div class='pb-tmain'>"
                     f"<div class='pb-tname'>{tseed}{click}</div>{sub}</div>"
-                    f"<span class='pb-tscore'>{score_text(match, side)}</span>"
+                    f"{score_span(match, side)}"
                     f"</div>")
 
         def from_subline(src_m):
@@ -2250,7 +2297,7 @@ def playoff_bracket(
                     f"<div class='pb-tmain'>"
                     f"<div class='pb-tname pb-tname--tbd'>{label}</div>{sub}"
                     f"</div>"
-                    f"<span class='pb-tscore'>{score_text(match, side)}</span>"
+                    f"{score_span(match, side)}"
                     f"</div>")
 
         def slot_row(match, side):
