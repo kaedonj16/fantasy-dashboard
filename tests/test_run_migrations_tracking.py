@@ -183,7 +183,16 @@ def test_baseline_file_is_idempotent_shaped():
 
 def test_only_baseline_lives_in_migrations_root():
     root_files = sorted(p.name for p in (ROOT / "migrations").glob("*.sql"))
-    assert root_files == ["000_baseline.sql"]
+    # At the squash, the baseline was the ONLY root file. Since then the
+    # root also carries post-baseline migrations: the runner picks up
+    # migrations/*.sql in filename order, so a new migration must live
+    # here to ever run. The invariant that still binds: the baseline is
+    # present, and every other root file is a numbered migration after
+    # the squashed chain (074+), never a stray or re-added old file.
+    assert root_files[0] == "000_baseline.sql"
+    for name in root_files[1:]:
+        prefix = name.split("_", 1)[0]
+        assert prefix.isdigit() and int(prefix) >= 74, name
     archived = sorted(p.name for p in (ROOT / "migrations" / "_archive").glob("*.sql"))
     # 74 files moved by this squash + 17 pre-existing archive files; the
     # 75th live file (001) was already byte-identical in the archive.

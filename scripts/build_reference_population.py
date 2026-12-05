@@ -132,12 +132,13 @@ INSERT INTO prospect_class_archive (
     player_name, position, draft_class_year, school, actual_pick,
     prospect_score, production_score, efficiency_score,
     breakout_profile_score, competition_score, model_version,
-    key_reasons, updated_at)
+    key_reasons, sleeper_id, updated_at)
 VALUES (
     %(player_name)s, %(position)s, %(draft_class_year)s, %(school)s,
     %(actual_pick)s, %(prospect_score)s, %(production_score)s,
     %(efficiency_score)s, %(breakout_profile_score)s,
-    %(competition_score)s, %(model_version)s, %(key_reasons)s, NOW())
+    %(competition_score)s, %(model_version)s, %(key_reasons)s,
+    %(sleeper_id)s, NOW())
 ON CONFLICT (position, draft_class_year, player_name) DO UPDATE SET
     school                 = EXCLUDED.school,
     actual_pick            = EXCLUDED.actual_pick,
@@ -148,8 +149,31 @@ ON CONFLICT (position, draft_class_year, player_name) DO UPDATE SET
     competition_score      = EXCLUDED.competition_score,
     model_version          = EXCLUDED.model_version,
     key_reasons            = EXCLUDED.key_reasons,
+    sleeper_id             = COALESCE(EXCLUDED.sleeper_id,
+                                      prospect_class_archive.sleeper_id),
     updated_at             = NOW()
 """
+
+
+_GSIS_TO_SLEEPER_CACHE: Optional[Dict[str, str]] = None
+
+
+def _gsis_to_sleeper_map() -> Dict[str, str]:
+    """The nflverse gsis_id -> sleeper_id crosswalk, built once per
+    process (the prospect_accuracy_report pattern). Fail-soft: {}
+    when the crosswalk is unavailable, in which case archive rows
+    simply carry no sleeper_id this run — the upsert's COALESCE
+    keeps any id a previous run (or the backfill script) stored."""
+    global _GSIS_TO_SLEEPER_CACHE
+    if _GSIS_TO_SLEEPER_CACHE is None:
+        try:
+            from data_building.external_data.nflverse_metrics import (
+                _gsis_to_sleeper,
+            )
+            _GSIS_TO_SLEEPER_CACHE = _gsis_to_sleeper() or {}
+        except Exception:
+            _GSIS_TO_SLEEPER_CACHE = {}
+    return _GSIS_TO_SLEEPER_CACHE
 
 
 # ── Pure row assembly (shared by the real run, the dry run, tests) ──
@@ -337,6 +361,7 @@ def build_archive_rows(
     prospects: List[Dict[str, Any]],
     scores: List[Dict[str, Any]],
     model_version: str,
+    gsis_to_sleeper: Optional[Dict[str, str]] = None,
 ) -> List[Dict[str, Any]]:
     """Assemble prospect_class_archive rows for one class.
 
@@ -346,6 +371,11 @@ def build_archive_rows(
     not score (no prospect_score) has no archive row. School comes
     from the prospect dict the backtest builder assembled (its
     "school"), falling back to the draft-class loader's "college".
+
+    sleeper_id (migration 074) resolves from the player's gsis_id —
+    the prospect dicts' player_id IS the gsis_id — through the
+    gsis->sleeper crosswalk when one is supplied. Never name-matched:
+    a player the crosswalk does not carry stays None.
     """
     dc_by_id = {
         (p["gsis_id"] or p["name"].lower().replace(" ", "-")): p
@@ -385,6 +415,9 @@ def build_archive_rows(
             # live classes store in rookie_rankings.key_reasons.
             "key_reasons": sc.get("key_reasons"),
             "model_version": model_version,
+            # Migration 074: pid is the gsis_id (see docstring);
+            # a slug-keyed player (no gsis) simply misses the map.
+            "sleeper_id": (gsis_to_sleeper or {}).get(pid),
         })
     return rows
 
@@ -469,7 +502,8 @@ def _upsert_archive_rows(rows: List[Dict[str, Any]]) -> int:
     with get_conn() as conn:
         with conn.cursor() as cur:
             for r in rows:
-                cur.execute(_ARCHIVE_UPSERT_SQL, r)
+                cur.execute(_ARCHIVE_UPSERT_SQL,
+                            {**r, "sleeper_id": r.get("sleeper_id")})
                 written += 1
         conn.commit()
     return written
@@ -751,7 +785,8 @@ def _run_year(draft_year: int, force: bool = False,
     # the reference write above, but it is loud: without archive rows
     # the year's board simply does not exist.
     arch_rows = build_archive_rows(draft_year, draft_class, prospects,
-                                   scores, MODEL_VERSION)
+                                   scores, MODEL_VERSION,
+                                   gsis_to_sleeper=_gsis_to_sleeper_map())
     try:
         arch_written = _upsert_archive_rows(arch_rows)
         print(f"[refpop] {draft_year}: wrote {arch_written} archive "
@@ -759,8 +794,8 @@ def _run_year(draft_year: int, force: bool = False,
     except Exception as exc:
         print(f"[refpop] {draft_year}: WARNING archive upsert failed "
               f"({type(exc).__name__}: {exc}); the year's past-class "
-              f"board was NOT written. Run migration 058 and re-run "
-              f"this year.")
+              f"board was NOT written. Run the pending migrations "
+              f"(058, 071, 074) and re-run this year.")
     return written
 
 

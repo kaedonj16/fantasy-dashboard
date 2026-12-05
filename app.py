@@ -34991,6 +34991,24 @@ def _prospect_data_for_player(player_id: str):
                     found_row.get("projected_pick_high"),
                 ),
             }
+
+        # Archive fallback: a completed-class player whose class has
+        # left the live window above still has his prospect record
+        # in prospect_class_archive. Resolve it by sleeper_id —
+        # migration 074's crosswalk-stored column, never a name
+        # match. Live rows win: this runs only when the live window
+        # and its name fallback both missed, and a player with no
+        # prospect record anywhere keeps prospect_data None (the
+        # payload, and his modal, are unchanged).
+        if prospect_data is None:
+            try:
+                from dashboard_services.rookie_api import (
+                    archive_prospect_payload_for_sleeper,
+                )
+                prospect_data = archive_prospect_payload_for_sleeper(
+                    player_id)
+            except Exception:
+                prospect_data = None
     except Exception as pe:
         logger.info(f"[api_player_details] prospect lookup error: {pe}")
     return prospect_data

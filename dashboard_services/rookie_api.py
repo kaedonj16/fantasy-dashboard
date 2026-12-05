@@ -3199,10 +3199,12 @@ def _archive_store_rows(year=None):
                 " competition_score, model_version")
         with get_conn() as conn:
             # key_reasons (the stored scouting notes) arrives with
-            # migration 071; a pre-migration deploy falls back to the
-            # legacy column set so the boards keep serving, with the
-            # notes simply absent (the 069 fallback pattern).
-            for select_cols in (cols + ", key_reasons", cols):
+            # migration 071 and sleeper_id with migration 074; a
+            # pre-migration deploy falls back to the legacy column
+            # set so the boards keep serving, with the newer fields
+            # simply absent (the 069 fallback pattern).
+            for select_cols in (cols + ", key_reasons, sleeper_id",
+                                cols + ", key_reasons", cols):
                 sql = f"SELECT {select_cols} FROM prospect_class_archive"
                 try:
                     if year is None:
@@ -3331,6 +3333,12 @@ def _shape_archive_rows(store_rows):
             "archive": True,
             "rank_delta": None,
             "in_season": False,
+            # Migration 074: the crosswalk-resolved NFL identity,
+            # carried so the player modal's archive fallback (and
+            # any future join) reads the same row the board shaped.
+            # Absent (None) until the builder/backfill resolves him.
+            "sleeper_id": (str(r["sleeper_id"])
+                           if r.get("sleeper_id") else None),
         }
         # Scouting Notes: the stored key_reasons (migration 071)
         # ride the row exactly as the live rankings rows carry them,
@@ -3558,6 +3566,93 @@ def _archive_detail(player_id):
             log.debug("[rookie_api] archive pbp failed for %s",
                       player_id, exc_info=True)
     return detail
+
+
+def _archive_prospect_data(detail):
+    """Adapt an _archive_detail payload into the prospect_data shape
+    app.py's player-details payload (and player_modal.js's Rookie
+    tab builder) already consumes for live-class players.
+
+    Only what the archive actually stores is carried: the grade, the
+    four stored leg scores, the class ranks the detail computed, the
+    scouting notes, the school, the actual pick, and the testing
+    marks the archive kept (forty / RAS). Fields the archive never
+    stored (age and athleticism SCORES, projected capital, rookie
+    values) stay None — the modal hides absent fields rather than
+    rendering placeholders for them. player_id is the ARCHIVE_ id,
+    so the modal's comparables lazy-load calls
+    /comparables/<ARCHIVE_id>, which the comparables route already
+    resolves through this same detail path.
+    """
+    if not detail:
+        return None
+    tag = detail.get("tag") or {}
+    ath = detail.get("athleticism") or {}
+    pick = detail.get("actual_pick")
+    return {
+        "player_id": detail.get("player_id"),
+        "draft_class_year": detail.get("draft_class_year"),
+        "school": detail.get("school"),
+        "prospect_score": _safe_float(detail.get("prospect_score")),
+        "tier": None,
+        "tier_label": tag.get("label"),
+        "overall_rank": detail.get("overall_rank"),
+        "position_rank": detail.get("position_rank"),
+        "production_score": _safe_float(detail.get("production_score")),
+        "efficiency_score": _safe_float(detail.get("efficiency_score")),
+        "age_score": None,
+        "breakout_profile_score": _safe_float(
+            detail.get("breakout_profile_score")),
+        "athleticism_score": None,
+        "competition_score": _safe_float(detail.get("competition_score")),
+        "projected_draft_capital_score": None,
+        "confidence_score": None,
+        "key_reasons": detail.get("key_reasons"),
+        "rookie_value": None,
+        "rookie_sf_value": None,
+        "projected_round": None,
+        "projected_pick": None,
+        "num_mocks_used": None,
+        "height_inches": ath.get("height_inches"),
+        "weight_lbs": ath.get("weight_lbs"),
+        "forty_yard": _safe_float(ath.get("forty_yard")),
+        "ras_score": _safe_float(ath.get("ras_score")),
+        "draft_capital_label": (f"Pick #{pick}" if pick else None),
+        "archive": True,
+    }
+
+
+def archive_prospect_payload_for_sleeper(sleeper_id):
+    """prospect_data for a completed-class player, resolved by his
+    Sleeper id through the archive's sleeper_id column (migration
+    074), or None.
+
+    The join key is the crosswalk-resolved id the builder/backfill
+    stored — never a name match (name-only linking is the verified
+    false-namesake failure on the live side). A row whose sleeper_id
+    was never resolved cannot join and returns None, exactly like a
+    player with no prospect record at all. Fail-soft: any store
+    error reads as no record.
+    """
+    if not sleeper_id:
+        return None
+    sid = str(sleeper_id)
+    try:
+        match = None
+        for r in _archive_store_rows(None):
+            if r.get("sleeper_id") and str(r["sleeper_id"]) == sid:
+                match = r
+                break
+        if match is None:
+            return None
+        detail = _archive_detail(archive_player_id(
+            match.get("draft_class_year"), match.get("position"),
+            match.get("player_name")))
+        return _archive_prospect_data(detail)
+    except Exception:
+        log.debug("[rookie_api] archive sleeper lookup failed for %s",
+                  sid, exc_info=True)
+        return None
 
 
 def _combined_board_rows():
