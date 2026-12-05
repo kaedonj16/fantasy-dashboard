@@ -4475,7 +4475,7 @@ strong + .player-badge,
     left: 0;
     height: calc(100% - 6px);
     background: var(--card);
-    border-radius: 8px;
+    border-radius: 7px;
     box-shadow: 0 1px 3px rgba(0,0,0,.12);
     transition: transform .28s cubic-bezier(.4, 0, .2, 1), width .28s cubic-bezier(.4, 0, .2, 1);
     pointer-events: none;
@@ -4486,7 +4486,7 @@ strong + .player-badge,
     border: none;
     background: transparent;
     padding: 6px 16px;
-    border-radius: 8px;
+    border-radius: 7px;
     font-weight: 700;
     font-size: 12px;
     letter-spacing: .04em;
