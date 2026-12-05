@@ -16,7 +16,11 @@ REPO = Path(__file__).resolve().parents[1]
 
 
 def _body():
-    return build_draft_room_body(None, None, None, is_guest=True)
+    # The .dr-* rules live in the versioned static/draft_room.css since
+    # Batch 2 (they were an inline <style> in the body before); read the
+    # built body and the stylesheet together, as the browser does.
+    css = (REPO / "static" / "draft_room.css").read_text(encoding="utf-8")
+    return build_draft_room_body(None, None, None, is_guest=True) + css
 
 
 def _source():

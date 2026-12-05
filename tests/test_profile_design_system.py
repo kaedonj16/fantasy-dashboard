@@ -100,7 +100,9 @@ def test_global_table_headers_use_tbl_spec():
 
 
 def test_draft_room_title_and_buttons_aligned():
-    src = _page("draft_room_page.py")
+    # .dr-* rules ship in the versioned static/draft_room.css since Batch 2.
+    src = _page("draft_room_page.py") \
+        + (ROOT / "static" / "draft_room.css").read_text(encoding="utf-8")
     assert ".dr-title::after { content: none; display: none; }" in src
     assert "font-size: 24px; font-weight: 800" not in src.split(".dr-title")[1].split("}")[0]
     assert "display: inline-flex; align-items: center; justify-content: center; height: 32px;" in src

@@ -44,7 +44,8 @@ def test_public_oline_team_column_sticky_css():
 
 # ── Playoff odds / Draft Room Deep Dive / ScoreZone box-score ────────────────
 # The playoff-odds and scorezone sticky CSS lives in static/dashboard.css
-# (merged from staging files). Draft-room CSS lives in draft_room_page.py.
+# (merged from staging files). Draft-room CSS lives in static/draft_room.css
+# (extracted from draft_room_page.py in Batch 2).
 import re
 
 DASHBOARD_CSS = (ROOT / "static/dashboard.css").read_text(encoding="utf-8")
@@ -55,7 +56,7 @@ _STICKY_TAIL = DASHBOARD_CSS.split("Sticky identifying team/player columns (site
 def test_draft_room_sticky_player_team_css():
     raw = (ROOT / "dashboard_services/pages/draft_room_page.py").read_text(
         encoding="utf-8"
-    )
+    ) + (ROOT / "static/draft_room.css").read_text(encoding="utf-8")
     # Normalize any escaped quotes to rendered form before asserting.
     src = raw.replace('\\"', '"')
     # All three ledger tables: pick ledger, league board, historical trends.

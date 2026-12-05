@@ -10,7 +10,7 @@ def test_mobile_timeline_is_compact_and_touch_accessible():
     script = (ROOT / "static" / "draft_room.js").read_text(encoding="utf-8")
     page = (ROOT / "dashboard_services" / "pages" / "draft_room_page.py").read_text(
         encoding="utf-8"
-    )
+    ) + (ROOT / "static" / "draft_room.css").read_text(encoding="utf-8")
 
     assert "Math.max(720, 56 + (pts.length - 1) * 72)" in script
     assert "compact ? 8 : 5" in script

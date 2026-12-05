@@ -1432,7 +1432,7 @@ _LANDING_LITE_CSS_FILE, _LANDING_LITE_CSS_V = _min_asset("landing_lite.css")
 # Warm the draft-room / cheat-sheet / player-page bundles so the first visit
 # does not pay minify cost on-request (those pages resolve via served_name).
 for _warm in (
-    "draft_room.js", "cheat_sheet.js", "player_page.js",
+    "draft_room.js", "draft_room.css", "cheat_sheet.js", "player_page.js",
     "pick_score.js", "draft_board_core.js", "draft_grade_team.js",
     "custom_selects.js", "prospects.js", "link_modal.js",
 ):
@@ -8393,8 +8393,36 @@ def render_page(
             flags=re.DOTALL,
         )
     resp = make_response(html)
-    resp.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
-    resp.headers['Pragma'] = 'no-cache'
+    # Guest HTML caching (speed audit F-4, guest half only): a fully
+    # anonymous variant of a global page is the same document for every
+    # visitor, so it may be cached briefly (browser + edge) instead of
+    # being re-downloaded and re-parsed on every navigation. The gate is
+    # deliberately strict -- ANY session identity (account, viewer,
+    # premium), ANY league context or league chrome, or a soft-nav swap
+    # payload keeps the historic no-store, so a personalised response can
+    # never be stored by a shared cache. (Vary: Cookie, already sent,
+    # additionally keys shared caches per-cookie; the public header is
+    # only ever emitted for the anonymous variant itself.)
+    _guest_cacheable = (
+        not _soft_nav
+        and not league_id
+        and not _league_chrome
+        and not _signed_in
+        and not is_premium
+        and not session.get("account_id")
+        and not session.get("viewer_username")
+        and not session.get("viewer_user_id")
+    )
+    if _guest_cacheable:
+        resp.headers['Cache-Control'] = (
+            'public, max-age=120, stale-while-revalidate=600'
+        )
+        resp.headers['CDN-Cache-Control'] = (
+            'public, max-age=300, stale-while-revalidate=600'
+        )
+    else:
+        resp.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+        resp.headers['Pragma'] = 'no-cache'
     return resp
 
 

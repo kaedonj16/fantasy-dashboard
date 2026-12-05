@@ -26132,7 +26132,7 @@ var rcfDraftYear = null;
                   c.school].filter(Boolean).join(' · ');
       var hs = c.headshot || c.headshot_url || '';
       var av = '<span class="rc-comp-av"><i>' + rcfEsc(rcfInitials(c.name)) + '</i>' +
-        (hs ? '<img src="' + rcfEsc(hs) + '" alt="" onerror="this.remove()">' : '') + '</span>';
+        (hs ? '<img src="' + rcfEsc(hs) + '" alt="" loading="lazy" decoding="async" width="42" height="42" onerror="this.remove()">' : '') + '</span>';
       var sim = c.similarity ? '<span class="rc-comp-sim"><b>' + c.similarity + '%</b> match</span>' : '';
       var why = (c.closest || []).map(function(p) {
         return p.label + ' ' + p.prospect + ' · ' + p.comp;
@@ -27261,7 +27261,7 @@ var rcfDraftYear = null;
     var hs = r.espnHeadshot || r.headshot_url || d.espnHeadshot || d.headshot_url || '';
     return '<span class="rc-comp-av rc-cmp-av"><i>' +
       rcfEsc(rcfRcInitials(r.name || '')) + '</i>' +
-      (hs ? '<img src="' + rcfEsc(hs) + '" alt="" onerror="this.remove()">' : '') + '</span>';
+      (hs ? '<img src="' + rcfEsc(hs) + '" alt="" loading="lazy" decoding="async" width="64" height="64" onerror="this.remove()">' : '') + '</span>';
   }
 
   function rcfCmpFaceSide(side) {

@@ -31,8 +31,11 @@ only the fallback for a boot where the build declined, and its literal
 Consequences for PR authors: NONE. Ship JS/CSS/backend changes as
 usual; when a cached asset's bytes change, the served worker's bytes
 change with them, browsers pick up the new worker, and its activate
-handler (which deletes every cache that is not the current name)
-purges the old cache. When no cached asset changes, the name is
+handler (which deletes every cache except the current asset cache and
+the stable page cache) purges the old asset cache. The page cache
+(``PAGE_CACHE_NAME`` in sw.js) is deliberately NOT name-derived: page
+HTML survives asset-only deploys instead of being wiped with them.
+When no cached asset changes, the name is
 byte-stable, so backend-only deploys do not roll users' caches.
 
 Escape hatch: set the ``SW_CACHE_NAME`` env var to force a specific
@@ -81,6 +84,7 @@ ASSET_FILES = (
     "draft_board_core.js",
     "draft_grade_curve.js",
     "draft_grade_team.js",
+    "draft_room.css",
     "draft_room.js",
     "draft_room_wizard.js",
     "font-awesome.css",

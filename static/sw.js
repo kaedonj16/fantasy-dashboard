@@ -12,6 +12,18 @@
 // what ships, so it simply stays at the last hand-bumped version.
 const CACHE_NAME = 'br-fantasy-v148';
 
+// Page (navigation) cache: a SEPARATE bucket with a stable, hand-set name
+// that is NOT derived from the asset set. CACHE_NAME above rolls on every
+// deploy that changes a cached asset, and activate deletes every other
+// cache -- when pages lived in that same bucket, every deploy wiped the
+// page cache too, so the first post-deploy launch always faced the slow
+// network race (and, on a bad connection, the offline shell). Pages now
+// live here and survive asset-only deploys; this name changes only when
+// the page-caching behaviour itself changes. Navigations are still
+// network-first with the timeout race below, so a surviving cached page
+// is only ever a fast paint while fresh HTML loads -- never a stale lock-in.
+const PAGE_CACHE_NAME = 'br-fantasy-pages-v1';
+
 // How long to wait on the network for a page before painting a cached /
 // offline fallback. This is what kills the blank white screen on PWA launch:
 // instead of staring at the browser's blank page while a slow/cold server
@@ -78,11 +90,14 @@ self.addEventListener('install', event => {
 });
 
 // ── Activate: remove old caches ───────────────────────────────────────────────
+// Both live buckets survive: the current asset cache (CACHE_NAME) and the
+// stable page cache (PAGE_CACHE_NAME). Everything else -- older derived
+// asset caches, legacy br-fantasy-vNNN buckets -- is deleted.
 self.addEventListener('activate', event => {
   event.waitUntil(
     caches.keys().then(keys =>
       Promise.all(
-        keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k))
+        keys.filter(k => k !== CACHE_NAME && k !== PAGE_CACHE_NAME).map(k => caches.delete(k))
       )
     )
   );
@@ -261,12 +276,27 @@ async function navigationFallback(cache, cached, requestUrl) {
     const home = await cache.match('/');
     if (home) return home;
   }
+  // The offline shell is precached into the ASSET bucket (CACHE_NAME), not
+  // the page bucket this navigation is reading, so check there too before
+  // giving up -- otherwise splitting the buckets would strand the offline
+  // fallback on exactly the launches that need it.
+  try {
+    const assets = await caches.open(CACHE_NAME);
+    if (pathname === '/' || pathname === '') {
+      const home = await assets.match('/');
+      if (home) return home;
+    }
+    const offline = await assets.match(OFFLINE_URL);
+    if (offline) return offline;
+  } catch (_) {}
   const offline = await cache.match(OFFLINE_URL);
   return offline || Response.error();
 }
 
 async function handleNavigate(request) {
-  const cache = await caches.open(CACHE_NAME);
+  // Pages live in the stable page bucket (see PAGE_CACHE_NAME above), not
+  // the asset-derived bucket, so an asset-only deploy no longer wipes them.
+  const cache = await caches.open(PAGE_CACHE_NAME);
   const cached = await cache.match(request);
   const skipStaleShell = forceNetworkNav(request);
   // The ScoreZone page (/<platform>/<season>/<league>/scorezone) embeds that

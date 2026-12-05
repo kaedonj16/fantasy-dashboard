@@ -8,7 +8,8 @@ from utils.draft_grade import dr_grade_letter, dr_rookie_team_score, dr_team_gra
 REPO = Path(__file__).resolve().parents[1]
 ROOM_JS = (REPO / "static" / "draft_room.js").read_text(encoding="utf-8")
 TEAM_JS = (REPO / "static" / "draft_grade_team.js").read_text(encoding="utf-8")
-PAGE_PY = (REPO / "dashboard_services" / "pages" / "draft_room_page.py").read_text(encoding="utf-8")
+PAGE_PY = (REPO / "dashboard_services" / "pages" / "draft_room_page.py").read_text(encoding="utf-8") \
+    + (REPO / "static" / "draft_room.css").read_text(encoding="utf-8")
 
 
 def test_missing_composite_returns_null_not_f():
