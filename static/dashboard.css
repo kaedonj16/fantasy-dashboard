@@ -14062,8 +14062,11 @@ button.compare-roles-comp:hover .compare-roles-comp-name { text-decoration: unde
        away (the final is the championship; its winner tile goes gold). */
     .pb-scroll--tiles { overflow-x: visible; -webkit-mask-image: none; mask-image: none; }
     .pb-scroll--tiles .pb-scroll-inner { min-width: 0; }
-    .pb-scroll--tiles .pb-conn { flex-basis: 22px; }
-    .pb-scroll--tiles .pb-head-sp { flex-basis: 22px; }
+    /* Connectors shrink on tiles so the three round columns get the
+       width: at 22px each, a ~100px column left a long one-word name
+       (e.g. "Pittsburgh") wider than its tile and clipped at the edge. */
+    .pb-scroll--tiles .pb-conn { flex-basis: 12px; }
+    .pb-scroll--tiles .pb-head-sp { flex-basis: 12px; }
     .pb-scroll--tiles .pb-head:has(.pb-head-wk) .pb-head-rd { display: none; }
     .pb-scroll--tiles .pb-head-wk { display: inline; }
     .pb-scroll--tiles .pb-head--champ,
@@ -14083,13 +14086,16 @@ button.compare-roles-comp:hover .compare-roles-comp-name { text-decoration: unde
         border: 1px solid var(--border);
         border-radius: 10px;
         box-shadow: 0 1px 3px rgba(18, 45, 75, .05);
-        padding: 7px 8px;
+        padding: 7px 6px;
         flex-wrap: wrap;
     }
     .pb-scroll--tiles .pb-trow + .pb-trow { border-top: 0; }
     .pb-scroll--tiles .pb-tmain { flex: 1 1 100%; order: 3; }
     .pb-scroll--tiles .pb-tscore { margin-left: auto; font-size: 11px; }
-    .pb-scroll--tiles .pb-tname { font-size: 11.5px; }
+    /* anywhere: a single word longer than the tile column breaks
+       instead of overflowing the tile (never triggers once the word
+       fits, which the narrower connectors above arrange). */
+    .pb-scroll--tiles .pb-tname { font-size: 11.5px; overflow-wrap: anywhere; }
     .pb-scroll--tiles .pb-tsub { display: none; }
     /* M1 tiles carry the seed as a small grey number on the name line,
        not the desktop pill. */
