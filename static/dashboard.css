@@ -35219,6 +35219,29 @@ table.mid-table {
 .rc-gamelog-toggle[aria-expanded="true"] .rc-gamelog-chev { transform: rotate(90deg); }
 .rc-gamelog-body { padding-top: 12px; }
 
+/* Game Log seasons: stacked year cards in the site game log's
+   pattern - the latest season open, earlier seasons behind their
+   own year heads. The table mirrors the standard log's frozen
+   pane: the Opponent column sticks at the left edge of the
+   scroll wrap so names never clip mid-scroll on a phone. */
+.rc-gamelog-year { margin-bottom: 14px; }
+.rc-gamelog-year:last-child { margin-bottom: 2px; }
+.rc-gamelog-year-head { display: flex; align-items: baseline; gap: 10px; width: 100%; background: none; border: none; border-bottom: 1px solid var(--border); padding: 0 0 6px; margin: 0 0 10px; cursor: pointer; font: inherit; text-align: left; }
+.rc-gamelog-year-title { font-size: 12px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--text); white-space: nowrap; }
+.rc-gamelog-year-meta { font-size: 10px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--text-subtle); }
+.rc-gamelog-year-head .rc-gamelog-chev { font-size: 14px; }
+.rc-gamelog-year-head[aria-expanded="true"] .rc-gamelog-chev { transform: rotate(90deg); }
+.rc-gamelog-table tr.grp th { text-align: center; font-size: 10px; letter-spacing: .14em; color: var(--text); background: none; border-bottom: none; padding-bottom: 0; }
+.rc-gamelog-table tr.grp th:first-child { background: none; }
+.rc-gamelog-table th:first-child, .rc-gamelog-table td:first-child { position: sticky; left: 0; z-index: 1; }
+.rc-gamelog-table thead th:first-child { background: var(--bg-alt); }
+.rc-gamelog-table tbody td:first-child, .rc-gamelog-table tfoot td:first-child { background: var(--bg); }
+.rc-gamelog-table tfoot td { font-weight: 800; border-top: 2px solid var(--border); border-bottom: none; }
+
+/* Metric Breakdown season attribution: the season a best/peak
+   value came from, muted after the metric name. */
+.rc-m-season { margin-left: 7px; font-size: 11px; font-weight: 700; letter-spacing: .05em; color: var(--text-subtle); }
+
 /* Target map: targets by depth (rows) x direction (columns).  Cell
    fill is set inline from the cell's share of classified targets. */
 .rc-zmap { display: grid; grid-template-columns: 92px repeat(3, 1fr); gap: 5px; }

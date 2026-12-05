@@ -505,10 +505,12 @@ def _advanced_marks(seasons):
     """
     marks = {
         "best_dominator": None,
+        "best_dominator_season": None,
         "career_dominator": None,
         "career_yds_per_rec": None,
         "latest_rec_yards_per_game": None,
         "latest_rec_tds_per_game": None,
+        "latest_season": None,
         "td_share_over_yard_share_pts": None,
     }
     rows = [s for s in (seasons or [])]
@@ -520,6 +522,13 @@ def _advanced_marks(seasons):
         dom, ys, ts = _season_shares(s)
         if dom is not None:
             doms.append(dom)
+            if (marks["best_dominator"] is None
+                    or dom > marks["best_dominator"]):
+                marks["best_dominator"] = dom
+                try:
+                    marks["best_dominator_season"] = int(s.get("season"))
+                except (TypeError, ValueError):
+                    marks["best_dominator_season"] = None
         if ys is not None:
             yss.append(ys)
         if ts is not None:
@@ -529,14 +538,18 @@ def _advanced_marks(seasons):
         if rec is not None and yds is not None:
             tot_rec += rec
             tot_yds += yds
-    if doms:
-        marks["best_dominator"] = round(max(doms), 4)
+    if marks["best_dominator"] is not None:
+        marks["best_dominator"] = round(marks["best_dominator"], 4)
     if yss and tss:
         marks["career_dominator"] = round(
             0.65 * (sum(yss) / len(yss)) + 0.35 * (sum(tss) / len(tss)), 4)
     if tot_rec > 0:
         marks["career_yds_per_rec"] = round(tot_yds / tot_rec, 2)
     latest = max(rows, key=lambda x: _safe_float(x.get("season"), 0) or 0)
+    try:
+        marks["latest_season"] = int(latest.get("season"))
+    except (TypeError, ValueError):
+        marks["latest_season"] = None
     gp = _safe_float(latest.get("games_played"))
     if gp:
         ry = _safe_float(latest.get("receiving_yards"))
@@ -565,6 +578,11 @@ def _build_advanced_metrics(position, seasons, athleticism, row, wepa_score=None
     """
     pos = (position or "").upper()
     best = {}
+    # The season each best was set in, carried onto the row so the
+    # Metric Breakdown can say WHICH season a "Best ..." value came
+    # from (Kaedon 2026-12-05).  Set at exactly the points `best`
+    # is set, under the same eligibility floors.
+    best_season = {}
     # Sample floors for the best-season rate rows (2026-12-01 audit):
     # the notes and the model gate their per-touch claims (QB >= 100
     # pass attempts, RB >= 50 rush attempts, WR/TE >= 20 receptions),
@@ -586,6 +604,10 @@ def _build_advanced_metrics(position, seasons, athleticism, row, wepa_score=None
         return True
 
     for s in seasons or []:
+        try:
+            _s_season = int(s.get("season"))
+        except (TypeError, ValueError):
+            _s_season = None
         for k in ("dominator_rating", "market_share_yards", "market_share_tds",
                   "yds_per_reception",
                   "yds_per_carry", "completion_pct", "td_int_ratio", "yds_per_attempt",
@@ -598,6 +620,7 @@ def _build_advanced_metrics(position, seasons, athleticism, row, wepa_score=None
                 v = None
             if v is not None and (k not in best or v > best[k]):
                 best[k] = v
+                best_season[k] = _s_season
         # Derived per-season bests (all from real stored fields).
         try:
             gp = float(s.get("games_played") or 0)
@@ -606,10 +629,12 @@ def _build_advanced_metrics(position, seasons, athleticism, row, wepa_score=None
                          float(s.get("receiving_yards") or 0)) / gp
                 if "scrimmage_per_game" not in best or scrim > best["scrimmage_per_game"]:
                     best["scrimmage_per_game"] = scrim
+                    best_season["scrimmage_per_game"] = _s_season
                 # QB rushing per game (v3.2 advanced rows)
                 rpg = float(s.get("rush_yards") or 0) / gp
                 if "rush_yards_per_game" not in best or rpg > best["rush_yards_per_game"]:
                     best["rush_yards_per_game"] = rpg
+                    best_season["rush_yards_per_game"] = _s_season
                 # Targets per game and catch rate (WR/TE opportunity metrics).
                 # A stored targets value below receptions is a pipeline
                 # failure, not data: skip the season so Tgt/Gm and Catch%
@@ -622,9 +647,11 @@ def _build_advanced_metrics(position, seasons, athleticism, row, wepa_score=None
                     tpg = tgt / gp
                     if "targets_per_game" not in best or tpg > best["targets_per_game"]:
                         best["targets_per_game"] = tpg
+                        best_season["targets_per_game"] = _s_season
                     catch_rate = rec / tgt if tgt > 0 else None
                     if catch_rate is not None and ("catch_rate" not in best or catch_rate > best["catch_rate"]):
                         best["catch_rate"] = catch_rate
+                        best_season["catch_rate"] = _s_season
             att = float(s.get("pass_attempts") or 0)
             if att >= 100:
                 aya = (float(s.get("pass_yards") or 0)
@@ -632,6 +659,7 @@ def _build_advanced_metrics(position, seasons, athleticism, row, wepa_score=None
                        - 45.0 * float(s.get("interceptions") or 0)) / att
                 if "aya" not in best or aya > best["aya"]:
                     best["aya"] = aya
+                    best_season["aya"] = _s_season
         except (TypeError, ValueError, ZeroDivisionError):
             pass
     try:
@@ -650,7 +678,7 @@ def _build_advanced_metrics(position, seasons, athleticism, row, wepa_score=None
             pass
     eff = _safe_float(row.get("efficiency_score"))
     prod = _safe_float(row.get("production_score"))
-    breakout_age = _compute_breakout_age(
+    breakout_age, breakout_season = _compute_breakout(
         seasons, row.get("age"), pos)
     # No Recruiting row here (Kaedon's 2026-10-11 ruling): recruiting is a
     # model component shown in the Grade Breakdown, not an advanced metric.
@@ -754,11 +782,38 @@ def _build_advanced_metrics(position, seasons, athleticism, row, wepa_score=None
         "Career Yds/Rec": marks.get("career_yds_per_rec"),
         "Rec Yds/Gm": marks.get("latest_rec_yards_per_game"),
     }
+    # Season attribution per row (Kaedon 2026-12-05): every
+    # season-derived row names the season its value came from;
+    # the career row is labeled as a career mark; component and
+    # testing rows (Efficiency, Production, Speed Score, WEPA)
+    # are not season values and carry none.
+    _season_of = {
+        "Best Cmp%": best_season.get("completion_pct"),
+        "Best TD:INT": best_season.get("td_int_ratio"),
+        "Best Yds/Att": best_season.get("yds_per_attempt"),
+        "Best AY/A": best_season.get("aya"),
+        "Best Rush Yds/Gm": best_season.get("rush_yards_per_game"),
+        "Best Yds/Carry": best_season.get("yds_per_carry"),
+        "Best Rush TDs": best_season.get("rush_tds"),
+        "Breakout Age": breakout_season,
+        "Best Scrim Yds/Gm": best_season.get("scrimmage_per_game"),
+        "Best Mkt Share": best_season.get("market_share_yards"),
+        "Best TD Share": best_season.get("market_share_tds"),
+        "Best Yds/Rec": best_season.get("yds_per_reception"),
+        "Best Tgt/Gm": best_season.get("targets_per_game"),
+        "Best Catch%": best_season.get("catch_rate"),
+        "Best Dominator": marks.get("best_dominator_season"),
+        "Career Yds/Rec": ("Career"
+                           if marks.get("career_yds_per_rec") is not None
+                           else None),
+        "Rec Yds/Gm": marks.get("latest_season"),
+    }
     out = []
     for label, raw, grade in metrics:
         out.append({"label": label, "raw": raw,
                     "grade": grade if grade is not None else None,
                     "value": _value_of.get(label),
+                    "season": _season_of.get(label),
                     "component": label in ("Efficiency", "Production")})
     return out
 
@@ -2392,26 +2447,75 @@ def _pbp_derived_payload(player_id: str, seasons: list, position):
         agg = next(r for r in arows if int(r["season"]) == agg_season)
     logs = None
     logs_season = None
-    if lrows:
-        logs_season = max(int(r["season"]) for r in lrows)
-        raw = next(r for r in lrows
-                   if int(r["season"]) == logs_season)["games"]
+    logs_by_season: dict = {}
+    for r in lrows or []:
+        raw = r["games"]
         if isinstance(raw, str):
             try:
                 raw = _json.loads(raw)
             except Exception:
                 raw = []
-        logs = raw or []
+        if raw:
+            logs_by_season[int(r["season"])] = raw
+    if logs_by_season:
+        logs_season = max(logs_by_season)
+        logs = logs_by_season[logs_season]
+
+    def _logs_ok(season, lines):
+        return bool(lines) and len(lines) >= 3 and _pbp_coverage_ok(
+            len(lines), played_by_season.get(season))
+
+    def _emit_line(g):
+        # The six original fields are counted on every stored line;
+        # the volume fields (attempts, carries, receptions, targets)
+        # exist only where the derivation recorded them - absent
+        # stays None so the renderer dashes the cell instead of
+        # printing a fabricated zero.
+        def _opt(key):
+            v = g.get(key)
+            if v is None:
+                return None
+            try:
+                return int(v)
+            except (TypeError, ValueError):
+                return None
+
+        return {
+            "opp": g.get("opp") or "",
+            "pass_att": _opt("pass_att"),
+            "pass_cmp": _opt("pass_cmp"),
+            "pass_yds": int(g.get("pass_yds") or 0),
+            "pass_td": int(g.get("pass_td") or 0),
+            "pass_int": _opt("pass_int"),
+            "rush_att": _opt("rush_att"),
+            "rush_yds": int(g.get("rush_yds") or 0),
+            "rush_td": int(g.get("rush_td") or 0),
+            "targets": _opt("targets"),
+            "receptions": _opt("receptions"),
+            "rec_yds": int(g.get("rec_yds") or 0),
+            "rec_td": int(g.get("rec_td") or 0),
+            "vs_top10": (g.get("vs_top10")
+                         if isinstance(g.get("vs_top10"), bool) else None),
+        }
 
     rows: list = []
     if agg is not None and _pbp_coverage_ok(
             int(agg.get("games_covered") or 0),
             played_by_season.get(agg_season)):
         rows.extend(_pbp_aggregate_rows(agg, position, agg_season))
-    logs_ok = bool(logs) and len(logs) >= 3 and _pbp_coverage_ok(
-        len(logs), played_by_season.get(logs_season))
+    logs_ok = _logs_ok(logs_season, logs)
     if logs_ok:
         rows.extend(_pbp_log_rows(logs, position, logs_season))
+    # Every season whose stored lines clear the same gate, latest
+    # first: the Game Log section renders one table per season (the
+    # site game log's stacked-season pattern).  A season that fails
+    # the gate simply does not appear.
+    games_by_season = [
+        {"season": s,
+         "games": [_emit_line(g) for g in logs_by_season[s]]}
+        for s in sorted(logs_by_season, reverse=True)
+        if _logs_ok(s, logs_by_season[s])
+    ]
 
     aggregates = {}
     if agg is not None:
@@ -2433,22 +2537,17 @@ def _pbp_derived_payload(player_id: str, seasons: list, position):
         "logs_games": len(logs) if logs else 0,
         "logs_season": logs_season,
         "aggregates": aggregates,
-        # The Game Log section's per-game lines for the logs season,
-        # under the same coverage gate as the summary rows above:
-        # the raw counted lines (opponent + pass/rush/rec yards and
-        # TDs), in stored (chronological) order. Empty when the
-        # gate fails, so the section hides rather than showing a
-        # partial log.
-        "games": ([{
-            "opp": g.get("opp") or "",
-            "pass_yds": int(g.get("pass_yds") or 0),
-            "pass_td": int(g.get("pass_td") or 0),
-            "rush_yds": int(g.get("rush_yds") or 0),
-            "rush_td": int(g.get("rush_td") or 0),
-            "rec_yds": int(g.get("rec_yds") or 0),
-            "rec_td": int(g.get("rec_td") or 0),
-            "vs_top10": bool(g.get("vs_top10")),
-        } for g in logs] if logs_ok else []),
+        # The Game Log section's per-game lines, under the same
+        # coverage gate as the summary rows above, in stored
+        # (chronological) order: "games" stays the latest gated
+        # season's lines for existing consumers, and
+        # "games_by_season" carries every gated season, latest
+        # first, for the section's stacked per-season tables.
+        # Empty when no season clears the gate, so the section
+        # hides rather than showing a partial log.
+        "games": (games_by_season[0]["games"] if games_by_season
+                  else []),
+        "games_by_season": games_by_season,
     }
     return block, rows
 
@@ -3321,10 +3420,12 @@ def _archive_detail(player_id):
     Season Lines and the Metric Breakdown join them when the
     historical season-lines backfill persisted his per-season
     lines in rookie_prospect_source_data, built through the live
-    detail path's own builders. Sections whose inputs were never
-    persisted for archive classes (target zones, PBP) stay
-    absent: the modal omits the sections that have no data rather
-    than rendering placeholders for them.
+    detail path's own builders. The Game Log joins them when the
+    historical game-log backfill persisted his per-game lines.
+    Sections whose inputs were never persisted for archive
+    classes (target zones) stay absent: the modal omits the
+    sections that have no data rather than rendering placeholders
+    for them.
     """
     parsed = _parse_archive_player_id(player_id)
     if not parsed:
@@ -3435,6 +3536,24 @@ def _archive_detail(player_id):
             detail.pop("advanced_seasons", None)
             detail.pop("advanced_marks", None)
             log.debug("[rookie_api] archive advanced failed for %s",
+                      player_id, exc_info=True)
+        # Game Log + PBP rows: the historical backfill persisted
+        # per-game lines (and, where the play-by-play composition
+        # reached, per-game targets) for archive players under the
+        # same pipeline player id the season lines use, so the
+        # live payload builder serves them unchanged.  Absent
+        # inputs stay absent - the sections hide, as before.
+        try:
+            _pbp_block, _pbp_rows = _pbp_derived_payload(
+                src_id, seasons, pos)
+            if _pbp_block is not None:
+                detail["pbp_derived"] = _pbp_block
+            if _pbp_rows:
+                detail["derived_metrics"] = (
+                    list(detail.get("derived_metrics") or []) + _pbp_rows)
+        except Exception:
+            detail.pop("pbp_derived", None)
+            log.debug("[rookie_api] archive pbp failed for %s",
                       player_id, exc_info=True)
     return detail
 

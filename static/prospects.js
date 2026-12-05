@@ -1423,44 +1423,178 @@
     host.innerHTML = html;
   }
 
-  // Game Log: the stored per-game lines (play-by-play counted) for
-  // the payload's logs season, in a collapsible section that starts
-  // collapsed: a 12-plus-row table mid-modal must not push the
-  // Target Map and Metric Breakdown a full screen down. The toggle
-  // is the section head itself; expanding flips aria-expanded and
-  // unhides the body. No gated games -> the section stays hidden.
+  // Game Log: the stored per-game lines for EVERY season that
+  // clears the coverage gate, stacked latest-first in the site
+  // game log's season-card pattern (latest season expanded,
+  // earlier seasons behind their own year toggles). Columns
+  // mirror the standard log's per-position groups (Passing /
+  // Rushing / Receiving): a column shows only when at least one
+  // game that season has a value for it, and a cell with no
+  // recorded value renders a dash, never a zero. The section
+  // itself starts collapsed (its head is the disclosure toggle):
+  // a 12-plus-row table mid-modal must not push the Target Map
+  // and Metric Breakdown a full screen down. No gated games ->
+  // the section stays hidden.
   function rkRcRenderGameLog(r, d) {
     var section = document.getElementById('rkRcGameLogSection');
     var host = document.getElementById('rkRcGameLog');
     if (!section || !host) return;
     var pbp = (d && d.pbp_derived) || null;
-    var games = (pbp && pbp.games) || [];
-    if (!games.length) {
+    var seasons = (pbp && pbp.games_by_season) || [];
+    if (!seasons.length && pbp && pbp.games && pbp.games.length) {
+      seasons = [{ season: pbp.logs_season, games: pbp.games }];
+    }
+    if (!seasons.length) {
       section.style.display = 'none';
       host.innerHTML = '';
       return;
     }
     var pos = (r.position || '').toUpperCase();
-    var cols = pos === 'QB'
-      ? [['pass_yds', 'Pass Yds'], ['pass_td', 'Pass TD'], ['rush_yds', 'Rush Yds'], ['rush_td', 'Rush TD']]
-      : pos === 'RB'
-        ? [['rush_yds', 'Rush Yds'], ['rush_td', 'Rush TD'], ['rec_yds', 'Rec Yds'], ['rec_td', 'Rec TD']]
-        : [['rec_yds', 'Rec Yds'], ['rec_td', 'Rec TD'], ['rush_yds', 'Rush Yds'], ['rush_td', 'Rush TD']];
-    var html = '<div class="rk-table-scroll"><table class="rc-table rc-gamelog-table"><thead><tr>' +
-      '<th>Opponent</th>' +
-      cols.map(function(c) { return '<th>' + c[1] + '</th>'; }).join('') +
-      '</tr></thead><tbody>';
-    games.forEach(function(g) {
-      html += '<tr><td>' + rkEsc(g.opp || '') + '</td>' +
-        cols.map(function(c) { return '<td>' + (g[c[0]] != null ? g[c[0]] : 0) + '</td>'; }).join('') +
-        '</tr>';
-    });
-    html += '</tbody></table></div>';
-    host.innerHTML = html;
+    var R1 = function(v) { return (Math.round(v * 10) / 10).toFixed(1); };
+    var R2 = function(v) { return (Math.round(v * 100) / 100).toFixed(2); };
+    function rate(g, nk, dk) {
+      var dn = g[dk];
+      if (dn == null || dn === 0 || g[nk] == null) return null;
+      return g[nk] / dn;
+    }
+    // Column: label, per-game value (null = no recorded value),
+    // formatter, totals kind ('sum', or 'rate' recomputed from
+    // the summed numerator/denominator keys), and a core flag:
+    // a group's core volume column (Att / Car / Tar / Rec) stays
+    // visible even when no game that season has a value for it -
+    // its cells render dashes - while every other column follows
+    // the standard rule and shows only when a game has a value.
+    function col(label, get, fmt, tot, nk, dk, core) {
+      return { label: label, get: get, fmt: fmt, tot: tot, nk: nk, dk: dk, core: !!core };
+    }
+    function totalFor(c, games) {
+      var i, v;
+      if (c.tot === 'rate') {
+        var n = 0, dn = 0, seen = false;
+        for (i = 0; i < games.length; i++) {
+          if (games[i][c.nk] != null && games[i][c.dk] != null) {
+            n += games[i][c.nk]; dn += games[i][c.dk]; seen = true;
+          }
+        }
+        return seen && dn ? n / dn : null;
+      }
+      var s = 0, any = false;
+      for (i = 0; i < games.length; i++) {
+        v = c.get(games[i]);
+        if (v != null) { s += v; any = true; }
+      }
+      return any ? s : null;
+    }
+    function groupsFor(games) {
+      function anyVal(get) {
+        return games.some(function(g) { return get(g) != null; });
+      }
+      function anyStat(keys) {
+        return games.some(function(g) {
+          return keys.some(function(k) { return !!g[k]; });
+        });
+      }
+      function vis(cols) {
+        return cols.filter(function(c) { return c.core || anyVal(c.get); });
+      }
+      var pass = [
+        col('Att', function(g) { return g.pass_att; }, String, 'sum', null, null, true),
+        col('Cmp', function(g) { return g.pass_cmp; }, String, 'sum'),
+        col('Yd', function(g) { return g.pass_yds; }, String, 'sum'),
+        col('Y/A', function(g) { return rate(g, 'pass_yds', 'pass_att'); },
+            R1, 'rate', 'pass_yds', 'pass_att'),
+        col('TD', function(g) { return g.pass_td; }, String, 'sum'),
+        col('INT', function(g) { return g.pass_int; }, String, 'sum')
+      ];
+      var rush = [
+        col('Car', function(g) { return g.rush_att; }, String, 'sum', null, null, true),
+        col('Yd', function(g) { return g.rush_yds; }, String, 'sum'),
+        col('Yd/A', function(g) { return rate(g, 'rush_yds', 'rush_att'); },
+            R2, 'rate', 'rush_yds', 'rush_att'),
+        col('TD', function(g) { return g.rush_td; }, String, 'sum')
+      ];
+      var rec = [
+        col('Tar', function(g) { return g.targets; }, String, 'sum', null, null, true),
+        col('Rec', function(g) { return g.receptions; }, String, 'sum', null, null, true),
+        col('Yd', function(g) { return g.rec_yds; }, String, 'sum'),
+        col('TD', function(g) { return g.rec_td; }, String, 'sum'),
+        col('YPT', function(g) { return rate(g, 'rec_yds', 'targets'); },
+            R2, 'rate', 'rec_yds', 'targets')
+      ];
+      var groups = [];
+      var pc = vis(pass);
+      if ((pos === 'QB' || anyStat(['pass_att', 'pass_yds', 'pass_td', 'pass_int'])) && pc.length)
+        groups.push({ label: 'Passing', cols: pc });
+      var rc = vis(rush);
+      if ((pos === 'RB' || anyStat(['rush_att', 'rush_yds', 'rush_td'])) && rc.length)
+        groups.push({ label: 'Rushing', cols: rc });
+      var vc = vis(rec);
+      if ((pos === 'RB' || pos === 'WR' || pos === 'TE' ||
+           anyStat(['targets', 'receptions', 'rec_yds', 'rec_td'])) && vc.length)
+        groups.push({ label: 'Receiving', cols: vc });
+      return groups;
+    }
+    function seasonHTML(sg, expanded) {
+      var games = sg.games || [];
+      var groups = groupsFor(games);
+      var allCols = [];
+      groups.forEach(function(gr) {
+        gr.cols.forEach(function(c) { allCols.push(c); });
+      });
+      var html = '<div class="rc-gamelog-year">' +
+        '<button type="button" class="rc-gamelog-year-head" data-rk-gamelog-year aria-expanded="' +
+          (expanded ? 'true' : 'false') + '">' +
+          '<span class="rc-gamelog-year-title">' + sg.season + ' Season</span>' +
+          '<span class="rc-gamelog-year-meta">' + games.length +
+            (games.length === 1 ? ' game' : ' games') + '</span>' +
+          '<span class="rc-gamelog-chev" aria-hidden="true">&rsaquo;</span>' +
+        '</button>' +
+        '<div class="rc-gamelog-year-body"' + (expanded ? '' : ' hidden') + '>' +
+        '<div class="rk-table-scroll"><table class="rc-table rc-gamelog-table">' +
+        '<thead><tr class="grp"><th></th>' +
+        groups.map(function(gr) {
+          return '<th colspan="' + gr.cols.length + '">' + gr.label + '</th>';
+        }).join('') +
+        '</tr><tr class="cols"><th>Opponent</th>' +
+        allCols.map(function(c) { return '<th>' + c.label + '</th>'; }).join('') +
+        '</tr></thead><tbody>';
+      games.forEach(function(g) {
+        html += '<tr><td>' + rkEsc(g.opp || '') + '</td>' +
+          allCols.map(function(c) {
+            var v = c.get(g);
+            return '<td>' + (v == null ? '-' : c.fmt(v)) + '</td>';
+          }).join('') + '</tr>';
+      });
+      html += '</tbody><tfoot><tr><td>Total</td>' +
+        allCols.map(function(c) {
+          var t = totalFor(c, games);
+          return '<td>' + (t == null ? '-' : c.fmt(t)) + '</td>';
+        }).join('') + '</tr></tfoot></table></div></div></div>';
+      return html;
+    }
+    host.innerHTML = seasons.map(function(sg, i) {
+      return seasonHTML(sg, i === 0);
+    }).join('');
+    var heads = host.querySelectorAll('[data-rk-gamelog-year]');
+    for (var hi = 0; hi < heads.length; hi++) {
+      heads[hi].addEventListener('click', function() {
+        var body = this.parentNode.querySelector('.rc-gamelog-year-body');
+        var open = this.getAttribute('aria-expanded') === 'true';
+        this.setAttribute('aria-expanded', open ? 'false' : 'true');
+        if (body) body.hidden = open;
+      });
+    }
     var meta = document.getElementById('rkRcGameLogMeta');
     if (meta) {
-      meta.textContent = (pbp.logs_season ? pbp.logs_season + ' season · ' : '') +
-        games.length + (games.length === 1 ? ' game' : ' games');
+      var total = 0;
+      seasons.forEach(function(sg) { total += (sg.games || []).length; });
+      if (seasons.length > 1) {
+        meta.textContent = seasons[seasons.length - 1].season + '-' +
+          seasons[0].season + ' · ' + total + ' games';
+      } else {
+        meta.textContent = (seasons[0].season ? seasons[0].season + ' season · ' : '') +
+          total + (total === 1 ? ' game' : ' games');
+      }
     }
     section.style.display = '';
   }
@@ -1503,7 +1637,11 @@
       if (fm) frac = fm[1] + ' of ' + fm[2];
     }
     return '<div class="rc-metric-row' + (pct == null ? ' rc-row-nopct' : '') + '">' +
-      '<span class="rc-m-name">' + rkEsc(a.label) + '</span>' +
+      '<span class="rc-m-name">' + rkEsc(a.label) +
+        (a.season != null && a.season !== ''
+          ? '<span class="rc-m-season">' + rkEsc(String(a.season)) + '</span>'
+          : '') +
+      '</span>' +
       '<span class="rc-m-val">' + rkEsc(a.raw) +
         (frac ? '<span class="rc-m-frac"> &middot; ' + frac + '</span>' : '') +
       '</span>' +

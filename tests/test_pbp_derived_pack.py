@@ -308,7 +308,116 @@ class TestWritePlayerGameLogs:
         assert games[1]["rec_yds"] == 99
 
 
+    def test_rederived_line_preserves_merged_targets(self, monkeypatch):
+        import dashboard_services.db as db
+
+        prefix = ing._player_id_prefix(2027)
+        pid = prefix + "jeremiah_smith"
+        existing = [{"g": 1, "opp": "Akron", "rec_yds": 50, "targets": 7},
+                    {"g": 2, "opp": "Maryland", "rec_yds": 60}]
+        conn = _FakeConn({pid}, log_rows=[
+            {"player_id": pid, "season": 2026, "games": existing}])
+        monkeypatch.setattr(db, "get_conn", lambda *a, **k: conn)
+
+        ing._write_player_game_logs(2027, 2026, {
+            "jeremiah smith": [{"g": 1, "opp": "Akron", "rec_yds": 55,
+                                "receptions": 5}]})
+        inserts = [p for s, p in conn.statements
+                   if "INSERT INTO rookie_prospect_pbp_game_logs" in s]
+        games = json.loads(inserts[0][2])
+        # The box fields were replaced by the re-derived line; the
+        # play-by-play-owned target count survived the replacement.
+        assert games[0]["rec_yds"] == 55 and games[0]["receptions"] == 5
+        assert games[0]["targets"] == 7
+
+
+class TestPersistGameLogTargets:
+    def test_targets_land_on_stored_lines_by_game_id(self, monkeypatch):
+        import dashboard_services.db as db
+
+        prefix = ing._player_id_prefix(2027)
+        pid = prefix + "jeremiah_smith"
+        existing = [{"g": 1, "opp": "Akron", "rec_yds": 50},
+                    {"g": 2, "opp": "Maryland", "rec_yds": 60}]
+        conn = _FakeConn({pid}, log_rows=[
+            {"player_id": pid, "season": 2026, "games": existing}])
+        monkeypatch.setattr(db, "get_conn", lambda *a, **k: conn)
+
+        n = ing._persist_game_log_targets(
+            2027, {2026: {"jeremiah smith": {2: 9, 99: 4}}})
+        assert n == 1
+        inserts = [p for s, p in conn.statements
+                   if "INSERT INTO rookie_prospect_pbp_game_logs" in s]
+        games = json.loads(inserts[-1][2])
+        by_g = {g["g"]: g for g in games}
+        assert by_g[2]["targets"] == 9
+        # Game 99 has no stored line: the count has nowhere honest
+        # to land and is dropped, never turned into a phantom line.
+        assert 99 not in by_g
+        assert "targets" not in by_g[1]
+
+    def test_apostrophe_roster_name_resolves_to_stored_lines(
+            self, monkeypatch):
+        import dashboard_services.db as db
+
+        # Stored logs key off the _slug() id (apostrophe stripped
+        # into a word boundary: JA_MARR_CHASE -> "ja marr chase"),
+        # while the composition keys the roster spelling
+        # ("ja'marr chase").  The merge must resolve through the
+        # writer's resolver, not the raw key alone.
+        prefix = ing._player_id_prefix(2021)
+        pid = prefix + "JA_MARR_CHASE"
+        existing = [{"g": 401110725, "opp": "Georgia Southern",
+                     "rec_yds": 21}]
+        conn = _FakeConn({pid}, log_rows=[
+            {"player_id": pid, "season": 2019, "games": existing}])
+        monkeypatch.setattr(db, "get_conn", lambda *a, **k: conn)
+
+        n = ing._persist_game_log_targets(
+            2021, {2019: {"ja'marr chase": {401110725: 3}}})
+        assert n == 1
+        inserts = [p for s, p in conn.statements
+                   if "INSERT INTO rookie_prospect_pbp_game_logs" in s]
+        games = json.loads(inserts[-1][2])
+        assert games[0]["targets"] == 3
+
+
 class TestBoxGameLines:
+    def test_volume_types_extracted(self):
+        game = {
+            "id": 43,
+            "teams": [
+                {"team": "Ohio State", "categories": [
+                    {"name": "passing", "types": [
+                        {"name": "C/ATT", "athletes": [
+                            {"name": "Julian Sayin", "stat": "12/20"}]},
+                        {"name": "YDS", "athletes": [
+                            {"name": "Julian Sayin", "stat": "210"}]},
+                        {"name": "INT", "athletes": [
+                            {"name": "Julian Sayin", "stat": "1"}]}]},
+                    {"name": "rushing", "types": [
+                        {"name": "CAR", "athletes": [
+                            {"name": "Bo Jackson", "stat": "14"}]},
+                        {"name": "YDS", "athletes": [
+                            {"name": "Bo Jackson", "stat": "88"}]}]},
+                    {"name": "receiving", "types": [
+                        {"name": "REC", "athletes": [
+                            {"name": "Jeremiah Smith", "stat": "6"}]},
+                        {"name": "YDS", "athletes": [
+                            {"name": "Jeremiah Smith", "stat": "120"}]}]},
+                ]},
+                {"team": "Maryland", "categories": []},
+            ],
+        }
+        entries = ing._box_game_lines(game)
+        sayin = entries["Ohio State"]["julian sayin"]
+        assert sayin["pass_cmp"] == 12 and sayin["pass_att"] == 20
+        assert sayin["pass_int"] == 1 and sayin["pass_yds"] == 210
+        bo = entries["Ohio State"]["bo jackson"]
+        assert bo["rush_att"] == 14 and bo["rush_yds"] == 88
+        smith = entries["Ohio State"]["jeremiah smith"]
+        assert smith["receptions"] == 6 and smith["rec_yds"] == 120
+
     def test_lines_extracted_per_team(self):
         game = {
             "id": 42,
@@ -432,7 +541,7 @@ class TestFetchComposition:
     new without double-counting the already-tracked week."""
 
     def _run_fetch(self, monkeypatch, plays_payload, box_by_week,
-                   tracked, stored_pbp, sink):
+                   tracked, stored_pbp, sink, gt_sink=None):
         import datetime
 
         roster = [
@@ -466,7 +575,8 @@ class TestFetchComposition:
         monkeypatch.setattr(ing, "_mark_weeks_fetched",
                             lambda *a, **k: None)
         return ing.fetch_cfbd_targets_from_plays(
-            2027, {2026: ["Ohio State"]}, pbp_sink=sink)
+            2027, {2026: ["Ohio State"]}, pbp_sink=sink,
+            game_targets_sink=gt_sink)
 
     def test_composition_and_no_double_count(self, monkeypatch):
         game_a = [dict(p, week=6) for p in _game_plays()]
@@ -517,6 +627,28 @@ class TestFetchComposition:
         assert bo2["games_covered"] == 2
         assert bo2["car_rz"] == 6 and bo2["team_car_rz"] == 6
         assert bo2["car_inside5"] == 3
+
+
+    def test_game_targets_sink_gets_validated_per_game_counts(
+            self, monkeypatch):
+        game_a = [dict(p, week=6) for p in _game_plays()]
+        box_a = _box_payload(9001, {"Jeremiah Smith": 4}, 6)
+        gt_collected = {}
+
+        def _gt_sink(season, team, per_game_by_name):
+            season_map = gt_collected.setdefault(int(season), {})
+            for name, per_game in per_game_by_name.items():
+                season_map.setdefault(name, {}).update(per_game)
+
+        self._run_fetch(monkeypatch, game_a, {6: box_a}, {}, {},
+                        lambda s, t, rows: None, gt_sink=_gt_sink)
+        # The same validated game reaches the sink keyed by its game
+        # id, carrying the post-validation target count the season
+        # totals fold (5 for Smith: 4 detailed-parse targets plus
+        # the scoring-summary completion _validate_game filled in -
+        # the pbp aggregate's plays_targets=4 counts the detailed
+        # parse only, by its own documented convention).
+        assert gt_collected[2026]["jeremiah smith"] == {9001: 5}
 
 
 class TestAdoptCompositionGuard:

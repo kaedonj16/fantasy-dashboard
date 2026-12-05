@@ -141,8 +141,16 @@ def main() -> int:
                 key = (name, int(season))
                 collected[key] = _merge_row(collected.get(key), row)
 
+        game_targets = {}  # season -> name -> {game_id: targets}
+
+        def _collect_game_targets(season, team, per_game_by_name):
+            season_map = game_targets.setdefault(int(season), {})
+            for name, per_game in (per_game_by_name or {}).items():
+                season_map.setdefault(name, {}).update(per_game)
+
         ingestion.fetch_cfbd_targets_from_plays(
-            draft_year, scope, adopt_stored=False, pbp_sink=_collect)
+            draft_year, scope, adopt_stored=False, pbp_sink=_collect,
+            game_targets_sink=_collect_game_targets)
 
         prospects = ingestion._class_prospect_name_keys(draft_year)
         gained = {k: v for k, v in collected.items() if k[0] in prospects}
@@ -213,9 +221,13 @@ def main() -> int:
             for season, by_name in sorted(log_by_season.items()):
                 log_written += ingestion._write_player_game_logs(
                     draft_year, season, by_name)
+            tgt_patched = ingestion._persist_game_log_targets(
+                draft_year, game_targets)
             print(f"[pbp-cache] class {draft_year}: wrote {written} "
                   f"aggregate rows, skipped {skipped} already covered by "
-                  f"more games; wrote {log_written} game-log rows")
+                  f"more games; wrote {log_written} game-log rows; "
+                  f"merged per-game targets into {tgt_patched} "
+                  f"player-seasons")
 
     print(f"[pbp-cache] TOTAL: {grand_plays} prospect player-seasons gain "
           f"aggregates, {grand_logs} gain game logs, from cache alone"
