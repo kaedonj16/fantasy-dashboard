@@ -52,7 +52,8 @@ def test_signin_select_wraps_fill_their_row():
 
 
 def test_draft_room_pick_trade_wrap_keeps_flex_layout():
-    page = _read("dashboard_services", "pages", "draft_room_page.py")
+    page = _read("dashboard_services", "pages", "draft_room_page.py") \
+        + _read("static", "draft_room.css")
     assert ".dr-pt-picker .csd-wrap { flex: 1 1 auto; min-width: 0; }" in page
 
 

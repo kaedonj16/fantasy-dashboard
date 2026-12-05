@@ -1,11 +1,19 @@
 """Draft Room UI/source guards for ESPN live companion sync."""
 from pathlib import Path
 
-from dashboard_services.pages.draft_room_page import build_draft_room_body
+from dashboard_services.pages.draft_room_page import build_draft_room_body as _build_room_body
 
 REPO = Path(__file__).resolve().parents[1]
 ROOM_JS = (REPO / "static" / "draft_room.js").read_text(encoding="utf-8")
 PAGE = (REPO / "dashboard_services" / "pages" / "draft_room_page.py").read_text(encoding="utf-8")
+# The .dr-* rules ship in the versioned static/draft_room.css since Batch 2;
+# body-reading assertions below read body + stylesheet together.
+_ROOM_CSS = (REPO / "static" / "draft_room.css").read_text(encoding="utf-8")
+PAGE += _ROOM_CSS
+
+
+def build_draft_room_body(*args, **kwargs):
+    return _build_room_body(*args, **kwargs) + _ROOM_CSS
 
 
 def test_espn_sync_indicator_and_fallback_markup():

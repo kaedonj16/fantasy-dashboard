@@ -347,7 +347,10 @@ def test_cheat_sheet_proj_pick_uses_custom_select_dropdown():
 def test_in_draft_cheat_sheet_is_a_full_screen_mobile_dialog():
     from dashboard_services.pages.draft_room_page import build_draft_room_body
 
-    body = build_draft_room_body(None, None, None)
+    # .dr-cheat-* rules ship in the versioned static/draft_room.css (Batch 2).
+    body = build_draft_room_body(None, None, None) + (
+        Path(__file__).parents[1] / "static" / "draft_room.css"
+    ).read_text()
     script = (Path(__file__).parents[1] / "static" / "draft_room.js").read_text()
 
     assert 'role="dialog" aria-modal="true" aria-labelledby="drCheatTitle"' in body

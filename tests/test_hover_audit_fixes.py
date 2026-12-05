@@ -176,7 +176,8 @@ def test_board_tip_has_a_tap_path_and_measures_itself():
 
 
 def test_cap_pill_remove_cue_shows_on_touch():
-    src = _read("dashboard_services/pages/draft_room_page.py")
+    src = _read("dashboard_services/pages/draft_room_page.py") \
+        + _read("static/draft_room.css")
     assert "@media (pointer: coarse) { .dr-cap-pill-x" in src
 
 

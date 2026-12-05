@@ -1,12 +1,19 @@
 """Rendering guards for Draft Room scoring controls."""
 
-from dashboard_services.pages.draft_room_page import build_draft_room_body
+from dashboard_services.pages.draft_room_page import build_draft_room_body as _build_room_body
 import json
 import re
 from pathlib import Path
 
 
 REPO = Path(__file__).resolve().parents[1]
+# The .dr-* rules ship in the versioned static/draft_room.css since Batch 2;
+# body-reading assertions below read body + stylesheet together.
+_ROOM_CSS = (REPO / "static" / "draft_room.css").read_text(encoding="utf-8")
+
+
+def build_draft_room_body(*args, **kwargs):
+    return _build_room_body(*args, **kwargs) + _ROOM_CSS
 
 
 def test_draft_room_offers_four_and_six_point_passing_touchdowns():

@@ -29,8 +29,9 @@ serve the boot-built ``static/sw.built.js``). So:
   verifies the mechanism end to end: the template carries exactly one
   ``CACHE_NAME`` definition, the built (served) worker carries the
   derived name, and the install/activate handlers key off that name
-  (activate deletes every cache that is not the current one, so a
-  rolled name really does purge old caches).
+  (activate deletes every cache except the current asset cache and
+  the stable PAGE_CACHE_NAME page bucket, so a rolled name really
+  does purge old asset caches while page HTML survives the roll).
 * The ``SW_CACHE_NAME`` env override, when set, is the expected name
   instead; the derivation defers to it exactly like production does.
 
@@ -105,8 +106,9 @@ def assert_sw_cache_current(sw_text: str | None = None) -> str:
     * the built worker a browser would be served carries the derived
       name, ``EXPECTED_SW_CACHE_NAME``;
     * the install handler opens CACHE_NAME and the activate handler
-      deletes every cache that is not CACHE_NAME, so the derived name
-      is the one that actually purges old caches at runtime.
+      deletes every cache except CACHE_NAME and the stable page
+      bucket (PAGE_CACHE_NAME), so the derived name is the one that
+      actually purges old asset caches at runtime.
     Returns the derived cache name.
     """
     template = (ROOT / "static" / "sw.js").read_text(encoding="utf-8")

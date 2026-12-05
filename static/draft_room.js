@@ -342,9 +342,9 @@ if (typeof window !== 'undefined') {
       return window.brTeamBadge(team, 'xs');
     }
     if (isDef) {
-      return '<img class="'+cls+'" src="'+playerImgUrl(p)+'" alt="" data-team="'+esc(String(team))+'" onerror="_defImgErr(this)">';
+      return '<img class="'+cls+'" src="'+playerImgUrl(p)+'" alt="" loading="lazy" decoding="async" data-team="'+esc(String(team))+'" onerror="_defImgErr(this)">';
     }
-    return '<img class="'+cls+'" src="'+playerImgUrl(p)+'" alt="" onerror="this.style.visibility=\'hidden\'">';
+    return '<img class="'+cls+'" src="'+playerImgUrl(p)+'" alt="" loading="lazy" decoding="async" onerror="this.style.visibility=\'hidden\'">';
   };
   // Phase 3 (draft-room visual redesign): mock-style headshot -- an initials
   // circle with a position-color ring (--ring) and team tint (t-XXX), with the

@@ -687,7 +687,7 @@
                   c.school].filter(Boolean).join(' · ');
       var hs = c.headshot || c.headshot_url || '';
       var av = '<span class="rc-comp-av"><i>' + rkEsc(rkInitials(c.name)) + '</i>' +
-        (hs ? '<img src="' + rkEsc(hs) + '" alt="" onerror="this.remove()">' : '') + '</span>';
+        (hs ? '<img src="' + rkEsc(hs) + '" alt="" loading="lazy" decoding="async" width="42" height="42" onerror="this.remove()">' : '') + '</span>';
       var sim = c.similarity ? '<span class="rc-comp-sim"><b>' + c.similarity + '%</b> match</span>' : '';
       var why = (c.closest || []).map(function(p) {
         return p.label + ' ' + p.prospect + ' · ' + p.comp;
@@ -819,7 +819,7 @@
     var hs = r.espnHeadshot || r.headshot_url || d.espnHeadshot || d.headshot_url || '';
     return '<span class="rc-comp-av rc-cmp-av"><i>' +
       rkEsc(rkRcInitials(r.name || '')) + '</i>' +
-      (hs ? '<img src="' + rkEsc(hs) + '" alt="" onerror="this.remove()">' : '') + '</span>';
+      (hs ? '<img src="' + rkEsc(hs) + '" alt="" loading="lazy" decoding="async" width="64" height="64" onerror="this.remove()">' : '') + '</span>';
   }
 
   function rkCmpFaceSide(side) {

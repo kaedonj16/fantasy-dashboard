@@ -133,10 +133,14 @@ def test_template_fallback_name_is_a_legacy_manual_version():
 
 def test_activate_purges_every_non_current_cache():
     # Migration guarantee for installs on a legacy br-fantasy-vNNN
-    # cache: activate deletes by inequality, not by a name list.
+    # cache: activate deletes by inequality, not by a name list. The
+    # two live buckets survive: the current asset cache and the stable
+    # page bucket (PAGE_CACHE_NAME), which is not asset-derived so page
+    # HTML is no longer wiped by every asset roll.
     template = (STATIC / "sw.js").read_text(encoding="utf-8")
-    assert "keys.filter(k => k !== CACHE_NAME)" in template
+    assert "keys.filter(k => k !== CACHE_NAME && k !== PAGE_CACHE_NAME)" in template
     assert "caches.open(CACHE_NAME)" in template
+    assert "caches.open(PAGE_CACHE_NAME)" in template
 
 
 def test_sw_route_serves_the_derived_name():

@@ -144,7 +144,8 @@ def test_audit_advanced_metrics_main_table_sticky():
 
 
 def test_audit_draft_room_deep_dive_tables_sticky():
-    src = _read("dashboard_services/pages/draft_room_page.py")
+    src = _read("dashboard_services/pages/draft_room_page.py") \
+        + _read("static/draft_room.css")
     for sel in (
         '#drDdLedger thead th[data-k="name"]',
         ".dd-ledger.dd-league tbody td.dd-plname",
