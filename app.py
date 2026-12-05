@@ -14269,7 +14269,7 @@ def _next_steps_lineup_actions(ctx: dict, viewer_roster_id) -> list:
 
         _locked_starter_pids = _locked_pids(starters)
 
-        # Projection-based swaps: the highest-impact lineup actions.
+        # Start-score swaps: the highest-impact lineup actions.
         try:
             proj_map = {
                 str(k): v
@@ -14295,13 +14295,51 @@ def _next_steps_lineup_actions(ctx: dict, viewer_roster_id) -> list:
                 pid: str((full_players.get(pid) or {}).get("injury_status") or "")
                 for pid in eligible
             }
+            # Rank the swap solver on the league's blended start score,
+            # the same number Start/Sit, Autopilot and Lineup Lab use,
+            # not raw projections. The projection-only solver contradicted
+            # the boards (Week 13: it said start Judkins, proj 11.5 /
+            # score 10.94, over Gordon, proj 9.7 / score 11.35). The
+            # pool's by_pid values ARE that score under this league's own
+            # scoring settings; players the pool does not score (K/DEF,
+            # a missing bundle) keep their projection in the map, and a
+            # pool failure leaves the whole map projection-based
+            # (fail-open, exactly as before this change).
+            value_map = dict(proj_map)
+            score_by_pid = {}
+            try:
+                _pool = start_score_pool_scores(
+                    season, current_week,
+                    ctx.get("raw_scoring_settings")
+                    or ctx.get("scoring_settings"),
+                ) or {}
+                if _pool.get("kind") == "score":
+                    for _pid, _val in (_pool.get("by_pid") or {}).items():
+                        try:
+                            score_by_pid[str(_pid)] = float(_val)
+                        except (TypeError, ValueError):
+                            continue
+            except Exception:
+                score_by_pid = {}
+            if score_by_pid:
+                for _pid in eligible:
+                    if _pid in score_by_pid:
+                        value_map[_pid] = score_by_pid[_pid]
+            _score_driven = bool(score_by_pid)
+            # On the score scale the solver's 2.0-point bar is wrong:
+            # start scores compress projection gaps (that Gordon/Judkins
+            # projection gap was 1.8; the score gap was 0.4). A score
+            # edge under 0.5 is a coin flip, not a nudge, so the score
+            # path floors at 0.5 and never drops to the sub-threshold
+            # quiet pass below.
             swaps = projection_upgrades(
-                starters, eligible, proj_map, pos_map, roster_positions or [],
+                starters, eligible, value_map, pos_map, roster_positions or [],
+                min_gain=0.5 if _score_driven else 2.0,
                 injury_status=injury_status,
                 locked_pids=_locked_pids(eligible),
             )
             _sub_threshold = False
-            if not swaps:
+            if not swaps and not _score_driven:
                 # Sub-threshold pass (iteration 2, item 4): the 2.0
                 # nudge bar hides real but small upgrades: the Weekly
                 # Hub's Optimal surfaced a +0.6 D/ST swap the same week
@@ -14350,9 +14388,21 @@ def _next_steps_lineup_actions(ctx: dict, viewer_roster_id) -> list:
                 _gain = float(s.get("gain") or (_in_proj - _out_proj))
                 # Matchup context if available.
                 _in_team = str((players_map.get(s["in"]) or {}).get("team") or "").upper()
-                _why = (
-                    f"{_in_name} projects {_in_proj:.1f} vs {_out_name}'s {_out_proj:.1f}."
-                )
+                # Copy must match the math that made the call: when both
+                # sides carry a pool start score the decision was
+                # score-driven, so quote the scores, never a projected-
+                # points gain the projections themselves don't support.
+                if str(s["in"]) in score_by_pid and str(s["out"]) in score_by_pid:
+                    _why = (
+                        f"{_in_name}'s start score is {score_by_pid[str(s['in'])]:.1f} vs "
+                        f"{_out_name}'s {score_by_pid[str(s['out'])]:.1f}."
+                    )
+                    _impact = f"+{_gain:.1f} start score"
+                else:
+                    _why = (
+                        f"{_in_name} projects {_in_proj:.1f} vs {_out_name}'s {_out_proj:.1f}."
+                    )
+                    _impact = f"+{_gain:.1f} projected points"
                 _priority = "high" if _gain >= 3.0 else "med"
                 _score = 100 + _gain if _gain >= 3.0 else 60 + _gain
                 actions.append({
@@ -14361,7 +14411,7 @@ def _next_steps_lineup_actions(ctx: dict, viewer_roster_id) -> list:
                     "kind": "lineup",
                     "action": f"Start {_in_name} over {_out_name}",
                     "why": _why,
-                    "impact": f"+{_gain:.1f} projected points",
+                    "impact": _impact,
                     "cta_label": "Fix lineup",
                     "cta_url": fix_url,
                     "score": _score,

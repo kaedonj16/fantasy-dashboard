@@ -185,15 +185,26 @@ def test_live_matchup_rebuilds_hold_to_aggregate_cap(fresh_agg, monkeypatch):
         for key in dropped:
             pages._schedule_live_matchup_rebuild(
                 key, "sleeper", key[1], 2026, 9, {})
+        # These waits get the same 60s budget as _wait_admit above, not
+        # _wait_for's 20s default: the condition itself is deterministic
+        # (each dropped thread does a non-blocking acquire and discards
+        # its mark in a finally, and no dropped build can admit instead
+        # -- the parked admitted builds hold every aggregate slot for
+        # the whole phase), so the only variable is thread-scheduling
+        # latency, which PR #3133's failing Integration twin proved can
+        # starve a full 20s in the shard (the 2026-12-05 PR #3432 run
+        # failed here the same way, at the shard's slowest point).
         assert _wait_for(
-            lambda: _rebuilding_snapshot() & set(keys) == set(admitted))
+            lambda: _rebuilding_snapshot() & set(keys) == set(admitted),
+            timeout=60.0)
         assert tracker.calls == AGG
 
         tracker.gate.set()
-        assert _wait_for(lambda: tracker.cur == 0)
+        assert _wait_for(lambda: tracker.cur == 0, timeout=60.0)
         # Every dropped rebuild cleared its mark, so nothing is stuck.
         assert _wait_for(
-            lambda: not (_rebuilding_snapshot() & set(keys)))
+            lambda: not (_rebuilding_snapshot() & set(keys)),
+            timeout=60.0)
 
         # A dropped key re-kicks and actually rebuilds once slots free
         # (same re-kick wait as the admissions: a lone kick can still

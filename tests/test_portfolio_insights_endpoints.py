@@ -353,18 +353,32 @@ def test_insights_second_call_within_ttl_is_cached(monkeypatch):
     # Light resolver (2026-10-28): the landed compute reads each
     # league's rosters from the provider layer exactly once and never
     # touches a league context at all.
+    # Counters are scoped to THIS test's league ids. Both wrapped
+    # functions are module globals, so any background work still alive
+    # from an earlier test in the shard (a summary-refresh retry timer
+    # walking its own leagues' contexts, a page build's league summary)
+    # resolves the same attributes while this test runs and would land
+    # in an unscoped count -- the 2026-12-05 full-shard failure on
+    # PR #3432 counted one foreign ctx call (rosters untouched, exactly
+    # the summary-refresh signature) against this test. Foreign traffic
+    # for other leagues is not this test's caching behavior to assert
+    # on (the test_portfolio_heavy_gate scoping principle); a ctx or
+    # rosters call for L1/L2 still counts and still fails the asserts
+    # below, so the landed-compute and TTL assertions keep their meaning.
     calls = {"ctx": 0, "rosters": 0}
     orig_ctx = bp_mod.get_league_ctx_from_cache
 
     def _counting_ctx(plat, lid, season, allow_build=False):
-        calls["ctx"] += 1
+        if str(lid) in ctxs:
+            calls["ctx"] += 1
         return orig_ctx(plat, lid, season, allow_build=allow_build)
 
     monkeypatch.setattr(bp_mod, "get_league_ctx_from_cache", _counting_ctx)
     orig_rosters = platform_api.get_rosters
 
     def _counting_rosters(plat, lid, season):
-        calls["rosters"] += 1
+        if str(lid) in ctxs:
+            calls["rosters"] += 1
         return orig_rosters(plat, lid, season)
 
     monkeypatch.setattr(platform_api, "get_rosters", _counting_rosters)
