@@ -397,6 +397,33 @@ def year_is_complete(stored_count: int, expected_count: int) -> bool:
 
 # ── DB side ─────────────────────────────────────────────────────────
 
+def _load_comp_pool(draft_year: int):
+    """The historical comparables pool for the notes' comp line:
+    the same table and columns the modal's comparables rail
+    reads, bounded to classes before the year being built.
+    Fail-soft: any failure returns None and the notes carry no
+    comparables line."""
+    try:
+        from dashboard_services.db import get_conn
+        with get_conn() as conn:
+            rows = conn.execute(
+                """
+                SELECT player_id, name, position, draft_class_year,
+                       school, prospect_score,
+                       production_score, efficiency_score,
+                       breakout_profile_score, competition_score,
+                       athleticism_score, age_score,
+                       draft_capital_score
+                FROM historical_prospect_grades
+                WHERE draft_class_year < %s
+                """,
+                (int(draft_year),),
+            ).fetchall()
+        return [dict(r) for r in rows]
+    except Exception:
+        return None
+
+
 def _stored_count(draft_year: int) -> int:
     from dashboard_services.db import get_conn
     with get_conn() as conn:
@@ -700,6 +727,17 @@ def _run_year(draft_year: int, force: bool = False,
     print(f"[refpop] {draft_year}: realized capital: {m['matched']} "
           f"drafted, {m['below_board']} below board, {m['blended']} "
           f"blended (enabled={m['enabled']})")
+    # Notes v5 scout facts + scouting context: appended after
+    # the realized blend, exactly as the live pipeline appends
+    # them after its market layers, so regenerated archive notes
+    # carry the same facts, pool ranks and comparables. Text
+    # only; no grade field changes.
+    from data_building.rookie_pipeline.prospect_model import (
+        append_scout_facts, append_scouting_context,
+    )
+    append_scout_facts(scores)
+    append_scouting_context(
+        scores, prospects, comp_pool=_load_comp_pool(draft_year))
     rows = build_reference_rows(draft_year, draft_class, prospects,
                                 scores, MODEL_VERSION)
     written = _upsert_rows(rows)
@@ -772,6 +810,11 @@ def run_dry_run() -> List[Dict[str, Any]]:
     )
     apply_realized_market(scores, fixtures,
                           _realized_pick_map(draft_class))
+    from data_building.rookie_pipeline.prospect_model import (
+        append_scout_facts, append_scouting_context,
+    )
+    append_scout_facts(scores)
+    append_scouting_context(scores, fixtures, comp_pool=None)
     rows = build_reference_rows(2027, draft_class, fixtures, scores,
                                 MODEL_VERSION)
     for r in rows:

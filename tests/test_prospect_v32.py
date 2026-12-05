@@ -682,11 +682,12 @@ class TestReasonsWithNoDurabilityData:
 
     def test_build_reasons_low_durability_still_flags(self):
         # Control: a real low durability score still emits the bullet
-        # (v4 wording: the flag opens with its plain claim).
+        # (v5 wording: availability framed as rate-stat risk).
         p = self._no_gp_prospect()
         reasons = pm._build_reasons(
             p, "WR", p["seasons"],
             80.0, 75.0, 80.0, 50.0, 50.0, None, 80.0,
             None, 30.0,
         )
-        assert "Has missed significant time" in reasons
+        assert ("He missed time across his college career, and "
+                "his per-game rates come from partial seasons") in reasons

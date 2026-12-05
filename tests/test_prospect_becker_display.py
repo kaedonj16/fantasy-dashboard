@@ -129,12 +129,12 @@ class TestReasonsGuard:
             95.33, 15.8, 94.55, 88.89, 88.98, None, 94.55, None, 94.44)
         assert "Limited target volume" not in out
         assert "targets/game" not in out
-        # v4 voice on his real (non-target) evidence: the combined
-        # volume + efficiency claim and the dominator trajectory.
-        assert ("Volume and explosiveness at the same time: "
+        # v5 voice on his real (non-target) evidence: the combined
+        # volume + efficiency claim and the share trajectory.
+        assert ("He paired volume with efficiency: "
                 "102 receiving yards a game on 18.9 yards per catch, "
                 "with 10 touchdowns in 11 games") in out
-        assert "dominator up from 15% to 42%" in out
+        assert "His share of the offense grew from 15% to 42%" in out
 
     def test_builder_still_flags_real_limited_volume(self):
         from data_building.rookie_pipeline.prospect_model import _build_reasons
@@ -142,7 +142,7 @@ class TestReasonsGuard:
         out = _build_reasons(
             {"age": 21.3}, "WR", seasons,
             95.33, 15.8, 94.55, 88.89, 88.98, None, 94.55, None, 94.44)
-        assert "Only 10.0 targets a game" in out
+        assert "His role was limited: 10.0 targets a game" in out
 
 
 class TestRenderers:

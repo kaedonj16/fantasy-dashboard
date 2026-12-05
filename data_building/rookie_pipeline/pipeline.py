@@ -195,6 +195,36 @@ def _adapt_v4_scores(
     return scores
 
 
+def _load_comp_pool(draft_year: Optional[int]):
+    """The historical comparables pool for the notes' comp line:
+    the same table and columns the modal's comparables rail
+    reads (historical_prospect_grades), bounded to classes
+    before the class being scored. Fail-soft: any failure (no
+    DB, no table, no year) returns None and the notes simply
+    carry no comparables line."""
+    if not draft_year:
+        return None
+    try:
+        from dashboard_services.db import get_conn
+        with get_conn() as conn:
+            rows = conn.execute(
+                """
+                SELECT player_id, name, position, draft_class_year,
+                       school, prospect_score,
+                       production_score, efficiency_score,
+                       breakout_profile_score, competition_score,
+                       athleticism_score, age_score,
+                       draft_capital_score
+                FROM historical_prospect_grades
+                WHERE draft_class_year < %s
+                """,
+                (int(draft_year),),
+            ).fetchall()
+        return [dict(r) for r in rows]
+    except Exception:
+        return None
+
+
 def _score_prospects(
     prospects: List[Dict[str, Any]],
     consensus_map: Optional[Dict[str, Dict]] = None,
@@ -275,6 +305,21 @@ def _score_prospects(
         print(f"[pipeline] Realized capital: {r['matched']} drafted, "
               f"{r['below_board']} below board, {r['blended']} blended "
               f"(enabled={r['enabled']})")
+    # Notes v5 scout facts: appended only now, after both market
+    # layers, because the draft fact reads the market fields
+    # (actual pick or board reads) alongside the talent-stage
+    # receipts the scores carry (split-room, missing legs,
+    # stature). Then the scouting context: pool ranks computed
+    # from this batch, and comparables from the historical pool
+    # (fail-soft: no pool, no line). Text only: no grade field
+    # changes, so the rank restamp below still runs on the same
+    # numbers.
+    from .prospect_model import append_scout_facts
+    append_scout_facts(scores)
+    from .prospect_model import append_scouting_context
+    append_scouting_context(
+        scores, prospects,
+        comp_pool=_load_comp_pool(draft_year))
     # Rank restamp (board rank/grade alignment): apply_market has
     # overwritten prospect_score with the blended grade, so the ranks
     # score_all_prospects stamped describe the TALENT grade while
