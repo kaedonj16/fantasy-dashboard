@@ -66,6 +66,10 @@ def get_league_ctx_from_cache(*a, **k):
     from app import get_league_ctx_from_cache as _fn
     return _fn(*a, **k)
 
+def get_league_ctx_light(*a, **k):
+    from app import get_league_ctx_light as _fn
+    return _fn(*a, **k)
+
 def _prune_ttl_cache(*a, **k):
     from app import _prune_ttl_cache as _fn
     return _fn(*a, **k)
@@ -116,7 +120,7 @@ def api_schedule():
         scoring = None
         if league_id:
             try:
-                scoring = (get_league_ctx_from_cache(platform, league_id, season).get("raw_scoring_settings") or {})
+                scoring = (get_league_ctx_light(platform, league_id, season).get("raw_scoring_settings") or {})
             except Exception:
                 logger.debug("schedule scoring settings unavailable", exc_info=True)
         if not pids:
@@ -214,7 +218,7 @@ def api_schedule_rankings():
         _sched_scoring: dict | None = None
         if league_id:
             try:
-                ctx = get_league_ctx_from_cache(platform, league_id, season)
+                ctx = get_league_ctx_light(platform, league_id, season)
                 _sched_scoring = ctx.get("raw_scoring_settings") or {}
                 users_by_id = {str(u.get("user_id")): u for u in (ctx.get("users") or [])}
                 for r in (ctx.get("rosters") or []):
@@ -515,7 +519,7 @@ def api_schedule_strength():
         ctx = {}
         settings = {}
         try:
-            ctx = get_league_ctx_from_cache(platform, league_id, season) or {}
+            ctx = get_league_ctx_light(platform, league_id, season) or {}
             settings = (
                 (ctx.get("league") or {}).get("settings")
                 or ctx.get("league_settings")

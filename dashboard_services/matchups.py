@@ -1097,6 +1097,9 @@ def _slot_chip(slot: str, left_p: str, right_p: str) -> tuple:
     return p, p
 
 
+_RAW_MATCHUPS_UNSET = object()
+
+
 def build_matchup_preview(
         league_id: str,
         week: int,
@@ -1104,7 +1107,8 @@ def build_matchup_preview(
         players_map: Dict[str, Dict[str, str]],
         season: str,
         platform: str,
-        live_cache_ttl: Optional[float] = None
+        live_cache_ttl: Optional[float] = None,
+        raw_matchups=_RAW_MATCHUPS_UNSET
 ) -> List[dict]:
     # live_cache_ttl is passed ONLY by the live-preview call chain
     # (routes/user_pages_bp._compute_live_matchups: Portfolio live cards +
@@ -1113,30 +1117,42 @@ def build_matchup_preview(
     # leaves live totals minutes behind. Every other caller (ctx builds via
     # build_matchups_by_week, next-week recap) leaves it None, so their
     # provider reads are unchanged.
-    try:
-        if live_cache_ttl is not None:
-            mlist = get_matchups(
-                platform, league_id, week, season,
-                cache_ttl=live_cache_ttl,
-            ) or []
-        else:
-            mlist = get_matchups(platform, league_id, week, season) or []
-    except Exception as e:
-        # 404s are expected for future weeks - log at debug level without traceback
-        # Other errors get full warning with traceback for investigation
-        is_404 = getattr(e, 'response', None) and getattr(e.response, 'status_code', None) == 404
-        logger = logging.getLogger(__name__)
-        if is_404:
-            logger.debug(
-                "get_matchups 404 (future week) platform=%s league=%s week=%s; synthesizing",
-                platform, league_id, week,
-            )
-        else:
-            logger.warning(
-                "get_matchups failed platform=%s league=%s week=%s; synthesizing",
-                platform, league_id, week, exc_info=True,
-            )
-        mlist = []
+    #
+    # raw_matchups is passed ONLY by build_tables' deduped provider pass
+    # (via build_matchups_by_week): the caller already fetched this week's
+    # raw provider rows for its weekly-scores view, so the preview is built
+    # from those exact rows instead of a second get_matchups call for the
+    # same week. An empty list is a real supplied value (the caller's fetch
+    # failed or returned nothing -- the synthetic-matchup fallback below
+    # runs exactly as it does for an empty provider response); the unset
+    # sentinel means "fetch it yourself", which is every other caller.
+    if raw_matchups is not _RAW_MATCHUPS_UNSET:
+        mlist = list(raw_matchups or [])
+    else:
+        try:
+            if live_cache_ttl is not None:
+                mlist = get_matchups(
+                    platform, league_id, week, season,
+                    cache_ttl=live_cache_ttl,
+                ) or []
+            else:
+                mlist = get_matchups(platform, league_id, week, season) or []
+        except Exception as e:
+            # 404s are expected for future weeks - log at debug level without traceback
+            # Other errors get full warning with traceback for investigation
+            is_404 = getattr(e, 'response', None) and getattr(e.response, 'status_code', None) == 404
+            logger = logging.getLogger(__name__)
+            if is_404:
+                logger.debug(
+                    "get_matchups 404 (future week) platform=%s league=%s week=%s; synthesizing",
+                    platform, league_id, week,
+                )
+            else:
+                logger.warning(
+                    "get_matchups failed platform=%s league=%s week=%s; synthesizing",
+                    platform, league_id, week, exc_info=True,
+                )
+            mlist = []
 
     # Pre-fetch users/rosters once instead of per team
     users = get_users(platform, league_id, season) or []

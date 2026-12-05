@@ -8557,6 +8557,49 @@ def _warn_league_ctx_once(kind: str, league_id: str, msg: str, *args) -> None:
     logger.warning(msg, *args)
 
 
+def _league_ctx_core_settings(platform, league, resolved_league_id, season):
+    """Sync league globals and derive the settings bundle for a ctx build.
+
+    Returns (scoring_settings, raw_scoring_settings, roster_positions,
+    league_settings, total_rosters). Extracted verbatim from
+    build_league_context so the light ctx tier (get_league_ctx_light)
+    produces byte-identical settings to a full build.
+    """
+    # Populate league-wide globals (scoring, roster positions, etc.)
+    # For Sleeper these were already populated by get_league() above.
+    # For ESPN we need an explicit sync step.
+    sync_league_globals(platform, resolved_league_id, season)
+
+    # League settings - read directly from the league dict for Sleeper to avoid reading
+    # module-level globals that may have been overwritten by a concurrent request.
+    if platform == "sleeper":
+        from dashboard_services.api import SCORING_DEFAULTS as _SCORING_DEFAULTS
+        _raw_ss = (league or {}).get("scoring_settings") or {}
+        scoring_settings = {**_SCORING_DEFAULTS, **_raw_ss}
+        raw_scoring_settings = dict(_raw_ss)
+        roster_positions = (league or {}).get("roster_positions") or []
+        league_settings = (league or {}).get("settings") or {}
+        total_rosters = int((league or {}).get("total_rosters") or 0)
+    else:
+        from dashboard_services.api import get_provider_scoring_settings
+        # Do not merge ESPN-style SCORING_DEFAULTS (PPR, 1 pt/completion) into
+        # Fleaflicker/Yahoo/MFL. Those defaults made standard leagues look like
+        # PPR and inflated weekly projections into the 80s.
+        scoring_settings = get_provider_scoring_settings()
+        raw_scoring_settings = dict(scoring_settings)
+        roster_positions = get_roster_positions()
+        league_settings = get_league_settings()
+        total_rosters = get_total_rosters()
+
+    from utils.league_scoring import normalize_league_scoring
+    scoring_settings = normalize_league_scoring(
+        platform, scoring_settings, league_id=resolved_league_id, season=season)
+    raw_scoring_settings = normalize_league_scoring(
+        platform, raw_scoring_settings, league_id=resolved_league_id, season=season)
+    return (scoring_settings, raw_scoring_settings, roster_positions,
+            league_settings, total_rosters)
+
+
 def build_league_context(platform: str, league_id: str, season: int) -> dict:
     """
     Fetch all core data for a league once and reuse across pages.
@@ -8741,37 +8784,12 @@ def build_league_context(platform: str, league_id: str, season: int) -> dict:
     teams_index = load_teams_index()
     players_map = get_players_map(players)
 
-    # Populate league-wide globals (scoring, roster positions, etc.)
-    # For Sleeper these were already populated by get_league() above.
-    # For ESPN we need an explicit sync step.
-    sync_league_globals(platform, resolved_league_id, season)
-
-    # League settings - read directly from the league dict for Sleeper to avoid reading
-    # module-level globals that may have been overwritten by a concurrent request.
-    if platform == "sleeper":
-        from dashboard_services.api import SCORING_DEFAULTS as _SCORING_DEFAULTS
-        _raw_ss = (league or {}).get("scoring_settings") or {}
-        scoring_settings = {**_SCORING_DEFAULTS, **_raw_ss}
-        raw_scoring_settings = dict(_raw_ss)
-        roster_positions = (league or {}).get("roster_positions") or []
-        league_settings = (league or {}).get("settings") or {}
-        total_rosters = int((league or {}).get("total_rosters") or 0)
-    else:
-        from dashboard_services.api import get_provider_scoring_settings
-        # Do not merge ESPN-style SCORING_DEFAULTS (PPR, 1 pt/completion) into
-        # Fleaflicker/Yahoo/MFL. Those defaults made standard leagues look like
-        # PPR and inflated weekly projections into the 80s.
-        scoring_settings = get_provider_scoring_settings()
-        raw_scoring_settings = dict(scoring_settings)
-        roster_positions = get_roster_positions()
-        league_settings = get_league_settings()
-        total_rosters = get_total_rosters()
-
-    from utils.league_scoring import normalize_league_scoring
-    scoring_settings = normalize_league_scoring(
-        platform, scoring_settings, league_id=resolved_league_id, season=season)
-    raw_scoring_settings = normalize_league_scoring(
-        platform, raw_scoring_settings, league_id=resolved_league_id, season=season)
+    # Populate league-wide globals (scoring, roster positions, etc.) and
+    # derive the settings bundle. Shared with the light ctx tier
+    # (get_league_ctx_light) so slice endpoints read identical settings.
+    (scoring_settings, raw_scoring_settings, roster_positions,
+     league_settings, total_rosters) = _league_ctx_core_settings(
+        platform, league, resolved_league_id, season)
 
     # Core computed tables
     if offseason_mode:
@@ -16538,10 +16556,15 @@ except (TypeError, ValueError):
     _LEAGUE_BUILD_SEM = threading.BoundedSemaphore(2)
 
 
-def _warm_league_ctx_async(platform: str, league_id: str, season: int) -> None:
+def _warm_league_ctx_async(platform: str, league_id: str, season: int, *, revalidate: bool = False) -> None:
     """Build a league context off the request path so a later best-effort poll
     finds it cached. The cross-worker single-flight lock inside
-    get_league_ctx_from_cache prevents duplicate provider work across workers."""
+    get_league_ctx_from_cache prevents duplicate provider work across workers.
+
+    ``revalidate=True`` is the stale-while-revalidate kick (Batch 3 / F-2):
+    the caller just served the stale ctx in a live window, so the warm must
+    force a real rebuild instead of being answered by the same SWR branch.
+    """
     try:
         key = _cache_key(platform, season, league_id)
     except Exception:
@@ -16571,7 +16594,10 @@ def _warm_league_ctx_async(platform: str, league_id: str, season: int) -> None:
                 return
             try:
                 with app.test_request_context():
-                    get_league_ctx_from_cache(platform, league_id, season)
+                    get_league_ctx_from_cache(
+                        platform, league_id, season,
+                        force_revalidate=revalidate,
+                    )
             except Exception:
                 logger.debug("[warm] league ctx warm failed", exc_info=True)
             finally:
@@ -16705,7 +16731,7 @@ def _league_ctx_is_hollow(ctx) -> bool:
     return bool(empty)
 
 
-def _league_ctx_redis_load(platform, league_id, season):
+def _league_ctx_redis_load(platform, league_id, season, *, allow_stale: bool = False):
     """Hydrate a serve-ready ctx from Redis, or None to fall through to a build.
 
     Validation mirrors the local path (_league_ctx_cache_valid): the payload
@@ -16714,6 +16740,11 @@ def _league_ctx_redis_load(platform, league_id, season):
     (a Refresh or a roster-change expiry on any worker bumps it), and at the
     current build generation -- a payload from before the latest successful
     build must never be resurrected.
+
+    ``allow_stale=True`` (stale-while-revalidate in live windows only, Batch
+    3 / F-2) relaxes ONLY the TTL check to the stale-if-error window; the
+    bust-marker, generation, and hollow checks still bind, and the caller
+    marks the returned ctx stale and kicks a background revalidation.
     """
     try:
         from dashboard_services import league_ctx_store as _ctx_store
@@ -16725,7 +16756,11 @@ def _league_ctx_redis_load(platform, league_id, season):
         if not envelope:
             return None
         built_at = float(envelope.get("built_at") or 0)
-        if built_at <= 0 or (time.time() - built_at) > _league_ctx_effective_ttl():
+        _ttl = (
+            _positive_env_int("LEAGUE_STALE_IF_ERROR_SECONDS", 21600)
+            if allow_stale else _league_ctx_effective_ttl()
+        )
+        if built_at <= 0 or (time.time() - built_at) > _ttl:
             return None
         if built_at < _league_bust_mtime(platform, season, league_id):
             return None
@@ -16921,11 +16956,234 @@ def _rules_fingerprint(ctx) -> str:
         return "none"
 
 
+# ── Light league context tier (Batch 3 / F-10) ─────────────────────────────
+# Slice endpoints (/api/teams, /api/league-rosters, the schedule APIs) need
+# only league + users + rosters + settings (+ traded/draft picks for the
+# roster payload), but on a cold miss they used to pay a FULL context build
+# (7-28s of provider fan-out, incl. build_tables' matchup pass). The light
+# tier builds just that core from the same provider calls and the same
+# settings derivation (_league_ctx_core_settings) a full build uses, and
+# caches it separately for the provider TTL window (300s -- the provider
+# TTL cache's own default, so a light entry never outlives the freshness
+# of the data it was built from by more than that layer already allows).
+#
+# Honesty rules for this tier:
+# - A valid FULL ctx (local, or hydrated from Redis) always wins: it is a
+#   superset built more recently or equally recently, so light consumers
+#   see exactly what full consumers see whenever one exists.
+# - A light ctx is NEVER written into DASHBOARD_CACHE: full-ctx consumers
+#   require the tables (df_weekly/team_stats/matchups) a light ctx does
+#   not carry, and serving one there would paint complete-looking pages
+#   from unchecked data. The full ctx still builds lazily, on the first
+#   consumer that actually needs tables.
+# - Core provider failures raise the same honest provider errors a full
+#   build raises; a light build never fabricates an empty league.
+_LIGHT_CTX_CACHE: dict = {}
+_LIGHT_CTX_CACHE_MAX = _positive_env_int("LEAGUE_CTX_LIGHT_CACHE_MAX", 16)
+_LIGHT_CTX_TTL = 300.0
+_LIGHT_CTX_LOCK = threading.Lock()
+
+
+def _prune_light_ctx_cache(keep=None) -> None:
+    with _LIGHT_CTX_LOCK:
+        if len(_LIGHT_CTX_CACHE) < _LIGHT_CTX_CACHE_MAX:
+            return
+        candidates = [k for k in _LIGHT_CTX_CACHE if k != keep]
+        remove_count = max(1, len(_LIGHT_CTX_CACHE) - _LIGHT_CTX_CACHE_MAX + 1)
+        for k in sorted(
+            candidates,
+            key=lambda kk: float((_LIGHT_CTX_CACHE.get(kk) or {}).get("ts") or 0),
+        )[:remove_count]:
+            _LIGHT_CTX_CACHE.pop(k, None)
+
+
+def _build_league_ctx_light(platform: str, league_id: str, season: int) -> dict:
+    """Core-only league context: league/users/rosters/traded/drafts plus
+    the settings bundle and picks map. No build_tables, no players global,
+    no matchup fan-out."""
+    from concurrent.futures import ThreadPoolExecutor as _TPE, as_completed as _ac
+
+    resolved_league_id = league_id
+
+    def _get_league():
+        return get_league(platform, resolved_league_id, season)
+
+    def _get_users():
+        return get_users(platform, resolved_league_id, season)
+
+    def _get_rosters():
+        return get_rosters(platform, resolved_league_id, season)
+
+    def _get_traded():
+        from utils.draft_capital import provider_exposes_draft_capital
+        if not provider_exposes_draft_capital(platform):
+            return None
+        return get_traded_picks(platform, resolved_league_id, season)
+
+    def _get_drafts():
+        try:
+            return get_drafts(platform, resolved_league_id, season) or []
+        except Exception:
+            return []
+
+    _tasks = {
+        "league": _get_league, "users": _get_users, "rosters": _get_rosters,
+        "traded": _get_traded, "drafts": _get_drafts,
+    }
+    _defaults = {"league": {}, "users": [], "rosters": [], "traded": [], "drafts": []}
+    _results: dict = dict(_defaults)
+    _core_provider_errors = (
+        ProviderUnavailableError, ProviderAuthenticationError, LeagueNotFoundError,
+        ESPNUnavailable, ESPNAccessDenied, ESPNInvalidLeague,
+    )
+    _core_failures: dict = {}
+    with _TPE(max_workers=len(_tasks)) as _pool:
+        _fmap = {_pool.submit(fn): name for name, fn in _tasks.items()}
+        for _fut in _ac(_fmap):
+            _name = _fmap[_fut]
+            try:
+                _results[_name] = _fut.result()
+            except _core_provider_errors:
+                if _name in ("league", "users", "rosters"):
+                    raise
+            except Exception as _e:
+                if _name in ("league", "users", "rosters"):
+                    _core_failures[_name] = _e
+    if _core_failures:
+        try:
+            from dashboard_services.providers.yahoo_api import (
+                YahooLeagueAccessDenied,
+            )
+        except Exception:
+            YahooLeagueAccessDenied = None
+        for _failed_exc in _core_failures.values():
+            if YahooLeagueAccessDenied is not None and isinstance(
+                _failed_exc, YahooLeagueAccessDenied
+            ):
+                raise ProviderAuthenticationError(
+                    f"Yahoo league access denied while loading league data "
+                    f"for league {resolved_league_id}: {_failed_exc}"
+                ) from _failed_exc
+        _first_task = sorted(_core_failures)[0]
+        raise ProviderUnavailableError(
+            f"Core league data failed to load "
+            f"({', '.join(sorted(_core_failures))}) for league "
+            f"{resolved_league_id}: {_core_failures[_first_task]}"
+        ) from _core_failures[_first_task]
+
+    league = _results["league"] or {}
+    users = _results["users"] or []
+    rosters = _results["rosters"] or []
+    try:
+        from utils.league_rules import update_designated_keepers
+        update_designated_keepers(platform, resolved_league_id, season, rosters)
+    except Exception:
+        logger.debug("[light-ctx] keeper persist failed", exc_info=True)
+    traded = _results["traded"] or []
+    drafts = _results["drafts"] or []
+    try:
+        latest_draft = get_most_recent_valid_draft_for_season(drafts, season)
+    except Exception:
+        drafts = []
+        latest_draft = None
+
+    (scoring_settings, raw_scoring_settings, roster_positions,
+     league_settings, total_rosters) = _league_ctx_core_settings(
+        platform, league, resolved_league_id, season)
+
+    # Picks map: identical derivation to build_league_context.
+    picks_by_roster = {}
+    from utils.draft_capital import has_future_draft_capital
+    draft_capital_available = has_future_draft_capital(
+        platform, league=league, settings=league_settings)
+    if draft_capital_available:
+        _draft_ts_ms = None
+        if isinstance(latest_draft, dict):
+            _draft_ts_ms = _safe_int(latest_draft.get("start_time"))
+        if _draft_ts_ms is None:
+            _draft_ts_ms = _safe_int(league.get("draft_day"))
+        _draft_ended = (
+            datetime.now(EASTERN) > datetime.fromtimestamp(_draft_ts_ms / 1000, tz=EASTERN)
+            if _draft_ts_ms else False
+        )
+        picks_by_roster = build_picks_by_roster(
+            num_future_seasons=3, league=league, rosters=rosters,
+            traded=traded, draft_ended=_draft_ended,
+        )
+
+    return {
+        "platform": platform,
+        "league": league,
+        "league_id": league_id,
+        "resolved_league_id": resolved_league_id,
+        "season": season,
+        "rosters": rosters,
+        "users": users,
+        "traded": traded,
+        "drafts": drafts,
+        "latest_draft": latest_draft,
+        "roster_map": _build_roster_map(users, rosters),
+        "picks_by_roster": picks_by_roster,
+        "draft_capital_available": draft_capital_available,
+        "scoring_settings": scoring_settings,
+        "raw_scoring_settings": raw_scoring_settings,
+        "roster_positions": roster_positions,
+        "league_settings": league_settings,
+        "total_rosters": total_rosters,
+        "_light_ctx": True,
+    }
+
+
+def get_league_ctx_light(platform: str, league_id: str, season: int) -> dict:
+    """Light-tier getter for slice endpoints (see the tier note above).
+
+    Resolution order: valid local full ctx -> Redis-hydrated full ctx ->
+    fresh light entry -> light build. The viewer and the league-rules
+    overlay are (re)applied on every serve, mirroring
+    get_league_ctx_from_cache.
+    """
+    key = _cache_key(platform, season, league_id)
+    entry = DASHBOARD_CACHE.get(key)
+    if _league_ctx_cache_valid(entry, platform, season, league_id):
+        ctx = entry["ctx"]
+    else:
+        ctx = None
+        light_entry = _LIGHT_CTX_CACHE.get(key)
+        if (
+            light_entry
+            and float(light_entry.get("ts") or 0) > 0
+            and time.time() - float(light_entry.get("ts") or 0) <= _LIGHT_CTX_TTL
+            and float(light_entry.get("ts") or 0) >= _league_bust_mtime(platform, season, league_id)
+        ):
+            ctx = light_entry["ctx"]
+        if ctx is None:
+            ctx = _league_ctx_redis_load(platform, league_id, season)
+        if ctx is None:
+            ctx = _build_league_ctx_light(platform, league_id, season)
+            _prune_light_ctx_cache(keep=key)
+            with _LIGHT_CTX_LOCK:
+                _LIGHT_CTX_CACHE[key] = {"ctx": ctx, "ts": time.time()}
+    if ctx:
+        try:
+            from utils.ui_audit_fixture import is_ui_audit_league, ui_audit_enabled
+            if not (ui_audit_enabled() and is_ui_audit_league(league_id)):
+                from utils.league_rules import apply_rules_overlay
+                apply_rules_overlay(ctx, deriver=_league_rules_deriver)
+        except Exception:
+            logger.debug("[league-rules] overlay skipped (light)", exc_info=True)
+        ctx["viewer"] = get_viewer_session_for_league(
+            ctx.get("users") or [], ctx.get("rosters") or [], platform, league_id, season
+        )
+    return ctx
+
+
 def get_league_ctx_from_cache(
     platform: str, league_id: str, season: int, *, allow_build: bool = True,
+    force_revalidate: bool = False,
 ) -> dict:
     ctx = _get_league_ctx_from_cache_impl(
         platform, league_id, season, allow_build=allow_build,
+        force_revalidate=force_revalidate,
     )
     if ctx:
         # Wave 1: apply the league-rules record as a serve-time overlay
@@ -16944,6 +17202,7 @@ def get_league_ctx_from_cache(
 
 def _get_league_ctx_from_cache_impl(
     platform: str, league_id: str, season: int, *, allow_build: bool = True,
+    force_revalidate: bool = False,
 ) -> dict:
     try:
         from utils.ui_audit_fixture import (
@@ -17003,6 +17262,46 @@ def _get_league_ctx_from_cache_impl(
         return ctx
 
     stale_entry = entry
+    if allow_build and not force_revalidate and _is_nfl_live_window():
+        # Stale-while-revalidate (Batch 3 / F-2): in a live NFL window the
+        # effective TTL drops to 120s, so a resident entry used to hard-block
+        # the request on a full 7-28s rebuild every two minutes. Serve the
+        # last-known-good ctx immediately (marked stale, exactly like the
+        # stale-if-error paths) and revalidate in the background through the
+        # existing single-flight warm (deduplicated per league; the build
+        # itself still passes through the local lock, the cross-worker
+        # build lock, and _LEAGUE_BUILD_SEM). Explicit refreshes
+        # (force_refresh marker) and busts from a sibling worker's Refresh
+        # still rebuild synchronously -- SWR never overrides either.
+        _swr_old = (stale_entry or {}).get("ctx")
+        _swr_ts = 0.0
+        try:
+            _swr_ts = float((stale_entry or {}).get("ts") or 0)
+        except (TypeError, ValueError):
+            _swr_ts = 0.0
+        _swr_window = _positive_env_int("LEAGUE_STALE_IF_ERROR_SECONDS", 21600)
+        if (
+            _swr_old
+            and not (stale_entry or {}).get("force_refresh")
+            and _swr_ts > 0
+            and time.time() - _swr_ts <= _swr_window
+            and _swr_ts >= _league_bust_mtime(platform, season, league_id)
+        ):
+            _warm_league_ctx_async(platform, league_id, season, revalidate=True)
+            _swr_old["_cache_stale"] = True
+            _swr_old["_cache_synced_at"] = datetime.fromtimestamp(_swr_ts, timezone.utc).isoformat()
+            return _stamp_viewer(_swr_old)
+        if not _swr_old:
+            # No local entry (evicted / cold worker): a sibling's Redis
+            # payload inside the stale window is still serveable under SWR.
+            # _league_ctx_redis_load(allow_stale=True) keeps the bust,
+            # generation, and hollow checks; only its TTL relaxes.
+            _swr_redis = _league_ctx_redis_load(
+                platform, league_id, season, allow_stale=True)
+            if _swr_redis is not None:
+                _warm_league_ctx_async(platform, league_id, season, revalidate=True)
+                _swr_redis["_cache_stale"] = True
+                return _swr_redis
     if not allow_build:
         # Best-effort readers opt out of the cold synchronous build. Serve
         # last-known-good if it is still within the stale window, otherwise
@@ -33406,7 +33705,10 @@ def api_teams():
         return jsonify([])
 
     try:
-        ctx = get_league_ctx_from_cache(platform=platform, league_id=league_id, season=season)
+        # Light ctx tier (Batch 3 / F-10): this endpoint needs only
+        # users + rosters, so it no longer pays a full ctx build on a
+        # cold miss. A valid full ctx still wins inside the light getter.
+        ctx = get_league_ctx_light(platform=platform, league_id=league_id, season=season)
         users = ctx.get("users", [])
         rosters = ctx.get("rosters", [])
 
@@ -33463,7 +33765,10 @@ def api_league_rosters():
         _teams = _cached["data"].get("teams")
 
     try:
-        ctx = get_league_ctx_from_cache(platform=platform, league_id=league_id, season=season)
+        # Light ctx tier (Batch 3 / F-10): users + rosters + picks_by_roster
+        # only -- all carried by the light ctx (or by a valid full ctx,
+        # which the light getter prefers when one is already resident).
+        ctx = get_league_ctx_light(platform=platform, league_id=league_id, season=season)
         users = ctx.get("users", []) or []
         rosters = ctx.get("rosters", []) or []
         picks_by_roster = ctx.get("picks_by_roster", {}) or {}

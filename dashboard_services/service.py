@@ -632,7 +632,55 @@ def build_tables(
             fallback=f"Roster {rid}",
         )
 
-    matchups_by_week = build_matchups_by_week(league_id, range(1, 18), roster_map, players, season, platform)
+    # ── One provider pass for both weekly views (Batch 3 / F-1) ──────────
+    # This build used to fan out over the provider TWICE per cold build:
+    # build_matchups_by_week(range(1, 18)) for the matchup previews, then a
+    # second parallel pass over 1..max_week calling get_matchups again for
+    # the weekly scores frame. Both passes read the same per-week provider
+    # rows, so they are now ONE pass: each week's raw rows are fetched once
+    # and feed both the weekly-rows derivation below and (via raw_by_week)
+    # build_matchup_preview, which otherwise re-fetches the identical week.
+    #
+    # Week range: the previews built here are consumed ONLY by
+    # finalize_team_stats -> compute_sos_by_team, which reads past weeks
+    # (<= regular_season_weeks, and only as a fallback when df-derived past
+    # pairs exist) and rest-of-season weeks up to regular_season_weeks.
+    # Playoff weeks beyond the regular season never enter SOS, so the
+    # preview range is 1..max(max_week, regular_season_weeks), capped at
+    # the old hardcoded 17 -- NOT 1..max_week alone: capping at max_week
+    # (the current week mid-season) would drop the future pairings the
+    # rest-of-season SOS is computed from and change team_stats output.
+    try:
+        _reg_weeks = int(regular_season_length())
+    except Exception:
+        _reg_weeks = 0
+    preview_end = min(17, max(int(max_week or 0), _reg_weeks, 1))
+    weeks_to_fetch = list(range(1, max(preview_end, int(max_week or 0)) + 1))
+
+    def _fetch_raw_week(week: int) -> tuple[int, list]:
+        try:
+            return week, get_matchups(platform, league_id, week, season) or []
+        except Exception as exc:
+            # Log it: a silent swallow here can hide a broken matchup feed
+            # behind a seeded 0-0 standings table for a whole league.
+            logger.warning(
+                "[build_tables] get_matchups failed platform=%s league=%s "
+                "week=%s season=%s: %s",
+                platform, league_id, week, season, exc,
+            )
+            return week, []
+
+    raw_by_week: dict[int, list] = {}
+    with ThreadPoolExecutor(max_workers=min(len(weeks_to_fetch), 8)) as pool:
+        futures = {pool.submit(_fetch_raw_week, w): w for w in weeks_to_fetch}
+        for fut in as_completed(futures):
+            _w, _rows = fut.result()
+            raw_by_week[_w] = _rows
+
+    matchups_by_week = build_matchups_by_week(
+        league_id, range(1, preview_end + 1), roster_map, players, season,
+        platform, raw_by_week=raw_by_week,
+    )
 
     # precompute owner_avatar using user_by_id only (no extra scan over users)
     owner_avatar: dict[str, Union[str, None]] = {}
@@ -644,22 +692,11 @@ def build_tables(
         # Team picture (roster- or user-level) -> crest -> profile picture.
         owner_avatar[display] = team_avatar(platform, r, users)
 
-    def _fetch_week(week: int) -> list[dict]:
-        try:
-            week_data = get_matchups(platform, league_id, week, season) or []
-        except Exception as exc:
-            # Log it: a silent swallow here can hide a broken matchup feed
-            # behind a seeded 0-0 standings table for a whole league.
-            logger.warning(
-                "[build_tables] get_matchups failed platform=%s league=%s "
-                "week=%s season=%s: %s",
-                platform, league_id, week, season, exc,
-            )
-            return []
-        rows = []
-        for m in week_data:
+    weekly_rows: list[dict] = []
+    for week in range(1, int(max_week or 0) + 1):
+        for m in raw_by_week.get(week) or []:
             rid = str(m.get("roster_id"))
-            rows.append({
+            weekly_rows.append({
                 "week": week,
                 "matchup_id": m.get("matchup_id"),
                 "roster_id": rid,
@@ -671,14 +708,6 @@ def build_tables(
                 # finalized weeks included; a scoreless week is 0.0 here.
                 "points": float(m.get("points") or 0.0),
             })
-        return rows
-
-    weeks_to_fetch = list(range(1, max_week + 1))
-    weekly_rows: list[dict] = []
-    with ThreadPoolExecutor(max_workers=min(len(weeks_to_fetch), 8)) as pool:
-        futures = {pool.submit(_fetch_week, w): w for w in weeks_to_fetch}
-        for fut in as_completed(futures):
-            weekly_rows.extend(fut.result())
 
     df_weekly = pd.DataFrame(weekly_rows)
     if df_weekly.empty:
@@ -835,11 +864,21 @@ def _aggregate_team_stats(df_weekly: pd.DataFrame, records: pd.DataFrame) -> pd.
     return team_stats
 
 
-def build_matchups_by_week(league_id, weeks, roster_map, players_map, season, platform):
+def build_matchups_by_week(league_id, weeks, roster_map, players_map, season, platform, raw_by_week=None):
     week_list = list(weeks)
 
     def _fetch(w: int) -> tuple[int, list]:
         try:
+            if raw_by_week is not None and w in raw_by_week:
+                return w, build_matchup_preview(
+                    league_id=league_id,
+                    week=w,
+                    roster_map=roster_map,
+                    players_map=players_map,
+                    season=season,
+                    platform=platform,
+                    raw_matchups=raw_by_week[w],
+                ) or []
             return w, build_matchup_preview(
                 league_id=league_id,
                 week=w,

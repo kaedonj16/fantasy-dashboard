@@ -72,7 +72,7 @@ def test_ctx_first_and_response_cached(harness):
         "roster_map": {"1": "One", "2": "Two"},
         "league_settings": {"playoff_week_start": 15},
     }
-    monkeypatch.setattr(bp, "get_league_ctx_from_cache", lambda *a, **k: ctx)
+    monkeypatch.setattr(bp, "get_league_ctx_light", lambda *a, **k: ctx)
 
     url = "/api/schedule-strength?platform=sleeper&league_id=SS1&season=2026"
     r1 = client.get(url)
@@ -91,7 +91,7 @@ def test_ctx_first_and_response_cached(harness):
 
 def test_provider_fallback_when_ctx_empty(harness):
     client, calls, monkeypatch = harness
-    monkeypatch.setattr(bp, "get_league_ctx_from_cache", lambda *a, **k: {})
+    monkeypatch.setattr(bp, "get_league_ctx_light", lambda *a, **k: {})
 
     url = "/api/schedule-strength?platform=sleeper&league_id=SS2&season=2026"
     r1 = client.get(url)
