@@ -41187,10 +41187,26 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
         genBtn.disabled = true;
         genBtn.textContent = 'Generating…';
         var fetcher = window.brFetchWithTimeout || window.fetch;
-        fetcher('/api/portfolio-deep-dive', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          credentials: 'same-origin', body: '{}'
-        }, 30000).then(function (r) { return r.json(); }).then(function (d) {
+        // The server waits out an in-flight league scan before it
+        // answers (up to ~40s), so the fetch timeout has to cover
+        // that wait plus the build. A scan_incomplete answer means
+        // the scan still had not landed after the server's wait:
+        // retry on a short ladder with the button in a scanning
+        // state instead of painting the failure line on one try.
+        var DD_TIMEOUT = 90000;
+        var DD_RETRY_DELAYS = [4000, 8000];
+        var ddAttempt = function (attempt) {
+          fetcher('/api/portfolio-deep-dive', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin', body: '{}'
+          }, DD_TIMEOUT).then(function (r) { return r.json(); }).then(function (d) {
+          if (d && !d.ok && d.error === 'scan_incomplete'
+              && attempt < DD_RETRY_DELAYS.length) {
+            genBtn.textContent = 'Still scanning…';
+            setTimeout(function () { ddAttempt(attempt + 1); },
+                       DD_RETRY_DELAYS[attempt]);
+            return;
+          }
           genBtn.disabled = false;
           if (d && d.ok && d.brief) {
             // The Brief: kicker, standfirst, prose paragraphs of
@@ -41243,12 +41259,14 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
             dd.hidden = false;
             genBtn.textContent = 'Generate full report';
           }
-        }).catch(function () {
-          genBtn.disabled = false;
-          genBtn.textContent = 'Generate full report';
-          dd.innerHTML = '<div class="pf-dd-b">Could not build the deep dive. The board above is current.</div>';
-          dd.hidden = false;
-        });
+          }).catch(function () {
+            genBtn.disabled = false;
+            genBtn.textContent = 'Generate full report';
+            dd.innerHTML = '<div class="pf-dd-b">Could not build the deep dive. The board above is current.</div>';
+            dd.hidden = false;
+          });
+        };
+        ddAttempt(0);
       });
     }
   }
