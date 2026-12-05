@@ -398,7 +398,10 @@ def test_breakouts_registers_current_week_loader():
 
 
 def test_prospects_registers_class_reload():
-    src = _read("dashboard_services/pages/rookies_page.py")
+    # The rk* JS ships as the externalized bundle now (Batch 1 shell
+    # diet); the refresh hook lives there, not in the page builder.
+    src = (_read("dashboard_services/pages/rookies_page.py")
+           + "\n" + _read("static/prospects.js"))
     hook = src[src.index("window.brPageRefresh = function()"):]
     assert "rkSetClass(rkViewSel)" in hook
 

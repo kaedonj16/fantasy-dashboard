@@ -15,12 +15,13 @@ Endpoints:
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import re
 from typing import Any
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, current_app, jsonify, request
 
 from dashboard_services.admin_auth import admin_required
 from utils.core import ordinal as _ordinal
@@ -3493,11 +3494,124 @@ def _combined_board_rows():
     return out
 
 
+# ── Rankings LIST payload diet ──────────────────────────────────────────────
+# The board renders, per row: identity (name/position/school/ranks),
+# the band tag, the featured flag, and exactly three component
+# percentiles (production / efficiency / breakout — the board columns
+# and the three percentile sort keys). Everything else the stored row
+# carries is modal material, and the modal always fetches the
+# per-player detail endpoint (/api/prospects/player/<id>), which
+# returns the FULL row plus the detail bundle — so the list drops:
+#   key_reasons        scouting-notes prose (detail supplies it)
+#   trajectory         no client consumer exists anywhere
+#   archetype_receipt  detail supplies it (row + detail bundle)
+#   tier_label         a stale stored label the UI never renders
+#                      (the band chip prints tag.label)
+#   value              duplicate of display_value, the value the
+#                      endpoint itself selects for the request's
+#                      league settings (display_value also covers
+#                      rows whose calibrated value is absent)
+# Percentiles slim to the three board keys; the full panel (+
+# competition / athleticism) is computed by the detail endpoint.
+# Rookie value size variants (_8/_12/_14) drop only where they equal
+# the canonical value; a differing variant is real data and stays.
+# Per-response constants (model_version, calculated_at,
+# draft_class_year) hoist to the envelope when — and only when —
+# every row in THIS response carries the same value (the combined
+# ?year=all board keeps per-row draft_class_year, which varies).
+_LIST_DROP_FIELDS = (
+    "key_reasons", "trajectory", "archetype_receipt", "tier_label",
+    "value",
+)
+_LIST_PCT_KEYS = ("production", "efficiency", "breakout")
+_LIST_HOIST_FIELDS = ("model_version", "calculated_at", "draft_class_year")
+_LIST_VALUE_FAMILIES = (
+    ("rookie_value", ("rookie_value_8", "rookie_value_12", "rookie_value_14")),
+    ("rookie_sf_value",
+     ("rookie_sf_value_8", "rookie_sf_value_12", "rookie_sf_value_14")),
+)
+
+
+def _slim_list_rows(rows, hoist_fields=_LIST_HOIST_FIELDS):
+    """(slimmed row copies, hoisted envelope constants) for a
+    /rankings LIST response. Input rows are never mutated: the live
+    path's rows back the in-process rankings cache, and the combined
+    board's rows are shared with the server-rendered shell."""
+    slimmed = []
+    for r in rows:
+        d = dict(r)
+        for f in _LIST_DROP_FIELDS:
+            d.pop(f, None)
+        pct = d.get("percentiles")
+        if isinstance(pct, dict):
+            sub = {k: pct[k] for k in _LIST_PCT_KEYS if k in pct}
+            if sub:
+                d["percentiles"] = sub
+            else:
+                d.pop("percentiles", None)
+        for canon, variants in _LIST_VALUE_FAMILIES:
+            if canon in d:
+                for v in variants:
+                    if v in d and d[v] == d[canon]:
+                        d.pop(v, None)
+        slimmed.append(d)
+    hoisted: dict[str, Any] = {}
+    if slimmed:
+        for f in hoist_fields:
+            vals = set()
+            constant = True
+            for d in slimmed:
+                if f not in d:
+                    constant = False
+                    break
+                try:
+                    vals.add(d[f])
+                except TypeError:
+                    constant = False
+                    break
+                if len(vals) > 1:
+                    constant = False
+                    break
+            if constant and len(vals) == 1:
+                val = vals.pop()
+                if val is not None:
+                    hoisted[f] = val
+                    for d in slimmed:
+                        d.pop(f, None)
+    return slimmed, hoisted
+
+
+def _rankings_response(payload):
+    """JSON response for /rankings with a content ETag + cache
+    headers, following the /api/league-players pattern in app.py:
+    the data changes on regrade cadence, not per request, so a
+    30-minute public cache plus If-None-Match -> 304 makes repeat
+    visits (and the archive board's re-downloads) near-free."""
+    resp = jsonify(payload)
+    body = resp.get_data()
+    etag = '"rk-%s"' % hashlib.sha1(body).hexdigest()[:32]
+    if request.headers.get("If-None-Match") == etag:
+        nm = current_app.response_class(status=304)
+        nm.headers["ETag"] = etag
+        nm.headers["Cache-Control"] = "public, max-age=1800"
+        return nm
+    resp.headers["ETag"] = etag
+    resp.headers["Cache-Control"] = "public, max-age=1800"
+    return resp
+
+
 def _archive_payload(year_key, result):
     """Rankings payload for an archive or combined board, in the
     shape the board client already consumes. No dynasty values are
     attached to archive rows: nothing is fabricated for players the
     value model never priced."""
+    # The combined board never hoists draft_class_year: its envelope
+    # value is the string "all", and the board's per-row year meta is
+    # read off the rows themselves.
+    hoist_fields = tuple(
+        f for f in _LIST_HOIST_FIELDS
+        if not (year_key == "all" and f == "draft_class_year"))
+    result, hoisted = _slim_list_rows(result, hoist_fields=hoist_fields)
     payload = {
         "draft_class_year": year_key,
         "total_players": len(result),
@@ -3505,6 +3619,7 @@ def _archive_payload(year_key, result):
         "paused": False,
         "archive": True,
     }
+    payload.update(hoisted)
     try:
         payload["percentile_pool"] = percentile_pool_line()
     except Exception:
@@ -3528,7 +3643,7 @@ def rankings():
             if pos:
                 result = [d for d in result
                           if (d.get("position") or "").upper() == pos]
-            return jsonify(_archive_payload("all", result))
+            return _rankings_response(_archive_payload("all", result))
 
         year = request.args.get("year", type=int) or get_active_rookie_class()
 
@@ -3561,7 +3676,7 @@ def rankings():
                 if pos:
                     arch = [d for d in arch
                             if (d.get("position") or "").upper() == pos]
-                return jsonify(_archive_payload(year, arch))
+                return _rankings_response(_archive_payload(year, arch))
 
         # Optional server-side position filter (client can also filter)
         if pos:
@@ -3782,7 +3897,12 @@ def rankings():
             payload["reason"] = (
                 "Rookie prospect rankings are paused until the next draft cycle."
             )
-        return jsonify(payload)
+        # List diet: slim the rows and hoist per-response constants
+        # to the envelope (see _slim_list_rows). The modal reads the
+        # full row from the detail endpoint, never from this payload.
+        payload["rankings"], hoisted = _slim_list_rows(result)
+        payload.update(hoisted)
+        return _rankings_response(payload)
 
     except Exception as exc:
         log.exception("[rookie_api] /rankings error")

@@ -24,7 +24,12 @@ from dashboard_services.pages.rookies_page import build_prospects_body
 
 
 def _html():
-    return build_prospects_body(False)
+    # Body + the externalized prospects bundle (static/prospects.js,
+    # Batch 1 shell diet): the modal markup asserted on here is
+    # JS-rendered, so it lives in the bundle now, not the document.
+    from pathlib import Path as _P
+    _js = (_P(__file__).parent.parent / "static" / "prospects.js").read_text(encoding="utf-8")
+    return build_prospects_body(False) + "\n" + _js
 
 
 class TestGradeBreakdown:

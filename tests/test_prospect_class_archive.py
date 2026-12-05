@@ -668,7 +668,7 @@ class TestProspectsPageClassSelector:
     def test_selector_markup_and_views(self):
         from dashboard_services.pages.rookies_page import (
             build_prospects_body)
-        body = build_prospects_body(False)
+        body = build_prospects_body(False) + "\n" + (Path(__file__).resolve().parent.parent / "static" / "prospects.js").read_text(encoding="utf-8")
         assert 'id="rkClass"' in body
         assert 'for="rkClass"' in body
         assert '<option value="all">All</option>' in body

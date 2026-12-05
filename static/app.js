@@ -2069,7 +2069,7 @@ window.brHaptic = function (pattern) {
   // entries would never match a minified src and silently full-navigate.
   var SOFT_OK_SCRIPTS = ['teams.js', 'rankings.js', 'scorezone.js', 'keeper.js',
     'cheat_sheet.js', 'custom_selects.js', 'draft_room.js', 'draft_room_wizard.js',
-    'draft_board_core.js', 'draft_grade_team.js', 'pick_score.js'];
+    'draft_board_core.js', 'draft_grade_team.js', 'pick_score.js', 'prospects.js'];
   function softScriptBase(src) {
     var base = String(src || '').split(/[?#]/)[0].split('/').pop() || '';
     return base.replace(/\.min(\.js)$/i, '$1');

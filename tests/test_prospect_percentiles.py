@@ -25,6 +25,16 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from dashboard_services import rookie_api as ra
 from dashboard_services.pages.rookies_page import build_prospects_body
 
+def _page_html():
+    """Body + the externalized prospects bundle. The rk* board/modal
+    JS moved out of the inline page into static/prospects.js (Batch 1
+    shell diet), so assertions about the page's shipped JS read the
+    body and the bundle together."""
+    from pathlib import Path as _P
+    _js = (_P(__file__).parent.parent / "static" / "prospects.js").read_text(encoding="utf-8")
+    return build_prospects_body(False) + "\n" + _js
+
+
 
 def _pop_rows(n=40, base=50.0, tested=0, year=2026):
     rows = []
@@ -425,7 +435,7 @@ class TestGradeRendered:
     FIXTURE_SCORE = 91.58
 
     def test_page_renders_grade(self):
-        html = build_prospects_body(False)
+        html = _page_html()
         # The old dense grade renderers are gone entirely.
         assert "rkScore1" not in html
         assert "rk-dense" not in html
@@ -510,7 +520,7 @@ class TestReportCardBand:
     keys are unchanged."""
 
     def test_band_label_rendered_in_grade_context(self):
-        html = build_prospects_body(False)
+        html = _page_html()
         assert "rc-band-name" in html
         assert "tag.label" in html
         assert "rkRcContext" in html
@@ -527,7 +537,7 @@ class TestClassStandingGuards:
     player at the position (nobody is behind him)."""
 
     def test_chased_by_guarded_by_index(self):
-        html = build_prospects_body(False)
+        html = _page_html()
         assert "ctx.idx < ctx.peers.length - 1" in html
         assert "Chased by" in html
 
@@ -537,7 +547,7 @@ class TestClassStandingPanel:
     mock-pick row renders only from a real consensus row."""
 
     def test_standing_panel_and_pick_gate(self):
-        html = build_prospects_body(False)
+        html = _page_html()
         assert "rkRcRenderStanding" in html
         assert "Class Standing" in html
         assert "if (mockPick != null)" in html
@@ -569,7 +579,7 @@ class TestAdvancedPercentileOnly:
         assert by_label["Best Dominator"]["value"] == 0.38
 
     def test_advanced_tab_excludes_component_rows(self):
-        html = build_prospects_body(False)
+        html = _page_html()
         assert "!a.component" in html
 
 
@@ -754,7 +764,7 @@ class TestSeasonLineCells:
         assert line["cells"]["tgt_g"] == 10.0
 
     def test_season_tables_render_from_api_columns(self):
-        html = build_prospects_body(False)
+        html = _page_html()
         assert "season_line_columns" in html
         assert "rk-table-scroll" in html
         assert "c.ov" in html  # Overview renders the ov subset only

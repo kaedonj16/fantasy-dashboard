@@ -147,7 +147,7 @@ class TestReasonsGuard:
 
 class TestRenderers:
     def test_grade_breakdown_shows_scores_not_percentiles(self):
-        for rel in ("dashboard_services/pages/rookies_page.py",
+        for rel in ("static/prospects.js",
                     "static/app.js"):
             src = _read(rel)
             assert "component_scores" in src, rel
@@ -158,7 +158,7 @@ class TestRenderers:
             assert "is the soft spot" not in src, rel
 
     def test_season_table_gains_prod_column(self):
-        for rel in ("dashboard_services/pages/rookies_page.py",
+        for rel in ("static/prospects.js",
                     "static/app.js"):
             src = _read(rel)
             assert "<th>Prod</th>" in src, rel
@@ -169,7 +169,8 @@ class TestRenderers:
         # 2026-12-01: the renderers must not delete note lines by
         # substring; notes render identically before and after the
         # detail bundle loads.
-        page = _read("dashboard_services/pages/rookies_page.py")
+        page = (_read("dashboard_services/pages/rookies_page.py")
+                + "\n" + _read("static/prospects.js"))
         app = _read("static/app.js")
         assert "TargetsImpossible" not in page
         assert "TargetsImpossible" not in app
@@ -181,5 +182,6 @@ class TestRenderers:
         # come from the percentile enrichment, untouched by this fix.
         api = _read("dashboard_services/rookie_api.py")
         assert 'd["percentiles"] = component_percentiles(' in api
-        page = _read("dashboard_services/pages/rookies_page.py")
+        page = (_read("dashboard_services/pages/rookies_page.py")
+                + "\n" + _read("static/prospects.js"))
         assert "rkBoardRow" in page

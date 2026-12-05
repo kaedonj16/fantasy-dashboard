@@ -281,8 +281,16 @@ def _board_body():
     return build_prospects_body(False)
 
 
+def _page_html():
+    """Body + the externalized prospects bundle (static/prospects.js,
+    Batch 1 shell diet): page-JS assertions read both together."""
+    from pathlib import Path as _P
+    _js = (_P(__file__).parent.parent / "static" / "prospects.js").read_text(encoding="utf-8")
+    return _board_body() + "\n" + _js
+
+
 def test_toggle_markup_and_featured_default():
-    body = _board_body()
+    body = _page_html()
     assert 'data-view="featured"' in body
     assert 'data-view="all"' in body
     assert "rkSetView('featured')" in body

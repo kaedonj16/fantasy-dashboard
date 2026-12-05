@@ -144,7 +144,8 @@ class TestDetailPayload:
 
 class TestRenderers:
     def test_page_entries_render_inside_metric_breakdown(self):
-        page = _read("dashboard_services/pages/rookies_page.py")
+        page = (_read("dashboard_services/pages/rookies_page.py")
+                + "\n" + _read("static/prospects.js"))
         # No standalone derived section remains anywhere.
         assert "Derived from Play-by-Play" not in page
         assert "RenderDerived" not in page

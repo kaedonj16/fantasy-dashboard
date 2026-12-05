@@ -842,8 +842,13 @@ class TestSurfaces:
         assert "rookie_prospect_target_zone_team_totals" in sql
 
     def test_both_modal_renderers_carry_the_map(self):
-        page = open(os.path.join(
+        # The rookies modal renderer moved out of rookies_page.py's
+        # inline page into static/prospects.js (Batch 1 shell diet);
+        # read the builder and its bundle together as the page surface.
+        page = (open(os.path.join(
             _REPO, "dashboard_services", "pages", "rookies_page.py")).read()
+            + "\n" + open(os.path.join(
+                _REPO, "static", "prospects.js")).read())
         app = open(os.path.join(_REPO, "static", "app.js")).read()
         css = open(os.path.join(_REPO, "static", "dashboard.css")).read()
         assert "function rkRcRenderTargetMap" in page

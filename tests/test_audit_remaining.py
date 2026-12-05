@@ -93,7 +93,10 @@ def test_rookie_pipeline_pause_is_env_and_csv_is_dated():
     assert 'athleticism' in INGEST
     assert "Official Times & Measurements - {draft_year}" in INGEST
     rookie_api = (ROOT / "dashboard_services" / "rookie_api.py").read_text(encoding="utf-8")
-    rookies = (ROOT / "dashboard_services" / "pages" / "rookies_page.py").read_text(encoding="utf-8")
+    # The page's JS ships as the externalized bundle now (Batch 1
+    # shell diet), so the paused-banner strings live in prospects.js.
+    rookies = ((ROOT / "dashboard_services" / "pages" / "rookies_page.py").read_text(encoding="utf-8")
+               + "\n" + (ROOT / "static" / "prospects.js").read_text(encoding="utf-8"))
     assert '"paused": paused' in rookie_api or '"paused":paused' in rookie_api
     assert "Prospect rankings paused" in rookies
     assert "rkPipelinePaused" in rookies

@@ -25,6 +25,14 @@ from dashboard_services.rookie_api import (
 )
 from dashboard_services.pages.rookies_page import build_prospects_body
 
+def _page_html():
+    """Body + the externalized prospects bundle (static/prospects.js,
+    Batch 1 shell diet): page-JS assertions read both together."""
+    from pathlib import Path as _P
+    _js = (_P(__file__).parent.parent / "static" / "prospects.js").read_text(encoding="utf-8")
+    return build_prospects_body(False) + "\n" + _js
+
+
 
 class TestDisplayGrades:
     def test_clip100_bounds(self):
@@ -224,7 +232,7 @@ class TestPageBuilder:
         # the single-scroll report-card modal, 2026-11-24). The tabbed
         # modal's markers (rkHeadshot, rk-adv-tbl, m-season-table) were
         # superseded by that design and are gone.
-        html = build_prospects_body(False)
+        html = _page_html()
         for marker in (
             "pr-tier-divider-line",   # tier breaks, native board grammar
             "data-pr-sort-col",       # sortable native board header

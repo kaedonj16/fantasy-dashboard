@@ -2,8 +2,17 @@ import re
 from pathlib import Path
 
 
+
+def _app_source():
+    """app.py plus the externalized link-modal bundle: the modal's
+    markup still lives in app.py, its JS moved to
+    static/link_modal.js (Batch 1 shell diet)."""
+    return (Path("app.py").read_text()
+            + "\n" + Path("static/link_modal.js").read_text())
+
+
 def test_espn_selector_and_sensitive_state_clearing_are_present():
-    source = Path("app.py").read_text()
+    source = _app_source()
     assert 'data-method="public"' in source
     assert 'data-method="private"' in source
     assert 'id="linkEspnSwid"' in source
@@ -40,7 +49,7 @@ def test_home_page_does_not_store_espn_credentials_in_local_storage():
 
 def test_espn_flows_handle_non_json_server_responses_without_parser_errors():
     script = Path("static/app.js").read_text()
-    markup = Path("app.py").read_text()
+    markup = _app_source()
     home_flow = script[script.index("const readEspnApiJson"):script.index("if (yahooConnectBtn)")]
     modal_flow = markup[markup.index("function readEspnJson"):markup.index("window.linkYahooPreview=function()")]
     assert "const body = await response.text()" in home_flow
@@ -78,7 +87,7 @@ def test_home_espn_public_flow_passes_team_username_into_viewer():
 
 
 def test_link_modal_public_espn_passes_picked_team_username():
-    source = Path("app.py").read_text()
+    source = _app_source()
     modal = source[source.index("window.linkEspnConnect=function()"):source.index("window.linkYahooPreview=function()")]
     assert 'id="linkEspnTeam"' in modal
     assert "username:picked.username" in modal
@@ -103,7 +112,7 @@ def test_private_espn_flow_collects_credentials_before_google_sign_in():
 
 
 def test_link_modal_connects_unsigned_public_espn_through_google():
-    source = Path("app.py").read_text()
+    source = _app_source()
     modal = source[source.index("window.linkEspnConnect=function()"):source.index("window.linkYahooPreview=function()")]
     assert "if(!window._hasAccount)" in modal
     assert "'/api/link/pending'" in modal
@@ -119,7 +128,7 @@ def test_home_private_flow_tries_saved_google_account_connection_first():
 
 
 def test_public_espn_offers_google_and_guest_paths():
-    source = Path("app.py").read_text()
+    source = _app_source()
     modal = source[source.index("window.linkEspnConnect=function()"):source.index("window.linkYahooPreview=function()")]
     assert 'id="linkEspnGoogle"><span class="google-button-title">Continue with Google' in modal
     assert 'id="linkEspnGuest"><strong>Continue without account' in modal
@@ -144,7 +153,7 @@ def test_google_actions_share_google_continue_style():
 
 
 def test_both_espn_methods_use_full_account_choice_copy():
-    markup = Path("app.py").read_text()
+    markup = _app_source()
     assert markup.count("Save your leagues &amp; settings, synced across devices") >= 4
     assert markup.count("Free &middot; no password") >= 4
     assert markup.count("Continue without account") >= 4
@@ -164,8 +173,8 @@ def test_home_espn_account_choices_are_visible_before_validation():
 
 
 def test_link_modal_offers_espn_email_pathway():
-    source = Path("app.py").read_text()
-    modal = source[source.index("def _link_modal_html"):source.index("def build_nav")]
+    source = _app_source()
+    modal = source[source.index("def _link_modal_html"):source.index("def build_nav")] + "\n" + Path("static/link_modal.js").read_text()
     # Email method button + its email field are present (stripped only when the
     # OTP broker is unconfigured), and both sit inside strip markers.
     assert 'data-method="email"' in modal
@@ -232,7 +241,7 @@ def test_otp_team_continue_shows_league_loading_state():
 def test_sleeper_link_add_sends_username_for_verification():
     # /api/link/add verifies the Sleeper user by username; the modal must include
     # it in the add/pending payload or the server returns "Could not verify …".
-    source = Path("app.py").read_text()
+    source = _app_source()
     modal = source[source.index("function linkAdd("):source.index("window.linkSleeperLookup")]
     assert "payload.username=uv" in modal
     assert "getElementById('linkSleeperUser')" in modal
