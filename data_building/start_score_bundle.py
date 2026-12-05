@@ -1317,6 +1317,24 @@ def load_start_score_bundles(season: int, week: int, variant: str,
         return {}
 
 
+def _scoring_sig(scoring_settings: Optional[dict]) -> str:
+    """Short stable fingerprint of a scoring dict, for log context.
+
+    Mirrors app._ss_scoring_sig (sha1 of the sorted JSON, 12 chars) so
+    a log line here can be matched to the pool-cache key there without
+    dumping the full settings into the logs.
+    """
+    import hashlib
+
+    try:
+        return hashlib.sha1(
+            json.dumps(scoring_settings or {}, sort_keys=True,
+                       default=str).encode()
+        ).hexdigest()[:12]
+    except Exception:
+        return "default"
+
+
 def load_start_score_bundles_for_scoring(
         season: int, week: int, scoring_settings: Optional[dict],
         player_ids: list) -> Dict[str, dict]:
@@ -1341,9 +1359,26 @@ def load_start_score_bundles_for_scoring(
     every league: previously a non-canonical league's pool silently
     fell back to raw projections, so its printed rank/index ignored
     the factor-adjusted score its own modal displays.
+
+    Re-derivation is best-effort per input, never destructive: a field
+    is only overwritten when its re-derivation source actually has
+    data. An EMPTY week projection map means the projection source is
+    unavailable (missing cache file, a failed Sleeper fetch inside
+    its backoff window — the state a freshly restarted web process is
+    in), NOT that every player projects 0.0; the base bundles keep
+    their batch proj_pts (already freshened by the live overlay in
+    ``load_start_score_bundles``). Likewise, when the form derivation
+    has no entry for a player (no stat files readable), the bundle's
+    form fields stand instead of being zeroed. Zeroing either one
+    collapses every re-derived score to 0, the ranked pool silently
+    falls back to raw projections, and surfaces like Next Steps go
+    back to contradicting the Start/Sit score — with nothing in the
+    logs, because every failure here used to be a debug-level swallow.
+    Degradations of this path therefore log at WARNING.
     """
     if not player_ids:
         return {}
+    base_variant: Optional[str] = None
     try:
         variant = variant_for_exact_scoring(scoring_settings)
         if variant:
@@ -1352,9 +1387,20 @@ def load_start_score_bundles_for_scoring(
 
         base_variant = pick_proj_variant(scoring_settings or {})
         if not base_variant:
+            logger.warning(
+                "load_start_score_bundles_for_scoring: no base variant "
+                "for scoring (season=%s week=%s sig=%s pids=%d)",
+                season, week, _scoring_sig(scoring_settings),
+                len(player_ids))
             return {}
         base = load_start_score_bundles(season, week, base_variant, player_ids)
         if not base:
+            logger.warning(
+                "load_start_score_bundles_for_scoring: no %s bundles to "
+                "re-derive from (season=%s week=%s sig=%s pids=%d); "
+                "non-canonical pool will fall back to projections",
+                base_variant, season, week, _scoring_sig(scoring_settings),
+                len(player_ids))
             return {}
         from utils.consistency import blended_consistency_profile
         from utils.fantasy_scoring import weekly_projection_points
@@ -1366,7 +1412,22 @@ def load_start_score_bundles_for_scoring(
             week_proj_map = load_week_projection(season, int(week)) or {}
         except Exception:
             week_proj_map = {}
+        proj_map_available = bool(week_proj_map)
+        if not proj_map_available:
+            logger.warning(
+                "load_start_score_bundles_for_scoring: week projection "
+                "map unavailable (season=%s week=%s base_variant=%s "
+                "sig=%s); keeping bundle proj_pts for %d players "
+                "instead of zeroing the re-derived pool",
+                season, week, base_variant, _scoring_sig(scoring_settings),
+                len(base))
         derived = derive_start_sit_inputs(season, scoring)
+        if not derived:
+            logger.warning(
+                "load_start_score_bundles_for_scoring: form derivation "
+                "empty (season=%s sig=%s); keeping bundle form fields "
+                "for %d players",
+                season, _scoring_sig(scoring_settings), len(base))
         _, weekly = _variant_week_points(season, scoring)
         # Prior-season crossfade for consistency, mirroring the batch
         # build: first of season-1 / season-2 with a real sample.
@@ -1388,65 +1449,83 @@ def load_start_score_bundles_for_scoring(
             pid = str(pid)
             nb = dict(bundle)
             pos = str(nb.get("pos") or "").upper()
-            proj_pts = 0.0
-            try:
-                _wk_pts = weekly_projection_points(
-                    week_proj_map, pid, scoring, pos)
-                if _wk_pts is not None:
-                    proj_pts = float(_wk_pts)
-            except Exception:
+            if proj_map_available:
+                # A populated map is authoritative, including its
+                # absences: no line in the map is Sleeper's 0.0 for
+                # the player (the batch build's rule). Only an EMPTY
+                # map means "source unavailable" — then the bundle's
+                # own (live-overlaid) proj_pts stands.
                 proj_pts = 0.0
-            nb["proj_pts"] = round(proj_pts, 1)
+                try:
+                    _wk_pts = weekly_projection_points(
+                        week_proj_map, pid, scoring, pos)
+                    if _wk_pts is not None:
+                        proj_pts = float(_wk_pts)
+                except Exception:
+                    proj_pts = 0.0
+                nb["proj_pts"] = round(proj_pts, 1)
             _inp = derived.get(pid) or {}
-            nb["recent_ppg"] = round(float(_inp.get("recent_ppg") or 0.0), 1)
-            nb["last4_ppg"] = round(float(_inp.get("last4_ppg") or 0.0), 1)
-            # Lead-filtered form rides the re-derivation too, so a
-            # non-canonical league's pool applies the same handcuff
-            # rule as the canonical bundles (see utils.start_sit).
-            nb["last4_ppg_lead"] = (
-                round(float(_inp["last4_ppg_lead"]), 1)
-                if _inp.get("last4_ppg_lead") is not None else None)
-            # Projection-cap evidence rides the re-derivation too, so
-            # non-canonical variants score the same cap as the
-            # canonical bundles (utils.start_sit.cap_projection).
-            nb["exp_last4_ppg"] = (
-                round(float(_inp["exp_last4_ppg"]), 2)
-                if _inp.get("exp_last4_ppg") is not None else None)
-            # First-game-back absence rides the re-derivation too,
-            # so non-canonical variants shade a returner's projection
-            # the same way (utils.start_sit
-            # .return_adjusted_projection).
-            nb["absence_weeks"] = (
-                int(_inp["absence_weeks"])
-                if _inp.get("absence_weeks") is not None else None)
-            nb["lead_pid"] = _inp.get("lead_pid") or bundle.get("lead_pid")
-            nb["season_ppg"] = round(float(_inp.get("season_ppg") or 0.0), 1)
-            nb["usage_delta"] = (
-                round(float(_inp["usage_delta"]), 1)
-                if _inp.get("usage_delta") is not None else None)
-            nb["usage_season_avg"] = (
-                round(float(_inp["usage_season_avg"]), 1)
-                if _inp.get("usage_season_avg") is not None else None)
-            nb["played_games"] = int(_inp.get("played_games") or 0)
-            nb["snap_trend"] = (
-                round(float(_inp["snap_trend"]), 4)
-                if _inp.get("snap_trend") is not None else None)
-            bust_rate = None
+            if _inp:
+                nb["recent_ppg"] = round(
+                    float(_inp.get("recent_ppg") or 0.0), 1)
+                nb["last4_ppg"] = round(
+                    float(_inp.get("last4_ppg") or 0.0), 1)
+                # Lead-filtered form rides the re-derivation too, so a
+                # non-canonical league's pool applies the same handcuff
+                # rule as the canonical bundles (see utils.start_sit).
+                nb["last4_ppg_lead"] = (
+                    round(float(_inp["last4_ppg_lead"]), 1)
+                    if _inp.get("last4_ppg_lead") is not None else None)
+                # Projection-cap evidence rides the re-derivation too, so
+                # non-canonical variants score the same cap as the
+                # canonical bundles (utils.start_sit.cap_projection).
+                nb["exp_last4_ppg"] = (
+                    round(float(_inp["exp_last4_ppg"]), 2)
+                    if _inp.get("exp_last4_ppg") is not None else None)
+                # First-game-back absence rides the re-derivation too,
+                # so non-canonical variants shade a returner's projection
+                # the same way (utils.start_sit
+                # .return_adjusted_projection).
+                nb["absence_weeks"] = (
+                    int(_inp["absence_weeks"])
+                    if _inp.get("absence_weeks") is not None else None)
+                nb["lead_pid"] = _inp.get("lead_pid") or bundle.get("lead_pid")
+                nb["season_ppg"] = round(
+                    float(_inp.get("season_ppg") or 0.0), 1)
+                nb["usage_delta"] = (
+                    round(float(_inp["usage_delta"]), 1)
+                    if _inp.get("usage_delta") is not None else None)
+                nb["usage_season_avg"] = (
+                    round(float(_inp["usage_season_avg"]), 1)
+                    if _inp.get("usage_season_avg") is not None else None)
+                nb["played_games"] = int(_inp.get("played_games") or 0)
+                nb["snap_trend"] = (
+                    round(float(_inp["snap_trend"]), 4)
+                    if _inp.get("snap_trend") is not None else None)
+            # No derivation entry for this player: the bundle's form
+            # fields stand (see the docstring's never-destructive rule).
             try:
                 cur = weekly.get(pid) or []
                 prior = prior_weekly.get(pid) or []
                 if cur or prior:
+                    bust_rate = None
                     cons = blended_consistency_profile(cur, prior, pos)
                     if cons and not cons.get("small_sample"):
                         bust_rate = cons.get("bust_rate")
+                    nb["bust_rate"] = bust_rate
+                # No weekly points at all (stat files unreadable): the
+                # bundle's bust rate stands rather than being erased.
             except Exception:
-                bust_rate = None
-            nb["bust_rate"] = bust_rate
+                pass
             out[pid] = nb
         return out
     except Exception:
-        logger.debug("load_start_score_bundles_for_scoring failed",
-                     exc_info=True)
+        logger.warning(
+            "load_start_score_bundles_for_scoring failed "
+            "(season=%s week=%s base_variant=%s sig=%s pids=%d); "
+            "non-canonical pool will fall back to projections",
+            season, week, base_variant, _scoring_sig(scoring_settings),
+            len(player_ids or []), exc_info=True)
         return {}
 
 
