@@ -16,7 +16,7 @@ def _client(monkeypatch):
                 "requested_scoring_profile": "requested-hash",
                 "loaded_scoring_profile": "standard-ppr"}
     monkeypatch.setattr(schedule_routes, "_matchup_ratings_metadata", lambda *_a, **_k: metadata)
-    monkeypatch.setattr(schedule_routes, "get_league_ctx_from_cache", lambda *_a, **_k: {
+    monkeypatch.setattr(schedule_routes, "get_league_ctx_light", lambda *_a, **_k: {
         "raw_scoring_settings": {"rec": .5}, "users": [], "rosters": []})
     return application.test_client()
 
