@@ -48,19 +48,23 @@ def _function_source(source, name):
 
 
 def _both_regions(start, end):
-    """The (app.js, rookies_page.py) copies of one renderer."""
+    """The (app.js, prospects.js) copies of one renderer. The page
+    copy used to be embedded in rookies_page.py; it now ships as the
+    externalized bundle static/prospects.js (Batch 1 shell diet)."""
     app = _read("static/app.js")
-    page = _read("dashboard_services/pages/rookies_page.py")
+    page = _read("static/prospects.js")
     return (_region(app, start.replace("rk", "rcf"), end.replace("rk", "rcf")),
             _region(page, start, end))
 
 
 def _normalize_pair(app_src, page_src):
-    """Collapse the known copy differences (function prefixes and
-    the page's doubled regex backslashes, an artifact of embedding
-    JS in a Python string) so the two copies must match exactly."""
+    """Collapse the known copy difference (function prefixes) so
+    the two copies must match exactly. The page copy's old doubled
+    regex backslashes were an artifact of embedding JS in a Python
+    string in rookies_page.py; the externalized prospects.js bundle
+    is plain JS and needs no unescaping."""
     a = app_src.replace("rcf", "rk")
-    b = page_src.replace("\\\\", "\\")
+    b = page_src
     return a, b
 
 
@@ -91,7 +95,7 @@ class TestTargetMapParity:
 
     def test_both_copies_stay_byte_consistent(self):
         app = _read("static/app.js")
-        page = _read("dashboard_services/pages/rookies_page.py")
+        page = _read("static/prospects.js")
         a, b = _normalize_pair(
             _function_source(app, "rcfRcRenderTargetMap"),
             _function_source(page, "rkRcRenderTargetMap"))
@@ -115,7 +119,7 @@ class TestCompactMetricRows:
 
     def test_both_row_copies_stay_byte_consistent(self):
         app = _read("static/app.js")
-        page = _read("dashboard_services/pages/rookies_page.py")
+        page = _read("static/prospects.js")
         a, b = _normalize_pair(
             _function_source(app, "rcfRcMetricRow"),
             _function_source(page, "rkRcMetricRow"))
@@ -123,7 +127,7 @@ class TestCompactMetricRows:
 
     def test_provenance_lives_in_the_section_header(self):
         app = _read("static/app.js")
-        page = _read("dashboard_services/pages/rookies_page.py")
+        page = _read("static/prospects.js")
         assert 'id="rcfRcMetricsProv"' in app
         assert 'id="rkRcMetricsProv"' in page
         for region in _both_regions("function rkRcRenderMetrics",
@@ -210,11 +214,10 @@ console.log(JSON.stringify(out));
 
     def _both_row_outputs(self, rows):
         app = _read("static/app.js")
-        page = _read("dashboard_services/pages/rookies_page.py")
-        # The page copy's raw text doubles regex backslashes (it is
-        # embedded in a Python string); unescape to the served JS.
-        page_fn = _function_source(page, "rkRcMetricRow").replace(
-            "\\\\", "\\")
+        page = _read("static/prospects.js")
+        # The bundle is plain JS: the extracted function is the
+        # served JS as-is (no Python-string unescaping anymore).
+        page_fn = _function_source(page, "rkRcMetricRow")
         return (self._run(_function_source(app, "rcfRcMetricRow"), rows),
                 self._run(page_fn, rows))
 
@@ -301,10 +304,9 @@ function _cmpRoleState() { return { mapMode: {}, selZone: {} }; }
 
     def _both_outputs(self, tm, roles_present=True):
         app = _read("static/app.js")
-        page = _read("dashboard_services/pages/rookies_page.py")
+        page = _read("static/prospects.js")
         detail = self._ZONES.replace("TM", tm)
-        page_fn = _function_source(page, "rkRcRenderTargetMap").replace(
-            "\\\\", "\\")
+        page_fn = _function_source(page, "rkRcRenderTargetMap")
         return (self._run(_function_source(app, "rcfRcRenderTargetMap"),
                           detail, roles_present),
                 self._run(page_fn, detail, roles_present))

@@ -30,6 +30,14 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from dashboard_services import rookie_api as ra
 from dashboard_services.pages.rookies_page import build_prospects_body
 
+def _page_html():
+    """Body + the externalized prospects bundle (static/prospects.js,
+    Batch 1 shell diet): page-JS assertions read both together."""
+    from pathlib import Path as _P
+    _js = (_P(__file__).parent.parent / "static" / "prospects.js").read_text(encoding="utf-8")
+    return build_prospects_body(False) + "\n" + _js
+
+
 GRADE_FIELDS = (
     "prospect_score", "talent_score", "capital_delta",
     "production_score", "efficiency_score", "age_score",
@@ -215,7 +223,7 @@ class TestModalPayload:
         # The report-card Class Standing panel's mock-pick row reads
         # the row's projected_pick / projected_round (the stored
         # consensus fields).
-        html = build_prospects_body(False)
+        html = _page_html()
         assert "Mock pick" in html
         assert "r.projected_pick" in html
         assert "r.projected_round" in html

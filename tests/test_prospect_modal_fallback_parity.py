@@ -28,6 +28,14 @@ def _read(rel):
     with open(os.path.join(ROOT, rel)) as f:
         return f.read()
 
+def _page_source():
+    """The prospects page renderer as shipped: the body builder's
+    markup (rookies_page.py) plus the externalized rk* bundle
+    (static/prospects.js, Batch 1 shell diet)."""
+    return (_read("dashboard_services/pages/rookies_page.py")
+            + "\n" + _read("static/prospects.js"))
+
+
 
 def _fallback_region(app_js):
     start = app_js.index("Prospect report card modal (shared)")
@@ -48,7 +56,7 @@ class TestSharedStyles:
     def test_page_no_longer_embeds_the_modal_css(self):
         from dashboard_services.pages.rookies_page import build_prospects_body
 
-        html = build_prospects_body(False)
+        html = build_prospects_body(False) + "\n" + _read("static/prospects.js")
         assert ".rc-hero {" not in html
         # The page's own renderers and structure are untouched.
         assert "function rkRcRenderGrade" in html
@@ -105,7 +113,7 @@ class TestHeadshotAndMobileGradeRoleRow:
         # The modal name is scoped: an unscoped .rc-name (recap rows)
         # already exists and must not be restyled.
         assert "#rkModalContent .rc-name {" in css
-        page = _read("dashboard_services/pages/rookies_page.py")
+        page = _page_source()
         region = _fallback_region(_read("static/app.js"))
         for src in (page, region):
             assert 'class="rc-topbar"' in src
@@ -113,7 +121,7 @@ class TestHeadshotAndMobileGradeRoleRow:
             assert 'class="rc-strip"' not in src
 
     def test_both_renderers_wrap_hero_and_arch(self):
-        page = _read("dashboard_services/pages/rookies_page.py")
+        page = _page_source()
         region = _fallback_region(_read("static/app.js"))
         assert 'class="rc-headwrap"' in page
         assert 'class="rc-headwrap"' in region
@@ -125,7 +133,7 @@ class TestHeadshotAndMobileGradeRoleRow:
             assert 'class="rc-name"' in src
 
     def test_compare_view_exists_in_both_renderers(self):
-        page = _read("dashboard_services/pages/rookies_page.py")
+        page = _page_source()
         region = _fallback_region(_read("static/app.js"))
         css = _read("static/dashboard.css")
         for src in (page, region):
@@ -186,7 +194,7 @@ class TestNameBlockSitsBelowHeaderActions:
         assert ".rc-hero { min-height: 120px; }" in css
 
     def test_both_renderers_emit_the_nameblock(self):
-        page = _read("dashboard_services/pages/rookies_page.py")
+        page = _page_source()
         region = _fallback_region(_read("static/app.js"))
         for src in (page, region):
             assert 'class="rc-nameblock"' in src

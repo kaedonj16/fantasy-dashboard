@@ -67,7 +67,10 @@ def test_team_share_bar_uses_themed_tooltip_not_native_title():
 
 
 def test_prospects_class_select_is_enhanced():
-    page = _read("dashboard_services", "pages", "rookies_page.py")
+    # Page markup + the externalized prospects bundle (Batch 1 shell
+    # diet): the enhancement call ships in prospects.js now.
+    page = (_read("dashboard_services", "pages", "rookies_page.py")
+            + "\n" + _read("static", "prospects.js"))
     # The Class selector is a real select beside Sort, enhanced by the
     # site's CSD custom dropdown via an explicit init on the page root
     # (the same house pattern the other page-owned selects use).

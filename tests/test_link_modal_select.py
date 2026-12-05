@@ -7,7 +7,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_link_team_picker_enhances_custom_select():
-    source = (ROOT / "app.py").read_text()
+    source = ((ROOT / "app.py").read_text()
+              + "\n" + (ROOT / "static" / "link_modal.js").read_text())
     block = source.split("function renderTeamPick(")[1].split("function ")[0]
     assert 'class="link-sel" id="linkTeamSel"' in block
     assert "window.initCustomSelects(box)" in block

@@ -823,8 +823,13 @@ class TestSurfaces:
         assert "rookie_prospect_pbp_game_logs" in sql
 
     def test_both_renderers_merge_rows_into_metric_breakdown(self):
-        page = open(os.path.join(
+        # The rookies renderer JS moved out of rookies_page.py's inline
+        # page into static/prospects.js (Batch 1 shell diet); read the
+        # builder and its bundle together as the page surface.
+        page = (open(os.path.join(
             _REPO, "dashboard_services", "pages", "rookies_page.py")).read()
+            + "\n" + open(os.path.join(
+                _REPO, "static", "prospects.js")).read())
         app = open(os.path.join(_REPO, "static", "app.js")).read()
         css = open(os.path.join(_REPO, "static", "dashboard.css")).read()
         api = open(os.path.join(

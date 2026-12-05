@@ -21,6 +21,15 @@ recorded distribution that tops out at 1.62.
 
 import pytest
 
+def _page_html():
+    """Body + the externalized prospects bundle (static/prospects.js,
+    Batch 1 shell diet): page-JS assertions read both together."""
+    from pathlib import Path as _P
+    from dashboard_services.pages.rookies_page import build_prospects_body
+    _js = (_P(__file__).parent.parent / "static" / "prospects.js").read_text(encoding="utf-8")
+    return build_prospects_body(False) + "\n" + _js
+
+
 pytest.importorskip("pandas")  # noqa: F401  (keeps CI shard conventions)
 
 import copy
@@ -676,7 +685,7 @@ class TestStorageAndDisplay:
         # at all (compact rows, 2026-12-02), never a fabricated
         # number and never an empty placeholder track.
         from dashboard_services.pages.rookies_page import build_prospects_body
-        body = build_prospects_body()
+        body = _page_html()
         assert "a.raw != null && !a.component" in body
         assert "rc-mbar empty" not in body
         assert "rc-row-nopct" in body

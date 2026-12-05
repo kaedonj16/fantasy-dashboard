@@ -40,7 +40,11 @@ def test_unlinked_team_cards_offer_link_my_team_for_every_platform():
     assert "linkMyTeam(" in fn
     assert "Link my team →" in fn
     modal = (ROOT / "app.py").read_text()
-    js = modal.split("window.linkMyTeam=function")[1].split("function linkSetMsg")[0]
+    # linkMyTeam moved out of app.py's inline shell into the versioned
+    # static/link_modal.js bundle (Batch 1 shell diet); the modal markup
+    # (linkEspnResult) still lives in app.py.
+    link_js = (ROOT / "static" / "link_modal.js").read_text()
+    js = link_js.split("window.linkMyTeam=function")[1].split("function linkSetMsg")[0]
     assert "/api/link/espn/preview" in js
     assert 'id="linkEspnResult"' in modal
     assert "linkYahooPreview" in js

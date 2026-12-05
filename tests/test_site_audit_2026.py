@@ -391,7 +391,8 @@ def test_checkout_overlays_stack_above_paywall():
 def test_checkout_google_uses_link_modal_platforms():
     """Google checkout resume must carry the new-catalog plan on every platform."""
     paywall = (ROOT / "static" / "paywall.js").read_text(encoding="utf-8")
-    app_py = (ROOT / "app.py").read_text(encoding="utf-8")
+    app_py = ((ROOT / "app.py").read_text(encoding="utf-8")
+              + "\n" + (ROOT / "static" / "link_modal.js").read_text(encoding="utf-8"))
     link_bp = (ROOT / "routes" / "link_bp.py").read_text(encoding="utf-8")
     google = (ROOT / "routes" / "auth_bp.py").read_text(encoding="utf-8")
     assert "function _openCheckoutLeaguePicker" in paywall

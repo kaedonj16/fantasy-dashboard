@@ -17,8 +17,13 @@ import pytest
 pytest.importorskip("flask")
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-SSR = (ROOT / "dashboard_services" / "pages" / "rookies_page.py"
-       ).read_text(encoding="utf-8")
+# The page as shipped: the builder's Python/SSR source plus the
+# externalized rk* bundle (static/prospects.js, Batch 1 shell diet)
+# that used to be inline in rookies_page.py.
+SSR = ((ROOT / "dashboard_services" / "pages" / "rookies_page.py"
+        ).read_text(encoding="utf-8")
+       + "\n" + (ROOT / "static" / "prospects.js"
+                 ).read_text(encoding="utf-8"))
 APPJS = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
 
 GATE = ("if (isArchive && host.closest) {\n"

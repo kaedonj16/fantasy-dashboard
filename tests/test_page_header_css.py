@@ -62,7 +62,7 @@ def test_prospect_modal_sticky_header_carries_a_close_button():
     reason."""
     from dashboard_services.pages.rookies_page import build_prospects_body
 
-    body = build_prospects_body(False)
+    body = build_prospects_body(False) + "\n" + (Path(__file__).parent.parent / "static" / "prospects.js").read_text(encoding="utf-8")
     assert '<button class="rc-mini-close" onclick="rkCloseModal()"' in body
     app_js = _read("static/app.js")
     assert '<button class="rc-mini-close" onclick="rkCloseModal()"' in app_js

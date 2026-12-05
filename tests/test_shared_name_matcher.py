@@ -159,7 +159,11 @@ def test_surfaces_route_through_shared_matcher():
     assert "brRankPlayersByName(_allPlayers, q" in ti
     dvt = _read("dashboard_services/pages/dynasty_pages.py")
     assert "brScorePlayerName(name, q)" in dvt
-    rk = _read("dashboard_services/pages/rookies_page.py")
+    # The rookies board JS moved out of rookies_page.py's inline page
+    # into static/prospects.js (Batch 1 shell diet); read both so the
+    # surface contract still covers the shipped board code.
+    rk = (_read("dashboard_services/pages/rookies_page.py")
+          + "\n" + _read("static/prospects.js"))
     assert "brRankPlayersByName(players, q" in rk               # rookies board
     assert "rkFuzzy" not in rk                                  # local copy retired
     app_py = _read("app.py")

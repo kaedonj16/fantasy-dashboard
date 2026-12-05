@@ -508,7 +508,9 @@ def test_account_overlays_dismiss_more_sheet_before_opening():
     js = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
     assert "window.brCloseMoreSheet" in js
     assert "brCloseMoreSheet" in js[js.index("window.brOpenSignin"):js.index("window.brCloseSignin")]
-    modal = (ROOT / "app.py").read_text(encoding="utf-8")
+    # The link-modal JS lives in its own versioned bundle now
+    # (static/link_modal.js, Batch 1 shell diet), not inline in app.py.
+    modal = (ROOT / "static" / "link_modal.js").read_text(encoding="utf-8")
     open_fn = modal[modal.index("window.openLinkModal=function"):modal.index("window.closeLinkModal=function")]
     assert "brCloseMoreSheet" in open_fn
 

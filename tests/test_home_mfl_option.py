@@ -38,7 +38,8 @@ def test_home_mfl_and_fleaflicker_flows_are_wired_in_the_client():
 
 
 def test_link_modal_exposes_public_private_toggles():
-    source = (ROOT / "app.py").read_text()
+    source = ((ROOT / "app.py").read_text()
+              + "\n" + (ROOT / "static" / "link_modal.js").read_text())
     assert "setMflMethod('public')" in source
     assert "setMflMethod('private')" in source
     assert "setFleaMethod('public')" in source
