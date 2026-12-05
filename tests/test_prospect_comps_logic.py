@@ -56,11 +56,16 @@ def test_profile_fit_beats_same_grade_opposite_profile():
     assert ranked[0]["similarity"] == sim_twin
 
 
-def test_grade_only_fallback_when_legs_missing():
+def test_no_comp_without_shared_real_legs():
+    # A candidate sharing fewer than COMP_MIN_SHARED_REAL_LEGS
+    # real leg pairs is not a comp at any grade proximity: the
+    # grade-only fallback is gone (two near-empty files used to
+    # match each other on grade alone).
     bare = _cand("Bare", 88.0)
     sim, gap = _comp_similarity(PROSPECT, bare)
     assert gap == 2.0
-    assert sim == 80  # grade-only: 100 * (1 - 2/10)
+    assert sim is None
+    assert _rank_comparables(PROSPECT, [bare]) == []
 
 
 def test_similarity_clamped_to_50_99():
@@ -88,16 +93,23 @@ def test_headshot_resolution_order():
     assert _comp_headshot({"headshot_url": None, "sleeper_id": "123"}) == \
         "https://sleepercdn.com/content/nfl/players/thumb/123.jpg"
     assert _comp_headshot({"headshot_url": None, "sleeper_id": None}) == ""
-    ranked = _rank_comparables(PROSPECT, [_cand("Shot", 90.0, sleeper_id="999")])
+    ranked = _rank_comparables(PROSPECT, [_cand(
+        "Shot", 90.0, sleeper_id="999", production_score=94.0,
+        efficiency_score=62.0, breakout_profile_score=88.0,
+        competition_score=84.0, athleticism_score=71.0,
+        age_score=79.0)])
     assert ranked[0]["headshot"].endswith("/999.jpg")
 
 
 def test_components_payload_rounded_and_partial():
     ranked = _rank_comparables(PROSPECT, [_cand(
         "Legs", 90.0, production_score=94.6, efficiency_score=61.5,
-        breakout_profile_score=88.2)])
+        breakout_profile_score=88.2, competition_score=84.0)])
     comps = ranked[0]["components"]
-    assert comps == {"production": 95, "efficiency": 62, "breakout": 88}
+    # Capital is the serve-time curve value for the candidate's
+    # actual pick (10 -> 89.29), not a stored column.
+    assert comps == {"production": 95, "efficiency": 62,
+                     "breakout": 88, "competition": 84, "capital": 89}
 
 
 def test_weak_matches_are_cut_by_the_floor():
@@ -282,12 +294,19 @@ def test_rank_comparables_resolves_headshot_and_persists(monkeypatch):
 
 
 def test_draft_capital_leg_counts_toward_profile():
+    # The capital pair is priced from PICKS on the one curve at
+    # serve time (the prospect's projected value vs the candidate's
+    # actual pick); the candidate's stored draft_capital_score
+    # column is a legacy scale and no longer drives the leg — both
+    # rows below store the opposite of their pick to prove it.
     base = dict(production_score=94.0, efficiency_score=62.0,
                 breakout_profile_score=88.0, competition_score=84.0,
                 athleticism_score=71.0, age_score=79.0)
     prospect = dict(PROSPECT, projected_draft_capital_score=95.0)
-    same_cap = _cand("SameCap", 90.0, draft_capital_score=94.0, **base)
-    no_cap = _cand("NoCap", 90.0, draft_capital_score=30.0, **base)
+    same_cap = _cand("SameCap", 90.0, draft_capital_score=2.0,
+                     actual_pick=7, **base)
+    no_cap = _cand("NoCap", 90.0, draft_capital_score=99.0,
+                   actual_pick=200, **base)
     sim_same, _ = _comp_similarity(prospect, same_cap)
     sim_no, _ = _comp_similarity(prospect, no_cap)
     assert sim_same > sim_no

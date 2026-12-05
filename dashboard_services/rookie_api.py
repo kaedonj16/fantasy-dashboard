@@ -4166,20 +4166,143 @@ COMP_LEG_PAIRS = (
     ("projected_draft_capital_score", "draft_capital_score"),
 )
 
+# Display label per leg pair, keyed by the prospect-side field (the
+# modal's expanded comp panel uses the same labels).
+COMP_LEG_LABELS = {
+    "production_score": "Production",
+    "efficiency_score": "Efficiency",
+    "breakout_profile_score": "Breakout",
+    "competition_score": "Competition",
+    "athleticism_score": "Athleticism",
+    "age_score": "Age",
+    "projected_draft_capital_score": "Draft capital",
+}
+
 # A comp below this similarity is not a comp; the list runs short
 # rather than filling with weak matches.
 COMP_MIN_SIMILARITY = 60
 
+# The model's neutral placeholder per leg: the value the leg takes
+# when there is no evidence to price (prospect_model prices an
+# empty file's production / efficiency / breakout at exactly 52.0
+# and a missing birthdate's age at exactly 50.0). Two files
+# "agreeing" at the neutral have not shown similarity, they have
+# shown the same absence, so a pair sitting at the neutral on
+# either side is not evidence and never counts toward a match.
+# Competition and athleticism price absence as NULL and are
+# skipped by the missing-value rule instead.
+COMP_NEUTRAL_LEG_VALUES = {
+    "production_score": 52.0,
+    "efficiency_score": 52.0,
+    "breakout_profile_score": 52.0,
+    "age_score": 50.0,
+}
+
+# A pair must share at least this many REAL leg pairs (both sides
+# carry the leg, neither side at its neutral placeholder) before
+# it can be returned as a comp. The pool's real-leg counts are
+# bimodal (measured on the stored pool, 2026-12-05):
+# evidence-backed files carry 5-7 real legs, placeholder files 3
+# or fewer, and almost no file carries exactly 4, so 4 separates
+# the two populations while excluding almost no real file.
+COMP_MIN_SHARED_REAL_LEGS = 4
+
+
+def _comp_capital_value(row: dict, *, candidate: bool):
+    """Like-for-like draft capital for one side of a comp pair, on
+    the current position pick curve (market_blend.capital_score —
+    the same curve the grade's capital layers price with).
+
+    The stored columns are NOT comparable across a pair: a live
+    prospect's projected_draft_capital_score is stamped by the
+    market layer from his implied pick, while a candidate's stored
+    draft_capital_score in historical_prospect_grades predates the
+    current curve (measured 2026-12-05: only 172 of 823 stored
+    values equal curve(actual pick); the rest sit on a legacy scale
+    that prices pick 236 at 0.85 where the curve floors at 2.0).
+    So both sides are recomputed from picks here:
+      - a row carrying an actual pick prices from it;
+      - a prospect with no actual pick falls back to his stored
+        projected value, which the market layer already stamped
+        from his implied pick on this same curve;
+      - a row whose draft is complete but who has no actual pick
+        went undrafted and prices at the below-board pick 262,
+        exactly as the market layer prices a live player with no
+        board read. That is every candidate (a historical class's
+        draft is complete by definition) and every prospect row
+        that carries the actual_pick key at all (archive rows do;
+        live pre-draft rankings rows do not);
+      - no pick basis at all -> None, and the pair is skipped.
+    """
+    try:
+        from data_building.rookie_pipeline.market_blend import capital_score
+    except Exception:
+        return None
+    pos = (row.get("position") or "").upper()
+    pick = row.get("actual_pick")
+    if pick is not None:
+        try:
+            return float(capital_score(float(pick), pos))
+        except (TypeError, ValueError):
+            return None
+    if not candidate:
+        stored = row.get("projected_draft_capital_score")
+        if stored is not None and stored != "":
+            try:
+                return float(stored)
+            except (TypeError, ValueError):
+                return None
+    if candidate or "actual_pick" in row:
+        try:
+            return float(capital_score(262.0, pos))
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def _comp_real_pairs(prospect: dict, cand: dict) -> list:
+    """The leg pairs that count as evidence for a comp match:
+    [(label, prospect_value, candidate_value)] over the legs both
+    players carry for real — neither side missing, neither side at
+    the leg's neutral placeholder. The capital pair is priced from
+    picks on the one curve (see _comp_capital_value)."""
+    pairs = []
+    for pkey, ckey in COMP_LEG_PAIRS:
+        if pkey == "projected_draft_capital_score":
+            pv = _comp_capital_value(prospect, candidate=False)
+            cv = _comp_capital_value(cand, candidate=True)
+        else:
+            pv, cv = prospect.get(pkey), cand.get(ckey)
+        if pv is None or cv is None or pv == "" or cv == "":
+            continue
+        try:
+            pv, cv = float(pv), float(cv)
+        except (TypeError, ValueError):
+            continue
+        neutral = COMP_NEUTRAL_LEG_VALUES.get(pkey)
+        if neutral is not None and (pv == neutral or cv == neutral):
+            continue
+        pairs.append((COMP_LEG_LABELS[pkey], pv, cv))
+    return pairs
+
 
 def _comp_similarity(prospect: dict, cand: dict):
-    """Similarity (50-99) between a prospect and a historical candidate.
+    """Similarity (50-99) between a prospect and a historical
+    candidate, or (None, grade_gap) when the pair shares too
+    little real evidence to be a comp at all.
 
-    Blends grade proximity with profile fit: the mean absolute gap
-    across the component legs both players carry (production,
-    efficiency, breakout, competition, athleticism, age). Grade alone
+    Blends grade proximity with profile fit over the REAL leg
+    pairs both players carry (see _comp_real_pairs). Grade alone
     made opposite profiles with the same total look identical; the
-    profile term separates them. Falls back to grade-only when fewer
-    than three legs are shared. Returns (similarity, grade_gap).
+    profile term separates them. Legs priced at the model's
+    neutral placeholder are absence, not agreement, so two
+    near-empty files can no longer match each other at 90: a pair
+    needs at least COMP_MIN_SHARED_REAL_LEGS real pairs, and below
+    that the player honestly gets fewer or no comps. The result
+    is also capped by an evidence ceiling — 50 + 7 per shared
+    real leg (4 legs -> 78, 5 -> 85, 6 -> 92, 7 -> 99) — so a
+    thin-but-eligible pair cannot present as an elite match.
+    Returns (similarity, grade_gap).
     """
     try:
         score = float(prospect.get("prospect_score") or 0)
@@ -4187,25 +4310,21 @@ def _comp_similarity(prospect: dict, cand: dict):
     except (TypeError, ValueError):
         return None, None
     grade_gap = abs(score - cscore)
-    shared = []
-    for pkey, ckey in COMP_LEG_PAIRS:
-        pv, cv = prospect.get(pkey), cand.get(ckey)
-        if pv is None or cv is None or pv == "" or cv == "":
-            continue
-        try:
-            shared.append(abs(float(pv) - float(cv)))
-        except (TypeError, ValueError):
-            continue
-    if len(shared) >= 3:
-        mad = sum(shared) / len(shared)
-        dist = 0.45 * (grade_gap / 10.0) + 0.55 * min(mad / 30.0, 1.0)
-    else:
-        dist = grade_gap / 10.0
-    return max(50, min(99, round(100 * (1 - dist)))), grade_gap
+    pairs = _comp_real_pairs(prospect, cand)
+    if len(pairs) < COMP_MIN_SHARED_REAL_LEGS:
+        return None, grade_gap
+    mad = sum(abs(pv - cv) for _label, pv, cv in pairs) / len(pairs)
+    dist = 0.45 * (grade_gap / 10.0) + 0.55 * min(mad / 30.0, 1.0)
+    sim = max(50, min(99, round(100 * (1 - dist))))
+    return min(sim, 50 + 7 * len(pairs)), grade_gap
 
 
 def _comp_components(row: dict) -> dict:
-    """The comp's component legs, keyed for the profile comparison."""
+    """The comp's component legs, keyed for the profile comparison.
+    Capital is the serve-time curve value (see
+    _comp_capital_value), not the stored legacy-scale column, so
+    the bars compare like with like against the prospect's
+    curve-stamped value."""
     keys = {
         "production": "production_score",
         "efficiency": "efficiency_score",
@@ -4217,6 +4336,11 @@ def _comp_components(row: dict) -> dict:
     }
     out = {}
     for label, key in keys.items():
+        if label == "capital":
+            v = _comp_capital_value(row, candidate=True)
+            if v is not None:
+                out[label] = round(v)
+            continue
         v = row.get(key)
         if v is None or v == "":
             continue
@@ -4328,6 +4452,21 @@ def _rank_comparables(prospect: dict, db_rows) -> list:
     scored.sort(key=lambda x: (-x[0], x[1], -(x[2].get("draft_class_year") or 0)))
     result = []
     for sim, _gap, r in scored[:5]:
+        # The collapsed row's similarity evidence: the real leg
+        # pairs the two profiles sit closest on, both values, so
+        # the reader sees WHY this is a comp without expanding it.
+        # Real pairs only — a placeholder pair is never evidence.
+        closest = [
+            {"label": label, "prospect": round(pv), "comp": round(cv)}
+            for label, pv, cv in sorted(
+                _comp_real_pairs(prospect, r),
+                key=lambda p: abs(p[1] - p[2]))[:3]
+        ]
+        try:
+            arch_id = archive_player_id(
+                r["draft_class_year"], r["position"], r["name"])
+        except (TypeError, ValueError):
+            arch_id = None
         result.append({
             "player_id":        r["player_id"],
             "name":             r["name"],
@@ -4347,6 +4486,11 @@ def _rank_comparables(prospect: dict, db_rows) -> list:
             "headshot":         _comp_headshot(r),
             "similarity":       sim,
             "components":       _comp_components(r),
+            "closest":          closest,
+            # The id the player endpoint resolves this comp's
+            # archive detail under, so the row's Compare button
+            # can load him into the modal's Prospect Compare.
+            "archive_id":       arch_id,
         })
 
     # Persist Sleeper IDs resolved via the players_index name match

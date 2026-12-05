@@ -509,7 +509,12 @@ class TestArchiveEndpoints:
         comps = resp.get_json()["comparables"]
         assert len(comps) == 1
         assert comps[0]["name"] == "Prior Wideout"
-        assert comps[0]["similarity"] == 87
+        # 77, not the pre-fix 87: the capital pair now counts for
+        # archive prospects too, priced from picks on the one curve
+        # (Alpha pick 12 -> 85.0 vs Prior pick 45 -> 53.77, a
+        # 31-point gap the old code never saw — the archive row
+        # carries no projected column, so the pair used to skip).
+        assert comps[0]["similarity"] == 77
         assert comps[0]["components"]["production"] == 88
         # An unknown archive id resolves to no comps, not an error.
         resp = _client().get(

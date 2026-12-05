@@ -413,7 +413,7 @@ def _load_comp_pool(draft_year: int):
                        production_score, efficiency_score,
                        breakout_profile_score, competition_score,
                        athleticism_score, age_score,
-                       draft_capital_score
+                       draft_capital_score, actual_pick
                 FROM historical_prospect_grades
                 WHERE draft_class_year < %s
                 """,
