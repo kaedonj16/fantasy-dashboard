@@ -9,6 +9,12 @@ leave it out.
 
 CHANGELOG = [
     {
+        "date": "2026-12-05",
+        "tag": "update",
+        "text": "My Leagues full report now waits for your league scan to finish, and if one league cannot be checked it builds the report over the rest and names the league it missed.",
+        "link": "/portfolio"
+    },
+    {
         "date": "2026-12-04",
         "tag": "update",
         "text": "The prospect board now leads with featured prospects; the full class is one tap away.",

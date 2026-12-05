@@ -2060,21 +2060,136 @@ def api_portfolio_deep_dive():
     collision to prioritize. The report text carries no em dashes
     (standing UI rule). Paragraphs return as span arrays
     ({text, strong}); strong marks player names and digit-bearing
-    tokens only, which is the typography the client renders. A
-    partial scan is refused with a retryable error instead of being
-    narrated as the full picture, because the counts of a
-    half-finished scan read as final."""
-    resp = api_portfolio_actions()
-    if isinstance(resp, tuple):
-        resp = resp[0]
-    if getattr(resp, "status_code", 200) != 200:
-        return resp
-    data = resp.get_json() or {}
-    if (data.get("scan") or {}).get("incomplete"):
+    tokens only, which is the typography the client renders.
+
+    Scan completeness (revised 2026-12-05): the actions endpoint is
+    async, so the first payload here is often the deferred
+    incomplete placeholder for a scan that is still running in the
+    background. The deep dive waits for that scan (bounded by
+    _DEEP_DIVE_SCAN_WAIT_S, on the pending holder's event) and
+    re-reads instead of refusing the placeholder. If the scan is
+    still incomplete after the wait, the Brief builds over the
+    leagues that WERE scanned, provided at least one league was
+    scanned and the board has groups: every count in the Brief is
+    computed over the scanned leagues only, and the leagues that
+    could not be checked are named in the end matter, never silently
+    dropped and never counted as quiet. A scan that checked zero
+    leagues is still refused with a retryable error: there is
+    nothing honest to narrate."""
+    def _fetch_actions():
+        """One actions read, normalized to (passthrough, data): a
+        non-200 response is returned as passthrough for the caller
+        to hand back untouched (the paywall shape lives there)."""
+        resp = api_portfolio_actions()
+        status = 200
+        if isinstance(resp, tuple):
+            if len(resp) > 1 and isinstance(resp[1], int):
+                status = resp[1]
+            resp = resp[0]
+        if getattr(resp, "status_code", 200) != 200 or status != 200:
+            return resp, None
+        return None, (resp.get_json() or {})
+
+    def _scan_actions_key():
+        """The actions cache key for this viewer, mirroring the key
+        api_portfolio_actions computes, so the in-flight scan this
+        request kicked (or deferred to) can be found in
+        _ACTIONS_PENDING. None when the key cannot be formed (the
+        actions read then ran synchronously and its payload is
+        final, so there is nothing to wait on)."""
+        try:
+            _st = get_nfl_state() or {}
+            _season = int(_st.get("season") or 0)
+            _week = int(_st.get("week") or 0)
+        except Exception:
+            return None
+        if not (_season and _week):
+            return None
+        return (_user_key() or f"viewer:{session.get('viewer_user_id')}",
+                _season, _week)
+
+    passthrough, data = _fetch_actions()
+    if passthrough is not None:
+        return passthrough
+    # Wait out an in-flight scan instead of refusing its placeholder:
+    # each finished pass sets its holder's event, so the loop sleeps
+    # on the event (never busy-polls) and re-reads after each pass,
+    # because a follow-up pass kicked by the re-read can be the one
+    # that completes the scan (fragment accumulation across passes).
+    _dd_deadline = time.monotonic() + _DEEP_DIVE_SCAN_WAIT_S
+    while (data.get("scan") or {}).get("incomplete"):
+        _holder = _pending_scan_holder(_scan_actions_key())
+        if _holder is None:
+            break
+        _remaining = _dd_deadline - time.monotonic()
+        if _remaining <= 0:
+            break
+        _holder["event"].wait(timeout=_remaining)
+        passthrough, _next = _fetch_actions()
+        if passthrough is not None:
+            return passthrough
+        data = _next
+    scan = data.get("scan") or {}
+    partial_scan = bool(scan.get("incomplete"))
+    try:
+        n_scanned = int(scan.get("scanned") or 0)
+    except (TypeError, ValueError):
+        n_scanned = 0
+    if partial_scan and n_scanned <= 0:
         return jsonify({"ok": False, "error": "scan_incomplete"})
     groups = ((data.get("board") or {}).get("groups")) or []
     if not groups:
         return jsonify({"ok": False, "error": "no_board"})
+
+    # Missed leagues for a partial build: the viewer's linked leagues
+    # (the same source api_portfolio_actions scans) minus the leagues
+    # this payload actually scanned (its leagues array, plus any
+    # league holding a board group). Names are only trusted when the
+    # computed missed count matches the scan's own total - scanned;
+    # on a mismatch the coverage line falls back to counts alone
+    # rather than naming a league that may have been checked.
+    missed_leagues = []
+    missed_count = 0
+    if partial_scan:
+        try:
+            missed_count = max(
+                0, int(scan.get("total") or 0) - n_scanned)
+        except (TypeError, ValueError):
+            missed_count = 0
+        if missed_count:
+            _scanned_keys = set()
+            for _ent in data.get("leagues") or []:
+                if isinstance(_ent, dict):
+                    _scanned_keys.add((
+                        str(_ent.get("platform") or "").lower(),
+                        str(_ent.get("league_id") or "")))
+            for _g in groups:
+                _scanned_keys.add((
+                    str(_g.get("platform") or "").lower(),
+                    str(_g.get("league_id") or "")))
+            try:
+                from dashboard_services.accounts import (
+                    resolve_my_leagues as _resolve_linked,
+                )
+                _linked = _resolve_linked(
+                    session.get("viewer_user_id"),
+                    session.get("account_id"),
+                    int(data.get("season") or 0), enrich_live=False)[0]
+            except Exception:
+                _linked = []
+            _found_missed = []
+            for _lg in _linked or []:
+                _lid = str(_lg.get("league_id") or "")
+                _plat = str(_lg.get("platform") or "sleeper").lower()
+                if _lid and (_plat, _lid) not in _scanned_keys:
+                    _nm = str(_lg.get("name") or "").strip()
+                    _found_missed.append({
+                        "platform": _plat, "league_id": _lid,
+                        "label": (_nm if _nm and _nm != _lid
+                                  else f"{_plat} league {_lid}"),
+                    })
+            if len(_found_missed) == missed_count:
+                missed_leagues = _found_missed
     try:
         week = int(data.get("week")
                    or (data.get("board") or {}).get("week") or 0)
@@ -2728,6 +2843,31 @@ def api_portfolio_deep_dive():
             + ("s" if n_quiet != 1 else "")
             + (" need" if n_quiet != 1 else " needs")
             + " nothing this week.")
+    if partial_scan and missed_count:
+        # Coverage honesty for a partial build: the missed leagues
+        # are named (or counted, when their names could not be
+        # verified against the scan tally) and the brief's scope is
+        # stated as the scanned leagues, so no count above reads as
+        # covering them.
+        if missed_leagues:
+            _labels = [m["label"] for m in missed_leagues]
+            if len(_labels) == 1:
+                _joined = _labels[0]
+            elif len(_labels) == 2:
+                _joined = f"{_labels[0]} and {_labels[1]}"
+            else:
+                _joined = (", ".join(_labels[:-1])
+                           + f" and {_labels[-1]}")
+            end_lines.append(
+                f"{_joined} could not be checked this time, so this "
+                f"brief covers the other {_word(n_scanned)} league"
+                + ("s" if n_scanned != 1 else "") + ".")
+        else:
+            end_lines.append(
+                f"{_word(missed_count, cap=True)} of your "
+                f"{scan.get('total')} leagues could not be checked "
+                f"this time, so this brief covers the "
+                f"{_word(n_scanned)} that were.")
 
     # Span splitting for the client's typography: strong marks
     # player names (full names and surnames, collected from the
@@ -2801,6 +2941,10 @@ def api_portfolio_deep_dive():
     }
     return jsonify({
         "ok": True, "brief": brief,
+        "partial": bool(partial_scan),
+        "missed_leagues": [
+            {"platform": m["platform"], "league_id": m["league_id"],
+             "label": m["label"]} for m in missed_leagues],
         "generated_at": datetime.now(timezone.utc).isoformat(),
     })
 
@@ -2866,6 +3010,35 @@ try:
         os.environ.get("PORTFOLIO_ACTIONS_SYNC_WAIT_SECONDS") or 8.0)
 except Exception:
     pass
+
+# Deep-dive scan wait (2026-12-05). /api/portfolio-deep-dive used to
+# refuse any incomplete actions payload on first sight, but the
+# actions endpoint is async: a cache miss spawns a background scan
+# and answers with the deferred incomplete payload immediately, and a
+# complete scan is only cached for _ACTIONS_TTL (60s), so a Generate
+# click more than a minute after the board landed failed even for a
+# healthy scan. The deep dive now waits on the in-flight scan's
+# pending holder (see _wait_for_inflight_scan in the deep-dive route)
+# for a bounded total window before deciding what it can honestly
+# build. The window stays well under the Generate client's fetch
+# timeout (90s in static/app.js) so the wait can never surface as a
+# client-side abort.
+_DEEP_DIVE_SCAN_WAIT_S = 40.0
+try:
+    _DEEP_DIVE_SCAN_WAIT_S = float(
+        os.environ.get("PORTFOLIO_DEEP_DIVE_SCAN_WAIT_SECONDS") or 40.0)
+except Exception:
+    pass
+
+
+def _pending_scan_holder(actions_key):
+    """The in-flight background scan's holder for an actions cache
+    key ({"event", "payload", "started"}), or None when no scan is
+    registered for that key."""
+    if actions_key is None:
+        return None
+    with _ACTIONS_LOCK:
+        return _ACTIONS_PENDING.get(actions_key)
 
 # Per-league scan fragments + latest-partial payloads (2026-10-27).
 #

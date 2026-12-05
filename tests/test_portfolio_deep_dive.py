@@ -20,9 +20,15 @@ out); there is NO cross-league conflict callout (Kaedon corrected
 that premise on 2026-10-29: separate leagues have independent
 wires, FAAB and rosters, so the same player claimed in two leagues
 is stated plainly, never as something to prioritize); no em dashes
-anywhere (standing UI rule); a partial scan is refused, not
-narrated. Paragraphs return as span arrays; strong marks player
-names and digit-bearing tokens only."""
+anywhere (standing UI rule). Scan contract (revised 2026-12-05):
+an incomplete scan is waited out first (the actions endpoint is
+async, so its first answer is often the deferred placeholder for a
+scan still running in the background); a scan still partial after
+the wait builds over the leagues it did scan, with every count
+taken over the scanned leagues only and the missed leagues named
+in the end matter; a scan that checked zero leagues is refused,
+not narrated. Paragraphs return as span arrays; strong marks
+player names and digit-bearing tokens only."""
 import sys
 from pathlib import Path
 
@@ -495,11 +501,149 @@ def test_no_leagues_array_falls_back_to_group_meta(dd_client):
         "already playing for next year, and its one move is done.")
 
 
-def test_partial_scan_is_refused_not_narrated(dd_client):
-    data = _post(dd_client(_board_payload(scan_incomplete=True)))
+def _linked_stub(monkeypatch, payload):
+    """resolve_my_leagues stub returning the fixture's linked set,
+    so missed-league naming has the same source as production."""
+    import dashboard_services.accounts as accounts
+    linked = [{"platform": e["platform"], "league_id": e["league_id"],
+               "name": e["league_name"], "season": 2026}
+              for e in payload["leagues"]]
+    monkeypatch.setattr(
+        accounts, "resolve_my_leagues",
+        lambda *a, **k: (linked, 2026))
+    return linked
+
+
+def test_partial_scan_builds_over_scanned_and_names_the_missed_league(
+        dd_client, monkeypatch):
+    payload = _board_payload()
+    # One league of eleven never scanned: it leaves the payload's
+    # leagues array entirely, and the scan tally says so.
+    payload["leagues"] = [e for e in payload["leagues"]
+                          if e["league_id"] != "102"]
+    payload["scan"] = {"total": 11, "scanned": 10, "skipped_cold": 1,
+                       "skipped_no_roster": 0, "incomplete": True}
+    _linked_stub(monkeypatch, _board_payload())
+    data = _post(dd_client(payload))
+    assert data["ok"] is True
+    assert data["partial"] is True
+    assert data["missed_leagues"] == [
+        {"platform": "sleeper", "league_id": "102",
+         "label": "Yahoo H2H-Pts 1788569"}]
+    b = _brief(data)
+    # Every count is over the ten scanned leagues, never eleven.
+    assert b["standfirst"] == (
+        "Ten leagues, split 4 contending, 4 on the bubble and "
+        "2 rebuilding.")
+    assert b["paragraphs"][0].endswith(
+        "Six leagues need nothing this week.")
+    # The missed league is named in the end matter, after the
+    # coverage line, and the brief's scope is stated as the scanned
+    # leagues.
+    assert b["end_matter"][-1] == (
+        "Yahoo H2H-Pts 1788569 could not be checked this time, so "
+        "this brief covers the other ten leagues.")
+    assert "Eleven leagues" not in _all_text(data)
+
+
+def test_partial_scan_with_unverifiable_missed_names_counts_only(
+        dd_client, monkeypatch):
+    payload = _board_payload()
+    # The scan tally says one league was missed, but the payload's
+    # leagues array still carries all eleven, so no name can be
+    # verified against the tally: the coverage line counts, it does
+    # not name.
+    payload["scan"] = {"total": 11, "scanned": 10, "skipped_cold": 1,
+                       "skipped_no_roster": 0, "incomplete": True}
+    _linked_stub(monkeypatch, payload)
+    data = _post(dd_client(payload))
+    assert data["ok"] is True
+    assert data["partial"] is True
+    assert data["missed_leagues"] == []
+    b = _brief(data)
+    assert b["end_matter"][-1] == (
+        "One of your 11 leagues could not be checked this time, so "
+        "this brief covers the ten that were.")
+
+
+def test_partial_scan_with_zero_scanned_is_refused_not_narrated(
+        dd_client):
+    payload = _board_payload()
+    payload["scan"] = {"total": 11, "scanned": 0, "skipped_cold": 11,
+                       "skipped_no_roster": 0, "incomplete": True}
+    data = _post(dd_client(payload))
     assert data["ok"] is False
     assert data["error"] == "scan_incomplete"
     assert "brief" not in data
+
+
+def test_deep_dive_waits_for_the_inflight_scan(offline_client,
+                                                monkeypatch):
+    import threading
+    import time as _time
+
+    import routes.user_pages_bp as bp
+
+    monkeypatch.setattr(bp, "get_nfl_state",
+                        lambda: {"season": 2026, "week": 9})
+    with offline_client.session_transaction() as sess:
+        sess["account_id"] = 4242
+    key = ("acct:4242", 2026, 9)
+    holder = {"event": threading.Event(), "payload": None,
+              "started": _time.time()}
+    with bp._ACTIONS_LOCK:
+        bp._ACTIONS_PENDING[key] = holder
+        bp._ACTIONS_INFLIGHT[key] = holder["started"]
+
+    deferred = {"scan": {"total": 11, "scanned": 0, "skipped_cold": 11,
+                         "skipped_no_roster": 0, "incomplete": True},
+                "board": {"groups": [], "week": 9},
+                "week": 9, "season": 2026, "leagues": []}
+    calls = {"n": 0}
+
+    def _flaky():
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return _Resp(deferred)
+        return _Resp(_board_payload())
+
+    monkeypatch.setattr(bp, "api_portfolio_actions", _flaky)
+
+    def _finish_scan():
+        _time.sleep(0.3)
+        with bp._ACTIONS_LOCK:
+            bp._ACTIONS_PENDING.pop(key, None)
+            bp._ACTIONS_INFLIGHT.pop(key, None)
+        holder["event"].set()
+
+    threading.Thread(target=_finish_scan, daemon=True).start()
+    try:
+        data = _post(offline_client)
+    finally:
+        with bp._ACTIONS_LOCK:
+            bp._ACTIONS_PENDING.pop(key, None)
+            bp._ACTIONS_INFLIGHT.pop(key, None)
+    # The first (deferred) answer was not refused: the route waited
+    # for the scan, re-read, and built the full Brief.
+    assert calls["n"] >= 2
+    assert data["ok"] is True
+    assert data["partial"] is False
+    assert _brief(data)["kicker"] == "Week 9 · Portfolio Brief"
+
+
+def test_generate_handler_retries_scan_incomplete_with_long_timeout():
+    src = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
+    idx = src.index("'/api/portfolio-deep-dive'")
+    window = src[idx:idx + 900]
+    # The fetch carries the long timeout variable (the server waits
+    # out an in-flight scan before answering) and scan_incomplete
+    # answers retry on a ladder with a scanning state, instead of
+    # the old single 30s attempt painting the failure line.
+    assert "DD_TIMEOUT" in window
+    assert "var DD_TIMEOUT = 90000;" in src
+    assert "var DD_RETRY_DELAYS = [4000, 8000];" in src
+    assert "d.error === 'scan_incomplete'" in src
+    assert "Still scanning…" in src
 
 
 def test_empty_board_still_errors(dd_client):
