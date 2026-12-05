@@ -5113,7 +5113,7 @@ def _qb_stature_adjustment(height_inches) -> float:
 
 
 def _blend_grade(priced, pos=None, allow_peak=True, trim_block=(),
-                 miss_n=0, miss_frac=0.0):
+                 miss_n=0, miss_frac=0.0, miss_delta_out=None):
     """Blend the priced legs [(name, weight, value), ...] into the
     pre-adjustment grade. Weights renormalize over the legs present,
     which is exactly the post-redistribution total (~1.0).
@@ -5172,6 +5172,7 @@ def _blend_grade(priced, pos=None, allow_peak=True, trim_block=(),
             if _mean_w > 0 else 0.0)
     alpha = float((BLEND_CFG.get("peak_alpha_by_pos") or {}).get(
         pos, BLEND_CFG.get("peak_alpha", 0.0)) or 0.0)
+    _alpha_raw = alpha
     if int(miss_n) >= 2:
         # v3.21 (B2, Dixon labs 2026-12-03): a thin file does not
         # earn full peak pricing. When 2+ priced legs are missing,
@@ -5183,16 +5184,29 @@ def _blend_grade(priced, pos=None, allow_peak=True, trim_block=(),
         # dixon_labs_2026-12-03.log, the live retest in
         # b2_live_retest_2026-12-03.log.
         alpha = max(0.0, alpha - float(miss_frac))
-    if alpha <= 0.0 or not allow_peak:
-        return mean
     # The peak set: top peak_k eligible legs by value, with
     # production's admission per BLEND_CFG (see _peak_set).
-    top = _peak_set(priced, pos=pos)
-    top_w = sum(w for _, w, _ in top)
-    if top_w <= 0:
-        return mean
-    peak = sum(w * v for _, w, v in top) / top_w
-    return (1.0 - alpha) * mean + alpha * peak
+    _peak = None
+    if _alpha_raw > 0.0 and allow_peak:
+        _top = _peak_set(priced, pos=pos)
+        _top_w = sum(w for _, w, _ in _top)
+        if _top_w > 0:
+            _peak = sum(w * v for _, w, v in _top) / _top_w
+
+    def _with_alpha(a):
+        if a <= 0.0 or not allow_peak or _peak is None:
+            return mean
+        return (1.0 - a) * mean + a * _peak
+
+    _final = _with_alpha(alpha)
+    if miss_delta_out is not None:
+        # Notes v5 receipt: the dock's priced size (docked minus
+        # undocked), computed from the same mean and peak so the
+        # note can state the mechanism's move without a second
+        # blend call. Reporting only; the returned grade is the
+        # docked value either way.
+        miss_delta_out.append(_final - _with_alpha(_alpha_raw))
+    return _final
 
 
 POSITION_WEIGHTS = {
@@ -5718,6 +5732,7 @@ def score_prospect(
     _today=None,
     _rb_split_room_relief: bool = False,
     _wr_split_room_relief: bool = False,
+    _split_room_receipt: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     Run all component scorers and produce a final prospect_score.
@@ -6401,6 +6416,7 @@ def score_prospect(
     # never measured.
     _miss_n = 0
     _miss_frac = 0.0
+    _miss_names: List[str] = []
     for _ln, _lv in (
             ("production", production_score),
             ("utilization", utilization_score),
@@ -6416,18 +6432,30 @@ def score_prospect(
         if pos_weights.get(_ln, 0.0) > 0 and _lv is None:
             _miss_n += 1
             _miss_frac += float(pos_weights[_ln])
+            _miss_names.append(_ln)
     if age is None and pos_weights.get("age", 0.0) > 0:
         _miss_n += 1
         _miss_frac += float(pos_weights["age"])
+        _miss_names.append("age")
     if pos == "QB" and experience_score is None \
             and pos_weights.get("experience", 0.0) > 0:
         _miss_n += 1
         _miss_frac += float(pos_weights["experience"])
+        _miss_names.append("experience")
 
+    # Notes v5 receipt (text only, never a score input): the
+    # blend reports the B2 dock's priced size through
+    # miss_delta_out, computed from the same mean and peak inside
+    # the single blend call. The delta is the dock's blend-stage
+    # effect, which the additive translation adjustment below
+    # carries through unchanged.
+    _b2_out: list = []
     prospect_score = _blend_grade(_priced, pos,
                                   allow_peak=not _anchor_perf,
                                   trim_block=_trim_block,
-                                  miss_n=_miss_n, miss_frac=_miss_frac)
+                                  miss_n=_miss_n, miss_frac=_miss_frac,
+                                  miss_delta_out=_b2_out)
+    _b2_delta = round(_b2_out[0], 2) if _b2_out else None
 
     # v3.2 R7: no late-round upside add-on. The final grade is the
     # weighted component sum plus the bounded translation adjustment only.
@@ -6476,9 +6504,12 @@ def score_prospect(
     # resolves it (prospect row first, athleticism dict as
     # fallback); a prospect with no height on either carries no
     # adjustment. QB only.
+    _stature_adj = 0.0
+    _stature_height = None
     if pos == "QB":
-        _stature_adj = _qb_stature_adjustment(
-            prospect.get("height_inches") or ath.get("height_inches"))
+        _stature_height = (prospect.get("height_inches")
+                           or ath.get("height_inches"))
+        _stature_adj = _qb_stature_adjustment(_stature_height)
         if _stature_adj:
             prospect_score = round(
                 _clip(prospect_score + _stature_adj, 0.0, 99.9), 2)
@@ -6555,7 +6586,25 @@ def score_prospect(
         _archetype = {"archetype": None, "archetype_receipt": None,
                       "archetype_confidence": None}
 
-    # Human-readable reasons (v3.7: no capital bullet exists to build)
+    # Notes v5 receipts: the post-talent mechanisms this pass
+    # actually applied, carried to the notes builder (which reads
+    # the B2 census and the split-room trigger) and on the score
+    # dict for the post-market scout facts
+    # (append_scout_facts). Receipts are evidence for text only;
+    # nothing in the grading path reads them.
+    _receipts: Dict[str, Any] = {
+        "missing_legs": list(_miss_names),
+        "miss_n": _miss_n,
+        "b2_delta": _b2_delta,
+        "stature_adj": _stature_adj,
+        "stature_height": _stature_height,
+        "split_room": (dict(_split_room_receipt)
+                       if _split_room_receipt else None),
+    }
+
+    # Human-readable reasons (v5: analytical notes; the capital
+    # bridge is appended after the market layers, where the pick
+    # and the delta exist)
     reasons = _build_reasons(
         prospect, pos, seasons,
         production_score, utilization_score, efficiency_score, age_score,
@@ -6563,6 +6612,7 @@ def score_prospect(
         environment_score, durability_score,
         loaded_adj=loaded_roster_adjustment,
         depth_adj=depth_chart_adjustment,
+        receipts=_receipts,
     )
 
     return {
@@ -6601,6 +6651,9 @@ def score_prospect(
         "confidence_score":             confidence_score,
         "prospect_score":               prospect_score,
         "key_reasons":                  reasons,
+        # Notes v5: mechanism receipts for the post-market grade
+        # bridge (text only; storage ignores the key).
+        "notes_receipts":               _receipts,
         "experience_score":             None if experience_score is None else round(experience_score, 2),
         "late_round_upside":             round(late_round_upside, 2),
         "translation_adjustment":        round(translation_adjustment, 2),
@@ -6620,96 +6673,88 @@ def score_prospect(
 def _build_reasons(
     prospect, pos, seasons,
     prod, util, eff, age_sc, break_sc, ath_sc, comp_sc,
-    env_sc, dur_sc, loaded_adj=None, depth_adj=None
+    env_sc, dur_sc, loaded_adj=None, depth_adj=None,
+    receipts=None
 ) -> str:
-    """Build the scouting-notes bullet string (key_reasons), v4.
+    """Build the scouting-notes bullet string (key_reasons), v5.
 
     Notes-only: this text never feeds any score.
 
-    v4 changes (2026-11-29): claims, not labels. Kaedon approved the
-    v3 evidence but called the output bland - every note was a stat
-    label with a number slotted in ("Elite production: 135 receiving
-    yards/game"). v4 notes are claims about the player with the
-    numbers as proof, in a scout's order:
-    - a PORTRAIT line first when the file supports one: size + role
-      (big-target WR/TE, bellcow RB, dual-threat
-      or volume-passer QB) + the headline claim (his share of the
-      team's production, or his volume, or volume and efficiency
-      together);
-    - STORY lines next: his trajectory across seasons (the dominator
-      or per-game arc, cited as a sequence), a combined
-      volume-and-efficiency claim instead of two separate leg notes,
-      a scoring claim, and an early-production line when he produced
-      big in his first college season at a young age;
-    - then the remaining strengths, context, and flags, all in the
-      same claim voice - no "Elite production:" / "High efficiency:" /
-      "Age concern:" style headers anywhere; a flag opens with its
-      plain claim ("Older than typical for the position at 24.1").
-    Competition is a short standalone claim ("All of it against Big
-    Ten competition"), never a score. Everything v3 established
-    still binds: no leg score in any text, no evaluation estimates,
-    no invented data (no drops, no speed without a measured field),
-    the targets-validity guard, the efficiency volume gates, and the
-    circumstance logic for suppressed production - the same firing
-    conditions throughout, new wording. A player whose data earns
-    none of the story lines still gets correct, plain notes; the
-    portrait is never forced when size/role data is absent.
+    v5 changes (2026-12-04, from the notes audit in
+    prospect-runs/notes_audit_2026-12-04.log, plus Kaedon's two
+    style directives of the same day):
 
-    v3 changes (2026-11-29): notes carry evidence, never leg scores.
-    Kaedon's verdict on v2 was that the notes repeated the component
-    scores the Grade Breakdown already shows - pointless duplication,
-    and they read like model output instead of scouting notes. So no
-    leg score (production / efficiency / breakout / competition) is
-    interpolated into any note text; priorities may still use them.
-    Every note is trait-first, a statement about the player anchored
-    on one hard number or concrete fact from his own data (per-game
-    stat, per-touch rate, dominator, age, conference). The efficiency
-    note now cites the position's per-touch rate instead of the leg
-    score, the breakout note cites the breakout season's dominator
-    and his age that season when derivable, competition names only
-    the conference, and a size note covers the "big perimeter target"
-    read for WR/TE when measurables are stored. Never invent data:
-    there is no drops data in the pipeline, so no note cites drops.
+    - SCOUT VOICE, NOT GRADING NOTES (Kaedon, 2026-12-04, the
+      amendment on top of v5): these are scouting notes, a scout's
+      report on the player. No bullet ever mentions the grade: not
+      the word, not a grade or talent number, not a point delta,
+      not the model's mechanics (nothing is "priced", "docked" or
+      "blended" in the text). Every bullet traces to stored data:
+      the player's own file (production, efficiency, shares,
+      trajectory, role, measurables), a computed rank in his
+      class+position pool, a comparables result, a recruiting
+      fact, or a draft fact. No judgment flourishes beyond what
+      the data supports: a bullet states the measurable and, where
+      a pattern is claimed, the pattern the stored data shows.
+      What the v5 bridge stated as grade arithmetic is converted,
+      not deleted: draft capital becomes a draft fact (his actual
+      pick, or his board standing in words), the stature price
+      becomes a physical-trait line, split-room relief becomes
+      room context, and the missing-leg dock becomes a plain
+      statement of what is not on file. The conversions are
+      appended after the market layers by append_scout_facts,
+      and pool ranks plus comparables by
+      append_scouting_context.
+    - NO EM DASHES (Kaedon): no em dash or en dash character
+      anywhere in generated note text. Commas, colons, or separate
+      sentences do the work.
+    - EVIDENCE ELIGIBILITY: per-game claims come only from seasons
+      with 4+ games (the trajectory rule, extended to every claim).
+      A 1-game fragment is not a season. Negative stored rates are
+      unprintable. When the production leg sits at the 52.0 neutral
+      placeholder, or no usable season exists, no production claim
+      prints in either direction (the audit's D1 false zeros: 281
+      stored notes asserted a 0 rate for players with no season
+      line attached).
+    - THIN-FILE FORM: a profile with no usable season gets an
+      honest stub naming what is missing and what is on file,
+      replacing both the false-zero bullet and the empty note.
+    - LANGUAGE BANS: no red-zone or goal-line claim (no location
+      data exists; the latent bullet is deleted, not just gated),
+      no "explosiveness" for a per-touch rate, no unnamed "traits",
+      no scheme/technique film language, no "first read" (targets
+      print as targets). "Workhorse" and "bellcow" require 14+
+      carries a game; "high-volume" passing requires 30+ attempts
+      a game. Room claims cite the graded-room evidence (the
+      split-room receipt, carry and yard splits), never roster
+      counts. Competition claims name the level actually priced
+      (the games-weighted conference of the eligible seasons), not
+      the latest school label alone.
+    - COHERENCE: one number is never both the growth story and
+      the failure flag; trajectory claims carry a materiality
+      floor; the efficiency caveat fires at 55, not 35, and takes
+      top flag priority when efficiency is the file's weakest
+      priced leg, so the largest negative driver surfaces.
+    - RECEIPTS: the builder receives the mechanisms the scoring
+      pass actually applied (the B2 missing-leg census and the
+      split-room trigger, via the receipts argument), so the
+      circumstance and certainty bullets describe the reality the
+      file shows instead of guessing from depth-chart counts. The
+      scout-fact conversions of those receipts (room context,
+      missing evidence, stature, draft stock) are appended after
+      the market layers by append_scout_facts.
+    - RECRUITING is a claim source at the extremes only (247
+      Composite, already stored and priced, previously mentioned
+      in zero notes).
 
-    v2 changes (2026-11-27):
-
-    - Candidates are collected with a distinctiveness priority (how far
-      the underlying leg score or raw metric sits from the neutral band),
-      then ordered strengths first by priority, context next, flags last,
-      and the stored list is capped at 7 - so the modal's top 5 are the
-      five most distinctive notes, not the first five in leg order.
-    - Every leg note carries a real number (the leg score and/or the raw
-      per-game stat behind it). The no-number competition filler is gone:
-      competition only fires at the extremes and names the conference.
-    - slot_rate / inline_rate are PERCENT values (0-100) in the season
-      data; the old fraction thresholds (>= 0.65 / <= 0.20) labelled
-      nearly every WR a "primary slot receiver" and every TE a
-      "traditional in-line TE". Thresholds are percent now and both ends
-      are labelled honestly (low slot = outside receiver, low inline =
-      move TE).
-    - The QB aDOT bullet is removed: the stored QB aDOT field is not a
-      real depth-of-target (live values include negatives, e.g. -5.5),
-      so no note is built from it until the field is verified upstream.
-    - Quality over raw production (Kaedon, 2026-11-27): when production
-      is low but the model already carries a circumstance signal (a
-      crowded-room credit in loaded_adj / depth_adj, a shared depth
-      chart, a short latest season, or elite efficiency / athleticism
-      legs), the production note states that context instead of the bare
-      "limited production" slam.
-    - New position notes from verified season fields: RB receiving
-      usage (receptions / receiving_yards) and QB rushing contribution
-      (rush_yards / rush_attempts / rush_tds), both present in the
-      pipeline's normalised season dicts.
-
-    Charted-data strip (2026-11-29): every claim whose input traces
-    to the PFF export load is removed - the slot / inline alignment
-    role (portrait phrases and standalone notes), contested catch
-    rate, YAC per reception, avg depth of target, breakaway
-    percentage, and the pff_passing_grade bullet. PFF consumer data
-    is licensed personal/non-commercial only, so charted fields may
-    not appear in the product's notes. Notes text only; no score,
-    leg, or firing condition outside those bullets changed.
+    Everything v3/v4 established still binds: no leg score in any
+    text, no evaluation estimates, no invented data, the
+    targets-validity guard, the efficiency volume gates, and the
+    charted-data strip (no claim whose input traces to the PFF
+    export: no slot, inline, contested, YAC, aDOT, or breakaway
+    language anywhere).
     """
+    receipts = receipts or {}
     strengths: List = []   # (priority, seq, text)
     context: List = []
     flags: List = []
@@ -6728,43 +6773,75 @@ def _build_reasons(
             age = float(age)
         except (TypeError, ValueError):
             age = None
-    gp    = max(_safe(ls.get("games_played"), 12), 1)
-    raw_gp = ls.get("games_played")
 
-    # ── Shared facts ─────────────────────────────────────────────────────────
+    # ── Eligible seasons ─────────────────────────────────────────────────
+    # Per-game claims read only seasons with 4+ games (a season
+    # with no games_played recorded keeps the pipeline's standing
+    # benefit of the doubt). `es` is the latest eligible season:
+    # every rate below is computed from it, never from a fragment.
+    def _gp_ok(s):
+        g = s.get("games_played")
+        return g is None or _safe(g) >= 4
+
+    elig = [s for s in (seasons or []) if _gp_ok(s)]
+    es = (max(elig, key=lambda s: _safe(s.get("season"), 0))
+          if elig else {})
+    gp    = max(_safe(es.get("games_played"), 12), 1) if es else 12
+    raw_gp = es.get("games_played") if es else None
+
+    thin_file = not elig
+    prod_placeholder = prod is not None and prod == 52.0
+    # No production claim in either direction when the grade itself
+    # carries no measured production: a missing leg, the neutral
+    # placeholder, or no usable season at all.
+    no_prod_evidence = thin_file or prod is None or prod_placeholder
+
+    # ── Shared facts (eligible season only, negatives unprintable) ──────
     def _stat_line():
+        if not es:
+            return ""
         if pos in ("WR", "TE"):
-            return f"{_safe(ls.get('receiving_yards')) / gp:.0f} receiving yards a game"
+            v = _safe(es.get("receiving_yards"))
+            return (f"{v / gp:.0f} receiving yards a game"
+                    if v >= 0 else "")
         if pos == "RB":
-            tot = _safe(ls.get("rush_yards")) + _safe(ls.get("receiving_yards"))
-            return f"{tot / gp:.0f} scrimmage yards a game"
+            tot = (_safe(es.get("rush_yards"))
+                   + _safe(es.get("receiving_yards")))
+            return (f"{tot / gp:.0f} scrimmage yards a game"
+                    if tot >= 0 else "")
         if pos == "QB":
-            return f"{_safe(ls.get('pass_yards')) / gp:.0f} passing yards a game"
+            v = _safe(es.get("pass_yards"))
+            return (f"{v / gp:.0f} passing yards a game"
+                    if v >= 0 else "")
         return ""
 
     stat = _stat_line()
-    dom = _safe(ls.get("dominator_rating"))
+    dom = _safe(es.get("dominator_rating")) if es else 0.0
+    if dom < 0:
+        dom = 0.0
 
     # Efficiency evidence: the position's per-touch rate from the
-    # latest season's raw fields. Minimum-volume gates keep a tiny
-    # sample from printing a loud rate; below them there is no
-    # per-touch evidence at all (no evidence, no claim).
+    # eligible season's raw fields. Minimum-volume gates keep a
+    # tiny sample from printing a loud rate; below them there is
+    # no per-touch evidence at all (no evidence, no claim).
     def _per_touch():
+        if not es:
+            return ""
         if pos in ("WR", "TE"):
-            rec = _safe(ls.get("receptions"))
-            if rec >= 20:
-                return (f"{_safe(ls.get('receiving_yards')) / rec:.1f} "
-                        f"yards per catch")
+            rec = _safe(es.get("receptions"))
+            yds = _safe(es.get("receiving_yards"))
+            if rec >= 20 and yds >= 0:
+                return f"{yds / rec:.1f} yards per catch"
         elif pos == "RB":
-            att = _safe(ls.get("rush_attempts"))
-            if att >= 50:
-                return (f"{_safe(ls.get('rush_yards')) / att:.1f} "
-                        f"yards per carry")
+            att = _safe(es.get("rush_attempts"))
+            yds = _safe(es.get("rush_yards"))
+            if att >= 50 and yds >= 0:
+                return f"{yds / att:.1f} yards per carry"
         elif pos == "QB":
-            att = _safe(ls.get("pass_attempts"))
-            if att >= 100:
-                return (f"{_safe(ls.get('pass_yards')) / att:.1f} "
-                        f"yards per attempt")
+            att = _safe(es.get("pass_attempts"))
+            yds = _safe(es.get("pass_yards"))
+            if att >= 100 and yds >= 0:
+                return f"{yds / att:.1f} yards per attempt"
         return ""
 
     pt = _per_touch()
@@ -6785,125 +6862,162 @@ def _build_reasons(
         if w_lb:
             size_phrase += f", {_safe(w_lb):.0f}"
 
-    school = prospect.get("school") or ls.get("team")
+    school = prospect.get("school") or es.get("team") or ls.get("team")
+    if school and ";" in str(school):
+        # Transfer-history strings ride the school field on some
+        # rows ("Louisiana Tech; Hawaii; Navarro"); the possessive
+        # takes the current school, not the whole itinerary.
+        school = str(school).split(";")[-1].strip()
     team_poss = f"{school}'s" if school else "his team's"
     prod_noun = "receiving production" if pos in ("WR", "TE") else "production"
 
+    # The conference the grade actually priced: the games-weighted
+    # modal conference of the eligible seasons (a second conference
+    # carrying a quarter of the games is named too), with the Notre
+    # Dame team rule honoured (the model prices the team at 0.94
+    # whatever label the season row carries).
+    def _priced_conference():
+        by_conf: Dict[str, float] = {}
+        for s in elig:
+            c = (s.get("conference") or "").strip()
+            if c:
+                by_conf[c] = (by_conf.get(c, 0.0)
+                              + _safe(s.get("games_played"), 12))
+        if not by_conf:
+            return ""
+        ranked = sorted(by_conf.items(), key=lambda kv: (-kv[1], kv[0]))
+        teams = {(s.get("team") or "").lower() for s in elig}
+        if any("notre dame" in t for t in teams) \
+                and ranked[0][0] in ("FBS Independents", "ACC"):
+            return "Notre Dame"
+        total = sum(by_conf.values())
+        if len(ranked) > 1 and ranked[1][1] >= 0.25 * total:
+            return f"{ranked[0][0]} and {ranked[1][0]}"
+        return ranked[0][0]
+
+    conf_label = _priced_conference()
+
     # Combined volume + efficiency: both legs strong and the
     # per-touch evidence exists. One claim instead of two leg notes.
-    combined_ok = (prod is not None and prod >= 75
+    combined_ok = (not no_prod_evidence
+                   and prod is not None and prod >= 75
                    and eff is not None and eff >= 75
                    and bool(pt) and bool(stat))
 
     def _td_clause():
         games = int(_safe(raw_gp)) if raw_gp else int(gp)
         if pos in ("WR", "TE"):
-            tds = _safe(ls.get("receiving_tds"))
+            tds = _safe(es.get("receiving_tds"))
             if tds >= 8:
                 return f", with {tds:.0f} touchdowns in {games} games"
         elif pos == "RB":
-            tds = (_safe(ls.get("rush_tds"))
-                   + _safe(ls.get("receiving_tds")))
+            tds = (_safe(es.get("rush_tds"))
+                   + _safe(es.get("receiving_tds")))
             if tds >= 10:
                 return f", with {tds:.0f} touchdowns in {games} games"
         elif pos == "QB":
-            tds = _safe(ls.get("pass_tds"))
+            tds = _safe(es.get("pass_tds"))
             if tds >= 22:
                 return f", with {tds:.0f} passing touchdowns in {games} games"
         return ""
 
     # ── Trajectory across seasons ──────────────────────────────────────────
     # The dominator arc when it moves meaningfully, else the per-game
-    # production arc. Seasons with fewer than 4 games are skipped:
-    # their rates are fragments, not a level.
+    # production arc. Only eligible seasons enter either series,
+    # and a trajectory claim needs a material latest level: a climb
+    # from 1 to 4 yards a game is arithmetic, not a story.
     def _series(field_fn):
         pts = []
-        for s in sorted(seasons or [],
+        for s in sorted(elig,
                         key=lambda x: _safe(x.get("season"), 0)):
-            g = s.get("games_played")
-            if g is not None and _safe(g) < 4:
-                continue
             v = field_fn(s)
             if v is not None:
                 pts.append(v)
         return pts
 
     traj = None  # ("s"|"c", priority, text)
-    _dom_pts = _series(
-        lambda s: _safe(s.get("dominator_rating"))
-        if s.get("dominator_rating") is not None else None)
-    if len(_dom_pts) >= 2 and abs(_dom_pts[-1] - _dom_pts[0]) >= 0.08:
-        _first, _last = _dom_pts[0], _dom_pts[-1]
-        if _last > _first:
-            _mono = all(_dom_pts[i + 1] >= _dom_pts[i] - 1e-9
-                        for i in range(len(_dom_pts) - 1))
-            if _mono and len(_dom_pts) >= 3:
-                _seq_txt = " to ".join(f"{v:.0%}" for v in _dom_pts)
-                _nword = {3: "three", 4: "four", 5: "five"}.get(
-                    len(_dom_pts), str(len(_dom_pts)))
-                traj = ("s", 84,
-                        f"Has leveled up every year in college: "
-                        f"dominator climbed from {_seq_txt} across "
-                        f"his {_nword} seasons")
+    traj_up = False
+    if not no_prod_evidence:
+        _dom_pts = _series(
+            lambda s: _safe(s.get("dominator_rating"))
+            if s.get("dominator_rating") is not None
+            and _safe(s.get("dominator_rating")) >= 0 else None)
+        if len(_dom_pts) >= 2 and abs(_dom_pts[-1] - _dom_pts[0]) >= 0.08 \
+                and max(_dom_pts[0], _dom_pts[-1]) >= 0.15:
+            _first, _last = _dom_pts[0], _dom_pts[-1]
+            if _last > _first:
+                _mono = all(_dom_pts[i + 1] >= _dom_pts[i] - 1e-9
+                            for i in range(len(_dom_pts) - 1))
+                if _mono and len(_dom_pts) >= 3:
+                    _seq_txt = " to ".join(f"{v:.0%}" for v in _dom_pts)
+                    _nword = {3: "three", 4: "four", 5: "five"}.get(
+                        len(_dom_pts), str(len(_dom_pts)))
+                    traj = ("s", 84,
+                            f"His share of the offense climbed every "
+                            f"season, from {_seq_txt} across his "
+                            f"{_nword} seasons")
+                else:
+                    traj = ("s", 84,
+                            f"His share of the offense grew from "
+                            f"{_first:.0%} to {_last:.0%} across his "
+                            f"seasons")
+                traj_up = True
             else:
-                traj = ("s", 84,
-                        f"His share of the offense keeps growing: "
-                        f"dominator up from {_first:.0%} to {_last:.0%}")
-        else:
-            traj = ("c", 45,
-                    f"His share of the offense has shrunk: dominator "
-                    f"down from {_first:.0%} to {_last:.0%}")
-    if traj is None:
-        _unit = {"WR": "receiving yards", "TE": "receiving yards",
-                 "RB": "scrimmage yards", "QB": "passing yards"}.get(pos)
+                traj = ("c", 45,
+                        f"His share of the offense fell from "
+                        f"{_first:.0%} to {_last:.0%} across his "
+                        f"seasons")
+        if traj is None:
+            _unit = {"WR": "receiving yards", "TE": "receiving yards",
+                     "RB": "scrimmage yards", "QB": "passing yards"}.get(pos)
+            _floor = 150.0 if pos == "QB" else 25.0
 
-        def _rate(s):
-            g = _safe(s.get("games_played"))
-            if g < 4:
-                return None
-            if pos in ("WR", "TE"):
-                return _safe(s.get("receiving_yards")) / g
-            if pos == "RB":
-                return (_safe(s.get("rush_yards"))
-                        + _safe(s.get("receiving_yards"))) / g
-            if pos == "QB":
-                return _safe(s.get("pass_yards")) / g
-            return None
+            def _rate(s):
+                g = _safe(s.get("games_played"))
+                if g < 4:
+                    return None
+                if pos in ("WR", "TE"):
+                    v = _safe(s.get("receiving_yards"))
+                elif pos == "RB":
+                    v = (_safe(s.get("rush_yards"))
+                         + _safe(s.get("receiving_yards")))
+                elif pos == "QB":
+                    v = _safe(s.get("pass_yards"))
+                else:
+                    return None
+                return v / g if v >= 0 else None
 
-        _rates = _series(_rate)
-        if (len(_rates) >= 2 and _rates[0] > 0
-                and _rates[-1] >= _rates[0] * 1.25):
-            _mono = all(_rates[i + 1] >= _rates[i] - 1e-9
-                        for i in range(len(_rates) - 1))
-            if _mono and len(_rates) >= 3:
-                traj = ("s", 78,
-                        f"His production climbed every season: from "
-                        f"{_rates[0]:.0f} to {_rates[-1]:.0f} {_unit} "
-                        f"a game")
-            else:
-                traj = ("s", 78,
-                        f"His per-game production is up from "
-                        f"{_rates[0]:.0f} to {_rates[-1]:.0f} {_unit} "
-                        f"a game")
+            _rates = _series(_rate)
+            if (len(_rates) >= 2 and _rates[0] > 0
+                    and _rates[-1] >= _rates[0] * 1.25
+                    and _rates[-1] >= _floor):
+                _mono = all(_rates[i + 1] >= _rates[i] - 1e-9
+                            for i in range(len(_rates) - 1))
+                if _mono and len(_rates) >= 3:
+                    traj = ("s", 78,
+                            f"His production climbed every season, "
+                            f"from {_rates[0]:.0f} to {_rates[-1]:.0f} "
+                            f"{_unit} a game")
+                else:
+                    traj = ("s", 78,
+                            f"His per-game production rose from "
+                            f"{_rates[0]:.0f} to {_rates[-1]:.0f} "
+                            f"{_unit}")
+                traj_up = True
 
     # ── Early production ─────────────────────────────────────────────────────
     # A big first college season at a young age, on a profile whose
     # breakout leg is already strong. Needs a later season to be a
     # "start", and a known young age to claim "early".
     early = None
-    if (break_sc is not None and break_sc >= 75 and seasons and age
-            is not None
-            and len({_safe(s.get("season"), 0) for s in seasons}) >= 2):
-        _ordered = sorted(seasons,
-                          key=lambda x: _safe(x.get("season"), 0))
-        _first_s = next(
-            (s for s in _ordered
-             if s.get("games_played") is None
-             or _safe(s.get("games_played")) >= 4),
-            None)
+    if (not thin_file and break_sc is not None and break_sc >= 75
+            and age is not None
+            and len({_safe(s.get("season"), 0) for s in elig}) >= 2):
+        _ordered = sorted(elig, key=lambda x: _safe(x.get("season"), 0))
+        _first_s = _ordered[0] if _ordered else None
         if _first_s is not None:
             _fy = _safe(_first_s.get("season"), 0)
-            _ly = _safe(ls.get("season"), 0)
+            _ly = _safe(es.get("season"), 0)
             _age_then = age - (_ly - _fy) if _ly and _fy else None
             if _age_then is not None and _age_then <= 21:
                 if pos in ("WR", "TE"):
@@ -6927,41 +7041,48 @@ def _build_reasons(
                     _fgp = _safe(_first_s.get("games_played"))
                     if _fgp >= 1:
                         if pos in ("WR", "TE"):
-                            _l_num = _safe(ls.get("receiving_yards"))
+                            _l_num = _safe(es.get("receiving_yards"))
                             _f_rate = _yds / _fgp
                         elif pos == "RB":
-                            _l_num = (_safe(ls.get("rush_yards"))
-                                      + _safe(ls.get("receiving_yards")))
+                            _l_num = (_safe(es.get("rush_yards"))
+                                      + _safe(es.get("receiving_yards")))
                             _f_rate = _yds / _fgp
                         else:
-                            _l_num = _safe(ls.get("pass_yards"))
+                            _l_num = _safe(es.get("pass_yards"))
                             _f_rate = _yds / _fgp
                         if _l_num / gp >= _f_rate:
-                            _tail = " and never slowed down"
-                    early = (f"Started early{_tail}: {_yds:,.0f} yards "
-                             f"and {_tds:.0f} touchdowns in his first "
-                             f"college season, at {_age_then:.0f}")
+                            _tail = ", and the later seasons held the level"
+                    early = (f"He broke out in his first college "
+                             f"season: {_yds:,.0f} yards and "
+                             f"{_tds:.0f} touchdowns at "
+                             f"{_age_then:.0f}{_tail}")
 
     # ── Portrait ─────────────────────────────────────────────────────────────
     # Size + role + the headline claim, first in the list. The
     # headline is his team share when it is dominant, else volume and
     # efficiency together, else volume alone. Whichever claim the
     # portrait carries, the standalone note for it does not repeat.
+    # Role words carry their evidence gates: a bellcow claim needs
+    # a bellcow's carries (14+ a game), a volume-passer claim a
+    # volume offense (38+ attempts a game).
     portrait = None
     portrait_used = set()  # "dom" | "combined" | "prod" | "role" | ...
     _dom_thresh = {"WR": 0.35, "RB": 0.35, "TE": 0.20}.get(pos)
     _headline = None  # (kind, clause)
-    if _dom_thresh is not None and dom >= _dom_thresh:
-        _headline = ("dom",
-                     f"and the offense runs through him: {dom:.0%} "
-                     f"of {team_poss} {prod_noun} this season")
-    elif combined_ok:
-        _headline = ("combined", f"{stat} on {pt} this season")
-    elif prod is not None and prod >= 75 and stat:
-        _headline = ("prod", f"producing {stat} this season")
+    if not no_prod_evidence:
+        if _dom_thresh is not None and dom >= _dom_thresh:
+            _headline = ("dom",
+                         f"and the offense runs through him: {dom:.0%} "
+                         f"of {team_poss} {prod_noun}")
+        elif combined_ok:
+            _headline = ("combined", f"{stat} on {pt} this season")
+        elif prod is not None and prod >= 75 and stat:
+            _headline = ("prod", f"producing {stat} this season")
 
+    _carries_pg = (_safe(es.get("rush_attempts")) / gp) if es else 0.0
+    _att_pg = (_safe(es.get("pass_attempts")) / gp) if es else 0.0
     _role_phrase = None
-    if size_phrase:
+    if size_phrase and not thin_file:
         if pos == "WR":
             if _safe(h_in) >= 74:
                 _role_phrase = "Big target"
@@ -6969,12 +7090,12 @@ def _build_reasons(
             if _safe(h_in) >= 74:
                 _role_phrase = "Big tight end"
         elif pos == "RB":
-            if util is not None and util >= 70:
+            if util is not None and util >= 70 and _carries_pg >= 14:
                 _role_phrase = "Bellcow"
         elif pos == "QB":
-            if _safe(ls.get("rush_yards")) >= 200:
+            if _safe(es.get("rush_yards")) >= 200:
                 _role_phrase = "Dual-threat"
-            elif _safe(ls.get("pass_attempts")) / gp >= 38:
+            elif _att_pg >= 38:
                 _role_phrase = "Volume passer"
     if _role_phrase and _headline:
         _kind, _clause = _headline
@@ -6983,7 +7104,7 @@ def _build_reasons(
         elif (pos == "QB" and _role_phrase == "Dual-threat"
               and _kind == "prod"):
             portrait = (f"{_role_phrase} at {size_phrase}, {_clause} "
-                        f"plus {_safe(ls.get('rush_yards')):.0f} "
+                        f"plus {_safe(es.get('rush_yards')):.0f} "
                         f"rushing yards")
             portrait_used.add("rush")
         else:
@@ -6998,120 +7119,205 @@ def _build_reasons(
     # ── Circumstance signals for suppressed production ───────────────────
     depth_rank = ls.get("depth_rank")
     group_size = ls.get("position_group_size")
+    # Room claims require priced evidence: the model's own
+    # crowded-room / depth multipliers (loaded_adj, depth_adj).
+    # Raw roster counts (depth_rank, position_group_size) never
+    # ground a room claim in v5 (audit D6): a headcount is not a
+    # share.
     crowded = (
         (loaded_adj is not None and loaded_adj > 1.02)
         or (depth_adj is not None and depth_adj > 1.02)
-        or (depth_rank is not None and group_size is not None
-            and _safe(group_size) >= 3 and _safe(depth_rank) >= 2)
     )
     short_season = raw_gp is not None and _safe(raw_gp) < 10
     elite_elsewhere = (
         (eff is not None and eff >= 75) or (ath_sc is not None and ath_sc >= 75)
     )
+    split_receipt = receipts.get("split_room") or None
+
+    # ── Thin-file stub ───────────────────────────────────────────────────────
+    # No usable season: the note says what is missing and what the
+    # grade leans on, and makes no production claim. Non-season
+    # claims (testing, recruiting, size, age) may still join below.
+    if thin_file:
+        # The stub leads the note (strengths bucket, top
+        # priorities): it is the headline claim for a file with no
+        # production evidence.
+        _add(strengths, 96,
+             "Thin file: no usable college season line is attached "
+             "to this profile, so this note makes no production "
+             "claim in either direction")
+        _leans = []
+        if eff is not None:
+            _leans.append(("per-touch efficiency", eff))
+        if ath_sc is not None:
+            _leans.append(("combine testing", ath_sc))
+        if comp_sc is not None:
+            _leans.append(("competition context", comp_sc))
+        if break_sc is not None:
+            _leans.append(("his breakout profile", break_sc))
+        if age_sc is not None:
+            _leans.append(("his age profile", age_sc))
+        _rec0 = prospect.get("recruiting") or {}
+        if _rec0 and calc_recruiting_score(_rec0) is not None:
+            _leans.append(("recruiting pedigree", 50.0))
+        _leans.sort(key=lambda t: -t[1])
+        _lean_names = [n for n, _ in _leans[:3]]
+        if _lean_names:
+            _joined = (", ".join(_lean_names[:-1]) + " and "
+                       if len(_lean_names) > 1 else "") + _lean_names[-1] \
+                if _lean_names else ""
+            _add(strengths, 95,
+                 f"What is on file is {_joined}: any read on him "
+                 f"stays provisional until a season line attaches")
+        else:
+            _add(strengths, 95,
+                 "Nothing else is attached either, so any read on "
+                 "him stays provisional until a season line "
+                 "attaches")
 
     # ── Combined volume + efficiency, then production ──────────────────────
-    # v3.8: a missing leg (None) earns no bullet - never describe
-    # unmeasured production as limited production.
     combined_fired = False
-    td_cited = False
     if combined_ok and "combined" not in portrait_used:
-        _verb = ("Volume and efficiency at the same time"
-                 if pos == "QB"
-                 else "Volume and explosiveness at the same time")
         _clause = _td_clause()
-        _add(strengths, 90, f"{_verb}: {stat} on {pt}{_clause}")
+        _add(strengths, 90,
+             f"He paired volume with efficiency: {stat} on "
+             f"{pt}{_clause}")
         combined_fired = True
-        td_cited = bool(_clause)
-    if (prod is not None and not combined_fired
+    if (not no_prod_evidence and prod is not None
+            and not combined_fired
             and "prod" not in portrait_used
             and "combined" not in portrait_used):
         if prod >= 75:
             _add(strengths, 78 + (prod - 75) * 0.5,
-                 f"Averaged {stat} - elite volume for the position"
+                 f"He was a high-volume producer: {stat}"
                  if stat else
-                 "Elite production volume for the position")
+                 "He was a high-volume producer")
         elif prod >= 55:
             _add(strengths, 45 + (prod - 55) * 0.5,
-                 f"Averaged {stat} - solid, bankable production"
-                 if stat else "Solid production volume for the position")
+                 f"His production was solid: {stat}"
+                 if stat else
+                 "His production was solid")
+        elif split_receipt:
+            # The split-room circumstance, from the same census
+            # that measured the room: the room fact itself, with
+            # the split stated as carries or yards.
+            _sup = split_receipt.get("suppressor_name") or "a teammate"
+            _team = split_receipt.get("team") or "his team"
+            if split_receipt.get("kind") == "WR":
+                _add(context, 66,
+                     f"His raw totals came in a shared room "
+                     f"({stat}): {_sup} out-gained him as a "
+                     f"receiver at {_team}, "
+                     f"{split_receipt.get('mate_value', 0):.0f} "
+                     f"receiving yards to his "
+                     f"{split_receipt.get('my_value', 0):.0f}")
+            else:
+                _add(context, 66,
+                     f"His raw totals came in a shared backfield "
+                     f"({stat}): {_sup} took "
+                     f"{split_receipt.get('mate_value', 0):.0f} "
+                     f"carries to his "
+                     f"{split_receipt.get('my_value', 0):.0f} at "
+                     f"{_team}")
         elif crowded or short_season or elite_elsewhere:
             why = []
             if crowded:
-                if depth_rank is not None and group_size is not None \
-                        and _safe(group_size) >= 3:
-                    why.append(
-                        f"a split role in a {int(_safe(group_size))}-man "
-                        f"{pos} room (No. {int(_safe(depth_rank))} on the "
-                        f"depth chart)")
-                else:
-                    why.append("a crowded room the grade already credits")
+                why.append("a role shared in a crowded "
+                           f"{pos} room")
             if short_season:
-                why.append(f"a latest season cut to {int(_safe(raw_gp))} games")
+                why.append(f"a latest season cut to "
+                           f"{int(_safe(raw_gp))} games")
             if elite_elsewhere and not why:
-                why.append("efficiency and traits that carry the grade "
-                           "past the raw totals")
+                if eff is not None and eff >= 75 and pt:
+                    why.append(f"per-touch efficiency of {pt}")
+                elif ath_sc is not None and ath_sc >= 75:
+                    why.append("top-end combine testing")
             _txt = f" ({stat})" if stat else ""
             _add(context, 62,
-                 f"His raw totals understate him{_txt} - "
+                 f"His raw totals came with context{_txt}: "
                  + "; ".join(why))
-        else:
+        elif not traj_up:
+            # Coherence: a number the trajectory just celebrated as
+            # growth is never re-cited here as the failure.
             _add(flags, 40,
-                 f"Just {stat} - limited production that may need "
-                 f"time to develop"
+                 f"His production was limited: {stat} was the "
+                 f"whole of his latest-season output"
                  if stat else
-                 "Limited production - may need time to develop")
+                 "His production was limited in his latest season")
 
     # ── Utilization ───────────────────────────────────────────────────────────
     if pos in ("WR", "TE"):
         # Targets guard (the same rule the modal's season table
         # applies via _cell_tgt_g): stored targets at/below zero, or
         # below receptions, are a pipeline failure, not data. No
-        # reason line is built from such a figure: neither the
-        # featured-role strength nor the limited-volume flag may cite
-        # a targets/game number the season's own receptions disprove
-        # (Becker 2026: 32 stored targets vs 59 receptions printed a
-        # bogus "Limited target volume (2.9 targets/game)" flag).
-        _tgt = ls.get("targets")
-        _rec = ls.get("receptions")
+        # reason line is built from such a figure.
+        _tgt = es.get("targets")
+        _rec = es.get("receptions")
         _tgt_ok = (_tgt is not None and _safe(_tgt) > 0
                    and not (_rec is not None
                             and _safe(_tgt) < _safe(_rec)))
-        if _tgt_ok:
+        if _tgt_ok and not thin_file:
             tpg = _safe(_tgt) / gp
             if util is not None and util >= 70:
                 _add(strengths, 60,
-                     f"The clear first read in his offense: "
-                     f"{tpg:.1f} targets a game")
-            elif util is not None and util <= 35 and seasons and not crowded:
+                     f"His offense treated him as a primary "
+                     f"option: {tpg:.1f} targets a game")
+            elif util is not None and util <= 35 and not crowded \
+                    and not split_receipt:
+                # The utilization leg is the claim (the Becker
+                # guard: on valid target data the flag fires); the
+                # wording states the role the target data shows, it
+                # does not assert a part-time role the share data
+                # might contradict.
                 _add(flags, 30,
-                     f"Only {tpg:.1f} targets a game - a role player "
-                     f"or committee share, not a featured role")
+                     f"His role was limited: {tpg:.1f} targets "
+                     f"a game")
     elif pos == "RB":
-        carries = _safe(ls.get("rush_attempts")) / gp
-        if util is not None and util >= 70:
-            if "workhorse" not in portrait_used:
-                _add(strengths, 60,
-                     f"A workhorse load: {carries:.1f} carries a game")
-        elif util is not None and util <= 35 and not crowded:
-            _add(flags, 30,
-                 f"Only {carries:.1f} carries a game - a situational "
-                 f"role, not a featured back")
+        if util is not None and not thin_file:
+            if util >= 70:
+                if _carries_pg >= 14:
+                    if "workhorse" not in portrait_used:
+                        _add(strengths, 60,
+                             f"He handled a featured back's load: "
+                             f"{_carries_pg:.1f} carries a game")
+                else:
+                    _rec_n = _safe(es.get("receptions"))
+                    if _rec_n >= 15:
+                        _add(strengths, 56,
+                             f"His role was receiving-led: "
+                             f"{_carries_pg:.1f} carries a game, "
+                             f"with {_rec_n:.0f} catches on the "
+                             f"season")
+            elif util <= 35 and not crowded and not split_receipt:
+                _add(flags, 30,
+                     f"His role was situational: "
+                     f"{_carries_pg:.1f} carries a game")
     elif pos == "QB":
-        att_pg = _safe(ls.get("pass_attempts")) / gp
-        if util is not None and util >= 70 and "qbvol" not in portrait_used:
+        # "High-volume" is a claim about the offense's shape and
+        # needs a volume offense: 30+ attempts a game.
+        if util is not None and util >= 70 and _att_pg >= 30 \
+                and "qbvol" not in portrait_used and not thin_file:
             _add(strengths, 50,
-                 f"Ran a high-volume passing attack: {att_pg:.0f} "
-                 f"attempts a game")
+                 f"He carried a heavy passing workload: "
+                 f"{_att_pg:.0f} attempts a game")
 
     # ── Efficiency (standalone, when the combined claim did not fire) ──────
     if eff is not None and not combined_fired \
-            and "combined" not in portrait_used:
+            and "combined" not in portrait_used and not thin_file:
         if eff >= 75 and pt:
             _add(strengths, 66 + (eff - 75) * 0.6,
-                 f"{pt} - the per-touch quality backs up the volume")
-        elif eff <= 35 and pt:
-            _add(flags, 48,
-                 f"Just {pt} - the raw volume overstates his impact")
+                 f"He averaged {pt}")
+        elif eff <= 55 and pt:
+            # The caveat threshold is 55 (v5, per the audit): the
+            # file's largest negative driver must surface. When
+            # efficiency is the weakest leg it takes the top flag
+            # slot.
+            _leg_vals = [v for v in (prod, util, eff, age_sc,
+                                     break_sc, ath_sc, comp_sc,
+                                     env_sc, dur_sc) if v is not None]
+            _prio = 62 if _leg_vals and eff <= min(_leg_vals) else 48
+            _add(flags, _prio,
+                 f"His efficiency lagged his volume: {pt}")
 
     # ── Advanced metrics ──────────────────────────────────────────────────────
     # Charted-data bullets removed 2026-11-29 (Kaedon's licensing
@@ -7123,21 +7329,21 @@ def _build_reasons(
     # from a PFF export for the 2026 class and have no free,
     # sellable replacement in the notes. YAC returns only when it
     # is derived from BR Fantasy's own play-by-play.
-    if pos == "RB":
+    if pos == "RB" and not thin_file:
         # Receiving usage: receptions / receiving_yards are real season
         # fields for RBs in the pipeline.
-        rec = _safe(ls.get("receptions"))
-        rec_yds = _safe(ls.get("receiving_yards"))
-        scrimmage = _safe(ls.get("rush_yards")) + rec_yds
-        if rec >= 15 and scrimmage > 0:
+        rec = _safe(es.get("receptions"))
+        rec_yds = _safe(es.get("receiving_yards"))
+        scrimmage = _safe(es.get("rush_yards")) + rec_yds
+        if rec >= 15 and scrimmage > 0 and rec_yds >= 0:
             share = rec_yds / scrimmage
             if rec >= 25 or share >= 0.18:
                 _add(strengths, min(80, 52 + share * 60),
-                     f"Caught {rec:.0f} passes for {rec_yds:.0f} yards "
-                     f"({share:.0%} of his scrimmage yards) - a real "
-                     f"receiving role")
+                     f"He was a factor as a receiver: {rec:.0f} "
+                     f"catches for {rec_yds:.0f} yards, {share:.0%} "
+                     f"of his scrimmage yards")
 
-    elif pos == "QB":
+    elif pos == "QB" and not thin_file:
         # pff_passing_grade bullet removed 2026-11-29: the stored
         # field is PFF-named and its provenance for the loaded
         # classes traces to the PFF export, so under the licensing
@@ -7150,49 +7356,39 @@ def _build_reasons(
         # Rushing contribution: rush_yards / rush_tds are real season
         # fields for QBs in the pipeline.
         if "rush" not in portrait_used:
-            rush_yds = _safe(ls.get("rush_yards"))
-            rush_tds = _safe(ls.get("rush_tds"))
+            rush_yds = _safe(es.get("rush_yards"))
+            rush_tds = _safe(es.get("rush_tds"))
             if rush_yds >= 200:
                 td_txt = f" and {rush_tds:.0f} rushing TDs" if rush_tds >= 4 else ""
                 _add(strengths, 72 if rush_yds >= 350 else 48,
-                     f"Adds real value as a runner: {rush_yds:.0f} "
-                     f"rush yards ({rush_yds / gp:.0f} a game){td_txt}")
+                     f"He added real rushing production: "
+                     f"{rush_yds:.0f} yards ({rush_yds / gp:.0f} "
+                     f"a game){td_txt}")
 
     # ── Dominator rating (standalone, when the portrait did not use it) ────
-    if "dom" not in portrait_used:
+    if "dom" not in portrait_used and not no_prod_evidence:
         if dom >= 0.35 and pos in ("WR", "RB"):
             _add(strengths, 86,
                  f"The offense ran through him: {dom:.0%} of "
                  f"{team_poss} {prod_noun}")
         elif dom >= 0.28 and pos in ("WR", "RB"):
             _add(strengths, 64,
-                 f"A large share of the offense ran through him: "
-                 f"{dom:.0%} of {team_poss} {prod_noun}")
+                 f"He held a featured share: {dom:.0%} of "
+                 f"{team_poss} {prod_noun}")
         elif dom >= 0.20 and pos == "TE":
             _add(strengths, 70,
-                 f"A big receiving share for a tight end: {dom:.0%} "
-                 f"of {team_poss} receiving production")
+                 f"His offense used him as a primary target: "
+                 f"{dom:.0%} of {team_poss} receiving production, "
+                 f"a big share for a tight end")
 
-    # ── Scoring claim (when the combined claim did not already cite TDs) ───
-    if not td_cited:
-        if pos in ("WR", "TE"):
-            total_yds = _safe(ls.get("receiving_yards"))
-            total_tds = _safe(ls.get("receiving_tds"))
-            if total_yds >= 200:
-                rz_rate = total_tds / total_yds * 100
-                if rz_rate >= 7.0:
-                    _add(strengths, 60,
-                         f"A red-zone finisher: {rz_rate:.1f} "
-                         f"touchdowns per 100 yards")
-        elif pos == "RB":
-            total_yds = _safe(ls.get("rush_yards")) + _safe(ls.get("receiving_yards"))
-            total_tds = _safe(ls.get("rush_tds"))   + _safe(ls.get("receiving_tds"))
-            if total_yds >= 300:
-                rz_rate = total_tds / total_yds * 100
-                if rz_rate >= 5.5:
-                    _add(strengths, 60,
-                         f"A goal-line finisher: {rz_rate:.1f} "
-                         f"touchdowns per 100 yards")
+    # ── Scoring claim: DELETED in v5 ────────────────────────────────────────
+    # The v4 "red-zone finisher" / "goal-line finisher" bullets
+    # inferred a location claim (where on the field he scores)
+    # from total touchdowns per 100 yards. No location data feeds
+    # this pipeline, so the claim type is removed outright, not
+    # re-gated: touchdowns still appear as evidence inside the
+    # combined and early-production claims, where they are stated
+    # as what they are (totals), never as a field-position trait.
 
     # ── Trajectory + early production (story lines) ──────────────────────────
     if traj is not None:
@@ -7204,55 +7400,61 @@ def _build_reasons(
     # ── Age ───────────────────────────────────────────────────────────────────
     # The plain age strength yields to the early-production line,
     # which already makes the youth claim with his first-season line.
-    if age_sc is not None and age_sc >= 80 and early is None:
+    # It is also suppressed on a thin file: "producing at this
+    # level" is a production claim, and the stub's leans line
+    # already names the age profile there.
+    if age_sc is not None and age_sc >= 80 and early is None \
+            and not thin_file:
         if age is not None:
             _add(strengths, 76,
-                 f"Elite output at just {age:.1f} years old - young "
-                 f"for this level of production")
+                 f"He was {age:.1f} in his latest season, young "
+                 f"for a player producing at this level")
         else:
-            _add(strengths, 76, "Elite production at a young age")
+            _add(strengths, 76,
+                 "He produced at this level while still young for "
+                 "his class")
     elif age_sc is not None and age_sc < 40 and age is not None:
         _add(flags, 44,
-             f"Older than typical for the position at {age:.1f}")
+             f"At {age:.1f}, he was an older prospect")
 
     # ── Breakout (when no story line already told it) ────────────────────────
-    # Grounded in the breakout season itself: the earliest season he
-    # commanded a real share of his team's production (dominator
-    # >= 0.30 WR/RB, >= 0.20 TE), citing that share and his age that
-    # season when both are derivable.
+    # Grounded in the breakout season itself: the earliest eligible
+    # season he commanded a real share of his team's production
+    # (dominator >= 0.30 WR/RB, >= 0.20 TE), citing that share and
+    # his age that season when both are derivable.
     def _breakout_evidence():
         thresh = {"WR": 0.30, "RB": 0.30, "TE": 0.20}.get(pos)
-        if thresh is None or not seasons:
+        if thresh is None or not elig:
             return ""
-        cands = [s for s in seasons
+        cands = [s for s in elig
                  if s.get("dominator_rating") is not None
                  and _safe(s.get("dominator_rating")) >= thresh]
         if not cands:
             return ""
         bs = min(cands, key=lambda s: _safe(s.get("season"), 0))
         dom_b = _safe(bs.get("dominator_rating"))
-        txt = (f"His breakout came early: {dom_b:.0%} of his team's "
+        txt = (f"He broke out early: {dom_b:.0%} of his team's "
                f"production")
-        latest_year = _safe(ls.get("season"), 0)
+        latest_year = _safe(es.get("season"), 0)
         bs_year = _safe(bs.get("season"), 0)
         if age is not None and latest_year and bs_year:
             txt += f" at age {age - (latest_year - bs_year):.0f}"
         return txt
 
-    if traj is None and early is None:
+    if traj is None and early is None and not thin_file:
+        # Traceability: the breakout bullet prints only when the
+        # evidence form exists (a season at the dominator threshold
+        # in the stored seasons). The v5 generic fallbacks asserted
+        # a growth arc the stored seasons do not always show, so
+        # they are cut: no evidence season, no breakout bullet.
         if break_sc is not None and break_sc >= 75:
-            _add(strengths, 72,
-                 _breakout_evidence()
-                 or "His breakout came early - dominance at a young age")
+            _ev = _breakout_evidence()
+            if _ev:
+                _add(strengths, 72, _ev)
         elif break_sc is not None and break_sc >= 60:
-            _arc = len({_safe(s.get("season"), 0)
-                        for s in seasons}) >= 2
-            _add(strengths, 48,
-                 _breakout_evidence()
-                 or ("Improved season over season as his role grew"
-                     if _arc else
-                     "Showed a breakout-level profile in his latest "
-                     "season"))
+            _ev = _breakout_evidence()
+            if _ev:
+                _add(strengths, 48, _ev)
 
     # ── Athleticism ───────────────────────────────────────────────────────────
     ath      = prospect.get("athleticism", {}) or {}
@@ -7270,69 +7472,133 @@ def _build_reasons(
         ath_msgs.append(f"{_safe(tc):.2f}s 3-cone (elite agility)")
     if ath_msgs:
         _add(strengths, ath_prio,
-             f"An elite athlete by the testing: {', '.join(ath_msgs)}")
+             f"Elite testing: {', '.join(ath_msgs)}")
     elif ath_sc is not None and ath_sc <= 35 and ath:
+        # v5: the v4 text sent the player to "win on
+        # scheme/technique", a film claim with no film input.
+        # The scout form states the measured fact instead.
         _add(flags, 45,
-             "Below-average athleticism profile - will need to win on "
-             "scheme/technique")
+             "His measured athleticism was below average")
 
     # ── Size (standalone, when the portrait did not fire) ────────────────────
-    # A big body, stated as measurables only.
-    if portrait is None and pos in ("WR", "TE"):
+    # The measurables themselves, stated as data.
+    if portrait is None and pos in ("WR", "TE") and not thin_file:
         h_val = _safe(h_in) if h_in is not None else 0
         if 74 <= h_val < 90:
             ft, inch = divmod(int(round(h_val)), 12)
-            if pos == "WR":
-                size_txt = f"Has a big frame at {ft}-{inch}"
-            else:
-                size_txt = f"A big target at {ft}-{inch}"
+            size_txt = f"He measured {ft}-{inch}"
             if w_lb:
-                size_txt += f", {_safe(w_lb):.0f}"
+                size_txt += f" and {_safe(w_lb):.0f} pounds"
             _add(context, 55, size_txt)
 
-    # ── Competition (extremes only, conference named, no score) ─────────────
-    conf = ls.get("conference", "")
-    if comp_sc is not None and comp_sc >= 70:
-        if conf:
+    # ── Recruiting (new in v5: extremes only) ────────────────────────────────
+    # 247 Composite pedigree is stored and priced, and v4 never
+    # mentioned it. One line, only where the pedigree is itself a
+    # claim: the very top (it corroborates the talent case from
+    # before the college scheme) or the bottom (the grade's case
+    # rests entirely on college evidence).
+    _rec = prospect.get("recruiting") or {}
+    _rec_rating = _rec.get("composite_rating")
+    try:
+        _rec_rating = float(_rec_rating) if _rec_rating is not None else None
+    except (TypeError, ValueError):
+        _rec_rating = None
+    _rec_stars = _rec.get("stars")
+    if _rec and calc_recruiting_score(_rec) is not None:
+        _rank = _rec.get("national_rank")
+        if _rec_rating is not None and _rec_rating >= 0.98:
+            _rank_txt = (f", the No. {int(_safe(_rank))} recruit "
+                         f"in his class" if _rank else "")
+            _add(strengths, 58,
+                 f"He was a {_rec_rating:.2f} composite recruit"
+                 f"{_rank_txt} coming out of high school")
+        elif _rec_rating is None and _rec_stars is not None \
+                and _safe(_rec_stars) >= 5:
+            _add(strengths, 58,
+                 "He was a five-star recruit coming out of high "
+                 "school")
+        elif _rec_rating is not None and _rec_rating <= 0.84:
+            _add(context, 34,
+                 f"He was a {_rec_rating:.2f} composite recruit "
+                 f"coming out of high school")
+        elif _rec_rating is None and _rec_stars is not None \
+                and _safe(_rec_stars) <= 2:
+            _add(context, 34,
+                 "He was a two-star recruit coming out of high "
+                 "school")
+
+    # ── Competition (extremes only, priced level named, no score) ──────────
+    # The no-discount form is the note's least informative bullet
+    # (it states the default), so it yields when the certainty
+    # bullet is owed (2+ missing priced legs): the missing-evidence
+    # risk statement the audit demanded must survive the cap. The
+    # discount form is a real caveat and never yields.
+    _certainty_owed = (not thin_file
+                       and len(receipts.get("missing_legs") or []) >= 2)
+    if comp_sc is not None and not thin_file and conf_label:
+        if comp_sc >= 70 and not _certainty_owed:
             _add(strengths, 42,
-                 f"All of it against {conf} competition")
-    elif comp_sc is not None and comp_sc <= 40:
-        conf_txt = f" ({conf})" if conf else ""
-        _add(flags, 50,
-             f"Did it against lower-level competition{conf_txt} - a "
-             f"discount is already in the grade")
+                 f"His production came against {conf_label} "
+                 f"competition")
+        elif comp_sc <= 40:
+            _add(flags, 50,
+                 f"His production came against {conf_label} "
+                 f"competition, below the top level of the "
+                 f"college game")
 
     # ── Transfer history ──────────────────────────────────────────────────────
     if prospect.get("transfer_history"):
         th = prospect["transfer_history"]
         if isinstance(th, list) and len(th) >= 1:
             _add(context, 30,
-                 f"Arrived via transfer ({' → '.join(th)}) - context "
-                 f"matters for his production")
+                 f"He arrived via transfer ({' → '.join(th)})")
         elif isinstance(th, str):
-            _add(context, 30, f"Arrived via transfer: {th}")
+            _add(context, 30, f"He arrived via transfer: {th}")
 
-    # v3.7: no Draft capital bullet - reasons describe talent evidence
-    # only, like the grade itself. (The projected pick the API payload
-    # carries is appended at the display layer in rookie_api, never
-    # stored in key_reasons, and the modal filters it from these notes.)
+    # v3.7: no draft bullet in the base notes - the draft fact is
+    # appended after the market layers by append_scout_facts
+    # (pipeline), where the pick and the board read exist.
+
+    # ── Certainty: missing evidence and the placeholder ─────────────────────
+    # From the receipts (the scoring pass's own census), not from
+    # inference: 2+ legs with no measurement is a completeness
+    # statement the note owes the reader, and a production leg at
+    # the neutral placeholder means his stored seasons carry no
+    # counting stats to state a rate from.
+    _miss_names = receipts.get("missing_legs") or []
+    if not thin_file and len(_miss_names) >= 2:
+        _human = [_LEG_DISPLAY.get(n, n) for n in _miss_names]
+        _shown = _human[:3]
+        if len(_shown) == 1:
+            _joined = _shown[0]
+        elif len(_shown) == 2:
+            _joined = f"{_shown[0]} or {_shown[1]}"
+        else:
+            _joined = f"{_shown[0]}, {_shown[1]} or {_shown[2]}"
+        _add(context, 46,
+             f"The file has no {_joined}")
+    if prod_placeholder and elig:
+        _add(context, 44,
+             "His stored seasons carry no counting stats, so no "
+             "production rate can be stated for him")
 
     # ── Durability ────────────────────────────────────────────────────────────
-    if dur_sc is not None and dur_sc <= 40:
-        recent_gp = _safe(ls.get("games_played"))
+    if dur_sc is not None and dur_sc <= 40 and not thin_file:
+        recent_gp = _safe(es.get("games_played"))
         if recent_gp and recent_gp < 10:
             _add(flags, 58,
-                 f"Missed real time: only {int(recent_gp)} games in "
-                 f"his most recent season")
+                 f"He played only {int(recent_gp)} games in his "
+                 f"latest season, so his rates come from a "
+                 f"partial year")
         else:
             _add(flags, 58,
-                 "Has missed significant time across his college career")
+                 "He missed time across his college career, and "
+                 "his per-game rates come from partial seasons")
 
     # ── Early declare ─────────────────────────────────────────────────────────
     if prospect.get("early_declare"):
         _add(context, 35,
-             "Early declarant - chose to enter draft before exhausting "
-             "eligibility")
+             "He declared early, with eligibility remaining")
 
     # ── Order: portrait, strengths by distinctiveness, context, flags ──────
     strengths.sort(key=lambda c: (-c[0], c[1]))
@@ -7349,6 +7615,481 @@ def _build_reasons(
             # A real flag always surfaces, even on a stacked profile.
             final[-1] = flags[0][2]
     return "\n".join(f"• {b}" for b in final)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Scout facts (notes v5, scout-voice amendment)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Human names for the legs, for the certainty bullet in
+# _build_reasons and the missing-evidence fact below.
+_LEG_DISPLAY = {
+    "production": "production evidence",
+    "utilization": "utilization evidence",
+    "efficiency": "efficiency evidence",
+    "breakout": "breakout evidence",
+    "athleticism": "combine testing",
+    "competition": "competition context",
+    "environment": "environment context",
+    "durability": "durability evidence",
+    "recruiting": "recruiting evidence",
+    "age": "a birth date",
+    "experience": "experience evidence",
+}
+
+# A talent-stage mechanism earns a scout-fact bullet when it
+# moved the grade by at least this much (the audit's threshold).
+# The threshold survives the scout-voice amendment as a relevance
+# gate on the FACT (a split room that barely moved anything is
+# not a circumstance worth a line; a stature gap too small to
+# bind is not a trait worth naming). The draft fact itself is
+# not thresholded: where a player was drafted, or where the
+# boards have him, is basic scouting information at any size.
+_BRIDGE_MIN_MOVE = 2.0
+
+
+def _ordinal(n: int) -> str:
+    if 10 <= n % 100 <= 20:
+        suf = "th"
+    else:
+        suf = {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n}{suf}"
+
+
+def _pick_band_words(pick) -> str:
+    """Where a board read sits, in words (Kaedon's form: "the
+    late rounds", "consensus first-round range"), never as a
+    bare pick number."""
+    p = float(pick)
+    if p <= 10:
+        return "the top 10"
+    if p <= 32:
+        return "the first round"
+    if p <= 64:
+        return "the second round"
+    if p <= 100:
+        return "the third round"
+    if p <= 150:
+        return "the middle rounds"
+    if p <= 262:
+        return "the late rounds"
+    return "past the end of the draft"
+
+
+def _height_phrase(height_inches) -> str:
+    try:
+        h = float(height_inches)
+    except (TypeError, ValueError):
+        return ""
+    if not (60.0 <= h < 90.0):
+        return ""
+    ft, inch = divmod(int(round(h)), 12)
+    return f"{ft}-{inch}"
+
+
+def _join_names(names: List[str]) -> str:
+    shown = names[:3]
+    if len(shown) == 1:
+        return shown[0]
+    if len(shown) == 2:
+        return f"{shown[0]} or {shown[1]}"
+    return f"{shown[0]}, {shown[1]} or {shown[2]}"
+
+
+def build_scout_facts(score: Dict[str, Any],
+                      existing_text: str = "") -> List[str]:
+    """The scout-fact bullets for one scored row, converted from
+    what the v5 grade bridge stated as arithmetic (Kaedon's
+    amendment, 2026-12-04: "these are scouting notes, not
+    grading notes"). In order: split-room context (when the base
+    note has not already stated the room), the missing-evidence
+    completeness fact (when the base note's own certainty bullet
+    did not survive its cap, and the file is not already carrying
+    the thin-file stub), the stature trait line (where the
+    stature price actually bound), and the draft fact last.
+
+    Every bullet traces to stored data: the row's own receipts
+    (the split-room census, the missing-leg census, the measured
+    height) and its market fields (the actual pick, or the board
+    reads). No bullet names the grade, a grade or talent number,
+    a point delta, or a model mechanism. A mechanism that did
+    not run (kill switch, no board, no receipt) leaves no
+    bullet. Text only: this function reads the row, it never
+    writes a score field.
+    """
+    out: List[str] = []
+    receipts = score.get("notes_receipts") or {}
+    existing = existing_text or ""
+
+    # Split-room: the room fact. The base builder states it from
+    # the same receipt when his production leg is low; a higher
+    # production leg can leave the room unstated, so the fact is
+    # appended here only when the suppressor is not already named
+    # in the note.
+    sr = receipts.get("split_room") or {}
+    _sr_delta = sr.get("delta")
+    _sup = sr.get("suppressor_name") or ""
+    if _sr_delta is not None and abs(float(_sr_delta)) >= _BRIDGE_MIN_MOVE \
+            and _sup and _sup not in existing:
+        _team = sr.get("team") or "his team"
+        if sr.get("kind") == "WR":
+            out.append(
+                f"His raw totals came in a shared room: {_sup} "
+                f"out-gained him as a receiver at {_team}, "
+                f"{float(sr.get('mate_value') or 0):.0f} receiving "
+                f"yards to his {float(sr.get('my_value') or 0):.0f}")
+        else:
+            out.append(
+                f"His raw totals came in a shared backfield: "
+                f"{_sup} took {float(sr.get('mate_value') or 0):.0f} "
+                f"carries to his {float(sr.get('my_value') or 0):.0f} "
+                f"at {_team}")
+
+    # Missing evidence: the completeness fact, in the same words
+    # the base builder uses, appended only when the base note
+    # does not already carry it.
+    _b2 = receipts.get("b2_delta")
+    if _b2 is not None and abs(float(_b2)) >= _BRIDGE_MIN_MOVE \
+            and "Thin file:" not in existing \
+            and "The file has no " not in existing:
+        _names = [_LEG_DISPLAY.get(n, n)
+                  for n in (receipts.get("missing_legs") or [])]
+        if _names:
+            out.append(f"The file has no {_join_names(_names)}")
+
+    # Stature: the measurable, plus the pattern the historical
+    # pool shows (the stature lab's finding: drafted passers
+    # under 6-1 who produced are the outliers in the pool, not
+    # the pattern). No points, no price.
+    _adj = receipts.get("stature_adj") or 0.0
+    if _adj and abs(float(_adj)) >= _BRIDGE_MIN_MOVE:
+        _h = _height_phrase(receipts.get("stature_height"))
+        if _h:
+            out.append(
+                f"At {_h}, he is well under the size the league "
+                f"usually drafts at quarterback: the short "
+                f"drafted passers who produced were statistical "
+                f"outliers in the pool, not the pattern")
+
+    # Draft stock: a plain fact. An actual pick for a completed
+    # draft, board standing in words for a live class, and the
+    # two absence facts (undrafted; on no deep board).
+    _cd = score.get("capital_delta")
+    _pick = score.get("market_pick")
+    _sources = score.get("market_sources") or {}
+    if _cd is not None:
+        if "actual" in _sources and _pick is not None:
+            _p = int(round(float(_pick)))
+            if _p == 1:
+                out.append(
+                    "He was the No. 1 overall pick in the draft")
+            elif _p >= 1:
+                out.append(f"He was drafted {_ordinal(_p)} overall")
+        elif "below_board" in _sources:
+            if score.get("market_realized"):
+                out.append("He went undrafted")
+            else:
+                out.append("No deep board currently lists him")
+        elif _pick is not None:
+            _vals = [float(v) for k, v in _sources.items()
+                     if k != "below_board" and v]
+            if len(_vals) >= 2 and max(_vals) >= 1.8 * min(_vals) \
+                    and _pick_band_words(min(_vals)) \
+                    != _pick_band_words(max(_vals)):
+                out.append(
+                    f"The boards are split on him: reads run from "
+                    f"{_pick_band_words(min(_vals))} to "
+                    f"{_pick_band_words(max(_vals))}")
+            else:
+                out.append(
+                    f"Big boards currently have him in "
+                    f"{_pick_band_words(_pick)}")
+    return out
+
+
+def append_scout_facts(scores: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Append the scout-fact bullets to each score row's
+    key_reasons.
+
+    Called by the pipeline and the historical build AFTER the
+    market layers (apply_market / apply_realized_market), where
+    market_pick, market_sources and capital_delta exist. Mutates
+    the rows' key_reasons text only; no grade field is read for
+    writing or written.
+    """
+    for s in scores:
+        bullets = build_scout_facts(s, s.get("key_reasons") or "")
+        if not bullets:
+            continue
+        existing = s.get("key_reasons") or ""
+        s["key_reasons"] = (
+            (str(existing).rstrip("\n") + "\n") if existing else ""
+        ) + "\n".join(f"• {b}" for b in bullets)
+    return scores
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Scouting context: pool ranks and comparables (notes amendment)
+# ─────────────────────────────────────────────────────────────────────────────
+
+_POOL_POS_WORD = {"QB": "quarterback", "RB": "running back",
+                  "WR": "receiver", "TE": "tight end"}
+_POOL_RANK_MAX = 5      # a rank bullet fires at rank <= 5 ...
+_POOL_MIN_SIZE = 8      # ... in a pool with 8+ measured players
+_POOL_MAX_BULLETS = 2   # per player, best ranks first
+_POOL_MEASURE_ORDER = {"share": 0, "per_game": 1, "efficiency": 2}
+_ORD_WORDS = {1: "first", 2: "second", 3: "third", 4: "fourth",
+              5: "fifth"}
+
+
+def _note_measure_values(prospect, pos) -> Dict[str, float]:
+    """The headline measures a note can rank, from the player's
+    latest eligible season (the note builder's own eligibility
+    rule: 4+ games), as {measure: value}. The per-touch rate
+    carries the builder's own volume gates, so a rate the note
+    could not print cannot be ranked either. A measure whose raw
+    field is absent from the season row is absent here too: no
+    stored value, no rank."""
+    seasons = prospect.get("seasons") or []
+    elig = [s for s in seasons
+            if s.get("games_played") is None
+            or _safe(s.get("games_played")) >= 4]
+    if not elig:
+        return {}
+    es = max(elig, key=lambda s: _safe(s.get("season"), 0))
+    gp = max(_safe(es.get("games_played"), 12), 1)
+    out: Dict[str, float] = {}
+    if pos in ("WR", "TE", "RB"):
+        dom = es.get("dominator_rating")
+        if dom is not None and _safe(dom) > 0:
+            out["share"] = _safe(dom)
+    if pos in ("WR", "TE"):
+        if es.get("receiving_yards") is not None \
+                and _safe(es.get("receiving_yards")) >= 0:
+            out["per_game"] = _safe(es.get("receiving_yards")) / gp
+        rec = _safe(es.get("receptions"))
+        yds = _safe(es.get("receiving_yards"))
+        if rec >= 20 and yds >= 0:
+            out["efficiency"] = yds / rec
+    elif pos == "RB":
+        if es.get("rush_yards") is not None \
+                and es.get("receiving_yards") is not None:
+            tot = (_safe(es.get("rush_yards"))
+                   + _safe(es.get("receiving_yards")))
+            if tot >= 0:
+                out["per_game"] = tot / gp
+        att = _safe(es.get("rush_attempts"))
+        yds = _safe(es.get("rush_yards"))
+        if att >= 50 and yds >= 0:
+            out["efficiency"] = yds / att
+    elif pos == "QB":
+        if es.get("pass_yards") is not None \
+                and _safe(es.get("pass_yards")) >= 0:
+            out["per_game"] = _safe(es.get("pass_yards")) / gp
+        att = _safe(es.get("pass_attempts"))
+        yds = _safe(es.get("pass_yards"))
+        if att >= 100 and yds >= 0:
+            out["efficiency"] = yds / att
+    return out
+
+
+def _pool_rank_bullets(prospect, pos, year, measures,
+                       pool_values) -> List[str]:
+    """Rank bullets for one player. Rank is a count: 1 + the
+    number of pool members with a strictly greater value on the
+    measure, computed from the scored batch itself."""
+    pos_word = _POOL_POS_WORD.get(pos)
+    if not pos_word or not year:
+        return []
+    school = prospect.get("school")
+    seasons = prospect.get("seasons") or []
+    if not school and seasons:
+        _elig = [s for s in seasons
+                 if s.get("games_played") is None
+                 or _safe(s.get("games_played")) >= 4]
+        if _elig:
+            school = max(_elig,
+                         key=lambda s: _safe(s.get("season"), 0)
+                         ).get("team")
+    if school and ";" in str(school):
+        school = str(school).split(";")[-1].strip()
+    team_poss = f"{school}'s" if school else "his team's"
+    prod_noun = "receiving production" if pos in ("WR", "TE") \
+        else "production"
+    unit = {"WR": "receiving yards", "TE": "receiving yards",
+            "RB": "scrimmage yards", "QB": "passing yards"}.get(pos)
+    per = {"WR": "yards per catch", "TE": "yards per catch",
+           "RB": "yards per carry", "QB": "yards per attempt"}.get(pos)
+
+    cands = []
+    for measure, value in measures.items():
+        vals = pool_values.get(measure) or []
+        if len(vals) < _POOL_MIN_SIZE:
+            continue
+        rank = 1 + sum(1 for v in vals if v > value)
+        if rank > _POOL_RANK_MAX:
+            continue
+        if measure == "share":
+            if rank == 1:
+                txt = (f"His {value:.0%} share of {team_poss} "
+                       f"{prod_noun} is the highest in the {year} "
+                       f"{pos_word} pool")
+            else:
+                txt = (f"His {value:.0%} share of {team_poss} "
+                       f"{prod_noun} ranks {_ORD_WORDS[rank]} in "
+                       f"the {year} {pos_word} pool")
+        elif measure == "per_game":
+            if rank == 1:
+                txt = (f"His {value:.0f} {unit} a game leads the "
+                       f"{year} {pos_word} pool")
+            else:
+                txt = (f"His {value:.0f} {unit} a game ranks "
+                       f"{_ORD_WORDS[rank]} in the {year} "
+                       f"{pos_word} pool")
+        else:  # efficiency
+            if rank == 1:
+                txt = (f"His {value:.1f} {per} leads the {year} "
+                       f"{pos_word} pool")
+            else:
+                txt = (f"His {value:.1f} {per} ranks "
+                       f"{_ORD_WORDS[rank]} in the {year} "
+                       f"{pos_word} pool")
+        cands.append((rank, _POOL_MEASURE_ORDER[measure], txt))
+    # Measure order first (share, then per-game, then efficiency:
+    # the order the note itself cites them), rank as the tiebreak,
+    # so the cap drops the last-cited measure, not the headline.
+    cands.sort(key=lambda c: (c[1], c[0]))
+    return [t for _, _, t in cands[:_POOL_MAX_BULLETS]]
+
+
+def _comp_bullet(score, pos, comp_pool) -> str:
+    """The comparables line for one player, from the historical
+    pool the modal's comparables rail uses, scored with that
+    system's own similarity and cutoff (rookie_api's
+    _comp_similarity / COMP_MIN_SIMILARITY / dedupe), naming the
+    closest one or two profiles. Fail-soft: any failure, an
+    empty pool, or no match at the cutoff means no line."""
+    if not comp_pool:
+        return ""
+    try:
+        from dashboard_services.rookie_api import (
+            COMP_MIN_SIMILARITY, _comp_similarity,
+            _dedupe_comp_candidates)
+    except Exception:
+        return ""
+    try:
+        year = score.get("draft_class_year")
+        mine = score.get("prospect_score")
+        if year is None or mine is None:
+            return ""
+        # The similarity reads the prospect's position and draft
+        # capital score; a score row carries the first only via
+        # its prospect and the second only once a market layer
+        # has run, so normalize both from what the row does
+        # carry (the market pick prices through the same curve).
+        p = dict(score)
+        p["position"] = pos
+        if p.get("projected_draft_capital_score") is None \
+                and score.get("market_pick"):
+            try:
+                from .market_blend import capital_score
+                p["projected_draft_capital_score"] = capital_score(
+                    float(score["market_pick"]), pos)
+            except Exception:
+                pass
+        scored = []
+        for r in comp_pool:
+            if (r.get("position") or "").upper() != pos:
+                continue
+            if r.get("player_id") == score.get("player_id"):
+                continue
+            try:
+                cy = int(r.get("draft_class_year") or 0)
+                cs = float(r.get("prospect_score") or 0)
+            except (TypeError, ValueError):
+                continue
+            if not cy or cy >= int(year):
+                continue
+            if abs(cs - float(mine)) > 10.0:
+                continue
+            sim, gap = _comp_similarity(p, r)
+            if sim is None or sim < COMP_MIN_SIMILARITY:
+                continue
+            scored.append((sim, gap, r))
+        scored = _dedupe_comp_candidates(scored)
+
+        def _yr(r):
+            try:
+                return int(r.get("draft_class_year") or 0)
+            except (TypeError, ValueError):
+                return 0
+
+        scored.sort(key=lambda x: (-x[0], x[1], -_yr(x[2])))
+        names = [str(r.get("name") or "") for _, _, r in scored[:2]]
+        names = [n for n in names if n]
+        if not names:
+            return ""
+        if len(names) == 1:
+            return (f"His closest profile match in the pool: "
+                    f"{names[0]}")
+        return (f"His closest profile matches in the pool: "
+                f"{names[0]} and {names[1]}")
+    except Exception:
+        return ""
+
+
+def append_scouting_context(scores: List[Dict[str, Any]],
+                            prospects: List[Dict[str, Any]],
+                            comp_pool=None) -> List[Dict[str, Any]]:
+    """Append the pool-rank and comparables bullets to each
+    score row's key_reasons.
+
+    Called by the pipeline and the historical build after
+    append_scout_facts. Pool ranks are computed from the scored
+    batch itself, grouped by class and graded position, on the
+    measures the note system cites (share, per-game production,
+    per-touch efficiency): a stated rank is a count over the
+    pool, never an estimate. Comparables come from the caller-
+    supplied historical pool (historical_prospect_grades rows);
+    a class or position with no comp coverage simply gets no
+    line. Text only: no score field is read for writing or
+    written.
+    """
+    by_id = {p.get("player_id"): p for p in prospects}
+
+    def _pos_of(p):
+        return ((_college_position_for(p)
+                 or (p.get("position") or "")).upper())
+
+    groups: Dict[Any, Dict[str, List[float]]] = {}
+    measures_by_id: Dict[str, Dict[str, float]] = {}
+    for s in scores:
+        p = by_id.get(s.get("player_id")) or {}
+        pos = _pos_of(p)
+        m = _note_measure_values(p, pos)
+        measures_by_id[s.get("player_id")] = m
+        key = (s.get("draft_class_year"), pos)
+        bucket = groups.setdefault(key, {})
+        for measure, value in m.items():
+            bucket.setdefault(measure, []).append(value)
+
+    for s in scores:
+        p = by_id.get(s.get("player_id")) or {}
+        pos = _pos_of(p)
+        year = s.get("draft_class_year")
+        bullets = _pool_rank_bullets(
+            p, pos, year, measures_by_id.get(s.get("player_id")) or {},
+            groups.get((year, pos)) or {})
+        comp = _comp_bullet(s, pos, comp_pool)
+        if comp:
+            bullets.append(comp)
+        if not bullets:
+            continue
+        existing = s.get("key_reasons") or ""
+        s["key_reasons"] = (
+            (str(existing).rstrip("\n") + "\n") if existing else ""
+        ) + "\n".join(f"• {b}" for b in bullets)
+    return scores
 
 
 
@@ -7388,13 +8129,16 @@ def restamp_ranks(
     return scores
 
 
-def _rb_split_room_relief_triggers(
+def _rb_split_room_relief_details(
     prospects: List[Dict[str, Any]],
     scores: List[Dict[str, Any]],
-) -> set:
-    """v3.25 Arm A trigger census (see the blend-stage treatment in
-    score_prospect). Returns the player_ids whose priced production
-    earns the split-room relief:
+) -> Dict[str, Dict[str, Any]]:
+    """v3.25 Arm A trigger census, detail form (see the blend-stage
+    treatment in score_prospect). Returns {player_id: receipt} for
+    the players whose priced production earns the split-room
+    relief; the receipt carries the suppressor and the carry split
+    so the v5 notes bridge can state the mechanism from the same
+    census the grade used. The trigger conditions:
 
     - RB (at the position the model grades him - the college
       position governs, exactly as score_prospect resolves it);
@@ -7430,7 +8174,9 @@ def _rb_split_room_relief_triggers(
                     (_team, int(_s["season"])), {}
                 )[_p["player_id"]] = float(_s.get("rush_attempts") or 0)
 
-    _out = set()
+    _name_by_id = {p["player_id"]: (p.get("name") or "")
+                   for p in prospects}
+    _out: Dict[str, Dict[str, Any]] = {}
     for _p in prospects:
         _pid = _p["player_id"]
         if _graded_pos.get(_pid) != "RB":
@@ -7457,17 +8203,39 @@ def _rb_split_room_relief_triggers(
             continue
         _mg = (_by_id.get(_mate_pid) or {}).get("prospect_score")
         if _mg is not None and _mg >= 90:
-            _out.add(_pid)
+            _out[_pid] = {
+                "kind": "RB",
+                "suppressor_id": _mate_pid,
+                "suppressor_name": _name_by_id.get(_mate_pid) or "",
+                "team": _team,
+                "my_value": _my_att,
+                "mate_value": _mate_att,
+                "my_share": _my_att / _tot if _tot else None,
+                "unit": "carries",
+            }
     return _out
 
 
-def _wr_split_room_relief_triggers(
+def _rb_split_room_relief_triggers(
     prospects: List[Dict[str, Any]],
     scores: List[Dict[str, Any]],
 ) -> set:
-    """v3.26 WR split-room trigger census (see the blend-stage
-    treatment in score_prospect). Returns the player_ids whose
-    priced production earns the split-room relief:
+    """The set form of the Arm A census (see
+    _rb_split_room_relief_details for the conditions)."""
+    return set(_rb_split_room_relief_details(prospects, scores))
+
+
+def _wr_split_room_relief_details(
+    prospects: List[Dict[str, Any]],
+    scores: List[Dict[str, Any]],
+) -> Dict[str, Dict[str, Any]]:
+    """v3.26 WR split-room trigger census, detail form (see the
+    blend-stage treatment in score_prospect). Returns
+    {player_id: receipt} for the players whose priced production
+    earns the split-room relief; the receipt carries the
+    suppressor and the receiving split so the v5 notes bridge can
+    state the mechanism from the same census the grade used. The
+    trigger conditions:
 
     - WR (at the position the model grades him - the college
       position governs, exactly as score_prospect resolves it);
@@ -7509,7 +8277,9 @@ def _wr_split_room_relief_triggers(
                     (_team, int(_s["season"])), {}
                 )[_p["player_id"]] = float(_s.get("receiving_yards") or 0)
 
-    _out = set()
+    _name_by_id = {p["player_id"]: (p.get("name") or "")
+                   for p in prospects}
+    _out: Dict[str, Dict[str, Any]] = {}
     for _p in prospects:
         _pid = _p["player_id"]
         if _graded_pos.get(_pid) != "WR":
@@ -7536,8 +8306,26 @@ def _wr_split_room_relief_triggers(
             continue
         _mg = (_by_id.get(_mate_pid) or {}).get("prospect_score")
         if _mg is not None and _mg >= 85:
-            _out.add(_pid)
+            _out[_pid] = {
+                "kind": "WR",
+                "suppressor_id": _mate_pid,
+                "suppressor_name": _name_by_id.get(_mate_pid) or "",
+                "team": _team,
+                "my_value": _my_y,
+                "mate_value": _mate_y,
+                "my_share": _my_y / _tot if _tot else None,
+                "unit": "receiving yards",
+            }
     return _out
+
+
+def _wr_split_room_relief_triggers(
+    prospects: List[Dict[str, Any]],
+    scores: List[Dict[str, Any]],
+) -> set:
+    """The set form of the WR census (see
+    _wr_split_room_relief_details for the conditions)."""
+    return set(_wr_split_room_relief_details(prospects, scores))
 
 
 def score_all_prospects(
@@ -7588,12 +8376,16 @@ def score_all_prospects(
     # so qualifiers are re-scored with the blend-stage treatment
     # switched on. Deterministic and rare (2 historical fires in a
     # decade); every other row keeps its first-pass dict untouched.
-    _relief = _rb_split_room_relief_triggers(prospects, scores)
+    # The census detail rides into the re-score as the notes
+    # receipt, and the finished receipt gains the priced effect
+    # (first-pass talent to relieved talent) for the v5 bridge.
+    _relief = _rb_split_room_relief_details(prospects, scores)
     if _relief:
         _prospects_by_id = {p["player_id"]: p for p in prospects}
         for _i, _s in enumerate(scores):
             if _s["player_id"] in _relief:
                 _p = _prospects_by_id[_s["player_id"]]
+                _before = _s["prospect_score"]
                 scores[_i] = score_prospect(
                     _p,
                     consensus_map.get(_p["player_id"]),
@@ -7602,7 +8394,18 @@ def score_all_prospects(
                     _active_season_year=active_season_year,
                     _today=_today,
                     _rb_split_room_relief=True,
+                    _split_room_receipt=_relief[_s["player_id"]],
                 )
+                _rc = scores[_i].get("notes_receipts") or {}
+                _sr = dict(_rc.get("split_room") or {})
+                _sr.update({
+                    "talent_before": _before,
+                    "talent_after": scores[_i]["prospect_score"],
+                    "delta": round(
+                        scores[_i]["prospect_score"] - _before, 2),
+                })
+                _rc["split_room"] = _sr
+                scores[_i]["notes_receipts"] = _rc
 
     # v3.26 WR split-room post-pass: same shape as Arm A - the
     # trigger is a pool property (it reads a teammate's grade
@@ -7611,12 +8414,13 @@ def score_all_prospects(
     # position-disjoint (RB carries vs WR receiving yards), so
     # the passes cannot interact; every other row keeps its
     # first-pass dict untouched.
-    _wr_relief = _wr_split_room_relief_triggers(prospects, scores)
+    _wr_relief = _wr_split_room_relief_details(prospects, scores)
     if _wr_relief:
         _prospects_by_id = {p["player_id"]: p for p in prospects}
         for _i, _s in enumerate(scores):
             if _s["player_id"] in _wr_relief:
                 _p = _prospects_by_id[_s["player_id"]]
+                _before = _s["prospect_score"]
                 scores[_i] = score_prospect(
                     _p,
                     consensus_map.get(_p["player_id"]),
@@ -7625,7 +8429,18 @@ def score_all_prospects(
                     _active_season_year=active_season_year,
                     _today=_today,
                     _wr_split_room_relief=True,
+                    _split_room_receipt=_wr_relief[_s["player_id"]],
                 )
+                _rc = scores[_i].get("notes_receipts") or {}
+                _sr = dict(_rc.get("split_room") or {})
+                _sr.update({
+                    "talent_before": _before,
+                    "talent_after": scores[_i]["prospect_score"],
+                    "delta": round(
+                        scores[_i]["prospect_score"] - _before, 2),
+                })
+                _rc["split_room"] = _sr
+                scores[_i]["notes_receipts"] = _rc
 
     # Sort overall and stamp ranks (shared with the pipeline's
     # post-blend restamp: one implementation, one tie semantics).

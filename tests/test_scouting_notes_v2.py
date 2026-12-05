@@ -177,7 +177,7 @@ class TestSuppressedProductionContext:
         assert "Move TE" not in r
         assert "YAC" not in r
         # Split-room context rides the production note.
-        assert any("understate him" in ln and "split role" in ln
+        assert any("came with context" in ln and "crowded TE room" in ln
                    for ln in lines)
         # No capital text ever.
         assert "Projected pick" not in r
@@ -189,7 +189,8 @@ class TestSuppressedProductionContext:
                     "receiving_tds": 1, "conference": "MAC"}]
         r = _reasons({"age": 22.5}, "WR", seasons,
                      prod=30, util=50, eff=50, ath_sc=50, comp_sc=55)
-        assert "Just 25 receiving yards a game - limited production" in r
+        assert ("His production was limited: 25 receiving yards "
+                "a game was the whole of his latest-season output") in r
         assert "production score" not in r
 
 
@@ -212,9 +213,9 @@ class TestOrderingAndCap:
         # and must sit in the modal's visible top 5, ahead of the
         # generic competition note.
         idx_dom = next(i for i, ln in enumerate(lines)
-                       if "offense ran through him" in ln)
+                       if "ran through him" in ln)
         idx_comp = next(i for i, ln in enumerate(lines)
-                        if "All of it against" in ln)
+                        if "production came against" in ln)
         assert idx_dom < 5
         assert idx_dom < idx_comp
 
@@ -246,10 +247,13 @@ class TestOrderingAndCap:
                     "receiving_tds": 9, "conference": "SEC"}]
         r = _reasons({"age": 21.0}, "WR", seasons,
                      prod=80, eff=85, break_sc=80, comp_sc=85)
-        assert ("Volume and explosiveness at the same time: "
+        assert ("He paired volume with efficiency: "
                 "83 receiving yards a game on 14.3 yards per catch") in r
-        assert "His breakout came early" in r
-        assert "All of it against SEC competition" in r
+        # No dominator evidence in this fixture, so no breakout
+        # claim: a breakout bullet needs the share data behind it
+        # (the traceability rule), not just a priced leg.
+        assert "broke out" not in r
+        assert "His production came against SEC competition" in r
         assert "score" not in r.lower()
         # The old no-number filler phrasing is gone.
         assert r.count("Production came against quality competition") == 0
@@ -264,8 +268,8 @@ class TestNewPositionNotes:
                     "conference": "SEC"}]
         r = _reasons({"age": 21.0}, "RB", seasons,
                      prod=80, util=80, eff=70)
-        assert "40 passes for 320 yards" in r
-        assert "a real receiving role" in r
+        assert ("He was a factor as a receiver: 40 catches for "
+                "320 yards, 24% of his scrimmage yards") in r
 
     def test_qb_rushing_contribution(self):
         seasons = [{"season": 2026, "games_played": 12,
@@ -274,14 +278,17 @@ class TestNewPositionNotes:
                     "rush_tds": 7, "conference": "Big 12"}]
         r = _reasons({"age": 21.0}, "QB", seasons,
                      prod=80, util=80, eff=70)
-        assert "480 rush yards" in r
+        assert "480 yards (40 a game)" in r
         assert "7 rushing TDs" in r
 
 
 class TestClaimsNotLabelsV4:
-    """v4 (2026-11-29): notes are claims about the player, numbers
-    as proof - portrait first, then story lines, no label prefixes,
-    and still no leg score anywhere in the text."""
+    """v4 (2026-11-29) introduced claim-shaped notes; v5
+    (2026-12-04) keeps the shape, and the scout-voice amendment
+    makes every claim a statement about the player that traces
+    to stored data: numbers as evidence inside the claim,
+    portrait first, no label prefixes, no leg score and no
+    grade talk anywhere in the text."""
 
     def _smith_like(self):
         prospect = {"age": 21.3, "height_inches": 76, "weight_lbs": 222,
@@ -314,17 +321,16 @@ class TestClaimsNotLabelsV4:
         assert "slot" not in r.lower()
         assert "49% of Ohio State's receiving production" in lines[0]
         # (b) Volume and efficiency arrive as one combined claim.
-        assert ("Volume and explosiveness at the same time: "
+        assert ("He paired volume with efficiency: "
                 "135 receiving yards a game on 17.0 yards per catch, "
                 "with 12 touchdowns in 11 games") in r
-        # (c) The trajectory cites the dominator sequence itself.
-        assert ("dominator climbed from 25% to 34% to 49% "
+        # (c) The trajectory cites the share sequence itself.
+        assert ("from 25% to 34% to 49% "
                 "across his three seasons") in r
         # (d) The early-production line: first-season line + age.
-        assert ("1,315 yards and 15 touchdowns in his first "
-                "college season, at 19") in r
+        assert ("1,315 yards and 15 touchdowns at 19") in r
         # (e) Competition as a short standalone claim.
-        assert "All of it against Big Ten competition" in r
+        assert "His production came against Big Ten competition" in r
         # (f) No leg score, and none of the old label prefixes.
         assert "score" not in r.lower()
         assert "Elite production:" not in r
@@ -340,7 +346,7 @@ class TestClaimsNotLabelsV4:
         r = _reasons(prospect, "WR", seasons,
                      prod=100, util=80, eff=80, age_sc=90, break_sc=98,
                      ath_sc=60, comp_sc=85)
-        assert "in his first college season, at 19" in r
+        assert "1,315 yards and 15 touchdowns at 19" in r
         assert "Big target at 6-4, 222" in r
 
     def test_efficiency_note_drops_below_the_volume_gate(self):
@@ -385,7 +391,7 @@ class TestClaimsNotLabelsV4:
                     "conference": "SEC"}]
         prospect = {"age": 21.5, "height_inches": 77, "weight_lbs": 250}
         r = _reasons(prospect, "TE", seasons, prod=60, util=60)
-        assert "A big target at 6-5, 250" in r
+        assert "He measured 6-5 and 250 pounds" in r
 
     def test_no_size_note_without_measurables(self):
         seasons = [{"season": 2026, "games_played": 12, "targets": 90,
@@ -405,7 +411,8 @@ class TestClaimsNotLabelsV4:
         r = _reasons({"age": 21.2}, "WR", seasons, prod=80, util=80)
         lines = _lines(r)
         assert len(lines) >= 2
-        assert "Averaged 75 receiving yards a game" in r
+        assert ("He was a high-volume producer: 75 receiving "
+                "yards a game") in r
         assert "True X" not in r
         assert "offense runs through him" not in r
         assert "at 6-" not in r

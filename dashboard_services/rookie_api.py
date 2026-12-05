@@ -204,6 +204,18 @@ def _with_capital_note(d: dict) -> dict:
     if not note:
         return d
     existing = d.get("key_reasons") or ""
+    # Notes v5: a row whose stored note already carries the
+    # scout-fact draft line (the pick as a fact, or board
+    # standing in words) states the draft content in the note
+    # itself, so the bare display append would double it. The
+    # draft-fact bullets use a fixed set of phrasings no base
+    # note uses, so their presence is the bridged marker.
+    _low = str(existing).lower()
+    if any(m in _low for m in (
+            "was drafted", "overall pick", "went undrafted",
+            "deep board", "big boards", "boards are split",
+            "capital")):
+        return d
     for line in str(existing).split("\n"):
         text = line.strip().lstrip("•·-* ").strip()
         if text.startswith("Projected pick #") or text.startswith("Drafted: Pick #"):

@@ -187,6 +187,7 @@ def apply_market(scores: List[Dict[str, Any]],
         s["talent_score"] = talent
         if pos not in MARKET_WEIGHTS:
             continue
+        s["market_realized"] = False
         mp = market_pick(index.lookup(p))
         if mp is None and deep_fresh:
             mp = {"pick": BELOW_BOARD_PICK,
@@ -249,6 +250,7 @@ def apply_realized_market(scores: List[Dict[str, Any]],
         s["talent_score"] = talent
         if pos not in MARKET_WEIGHTS:
             continue
+        s["market_realized"] = True
         raw_pick = pick_map.get(s.get("player_id"))
         try:
             pick = float(raw_pick) if raw_pick else None
