@@ -11,6 +11,12 @@ CHANGELOG = [
     {
         "date": "2026-12-05",
         "tag": "update",
+        "text": "Prospect game logs now match the player game log: every season, with targets and catches per game, and Metric Breakdown bests show the season they came from.",
+        "link": "/prospects"
+    },
+    {
+        "date": "2026-12-05",
+        "tag": "update",
         "text": "My Leagues full report now waits for your league scan to finish, and if one league cannot be checked it builds the report over the rest and names the league it missed.",
         "link": "/portfolio"
     },
