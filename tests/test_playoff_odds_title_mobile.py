@@ -109,6 +109,33 @@ def test_sticky_team_column_preserved_for_scrolling_tables():
     assert sticky and "position: sticky" in sticky.group(1)
 
 
+def test_subtitle_renders_outside_the_scroll_wrap():
+    # .po-wrap is the horizontal scroll container; the subtitle must be a
+    # sibling BEFORE it so the text stays put while the table scrolls.
+    fn_start = APP_JS.index("function _renderPlayoffOdds(data)")
+    fn_end = APP_JS.index("function _poScenClass", fn_start)
+    fn_src = APP_JS[fn_start:fn_end]
+    assert fn_src.index('<p class="po-subtitle">') < fn_src.index('<div class="po-wrap">')
+    # The subtitle still lands inside the panel, so the scenario
+    # annotator's lookup keeps working.
+    assert "panel.querySelector('.po-subtitle')" in APP_JS
+
+
+def test_title_odds_explainer_removed():
+    # The "Title odds come from a separate playoff sim..." explainer is
+    # gone entirely: no markup, no dead CSS rule.
+    assert "po-champ-note" not in APP_JS
+    assert "po-champ-note" not in CSS
+    assert "Title odds come from a separate playoff sim" not in APP_JS
+    # The Title column and its SF/F sub-line are data, not the explainer;
+    # they stay.
+    fn_start = APP_JS.index("function _renderPlayoffOdds(data)")
+    fn_end = APP_JS.index("function _poScenClass", fn_start)
+    fn_src = APP_JS[fn_start:fn_end]
+    assert "po-title-sub" in fn_src
+    assert "SF ${fmtProjPct(t.semis_pct)}%" in fn_src
+
+
 def test_title_gating_unchanged_in_js():
     fn_start = APP_JS.index("function _renderPlayoffOdds(data)")
     fn_end = APP_JS.index("function _poScenClass", fn_start)
