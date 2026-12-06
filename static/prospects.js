@@ -2383,17 +2383,28 @@
 
 /* ════════════════════════════════════════════════════════════════════
    Class Strength view (Rookie Prospects page, 2026-12-05).
-   Heat map of draft classes x rank bands from
-   /api/prospects/class-strength: cells are mean grades, shading is
-   relative within each band column, band popovers list the players
-   behind a band, and the drill-in charts a class's shape against the
-   12-class average with an optional second-class compare. All state
-   lives in this IIFE; only the three seg handlers are exported for
-   the page's inline onclick attributes.
+   Heat map of draft classes x rookie-draft segments (four rounds
+   of a 12-team draft, each split into 4-pick segments over ranks
+   1-48) from /api/prospects/class-strength: cells are mean grades,
+   shading is relative within each segment column, each row carries
+   the class's overall rank for the view, segment popovers list the
+   players behind a segment, and the drill-in charts a class's
+   shape against the 12-class average with an optional second-class
+   compare. The map scrolls horizontally inside its own scroller
+   with the class column pinned. All state lives in this IIFE;
+   only the three seg handlers are exported for the page's inline
+   onclick attributes.
    ════════════════════════════════════════════════════════════════════ */
 (function () {
-  var BAND_LABELS = ["1–3", "4–6", "7–10", "11–15", "16–25"];
-  var BAND_RANGES = [[1, 3], [4, 6], [7, 10], [11, 15], [16, 25]];
+  var BAND_LABELS = ["1–4", "5–8", "9–12", "13–16", "17–20", "21–24",
+    "25–28", "29–32", "33–36", "37–40", "41–44", "45–48"];
+  var BAND_RANGES = [[1, 4], [5, 8], [9, 12], [13, 16], [17, 20],
+    [21, 24], [25, 28], [29, 32], [33, 36], [37, 40], [41, 44],
+    [45, 48]];
+  function segName(i) {
+    return "Round " + (Math.floor(i / 3) + 1) + " "
+      + ["early", "mid", "late"][i % 3];
+  }
   var RAMP = [[233, 240, 247], [185, 211, 235], [127, 174, 216],
               [74, 134, 182], [35, 84, 133], [18, 45, 75]];
   var DATA = null;
@@ -2476,23 +2487,27 @@
       row.className = "cs-hm-row" + (cls === state.cls ? " sel" : "")
         + (cls === state.cmp ? " cmp" : "");
       var isLive = DATA.live.indexOf(cls) >= 0;
-      var meta = isLive
-        ? '<span class="live">LIVE</span><span class="sep"> · </span><span>n=' + a.n + "</span>"
-        : "<span>n=" + a.n + "</span>";
-      var counts = a.n80 + " at 80+ · " + a.n70 + " at 70+";
+      // Fixed two-line label: year + overall rank, then ONE meta
+      // line — basis/state marker, then threshold counts, in that
+      // order for every row (class size lives in the drill-in).
+      // The SF QB counts ride the same line where they fit
+      // (dropped after render if not).
+      var meta = (isLive ? '<span class="live">LIVE</span> · '
+                  : a.basis === "adp" ? "ADP · " : "")
+        + a.n80 + " at 80+ · " + a.n70 + " at 70+";
       if (state.pos === "ALL" && state.fmt === "SF") {
-        counts += "<br>" + a.qb80 + " QB at 80+ · " + a.qb70 + " QB at 70+";
+        meta += '<span class="cs-meta-qb"> · ' + a.qb80
+          + " QB at 80+ · " + a.qb70 + " QB at 70+</span>";
       }
-      var basisTag = a.basis === "adp"
-        ? '<span class="cs-basis-tag">ADP</span>' : "";
       var cmpDot = cls === state.cmp ? '<span class="cs-cmp-dot"></span>' : "";
-      var html = '<div class="cs-cls"><div class="yr">' + cls + basisTag
-        + cmpDot + '</div><div class="meta">' + meta
-        + '</div><div class="counts">' + counts + "</div></div>";
+      var rankTxt = a.overall_rank !== null && a.overall_rank !== undefined
+        ? '<span class="cs-yr-rank"> · #' + a.overall_rank + "</span>" : "";
+      var html = '<div class="cs-cls"><div class="yr">' + cls + rankTxt
+        + cmpDot + '</div><div class="meta">' + meta + "</div></div>";
       a.bands.forEach(function (b, i) {
         if (b.mean === null || b.mean === undefined) {
           html += '<div class="cs-cell empty" title="Ranks '
-            + BAND_LABELS[i] + ' — no prospects in this band">–</div>';
+            + BAND_LABELS[i] + ' — no prospects in this segment">–</div>';
         } else {
           var cs = colStats[i];
           var t = cs.max > cs.min ? (b.mean - cs.min) / (cs.max - cs.min) : 0.5;
@@ -2531,6 +2546,18 @@
       hm.appendChild(panel);
       panel.hidden = true;
     }
+    // The drill panel rides inside the horizontal scroller (so it
+    // opens under the selected row) but keeps the scroller's
+    // visible width, pinned left by its sticky CSS.
+    var scroller = hm.closest ? hm.closest(".cs-scroll") : null;
+    if (scroller) panel.style.width = scroller.clientWidth + "px";
+    // The SF QB counts stay on the meta line only where the whole
+    // line fits the pinned column; otherwise they drop (the label
+    // is always exactly two lines).
+    hm.querySelectorAll(".cs-meta-qb").forEach(function (qb) {
+      var m = qb.parentElement;
+      if (m && m.scrollWidth > m.clientWidth + 1) qb.remove();
+    });
     el("csFmtSeg").classList.toggle("disabled", state.pos !== "ALL");
     renderDrill();
   }
@@ -2553,10 +2580,10 @@
       + " · Bands by " + (a.basis === "adp" ? "ADP"
                           : a.basis === "value" ? "value" : "grade")
       + (state.band !== null
-         ? " · band " + BAND_LABELS[state.band] + " highlighted" : "");
+         ? " · " + segName(state.band) + " highlighted" : "");
     el("csLgYear").textContent = state.cls;
     var cmpA = state.cmp !== null ? vd[state.cmp] : null;
-    var cmpCurve = cmpA ? cmpA.curve30 : null;
+    var cmpCurve = cmpA ? cmpA.curve48 : null;
     var lgc = el("csLgCmp");
     if (cmpA) {
       lgc.hidden = false;
@@ -2564,7 +2591,7 @@
     } else {
       lgc.hidden = true;
     }
-    var curve = a.curve30;
+    var curve = a.curve48;
     var n = curve.length;
     var avgN = avg.slice(0, n);
     // Zoom the y-axis to the data: range across all curves, padded,
@@ -2615,7 +2642,7 @@
         + '" fill="#8ba1b5" text-anchor="end" font-weight="600">'
         + g + "</text>";
     }
-    var xTicks = [1, 5, 10, 15, 20, 25, 30].filter(function (r) {
+    var xTicks = [1, 6, 12, 18, 24, 30, 36, 42, 48].filter(function (r) {
       return r <= n;
     });
     if (n > 1 && xTicks.indexOf(n) < 0) xTicks.push(n);
@@ -2671,7 +2698,7 @@
     s += line(curve, 'stroke="#122d4b" stroke-width="'
       + (narrow ? 3.2 : 2.8)
       + '" stroke-linejoin="round" stroke-linecap="round"');
-    [1, 3, 5, 10, 15, 20, 25, 30].forEach(function (r) {
+    [1, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48].forEach(function (r) {
       if (curve.length >= r && curve[r - 1] !== null
           && curve[r - 1] !== undefined) {
         s += '<circle cx="' + X(r).toFixed(1) + '" cy="'
@@ -2708,7 +2735,12 @@
     svg.addEventListener("pointerleave", function (e) {
       if (e.pointerType === "mouse" && !scrubbing) clearScrub();
     });
-    var st = '<div class="cs-stat"><b>' + fmt1(a.med20)
+    var st = "";
+    if (a.overall_rank !== null && a.overall_rank !== undefined) {
+      st += '<div class="cs-stat"><b>#' + a.overall_rank
+        + "</b><span>Overall of " + DATA.classes.length + "</span></div>";
+    }
+    st += '<div class="cs-stat"><b>' + fmt1(a.med20)
       + "</b><span>Median top 20</span></div>"
       + '<div class="cs-stat"><b>' + a.n90 + "</b><span>90+ elite</span></div>"
       + '<div class="cs-stat"><b>' + a.n80 + "</b><span>80+</span></div>"
@@ -2837,8 +2869,9 @@
     var basisTxt = a.basis === "adp" ? "ADP"
       : a.basis === "value" ? "Value" : "Grade";
     var posInfix = state.pos === "ALL" ? "" : " · " + state.pos;
-    var html = '<div class="pop-h">' + cls + posInfix + " · " + basisTxt
-      + " ranks " + BAND_RANGES[i][0] + "–" + BAND_RANGES[i][1] + "</div>"
+    var html = '<div class="pop-h">' + cls + posInfix + " · " + segName(i)
+      + " · " + basisTxt + " ranks " + BAND_RANGES[i][0] + "–"
+      + BAND_RANGES[i][1] + "</div>"
       + '<div class="pop-stats">'
       + '<div class="cs-stat"><span>Players</span><b>' + b.n + "</b></div>"
       + '<div class="cs-stat"><span>Median</span><b>' + med.toFixed(1)
@@ -2848,7 +2881,7 @@
       + '<div class="cs-stat"><span>Vs avg</span><b>' + dTxt + "</b></div>"
       + "</div>"
       + '<div class="pop-rank">#' + rank + " of " + cs.n
-      + " classes in this band</div>";
+      + " classes in this segment</div>";
     html += '<div class="pop-list">' + members.map(function (m) {
       var posTag = state.pos === "ALL"
         ? '<span class="pl-pos"> · ' + esc(m[1]) + "</span>" : "";
@@ -2990,6 +3023,8 @@
     closePop();
     var panel = el("csDrill");
     if (state.cls !== null && DATA && panel && !panel.hidden) {
+      var sc = panel.closest ? panel.closest(".cs-scroll") : null;
+      if (sc) panel.style.width = sc.clientWidth + "px";
       var w = el("csDrillSvg").clientWidth || 720;
       if ((w <= 560) !== lastNarrow) renderDrill();
     }

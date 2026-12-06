@@ -1,13 +1,17 @@
-"""Class Strength endpoint: band aggregates, ordering bases, gates.
+"""Class Strength endpoint: segment aggregates, ordering bases, gates.
 
-The view orders each class's graded population and cuts it into five
-rank bands; cells always aggregate GRADES. Ordering basis per class x
-view: ADP when the production rookie series covers >= 6 of the
-population, else VALUE when any population player has a live dynasty
-value, else GRADE. Has-value is a serve-time test (draft_confirmed +
-stored sleeper_id + present with value > 0 in the live main-pool
-value map) — never the stored rookie_value snapshot. Archive classes
-are grade regime permanently.
+The view orders each class's graded population and cuts ranks 1-48
+into twelve 4-pick segments (the four rounds of a 12-team rookie
+draft, each split early/mid/late); cells always aggregate GRADES.
+Ordering basis per class x view: ADP when the production rookie
+series covers >= 6 of the population, else VALUE when any population
+player has a live dynasty value, else GRADE. Has-value is a
+serve-time test (draft_confirmed + stored sleeper_id + present with
+value > 0 in the live main-pool value map) — never the stored
+rookie_value snapshot. Archive classes are grade regime permanently.
+Each block also carries an overall class rank for the view: classes
+ordered by the mean grade of their top 48, ties on the R1-early
+segment mean, then the newer class first.
 """
 
 import pytest
@@ -46,18 +50,26 @@ def test_band_aggregates_from_grades(flat_translation):
     blk = rookie_api._cs_view_block(pop, False, {})
     assert blk["basis"] == "grade"
     assert blk["n"] == 25
-    # Bands over the grade-ordered grades 100..76.
-    assert blk["bands"][0] == {"mean": 99.0, "n": 3,
-                               "med": 99.0, "best": 100.0}
-    assert blk["bands"][1] == {"mean": 96.0, "n": 3,
-                               "med": 96.0, "best": 97.0}
-    assert blk["bands"][2] == {"mean": 92.5, "n": 4,
-                               "med": 92.5, "best": 94.0}
-    assert blk["bands"][3] == {"mean": 88.0, "n": 5,
-                               "med": 88.0, "best": 90.0}
-    assert blk["bands"][4] == {"mean": 80.5, "n": 10,
-                               "med": 80.5, "best": 85.0}
-    assert blk["curve30"] == [100.0 - i for i in range(25)]
+    # Twelve 4-pick segments over the grade-ordered grades 100..76:
+    # six full segments, one single (76), five empty.
+    assert len(blk["bands"]) == 12
+    assert blk["bands"][0] == {"mean": 98.5, "n": 4,
+                               "med": 98.5, "best": 100.0}
+    assert blk["bands"][1] == {"mean": 94.5, "n": 4,
+                               "med": 94.5, "best": 96.0}
+    assert blk["bands"][2] == {"mean": 90.5, "n": 4,
+                               "med": 90.5, "best": 92.0}
+    assert blk["bands"][3] == {"mean": 86.5, "n": 4,
+                               "med": 86.5, "best": 88.0}
+    assert blk["bands"][4] == {"mean": 82.5, "n": 4,
+                               "med": 82.5, "best": 84.0}
+    assert blk["bands"][5] == {"mean": 78.5, "n": 4,
+                               "med": 78.5, "best": 80.0}
+    assert blk["bands"][6] == {"mean": 76.0, "n": 1,
+                               "med": 76.0, "best": 76.0}
+    for b in blk["bands"][7:]:
+        assert b == {"mean": None, "n": 0, "med": None, "best": None}
+    assert blk["curve48"] == [100.0 - i for i in range(25)]
     assert blk["n90"] == 11 and blk["n80"] == 21 and blk["n70"] == 25
     assert blk["med20"] == 90.5
     assert [p[0] for p in blk["players"][:3]] == ["W00", "W01", "W02"]
@@ -69,12 +81,12 @@ def test_empty_bands_are_dashes(flat_translation):
     pop = [_p("A", grade=90.0), _p("B", grade=85.0),
            _p("C", grade=80.0), _p("D", grade=75.0)]
     blk = rookie_api._cs_view_block(pop, False, {})
-    assert blk["bands"][0]["mean"] == 85.0 and blk["bands"][0]["n"] == 3
-    assert blk["bands"][1] == {"mean": 75.0, "n": 1,
-                               "med": 75.0, "best": 75.0}
-    for b in blk["bands"][2:]:
+    # All four players land in the R1-early segment (ranks 1-4).
+    assert blk["bands"][0] == {"mean": 82.5, "n": 4,
+                               "med": 82.5, "best": 90.0}
+    for b in blk["bands"][1:]:
         assert b == {"mean": None, "n": 0, "med": None, "best": None}
-    assert len(blk["curve30"]) == 4
+    assert len(blk["curve48"]) == 4
     assert blk["med20"] == 82.5
 
 
@@ -280,8 +292,73 @@ def test_payload_shape(monkeypatch):
     assert blk["qb80"] == 1 and blk["qb70"] == 1
     assert payload["views"]["QB"]["2027"]["n"] == 1
     assert payload["views"]["TE"]["2027"]["bands"][0]["mean"] is None
-    assert len(payload["avg"]["ALL|1QB"]) == 30
-    assert payload["avg"]["ALL|1QB"][0] == blk["curve30"][0]
+    assert len(payload["avg"]["ALL|1QB"]) == 48
+    assert payload["avg"]["ALL|1QB"][0] == blk["curve48"][0]
+
+
+# ── Overall class rank (top-48 mean) ────────────────────────────────
+
+def _blocks_from_curves(curves):
+    """{year_str: block} carrying only an ordered curve — the single
+    input _cs_assign_overall_ranks reads."""
+    return {str(y): {"curve48": list(c)} for y, c in curves.items()}
+
+
+def test_overall_rank_orders_by_top48_mean():
+    blocks = _blocks_from_curves({
+        2027: [90.0] * 48,                       # top-48 mean 90
+        2026: [95.0] * 10 + [80.0] * 38,         # 83.125
+        2025: [70.0] * 48,                       # 70
+    })
+    rookie_api._cs_assign_overall_ranks(blocks)
+    assert blocks["2027"]["overall_rank"] == 1
+    assert blocks["2026"]["overall_rank"] == 2
+    assert blocks["2025"]["overall_rank"] == 3
+
+
+def test_overall_rank_tie_breaks_segment_then_year():
+    # All three classes share the top-48 mean 76.25 (sum 3660).
+    a = [90.0] * 4 + [75.0] * 44            # R1-early mean 90
+    b = [80.0] * 4 + [76.0] * 40 + [75.0] * 4   # R1-early mean 80
+    blocks = _blocks_from_curves({2026: a, 2027: b, 2025: list(b)})
+    rookie_api._cs_assign_overall_ranks(blocks)
+    # 2026 wins the tie on the R1-early segment mean despite being
+    # older; 2027 and 2025 are identical curves, so the newer class
+    # takes the better rank.
+    assert blocks["2026"]["overall_rank"] == 1
+    assert blocks["2027"]["overall_rank"] == 2
+    assert blocks["2025"]["overall_rank"] == 3
+
+
+def test_overall_rank_short_class_uses_all_it_has():
+    blocks = _blocks_from_curves({
+        2027: [88.0] * 4,      # only 4 graded players: measured on 4
+        2026: [85.0] * 48,
+        2025: [],              # no graded players in the view: no rank
+    })
+    rookie_api._cs_assign_overall_ranks(blocks)
+    assert blocks["2027"]["overall_rank"] == 1
+    assert blocks["2026"]["overall_rank"] == 2
+    assert blocks["2025"]["overall_rank"] is None
+
+
+def test_payload_overall_ranks_all_views(monkeypatch):
+    _fake_payload_env(monkeypatch)
+    payload = rookie_api._build_class_strength_payload()
+    view_blocks = [payload["views"]["ALL"]["1QB"],
+                   payload["views"]["ALL"]["SF"],
+                   payload["views"]["QB"], payload["views"]["RB"],
+                   payload["views"]["WR"], payload["views"]["TE"]]
+    for blocks in view_blocks:
+        assert "overall_rank" in blocks["2027"]
+    # The lone class ranks first wherever it has graded players and
+    # carries no rank in the views where it has none.
+    assert payload["views"]["ALL"]["1QB"]["2027"]["overall_rank"] == 1
+    assert payload["views"]["ALL"]["SF"]["2027"]["overall_rank"] == 1
+    assert payload["views"]["QB"]["2027"]["overall_rank"] == 1
+    assert payload["views"]["WR"]["2027"]["overall_rank"] == 1
+    assert payload["views"]["RB"]["2027"]["overall_rank"] is None
+    assert payload["views"]["TE"]["2027"]["overall_rank"] is None
 
 
 def test_route_serves_and_caches(monkeypatch):
@@ -318,6 +395,14 @@ def test_page_carries_class_strength_view():
     assert 'id="rk-panel-class"' in body
     assert 'id="csPop"' in body
     assert "csSetView('class')" in body
+    # The map header is the rounds layout inside its own scroller:
+    # Round 1-4 super-headers over Early/Mid/Late segment labels.
+    assert 'class="cs-scroll"' in body
+    assert "Round 1" in body and "Round 4" in body
+    assert "<div>Early</div>" in body and "<div>Late</div>" in body
+    assert "Overall rank by top-48 mean grade" not in body
+    assert "Mean Grade by Rank Band" not in body
+    assert "Bands follow rookie ADP" not in body
     # The Players panel and its controls are untouched.
     assert 'id="rk-panel-rankings"' in body
     assert 'id="rkList"' in body
