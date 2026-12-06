@@ -1,15 +1,17 @@
 """Film Room routes — Prospect Scouting in the admin portal.
 
-Access is the per-user scouting login (dashboard_services.scouting_auth).
-The owner (Kaedon) signs in with the site ADMIN_PASSWORD — the same
-password as /admin/analytics — and a successful sign-in at either
-login page marks both his admin session and his scouting identity, so
-he sees both portal avenues. The second grader is added by the owner
-in the portal (persisted in the film_graders table) or configured
-server-side via FILM_ROOM_USERS; their password works only for
-scouting, and their session never carries the admin mark, so the
-Analytics avenue does not exist for them. Grader management is the
-owner's alone: its API denies grader sessions fail-closed.
+Access is the password-only portal login
+(dashboard_services.scouting_auth): there are no usernames, and which
+of the two passwords matches decides the role. The owner's password
+is the site ADMIN_PASSWORD — the same password as /admin/analytics —
+and a successful sign-in at either login page marks both his admin
+session and his scouting identity and lands him on the portal hub,
+which presents both avenues. The second password, set by the owner
+in the portal (a hash in the film_graders table), works only for
+scouting: its sign-in goes straight to Prospect Scouting, its session
+never carries the admin mark, and the Analytics avenue does not exist
+for it. Second-password management is the owner's alone: its API
+denies grader sessions fail-closed.
 
 Every API is scoped to the signed-in grader: their own chartings,
 games and plays only. The other grader appears solely as a bare status
@@ -85,8 +87,6 @@ def _login_page(error: str = "") -> str:
   <p class="sub">Sign in to the Film Room.</p>
   {note}{err}
   <form method="post" action="/admin/scouting/login">
-    <label for="username">Username</label>
-    <input id="username" name="username" autocomplete="username" required>
     <label for="password">Password</label>
     <input id="password" name="password" type="password"
            autocomplete="current-password" required>
@@ -97,10 +97,16 @@ def _login_page(error: str = "") -> str:
 </html>"""
 
 
+def _signed_in_redirect():
+    """Where a login door sends an already-signed-in session: the
+    owner to the portal hub, the grader straight to scouting."""
+    return redirect("/admin" if sa.is_owner() else "/admin/scouting")
+
+
 @film_room_bp.route("/admin/scouting/login", methods=["GET"])
 def scouting_login_form():
     if sa.current_user():
-        return redirect("/admin/scouting")
+        return _signed_in_redirect()
     return Response(_login_page(), mimetype="text/html")
 
 
@@ -108,26 +114,26 @@ def scouting_login_form():
 @limiter.limit("10 per minute")
 def scouting_login_submit():
     if sa.current_user():
-        return redirect("/admin/scouting")
-    username = request.form.get("username") or ""
+        return _signed_in_redirect()
     password = request.form.get("password") or ""
-    record = sa.verify_user(username, password)
+    record = sa.verify_password(password)
     if record:
         sa.mark_scouting_session(record["username"], record["role"])
         if record["role"] == sa.ROLE_OWNER:
             # One password for the owner, everywhere in the portal:
-            # his scouting sign-in also marks the admin session, so
-            # the Analytics avenue opens with the same session.
+            # his scouting sign-in also marks the admin session, and
+            # he lands on the hub, which presents both avenues.
             mark_admin_session()
-        else:
-            # A grader's session is scouting-only: drop any admin mark
-            # this browser session happened to carry, so Analytics
-            # denies it as if the avenue did not exist.
-            clear_admin_session()
+            return redirect("/admin")
+        # The second password's session is scouting-only: drop any
+        # admin mark this browser session happened to carry, so
+        # Analytics denies it as if the avenue did not exist, and go
+        # straight to Prospect Scouting — no hub, no choice.
+        clear_admin_session()
         return redirect("/admin/scouting")
-    # Generic message on purpose: never distinguish unknown user,
-    # wrong password, or unconfigured state.
-    return Response(_login_page(error="Incorrect username or password."),
+    # Generic message on purpose: never distinguish a wrong password
+    # from an unconfigured state.
+    return Response(_login_page(error="Incorrect password."),
                     mimetype="text/html")
 
 
@@ -148,7 +154,8 @@ def page_scouting():
     from dashboard_services.pages.admin_portal import build_portal_header
     from dashboard_services.pages.film_room_page import build_film_room_body
     header = build_portal_header(
-        active="scouting", viewer_name=sa.current_user() or "",
+        active="scouting",
+        viewer_name="Owner" if sa.is_owner() else "Grader",
         can_analytics=_can_analytics(),
         logout_href="/admin/scouting/logout")
     body = header + build_film_room_body(is_owner=sa.is_owner())
@@ -168,40 +175,31 @@ def page_film_room_legacy():
     return redirect("/admin/scouting")
 
 
-# ── Grader management (owner only) ───────────────────────────────────────────
+# ── Second password management (owner only) ──────────────────────────────────
 
-@film_room_bp.route("/api/film-room/graders")
+@film_room_bp.route("/api/film-room/second-password")
 @sa.owner_required
-def api_film_graders_list():
-    return jsonify({"graders": sa.list_managed_graders(),
-                    "owner": sa.owner_username()})
+def api_film_second_password_status():
+    return jsonify({"set": sa.second_password_set()})
 
 
-@film_room_bp.route("/api/film-room/graders", methods=["POST"])
+@film_room_bp.route("/api/film-room/second-password", methods=["POST"])
 @sa.owner_required
-def api_film_graders_add():
+def api_film_second_password_set():
     data = request.get_json(silent=True) or {}
-    username = str(data.get("username") or "").strip()
-    if sa.grader_exists(username):
-        return jsonify({"error": "Grader already exists"}), 409
     try:
-        sa.add_grader(username, str(data.get("password") or ""))
+        sa.set_second_password(str(data.get("password") or ""))
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
-    return jsonify({"grader": {"username": username, "source": "portal",
-                               "disabled": False}}), 201
+    return jsonify({"set": True})
 
 
-@film_room_bp.route("/api/film-room/graders/<username>", methods=["DELETE"])
+@film_room_bp.route("/api/film-room/second-password", methods=["DELETE"])
 @sa.owner_required
-def api_film_graders_remove(username):
-    try:
-        removed = sa.remove_grader(username)
-    except ValueError as e:
-        return jsonify({"error": str(e)}), 400
-    if not removed:
-        return jsonify({"error": "Grader not found"}), 404
-    return jsonify({"ok": True})
+def api_film_second_password_remove():
+    if not sa.remove_second_password():
+        return jsonify({"error": "No second password is set"}), 404
+    return jsonify({"set": False})
 
 
 # ── API (all scoped to the signed-in grader) ─────────────────────────────────

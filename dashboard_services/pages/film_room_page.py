@@ -515,48 +515,33 @@ def _rubric_sheet_html() -> str:
     return "".join(parts)
 
 
-_GRADERS_JS = """
-let frGraders = [];
-async function frLoadGraders(){
-  const box=$('#frGraderList'); if(!box) return;
-  const data=await api('/api/film-room/graders');
-  frGraders=data.graders||[]; renderGraders();
+_SECOND_PW_JS = """
+let frSecondPwSet = false;
+async function frLoadSecondPw(){
+  const state=$('#frSecondPwState'); if(!state) return;
+  const data=await api('/api/film-room/second-password');
+  frSecondPwSet=!!data.set; renderSecondPw();
 }
-function renderGraders(){
-  const box=$('#frGraderList'); if(!box) return;
-  box.innerHTML='';
-  if(!frGraders.length){
-    box.innerHTML='<p class="fr-muted">No graders</p>'; return;
-  }
-  frGraders.forEach(g=>{
-    const row=document.createElement('div'); row.className='fr-row';
-    row.style.marginBottom='6px';
-    const label=document.createElement('span');
-    label.textContent=g.username+' · '+(g.source==='portal'?'Portal':'Config')+(g.disabled?' · Disabled':'');
-    row.appendChild(label);
-    if(!g.disabled){
-      const b=document.createElement('button'); b.type='button';
-      b.className='fr-btn secondary small'; b.textContent='Remove';
-      b.onclick=()=>frRemoveGrader(g.username);
-      row.appendChild(b);
-    }
-    box.appendChild(row);
-  });
+function renderSecondPw(){
+  const state=$('#frSecondPwState'); if(!state) return;
+  state.textContent = frSecondPwSet ? 'Set' : 'Not set';
+  const rm=$('#frSecondPwRemove');
+  if(rm) rm.style.display = frSecondPwSet ? '' : 'none';
 }
-async function frAddGrader(){
-  const u=$('#frGraderUser'), p=$('#frGraderPw'), msg=$('#frGraderMsg');
-  if(!u.value.trim() || !p.value) return;
+async function frSetSecondPw(){
+  const p=$('#frSecondPw'), msg=$('#frSecondPwMsg');
+  if(!p.value) return;
   try{
-    await api('/api/film-room/graders',{method:'POST',body:JSON.stringify({username:u.value.trim(),password:p.value})});
-  }catch(e){ if(msg) msg.textContent='Not added'; return; }
-  u.value=''; p.value=''; if(msg) msg.textContent='';
-  frLoadGraders();
+    await api('/api/film-room/second-password',{method:'POST',body:JSON.stringify({password:p.value})});
+  }catch(e){ if(msg) msg.textContent='Not set'; return; }
+  p.value=''; if(msg) msg.textContent='';
+  frLoadSecondPw();
 }
-async function frRemoveGrader(username){
-  await api('/api/film-room/graders/'+encodeURIComponent(username),{method:'DELETE'});
-  frLoadGraders();
+async function frRemoveSecondPw(){
+  await api('/api/film-room/second-password',{method:'DELETE'});
+  frLoadSecondPw();
 }
-document.addEventListener('DOMContentLoaded',()=>{ frLoadGraders().catch(()=>{}); });
+document.addEventListener('DOMContentLoaded',()=>{ frLoadSecondPw().catch(()=>{}); });
 """
 
 
@@ -578,24 +563,26 @@ def build_film_room_body(is_owner: bool = False) -> str:
         + "<th>School</th>" + _sort_th("class", "Class")
         + "<th>Games</th>" + _sort_th("plays", "Plays")
         + _sort_th("grade", "Film grade"))
-    # Grader management renders ONLY for the owner session; a grader's
-    # page carries none of it (the API denies them regardless).
-    graders_card = ""
-    graders_script = ""
+    # Second-password management renders ONLY for the owner session;
+    # a grader's page carries none of it (the API denies them
+    # regardless).
+    second_pw_card = ""
+    second_pw_script = ""
     if is_owner:
-        graders_card = (
-            '<section class="fr-card"><h2>Graders</h2>'
-            '<div id="frGraderList"></div>'
-            '<div class="fr-row" style="margin-top:10px">'
-            '<input id="frGraderUser" class="fr-input" placeholder="Username" '
-            'autocomplete="off">'
-            '<input id="frGraderPw" class="fr-input" type="password" '
+        second_pw_card = (
+            '<section class="fr-card"><h2>Second password</h2>'
+            '<div class="fr-row">'
+            '<span id="frSecondPwState" class="fr-muted"></span>'
+            '<input id="frSecondPw" class="fr-input" type="password" '
             'placeholder="Password" autocomplete="new-password">'
             '<button type="button" class="fr-btn" '
-            'onclick="frAddGrader()">Add grader</button>'
-            '<span id="frGraderMsg" class="fr-muted"></span>'
+            'onclick="frSetSecondPw()">Set password</button>'
+            '<button type="button" class="fr-btn secondary" '
+            'id="frSecondPwRemove" style="display:none" '
+            'onclick="frRemoveSecondPw()">Remove</button>'
+            '<span id="frSecondPwMsg" class="fr-muted"></span>'
             '</div></section>')
-        graders_script = f"<script>{_GRADERS_JS}</script>"
+        second_pw_script = f"<script>{_SECOND_PW_JS}</script>"
     return (
         f"<style>{_CSS}</style>"
         '<div class="fr-wrap">'
@@ -623,7 +610,7 @@ def build_film_room_body(is_owner: bool = False) -> str:
         '<p><a href="/api/film-room/export.csv">Export CSV</a> · '
         '<a href="#" onclick="showView(\'rubric\');return false;">Rubric</a></p>'
         '</section>'
-        + graders_card +
+        + second_pw_card +
         '<section class="fr-card" id="frAddPlayerCard"><h2>Add a player</h2>'
         '<input id="frSearch" class="fr-input" style="width:100%" '
         'placeholder="Search prospects by name" oninput="frSearchInput(this)">'
@@ -676,5 +663,5 @@ def build_film_room_body(is_owner: bool = False) -> str:
         f"const _src={json.dumps(FILM_SOURCES)};"
         f"const _d={json.dumps(DISTANCES)};</script>"
         f"<script>{_JS.replace('__TRAITS__', ' _t ').replace('__RUBRIC__', ' _r ').replace('__SITUATIONS__', ' _s ').replace('__RESULTS__', ' _res ').replace('__SOURCES__', ' _src ').replace('__DISTANCES__', ' _d ')}</script>"
-        + graders_script
+        + second_pw_script
     )
