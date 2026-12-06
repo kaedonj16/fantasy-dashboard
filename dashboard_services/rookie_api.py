@@ -5175,10 +5175,19 @@ def refresh():
 # apply there). The whole payload is cached in memory; values move
 # daily, grades on pipeline runs, ADP on crawler runs, so a TTL plus
 # the /refresh bust is plenty.
+#
+# The payload also carries a positional strength map ("posmap"):
+# per class x format, each position's top-12 mean grade, cut from
+# the same position populations through the same basis machinery —
+# the 1QB cells reuse the position view blocks, the SF cells run
+# the block builder on the SF series and SF values, so the format
+# toggle re-orders the columns (the QB column most of all).
 
 CS_BAND_SLICES = ((0, 4), (4, 8), (8, 12), (12, 16), (16, 20),
                   (20, 24), (24, 28), (28, 32), (32, 36), (36, 40),
                   (40, 44), (44, 48))
+CS_POSITIONS = ("QB", "RB", "WR", "TE")
+CS_POS_TOP_N = 12
 CS_MIN_ADP_COVERAGE = 6
 CS_FIRST_CLASS = 2016
 CS_CACHE_TTL_SECONDS = 1800
@@ -5443,6 +5452,26 @@ def _cs_view_block(population, is_sf, series):
     }
 
 
+def _cs_pos_cell(block):
+    """One positional-strength cell, cut from a position view block:
+    the mean grade of the block's top CS_POS_TOP_N ordered players
+    (all of them when the position grades fewer), the count actually
+    averaged, the position's graded population in the class, the
+    ordering basis, and the top players' lines (the main map's
+    shape: name, pos, grade, adp|None, value|None) for the cell
+    popover."""
+    top = block["players"][:CS_POS_TOP_N]
+    grades = [row[2] for row in top]
+    return {
+        "mean": (round(sum(grades) / len(grades), 2)
+                 if grades else None),
+        "n": len(top),
+        "total": block["n"],
+        "basis": block["basis"],
+        "players": top,
+    }
+
+
 def _cs_avg_curve(blocks):
     """The 12-class average shape: per rank, the mean of the classes
     that have a grade at that rank, on the view's own ordering."""
@@ -5526,7 +5555,7 @@ def _build_class_strength_payload():
         views["ALL"][fmt] = blocks
         avgs[f"ALL|{fmt}"] = _cs_avg_curve(
             [blocks[str(y)] for y in classes])
-    for pos in ("QB", "RB", "WR", "TE"):
+    for pos in CS_POSITIONS:
         blocks = {}
         for year in classes:
             pop = [p for p in populations[year] if p["pos"] == pos]
@@ -5535,8 +5564,25 @@ def _build_class_strength_payload():
         _cs_assign_overall_ranks(blocks)
         views[pos] = blocks
         avgs[pos] = _cs_avg_curve([blocks[str(y)] for y in classes])
+    # Positional strength map: per class x format, each position's
+    # top-12 mean grade. The 1QB cells are cut from the position
+    # view blocks above (same populations, same basis machinery);
+    # the SF cells run the same block builder on the SF series and
+    # SF values, so the format toggle re-orders the columns — the
+    # QB column most of all.
+    posmap: dict = {"1QB": {}, "SF": {}}
+    for year in classes:
+        ys = str(year)
+        posmap["1QB"][ys] = {
+            pos: _cs_pos_cell(views[pos][ys]) for pos in CS_POSITIONS}
+        sf_cells = {}
+        for pos in CS_POSITIONS:
+            pop = [p for p in populations[year] if p["pos"] == pos]
+            sf_cells[pos] = _cs_pos_cell(_cs_view_block(
+                pop, True, series[(year, True)]))
+        posmap["SF"][ys] = sf_cells
     return {"classes": classes, "live": live,
-            "views": views, "avg": avgs}
+            "views": views, "avg": avgs, "posmap": posmap}
 
 
 @rookie_bp.route("/class-strength")

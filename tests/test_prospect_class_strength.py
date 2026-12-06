@@ -11,7 +11,9 @@ value > 0 in the live main-pool value map) — never the stored
 rookie_value snapshot. Archive classes are grade regime permanently.
 Each block also carries an overall class rank for the view: classes
 ordered by the mean grade of their top 48, ties on the R1-early
-segment mean, then the newer class first.
+segment mean, then the newer class first. The payload's posmap cuts
+each position's top-12 mean grade per class x format from the same
+blocks (SF cells run the block builder on the SF series/values).
 """
 
 import pytest
@@ -294,6 +296,15 @@ def test_payload_shape(monkeypatch):
     assert payload["views"]["TE"]["2027"]["bands"][0]["mean"] is None
     assert len(payload["avg"]["ALL|1QB"]) == 48
     assert payload["avg"]["ALL|1QB"][0] == blk["curve48"][0]
+    # Positional map: the lone WR and QB carry their own grades as
+    # top-12 means of one; the empty positions are honest nulls.
+    pm1 = payload["posmap"]["1QB"]["2027"]
+    assert pm1["WR"]["mean"] == 98.0 and pm1["WR"]["n"] == 1
+    assert pm1["WR"]["total"] == 1
+    assert pm1["QB"]["mean"] == 93.0
+    assert pm1["RB"]["mean"] is None and pm1["RB"]["n"] == 0
+    assert pm1["TE"]["players"] == []
+    assert payload["posmap"]["SF"]["2027"]["WR"]["mean"] == 98.0
 
 
 # ── Overall class rank (top-48 mean) ────────────────────────────────
@@ -361,6 +372,52 @@ def test_payload_overall_ranks_all_views(monkeypatch):
     assert payload["views"]["TE"]["2027"]["overall_rank"] is None
 
 
+# ── Positional strength cells ────────────────────────────────────────
+
+def test_pos_cell_top12_mean(flat_translation):
+    pop = [_p(f"R{i:02d}", pos="RB", grade=100.0 - i) for i in range(15)]
+    cell = rookie_api._cs_pos_cell(
+        rookie_api._cs_view_block(pop, False, {}))
+    assert cell["basis"] == "grade"
+    assert cell["n"] == 12 and cell["total"] == 15
+    # Top 12 of grades 100..86 are 100..89: mean 94.5. The three
+    # below the cut never touch the cell.
+    assert cell["mean"] == 94.5
+    assert [p[0] for p in cell["players"]] == [
+        f"R{i:02d}" for i in range(12)]
+
+
+def test_pos_cell_averages_what_exists(flat_translation):
+    pop = [_p("Only", pos="TE", grade=88.0),
+           _p("Two", pos="TE", grade=80.0)]
+    cell = rookie_api._cs_pos_cell(
+        rookie_api._cs_view_block(pop, False, {}))
+    assert cell["n"] == 2 and cell["total"] == 2
+    assert cell["mean"] == 84.0
+
+
+def test_pos_cell_sf_reorders_qb_top12(flat_translation):
+    """13 QBs graded 100 down to 88; the weakest carries an SF value
+    only. In 1QB the cell is the straight grade top 12; in SF his
+    value jumps him into the 12 and bumps the 89 out — the mean
+    moves even though no grade changed."""
+    pop = [_p(f"Q{i:02d}", pos="QB", grade=100.0 - i)
+           for i in range(13)]
+    pop[-1]["vsf"] = 990.0
+    cell_1qb = rookie_api._cs_pos_cell(
+        rookie_api._cs_view_block(pop, False, {}))
+    cell_sf = rookie_api._cs_pos_cell(
+        rookie_api._cs_view_block(pop, True, {}))
+    assert cell_1qb["basis"] == "grade"
+    assert cell_1qb["mean"] == 94.5  # grades 100..89
+    assert "Q12" not in [p[0] for p in cell_1qb["players"]]
+    assert cell_sf["basis"] == "value"
+    # SF top 12: grades 100..90 plus the valued 88 -> 1133 / 12.
+    assert cell_sf["mean"] == 94.42
+    names_sf = [p[0] for p in cell_sf["players"]]
+    assert "Q12" in names_sf and "Q11" not in names_sf
+
+
 def test_route_serves_and_caches(monkeypatch):
     from flask import Flask
     calls = {"n": 0}
@@ -403,6 +460,11 @@ def test_page_carries_class_strength_view():
     assert "Overall rank by top-48 mean grade" not in body
     assert "Mean Grade by Rank Band" not in body
     assert "Bands follow rookie ADP" not in body
+    # The positional strength section rides below the heat map in
+    # its own scroller: Class + QB/RB/WR/TE header over the map host.
+    assert 'id="csPosMap"' in body
+    assert "Positional Strength · Mean Grade of Top 12" in body
+    assert "<div>QB</div><div>RB</div><div>WR</div><div>TE</div>" in body
     # The Players panel and its controls are untouched.
     assert 'id="rk-panel-rankings"' in body
     assert 'id="rkList"' in body

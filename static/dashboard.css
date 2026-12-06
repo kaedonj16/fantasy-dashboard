@@ -64997,6 +64997,19 @@ html.br-scroll-locked body {
 .cs-pop .pop-act { margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--border); }
 .cs-pop .pop-act button { background: none; border: 0; padding: 0; font: inherit; font-size: 12.5px; font-weight: 800; color: #4a97d4; cursor: pointer; letter-spacing: .02em; }
 .cs-pop .pop-act button:hover { text-decoration: underline; }
+.cs-pop .pop-sub { margin-top: 2px; font-size: 11.5px; font-weight: 600; color: var(--text-subtle); }
+.cs-pm-label { margin-top: 28px; }
+.cs-pm-inner { min-width: 388px; }
+.cs-pm-head, .cs-pm-row { display: grid; grid-template-columns: 164px repeat(4, minmax(52px, 1fr)); gap: 5px; align-items: stretch; }
+.cs-pm-head { margin-bottom: 3px; padding: 4px 0 5px; border-bottom: 1px solid var(--border); }
+.cs-pm-head div { font-size: 10.5px; font-weight: 700; letter-spacing: .06em; color: var(--text-subtle); text-align: center; padding: 2px 0; }
+.cs-pm-head .hcls { text-align: left; position: sticky; left: 0; background: var(--card); z-index: 9; letter-spacing: .1em; text-transform: uppercase; }
+.cs-pm-row { padding: 6px 0; }
+#csPosMap .cs-pm-row { border-top: 1px solid var(--border); }
+#csPosMap .cs-pm-row:first-child { border-top: 0; }
+.cs-pm-row:hover .cs-cell { filter: brightness(1.05); }
+.cs-pm-row.sel .cs-cls .yr { color: var(--accent); }
+.cs-pm-row.cmp .cs-cls .yr { color: #4a97d4; }
 @media (max-width: 640px) {
   .cs-viewbar { padding: 12px 13px 0 0; }
   .cs-filters { gap: 8px; }
@@ -65011,6 +65024,10 @@ html.br-scroll-locked body {
   .cs-cls .yr { font-size: 15px; }
   .cs-cls .meta { font-size: 9.5px; line-height: 1.4; letter-spacing: .02em; }
   .cs-cell { min-height: 34px; font-size: 12.5px; }
+  .cs-pm-inner { min-width: 332px; }
+  .cs-pm-head, .cs-pm-row { grid-template-columns: 140px repeat(4, minmax(44px, 1fr)); gap: 4px; }
+  .cs-pm-head div { font-size: 9px; letter-spacing: .02em; }
+  .cs-pm-row { padding: 5px 0; }
   .cs-stat b { font-size: 13px; }
   .cs-legend .bar { min-width: 90px; }
 }

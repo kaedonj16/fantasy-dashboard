@@ -2390,7 +2390,10 @@
    the class's overall rank for the view, segment popovers list the
    players behind a segment, and the drill-in charts a class's
    shape against the 12-class average with an optional second-class
-   compare. The map scrolls horizontally inside its own scroller
+   compare. Below it, a positional strength map (classes x
+   QB/RB/WR/TE) shows each position's top-12 mean grade per class
+   on the current format's ordering, with the same column-relative
+   shading and popover grammar. The map scrolls horizontally inside its own scroller
    with the class column pinned. All state lives in this IIFE;
    only the three seg handlers are exported for the page's inline
    onclick attributes.
@@ -2560,6 +2563,156 @@
     });
     el("csFmtSeg").classList.toggle("disabled", state.pos !== "ALL");
     renderDrill();
+    renderPosMap();
+  }
+
+  /* ── Positional strength map: classes x positions under the
+     panel's heat map. Each cell is the mean grade of the position's
+     top 12 in the class on the current format's ordering; shading
+     is relative within each position column, the same rule as the
+     segment map. Row labels carry only the year and the class's
+     overall rank for the format's All view, so the two maps' rows
+     line up. Cells open a popover in the segment popover's grammar
+     listing the players behind the cell. ── */
+  var PM_POS = ["QB", "RB", "WR", "TE"];
+  function pmColRank(pm, cls, pos) {
+    var mean = pm[cls][pos].mean;
+    var above = DATA.classes.filter(function (c) {
+      var m = pm[c][pos].mean;
+      return m !== null && m !== undefined && m > mean;
+    }).length;
+    return above + 1;
+  }
+  function renderPosMap() {
+    if (!DATA || !DATA.posmap) return;
+    var pm = DATA.posmap[state.fmt];
+    var host = el("csPosMap");
+    if (!pm || !host) return;
+    host.innerHTML = "";
+    var colStats = {};
+    PM_POS.forEach(function (pos) {
+      var vals = DATA.classes.map(function (c) {
+        return pm[c][pos].mean;
+      }).filter(function (v) { return v !== null && v !== undefined; });
+      colStats[pos] = vals.length
+        ? { min: Math.min.apply(null, vals),
+            max: Math.max.apply(null, vals), n: vals.length }
+        : null;
+    });
+    DATA.classes.forEach(function (cls) {
+      var a = DATA.views.ALL[state.fmt][cls];
+      var row = document.createElement("div");
+      row.className = "cs-pm-row" + (cls === state.cls ? " sel" : "")
+        + (cls === state.cmp ? " cmp" : "");
+      var rankTxt = a.overall_rank !== null && a.overall_rank !== undefined
+        ? '<span class="cs-yr-rank"> · #' + a.overall_rank + "</span>" : "";
+      var html = '<div class="cs-cls"><div class="yr">' + cls + rankTxt
+        + "</div></div>";
+      PM_POS.forEach(function (pos) {
+        var cell = pm[cls][pos];
+        if (cell.mean === null || cell.mean === undefined) {
+          html += '<div class="cs-cell empty" title="' + cls + " " + pos
+            + ' — no graded prospects at this position">–</div>';
+          return;
+        }
+        var cs = colStats[pos];
+        var t = cs.max > cs.min
+          ? (cell.mean - cs.min) / (cs.max - cs.min) : 0.5;
+        var bg = rampColor(t);
+        var fg = t >= 0.6 ? "#ffffff" : "#122d4b";
+        var on = (state.pop && state.pop.pm && state.pop.cls === cls
+          && state.pop.pos === pos) ? " on" : "";
+        html += '<div class="cs-cell' + on + '" data-pcls="' + cls
+          + '" data-ppos="' + pos + '" style="background:' + bg
+          + ";color:" + fg + '" title="' + cls + " " + pos
+          + " · top-12 mean grade " + cell.mean.toFixed(1) + " · #"
+          + pmColRank(pm, cls, pos) + " of " + cs.n + " classes at "
+          + pos + '">' + cell.mean.toFixed(1) + "</div>";
+      });
+      row.innerHTML = html;
+      row.querySelectorAll(".cs-cell[data-ppos]").forEach(function (cellEl) {
+        cellEl.addEventListener("click", function (e) {
+          e.stopPropagation();
+          pmCellTap(cls, cellEl.dataset.ppos, cellEl);
+        });
+      });
+      row.querySelectorAll(".cs-cell.empty").forEach(function (cellEl) {
+        cellEl.addEventListener("click", function (e) {
+          e.stopPropagation(); closePop();
+        });
+      });
+      host.appendChild(row);
+    });
+  }
+  function openPmPop(cls, pos, cellEl) {
+    var pm = DATA.posmap[state.fmt];
+    var cell = pm[cls][pos];
+    if (cell.mean === null || cell.mean === undefined) return;
+    var popEl = el("csPop");
+    var members = cell.players;
+    var grades = members.map(function (m) { return m[2]; });
+    var med = medianOf(grades), best = Math.max.apply(null, grades);
+    var colMeans = DATA.classes.map(function (c) {
+      return pm[c][pos].mean;
+    }).filter(function (v) { return v !== null && v !== undefined; });
+    var colAvg = colMeans.reduce(function (s, v) { return s + v; }, 0)
+      / colMeans.length;
+    var d = cell.mean - colAvg;
+    var dTxt = (d >= 0 ? "+" : "−") + Math.abs(d).toFixed(1);
+    var basisTxt = cell.basis === "adp" ? "ADP"
+      : cell.basis === "value" ? "value" : "grade";
+    var countTxt = cell.total > cell.n
+      ? "Top " + cell.n + " of " + cell.total + " graded " + pos
+        + "s · ordered by " + basisTxt
+      : "All " + cell.total + " graded " + pos
+        + "s in the class · ordered by " + basisTxt;
+    var html = '<div class="pop-h">' + cls + " · " + pos + "</div>"
+      + '<div class="pop-stats">'
+      + '<div class="cs-stat"><span>Top-12 mean</span><b>'
+      + cell.mean.toFixed(1) + "</b></div>"
+      + '<div class="cs-stat"><span>Median</span><b>' + med.toFixed(1)
+      + "</b></div>"
+      + '<div class="cs-stat"><span>Best</span><b>' + best.toFixed(1)
+      + "</b></div>"
+      + '<div class="cs-stat"><span>Vs avg</span><b>' + dTxt + "</b></div>"
+      + "</div>"
+      + '<div class="pop-rank">#' + pmColRank(pm, cls, pos) + " of "
+      + colMeans.length + " classes at " + pos + "</div>"
+      + '<div class="pop-sub">' + countTxt + "</div>";
+    html += '<div class="pop-list">' + members.map(function (m) {
+      var right;
+      if (m[3] !== null && m[3] !== undefined) {
+        right = '<span class="pl-adp">ADP ' + Number(m[3]).toFixed(1)
+          + '</span><span class="pl-vl">' + Number(m[2]).toFixed(1)
+          + "</span>";
+      } else if (m[4] !== null && m[4] !== undefined) {
+        right = '<span class="pl-adp">Value ' + m[4]
+          + ' · Grade</span><span class="pl-vl">'
+          + Number(m[2]).toFixed(1) + "</span>";
+      } else {
+        right = '<span class="pl-vl">' + Number(m[2]).toFixed(1)
+          + "</span>";
+      }
+      return '<div class="pl-row"><span class="pl-nm">' + esc(m[0])
+        + '</span><span class="pl-right">' + right
+        + "</span></div>";
+    }).join("") + "</div>";
+    popEl.innerHTML = html;
+    var wide = members.length > 5 && window.innerWidth >= 720;
+    popEl.classList.toggle("wide", wide);
+    state.pop = { cls: cls, pos: pos, pm: true };
+    popAnchor = cellEl;
+    popEl.hidden = false;
+    positionPop(cellEl);
+    markPopCell();
+  }
+  function pmCellTap(cls, pos, cellEl) {
+    if (state.pop && state.pop.pm && state.pop.cls === cls
+        && state.pop.pos === pos) {
+      closePop();
+      return;
+    }
+    openPmPop(cls, pos, cellEl);
   }
 
   /* ── Shape chart: zoomed axis, legend above, pointer scrub ──
