@@ -169,6 +169,20 @@ def test_css_scoreboard_block_gated_on_non_detail():
             assert ":not(.show-detail)" in sel, sel.strip()[:100]
 
 
+def test_css_scoreboard_cells_do_not_keep_sticky_white_background():
+    # The global sticky freeze paints Seed/Team cells opaque var(--card).
+    # The scoreboard block sets position:static on those cells; without a
+    # background reset the white paint survives on top of the zebra row
+    # background and reads as white boxes around the teams.
+    block = _scoreboard_block()
+    m = re.search(
+        r"tbody tr:not\(\.st-div-row\):not\(\.pp-scnrow\):not\(\.pp-cutrow\)"
+        r" td \{([^}]*)\}", block)
+    assert m, "scoreboard general td reset rule missing"
+    assert "position: static" in m.group(1)
+    assert "background: transparent" in m.group(1)
+
+
 def test_css_scoreboard_layout_rules():
     block = _scoreboard_block()
     # Rows become the two-line scoreboard grid.

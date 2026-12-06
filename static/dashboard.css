@@ -5025,6 +5025,12 @@ button:hover {
     .st-tblscroll .standings-table[data-page="standings"]:not(.show-detail):not(.standings-compact) tbody tr:not(.st-div-row):not(.pp-scnrow):not(.pp-cutrow) td {
         display: block;
         position: static;
+        /* The global sticky freeze paints Seed/Team cells opaque
+           var(--card); position:static alone leaves that white paint on
+           top of the zebra row background, reading as white boxes.
+           Transparent lets the row's own zebra/hover background show
+           through uniformly across every cell in scoreboard mode. */
+        background: transparent;
         padding: 0;
         border-top: none;
         text-align: left;
@@ -12097,13 +12103,6 @@ select:focus {
     font-size: 11px;
     color: var(--text-muted);
     margin-top: 1px;
-}
-
-.po-champ-note {
-    font-size: 12px;
-    color: var(--text-muted);
-    margin: 0 0 10px;
-    padding: 0 4px;
 }
 
 .po-bar-wrap {

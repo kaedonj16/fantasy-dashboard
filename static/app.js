@@ -8261,12 +8261,8 @@ function _renderPlayoffOdds(data) {
   const projHdr   = is_complete ? '' : '<th class="po-proj">Proj W-L</th>';
   const simAvgHdr = '';
   const titleHdr  = showTitle ? '<th class="po-title">Title</th>' : '';
-  const champNote = showTitle
-    ? '<p class="po-champ-note">Title odds come from a separate playoff sim that only plays out the bracket. Bubble teams rotate into the open spots by their playoff odds, and the bye and top seed spots rotate the same way.</p>'
-    : '';
-
-  return `<div class="po-wrap">
-    <p class="po-subtitle">${subtitle}</p>${champNote}
+  return `<p class="po-subtitle">${subtitle}</p>
+  <div class="po-wrap">
     <table class="po-table" data-sortable>
       <thead><tr>
         <th class="po-team">Team</th>
