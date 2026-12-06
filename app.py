@@ -2085,6 +2085,14 @@ except Exception as e:
     logger.warning("[player-roles-bp] skipped: %s", e)
 
 try:
+    from routes.film_room_bp import film_room_bp
+
+    app.register_blueprint(film_room_bp)
+    logger.info("[film-room-bp] registered")
+except Exception as e:
+    logger.warning("[film-room-bp] skipped: %s", e)
+
+try:
     from utils.ui_audit_fixture import install_ui_audit_hooks
 
     install_ui_audit_hooks()

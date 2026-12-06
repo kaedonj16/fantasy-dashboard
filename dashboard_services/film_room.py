@@ -1,0 +1,876 @@
+"""Film Room service: prospect film charting storage + grade math.
+
+Data-entry support for routes/film_room_bp.py (Prospect Scouting in the
+admin portal). Two graders chart fully independently: every charting
+belongs to one grader, and grades are computed here, on read, from that
+grader's stored per-play marks — never stored, never merged across
+graders. Per trait, across ALL of a grader's games for a player at one
+charted position: grade = clamp(5 + 2.5 * mean(mark), 0, 10) over the
+non-blank marks; a trait needs >= 25 charted plays before a grade is
+shown. The overall Film grade is the mean of the qualifying trait
+grades.
+
+A game's complete flag is a state marker, not a save (every entry
+autosaves): completed games are locked server-side against edits until
+reopened, and they count toward grades exactly like open games.
+"""
+from __future__ import annotations
+
+import json
+import logging
+from typing import Any
+
+from dashboard_services.db import get_conn
+
+log = logging.getLogger(__name__)
+
+TRAITS: dict[str, list[str]] = {
+    "QB": [
+        "Processing and reads",
+        "Pocket movement and pressure response",
+        "Accuracy and placement",
+        "Decision-making",
+        "Arm talent",
+        "Playmaking and mobility",
+    ],
+    "RB": [
+        "Vision and decisions",
+        "Burst and long speed",
+        "Contact balance and finish",
+        "Elusiveness",
+        "Receiving",
+        "Pass protection",
+    ],
+    "WR": [
+        "Release",
+        "Route craft and separation",
+        "Hands and contested catch",
+        "Yards after catch",
+        "Ball tracking and body control",
+        "Blocking",
+    ],
+    "TE": [
+        "Inline blocking",
+        "Route running and separation",
+        "Hands and contested catch",
+        "Yards after catch",
+        "Versatility and alignment usage",
+    ],
+}
+
+MIN_PLAYS_FOR_GRADE = 25
+
+# ── Selectable field vocabularies (the UI offers exactly these) ─────────────
+
+SITUATIONS: list[str] = [
+    "Standard", "Play-action", "RPO", "Screen", "Deep shot",
+    "Red zone", "Goal line", "Two-minute",
+]
+
+RESULTS_BY_POSITION: dict[str, list[str]] = {
+    "WR": [
+        "Not targeted", "Target: caught", "Target: incomplete",
+        "Target: touchdown", "Target: dropped it", "Penalty on the play",
+    ],
+    "TE": [
+        "Not targeted", "Target: caught", "Target: incomplete",
+        "Target: touchdown", "Target: dropped it", "Penalty on the play",
+    ],
+    "RB": [
+        "Not involved", "Carry: loss or no gain", "Carry: 1-4 yards",
+        "Carry: 5-14 yards", "Carry: 15+ yards", "Carry: touchdown",
+        "Target: caught", "Target: incomplete", "Penalty on the play",
+    ],
+    "QB": [
+        "Complete", "Incomplete", "Touchdown", "Interception",
+        "Sack taken", "Scramble", "Throwaway", "Penalty on the play",
+    ],
+}
+
+FILM_SOURCES: list[str] = [
+    "Catapult Film Room", "Patreon film library", "Broadcast",
+    "Every-play cutup", "Other",
+]
+
+DOWNS: list[int] = [1, 2, 3, 4]
+DISTANCES: list[str] = [""] + [str(n) for n in range(1, 31)] + ["Goal"]
+
+
+class GameLockedError(Exception):
+    """A mutation was attempted on a completed (locked) game."""
+
+
+class NotOwnerError(Exception):
+    """A grader touched a charting/game/play that is not theirs."""
+
+
+# ── Grade math (pure) ────────────────────────────────────────────────────────
+
+def band_for(grade: float | None) -> str | None:
+    if grade is None:
+        return None
+    if grade >= 8.5:
+        return "Elite NFL level"
+    if grade >= 7.0:
+        return "NFL starter"
+    if grade >= 5.5:
+        return "Fringe starter"
+    if grade >= 4.0:
+        return "Backup"
+    return "Liability"
+
+
+def trait_grade(marks: list[int]) -> dict[str, Any]:
+    """One trait's summary from its non-blank marks."""
+    count = len(marks)
+    if count == 0:
+        return {"plays_charted": 0, "mean": None, "grade": None,
+                "band": None, "qualifying": False,
+                "status": "Not enough evidence"}
+    mean = sum(marks) / count
+    grade = max(0.0, min(10.0, 5.0 + 2.5 * mean))
+    qualifying = count >= MIN_PLAYS_FOR_GRADE
+    return {
+        "plays_charted": count,
+        "mean": round(mean, 4),
+        "grade": round(grade, 2) if qualifying else None,
+        "band": band_for(grade) if qualifying else None,
+        "qualifying": qualifying,
+        "status": "ok" if qualifying else "Not enough evidence",
+    }
+
+
+def compute_grades(charted_position: str,
+                   play_marks: list[dict[str, Any]]) -> dict[str, Any]:
+    """Grades for one charting from every play's marks dict."""
+    traits = TRAITS.get((charted_position or "").upper(), [])
+    by_trait: dict[str, list[int]] = {t: [] for t in traits}
+    for marks in play_marks:
+        if not isinstance(marks, dict):
+            continue
+        for trait in traits:
+            v = marks.get(trait)
+            if v is None or v == "":
+                continue
+            try:
+                iv = int(v)
+            except (TypeError, ValueError):
+                continue
+            if -2 <= iv <= 2:
+                by_trait[trait].append(iv)
+    trait_rows = []
+    qualifying_grades: list[float] = []
+    closest_trait: str | None = None
+    closest_remaining: int | None = None
+    for trait in traits:
+        row = trait_grade(by_trait[trait])
+        row = {"trait": trait, **row}
+        trait_rows.append(row)
+        if row["qualifying"] and row["grade"] is not None:
+            qualifying_grades.append(row["grade"])
+        elif row["plays_charted"] > 0:
+            remaining = MIN_PLAYS_FOR_GRADE - row["plays_charted"]
+            if closest_remaining is None or remaining < closest_remaining:
+                closest_remaining = remaining
+                closest_trait = trait
+    film_grade = (round(sum(qualifying_grades) / len(qualifying_grades), 2)
+                  if qualifying_grades else None)
+    return {
+        "traits": trait_rows,
+        "film_grade": film_grade,
+        "film_band": band_for(film_grade),
+        "qualifying_count": len(qualifying_grades),
+        "trait_count": len(traits),
+        "closest_trait": closest_trait,
+        "closest_remaining": closest_remaining,
+    }
+
+
+def validate_marks(charted_position: str, marks: Any) -> dict[str, int]:
+    """Keep only this position's traits with integer marks in [-2, 2]."""
+    traits = TRAITS.get((charted_position or "").upper(), [])
+    if not isinstance(marks, dict):
+        return {}
+    out: dict[str, int] = {}
+    for trait in traits:
+        if trait not in marks:
+            continue
+        v = marks.get(trait)
+        if v is None or v == "":
+            continue
+        iv = int(v)  # raises ValueError/TypeError on junk — caller 400s
+        if iv < -2 or iv > 2:
+            raise ValueError("mark out of range")
+        out[trait] = iv
+    return out
+
+
+def validate_play_fields(charted_position: str,
+                         fields: dict[str, Any]) -> dict[str, Any]:
+    """Validate the selectable play fields against their vocabularies.
+
+    Returns a cleaned dict holding only the fields present in the input.
+    Raises ValueError on an out-of-vocabulary value.
+    """
+    pos = (charted_position or "").upper()
+    out: dict[str, Any] = {}
+    if "down" in fields:
+        v = fields["down"]
+        if v is None or v == "":
+            out["down"] = None
+        else:
+            iv = int(v)
+            if iv not in DOWNS:
+                raise ValueError("down out of range")
+            out["down"] = iv
+    if "distance" in fields:
+        v = str(fields["distance"] or "")
+        if v not in DISTANCES:
+            raise ValueError("distance out of range")
+        out["distance"] = v
+    if "situation" in fields:
+        v = str(fields["situation"] or "")
+        if v and v not in SITUATIONS:
+            raise ValueError("unknown situation")
+        out["situation"] = v
+    if "play_result" in fields:
+        v = str(fields["play_result"] or "")
+        allowed = RESULTS_BY_POSITION.get(pos, [])
+        if v and v not in allowed:
+            raise ValueError("result not valid for this position")
+        out["play_result"] = v
+    if "notes" in fields:
+        out["notes"] = str(fields["notes"] or "")
+    return out
+
+
+def _row(d: Any) -> dict[str, Any]:
+    return dict(d) if d else {}
+
+
+def _marks_of(row: dict[str, Any]) -> dict[str, Any]:
+    m = row.get("marks")
+    if isinstance(m, str):
+        try:
+            m = json.loads(m)
+        except Exception:
+            m = {}
+    return m if isinstance(m, dict) else {}
+
+
+# ── Prospect search (real site data: live classes + archive) ────────────────
+
+def search_prospects(q: str, limit: int = 25) -> list[dict[str, Any]]:
+    q = (q or "").strip()
+    if len(q) < 2:
+        return []
+    like = f"%{q}%"
+    results: list[dict[str, Any]] = []
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT player_id, name, position, school, draft_class_year,
+                       sleeper_id
+                FROM rookie_prospects
+                WHERE name ILIKE %s
+                ORDER BY draft_class_year DESC, name ASC
+                LIMIT %s
+                """, (like, limit))
+            for r in cur.fetchall():
+                d = _row(r)
+                results.append({
+                    "player_ref": d.get("player_id"),
+                    "prospect_player_id": d.get("player_id"),
+                    "archive_id": None,
+                    "sleeper_id": d.get("sleeper_id"),
+                    "name": d.get("name"),
+                    "position": d.get("position"),
+                    "school": d.get("school"),
+                    "draft_class_year": d.get("draft_class_year"),
+                    "source": "live",
+                })
+            remaining = limit - len(results)
+            if remaining > 0:
+                cur.execute(
+                    """
+                    SELECT id, player_name, position, school,
+                           draft_class_year, sleeper_id
+                    FROM prospect_class_archive
+                    WHERE player_name ILIKE %s
+                    ORDER BY draft_class_year DESC, player_name ASC
+                    LIMIT %s
+                    """, (like, remaining))
+                for r in cur.fetchall():
+                    d = _row(r)
+                    results.append({
+                        "player_ref": f"ARCHIVE_{d.get('id')}",
+                        "prospect_player_id": None,
+                        "archive_id": d.get("id"),
+                        "sleeper_id": d.get("sleeper_id"),
+                        "name": d.get("player_name"),
+                        "position": d.get("position"),
+                        "school": d.get("school"),
+                        "draft_class_year": d.get("draft_class_year"),
+                        "source": "archive",
+                    })
+    return results
+
+
+def get_prospect(player_ref: str) -> dict[str, Any] | None:
+    """Resolve one player_ref back to the real prospect record."""
+    if not player_ref:
+        return None
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            if str(player_ref).startswith("ARCHIVE_"):
+                try:
+                    archive_id = int(str(player_ref).split("_", 1)[1])
+                except Exception:
+                    return None
+                cur.execute(
+                    """
+                    SELECT id, player_name, position, school,
+                           draft_class_year, sleeper_id
+                    FROM prospect_class_archive WHERE id = %s
+                    """, (archive_id,))
+                d = _row(cur.fetchone())
+                if not d:
+                    return None
+                return {"player_ref": player_ref, "prospect_player_id": None,
+                        "archive_id": d.get("id"),
+                        "sleeper_id": d.get("sleeper_id"),
+                        "name": d.get("player_name"),
+                        "position": d.get("position"),
+                        "school": d.get("school"),
+                        "draft_class_year": d.get("draft_class_year"),
+                        "source": "archive"}
+            cur.execute(
+                """
+                SELECT player_id, name, position, school, draft_class_year,
+                       sleeper_id
+                FROM rookie_prospects WHERE player_id = %s
+                """, (player_ref,))
+            d = _row(cur.fetchone())
+            if not d:
+                return None
+            return {"player_ref": player_ref,
+                    "prospect_player_id": d.get("player_id"),
+                    "archive_id": None, "sleeper_id": d.get("sleeper_id"),
+                    "name": d.get("name"), "position": d.get("position"),
+                    "school": d.get("school"),
+                    "draft_class_year": d.get("draft_class_year"),
+                    "source": "live"}
+
+
+# ── Schedule (for the selectable Add Game opponent list) ────────────────────
+
+def _fallback_teams(cur) -> list[str]:
+    teams: set[str] = set()
+    for sql in (
+            "SELECT DISTINCT school FROM rookie_prospects "
+            "WHERE school IS NOT NULL AND school <> ''",
+            "SELECT DISTINCT school FROM prospect_class_archive "
+            "WHERE school IS NOT NULL AND school <> ''"):
+        try:
+            cur.execute(sql)
+            for r in cur.fetchall():
+                d = _row(r)
+                if d.get("school"):
+                    teams.add(str(d["school"]).strip())
+        except Exception:
+            continue
+    return sorted(t for t in teams if t)
+
+
+def get_schedule(player_ref: str) -> dict[str, Any] | None:
+    """The player's school schedule from the site's cached CFBD games.
+
+    The rookie pipeline persists CFBD /games responses in
+    cfbd_response_cache; those payloads carry home/away teams and start
+    dates, which is everything the Add Game opponent select needs.
+    When no cached schedule covers the school, ``games`` is empty and
+    the caller falls back to the full team list in ``teams`` plus a
+    date picker.
+    """
+    prospect = get_prospect(player_ref)
+    if not prospect:
+        return None
+    school = (prospect.get("school") or "").strip()
+    season = (prospect.get("draft_class_year") or 0) - 1
+    games: list[dict[str, Any]] = []
+    teams: list[str] = []
+    try:
+        with get_conn() as conn:
+            with conn.cursor() as cur:
+                teams = _fallback_teams(cur)
+                if school:
+                    cur.execute(
+                        "SELECT response FROM cfbd_response_cache "
+                        "WHERE cache_key LIKE '/games|%%'")
+                    seen: set[tuple[str, str]] = set()
+                    for r in cur.fetchall():
+                        payload = _row(r).get("response")
+                        if isinstance(payload, str):
+                            try:
+                                payload = json.loads(payload)
+                            except Exception:
+                                continue
+                        if not isinstance(payload, list):
+                            continue
+                        for g in payload:
+                            if not isinstance(g, dict):
+                                continue
+                            home = str(g.get("home_team") or "").strip()
+                            away = str(g.get("away_team") or "").strip()
+                            if school.lower() not in (home.lower(),
+                                                      away.lower()):
+                                continue
+                            if season and g.get("season"):
+                                try:
+                                    if int(g["season"]) != season:
+                                        continue
+                                except (TypeError, ValueError):
+                                    pass
+                            opponent = away if home.lower() == school.lower() \
+                                else home
+                            date = str(g.get("start_date") or "")[:10]
+                            key = (opponent, date)
+                            if not opponent or key in seen:
+                                continue
+                            seen.add(key)
+                            games.append({"opponent": opponent,
+                                          "game_date": date or None,
+                                          "home": home.lower() == school.lower()})
+                    games.sort(key=lambda g: (g["game_date"] or "", g["opponent"]))
+    except Exception:
+        log.exception("[film-room] schedule lookup failed; fallback only")
+        games = []
+    return {"school": school, "season": season if season > 0 else None,
+            "games": games, "teams": teams}
+
+
+# ── Charting internals ───────────────────────────────────────────────────────
+
+def _find_charting(cur, film_player_id: int, position: str,
+                   grader: str) -> dict[str, Any] | None:
+    cur.execute(
+        "SELECT id, charted_position FROM film_chartings "
+        "WHERE film_player_id = %s AND charted_position = %s AND grader = %s",
+        (film_player_id, position, grader))
+    row = _row(cur.fetchone())
+    return row or None
+
+
+def _marks_for_charting(cur, charting_id: int) -> list[dict[str, Any]]:
+    cur.execute(
+        "SELECT pl.marks FROM film_plays pl "
+        "JOIN film_games g ON g.id = pl.game_id "
+        "WHERE g.charting_id = %s", (charting_id,))
+    return [_marks_of(_row(r)) for r in cur.fetchall()]
+
+
+def _status_for(cur, film_player_id: int, position: str,
+                grader: str) -> str:
+    """One grader's bare status on a player: no numbers, ever."""
+    ch = _find_charting(cur, film_player_id, position, grader)
+    if not ch:
+        return "Not started"
+    cur.execute(
+        "SELECT COUNT(*) AS n, "
+        "SUM(CASE WHEN is_complete THEN 1 ELSE 0 END) AS done "
+        "FROM film_games WHERE charting_id = %s", (ch["id"],))
+    d = _row(cur.fetchone())
+    n = int(d.get("n") or 0)
+    done = int(d.get("done") or 0)
+    if n == 0:
+        return "Not started"
+    if done == n:
+        return "Complete"
+    return "In progress"
+
+
+def _summary(cur, head: dict[str, Any]) -> dict[str, Any]:
+    marks = _marks_for_charting(cur, int(head["charting_id"]))
+    cur.execute(
+        "SELECT COUNT(*) AS n FROM film_games WHERE charting_id = %s",
+        (head["charting_id"],))
+    games_n = int(_row(cur.fetchone()).get("n") or 0)
+    grades = compute_grades(head["charted_position"], marks)
+    return {"games_charted": games_n, "plays_charted": len(marks),
+            "grades": grades}
+
+
+def _other_grader(grader: str, all_graders: list[str]) -> str | None:
+    for g in all_graders:
+        if g != grader:
+            return g
+    return None
+
+
+# ── Charting CRUD (grader-scoped) ────────────────────────────────────────────
+
+def get_or_create_charting(prospect: dict[str, Any], charted_position: str,
+                           grader: str) -> dict[str, Any]:
+    pos = (charted_position or prospect.get("position") or "").upper()
+    if pos not in TRAITS:
+        raise ValueError(f"unsupported charted position: {pos}")
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO film_players
+                    (player_ref, prospect_player_id, archive_id, sleeper_id,
+                     player_name, record_position, school, draft_class_year)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (player_ref) DO UPDATE
+                    SET player_name = EXCLUDED.player_name,
+                        record_position = EXCLUDED.record_position,
+                        school = EXCLUDED.school,
+                        draft_class_year = EXCLUDED.draft_class_year,
+                        sleeper_id = EXCLUDED.sleeper_id,
+                        updated_at = now()
+                RETURNING id
+                """,
+                (prospect["player_ref"], prospect.get("prospect_player_id"),
+                 prospect.get("archive_id"), prospect.get("sleeper_id"),
+                 prospect.get("name"), prospect.get("position"),
+                 prospect.get("school"), prospect.get("draft_class_year")))
+            player_id = _row(cur.fetchone()).get("id")
+            cur.execute(
+                """
+                INSERT INTO film_chartings
+                    (film_player_id, charted_position, grader)
+                VALUES (%s, %s, %s)
+                ON CONFLICT (film_player_id, charted_position, grader)
+                DO NOTHING
+                RETURNING id
+                """, (player_id, pos, grader))
+            row = _row(cur.fetchone())
+            if not row:
+                cur.execute(
+                    "SELECT id FROM film_chartings WHERE film_player_id = %s "
+                    "AND charted_position = %s AND grader = %s",
+                    (player_id, pos, grader))
+                row = _row(cur.fetchone())
+    return get_charting(int(row["id"]), grader)
+
+
+def _charting_head(cur, charting_id: int) -> dict[str, Any] | None:
+    cur.execute(
+        """
+        SELECT c.id AS charting_id, c.charted_position, c.grader,
+               p.id AS film_player_id, p.player_ref, p.player_name,
+               p.record_position, p.school, p.draft_class_year,
+               p.sleeper_id
+        FROM film_chartings c
+        JOIN film_players p ON p.id = c.film_player_id
+        WHERE c.id = %s
+        """, (charting_id,))
+    head = _row(cur.fetchone())
+    return head or None
+
+
+def get_charting(charting_id: int, grader: str,
+                 all_graders: list[str] | None = None) -> dict[str, Any] | None:
+    """One grader's full charting detail, plus the other grader's bare
+    status and (only when both are complete) the Compare payload."""
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            head = _charting_head(cur, charting_id)
+            if not head or head.get("grader") != grader:
+                return None
+            cur.execute(
+                "SELECT id, opponent, game_date, film_source, is_complete, "
+                "updated_at FROM film_games WHERE charting_id = %s "
+                "ORDER BY game_date NULLS LAST, id ASC", (charting_id,))
+            games = []
+            all_marks: list[dict[str, Any]] = []
+            total_plays = 0
+            for g in cur.fetchall():
+                gd = _row(g)
+                cur.execute(
+                    "SELECT id, play_number, down, distance, situation, "
+                    "play_result, marks, notes FROM film_plays "
+                    "WHERE game_id = %s ORDER BY play_number ASC, id ASC",
+                    (gd["id"],))
+                plays = []
+                for p in cur.fetchall():
+                    pd = _row(p)
+                    pd["marks"] = _marks_of(pd)
+                    plays.append(pd)
+                    all_marks.append(pd["marks"])
+                total_plays += len(plays)
+                gd["plays"] = plays
+                gd["game_date"] = (gd["game_date"].isoformat()
+                                   if gd.get("game_date") else None)
+                gd["is_complete"] = bool(gd.get("is_complete"))
+                gd["last_edited"] = (gd["updated_at"].isoformat()
+                                     if gd.get("updated_at") else None)
+                gd.pop("updated_at", None)
+                games.append(gd)
+            grades = compute_grades(head["charted_position"], all_marks)
+            other = _other_grader(grader, all_graders or [])
+            other_status = None
+            compare = None
+            if other:
+                other_status = _status_for(cur, int(head["film_player_id"]),
+                                           head["charted_position"], other)
+                my_status = _status_for(cur, int(head["film_player_id"]),
+                                        head["charted_position"], grader)
+                if my_status == "Complete" and other_status == "Complete":
+                    compare = _build_compare(
+                        cur, head, grader, grades, other)
+    return {**head, "games": games, "games_charted": len(games),
+            "plays_charted": total_plays, "grades": grades,
+            "traits": TRAITS[head["charted_position"]],
+            "other_grader": other, "other_status": other_status,
+            "compare": compare}
+
+
+def _build_compare(cur, head: dict[str, Any], grader: str,
+                   my_grades: dict[str, Any],
+                   other: str) -> dict[str, Any] | None:
+    ch = _find_charting(cur, int(head["film_player_id"]),
+                        head["charted_position"], other)
+    if not ch:
+        return None
+    their_marks = _marks_for_charting(cur, int(ch["id"]))
+    their_grades = compute_grades(head["charted_position"], their_marks)
+    mine = {t["trait"]: t for t in my_grades["traits"]}
+    theirs = {t["trait"]: t for t in their_grades["traits"]}
+    rows = []
+    for trait in TRAITS[head["charted_position"]]:
+        mg = mine.get(trait, {}).get("grade")
+        tg = theirs.get(trait, {}).get("grade")
+        delta = (round(mg - tg, 2) if mg is not None and tg is not None
+                 else None)
+        rows.append({"trait": trait, "mine": mg, "theirs": tg,
+                     "delta": delta})
+    my_film = my_grades.get("film_grade")
+    their_film = their_grades.get("film_grade")
+    film_delta = (round(my_film - their_film, 2)
+                  if my_film is not None and their_film is not None else None)
+    return {"other_grader": other, "traits": rows,
+            "my_film_grade": my_film, "their_film_grade": their_film,
+            "film_delta": film_delta}
+
+
+def list_charted(grader: str,
+                 all_graders: list[str] | None = None) -> list[dict[str, Any]]:
+    """The hub rows for one grader: their own numbers, plus the other
+    grader's bare status per player (never their numbers)."""
+    other = _other_grader(grader, all_graders or [])
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT c.id FROM film_chartings c WHERE c.grader = %s "
+                "ORDER BY c.updated_at DESC, c.id DESC", (grader,))
+            ids = [_row(r)["id"] for r in cur.fetchall()]
+            out = []
+            for cid in ids:
+                head = _charting_head(cur, int(cid))
+                if not head:
+                    continue
+                summary = _summary(cur, head)
+                other_status = None
+                if other:
+                    other_status = _status_for(
+                        cur, int(head["film_player_id"]),
+                        head["charted_position"], other)
+                out.append({
+                    "charting_id": head["charting_id"],
+                    "player_ref": head["player_ref"],
+                    "name": head["player_name"],
+                    "position": head["record_position"],
+                    "charted_position": head["charted_position"],
+                    "school": head["school"],
+                    "draft_class_year": head["draft_class_year"],
+                    "games_charted": summary["games_charted"],
+                    "plays_charted": summary["plays_charted"],
+                    "film_grade": summary["grades"]["film_grade"],
+                    "film_band": summary["grades"]["film_band"],
+                    "qualifying_count": summary["grades"]["qualifying_count"],
+                    "trait_count": summary["grades"]["trait_count"],
+                    "my_status": _status_for(
+                        cur, int(head["film_player_id"]),
+                        head["charted_position"], grader),
+                    "other_grader": other,
+                    "other_status": other_status,
+                })
+    return out
+
+
+# ── Game / play mutations (ownership + complete-lock enforced) ───────────────
+
+def _game_state(cur, game_id: int) -> dict[str, Any] | None:
+    cur.execute(
+        "SELECT g.id, g.charting_id, g.is_complete, c.grader, "
+        "c.charted_position FROM film_games g "
+        "JOIN film_chartings c ON c.id = g.charting_id WHERE g.id = %s",
+        (game_id,))
+    row = _row(cur.fetchone())
+    return row or None
+
+
+def _play_state(cur, play_id: int) -> dict[str, Any] | None:
+    cur.execute(
+        "SELECT pl.id, pl.game_id, g.is_complete, c.grader, "
+        "c.charted_position FROM film_plays pl "
+        "JOIN film_games g ON g.id = pl.game_id "
+        "JOIN film_chartings c ON c.id = g.charting_id WHERE pl.id = %s",
+        (play_id,))
+    row = _row(cur.fetchone())
+    return row or None
+
+
+def _require_game(cur, game_id: int, grader: str,
+                  mutable: bool) -> dict[str, Any]:
+    state = _game_state(cur, game_id)
+    if not state or state.get("grader") != grader:
+        raise NotOwnerError("game not found for this grader")
+    if mutable and state.get("is_complete"):
+        raise GameLockedError("game is complete; reopen it to edit")
+    return state
+
+
+def create_game(charting_id: int, grader: str, opponent: str,
+                game_date: str | None, film_source: str) -> dict[str, Any]:
+    if film_source and film_source not in FILM_SOURCES:
+        raise ValueError("unknown film source")
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            head = _charting_head(cur, charting_id)
+            if not head or head.get("grader") != grader:
+                raise NotOwnerError("charting not found for this grader")
+            cur.execute(
+                "INSERT INTO film_games (charting_id, opponent, game_date, "
+                "film_source) VALUES (%s, %s, %s, %s) RETURNING id",
+                (charting_id, (opponent or "").strip(), game_date or None,
+                 film_source or ""))
+            gid = _row(cur.fetchone()).get("id")
+            cur.execute(
+                "UPDATE film_chartings SET updated_at = now() WHERE id = %s",
+                (charting_id,))
+    return {"id": gid, "charting_id": charting_id,
+            "opponent": (opponent or "").strip(), "game_date": game_date,
+            "film_source": film_source or "", "is_complete": False,
+            "last_edited": None, "plays": []}
+
+
+def update_game(game_id: int, grader: str,
+                fields: dict[str, Any]) -> bool:
+    sets, vals = [], []
+    for col in ("opponent", "game_date", "film_source"):
+        if col in fields:
+            if col == "film_source" and fields[col] \
+                    and fields[col] not in FILM_SOURCES:
+                raise ValueError("unknown film source")
+            sets.append(f"{col} = %s")
+            vals.append(fields[col] or None if col == "game_date"
+                        else (fields[col] or ""))
+    if not sets:
+        return True
+    sets.append("updated_at = now()")
+    vals.append(game_id)
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            _require_game(cur, game_id, grader, mutable=True)
+            cur.execute(f"UPDATE film_games SET {', '.join(sets)} WHERE id = %s",
+                        tuple(vals))
+            return cur.rowcount > 0
+
+
+def set_game_complete(game_id: int, grader: str, complete: bool) -> dict[str, Any]:
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            _require_game(cur, game_id, grader, mutable=False)
+            cur.execute(
+                "UPDATE film_games SET is_complete = %s, updated_at = now() "
+                "WHERE id = %s RETURNING updated_at", (complete, game_id))
+            row = _row(cur.fetchone())
+    return {"id": game_id, "is_complete": complete,
+            "last_edited": (row["updated_at"].isoformat()
+                            if row and row.get("updated_at") else None)}
+
+
+def delete_game(game_id: int, grader: str) -> bool:
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            _require_game(cur, game_id, grader, mutable=True)
+            cur.execute("DELETE FROM film_games WHERE id = %s", (game_id,))
+            return cur.rowcount > 0
+
+
+def create_play(game_id: int, grader: str) -> dict[str, Any]:
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            _require_game(cur, game_id, grader, mutable=True)
+            cur.execute(
+                "SELECT COALESCE(MAX(play_number), 0) + 1 AS n FROM film_plays "
+                "WHERE game_id = %s", (game_id,))
+            n = _row(cur.fetchone()).get("n") or 1
+            cur.execute(
+                "INSERT INTO film_plays (game_id, play_number, situation) "
+                "VALUES (%s, %s, 'Standard') RETURNING id", (game_id, n))
+            pid = _row(cur.fetchone()).get("id")
+            cur.execute(
+                "UPDATE film_games SET updated_at = now() WHERE id = %s",
+                (game_id,))
+    return {"id": pid, "game_id": game_id, "play_number": n,
+            "down": None, "distance": "", "situation": "Standard",
+            "play_result": "", "marks": {}, "notes": ""}
+
+
+def update_play(play_id: int, grader: str,
+                fields: dict[str, Any]) -> dict[str, Any] | None:
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            state = _play_state(cur, play_id)
+            if not state or state.get("grader") != grader:
+                return None
+            if state.get("is_complete"):
+                raise GameLockedError("game is complete; reopen it to edit")
+            pos = state["charted_position"]
+            clean = validate_play_fields(
+                pos, {k: fields[k] for k in
+                      ("down", "distance", "situation", "play_result",
+                       "notes") if k in fields})
+            sets, vals = [], []
+            for col in ("down", "distance", "situation", "play_result",
+                        "notes"):
+                if col in clean:
+                    sets.append(f"{col} = %s")
+                    vals.append(clean[col])
+            if "marks" in fields:
+                clean_marks = validate_marks(pos, fields["marks"])
+                sets.append("marks = %s")
+                vals.append(json.dumps(clean_marks))
+            sets.append("updated_at = now()")
+            vals.append(play_id)
+            cur.execute(f"UPDATE film_plays SET {', '.join(sets)} WHERE id = %s",
+                        tuple(vals))
+            if cur.rowcount == 0:
+                return None
+            cur.execute(
+                "UPDATE film_games SET updated_at = now() WHERE id = %s",
+                (state["game_id"],))
+            cur.execute(
+                "SELECT id, game_id, play_number, down, distance, situation, "
+                "play_result, marks, notes FROM film_plays WHERE id = %s",
+                (play_id,))
+            d = _row(cur.fetchone())
+            d["marks"] = _marks_of(d)
+            return d
+
+
+def delete_play(play_id: int, grader: str) -> bool:
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            state = _play_state(cur, play_id)
+            if not state or state.get("grader") != grader:
+                return False
+            if state.get("is_complete"):
+                raise GameLockedError("game is complete; reopen it to edit")
+            cur.execute("DELETE FROM film_plays WHERE id = %s", (play_id,))
+            return cur.rowcount > 0
