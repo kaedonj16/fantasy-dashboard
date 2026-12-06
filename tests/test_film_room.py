@@ -1,0 +1,689 @@
+"""Film Room tests: scouting login gating, avenue scoping, grader
+privacy, mark persistence with cross-game pooling, complete locking,
+and grade math.
+
+Builds a minimal Flask app with just the film-room blueprint (no app.py
+import) and a dict-backed fake for dashboard_services.db.get_conn, so
+the CRUD SQL paths run without a real Postgres.
+"""
+import pytest
+
+pytest.importorskip("flask")
+
+import datetime
+import json
+from contextlib import contextmanager
+
+from flask import Flask
+from werkzeug.security import generate_password_hash
+
+from dashboard_services import film_room as fr
+from dashboard_services import scouting_auth as sa
+from routes.film_room_bp import film_room_bp
+
+
+# ── Grade math (pure) ────────────────────────────────────────────────────────
+
+def test_trait_grade_conversion():
+    # mean +1 -> 5 + 2.5 = 7.5
+    g = fr.trait_grade([1] * 25)
+    assert g["plays_charted"] == 25 and g["grade"] == 7.5
+    assert g["band"] == "NFL starter" and g["qualifying"] is True
+    # mean -2 -> clamped to 0
+    assert fr.trait_grade([-2] * 30)["grade"] == 0.0
+    assert fr.trait_grade([-2] * 30)["band"] == "Liability"
+    # mean +2 -> clamped to 10, elite band
+    g = fr.trait_grade([2] * 25)
+    assert g["grade"] == 10.0 and g["band"] == "Elite NFL level"
+    # mean 0 -> 5.0 Backup
+    g = fr.trait_grade([0] * 25)
+    assert g["grade"] == 5.0 and g["band"] == "Backup"
+
+
+def test_under_25_plays_no_grade():
+    g = fr.trait_grade([2] * 24)
+    assert g["grade"] is None and g["band"] is None
+    assert g["qualifying"] is False
+    assert g["status"] == "Not enough evidence"
+    assert fr.trait_grade([])["status"] == "Not enough evidence"
+
+
+def test_compute_grades_qualifying_film_grade():
+    traits = fr.TRAITS["QB"]
+    plays = []
+    for i in range(25):
+        plays.append({traits[0]: 2, traits[1]: 0})  # 10.0 and 5.0
+    plays.append({traits[2]: 2})  # only 1 play: not qualifying
+    out = fr.compute_grades("QB", plays)
+    assert out["qualifying_count"] == 2
+    assert out["trait_count"] == 6
+    assert out["film_grade"] == 7.5
+    by_name = {t["trait"]: t for t in out["traits"]}
+    assert by_name[traits[2]]["grade"] is None
+    assert by_name[traits[2]]["status"] == "Not enough evidence"
+    # Closest-trait bookkeeping for the status line.
+    assert out["closest_trait"] == traits[2]
+    assert out["closest_remaining"] == 24
+    # Blank / missing marks never count.
+    out2 = fr.compute_grades("QB", [{traits[0]: None}, {}, {traits[0]: ""}])
+    assert out2["film_grade"] is None and out2["qualifying_count"] == 0
+    assert out2["closest_remaining"] is None
+
+
+def test_traits_and_vocabularies_exact():
+    assert fr.TRAITS["QB"] == [
+        "Processing and reads", "Pocket movement and pressure response",
+        "Accuracy and placement", "Decision-making", "Arm talent",
+        "Playmaking and mobility"]
+    assert fr.TRAITS["RB"] == [
+        "Vision and decisions", "Burst and long speed",
+        "Contact balance and finish", "Elusiveness", "Receiving",
+        "Pass protection"]
+    assert fr.TRAITS["WR"] == [
+        "Release", "Route craft and separation", "Hands and contested catch",
+        "Yards after catch", "Ball tracking and body control", "Blocking"]
+    assert fr.TRAITS["TE"] == [
+        "Inline blocking", "Route running and separation",
+        "Hands and contested catch", "Yards after catch",
+        "Versatility and alignment usage"]
+    assert fr.SITUATIONS == [
+        "Standard", "Play-action", "RPO", "Screen", "Deep shot",
+        "Red zone", "Goal line", "Two-minute"]
+    assert fr.FILM_SOURCES == [
+        "Catapult Film Room", "Patreon film library", "Broadcast",
+        "Every-play cutup", "Other"]
+    assert fr.RESULTS_BY_POSITION["TE"] == fr.RESULTS_BY_POSITION["WR"]
+    assert "Carry: 15+ yards" in fr.RESULTS_BY_POSITION["RB"]
+    assert "Sack taken" in fr.RESULTS_BY_POSITION["QB"]
+
+
+def test_validate_play_fields():
+    clean = fr.validate_play_fields("WR", {
+        "down": 2, "distance": "7", "situation": "Red zone",
+        "play_result": "Target: caught", "notes": "x"})
+    assert clean == {"down": 2, "distance": "7", "situation": "Red zone",
+                     "play_result": "Target: caught", "notes": "x"}
+    assert fr.validate_play_fields("QB", {"down": ""}) == {"down": None}
+    assert fr.validate_play_fields("QB", {"distance": "Goal"}) == {
+        "distance": "Goal"}
+    with pytest.raises(ValueError):
+        fr.validate_play_fields("WR", {"play_result": "Complete"})
+    with pytest.raises(ValueError):
+        fr.validate_play_fields("QB", {"situation": "Shotgun"})
+    with pytest.raises(ValueError):
+        fr.validate_play_fields("QB", {"down": 5})
+    with pytest.raises(ValueError):
+        fr.validate_play_fields("QB", {"distance": "31"})
+
+
+# ── Scouting auth (pure) ─────────────────────────────────────────────────────
+
+def test_scouting_auth_config_and_verify(monkeypatch):
+    h1 = generate_password_hash("pw-one")
+    h2 = generate_password_hash("pw-two")
+    monkeypatch.setenv("FILM_ROOM_USERS",
+                       f"kaedon:{h1}:owner;grader2:{h2}:grader")
+    users = sa.configured_users()
+    assert users["kaedon"]["role"] == "owner"
+    assert users["grader2"]["role"] == "grader"
+    assert users["kaedon"]["hash"] == h1  # colons inside the hash survive
+    assert sa.verify_user("kaedon", "pw-one")["role"] == "owner"
+    assert sa.verify_user("grader2", "pw-two")["username"] == "grader2"
+    assert sa.verify_user("kaedon", "wrong") is None
+    assert sa.verify_user("nobody", "pw-one") is None
+    monkeypatch.setenv("FILM_ROOM_USERS", "")
+    assert sa.configured_users() == {}
+    assert sa.verify_user("kaedon", "pw-one") is None  # fail closed
+
+
+# ── Dict-backed fake DB ──────────────────────────────────────────────────────
+
+def _as_date(v):
+    if isinstance(v, str) and v:
+        return datetime.date.fromisoformat(v)
+    return v
+
+
+class _Cursor:
+    def __init__(self, store):
+        self.store = store
+        self._rows = []
+        self.rowcount = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def fetchone(self):
+        return self._rows[0] if self._rows else None
+
+    def fetchall(self):
+        return list(self._rows)
+
+    def _charting_by_id(self, cid):
+        return next((c for c in self.store["chartings"].values()
+                     if c["id"] == cid), None)
+
+    def _player_by_id(self, pid):
+        return next(p for p in self.store["players"].values()
+                    if p["id"] == pid)
+
+    def execute(self, sql, params=()):
+        s = " ".join(sql.split())
+        st = self.store
+        self._rows = []
+        self.rowcount = 0
+        now = datetime.datetime.now(datetime.timezone.utc)
+        if "FROM rookie_prospects" in s and "ILIKE" in s:
+            q = params[0].strip("%").lower()
+            self._rows = [r for r in st["live"] if q in r["name"].lower()]
+        elif "FROM prospect_class_archive" in s and "ILIKE" in s:
+            q = params[0].strip("%").lower()
+            self._rows = [r for r in st["archive"]
+                          if q in r["player_name"].lower()]
+        elif "FROM prospect_class_archive WHERE id" in s:
+            self._rows = [r for r in st["archive"] if r["id"] == params[0]]
+        elif "FROM rookie_prospects WHERE player_id" in s:
+            self._rows = [r for r in st["live"] if r["player_id"] == params[0]]
+        elif s.startswith("SELECT DISTINCT school FROM rookie_prospects"):
+            self._rows = [{"school": r["school"]} for r in st["live"]]
+        elif s.startswith("SELECT DISTINCT school FROM prospect_class_archive"):
+            self._rows = [{"school": r["school"]} for r in st["archive"]]
+        elif "FROM cfbd_response_cache" in s:
+            self._rows = [{"response": r} for r in st["cfbd"]]
+        elif s.startswith("INSERT INTO film_players"):
+            ref = params[0]
+            if ref not in st["players"]:
+                st["players"][ref] = {
+                    "id": st["next_id"](), "player_ref": ref,
+                    "prospect_player_id": params[1], "archive_id": params[2],
+                    "sleeper_id": params[3], "player_name": params[4],
+                    "record_position": params[5], "school": params[6],
+                    "draft_class_year": params[7]}
+            self._rows = [{"id": st["players"][ref]["id"]}]
+            self.rowcount = 1
+        elif s.startswith("INSERT INTO film_chartings"):
+            key = (params[0], params[1], params[2])
+            if key not in st["chartings"]:
+                st["chartings"][key] = {
+                    "id": st["next_id"](), "film_player_id": params[0],
+                    "charted_position": params[1], "grader": params[2]}
+                self._rows = [{"id": st["chartings"][key]["id"]}]
+            self.rowcount = 1
+        elif s.startswith("SELECT id, charted_position FROM film_chartings"):
+            row = st["chartings"].get((params[0], params[1], params[2]))
+            self._rows = [dict(row)] if row else []
+        elif s.startswith("SELECT id FROM film_chartings WHERE"):
+            row = st["chartings"].get((params[0], params[1], params[2]))
+            self._rows = [{"id": row["id"]}] if row else []
+        elif s.startswith("SELECT c.id FROM film_chartings c"):
+            self._rows = [{"id": c["id"]} for c in st["chartings"].values()
+                          if c["grader"] == params[0]]
+        elif "FROM film_chartings c" in s and "JOIN film_players" in s:
+            ch = self._charting_by_id(params[0])
+            if ch:
+                p = self._player_by_id(ch["film_player_id"])
+                self._rows = [{
+                    "charting_id": ch["id"],
+                    "charted_position": ch["charted_position"],
+                    "grader": ch["grader"],
+                    "film_player_id": p["id"], "player_ref": p["player_ref"],
+                    "player_name": p["player_name"],
+                    "record_position": p["record_position"],
+                    "school": p["school"],
+                    "draft_class_year": p["draft_class_year"],
+                    "sleeper_id": p["sleeper_id"]}]
+        elif s.startswith("SELECT id, opponent, game_date"):
+            cid = params[0]
+            self._rows = [dict(g) for g in st["games"].values()
+                          if g["charting_id"] == cid]
+        elif s.startswith("SELECT id, play_number, down, distance"):
+            gid = params[0]
+            self._rows = [dict(p) for p in sorted(
+                (p for p in st["plays"].values() if p["game_id"] == gid),
+                key=lambda p: p["play_number"])]
+        elif s.startswith("SELECT pl.marks FROM film_plays pl"):
+            cid = params[0]
+            gids = [g["id"] for g in st["games"].values()
+                    if g["charting_id"] == cid]
+            self._rows = [{"marks": dict(p["marks"])}
+                          for p in st["plays"].values()
+                          if p["game_id"] in gids]
+        elif "SUM(CASE WHEN is_complete" in s:
+            cid = params[0]
+            games = [g for g in st["games"].values()
+                     if g["charting_id"] == cid]
+            self._rows = [{"n": len(games),
+                           "done": sum(1 for g in games if g["is_complete"])}]
+        elif s.startswith("SELECT COUNT(*) AS n FROM film_games"):
+            cid = params[0]
+            self._rows = [{"n": sum(1 for g in st["games"].values()
+                                    if g["charting_id"] == cid)}]
+        elif s.startswith("SELECT g.id, g.charting_id"):
+            game = st["games"].get(params[0])
+            if game:
+                ch = self._charting_by_id(game["charting_id"])
+                self._rows = [{"id": game["id"],
+                               "charting_id": game["charting_id"],
+                               "is_complete": game["is_complete"],
+                               "grader": ch["grader"],
+                               "charted_position": ch["charted_position"]}]
+        elif s.startswith("SELECT pl.id, pl.game_id"):
+            play = st["plays"].get(params[0])
+            if play:
+                game = st["games"][play["game_id"]]
+                ch = self._charting_by_id(game["charting_id"])
+                self._rows = [{"id": play["id"], "game_id": play["game_id"],
+                               "is_complete": game["is_complete"],
+                               "grader": ch["grader"],
+                               "charted_position": ch["charted_position"]}]
+        elif s.startswith("INSERT INTO film_games"):
+            gid = st["next_id"]()
+            st["games"][gid] = {
+                "id": gid, "charting_id": params[0], "opponent": params[1],
+                "game_date": _as_date(params[2]), "film_source": params[3],
+                "is_complete": False, "updated_at": now}
+            self._rows = [{"id": gid}]
+            self.rowcount = 1
+        elif "SET is_complete" in s:
+            game = st["games"].get(params[1])
+            if game:
+                game["is_complete"] = params[0]
+                game["updated_at"] = now
+                self._rows = [{"updated_at": now}]
+                self.rowcount = 1
+        elif s.startswith("UPDATE film_chartings SET updated_at"):
+            self.rowcount = 1
+        elif s.startswith("UPDATE film_games SET updated_at"):
+            game = st["games"].get(params[0])
+            if game:
+                game["updated_at"] = now
+                self.rowcount = 1
+        elif s.startswith("UPDATE film_games"):
+            game = st["games"].get(params[-1])
+            if not game:
+                self.rowcount = 0
+                return
+            cols = [c.split("=")[0].strip() for c in
+                    s.split("SET", 1)[1].split("WHERE")[0].split(",")]
+            for col, val in zip(cols, params[:-1]):
+                if col == "updated_at":
+                    continue
+                game[col] = _as_date(val) if col == "game_date" else val
+            game["updated_at"] = now
+            self.rowcount = 1
+        elif s.startswith("DELETE FROM film_games"):
+            gid = params[0]
+            if st["games"].pop(gid, None):
+                for pid in [p["id"] for p in st["plays"].values()
+                            if p["game_id"] == gid]:
+                    st["plays"].pop(pid, None)
+                self.rowcount = 1
+        elif "COALESCE(MAX(play_number)" in s:
+            nums = [p["play_number"] for p in st["plays"].values()
+                    if p["game_id"] == params[0]]
+            self._rows = [{"n": (max(nums) + 1) if nums else 1}]
+        elif s.startswith("INSERT INTO film_plays"):
+            pid = st["next_id"]()
+            st["plays"][pid] = {
+                "id": pid, "game_id": params[0], "play_number": params[1],
+                "down": None, "distance": "", "situation": "Standard",
+                "play_result": "", "marks": {}, "notes": ""}
+            self._rows = [{"id": pid}]
+            self.rowcount = 1
+        elif s.startswith("UPDATE film_plays"):
+            pid = params[-1]
+            play = st["plays"].get(pid)
+            if not play:
+                self.rowcount = 0
+                return
+            cols = [c.split("=")[0].strip() for c in
+                    s.split("SET", 1)[1].split("WHERE")[0].split(",")]
+            for col, val in zip(cols, params[:-1]):
+                if col == "updated_at":
+                    continue
+                play[col] = json.loads(val) if col == "marks" else val
+            self.rowcount = 1
+        elif s.startswith("SELECT id, game_id, play_number"):
+            play = st["plays"].get(params[0])
+            self._rows = [dict(play)] if play else []
+        elif s.startswith("DELETE FROM film_plays"):
+            self.rowcount = 1 if st["plays"].pop(params[0], None) else 0
+        else:  # pragma: no cover
+            raise AssertionError(f"fake DB: unhandled SQL: {s}")
+
+
+class _Conn:
+    def __init__(self, store):
+        self.store = store
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def cursor(self):
+        return _Cursor(self.store)
+
+
+@pytest.fixture()
+def store(monkeypatch):
+    counter = {"n": 100}
+
+    def next_id():
+        counter["n"] += 1
+        return counter["n"]
+
+    st = {
+        "live": [{"player_id": "p1", "name": "Test Quarterback",
+                  "position": "QB", "school": "State U",
+                  "draft_class_year": 2027, "sleeper_id": None}],
+        "archive": [{"id": 7, "player_name": "Old Prospect",
+                     "position": "WR", "school": "Old U",
+                     "draft_class_year": 2020, "sleeper_id": None}],
+        "players": {}, "chartings": {}, "games": {}, "plays": {},
+        "cfbd": [],
+        "next_id": next_id,
+    }
+
+    @contextmanager
+    def fake_get_conn(*a, **k):
+        yield _Conn(st)
+
+    monkeypatch.setattr(fr, "get_conn", fake_get_conn)
+    return st
+
+
+@pytest.fixture()
+def users(monkeypatch):
+    h1 = generate_password_hash("pw-one")
+    h2 = generate_password_hash("pw-two")
+    monkeypatch.setenv("FILM_ROOM_USERS",
+                       f"kaedon:{h1}:owner;grader2:{h2}:grader")
+
+
+@pytest.fixture()
+def app(store, users):
+    # extensions.limiter is a process-wide singleton whose limit()
+    # decorator enforces through the singleton itself once any app in
+    # the process initializes it (the real app does, via conftest).
+    # Two rules keep this fixture from poisoning the suite:
+    #   * init_app with DEFAULT config only — setting
+    #     RATELIMIT_ENABLED=False here flips the singleton's enabled
+    #     flag for every later test (init_app setdefaults it).
+    #   * limiter.reset() per test, so this file's many login POSTs
+    #     start from a fresh bucket instead of tripping the login
+    #     route's 10/minute cap partway through the file.
+    from extensions import limiter
+    flask_app = Flask(__name__)
+    flask_app.secret_key = "test-secret"
+    limiter.init_app(flask_app)
+    limiter.reset()
+    flask_app.register_blueprint(film_room_bp)
+    return flask_app
+
+
+def _login(app, username, password):
+    client = app.test_client()
+    resp = client.post("/admin/scouting/login",
+                       data={"username": username, "password": password})
+    assert resp.status_code == 302, resp.status_code
+    return client
+
+
+# ── Gating + avenue scoping ──────────────────────────────────────────────────
+
+def test_anonymous_denied(app):
+    client = app.test_client()
+    resp = client.get("/admin/scouting")
+    assert resp.status_code == 302
+    assert resp.headers["Location"].endswith("/admin/scouting/login")
+    for path in ("/api/film-room/players", "/api/film-room/search?q=te",
+                 "/api/film-room/export.csv",
+                 "/api/film-room/schedule?player_ref=p1"):
+        assert client.get(path).status_code == 403
+    assert client.post("/api/film-room/chartings",
+                       json={"player_ref": "p1"}).status_code == 403
+    # A site admin session alone does NOT open the scouting gate.
+    with client.session_transaction() as sess:
+        sess["is_admin"] = True
+    assert client.get("/api/film-room/players").status_code == 403
+
+
+def test_unconfigured_fails_closed(app, monkeypatch):
+    monkeypatch.setenv("FILM_ROOM_USERS", "")
+    client = app.test_client()
+    assert client.get("/api/film-room/players").status_code == 503
+    resp = client.post("/admin/scouting/login",
+                       data={"username": "kaedon", "password": "pw-one"})
+    assert resp.status_code == 200  # login page with generic error
+    assert client.get("/api/film-room/players").status_code == 503
+
+
+def test_login_wrong_password(app):
+    client = app.test_client()
+    resp = client.post("/admin/scouting/login",
+                       data={"username": "kaedon", "password": "nope"})
+    assert resp.status_code == 200
+    assert b"Incorrect username or password" in resp.data
+    assert client.get("/api/film-room/players").status_code == 403
+
+
+def test_avenue_scoping_in_portal_header(app):
+    owner = _login(app, "kaedon", "pw-one")
+    body = owner.get("/admin/scouting").get_data(as_text=True)
+    assert "/admin/analytics" in body  # owner sees both avenues
+    grader = _login(app, "grader2", "pw-two")
+    body2 = grader.get("/admin/scouting").get_data(as_text=True)
+    assert "Prospect Scouting" in body2
+    assert "/admin/analytics" not in body2  # avenue does not exist
+
+
+# ── Persistence, pooling, locking ────────────────────────────────────────────
+
+def _chart(client, plays_per_game, mark=1):
+    """Chart the test QB: returns (charting_id, [game_ids])."""
+    charting = client.post(
+        "/api/film-room/chartings", json={"player_ref": "p1"}).get_json()
+    cid = charting["charting"]["charting_id"]
+    trait = fr.TRAITS["QB"][0]
+    game_ids = []
+    for n in plays_per_game:
+        game = client.post(f"/api/film-room/chartings/{cid}/games", json={
+            "opponent": "Rival U", "game_date": "2026-09-05",
+            "film_source": "Broadcast"}).get_json()["game"]
+        game_ids.append(game["id"])
+        for _ in range(n):
+            play = client.post(
+                f"/api/film-room/games/{game['id']}/plays",
+                json={}).get_json()["play"]
+            resp = client.patch(f"/api/film-room/plays/{play['id']}", json={
+                "down": 2, "distance": "7", "situation": "Play-action",
+                "play_result": "Complete", "marks": {trait: mark},
+                "notes": "quick read"})
+            assert resp.status_code == 200
+    return cid, game_ids
+
+
+def test_marks_persist_pool_and_reload(app, store):
+    client = _login(app, "kaedon", "pw-one")
+    results = client.get("/api/film-room/search?q=test").get_json()["results"]
+    assert results and results[0]["player_ref"] == "p1"
+
+    cid, _ = _chart(client, [13, 12])  # 25 plays pooled across two games
+    detail = client.get(f"/api/film-room/chartings/{cid}").get_json()
+    detail = detail["charting"]
+    assert detail["plays_charted"] == 25
+    assert detail["games_charted"] == 2
+    saved_play = detail["games"][0]["plays"][0]
+    trait = fr.TRAITS["QB"][0]
+    assert saved_play["marks"] == {trait: 1}
+    assert saved_play["down"] == 2 and saved_play["distance"] == "7"
+    assert saved_play["situation"] == "Play-action"
+    assert saved_play["play_result"] == "Complete"
+    grades = {t["trait"]: t for t in detail["grades"]["traits"]}
+    # Neither game alone reaches 25; pooled they qualify at mean +1.
+    assert grades[trait]["grade"] == 7.5
+    assert detail["grades"]["film_grade"] == 7.5
+
+    index = client.get("/api/film-room/players").get_json()["players"]
+    assert index[0]["film_grade"] == 7.5 and index[0]["plays_charted"] == 25
+    assert index[0]["my_status"] == "In progress"
+    assert index[0]["other_status"] == "Not started"
+    csv_text = client.get("/api/film-room/export.csv").get_data(as_text=True)
+    assert "Test Quarterback" in csv_text and "7.5" in csv_text
+
+    # Out-of-vocabulary selectable values are refused.
+    play_id = detail["games"][0]["plays"][0]["id"]
+    resp = client.patch(f"/api/film-room/plays/{play_id}",
+                        json={"play_result": "Target: caught"})
+    assert resp.status_code == 400  # WR result on a QB charting
+
+
+def test_complete_locks_server_side_and_never_changes_grades(app, store):
+    client = _login(app, "kaedon", "pw-one")
+    cid, game_ids = _chart(client, [25])
+    gid = game_ids[0]
+    before = client.get(
+        f"/api/film-room/chartings/{cid}").get_json()["charting"]
+    assert before["grades"]["film_grade"] == 7.5
+    play_id = before["games"][0]["plays"][0]["id"]
+
+    resp = client.post(f"/api/film-room/games/{gid}/complete", json={})
+    assert resp.status_code == 200
+    assert resp.get_json()["game"]["is_complete"] is True
+
+    # Locked: no play edits, no new plays, no metadata edits, no deletes.
+    assert client.patch(f"/api/film-room/plays/{play_id}",
+                        json={"notes": "x"}).status_code == 409
+    assert client.post(f"/api/film-room/games/{gid}/plays",
+                       json={}).status_code == 409
+    assert client.patch(f"/api/film-room/games/{gid}",
+                        json={"opponent": "Other"}).status_code == 409
+    assert client.delete(
+        f"/api/film-room/plays/{play_id}").status_code == 409
+
+    after = client.get(
+        f"/api/film-room/chartings/{cid}").get_json()["charting"]
+    assert after["grades"] == before["grades"]  # completion changes nothing
+    assert after["games"][0]["is_complete"] is True
+    assert after["games"][0]["last_edited"]
+
+    # Reopen restores editing.
+    assert client.post(f"/api/film-room/games/{gid}/reopen",
+                       json={}).status_code == 200
+    assert client.patch(f"/api/film-room/plays/{play_id}",
+                        json={"notes": "again"}).status_code == 200
+
+
+# ── Cross-grader privacy + Compare unlock ────────────────────────────────────
+
+def test_graders_are_private_and_compare_unlocks(app, store):
+    kaedon = _login(app, "kaedon", "pw-one")
+    cid_k, games_k = _chart(kaedon, [25], mark=1)   # film grade 7.5
+    grader2 = _login(app, "grader2", "pw-two")
+
+    # Grader 2 cannot see or touch Kaedon's charting at all.
+    assert grader2.get(f"/api/film-room/chartings/{cid_k}").status_code == 404
+    assert grader2.get("/api/film-room/players").get_json()["players"] == []
+    gid_k = games_k[0]
+    assert grader2.post(f"/api/film-room/games/{gid_k}/plays",
+                        json={}).status_code == 404
+
+    # Kaedon sees grader 2 only as a status word; Compare stays locked.
+    detail = kaedon.get(
+        f"/api/film-room/chartings/{cid_k}").get_json()["charting"]
+    assert detail["other_grader"] == "grader2"
+    assert detail["other_status"] == "Not started"
+    assert detail["compare"] is None
+
+    # Grader 2 charts the same player independently (different marks).
+    cid_g, games_g = _chart(grader2, [25], mark=2)  # film grade 10.0
+    assert cid_g != cid_k
+    detail_g = grader2.get(
+        f"/api/film-room/chartings/{cid_g}").get_json()["charting"]
+    assert detail_g["grades"]["film_grade"] == 10.0
+    assert detail_g["compare"] is None  # neither side complete yet
+
+    # Both complete every game -> Compare unlocks on both sides.
+    kaedon.post(f"/api/film-room/games/{gid_k}/complete", json={})
+    grader2.post(f"/api/film-room/games/{games_g[0]}/complete", json={})
+    detail = kaedon.get(
+        f"/api/film-room/chartings/{cid_k}").get_json()["charting"]
+    assert detail["other_status"] == "Complete"
+    cmp_ = detail["compare"]
+    assert cmp_ is not None and cmp_["other_grader"] == "grader2"
+    assert cmp_["my_film_grade"] == 7.5
+    assert cmp_["their_film_grade"] == 10.0
+    assert cmp_["film_delta"] == -2.5
+    trait0 = fr.TRAITS["QB"][0]
+    row = next(r for r in cmp_["traits"] if r["trait"] == trait0)
+    assert row["mine"] == 7.5 and row["theirs"] == 10.0
+    assert row["delta"] == -2.5
+    # Grader 2's CSV carries only their own grades.
+    csv_g = grader2.get("/api/film-room/export.csv").get_data(as_text=True)
+    assert "10.0" in csv_g and "7.5" not in csv_g
+
+
+def test_create_response_carries_other_status(app, store):
+    kaedon = _login(app, "kaedon", "pw-one")
+    _chart(kaedon, [3])  # started, not complete
+    grader2 = _login(app, "grader2", "pw-two")
+    created = grader2.post(
+        "/api/film-room/chartings",
+        json={"player_ref": "p1"}).get_json()["charting"]
+    assert created["other_grader"] == "kaedon"
+    assert created["other_status"] == "In progress"
+    assert created["compare"] is None
+
+
+# ── Schedule endpoint: cached CFBD games, else team fallback ─────────────────
+
+def test_schedule_from_cfbd_cache_and_fallback(app, store):
+    client = _login(app, "kaedon", "pw-one")
+    sched = client.get(
+        "/api/film-room/schedule?player_ref=p1").get_json()["schedule"]
+    assert sched["games"] == []  # nothing cached yet
+    assert "State U" in sched["teams"] and "Old U" in sched["teams"]
+
+    store["cfbd"] = [[
+        {"home_team": "State U", "away_team": "Rival U",
+         "start_date": "2026-09-05T12:00:00.000Z", "season": 2026},
+        {"home_team": "Other U", "away_team": "State U",
+         "start_date": "2026-09-12T12:00:00.000Z", "season": 2026},
+        {"home_team": "State U", "away_team": "Rival U",
+         "start_date": "2025-09-06T12:00:00.000Z", "season": 2025},
+    ]]
+    sched = client.get(
+        "/api/film-room/schedule?player_ref=p1").get_json()["schedule"]
+    # 2027 class -> 2026 season only; both directions resolved.
+    assert [(g["opponent"], g["game_date"]) for g in sched["games"]] == [
+        ("Rival U", "2026-09-05"), ("Other U", "2026-09-12")]
+
+
+def test_page_renders_and_rubric_sheet(app):
+    client = _login(app, "kaedon", "pw-one")
+    resp = client.get("/admin/scouting")
+    assert resp.status_code == 200
+    body = resp.get_data(as_text=True)
+    assert "Prospect Scouting" in body
+    assert "frIndexBody" in body and "frGameGrid" in body
+    # Rubric sheet carries the document's anchor content.
+    assert "Joe Burrow" in body and "Christian McCaffrey" in body
+    assert "Recorded for context only" in body or \
+        "recorded for context only" in body
+
+
+def test_rubric_matches_traits():
+    from dashboard_services.film_rubric import RUBRIC
+    assert set(RUBRIC) == set(fr.TRAITS)
+    for pos, traits in fr.TRAITS.items():
+        assert list(RUBRIC[pos]) == traits
+        for trait in traits:
+            entry = RUBRIC[pos][trait]
+            assert entry["description"] and entry["anchors"]
+            assert list(entry["marks"]) == ["+2", "+1", "0", "-1", "-2"]
+            assert all(entry["marks"].values())

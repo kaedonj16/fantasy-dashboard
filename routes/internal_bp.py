@@ -1841,6 +1841,26 @@ _ANX_JS = """
 """
 
 
+def _admin_portal_header() -> str:
+    """The two-avenue admin portal shell, injected above this page.
+
+    The viewer reached Analytics through the admin gate, so both
+    avenues show; the scouting user's name rides along when a scouting
+    session also exists.
+    """
+    try:
+        from dashboard_services.pages.admin_portal import build_portal_header
+        from dashboard_services import scouting_auth as _sa
+
+        return build_portal_header(
+            active="analytics",
+            viewer_name=_sa.current_user() or "",
+            can_analytics=True,
+            logout_href="/admin/scouting/logout" if _sa.current_user() else "")
+    except Exception:
+        return ""
+
+
 @internal_bp.route("/admin/analytics")
 def admin_analytics():
     if not is_admin():
@@ -2075,7 +2095,8 @@ def admin_analytics():
         '<link rel="stylesheet" href="/static/dashboard.css">'
         '<style>' + _ANX_CSS + '</style></head>'
         '<body class="anx"><div class="anx-wrap">'
-        '<header class="anx-head"><h1>Product Analytics</h1>'
+        + _admin_portal_header()
+        + '<header class="anx-head"><h1>Product Analytics</h1>'
         '<p class="anx-sub">' + html.escape(today_label) + '. ' + html.escape(updated_label) + '.</p></header>'
         + (('<div class="anx-notice">' + html.escape(empty_note) + '</div>') if empty_note else '')
         + status_html
