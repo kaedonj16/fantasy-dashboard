@@ -1629,6 +1629,10 @@
     if ((existingContrib.clipVideoUrl || '') !== (newPlay.clip_video_url || '')) return true;
     if ((existingContrib.clipPosterUrl || '') !== (newPlay.clip_poster_url || '')) return true;
 
+    // A review can restate only the penalty ruling (enforced -> declined)
+    // on an otherwise identical line; the card's penalty line must follow.
+    if (JSON.stringify(existingContrib.penalty || null) !== JSON.stringify(newPlay.penalty || null)) return true;
+
     return false;
   }
   
@@ -1880,6 +1884,7 @@
       scoreAway: play.score_away != null ? play.score_away : null,
       line: {}, statLine: {}, cume: null, cumeStatLine: null,
       clipTweetId: '', clipUrl: '', clipVideoUrl: '', clipPosterUrl: '',
+      penalty: play.penalty || null,
       impact: '', kick: kick
     };
     if (!kick.special) {
@@ -2031,6 +2036,10 @@
           playKey: playKey,
           contribKey: contribKey,
           rawPlayText: play.play_text || '', isTd: !!play.is_td,
+          // Penalty clauses parsed server-side from the booth text
+          // (utils.scorezone._penalties_from_text); null when the play
+          // had no foul, so cards render the line only when it is real.
+          penalty: play.penalty || null,
           quarter: play.quarter || ((newData.player_info || {})[pid] || {}).game_quarter || '',
           clock: play.clock || ((newData.player_info || {})[pid] || {}).game_clock || '',
           down: play.down || '',
@@ -2146,6 +2155,12 @@
       for (var _ki = 0; _ki < contribs.length; _ki++) {
         if (contribs[_ki].clipTweetId) { clipSrc = contribs[_ki]; break; }
       }
+      // Penalty clauses, from any of the play's rows (extractor stamps
+      // the same list on every row of the play).
+      var penSrc = null;
+      for (var _pi2 = 0; _pi2 < contribs.length; _pi2++) {
+        if (contribs[_pi2].penalty && contribs[_pi2].penalty.length) { penSrc = contribs[_pi2]; break; }
+      }
 
       // If all contributions are invalid, mark play as nullified
       var playState = group.playState || 'VALID';
@@ -2186,6 +2201,7 @@
           distance: firstContrib.distance,
           yardLine: firstContrib.yardLine,
           desc: _getNullifiedDesc(playState, firstContrib.rawPlayText),
+          penalty: penSrc ? penSrc.penalty : null,
           kind: 'nullified',
           stats: [],
           pts: 0,
@@ -2257,6 +2273,7 @@
         clipUrl: clipSrc ? clipSrc.clipUrl : '',
         clipVideoUrl: clipSrc ? (clipSrc.clipVideoUrl || '') : '',
         clipPosterUrl: clipSrc ? (clipSrc.clipPosterUrl || '') : '',
+        penalty: penSrc ? penSrc.penalty : null,
         playId: playKey,
         fromPbp: true,
         contributions: validContribs,
@@ -5786,6 +5803,19 @@
         + secondaryHtml
         + '</div>'
       : '';
+    // Penalty line: the foul the booth called on this play, with the
+    // ruling the source stated (accepted / declined / offsetting). The
+    // flag is the field board's own penalty flag (same SVG geometry and
+    // gold cloth), so the feed and the board read as one system.
+    var penaltyHtml = (ev.penalty && ev.penalty.length)
+      ? ev.penalty.filter(function(p) { return p && p.foul; }).map(function(p) {
+          return '<div class="rz-event-penalty">'
+            + '<svg class="rz-event-penflag" viewBox="0 0 16 20" aria-hidden="true">'
+            + '<path class="rz-event-penflag-pole" d="M3 2v17" stroke-width="1.8" stroke-linecap="round"/>'
+            + '<path class="rz-event-penflag-cloth" d="M3.6 2.5h10l-2.4 3.6 2.4 3.6h-10z"/></svg>'
+            + '<span>' + _esc(p.foul) + (p.state ? ', ' + _esc(p.state) : '') + '</span></div>';
+        }).join('')
+      : '';
     var isDef = !stHead && String(ev.pos || '').toUpperCase() === 'DEF';
     var defTeam = ev.nflTeam || (isDef ? ev.pid : '') || '';
     var avSrc, avOnErr, avBadgeHtml;
@@ -5842,6 +5872,7 @@
       + situationHtml
       + '<div class="rz-event-main"><span class="rz-event-name">' + headName + '</span>' + tag + stChip + '</div>'
       + '<div class="rz-event-desc">' + ev.desc + ydChip + '</div>'
+      + penaltyHtml
       + cumeHtml
       + '</div>'
       + '<div class="rz-event-delta ' + deltaCls + '">'
