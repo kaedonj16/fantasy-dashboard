@@ -2595,13 +2595,19 @@
       var trailRid = newLdr === String(a.roster_id) ? String(b.roster_id) : String(a.roster_id);
       var leadPts = Math.max(ptsA, ptsB), trailPts = Math.min(ptsA, ptsB);
       var leadDesc = (_ownerName(newLdr) || 'Team') + ' takes the lead (' + _fmt(leadPts) + ' – ' + _fmt(trailPts) + ')';
+      // The feed entry is a slim divider like the punt / kickoff
+      // transitions, never a play card: as a card it borrowed pid '0''s
+      // headshot and rendered a lone "0" delta column. The Alerts entry
+      // below keeps the full sentence.
       _feed.unshift({
         pid: '0', name: 'Lead Change', pos: '', nflTeam: '',
         rosterId: newLdr, owner: _ownerName(newLdr) || 'Team',
         league: _leagueOfRid(newLdr),
         mine: isMyMid && _isMyRid(newLdr), opp: isMyMid && _isMyRid(trailRid),
-        desc: leadDesc,
-        kind: 'gain', stats: ['lead_change'],
+        desc: 'Lead change · ' + (_ownerName(newLdr) || 'Team')
+          + ' (' + _fmt(leadPts) + ' – ' + _fmt(trailPts) + ')',
+        kind: 'transition', transition: true, leadChange: true,
+        stats: ['lead_change'],
         pts: 0, ts: Date.now(),
         line: '', gameQuarter: '', gameClock: ''
       });
@@ -2842,11 +2848,15 @@
     // player cards: they belong to the plain stream only, so every
     // player-oriented filter (mine, big plays, hero, rostered, pos,
     // stat) hides them; the NFL game filter still applies by game.
+    // A stat filter hides a divider unless the divider carries that
+    // stat itself, so the Lead filter still finds lead-change dividers.
     if (ev.transition) {
       if (_myTeamOnly || _bigPlaysOnly || _heroMid) return false;
       if (_filters.nfl !== 'all' && ev.gameId !== _filters.nfl) return false;
       if (_filters.rostered === 'rostered') return false;
-      if (_filters.pos !== 'all' || _filters.stat !== 'all') return false;
+      if (_filters.pos !== 'all') return false;
+      if (_filters.stat !== 'all'
+          && (ev.stats || []).indexOf(_filters.stat) < 0) return false;
       return true;
     }
     // Ownership filters inspect ALL contributions (QB + receiver both count)
@@ -5691,9 +5701,11 @@
 
   function _eventHtml(ev, animate) {
     // Punt / kickoff transition: a one-line divider (possession + spot),
-    // never a card.
+    // never a card. Lead-change dividers carry an owner name + score, so
+    // their text may wrap on narrow phones (rz-transition-lead in CSS).
     if (ev.transition) {
-      return '<div class="rz-transition"><span class="rz-transition-line"></span>'
+      return '<div class="rz-transition' + (ev.leadChange ? ' rz-transition-lead' : '')
+        + '"><span class="rz-transition-line"></span>'
         + '<span class="rz-transition-text">' + _esc(ev.desc || '') + '</span>'
         + '<span class="rz-transition-line"></span></div>';
     }
