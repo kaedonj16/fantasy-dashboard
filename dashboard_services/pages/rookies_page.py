@@ -262,12 +262,9 @@ def build_prospects_body(is_admin: bool = False) -> str:
     admin_flag = "true" if is_admin else "false"
     body = f"""<script>window.RK_IS_ADMIN = {admin_flag};</script>""" + """
 <div class="card central" id="prospectsCard">
-  <div class="card-header" style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:8px;">
+  <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
     <div>
       <h1 id="rookiesTitle">Rookie Prospects</h1>
-      <div style="font-size: 15px; color: var(--text-muted); margin-top: 4px;">
-        <span id="rkPoolLine">Dynasty prospect rankings - production, athleticism, and efficiency combined</span>
-      </div>
       <div id="rkPausedBanner" style="display:none;margin-top:10px;padding:8px 12px;border-radius:8px;
            border:1px solid color-mix(in srgb,#b45309 35%,var(--border));background:color-mix(in srgb,#b45309 12%,transparent);
            font-size:13px;color:var(--text);">
@@ -462,7 +459,7 @@ def build_prospects_body(is_admin: bool = False) -> str:
   #rookiesTitle { font-size: 18px; font-weight: 700; margin: 0; text-align: left; }
   /* The global h1::after is a 300px centered sky bar meant for standalone
      hero titles; inside this card header it renders as a stray floating
-     bar between the title and the subtitle. Suppress it (same opt-out as
+     bar under the title. Suppress it (same opt-out as
      .wl-page-title / .compare-page-title in dashboard.css). */
   #rookiesTitle::after { display: none; }
   /* Export is the only .btn on this page and dashboard.css defines no
@@ -568,9 +565,9 @@ def build_prospects_body(is_admin: bool = False) -> str:
   }
   @media (max-width: 600px) {
     /* Header: Export stays on the title row (top right) instead of
-       wrapping onto its own row under the subtitle. */
+       wrapping onto its own row. */
     #prospectsCard .card-header { flex-wrap: nowrap !important; }
-    #prospectsCard .card-header .btn-ghost { flex: none; margin-top: 2px; }
+    #prospectsCard .card-header .btn-ghost { flex: none; }
     .filter-controls-container { gap: 8px; padding: 10px 0; }
     .filter-row-primary { flex-direction: column; align-items: stretch; gap: 8px; }
     .filter-search { min-width: 0; }
