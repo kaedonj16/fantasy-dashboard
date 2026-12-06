@@ -65011,6 +65011,9 @@ html.br-scroll-locked body {
 .cs-pm-head { margin-bottom: 3px; padding: 4px 0 5px; border-bottom: 1px solid var(--border); }
 .cs-pm-head div { font-size: 10.5px; font-weight: 700; letter-spacing: .06em; color: var(--text-subtle); text-align: center; padding: 2px 0; }
 .cs-pm-head .hcls { text-align: left; position: sticky; left: 0; background: var(--card); z-index: 9; letter-spacing: .1em; text-transform: uppercase; }
+.cs-hm-seg div[data-sort-band], .cs-pm-head div[data-sort-pos] { cursor: pointer; }
+.cs-hm-seg div.on, .cs-pm-head div.on { color: var(--accent); }
+.cs-caret { font-size: 8px; margin-left: 2px; vertical-align: 1px; }
 .cs-pm-row { padding: 6px 0; }
 #csPosMap .cs-pm-row { border-top: 1px solid var(--border); }
 #csPosMap .cs-pm-row:first-child { border-top: 0; }
