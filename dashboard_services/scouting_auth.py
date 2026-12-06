@@ -1,36 +1,68 @@
-"""Per-user password login for the Prospect Scouting avenue (Film Room).
+"""Per-user login for the Prospect Scouting avenue (Film Room).
 
-Exactly two named users, by password only. Users are configured
-server-side through the ``FILM_ROOM_USERS`` environment variable — no
-self-registration, and adding the second user later is a config change,
-not a code change:
+Two people use the admin portal, and there are exactly two kinds of
+credential:
 
-    FILM_ROOM_USERS="kaedon:scrypt:<hash>:owner;grader2:scrypt:<hash>:grader"
+* The OWNER (Kaedon) signs in with the site admin password — the same
+  ``ADMIN_PASSWORD`` that gates /admin/analytics through
+  dashboard_services.admin_auth. One password for him, everywhere in
+  the portal: a successful sign-in at either login page (``/admin/login``
+  or ``/admin/scouting/login``) marks BOTH the admin session and his
+  scouting identity, and he sees both avenues (Analytics + Prospect
+  Scouting). He needs no FILM_ROOM_USERS entry; an ``owner`` entry
+  there only pins a different owner username, and its stored hash is
+  never a credential.
 
-Each entry is ``username:password_hash:role`` where ``password_hash``
-is a Werkzeug password hash (the hash itself contains ``:`` separators,
-so entries are split from the RIGHT: the last field is the role and the
-first is the username) and ``role`` is ``owner`` (sees both admin
-avenues) or ``grader`` (Prospect Scouting only — the Analytics avenue
-does not exist for them). Generate an entry with:
+* The second GRADER signs in with a grader password that works ONLY
+  for scouting: their session never carries the admin mark, so the
+  Analytics avenue does not exist for them (the routes deny it, fail
+  closed). A grader can be provisioned two ways, and both are live at
+  once:
 
-    python scripts/film_room_user.py <username> <role>
+  - In the portal, by the owner alone (the Graders card on the
+    Prospect Scouting hub; the management API denies every non-owner
+    session). Portal-added graders persist in the ``film_graders``
+    table (migration 077), because the app cannot rewrite its own
+    environment on Render. Hashes only — a password is never stored,
+    logged, or returned in plaintext.
 
-which prompts for the password and prints the entry to append.
+  - Through server-side configuration, in the ``FILM_ROOM_USERS``
+    environment variable:
 
-This gate is deliberately separate from dashboard_services.admin_auth:
-the shared ADMIN_PASSWORD / ADMIN_KEY gate keeps covering
-/admin/analytics and the admin APIs exactly as before. Fail closed:
-with no users configured, nobody can log in.
+        FILM_ROOM_USERS="grader2:scrypt:<hash>:grader"
+
+    Each entry is ``username:password_hash:role`` where
+    ``password_hash`` is a Werkzeug password hash (the hash itself
+    contains ``:`` separators, so entries are split from the RIGHT:
+    the last field is the role and the first is the username).
+    Generate an entry with:
+
+        python scripts/film_room_user.py <username> grader
+
+    which prompts for the password and prints the entry to append.
+
+  Where both stores name the same username, the film_graders row
+  wins: its hash shadows the env hash, and a row with
+  ``disabled = TRUE`` (what the portal's Remove writes for an
+  env-configured grader, whose env entry the app cannot delete)
+  revokes that username entirely.
+
+Fail closed: with no admin password and no grader configured in
+either store, nobody can log in. A missing or unreachable
+film_graders table degrades to the env store alone, never to open.
 """
 from __future__ import annotations
 
 import logging
 import os
+import time
 from functools import wraps
 
 from flask import jsonify, redirect, request, session
-from werkzeug.security import check_password_hash
+from werkzeug.security import check_password_hash, generate_password_hash
+
+from dashboard_services.admin_auth import _configured_password, verify_admin_password
+from dashboard_services.db import get_conn
 
 log = logging.getLogger(__name__)
 
@@ -39,6 +71,10 @@ SCOUTING_ROLE_KEY = "scouting_role"
 
 ROLE_OWNER = "owner"
 ROLE_GRADER = "grader"
+
+#: The owner's scouting username when FILM_ROOM_USERS carries no
+#: ``owner`` entry to pin one.
+DEFAULT_OWNER_USERNAME = "kaedon"
 
 
 def configured_users() -> dict[str, dict[str, str]]:
@@ -64,16 +100,228 @@ def configured_users() -> dict[str, dict[str, str]]:
     return users
 
 
+# ── Portal-managed graders (film_graders table, migration 077) ───────────────
+
+#: Monotonic deadline until which a failed film_graders lookup is not
+#: retried, so a DB outage degrades logins to the env store at once
+#: instead of stalling every sign-in on a dead pool.
+_db_fail_until = 0.0
+
+
+def _invalidate_grader_cache() -> None:
+    global _db_fail_until
+    _db_fail_until = 0.0
+
+
+def _db_records() -> dict[str, dict]:
+    """The film_graders rows as {username: {hash, disabled}}.
+
+    Empty when no database is configured, the table does not exist
+    yet, or the lookup fails — env-configured graders are unaffected
+    either way (fail closed toward the env store, never toward open).
+    """
+    global _db_fail_until
+    if time.monotonic() < _db_fail_until:
+        return {}
+    if not (os.environ.get("DATABASE_URL") or "").strip():
+        return {}
+    try:
+        with get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT username, password_hash, disabled "
+                    "FROM film_graders "
+                    "ORDER BY created_at ASC, username ASC")
+                rows = cur.fetchall()
+    except Exception:
+        log.warning("scouting_auth: film_graders lookup failed; "
+                    "env-configured graders only")
+        _db_fail_until = time.monotonic() + 30.0
+        return {}
+    out: dict[str, dict] = {}
+    for r in rows:
+        d = dict(r) if r else {}
+        username = str(d.get("username") or "").strip()
+        if username:
+            out[username] = {"hash": d.get("password_hash"),
+                             "disabled": bool(d.get("disabled"))}
+    return out
+
+
+def _effective_grader(username: str) -> dict[str, str] | None:
+    """The live grader record for a username across both stores.
+
+    A disabled film_graders row revokes the username outright; a row
+    carrying a hash shadows the env hash; otherwise the env entry
+    stands. The owner username is never a grader.
+    """
+    if not username or username == owner_username():
+        return None
+    db = _db_records()
+    row = db.get(username)
+    if row is not None:
+        if row["disabled"]:
+            return None
+        if row["hash"]:
+            return {"hash": row["hash"], "role": ROLE_GRADER}
+    record = configured_users().get(username)
+    if not record or record["role"] == ROLE_OWNER:
+        return None
+    return record
+
+
+def grader_exists(username: str) -> bool:
+    return _effective_grader((username or "").strip()) is not None
+
+
+def list_managed_graders() -> list[dict]:
+    """Every grader for the owner's management card: username, where
+    the credential lives (``portal`` = film_graders row, ``config`` =
+    FILM_ROOM_USERS entry), and whether it is disabled. Hashes are
+    never included."""
+    db = _db_records()
+    out: list[dict] = []
+    seen: set[str] = set()
+    for username, record in configured_users().items():
+        if record["role"] == ROLE_OWNER or username == owner_username():
+            continue
+        row = db.get(username)
+        out.append({"username": username,
+                    "source": "portal" if row and row["hash"] else "config",
+                    "disabled": bool(row and row["disabled"])})
+        seen.add(username)
+    for username, row in db.items():
+        if username in seen or username == owner_username():
+            continue
+        if row["disabled"] and not row["hash"]:
+            continue  # tombstone for a username no longer configured
+        out.append({"username": username, "source": "portal",
+                    "disabled": bool(row["disabled"])})
+    return out
+
+
+def add_grader(username: str, password: str) -> str:
+    """Create (or re-enable with a fresh password) a portal grader.
+
+    Stores only the Werkzeug hash — the same hashing
+    scripts/film_room_user.py uses for FILM_ROOM_USERS entries.
+    Raises ValueError on an unusable username or password.
+    """
+    username = (username or "").strip()
+    if not username or ":" in username or ";" in username \
+            or len(username) > 64:
+        raise ValueError("username may not be empty or contain ':' or ';'")
+    if username == owner_username():
+        raise ValueError("that username is the owner")
+    if not password:
+        raise ValueError("password may not be empty")
+    pw_hash = generate_password_hash(password)
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO film_graders (username, password_hash, disabled) "
+                "VALUES (%s, %s, FALSE) "
+                "ON CONFLICT (username) DO UPDATE "
+                "SET password_hash = EXCLUDED.password_hash, "
+                "disabled = FALSE, updated_at = now()",
+                (username, pw_hash))
+    _invalidate_grader_cache()
+    return username
+
+
+def remove_grader(username: str) -> bool:
+    """Remove a grader so their password stops working at once.
+
+    A portal grader's row is deleted. An env-configured grader cannot
+    be deleted from inside the app, so a disabled tombstone row is
+    written instead and _effective_grader honors it over the env
+    entry. Returns False when the username is not a grader at all.
+    """
+    username = (username or "").strip()
+    if not username or username == owner_username():
+        raise ValueError("that username is the owner")
+    db = _db_records()
+    row = db.get(username)
+    env = configured_users().get(username)
+    env_grader = bool(env) and env["role"] != ROLE_OWNER
+    if row is None and not env_grader:
+        return False
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            if env_grader:
+                cur.execute(
+                    "INSERT INTO film_graders "
+                    "(username, password_hash, disabled) "
+                    "VALUES (%s, NULL, TRUE) "
+                    "ON CONFLICT (username) DO UPDATE "
+                    "SET password_hash = NULL, disabled = TRUE, "
+                    "updated_at = now()",
+                    (username,))
+            else:
+                cur.execute(
+                    "DELETE FROM film_graders WHERE username = %s",
+                    (username,))
+    _invalidate_grader_cache()
+    return True
+
+
+def owner_username() -> str:
+    """The owner's scouting username.
+
+    An ``owner`` entry in FILM_ROOM_USERS pins the username; without
+    one it defaults to DEFAULT_OWNER_USERNAME. Either way the owner's
+    credential is ADMIN_PASSWORD, never the entry's stored hash.
+    """
+    for username, record in configured_users().items():
+        if record["role"] == ROLE_OWNER:
+            return username
+    return DEFAULT_OWNER_USERNAME
+
+
+def auth_configured() -> bool:
+    """Whether anyone can sign in: an admin password (the owner) or at
+    least one configured grader in either store."""
+    return bool(_configured_password()) or bool(configured_users()) \
+        or bool(_db_records())
+
+
+def all_graders() -> list[str]:
+    """Every live grader identity, owner first: the owner plus the
+    grader usernames from FILM_ROOM_USERS and the film_graders table,
+    minus any the owner has disabled."""
+    names = [owner_username()]
+    for username in configured_users():
+        if username not in names \
+                and _effective_grader(username) is not None:
+            names.append(username)
+    for username, row in _db_records().items():
+        if username not in names and not row["disabled"] and row["hash"]:
+            names.append(username)
+    return names
+
+
 def verify_user(username: str, password: str) -> dict[str, str] | None:
-    """Return the user record on a good username+password, else None."""
+    """Return the user record on a good username+password, else None.
+
+    The owner authenticates ONLY against ADMIN_PASSWORD (via
+    admin_auth.verify_admin_password); a hash stored on an owner
+    entry in FILM_ROOM_USERS is never accepted. Graders authenticate
+    against their effective hash (film_graders row shadowing the
+    FILM_ROOM_USERS entry), and only ever as graders.
+    """
     if not username or not password:
         return None
-    record = configured_users().get(username.strip())
+    username = username.strip()
+    if username == owner_username():
+        if verify_admin_password(password):
+            return {"username": username, "role": ROLE_OWNER}
+        return None
+    record = _effective_grader(username)
     if not record:
         return None
     try:
         if check_password_hash(record["hash"], password):
-            return {"username": username.strip(), "role": record["role"]}
+            return {"username": username, "role": ROLE_GRADER}
     except Exception:
         log.warning("scouting_auth: unusable password hash for %s", username)
     return None
@@ -93,15 +341,19 @@ def clear_scouting_session() -> None:
 def current_user() -> str | None:
     """The signed-in scouting username for this request, or None.
 
-    The session is only honored while the username is still present in
-    the server-side config, so removing a user from FILM_ROOM_USERS
-    revokes their access on the next request.
+    A grader's session is only honored while their username is still
+    a live grader in either store, so removing a grader (portal
+    Remove, or dropping their FILM_ROOM_USERS entry) revokes their
+    access on the next request. The owner's session is honored
+    against the owner identity itself — his credential is
+    ADMIN_PASSWORD, not a config entry.
     """
     username = session.get(SCOUTING_USER_KEY)
     if not username:
         return None
-    record = configured_users().get(username)
-    if not record:
+    if username == owner_username():
+        return username
+    if _effective_grader(username) is None:
         return None
     return username
 
@@ -110,7 +362,9 @@ def current_role() -> str | None:
     username = current_user()
     if not username:
         return None
-    return configured_users()[username]["role"]
+    if username == owner_username():
+        return ROLE_OWNER
+    return ROLE_GRADER
 
 
 def is_owner() -> bool:
@@ -123,11 +377,31 @@ def scouting_required(fn):
     def _wrapper(*args, **kwargs):
         if current_user():
             return fn(*args, **kwargs)
-        if not configured_users():
-            log.warning("scouting_required: FILM_ROOM_USERS not configured; "
-                        "denying %s", request.path)
+        if not auth_configured():
+            log.warning("scouting_required: no admin password or "
+                        "FILM_ROOM_USERS configured; denying %s", request.path)
             return jsonify({"error": "Film Room is not configured"}), 503
         return jsonify({"error": "Scouting sign-in required"}), 403
+
+    return _wrapper
+
+
+def owner_required(fn):
+    """Restrict an API route to the owner alone (403 JSON).
+
+    Grader management is the owner's alone: a grader session is
+    denied even though it is a valid scouting session, and an
+    anonymous request is denied the same way.
+    """
+    @wraps(fn)
+    def _wrapper(*args, **kwargs):
+        if is_owner():
+            return fn(*args, **kwargs)
+        if not auth_configured():
+            log.warning("owner_required: no admin password or "
+                        "FILM_ROOM_USERS configured; denying %s", request.path)
+            return jsonify({"error": "Film Room is not configured"}), 503
+        return jsonify({"error": "Owner sign-in required"}), 403
 
     return _wrapper
 

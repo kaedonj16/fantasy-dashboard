@@ -1,10 +1,15 @@
 """Film Room routes — Prospect Scouting in the admin portal.
 
-Access is the per-user scouting login (dashboard_services.scouting_auth):
-exactly two named users, password only, configured server-side via
-FILM_ROOM_USERS. The owner sees both portal avenues; a grader sees
-Prospect Scouting only. This gate is separate from the shared
-ADMIN_PASSWORD gate, which keeps covering /admin/analytics as before.
+Access is the per-user scouting login (dashboard_services.scouting_auth).
+The owner (Kaedon) signs in with the site ADMIN_PASSWORD — the same
+password as /admin/analytics — and a successful sign-in at either
+login page marks both his admin session and his scouting identity, so
+he sees both portal avenues. The second grader is added by the owner
+in the portal (persisted in the film_graders table) or configured
+server-side via FILM_ROOM_USERS; their password works only for
+scouting, and their session never carries the admin mark, so the
+Analytics avenue does not exist for them. Grader management is the
+owner's alone: its API denies grader sessions fail-closed.
 
 Every API is scoped to the signed-in grader: their own chartings,
 games and plays only. The other grader appears solely as a bare status
@@ -22,7 +27,8 @@ from flask import Blueprint, Response, jsonify, redirect, request
 
 from dashboard_services import film_room as fr
 from dashboard_services import scouting_auth as sa
-from dashboard_services.admin_auth import is_admin
+from dashboard_services.admin_auth import (
+    clear_admin_session, is_admin, mark_admin_session)
 from extensions import limiter
 
 logger = logging.getLogger(__name__)
@@ -36,7 +42,7 @@ def render_page(*args, **kwargs):
 
 
 def _all_graders() -> list[str]:
-    return list(sa.configured_users().keys())
+    return sa.all_graders()
 
 
 def _can_analytics() -> bool:
@@ -62,7 +68,7 @@ button{width:100%;font:inherit;font-size:14px;font-weight:700;color:#fff;backgro
 
 def _login_page(error: str = "") -> str:
     err = f'<p class="err">{html.escape(error)}</p>' if error else ""
-    configured = bool(sa.configured_users())
+    configured = sa.auth_configured()
     note = "" if configured else (
         '<p class="err">Film Room is not configured.</p>')
     return f"""<!DOCTYPE html>
@@ -108,6 +114,16 @@ def scouting_login_submit():
     record = sa.verify_user(username, password)
     if record:
         sa.mark_scouting_session(record["username"], record["role"])
+        if record["role"] == sa.ROLE_OWNER:
+            # One password for the owner, everywhere in the portal:
+            # his scouting sign-in also marks the admin session, so
+            # the Analytics avenue opens with the same session.
+            mark_admin_session()
+        else:
+            # A grader's session is scouting-only: drop any admin mark
+            # this browser session happened to carry, so Analytics
+            # denies it as if the avenue did not exist.
+            clear_admin_session()
         return redirect("/admin/scouting")
     # Generic message on purpose: never distinguish unknown user,
     # wrong password, or unconfigured state.
@@ -117,7 +133,10 @@ def scouting_login_submit():
 
 @film_room_bp.route("/admin/scouting/logout")
 def scouting_logout():
+    # The portal's sign-out clears both marks: the owner's scouting
+    # sign-in set the admin mark too, so leaving drops both.
     sa.clear_scouting_session()
+    clear_admin_session()
     return redirect("/admin/scouting/login")
 
 
@@ -132,7 +151,7 @@ def page_scouting():
         active="scouting", viewer_name=sa.current_user() or "",
         can_analytics=_can_analytics(),
         logout_href="/admin/scouting/logout")
-    body = header + build_film_room_body()
+    body = header + build_film_room_body(is_owner=sa.is_owner())
     try:
         return render_page("Prospect Scouting", None, "film-room", body,
                            noindex=True)
@@ -147,6 +166,42 @@ def page_scouting():
 @film_room_bp.route("/film-room")
 def page_film_room_legacy():
     return redirect("/admin/scouting")
+
+
+# ── Grader management (owner only) ───────────────────────────────────────────
+
+@film_room_bp.route("/api/film-room/graders")
+@sa.owner_required
+def api_film_graders_list():
+    return jsonify({"graders": sa.list_managed_graders(),
+                    "owner": sa.owner_username()})
+
+
+@film_room_bp.route("/api/film-room/graders", methods=["POST"])
+@sa.owner_required
+def api_film_graders_add():
+    data = request.get_json(silent=True) or {}
+    username = str(data.get("username") or "").strip()
+    if sa.grader_exists(username):
+        return jsonify({"error": "Grader already exists"}), 409
+    try:
+        sa.add_grader(username, str(data.get("password") or ""))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify({"grader": {"username": username, "source": "portal",
+                               "disabled": False}}), 201
+
+
+@film_room_bp.route("/api/film-room/graders/<username>", methods=["DELETE"])
+@sa.owner_required
+def api_film_graders_remove(username):
+    try:
+        removed = sa.remove_grader(username)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    if not removed:
+        return jsonify({"error": "Grader not found"}), 404
+    return jsonify({"ok": True})
 
 
 # ── API (all scoped to the signed-in grader) ─────────────────────────────────

@@ -92,6 +92,25 @@ def test_login_wrong_password_denied(app):
     assert resp.headers["Location"].endswith("/admin/login")
 
 
+def test_admin_login_also_signs_into_scouting(app, monkeypatch):
+    # One password for the owner, everywhere in the portal: the admin
+    # sign-in also establishes his Prospect Scouting identity.
+    from dashboard_services import scouting_auth
+
+    monkeypatch.setenv("FILM_ROOM_USERS", "")
+    client = app.test_client()
+    resp = client.post("/admin/login", data={"password": "secret123"})
+    assert resp.status_code == 302
+    with client.session_transaction() as sess:
+        assert sess.get(scouting_auth.SCOUTING_USER_KEY) == "kaedon"
+        assert sess.get(scouting_auth.SCOUTING_ROLE_KEY) == "owner"
+    # A wrong password establishes neither identity.
+    client2 = app.test_client()
+    client2.post("/admin/login", data={"password": "wrong"})
+    with client2.session_transaction() as sess:
+        assert scouting_auth.SCOUTING_USER_KEY not in sess
+
+
 def test_login_missing_password_denied(app):
     client = app.test_client()
     resp = client.post("/admin/login", data={})
