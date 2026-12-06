@@ -2305,6 +2305,14 @@
     rkPipelinePaused = !!data.paused;
     rkIsArchiveView = !!data.archive;
     rkShowYearMeta = rkIsArchiveView;
+    // Subtitle slot: context only -- the class on show. The percentile
+    // pool prose that used to render here still lives in the payload
+    // (rkPercentilePool) for the modal; it is not page-header copy.
+    var poolEl = document.getElementById('rkClassLine');
+    if (poolEl) {
+      poolEl.textContent = rkViewSel === 'all' ? 'All draft classes' :
+        (rkViewSel || rkDraftYear) + ' class';
+    }
     // Past-class honesty line: archive boards are graded with the
     // current model, not the board as it stood on draft day.
     var noteEl = document.getElementById('rkArchiveNote');

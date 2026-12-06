@@ -282,7 +282,10 @@ def test_risers_fallers_body_redraft():
         dict(_MOVERS), as_of_date="October 29, 2026", days=30,
         scoring_format="redraft")
     assert "Redraft Fantasy Football Top Movers" in body
-    assert "Biggest redraft trade value movers" in body
+    # Unified page-head: the descriptive subtitle is removed; the
+    # Updated context line remains.
+    assert "Biggest redraft trade value movers" not in body
+    assert "rf-updated" in body
     # Timeframe links preserve days + format; the format toggle preserves
     # the active days in both directions.
     assert 'href="/top-movers?days=7&format=redraft"' in body
@@ -306,7 +309,8 @@ def test_risers_fallers_body_dynasty_unchanged():
     body = build_risers_fallers_body(
         dict(_MOVERS), as_of_date="October 29, 2026", days=30)
     assert "Dynasty Fantasy Football Top Movers" in body
-    assert "Biggest dynasty trade value movers" in body
+    assert "Biggest dynasty trade value movers" not in body
+    assert "rf-updated" in body
     assert 'href="/top-movers?days=7"' in body
     assert 'href="/top-movers?days=30&format=redraft"' in body
     assert "Why Do Dynasty Values Change?" in body

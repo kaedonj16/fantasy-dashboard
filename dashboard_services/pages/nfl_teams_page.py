@@ -53,7 +53,7 @@ def build_nfl_teams_body(
 .nt-card{{margin-bottom:16px}}
 .nt-cbody{{padding:0 16px 16px}}
 .nt-chead{{padding:14px 16px 10px}}
-.nt-chead h1,.nt-chead h2{{font-size:18px;margin:0}}
+.nt-chead h2{{font-size:18px;margin:0}}
 .nt-sub{{color:var(--text-muted);margin:4px 0 0;font-size:13px}}
 .nt-controls{{display:flex;gap:8px;align-items:center;flex-wrap:wrap}}
 .nt-hbtn{{flex-shrink:0;display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--text-muted);font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap;font-family:inherit}}
@@ -235,7 +235,7 @@ table.nt-depth>thead>tr>th:first-child{{z-index:2}}
 </style>
 <div class="card nt-card">
   <div class="card-header nt-chead">
-    <div><h1>NFL Team Rankings</h1><p class="nt-sub" id="ntSeasonSub">Loading team data.</p></div>
+    <div><h1 class="page-head-title">NFL Team Rankings</h1><p class="nt-sub page-head-sub" id="ntSeasonSub">Loading team data.</p></div>
     <div class="nt-controls">
       <button type="button" class="nt-hbtn" id="ntHowBtn" aria-expanded="false" aria-controls="ntTableNote">How ranks work</button>
       <button type="button" class="nt-hbtn" id="ntCsvBtn">CSV</button>
@@ -514,7 +514,7 @@ function renderTable(){{
   }}
   if(DATA.data_mode==="projection"){{note="Projection mode: per-game values are projected season totals divided by 17. Scoring is hidden because NFL points cannot be honestly projected from offense stats alone. "+note;}}
   $("#ntTableNote").textContent=note;
-  $("#ntSeasonSub").textContent="Team-level research, not fantasy roster rankings. "+(DATA.season_label||"");
+  $("#ntSeasonSub").textContent=(DATA.season_label||"");
 }}
 
 function envRows(t){{
@@ -1246,7 +1246,7 @@ function showDefenseLoading(){{
   var tbl=$("#ntTbl");
   if(tbl)tbl.innerHTML="";
   $("#ntTableNote").textContent="";
-  $("#ntSeasonSub").textContent="Team-level research, not fantasy roster rankings. "+(DATA.season_label||"");
+  $("#ntSeasonSub").textContent=(DATA.season_label||"");
   $("#ntProfile").innerHTML='<div class="nt-pcard"><div class="nt-load">Loading defensive matchup data.</div></div>';
 }}
 function scrollTop(){{try{{window.scrollTo(0,0);}}catch(e){{}}}}

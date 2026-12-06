@@ -1778,12 +1778,10 @@ input[type="search"] {
 
 .compare-page-title {
     margin: 0;
-    font-size: clamp(28px, 4vw, 36px);
+    font-size: 22px;
     font-weight: 800;
     letter-spacing: -0.03em;
 }
-
-.compare-page-sub { margin: 8px 0 0; color: var(--text-muted); font-size: var(--fs-body); }
 
 .compare-pickers {
     display: grid;

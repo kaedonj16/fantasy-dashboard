@@ -4732,8 +4732,7 @@ def _bo_page_meta(league_season: int):
                 _bo_ts = (_bcur2.fetchone() or {}).get("m")
                 if _bo_ts:
                     _bo_last_updated = (
-                        f'<div style="font-size: 13px; color: var(--text-muted); '
-                        f'margin-top: 4px;">Last Updated: '
+                        f'<div class="page-head-sub">Last updated '
                         f'{_bo_ts.strftime("%b %d, %Y")}</div>'
                     )
     except Exception:
@@ -22889,11 +22888,10 @@ def page_players(platform: str = None, season: int = None, league_id: str = None
         _h1 = ""
         if _canonical == "/dynasty-trade-value-chart":
             _h1 = """
-      <h1 style="font-size:22px;font-weight:800;margin:0 0 8px;color:var(--text);">Dynasty Trade Value Chart</h1>
+      <h1 class="page-head-title" style="margin:0 0 8px;">Dynasty Trade Value Chart</h1>
 """
         _intro = f"""
     <div class="static-section" style="max-width:860px;margin:0 auto 10px;">
-      {_h1}
       <p style="color:var(--text-muted);font-size:15px;line-height:1.7;margin:0;">
         These are <strong>dynasty fantasy football trade values</strong> for every relevant
         player, refreshed daily from real league-to-league market data and our value model.
@@ -22907,7 +22905,13 @@ def page_players(platform: str = None, season: int = None, league_id: str = None
       </p>
     </div>
     """
-        body_html = _intro + body_html + (_extra_editorial or "") + _rankings_methodology_faq()
+        if _canonical == "/dynasty-trade-value-chart":
+            # The guest chart's H1 above is the page title; the shell's own
+            # title becomes a plain label so the page has exactly one H1.
+            body_html = body_html.replace(
+                '<h1 class="page-head-title">Player Rankings</h1>',
+                '<div class="page-head-title" aria-hidden="true">Player Rankings</div>', 1)
+        body_html = _h1 + body_html + _intro + (_extra_editorial or "") + _rankings_methodology_faq()
 
     # Auto-apply the league's TE premium (from its scoring settings) to the
     # rankings, so TE-premium leagues see boosted TE values without toggling.
@@ -23057,10 +23061,7 @@ def page_breakouts(platform: str, season: int, league_id: str):
     body_html = f"""
     <div class="card central">
       <div class="card-header">
-        <h2>Breakout Engine</h2>
-        <div style="font-size: 15px; color: var(--text-muted); margin-top: 4px;">
-          Players positioned for breakouts based on opportunity, efficiency, and roster changes
-        </div>
+        <h1 class="page-head-title">Breakout Engine</h1>
         {_bo_last_updated}
       </div>
       <div class="card-body">
@@ -25555,7 +25556,17 @@ def page_awards(platform: str, season: int, league_id: str):
       <a class="members-toggle-btn {'active' if members == 'all' else ''}" href="{_awards_base}?members=all">All-time</a>
     </div>"""
 
-        return members_toggle_html + _build_awards_html(
+        _awards_sub = (
+            f'<p class="page-head-sub">{html.escape(_league_name)}</p>'
+            if _league_name else ""
+        )
+        _awards_head = (
+            '<div class="page-head"><div>'
+            '<h1 class="page-head-title">Awards</h1>'
+            f'{_awards_sub}</div>'
+            f'<div class="page-head-actions">{members_toggle_html}</div></div>'
+        )
+        return _awards_head + _build_awards_html(
             career_owners, championships, season_records, user_id_to_name,
             platform=platform, season=season, league_id=league_id, league_name=_league_name,
         )
@@ -47705,7 +47716,7 @@ def build_portfolio_body(
         "box-shadow:0 1px 3px rgba(18,45,75,.07);padding:16px 18px;}"
         ":root[data-theme='dark'] .pf-summary-card{box-shadow:0 2px 10px rgba(0,0,0,.35);}"
         ".pf-summary{display:flex;flex-direction:column;gap:14px;}"
-        ".pf-summary-title{font-size:24px;font-weight:800;letter-spacing:-.015em;color:var(--text);line-height:1.1;}"
+        ".pf-summary-title{font-size:22px;font-weight:800;letter-spacing:-.015em;color:var(--text);line-height:1.1;}"
         ".pf-summary-sub{font-size:13px;color:var(--text-muted);margin-top:4px;}"
         ".pf-reset-user{color:var(--text-muted);font-size:13px;font-weight:700;"
         "text-decoration:underline;text-underline-offset:2px;}"
@@ -47951,7 +47962,7 @@ def build_portfolio_body(
         f"<div class='pf-summary'>"
         f"<div style='display:flex;align-items:flex-start;justify-content:space-between;gap:10px;'>"
         f"<div>"
-        f"<div class='pf-summary-title'>My Leagues</div>"
+        f"<h1 class='pf-summary-title page-head-title'>My Leagues</h1>"
         f"<div class='pf-summary-sub'>Signed in as <strong>{_who}</strong>"
         f" · <a class='pf-reset-user' href='/reset-user'>Not me?</a></div>"
         f"</div>"

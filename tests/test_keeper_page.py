@@ -443,7 +443,8 @@ def test_body_renders_undrafted_dropdown_and_one_per_round_toggle(monkeypatch):
     # Rival keepers compress Market ADP; seed carries their raw ADPs (may be empty
     # when stubs have no other-team projection, but the key must be present).
     assert '"rivalKeptAdps"' in html.replace(" ", "")
-    assert "Auction/FAAB keeper costs are not auto-detected" in html
+    # Header sub is context only now (unified page-head): the format.
+    assert '<p class="page-head-sub">Snake / keeper league</p>' in html
 
 
 # ── Auction / FAAB keeper costs (R02.2) ───────────────────────────────────────

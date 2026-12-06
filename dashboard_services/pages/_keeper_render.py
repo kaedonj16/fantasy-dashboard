@@ -113,12 +113,10 @@ def render_keeper_html(seed: dict) -> str:
             )
     else:
         auction_banner = ""
-    _subtitle = (
-        "Who’s worth keeping? Surplus = where a player drafts today minus what he costs to keep. "
-        + ("Auction $ paid imports when the provider exposes it -- otherwise edit the $ field."
-           if is_auction else
-           "Auction/FAAB keeper costs are not auto-detected -- set the drafted round by hand.")
-    )
+    # Header sub is context only: the league format. The surplus formula
+    # and the auction-cost notes live in the banners/config copy below,
+    # not under the title.
+    _subtitle = "Auction league" if is_auction else "Snake / keeper league"
     auto_badge = (
         '<span class="kpr-auto"><i class="fa-solid fa-circle-check" aria-hidden="true"></i> '
         'Draft rounds auto-detected</span>'
@@ -337,10 +335,8 @@ def render_keeper_html(seed: dict) -> str:
 <div class="card central kpr-wrap">
   <div class="card-header" style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:8px;">
     <div class="kpr-head-text">
-      <h2>Keeper Assistant</h2>
-      <div style="font-size:15px;color:var(--text-muted);margin-top:4px;">
-        {_subtitle}
-      </div>
+      <h1 class="page-head-title">Keeper Assistant</h1>
+      <p class="page-head-sub">{_subtitle}</p>
     </div>
     <div class="kpr-head-actions">
       <div class="kpr-views" role="tablist" aria-label="View">

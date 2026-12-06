@@ -229,7 +229,7 @@ def test_lazy_trade_count_fills_tooltip_and_data_spans():
 
 def test_ti_subtitle_leads_with_dynasty_count_span():
     assert (
-        "Actionable insights from <span data-ti-dynasty-count>…</span> real dynasty trades."
+        "From <span data-ti-dynasty-count>…</span> real dynasty trades."
         in TI_PAGE_SRC
     )
     assert "thousands of real dynasty trades" not in TI_PAGE_SRC

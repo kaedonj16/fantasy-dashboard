@@ -54,7 +54,7 @@ def test_nfl_teams_has_h1_and_absolute_canonical(offline_client, www_domain):
     resp = offline_client.get("/nfl-teams")
     assert resp.status_code == 200
     body = resp.get_data(as_text=True)
-    assert "<h1>NFL Team Rankings</h1>" in body
+    assert '<h1 class="page-head-title">NFL Team Rankings</h1>' in body
     assert '<link rel="canonical" href="https://www.brfantasyfootball.com/nfl-teams">' in body
 
 

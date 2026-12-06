@@ -85,7 +85,7 @@ def test_script_intercepts_clicks_and_swaps_in_place():
     # The board comes from the same URL's normal server render.
     assert "fetch(url, { credentials: \"same-origin\" })" in seg
     assert "new DOMParser().parseFromString(html, \"text/html\")" in seg
-    for sel in ('".rf-title"', '".rf-subtitle"', '".rf-grid"', '"#rfWhy"'):
+    for sel in ('".rf-title"', '".rf-grid"', '"#rfWhy"'):
         assert sel in seg, f"swap must replace {sel}"
     assert "data-rf-group" in seg
     # URL stays shareable and Back steps through viewed filters.

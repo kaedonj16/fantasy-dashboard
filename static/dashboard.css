@@ -6553,6 +6553,16 @@ strong + .player-badge,
     margin: 0;
 }
 .page-title::after { content: none; display: none; }
+.page-head-title {
+    font-size: var(--text-lg);
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    line-height: 1.15;
+    text-align: left;
+    color: var(--text);
+    margin: 0;
+}
+.page-head-title::after { content: none; display: none; }
 .page-head {
     display: flex;
     align-items: flex-start;
@@ -6560,8 +6570,12 @@ strong + .player-badge,
     gap: 12px;
     margin-bottom: 14px;
 }
-.page-head-sub { font-size: 13px; color: var(--text-muted); margin: 3px 0 0; }
+.page-head-sub { font-size: 13px; font-weight: 500; color: var(--text-subtle); margin: var(--space-1) 0 0; line-height: 1.45; }
 .page-head-actions { display: flex; gap: 8px; flex-shrink: 0; align-items: center; }
+@media (max-width: 768px) {
+    .page-head-title { font-size: 20px; }
+    .page-head { flex-wrap: wrap; margin-bottom: var(--space-3); }
+}
 
 /* Page shells: the three sanctioned content widths. Data pages (wide
    tables/graphs) use .shell-data, league/app pages .shell-app, reading
@@ -7656,7 +7670,7 @@ strong + .player-badge,
 
 .otc-page-title {
     margin: 0;
-    font-size: var(--text-xl);
+    font-size: var(--text-lg);
     line-height: 1.15;
 }
 
@@ -18851,11 +18865,15 @@ html[data-theme="dark"] .link-pill img {
 }
 
 .static-hero-title {
-    font-size: 28px;
-    font-weight: 700;
+    font-size: var(--text-lg);
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    line-height: 1.15;
+    text-align: left;
     color: var(--text);
     margin-bottom: 6px;
 }
+.static-hero-title::after { content: none; display: none; }
 
 .static-page {
     max-width: 960px;
@@ -33692,7 +33710,7 @@ table.mid-table {
 
 .wl-page-title {
     margin: 0;
-    font-size: 28px;
+    font-size: var(--text-lg);
     font-weight: 800;
     letter-spacing: -0.02em;
     color: var(--text);
@@ -34272,7 +34290,7 @@ table.mid-table {
 
 .compare-page-title {
     margin: 0;
-    font-size: clamp(24px, 3vw, 28px);
+    font-size: 22px;
     font-weight: 800;
     letter-spacing: -0.03em;
     color: var(--text);
@@ -40635,11 +40653,13 @@ button:disabled {
 .dvt-title, .rf-title, .rnk-title {
     letter-spacing: -0.03em;
     line-height: 1.12;
+    text-align: left;
 }
+.dvt-title::after, .rf-title::after, .rnk-title::after { content: none; display: none; }
 
-.dvt-title { font-size: clamp(24px, 4.2vw, 34px); }
-.rf-title { font-size: clamp(24px, 3vw, 28px); }
-.rnk-title { font-size: clamp(24px, 4.2vw, 34px); }
+.dvt-title { font-size: 22px; }
+.rf-title { font-size: 22px; }
+.rnk-title { font-size: 22px; }
 
 /* ── Dynasty Trade Value Chart ───────────────────────────────────────────── */
 .dvt-page {
@@ -40655,7 +40675,7 @@ button:disabled {
 }
 
 .dvt-title {
-    font-size: clamp(24px, 4.2vw, 34px);
+    font-size: 22px;
     font-weight: 800;
     color: var(--text);
     margin: 0 0 8px;
@@ -40664,8 +40684,9 @@ button:disabled {
 }
 
 .dvt-subtitle {
-    font-size: 15px;
-    color: var(--text-muted);
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-subtle);
     margin: 0;
     line-height: 1.5;
 }
@@ -40915,7 +40936,7 @@ button:disabled {
 }
 
 .rf-title {
-    font-size: clamp(24px, 3vw, 28px);
+    font-size: 22px;
     font-weight: 800;
     color: var(--text);
     margin: 0 0 8px;
@@ -40925,7 +40946,8 @@ button:disabled {
 
 .rf-updated {
     font-size: 13px;
-    color: var(--text-muted);
+    font-weight: 500;
+    color: var(--text-subtle);
     margin: 0 0 8px;
     display: inline-flex;
     align-items: center;
@@ -40942,7 +40964,8 @@ button:disabled {
 
 .rf-subtitle {
     font-size: 13px;
-    color: var(--text-muted);
+    font-weight: 500;
+    color: var(--text-subtle);
     margin: 0;
     line-height: 1.45;
 }
@@ -41139,7 +41162,7 @@ button:disabled {
 }
 
 .rnk-title {
-    font-size: clamp(24px, 3vw, 28px);
+    font-size: 22px;
     font-weight: 800;
     color: var(--text);
     margin: 0 0 8px;
@@ -41149,7 +41172,8 @@ button:disabled {
 
 .rnk-subtitle {
     font-size: 13px;
-    color: var(--text-muted);
+    font-weight: 500;
+    color: var(--text-subtle);
     margin: 0;
     line-height: 1.45;
 }

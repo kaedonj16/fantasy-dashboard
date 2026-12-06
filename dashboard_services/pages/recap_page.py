@@ -563,7 +563,7 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
 
     if df_weekly is None:
         history_link = f'<a class="recap-history-link" href="{history_url}">History</a>' if history_url else ""
-        return (f'<main class="weekly-recap"><div class="recap-page-header"><h2>Weekly Recap</h2>'
+        return (f'<main class="weekly-recap"><div class="recap-page-header"><h1 class="page-head-title">Weekly Recap</h1>'
                 f'{history_link}</div><div class="card recap-data-unavailable" role="status">'
                 'Weekly results could not be loaded. Try again shortly; sample results are not shown '
                 'when league data is unavailable.</div></main>')
@@ -664,7 +664,7 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
 
     # ── Highlights ─────────────────────────────────────────────────────────
     if scored_week_df.empty:
-        return (f'<main class="weekly-recap"><h2>Week {selected_week} Recap</h2>'
+        return (f'<main class="weekly-recap"><h1 class="page-head-title">Week {selected_week} Recap</h1>'
                 '<div class="card recap-data-unavailable" role="status">Final scores are unavailable for this week.</div></main>')
     high_row = scored_week_df.loc[scored_week_df["points"].idxmax()]
     low_row = scored_week_df.loc[scored_week_df["points"].idxmin()]
@@ -797,7 +797,7 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
     week_selector = f"""
 <div style="display:flex;align-items:center;gap:10px;margin-bottom:20px;flex-wrap:wrap;">
   <div style="flex:1;min-width:160px;">
-    <h2 style="margin:0;font-size:22px;">Week {selected_week} Recap</h2>
+    <h1 class="page-head-title">Week {selected_week} Recap</h1>
   </div>
   <select onchange="window.location.search='?week='+this.value"
           style="padding:5px 10px;border-radius:6px;border:1px solid var(--border);

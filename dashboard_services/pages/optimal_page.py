@@ -126,7 +126,7 @@ def _build_optimal_history(ctx):
            f'{tab("Season", "period", "season", period == "season")}</div>'
            + (f'<label class="sr-only" for="optWeek">Completed week</label><select id="optWeek" class="opt-week-select" '
               f'data-base-url="{base}&view={view}&period=weekly">{options}</select>' if period == "weekly" else "")
-           + '</nav><p class="opt-method">Optimal lineup uses final results and your league’s roster rules.</p>')
+           + '</nav><details class="opt-method-details"><summary>How this works</summary><p class="opt-method">Optimal lineup uses final results and your league’s roster rules.</p></details>')
 
     weeks_to_fetch = [selected] if period == "weekly" else completed
     matchup_cache = ctx.setdefault("optimal_matchups_by_week", {})

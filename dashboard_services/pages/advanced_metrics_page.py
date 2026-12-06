@@ -1783,7 +1783,7 @@ def build_advanced_metrics_body(
       @media (max-width:600px) {
         /* 1. Command strip: compact title, icon actions, labeled menu rows. */
         .am-cmdbar { margin:0 -4px; padding:2px 4px 0; }
-        .am-cmd-title { font-size:15px; }
+        .am-cmd-title { font-size:20px; }
         .am-more-menu .am-legend-btn { padding:10px 12px; }
         .am-more-menu .am-legend-btn svg { width:16px; height:16px; }
         /* 2. Search input rides a touch larger in the expanded bar box
@@ -1966,10 +1966,11 @@ def build_advanced_metrics_body(
         padding:6px 2px; background:var(--card);
       }
       .am-cmd-title {
-        flex:1 1 auto; min-width:0; margin:0;
-        font-size:18px; font-weight:800; letter-spacing:-.3px; color:var(--text);
+        flex:1 1 auto; min-width:0; margin:0; text-align:left;
+        font-size:22px; font-weight:800; letter-spacing:-0.02em; color:var(--text);
         white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
       }
+      .am-cmd-title::after { content:none; display:none; }
       .am-cmd-actions { display:flex; align-items:center; gap:4px; flex-shrink:0; }
       .am-cmd-btn {
         position:relative; display:inline-flex; align-items:center; justify-content:center;

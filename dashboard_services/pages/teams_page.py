@@ -1050,6 +1050,7 @@ def build_teams_body(ctx: dict) -> str:
     # Legend pinned right, inside the TEAMS view.
     return f"""
     <div class="teams-page" id="teamsPageLayout" data-active-tab="teams">
+      <div class="page-head"><div><h1 class="page-head-title">Teams</h1></div></div>
       <div class="teams-head-row1">
         <nav class="teams-ptabs" role="tablist" aria-label="Teams views">
           <button class="on" data-ptab="teams" role="tab" aria-selected="true">TEAMS</button>

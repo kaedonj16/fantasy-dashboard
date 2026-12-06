@@ -54,7 +54,7 @@ def build_trade_intel_body(
         open_html = (
             '<div class="ti-embed">'
             '<div style="margin-bottom:14px;">'
-            '<div style="font-size:15px;font-weight:700;">Market Intel</div>'
+            '<div class="page-head-title" style="font-size:15px;">Trade Intelligence</div>'
             '<div style="font-size:13px;color:var(--text-muted);margin-top:2px;">'
             f"{_TI_SOURCE_NOTE}</div>"
             "</div>"
@@ -65,10 +65,9 @@ def build_trade_intel_body(
             '<div class="card central" style="max-width:960px;">'
             '<div class="card-header" style="border-bottom:1px solid var(--border);'
             'padding-bottom:16px;margin-bottom:0;">'
-            '<h2 style="margin:0 0 4px;font-size:22px;">Trade Intelligence</h2>'
-            '<div style="font-size:13px;color:var(--text-muted);">'
-            f"Actionable insights from <span data-ti-dynasty-count>…</span> real dynasty trades. {_TI_SOURCE_NOTE}"
-            "</div></div>"
+            '<div><h1 class="page-head-title">Trade Intelligence</h1>'
+            '<p class="page-head-sub">From <span data-ti-dynasty-count>…</span> real dynasty trades.</p></div>'
+            "</div>"
             '<div class="card-body" style="padding-top:20px;">'
         )
         close_html = "</div></div>"

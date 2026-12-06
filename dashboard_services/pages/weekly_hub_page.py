@@ -532,7 +532,7 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
         <div class="card weekly-hub-head-card">
           <div class="card-header-row">
             <div>
-              <h2>Weekly Hub</h2>
+              <h1 class="page-head-title">Weekly Hub</h1>
             </div>
             <div class="week-selector">
               {_rz_btn_html}
@@ -835,7 +835,7 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
 
   // Live badge next to "Weekly Hub" h2
   if (liveActive()) {{
-    var h2 = document.querySelector('.card-header-row h2');
+    var h2 = document.querySelector('.card-header-row h1');
     if (h2 && !h2.querySelector('.weekly-live-badge')) {{
       var badge = document.createElement('span');
       badge.className = 'weekly-live-badge';

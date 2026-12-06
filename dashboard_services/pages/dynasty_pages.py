@@ -178,13 +178,9 @@ def build_dynasty_value_chart_body(value_table: list[dict], as_of_date: str | No
 <div class="dvt-page">
   <div class="dvt-hero">
     <h1 class="dvt-title">Dynasty Fantasy Football Trade Value Chart</h1>
-    <p class="dvt-subtitle">
-      Updated {html.escape(date_str)}: real dynasty trade values for 1QB and Superflex leagues.
-      Use these values in the <a href="/trade">Trade Calculator</a> to evaluate any deal.
-    </p>
+    <p class="dvt-subtitle">Updated {html.escape(date_str)}</p>
     <div class="dvt-stat-pills">
       <span class="dvt-stat-pill"><strong>{player_count}</strong> players</span>
-      <span class="dvt-stat-pill">As of {html.escape(date_str)}</span>
       <span class="dvt-stat-pill">1QB &amp; Superflex</span>
     </div>
   </div>
@@ -489,7 +485,6 @@ _TOP_MOVERS_SWAP_SCRIPT = """
         var newTitle = np.querySelector(".rf-title");
         var curTitle = pg.querySelector(".rf-title");
         if (newTitle && curTitle) curTitle.textContent = newTitle.textContent;
-        copyHtml(".rf-subtitle", np, pg);
         ["days", "format"].forEach(function (g) {
           var s = np.querySelector('[data-rf-group="' + g + '"]');
           var d = pg.querySelector('[data-rf-group="' + g + '"]');
@@ -731,9 +726,6 @@ def build_risers_fallers_body(movers: dict, as_of_date: str | None = None,
   <div class="rf-hero">
     <h1 class="rf-title">{_fmt_word} Fantasy Football Top Movers</h1>
     <p class="rf-updated"><span class="rf-updated-dot"></span>Updated {html.escape(date_str)} · refreshed daily</p>
-    <p class="rf-subtitle">
-      Biggest {_fmt_word_l} trade value movers {_win_word}, {range_note}.
-    </p>
     {toggle_html}
     {fmt_toggle_html}
   </div>
