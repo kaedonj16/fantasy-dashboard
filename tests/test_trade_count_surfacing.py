@@ -8,10 +8,12 @@ metadata in four places, per Kaedon's approved legit mock.
    still refreshes it and the tooltip's #tradeCount after load).
 3. Trade Intelligence: subtitle leads with the live dynasty trade count
    (/api/trade-count?format=dynasty&season=<year>).
-4. Guest landing hero (RETIRED 2026-11-19): the hero's rounded
-   "<count>+ real trades analyzed" line was removed with the reimagine
-   extras. The shared label helper stays (floored to the nearest 10,000)
-   and its flooring is still pinned below.
+4. Guest homepage proof strip (2026-12-05): a single stat directly
+   under the hero card, the same rounded "<count>+" label plus "real
+   trades analyzed", guests only. The strip is dropped entirely when
+   the count is unavailable (the helper returns None), and signed-in
+   users never see it. The shared label helper (floored to the nearest
+   10,000) and its flooring are pinned below.
 
 No count is hardcoded in page copy. The calculator's and the hero's
 numbers are read at render time from the same 1h cache the count endpoint
@@ -26,6 +28,7 @@ from pathlib import Path
 import pytest
 
 pytest.importorskip("flask")
+pytest.importorskip("pandas")
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -39,6 +42,8 @@ TI_PAGE_SRC = (
     ROOT / "dashboard_services" / "pages" / "trade_intel_page.py"
 ).read_text(encoding="utf-8")
 APP_PY = (ROOT / "app.py").read_text(encoding="utf-8")
+DASH_CSS = (ROOT / "static" / "dashboard.css").read_text(encoding="utf-8")
+LITE_CSS = (ROOT / "static" / "landing_lite.css").read_text(encoding="utf-8")
 
 
 # ── /api/trade-count endpoint ────────────────────────────────────────────────
@@ -245,7 +250,86 @@ def test_ti_body_renders_with_count_span():
     assert "/api/trade-count?format=dynasty&season=" in html
 
 
-# ── Hero count label helper (hero placement retired 2026-11-19) ──
+# ── Guest homepage proof strip ───────────────────────────────────────────────
+
+def _proof_strip_block() -> str:
+    start = APP_PY.index('<section class="ld-proof-strip"')
+    return APP_PY[APP_PY.index("{% if hero_trade_count", 0, start):APP_PY.index("{% endif %}", start)]
+
+
+def test_proof_strip_sits_between_hero_and_main_row():
+    hero = APP_PY.index('<section class="home-hero ld-hero">')
+    strip = APP_PY.index('<section class="ld-proof-strip"')
+    main_row = APP_PY.index('<div class="ld-main-row', strip)
+    assert hero < strip < main_row
+
+
+def test_proof_strip_uses_live_label_and_no_other_stat():
+    block = _proof_strip_block()
+    assert "not session.get('account_id')" in block
+    assert "{{ hero_trade_count }}" in block
+    assert "real trades analyzed" in block
+    # One stat only: exactly one interpolated value, nothing hardcoded.
+    assert block.count("{{") == 1
+    assert "1,280" not in block
+    assert "1280539" not in block
+
+
+def test_proof_strip_css_in_both_sheets_without_pill_radius():
+    for css in (DASH_CSS, LITE_CSS):
+        assert ".ld-proof-strip {" in css
+        assert ".ld-proof-value {" in css
+        assert ".ld-proof-label {" in css
+    proof_css = DASH_CSS[DASH_CSS.index(".ld-proof-strip {"):DASH_CSS.index(".ld-proof-label {")]
+    assert "border-radius: 999px" not in proof_css
+    assert "margin-top: 22px" in proof_css
+
+
+def _render_form_body(hero_trade_count, signed_in=False):
+    import app as app_module
+    from flask import render_template_string, session
+
+    with app_module.app.test_request_context("/"):
+        if signed_in:
+            session["account_id"] = 1
+        return render_template_string(
+            app_module.FORM_BODY,
+            username="",
+            viewed_season=2026,
+            current_week=13,
+            error=None,
+            next_url="",
+            recent_updates="",
+            yahoo_enabled=True,
+            espn_otp_enabled=True,
+            landing_demo_json="{}",
+            landing_bg_svg="",
+            hero_trade_count=hero_trade_count,
+        )
+
+
+def test_proof_strip_renders_for_guest_with_live_label():
+    html = _render_form_body("1,280,000+")
+    assert '<section class="ld-proof-strip"' in html
+    assert "1,280,000+" in html
+    assert "real trades analyzed" in html
+    assert html.index("ld-hero-card") < html.index("ld-proof-strip")
+    assert html.index("ld-proof-strip") < html.index("ld-main-row")
+
+
+def test_proof_strip_absent_when_count_unavailable():
+    html = _render_form_body(None)
+    assert "ld-proof-strip" not in html
+    assert "real trades analyzed" not in html
+
+
+def test_proof_strip_absent_for_signed_in_user():
+    html = _render_form_body("1,280,000+", signed_in=True)
+    assert "ld-proof-strip" not in html
+    assert "real trades analyzed" not in html
+
+
+# ── Hero count label helper ──
 
 def test_hero_count_label_floors_to_nearest_10k(monkeypatch):
     import app as app_module
