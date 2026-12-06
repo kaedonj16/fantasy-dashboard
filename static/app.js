@@ -26891,6 +26891,7 @@ var rcfDraftYear = null;
     rcfRcRenderGameLog(r, d);
     rcfRcRenderTargetMap(r, d);
     rcfRcRenderMetrics(r, d);
+    rcfRcRenderProfileLink(r, d);
     if (d && d.archive) rcfRcRenderClassStanding(r, d);
     else if (d && d.position_rank && d.position_class_size) rcfRcAddPositionStanding(r, d);
     // Keep an open compare in sync: whichever side holds this
@@ -26900,6 +26901,30 @@ var rcfDraftYear = null;
       if (s && s.row && s.row.player_id === r.player_id) s.detail = d;
     });
     rcfCmpRender();
+  }
+
+  // Full player profile bridge: the detail payload's
+  // has_player_profile flag is set only when the player is in the
+  // NFL system (drafted, linked, in the player pool), so the row
+  // exists exactly for players whose standard modal can open.
+  function rcfRcRenderProfileLink(r, d) {
+    var host = document.getElementById('rcfRcProfileLink');
+    if (!host) return;
+    var sid = (d && d.has_player_profile && d.sleeper_id)
+      ? String(d.sleeper_id) : '';
+    if (!sid) { host.style.display = 'none'; host.innerHTML = ''; return; }
+    host.innerHTML = '<button type="button" class="rc-profile-link"' +
+      ' data-rcf-profile-link="' + rcfEsc(sid) + '">Full player profile &rsaquo;</button>';
+    host.style.display = '';
+    var btn = host.querySelector('[data-rcf-profile-link]');
+    if (btn) btn.addEventListener('click', function() {
+      var pid = btn.getAttribute('data-rcf-profile-link');
+      var name = (r && r.name) || (d && d.name) || '';
+      rkCloseModal();
+      if (pid && typeof openPlayerModal === 'function') {
+        openPlayerModal(pid, name, { force: true });
+      }
+    });
   }
 
   function rcfRcRenderClassStanding(r, d) {
@@ -27076,6 +27101,7 @@ var rcfDraftYear = null;
         '<section class="rc-arch" id="rcfRcArch" style="display:none"></section>' +
       '</div>' +
       '</div>' +
+      '<div class="rc-profile-row" id="rcfRcProfileLink" style="display:none"></div>' +
       '<div class="rc-body">' +
         '<aside class="rc-rail">' +
           '<section class="rc-section rc-comps-section">' +

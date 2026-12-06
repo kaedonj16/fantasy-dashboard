@@ -1933,6 +1933,7 @@
         '<section class="rc-arch" id="rkRcArch" style="display:none"></section>' +
       '</div>' +
       '</div>' +
+      '<div class="rc-profile-row" id="rkRcProfileLink" style="display:none"></div>' +
       '<div class="rc-body">' +
         '<aside class="rc-rail">' +
           '<section class="rc-section rc-comps-section">' +
@@ -2085,6 +2086,7 @@
     rkRcRenderGameLog(r, d);
     rkRcRenderTargetMap(r, d);
     rkRcRenderMetrics(r, d);
+    rkRcRenderProfileLink(r, d);
     if (rkViewSel === 'all') rkRcRenderClassStanding(r, d);
     // Keep an open compare in sync: whichever side holds this
     // player takes the detail bundle when it lands.
@@ -2093,6 +2095,30 @@
       if (s && s.row && s.row.player_id === r.player_id) s.detail = d;
     });
     rkCmpRender();
+  }
+
+  // Full player profile bridge: the detail payload's
+  // has_player_profile flag is set only when the player is in the
+  // NFL system (drafted, linked, in the player pool), so the row
+  // exists exactly for players whose standard modal can open.
+  function rkRcRenderProfileLink(r, d) {
+    var host = document.getElementById('rkRcProfileLink');
+    if (!host) return;
+    var sid = (d && d.has_player_profile && d.sleeper_id)
+      ? String(d.sleeper_id) : '';
+    if (!sid) { host.style.display = 'none'; host.innerHTML = ''; return; }
+    host.innerHTML = '<button type="button" class="rc-profile-link"' +
+      ' data-rk-profile-link="' + rkEsc(sid) + '">Full player profile &rsaquo;</button>';
+    host.style.display = '';
+    var btn = host.querySelector('[data-rk-profile-link]');
+    if (btn) btn.addEventListener('click', function() {
+      var pid = btn.getAttribute('data-rk-profile-link');
+      var name = (r && r.name) || (d && d.name) || '';
+      rkCloseModal();
+      if (pid && typeof openPlayerModal === 'function') {
+        openPlayerModal(pid, name, { force: true });
+      }
+    });
   }
 
   // Class Standing for the combined (All) view, rendered from the

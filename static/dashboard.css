@@ -35309,6 +35309,13 @@ table.mid-table {
 .rc-panel-note { font-size: 12.5px; line-height: 1.5; color: var(--text-muted); margin: 10px 0 0; }
 .rc-panel-note strong { color: var(--text); }
 
+/* Full player profile bridge row: a plain navy text button under
+   the hero, present only when the payload's has_player_profile
+   flag says the standard player modal can open for him. */
+.rc-profile-row { padding: 14px 22px 0; }
+.rc-profile-link { display: inline-flex; align-items: center; gap: 5px; padding: 2px 0; border: none; background: none; color: var(--text); font-size: 13px; font-weight: 800; line-height: 1.3; cursor: pointer; }
+.rc-profile-link:hover { text-decoration: underline; }
+
 /* Prospect Compare: the modal body swaps to this view (Back
    restores the report card). Face-off on top, component bars
    anchored at the outer edges growing toward the center label,
@@ -35515,6 +35522,7 @@ table.mid-table {
   .rc-arch-ev { font-size: 10px; line-height: 1.4; }
   .rc-arch-conf-label { font-size: 9.5px; }
   .rc-body { display: flex; flex-direction: column; padding: 2px 20px 10px; }
+  .rc-profile-row { padding: 12px 20px 0; }
   .rc-rail, .rc-main, .rc-comps-section { display: contents; }
   .rc-section { margin-top: 26px; margin-bottom: 0; }
   #rkRcStanding { order: 1; margin-top: 26px; }
