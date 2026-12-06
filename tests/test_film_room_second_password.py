@@ -60,7 +60,8 @@ class _Cursor:
         elif s.startswith("DELETE FROM film_graders"):
             self.rowcount = 1 if st["second"] else 0
             st["second"] = None
-        elif s.startswith("SELECT c.id FROM film_chartings c"):
+        elif s.startswith("SELECT c.id FROM film_chartings c") or (
+                "FROM film_chartings c" in s and "WHERE c.grader" in s):
             self._rows = []
         else:  # pragma: no cover
             raise AssertionError(f"fake DB: unhandled SQL: {s}")

@@ -252,6 +252,33 @@ class _Cursor:
         elif s.startswith("SELECT c.id FROM film_chartings c"):
             self._rows = [{"id": c["id"]} for c in st["chartings"].values()
                           if c["grader"] == params[0]]
+        elif "FROM film_chartings c" in s and "JOIN film_players" in s \
+                and "WHERE c.grader" in s:
+            out = []
+            for c in st["chartings"].values():
+                if c["grader"] != params[0]:
+                    continue
+                p = self._player_by_id(c["film_player_id"])
+                out.append({
+                    "charting_id": c["id"],
+                    "charted_position": c["charted_position"],
+                    "grader": c["grader"],
+                    "film_player_id": p["id"], "player_ref": p["player_ref"],
+                    "player_name": p["player_name"],
+                    "record_position": p["record_position"],
+                    "school": p["school"],
+                    "draft_class_year": p["draft_class_year"],
+                    "sleeper_id": p["sleeper_id"]})
+            self._rows = out
+        elif s.startswith("SELECT id, film_player_id, charted_position, "
+                          "grader FROM film_chartings"):
+            ids = set(params[0])
+            self._rows = [dict(c) for c in st["chartings"].values()
+                          if c["film_player_id"] in ids]
+        elif s.startswith("SELECT id FROM film_players WHERE player_ref"):
+            player = next((p for p in st["players"].values()
+                           if p["player_ref"] == params[0]), None)
+            self._rows = [{"id": player["id"]}] if player else []
         elif "FROM film_chartings c" in s and "JOIN film_players" in s:
             ch = self._charting_by_id(params[0])
             if ch:
@@ -270,11 +297,36 @@ class _Cursor:
             cid = params[0]
             self._rows = [dict(g) for g in st["games"].values()
                           if g["charting_id"] == cid]
+        elif s.startswith("SELECT id, game_id, play_number") \
+                and "ANY" in s:
+            gids = set(params[0])
+            self._rows = [dict(p) for p in sorted(
+                (p for p in st["plays"].values() if p["game_id"] in gids),
+                key=lambda p: p["play_number"])]
         elif s.startswith("SELECT id, play_number, down, distance"):
             gid = params[0]
             self._rows = [dict(p) for p in sorted(
                 (p for p in st["plays"].values() if p["game_id"] == gid),
                 key=lambda p: p["play_number"])]
+        elif s.startswith("SELECT g.charting_id AS charting_id, pl.marks"):
+            cids = set(params[0])
+            gid_to_cid = {g["id"]: g["charting_id"]
+                          for g in st["games"].values()}
+            self._rows = [
+                {"charting_id": gid_to_cid[p["game_id"]],
+                 "marks": dict(p["marks"])}
+                for p in st["plays"].values()
+                if gid_to_cid.get(p["game_id"]) in cids]
+        elif s.startswith("SELECT charting_id, COUNT(*) AS n"):
+            out = []
+            for cid in params[0]:
+                games = [g for g in st["games"].values()
+                         if g["charting_id"] == cid]
+                if games:
+                    out.append({"charting_id": cid, "n": len(games),
+                                "done": sum(1 for g in games
+                                            if g["is_complete"])})
+            self._rows = out
         elif s.startswith("SELECT pl.marks FROM film_plays pl"):
             cid = params[0]
             gids = [g["id"] for g in st["games"].values()
@@ -810,3 +862,54 @@ def test_rubric_matches_traits():
             assert entry["description"] and entry["anchors"]
             assert list(entry["marks"]) == ["+2", "+1", "0", "-1", "-2"]
             assert all(entry["marks"].values())
+
+
+# ── Opening a player is not scouting them ──────────────────────────
+
+
+def test_preview_creates_nothing(app, store):
+    client = _login(app, "admin-pw")
+    resp = client.get("/api/film-room/charting?player_ref=p1")
+    assert resp.status_code == 200
+    charting = resp.get_json()["charting"]
+    assert charting["charting_id"] is None
+    assert charting["games"] == [] and charting["games_charted"] == 0
+    assert charting["player_name"] == "Test Quarterback"
+    assert charting["grades"]["film_grade"] is None
+    # Nothing was written: no film player, no charting, and the hub
+    # list stays empty.
+    assert store["players"] == {} and store["chartings"] == {}
+    assert client.get("/api/film-room/players").get_json()["players"] == []
+
+
+def test_preview_of_existing_charting_returns_the_real_one(app, store):
+    client = _login(app, "admin-pw")
+    created = client.post("/api/film-room/chartings",
+                          json={"player_ref": "p1"})
+    cid = created.get_json()["charting"]["charting_id"]
+    game = client.post(f"/api/film-room/chartings/{cid}/games", json={
+        "opponent": "Rival U", "game_date": "2026-09-05",
+        "film_source": "Broadcast"})
+    assert game.status_code == 201
+    resp = client.get("/api/film-room/charting?player_ref=p1")
+    charting = resp.get_json()["charting"]
+    assert charting["charting_id"] == cid
+    assert charting["games_charted"] == 1
+
+
+def test_charting_without_a_game_is_not_on_the_scouted_list(app, store):
+    client = _login(app, "admin-pw")
+    # The ensure POST alone (no game yet) must not list the player:
+    # a charting record with zero games is an opened player.
+    resp = client.post("/api/film-room/chartings",
+                       json={"player_ref": "p1"})
+    assert resp.status_code == 201
+    assert client.get("/api/film-room/players").get_json()["players"] == []
+    # The first game is the first real work; then the player lists.
+    cid = resp.get_json()["charting"]["charting_id"]
+    game = client.post(f"/api/film-room/chartings/{cid}/games", json={
+        "opponent": "Rival U", "game_date": "2026-09-05",
+        "film_source": "Broadcast"})
+    assert game.status_code == 201
+    players = client.get("/api/film-room/players").get_json()["players"]
+    assert [p["name"] for p in players] == ["Test Quarterback"]

@@ -5909,6 +5909,18 @@ function showLoginGate(target, opts) {
         await expireLeague(controller ? controller.signal : undefined);
       }
       if (runId !== doRefresh._run) throw new Error('refresh cancelled');
+      // Non-league pages (the admin portal, account surfaces) render
+      // with a cache timestamp of 0 by design: there is no league
+      // document to prove fresh, so the fetch below can only throw
+      // and land on the failure card. A native reload IS the refresh
+      // there. Take it and settle exactly like the can't-swap-in-place
+      // success path below (reloadStarted set, finally skipped).
+      if (location.pathname.split('/').filter(Boolean).length < 3) {
+        reloadStarted = true;
+        hardReload.expectedTs = 0;
+        hardReload();
+        return;
+      }
       var fresh = await fetchFreshDocument(beforeTs, controller ? controller.signal : undefined, startHref);
       if (runId !== doRefresh._run) throw new Error('refresh cancelled');
       // The user navigated while this ran: the fetched document belongs to
@@ -7696,7 +7708,11 @@ function showLoginGate(target, opts) {
       if (sessionStorage.getItem('brUserRefresh') === '1') {
         var ts = cacheTs();
         var expected = parseInt(sessionStorage.getItem('brRefreshExpectedTs') || '0', 10);
-        if (ts && (!expected || ts >= expected)) {
+        // expected 0 means the refresh that armed the flag was a
+        // plain reload on a zero-timestamp (non-league) page: there
+        // is no newer timestamp to wait for, so the flag clears on
+        // this load instead of sticking and bouncing a later page.
+        if (!expected || (ts && ts >= expected)) {
           sessionStorage.removeItem('brUserRefresh');
           sessionStorage.removeItem('brRefreshExpectedTs');
         }

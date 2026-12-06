@@ -272,6 +272,24 @@ def api_film_schedule():
     return jsonify({"schedule": schedule})
 
 
+@film_room_bp.route("/api/film-room/charting")
+@sa.scouting_required
+def api_film_preview_charting():
+    """Read-only charting view: the grader's charting when one
+    exists, else a transient preview. Opening a player creates
+    nothing — the record starts at the first game (POST below)."""
+    prospect = fr.get_prospect(str(request.args.get("player_ref") or ""))
+    if not prospect:
+        return jsonify({"error": "Prospect not found"}), 404
+    try:
+        charting = fr.get_or_preview_charting(
+            prospect, str(request.args.get("charted_position") or ""),
+            sa.current_user(), _all_graders())
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify({"charting": charting})
+
+
 @film_room_bp.route("/api/film-room/chartings", methods=["POST"])
 @sa.scouting_required
 def api_film_create_charting():

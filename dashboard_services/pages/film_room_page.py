@@ -30,6 +30,14 @@ _CSS = """
 .fr-card{background:var(--card,#fff);border:1px solid var(--border,#e8eef4);border-radius:var(--radius,12px);box-shadow:0 1px 2px rgba(18,45,75,.05),0 1px 3px rgba(18,45,75,.06);margin-bottom:16px}
 .fr-card-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px;border-bottom:1px solid var(--border,#e8eef4)}
 .fr-card-head h2{margin:0;font-size:16px;font-weight:800;color:#122d4b}
+.fr-head-left{display:inline-flex;align-items:center;gap:10px;min-width:0}
+.fr-card-count{font-size:13px;font-weight:700;color:var(--text-muted,#6b7280);font-variant-numeric:tabular-nums}
+.fr-collapse-btn{font:inherit;font-size:13px;font-weight:700;color:#122d4b;background:none;border:0;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:8px;padding:0}
+.fr-collapse-btn:hover{background:#f1f5f9}
+.fr-collapse-btn .fr-chev{display:inline-block;font-size:10px;transition:transform .18s ease}
+.fr-collapse-btn[aria-expanded="false"] .fr-chev{transform:rotate(-90deg)}
+.fr-collapsible{overflow:hidden;max-height:6000px;transition:max-height .25s ease,opacity .2s ease}
+.fr-collapsible.collapsed{max-height:0;opacity:0}
 .fr-card-pad{padding:16px 20px}
 .fr-head-actions{display:inline-flex;gap:8px;align-items:center;flex-wrap:wrap}
 .fr-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
@@ -70,6 +78,8 @@ _CSS = """
 .fr-pos-btn.active{background:#122d4b;color:#fff;box-shadow:0 1px 2px rgba(18,45,75,.05),0 1px 3px rgba(18,45,75,.06)}
 .fr-saved{font-size:12px;color:var(--text-muted,#64748b);min-height:16px;margin-top:8px}
 .fr-chart-grid{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:16px;align-items:start}
+.fr-games-card{min-width:0}
+.fr-grades-panel{min-width:0}
 .fr-grades-panel{position:sticky;top:16px}
 .fr-film-grade{margin-bottom:6px}
 .fr-film-grade-label{font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--text-subtle,#64748b);margin-bottom:2px}
@@ -79,8 +89,8 @@ _CSS = """
 .fr-trait-row{padding:10px 0;border-bottom:1px solid #eef2f6}
 .fr-trait-row:last-child{border-bottom:0;padding-bottom:2px}
 .fr-trait-top{display:flex;align-items:baseline;gap:10px}
-.fr-trait-name{flex:1;font-weight:700;font-size:14px;color:#122d4b}
-.fr-trait-grade{font-weight:800;font-size:16px;color:#122d4b;font-variant-numeric:tabular-nums}
+.fr-trait-name{flex:1;min-width:0;font-weight:700;font-size:14px;color:#122d4b}
+.fr-trait-grade{font-weight:800;font-size:16px;color:#122d4b;font-variant-numeric:tabular-nums;white-space:nowrap}
 .fr-trait-grade.none{font-size:12px;font-weight:700;color:var(--text-muted,#6b7280)}
 .fr-trait-meta{font-size:12px;color:var(--text-muted,#6b7280);margin-top:1px}
 .fr-meter{height:6px;background:#e9eef5;border-radius:var(--radius,12px);margin-top:6px;overflow:hidden}
@@ -166,7 +176,7 @@ _CSS = """
 .fr-pop .pop-mark b{flex:0 0 24px;text-align:center;color:#fff;background:#122d4b;border-radius:6px;height:18px;line-height:18px;font-size:11px}
 .fr-pop .pop-anchors{margin-top:9px;padding-top:8px;border-top:1px solid #eef2f6;font-size:12px;line-height:1.5;color:var(--text-muted,#6b7280)}
 .fr-pop .pop-anchors b{color:#122d4b}
-@media (max-width:1180px){.fr-chart-grid{grid-template-columns:1fr}.fr-grades-panel{position:static}}
+@media (max-width:1180px){.fr-chart-grid{grid-template-columns:minmax(0,1fr)}.fr-grades-panel{position:static}}
 @media (max-width:640px){.fr-wrap{padding:16px 12px 48px}.fr-card-head{padding:14px 16px}.fr-card-pad{padding:14px 16px}.fr-player-card{padding:16px}.fr-player-name{font-size:24px}.fr-play-table{min-width:1120px}.fr-mark{width:34px;height:38px}.fr-add-game{grid-template-columns:1fr 1fr}.fr-games-card .fr-complete-bar{margin:0 16px 14px}}
 """
 
@@ -230,51 +240,129 @@ document.addEventListener('DOMContentLoaded', ()=>{
   if(pop){ pop.addEventListener('mouseenter', ()=>clearTimeout(frPopTimer));
            pop.addEventListener('mouseleave', ()=>{ frPopTimer=setTimeout(frClosePop, 180); }); }
 });
-let frCharting = null, frSaveTimer = null, frGameId = null, frSchedule = null;
+let frCharting = null, frGameId = null, frSchedule = null;
+let frSaveTimers = {};
+let frView = 'hub', frRubricReturn = 'hub';
+let frCollapse = {pilot:null, scouted:null};
+let frAddingGame = false, frAddingRow = false;
 let frHubRows = [], frSort = {key:null, dir:0};
 const $ = s => document.querySelector(s);
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 function saved(msg){ const el=$('#frSaved'); if(el) el.textContent = msg || ''; }
 async function api(path, opts){
   const r = await fetch(path, Object.assign({headers:{'Content-Type':'application/json'}}, opts||{}));
-  if(!r.ok){ throw new Error('Request failed: '+r.status); }
+  if(!r.ok){
+    let msg='Request failed: '+r.status;
+    try{ const j=await r.json(); if(j && j.error) msg=j.error; }catch(e){}
+    // A stale session answers API calls with this exact 403; the
+    // honest recovery is the sign-in door, not a dead click. Other
+    // 403s (the pilot gate) carry their own message and stay put.
+    if(r.status===403 && msg==='Scouting sign-in required'){
+      location.href='/admin/scouting/login';
+    }
+    const err=new Error(msg); err.status=r.status;
+    throw err;
+  }
   return r.status===204 ? null : r.json();
 }
+async function frRefreshPage(){
+  // The app's Refresh Data / pull-to-refresh hook for this page:
+  // reload the film data in place instead of the document path,
+  // which has no league document to prove fresh here.
+  await loadIndex();
+  await loadPilot();
+  if(frCharting){
+    await reloadCharting();
+    await loadSchedule();
+  }
+}
+window.brPageRefresh = frRefreshPage;
 function showView(name){
+  const prev=frView; frView=name;
   $('#frHubView').style.display = name==='hub' ? 'block' : 'none';
   $('#frChartView').style.display = name==='chart' ? 'block' : 'none';
   $('#frRubricView').style.display = name==='rubric' ? 'block' : 'none';
-  window.scrollTo(0,0);
+  // Scroll to the top only when entering a fresh view. Returning to
+  // the hub keeps the hub's scroll place (its DOM is never rebuilt),
+  // and coming back from the Rubric keeps the chart's place too.
+  if(prev!==name && name!=='hub' && prev!=='rubric') window.scrollTo(0,0);
 }
-let frSearchTimer=null;
+function frShowRubric(){
+  frRubricReturn = frView==='chart' ? 'chart' : 'hub';
+  showView('rubric');
+}
+function frBackFromRubric(){ showView(frRubricReturn); }
+function frCollapseDefault(which){
+  if(which==='pilot') return frPilot ? !frPilot.is_complete : true;
+  return frHubRows.length > 0;
+}
+function frCollapseExpanded(which){
+  const v=frCollapse[which];
+  return v==null ? frCollapseDefault(which) : v;
+}
+function frApplyCollapse(which){
+  const wrap = which==='pilot' ? $('#frPilotWrap') : $('#frIndexWrap');
+  const btn = which==='pilot' ? $('#frPilotToggle') : $('#frScoutedToggle');
+  const ex = frCollapseExpanded(which);
+  if(wrap) wrap.classList.toggle('collapsed', !ex);
+  if(btn) btn.setAttribute('aria-expanded', ex ? 'true' : 'false');
+}
+function frToggleCollapse(which){
+  frCollapse[which] = !frCollapseExpanded(which);
+  frApplyCollapse(which);
+}
+let frSearchTimer=null, frSearchSeq=0;
 function frSearchInput(el){
   clearTimeout(frSearchTimer);
   frSearchTimer=setTimeout(async()=>{
     const q=el.value.trim(); const box=$('#frSearchResults'); box.innerHTML='';
     if(q.length<2) return;
-    const data=await api('/api/film-room/search?q='+encodeURIComponent(q));
-    (data.results||[]).forEach(p=>{
+    const seq=++frSearchSeq;
+    let data;
+    try{ data=await api('/api/film-room/search?q='+encodeURIComponent(q)); }
+    catch(e){ return; }
+    if(seq!==frSearchSeq) return;
+    const results=data.results||[];
+    if(!results.length){
+      box.innerHTML='<div class="fr-muted">No matches</div>';
+      return;
+    }
+    results.forEach(p=>{
       const b=document.createElement('button'); b.className='fr-search-item'; b.type='button';
       b.textContent=p.name+' · '+p.position+' · '+(p.school||'')+' · '+(p.draft_class_year||'');
       b.onclick=()=>frSelectPlayer(p); box.appendChild(b);
     });
   },220);
 }
+async function frOpenPreview(playerRef, pos){
+  const q='/api/film-room/charting?player_ref='+encodeURIComponent(playerRef)
+    +(pos?'&charted_position='+encodeURIComponent(pos):'');
+  const data=await api(q);
+  frCharting=data.charting;
+  frGameId = frCharting.games.length ? frCharting.games[0].id : null;
+  frSchedule=null; renderCharting(); loadSchedule(); showView('chart');
+}
 async function frSelectPlayer(p){
-  const data=await api('/api/film-room/chartings',{method:'POST',body:JSON.stringify({player_ref:p.player_ref})});
-  frCharting=data.charting; frGameId = frCharting.games.length ? frCharting.games[0].id : null;
-  frSchedule=null; renderCharting(); loadSchedule(); showView('chart'); loadIndex(); loadPilot().catch(()=>{});
+  // Opening a player is a read: the preview endpoint creates
+  // nothing, so the player joins the Scouted list only when the
+  // first game is added.
+  try{ await frOpenPreview(p.player_ref, p.position || null); }
+  catch(e){ saved(e.message || 'Could not open player'); }
 }
 async function frSwitchPosition(pos){
-  if(!frCharting) return;
-  const data=await api('/api/film-room/chartings',{method:'POST',body:JSON.stringify({player_ref:frCharting.player_ref,charted_position:pos})});
-  frCharting=data.charting; frGameId = frCharting.games.length ? frCharting.games[0].id : null;
-  renderCharting(); loadIndex();
+  if(!frCharting || pos===frCharting.charted_position) return;
+  const btns=document.querySelectorAll('.fr-pos-btn');
+  btns.forEach(b=>{ b.disabled=true; });
+  try{ await frOpenPreview(frCharting.player_ref, pos); }
+  catch(e){ saved(e.message || 'Could not switch position'); }
+  btns.forEach(b=>{ b.disabled=false; });
 }
 async function frOpenCharting(cid){
-  const d=await api('/api/film-room/chartings/'+cid);
-  frCharting=d.charting; frGameId = frCharting.games.length ? frCharting.games[0].id : null;
-  frSchedule=null; renderCharting(); loadSchedule(); showView('chart');
+  try{
+    const d=await api('/api/film-room/chartings/'+cid);
+    frCharting=d.charting; frGameId = frCharting.games.length ? frCharting.games[0].id : null;
+    frSchedule=null; renderCharting(); loadSchedule(); showView('chart');
+  }catch(e){ saved(e.message || 'Could not open charting'); }
 }
 function frSortValue(p, key){
   if(key==='name') return (p.name||'').toLowerCase();
@@ -310,6 +398,7 @@ function frSortClick(key){
 }
 function renderHub(){
   const tbody=$('#frIndexBody'); tbody.innerHTML='';
+  const cnt=$('#frIndexCount'); if(cnt) cnt.textContent = frHubRows.length ? String(frHubRows.length) : '';
   const otherName = frHubRows.length && frHubRows[0].other_grader ? frHubRows[0].other_grader : null;
   const oh=$('#frOtherHead'); if(oh) oh.textContent = otherName || '';
   document.querySelectorAll('.fr-sort-th').forEach(th=>{
@@ -322,12 +411,18 @@ function renderHub(){
     tr.style.cursor='pointer'; tr.onclick=()=>frOpenCharting(p.charting_id);
     tbody.appendChild(tr);
   });
+  if(!frHubRows.length){
+    const tr=document.createElement('tr');
+    tr.innerHTML='<td colspan="8" class="fr-muted">No players charted yet</td>';
+    tbody.appendChild(tr);
+  }
+  frApplyCollapse('scouted');
 }
 async function loadIndex(){
   const data=await api('/api/film-room/players');
   frHubRows=data.players||[]; renderHub();
 }
-let frPilot = null, frPilotExpanded = false;
+let frPilot = null;
 async function loadPilot(){
   const data=await api('/api/film-room/pilot');
   frPilot=data.pilot||null; renderPilot();
@@ -337,21 +432,16 @@ function renderPilot(){
   const card=$('#frPilotCard'); if(!card) return;
   $('#frPilotState').textContent = frPilot.is_complete ? 'Complete' : '';
   const players=frPilot.players||[];
+  const cnt=$('#frPilotCount'); if(cnt) cnt.textContent = players.length ? String(players.length) : '';
   const oh=$('#frPilotOtherHead');
   if(oh) oh.textContent = players.length && players[0].other_grader ? players[0].other_grader : '';
   const ctl=$('#frPilotControls'); ctl.innerHTML='';
-  if(frPilot.is_complete){
-    const v=document.createElement('button'); v.type='button'; v.className='fr-btn secondary small';
-    v.textContent = frPilotExpanded ? 'Hide' : 'View';
-    v.onclick=()=>{ frPilotExpanded=!frPilotExpanded; renderPilot(); };
-    ctl.appendChild(v);
-  }
   if(frPilot.can_manage){
     const b=document.createElement('button'); b.type='button'; b.className='fr-btn small';
     b.textContent = frPilot.is_complete ? 'Reopen pilot' : 'Mark pilot complete';
     b.onclick=frTogglePilot; ctl.appendChild(b);
   }
-  $('#frPilotWrap').style.display = (frPilot.is_complete && !frPilotExpanded) ? 'none' : 'block';
+  frApplyCollapse('pilot');
   const addCard=$('#frAddPlayerCard');
   if(addCard) addCard.style.display = frPilot.is_complete ? 'block' : 'none';
   const tbody=$('#frPilotBody'); tbody.innerHTML='';
@@ -360,15 +450,16 @@ function renderPilot(){
     tr.innerHTML='<td class="fr-hub-name">'+esc(p.name)+'</td><td>'+esc(p.position)+'</td><td>'+esc(p.school||'')+'</td><td>'+esc(p.draft_class_year||'')+'</td><td>'+p.games_charted+'</td><td>'+p.plays_charted+'</td><td>'+(p.film_grade==null?'Not enough evidence':p.film_grade.toFixed(2))+'</td><td>'+esc(p.my_status||'')+'</td><td>'+esc(p.other_status||'')+'</td>';
     if(p.resolved && p.player_ref){
       tr.style.cursor='pointer';
-      tr.onclick=()=>frSelectPlayer({player_ref:p.player_ref});
+      tr.onclick=()=>frSelectPlayer({player_ref:p.player_ref, position:p.position});
     }
     tbody.appendChild(tr);
   });
 }
 async function frTogglePilot(){
   const action = frPilot && frPilot.is_complete ? 'reopen' : 'complete';
-  await api('/api/film-room/pilot/'+action,{method:'POST',body:'{}'});
-  frPilotExpanded=false;
+  try{
+    await api('/api/film-room/pilot/'+action,{method:'POST',body:'{}'});
+  }catch(e){ return; }
   await loadPilot().catch(()=>{});
   loadIndex();
 }
@@ -486,18 +577,32 @@ function renderGameGrid(){
       group.addEventListener('keydown',e=>markKey(e,play,group,tr));
     });
     const del=tr.querySelector('.fr-del');
-    if(del) del.onclick=async()=>{ await api('/api/film-room/plays/'+play.id,{method:'DELETE'}); await reloadCharting(); };
+    if(del) del.onclick=async()=>{
+      const hasWork=(play.marks && Object.keys(play.marks).length) || (play.notes && String(play.notes).trim());
+      if(hasWork && !window.confirm('Delete this play?')) return;
+      try{ await api('/api/film-room/plays/'+play.id,{method:'DELETE'}); await reloadCharting(); }
+      catch(e){ saved(e.message || 'Could not delete the play'); }
+    };
   });
   const addBtn=$('#frAddRow');
   if(addBtn) addBtn.onclick=async()=>{
-    const d=await api('/api/film-room/games/'+g.id+'/plays',{method:'POST',body:'{}'});
-    g.plays.push(d.play); frCharting.plays_charted+=1; renderCharting();
-    const rows=wrap.querySelectorAll('tbody tr'); const last=rows[rows.length-1];
-    if(last){ const first=last.querySelector('select,input'); if(first) first.focus(); }
-    saved('Saved');
+    if(frAddingRow) return;
+    frAddingRow=true; addBtn.disabled=true;
+    try{
+      const d=await api('/api/film-room/games/'+g.id+'/plays',{method:'POST',body:'{}'});
+      g.plays.push(d.play); frCharting.plays_charted+=1; renderCharting();
+      const rows=wrap.querySelectorAll('tbody tr'); const last=rows[rows.length-1];
+      if(last){ const first=last.querySelector('select,input'); if(first) first.focus(); }
+      saved('Saved');
+    }catch(e){ saved(e.message || 'Could not add the row'); }
+    frAddingRow=false;
   };
   const delBtn=$('#frDelGame');
-  if(delBtn) delBtn.onclick=async()=>{ await api('/api/film-room/games/'+g.id,{method:'DELETE'}); frGameId=null; await reloadCharting(); };
+  if(delBtn) delBtn.onclick=async()=>{
+    if(!window.confirm('Delete this game and its plays?')) return;
+    try{ await api('/api/film-room/games/'+g.id,{method:'DELETE'}); frGameId=null; await reloadCharting(); }
+    catch(e){ saved(e.message || 'Could not delete the game'); }
+  };
 }
 function setMark(play,group,btn){
   const v=parseInt(btn.dataset.v,10); const trait=group.dataset.trait;
@@ -528,22 +633,35 @@ function playPayload(tr,play){
 }
 function queueSavePlay(playId,tr,immediate){
   saved('Saving…');
-  clearTimeout(frSaveTimer);
   const run=async()=>{
+    delete frSaveTimers[playId];
     const play=findPlay(playId); if(!play) return;
-    const d=await api('/api/film-room/plays/'+playId,{method:'PATCH',body:JSON.stringify(playPayload(tr,play))});
-    Object.assign(play,d.play||{});
-    const detail=await api('/api/film-room/chartings/'+frCharting.charting_id);
-    frCharting.grades=detail.charting.grades; frCharting.plays_charted=detail.charting.plays_charted; frCharting.games_charted=detail.charting.games_charted; frCharting.compare=detail.charting.compare; frCharting.other_status=detail.charting.other_status;
-    renderGrades(); renderHubMeta(); saved('Saved'); loadIndex();
+    try{
+      const d=await api('/api/film-room/plays/'+playId,{method:'PATCH',body:JSON.stringify(playPayload(tr,play))});
+      Object.assign(play,d.play||{});
+      if(frCharting.charting_id){
+        const detail=await api('/api/film-room/chartings/'+frCharting.charting_id);
+        frCharting.grades=detail.charting.grades; frCharting.plays_charted=detail.charting.plays_charted; frCharting.games_charted=detail.charting.games_charted; frCharting.compare=detail.charting.compare; frCharting.other_status=detail.charting.other_status;
+      }
+      renderGrades(); renderHubMeta(); saved('Saved'); loadIndex(); loadPilot().catch(()=>{});
+    }catch(e){ saved('Save failed'); }
   };
-  if(immediate) run(); else frSaveTimer=setTimeout(run,400);
+  // One timer per play: a single shared timer let an edit to play B
+  // silently cancel play A's pending save inside the debounce window.
+  clearTimeout(frSaveTimers[playId]);
+  if(immediate) run(); else frSaveTimers[playId]=setTimeout(run,400);
 }
 function renderHubMeta(){
   $('#frPlayerMeta').textContent=(frCharting.record_position||'')+' · '+(frCharting.school||'')+' · '+(frCharting.draft_class_year||'')+' · '+frCharting.games_charted+' games · '+frCharting.plays_charted+' plays';
 }
 function findPlay(id){ if(!frCharting) return null; for(const g of frCharting.games){ for(const p of g.plays){ if(p.id===id) return p; } } return null; }
 async function reloadCharting(){
+  if(!frCharting) return;
+  if(!frCharting.charting_id){
+    // A previewed player has no record to re-read; re-run the read.
+    await frOpenPreview(frCharting.player_ref, frCharting.charted_position);
+    return;
+  }
   const d=await api('/api/film-room/chartings/'+frCharting.charting_id);
   frCharting=d.charting;
   if(frGameId && !frCharting.games.find(g=>g.id===frGameId)) frGameId = frCharting.games.length ? frCharting.games[0].id : null;
@@ -573,6 +691,10 @@ function renderAddGame(){
     });
     date.readOnly=false;
   }
+  // Add game stays disabled until there is an opponent to add: a tap
+  // while the schedule is still loading used to do nothing at all.
+  const addBtn=$('#frAddGameBtn');
+  if(addBtn) addBtn.disabled = frAddingGame || !sel.options.length;
 }
 function frOppChange(){
   const sel=$('#frOpp'); const opt=sel.options[sel.selectedIndex];
@@ -581,19 +703,53 @@ function frOppChange(){
   }
 }
 async function frAddGame(){
-  if(!frCharting) return;
+  if(!frCharting || frAddingGame) return;
   const body={opponent:$('#frOpp').value, game_date:$('#frDate').value, film_source:$('#frSource').value};
-  if(!body.opponent) return;
-  const d=await api('/api/film-room/chartings/'+frCharting.charting_id+'/games',{method:'POST',body:JSON.stringify(body)});
-  frGameId=d.game.id; await reloadCharting(); saved('Saved');
+  if(!body.opponent){ saved('Pick an opponent first'); return; }
+  frAddingGame=true;
+  const btn=$('#frAddGameBtn'); if(btn) btn.disabled=true;
+  try{
+    if(!frCharting.charting_id){
+      // First real work on a previewed player: the charting record
+      // starts here, at the first game, not at the open.
+      const created=await api('/api/film-room/chartings',{method:'POST',body:JSON.stringify({player_ref:frCharting.player_ref, charted_position:frCharting.charted_position})});
+      frCharting.charting_id=created.charting.charting_id;
+      frCharting.film_player_id=created.charting.film_player_id;
+    }
+    const d=await api('/api/film-room/chartings/'+frCharting.charting_id+'/games',{method:'POST',body:JSON.stringify(body)});
+    // Append the returned game stub in place: the old flow re-fetched
+    // the entire charting (every game, every play) plus the whole
+    // hub list just to add one empty game.
+    const game=d.game; game.plays=game.plays||[];
+    frCharting.games.push(game);
+    frCharting.games_charted+=1;
+    frGameId=game.id;
+    renderCharting();
+    saved('Saved');
+    loadPilot().catch(()=>{});
+    loadIndex();
+  }catch(e){
+    saved(e.message || 'Could not add the game');
+  }finally{
+    frAddingGame=false;
+    const b2=$('#frAddGameBtn');
+    if(b2) b2.disabled = !($('#frOpp') && $('#frOpp').options.length);
+  }
 }
 async function frToggleComplete(){
   const g=currentGame(); if(!g) return;
+  const btn=$('#frCompleteBtn'); if(btn) btn.disabled=true;
   const action=g.is_complete?'reopen':'complete';
-  await api('/api/film-room/games/'+g.id+'/'+action,{method:'POST',body:'{}'});
-  await reloadCharting(); saved('Saved');
+  try{
+    await api('/api/film-room/games/'+g.id+'/'+action,{method:'POST',body:'{}'});
+    await reloadCharting(); saved('Saved');
+  }catch(e){
+    saved(e.message || 'Could not update the game');
+  }finally{
+    if(btn) btn.disabled=false;
+  }
 }
-document.addEventListener('DOMContentLoaded',()=>{ loadIndex().catch(()=>{}); loadPilot().catch(()=>{}); });
+document.addEventListener('DOMContentLoaded',()=>{ window.brPageRefresh = frRefreshPage; loadIndex().catch(()=>{}); loadPilot().catch(()=>{}); });
 """
 
 
@@ -737,12 +893,17 @@ def build_film_room_body(is_owner: bool = False) -> str:
         '<div id="frHubView">'
         '<div class="fr-head"><h1>Prospect Scouting</h1></div>'
         '<section class="fr-card" id="frPilotCard">'
-        '<div class="fr-card-head"><h2>Blind Pilot</h2>'
+        '<div class="fr-card-head"><span class="fr-head-left"><h2>Blind Pilot</h2>'
+        '<span class="fr-card-count" id="frPilotCount"></span></span>'
         '<span class="fr-head-actions">'
         '<span class="fr-complete-tag" id="frPilotState"></span>'
         '<span class="fr-head-actions" id="frPilotControls"></span>'
+        '<button type="button" class="fr-collapse-btn" id="frPilotToggle" '
+        'aria-expanded="true" aria-label="Collapse" '
+        'onclick="frToggleCollapse(\'pilot\')">'
+        '<span class="fr-chev">&#9660;</span></button>'
         '</span></div>'
-        '<div class="fr-play-wrap" id="frPilotWrap">'
+        '<div class="fr-play-wrap fr-collapsible" id="frPilotWrap">'
         '<table class="fr-table fr-hub-table"><thead><tr>'
         '<th>Player</th><th>Position</th><th>School</th><th>Class</th>'
         '<th>Games</th><th>Plays</th><th>Film grade</th><th>Status</th>'
@@ -750,14 +911,19 @@ def build_film_room_body(is_owner: bool = False) -> str:
         '</tr></thead><tbody id="frPilotBody"></tbody></table></div>'
         '</section>'
         '<section class="fr-card">'
-        '<div class="fr-card-head"><h2>Scouted players</h2>'
+        '<div class="fr-card-head"><span class="fr-head-left"><h2>Scouted players</h2>'
+        '<span class="fr-card-count" id="frIndexCount"></span></span>'
         '<span class="fr-head-actions">'
         '<a class="fr-btn-ghost" href="/api/film-room/export.csv">'
         'Export CSV</a>'
         '<button type="button" class="fr-btn-ghost" '
-        'onclick="showView(\'rubric\')">Rubric</button>'
+        'onclick="frShowRubric()">Rubric</button>'
+        '<button type="button" class="fr-collapse-btn" id="frScoutedToggle" '
+        'aria-expanded="true" aria-label="Collapse" '
+        'onclick="frToggleCollapse(\'scouted\')">'
+        '<span class="fr-chev">&#9660;</span></button>'
         '</span></div>'
-        '<div class="fr-play-wrap">'
+        '<div class="fr-play-wrap fr-collapsible" id="frIndexWrap">'
         '<table class="fr-table fr-hub-table"><thead><tr>'
         + sort_headers +
         '<th id="frOtherHead"></th>'
@@ -778,7 +944,7 @@ def build_film_room_body(is_owner: bool = False) -> str:
         '<button type="button" class="fr-back" '
         'onclick="showView(\'hub\')">&larr; Prospect Scouting</button>'
         '<button type="button" class="fr-btn-ghost" '
-        'onclick="showView(\'rubric\')">Rubric</button>'
+        'onclick="frShowRubric()">Rubric</button>'
         '</div>'
         '<section class="fr-card fr-player-card">'
         '<h2 id="frPlayerTitle" class="fr-player-name"></h2>'
@@ -798,7 +964,8 @@ def build_film_room_body(is_owner: bool = False) -> str:
         '<input id="frDate" class="fr-input" type="date"></div>'
         '<div class="fr-field"><label for="frSource">Film source</label>'
         f'<select id="frSource" class="fr-input">{source_options}</select></div>'
-        '<button type="button" class="fr-btn" onclick="frAddGame()">Add game</button>'
+        '<button type="button" class="fr-btn" id="frAddGameBtn" '
+        'onclick="frAddGame()" disabled>Add game</button>'
         '</div>'
         '</div>'
         '<div id="frGameGrid" style="padding:0 20px 16px"></div>'
@@ -822,7 +989,7 @@ def build_film_room_body(is_owner: bool = False) -> str:
         '<div id="frRubricView" style="display:none">'
         '<div class="fr-crumb-row">'
         '<button type="button" class="fr-back" '
-        'onclick="showView(\'hub\')">&larr; Prospect Scouting</button>'
+        'onclick="frBackFromRubric()">&larr; Back</button>'
         '</div>'
         '<section class="fr-card">'
         '<div class="fr-card-head"><h2>Rubric</h2></div>'
