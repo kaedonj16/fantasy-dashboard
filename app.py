@@ -48574,6 +48574,21 @@ def build_portfolio_body(
             continue
 
         if lg.get("error") or lg.get("not_in_league"):
+            if lg.get("error"):
+                # A failed league is a hydratable summary card like any
+                # other: it carries data-summary-card/-stats and a visible
+                # Retry button, so the card scheduler can re-fetch it via
+                # /api/portfolio/card and the viewer can retrigger that
+                # one league by hand. (It used to render as a dead
+                # "couldn't load" bar with no way to act on it.)
+                league_rows += (
+                    f"<div class='pf-lg-card' data-summary-card data-lg-key='{plat}:{lid}' data-favorite='{'true' if lg.get('is_favorite') else 'false'}' data-platform='{html.escape(str(plat), quote=True)}' data-league-id='{html.escape(str(lid), quote=True)}' data-season='{card_season}'>"
+                    f"{_lg_header(name_muted, _lg_tools(bool(lg.get('is_favorite')), _unlink_btn(plat, lid, card_season)), plat)}"
+                    f"<div class='pf-lg-stats' data-summary-stats><span class='pf-lg-l'>couldn’t load</span></div>"
+                    f"<button type='button' class='pf-lg-retry' data-summary-retry>Retry</button>"
+                    f"</div>"
+                )
+                continue
             league_rows += (
                 f"<div class='pf-lg-card' data-lg-key='{plat}:{lid}' data-favorite='{'true' if lg.get('is_favorite') else 'false'}' data-platform='{html.escape(str(plat), quote=True)}' data-league-id='{html.escape(str(lid), quote=True)}' data-season='{card_season}'>"
                 f"{_lg_header(name_muted, _lg_tools(bool(lg.get('is_favorite')), _unlink_btn(plat, lid, card_season)), plat)}"

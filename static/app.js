@@ -40167,11 +40167,12 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
     // unfired rather than leaking them into a successor owner. (A refresh
     // awaiting them observes the dead owner and aborts, as before.)
     owner.trackers = {};
+    owner.forceAfter = {};
     if (window.brRefreshCurrentPage === owner.refresh) delete window.brRefreshCurrentPage;
     if (window.brPageRefresh === owner.ptrRefresh) delete window.brPageRefresh;
   }
   function createOwner(root) {
-    var owner = { id: ++generation, root: root, dead: false, controller: typeof AbortController === 'undefined' ? null : new AbortController(), timers: new Set(), queue: [], queued: new Set(), inflight: new Set(), active: 0, pollTimer: null, countdownTimer: null, trackers: {} };
+    var owner = { id: ++generation, root: root, dead: false, controller: typeof AbortController === 'undefined' ? null : new AbortController(), timers: new Set(), queue: [], queued: new Set(), inflight: new Set(), active: 0, pollTimer: null, countdownTimer: null, trackers: {}, forceAfter: {} };
     owner.alive = function () { return !owner.dead && current === owner && location.pathname === '/portfolio' && owner.root.isConnected; };
     owner.cards = function (visibleOnly) { return Array.prototype.slice.call(owner.root.querySelectorAll('.pf-lg-card[data-summary-card][data-platform][data-league-id][data-season]')).filter(function (c) { return !visibleOnly || displayed(c); }); };
     return owner;
@@ -40188,6 +40189,10 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
     if (list.indexOf(tracker) === -1) list.push(tracker);
   }
   function fireTrackers(owner, key, result) {
+    // A manual retrigger is queued behind this settle (forceAfter):
+    // its trackers must NOT fire on the stale request they supersede --
+    // they fire on the forced fresh fetch's terminal settle instead.
+    if (owner.forceAfter && owner.forceAfter[key]) return;
     var list = owner.trackers[key];
     if (!list || !list.length) return;
     // Delete BEFORE firing: a tracker that re-schedules its own card can
@@ -40199,22 +40204,35 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
     });
   }
   function schedule(owner, card, delay, reset, tracker) {
-    if (!owner.alive() || !card || !card.isConnected) return;
+    if (!owner.alive() || !card || !card.isConnected) return false;
     var key = identity(card);
     // Attach FIRST, before any dedupe: when the card is already queued or
     // inflight the new tracker used to be silently discarded. Attached
     // here, it fires when that queued/inflight card terminally settles.
     if (tracker) attachTracker(owner, key, tracker);
     if (reset) card._pfAttempts = 0;
+    // A manual retrigger (card._pfForceRetry, set by the Retry click
+    // handler) must never silently no-op behind an inflight request:
+    // mark the card so requestCard queues a fresh fetch the moment the
+    // inflight one settles (owner.forceAfter), and fireTrackers holds
+    // this press's tracker for that fresh fetch's settle.
+    var forced = !!card._pfForceRetry;
+    card._pfForceRetry = false;
+    if (forced && owner.inflight.has(key)) owner.forceAfter[key] = true;
     function add() {
-      if (!owner.alive() || !card.isConnected || owner.queued.has(key) || owner.inflight.has(key)) return;
+      if (!owner.alive() || !card.isConnected) return false;
+      // Queued: a fresh fetch is already on its way. Inflight: covered
+      // by that request -- and by the forced re-queue when forced.
+      if (owner.queued.has(key) || owner.inflight.has(key)) return true;
       owner.queued.add(key); owner.queue.push({ card: card });
       owner.queue.sort(function (a, b) { return Number(displayed(b.card)) - Number(displayed(a.card)) || Number(b.card.dataset.favorite === 'true') - Number(a.card.dataset.favorite === 'true'); });
       pump(owner);
+      return true;
     }
     if (!delay) return add();
     var timer = setTimeout(function () { owner.timers.delete(timer); add(); }, delay);
     owner.timers.add(timer);
+    return true;
   }
   function applyCard(owner, card, payload) {
     if (!owner.alive() || !card.isConnected) return { summary: false, matchup: false, pending: false };
@@ -40322,6 +40340,15 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
     }).finally(function () {
       /* A superseded request belongs only to its original owner. */
       owner.inflight.delete(key); owner.active--;
+      // A manual retrigger pressed while this request was inflight
+      // (forceAfter) gets its fresh fetch now that the slot is free,
+      // instead of the press being dropped behind the stale request.
+      if (owner.forceAfter && owner.forceAfter[key]) {
+        delete owner.forceAfter[key];
+        if (owner.alive() && card.isConnected && !owner.queued.has(key)) {
+          owner.queued.add(key); owner.queue.push({ card: card });
+        }
+      }
       if (owner.alive()) pump(owner);
     });
   }
@@ -40495,9 +40522,8 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
     document.addEventListener('click', function (event) {
       var button = event.target.closest && event.target.closest('[data-summary-retry],[data-matchup-retry]');
       if (!button || !owner.alive() || !owner.root.contains(button)) return;
-      button.hidden = true;
       var card = button.closest && button.closest('.pf-lg-card');
-      if (!card) { schedule(owner, card, 0, true); return; }
+      if (!card) return;
       // A per-card Retry press is a user-initiated refresh of that card:
       // it must show the shared loading modal like every other Refresh
       // Data press, and settle it from this card's terminal tracker
@@ -40510,7 +40536,13 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
       };
       function runCardRefresh() {
         if (window.brRefreshModal) window.brRefreshModal.show();
-        schedule(owner, card, 0, true, settleCardModal);
+        // Force a fresh fetch even behind an inflight request for this
+        // card, and hide the button only once schedule() confirms a
+        // fetch is queued or forced -- a dropped press keeps it visible
+        // instead of silently no-op'ing (the Oct 2026 flaw).
+        card._pfForceRetry = true;
+        if (schedule(owner, card, 0, true, settleCardModal)) button.hidden = true;
+        else if (window.brRefreshModal) window.brRefreshModal.fail(runCardRefresh);
       }
       runCardRefresh();
     }, owner.controller ? { signal: owner.controller.signal } : false);
@@ -41118,7 +41150,7 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
         var missed = Math.max(0, (scan.total || 0) - (scan.scanned || 0));
         html += '<div class="pf-moves-empty" style="margin-top:8px;">Could not check ' + missed +
           ' of ' + (scan.total || 0) + ' leagues yet, so some moves may be missing. ' +
-          'Those leagues are still loading.</div>';
+          'Those leagues are still loading. ' + pfRetryBtnHtml() + '</div>';
       }
       html += completedHtml(groups);
       body.innerHTML = html;
@@ -41141,11 +41173,22 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
     paintCardFlags(groups);
   }
 
+  // The incomplete-scan notices used to tell the viewer to wait /
+  // check back with no way to act. The Retrigger button re-runs the
+  // scan on demand (window.__pfRetryBoard, below); when the re-run
+  // still comes back incomplete the notice is re-rendered with a
+  // fresh button, so it can be pressed again.
+  function pfRetryBtnHtml() {
+    return '<button type="button" class="pf-gen-btn" data-pf-board-retry ' +
+      'onclick="if(window.__pfRetryBoard)window.__pfRetryBoard(this)">Retrigger</button>';
+  }
+
   function pfIncompleteHtml(scan) {
     scan = scan || {};
     var missed = Math.max(0, (scan.total || 0) - (scan.scanned || 0));
     return '<div class="pf-moves-empty"><strong>Could not check ' + missed + ' of ' +
-      (scan.total || 0) + ' leagues yet.</strong> Your leagues are still loading - check back in a moment.</div>';
+      (scan.total || 0) + ' leagues yet.</strong> Your leagues are still loading - check back in a moment. ' +
+      pfRetryBtnHtml() + '</div>';
   }
 
   function paywallHtml(msg, btn) {
@@ -41638,6 +41681,17 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
       card.hidden = false;
     }
     __pfMovesGo(0);
+  };
+
+  // Manual retrigger from an incomplete-scan notice ("Could not check
+  // N of M leagues yet..."). The pressed button goes into its checking
+  // state and the scan re-runs through __pfRefreshBoard's fresh
+  // (no-store) fetch -- never a page reload, never a cached re-render.
+  // The re-render replaces the notice: complete scans drop it, still-
+  // incomplete scans bring it back with a fresh Retrigger button.
+  window.__pfRetryBoard = function (btn) {
+    if (btn) { btn.disabled = true; btn.textContent = 'Checking…'; }
+    window.__pfRefreshBoard();
   };
 
   // ── Insights: Rooting Guide + Bye Watch ────────────────────────────────
