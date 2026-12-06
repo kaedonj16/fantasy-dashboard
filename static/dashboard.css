@@ -27637,7 +27637,8 @@ a.pm-avail-row:hover { background: var(--card); }
     .team-modal-header { padding: 16px; position: relative; }
     .team-modal-header-top { flex-wrap: wrap; align-items: flex-start; gap: 12px; }
     .team-modal-close { position: absolute; top: 10px; right: 10px; }
-    .tm-menu-wrap { margin-right: 44px; }
+    .tm-menu-wrap { position: absolute; top: 10px; right: 54px; margin-right: 0; }
+    .team-modal-title-section { padding-right: 88px; }
     .team-modal-statbar { order: 2; flex-basis: 100%; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
     .team-modal-statbar[data-tile-count="4"] { grid-template-columns: repeat(2, 1fr); }
     .tm-stat-tile { width: auto; padding: 10px 6px; }
@@ -28174,9 +28175,21 @@ tr.team-clickable {
         right: 10px;
     }
 
-    /* Keep the actions menu clear of the pinned close button. */
+    /* Pin the actions menu beside the close button the same way: left in
+       the flex flow it wrapped onto its own line below the title/meta
+       whenever a long team or manager name filled the first line. */
     .tm-menu-wrap {
-        margin-right: 44px;
+        position: absolute;
+        top: 10px;
+        right: 54px;
+        margin-right: 0;
+    }
+
+    /* Reserve room for the two pinned buttons so long team names and
+       meta lines never slide under them. Title section only: the
+       full-width stat bar below keeps its full width. */
+    .team-modal-title-section {
+        padding-right: 88px;
     }
 
     .team-modal-statbar {

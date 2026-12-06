@@ -89,3 +89,61 @@ def test_mobile_close_button_pinned_top_right():
     m2 = re.search(r"\.tm-menu-wrap\s*\{[^}]*margin-right:[^}]*\}", css)
     assert m2, "no .tm-menu-wrap margin-right rule"
     assert _inside_768_media(css, m2.start()), "menu rule is not inside the 768px media query"
+
+
+def _at_rule_block(css: str, at_rule: str, marker: str) -> str | None:
+    """The balanced-brace body of the first `at_rule` block containing marker."""
+    start = 0
+    while True:
+        i = css.find(at_rule, start)
+        if i == -1:
+            return None
+        j = css.index("{", i)
+        depth = 0
+        k = j
+        while k < len(css):
+            if css[k] == "{":
+                depth += 1
+            elif css[k] == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            k += 1
+        block = css[j + 1:k]
+        if marker in block:
+            return block
+        start = k + 1
+
+
+def _rule_decls(block: str, selector: str) -> str:
+    m = re.search(re.escape(selector) + r"\s*\{([^}]*)\}", block)
+    assert m, f"no {selector} rule in block"
+    return m.group(1)
+
+
+def test_mobile_menu_pinned_beside_close_in_media_and_container():
+    # Regression (Kaedon screenshot, Butter Boys): the ⋮ actions menu sat in
+    # the flex flow with only margin-right: 44px, so when a long team or
+    # manager name filled the first header line it wrapped onto its own line
+    # below the meta rows. It must be pinned beside the close button in BOTH
+    # the @media and the @container 768px header blocks (they mirror).
+    css = (REPO / "static" / "dashboard.css").read_text()
+    for at_rule in ("@media (max-width: 768px)", "@container (max-width: 768px)"):
+        block = _at_rule_block(css, at_rule, ".team-modal-header")
+        assert block is not None, f"no team-modal header block in {at_rule}"
+        close = _rule_decls(block, ".team-modal-close")
+        assert "position: absolute" in close, at_rule
+        assert "top: 10px" in close and "right: 10px" in close, at_rule
+        menu = _rule_decls(block, ".tm-menu-wrap")
+        assert "position: absolute" in menu, at_rule
+        assert "top: 10px" in menu, at_rule
+        # Immediately left of the 40px close button at right:10px (4px gap).
+        assert "right: 54px" in menu, at_rule
+        assert "margin-right: 44px" not in block, at_rule
+        # Long names/meta must not slide under the two pinned buttons; the
+        # reserve lives on the title section only, never on the header-top,
+        # so the full-width stat bar below is not shrunk.
+        title = _rule_decls(block, ".team-modal-title-section")
+        assert "padding-right: 88px" in title, at_rule
+        header_top = _rule_decls(block, ".team-modal-header-top")
+        assert "padding-right" not in header_top, at_rule
