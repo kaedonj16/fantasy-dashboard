@@ -1,4 +1,4 @@
-"""Film Room rubric content — the single source of truth for trait popovers.
+"""Film Room rubric content: the single source of truth for trait popovers.
 
 Extracted verbatim (descriptions, anchors) and near-verbatim (mark
 definitions, condensed only where a table cell ran long) from the Film

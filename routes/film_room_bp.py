@@ -78,7 +78,7 @@ def _login_page(error: str = "") -> str:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Prospect Scouting — sign in</title>
+<title>Prospect Scouting · sign in</title>
 <style>{_LOGIN_STYLE}</style>
 </head>
 <body>
@@ -200,6 +200,15 @@ def api_film_second_password_remove():
     if not sa.remove_second_password():
         return jsonify({"error": "No second password is set"}), 404
     return jsonify({"set": False})
+
+
+@film_room_bp.route("/api/film-room/passwords/reveal")
+@sa.owner_required
+def api_film_passwords_reveal():
+    # Owner only (owner_required denies grader and anonymous
+    # sessions). The values are fetched at reveal time only: they are
+    # never embedded in the page and never logged.
+    return jsonify(sa.reveal_passwords())
 
 
 # ── API (all scoped to the signed-in grader) ─────────────────────────────────
