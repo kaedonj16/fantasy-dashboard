@@ -182,7 +182,7 @@ function frSearchInput(el){
 async function frSelectPlayer(p){
   const data=await api('/api/film-room/chartings',{method:'POST',body:JSON.stringify({player_ref:p.player_ref})});
   frCharting=data.charting; frGameId = frCharting.games.length ? frCharting.games[0].id : null;
-  frSchedule=null; renderCharting(); loadSchedule(); showView('chart'); loadIndex();
+  frSchedule=null; renderCharting(); loadSchedule(); showView('chart'); loadIndex(); loadPilot().catch(()=>{});
 }
 async function frSwitchPosition(pos){
   if(!frCharting) return;
@@ -245,6 +245,51 @@ function renderHub(){
 async function loadIndex(){
   const data=await api('/api/film-room/players');
   frHubRows=data.players||[]; renderHub();
+}
+let frPilot = null, frPilotExpanded = false;
+async function loadPilot(){
+  const data=await api('/api/film-room/pilot');
+  frPilot=data.pilot||null; renderPilot();
+}
+function renderPilot(){
+  if(!frPilot) return;
+  const card=$('#frPilotCard'); if(!card) return;
+  $('#frPilotState').textContent = frPilot.is_complete ? 'Complete' : '';
+  const players=frPilot.players||[];
+  const oh=$('#frPilotOtherHead');
+  if(oh) oh.textContent = players.length && players[0].other_grader ? players[0].other_grader : '';
+  const ctl=$('#frPilotControls'); ctl.innerHTML='';
+  if(frPilot.is_complete){
+    const v=document.createElement('button'); v.type='button'; v.className='fr-btn secondary small';
+    v.textContent = frPilotExpanded ? 'Hide' : 'View';
+    v.onclick=()=>{ frPilotExpanded=!frPilotExpanded; renderPilot(); };
+    ctl.appendChild(v);
+  }
+  if(frPilot.can_manage){
+    const b=document.createElement('button'); b.type='button'; b.className='fr-btn small';
+    b.textContent = frPilot.is_complete ? 'Reopen pilot' : 'Mark pilot complete';
+    b.onclick=frTogglePilot; ctl.appendChild(b);
+  }
+  $('#frPilotWrap').style.display = (frPilot.is_complete && !frPilotExpanded) ? 'none' : 'block';
+  const addCard=$('#frAddPlayerCard');
+  if(addCard) addCard.style.display = frPilot.is_complete ? 'block' : 'none';
+  const tbody=$('#frPilotBody'); tbody.innerHTML='';
+  players.forEach(p=>{
+    const tr=document.createElement('tr');
+    tr.innerHTML='<td>'+esc(p.name)+'</td><td>'+esc(p.position)+'</td><td>'+esc(p.school||'')+'</td><td>'+esc(p.draft_class_year||'')+'</td><td>'+p.games_charted+'</td><td>'+p.plays_charted+'</td><td>'+(p.film_grade==null?'Not enough evidence':p.film_grade.toFixed(2))+'</td><td>'+esc(p.my_status||'')+'</td><td>'+esc(p.other_status||'')+'</td>';
+    if(p.resolved && p.player_ref){
+      tr.style.cursor='pointer';
+      tr.onclick=()=>frSelectPlayer({player_ref:p.player_ref});
+    }
+    tbody.appendChild(tr);
+  });
+}
+async function frTogglePilot(){
+  const action = frPilot && frPilot.is_complete ? 'reopen' : 'complete';
+  await api('/api/film-room/pilot/'+action,{method:'POST',body:'{}'});
+  frPilotExpanded=false;
+  await loadPilot().catch(()=>{});
+  loadIndex();
 }
 function renderGrades(){
   if(!frCharting) return; const g=frCharting.grades;
@@ -447,7 +492,7 @@ async function frToggleComplete(){
   await api('/api/film-room/games/'+g.id+'/'+action,{method:'POST',body:'{}'});
   await reloadCharting(); saved('Saved');
 }
-document.addEventListener('DOMContentLoaded',()=>{ loadIndex().catch(()=>{}); });
+document.addEventListener('DOMContentLoaded',()=>{ loadIndex().catch(()=>{}); loadPilot().catch(()=>{}); });
 """
 
 
@@ -557,6 +602,19 @@ def build_film_room_body(is_owner: bool = False) -> str:
         # ── Hub view ──
         '<div id="frHubView">'
         '<div class="fr-head"><h1>Prospect Scouting</h1></div>'
+        '<section class="fr-card" id="frPilotCard">'
+        '<div class="fr-row" style="justify-content:space-between">'
+        '<h2 style="margin:0">Blind Pilot</h2>'
+        '<span class="fr-complete-tag" id="frPilotState"></span></div>'
+        '<div class="fr-row" id="frPilotControls" '
+        'style="margin:10px 0"></div>'
+        '<div class="fr-play-wrap" id="frPilotWrap">'
+        '<table class="fr-table"><thead><tr>'
+        '<th>Player</th><th>Position</th><th>School</th><th>Class</th>'
+        '<th>Games</th><th>Plays</th><th>Film grade</th><th>Status</th>'
+        '<th id="frPilotOtherHead"></th>'
+        '</tr></thead><tbody id="frPilotBody"></tbody></table></div>'
+        '</section>'
         '<section class="fr-card"><div class="fr-play-wrap">'
         '<table class="fr-table"><thead><tr>'
         + sort_headers +
@@ -566,7 +624,7 @@ def build_film_room_body(is_owner: bool = False) -> str:
         '<a href="#" onclick="showView(\'rubric\');return false;">Rubric</a></p>'
         '</section>'
         + graders_card +
-        '<section class="fr-card"><h2>Add a player</h2>'
+        '<section class="fr-card" id="frAddPlayerCard"><h2>Add a player</h2>'
         '<input id="frSearch" class="fr-input" style="width:100%" '
         'placeholder="Search prospects by name" oninput="frSearchInput(this)">'
         '<div id="frSearchResults" class="fr-search-results"></div></section>'

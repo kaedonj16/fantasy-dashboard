@@ -104,6 +104,10 @@ class NotOwnerError(Exception):
     """A grader touched a charting/game/play that is not theirs."""
 
 
+class PilotGateError(Exception):
+    """While the blind pilot is active, only pilot players chart."""
+
+
 # ── Grade math (pure) ────────────────────────────────────────────────────────
 
 def band_for(grade: float | None) -> str | None:
@@ -515,6 +519,11 @@ def get_or_create_charting(prospect: dict[str, Any], charted_position: str,
     pos = (charted_position or prospect.get("position") or "").upper()
     if pos not in TRAITS:
         raise ValueError(f"unsupported charted position: {pos}")
+    pilot_active, pilot_refs = _pilot_gate()
+    if pilot_active and prospect["player_ref"] not in pilot_refs \
+            and not _charting_exists(prospect["player_ref"], pos, grader):
+        raise PilotGateError(
+            "Blind Pilot is active: only pilot players can be charted")
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -701,6 +710,232 @@ def list_charted(grader: str,
     return out
 
 
+# ── Blind Pilot ──────────────────────────────────────────────────────────────
+#
+# The approved pilot set lives in film_pilot_players (migration 076);
+# rows carry candidate identity only, and each row's player_ref is
+# resolved at serve time by EXACT name + draft class + position against
+# the same live/archive records the picker uses — never fuzzy-matched,
+# never invented. An entry that does not resolve to exactly one record
+# is served unresolved and cannot be charted.
+#
+# Pilot state is the single film_pilot_state row (default: active).
+# While active, creating a charting or adding a game for a non-pilot
+# player is rejected server-side for every grader, owner included.
+# Existing chartings are untouched: they stay readable, only new
+# charting is blocked. Marking the pilot complete only unlocks
+# charting — it touches no prospect model, grade, or gate panel.
+
+def _pilot_state_from(cur) -> dict[str, Any]:
+    cur.execute(
+        "SELECT is_complete, completed_by, completed_at "
+        "FROM film_pilot_state WHERE id = 1")
+    d = _row(cur.fetchone())
+    if not d:
+        return {"is_complete": False, "completed_by": None,
+                "completed_at": None}
+    return {"is_complete": bool(d.get("is_complete")),
+            "completed_by": d.get("completed_by"),
+            "completed_at": d.get("completed_at")}
+
+
+def get_pilot_state() -> dict[str, Any]:
+    try:
+        with get_conn() as conn:
+            with conn.cursor() as cur:
+                state = _pilot_state_from(cur)
+    except Exception:
+        log.exception("[film-room] pilot state unreadable; assuming active")
+        state = {"is_complete": False, "completed_by": None,
+                 "completed_at": None}
+    completed_at = state.get("completed_at")
+    return {"is_complete": state["is_complete"],
+            "active": not state["is_complete"],
+            "completed_by": state.get("completed_by"),
+            "completed_at": (completed_at.isoformat()
+                             if completed_at else None)}
+
+
+def set_pilot_complete(grader: str, complete: bool) -> dict[str, Any]:
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO film_pilot_state
+                    (id, is_complete, completed_by, completed_at, updated_at)
+                VALUES (1, %s, %s, CASE WHEN %s THEN now() ELSE NULL END,
+                        now())
+                ON CONFLICT (id) DO UPDATE
+                    SET is_complete = EXCLUDED.is_complete,
+                        completed_by = EXCLUDED.completed_by,
+                        completed_at = EXCLUDED.completed_at,
+                        updated_at = now()
+                """,
+                (complete, grader if complete else None, complete))
+    return get_pilot_state()
+
+
+def _pilot_entries(cur) -> list[dict[str, Any]]:
+    cur.execute(
+        "SELECT player_name, draft_class_year, position, school "
+        "FROM film_pilot_players ORDER BY sort_order ASC, player_name ASC")
+    return [_row(r) for r in cur.fetchall()]
+
+
+def _resolve_pilot_entry(cur, entry: dict[str, Any]) -> dict[str, Any] | None:
+    """Exact name + class + position against live, then archive."""
+    name = entry.get("player_name")
+    year = entry.get("draft_class_year")
+    pos = entry.get("position")
+    cur.execute(
+        """
+        SELECT player_id, name, position, school, draft_class_year,
+               sleeper_id
+        FROM rookie_prospects
+        WHERE name = %s AND draft_class_year = %s AND position = %s
+        """, (name, year, pos))
+    rows = [_row(r) for r in cur.fetchall()]
+    if len(rows) > 1:
+        return None
+    if rows:
+        d = rows[0]
+        return {"player_ref": d.get("player_id"),
+                "prospect_player_id": d.get("player_id"),
+                "archive_id": None, "sleeper_id": d.get("sleeper_id"),
+                "name": d.get("name"), "position": d.get("position"),
+                "school": d.get("school"),
+                "draft_class_year": d.get("draft_class_year"),
+                "source": "live"}
+    cur.execute(
+        """
+        SELECT id, player_name, position, school, draft_class_year,
+               sleeper_id
+        FROM prospect_class_archive
+        WHERE player_name = %s AND draft_class_year = %s AND position = %s
+        """, (name, year, pos))
+    rows = [_row(r) for r in cur.fetchall()]
+    if len(rows) != 1:
+        return None
+    d = rows[0]
+    return {"player_ref": f"ARCHIVE_{d.get('id')}",
+            "prospect_player_id": None, "archive_id": d.get("id"),
+            "sleeper_id": d.get("sleeper_id"), "name": d.get("player_name"),
+            "position": d.get("position"), "school": d.get("school"),
+            "draft_class_year": d.get("draft_class_year"),
+            "source": "archive"}
+
+
+def _pilot_resolved_refs(cur) -> set[str]:
+    refs: set[str] = set()
+    for entry in _pilot_entries(cur):
+        prospect = _resolve_pilot_entry(cur, entry)
+        if prospect:
+            refs.add(prospect["player_ref"])
+    return refs
+
+
+def _pilot_gate() -> tuple[bool, set[str]]:
+    """(pilot active, resolved pilot refs). Unreadable pilot tables
+    never block charting (the pre-pilot behavior), but once migration
+    076 is applied the gate binds."""
+    try:
+        with get_conn() as conn:
+            with conn.cursor() as cur:
+                if _pilot_state_from(cur)["is_complete"]:
+                    return (False, set())
+                return (True, _pilot_resolved_refs(cur))
+    except Exception:
+        log.exception("[film-room] pilot gate check failed; not blocking")
+        return (False, set())
+
+
+def _charting_exists(player_ref: str, position: str, grader: str) -> bool:
+    try:
+        with get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT c.id FROM film_chartings c "
+                    "JOIN film_players p ON p.id = c.film_player_id "
+                    "WHERE p.player_ref = %s AND c.charted_position = %s "
+                    "AND c.grader = %s", (player_ref, position, grader))
+                return cur.fetchone() is not None
+    except Exception:
+        return False
+
+
+def _charting_player_ref(charting_id: int) -> str | None:
+    try:
+        with get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT p.player_ref FROM film_chartings c "
+                    "JOIN film_players p ON p.id = c.film_player_id "
+                    "WHERE c.id = %s", (charting_id,))
+                d = _row(cur.fetchone())
+                return d.get("player_ref") if d else None
+    except Exception:
+        return None
+
+
+def list_pilot(grader: str,
+               all_graders: list[str] | None = None) -> dict[str, Any]:
+    """The Blind Pilot section payload: the seeded set with the
+    viewer's own progress, and the other grader's status as a word
+    only — the same _status_for definition Compare unlock uses."""
+    other = _other_grader(grader, all_graders or [])
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            state = _pilot_state_from(cur)
+            rows = []
+            for entry in _pilot_entries(cur):
+                pos = entry.get("position")
+                prospect = _resolve_pilot_entry(cur, entry)
+                row = {
+                    "name": entry.get("player_name"),
+                    "position": pos,
+                    "school": entry.get("school"),
+                    "draft_class_year": entry.get("draft_class_year"),
+                    "resolved": prospect is not None,
+                    "player_ref": (prospect["player_ref"]
+                                   if prospect else None),
+                    "games_charted": 0, "plays_charted": 0,
+                    "film_grade": None,
+                    "my_status": "Not started",
+                    "other_grader": other,
+                    "other_status": ("Not started" if other else None),
+                }
+                if prospect:
+                    cur.execute(
+                        "SELECT id FROM film_players WHERE player_ref = %s",
+                        (prospect["player_ref"],))
+                    fp = _row(cur.fetchone())
+                    if fp:
+                        pid = int(fp["id"])
+                        row["my_status"] = _status_for(cur, pid, pos, grader)
+                        if other:
+                            row["other_status"] = _status_for(
+                                cur, pid, pos, other)
+                        ch = _find_charting(cur, pid, pos, grader)
+                        if ch:
+                            summary = _summary(
+                                cur, {"charting_id": ch["id"],
+                                      "charted_position": pos})
+                            row["games_charted"] = summary["games_charted"]
+                            row["plays_charted"] = summary["plays_charted"]
+                            row["film_grade"] = \
+                                summary["grades"]["film_grade"]
+                rows.append(row)
+    completed_at = state.get("completed_at")
+    return {"is_complete": state["is_complete"],
+            "active": not state["is_complete"],
+            "completed_by": state.get("completed_by"),
+            "completed_at": (completed_at.isoformat()
+                             if completed_at else None),
+            "player_count": len(rows),
+            "resolved_count": sum(1 for r in rows if r["resolved"]),
+            "players": rows}
+
+
 # ── Game / play mutations (ownership + complete-lock enforced) ───────────────
 
 def _game_state(cur, game_id: int) -> dict[str, Any] | None:
@@ -738,6 +973,12 @@ def create_game(charting_id: int, grader: str, opponent: str,
                 game_date: str | None, film_source: str) -> dict[str, Any]:
     if film_source and film_source not in FILM_SOURCES:
         raise ValueError("unknown film source")
+    pilot_active, pilot_refs = _pilot_gate()
+    if pilot_active:
+        ref = _charting_player_ref(charting_id)
+        if ref is not None and ref not in pilot_refs:
+            raise PilotGateError(
+                "Blind Pilot is active: only pilot players can be charted")
     with get_conn() as conn:
         with conn.cursor() as cur:
             head = _charting_head(cur, charting_id)
