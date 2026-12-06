@@ -293,15 +293,15 @@ def test_panel_tabs_split_scorezone_types():
     assert "No notifications yet." not in APP_JS
 
 
-def test_panel_default_tab_is_scorezone_without_regular_notifications():
-    # The bell opens on ScoreZone when there are no regular (Updates-tab
-    # inbox) notifications. Changelog entries folded into Updates are
-    # synthetic (inbox: false) and must not count as regular, otherwise
-    # the panel would always land on Updates.
-    assert "inbox: true" in APP_JS
-    assert "inbox: false" in APP_JS
-    assert "updItems.some(i => i.inbox)" in APP_JS
-    assert "_niDefaultTab(hasRegular, szItems.length > 0)" in APP_JS
+def test_panel_default_tab_is_scorezone_without_new_updates():
+    # The bell opens on ScoreZone only when ScoreZone has an UNREAD
+    # alert and Updates has nothing unread. Read/stale items must not
+    # count on either side: a stale already-read Updates item used to
+    # pin the panel to Updates (existence-based check), and a read
+    # ScoreZone alert must not pull it to ScoreZone. Unseen changelog
+    # entries are unread, so a fresh site update counts as new Updates.
+    assert "_niDefaultTab(updUnread > 0, szUnread > 0)" in APP_JS
+    assert "updItems.some(i => i.inbox)" not in APP_JS
     # An explicit tap still wins over the default.
     assert "if (!niTabChosen) {" in APP_JS
 
@@ -312,10 +312,10 @@ def test_ni_default_tab_behavior():
     harness = """
 function ok(v, m) { if (!v) throw new Error(m); }
 %s
-ok(_niDefaultTab(false, true) === 'scorezone', 'no regular + scorezone alerts -> scorezone');
-ok(_niDefaultTab(true, true) === 'updates', 'regular present -> updates');
-ok(_niDefaultTab(true, false) === 'updates', 'regular only -> updates');
-ok(_niDefaultTab(false, false) === 'updates', 'nothing at all -> updates (changelog lives there)');
+ok(_niDefaultTab(false, true) === 'scorezone', 'no new updates + new scorezone -> scorezone');
+ok(_niDefaultTab(true, true) === 'updates', 'new updates present -> updates');
+ok(_niDefaultTab(true, false) === 'updates', 'new updates only -> updates');
+ok(_niDefaultTab(false, false) === 'updates', 'nothing new at all -> updates (changelog lives there)');
 console.log('ni default tab ok');
 """ % (fn,)
     result = subprocess.run(

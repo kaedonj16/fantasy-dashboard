@@ -21268,13 +21268,16 @@ document.addEventListener("DOMContentLoaded", () => {
     return _NI_SCOREZONE_TYPES.has(type) ? "scorezone" : "updates";
   }
 
-  // Default tab when the bell opens: ScoreZone when the user has no
-  // regular (Updates-tab inbox) notifications and ScoreZone has alerts.
-  // The synthetic changelog entries folded into Updates do not count as
-  // regular notifications: they are always present, so counting them
-  // would pin the panel to Updates even when nothing was sent to the user.
-  function _niDefaultTab(hasRegular, hasScoreZone) {
-    return hasScoreZone && !hasRegular ? "scorezone" : "updates";
+  // Default tab when the bell opens: ScoreZone only when there is a NEW
+  // (unread) ScoreZone alert and nothing new on the Updates tab. Read /
+  // stale items never count on either side: an already-read Updates item
+  // (or an already-seen changelog entry) must not pin the panel to
+  // Updates, and a read ScoreZone alert must not pull it to ScoreZone.
+  // An unseen changelog entry IS new on Updates (its read flag is
+  // !(date > changelog_last_seen)), so a fresh site update keeps the
+  // panel on Updates.
+  function _niDefaultTab(hasNewUpdates, hasNewScoreZone) {
+    return hasNewScoreZone && !hasNewUpdates ? "scorezone" : "updates";
   }
 
   // Switch the visible list + active tab styling inside the open panel.
@@ -21404,13 +21407,12 @@ document.addEventListener("DOMContentLoaded", () => {
     const szItems = items.filter(i => i.tab === "scorezone");
     const updUnread = updItems.filter(i => !i.read).length;
     const szUnread = szItems.filter(i => !i.read).length;
-    // Land on ScoreZone when the user has no regular notifications:
-    // no inbox items on the Updates tab (changelog entries folded into
-    // Updates do not count), and ScoreZone has alerts. An explicit tab
-    // tap this session always wins over this default.
+    // Land on ScoreZone only when ScoreZone has an unread alert and
+    // Updates has nothing unread — read/stale items on either tab do
+    // not count (an unseen changelog entry is unread, so it counts).
+    // An explicit tab tap this session always wins over this default.
     if (!niTabChosen) {
-      const hasRegular = updItems.some(i => i.inbox);
-      niActiveTab = _niDefaultTab(hasRegular, szItems.length > 0);
+      niActiveTab = _niDefaultTab(updUnread > 0, szUnread > 0);
     }
     const updHtml = updItems.length
       ? updItems.map(i => i.html).join("")
