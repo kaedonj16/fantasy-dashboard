@@ -275,16 +275,48 @@ def store(monkeypatch):
 
 @pytest.fixture()
 def app(store, monkeypatch):
-    # Post-#3461 auth model: the owner (default username "kaedon")
-    # authenticates ONLY against ADMIN_PASSWORD — an owner entry's
-    # stored hash in FILM_ROOM_USERS is no longer a credential — so
-    # "pw-one" is the admin password here, and the env carries only
-    # the grader.
+    # Password-only auth model: the owner authenticates ONLY against
+    # ADMIN_PASSWORD ("pw-one" here); the second password ("pw-two")
+    # is a hash in the film_graders store, wired into scouting_auth
+    # through a minimal fake connection.
     monkeypatch.setenv("ADMIN_PASSWORD", "pw-one")
-    h2 = generate_password_hash("pw-two")
-    monkeypatch.setenv("FILM_ROOM_USERS", f"grader2:{h2}:grader")
+    monkeypatch.setenv("DATABASE_URL", "postgres://fake")
     from dashboard_services import scouting_auth as sa
-    sa._invalidate_grader_cache()
+
+    pw_hash = generate_password_hash("pw-two")
+
+    class _PwCursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def fetchone(self):
+            return {"password_hash": pw_hash, "disabled": False}
+
+        def fetchall(self):
+            return []
+
+        def execute(self, sql, params=()):
+            assert "FROM film_graders" in " ".join(sql.split())
+
+    class _PwConn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def cursor(self):
+            return _PwCursor()
+
+    @contextmanager
+    def fake_sa_conn(*a, **k):
+        yield _PwConn()
+
+    monkeypatch.setattr(sa, "get_conn", fake_sa_conn)
+    sa._invalidate_password_cache()
     from extensions import limiter
     flask_app = Flask(__name__)
     flask_app.secret_key = "test-secret"
@@ -294,10 +326,10 @@ def app(store, monkeypatch):
     return flask_app
 
 
-def _login(app, username, password):
+def _login(app, password):
     client = app.test_client()
     resp = client.post("/admin/scouting/login",
-                       data={"username": username, "password": password})
+                       data={"password": password})
     assert resp.status_code == 302, resp.status_code
     return client
 
@@ -322,7 +354,7 @@ def test_seed_is_51_no_alternates():
 
 
 def test_pilot_lists_exactly_the_resolved_set(app):
-    owner = _login(app, "kaedon", "pw-one")
+    owner = _login(app, "pw-one")
     pilot = _pilot(owner)
     assert pilot["player_count"] == 51
     assert pilot["resolved_count"] == 51
@@ -338,13 +370,13 @@ def test_pilot_lists_exactly_the_resolved_set(app):
 # ── The gate ─────────────────────────────────────────────────────────────────
 
 def test_non_pilot_charting_rejected_while_active(app):
-    owner = _login(app, "kaedon", "pw-one")
+    owner = _login(app, "pw-one")
     resp = owner.post("/api/film-room/chartings", json={"player_ref": "p1"})
     assert resp.status_code == 403  # live 2027 player: non-pilot
     resp = owner.post("/api/film-room/chartings",
                       json={"player_ref": "ARCHIVE_7"})
     assert resp.status_code == 403  # archive non-pilot
-    grader = _login(app, "grader2", "pw-two")
+    grader = _login(app, "pw-two")
     resp = grader.post("/api/film-room/chartings",
                        json={"player_ref": "p1"})
     assert resp.status_code == 403  # gate binds every grader
@@ -354,7 +386,7 @@ def test_alternate_is_non_pilot(app, store):
     store["archive"].append(
         {"id": 4242, "player_name": "RJ Harvey", "position": "RB",
          "school": "UCF", "draft_class_year": 2025, "sleeper_id": None})
-    owner = _login(app, "kaedon", "pw-one")
+    owner = _login(app, "pw-one")
     pilot = _pilot(owner)
     assert "RJ Harvey" not in {r["name"] for r in pilot["players"]}
     resp = owner.post("/api/film-room/chartings",
@@ -363,7 +395,7 @@ def test_alternate_is_non_pilot(app, store):
 
 
 def test_pilot_player_charts_and_game_gate(app):
-    owner = _login(app, "kaedon", "pw-one")
+    owner = _login(app, "pw-one")
     pilot = _pilot(owner)
     dart = _ref(pilot, "Jaxson Dart")
     created = owner.post("/api/film-room/chartings",
@@ -398,7 +430,7 @@ def test_pilot_player_charts_and_game_gate(app):
 # ── Complete / reopen ────────────────────────────────────────────────────────
 
 def test_owner_only_complete_and_reopen(app):
-    grader = _login(app, "grader2", "pw-two")
+    grader = _login(app, "pw-two")
     assert grader.post("/api/film-room/pilot/complete",
                        json={}).status_code == 403
     assert grader.post("/api/film-room/pilot/reopen",
@@ -407,7 +439,7 @@ def test_owner_only_complete_and_reopen(app):
     assert pilot["can_manage"] is False
     assert pilot["is_complete"] is False
 
-    owner = _login(app, "kaedon", "pw-one")
+    owner = _login(app, "pw-one")
     resp = owner.post("/api/film-room/pilot/complete", json={})
     assert resp.status_code == 200
     assert resp.get_json()["pilot"]["is_complete"] is True
@@ -430,7 +462,7 @@ def test_owner_only_complete_and_reopen(app):
 # ── Cross-grader status words ────────────────────────────────────────────────
 
 def test_other_grader_status_word_only(app):
-    owner = _login(app, "kaedon", "pw-one")
+    owner = _login(app, "pw-one")
     pilot = _pilot(owner)
     dart = _ref(pilot, "Jaxson Dart")
     created = owner.post("/api/film-room/chartings",
@@ -446,7 +478,7 @@ def test_other_grader_status_word_only(app):
     assert mine["my_status"] == "Complete"
     assert mine["games_charted"] == 1
 
-    grader = _login(app, "grader2", "pw-two")
+    grader = _login(app, "pw-two")
     theirs = next(r for r in _pilot(grader)["players"]
                   if r["name"] == "Jaxson Dart")
     # The grader sees the owner's status as a word, and nothing else:

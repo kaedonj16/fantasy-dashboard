@@ -59,7 +59,7 @@ def test_login_get_redirects_when_already_admin(app):
     client.post("/admin/login", data={"password": "secret123"})
     resp = client.get("/admin/login")
     assert resp.status_code == 302
-    assert resp.headers["Location"].endswith("/admin/analytics")
+    assert resp.headers["Location"].endswith("/admin")
 
 
 def test_login_get_shows_note_when_no_password_configured(app, monkeypatch):
@@ -75,7 +75,12 @@ def test_login_correct_password_grants_analytics(app):
     client = app.test_client()
     resp = client.post("/admin/login", data={"password": "secret123"})
     assert resp.status_code == 302
-    assert resp.headers["Location"].endswith("/admin/analytics")
+    # The owner lands on the portal hub, which presents both avenues.
+    assert resp.headers["Location"].endswith("/admin")
+    hub = client.get("/admin")
+    assert hub.status_code == 200
+    hub_body = hub.get_data(as_text=True)
+    assert "Analytics" in hub_body and "Prospect Scouting" in hub_body
     # Session flag alone grants the dashboard even with ADMIN_KEY unset.
     resp = client.get("/admin/analytics")
     assert resp.status_code == 200
@@ -97,7 +102,6 @@ def test_admin_login_also_signs_into_scouting(app, monkeypatch):
     # sign-in also establishes his Prospect Scouting identity.
     from dashboard_services import scouting_auth
 
-    monkeypatch.setenv("FILM_ROOM_USERS", "")
     client = app.test_client()
     resp = client.post("/admin/login", data={"password": "secret123"})
     assert resp.status_code == 302

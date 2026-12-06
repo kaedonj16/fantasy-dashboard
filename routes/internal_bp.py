@@ -34,7 +34,7 @@ def _dashboard_cache():
 
 import html
 import json
-from dashboard_services.admin_auth import ADMIN_SESSION_KEY, _configured_password, is_admin, mark_admin_session, verify_admin_password
+from dashboard_services.admin_auth import ADMIN_SESSION_KEY, _configured_password, is_admin, mark_admin_session
 
 logger = logging.getLogger(__name__)
 
@@ -987,7 +987,7 @@ def _login_page(error="", password_configured=True):
 @internal_bp.route("/admin/login", methods=["GET"])
 def admin_login_form():
     if is_admin():
-        return redirect("/admin/analytics")
+        return redirect("/admin")
     return Response(
         _login_page(password_configured=bool(_configured_password())),
         mimetype="text/html",
@@ -998,17 +998,26 @@ def admin_login_form():
 @limiter.limit("10 per minute")
 def admin_login_submit():
     if is_admin():
-        return redirect("/admin/analytics")
+        return redirect("/admin")
     provided = request.form.get("password") or ""
-    if verify_admin_password(provided):
-        mark_admin_session()
-        # One password for the owner, everywhere in the portal: the
-        # admin sign-in also establishes his Prospect Scouting
-        # identity (dashboard_services.scouting_auth).
-        from dashboard_services import scouting_auth as _sa_login
-        _sa_login.mark_scouting_session(_sa_login.owner_username(),
-                                        _sa_login.ROLE_OWNER)
-        return redirect("/admin/analytics")
+    # Password-only, unified with the scouting door: WHICH password
+    # matched decides the role (dashboard_services.scouting_auth).
+    from dashboard_services import scouting_auth as _sa_login
+    from dashboard_services.admin_auth import clear_admin_session
+    record = _sa_login.verify_password(provided)
+    if record:
+        _sa_login.mark_scouting_session(record["username"],
+                                        record["role"])
+        if record["role"] == _sa_login.ROLE_OWNER:
+            # One password for the owner, everywhere in the portal:
+            # the admin mark rides along, and he lands on the hub,
+            # which presents both avenues.
+            mark_admin_session()
+            return redirect("/admin")
+        # The second password is scouting-only even at this door:
+        # drop any admin mark and go straight to Prospect Scouting.
+        clear_admin_session()
+        return redirect("/admin/scouting")
     # Generic message on purpose: do not distinguish a missing password
     # from a wrong one, or an unconfigured ADMIN_PASSWORD.
     return Response(
@@ -1018,6 +1027,58 @@ def admin_login_submit():
         ),
         mimetype="text/html",
     )
+
+
+# ── Portal hub ───────────────────────────────────────────────────────────────
+
+_HUB_STYLE = """
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+         margin: 0; background: #f6f7f9; color: #1c2333; }
+  .hub-wrap { max-width: 1180px; margin: 0 auto; padding: 8px 16px 24px;
+              display: flex; gap: 12px; flex-wrap: wrap; }
+  .hub-card { flex: 1 1 240px; background: #fff; border: 1px solid #e3e6ec;
+              border-radius: 12px; padding: 22px; font-size: 17px;
+              font-weight: 700; color: #122d4b; text-decoration: none; }
+"""
+
+
+def _hub_page() -> str:
+    from dashboard_services.pages.admin_portal import build_portal_header
+
+    header = build_portal_header(
+        active="", viewer_name="Owner", can_analytics=True,
+        logout_href="/admin/scouting/logout")
+    return """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admin</title>
+<style>%s</style>
+</head>
+<body>
+%s
+<div class="hub-wrap">
+  <a class="hub-card" href="/admin/analytics">Analytics</a>
+  <a class="hub-card" href="/admin/scouting">Prospect Scouting</a>
+</div>
+</body>
+</html>""" % (_HUB_STYLE, header)
+
+
+@internal_bp.route("/admin")
+def admin_hub():
+    """The portal hub: the owner's landing, presenting both avenues.
+
+    The owner's alone — a second-password (grader) session never sees
+    the choice and is sent straight to Prospect Scouting.
+    """
+    if is_admin():
+        return Response(_hub_page(), mimetype="text/html")
+    from dashboard_services import scouting_auth as _sa_hub
+    if _sa_hub.current_user():
+        return redirect("/admin/scouting")
+    return redirect("/admin/login")
 
 
 # ── Route ─────────────────────────────────────────────────────────────────────
@@ -1851,7 +1912,7 @@ def _admin_portal_header() -> str:
     """The two-avenue admin portal shell, injected above this page.
 
     The viewer reached Analytics through the admin gate, so both
-    avenues show; the scouting user's name rides along when a scouting
+    avenues show; the scouting role label rides along when a scouting
     session also exists.
     """
     try:
@@ -1860,7 +1921,8 @@ def _admin_portal_header() -> str:
 
         return build_portal_header(
             active="analytics",
-            viewer_name=_sa.current_user() or "",
+            viewer_name=("Owner" if _sa.is_owner() else
+                         "Grader" if _sa.current_user() else ""),
             can_analytics=True,
             logout_href="/admin/scouting/logout" if _sa.current_user() else "")
     except Exception:

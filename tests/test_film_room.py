@@ -118,39 +118,41 @@ def test_validate_play_fields():
 
 # ── Scouting auth (pure) ─────────────────────────────────────────────────────
 
-def test_scouting_auth_config_and_verify(monkeypatch):
-    h1 = generate_password_hash("pw-one")
-    h2 = generate_password_hash("pw-two")
-    monkeypatch.setenv("FILM_ROOM_USERS",
-                       f"kaedon:{h1}:owner;grader2:{h2}:grader")
+def test_scouting_auth_password_only(monkeypatch):
+    # Password-only: exactly two passwords, two fixed identities, no
+    # usernames anywhere. The second password's hash lives in the
+    # film_graders store (wired here through the same fake DB).
     monkeypatch.setenv("ADMIN_PASSWORD", "admin-pw")
-    users = sa.configured_users()
-    assert users["kaedon"]["role"] == "owner"
-    assert users["grader2"]["role"] == "grader"
-    assert users["kaedon"]["hash"] == h1  # colons inside the hash survive
-    assert sa.all_graders() == ["kaedon", "grader2"]
-    # The owner signs in with the site ADMIN_PASSWORD — one password
-    # for the whole portal. The hash stored on his FILM_ROOM_USERS
-    # owner entry is NOT a credential.
-    assert sa.verify_user("kaedon", "admin-pw")["role"] == "owner"
-    assert sa.verify_user("kaedon", "pw-one") is None
-    assert sa.verify_user("kaedon", "wrong") is None
-    # The grader's password works for the grader only — never as the
-    # owner, and the admin password never signs in AS the grader.
-    assert sa.verify_user("grader2", "pw-two")["username"] == "grader2"
-    assert sa.verify_user("grader2", "pw-two")["role"] == "grader"
-    assert sa.verify_user("grader2", "admin-pw") is None
-    assert sa.verify_user("nobody", "admin-pw") is None
-    # The owner needs no FILM_ROOM_USERS entry at all.
-    monkeypatch.setenv("FILM_ROOM_USERS", "")
-    assert sa.configured_users() == {}
+    monkeypatch.setenv("DATABASE_URL", "postgres://fake")
+    st = {"second_pw_hash": generate_password_hash("pw-two")}
+
+    @contextmanager
+    def fake_get_conn(*a, **k):
+        yield _Conn(st)
+
+    monkeypatch.setattr(sa, "get_conn", fake_get_conn)
+    sa._invalidate_password_cache()
     assert sa.owner_username() == "kaedon"
+    assert sa.grader_username() == "grader"
+    assert sa.all_graders() == ["kaedon", "grader"]
+    # The admin password resolves as the owner, and only as the owner.
+    assert sa.verify_password("admin-pw") == {
+        "username": "kaedon", "role": "owner"}
+    # The second password resolves as the grader, and only as the
+    # grader — the admin password never signs in AS the grader.
+    assert sa.verify_password("pw-two") == {
+        "username": "grader", "role": "grader"}
+    assert sa.verify_password("wrong") is None
+    assert sa.verify_password("") is None
+    # No second password set: the owner alone remains.
+    st["second_pw_hash"] = None
     assert sa.all_graders() == ["kaedon"]
-    assert sa.verify_user("kaedon", "admin-pw")["role"] == "owner"
+    assert sa.verify_password("pw-two") is None
+    assert sa.verify_password("admin-pw")["role"] == "owner"
     # Fail closed when nothing is configured.
     monkeypatch.setenv("ADMIN_PASSWORD", "")
-    assert sa.verify_user("kaedon", "admin-pw") is None
-    assert sa.verify_user("grader2", "pw-two") is None
+    assert sa.verify_password("admin-pw") is None
+    assert sa.auth_configured() is False
 
 
 # ── Dict-backed fake DB ──────────────────────────────────────────────────────
@@ -193,7 +195,19 @@ class _Cursor:
         self._rows = []
         self.rowcount = 0
         now = datetime.datetime.now(datetime.timezone.utc)
-        if "FROM rookie_prospects" in s and "ILIKE" in s:
+        if "FROM film_graders" in s:
+            # The second password's single row (fixed grader identity).
+            h = st.get("second_pw_hash")
+            if s.startswith("SELECT") and h and params \
+                    and params[0] == "grader":
+                self._rows = [{"password_hash": h, "disabled": False}]
+            elif s.startswith("INSERT INTO film_graders"):
+                st["second_pw_hash"] = params[1]
+                self.rowcount = 1
+            elif s.startswith("DELETE FROM film_graders"):
+                self.rowcount = 1 if st.get("second_pw_hash") else 0
+                st["second_pw_hash"] = None
+        elif "FROM rookie_prospects" in s and "ILIKE" in s:
             q = params[0].strip("%").lower()
             self._rows = [r for r in st["live"] if q in r["name"].lower()]
         elif "FROM prospect_class_archive" in s and "ILIKE" in s:
@@ -416,11 +430,20 @@ def store(monkeypatch):
 
 @pytest.fixture()
 def users(monkeypatch):
-    h1 = generate_password_hash("pw-one")
-    h2 = generate_password_hash("pw-two")
-    monkeypatch.setenv("FILM_ROOM_USERS",
-                       f"kaedon:{h1}:owner;grader2:{h2}:grader")
+    # Password-only: the owner's password is ADMIN_PASSWORD; the
+    # second password ("pw-two") is a hash in the film_graders store,
+    # wired into scouting_auth through the same fake DB classes.
     monkeypatch.setenv("ADMIN_PASSWORD", "admin-pw")
+    monkeypatch.setenv("DATABASE_URL", "postgres://fake")
+    pw_store = {"second_pw_hash": generate_password_hash("pw-two")}
+
+    @contextmanager
+    def fake_get_conn(*a, **k):
+        yield _Conn(pw_store)
+
+    monkeypatch.setattr(sa, "get_conn", fake_get_conn)
+    sa._invalidate_password_cache()
+    return pw_store
 
 
 @pytest.fixture()
@@ -444,10 +467,10 @@ def app(store, users):
     return flask_app
 
 
-def _login(app, username, password):
+def _login(app, password):
     client = app.test_client()
     resp = client.post("/admin/scouting/login",
-                       data={"username": username, "password": password})
+                       data={"password": password})
     assert resp.status_code == 302, resp.status_code
     return client
 
@@ -472,54 +495,52 @@ def test_anonymous_denied(app):
 
 
 def test_unconfigured_fails_closed(app, monkeypatch):
-    # Nothing configured at all: no grader entries AND no admin
-    # password (the owner's credential).
-    monkeypatch.setenv("FILM_ROOM_USERS", "")
+    # Nothing configured at all: no admin password (the owner's
+    # credential) and no second password reachable (no database).
     monkeypatch.setenv("ADMIN_PASSWORD", "")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
     client = app.test_client()
     assert client.get("/api/film-room/players").status_code == 503
     resp = client.post("/admin/scouting/login",
-                       data={"username": "kaedon", "password": "admin-pw"})
+                       data={"password": "admin-pw"})
     assert resp.status_code == 200  # login page with generic error
     assert client.get("/api/film-room/players").status_code == 503
 
 
 def test_login_wrong_password(app):
     client = app.test_client()
+    # The login form takes a password only — no username field.
+    body = client.get("/admin/scouting/login").get_data(as_text=True)
+    assert 'name="password"' in body and 'name="username"' not in body
+    resp = client.post("/admin/scouting/login",
+                       data={"password": "nope"})
+    assert resp.status_code == 200
+    assert b"Incorrect password" in resp.data
+    assert client.get("/api/film-room/players").status_code == 403
+    # A username field, if one is submitted anyway, changes nothing:
+    # only the password is read.
     resp = client.post("/admin/scouting/login",
                        data={"username": "kaedon", "password": "nope"})
     assert resp.status_code == 200
-    assert b"Incorrect username or password" in resp.data
-    assert client.get("/api/film-room/players").status_code == 403
-    # The password hashed into his FILM_ROOM_USERS owner entry is not
-    # a credential anymore — only ADMIN_PASSWORD signs him in.
-    resp = client.post("/admin/scouting/login",
-                       data={"username": "kaedon", "password": "pw-one"})
-    assert resp.status_code == 200
-    assert b"Incorrect username or password" in resp.data
-    assert client.get("/api/film-room/players").status_code == 403
-    # A wrong grader password fails closed the same way.
-    resp = client.post("/admin/scouting/login",
-                       data={"username": "grader2", "password": "nope"})
-    assert resp.status_code == 200
+    assert b"Incorrect password" in resp.data
     assert client.get("/api/film-room/players").status_code == 403
 
 
 def test_avenue_scoping_in_portal_header(app):
-    owner = _login(app, "kaedon", "admin-pw")
+    owner = _login(app, "admin-pw")
     body = owner.get("/admin/scouting").get_data(as_text=True)
     assert "/admin/analytics" in body  # owner sees both avenues
-    grader = _login(app, "grader2", "pw-two")
+    grader = _login(app, "pw-two")
     body2 = grader.get("/admin/scouting").get_data(as_text=True)
     assert "Prospect Scouting" in body2
     assert "/admin/analytics" not in body2  # avenue does not exist
 
 
 def test_owner_signs_in_with_admin_password_alone(app, monkeypatch):
-    # No FILM_ROOM_USERS at all: Kaedon's current (admin) password
-    # still signs him into scouting, as the owner.
-    monkeypatch.setenv("FILM_ROOM_USERS", "")
-    client = _login(app, "kaedon", "admin-pw")
+    # No second password set at all: Kaedon's current (admin)
+    # password still signs him into scouting, as the owner.
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    client = _login(app, "admin-pw")
     assert client.get("/admin/scouting").status_code == 200
     assert client.get("/api/film-room/players").status_code == 200
 
@@ -542,14 +563,29 @@ def test_analytics_gate_follows_scouting_identity(app):
     _add_analytics_stub(app)
     # The grader's password opens scouting only: Analytics denies the
     # session, as if the avenue did not exist for them.
-    grader = _login(app, "grader2", "pw-two")
+    grader = _login(app, "pw-two")
     resp = grader.get("/admin/analytics")
     assert resp.status_code == 302
     assert resp.headers["Location"].endswith("/admin/login")
     # The owner's admin password opens BOTH avenues from the scouting
     # sign-in: the same session carries the admin mark.
-    owner = _login(app, "kaedon", "admin-pw")
+    owner = _login(app, "admin-pw")
     assert owner.get("/admin/analytics").status_code == 200
+
+
+def test_login_landings_owner_to_hub_grader_straight_to_scouting(app):
+    # The owner's sign-in lands on the portal hub (both avenues); the
+    # second password goes straight to Prospect Scouting.
+    client = app.test_client()
+    resp = client.post("/admin/scouting/login",
+                       data={"password": "admin-pw"})
+    assert resp.status_code == 302
+    assert resp.headers["Location"].endswith("/admin")
+    client2 = app.test_client()
+    resp = client2.post("/admin/scouting/login",
+                        data={"password": "pw-two"})
+    assert resp.status_code == 302
+    assert resp.headers["Location"].endswith("/admin/scouting")
 
 
 def test_grader_login_drops_any_admin_mark(app):
@@ -561,7 +597,7 @@ def test_grader_login_drops_any_admin_mark(app):
     # Signing in as the grader re-identifies the session: scouting
     # only, the admin mark is gone, Analytics denies it.
     resp = client.post("/admin/scouting/login",
-                       data={"username": "grader2", "password": "pw-two"})
+                       data={"password": "pw-two"})
     assert resp.status_code == 302
     resp = client.get("/admin/analytics")
     assert resp.status_code == 302
@@ -596,7 +632,7 @@ def _chart(client, plays_per_game, mark=1):
 
 
 def test_marks_persist_pool_and_reload(app, store):
-    client = _login(app, "kaedon", "admin-pw")
+    client = _login(app, "admin-pw")
     results = client.get("/api/film-room/search?q=test").get_json()["results"]
     assert results and results[0]["player_ref"] == "p1"
 
@@ -631,7 +667,7 @@ def test_marks_persist_pool_and_reload(app, store):
 
 
 def test_complete_locks_server_side_and_never_changes_grades(app, store):
-    client = _login(app, "kaedon", "admin-pw")
+    client = _login(app, "admin-pw")
     cid, game_ids = _chart(client, [25])
     gid = game_ids[0]
     before = client.get(
@@ -669,9 +705,9 @@ def test_complete_locks_server_side_and_never_changes_grades(app, store):
 # ── Cross-grader privacy + Compare unlock ────────────────────────────────────
 
 def test_graders_are_private_and_compare_unlocks(app, store):
-    kaedon = _login(app, "kaedon", "admin-pw")
+    kaedon = _login(app, "admin-pw")
     cid_k, games_k = _chart(kaedon, [25], mark=1)   # film grade 7.5
-    grader2 = _login(app, "grader2", "pw-two")
+    grader2 = _login(app, "pw-two")
 
     # Grader 2 cannot see or touch Kaedon's charting at all.
     assert grader2.get(f"/api/film-room/chartings/{cid_k}").status_code == 404
@@ -683,7 +719,7 @@ def test_graders_are_private_and_compare_unlocks(app, store):
     # Kaedon sees grader 2 only as a status word; Compare stays locked.
     detail = kaedon.get(
         f"/api/film-room/chartings/{cid_k}").get_json()["charting"]
-    assert detail["other_grader"] == "grader2"
+    assert detail["other_grader"] == "grader"
     assert detail["other_status"] == "Not started"
     assert detail["compare"] is None
 
@@ -702,7 +738,7 @@ def test_graders_are_private_and_compare_unlocks(app, store):
         f"/api/film-room/chartings/{cid_k}").get_json()["charting"]
     assert detail["other_status"] == "Complete"
     cmp_ = detail["compare"]
-    assert cmp_ is not None and cmp_["other_grader"] == "grader2"
+    assert cmp_ is not None and cmp_["other_grader"] == "grader"
     assert cmp_["my_film_grade"] == 7.5
     assert cmp_["their_film_grade"] == 10.0
     assert cmp_["film_delta"] == -2.5
@@ -716,9 +752,9 @@ def test_graders_are_private_and_compare_unlocks(app, store):
 
 
 def test_create_response_carries_other_status(app, store):
-    kaedon = _login(app, "kaedon", "admin-pw")
+    kaedon = _login(app, "admin-pw")
     _chart(kaedon, [3])  # started, not complete
-    grader2 = _login(app, "grader2", "pw-two")
+    grader2 = _login(app, "pw-two")
     created = grader2.post(
         "/api/film-room/chartings",
         json={"player_ref": "p1"}).get_json()["charting"]
@@ -730,7 +766,7 @@ def test_create_response_carries_other_status(app, store):
 # ── Schedule endpoint: cached CFBD games, else team fallback ─────────────────
 
 def test_schedule_from_cfbd_cache_and_fallback(app, store):
-    client = _login(app, "kaedon", "admin-pw")
+    client = _login(app, "admin-pw")
     sched = client.get(
         "/api/film-room/schedule?player_ref=p1").get_json()["schedule"]
     assert sched["games"] == []  # nothing cached yet
@@ -752,7 +788,7 @@ def test_schedule_from_cfbd_cache_and_fallback(app, store):
 
 
 def test_page_renders_and_rubric_sheet(app):
-    client = _login(app, "kaedon", "admin-pw")
+    client = _login(app, "admin-pw")
     resp = client.get("/admin/scouting")
     assert resp.status_code == 200
     body = resp.get_data(as_text=True)
