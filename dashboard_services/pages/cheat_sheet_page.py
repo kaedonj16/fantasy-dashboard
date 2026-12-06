@@ -166,8 +166,8 @@ _CHEAT_HTML = r"""
   .cs-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; flex-wrap: nowrap; }
   .cs-top > :first-child { flex: 1 1 390px; min-width: 300px; }
   .cs-eyebrow { font-family: var(--cs-mono); font-size: 11px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--cs-accent); display: inline-flex; align-items: center; gap: 8px; }
-  .cs-wrap h1 { font-size: clamp(23px, 4vw, 32px); line-height: 1.06; margin: 6px 0 4px; letter-spacing: -.02em; font-weight: 800; }
-  .cs-sub { color: var(--cs-ink-soft); font-size: 15px; max-width: 64ch; margin: 0; line-height: 1.5; }
+  .cs-wrap h1 { font-size: 22px; line-height: 1.15; margin: 6px 0 4px; letter-spacing: -.02em; font-weight: 800; }
+  .cs-sub { margin-top: var(--space-1); }
   .cs-backlink { font-size: 13px; font-weight: 700; color: var(--cs-accent); text-decoration: none; }
   .cs-backlink:hover { text-decoration: underline; }
 
@@ -806,7 +806,7 @@ _CHEAT_HTML = r"""
   <header class="cs-top">
     <div>
       <h1 id="csTitle">Redraft Cheat Sheet</h1>
-      <p class="cs-sub" id="csSub">Ranked by value over replacement for your league scoring and roster.</p>
+      <p class="cs-sub page-head-sub" id="csSub"></p>
       <a class="cs-backlink" id="csBack" href="/draft">&larr; Open in Draft Room</a>
     </div>
     <div class="cs-controls">

@@ -138,7 +138,7 @@ def test_rf_seo_link_uses_accent_token(dash_css, lite_css):
 
 def test_top_movers_header_cut(dash_css, lite_css):
     for css in (dash_css, lite_css):
-        assert ".rf-title { font-size: clamp(24px, 3vw, 28px); }" in css
+        assert ".rf-title { font-size: 22px; }" in css
         assert re.search(r"\.rf-subtitle \{\s*font-size: 13px;", css)
         assert re.search(r"\.rf-hero \{\s*margin-bottom: 12px;", css)
     assert ".rf-title { font-size: clamp(24px, 4.2vw, 34px); }" not in dash_css
@@ -147,7 +147,7 @@ def test_top_movers_header_cut(dash_css, lite_css):
 def test_compare_header_cut(lite_css, dash_css):
     for css in (lite_css, dash_css):
         block = re.search(r"\.compare-page-title \{([^}]*)\}", css).group(1)
-        assert "font-size: clamp(24px, 3vw, 28px)" in block
+        assert "font-size: 22px" in block
     assert "clamp(28px, 4vw, 36px)" not in lite_css
 
 
@@ -184,16 +184,19 @@ def test_faq_and_glossary_serve_lite(offline_client, lite_css):
 
 
 def test_top_movers_served_with_rf_classes_and_trimmed_sub(offline_client, lite_css):
-    html = _assert_lite_page(offline_client, "/top-movers", "rf-title", "rf-subtitle")
+    html = _assert_lite_page(offline_client, "/top-movers", "rf-title", "rf-updated")
     assert "rf-list" in html
-    # Subtitle trimmed to the one-line meta form (no calculator sentence).
+    # Unified page-head: the descriptive subtitle is gone entirely; the
+    # Updated line is the only sub (no calculator sentence, no prose sub).
     assert "to act on these moves" not in html
+    assert "rf-subtitle" not in html
     assert ".rf-list" in lite_css
 
 
 def test_compare_served_with_chrome_and_trimmed_sub(offline_client, lite_css):
     html = _assert_lite_page(offline_client, "/compare", "page-layout", "compare-page")
-    assert "Two players side by side, or add a third." in html
+    # Unified page-head: no subtitle under the Compare title at all.
+    assert "Two players side by side, or add a third." not in html
     assert "see who comes out ahead" not in html
     assert ".page-layout" in lite_css and ".compare-page-result" in lite_css
 

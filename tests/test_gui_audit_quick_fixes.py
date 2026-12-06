@@ -57,18 +57,17 @@ def test_no_feat_annotations_rendered_in_routes():
 # ── Minor: prospects title is a real h1, visually unchanged ────────────
 
 def test_prospects_title_is_h1():
-    assert '<h1 id="rookiesTitle">Rookie Prospects</h1>' in ROOKIES_SRC
+    assert '<h1 id="rookiesTitle" class="page-head-title">Rookie Prospects</h1>' in ROOKIES_SRC
     assert '<h2 id="rookiesTitle">' not in ROOKIES_SRC
 
 
 def test_prospects_title_keeps_h2_specified_styles():
-    m = re.search(r"#rookiesTitle \{([^}]*)\}", ROOKIES_SRC)
-    assert m, "missing #rookiesTitle rule"
-    body = m.group(1)
-    assert "font-size: 18px" in body
-    assert "font-weight: 700" in body
-    assert "margin: 0" in body
-    assert "text-align: left" in body
+    # Unified page-head (2026-12-05): the title's size/weight now come from
+    # the shared .page-head-title rule in dashboard.css (22px/800); the old
+    # page-local 18px/700 override is gone so the page cannot drift again.
+    assert "#rookiesTitle { font-size: 18px" not in ROOKIES_SRC
+    assert ".page-head-title {" in DASH_CSS
+    assert "font-size: var(--text-lg);" in DASH_CSS
 
 
 # ── Finding 3: 11px floors on mobile ───────────────────────────────────

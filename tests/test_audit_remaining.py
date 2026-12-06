@@ -200,7 +200,10 @@ def test_commissioner_metrics_helpers():
     commish = (ROOT / "dashboard_services" / "pages" / "commissioner_page.py").read_text(encoding="utf-8")
     assert "def commissioner_is_inactive" in commish
     assert "def commissioner_value_share_pct" in commish
-    assert "Read-only analytics" in commish
+    # Unified page-head: League Health carries no subtitle (the old
+    # "Read-only analytics..." explainer line is gone).
+    assert "Read-only analytics" not in commish
+    assert 'class="page-head-title"' in commish
     # Execute the helpers without importing Flask-heavy modules.
     ns = {}
     exec(

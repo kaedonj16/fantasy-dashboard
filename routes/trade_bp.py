@@ -341,11 +341,8 @@ def page_trade_database(platform: str, season: int, league_id: str):
     body_html = f"""
     <div class="card central tdb-page-card">
       <div class="card-header tdb-page-header">
-        <h2>Trade Database</h2>
-        <div class="tdb-page-sub">
-          Explore thousands of real Sleeper trades. Filter by dynasty or redraft to match the market you care about. {_TI_SOURCE_NOTE}
-          <br><span data-trade-count>…</span> real Sleeper trades indexed
-        </div>
+        <h1 class="page-head-title">Trade Database</h1>
+        <p class="tdb-page-sub page-head-sub"><span data-trade-count>…</span> real Sleeper trades indexed</p>
       </div>
       <div class="card-body tdb-page-body">
 
@@ -445,7 +442,7 @@ def page_trade_database(platform: str, season: int, league_id: str):
         padding-bottom: 16px; margin-bottom: 0;
       }}
       .tdb-page-header h2 {{ margin: 0 0 4px; font-size: 22px; }}
-      .tdb-page-sub {{ font-size: 13px; color: var(--text-muted); }}
+      .tdb-page-sub {{ margin: 0; }}
       .tdb-summary {{ font-size: 13px; color: var(--text-muted); margin: 0 0 10px; }}
       .tdb-page-body {{ padding-top: 20px; }}
       /* Skeleton loading for trade cards */

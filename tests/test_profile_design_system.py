@@ -67,8 +67,8 @@ def test_nfl_team_chips_are_tiles_not_borderless_chips():
 
 
 def test_inline_page_titles_adopted_page_title():
-    assert '<h1 class=\\"page-title\\">League activity</h1>' in _page("activity_page.py")
-    assert '<h1 class="page-title" style="margin-bottom:8px;">League Health</h1>' in _page("commissioner_page.py")
+    assert '<h1 class=\\"page-head-title\\">League activity</h1>' in _page("activity_page.py")
+    assert '<h1 class="page-head-title" style="margin-bottom:8px;">League Health</h1>' in _page("commissioner_page.py")
     assert 'class="opt-page-title page-title"' in _page("optimal_page.py")
 
 

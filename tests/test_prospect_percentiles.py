@@ -454,12 +454,15 @@ class TestGradeRendered:
         assert "rkRcGrade" in html
         # The other display pieces are present.
         assert "rkBoardRow" in html
-        # The header subtitle slot is gone (Kaedon, 2026-12-05): no
+        # The old header subtitle is gone (Kaedon, 2026-12-05): no
         # rkPoolLine element and no methodology line under the title.
         # The pool line itself still ships in the payload for the
         # report-card modal; only the header rendering was removed.
+        # In its place the unified page-head carries a context-only
+        # class line (rkClassLine).
         assert "rkPoolLine" not in html
         assert "Percentiles vs drafted players at the position" not in html
+        assert "rkClassLine" in html
         assert "tag-chip" in html
         # Archetype evidence is one plain-text line (middot-separated),
         # not pills: the chip class is gone.

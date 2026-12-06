@@ -23,8 +23,8 @@ def build_players_shell() -> str:
           <!-- Row 1: title, format toggles, search -->
           <div class="filter-row filter-row-primary pr-head-row1">
             <div class="pr-titleblock">
-              <h2 class="page-title">Player Rankings</h2>
-              <p class="page-head-sub"><span id="prSubtitle">All players ranked by dynasty value.</span></p>
+              <h1 class="page-head-title">Player Rankings</h1>
+              <p class="page-head-sub"><span id="prSubtitle">By dynasty value</span></p>
             </div>
             <div class="pr-seg" role="group" aria-label="Scoring type" id="prScoringSeg">
               <button type="button" class="pr-segbtn active" data-value="dynasty" onclick="prSetScoringType('dynasty')">Dynasty</button>
@@ -1098,7 +1098,7 @@ def build_players_shell() -> str:
            The Settings / Legend buttons stay visible on phones
            (Kaedon, 2026-11-22: he could not find league settings at
            all when the whole pinned-right group was hidden). */
-        .pr-head-row1 .page-title { font-size: 20px; }
+        .pr-head-row1 .page-head-title { font-size: 20px; }
         /* Phone stack stays the flex layout it was approved as; the
            fixed-track grid above is for the wider header only. The
            subtitle also goes back to wrapping here: at phone widths it

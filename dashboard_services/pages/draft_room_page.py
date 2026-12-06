@@ -130,7 +130,7 @@ _DRAFT_ROOM_HTML = r"""
 <div class="dr-wrap">
   <div class="dr-hero" id="drHero">
     <div class="dr-hero-centered">
-      <h1 class="dr-title">Draft Room</h1>
+      <h1 class="dr-title page-head-title">Draft Room</h1>
       <div class="dr-hero-actions">
         <a class="dr-hero-link" id="drToCheatSheet" href="/draft/cheat-sheet">Cheat Sheet</a>
         <a class="dr-hero-link" id="drToHistory" href="/draft/history">Draft History</a>
@@ -722,7 +722,7 @@ def build_draft_history_body(
 _DRAFT_HISTORY_HTML = r"""
 <div class="dr-wrap">
   <div class="dr-hero">
-    <h1 class="dr-title">Draft History</h1>
+    <h1 class="dr-title page-head-title">Draft History</h1>
     <p class="dr-sub">Every draft in your league's history. Open any board to review the picks pick-by-pick.</p>
     <div class="dr-hero-actions">
       <a class="dr-hero-link" id="drHistToRoom" href="/draft">&larr; Draft Room</a>

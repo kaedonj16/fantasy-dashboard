@@ -16,7 +16,7 @@ APP = (ROOT / "app.py").read_text(encoding="utf-8")
 
 
 def test_header_row1_title_format_toggles_and_search():
-    assert '<h2 class="page-title">Player Rankings</h2>' in PAGE
+    assert '<h1 class="page-head-title">Player Rankings</h1>' in PAGE
     assert 'id="prSubtitle"' in PAGE
     # Format toggle: the redraft side is labeled "Redraft" on this page;
     # the internal mode value stays redraft.

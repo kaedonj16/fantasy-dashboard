@@ -79,10 +79,10 @@ _CSS = """
 .drc-hero{background:#0b1f3a;border-radius:16px;padding:22px;margin-bottom:16px;position:relative;overflow:hidden}
 .drc-hero::before{content:"";position:absolute;inset:0;background:radial-gradient(560px 220px at 85% -30%,rgba(56,189,248,.28),transparent 65%),radial-gradient(420px 200px at 8% 120%,rgba(56,189,248,.14),transparent 60%)}
 .drc-hero-in{position:relative;display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:14px}
-.drc-title{font-size:30px;font-weight:800;letter-spacing:-0.02em;color:#fff;margin:0;text-align:left}
+.drc-title{font-size:22px;font-weight:800;letter-spacing:-0.02em;color:#fff;margin:0;text-align:left}
 .drc-sub{font-size:14px;color:#a9c3e2;margin:3px 0 0;text-align:left}
 .drc-chips{display:flex;gap:6px;margin-top:12px;flex-wrap:wrap}
-.drc-chip{font-size:11.5px;font-weight:700;color:#dbeafe;background:rgba(148,197,255,.14);border:1px solid rgba(148,197,255,.28);padding:3px 9px;border-radius:999px}
+.drc-chip{font-size:11.5px;font-weight:700;color:#dbeafe;background:rgba(148,197,255,.14);border:1px solid rgba(148,197,255,.28);padding:3px 9px;border-radius:8px}
 .drc-sec{display:flex;align-items:center;gap:12px;font-size:14px;font-weight:800;text-transform:uppercase;letter-spacing:.06em;color:var(--text);margin:26px 0 12px}
 .drc-sec::after{content:"";flex:1;height:1px;background:var(--border)}
 .drc-sups{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
@@ -193,7 +193,7 @@ def _hero(payload, league_id, season, platform):
         chips += f'<span class="drc-chip">{_esc(payload.get("scoring_label") or "")}</span>'
         chips += f'<span class="drc-chip">{int(payload.get("picks_graded") or 0)} picks graded</span>'
     else:
-        sub = "How every pick actually performed"
+        sub = ""
         chips = ""
     return (f'<div class="drc-hero"><div class="drc-hero-in"><div>'
             f'<h1 class="drc-title">Draft Recap</h1>'

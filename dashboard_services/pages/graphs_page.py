@@ -163,7 +163,7 @@ def _graphs_style() -> str:
 def _page_header(league_name: str, season_label: str) -> str:
     sub = " · ".join(p for p in (league_name, season_label) if p)
     sub_html = f"<p>{html.escape(sub)}</p>" if sub else ""
-    return f'<div class="gs-head"><h1>League Stats</h1>{sub_html}</div>'
+    return f'<div class="gs-head"><h1 class="page-head-title">League Stats</h1>{sub_html}</div>'
 
 
 def _tab_shell(active_tab: str, panes: Dict[str, tuple]) -> str:

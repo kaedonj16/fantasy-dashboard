@@ -47,10 +47,8 @@ def build_schedule_body(ctx):
     <div class="card central schedule-card">
       <div class="card-header" style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px;">
         <div>
-          <h2>Schedule Rankings</h2>
-          <div style="font-size:15px;color:var(--text-muted);margin-top:4px;">
-            Remaining schedules ranked easiest to hardest, adjusted for opponent strength. Ratings rebuild on Wednesdays in-season.
-          </div>
+          <h1 class="page-head-title">Schedule Rankings</h1>
+          <p class="page-head-sub">{season} season</p>
           <div class="srk-scope-note" id="srkScopeNote">Every NFL team at the position, with the player who holds the schedule in this league.</div>
         </div>
         <div class="sched-view-toggle" id="schedViewToggle">

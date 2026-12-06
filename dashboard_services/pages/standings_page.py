@@ -50,6 +50,7 @@ def build_standings_body(ctx: dict) -> str:
 
     body = f"""
     <div class="std-rework">
+    <div class="page-head"><div><h1 class="page-head-title">Standings</h1></div></div>
     {week_bar}
     <div id="stTilesInner">{panels.get('tiles', '')}</div>
     <div class="opt-seg st-sec-seg" role="tablist" aria-label="Standings sections">

@@ -1042,10 +1042,10 @@ function prRosSlotFillActive(sortBy) {
 }
 function prRosSubtitle() {
   if (prRosWindowInfo && prRosWindowInfo.start_week) {
-    return 'All players ranked by projected rest-of-season production, Weeks '
-      + prRosWindowInfo.start_week + '-' + (prRosWindowInfo.end_week || 17) + '.';
+    return 'By projected rest-of-season production, Weeks '
+      + prRosWindowInfo.start_week + '-' + (prRosWindowInfo.end_week || 17);
   }
-  return 'All players ranked by projected rest-of-season production.';
+  return 'By projected rest-of-season production';
 }
 // Sync the ROS-only chrome: subtitle window, Playoffs option availability
 // (hidden when no playoff week remains), and the Window toggle states.
@@ -1209,8 +1209,8 @@ function prSetScoringType(type) {
   var sub = document.getElementById('prSubtitle');
   if (sub) {
     sub.textContent = type === 'redraft'
-      ? 'All players ranked by this-season redraft value.'
-      : (type === 'ros' ? prRosSubtitle() : 'All players ranked by dynasty value.');
+      ? 'By this-season redraft value'
+      : (type === 'ros' ? prRosSubtitle() : 'By dynasty value');
   }
   // Update panel toggles
   document.querySelectorAll('#prSettingsPanel .settings-toggle[data-value]').forEach(btn => {

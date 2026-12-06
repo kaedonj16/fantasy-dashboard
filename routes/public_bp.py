@@ -973,6 +973,7 @@ def oline_rankings_page(season: Optional[int] = None):
         body = f"""
         <div class="static-page"><div class="static-card-page">
           <h1 class="static-hero-title">Offensive Line Rankings</h1>
+          <p class="page-head-sub">Season {season}</p>
           <div class="static-section">
             <p>Rankings for {season} aren't built yet. They're generated from public
             play-by-play data by the daily update during the season. Check back after
@@ -1014,14 +1015,7 @@ def oline_rankings_page(season: Optional[int] = None):
     </style>
     <div class="static-page"><div class="static-card-page">
       <h1 class="static-hero-title">Offensive Line Rankings</h1>
-      <div class="static-section">
-        <p>Unit ratings on a 0&ndash;100 scale (100 = best), derived entirely from
-        public nflverse play-by-play. No licensed grades. Pass block blends
-        opponent-adjusted pressure and sack rate (residualised for the QB's time to
-        throw); run block uses opponent-adjusted Adjusted Line Yards. These are
-        directional <em>unit</em> tiers, not per-lineman grades.
-        {"<br><span style='color:#9ca3af;font-size:13px;'>Season " + str(season) + " &middot; updated " + generated + "</span>" if generated else ""}</p>
-      </div>
+      <p class="page-head-sub">Season {season}{" &middot; updated " + generated if generated else ""}</p>
       <div class="static-section">
         <div style="margin-bottom:10px;">{tabs}</div>
         <div style="overflow-x:auto;">
@@ -1035,6 +1029,13 @@ def oline_rankings_page(season: Optional[int] = None):
           <tbody>{"".join(trs)}</tbody>
         </table>
         </div>
+      </div>
+      <div class="static-section">
+        <p>Unit ratings on a 0&ndash;100 scale (100 = best), derived entirely from
+        public nflverse play-by-play. No licensed grades. Pass block blends
+        opponent-adjusted pressure and sack rate (residualised for the QB's time to
+        throw); run block uses opponent-adjusted Adjusted Line Yards. These are
+        directional <em>unit</em> tiers, not per-lineman grades.</p>
       </div>
     </div></div>"""
     return _render("Offensive Line Rankings", None, "", body,

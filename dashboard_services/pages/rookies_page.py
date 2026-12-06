@@ -262,9 +262,10 @@ def build_prospects_body(is_admin: bool = False) -> str:
     admin_flag = "true" if is_admin else "false"
     body = f"""<script>window.RK_IS_ADMIN = {admin_flag};</script>""" + """
 <div class="card central" id="prospectsCard">
-  <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+  <div class="card-header" style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:8px;">
     <div>
-      <h1 id="rookiesTitle">Rookie Prospects</h1>
+      <h1 id="rookiesTitle" class="page-head-title">Rookie Prospects</h1>
+      <p class="page-head-sub" id="rkClassLine"><!--RK_CLASS_YEAR--> class</p>
       <div id="rkPausedBanner" style="display:none;margin-top:10px;padding:8px 12px;border-radius:8px;
            border:1px solid color-mix(in srgb,#b45309 35%,var(--border));background:color-mix(in srgb,#b45309 12%,transparent);
            font-size:13px;color:var(--text);">
@@ -456,7 +457,8 @@ def build_prospects_body(is_admin: bool = False) -> str:
   #prospectsCard { max-width: 1180px; overflow: visible; }
   /* Real h1 (was h2) with the exact specified values the h2 rendered with,
      so the swap changes semantics only, not the layout. */
-  #rookiesTitle { font-size: 18px; font-weight: 700; margin: 0; text-align: left; }
+  /* Title treatment comes from the shared .page-head-title rule in
+     dashboard.css (22px/800, 20px on phones). */
   /* The global h1::after is a 300px centered sky bar meant for standalone
      hero titles; inside this card header it renders as a stray floating
      bar under the title. Suppress it (same opt-out as
@@ -594,6 +596,14 @@ def build_prospects_body(is_admin: bool = False) -> str:
 </style>
 """
     body = body.replace("<!--RK_CLASS_OPTIONS-->", _rk_class_options())
+    try:
+        from data_building.rookie_pipeline.pipeline import (
+            get_active_rookie_class as _rk_active_cls)
+        _rk_year = str(int(_rk_active_cls()))
+    except Exception:
+        import datetime as _rk_dt
+        _rk_year = str(_rk_dt.datetime.now().year)
+    body = body.replace("<!--RK_CLASS_YEAR-->", _rk_year)
     body += _prospects_script_tag()
     return _inject_ssr_rows(body)
 

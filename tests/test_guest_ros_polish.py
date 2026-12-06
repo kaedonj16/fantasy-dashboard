@@ -178,8 +178,8 @@ def test_lite_css_carries_rankings_block_with_dashboard_values():
 def test_rankings_title_size_is_compact_in_both_sheets():
     # Understated page title (not the old 34px hero) in the full sheet
     # AND the first-paint lite sheet, since the header is above the fold.
-    assert "font-size: clamp(24px, 3vw, 28px)" in _rnk_css_block()
-    assert "font-size: clamp(24px, 3vw, 28px)" in _lite_rnk_block()
+    assert "font-size: 22px" in _rnk_css_block()
+    assert "font-size: 22px" in _lite_rnk_block()
     assert "clamp(24px, 4.2vw, 34px)" not in _lite_rnk_block()
 
 

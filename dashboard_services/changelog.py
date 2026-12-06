@@ -11,6 +11,12 @@ CHANGELOG = [
     {
         "date": "2026-12-05",
         "tag": "update",
+        "text": "Page titles got a cleanup: every page now opens with the same clear title, and the long text under them is replaced by just the context that matters, like the season, format, or last update.",
+        "link": "/prospects"
+    },
+    {
+        "date": "2026-12-05",
+        "tag": "update",
         "text": "The homepage now shows the live count of real trades behind the trade values.",
         "link": "/"
     },

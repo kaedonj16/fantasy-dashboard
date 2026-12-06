@@ -58,6 +58,8 @@
     --text: #122d4b;
     --text-muted: #6b7280;
     --text-subtle: #64748b;
+    --text-lg: 22px;
+    --space-1: 4px;
     --border: #e8eef4;
     --grid: #eef2f6;
     --accent: #122d4b;
@@ -1777,7 +1779,7 @@ input[type="search"] {
 
 .compare-page-title {
     margin: 0;
-    font-size: clamp(24px, 3vw, 28px);
+    font-size: 22px;
     font-weight: 800;
     letter-spacing: -0.03em;
 }
@@ -2174,7 +2176,7 @@ input[type="search"] {
 }
 
 .rnk-title {
-    font-size: clamp(24px, 3vw, 28px);
+    font-size: 22px;
     font-weight: 800;
     color: var(--text);
     margin: 0 0 8px;
@@ -2979,11 +2981,26 @@ input[type="search"] {
     margin-bottom: 28px;
 }
 .static-hero-title {
-    font-size: 28px;
-    font-weight: 700;
+    font-size: var(--text-lg);
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    line-height: 1.15;
+    text-align: left;
     color: var(--text);
     margin-bottom: 6px;
 }
+.static-hero-title::after { content: none; display: none; }
+.page-head-title {
+    font-size: var(--text-lg);
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    line-height: 1.15;
+    text-align: left;
+    color: var(--text);
+    margin: 0;
+}
+.page-head-title::after { content: none; display: none; }
+.page-head-sub { font-size: 13px; font-weight: 500; color: var(--text-subtle); margin: var(--space-1) 0 0; line-height: 1.45; }
 .static-page {
     max-width: 960px;
     margin: 32px auto;
@@ -3139,8 +3156,10 @@ h2.static-section-title:first-child {
 .dvt-title, .rf-title, .rnk-title {
     letter-spacing: -0.03em;
     line-height: 1.12;
+    text-align: left;
 }
-.rf-title { font-size: clamp(24px, 3vw, 28px); }
+.dvt-title::after, .rf-title::after, .rnk-title::after { content: none; display: none; }
+.rf-title { font-size: 22px; }
 .rf-page {
     max-width: 900px;
     margin: 0 auto;
@@ -3152,7 +3171,7 @@ h2.static-section-title:first-child {
     z-index: 1;
 }
 .rf-title {
-    font-size: clamp(24px, 3vw, 28px);
+    font-size: 22px;
     font-weight: 800;
     color: var(--text);
     margin: 0 0 8px;
@@ -3161,7 +3180,8 @@ h2.static-section-title:first-child {
 }
 .rf-updated {
     font-size: 13px;
-    color: var(--text-muted);
+    font-weight: 500;
+    color: var(--text-subtle);
     margin: 0 0 8px;
     display: inline-flex;
     align-items: center;
@@ -3176,7 +3196,8 @@ h2.static-section-title:first-child {
 }
 .rf-subtitle {
     font-size: 13px;
-    color: var(--text-muted);
+    font-weight: 500;
+    color: var(--text-subtle);
     margin: 0;
     line-height: 1.45;
 }

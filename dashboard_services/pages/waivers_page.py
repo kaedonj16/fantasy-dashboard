@@ -714,6 +714,7 @@ def build_waivers_body(platform: str, season: int, league_id: str, ctx: dict) ->
 
     html_body = f"""
 <div class="wv-page">
+  <div class="page-head"><div><h1 class="page-head-title">Waivers</h1></div></div>
   <!-- Position filter pills -->
   <div class="wv-filters">
     <div class="wv-filter-row">

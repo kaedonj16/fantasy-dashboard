@@ -7867,7 +7867,7 @@ def build_history_body(
       {tour_input}
 
       <div class="history-head">
-        <h1 class="history-title">League History</h1>
+        <h1 class="history-title page-head-title">League History</h1>
         <div class="history-head-actions">
           {_wrapped_btn}
           <a href="/{base_platform}/{base_season}/{base_league_id}/awards" class="awards-page-nav-link">

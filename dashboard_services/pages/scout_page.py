@@ -883,6 +883,8 @@ def build_scout_body(ctx: dict) -> str:
 
     return _SCOUT_STYLE + (
         f"<div class='scout-report'>"
+        f"<div class='page-head'><div><h1 class='page-head-title'>Scout</h1>"
+        f"<p class='page-head-sub'>Week {matchup_week}</p></div></div>"
         f"{gameplan_card}"
         f"{threat_section}"
         f"</div>"

@@ -1647,11 +1647,14 @@ if (typeof window !== 'undefined') {
         var dyn = state.mode === 'dynasty';
         syncHistSurfaces();
         $('csTitle').textContent = dyn ? 'Dynasty Cheat Sheet' : 'Redraft Cheat Sheet';
-        $('csSub').textContent = recommendationOrder
-            ? 'The stable VOR board, with live Draft Room Recommendation ranks shown as supplemental context.'
-            : dyn
-                ? 'Ranked by value over replacement on dynasty value, for your league roster. Tiers are cliffs in the value curve. Age and career window replace ADP.'
-                : 'Ranked by value over replacement for your league scoring and roster. Tiers are cliffs in the value curve. The Value column flags where the market disagrees.';
+        var csSubEl = $('csSub');
+        if (csSubEl) {
+            var qbWord = state.sf ? 'Superflex' : '1QB';
+            var pprEl = $('csPpr');
+            var pprVal = pprEl ? pprEl.value : '1';
+            var pprWord = pprVal === '1' ? 'Full PPR' : (pprVal === '0.5' ? 'Half PPR' : 'Standard');
+            csSubEl.textContent = (dyn ? 'Dynasty' : 'Redraft') + ' · ' + qbWord + ' · ' + pprWord;
+        }
 
         document.querySelectorAll('.cs-board').forEach(function (b) {
             b.classList.toggle('filteron', state.filter);
