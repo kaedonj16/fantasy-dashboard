@@ -7215,6 +7215,19 @@
         // without _partialUpdate(), which is exactly how a badge raised by
         // one failed poll used to latch on through endless healthy 304s.
         _syncStaleBadge();
+        // The field board's "Updating play" expiry (45s / 3 renders in
+        // _rzFieldBoardHtml) is only evaluated when the board renders, and
+        // a 304 normally renders nothing -- so during a feed stall (the
+        // exact case the expiry exists for) the pill could sit far past
+        // its bound until the collect finally changed. While a board is
+        // mounted and any game still wears the lag treatment, re-run the
+        // partial update from the unchanged state so the expiry gets its
+        // renders; once every entry has expired this stops firing.
+        var _pendReg = window._rzFbPend;
+        if (_pendReg && root.querySelector('#rz-nfl-board')
+            && Object.keys(_pendReg).some(function(k) { var e = _pendReg[k]; return e && !e.expired; })) {
+          _partialUpdate();
+        }
         _rzLog('refresh-304', { scope: myScope, ms: Date.now() - startedAt });
         return;
       }

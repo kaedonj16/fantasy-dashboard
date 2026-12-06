@@ -37108,17 +37108,25 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
     // while play-by-play catches up, but when the missing play never
     // arrives (an omitted punt/kickoff, a stalled feed) PBP never catches
     // up and the label used to stick for the rest of the drive. Track each
-    // pending mismatch in a per-game registry keyed by the drive's play
-    // span and offence; once the SAME mismatch has persisted past 45s of
-    // wall clock or 3 board renders (ScoreZone polls about every 15s, so
-    // the two bounds land together; the render count also expires it when
-    // renders outrun the clock), trust the scoreboard spot and render the
-    // board normally. A genuinely new play changes the span and starts a
-    // fresh entry; a possession flip starts the new offence's entry
-    // already expired, so it never wears the old drive's lag phase.
+    // pending mismatch in a per-game registry keyed by the drive (its
+    // first play) and offence; once the SAME drive's mismatch has
+    // persisted past 45s of wall clock or 3 board renders (ScoreZone
+    // polls about every 15s, so the two bounds land together; the render
+    // count also expires it when renders outrun the clock), trust the
+    // scoreboard spot and render the board normally. The signature
+    // deliberately excludes the drive's last play: when the feed is
+    // chronically a play behind, PBP catching up one play while the
+    // scoreboard has already moved on the next is the SAME lag episode,
+    // and keying on lastSeq restarted the clock on every such play, so
+    // the expiry never fired during an active drive (re-reported
+    // 2026-12-06: the pill "takes forever"). The entry is still cleared
+    // the moment the lag actually resolves (below), so a separate later
+    // episode on the same drive starts fresh; a possession flip starts
+    // the new offence's entry already expired, so it never wears the old
+    // drive's lag phase.
     var pendReg = window._rzFbPend || (window._rzFbPend = {});
     var pendKey = String(extra.key || (away + '@' + home));
-    var pendSig = drive.firstSeq + ':' + drive.lastSeq + ':' + poss;
+    var pendSig = drive.firstSeq + ':' + poss;
     var pendEnt = pendReg[pendKey];
     if (!pendEnt || pendEnt.sig !== pendSig) {
       pendEnt = pendReg[pendKey] = { sig: pendSig, poss: poss,
