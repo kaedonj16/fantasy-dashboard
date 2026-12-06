@@ -463,7 +463,9 @@ def test_page_carries_class_strength_view():
     # The positional strength section rides below the heat map in
     # its own scroller: Class + QB/RB/WR/TE header over the map host.
     assert 'id="csPosMap"' in body
-    assert "Positional Strength · Mean Grade of Top 12" in body
+    assert "Positional Strength" in body
+    assert "Mean Grade of Top 12" not in body
+    assert "Each cell averages" not in body
     assert "<div>QB</div><div>RB</div><div>WR</div><div>TE</div>" in body
     # The Players panel and its controls are untouched.
     assert 'id="rk-panel-rankings"' in body

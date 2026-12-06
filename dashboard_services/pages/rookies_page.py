@@ -428,15 +428,13 @@ def build_prospects_body(is_admin: bool = False) -> str:
       </div>
       <div class="cs-drill-stats" id="csDrillStats"></div>
     </div>
-
-    <div class="cs-card-label cs-pm-label">Positional Strength · Mean Grade of Top 12</div>
+    <div class="cs-card-label cs-pm-label">Positional Strength</div>
     <div class="cs-scroll"><div class="cs-pm-inner">
       <div class="cs-pm-head">
         <div class="hcls">Class</div><div>QB</div><div>RB</div><div>WR</div><div>TE</div>
       </div>
       <div id="csPosMap"></div>
     </div></div>
-    <div class="cs-foot">Each cell averages the grades of the position’s top 12 in the class, ordered by the same basis as the map above. Shading compares classes within each position column.</div>
   </div><!-- end rk-panel-class -->
 
 </div>
