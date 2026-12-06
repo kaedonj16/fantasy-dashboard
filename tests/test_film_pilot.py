@@ -95,6 +95,24 @@ class _Cursor:
             self.rowcount = 1
         elif "FROM film_pilot_players" in s:
             self._rows = [dict(e) for e in st["pilot_entries"]]
+        elif "FROM rookie_prospects" in s and " OR " in s:
+            out = []
+            for i in range(0, len(params), 3):
+                name, year, pos = params[i:i + 3]
+                out.extend(dict(r) for r in st["live"]
+                           if r["name"] == name
+                           and r["draft_class_year"] == year
+                           and r["position"] == pos)
+            self._rows = out
+        elif "FROM prospect_class_archive" in s and " OR " in s:
+            out = []
+            for i in range(0, len(params), 3):
+                name, year, pos = params[i:i + 3]
+                out.extend(dict(r) for r in st["archive"]
+                           if r["player_name"] == name
+                           and r["draft_class_year"] == year
+                           and r["position"] == pos)
+            self._rows = out
         elif "FROM rookie_prospects" in s and "WHERE name =" in s:
             self._rows = [r for r in st["live"]
                           if r["name"] == params[0]
@@ -170,11 +188,46 @@ class _Cursor:
             cid = params[0]
             self._rows = [dict(g) for g in st["games"].values()
                           if g["charting_id"] == cid]
+        elif s.startswith("SELECT id, game_id, play_number") \
+                and "ANY" in s:
+            gids = set(params[0])
+            self._rows = [dict(p) for p in sorted(
+                (p for p in st["plays"].values() if p["game_id"] in gids),
+                key=lambda p: p["play_number"])]
         elif s.startswith("SELECT id, play_number, down, distance"):
             gid = params[0]
             self._rows = [dict(p) for p in sorted(
                 (p for p in st["plays"].values() if p["game_id"] == gid),
                 key=lambda p: p["play_number"])]
+        elif s.startswith("SELECT id, player_ref FROM film_players"):
+            refs = set(params[0])
+            self._rows = [{"id": p["id"], "player_ref": p["player_ref"]}
+                          for p in st["players"].values()
+                          if p["player_ref"] in refs]
+        elif s.startswith("SELECT id, film_player_id, charted_position, "
+                          "grader FROM film_chartings"):
+            ids = set(params[0])
+            self._rows = [dict(c) for c in st["chartings"].values()
+                          if c["film_player_id"] in ids]
+        elif s.startswith("SELECT g.charting_id AS charting_id, pl.marks"):
+            cids = set(params[0])
+            gid_to_cid = {g["id"]: g["charting_id"]
+                          for g in st["games"].values()}
+            self._rows = [
+                {"charting_id": gid_to_cid[p["game_id"]],
+                 "marks": dict(p["marks"])}
+                for p in st["plays"].values()
+                if gid_to_cid.get(p["game_id"]) in cids]
+        elif s.startswith("SELECT charting_id, COUNT(*) AS n"):
+            out = []
+            for cid in params[0]:
+                games = [g for g in st["games"].values()
+                         if g["charting_id"] == cid]
+                if games:
+                    out.append({"charting_id": cid, "n": len(games),
+                                "done": sum(1 for g in games
+                                            if g["is_complete"])})
+            self._rows = out
         elif s.startswith("SELECT pl.marks FROM film_plays pl"):
             cid = params[0]
             gids = [g["id"] for g in st["games"].values()
@@ -491,3 +544,17 @@ def test_other_grader_status_word_only(app):
     other_keys = {k for k in theirs if k.startswith("other")}
     assert other_keys == {"other_grader", "other_status"}
     assert json.dumps(theirs)  # payload stays serializable
+
+
+def test_preview_does_not_move_pilot_status(app, store):
+    client = _login(app, "pw-one")
+    pilot = _pilot(client)
+    name = pilot["players"][0]["name"]
+    ref = _ref(pilot, name)
+    resp = client.get(f"/api/film-room/charting?player_ref={ref}")
+    assert resp.status_code == 200
+    assert resp.get_json()["charting"]["charting_id"] is None
+    assert store["players"] == {} and store["chartings"] == {}
+    row = next(p for p in _pilot(client)["players"] if p["name"] == name)
+    assert row["my_status"] == "Not started"
+    assert row["games_charted"] == 0
