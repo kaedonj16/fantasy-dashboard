@@ -428,6 +428,13 @@ def build_prospects_body(is_admin: bool = False) -> str:
       </div>
       <div class="cs-drill-stats" id="csDrillStats"></div>
     </div>
+    <div class="cs-card-label cs-pm-label">Positional Strength</div>
+    <div class="cs-scroll"><div class="cs-pm-inner">
+      <div class="cs-pm-head">
+        <div class="hcls">Class</div><div>QB</div><div>RB</div><div>WR</div><div>TE</div>
+      </div>
+      <div id="csPosMap"></div>
+    </div></div>
   </div><!-- end rk-panel-class -->
 
 </div>
