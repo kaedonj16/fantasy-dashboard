@@ -443,6 +443,126 @@ def test_route_serves_and_caches(monkeypatch):
     rookie_api._cs_cache["data"] = None
 
 
+def _wire_block(**over):
+    block = {"basis": "grade", "bands": [], "players": [["A", "WR", 90.0,
+             None, None]], "curve48": [90.0, 80.0], "med20": 85.0,
+             "n90": 1, "n80": 2, "n70": 3, "qb80": 0, "qb70": 0,
+             "overall_rank": 1}
+    block.update(over)
+    return block
+
+
+def _wire_payload():
+    cell = {"mean": 84.0, "n": 1, "total": 1, "basis": "grade",
+            "players": [["A", "WR", 90.0, None, None]]}
+    return {"classes": [2027], "live": [2027],
+            "views": {"ALL": {"1QB": {"2027": _wire_block()},
+                              "SF": {"2027": _wire_block()}},
+                      "WR": {"2027": _wire_block()}},
+            "avg": {"ALL|1QB": [88.0, 70.0], "WR": [91.0]},
+            "posmap": {"1QB": {"2027": {"WR": dict(cell)}},
+                       "SF": {"2027": {"WR": dict(cell)}}}}
+
+
+def _cs_client(monkeypatch, payload):
+    from flask import Flask
+    calls = {"n": 0}
+
+    def builder():
+        calls["n"] += 1
+        return payload
+
+    monkeypatch.setattr(rookie_api, "_build_class_strength_payload",
+                        builder)
+    rookie_api._cs_cache["data"] = None
+    rookie_api._cs_cache["ts"] = 0.0
+    app = Flask(__name__)
+    app.register_blueprint(rookie_api.rookie_bp)
+    return app.test_client(), calls
+
+
+def test_route_strips_lazy_and_duplicate_fields(monkeypatch):
+    """The wire shape sheds what the first paint never uses: shape
+    curves and average curves (lazy, on the curves route) and the
+    positional map's 1QB player lists (they duplicate the position
+    blocks' top 12). SF cells keep theirs — no SF blocks ship."""
+    payload = _wire_payload()
+    client, calls = _cs_client(monkeypatch, payload)
+    body = client.get("/api/prospects/class-strength").get_json()
+    assert "avg" not in body
+    blk = body["views"]["ALL"]["1QB"]["2027"]
+    assert "curve48" not in blk and blk["med20"] == 85.0
+    assert "curve48" not in body["views"]["WR"]["2027"]
+    assert "players" not in body["posmap"]["1QB"]["2027"]["WR"]
+    assert body["posmap"]["SF"]["2027"]["WR"]["players"]
+    # The internal build keeps everything: stripping is serve-time.
+    internal = rookie_api._build_class_strength_payload()
+    assert internal["views"]["WR"]["2027"]["curve48"] == [90.0, 80.0]
+    assert internal["posmap"]["1QB"]["2027"]["WR"]["players"]
+    assert internal["avg"]["WR"] == [91.0]
+    rookie_api._cs_cache["data"] = None
+
+
+def test_curves_route_serves_lazy_payload(monkeypatch):
+    payload = _wire_payload()
+    client, calls = _cs_client(monkeypatch, payload)
+    client.get("/api/prospects/class-strength")
+    body = client.get("/api/prospects/class-strength/curves").get_json()
+    assert body["curves"]["ALL|1QB"]["2027"] == [90.0, 80.0]
+    assert body["curves"]["ALL|SF"]["2027"] == [90.0, 80.0]
+    assert body["curves"]["WR"]["2027"] == [90.0, 80.0]
+    assert body["avg"] == {"ALL|1QB": [88.0, 70.0], "WR": [91.0]}
+    assert calls["n"] == 1  # both routes share the one cached build
+    rookie_api._cs_cache["data"] = None
+
+
+def test_stale_payload_served_while_rebuild_runs(monkeypatch):
+    """Past the TTL a request serves the stale payload immediately
+    and the rebuild lands in the background; only an empty cache
+    builds inline."""
+    import time as _time
+    old = _wire_payload()
+    new = _wire_payload()
+    new["classes"] = [2028]
+    client, calls = _cs_client(monkeypatch, new)
+    rookie_api._cs_cache["data"] = old
+    rookie_api._cs_cache["ts"] = _time.time() - (
+        rookie_api.CS_CACHE_TTL_SECONDS + 60)
+    body = client.get("/api/prospects/class-strength").get_json()
+    assert body["classes"] == [2027]  # stale, served without waiting
+    deadline = _time.time() + 5
+    while _time.time() < deadline:
+        if rookie_api._cs_cache["data"] is new:
+            break
+        _time.sleep(0.02)
+    assert rookie_api._cs_cache["data"] is new
+    assert calls["n"] == 1
+    body = client.get("/api/prospects/class-strength").get_json()
+    assert body["classes"] == [2028]
+    rookie_api._cs_cache["data"] = None
+
+
+def test_translation_value_memoized(monkeypatch):
+    """The grade->value translation is a pure function of
+    (grade, position, format); repeat calls must not re-run the
+    calibrated curve (it was the build's dominant CPU cost)."""
+    from data_building.rookie_pipeline import value_translation
+    calls = {"n": 0}
+    real = value_translation.translate_score_to_value
+
+    def counting(prospect, player):
+        calls["n"] += 1
+        return real(prospect, player)
+
+    monkeypatch.setattr(value_translation,
+                        "translate_score_to_value", counting)
+    v1 = rookie_api._cs_translation_value(61.37, "RB", False)
+    v2 = rookie_api._cs_translation_value(61.37, "RB", False)
+    assert v1 == v2 and calls["n"] == 1
+    rookie_api._cs_translation_value(61.37, "RB", True)
+    assert calls["n"] == 2  # the other format is its own key
+
+
 # ── Page smoke ───────────────────────────────────────────────────────
 
 def test_page_carries_class_strength_view():

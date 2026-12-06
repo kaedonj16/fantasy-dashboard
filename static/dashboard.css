@@ -64937,7 +64937,7 @@ html.br-scroll-locked body {
 .cs-scroll { overflow-x: auto; overflow-y: clip; }
 .cs-map-inner { min-width: 856px; }
 .cs-hm-super, .cs-hm-seg, .cs-hm-row { display: grid; grid-template-columns: 164px repeat(12, minmax(52px, 1fr)); gap: 5px; align-items: stretch; }
-.cs-hm-head { margin-bottom: 3px; position: sticky; top: 60px; z-index: 10; background: var(--card); padding: 4px 0 5px; border-bottom: 1px solid var(--border); box-shadow: 0 -10px 0 0 var(--card); }
+.cs-hm-head { margin-bottom: 3px; background: var(--card); padding: 4px 0 5px; border-bottom: 1px solid var(--border); }
 .cs-hm-super .rnd { grid-column: span 3; font-size: 11px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); text-align: center; padding: 2px 0 3px; border-bottom: 2px solid var(--accent-soft); }
 .cs-hm-seg > div:nth-child(5), .cs-hm-seg > div:nth-child(8), .cs-hm-seg > div:nth-child(11), .cs-hm-row > div:nth-child(5), .cs-hm-row > div:nth-child(8), .cs-hm-row > div:nth-child(11) { margin-left: 5px; }
 .cs-hm-seg div { font-size: 10.5px; font-weight: 700; letter-spacing: .06em; color: var(--text-subtle); text-align: center; padding: 2px 0; }
@@ -64971,6 +64971,7 @@ html.br-scroll-locked body {
 .cs-lg-d { border-top: 2px dashed #93a9bd; }
 .cs-lg-c { border-top: 3px solid #4a97d4; border-radius: 2px; }
 #csDrillChart { position: relative; }
+.cs-chart-loading { font-size: 13px; color: var(--text-muted); padding: 18px 2px; }
 #csDrillSvg svg { touch-action: pan-y; cursor: crosshair; }
 #csChartTip { position: absolute; top: 2px; z-index: 20; pointer-events: none; background: #122d4b; color: #fff; border-radius: 8px; padding: 6px 10px 7px; font-size: 11.5px; line-height: 1.5; white-space: nowrap; box-shadow: 0 6px 18px rgba(18,45,75,.28); transform: translateX(-50%); }
 #csChartTip[hidden] { display: none; }
@@ -65024,7 +65025,6 @@ html.br-scroll-locked body {
   .cs-hm-super, .cs-hm-seg, .cs-hm-row { grid-template-columns: 140px repeat(12, minmax(44px, 1fr)); gap: 4px; }
   .cs-hm-seg div { font-size: 9px; letter-spacing: .02em; }
   .cs-hm-super .rnd { font-size: 9.5px; letter-spacing: .08em; }
-  .cs-hm-head { top: 56px; }
   .cs-hm-row { padding: 5px 0; }
   .cs-cls { padding-left: 0; padding-right: 2px; }
   .cs-cls .yr { font-size: 15px; }
