@@ -321,6 +321,63 @@ D.setWatchlist(['myBench']);
 assert.equal(D._dirScoreFollow('g1', sitBall).tier, 'starter',
   'followed players count as chosen players, above bench tier');
 
+// ── Hard gate: my starters or nothing (reported live 2026-12-06) ───────
+// Blackedraw shape: CIN at CLE holds only the opponent's Chase + Higgins
+// and a scoring drive there lifted it over Kaedon's live starters. The
+// opponent game is in a non-close matchup with the ball in the red zone
+// (300 x 1.5 x 1.6 = 720); my starter's game is also non-close and he is
+// idle (200). Raw scores favor the opponent game: the gate, not the
+// score, must decide.
+D.setState({
+  player_info: {
+    chase:   { name: "Ja'Marr Chase", pos: 'WR', team: 'CIN', game_id: 'gOpp' },
+    higgins: { name: 'Tee Higgins',   pos: 'WR', team: 'CIN', game_id: 'gOpp' },
+    london:  { name: 'Drake London',  pos: 'WR', team: 'ATL', game_id: 'gMine' },
+    londonS: { name: 'Drake London',  pos: 'WR', team: 'ATL', game_id: 'gShared' },
+    pitts:   { name: 'Kyle Pitts',    pos: 'TE', team: 'ATL', game_id: 'gShared' },
+  },
+  rosters: [], pbp_by_game: {},
+});
+const sitOppRz = { poss: 'CIN', rz: true, diff: 7, quarter: 1, clockSecs: 780 };
+const sitMineIdle = { poss: 'DET', rz: false, diff: 3, quarter: 1, clockSecs: 800 };
+const ctxOppOnly = [{ margin: 45.0, myStarters: [], oppStarters: ['chase', 'higgins'], myBench: [], myLeft: 5, oppLeft: 5 }];
+const ctxMineOnly = [{ margin: 45.0, myStarters: ['london'], oppStarters: [], myBench: [], myLeft: 5, oppLeft: 5 }];
+const oppEntry = D._dirScoreLineup('gOpp', sitOppRz, ctxOppOnly, {}, false);
+oppEntry.gid = 'gOpp';
+const mineEntry = D._dirScoreLineup('gMine', sitMineIdle, ctxMineOnly, {}, false);
+mineEntry.gid = 'gMine';
+assert.ok(oppEntry.score > mineEntry.score,
+  `bug shape holds: opponent red-zone score ${oppEntry.score} > my idle starter ${mineEntry.score}`);
+assert.equal(oppEntry.hasMine, false, 'opponent-only game carries no my starter');
+assert.equal(mineEntry.hasMine, true, 'my-starter game is flagged');
+const gateView = D._dirActiveView({ gOpp: oppEntry, gMine: mineEntry });
+assert.deepEqual(Object.keys(gateView), ['gMine'],
+  'hard gate: opponent-only game is ineligible while my starter is live');
+assert.equal(D._dirBest(gateView).gid, 'gMine',
+  'Director picks the my-starter game despite the lower raw score');
+// Shared game (DET at ATL: my London, their Pitts, ATL has the ball):
+// the opponent's raw score is higher (450 vs 300), but the game must be
+// scored and labeled by MY player.
+const ctxShared = [{ margin: 45.0, myStarters: ['londonS'], oppStarters: ['pitts'], myBench: [], myLeft: 5, oppLeft: 5 }];
+const sitAtlBall = { poss: 'ATL', rz: false, diff: 0, quarter: 1, clockSecs: 810 };
+const sharedEntry = D._dirScoreLineup('gShared', sitAtlBall, ctxShared, {}, false);
+assert.equal(sharedEntry.hasMine, true);
+assert.equal(sharedEntry.hasOpp, true);
+assert.equal(sharedEntry.tag, 'D. London',
+  'shared game pill is labeled with my player, not the opponent\'s');
+assert.match(sharedEntry.reason, /^D\. London/,
+  'shared game reason names my player');
+assert.equal(sharedEntry.score, 300,
+  'shared game is scored by my player (200 x 1.5), not the opponent\'s 450');
+// Fallback order with no my-starter game live: opponent starters next,
+// bench last (bench stays ineligible while any starter game is live).
+const fbView = D._dirActiveView({
+  gOpp: { gid: 'gOpp', score: 720, tier: 'starter', hasMine: false, hasOpp: true },
+  gBench: { gid: 'gBench', score: 240, tier: 'bench', hasMine: false, hasOpp: false },
+});
+assert.deepEqual(Object.keys(fbView), ['gOpp'],
+  'no my-starter game live: opponent game eligible, bench game is not');
+
 // ── Bug 2: control clicks are delegated once, taps flip exactly once ──────
 const clickFnSrc = ['_dirWireControls', '_dirOnClick'].map(extract).join('\n');
 const delegatedVar = SRC.match(/var _dirDelegated = [^;]+;/)[0];

@@ -148,7 +148,35 @@ def test_director_bench_tier_gate():
     assert "var view = _dirActiveView(meta);" in ev
     assert "var best = _dirBest(view);" in ev
     assert "view[gid]" in ev  # interrupt is tier-gated too
-    assert "meta[cur] && !view[cur]" in ev  # bench game on screen hands off
+    # An ineligible game on screen preempts immediately to the best
+    # eligible game: no drive hold, no switch countdown.
+    assert "!view[cur] && (anyMineLive || meta[cur])" in ev
+    assert "_dirDoSwitch(best.gid, best.reason)" in ev
+
+
+def test_director_my_starter_hard_gate():
+    # Reported live 2026-12-06 (Blackedraw): Director sat on CIN at CLE,
+    # a game with none of Kaedon's starters (opponent Chase + Higgins,
+    # "Chase plays against you"), while his London / Collins / Fairbairn
+    # were live elsewhere, and DET at ATL was labeled with the opponent's
+    # Pitts instead of his London. Three pins:
+    # 1. The scorer flags which games hold my starters and presents a
+    #    shared game by my player.
+    fn = RZ[RZ.index("function _dirScoreLineup"):]
+    fn = fn[: fn.index("function _dirScoreFollow")]
+    assert "best.hasMine = !!bestMine" in fn
+    assert "best = bestMine || bestOpp || bestBench" in fn
+    # 2. The eligibility view is a hard gate: while any game holds my
+    #    starter, only those games are eligible, whatever the raw scores.
+    view = RZ[RZ.index("function _dirActiveView"):]
+    view = view[: view.index("function _dirDriveKey")]
+    assert "if (meta[gid].hasMine) anyMine = true;" in view
+    assert "if (meta[gid].hasMine) mineView[gid] = meta[gid];" in view
+    # 3. The scoring-play interrupt reads the gated view, so a scoring
+    #    play in an opponent-only game can never pull Director onto it.
+    ev = RZ[RZ.index("function _dirEvaluate"):]
+    ev = ev[: ev.index("function _dirClosestFinish")]
+    assert "view[gid]" in ev
 
 
 def test_settings_popover_cannot_be_dismissed_by_its_opening_tap():

@@ -284,6 +284,16 @@ def env(monkeypatch):
             p: bundles[p] for p in pids if p in bundles})
     from dashboard_services import autopilot_plan as plan_mod
     monkeypatch.setattr(plan_mod, "_def_rank", lambda *a: (None, 32))
+    # No schedule locks: the plan builder's slate source is the real
+    # nflverse file otherwise, and once the fixture week's real KC
+    # kickoff passes, every fixture player reads as locked and the
+    # plan comes back with no moves.
+    monkeypatch.setattr(
+        "dashboard_services.autopilot_schedule.schedule_locked_teams",
+        lambda *a, **k: set())
+    monkeypatch.setattr(
+        "dashboard_services.autopilot_schedule.kickoffs_by_team",
+        lambda *a, **k: {})
     monkeypatch.setattr(
         autopilot_preview, "autopilot_access",
         lambda account_id, platform, league_id, season: (
