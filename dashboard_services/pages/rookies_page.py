@@ -400,7 +400,7 @@ def build_prospects_body(is_admin: bool = False) -> str:
       </div>
     </div>
 
-    <div class="cs-card-label">Heat Map · Mean Grade by Rank Band</div>
+    <div class="cs-card-label">Heat Map</div>
     <div class="cs-scroll"><div class="cs-map-inner">
       <div class="cs-hm-head">
         <div class="cs-hm-super">
@@ -428,11 +428,6 @@ def build_prospects_body(is_admin: bool = False) -> str:
       </div>
       <div class="cs-drill-stats" id="csDrillStats"></div>
     </div>
-    <div class="cs-legend">
-      <span class="lab">Weakest in band</span><div class="bar"></div><span class="lab">Strongest in band</span>
-      <span class="cap">Shading compares classes within each band — darkest is the band’s strongest class. The number is the band’s mean grade. Overall rank by top-48 mean grade.</span>
-    </div>
-    <div class="cs-foot">Bands follow rookie ADP where a series exists, dynasty value once a player has one, and grade otherwise.</div>
   </div><!-- end rk-panel-class -->
 
 </div>

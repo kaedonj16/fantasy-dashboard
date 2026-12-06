@@ -400,7 +400,9 @@ def test_page_carries_class_strength_view():
     assert 'class="cs-scroll"' in body
     assert "Round 1" in body and "Round 4" in body
     assert "<div>Early</div>" in body and "<div>Late</div>" in body
-    assert "Overall rank by top-48 mean grade" in body
+    assert "Overall rank by top-48 mean grade" not in body
+    assert "Mean Grade by Rank Band" not in body
+    assert "Bands follow rookie ADP" not in body
     # The Players panel and its controls are untouched.
     assert 'id="rk-panel-rankings"' in body
     assert 'id="rkList"' in body
