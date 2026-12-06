@@ -222,6 +222,9 @@ class _Cursor:
             self._rows = [{"school": r["school"]} for r in st["live"]]
         elif s.startswith("SELECT DISTINCT school FROM prospect_class_archive"):
             self._rows = [{"school": r["school"]} for r in st["archive"]]
+        elif "FROM rookie_prospect_source_data" in s:
+            self._rows = [dict(r) for r in
+                          st["source_data"].get(params[0], [])]
         elif "FROM cfbd_response_cache" in s:
             self._rows = [{"response": r} for r in st["cfbd"]]
         elif s.startswith("INSERT INTO film_players"):
@@ -468,7 +471,7 @@ def store(monkeypatch):
                      "position": "WR", "school": "Old U",
                      "draft_class_year": 2020, "sleeper_id": None}],
         "players": {}, "chartings": {}, "games": {}, "plays": {},
-        "cfbd": [],
+        "cfbd": [], "source_data": {},
         "next_id": next_id,
     }
 
@@ -671,10 +674,17 @@ def _chart(client, plays_per_game, mark=1):
             "opponent": "Rival U", "game_date": "2026-09-05",
             "film_source": "Broadcast"}).get_json()["game"]
         game_ids.append(game["id"])
-        for _ in range(n):
-            play = client.post(
-                f"/api/film-room/games/{game['id']}/plays",
-                json={}).get_json()["play"]
+        # A new game arrives with one blank row already in the grid;
+        # the first charted play fills that starter row (as a scout
+        # would), the rest are appended.
+        starter = (game.get("plays") or [None])[0]
+        for i in range(n):
+            if i == 0 and starter:
+                play = starter
+            else:
+                play = client.post(
+                    f"/api/film-room/games/{game['id']}/plays",
+                    json={}).get_json()["play"]
             resp = client.patch(f"/api/film-room/plays/{play['id']}", json={
                 "down": 2, "distance": "7", "situation": "Play-action",
                 "play_result": "Complete", "marks": {trait: mark},
@@ -839,6 +849,131 @@ def test_schedule_from_cfbd_cache_and_fallback(app, store):
         ("Rival U", "2026-09-05"), ("Other U", "2026-09-12")]
 
 
+def test_school_key_established_mappings():
+    # The record-spelling / CFBD-spelling pairs the site's alias
+    # standard (recruiting_matcher.school_key) bridges; the schedule
+    # matcher must land both sides on the same key.
+    pairs = [
+        ("Mississippi", "Ole Miss"), ("Louisiana State", "LSU"),
+        ("Southern California", "USC"), ("Texas Christian", "TCU"),
+        ("Central Florida", "UCF"), ("Brigham Young", "BYU"),
+        ("Massachusetts", "UMass"), ("Connecticut", "UConn"),
+        ("Pittsburgh", "Pitt"), ("North Carolina State", "NC State"),
+        ("Miami (FL)", "Miami"),
+        ("UL Monroe", "Louisiana Monroe"),
+        ("Southern Mississippi", "Southern Miss"),
+        ("Florida International", "FIU"), ("Nevada-Las Vegas", "UNLV"),
+        ("Texas-El Paso", "UTEP"), ("Texas-San Antonio", "UTSA"),
+        ("Alabama-Birmingham", "UAB"), ("Southern Methodist", "SMU"),
+        ("Louisiana-Lafayette", "Louisiana"),
+        ("Middle Tennessee State", "Middle Tennessee"),
+    ]
+    for record_name, cfbd_name in pairs:
+        assert fr._school_key(record_name) == fr._school_key(cfbd_name), \
+            (record_name, cfbd_name)
+    # Near names stay distinct: Mississippi State is not Ole Miss,
+    # and Miami (Ohio) is not Miami.
+    assert fr._school_key("Mississippi") != fr._school_key(
+        "Mississippi State")
+    assert fr._school_key("Miami (OH)") != fr._school_key("Miami")
+    # The spaced key alone splits the pilot seed's "N.C. State" into
+    # "n c state"; the squash bridge is what joins it to "NC State".
+    assert fr._school_key("N.C. State") != fr._school_key("NC State")
+    assert fr._school_squash("N.C. State") == fr._school_squash("NC State")
+
+
+def _season_row(season, team, source="cfbd", **stats):
+    row = {"season": season, "team": team, "source": source,
+           "pass_yards": 0, "rush_yards": 0, "receiving_yards": 0,
+           "receptions": 0, "rush_attempts": 0, "pass_attempts": 0}
+    row.update(stats)
+    return row
+
+
+def test_schedule_reads_real_seasons_and_resolves_ole_miss(app, store):
+    # Jaxson Dart as the archive carries him: record school is the
+    # transfer history "Mississippi; USC" (class 2025). His stored
+    # season lines name the team he actually played for each season,
+    # in CFBD's spelling.
+    store["archive"].append({
+        "id": 42, "player_name": "Jaxson Dart", "position": "QB",
+        "school": "Mississippi; USC", "draft_class_year": 2025,
+        "sleeper_id": None})
+    store["source_data"]["ROOKIE_2025_JAXSON_DART"] = [
+        _season_row(2020, "Ole Miss", source="rookie_eval",
+                    pass_yards=500),  # eval artifact: not a season
+        _season_row(2021, "USC", pass_yards=1353, pass_attempts=189),
+        _season_row(2022, "Ole Miss", pass_yards=2974, pass_attempts=362),
+        _season_row(2023, "Ole Miss", pass_yards=3364, pass_attempts=358),
+        _season_row(2024, "Ole Miss", pass_yards=4279, pass_attempts=398),
+        _season_row(2025, "Ole Miss"),  # placeholder: no counting stats
+    ]
+    store["cfbd"] = [[
+        {"home_team": "USC", "away_team": "UCLA",
+         "start_date": "2021-11-20T20:00:00.000Z", "season": 2021},
+        {"home_team": "Alabama", "away_team": "Ole Miss",
+         "start_date": "2023-09-23T19:30:00.000Z", "season": 2023},
+        {"home_team": "Ole Miss", "away_team": "Georgia Southern",
+         "start_date": "2024-09-21T23:45:00.000Z", "season": 2024},
+        {"home_team": "LSU", "away_team": "Ole Miss",
+         "start_date": "2024-10-12T23:30:00.000Z", "season": 2024},
+        {"home_team": "Ole Miss", "away_team": "Georgia",
+         "start_date": "2024-11-09T20:30:00.000Z", "season": 2024},
+        {"home_team": "Mississippi State", "away_team": "Ole Miss",
+         "start_date": "2024-11-29T20:30:00.000Z", "season": 2024},
+        # Decoys: a Mississippi State game Ole Miss is not in, an
+        # Egg Bowl under the record's spelling in an eval-only
+        # season, and a 2025 game in his placeholder season.
+        {"home_team": "Mississippi State", "away_team": "Georgia",
+         "start_date": "2024-10-12T20:15:00.000Z", "season": 2024},
+        {"home_team": "Mississippi", "away_team": "Alabama",
+         "start_date": "2020-10-10T23:00:00.000Z", "season": 2020},
+        {"home_team": "Ole Miss", "away_team": "LSU",
+         "start_date": "2025-09-27T23:30:00.000Z", "season": 2025},
+    ]]
+    client = _login(app, "admin-pw")
+    sched = client.get(
+        "/api/film-room/schedule?player_ref=ARCHIVE_42"
+    ).get_json()["schedule"]
+    assert sched["school"] == "Mississippi"
+    assert sched["seasons"] == [2021, 2022, 2023, 2024]
+    # Before the fix this list was empty (exact-name matching found
+    # no "Mississippi" in the payloads) and the form fell back to
+    # the full team list with a pre-filled wrong date.
+    assert [(g["opponent"], g["game_date"], g["season"], g["home"])
+            for g in sched["games"]] == [
+        ("UCLA", "2021-11-20", 2021, True),
+        ("Alabama", "2023-09-23", 2023, False),
+        ("Georgia Southern", "2024-09-21", 2024, True),
+        ("LSU", "2024-10-12", 2024, False),
+        ("Georgia", "2024-11-09", 2024, True),
+        ("Mississippi State", "2024-11-29", 2024, False),
+    ]
+
+
+def test_new_game_starts_with_one_blank_play(app, store):
+    client = _login(app, "admin-pw")
+    cid = client.post("/api/film-room/chartings",
+                      json={"player_ref": "p1"}
+                      ).get_json()["charting"]["charting_id"]
+    game = client.post(f"/api/film-room/chartings/{cid}/games", json={
+        "opponent": "Rival U", "game_date": "2026-09-05",
+        "film_source": "Broadcast"}).get_json()["game"]
+    # The grid opens ready to chart: one blank row, no extra tap.
+    assert len(game["plays"]) == 1
+    starter = game["plays"][0]
+    assert starter["play_number"] == 1 and starter["marks"] == {}
+    assert starter["situation"] == "Standard"
+    detail = client.get(
+        f"/api/film-room/chartings/{cid}").get_json()["charting"]
+    assert detail["plays_charted"] == 1
+    assert len(detail["games"][0]["plays"]) == 1
+    # Add row still appends beneath it as play 2.
+    play = client.post(f"/api/film-room/games/{game['id']}/plays",
+                       json={}).get_json()["play"]
+    assert play["play_number"] == 2
+
+
 def test_page_renders_and_rubric_sheet(app):
     client = _login(app, "admin-pw")
     resp = client.get("/admin/scouting")
@@ -846,6 +981,17 @@ def test_page_renders_and_rubric_sheet(app):
     body = resp.get_data(as_text=True)
     assert "Prospect Scouting" in body
     assert "frIndexBody" in body and "frGameGrid" in body
+    # Games card organization: chips + one Add game button; the form
+    # lives in a hidden section below the button, not wedged between
+    # the chips and the selected game.
+    assert 'id="frShowAddGame"' in body
+    assert 'class="fr-add-game-section" id="frAddGameSection" hidden' in body
+    assert "frToggleAddGame" in body
+    # Add row renders under the grid (its own bar), not in the game
+    # bar's action cluster.
+    assert "fr-add-row-bar" in body
+    bar = body.split('class="fr-gb-actions"', 1)[1].split("</span>", 1)[0]
+    assert "frAddRow" not in bar and "frDelGame" in bar
     # Rubric sheet carries the document's anchor content.
     assert "Joe Burrow" in body and "Christian McCaffrey" in body
     assert "Recorded for context only" in body or \
