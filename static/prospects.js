@@ -2411,6 +2411,13 @@
   var RAMP = [[233, 240, 247], [185, 211, 235], [127, 174, 216],
               [74, 134, 182], [35, 84, 133], [18, 45, 75]];
   var DATA = null;
+  // Drill-in shape curves ride their own lazy payload
+  // (/class-strength/curves): the main payload no longer ships
+  // every class's 48-point curve for every view, so the first
+  // drill-in open fetches them (all views in one response) and
+  // later opens draw from here.
+  var CURVES = null;
+  var curvesLoading = false;
   var state = { pos: "ALL", fmt: "1QB", cls: null, band: null,
                 pop: null, cmp: null };
   var chart = null;
@@ -2438,9 +2445,32 @@
     if (state.pos === "ALL") return DATA.views.ALL[state.fmt];
     return DATA.views[state.pos];
   }
+  function viewKey() {
+    return state.pos === "ALL" ? "ALL|" + state.fmt : state.pos;
+  }
   function avgCurve() {
-    if (state.pos === "ALL") return DATA.avg["ALL|" + state.fmt];
-    return DATA.avg[state.pos];
+    if (!CURVES || !CURVES.avg) return [];
+    return CURVES.avg[viewKey()] || [];
+  }
+  function classCurve(cls) {
+    if (!CURVES || !CURVES.curves) return null;
+    var per = CURVES.curves[viewKey()];
+    return per ? per[cls] || null : null;
+  }
+  function loadCurves() {
+    if (CURVES || curvesLoading) return;
+    curvesLoading = true;
+    fetch("/api/prospects/class-strength/curves")
+      .then(function (r) {
+        if (!r.ok) throw new Error("class-strength curves " + r.status);
+        return r.json();
+      })
+      .then(function (data) {
+        CURVES = data;
+        curvesLoading = false;
+        if (state.cls !== null && DATA) renderDrill();
+      })
+      .catch(function () { curvesLoading = false; });
   }
   function fmt1(v) {
     return v === null || v === undefined ? "–" : Number(v).toFixed(1);
@@ -2650,6 +2680,12 @@
     if (cell.mean === null || cell.mean === undefined) return;
     var popEl = el("csPop");
     var members = cell.players;
+    if (!members) {
+      // 1QB cells ship without a player list: their top 12 are the
+      // head of the position view block, which the payload carries.
+      var blk = DATA.views[pos] ? DATA.views[pos][cls] : null;
+      members = blk ? blk.players.slice(0, cell.n) : [];
+    }
     var grades = members.map(function (m) { return m[2]; });
     var med = medianOf(grades), best = Math.max.apply(null, grades);
     var colMeans = DATA.classes.map(function (c) {
@@ -2730,13 +2766,13 @@
       (state.pos === "ALL"
         ? posTxt + " · " + (state.fmt === "SF" ? "Superflex" : "1QB")
         : posTxt)
-      + " · Bands by " + (a.basis === "adp" ? "ADP"
+      + " · Segments by " + (a.basis === "adp" ? "ADP"
                           : a.basis === "value" ? "value" : "grade")
       + (state.band !== null
          ? " · " + segName(state.band) + " highlighted" : "");
     el("csLgYear").textContent = state.cls;
     var cmpA = state.cmp !== null ? vd[state.cmp] : null;
-    var cmpCurve = cmpA ? cmpA.curve48 : null;
+    var cmpCurve = cmpA ? classCurve(state.cmp) : null;
     var lgc = el("csLgCmp");
     if (cmpA) {
       lgc.hidden = false;
@@ -2744,7 +2780,34 @@
     } else {
       lgc.hidden = true;
     }
-    var curve = a.curve48;
+    // Stats are block data, not curve data: they render even while
+    // the lazy curves are still in flight.
+    var st = "";
+    if (a.overall_rank !== null && a.overall_rank !== undefined) {
+      st += '<div class="cs-stat"><b>#' + a.overall_rank
+        + "</b><span>Overall of " + DATA.classes.length + "</span></div>";
+    }
+    st += '<div class="cs-stat"><b>' + fmt1(a.med20)
+      + "</b><span>Median top 20</span></div>"
+      + '<div class="cs-stat"><b>' + a.n90 + "</b><span>90+ elite</span></div>"
+      + '<div class="cs-stat"><b>' + a.n80 + "</b><span>80+</span></div>"
+      + '<div class="cs-stat"><b>' + a.n70 + "</b><span>70+</span></div>";
+    if (state.pos === "ALL" && state.fmt === "SF") {
+      st += '<div class="cs-stat"><b>' + a.qb80 + "</b><span>QB 80+</span></div>"
+        + '<div class="cs-stat"><b>' + a.qb70 + "</b><span>QB 70+</span></div>";
+    }
+    el("csDrillStats").innerHTML = st;
+    var curve = classCurve(state.cls);
+    if (!curve) {
+      // Curves are drill-in-only data on their own lazy payload;
+      // the chart draws when they land (loadCurves re-renders).
+      chart = null;
+      el("csDrillSvg").innerHTML =
+        '<div class="cs-chart-loading">Loading class shape…</div>';
+      el("csChartTip").hidden = true;
+      loadCurves();
+      return;
+    }
     var n = curve.length;
     var avgN = avg.slice(0, n);
     // Zoom the y-axis to the data: range across all curves, padded,
@@ -2888,21 +2951,6 @@
     svg.addEventListener("pointerleave", function (e) {
       if (e.pointerType === "mouse" && !scrubbing) clearScrub();
     });
-    var st = "";
-    if (a.overall_rank !== null && a.overall_rank !== undefined) {
-      st += '<div class="cs-stat"><b>#' + a.overall_rank
-        + "</b><span>Overall of " + DATA.classes.length + "</span></div>";
-    }
-    st += '<div class="cs-stat"><b>' + fmt1(a.med20)
-      + "</b><span>Median top 20</span></div>"
-      + '<div class="cs-stat"><b>' + a.n90 + "</b><span>90+ elite</span></div>"
-      + '<div class="cs-stat"><b>' + a.n80 + "</b><span>80+</span></div>"
-      + '<div class="cs-stat"><b>' + a.n70 + "</b><span>70+</span></div>";
-    if (state.pos === "ALL" && state.fmt === "SF") {
-      st += '<div class="cs-stat"><b>' + a.qb80 + "</b><span>QB 80+</span></div>"
-        + '<div class="cs-stat"><b>' + a.qb70 + "</b><span>QB 70+</span></div>";
-    }
-    el("csDrillStats").innerHTML = st;
   }
 
   function scrubTo(clientX) {
@@ -3111,9 +3159,6 @@
       })
       .then(function (data) {
         DATA = data;
-        if (state.cls === null && DATA.classes.length) {
-          state.cls = DATA.classes[0];
-        }
         var ld = el("csLoading");
         if (ld) ld.style.display = "none";
         render();
@@ -3171,6 +3216,17 @@
   });
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape") closePop();
+  });
+  // Tapping off the chart clears the scrub readout. The readout is
+  // pointer-events:none, and touch scrubs never fire pointerleave,
+  // so without this the last rank's readout sticks on the chart
+  // after the user's finger leaves it. The drill-in panel itself
+  // is content, not a floating layer: page taps do not close it.
+  document.addEventListener("pointerdown", function (e) {
+    if (!chart) return;
+    var wrap = el("csDrillChart");
+    if (wrap && e.target && wrap.contains(e.target)) return;
+    clearScrub();
   });
   window.addEventListener("resize", function () {
     closePop();

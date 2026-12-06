@@ -11,19 +11,22 @@ Endpoints:
          and resolve to the archive detail branch)
     GET  /api/prospects/active-class
     GET  /api/prospects/class-strength
+    GET  /api/prospects/class-strength/curves
     POST /api/prospects/prospects        (add/update one or more prospects)
     POST /api/prospects/refresh          (triggers pipeline re-run)
 """
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import re
+import threading
 import time
 from typing import Any
 
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, Response, current_app, jsonify, request
 
 from dashboard_services.admin_auth import admin_required
 from utils.core import ordinal as _ordinal
@@ -5122,6 +5125,9 @@ def refresh():
         run_rookie_pipeline(year)
         _cache.pop(year, None)  # force fresh DB read on next request
         _cs_cache["data"] = None  # class-strength payload rebuilds too
+        # Discard any class-strength rebuild already in flight: its
+        # inputs predate the pipeline re-run this refresh just did.
+        _cs_cache["gen"] = _cs_cache.get("gen", 0) + 1
 
         return jsonify({"status": "ok", "draft_class_year": year})
     except Exception as exc:
@@ -5182,6 +5188,16 @@ def refresh():
 # the 1QB cells reuse the position view blocks, the SF cells run
 # the block builder on the SF series and SF values, so the format
 # toggle re-orders the columns (the QB column most of all).
+#
+# Serving is split for speed (the internal build above is the one
+# source of truth; _cs_served_payload / _cs_curves_payload derive
+# the wire shapes from it): the main route omits the drill-in-only
+# shape and average curves (served lazily by /class-strength/curves
+# on first drill-in open) and the positional map's 1QB player lists
+# (they duplicate the position blocks' top 12). Responses are
+# serialized once per build, and a stale cache is served while a
+# background thread rebuilds (stale-while-revalidate), so only a
+# worker's first-ever request waits on a build.
 
 CS_BAND_SLICES = ((0, 4), (4, 8), (8, 12), (12, 16), (16, 20),
                   (20, 24), (24, 28), (28, 32), (32, 36), (36, 40),
@@ -5191,20 +5207,34 @@ CS_POS_TOP_N = 12
 CS_MIN_ADP_COVERAGE = 6
 CS_FIRST_CLASS = 2016
 CS_CACHE_TTL_SECONDS = 1800
-_cs_cache: dict = {"ts": 0.0, "data": None}
+_cs_cache: dict = {"ts": 0.0, "data": None, "gen": 0, "building": False,
+                   "served": None, "curves": None, "artifacts_for": None}
+_cs_build_lock = threading.Lock()
+
+_cs_translation_cache: dict = {}
 
 
 def _cs_translation_value(grade, position, is_sf):
     """The grade's dynasty-value translation (0-999 scale): the
     calibrated curve + per-format position adjustment at full
-    confidence, i.e. the ordering key for grade-regime players."""
+    confidence, i.e. the ordering key for grade-regime players.
+    A pure function of (grade, position, format) over a static
+    calibration, memoized: one payload build re-derives the same
+    player's key in up to four view blocks, and at ~50us a call the
+    raw re-derivation was the build's dominant CPU cost."""
+    key = (grade, (position or "WR").upper(), bool(is_sf))
+    v = _cs_translation_cache.get(key)
+    if v is not None:
+        return v
     from data_building.rookie_pipeline.value_translation import (
         translate_score_to_value)
     out = translate_score_to_value(
         {"prospect_score": float(grade), "confidence_score": 100.0},
-        {"player_id": "", "position": (position or "WR").upper()})
-    v = out.get("rookie_sf_value" if is_sf else "rookie_value")
-    return float(v) if v is not None else 0.0
+        {"player_id": "", "position": key[1]})
+    raw = out.get("rookie_sf_value" if is_sf else "rookie_value")
+    v = float(raw) if raw is not None else 0.0
+    _cs_translation_cache[key] = v
+    return v
 
 
 def _cs_mv_map():
@@ -5232,9 +5262,21 @@ def _cs_mv_map():
     return mv_map
 
 
+_cs_bridge_cache: dict = {"ts": 0.0, "maps": None}
+
+
 def _cs_bridge_maps():
     """players_index lookups for the sleeper bridge:
-    ((draft_year, normalized name) -> [(sid, row)], name -> [...])."""
+    ((draft_year, normalized name) -> [(sid, row)], name -> [...]).
+    Memoized on the payload's own TTL: parsing the ~1MB index cost
+    ~0.2s of every cold payload build, and the index changes no
+    faster than the payload itself is allowed to go stale. Only a
+    successful load is memoized, so a transient read failure is
+    retried on the next build instead of being pinned."""
+    now = time.time()
+    if (_cs_bridge_cache["maps"] is not None
+            and now - _cs_bridge_cache["ts"] <= CS_CACHE_TTL_SECONDS):
+        return _cs_bridge_cache["maps"]
     by_year_name: dict = {}
     by_name: dict = {}
     try:
@@ -5260,6 +5302,8 @@ def _cs_bridge_maps():
                     (int(dy), key), []).append((str(sid), p))
             except (TypeError, ValueError):
                 continue
+    _cs_bridge_cache["maps"] = (by_year_name, by_name)
+    _cs_bridge_cache["ts"] = now
     return by_year_name, by_name
 
 
@@ -5585,17 +5629,147 @@ def _build_class_strength_payload():
             "views": views, "avg": avgs, "posmap": posmap}
 
 
+def _cs_block_wire(block):
+    """A view block as served on the main route: everything except
+    the top-48 shape curve, which is drill-in-only data and rides
+    the lazy /class-strength/curves payload instead."""
+    return {k: v for k, v in block.items() if k != "curve48"}
+
+
+def _cs_served_payload(data):
+    """The main route's wire shape, derived from the internal build:
+    no shape curves, no average curves (both lazy, below), and no
+    player lists on the positional map's 1QB cells — those duplicate
+    the position view blocks' top 12 the payload already carries,
+    and the client cuts the cell's list from that block. SF cells
+    keep their lists (no SF position blocks are served)."""
+    views: dict = {}
+    for name, sub in (data.get("views") or {}).items():
+        if name == "ALL":
+            views[name] = {
+                fmt: {y: _cs_block_wire(b) for y, b in blocks.items()}
+                for fmt, blocks in (sub or {}).items()}
+        else:
+            views[name] = {y: _cs_block_wire(b)
+                           for y, b in (sub or {}).items()}
+    posmap: dict = {}
+    for fmt, per_year in (data.get("posmap") or {}).items():
+        posmap[fmt] = {}
+        for ys, cells in (per_year or {}).items():
+            if fmt == "1QB":
+                posmap[fmt][ys] = {
+                    pos: {k: v for k, v in cell.items()
+                          if k != "players"}
+                    for pos, cell in cells.items()}
+            else:
+                posmap[fmt][ys] = cells
+    return {"classes": data.get("classes"), "live": data.get("live"),
+            "views": views, "posmap": posmap}
+
+
+def _cs_curves_payload(data):
+    """The lazy drill-in payload: every view's per-class shape
+    curves plus the average curves, keyed the way the client keys
+    views ("ALL|1QB", "ALL|SF", then the position names)."""
+    views = data.get("views") or {}
+    allv = views.get("ALL") or {}
+    curves: dict = {}
+    for fmt in ("1QB", "SF"):
+        curves[f"ALL|{fmt}"] = {
+            y: b.get("curve48") or []
+            for y, b in (allv.get(fmt) or {}).items()}
+    for pos in CS_POSITIONS:
+        curves[pos] = {y: b.get("curve48") or []
+                       for y, b in (views.get(pos) or {}).items()}
+    return {"curves": curves, "avg": data.get("avg") or {}}
+
+
+def _cs_artifacts(data):
+    """The (served, curves) response bytes for one payload snapshot,
+    serialized once per build and cached: re-serializing the ~290KB
+    dict on every request cost ~15ms of CPU even on a warm cache
+    hit. Bytes are computed for the caller's snapshot; they are only
+    stored when the cache still holds that same build, so a request
+    that triggered a background rebuild answers from its own
+    snapshot, never from a half-swapped cache."""
+    if data is None:
+        return None, None
+    if _cs_cache.get("artifacts_for") is data:
+        return _cs_cache.get("served"), _cs_cache.get("curves")
+    served = json.dumps(_cs_served_payload(data)).encode("utf-8")
+    curves = json.dumps(_cs_curves_payload(data)).encode("utf-8")
+    if _cs_cache.get("data") is data:
+        _cs_cache["served"] = served
+        _cs_cache["curves"] = curves
+        _cs_cache["artifacts_for"] = data
+    return served, curves
+
+
+def _cs_rebuild():
+    data = _build_class_strength_payload()
+    _cs_cache["data"] = data
+    _cs_cache["ts"] = time.time()
+    return data
+
+
+def _cs_rebuild_bg(gen):
+    try:
+        data = _build_class_strength_payload()
+        # A /refresh bust during the build bumps the generation;
+        # that build's inputs predate the bust, so discard it.
+        if _cs_cache.get("gen", 0) == gen:
+            _cs_cache["data"] = data
+            _cs_cache["ts"] = time.time()
+    except Exception:
+        log.exception("[rookie_api] class-strength bg rebuild failed")
+    finally:
+        _cs_cache["building"] = False
+
+
+def _cs_ensure_data():
+    """The cached payload, building inline only when there is
+    nothing to serve. A stale payload is served as-is while one
+    background thread rebuilds it (stale-while-revalidate): the
+    build takes seconds of DB and CPU work, and after the first
+    build no request ever waits on it — the TTL still bounds how
+    old anything served can be, plus one build's duration."""
+    data = _cs_cache.get("data")
+    if data is None:
+        with _cs_build_lock:
+            data = _cs_cache.get("data")
+            if data is None:
+                data = _cs_rebuild()
+        return data
+    if time.time() - _cs_cache.get("ts", 0.0) > CS_CACHE_TTL_SECONDS:
+        with _cs_build_lock:
+            if (not _cs_cache.get("building")
+                    and time.time() - _cs_cache.get("ts", 0.0)
+                    > CS_CACHE_TTL_SECONDS):
+                _cs_cache["building"] = True
+                threading.Thread(
+                    target=_cs_rebuild_bg,
+                    args=(_cs_cache.get("gen", 0),),
+                    name="cs-rebuild", daemon=True).start()
+    return data
+
+
 @rookie_bp.route("/class-strength")
 def class_strength():
     try:
-        now = time.time()
-        if (_cs_cache["data"] is None
-                or now - _cs_cache["ts"] > CS_CACHE_TTL_SECONDS):
-            _cs_cache["data"] = _build_class_strength_payload()
-            _cs_cache["ts"] = now
-        return jsonify(_cs_cache["data"])
+        served, _curves = _cs_artifacts(_cs_ensure_data())
+        return Response(served, content_type="application/json")
     except Exception as exc:
         log.exception("[rookie_api] /class-strength error")
+        return jsonify({"error": str(exc)}), 500
+
+
+@rookie_bp.route("/class-strength/curves")
+def class_strength_curves():
+    try:
+        _served, curves = _cs_artifacts(_cs_ensure_data())
+        return Response(curves, content_type="application/json")
+    except Exception as exc:
+        log.exception("[rookie_api] /class-strength/curves error")
         return jsonify({"error": str(exc)}), 500
 
 
