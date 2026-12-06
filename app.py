@@ -2241,7 +2241,14 @@ FORM_BODY = """
       <p class="home-subtitle">Trade values, start/sit and matchup tools for Sleeper, ESPN, Yahoo, MFL, and Fleaflicker.</p>
     </div>
   </section>
-
+{% if hero_trade_count and not session.get('account_id') %}
+  <section class="ld-proof-strip" aria-label="Trades analyzed">
+    <div class="ld-strip">
+      <span class="ld-strip-stat ld-proof-value">{{ hero_trade_count }}</span>
+      <span class="ld-proof-label">real trades analyzed</span>
+    </div>
+  </section>
+{% endif %}
   <div class="ld-main-row{% if session.get('account_id') %} is-signed{% endif %}">
     <section class="ld-gallery" id="homeGallery" aria-label="Preview gallery">
       <h2 class="ld-sec-h">{% if session.get('account_id') %}Take a look{% else %}This is what Sundays look like here.{% endif %}</h2>

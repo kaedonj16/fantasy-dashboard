@@ -4944,6 +4944,12 @@ html:has(.home-page) { scroll-behavior: smooth; }
    mobile the signed-in row flips so leagues/connect come first. */
 .ld-eyebrow { font-size: 12px; font-weight: 800; letter-spacing: 1.6px; color: var(--brand-blue, #3b82f6); margin: 0; }
 .home-hero.ld-hero { grid-template-columns: 1fr; }
+/* Guest proof strip: one live stat under the hero (trades analyzed),
+   guests only, rendered only when the live count is available. */
+.ld-proof-strip { margin-top: 22px; background: var(--card); border: 1px solid var(--border); border-radius: 20px; box-shadow: 0 16px 40px rgba(2,6,23,.07); padding: 14px 20px; }
+.ld-proof-strip .ld-strip { border-top: 0; padding: 0; gap: 12px; }
+.ld-proof-value { font-size: 26px; letter-spacing: -.02em; color: var(--text); }
+.ld-proof-label { font-size: 14px; font-weight: 600; color: var(--text-muted); }
 .ld-main-row { display: flex; flex-direction: column; gap: 22px; margin-top: 22px; }
 .ld-main-row .home-hero-right { margin-top: 0; min-width: 0; }
 .ld-main-row.is-signed { display: flex; flex-direction: column; }
