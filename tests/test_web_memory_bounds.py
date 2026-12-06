@@ -173,6 +173,83 @@ def test_cache_entry_sizes_reports_tracked_stores(monkeypatch):
     assert sizes["week_stat_index"] is not None and sizes["week_stat_index"] > 0
 
 
+def test_estimate_deep_size_counts_shared_object_leaf_once():
+    class _Frame:
+        def __sizeof__(self):
+            return 1_000_000
+
+    frame = _Frame()
+    payload = {"a": {"df": frame}, "b": {"df": frame}}
+    size = memory_diagnostics.estimate_deep_size(payload)
+    assert size is not None
+    # One shared 1MB leaf, not two.
+    assert size < 1_100_000
+
+
+def _ctx_entry(global_blob, marker):
+    return {
+        "ctx": {
+            "players": global_blob,
+            "rosters": [{"roster_id": marker, "players": [str(marker)] * 5}],
+        },
+        "ts": 0.0,
+        "page_html": {},
+    }
+
+
+def test_league_ctx_size_reports_number_when_store_graph_exceeds_budget(monkeypatch):
+    # Two entries pinning DISTINCT globals generations: each entry's graph
+    # fits the per-entry budget, their union does not -- the shape that made
+    # league_ctx report "?" in the Dec 6 OOM snapshots.
+    monkeypatch.setattr(memory_diagnostics, "_SIZE_MAX_NODES", 400)
+    blob_a = {str(i): {"name": "x" * 40} for i in range(120)}
+    blob_b = {str(i): {"name": "y" * 40} for i in range(120)}
+    store = {"a": _ctx_entry(blob_a, 1), "b": _ctx_entry(blob_b, 2)}
+    assert memory_diagnostics.estimate_deep_size(
+        store, max_nodes=memory_diagnostics._SIZE_MAX_NODES
+    ) is None
+    size = memory_diagnostics._league_ctx_size(store)
+    assert size is not None and size > 0
+    # Both generations' bytes are in the total (counted once each).
+    single = memory_diagnostics._league_ctx_size({"a": _ctx_entry(blob_a, 1)})
+    assert size > single
+
+
+def test_league_ctx_size_counts_shared_globals_once(monkeypatch):
+    blob = {str(i): {"name": "x" * 40} for i in range(50)}
+    one = memory_diagnostics._league_ctx_size({"a": _ctx_entry(blob, 1)})
+    three = memory_diagnostics._league_ctx_size(
+        {k: _ctx_entry(blob, i) for i, k in enumerate(("a", "b", "c"))}
+    )
+    assert one is not None and three is not None
+    # Three entries referencing the SAME globals cost barely more than one:
+    # only the small per-entry slices are added, never the globals again.
+    assert three < one + 5000
+    assert three < 2 * one
+
+
+def test_league_ctx_size_falls_back_to_slice_when_entry_unwalkable(monkeypatch):
+    monkeypatch.setattr(memory_diagnostics, "_SIZE_MAX_NODES", 100)
+    blob = {str(i): {"name": "x" * 40} for i in range(500)}
+    store = {"a": _ctx_entry(blob, 1)}
+    size = memory_diagnostics._league_ctx_size(store)
+    # Still a real number (the league slice), never None / "?".
+    assert size is not None and size > 0
+    full = memory_diagnostics.estimate_deep_size(store["a"])
+    assert full is not None and size < full
+
+
+def test_cache_entry_sizes_league_ctx_never_unknown(monkeypatch):
+    monkeypatch.setattr(memory_diagnostics, "_SIZE_MAX_NODES", 400)
+    blob_a = {str(i): {"name": "x" * 40} for i in range(120)}
+    blob_b = {str(i): {"name": "y" * 40} for i in range(120)}
+    fake_app = types.ModuleType("app")
+    fake_app.DASHBOARD_CACHE = {"a": _ctx_entry(blob_a, 1), "b": _ctx_entry(blob_b, 2)}
+    monkeypatch.setitem(sys.modules, "app", fake_app)
+    sizes = memory_diagnostics.cache_entry_sizes()
+    assert sizes["league_ctx"] is not None and sizes["league_ctx"] > 0
+
+
 def test_snapshot_line_keeps_counts_and_appends_sizes_and_threads(monkeypatch):
     fake_app = types.ModuleType("app")
     fake_app.DASHBOARD_CACHE = {"a": {}}

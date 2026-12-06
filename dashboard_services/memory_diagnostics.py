@@ -77,15 +77,22 @@ def cache_entry_counts() -> dict[str, int]:
     return counts
 
 
-# Byte-size estimation budget for one store. The Dec 5 OOM snapshots showed
+# Byte-size estimation budget for one walk. The Dec 5 OOM snapshots showed
 # entry counts cannot explain the ~800 MiB warm-up step (dashboard_ttl went
 # 21 -> 76 while RSS jumped ~800 MiB), so the snapshot also estimates the
-# bytes inside each store. The walk is deliberately bounded: if a store
+# bytes inside each store. The walk is deliberately bounded: if a graph
 # cannot be walked inside the budget (too many nodes, too deep, mutated
 # mid-walk), its size is reported as unknown ("?") rather than guessed.
 _SIZE_MAX_NODES = 2_000_000
 _SIZE_MAX_DEPTH = 64
 _CONTAINER_TYPES = (dict, list, tuple, set, frozenset)
+# Scalars are counted per reference and never memoized: they dominate the
+# node count of payload graphs (every dict key/value in the ~11k-player
+# payload), and a seen-set entry per scalar would cost more memory than
+# the walk saves. Shared CONTAINERS and shared non-scalar objects (e.g. a
+# DataFrame referenced by two ctx entries) are memoized by id and counted
+# once -- those are the referents whose double-counting distorted sizes.
+_SCALAR_TYPES = (str, bytes, int, float, bool, type(None))
 
 
 def estimate_deep_size(
@@ -93,34 +100,41 @@ def estimate_deep_size(
     *,
     max_nodes: int = _SIZE_MAX_NODES,
     max_depth: int = _SIZE_MAX_DEPTH,
+    seen: set[int] | None = None,
 ) -> int | None:
     """Bounded deep-size estimate in bytes, or None when it cannot complete.
 
     Only plain containers (dict/list/tuple/set/frozenset) are descended
     into; every other object is a sys.getsizeof leaf (which for objects
     like DataFrames includes their backing buffers via __sizeof__).
-    Cycles and shared containers are counted once via a seen-id set of
-    containers; shared scalar leaves may be counted per reference, which
-    keeps this an estimate, not an audit.
+    Cycles and shared referents are counted once via a seen-id set of
+    containers and non-scalar objects; shared scalar leaves are counted
+    per reference, which keeps this an estimate, not an audit. A caller
+    walking several roots that share referents (the league_ctx entries)
+    may pass one ``seen`` set across calls so each shared object is
+    counted once for the whole group; the node budget then applies per
+    call, and memoized hits are free.
     """
-    seen: set[int] = set()
+    if seen is None:
+        seen = set()
     total = 0
     nodes = 0
     stack: list[tuple[object, int]] = [(root, 0)]
     while stack:
         obj, depth = stack.pop()
-        nodes += 1
-        if nodes > max_nodes:
-            return None
-        if isinstance(obj, _CONTAINER_TYPES):
+        if not isinstance(obj, _SCALAR_TYPES):
             obj_id = id(obj)
             if obj_id in seen:
                 continue
             seen.add(obj_id)
-            try:
-                total += sys.getsizeof(obj)
-            except (TypeError, ValueError):
-                return None
+        nodes += 1
+        if nodes > max_nodes:
+            return None
+        try:
+            total += sys.getsizeof(obj)
+        except (TypeError, ValueError):
+            return None
+        if isinstance(obj, _CONTAINER_TYPES):
             if depth >= max_depth:
                 # A truncated walk would under-report; report unknown.
                 return None
@@ -131,21 +145,77 @@ def estimate_deep_size(
             else:
                 for item in obj:
                     stack.append((item, depth + 1))
-        else:
-            try:
-                total += sys.getsizeof(obj)
-            except (TypeError, ValueError):
-                return None
     return total
 
 
-def _safe_estimate(store: object) -> int | None:
+def _safe_estimate(store: object, *, seen: set[int] | None = None) -> int | None:
     try:
-        return estimate_deep_size(store)
+        # max_nodes is read from the module constant at call time (not the
+        # def-time default) so every store walk shares one budget knob.
+        return estimate_deep_size(store, max_nodes=_SIZE_MAX_NODES, seen=seen)
     except Exception:
         # A store mutated mid-walk (dict changed size) or an exotic
         # __sizeof__ must never break the snapshot; size is unknown.
         return None
+
+
+# The league-independent globals a built ctx carries as shared references
+# (mirrors app._LEAGUE_CTX_REDIS_GLOBAL_KEYS; resolved from the app module
+# when available so the two never drift). A single ctx entry's reachable
+# graph is dominated by these (~100 MB walked in production, vs a ~1 MB
+# league-specific slice), and entries built across a globals reload pin
+# DISTINCT generations of them, so one whole-store walk of DASHBOARD_CACHE
+# blows the node budget at 3-4 entries and league_ctx reported "?" through
+# the Dec 6 OOM -- exactly when the number mattered.
+_FALLBACK_CTX_GLOBAL_KEYS = (
+    "players", "players_map", "players_index", "teams_index",
+    "model_value_table", "rookie_rankings",
+)
+
+
+def _ctx_global_keys() -> frozenset:
+    app = sys.modules.get("app")
+    keys = getattr(app, "_LEAGUE_CTX_REDIS_GLOBAL_KEYS", None) if app else None
+    return frozenset(keys or _FALLBACK_CTX_GLOBAL_KEYS)
+
+
+def _ctx_entry_slice_view(entry: object, global_keys: frozenset) -> object:
+    """The entry with its ctx's shared-global values removed (fallback)."""
+    if not isinstance(entry, dict):
+        return entry
+    ctx = entry.get("ctx")
+    if not isinstance(ctx, dict):
+        return entry
+    view = dict(entry)
+    view["ctx"] = {k: v for k, v in ctx.items() if k not in global_keys}
+    return view
+
+
+def _league_ctx_size(store: object) -> int | None:
+    """Total unique bytes reachable from DASHBOARD_CACHE, always a number.
+
+    Entries are walked one at a time against a single shared seen-set, so
+    the shared globals are counted once for the store no matter how many
+    entries reference them, and the node budget applies per entry (one
+    entry's graph fits it: production measured a lone entry at 103.3 MB).
+    An entry whose full walk still cannot complete falls back to its
+    league-specific slice (globals excluded), so league_ctx degrades to a
+    documented lower bound instead of "?".
+    """
+    if not isinstance(store, dict):
+        return _safe_estimate(store)
+    seen: set[int] = set()
+    global_keys = _ctx_global_keys()
+    total = 0
+    for entry in list(store.values()):
+        size = _safe_estimate(entry, seen=seen)
+        if size is None:
+            size = _safe_estimate(
+                _ctx_entry_slice_view(entry, global_keys), seen=seen
+            )
+        if size is not None:
+            total += size
+    return total
 
 
 def _dashboard_ttl_size(api: object) -> int | None:
@@ -188,7 +258,10 @@ def cache_entry_sizes() -> dict[str, int | None]:
             len(store)
         except TypeError:
             continue
-        sizes[label] = _safe_estimate(store)
+        if label == "league_ctx":
+            sizes[label] = _league_ctx_size(store)
+        else:
+            sizes[label] = _safe_estimate(store)
     return sizes
 
 
