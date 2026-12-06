@@ -3102,14 +3102,28 @@
     };
   }
 
-  // Score one live game for My Team / Clutch Time. Returns the best relevant
-  // player's { score, reason, tag } or null when nobody relevant is in it.
-  // Base order (equal situations): my starter in a close matchup, then an
-  // opponent starter, then my starter in a blowout, then my bench. Situation
-  // (has the ball, red zone) and cross-league count multiply on top.
+  // Score one live game for My Team / Clutch Time. Returns the game's
+  // presenting candidate { score, reason, tag } or null when nobody
+  // relevant is in it. Candidates are tracked per role (mine / opp /
+  // bench): the presenting candidate is MY starter whenever the game
+  // holds one, so a shared game is always scored and labeled by my
+  // player, never by the opponent's higher raw score. A fantasy-clutch
+  // boost (last player left) still outranks that preference. Situation
+  // (has the ball, red zone) and cross-league count multiply the bases:
+  // my starter in a close matchup, then an opponent starter, then my
+  // starter in a blowout, then my bench. The returned entry also carries
+  // the per-role candidates (mine / opp / bench) and hasMine / hasOpp
+  // flags: _dirActiveView's hard gate reads them, because raw scores
+  // alone let an opponent-only game (300 base, x1.5 has-the-ball, x1.6
+  // red zone) outscore my starter in a non-close matchup (200).
   function _dirScoreLineup(gid, sit, ctxs, counts, clutch) {
-    var best = null;
+    var bestMine = null, bestOpp = null, bestBench = null;
     var starterSeen = false;
+    function keep(role, cand) {
+      if (role === 'mine') { if (!bestMine || cand.score > bestMine.score) bestMine = cand; }
+      else if (role === 'opp') { if (!bestOpp || cand.score > bestOpp.score) bestOpp = cand; }
+      else if (!bestBench || cand.score > bestBench.score) bestBench = cand;
+    }
     function consider(pid, base, role, ctx) {
       var pi = (_state.player_info || {})[pid] || {};
       if ((pi.game_id || '') !== gid) return;
@@ -3131,7 +3145,7 @@
           score = Math.max(score, 900) * (onField ? 1.2 : 1);
           reason = nm + (lastMine ? ' is your last player left, ' : ' is their last player left, ')
             + _dirMarginLabel(ctx.margin);
-          if (!best || score > best.score) best = { score: score, reason: reason, tag: nm, pid: pid, tier: 'starter' };
+          keep(role, { score: score, reason: reason, tag: nm, pid: pid, tier: 'starter', role: role });
           return;
         }
       }
@@ -3139,13 +3153,11 @@
       else if (onField) reason = pi.pos === 'DEF' ? nm + ' on defense' : nm + ' has the ball';
       else if (role === 'opp') reason = nm + ' plays against you';
       else reason = nm + ', ' + _dirMarginLabel(ctx ? ctx.margin : 0);
-      if (!best || score > best.score) {
-        best = {
-          score: score, reason: reason, pid: pid,
-          tier: role === 'bench' ? 'bench' : 'starter',
-          tag: nm + ((counts[pid] || 1) > 1 && role === 'mine' ? ' · x' + counts[pid] : '')
-        };
-      }
+      keep(role, {
+        score: score, reason: reason, pid: pid, role: role,
+        tier: role === 'bench' ? 'bench' : 'starter',
+        tag: nm + ((counts[pid] || 1) > 1 && role === 'mine' ? ' · x' + counts[pid] : '')
+      });
     }
     ctxs.forEach(function(ctx) {
       var close = Math.abs(ctx.margin) <= _DIR_CLOSE_MARGIN;
@@ -3153,23 +3165,35 @@
       ctx.oppStarters.forEach(function(pid) { consider(pid, close ? 320 : 300, 'opp', ctx); });
       ctx.myBench.forEach(function(pid) { consider(pid, 100, 'bench', ctx); });
     });
+    // Presenting candidate: a fantasy-clutch boost wins first; then my
+    // starter; then the opponent's starter; then my bench.
+    var best = null;
+    [bestMine, bestOpp].forEach(function(cand) {
+      if (cand && cand.score >= 900 && (!best || cand.score > best.score)) best = cand;
+    });
+    if (!best) best = bestMine || bestOpp || bestBench;
     // The game's tier is its best tier: any starter in it makes it a
     // starter game, even when a bench player inside it scored higher.
     if (best && starterSeen) best.tier = 'starter';
-    if (clutch) {
+    if (clutch && !bestMine) {
       // A genuinely close NFL finish also qualifies in Clutch Time, but a
-      // fantasy-clutch player above outranks it.
+      // fantasy-clutch player above outranks it, and a game holding my
+      // starter is always presented by my player instead.
       var g = _nflGameInfo(gid) || {};
       if (sit.quarter >= 4 && sit.diff !== null && sit.diff <= 8) {
         var s = 500 + (8 - sit.diff) * 10;
         if (!best || s > best.score) {
           best = {
-            score: s, pid: '', tier: 'starter',
+            score: s, pid: '', tier: 'starter', role: 'none',
             reason: 'Close finish, ' + (g.away || '') + ' ' + (g.away_pts || 0) + ' at ' + (g.home || '') + ' ' + (g.home_pts || 0),
             tag: 'Close finish'
           };
         }
       }
+    }
+    if (best) {
+      best.mine = bestMine; best.opp = bestOpp; best.bench = bestBench;
+      best.hasMine = !!bestMine; best.hasOpp = !!bestOpp;
     }
     return best;
   }
@@ -3246,17 +3270,30 @@
     return best;
   }
 
-  // Bench tier gate (Kaedon's rule: bench only when no starter game is
-  // live). Selection, interrupts, and On deck all read this view, never the
-  // raw meta: while any live game holds a starter (mine or the opponent's)
-  // or a followed player, bench-only games are not eligible at all, no
-  // matter how their situation multipliers score. Display tags keep the
-  // raw meta; only choosing is tiered.
+  // Eligibility gate (Kaedon's rules). Selection, interrupts, and On
+  // deck all read this view, never the raw meta:
+  // 1. HARD GATE: while any live/halftime game holds one of MY starters,
+  //    only those games are eligible. An opponent-only game can never be
+  //    selected or held in that state, no matter how its situation
+  //    multipliers score (an opponent starter at 300 base with the ball
+  //    in the red zone reaches 720, over my non-close starter at 200).
+  // 2. Otherwise opponent-starter games (and followed players / clutch
+  //    finishes, which are starter tier) are eligible.
+  // 3. My bench games are eligible only when no starter game is live.
+  // Display tags keep the raw meta; only choosing is gated.
   function _dirActiveView(meta) {
-    var anyStarter = false;
+    var anyMine = false, anyStarter = false;
     Object.keys(meta || {}).forEach(function(gid) {
+      if (meta[gid].hasMine) anyMine = true;
       if (meta[gid].tier !== 'bench') anyStarter = true;
     });
+    if (anyMine) {
+      var mineView = {};
+      Object.keys(meta).forEach(function(gid) {
+        if (meta[gid].hasMine) mineView[gid] = meta[gid];
+      });
+      return mineView;
+    }
     if (!anyStarter) return meta;
     var view = {};
     Object.keys(meta).forEach(function(gid) {
@@ -3434,11 +3471,18 @@
       return;
     }
 
-    // Tier gate: the selected game is bench-only while a starter game is
-    // live. It is not eligible, drive hold or not: hand off to the best
-    // eligible game instead of sitting on the bench game.
-    if (meta[cur] && !view[cur]) {
-      if (best.gid !== cur && !_dir.frozen) _dirStartPending(best.gid, best.reason, 'switch');
+    // Eligibility gate: the selected game is not in the eligible view
+    // (an opponent-only game, or a game with nobody relevant in it,
+    // while a my-starter game is live; or a bench-only game while any
+    // starter game is live). It must never be held: preempt to the best
+    // eligible game NOW, not at a drive boundary and not after the
+    // switch countdown. Frozen (viewer browsing the feed / box score)
+    // still defers the switch, as before. A manually tapped game with
+    // nobody relevant in it and no my-starter game live keeps the old
+    // drive-hold behavior below.
+    var anyMineLive = Object.keys(view).some(function(gid) { return view[gid].hasMine; });
+    if (!view[cur] && (anyMineLive || meta[cur])) {
+      if (best.gid !== cur && !_dir.frozen) _dirDoSwitch(best.gid, best.reason);
       else { _dir.pending = null; _dirSyncBanner(); }
       return;
     }
