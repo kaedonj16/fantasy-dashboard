@@ -132,3 +132,53 @@ def test_cache_entry_counts_reports_tracked_stores(monkeypatch):
     counts = memory_diagnostics.cache_entry_counts()
     assert counts["league_ctx"] == 2
     assert counts["week_stat_index"] == 1
+
+
+
+def test_estimate_deep_size_counts_nested_payload():
+    payload = {"players": [{"name": "x" * 100, "stats": [1.5] * 50} for _ in range(20)]}
+    size = memory_diagnostics.estimate_deep_size(payload)
+    assert size is not None
+    # Far more than the shallow size of the outer dict alone.
+    assert size > sys.getsizeof(payload) + 10_000
+
+
+def test_estimate_deep_size_is_cycle_safe_and_counts_shared_once():
+    shared = {"a": [1, 2, 3]}
+    cyclic = {"shared": shared, "again": shared}
+    cyclic["self"] = cyclic
+    size = memory_diagnostics.estimate_deep_size(cyclic)
+    assert size is not None
+    # The shared dict (and the cycle back to the root) is counted once.
+    assert size < 2 * memory_diagnostics.estimate_deep_size({"shared": shared})
+
+
+def test_estimate_deep_size_returns_none_over_budget():
+    payload = {"k": list(range(1000))}
+    assert memory_diagnostics.estimate_deep_size(payload, max_nodes=10) is None
+    deep = cursor = {}
+    for _ in range(100):
+        cursor["n"] = {}
+        cursor = cursor["n"]
+    assert memory_diagnostics.estimate_deep_size(deep) is None
+
+
+def test_cache_entry_sizes_reports_tracked_stores(monkeypatch):
+    fake_app = types.ModuleType("app")
+    fake_app.DASHBOARD_CACHE = {"a": {"blob": "x" * 5000}, "b": {}}
+    fake_app._WEEK_STAT_INDEX = {(2026, 1): (0.0, {})}
+    monkeypatch.setitem(sys.modules, "app", fake_app)
+    sizes = memory_diagnostics.cache_entry_sizes()
+    assert sizes["league_ctx"] is not None and sizes["league_ctx"] > 5000
+    assert sizes["week_stat_index"] is not None and sizes["week_stat_index"] > 0
+
+
+def test_snapshot_line_keeps_counts_and_appends_sizes_and_threads(monkeypatch):
+    fake_app = types.ModuleType("app")
+    fake_app.DASHBOARD_CACHE = {"a": {}}
+    monkeypatch.setitem(sys.modules, "app", fake_app)
+    line = memory_diagnostics.format_memory_snapshot("periodic")
+    assert line.startswith("[memory] periodic pid=")
+    assert "caches=" in line and "league_ctx=1" in line
+    assert " sizes=" in line and "league_ctx:" in line
+    assert " threads=" in line
