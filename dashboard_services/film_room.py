@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import Any
 
 from dashboard_services.db import get_conn
@@ -385,32 +386,165 @@ def get_prospect(player_ref: str) -> dict[str, Any] | None:
 
 # ── Schedule (for the selectable Add Game opponent list) ────────────────────
 
-def _games_payload_rows(cur, school: str, season: int) -> list:
-    """The cached /games payloads that can hold this school's games.
+_SCHOOL_KEY_FN: Any = None
+
+
+def _school_key(name: Any) -> str:
+    """Alias-aware school identity key: the recruiting matcher's
+    standard (data_building.rookie_pipeline.recruiting_matcher
+    .school_key — the alias table the recruiting attach verifies
+    against), applied to BOTH the prospect record's school and the
+    CFBD payload's team names, so the record's "Mississippi" and
+    CFBD's "Ole Miss" land on the same key, as do "Louisiana State"
+    / "LSU", "Southern California" / "USC", and the rest of the
+    table. Matching by key (never by raw spelling) is the pattern
+    ingestion._scope_teams_by_year uses for the same problem. If the
+    pipeline module cannot be imported, degrade to a plain
+    normalized key — the old exact-name behavior — rather than
+    breaking the schedule.
+    """
+    global _SCHOOL_KEY_FN
+    if _SCHOOL_KEY_FN is None:
+        try:
+            from data_building.rookie_pipeline.recruiting_matcher import (
+                school_key as _fn)
+            _SCHOOL_KEY_FN = _fn
+        except Exception:
+            _SCHOOL_KEY_FN = False
+    if _SCHOOL_KEY_FN:
+        return _SCHOOL_KEY_FN(name)
+    s = re.sub(r"[^a-z0-9]+", " ", str(name or "").lower())
+    return re.sub(r"\s+", " ", s).strip()
+
+
+_SCHOOL_SQUASH_FN: Any = None
+
+
+def _school_squash(name: Any) -> str:
+    """The recruiting matcher's second key (squash_key): every
+    non-alphanumeric removed. school_key alone leaves the pilot
+    seed's "N.C. State" at "n c state", one space away from CFBD's
+    "NC State" — the squash bridges initialisms the spaced key
+    splits. Used only as a secondary bridge after the primary key
+    misses, never as the identity itself.
+    """
+    global _SCHOOL_SQUASH_FN
+    if _SCHOOL_SQUASH_FN is None:
+        try:
+            from data_building.rookie_pipeline.recruiting_matcher import (
+                squash_key as _fn)
+            _SCHOOL_SQUASH_FN = _fn
+        except Exception:
+            _SCHOOL_SQUASH_FN = False
+    if _SCHOOL_SQUASH_FN:
+        return _SCHOOL_SQUASH_FN(name)
+    return re.sub(r"[^a-z0-9]", "", str(name or "").lower())
+
+
+def _source_player_id(prospect: dict[str, Any]) -> str | None:
+    """The rookie_prospect_source_data key for this prospect (the
+    pipeline player id his season lines are stored under). Live
+    prospects key on their player_ref; archive players on
+    ROOKIE_<class>_<NAME SLUG> — the exact rule
+    rookie_api._archive_source_player_id mirrors from the historical
+    backfill.
+    """
+    if prospect.get("source") == "archive":
+        slug = re.sub(r"[^A-Z0-9]+", "_",
+                      (prospect.get("name") or "").upper()).strip("_")
+        year = prospect.get("draft_class_year")
+        return f"ROOKIE_{year}_{slug}" if slug and year else None
+    return prospect.get("player_ref") or None
+
+
+_COUNTING_COLS = ("pass_yards", "rush_yards", "receiving_yards",
+                  "receptions", "rush_attempts", "pass_attempts")
+
+
+def _num(v: Any) -> float:
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _season_teams(cur, source_id: str | None) -> dict[int, dict[str, str]]:
+    """The player's real (season -> {school key: stored team name})
+    map, from his stored season lines in rookie_prospect_source_data
+    — the same rows the prospect modal's Season Lines render, read
+    with the same placeholder exclusions rookie_api applies
+    (source='rookie_eval' rows and rows with no counting stats are
+    storage artifacts, not seasons). The stored team is the spelling
+    the pipeline persisted from CFBD data. {} when the player has no
+    stored season lines, and on any DB error (the caller falls back
+    to the record school + final season).
+    """
+    if not source_id:
+        return {}
+    cols = ("season, team, " + ", ".join(_COUNTING_COLS))
+    rows = None
+    for sql in (
+            f"SELECT {cols}, source FROM rookie_prospect_source_data "
+            "WHERE player_id = %s ORDER BY season",
+            f"SELECT {cols} FROM rookie_prospect_source_data "
+            "WHERE player_id = %s ORDER BY season"):
+        try:
+            cur.execute(sql, (source_id,))
+            rows = cur.fetchall()
+            break
+        except Exception:
+            conn = getattr(cur, "connection", None)
+            if conn is not None:
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+    out: dict[int, dict[str, str]] = {}
+    for r in rows or []:
+        d = _row(r)
+        if d.get("source") == "rookie_eval":
+            continue
+        if not any(_num(d.get(k)) > 0 for k in _COUNTING_COLS):
+            continue
+        try:
+            season = int(d.get("season"))
+        except (TypeError, ValueError):
+            continue
+        team = str(d.get("team") or "").strip()
+        if not team:
+            continue
+        out.setdefault(season, {})[_school_key(team)] = team
+    return out
+
+
+def _games_payload_rows(cur, probes: list[tuple[int, str]]) -> list:
+    """The cached /games payloads that can hold the wanted games.
 
     The store holds every cached CFBD /games response (every season,
     every week slate), so the unscoped read transfers and parses the
-    whole table on every charting open. When the school and season
-    are known, a jsonb containment probe narrows the read server-side
-    to payloads holding a game for that school in that season; the
-    Python filter below then applies exactly as before (including its
-    case-insensitive team match). Any failure of the scoped read —
-    or a scoped read that finds nothing, which a team-name mismatch
-    between the prospect record and the payloads would cause — falls
-    back to the unscoped read, so the result is never narrower than
-    the historical behavior.
+    whole table on every charting open. The (season, team spelling)
+    containment probes narrow the read server-side to payloads
+    holding a game for one of the spellings in one of the seasons;
+    the Python filter in get_schedule then decides identity by
+    school key, so probe spellings only need to OVERLAP the payload
+    spellings, never to be the canonical form. Any failure of the
+    scoped read — or a scoped read that finds nothing — falls back
+    to the unscoped read, so the result is never narrower than the
+    historical behavior.
     """
-    if school and season:
-        probes = (
-            json.dumps([{"season": season, "home_team": school}]),
-            json.dumps([{"season": season, "away_team": school}]),
-        )
+    clauses: list[str] = []
+    params: list[str] = []
+    for season, spelling in probes:
+        for field in ("home_team", "away_team"):
+            clauses.append("response @> %s::jsonb")
+            params.append(json.dumps([{field: spelling, "season": season}]))
+    if clauses:
         try:
             cur.execute(
                 "SELECT response FROM cfbd_response_cache "
-                "WHERE cache_key LIKE '/games|%%' "
-                "AND (response @> %s::jsonb OR response @> %s::jsonb)",
-                probes)
+                "WHERE cache_key LIKE '/games|%%' AND ("
+                + " OR ".join(clauses) + ")",
+                tuple(params))
             rows = cur.fetchall()
             if rows:
                 return rows
@@ -451,29 +585,77 @@ def _fallback_teams(cur) -> list[str]:
 
 
 def get_schedule(player_ref: str) -> dict[str, Any] | None:
-    """The player's school schedule from the site's cached CFBD games.
+    """The player's REAL schedule from the site's cached CFBD games.
 
     The rookie pipeline persists CFBD /games responses in
-    cfbd_response_cache; those payloads carry home/away teams and start
-    dates, which is everything the Add Game opponent select needs.
-    When no cached schedule covers the school, ``games`` is empty and
-    the caller falls back to the full team list in ``teams`` plus a
-    date picker.
+    cfbd_response_cache; those payloads carry home/away teams and
+    start dates, which is everything the Add Game opponent select
+    needs. Which (season, team) pairs are his comes from his stored
+    season lines (rookie_prospect_source_data): every college season
+    he actually played, at the school he played it for — a scout may
+    chart any of them, not just the last. Identity is decided by
+    school key (_school_key) on both sides, never by raw spelling:
+    the prospect record's "Mississippi" is CFBD's "Ole Miss", and
+    exact-name matching silently served the fallback team list (and
+    a wrong pre-filled date) for exactly those players. When he has
+    no stored season lines, the record school + final season stand
+    in. When no cached schedule covers him at all, ``games`` is
+    empty and the caller falls back to the full team list in
+    ``teams`` plus a date the user sets himself.
     """
     prospect = get_prospect(player_ref)
     if not prospect:
         return None
     school = display_school(prospect.get("school")) or ""
-    season = (prospect.get("draft_class_year") or 0) - 1
+    final_season = (prospect.get("draft_class_year") or 0) - 1
     games: list[dict[str, Any]] = []
     teams: list[str] = []
+    season_teams: dict[int, dict[str, str]] = {}
     try:
         with get_conn() as conn:
             with conn.cursor() as cur:
                 teams = _fallback_teams(cur)
-                if school:
-                    rows = _games_payload_rows(cur, school, season)
-                    seen: set[tuple[str, str]] = set()
+                try:
+                    season_teams = _season_teams(
+                        cur, _source_player_id(prospect))
+                except Exception:
+                    log.warning("[film-room] season-line read failed; "
+                                "record school only", exc_info=True)
+                    season_teams = {}
+                    conn.rollback()
+                if not season_teams and school and final_season > 0:
+                    season_teams = {
+                        final_season: {_school_key(school): school}}
+                if season_teams:
+                    # Probe spellings only pre-filter the read; the
+                    # stored name plus the key's own casings cover
+                    # the spellings CFBD payloads actually carry.
+                    probes: list[tuple[int, str]] = []
+                    seen_probes: set[tuple[int, str]] = set()
+                    for s_year, by_key in season_teams.items():
+                        for key, stored in by_key.items():
+                            for spelling in (stored, key, key.title(),
+                                             key.upper()):
+                                probe = (s_year, spelling)
+                                if spelling and probe not in seen_probes:
+                                    seen_probes.add(probe)
+                                    probes.append(probe)
+                    rows = _games_payload_rows(cur, probes)
+                    # Secondary bridge per season: the squashed
+                    # stored names, for payload spellings the spaced
+                    # key splits ("N.C. State" vs "NC State").
+                    squash_maps = {
+                        s_year: {_school_squash(stored): stored
+                                 for stored in by_key.values()}
+                        for s_year, by_key in season_teams.items()}
+
+                    def _is_his(team: str, s_year: int) -> bool:
+                        by_key = season_teams[s_year]
+                        if _school_key(team) in by_key:
+                            return True
+                        return _school_squash(team) in squash_maps[s_year]
+
+                    seen: set[tuple[str, str, int]] = set()
                     for r in rows:
                         payload = _row(r).get("response")
                         if isinstance(payload, str):
@@ -486,32 +668,37 @@ def get_schedule(player_ref: str) -> dict[str, Any] | None:
                         for g in payload:
                             if not isinstance(g, dict):
                                 continue
+                            try:
+                                g_season = int(g.get("season"))
+                            except (TypeError, ValueError):
+                                continue
+                            if g_season not in season_teams:
+                                continue
                             home = str(g.get("home_team") or "").strip()
                             away = str(g.get("away_team") or "").strip()
-                            if school.lower() not in (home.lower(),
-                                                      away.lower()):
+                            if _is_his(home, g_season):
+                                opponent, is_home = away, True
+                            elif _is_his(away, g_season):
+                                opponent, is_home = home, False
+                            else:
                                 continue
-                            if season and g.get("season"):
-                                try:
-                                    if int(g["season"]) != season:
-                                        continue
-                                except (TypeError, ValueError):
-                                    pass
-                            opponent = away if home.lower() == school.lower() \
-                                else home
                             date = str(g.get("start_date") or "")[:10]
-                            key = (opponent, date)
-                            if not opponent or key in seen:
+                            dedupe = (opponent, date, g_season)
+                            if not opponent or dedupe in seen:
                                 continue
-                            seen.add(key)
+                            seen.add(dedupe)
                             games.append({"opponent": opponent,
                                           "game_date": date or None,
-                                          "home": home.lower() == school.lower()})
-                    games.sort(key=lambda g: (g["game_date"] or "", g["opponent"]))
+                                          "home": is_home,
+                                          "season": g_season})
+                    games.sort(key=lambda g: (g["game_date"] or "",
+                                              g["opponent"]))
     except Exception:
         log.exception("[film-room] schedule lookup failed; fallback only")
         games = []
-    return {"school": school, "season": season if season > 0 else None,
+    return {"school": school,
+            "season": final_season if final_season > 0 else None,
+            "seasons": sorted(season_teams),
             "games": games, "teams": teams}
 
 
@@ -1276,13 +1463,24 @@ def create_game(charting_id: int, grader: str, opponent: str,
                 (charting_id, (opponent or "").strip(), game_date or None,
                  film_source or ""))
             gid = _row(cur.fetchone()).get("id")
+            # A new game starts with one blank play row already in
+            # the grid (the same row the Add row control creates), so
+            # charting begins immediately — no empty grid, no extra
+            # tap to start.
+            cur.execute(
+                "INSERT INTO film_plays (game_id, play_number, situation) "
+                "VALUES (%s, %s, 'Standard') RETURNING id", (gid, 1))
+            pid = _row(cur.fetchone()).get("id")
             cur.execute(
                 "UPDATE film_chartings SET updated_at = now() WHERE id = %s",
                 (charting_id,))
+    starter = {"id": pid, "game_id": gid, "play_number": 1, "down": None,
+               "distance": "", "situation": "Standard", "play_result": "",
+               "marks": {}, "notes": ""}
     return {"id": gid, "charting_id": charting_id,
             "opponent": (opponent or "").strip(), "game_date": game_date,
             "film_source": film_source or "", "is_complete": False,
-            "last_edited": None, "plays": []}
+            "last_edited": None, "plays": [starter]}
 
 
 def update_game(game_id: int, grader: str,

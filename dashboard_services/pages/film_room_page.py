@@ -105,7 +105,14 @@ _CSS = """
 .fr-complete-tag{display:inline-flex;align-items:center;border:1px solid currentColor;border-radius:8px;padding:2px 7px;font-size:11px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:#0284c7}
 .fr-complete-tag:empty{display:none}
 .fr-game-chip .fr-complete-tag{margin-top:2px}
-.fr-add-game{display:grid;grid-template-columns:1.4fr .8fr 1fr auto;gap:10px;align-items:end;margin-top:14px}
+.fr-add-open{margin-top:12px}
+.fr-add-game-section{margin-top:14px;padding-top:14px;border-top:1px solid #eef2f6}
+.fr-add-game{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:end}
+.fr-add-actions{display:flex;gap:8px;justify-content:flex-end;align-items:center;grid-column:1/-1}
+@media (min-width:900px){.fr-add-game{grid-template-columns:1.2fr .8fr 1.1fr auto}.fr-add-actions{grid-column:auto}}
+@media (max-width:899px){.fr-field-source{grid-column:1/-1}}
+.fr-add-row-bar{margin-top:10px}
+.fr-field{min-width:0}
 .fr-field label{display:block;font-size:12px;font-weight:700;color:var(--text-muted,#6b7280);margin:0 0 5px}
 .fr-field .fr-input{width:100%;min-height:44px}
 .fr-game-bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:#0f2747;color:#fff;border-radius:var(--radius,12px);padding:10px 14px;margin-bottom:12px}
@@ -177,7 +184,7 @@ _CSS = """
 .fr-pop .pop-anchors{margin-top:9px;padding-top:8px;border-top:1px solid #eef2f6;font-size:12px;line-height:1.5;color:var(--text-muted,#6b7280)}
 .fr-pop .pop-anchors b{color:#122d4b}
 @media (max-width:1180px){.fr-chart-grid{grid-template-columns:minmax(0,1fr)}.fr-grades-panel{position:static}}
-@media (max-width:640px){.fr-wrap{padding:16px 12px 48px}.fr-card-head{padding:14px 16px}.fr-card-pad{padding:14px 16px}.fr-player-card{padding:16px}.fr-player-name{font-size:24px}.fr-play-table{min-width:1120px}.fr-mark{width:34px;height:38px}.fr-add-game{grid-template-columns:1fr 1fr}.fr-games-card .fr-complete-bar{margin:0 16px 14px}}
+@media (max-width:640px){.fr-wrap{padding:16px 12px 48px}.fr-card-head{padding:14px 16px}.fr-card-pad{padding:14px 16px}.fr-player-card{padding:16px}.fr-player-name{font-size:24px}.fr-play-table{min-width:1120px}.fr-mark{width:34px;height:38px}.fr-games-card .fr-complete-bar{margin:0 16px 14px}}
 """
 
 _JS = """
@@ -340,7 +347,10 @@ async function frOpenPreview(playerRef, pos){
   const data=await api(q);
   frCharting=data.charting;
   frGameId = frCharting.games.length ? frCharting.games[0].id : null;
-  frSchedule=null; renderCharting(); loadSchedule(); showView('chart');
+  // Clear the add-game form with the player switch: until the new
+  // schedule lands it must not still offer the previous player's
+  // opponents (or his last picked date).
+  frSchedule=null; frToggleAddGame(false); renderCharting(); renderAddGame(); loadSchedule(); showView('chart');
 }
 async function frSelectPlayer(p){
   // Opening a player is a read: the preview endpoint creates
@@ -361,7 +371,7 @@ async function frOpenCharting(cid){
   try{
     const d=await api('/api/film-room/chartings/'+cid);
     frCharting=d.charting; frGameId = frCharting.games.length ? frCharting.games[0].id : null;
-    frSchedule=null; renderCharting(); loadSchedule(); showView('chart');
+    frSchedule=null; frToggleAddGame(false); renderCharting(); renderAddGame(); loadSchedule(); showView('chart');
   }catch(e){ saved(e.message || 'Could not open charting'); }
 }
 function frSortValue(p, key){
@@ -545,8 +555,7 @@ function renderGameGrid(){
   const resOpts=[{v:'',t:''}].concat((FR_RESULTS[frCharting.charted_position]||[]).map(s=>({v:s,t:s})));
   let h='<div class="fr-game-bar"><span class="fr-gb-opp">'+esc(g.opponent||'Game')+'</span><span class="fr-gb-meta">'+esc(g.game_date||'')+(g.film_source?' · '+esc(g.film_source):'')+'</span>'
     +(g.last_edited?'<span class="fr-gb-meta">Last edited '+esc(String(g.last_edited).slice(0,10))+'</span>':'')
-    +'<span class="fr-gb-actions"><button type="button" class="fr-btn on-dark small" id="frAddRow"'+(locked?' disabled':'')+'>Add row</button>'
-    +'<button type="button" class="fr-btn on-dark small" id="frDelGame"'+(locked?' disabled':'')+'>Delete game</button></span></div>'
+    +'<span class="fr-gb-actions"><button type="button" class="fr-btn on-dark small" id="frDelGame"'+(locked?' disabled':'')+'>Delete game</button></span></div>'
     +'<div class="fr-play-wrap"><table class="fr-table fr-play-table"><thead><tr><th>#</th><th>Down</th><th>Distance</th><th>Situation</th><th>Result</th><th>'
     + traits.map(t=>'<button type="button" class="fr-th-btn" data-trait="'+esc(t)+'">'+esc(t)+'<span class="fr-th-info">i</span></button>').join('</th><th>')
     +'</th><th>Notes</th><th></th></tr></thead><tbody>';
@@ -564,7 +573,12 @@ function renderGameGrid(){
       +'</td><td><input data-field="notes" value="'+esc(p.notes||'')+'"'+(locked?' disabled':'')+'></td>'
       +'<td>'+(locked?'':'<button type="button" class="fr-del">Delete</button>')+'</td></tr>';
   });
-  h+='</tbody></table></div><p class="fr-note">Result: recorded for context only, never scored.</p>';
+  h+='</tbody></table></div>'
+    // Add row lives under the last play row, at the bottom of the
+    // grid: charting is append-at-the-bottom, so the control is
+    // always where the next row goes, never back up in the game bar.
+    +'<div class="fr-add-row-bar"><button type="button" class="fr-btn secondary small" id="frAddRow"'+(locked?' disabled':'')+'>Add row</button></div>'
+    +'<p class="fr-note">Result: recorded for context only, never scored.</p>';
   wrap.innerHTML=h;
   frBindTraitHeaders(wrap);
   const tbody=wrap.querySelector('tbody');
@@ -675,21 +689,30 @@ async function loadSchedule(){
   }catch(e){ frSchedule=null; }
   renderAddGame();
 }
+function frToggleAddGame(open){
+  const sec=$('#frAddGameSection'); const btn=$('#frShowAddGame');
+  if(sec) sec.hidden=!open;
+  if(btn) btn.style.display=open?'none':'';
+  if(open){ const sel=$('#frOpp'); if(sel) sel.focus(); }
+}
 function renderAddGame(){
   const sel=$('#frOpp'); const date=$('#frDate');
   sel.innerHTML='';
+  // The date is always the user's to edit. A real schedule entry
+  // fills it with the game's true date; the fallback never
+  // pre-fills one — a wrong silent date is worse than an empty one.
+  date.readOnly=false;
   if(frSchedule && frSchedule.games && frSchedule.games.length){
     frSchedule.games.forEach(g=>{
       const o=document.createElement('option'); o.value=g.opponent; o.dataset.date=g.game_date||'';
       o.textContent=g.opponent+(g.game_date?' · '+g.game_date:''); sel.appendChild(o);
     });
-    date.readOnly=true;
     if(sel.options.length) date.value=sel.options[0].dataset.date||'';
   } else {
     (frSchedule && frSchedule.teams ? frSchedule.teams : []).forEach(t=>{
       const o=document.createElement('option'); o.value=t; o.textContent=t; sel.appendChild(o);
     });
-    date.readOnly=false;
+    date.value='';
   }
   // Add game stays disabled until there is an opponent to add: a tap
   // while the schedule is still loading used to do nothing at all.
@@ -698,8 +721,8 @@ function renderAddGame(){
 }
 function frOppChange(){
   const sel=$('#frOpp'); const opt=sel.options[sel.selectedIndex];
-  if(opt && opt.dataset.date!==undefined && frSchedule && frSchedule.games && frSchedule.games.length){
-    $('#frDate').value=opt.dataset.date||'';
+  if(opt && opt.dataset.date){
+    $('#frDate').value=opt.dataset.date;
   }
 }
 async function frAddGame(){
@@ -723,7 +746,9 @@ async function frAddGame(){
     const game=d.game; game.plays=game.plays||[];
     frCharting.games.push(game);
     frCharting.games_charted+=1;
+    frCharting.plays_charted+=(game.plays||[]).length;
     frGameId=game.id;
+    frToggleAddGame(false);
     renderCharting();
     saved('Saved');
     loadPilot().catch(()=>{});
@@ -957,15 +982,23 @@ def build_film_room_body(is_owner: bool = False) -> str:
         '<div class="fr-card-head"><h2>Games</h2></div>'
         '<div class="fr-card-pad">'
         '<div id="frGamesStrip" class="fr-games"></div>'
+        '<button type="button" class="fr-btn fr-add-open" '
+        'id="frShowAddGame" onclick="frToggleAddGame(true)">Add game</button>'
+        '<div class="fr-add-game-section" id="frAddGameSection" hidden>'
         '<div class="fr-add-game">'
         '<div class="fr-field"><label for="frOpp">Opponent</label>'
         '<select id="frOpp" class="fr-input" onchange="frOppChange()"></select></div>'
         '<div class="fr-field"><label for="frDate">Date</label>'
         '<input id="frDate" class="fr-input" type="date"></div>'
-        '<div class="fr-field"><label for="frSource">Film source</label>'
+        '<div class="fr-field fr-field-source"><label for="frSource">Film source</label>'
         f'<select id="frSource" class="fr-input">{source_options}</select></div>'
+        '<div class="fr-add-actions">'
+        '<button type="button" class="fr-btn secondary" '
+        'onclick="frToggleAddGame(false)">Cancel</button>'
         '<button type="button" class="fr-btn" id="frAddGameBtn" '
         'onclick="frAddGame()" disabled>Add game</button>'
+        '</div>'
+        '</div>'
         '</div>'
         '</div>'
         '<div id="frGameGrid" style="padding:0 20px 16px"></div>'

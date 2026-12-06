@@ -263,6 +263,14 @@ class _Cursor:
                 "is_complete": False, "updated_at": now}
             self._rows = [{"id": gid}]
             self.rowcount = 1
+        elif s.startswith("INSERT INTO film_plays"):
+            pid = st["next_id"]()
+            st["plays"][pid] = {
+                "id": pid, "game_id": params[0], "play_number": params[1],
+                "down": None, "distance": "", "situation": "Standard",
+                "play_result": "", "marks": {}, "notes": ""}
+            self._rows = [{"id": pid}]
+            self.rowcount = 1
         elif "SET is_complete" in s:
             game = st["games"].get(params[1])
             if game:
