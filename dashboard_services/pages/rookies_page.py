@@ -407,7 +407,7 @@ def build_prospects_body(is_admin: bool = False) -> str:
           <div class="hcls"></div><div class="rnd">Round 1</div><div class="rnd">Round 2</div><div class="rnd">Round 3</div><div class="rnd">Round 4</div>
         </div>
         <div class="cs-hm-seg">
-          <div class="hcls">Class</div><div>Early</div><div>Mid</div><div>Late</div><div>Early</div><div>Mid</div><div>Late</div><div>Early</div><div>Mid</div><div>Late</div><div>Early</div><div>Mid</div><div>Late</div>
+          <div class="hcls">Class</div><div data-sort-band="0">Early<span class="cs-caret"></span></div><div data-sort-band="1">Mid<span class="cs-caret"></span></div><div data-sort-band="2">Late<span class="cs-caret"></span></div><div data-sort-band="3">Early<span class="cs-caret"></span></div><div data-sort-band="4">Mid<span class="cs-caret"></span></div><div data-sort-band="5">Late<span class="cs-caret"></span></div><div data-sort-band="6">Early<span class="cs-caret"></span></div><div data-sort-band="7">Mid<span class="cs-caret"></span></div><div data-sort-band="8">Late<span class="cs-caret"></span></div><div data-sort-band="9">Early<span class="cs-caret"></span></div><div data-sort-band="10">Mid<span class="cs-caret"></span></div><div data-sort-band="11">Late<span class="cs-caret"></span></div>
         </div>
       </div>
       <div id="csMap"></div>
@@ -431,7 +431,7 @@ def build_prospects_body(is_admin: bool = False) -> str:
     <div class="cs-card-label cs-pm-label">Positional Strength</div>
     <div class="cs-scroll"><div class="cs-pm-inner">
       <div class="cs-pm-head">
-        <div class="hcls">Class</div><div>QB</div><div>RB</div><div>WR</div><div>TE</div>
+        <div class="hcls">Class</div><div data-sort-pos="QB">QB<span class="cs-caret"></span></div><div data-sort-pos="RB">RB<span class="cs-caret"></span></div><div data-sort-pos="WR">WR<span class="cs-caret"></span></div><div data-sort-pos="TE">TE<span class="cs-caret"></span></div>
       </div>
       <div id="csPosMap"></div>
     </div></div>

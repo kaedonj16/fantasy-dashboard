@@ -576,7 +576,13 @@ def test_page_carries_class_strength_view():
     # Round 1-4 super-headers over Early/Mid/Late segment labels.
     assert 'class="cs-scroll"' in body
     assert "Round 1" in body and "Round 4" in body
-    assert "<div>Early</div>" in body and "<div>Late</div>" in body
+    # Every segment label is a sort header for its column, carrying
+    # the caret slot the renderer fills while the column is active.
+    assert ('<div data-sort-band="0">Early<span class="cs-caret">'
+            '</span></div>') in body
+    assert ('<div data-sort-band="11">Late<span class="cs-caret">'
+            '</span></div>') in body
+    assert body.count("data-sort-band=") == 12
     assert "Overall rank by top-48 mean grade" not in body
     assert "Mean Grade by Rank Band" not in body
     assert "Bands follow rookie ADP" not in body
@@ -586,7 +592,57 @@ def test_page_carries_class_strength_view():
     assert "Positional Strength" in body
     assert "Mean Grade of Top 12" not in body
     assert "Each cell averages" not in body
-    assert "<div>QB</div><div>RB</div><div>WR</div><div>TE</div>" in body
+    # The four position labels are sort headers too, same grammar.
+    assert ('<div data-sort-pos="QB">QB<span class="cs-caret">'
+            '</span></div>') in body
+    assert ('<div data-sort-pos="TE">TE<span class="cs-caret">'
+            '</span></div>') in body
+    assert body.count("data-sort-pos=") == 4
     # The Players panel and its controls are untouched.
     assert 'id="rk-panel-rankings"' in body
     assert 'id="rkList"' in body
+
+
+# ── Sortable columns (client-side) ──────────────────────────────────
+
+def _repo_file(*parts):
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(root, *parts), encoding="utf-8") as f:
+        return f.read()
+
+
+def test_sortable_columns_wiring():
+    js = _repo_file("static", "prospects.js")
+    # Per-map sort state, cycled by header taps on both maps.
+    assert "sortHm: null, sortPm: null" in js
+    assert 'cycleSort(state.sortHm, "band", key)' in js
+    assert 'cycleSort(state.sortPm, "pos", key)' in js
+    assert 'querySelectorAll(".cs-hm-seg [data-sort-band]")' in js
+    assert 'querySelectorAll(".cs-pm-head [data-sort-pos]")' in js
+    # The active column's caret: down for strongest-first, up for
+    # weakest-first, rendered by the head renderer.
+    assert "renderSortHeads" in js
+    assert '"▾"' in js and '"▴"' in js
+    # Rows render in the sorted order on both maps.
+    assert "sortedClasses(state.sortHm" in js
+    assert "sortedClasses(state.sortPm" in js
+    # Empty cells land last in BOTH directions: the comparator's
+    # empty checks return before the direction is consulted.
+    i = js.index("function sortedClasses")
+    seg = js[i:i + 900]
+    assert "if (ea) return 1;" in seg and "if (eb) return -1;" in seg
+    assert seg.index("if (ea) return 1;") < seg.index(
+        'sort.dir === "desc"')
+    # Changing position or format resets both maps to the default
+    # (newest-first) order.
+    for fn in ("window.csSetPos", "window.csSetFmt"):
+        seg = js[js.index(fn):js.index(fn) + 260]
+        assert "state.sortHm = null;" in seg
+        assert "state.sortPm = null;" in seg
+    # Header affordance + active emphasis live in the cs CSS block,
+    # with the site radius tokens only (no pill radius).
+    css = _repo_file("static", "dashboard.css")
+    assert ("[data-sort-band]" in css and "[data-sort-pos]" in css
+            and "cursor: pointer" in css)
+    assert ".cs-caret" in css
+    assert "border-radius: 999px" not in css

@@ -2419,7 +2419,7 @@
   var CURVES = null;
   var curvesLoading = false;
   var state = { pos: "ALL", fmt: "1QB", cls: null, band: null,
-                pop: null, cmp: null };
+                pop: null, cmp: null, sortHm: null, sortPm: null };
   var chart = null;
   var scrubbing = false;
   var lastNarrow = null;
@@ -2503,6 +2503,72 @@
     return above + 1;
   }
 
+  /* ── Column sorting: tapping a segment header (heat map) or a
+     position header (positional map) cycles that column strongest
+     first → weakest first → the default order (newest class
+     first). Rows with an empty cell in the sorted column always
+     land last, in both directions; ties keep the default order
+     (Array.sort is stable). The sort is per map and resets when
+     the position view or format changes. The overall rank beside
+     each year is payload data, so reordering never renumbers it,
+     and the drill-in panel re-renders under its class's row
+     wherever the sort moves that row. ── */
+  function sortedClasses(sort, keyFn) {
+    var list = DATA.classes.slice();
+    if (!sort) return list;
+    list.sort(function (a, b) {
+      var va = keyFn(a), vb = keyFn(b);
+      var ea = va === null || va === undefined;
+      var eb = vb === null || vb === undefined;
+      if (ea && eb) return 0;
+      if (ea) return 1;
+      if (eb) return -1;
+      return sort.dir === "desc" ? vb - va : va - vb;
+    });
+    return list;
+  }
+  function cycleSort(cur, idKey, key) {
+    if (!cur || cur[idKey] !== key) {
+      var first = { dir: "desc" };
+      first[idKey] = key;
+      return first;
+    }
+    if (cur.dir === "desc") {
+      var second = { dir: "asc" };
+      second[idKey] = key;
+      return second;
+    }
+    return null;
+  }
+  function sortTap(map, key) {
+    closePop();
+    if (map === "hm") {
+      state.sortHm = cycleSort(state.sortHm, "band", key);
+    } else {
+      state.sortPm = cycleSort(state.sortPm, "pos", key);
+    }
+    render();
+  }
+  function renderSortHeads() {
+    document.querySelectorAll(".cs-hm-seg [data-sort-band]")
+      .forEach(function (h) {
+        var on = state.sortHm
+          && state.sortHm.band === Number(h.dataset.sortBand);
+        h.classList.toggle("on", !!on);
+        var c = h.querySelector(".cs-caret");
+        if (c) c.textContent = on
+          ? (state.sortHm.dir === "desc" ? "▾" : "▴") : "";
+      });
+    document.querySelectorAll(".cs-pm-head [data-sort-pos]")
+      .forEach(function (h) {
+        var on = state.sortPm && state.sortPm.pos === h.dataset.sortPos;
+        h.classList.toggle("on", !!on);
+        var c = h.querySelector(".cs-caret");
+        if (c) c.textContent = on
+          ? (state.sortPm.dir === "desc" ? "▾" : "▴") : "";
+      });
+  }
+
   function render() {
     if (!DATA) return;
     var vd = viewData();
@@ -2514,7 +2580,10 @@
     // band's strongest class and the palest its weakest.
     var colStats = colStatsFor(vd);
     var selRow = null;
-    DATA.classes.forEach(function (cls) {
+    var hmOrder = sortedClasses(state.sortHm, function (c) {
+      return vd[c].bands[state.sortHm ? state.sortHm.band : 0].mean;
+    });
+    hmOrder.forEach(function (cls) {
       var a = vd[cls];
       var row = document.createElement("div");
       row.className = "cs-hm-row" + (cls === state.cls ? " sel" : "")
@@ -2592,6 +2661,7 @@
       if (m && m.scrollWidth > m.clientWidth + 1) qb.remove();
     });
     el("csFmtSeg").classList.toggle("disabled", state.pos !== "ALL");
+    renderSortHeads();
     renderDrill();
     renderPosMap();
   }
@@ -2629,7 +2699,10 @@
             max: Math.max.apply(null, vals), n: vals.length }
         : null;
     });
-    DATA.classes.forEach(function (cls) {
+    var pmOrder = sortedClasses(state.sortPm, function (c) {
+      return pm[c][state.sortPm ? state.sortPm.pos : "QB"].mean;
+    });
+    pmOrder.forEach(function (cls) {
       var a = DATA.views.ALL[state.fmt][cls];
       var row = document.createElement("div");
       row.className = "cs-pm-row" + (cls === state.cls ? " sel" : "")
@@ -3189,6 +3262,8 @@
   window.csSetPos = function (pos) {
     closePop();
     state.cmp = null;
+    state.sortHm = null;
+    state.sortPm = null;
     state.pos = pos;
     document.querySelectorAll("#csPosSeg button").forEach(function (x) {
       x.classList.toggle("on", x.dataset.pos === pos);
@@ -3198,6 +3273,8 @@
   window.csSetFmt = function (fmt) {
     closePop();
     state.cmp = null;
+    state.sortHm = null;
+    state.sortPm = null;
     state.fmt = fmt;
     document.querySelectorAll("#csFmtSeg button").forEach(function (x) {
       x.classList.toggle("on", x.dataset.fmt === fmt);
@@ -3214,6 +3291,20 @@
     }
     closePop();
   });
+  // Sortable column headers: segment labels on the heat map,
+  // position labels on the positional map.
+  document.querySelectorAll(".cs-hm-seg [data-sort-band]")
+    .forEach(function (h) {
+      h.addEventListener("click", function () {
+        sortTap("hm", Number(h.dataset.sortBand));
+      });
+    });
+  document.querySelectorAll(".cs-pm-head [data-sort-pos]")
+    .forEach(function (h) {
+      h.addEventListener("click", function () {
+        sortTap("pm", h.dataset.sortPos);
+      });
+    });
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape") closePop();
   });
