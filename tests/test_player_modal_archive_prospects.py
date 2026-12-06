@@ -1,12 +1,19 @@
-"""Tests for the archive-backed prospect record in the player modal.
+"""Tests for the archive sleeper_id identity + the player modal's
+prospect scope.
 
-The standard player modal's Rookie tab used to fire only for the
-{active, active-1} live classes: _prospect_data_for_player scans the
-live rankings window, and prospect_class_archive — where every
-completed class's record lives — had no sleeper_id to join on. This
-workstream adds the identity (migration 074, populated through the
-nflverse gsis crosswalk ONLY), the serve fallback, and the modal's
-tab/comparables gates for archive-backed payloads.
+Two halves. (1) The identity: prospect_class_archive — where every
+completed class's record lives — gains a sleeper_id (migration 074,
+populated through the nflverse gsis crosswalk ONLY, by the archive
+builder and the backfill script), so the graded-class surface can
+join its rows to NFL players. (2) The modal scope: Kaedon's ruling
+(2026-12-05) is that a current NFL player gets no prospect tab in
+the standard player modal — a completed class's prospect record is
+viewable only through the graded-class surface. So the modal's
+prospect lookup has NO archive hook: _prospect_data_for_player
+scans only the live classes (the {active, active-1} window is
+production's, unchanged) and a player outside them gets no
+prospect_data, exactly as before the archive work. These tests
+pin both halves.
 
 Synthetic fixtures only; no DB needed.
 """
@@ -185,94 +192,7 @@ class TestBackfillPlan:
             _archive_rows(), _draft_classes(), _CROSSWALK, write=True,
             apply_fn=lambda ups: calls.append(ups) or len(ups))
         assert wet["applied"] == 1 and len(calls) == 1
-
-
-# ── Serve: the archive payload adapter + sleeper resolution ───────
-
-def _chase_store_rows():
-    return [
-        {"player_name": "Ja'Marr Chase", "position": "WR",
-         "draft_class_year": 2021, "school": "LSU", "actual_pick": 5,
-         "prospect_score": 98.71, "production_score": 97.0,
-         "efficiency_score": 95.0, "breakout_profile_score": 96.0,
-         "competition_score": 88.0, "model_version": "3.27",
-         "key_reasons": "• Elite production volume",
-         "sleeper_id": "7564"},
-        {"player_name": "Unlinked Wideout", "position": "WR",
-         "draft_class_year": 2021, "school": "State U",
-         "actual_pick": 40, "prospect_score": 70.0,
-         "production_score": 66.0, "efficiency_score": 60.0,
-         "breakout_profile_score": 61.0, "competition_score": 55.0,
-         "model_version": "3.27", "sleeper_id": None},
-    ]
-
-
-class TestArchiveServe:
-    def test_payload_adaptation_shape(self):
-        detail = {
-            "player_id": "ARCHIVE_2021_WR_ja-marr-chase",
-            "draft_class_year": 2021, "school": "LSU",
-            "prospect_score": 98.71, "actual_pick": 5,
-            "tag": {"label": "Elite Prospect", "band": "elite"},
-            "overall_rank": 1, "position_rank": 1,
-            "production_score": 97.0, "efficiency_score": 95.0,
-            "breakout_profile_score": 96.0, "competition_score": 88.0,
-            "key_reasons": "• Elite production volume",
-            "athleticism": {"forty_yard": 4.38, "ras_score": 9.8},
-        }
-        pd = ra._archive_prospect_data(detail)
-        assert pd["player_id"] == "ARCHIVE_2021_WR_ja-marr-chase"
-        assert pd["prospect_score"] == 98.71
-        assert pd["tier_label"] == "Elite Prospect"
-        assert pd["key_reasons"] == "• Elite production volume"
-        assert pd["draft_capital_label"] == "Pick #5"
-        assert pd["forty_yard"] == 4.38
-        assert pd["archive"] is True
-        # Never stored by the archive: absent, not faked.
-        assert pd["rookie_value"] is None
-        assert pd["age_score"] is None
-        assert pd["athleticism_score"] is None
-
-    def test_sleeper_resolution_fires_for_2021_player(
-            self, monkeypatch):
-        seen = {}
-
-        def fake_detail(player_id):
-            seen["id"] = player_id
-            return {
-                "player_id": player_id, "draft_class_year": 2021,
-                "school": "LSU", "prospect_score": 98.71,
-                "actual_pick": 5,
-                "tag": {"label": "Elite Prospect", "band": "elite"},
-                "overall_rank": 1, "position_rank": 1,
-                "production_score": 97.0, "efficiency_score": 95.0,
-                "breakout_profile_score": 96.0,
-                "competition_score": 88.0,
-                "key_reasons": "• Elite production volume",
-            }
-
-        monkeypatch.setattr(ra, "_archive_store_rows",
-                            lambda year=None: _chase_store_rows())
-        monkeypatch.setattr(ra, "_archive_detail", fake_detail)
-        pd = ra.archive_prospect_payload_for_sleeper("7564")
-        assert seen["id"] == "ARCHIVE_2021_WR_ja-marr-chase"
-        assert pd["prospect_score"] == 98.71
-        assert pd["archive"] is True
-
-    def test_unlinked_archive_row_never_joins(self, monkeypatch):
-        monkeypatch.setattr(ra, "_archive_store_rows",
-                            lambda year=None: _chase_store_rows())
-        monkeypatch.setattr(ra, "_archive_detail",
-                            lambda pid: pytest.fail(
-                                "detail must not be built"))
-        # The unlinked row's owner has no sleeper id to look up, and
-        # an unknown id matches nothing.
-        assert ra.archive_prospect_payload_for_sleeper("4242") is None
-        assert ra.archive_prospect_payload_for_sleeper("") is None
-        assert ra.archive_prospect_payload_for_sleeper(None) is None
-
-
-# ── Serve: app.py wiring (live window wins, fallback, no record) ──
+# ── Serve: app.py wiring (live window, no archive hook) ───────────
 
 def _live_row():
     return {
@@ -307,33 +227,41 @@ def live_window(monkeypatch):
     ra._cache.clear()
 
 
-class TestAppProspectFallback:
-    def test_live_window_still_wins_for_2026_player(
-            self, live_window, monkeypatch):
-        monkeypatch.setattr(
-            ra, "archive_prospect_payload_for_sleeper",
-            lambda sid: pytest.fail("archive must not be consulted"))
+class TestAppProspectScope:
+    def test_live_window_still_wins_for_2026_player(self, live_window):
+        # The {active, active-1} live window is production's and is
+        # unchanged by the archive work: a linked 2026 player still
+        # resolves from the live rankings.
         pd = app._prospect_data_for_player("9999")
         assert pd is not None
         assert pd["player_id"] == "ROOKIE_2026_TEST_WIDEOUT"
         assert pd["prospect_score"] == 88.0
 
-    def test_archive_fallback_fires_when_live_window_misses(
-            self, live_window, monkeypatch):
-        sentinel = {"player_id": "ARCHIVE_2021_WR_ja-marr-chase",
-                    "prospect_score": 98.71, "archive": True}
-        monkeypatch.setattr(
-            ra, "archive_prospect_payload_for_sleeper",
-            lambda sid: sentinel if sid == "7564" else None)
-        pd = app._prospect_data_for_player("7564")
-        assert pd is sentinel
-
-    def test_no_record_player_payload_unchanged(
-            self, live_window, monkeypatch):
-        monkeypatch.setattr(
-            ra, "archive_prospect_payload_for_sleeper",
-            lambda sid: None)
+    def test_no_record_player_payload_unchanged(self, live_window):
+        # A player outside the live window — a veteran whose record
+        # sits in prospect_class_archive, or a player with no record
+        # at all — gets prospect_data None: the modal payload is
+        # exactly what it was before the archive identity work.
         assert app._prospect_data_for_player("31337") is None
+
+
+# ── The modal path has no archive hook (Kaedon, 2026-12-05) ──────
+
+class TestNoArchiveHookOnModalPath:
+    def test_rookie_api_has_no_modal_archive_resolver(self):
+        # The resolver that fed the standard modal from
+        # prospect_class_archive is removed. The archive's sleeper_id
+        # serves the graded-class surface and future by-sleeper
+        # joins — never this modal.
+        assert not hasattr(ra, "archive_prospect_payload_for_sleeper")
+        assert not hasattr(ra, "_archive_prospect_data")
+
+    def test_prospect_lookup_source_has_no_archive_reference(self):
+        import inspect
+        src = inspect.getsource(app._prospect_data_for_player)
+        assert "archive_prospect_payload_for_sleeper" not in src
+        assert "prospect_class_archive" not in src
+
 
 
 # ── Frontend gates (player_modal.js source) ───────────────────────
@@ -344,11 +272,20 @@ class TestPlayerModalJsGates:
         return (_ROOT / "static" / "player_modal.js").read_text(
             encoding="utf-8")
 
-    def test_comparables_gate_accepts_archive_payloads(self, js):
-        assert "pdObj.archive === true" in js
+    def test_comparables_gate_is_rookie_only(self, js):
+        # No archive carve-out: comparables load only for a true
+        # rookie, exactly as production had it before the archive
+        # work (Kaedon, 2026-12-05).
+        assert "pdObj.archive === true" not in js
+        assert "data.is_rookie === true && pdObj && pdObj.player_id" in js
         assert ("/api/prospects/comparables/"
                 "${encodeURIComponent(pdObj.player_id)}") in js
 
-    def test_tab_visibility_accepts_archive_prospect_data(self, js):
-        assert "_showProspectTab" in js
-        assert "_dfdShow" in js
+    def test_tab_visibility_is_rookie_only(self, js):
+        # A scored prospect_data payload alone must never reveal the
+        # Rookie tab for a veteran: visibility is is_rookie alone,
+        # in both the initial render and the deferred patch.
+        assert "_showProspectTab" not in js
+        assert "_hasProspect" not in js
+        assert "_dfdShow" not in js
+        assert "_dfdProspect" not in js
