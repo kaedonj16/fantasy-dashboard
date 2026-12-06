@@ -212,6 +212,37 @@ def _locked_or_404(exc: Exception):
     return jsonify({"error": "Not found"}), 404
 
 
+@film_room_bp.route("/api/film-room/pilot")
+@sa.scouting_required
+def api_film_pilot():
+    try:
+        pilot = fr.list_pilot(sa.current_user(), _all_graders())
+    except Exception:
+        logger.exception("[film-room] pilot payload failed")
+        pilot = {**fr.get_pilot_state(), "player_count": 0,
+                 "resolved_count": 0, "players": []}
+    pilot["can_manage"] = sa.is_owner()
+    return jsonify({"pilot": pilot})
+
+
+@film_room_bp.route("/api/film-room/pilot/complete", methods=["POST"])
+@sa.scouting_required
+def api_film_pilot_complete():
+    if not sa.is_owner():
+        return jsonify({"error": "Owner only"}), 403
+    state = fr.set_pilot_complete(sa.current_user(), True)
+    return jsonify({"pilot": {**state, "can_manage": True}})
+
+
+@film_room_bp.route("/api/film-room/pilot/reopen", methods=["POST"])
+@sa.scouting_required
+def api_film_pilot_reopen():
+    if not sa.is_owner():
+        return jsonify({"error": "Owner only"}), 403
+    state = fr.set_pilot_complete(sa.current_user(), False)
+    return jsonify({"pilot": {**state, "can_manage": True}})
+
+
 @film_room_bp.route("/api/film-room/players")
 @sa.scouting_required
 def api_film_players():
@@ -245,6 +276,8 @@ def api_film_create_charting():
         charting = fr.get_or_create_charting(
             prospect, str(data.get("charted_position") or ""),
             sa.current_user())
+    except fr.PilotGateError as e:
+        return jsonify({"error": str(e)}), 403
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     # Re-read so the create response carries the same cross-grader
@@ -274,6 +307,8 @@ def api_film_create_game(charting_id):
                               str(data.get("opponent") or ""),
                               data.get("game_date") or None,
                               str(data.get("film_source") or ""))
+    except fr.PilotGateError as e:
+        return jsonify({"error": str(e)}), 403
     except fr.NotOwnerError:
         return jsonify({"error": "Charting not found"}), 404
     except ValueError as e:
