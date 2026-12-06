@@ -44084,6 +44084,35 @@ button:disabled {
     opacity: 1;
 }
 
+/* Penalty line under the play description: the field board's penalty
+   treatment carried into the feed -- gold flag + gold foul label
+   (.rz-fb-pen / .rz-fb-penflag on the board), meta-line sizing. */
+.rz-event-penalty {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin-top: 3px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--gold);
+}
+
+.rz-event-penflag {
+    flex: 0 0 auto;
+    display: block;
+    width: 11px;
+    height: 14px;
+}
+
+.rz-event-penflag-pole {
+    fill: none;
+    stroke: var(--text-subtle);
+}
+
+.rz-event-penflag-cloth {
+    fill: var(--gold);
+}
+
 .rz-event-sub {
     font-size: var(--text-xs);
     color: var(--rz-muted);

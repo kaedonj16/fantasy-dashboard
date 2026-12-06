@@ -287,6 +287,100 @@ def _is_no_play(play_text: str) -> bool:
     return "no play" in text_lower or "nullified" in text_lower
 
 
+# NOTE: this module is a concatenation of sections and ``re`` is only
+# imported further down, so the penalty patterns compile lazily inside
+# _penalties_from_text (the re module caches them) instead of at module
+# level here.
+_PENALTY_MARKER_PATTERN = r"\bpenalty\s+on\s+"
+# Clause head: team abbreviation, then an optional player abbreviation
+# ("D.James", "Ca.Jones" -- an initial token carrying a dot; a foul name
+# never does, which is how Sleeper's "PENALTY on NE-Offensive Holding"
+# keeps its foul behind the hyphen instead).
+_PENALTY_HEAD_PATTERN = (
+    r"^(?P<team>[A-Z]{2,3})"
+    r"(?:-(?P<who>[A-Z][a-z]?\.[A-Za-z][A-Za-z.'-]*))?"
+    r"\s*,?\s*(?P<rest>.*)$"
+)
+
+
+def _penalties_from_text(parse_text: str) -> list[dict]:
+    """Penalty clauses in a booth line, read into display entries.
+
+    The providers append fouls to the play text itself (verified on
+    captured ESPN summary payloads, e.g. event 401873087, and on live
+    booth lines quoted in the ScoreZone regression tests):
+
+    - "PENALTY on LAC-D.James, Defensive Holding, 5 yards, enforced at
+      LAC 29 - No Play."
+    - "PENALTY on CIN, Illegal Formation, 5 yards, enforced at CIN 23 -
+      No Play." (team only, no player)
+    - "... TOUCHDOWN. PENALTY on HOU-N.Collins, Illegal Formation,
+      5 yards, declined."
+    - Sleeper's feed: "PENALTY on NE-Offensive Holding. No Play."
+
+    Each entry is {"team", "foul", "yards", "state"}. ``state`` is only
+    what the text itself states: "accepted" when the foul was enforced,
+    "declined" / "offsetting" when it says so, "" when it says neither --
+    never guessed. A clause with no foul name ("PENALTY on NE.") carries
+    nothing displayable and is skipped. When a reviewed play restates
+    the clause with the corrected ruling, the later clause for the same
+    team + foul supersedes the earlier one. The stored ``play_text``
+    stays verbatim; this only reads the clause.
+    """
+    text = parse_text or ""
+    if "penalt" not in text.lower():
+        return []
+    marker_re = re.compile(_PENALTY_MARKER_PATTERN, re.IGNORECASE)
+    head_re = re.compile(_PENALTY_HEAD_PATTERN, re.DOTALL)
+    entries: list[dict] = []
+    for m in marker_re.finditer(text):
+        head = head_re.match(text[m.end():].strip())
+        if not head:
+            continue
+        team = head.group("team").upper()
+        rest = head.group("rest") or ""
+        # The clause runs to the end of its sentence (the player
+        # abbreviation's own dot is already consumed by the head match).
+        dot = rest.find(".")
+        if dot >= 0:
+            rest = rest[:dot]
+        rest = rest.strip()
+        if rest.startswith("-"):
+            rest = rest[1:].strip()  # Sleeper: foul behind the team hyphen
+        if not rest:
+            continue
+        foul = rest.split(",", 1)[0].strip()
+        if not foul or foul.lower() == "no play":
+            continue
+        low = rest.lower()
+        ym = re.search(r"\b(\d+)\s*yards?\b", rest)
+        if "declined" in low:
+            state = "declined"
+        elif "offsetting" in low:
+            state = "offsetting"
+        elif "enforced" in low:
+            state = "accepted"
+        else:
+            state = ""
+        entry = {
+            "team": team,
+            "foul": foul,
+            "yards": int(ym.group(1)) if ym else None,
+            "state": state,
+        }
+        entries = [
+            e for e in entries
+            if not (e["team"] == team and e["foul"].lower() == foul.lower())
+        ]
+        entries.append(entry)
+    # Offsetting fouls arrive as a pair; the text states it once for both.
+    if entries and "offsetting" in text.lower():
+        for e in entries:
+            if not e["state"]:
+                e["state"] = "offsetting"
+    return entries
+
+
 def _extract_target_from_text(play_text: str) -> str:
     """Extract target player name from pass play text.
     
@@ -675,6 +769,11 @@ def extract_pbp_plays(
         if _sh is not None and _sa is not None:
             base["score_home"] = _sh
             base["score_away"] = _sa
+        # Penalty clauses, read off the booth text into a clean field so
+        # play cards can show the foul without scraping the text client-side.
+        _pens = _penalties_from_text(_strip_admin_notes(text))
+        if _pens:
+            base["penalty"] = _pens
 
         emitted = 0
         pstats = play.get("playerStats") or play.get("player_stats") or {}
@@ -2162,6 +2261,9 @@ def extract_sleeper_pbp_plays(
             "source": "sleeper",
         }
         parse_text = _strip_admin_notes(text)
+        _pens = _penalties_from_text(parse_text)
+        if _pens:
+            base["penalty"] = _pens
         stat_by_pid = _stat_lines_by_pid(
             parse_text, abbrev_idx, team=_s(play.get("team"))
         )
@@ -2906,6 +3008,12 @@ def extract_espn_pbp_plays(
             }
             if drive_id:
                 base["drive_id"] = drive_id
+            # Penalty clauses from the corrected booth text (see
+            # _penalties_from_text); additive, omitted when the play had
+            # no foul, so cards render the line only when it is real.
+            _pens = _penalties_from_text(parse_text)
+            if _pens:
+                base["penalty"] = _pens
             # Per-play score stamp: ESPN's play objects carry the game score
             # AFTER the play (homeScore / awayScore). Carry it through
             # additively so play cards can show the score as of the play
