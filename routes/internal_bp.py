@@ -1002,6 +1002,12 @@ def admin_login_submit():
     provided = request.form.get("password") or ""
     if verify_admin_password(provided):
         mark_admin_session()
+        # One password for the owner, everywhere in the portal: the
+        # admin sign-in also establishes his Prospect Scouting
+        # identity (dashboard_services.scouting_auth).
+        from dashboard_services import scouting_auth as _sa_login
+        _sa_login.mark_scouting_session(_sa_login.owner_username(),
+                                        _sa_login.ROLE_OWNER)
         return redirect("/admin/analytics")
     # Generic message on purpose: do not distinguish a missing password
     # from a wrong one, or an unconfigured ADMIN_PASSWORD.

@@ -53,6 +53,11 @@ def mark_admin_session() -> None:
     session[ADMIN_SESSION_KEY] = True
 
 
+def clear_admin_session() -> None:
+    """Drop the admin mark from the current browser session."""
+    session.pop(ADMIN_SESSION_KEY, None)
+
+
 def verify_admin_password(provided: str) -> bool:
     """Check a submitted password against ADMIN_PASSWORD (constant time).
 

@@ -1,12 +1,19 @@
-"""Print a FILM_ROOM_USERS entry for the Film Room scouting login.
+"""Print a FILM_ROOM_USERS entry for the Film Room's second grader.
 
 Usage:
-    python scripts/film_room_user.py <username> <owner|grader>
+    python scripts/film_room_user.py <username> grader
 
 Prompts for the password (twice, hidden) and prints one entry for the
 FILM_ROOM_USERS environment variable. Append it to the existing value
-(entries are separated by ';'). Adding the second Film Room user is
-this config change only — no code edit, no redeploy of logic.
+(entries are separated by ';'). This config route still works, but the
+owner can also add the second grader directly in the portal (the
+Graders card on the Prospect Scouting hub), which persists the grader
+in the film_graders table instead — no env edit, no redeploy.
+
+The owner (Kaedon) needs no entry and gets none here: he signs into
+the scouting portal with the site admin password (ADMIN_PASSWORD),
+the same password as /admin/analytics. A grader entry works ONLY for
+scouting — it never opens the Analytics avenue.
 """
 from __future__ import annotations
 
@@ -21,6 +28,10 @@ def main(argv: list[str]) -> int:
         print(__doc__)
         return 2
     username, role = argv[1], argv[2]
+    if role == "owner":
+        print("The owner signs in with the site admin password "
+              "(ADMIN_PASSWORD); no FILM_ROOM_USERS entry is needed.")
+        return 2
     if ":" in username or ";" in username:
         print("username may not contain ':' or ';'")
         return 2
