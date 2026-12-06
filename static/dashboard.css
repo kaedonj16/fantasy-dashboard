@@ -44148,6 +44148,14 @@ button:disabled {
     white-space: nowrap;
 }
 
+/* Lead-change divider text carries an owner name + score, longer than a
+   punt / kickoff spot line: let it wrap centered instead of overflowing
+   narrow phones. */
+.rz-transition-lead .rz-transition-text {
+    white-space: normal;
+    text-align: center;
+}
+
 /* Special-teams card chip: sky pill in the card's main line, matching the
    mock's SPECIAL TEAMS marker in the site grammar. */
 .rz-event-stchip {
