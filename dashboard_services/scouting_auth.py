@@ -11,15 +11,21 @@ matches decides the role:
   scouting identity, and he lands on the portal hub, which presents
   the two avenues (Analytics + Prospect Scouting).
 
-* The SECOND password — set by the owner alone, from inside the
-  portal (the Second password card on the Prospect Scouting hub). It
+* The SECOND password: set by the owner alone, from inside the
+  portal (the Passwords card on the Prospect Scouting hub). It
   works ONLY for scouting: a sign-in with it goes straight to
   Prospect Scouting, its session never carries the admin mark, and
   the Analytics avenue does not exist for it (the routes deny it,
-  fail closed). It persists as a Werkzeug hash in the ``film_graders``
-  table (migrations 077/078) under the one fixed grader identity,
-  because the app cannot rewrite its own environment on Render.
-  Plaintext is never stored, logged, or returned.
+  fail closed). It persists in the ``film_graders`` table
+  (migrations 077/078) under the one fixed grader identity, because
+  the app cannot rewrite its own environment on Render: a Werkzeug
+  hash for verification, plus a Fernet-encrypted copy (migration
+  079) so the owner can view it again from the portal. The
+  encrypted copy is keyed from the server credential secret (the
+  derivation dashboard_services.accounts uses for stored provider
+  credentials) and is decrypted only inside the owner-only reveal
+  endpoint. Password values are never logged, and never returned
+  anywhere else.
 
 Chart authorship, per-grader privacy, and the Compare unlock key off
 two fixed internal identities — the owner and the grader — never off
@@ -32,6 +38,8 @@ ADMIN_PASSWORD path is unaffected.
 """
 from __future__ import annotations
 
+import base64
+import hashlib
 import logging
 import os
 import time
@@ -72,7 +80,52 @@ def grader_username() -> str:
     return GRADER_USERNAME
 
 
-# ── The second password (film_graders table, migrations 077/078) ─────────────
+# ── The second password (film_graders table, migrations 077-079) ────────────
+
+def _fernet():
+    """The Fernet cipher for the second password's encrypted copy.
+
+    Same pattern as the stored provider credentials in
+    dashboard_services.accounts: the key is SHA-256 of the server
+    credential secret (PROVIDER_CREDENTIAL_ENCRYPTION_KEY when set,
+    else FLASK_SECRET_KEY), urlsafe-base64 encoded. None when no
+    secret is configured, in which case no encrypted copy can be
+    written or read and the reveal reports the password unavailable.
+    """
+    secret = (os.environ.get("PROVIDER_CREDENTIAL_ENCRYPTION_KEY")
+              or os.environ.get("FLASK_SECRET_KEY") or "")
+    if not secret:
+        return None
+    try:
+        from cryptography.fernet import Fernet
+    except Exception:
+        return None
+    key = base64.urlsafe_b64encode(
+        hashlib.sha256(secret.encode("utf-8")).digest())
+    return Fernet(key)
+
+
+def _encrypt_password(password: str) -> str | None:
+    fernet = _fernet()
+    if fernet is None:
+        return None
+    try:
+        return fernet.encrypt(password.encode("utf-8")).decode("ascii")
+    except Exception:
+        return None
+
+
+def _decrypt_password(encrypted: str | None) -> str | None:
+    if not encrypted:
+        return None
+    fernet = _fernet()
+    if fernet is None:
+        return None
+    try:
+        return fernet.decrypt(
+            encrypted.encode("ascii")).decode("utf-8")
+    except Exception:
+        return None
 
 #: Monotonic deadline until which a failed film_graders lookup is not
 #: retried, so a DB outage never stalls sign-ins; while it lasts, the
@@ -95,7 +148,7 @@ def _second_password_record() -> dict | None:
     """The film_graders row for the fixed grader identity, or None.
 
     None when no second password is set, no database is configured,
-    the table does not exist yet, or the lookup fails — every one of
+    the table does not exist yet, or the lookup fails; every one of
     those means the second password does not authenticate.
     """
     global _db_fail_until
@@ -107,7 +160,8 @@ def _second_password_record() -> dict | None:
         with get_conn() as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    "SELECT password_hash, disabled FROM film_graders "
+                    "SELECT password_hash, password_enc, disabled "
+                    "FROM film_graders "
                     "WHERE username = %s", (GRADER_USERNAME,))
                 row = cur.fetchone()
     except Exception:
@@ -119,6 +173,7 @@ def _second_password_record() -> dict | None:
         return None
     d = dict(row)
     return {"hash": d.get("password_hash"),
+            "enc": d.get("password_enc"),
             "disabled": bool(d.get("disabled"))}
 
 
@@ -131,24 +186,29 @@ def second_password_set() -> bool:
 def set_second_password(password: str) -> None:
     """Set or change the second password (owner-only at the route).
 
-    Stores only the Werkzeug hash. Raises ValueError on an unusable
-    password — including the admin password itself, which always
-    resolves as the owner and so can never be the second password.
+    Stores the Werkzeug hash for verification plus the Fernet-
+    encrypted copy the owner's reveal reads (migration 079). Raises
+    ValueError on an unusable password, including the admin password
+    itself, which always resolves as the owner and so can never be
+    the second password.
     """
     if not password:
         raise ValueError("password may not be empty")
     if verify_admin_password(password):
         raise ValueError("that is the admin password")
     pw_hash = generate_password_hash(password)
+    pw_enc = _encrypt_password(password)
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                "INSERT INTO film_graders (username, password_hash, disabled) "
-                "VALUES (%s, %s, FALSE) "
+                "INSERT INTO film_graders "
+                "(username, password_hash, password_enc, disabled) "
+                "VALUES (%s, %s, %s, FALSE) "
                 "ON CONFLICT (username) DO UPDATE "
                 "SET password_hash = EXCLUDED.password_hash, "
+                "password_enc = EXCLUDED.password_enc, "
                 "disabled = FALSE, updated_at = now()",
-                (GRADER_USERNAME, pw_hash))
+                (GRADER_USERNAME, pw_hash, pw_enc))
     _invalidate_password_cache()
 
 
@@ -167,6 +227,27 @@ def remove_second_password() -> bool:
                 (GRADER_USERNAME,))
     _invalidate_password_cache()
     return True
+
+
+def reveal_passwords() -> dict:
+    """Both passwords for the owner's reveal control (owner-only at
+    the route; the values are never logged).
+
+    The admin password is read from the environment server-side and
+    stays env-managed: view only. The second password comes from its
+    encrypted copy; ``password`` is None (and ``reveal_unavailable``
+    True) when no encrypted copy exists, e.g. it was set before
+    migration 079 or no server secret is configured.
+    """
+    admin_pw = _configured_password() or None
+    record = _second_password_record()
+    second: dict = {"set": False, "password": None,
+                    "reveal_unavailable": False}
+    if record and record["hash"] and not record["disabled"]:
+        second["set"] = True
+        second["password"] = _decrypt_password(record.get("enc"))
+        second["reveal_unavailable"] = second["password"] is None
+    return {"admin": {"password": admin_pw}, "second": second}
 
 
 # ── Verification and session state ───────────────────────────────────────────

@@ -3,7 +3,7 @@
 Three views in one page, matching the approved mock: the scouted-
 players hub (sortable), the per-player charting view (games strip,
 selectable fields, trait rubric popovers, live grades, Compare), and
-the full Rubric sheet. Bare titles and functional labels only — the
+the full Rubric sheet. Bare titles and functional labels only: the
 rubric popovers, the grades panel status line, and the Result
 recorded-only note are the only prose. All data flows through
 /api/film-room/*, which is scouting-gated and grader-scoped
@@ -24,69 +24,150 @@ from dashboard_services.film_room import (
 from dashboard_services.film_rubric import RUBRIC
 
 _CSS = """
-.fr-wrap{width:100%;min-width:0;max-width:1180px;margin:0 auto;padding:16px 16px 48px;box-sizing:border-box}
-.fr-head h1{margin:0 0 12px;font-size:24px;color:#122d4b}
-.fr-card{background:var(--card,#fff);border:1px solid var(--border,#e2e8f0);border-radius:var(--radius,12px);padding:16px;margin-bottom:16px}
-.fr-card h2{margin:0 0 10px;font-size:16px;color:#122d4b}
+.fr-wrap{width:100%;min-width:0;max-width:1280px;margin:0 auto;padding:24px 20px 64px;box-sizing:border-box}
+.fr-head h1{margin:0 0 16px;font-size:22px;font-weight:800;letter-spacing:0;text-align:left;color:#122d4b}
+.fr-head h1::after{display:none}
+.fr-card{background:var(--card,#fff);border:1px solid var(--border,#e8eef4);border-radius:var(--radius,12px);box-shadow:0 1px 2px rgba(18,45,75,.05),0 1px 3px rgba(18,45,75,.06);margin-bottom:16px}
+.fr-card-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px;border-bottom:1px solid var(--border,#e8eef4)}
+.fr-card-head h2{margin:0;font-size:16px;font-weight:800;color:#122d4b}
+.fr-card-pad{padding:16px 20px}
+.fr-head-actions{display:inline-flex;gap:8px;align-items:center;flex-wrap:wrap}
 .fr-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.fr-input{font:inherit;font-size:14px;padding:8px 10px;border:1px solid var(--border,#cbd5e1);border-radius:var(--radius-sm,8px);background:var(--card,#fff);color:inherit;min-width:0}
-.fr-btn{font:inherit;font-size:13px;font-weight:700;color:#fff;background:#122d4b;border:0;border-radius:var(--radius-sm,8px);padding:9px 14px;cursor:pointer}
-.fr-btn.secondary{background:transparent;color:#122d4b;border:1px solid var(--border,#cbd5e1)}
-.fr-btn.small{padding:5px 9px;font-size:12px}
+.fr-input{font:inherit;font-size:14px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;background:var(--card,#fff);color:inherit;min-width:0;min-height:40px;box-sizing:border-box}
+.fr-input[readonly]{background:#f4f6f8}
+.fr-btn{font:inherit;font-size:13px;font-weight:700;color:#fff;background:#122d4b;border:1px solid #122d4b;border-radius:8px;padding:9px 14px;cursor:pointer}
+.fr-btn:hover{background:#0f2747}
+.fr-btn.secondary{background:var(--card,#fff);color:#122d4b;border:1px solid var(--border,#e8eef4)}
+.fr-btn.secondary:hover{background:#f8fafc;border-color:#cbd5e1}
+.fr-btn.small{padding:7px 11px;font-size:12px}
+.fr-btn.on-dark{background:transparent;color:#fff;border:1px solid rgba(255,255,255,.45)}
+.fr-btn.on-dark:hover{background:rgba(255,255,255,.12)}
 .fr-btn:disabled{opacity:.45;cursor:default}
+.fr-btn-ghost{font:inherit;font-size:13px;font-weight:700;color:#122d4b;background:var(--card,#fff);border:1px solid var(--border,#e8eef4);border-radius:8px;padding:7px 12px;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center}
+.fr-btn-ghost:hover{border-color:#cbd5e1;background:#f8fafc}
 .fr-search-results{margin-top:8px;display:grid;gap:6px}
-.fr-search-item{text-align:left;font:inherit;font-size:14px;padding:9px 11px;border:1px solid var(--border,#e2e8f0);border-radius:var(--radius-sm,8px);background:transparent;cursor:pointer;color:inherit}
+.fr-search-item{text-align:left;font:inherit;font-size:14px;padding:10px 12px;border:1px solid var(--border,#e8eef4);border-radius:8px;background:transparent;cursor:pointer;color:inherit}
 .fr-search-item:hover{border-color:#38bdf8}
-.fr-table{width:100%;border-collapse:collapse;font-size:13px}
-.fr-table th,.fr-table td{border-bottom:1px solid var(--border,#e2e8f0);padding:7px 6px;text-align:left;vertical-align:top}
-.fr-sort-th{font:inherit;font-size:13px;font-weight:700;color:inherit;background:none;border:0;padding:0;cursor:pointer;white-space:nowrap}
-.fr-sort-th .fr-caret{color:#0284c7;font-size:11px}
-.fr-pos-switch{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}
-.fr-pos-btn{font:inherit;font-size:13px;font-weight:700;padding:7px 12px;border-radius:var(--radius-sm,8px);border:1px solid var(--border,#cbd5e1);background:transparent;cursor:pointer;color:inherit}
-.fr-pos-btn.active{background:#122d4b;color:#fff;border-color:#122d4b}
-.fr-grade{font-size:28px;font-weight:800;color:#122d4b}
-.fr-band{font-size:13px;font-weight:700;color:#0284c7}
-.fr-saved{font-size:12px;color:var(--text-muted,#64748b);min-height:16px}
-.fr-games{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 12px}
-.fr-game-chip{font:inherit;font-size:13px;padding:8px 11px;border:1px solid var(--border,#cbd5e1);border-radius:var(--radius-sm,8px);background:transparent;cursor:pointer;color:inherit;text-align:left}
+.fr-table{width:100%;border-collapse:separate;border-spacing:0;font-size:14px;font-variant-numeric:tabular-nums}
+.fr-table th,.fr-table td{padding:10px 12px;text-align:left;vertical-align:middle;border-bottom:1px solid #eef2f6}
+.fr-table thead th{background:#f8fafc;border-bottom:1px solid var(--border,#e8eef4);color:var(--text-muted,#6b7280);font-size:12px;font-weight:700;text-transform:none;letter-spacing:0;white-space:nowrap}
+.fr-table tbody tr:last-child td{border-bottom:0}
+.fr-hub-table{min-width:920px}
+.fr-hub-table th,.fr-hub-table td{padding:12px 16px}
+.fr-hub-table tbody tr{cursor:pointer}
+.fr-hub-table tbody tr:hover td{background:#f8fafc}
+.fr-hub-name{font-weight:800;color:#122d4b}
+.fr-sort-th{font:inherit;font-weight:700;color:inherit;background:none;border:0;padding:0;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:5px}
+.fr-sort-th .fr-caret{color:#122d4b;font-size:9px;min-width:9px}
+.fr-crumb-row{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px}
+.fr-back{font:inherit;font-size:13px;font-weight:700;color:var(--text-muted,#6b7280);background:none;border:0;padding:0;cursor:pointer}
+.fr-back:hover{color:#122d4b}
+.fr-player-card{padding:20px}
+.fr-player-name{margin:0;font-size:28px;font-weight:800;color:#122d4b}
+.fr-player-meta{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0 0;color:var(--text-muted,#6b7280);font-size:14px}
+.fr-pos-switch{display:inline-flex;gap:2px;flex-wrap:wrap;margin:14px 0 0;background:#f4f6f8;border:1px solid #eef2f6;border-radius:8px;padding:2px}
+.fr-pos-btn{font:inherit;font-size:13px;font-weight:700;padding:7px 14px;border-radius:6px;border:0;background:transparent;cursor:pointer;color:var(--text-subtle,#64748b)}
+.fr-pos-btn.active{background:#122d4b;color:#fff;box-shadow:0 1px 2px rgba(18,45,75,.05),0 1px 3px rgba(18,45,75,.06)}
+.fr-saved{font-size:12px;color:var(--text-muted,#64748b);min-height:16px;margin-top:8px}
+.fr-chart-grid{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:16px;align-items:start}
+.fr-grades-panel{position:sticky;top:16px}
+.fr-film-grade{margin-bottom:6px}
+.fr-film-grade-label{font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--text-subtle,#64748b);margin-bottom:2px}
+.fr-film-grade-value{font-size:32px;font-weight:800;color:#122d4b;line-height:1.1}
+.fr-film-grade-sub{font-size:13px;color:var(--text-muted,#6b7280);margin-top:2px}
+.fr-film-grade-sub strong{color:#122d4b}
+.fr-trait-row{padding:10px 0;border-bottom:1px solid #eef2f6}
+.fr-trait-row:last-child{border-bottom:0;padding-bottom:2px}
+.fr-trait-top{display:flex;align-items:baseline;gap:10px}
+.fr-trait-name{flex:1;font-weight:700;font-size:14px;color:#122d4b}
+.fr-trait-grade{font-weight:800;font-size:16px;color:#122d4b;font-variant-numeric:tabular-nums}
+.fr-trait-grade.none{font-size:12px;font-weight:700;color:var(--text-muted,#6b7280)}
+.fr-trait-meta{font-size:12px;color:var(--text-muted,#6b7280);margin-top:1px}
+.fr-meter{height:6px;background:#e9eef5;border-radius:var(--radius,12px);margin-top:6px;overflow:hidden}
+.fr-meter span{display:block;height:100%;background:#38bdf8;border-radius:var(--radius,12px)}
+.fr-meter span.qual{background:#122d4b}
+.fr-games{display:flex;gap:8px;flex-wrap:wrap}
+.fr-game-chip{font:inherit;display:flex;flex-direction:column;gap:2px;align-items:flex-start;background:var(--card,#fff);border:1px solid var(--border,#e8eef4);border-radius:var(--radius,12px);box-shadow:0 1px 2px rgba(18,45,75,.05),0 1px 3px rgba(18,45,75,.06);padding:10px 12px;cursor:pointer;color:#122d4b;text-align:left}
+.fr-game-chip .fr-chip-opp{font-size:14px;font-weight:800}
+.fr-game-chip .fr-chip-meta{font-size:12px;color:var(--text-muted,#6b7280)}
 .fr-game-chip.active{background:#122d4b;color:#fff;border-color:#122d4b}
-.fr-game-chip .fr-chip-meta{display:block;font-size:11px;opacity:.75}
-.fr-complete-tag{font-size:11px;font-weight:800;color:#0284c7}
-.fr-game-chip.active .fr-complete-tag{color:#7dd3fc}
+.fr-game-chip.active .fr-chip-meta{color:#cbd5e1}
+.fr-complete-tag{display:inline-flex;align-items:center;border:1px solid currentColor;border-radius:8px;padding:2px 7px;font-size:11px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:#0284c7}
+.fr-complete-tag:empty{display:none}
+.fr-game-chip .fr-complete-tag{margin-top:2px}
+.fr-add-game{display:grid;grid-template-columns:1.4fr .8fr 1fr auto;gap:10px;align-items:end;margin-top:14px}
+.fr-field label{display:block;font-size:12px;font-weight:700;color:var(--text-muted,#6b7280);margin:0 0 5px}
+.fr-field .fr-input{width:100%;min-height:44px}
+.fr-game-bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:#0f2747;color:#fff;border-radius:var(--radius,12px);padding:10px 14px;margin-bottom:12px}
+.fr-game-bar .fr-gb-opp{font-weight:800;font-size:16px}
+.fr-game-bar .fr-gb-meta{color:#cbd5e1;font-size:13px}
+.fr-game-bar .fr-gb-actions{margin-left:auto;display:flex;gap:8px}
 .fr-play-wrap{overflow-x:auto}
-.fr-play-table{min-width:1080px}
-.fr-play-table input,.fr-play-table select{width:100%;box-sizing:border-box;font:inherit;font-size:13px;padding:6px;border:1px solid transparent;border-radius:var(--radius-sm,8px);background:transparent;color:inherit}
-.fr-play-table input:focus,.fr-play-table select:focus{border-color:#38bdf8;background:var(--card,#fff);outline:none}
-.fr-play-table select{cursor:pointer}
-.fr-play-table tr.fr-locked{opacity:.55}
-.fr-marks{display:flex;gap:3px}
-.fr-mark{font:inherit;font-size:12px;font-weight:700;width:28px;height:28px;border-radius:var(--radius-sm,8px);border:1px solid var(--border,#cbd5e1);background:transparent;cursor:pointer;color:inherit;padding:0}
-.fr-mark.active{background:#122d4b;color:#fff;border-color:#122d4b}
+.fr-play-table{min-width:1180px}
+.fr-play-table th,.fr-play-table td{padding:8px}
+.fr-play-table thead th:first-child,.fr-play-table tbody td:first-child{position:sticky;left:0;z-index:1;background:var(--card,#fff)}
+.fr-play-table thead th:first-child{background:#f8fafc;z-index:2}
+.fr-play-table tbody td:first-child{text-align:center;font-weight:800;color:var(--text-muted,#6b7280)}
+.fr-play-table tbody tr:hover td{background:#f8fafc}
+.fr-play-table tbody tr:hover td:first-child{background:#f8fafc}
+.fr-play-table tr.fr-locked td{background:#f4f6f8;color:var(--text-muted,#6b7280)}
+.fr-play-table tr.fr-locked td:first-child{background:#f4f6f8}
+.fr-play-table tr.fr-locked select,.fr-play-table tr.fr-locked input,.fr-play-table tr.fr-locked .fr-marks{opacity:.55}
+.fr-play-table select{font:inherit;font-size:13px;color:inherit;min-height:38px;padding:6px 24px 6px 9px;border:1px solid #cbd5e1;border-radius:6px;background-color:var(--card,#fff);background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'><path d='M1 1l4 4 4-4' fill='none' stroke='%2364748b' stroke-width='1.8' stroke-linecap='round'/></svg>");background-repeat:no-repeat;background-position:right 8px center;appearance:none;-webkit-appearance:none;cursor:pointer;box-sizing:border-box}
+.fr-play-table select[data-field="down"]{width:72px}
+.fr-play-table select[data-field="distance"]{width:76px}
+.fr-play-table select[data-field="situation"]{width:148px}
+.fr-play-table select[data-field="play_result"]{width:198px}
+.fr-play-table input{font:inherit;font-size:13px;color:inherit;width:100%;min-width:120px;min-height:38px;padding:6px 9px;border:1px solid transparent;border-radius:6px;background:transparent;box-sizing:border-box}
+.fr-play-table input:hover{border-color:var(--border,#e8eef4)}
+.fr-play-table input:focus,.fr-play-table select:focus{border-color:#38bdf8;background-color:var(--card,#fff);outline:none}
+.fr-marks{display:inline-flex;gap:2px;padding:2px;background:#f4f6f8;border:1px solid #eef2f6;border-radius:8px}
+.fr-mark{font:inherit;font-size:13px;font-weight:700;width:32px;height:36px;border:0;border-radius:6px;background:transparent;cursor:pointer;color:var(--text-subtle,#64748b);padding:0}
+.fr-mark:hover{background:#e9eef5;color:#122d4b}
+.fr-mark.active[data-v="2"]{background:#122d4b;color:#fff}
+.fr-mark.active[data-v="1"]{background:#38bdf8;color:#082f49}
+.fr-mark.active[data-v="0"]{background:var(--card,#fff);color:#122d4b;box-shadow:inset 0 0 0 1px #cbd5e1}
+.fr-mark.active[data-v="-1"]{background:#e9eef5;color:#122d4b}
+.fr-mark.active[data-v="-2"]{background:#64748b;color:#fff}
 .fr-mark:disabled{cursor:default}
 .fr-marks:focus{outline:2px solid #38bdf8;outline-offset:2px}
-.fr-del{font:inherit;font-size:12px;border:0;background:transparent;color:#b91c1c;cursor:pointer}
-.fr-muted{color:var(--text-muted,#64748b);font-size:13px}
-.fr-note{color:var(--text-muted,#64748b);font-size:12px;margin-top:8px}
-.fr-complete-bar{position:sticky;bottom:12px;display:flex;justify-content:flex-end;align-items:center;gap:10px;margin-top:4px}
-.fr-back{font:inherit;font-size:13px;font-weight:700;color:#122d4b;background:none;border:0;padding:0;cursor:pointer;margin-bottom:10px}
-.fr-rubric-sec{margin-bottom:22px}
-.fr-rubric-sec h3{font-size:15px;color:#122d4b;margin:0 0 6px}
-.fr-rubric-sec h4{font-size:14px;color:#122d4b;margin:14px 0 4px}
-.fr-rubric-sec p{font-size:13px;line-height:1.55;margin:4px 0}
-.fr-rubric-sec .fr-anchors{color:var(--text-muted,#64748b);font-size:12.5px}
-.fr-th-btn{font:inherit;font-size:13px;font-weight:700;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-decoration:underline dotted var(--text-muted,#94a3b8) 1px;text-underline-offset:3px;white-space:normal;text-align:left}
-.fr-th-btn:hover{color:#0284c7}
-.fr-th-info{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;margin-left:4px;border:1px solid var(--border,#cbd5e1);border-radius:var(--radius-sm,8px);font-size:10px;font-weight:800;color:var(--text-muted,#64748b);vertical-align:1px}
-.fr-pop{position:absolute;z-index:1200;width:330px;max-width:calc(100vw - 16px);background:var(--card,#fff);border:1px solid var(--border,#e2e8f0);border-radius:var(--radius,12px);box-shadow:0 10px 28px rgba(18,45,75,.16);padding:12px 14px 10px;box-sizing:border-box}
+.fr-del{font:inherit;font-size:12px;font-weight:700;border:0;background:transparent;color:#b91c1c;cursor:pointer}
+.fr-muted{color:var(--text-muted,#6b7280);font-size:13px}
+.fr-note{color:var(--text-muted,#6b7280);font-size:12px;margin-top:8px}
+.fr-games-card .fr-complete-bar{margin:0 20px 16px}
+.fr-complete-bar{position:sticky;bottom:16px;display:flex;justify-content:flex-end;align-items:center;gap:12px;background:var(--card,#fff);border:1px solid var(--border,#e8eef4);border-radius:var(--radius,12px);box-shadow:0 12px 32px rgba(18,45,75,.14),0 2px 8px rgba(18,45,75,.08);padding:10px 12px;z-index:5}
+.fr-compare-table th,.fr-compare-table td{padding:8px 12px}
+.fr-compare-table tr.fr-cmp-total td{font-weight:800;border-top:1px solid var(--border,#e8eef4)}
+.fr-pw-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 0;border-bottom:1px solid #eef2f6}
+.fr-pw-label{font-weight:700;color:#122d4b;min-width:150px}
+.fr-pw-val{font-weight:700;color:#122d4b}
+.fr-pw-set{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding-top:14px}
+.fr-rubric-sec{margin-bottom:26px}
+.fr-rubric-sec:last-child{margin-bottom:0}
+.fr-rubric-sec h3{font-size:22px;font-weight:800;color:#122d4b;border-bottom:2px solid #122d4b;padding-bottom:8px;margin:0 0 14px}
+.fr-rubric-trait{border:1px solid var(--border,#e8eef4);border-radius:var(--radius,12px);box-shadow:0 1px 2px rgba(18,45,75,.05),0 1px 3px rgba(18,45,75,.06);padding:16px 20px;margin-bottom:12px}
+.fr-rubric-trait h4{font-size:16px;font-weight:800;color:#122d4b;margin:0 0 6px}
+.fr-rubric-trait p{font-size:14px;line-height:1.55;margin:0}
+.fr-rubric-marks{margin-top:10px;border-top:1px solid #eef2f6}
+.fr-rubric-mark{display:flex;gap:10px;padding:7px 0;border-bottom:1px solid #eef2f6;font-size:13px;line-height:1.5}
+.fr-rubric-mark:last-child{border-bottom:0}
+.fr-rubric-mark b{flex:0 0 26px;text-align:center;color:#fff;background:#122d4b;border-radius:6px;height:20px;line-height:20px;font-size:12px}
+.fr-rubric-trait .fr-anchors{margin-top:10px;padding-top:9px;border-top:1px solid #eef2f6;font-size:12.5px;line-height:1.5;color:var(--text-muted,#6b7280)}
+.fr-rubric-trait .fr-anchors b{color:#122d4b}
+.fr-th-btn{font:inherit;font-size:12px;font-weight:700;color:#122d4b;background:none;border:0;border-radius:6px;padding:4px 6px;cursor:pointer;white-space:normal;text-align:left;display:inline-flex;align-items:center;gap:6px;min-height:36px;max-width:176px}
+.fr-th-btn:hover{background:#eef4fb}
+.fr-th-info{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;flex:0 0 16px;border:1.5px solid #cbd5e1;border-radius:50%;font-size:10px;font-weight:800;color:var(--text-subtle,#64748b)}
+.fr-pop{position:absolute;z-index:1200;width:330px;max-width:calc(100vw - 16px);background:var(--card,#fff);border:1px solid var(--border,#e8eef4);border-radius:var(--radius,12px);box-shadow:0 18px 44px rgba(18,45,75,.18);padding:12px 14px 10px;box-sizing:border-box}
 .fr-pop[hidden]{display:none}
 .fr-pop .pop-h{font-size:14px;font-weight:800;color:#122d4b;margin-bottom:2px}
 .fr-pop .pop-desc{font-size:12.5px;line-height:1.5;color:inherit;margin:4px 0 8px}
-.fr-pop .pop-marks{display:flex;flex-direction:column;gap:5px;border-top:1px solid var(--border,#e2e8f0);padding-top:8px}
+.fr-pop .pop-marks{display:flex;flex-direction:column;gap:5px;border-top:1px solid #eef2f6;padding-top:8px}
 .fr-pop .pop-mark{display:flex;gap:8px;font-size:12px;line-height:1.45}
-.fr-pop .pop-mark b{flex:0 0 24px;text-align:center;color:#fff;background:#122d4b;border-radius:var(--radius-sm,8px);height:18px;line-height:18px;font-size:11px}
-.fr-pop .pop-anchors{margin-top:9px;padding-top:8px;border-top:1px solid var(--border,#e2e8f0);font-size:12px;line-height:1.5;color:var(--text-muted,#64748b)}
+.fr-pop .pop-mark b{flex:0 0 24px;text-align:center;color:#fff;background:#122d4b;border-radius:6px;height:18px;line-height:18px;font-size:11px}
+.fr-pop .pop-anchors{margin-top:9px;padding-top:8px;border-top:1px solid #eef2f6;font-size:12px;line-height:1.5;color:var(--text-muted,#6b7280)}
 .fr-pop .pop-anchors b{color:#122d4b}
-@media (max-width:640px){.fr-wrap{padding:12px 10px 40px}.fr-play-table{min-width:1020px}.fr-mark{width:30px;height:32px}}
+@media (max-width:1180px){.fr-chart-grid{grid-template-columns:1fr}.fr-grades-panel{position:static}}
+@media (max-width:640px){.fr-wrap{padding:16px 12px 48px}.fr-card-head{padding:14px 16px}.fr-card-pad{padding:14px 16px}.fr-player-card{padding:16px}.fr-player-name{font-size:24px}.fr-play-table{min-width:1120px}.fr-mark{width:34px;height:38px}.fr-add-game{grid-template-columns:1fr 1fr}.fr-games-card .fr-complete-bar{margin:0 16px 14px}}
 """
 
 _JS = """
@@ -237,7 +318,7 @@ function renderHub(){
   });
   frSortedRows().forEach(p=>{
     const tr=document.createElement('tr');
-    tr.innerHTML='<td>'+esc(p.name)+'</td><td>'+esc(p.charted_position)+'</td><td>'+esc(p.school||'')+'</td><td>'+esc(p.draft_class_year||'')+'</td><td>'+p.games_charted+'</td><td>'+p.plays_charted+'</td><td>'+(p.film_grade==null?'Not enough evidence':p.film_grade.toFixed(2)+' ('+p.qualifying_count+' of '+p.trait_count+' traits)')+'</td><td>'+esc(p.other_status||'')+'</td>';
+    tr.innerHTML='<td class="fr-hub-name">'+esc(p.name)+'</td><td>'+esc(p.charted_position)+'</td><td>'+esc(p.school||'')+'</td><td>'+esc(p.draft_class_year||'')+'</td><td>'+p.games_charted+'</td><td>'+p.plays_charted+'</td><td>'+(p.film_grade==null?'Not enough evidence':p.film_grade.toFixed(2)+' ('+p.qualifying_count+' of '+p.trait_count+' traits)')+'</td><td>'+esc(p.other_status||'')+'</td>';
     tr.style.cursor='pointer'; tr.onclick=()=>frOpenCharting(p.charting_id);
     tbody.appendChild(tr);
   });
@@ -276,7 +357,7 @@ function renderPilot(){
   const tbody=$('#frPilotBody'); tbody.innerHTML='';
   players.forEach(p=>{
     const tr=document.createElement('tr');
-    tr.innerHTML='<td>'+esc(p.name)+'</td><td>'+esc(p.position)+'</td><td>'+esc(p.school||'')+'</td><td>'+esc(p.draft_class_year||'')+'</td><td>'+p.games_charted+'</td><td>'+p.plays_charted+'</td><td>'+(p.film_grade==null?'Not enough evidence':p.film_grade.toFixed(2))+'</td><td>'+esc(p.my_status||'')+'</td><td>'+esc(p.other_status||'')+'</td>';
+    tr.innerHTML='<td class="fr-hub-name">'+esc(p.name)+'</td><td>'+esc(p.position)+'</td><td>'+esc(p.school||'')+'</td><td>'+esc(p.draft_class_year||'')+'</td><td>'+p.games_charted+'</td><td>'+p.plays_charted+'</td><td>'+(p.film_grade==null?'Not enough evidence':p.film_grade.toFixed(2))+'</td><td>'+esc(p.my_status||'')+'</td><td>'+esc(p.other_status||'')+'</td>';
     if(p.resolved && p.player_ref){
       tr.style.cursor='pointer';
       tr.onclick=()=>frSelectPlayer({player_ref:p.player_ref});
@@ -293,13 +374,32 @@ async function frTogglePilot(){
 }
 function renderGrades(){
   if(!frCharting) return; const g=frCharting.grades;
-  let status='';
+  const fg=$('#frFilmGrade');
   if(g.film_grade==null){
-    status = g.closest_remaining ? 'Not enough evidence yet — '+g.closest_remaining+' more plays on the closest trait' : 'Not enough evidence';
+    let status='Not enough evidence yet';
+    if(g.closest_remaining) status+=' · '+g.closest_remaining+' more plays on the closest trait';
+    fg.innerHTML='<div class="fr-film-grade"><div class="fr-film-grade-label">Film grade</div><div class="fr-muted">'+esc(status)+'</div></div>';
+  } else {
+    fg.innerHTML='<div class="fr-film-grade"><div class="fr-film-grade-label">Film grade</div><div class="fr-film-grade-value">'+g.film_grade.toFixed(2)+'</div><div class="fr-film-grade-sub">Mean of <strong>'+g.qualifying_count+'</strong> qualifying traits · <strong>'+esc(g.film_band||'')+'</strong></div></div>';
   }
-  $('#frFilmGrade').innerHTML = g.film_grade==null ? '<span class="fr-grade">—</span><div class="fr-muted">'+esc(status)+'</div>' : '<span class="fr-grade">'+g.film_grade.toFixed(2)+'</span> <span class="fr-band">'+esc(g.film_band||'')+'</span><div class="fr-muted">'+g.qualifying_count+' of '+g.trait_count+' traits qualifying</div>';
-  const tb=$('#frTraitBody'); tb.innerHTML='';
-  g.traits.forEach(t=>{ const tr=document.createElement('tr'); tr.innerHTML='<td>'+esc(t.trait)+'</td><td>'+t.plays_charted+'</td><td>'+(t.grade==null?'Not enough evidence':t.grade.toFixed(2))+'</td><td>'+esc(t.band||'')+'</td>'; tb.appendChild(tr); });
+  const box=$('#frTraitRows'); box.innerHTML='';
+  g.traits.forEach(t=>{
+    const row=document.createElement('div'); row.className='fr-trait-row';
+    let gradeHtml, meta, pct, qual=false;
+    if(t.qualifying && t.grade!=null){
+      qual=true; gradeHtml=t.grade.toFixed(2);
+      meta=t.plays_charted+' plays charted · Mean mark '+(t.mean>=0?'+':'')+Number(t.mean).toFixed(2)+' · '+esc(t.band||'');
+      pct=Math.max(0, Math.min(100, Math.round(t.grade*10)));
+    } else if(t.plays_charted>0){
+      gradeHtml='Not enough evidence';
+      meta=t.plays_charted+' plays charted · '+(25-t.plays_charted)+' more for a grade';
+      pct=Math.max(0, Math.min(100, Math.round(t.plays_charted/25*100)));
+    } else {
+      gradeHtml='Not enough evidence'; meta='0 plays charted'; pct=0;
+    }
+    row.innerHTML='<div class="fr-trait-top"><span class="fr-trait-name">'+esc(t.trait)+'</span><span class="fr-trait-grade'+(qual?'':' none')+'">'+gradeHtml+'</span></div><div class="fr-trait-meta">'+meta+'</div><div class="fr-meter"><span class="'+(qual?'qual':'')+'" style="width:'+pct+'%"></span></div>';
+    box.appendChild(row);
+  });
   renderCompare();
 }
 function renderCompare(){
@@ -308,18 +408,19 @@ function renderCompare(){
   if(!c.other_grader){ box.style.display='none'; return; }
   box.style.display='block';
   if(!c.compare){
-    box.innerHTML='<h2>Compare</h2><p class="fr-muted">'+esc(c.other_grader)+': '+esc(c.other_status||'')+'</p>';
+    box.innerHTML='<div class="fr-card-head"><h2>Compare</h2></div><div class="fr-card-pad"><p class="fr-muted" style="margin:0">'+esc(c.other_grader)+': '+esc(c.other_status||'')+'</p></div>';
     return;
   }
   const cmp=c.compare;
-  let rows=cmp.traits.map(t=>'<tr><td>'+esc(t.trait)+'</td><td>'+(t.mine==null?'—':t.mine.toFixed(2))+'</td><td>'+(t.theirs==null?'—':t.theirs.toFixed(2))+'</td><td>'+(t.delta==null?'—':(t.delta>0?'+':'')+t.delta.toFixed(2))+'</td></tr>').join('');
-  rows+='<tr><td><b>Film grade</b></td><td><b>'+(cmp.my_film_grade==null?'—':cmp.my_film_grade.toFixed(2))+'</b></td><td><b>'+(cmp.their_film_grade==null?'—':cmp.their_film_grade.toFixed(2))+'</b></td><td><b>'+(cmp.film_delta==null?'—':(cmp.film_delta>0?'+':'')+cmp.film_delta.toFixed(2))+'</b></td></tr>';
-  box.innerHTML='<h2>Compare</h2><div class="fr-play-wrap"><table class="fr-table"><thead><tr><th>Trait</th><th>Mine</th><th>'+esc(cmp.other_grader)+'</th><th>Δ</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
+  const noEv='<span class="fr-muted">Not enough evidence</span>';
+  let rows=cmp.traits.map(t=>'<tr><td>'+esc(t.trait)+'</td><td>'+(t.mine==null?noEv:t.mine.toFixed(2))+'</td><td>'+(t.theirs==null?noEv:t.theirs.toFixed(2))+'</td><td>'+(t.delta==null?'':(t.delta>0?'+':'')+t.delta.toFixed(2))+'</td></tr>').join('');
+  rows+='<tr class="fr-cmp-total"><td>Film grade</td><td>'+(cmp.my_film_grade==null?noEv:cmp.my_film_grade.toFixed(2))+'</td><td>'+(cmp.their_film_grade==null?noEv:cmp.their_film_grade.toFixed(2))+'</td><td>'+(cmp.film_delta==null?'':(cmp.film_delta>0?'+':'')+cmp.film_delta.toFixed(2))+'</td></tr>';
+  box.innerHTML='<div class="fr-card-head"><h2>Compare</h2></div><div class="fr-play-wrap"><table class="fr-table fr-compare-table"><thead><tr><th>Trait</th><th>Mine</th><th>'+esc(cmp.other_grader)+'</th><th>Δ</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
 }
 function currentGame(){ if(!frCharting) return null; return frCharting.games.find(g=>g.id===frGameId) || frCharting.games[0] || null; }
 function renderCharting(){
   const c=frCharting; if(!c){ return; }
-  $('#frPlayerTitle').textContent=c.player_name+' — charting as '+c.charted_position;
+  $('#frPlayerTitle').textContent=c.player_name+' · charting as '+c.charted_position;
   $('#frPlayerMeta').textContent=(c.record_position||'')+' · '+(c.school||'')+' · '+(c.draft_class_year||'')+' · '+c.games_charted+' games · '+c.plays_charted+' plays';
   document.querySelectorAll('.fr-pos-btn').forEach(b=>b.classList.toggle('active', b.dataset.pos===c.charted_position));
   renderGrades();
@@ -327,7 +428,7 @@ function renderCharting(){
   c.games.forEach(g=>{
     const b=document.createElement('button'); b.type='button';
     b.className='fr-game-chip'+(currentGame() && g.id===currentGame().id?' active':'');
-    b.innerHTML=esc(g.opponent||'Game')+'<span class="fr-chip-meta">'+esc(g.game_date||'')+(g.film_source?' · '+esc(g.film_source):'')+' · '+g.plays.length+' plays</span>'+(g.is_complete?' <span class="fr-complete-tag">Complete</span>':'');
+    b.innerHTML='<span class="fr-chip-opp">'+esc(g.opponent||'Game')+'</span><span class="fr-chip-meta">'+esc(g.game_date||'')+(g.film_source?' · '+esc(g.film_source):'')+' · '+g.plays.length+' plays</span>'+(g.is_complete?'<span class="fr-complete-tag">Complete</span>':'');
     b.onclick=()=>{ frGameId=g.id; renderCharting(); };
     strip.appendChild(b);
   });
@@ -348,15 +449,15 @@ function renderGameGrid(){
   const locked=g.is_complete;
   const traits=FR_TRAITS[frCharting.charted_position]||[];
   const downOpts=[{v:'',t:''},{v:'1',t:'1st'},{v:'2',t:'2nd'},{v:'3',t:'3rd'},{v:'4',t:'4th'}];
-  const distOpts=FR_DISTANCES.map(d=>({v:d,t:d===''?'—':d}));
+  const distOpts=FR_DISTANCES.map(d=>({v:d,t:d}));
   const sitOpts=[{v:'',t:''}].concat(FR_SITUATIONS.map(s=>({v:s,t:s})));
   const resOpts=[{v:'',t:''}].concat((FR_RESULTS[frCharting.charted_position]||[]).map(s=>({v:s,t:s})));
-  let h='<div class="fr-row" style="margin-bottom:10px"><strong>'+esc(g.opponent||'Game')+'</strong><span class="fr-muted">'+esc(g.game_date||'')+(g.film_source?' · '+esc(g.film_source):'')+'</span>'
-    +(g.last_edited?'<span class="fr-muted">Last edited '+esc(String(g.last_edited).slice(0,10))+'</span>':'')
-    +'<button type="button" class="fr-btn secondary small" id="frAddRow"'+(locked?' disabled':'')+'>Add row</button>'
-    +'<button type="button" class="fr-btn secondary small" id="frDelGame"'+(locked?' disabled':'')+'>Delete game</button></div>'
+  let h='<div class="fr-game-bar"><span class="fr-gb-opp">'+esc(g.opponent||'Game')+'</span><span class="fr-gb-meta">'+esc(g.game_date||'')+(g.film_source?' · '+esc(g.film_source):'')+'</span>'
+    +(g.last_edited?'<span class="fr-gb-meta">Last edited '+esc(String(g.last_edited).slice(0,10))+'</span>':'')
+    +'<span class="fr-gb-actions"><button type="button" class="fr-btn on-dark small" id="frAddRow"'+(locked?' disabled':'')+'>Add row</button>'
+    +'<button type="button" class="fr-btn on-dark small" id="frDelGame"'+(locked?' disabled':'')+'>Delete game</button></span></div>'
     +'<div class="fr-play-wrap"><table class="fr-table fr-play-table"><thead><tr><th>#</th><th>Down</th><th>Distance</th><th>Situation</th><th>Result</th><th>'
-    + traits.map(t=>'<button type="button" class="fr-th-btn" data-trait="'+esc(t)+'">'+esc(t)+'<span class="fr-th-info">?</span></button>').join('</th><th>')
+    + traits.map(t=>'<button type="button" class="fr-th-btn" data-trait="'+esc(t)+'">'+esc(t)+'<span class="fr-th-info">i</span></button>').join('</th><th>')
     +'</th><th>Notes</th><th></th></tr></thead><tbody>';
   g.plays.forEach(p=>{
     h+='<tr data-play-id="'+p.id+'"'+(locked?' class="fr-locked"':'')+'><td>'+p.play_number+'</td>'
@@ -462,7 +563,7 @@ function renderAddGame(){
   if(frSchedule && frSchedule.games && frSchedule.games.length){
     frSchedule.games.forEach(g=>{
       const o=document.createElement('option'); o.value=g.opponent; o.dataset.date=g.game_date||'';
-      o.textContent=g.opponent+(g.game_date?' — '+g.game_date:''); sel.appendChild(o);
+      o.textContent=g.opponent+(g.game_date?' · '+g.game_date:''); sel.appendChild(o);
     });
     date.readOnly=true;
     if(sel.options.length) date.value=sel.options[0].dataset.date||'';
@@ -502,21 +603,22 @@ def _rubric_sheet_html() -> str:
         parts.append(f'<div class="fr-rubric-sec"><h3>{pos}</h3>')
         for trait, entry in RUBRIC[pos].items():
             marks = "".join(
-                f"<tr><td><b>{html.escape(m)}</b></td>"
-                f"<td>{html.escape(entry['marks'][m])}</td></tr>"
+                f'<div class="fr-rubric-mark"><b>{html.escape(m)}</b>'
+                f"<span>{html.escape(entry['marks'][m])}</span></div>"
                 for m in ("+2", "+1", "0", "-1", "-2"))
             parts.append(
+                '<div class="fr-rubric-trait">'
                 f"<h4>{html.escape(trait)}</h4>"
                 f"<p>{html.escape(entry['description'])}</p>"
-                '<table class="fr-table"><tbody>' + marks + "</tbody></table>"
+                '<div class="fr-rubric-marks">' + marks + "</div>"
                 f"<p class='fr-anchors'><b>Anchors:</b> "
-                f"{html.escape(entry['anchors'])}</p>")
+                f"{html.escape(entry['anchors'])}</p></div>")
         parts.append("</div>")
     return "".join(parts)
 
 
-_SECOND_PW_JS = """
-let frSecondPwSet = false;
+_PASSWORDS_JS = """
+let frSecondPwSet = false, frPwRevealed = false, frPwCache = null;
 async function frLoadSecondPw(){
   const state=$('#frSecondPwState'); if(!state) return;
   const data=await api('/api/film-room/second-password');
@@ -527,6 +629,33 @@ function renderSecondPw(){
   state.textContent = frSecondPwSet ? 'Set' : 'Not set';
   const rm=$('#frSecondPwRemove');
   if(rm) rm.style.display = frSecondPwSet ? '' : 'none';
+  renderPwVals();
+}
+function renderPwVals(){
+  const btn=$('#frPwRevealBtn');
+  if(btn) btn.textContent = frPwRevealed ? 'Hide' : 'Reveal';
+  const a=$('#frAdminPwVal'), s=$('#frSecondPwVal');
+  if(!frPwRevealed || !frPwCache){
+    if(a) a.textContent='';
+    if(s) s.textContent='';
+    return;
+  }
+  if(a) a.textContent = frPwCache.admin.password || 'Not set';
+  if(s){
+    const sec=frPwCache.second||{};
+    s.textContent = !sec.set ? 'Not set' : (sec.password || 'Unavailable');
+  }
+}
+async function frRevealPw(){
+  if(frPwRevealed){ frPwRevealed=false; renderPwVals(); return; }
+  if(!frPwCache){
+    frPwCache=await api('/api/film-room/passwords/reveal');
+  }
+  frPwRevealed=true; renderPwVals();
+}
+function frPwChanged(){
+  frPwCache=null; frPwRevealed=false; renderPwVals();
+  frLoadSecondPw();
 }
 async function frSetSecondPw(){
   const p=$('#frSecondPw'), msg=$('#frSecondPwMsg');
@@ -535,11 +664,11 @@ async function frSetSecondPw(){
     await api('/api/film-room/second-password',{method:'POST',body:JSON.stringify({password:p.value})});
   }catch(e){ if(msg) msg.textContent='Not set'; return; }
   p.value=''; if(msg) msg.textContent='';
-  frLoadSecondPw();
+  frPwChanged();
 }
 async function frRemoveSecondPw(){
   await api('/api/film-room/second-password',{method:'DELETE'});
-  frLoadSecondPw();
+  frPwChanged();
 }
 document.addEventListener('DOMContentLoaded',()=>{ frLoadSecondPw().catch(()=>{}); });
 """
@@ -563,16 +692,33 @@ def build_film_room_body(is_owner: bool = False) -> str:
         + "<th>School</th>" + _sort_th("class", "Class")
         + "<th>Games</th>" + _sort_th("plays", "Plays")
         + _sort_th("grade", "Film grade"))
-    # Second-password management renders ONLY for the owner session;
-    # a grader's page carries none of it (the API denies them
-    # regardless).
-    second_pw_card = ""
-    second_pw_script = ""
+    # Password management renders ONLY for the owner session; a
+    # grader's page carries none of it (the API denies them
+    # regardless). The admin password is env-managed: the card shows
+    # it as server-set, view only. Password values are never in this
+    # HTML; the Reveal button fetches them from the owner-only
+    # reveal endpoint at tap time.
+    passwords_card = ""
+    passwords_script = ""
     if is_owner:
-        second_pw_card = (
-            '<section class="fr-card"><h2>Second password</h2>'
-            '<div class="fr-row">'
+        passwords_card = (
+            '<section class="fr-card">'
+            '<div class="fr-card-head"><h2>Passwords</h2>'
+            '<button type="button" class="fr-btn-ghost" '
+            'id="frPwRevealBtn" onclick="frRevealPw()">Reveal</button>'
+            '</div>'
+            '<div class="fr-card-pad">'
+            '<div class="fr-pw-row">'
+            '<span class="fr-pw-label">Admin password</span>'
+            '<span class="fr-muted">Server-set</span>'
+            '<span class="fr-pw-val" id="frAdminPwVal"></span>'
+            '</div>'
+            '<div class="fr-pw-row">'
+            '<span class="fr-pw-label">Second password</span>'
             '<span id="frSecondPwState" class="fr-muted"></span>'
+            '<span class="fr-pw-val" id="frSecondPwVal"></span>'
+            '</div>'
+            '<div class="fr-pw-set">'
             '<input id="frSecondPw" class="fr-input" type="password" '
             'placeholder="Password" autocomplete="new-password">'
             '<button type="button" class="fr-btn" '
@@ -581,8 +727,9 @@ def build_film_room_body(is_owner: bool = False) -> str:
             'id="frSecondPwRemove" style="display:none" '
             'onclick="frRemoveSecondPw()">Remove</button>'
             '<span id="frSecondPwMsg" class="fr-muted"></span>'
+            '</div>'
             '</div></section>')
-        second_pw_script = f"<script>{_SECOND_PW_JS}</script>"
+        passwords_script = f"<script>{_PASSWORDS_JS}</script>"
     return (
         f"<style>{_CSS}</style>"
         '<div class="fr-wrap">'
@@ -590,70 +737,98 @@ def build_film_room_body(is_owner: bool = False) -> str:
         '<div id="frHubView">'
         '<div class="fr-head"><h1>Prospect Scouting</h1></div>'
         '<section class="fr-card" id="frPilotCard">'
-        '<div class="fr-row" style="justify-content:space-between">'
-        '<h2 style="margin:0">Blind Pilot</h2>'
-        '<span class="fr-complete-tag" id="frPilotState"></span></div>'
-        '<div class="fr-row" id="frPilotControls" '
-        'style="margin:10px 0"></div>'
+        '<div class="fr-card-head"><h2>Blind Pilot</h2>'
+        '<span class="fr-head-actions">'
+        '<span class="fr-complete-tag" id="frPilotState"></span>'
+        '<span class="fr-head-actions" id="frPilotControls"></span>'
+        '</span></div>'
         '<div class="fr-play-wrap" id="frPilotWrap">'
-        '<table class="fr-table"><thead><tr>'
+        '<table class="fr-table fr-hub-table"><thead><tr>'
         '<th>Player</th><th>Position</th><th>School</th><th>Class</th>'
         '<th>Games</th><th>Plays</th><th>Film grade</th><th>Status</th>'
         '<th id="frPilotOtherHead"></th>'
         '</tr></thead><tbody id="frPilotBody"></tbody></table></div>'
         '</section>'
-        '<section class="fr-card"><div class="fr-play-wrap">'
-        '<table class="fr-table"><thead><tr>'
+        '<section class="fr-card">'
+        '<div class="fr-card-head"><h2>Scouted players</h2>'
+        '<span class="fr-head-actions">'
+        '<a class="fr-btn-ghost" href="/api/film-room/export.csv">'
+        'Export CSV</a>'
+        '<button type="button" class="fr-btn-ghost" '
+        'onclick="showView(\'rubric\')">Rubric</button>'
+        '</span></div>'
+        '<div class="fr-play-wrap">'
+        '<table class="fr-table fr-hub-table"><thead><tr>'
         + sort_headers +
         '<th id="frOtherHead"></th>'
         '</tr></thead><tbody id="frIndexBody"></tbody></table></div>'
-        '<p><a href="/api/film-room/export.csv">Export CSV</a> · '
-        '<a href="#" onclick="showView(\'rubric\');return false;">Rubric</a></p>'
         '</section>'
-        + second_pw_card +
-        '<section class="fr-card" id="frAddPlayerCard"><h2>Add a player</h2>'
+        + passwords_card +
+        '<section class="fr-card" id="frAddPlayerCard">'
+        '<div class="fr-card-head"><h2>Add a player</h2></div>'
+        '<div class="fr-card-pad">'
         '<input id="frSearch" class="fr-input" style="width:100%" '
         'placeholder="Search prospects by name" oninput="frSearchInput(this)">'
-        '<div id="frSearchResults" class="fr-search-results"></div></section>'
+        '<div id="frSearchResults" class="fr-search-results"></div>'
+        '</div></section>'
         '</div>'
         # ── Charting view ──
         '<div id="frChartView" style="display:none">'
+        '<div class="fr-crumb-row">'
         '<button type="button" class="fr-back" '
         'onclick="showView(\'hub\')">&larr; Prospect Scouting</button>'
-        '<section class="fr-card">'
-        '<h2 id="frPlayerTitle"></h2><p id="frPlayerMeta" class="fr-muted"></p>'
+        '<button type="button" class="fr-btn-ghost" '
+        'onclick="showView(\'rubric\')">Rubric</button>'
+        '</div>'
+        '<section class="fr-card fr-player-card">'
+        '<h2 id="frPlayerTitle" class="fr-player-name"></h2>'
+        '<p id="frPlayerMeta" class="fr-player-meta"></p>'
         f'<div class="fr-pos-switch">{pos_buttons}</div>'
         '<div id="frSaved" class="fr-saved" aria-live="polite"></div>'
-        '<div id="frFilmGrade"></div>'
-        '<div class="fr-play-wrap"><table class="fr-table"><thead><tr>'
-        '<th>Trait</th><th>Plays</th><th>Grade</th><th>Band</th></tr></thead>'
-        '<tbody id="frTraitBody"></tbody></table></div>'
         '</section>'
-        '<section class="fr-card" id="frCompare" style="display:none"></section>'
-        '<section class="fr-card"><h2>Games</h2>'
+        '<div class="fr-chart-grid">'
+        '<section class="fr-card fr-games-card">'
+        '<div class="fr-card-head"><h2>Games</h2></div>'
+        '<div class="fr-card-pad">'
         '<div id="frGamesStrip" class="fr-games"></div>'
-        '<div class="fr-row">'
-        '<select id="frOpp" class="fr-input" onchange="frOppChange()"></select>'
-        '<input id="frDate" class="fr-input" type="date">'
-        f'<select id="frSource" class="fr-input">{source_options}</select>'
+        '<div class="fr-add-game">'
+        '<div class="fr-field"><label for="frOpp">Opponent</label>'
+        '<select id="frOpp" class="fr-input" onchange="frOppChange()"></select></div>'
+        '<div class="fr-field"><label for="frDate">Date</label>'
+        '<input id="frDate" class="fr-input" type="date"></div>'
+        '<div class="fr-field"><label for="frSource">Film source</label>'
+        f'<select id="frSource" class="fr-input">{source_options}</select></div>'
         '<button type="button" class="fr-btn" onclick="frAddGame()">Add game</button>'
         '</div>'
-        '<div id="frGameGrid" style="margin-top:14px"></div>'
+        '</div>'
+        '<div id="frGameGrid" style="padding:0 20px 16px"></div>'
         '<div class="fr-complete-bar" id="frCompleteBar" style="display:none">'
         '<span class="fr-complete-tag" id="frCompleteTag"></span>'
         '<button type="button" class="fr-btn" id="frCompleteBtn" '
         'onclick="frToggleComplete()">Mark game complete</button>'
         '</div>'
         '</section>'
-        '<p><a href="#" onclick="showView(\'rubric\');return false;">Rubric</a></p>'
+        '<aside class="fr-card fr-grades-panel">'
+        '<div class="fr-card-head"><h2>Grades</h2></div>'
+        '<div class="fr-card-pad">'
+        '<div id="frFilmGrade"></div>'
+        '<div id="frTraitRows"></div>'
+        '</div>'
+        '</aside>'
+        '</div>'
+        '<section class="fr-card" id="frCompare" style="display:none"></section>'
         '</div>'
         # ── Rubric view ──
         '<div id="frRubricView" style="display:none">'
+        '<div class="fr-crumb-row">'
         '<button type="button" class="fr-back" '
         'onclick="showView(\'hub\')">&larr; Prospect Scouting</button>'
-        '<section class="fr-card"><h2>Rubric</h2>'
+        '</div>'
+        '<section class="fr-card">'
+        '<div class="fr-card-head"><h2>Rubric</h2></div>'
+        '<div class="fr-card-pad">'
         + _rubric_sheet_html() +
-        '</section></div>'
+        '</div></section></div>'
         '</div>'
         '<div class="fr-pop" id="frPop" hidden></div>'
         f"<script>const _t={json.dumps(TRAITS)};"
@@ -663,5 +838,5 @@ def build_film_room_body(is_owner: bool = False) -> str:
         f"const _src={json.dumps(FILM_SOURCES)};"
         f"const _d={json.dumps(DISTANCES)};</script>"
         f"<script>{_JS.replace('__TRAITS__', ' _t ').replace('__RUBRIC__', ' _r ').replace('__SITUATIONS__', ' _s ').replace('__RESULTS__', ' _res ').replace('__SOURCES__', ' _src ').replace('__DISTANCES__', ' _d ')}</script>"
-        + second_pw_script
+        + passwords_script
     )

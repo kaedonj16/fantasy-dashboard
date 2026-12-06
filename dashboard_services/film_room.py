@@ -264,6 +264,22 @@ def _marks_of(row: dict[str, Any]) -> dict[str, Any]:
 
 # ── Prospect search (real site data: live classes + archive) ────────────────
 
+def display_school(school: Any) -> str | None:
+    """The single school a prospect surface shows: his final school.
+
+    The stored school on the prospect records (rookie_prospects and
+    prospect_class_archive) can be a semicolon-joined transfer
+    history, ordered most-recent-first: Jaxson Dart's archive record
+    reads "Mississippi; USC" for his USC to Ole Miss path, and the
+    approved pilot list records him by the first entry. Display (and
+    schedule matching) therefore take the first segment.
+    """
+    if not school:
+        return None
+    first = str(school).split(";")[0].strip()
+    return first or None
+
+
 def search_prospects(q: str, limit: int = 25) -> list[dict[str, Any]]:
     q = (q or "").strip()
     if len(q) < 2:
@@ -290,7 +306,7 @@ def search_prospects(q: str, limit: int = 25) -> list[dict[str, Any]]:
                     "sleeper_id": d.get("sleeper_id"),
                     "name": d.get("name"),
                     "position": d.get("position"),
-                    "school": d.get("school"),
+                    "school": display_school(d.get("school")),
                     "draft_class_year": d.get("draft_class_year"),
                     "source": "live",
                 })
@@ -314,7 +330,7 @@ def search_prospects(q: str, limit: int = 25) -> list[dict[str, Any]]:
                         "sleeper_id": d.get("sleeper_id"),
                         "name": d.get("player_name"),
                         "position": d.get("position"),
-                        "school": d.get("school"),
+                        "school": display_school(d.get("school")),
                         "draft_class_year": d.get("draft_class_year"),
                         "source": "archive",
                     })
@@ -346,7 +362,7 @@ def get_prospect(player_ref: str) -> dict[str, Any] | None:
                         "sleeper_id": d.get("sleeper_id"),
                         "name": d.get("player_name"),
                         "position": d.get("position"),
-                        "school": d.get("school"),
+                        "school": display_school(d.get("school")),
                         "draft_class_year": d.get("draft_class_year"),
                         "source": "archive"}
             cur.execute(
@@ -362,7 +378,7 @@ def get_prospect(player_ref: str) -> dict[str, Any] | None:
                     "prospect_player_id": d.get("player_id"),
                     "archive_id": None, "sleeper_id": d.get("sleeper_id"),
                     "name": d.get("name"), "position": d.get("position"),
-                    "school": d.get("school"),
+                    "school": display_school(d.get("school")),
                     "draft_class_year": d.get("draft_class_year"),
                     "source": "live"}
 
@@ -380,8 +396,9 @@ def _fallback_teams(cur) -> list[str]:
             cur.execute(sql)
             for r in cur.fetchall():
                 d = _row(r)
-                if d.get("school"):
-                    teams.add(str(d["school"]).strip())
+                school = display_school(d.get("school"))
+                if school:
+                    teams.add(school)
         except Exception:
             continue
     return sorted(t for t in teams if t)
@@ -400,7 +417,7 @@ def get_schedule(player_ref: str) -> dict[str, Any] | None:
     prospect = get_prospect(player_ref)
     if not prospect:
         return None
-    school = (prospect.get("school") or "").strip()
+    school = display_school(prospect.get("school")) or ""
     season = (prospect.get("draft_class_year") or 0) - 1
     games: list[dict[str, Any]] = []
     teams: list[str] = []
@@ -589,6 +606,8 @@ def get_charting(charting_id: int, grader: str,
             head = _charting_head(cur, charting_id)
             if not head or head.get("grader") != grader:
                 return None
+            head = {**head,
+                    "school": display_school(head.get("school"))}
             cur.execute(
                 "SELECT id, opponent, game_date, film_source, is_complete, "
                 "updated_at FROM film_games WHERE charting_id = %s "
@@ -693,7 +712,7 @@ def list_charted(grader: str,
                     "name": head["player_name"],
                     "position": head["record_position"],
                     "charted_position": head["charted_position"],
-                    "school": head["school"],
+                    "school": display_school(head["school"]),
                     "draft_class_year": head["draft_class_year"],
                     "games_charted": summary["games_charted"],
                     "plays_charted": summary["plays_charted"],
@@ -803,7 +822,7 @@ def _resolve_pilot_entry(cur, entry: dict[str, Any]) -> dict[str, Any] | None:
                 "prospect_player_id": d.get("player_id"),
                 "archive_id": None, "sleeper_id": d.get("sleeper_id"),
                 "name": d.get("name"), "position": d.get("position"),
-                "school": d.get("school"),
+                "school": display_school(d.get("school")),
                 "draft_class_year": d.get("draft_class_year"),
                 "source": "live"}
     cur.execute(
@@ -820,7 +839,8 @@ def _resolve_pilot_entry(cur, entry: dict[str, Any]) -> dict[str, Any] | None:
     return {"player_ref": f"ARCHIVE_{d.get('id')}",
             "prospect_player_id": None, "archive_id": d.get("id"),
             "sleeper_id": d.get("sleeper_id"), "name": d.get("player_name"),
-            "position": d.get("position"), "school": d.get("school"),
+            "position": d.get("position"),
+            "school": display_school(d.get("school")),
             "draft_class_year": d.get("draft_class_year"),
             "source": "archive"}
 
@@ -893,7 +913,7 @@ def list_pilot(grader: str,
                 row = {
                     "name": entry.get("player_name"),
                     "position": pos,
-                    "school": entry.get("school"),
+                    "school": display_school(entry.get("school")),
                     "draft_class_year": entry.get("draft_class_year"),
                     "resolved": prospect is not None,
                     "player_ref": (prospect["player_ref"]

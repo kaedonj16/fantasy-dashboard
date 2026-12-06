@@ -48,12 +48,14 @@ class _Cursor:
         st = self.store
         self._rows = []
         self.rowcount = 0
-        if s.startswith("SELECT password_hash, disabled FROM film_graders"):
+        if s.startswith("SELECT password_hash, password_enc, disabled "
+                         "FROM film_graders"):
             row = st["second"]
             if row:
                 self._rows = [dict(row)]
         elif s.startswith("INSERT INTO film_graders"):
-            st["second"] = {"password_hash": params[1], "disabled": False}
+            st["second"] = {"password_hash": params[1],
+                            "password_enc": params[2], "disabled": False}
             self.rowcount = 1
         elif s.startswith("DELETE FROM film_graders"):
             self.rowcount = 1 if st["second"] else 0
