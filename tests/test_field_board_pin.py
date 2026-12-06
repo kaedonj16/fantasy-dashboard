@@ -333,9 +333,10 @@ def test_feed_lag_pending_expires_and_never_sticks():
     the feed never delivers (an omitted punt/kickoff, a stalled feed) left
     the board on "Updating play" for the rest of the drive. The same
     mismatch now expires (45s of wall clock or 3 board renders, tracked
-    per game + drive span in window._rzFbPend): the board then trusts the
+    per game + drive in window._rzFbPend): the board then trusts the
     scoreboard spot and renders normally. A possession flip starts the
-    new offence already expired, and a genuinely new play resets it."""
+    new offence already expired, and a play that resolves the mismatch
+    clears the entry so a later episode starts fresh."""
     out = _run("""
 function boardK(game, plays, meta, key) {
   var fp = window._rzFieldPosition(game);
@@ -408,3 +409,76 @@ console.log(JSON.stringify(o));
     assert '<span class="rz-fb-who">O.Hampton</span>' in f and "is-player" in f
     # The expiry registry and its bounds ship in the source.
     assert "window._rzFbPend" in APP_JS and "45000" in APP_JS
+
+
+@needs_node
+def test_feed_lag_expiry_survives_partial_pbp_advance():
+    """Re-reported 2026-12-06: the pill "does eventually update but takes
+    forever". The expiry signature used to include the drive's last play,
+    so when a chronically lagging feed caught up ONE play while the
+    scoreboard had already moved on the next, the 45s / 3-render clock
+    restarted -- during an active drive it never fired. The signature is
+    now the drive (first play) + offence, so partial advances share one
+    clock and the expiry lands on schedule."""
+    out = _run("""
+function boardK(game, plays, meta, key) {
+  var fp = window._rzFieldPosition(game);
+  var d = window._rzDeriveDrive(game, fp, plays);
+  return window._rzFieldBoardHtml(game, fp, d, colors, null,
+    {latest: window._rzLatestPlay(game, plays), meta: meta, groups: window._rzPlayGroups(plays),
+     ended: d ? null : window._rzLastDriveEnd(game, fp, plays), key: key});
+}
+var o = {};
+var meta = function(row) { return {pid: row.pid, name: row.name}; };
+var fakeNow = 0;
+window._rzFbNow = function() { return fakeNow; };
+var p1 = [R(1, 1, 'NE', 'LAC 33', '', '7611', 'Rhamondre Stevenson', {carries: 1, rush_yds: 4})];
+// PBP catches up one play (seq 2, +9 to LAC 20) but the scoreboard has
+// already moved again (LAC 11): the same drive is still lagging.
+var p2 = p1.concat([R(2, 2, 'NE', 'LAC 29', '', '7611', 'Rhamondre Stevenson', {carries: 1, rush_yds: 9})]);
+o.first = boardK(G('NE', 'LAC 20', 1, '10'), p1, meta, 'kpa');
+fakeNow = 20000;
+o.advanced = boardK(G('NE', 'LAC 11', 1, '10'), p2, meta, 'kpa');
+fakeNow = 46000;
+o.expired = boardK(G('NE', 'LAC 11', 1, '10'), p2, meta, 'kpa');
+// Render-count bound across a partial advance, clock frozen.
+fakeNow = 0;
+o.c1 = boardK(G('NE', 'LAC 20', 1, '10'), p1, meta, 'kpc');
+o.c2 = boardK(G('NE', 'LAC 11', 1, '10'), p2, meta, 'kpc');
+o.c3 = boardK(G('NE', 'LAC 11', 1, '10'), p2, meta, 'kpc');
+console.log(JSON.stringify(o));
+""")
+    sync = '<span class="rz-fb-sync">Updating play</span>'
+    assert sync in out["first"] and sync in out["advanced"]
+    # 46s after the FIRST sight of this drive's lag -- not 46s after the
+    # partial advance -- the board trusts the scoreboard spot.
+    assert "Updating play" not in out["expired"]
+    assert '<span class="rz-fb-who">R.Stevenson</span>' in out["expired"]
+    assert sync in out["c1"] and sync in out["c2"]
+    assert "Updating play" not in out["c3"]
+
+
+def test_last_play_text_wraps_instead_of_truncating():
+    """Re-reported 2026-12-06: the LAST PLAY line was always cut off
+    mid-name. .rz-fb-last-t must wrap (no nowrap / ellipsis); the label
+    stays a fixed flex item so a two-line play keeps its baseline."""
+    rule = CSS.split(".rz-fb-last-t {", 1)[1].split("}", 1)[0]
+    assert "white-space: nowrap" not in rule
+    assert "text-overflow: ellipsis" not in rule
+    assert "overflow: hidden" not in rule
+    assert ".rz-fb-last { display: flex; align-items: baseline;" in CSS
+    assert ".rz-fb-last-k { flex: 0 0 auto;" in CSS
+    # .rz-fb-lastk is only the LAST DRIVE label in the drive summary (the
+    # summary text itself, .rz-fb-drive-t, never truncated): no board
+    # variant renders the last-play line through it.
+    assert "rz-fb-lastk" not in APP_JS.split("var lastLine")[1].split("var sumD")[0]
+
+
+def test_304_polls_reevaluate_pending_expiry():
+    """The expiry is evaluated on board renders, and a 304 poll renders
+    nothing -- so the ScoreZone 304 path must re-run the partial update
+    while a pending entry is unexpired, or a stalled collect freezes the
+    pill past its bound."""
+    block = SCOREZONE_JS.split("if (resp.status === 304) {", 1)[1].split("_rzLog('refresh-304'", 1)[0]
+    assert "window._rzFbPend" in block and "!e.expired" in block
+    assert "_partialUpdate();" in block

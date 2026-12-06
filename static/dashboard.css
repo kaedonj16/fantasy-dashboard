@@ -45900,7 +45900,7 @@ a.rz-demo-link:hover {
 .rz-fb { margin-top: 10px; }
 .rz-fb-last { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin: 2px 2px 0; font-size: 13px; }
 .rz-fb-last-k { flex: 0 0 auto; font-size: 10px; font-weight: 900; letter-spacing: .1em; color: var(--accent); }
-.rz-fb-last-t { min-width: 0; color: var(--rz-text, var(--text)); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rz-fb-last-t { flex: 1 1 auto; min-width: 0; color: var(--rz-text, var(--text)); font-weight: 600; line-height: 1.35; }
 .rz-fb-stage { position: relative; width: 100%; max-width: 560px; margin: 2px auto 0; aspect-ratio: 358 / 180; container-type: inline-size; }
 .rz-fb-svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; overflow: visible; }
 .rz-fb-num { font: 800 13px Archivo, Inter, system-ui, sans-serif; fill: var(--text-subtle); text-anchor: middle; }
