@@ -143,14 +143,13 @@ _CSS = """
 .fr-play-table input{font:inherit;font-size:13px;color:inherit;width:100%;min-width:120px;min-height:38px;padding:6px 9px;border:1px solid transparent;border-radius:6px;background:transparent;box-sizing:border-box}
 .fr-play-table input:hover{border-color:var(--border,#e8eef4)}
 .fr-play-table input:focus,.fr-play-table select:focus{border-color:#38bdf8;background-color:var(--card,#fff);outline:none}
+.fr-play-table thead th{z-index:3}
+.fr-play-table thead th:first-child{z-index:4}
+.fr-play-table.fr-pinned thead th{box-shadow:0 8px 12px -8px rgba(18,45,75,.22)}
 .fr-marks{display:inline-flex;gap:2px;padding:2px;background:#f4f6f8;border:1px solid #eef2f6;border-radius:8px}
 .fr-mark{font:inherit;font-size:13px;font-weight:700;width:32px;height:36px;border:0;border-radius:6px;background:transparent;cursor:pointer;color:var(--text-subtle,#64748b);padding:0}
 .fr-mark:hover{background:#e9eef5;color:#122d4b}
-.fr-mark.active[data-v="2"]{background:#122d4b;color:#fff}
-.fr-mark.active[data-v="1"]{background:#38bdf8;color:#082f49}
-.fr-mark.active[data-v="0"]{background:var(--card,#fff);color:#122d4b;box-shadow:inset 0 0 0 1px #cbd5e1}
-.fr-mark.active[data-v="-1"]{background:#e9eef5;color:#122d4b}
-.fr-mark.active[data-v="-2"]{background:#64748b;color:#fff}
+.fr-mark.active{background:#122d4b;color:#fff}
 .fr-mark:disabled{cursor:default}
 .fr-marks:focus{outline:2px solid #38bdf8;outline-offset:2px}
 .fr-del{font:inherit;font-size:12px;font-weight:700;border:0;background:transparent;color:#b91c1c;cursor:pointer}
@@ -243,6 +242,51 @@ function frBindTraitHeaders(scope){
     });
   });
 }
+// Sticky play-grid header. The grid lives inside .fr-play-wrap, a
+// horizontal scroller; a scroller is the sticky constraint for its
+// descendants, so a CSS-only sticky top on the header row pins
+// against the wrap (which never scrolls vertically) instead of the
+// page — the row just gets pushed down by the offset and scrolls
+// away. The header is therefore pinned by transform: on any scroll,
+// translate the header cells so the row sits directly under the
+// sticky top nav (measured live from the nav's own rect, so the
+// offset is exact at every breakpoint and safe-area inset), clamped
+// so it rides away with the end of the table. The header stays the
+// same single table's own thead, so its columns can never drift out
+// of alignment with the body, horizontally scrolled or not; when the
+// game collapses or switches, the table leaves the DOM and nothing
+// pinned remains.
+let frStickyRaf=0;
+function frUpdateStickyHead(){
+  frStickyRaf=0;
+  const table=document.querySelector('#frGamesList .fr-play-table');
+  if(!table) return;
+  const thead=table.querySelector('thead'); if(!thead) return;
+  const ths=thead.querySelectorAll('th'); if(!ths.length) return;
+  const headRect=thead.getBoundingClientRect();
+  if(!headRect.height){
+    ths.forEach(th=>{ th.style.transform=''; });
+    table.classList.remove('fr-pinned');
+    return;
+  }
+  const nav=document.querySelector('.top-nav');
+  const navBottom=nav?nav.getBoundingClientRect().bottom:0;
+  const tableRect=table.getBoundingClientRect();
+  let delta=navBottom-headRect.top;
+  const maxDelta=(tableRect.bottom-headRect.height)-headRect.top;
+  if(delta>maxDelta) delta=maxDelta;
+  if(delta<0) delta=0;
+  const pinned=delta>0;
+  table.classList.toggle('fr-pinned', pinned);
+  const t=pinned?('translateY('+delta+'px)'):'';
+  ths.forEach(th=>{ if(th.style.transform!==t) th.style.transform=t; });
+}
+function frQueueStickyHead(){
+  if(frStickyRaf) return;
+  frStickyRaf=requestAnimationFrame(frUpdateStickyHead);
+}
+document.addEventListener('scroll', frQueueStickyHead, {capture:true, passive:true});
+window.addEventListener('resize', frQueueStickyHead);
 document.addEventListener('click', e=>{
   const pop=$('#frPop'); if(!pop || pop.hidden) return;
   if(pop.contains(e.target)) return;
@@ -642,13 +686,13 @@ function renderGameBody(wrap, g){
       +'<td>'+(structLock?'':'<button type="button" class="fr-del">Delete</button>')+'</td></tr>';
   });
   h+='</tbody></table></div>'
-    // Add row lives under the last play row, at the bottom of the
+    // Add play lives under the last play row, at the bottom of the
     // grid: charting is append-at-the-bottom, so the control is
-    // always where the next row goes, never back up in the game bar.
-    // Adding a row is allowed even on a completed game — the row is
+    // always where the next play goes, never back up in the game bar.
+    // Adding a play is allowed even on a completed game — the play is
     // shared structure with no marks yet; each scout's own lock
     // still governs their rating of it.
-    +'<div class="fr-add-row-bar"><button type="button" class="fr-btn secondary small" id="frAddRow">Add row</button></div>'
+    +'<div class="fr-add-row-bar"><button type="button" class="fr-btn secondary small" id="frAddRow">Add play</button></div>'
     +'<p class="fr-note">Result: recorded for context only, never scored.</p>';
   wrap.innerHTML=h;
   frBindTraitHeaders(wrap);
@@ -679,7 +723,7 @@ function renderGameBody(wrap, g){
       const rows=wrap.querySelectorAll('tbody tr'); const last=rows[rows.length-1];
       if(last){ const first=last.querySelector('select,input'); if(first) first.focus(); }
       saved('Saved');
-    }catch(e){ saved(e.message || 'Could not add the row'); }
+    }catch(e){ saved(e.message || 'Could not add the play'); }
     frAddingRow=false;
   };
   const delBtn=$('#frDelGame');
@@ -688,6 +732,7 @@ function renderGameBody(wrap, g){
     try{ await api('/api/film-room/games/'+g.id,{method:'DELETE'}); frGameId=null; await reloadCharting(); }
     catch(e){ saved(e.message || 'Could not delete the game'); }
   };
+  frQueueStickyHead();
 }
 function setMark(play,group,btn){
   const v=parseInt(btn.dataset.v,10); const trait=group.dataset.trait;
