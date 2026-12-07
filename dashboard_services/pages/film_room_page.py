@@ -174,6 +174,19 @@ html.fr-drag-lock,html.fr-drag-lock body{overflow:hidden!important}
 .fr-marks:focus{outline:none;border-color:var(--accent,#122d4b);box-shadow:0 0 0 3px rgba(59,130,246,.15)}
 .fr-mark:focus-visible,.fr-drag:focus-visible{outline:2px solid #38bdf8;outline-offset:-2px}
 .fr-del{font:inherit;font-size:12px;font-weight:700;border:0;background:transparent;color:#b91c1c;cursor:pointer}
+.fr-num-btn{font:inherit;font-weight:800;color:inherit;background:none;border:0;padding:0;cursor:pointer;border-radius:6px}
+.fr-num-btn:hover{color:#122d4b;text-decoration:underline}
+.fr-num-btn:focus-visible{outline:2px solid #38bdf8;outline-offset:-2px}
+.fr-play-table input.fr-num-edit{width:52px;min-width:0;min-height:30px;padding:2px 4px;text-align:center}
+.fr-play-table tbody tr.fr-gap-row td{position:static;text-align:left;background:#f4f6f8;color:var(--text-muted,#6b7280);font-size:12px;font-weight:700;padding-top:5px;padding-bottom:5px;white-space:nowrap}
+.fr-gap-in{position:sticky;left:12px;display:inline-block}
+.fr-gap-add{font:inherit;font-size:12px;font-weight:700;margin-left:10px;padding:3px 9px;border:1px solid #cbd5e1;border-radius:8px;background:var(--card,#fff);color:#122d4b;cursor:pointer}
+.fr-gap-add:hover:not(:disabled){border-color:#94a3b8;background:#f8fafc}
+.fr-gap-add:disabled{opacity:.45;cursor:default}
+.fr-add-row-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.fr-add-num{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:700;color:var(--text-muted,#6b7280)}
+.fr-add-num input{font:inherit;font-size:13px;font-weight:700;width:58px;min-height:32px;padding:4px 6px;border:1px solid var(--border,#e8eef4);border-radius:6px;background:transparent;box-sizing:border-box;text-align:center;color:var(--text,#122d4b)}
+.fr-add-num input:focus{border-color:var(--accent,#122d4b);background-color:var(--card,#fff);outline:none;box-shadow:0 0 0 3px rgba(59,130,246,.15)}
 .fr-muted{color:var(--text-muted,#6b7280);font-size:13px}
 .fr-note{color:var(--text-muted,#6b7280);font-size:12px;margin-top:8px}
 .fr-complete-bar{display:flex;justify-content:flex-end;align-items:center;gap:12px;border-top:1px solid #eef2f6;margin-top:14px;padding:12px 0 0}
@@ -771,6 +784,52 @@ function selHtml(field, options, cur, locked, extra){
   options.forEach(o=>{ h+='<option value="'+esc(o.v)+'"'+(String(cur==null?'':cur)===String(o.v)?' selected':'')+'>'+esc(o.t)+'</option>'; });
   return h+'</select>';
 }
+function frGapRowHtml(from, to, nTraits){
+  // A run of game plays with no charted row. Shared structure:
+  // every scout sees the same numbers and the same gaps. The add
+  // affordance targets the FIRST missing number; the rest of the
+  // gap keeps its line after the add.
+  const label=(from===to)
+    ? 'Play '+from+' not charted'
+    : 'Plays '+from+'\u2013'+to+' not charted';
+  return '<tr class="fr-gap-row"><td colspan="'+(7+nTraits)
+    +'"><span class="fr-gap-in"><span class="fr-gap-label">'+label
+    +'</span><button type="button" class="fr-gap-add" data-n="'
+    +from+'">Add play '+from+'</button></span></td></tr>';
+}
+function frStartRenumber(btn){
+  // Tap the game number in the # cell to correct it inline. A
+  // renumber is a structure edit (the server freeze applies);
+  // committing reloads the charting so order, gaps, and counts all
+  // re-derive from the server's numbers.
+  const pid=parseInt(btn.dataset.renum,10);
+  const play=findPlay(pid); if(!play) return;
+  const cur=(play.game_number!=null?play.game_number:play.play_number);
+  const input=document.createElement('input');
+  input.type='number'; input.min='1'; input.step='1'; input.value=cur;
+  input.className='fr-num-edit';
+  input.setAttribute('aria-label','Game number for this play');
+  btn.replaceWith(input); input.focus(); input.select();
+  let done=false;
+  const commit=async save=>{
+    if(done) return; done=true;
+    const v=parseInt(input.value,10);
+    if(!save || isNaN(v) || v<1 || v===cur){ renderGamesList(); return; }
+    try{
+      await api('/api/film-room/plays/'+pid,
+        {method:'PATCH', body:JSON.stringify({game_number:v})});
+      saved('Saved'); await reloadCharting();
+    }catch(e){
+      saved(e.message || 'Could not renumber the play');
+      renderGamesList();
+    }
+  };
+  input.addEventListener('keydown',e=>{
+    if(e.key==='Enter'){ e.preventDefault(); commit(true); }
+    else if(e.key==='Escape'){ commit(false); }
+  });
+  input.addEventListener('blur',()=>commit(true));
+}
 function renderGameBody(wrap, g){
   // Two locks on shared structure: MY completion locks my marks
   // (and, like any completion, the structure); the OTHER scout's
@@ -788,8 +847,22 @@ function renderGameBody(wrap, g){
     +'<div class="fr-play-wrap"><table class="fr-table fr-play-table"><thead><tr><th><button type="button" class="fr-undo-chip" id="frUndoBtn" onclick="frUndo()"'+(frUndoStack.length?'':' disabled')+'>Undo</button></th><th>Down</th><th>Distance</th><th>Situation</th><th>Result</th><th>'
     + traits.map(t=>'<button type="button" class="fr-th-btn" data-trait="'+esc(t)+'">'+esc(t)+'<span class="fr-th-info">i</span></button>').join('</th><th>')
     +'</th><th>Notes</th><th></th></tr></thead><tbody>';
+  // The grid thinks in GAME numbers (the offense's play number in
+  // the game's real sequence), not add order: the # cell shows the
+  // game number, and the holes between charted numbers render as
+  // "not charted" gap lines so a second scout can see exactly
+  // which game plays have no row yet. No trailing gap line: the
+  // game's total is not known.
+  const effNum=p=>(p.game_number!=null?p.game_number:p.play_number);
+  let prevNum=0;
   g.plays.forEach(p=>{
-    h+='<tr data-play-id="'+p.id+'"'+(myLock?' class="fr-locked"':(structLock?' class="fr-frozen"':''))+'><td><span class="fr-drag-cell"><button type="button" class="fr-drag" data-drag="'+p.id+'" aria-label="Drag to reorder play"></button><span class="fr-row-num">'+p.play_number+'</span></span></td>'
+    const gn=effNum(p);
+    if(gn>prevNum+1) h+=frGapRowHtml(prevNum+1, gn-1, traits.length);
+    prevNum=Math.max(prevNum, gn);
+    const numHtml=structLock
+      ? '<span class="fr-row-num">'+gn+'</span>'
+      : '<button type="button" class="fr-row-num fr-num-btn" data-renum="'+p.id+'" title="Set the game number for this play">'+gn+'</button>';
+    h+='<tr data-play-id="'+p.id+'"'+(myLock?' class="fr-locked"':(structLock?' class="fr-frozen"':''))+'><td><span class="fr-drag-cell"><button type="button" class="fr-drag" data-drag="'+p.id+'" aria-label="Drag to reorder play"></button>'+numHtml+'</span></td>'
       +'<td>'+selHtml('down', downOpts, p.down, structLock)+'</td>'
       +'<td>'+selHtml('distance', distOpts, p.distance||'', structLock)+'</td>'
       +'<td>'+selHtml('situation', sitOpts, p.situation||'', structLock)+'</td>'
@@ -802,19 +875,33 @@ function renderGameBody(wrap, g){
       +'</td><td><input data-field="notes" value="'+esc(p.notes||'')+'"'+(myLock?' disabled':'')+'></td>'
       +'<td>'+(structLock?'':'<button type="button" class="fr-del">Delete</button>')+'</td></tr>';
   });
+  const nextNum=g.plays.length?Math.max(...g.plays.map(effNum))+1:1;
   h+='</tbody></table></div>'
     // Add play lives under the last play row, at the bottom of the
     // grid: charting is append-at-the-bottom, so the control is
     // always where the next play goes, never back up in the game bar.
     // Adding a play is allowed even on a completed game — the play is
     // shared structure with no marks yet; each scout's own lock
-    // still governs their rating of it.
-    +'<div class="fr-add-row-bar"><button type="button" class="fr-btn secondary small" id="frAddRow">Add play</button></div>'
+    // still governs their rating of it. The number field carries the
+    // suggested next game number and stays editable, so a scout who
+    // skipped plays types the real one instead.
+    +'<div class="fr-add-row-bar"><label class="fr-add-num">Play <input type="number" id="frAddNum" min="1" step="1" value="'+nextNum+'"></label><button type="button" class="fr-btn secondary small" id="frAddRow">Add play</button></div>'
     +'<p class="fr-note">Result: recorded for context only, never scored.</p>';
   wrap.innerHTML=h;
   frBindTraitHeaders(wrap);
   const tbody=wrap.querySelector('tbody');
   tbody.querySelectorAll('.fr-drag').forEach(h=>h.addEventListener('pointerdown',e=>frStartDrag(e,h)));
+  tbody.querySelectorAll('.fr-num-btn').forEach(b=>b.addEventListener('click',()=>frStartRenumber(b)));
+  tbody.querySelectorAll('.fr-gap-add').forEach(b=>b.addEventListener('click',async()=>{
+    const n=parseInt(b.dataset.n,10); b.disabled=true;
+    try{
+      await api('/api/film-room/games/'+g.id+'/plays',
+        {method:'POST', body:JSON.stringify({game_number:n})});
+      saved('Saved'); await reloadCharting();
+    }catch(e){
+      saved(e.message || 'Could not add the play'); b.disabled=false;
+    }
+  }));
   tbody.querySelectorAll('tr').forEach(tr=>{
     const play=findPlay(parseInt(tr.dataset.playId,10)); if(!play) return;
     // Undo snapshots: selects record their pre-edit value on change;
@@ -862,10 +949,22 @@ function renderGameBody(wrap, g){
     if(frAddingRow) return;
     frAddingRow=true; addBtn.disabled=true;
     try{
-      const d=await api('/api/film-room/games/'+g.id+'/plays',{method:'POST',body:'{}'});
-      g.plays.push(d.play); frCharting.plays_charted+=1; renderCharting();
-      const rows=wrap.querySelectorAll('tbody tr'); const last=rows[rows.length-1];
-      if(last){ const first=last.querySelector('select,input'); if(first) first.focus(); }
+      const numEl=$('#frAddNum');
+      const typed=numEl?parseInt(numEl.value,10):NaN;
+      const body=(isNaN(typed)||typed<1)?{}:{game_number:typed};
+      const d=await api('/api/film-room/games/'+g.id+'/plays',
+        {method:'POST', body:JSON.stringify(body)});
+      // The new play lands at its game number, not at the end:
+      // insert it in game-number order so the grid (and its gaps)
+      // re-render truthfully without a refetch.
+      const np=d.play;
+      const nEff=(np.game_number!=null?np.game_number:np.play_number);
+      let at=g.plays.findIndex(p=>(p.game_number!=null?p.game_number:p.play_number)>nEff);
+      if(at<0) at=g.plays.length;
+      g.plays.splice(at,0,np);
+      frCharting.plays_charted+=1; renderCharting();
+      const live=document.querySelector('tr[data-play-id="'+np.id+'"]');
+      if(live){ const first=live.querySelector('select,input'); if(first) first.focus(); }
       saved('Saved');
     }catch(e){ saved(e.message || 'Could not add the play'); }
     frAddingRow=false;
@@ -896,6 +995,10 @@ function frStartDrag(e, handle){
   const tr=handle.closest('tr'); if(!tr) return;
   const tbody=tr.parentNode, wrap=tr.closest('.fr-play-wrap');
   const game=currentGame(); if(!game) return;
+  // Gap lines are derived display, not rows: they leave the DOM
+  // for the drag (the number set a drag preserves means the same
+  // gaps come back on the re-render at drop).
+  tbody.querySelectorAll('.fr-gap-row').forEach(r=>r.remove());
   e.preventDefault();
   try{ handle.setPointerCapture(e.pointerId); }catch(err){}
   const startOrder=Array.from(tbody.querySelectorAll('tr'))
@@ -936,14 +1039,19 @@ function frStartDrag(e, handle){
     try{
       const d=await api('/api/film-room/games/'+game.id+'/plays/reorder',
         {method:'POST', body:JSON.stringify({play_ids:newOrder})});
+      // The server moved the plays between the SAME numbered
+      // slots: take each play's new play_number/game_number from
+      // the response, re-sort into game-number order, and re-render
+      // so the numbers and the gap lines are the server's truth.
       const byId={};
-      (d.plays||[]).forEach(p=>{ byId[p.id]=p.play_number; });
-      game.plays.sort((a,b)=>newOrder.indexOf(a.id)-newOrder.indexOf(b.id));
-      game.plays.forEach(p=>{ if(byId[p.id]) p.play_number=byId[p.id]; });
-      tbody.querySelectorAll('tr').forEach((r,i)=>{
-        const n=r.querySelector('.fr-row-num');
-        if(n) n.textContent=i+1;
+      (d.plays||[]).forEach(p=>{ byId[p.id]=p; });
+      game.plays.forEach(p=>{
+        const u=byId[p.id];
+        if(u){ p.play_number=u.play_number; p.game_number=u.game_number; }
       });
+      const eff=p=>(p.game_number!=null?p.game_number:p.play_number);
+      game.plays.sort((a,b)=>eff(a)-eff(b));
+      renderGamesList();
       saved('Saved');
     }catch(err){
       renderGamesList();
@@ -987,6 +1095,7 @@ function markKey(e,play,group,tr){
 function playPayload(tr,play){
   const p={marks:play.marks||{}};
   tr.querySelectorAll('select,input').forEach(i=>{
+    if(!i.dataset.field) return;
     let v=i.value;
     if(i.dataset.field==='down') v = v==='' ? null : parseInt(v,10);
     p[i.dataset.field]=v;

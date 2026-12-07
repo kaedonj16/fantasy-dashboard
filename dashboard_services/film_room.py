@@ -765,8 +765,8 @@ def _shared_plays(cur, game_ids: list[int]) -> list[dict[str, Any]]:
     if not game_ids:
         return []
     cur.execute(
-        "SELECT id, game_id, play_number, down, distance, situation, "
-        "play_result, added_by FROM film_plays "
+        "SELECT id, game_id, play_number, game_number, down, distance, "
+        "situation, play_result, added_by FROM film_plays "
         "WHERE game_id = ANY(%s) ORDER BY play_number ASC, id ASC",
         (list(game_ids),))
     return [_row(p) for p in cur.fetchall()]
@@ -987,6 +987,7 @@ def _assemble_charting(cur, film_player_id: int, position: str,
             mine = mine_by_play.get(int(pd["id"]))
             plist.append({
                 "id": pd["id"], "play_number": pd["play_number"],
+                "game_number": pd.get("game_number"),
                 "down": pd["down"], "distance": pd["distance"],
                 "situation": pd["situation"],
                 "play_result": pd["play_result"],
@@ -1622,13 +1623,66 @@ def _game_state(cur, game_id: int) -> dict[str, Any] | None:
 
 def _play_state(cur, play_id: int) -> dict[str, Any] | None:
     cur.execute(
-        "SELECT pl.id, pl.game_id, pl.play_number, pl.down, pl.distance, "
+        "SELECT pl.id, pl.game_id, pl.play_number, pl.game_number, "
+        "pl.down, pl.distance, "
         "pl.situation, pl.play_result, pl.added_by, "
         "g.film_player_id, g.charted_position FROM film_plays pl "
         "JOIN film_games g ON g.id = pl.game_id WHERE pl.id = %s",
         (play_id,))
     row = _row(cur.fetchone())
     return row or None
+
+
+# ── The game-number anchor (migration 082) ──────────────────────
+#
+# Every play carries its GAME NUMBER: the offense's play number in
+# the game's real sequence. Scouts chart only the plays the player
+# is in, so add order is NOT game order — without the anchor, the
+# second scout cannot see which game plays the first scout skipped.
+# The grid displays game numbers and renders the holes between them
+# as "not charted" lines. play_number stays the dense serving
+# order; every mutator below maintains the invariant that the two
+# orders agree, so reads keep sorting by play_number.
+
+def _game_plays(cur, game_id: int) -> list[dict[str, Any]]:
+    """(id, play_number, game_number) for one game's plays, in
+    serving order."""
+    cur.execute(
+        "SELECT id, play_number, game_number FROM film_plays "
+        "WHERE game_id = %s ORDER BY play_number ASC, id ASC",
+        (game_id,))
+    return [_row(r) for r in cur.fetchall()]
+
+
+def _eff_number(play: dict[str, Any]) -> int:
+    """A play's game number, falling back to its play_number for a
+    legacy row the 082 backfill somehow missed."""
+    gn = play.get("game_number")
+    return int(gn) if gn is not None else int(play.get("play_number") or 0)
+
+
+def _validate_game_number(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError("game number must be a positive whole number")
+    return value
+
+
+def _resequence_play_numbers(cur, game_id: int) -> list[dict[str, Any]]:
+    """Rewrite play_number as the dense rank of the game-number
+    order, and return the game's plays in that order with their
+    fresh play_numbers. Called after any write that can move a play
+    within the game-number sequence (insert into a gap, renumber)."""
+    rows = _game_plays(cur, game_id)
+    rows.sort(key=lambda p: (_eff_number(p), int(p["play_number"]),
+                             int(p["id"])))
+    out = []
+    for rank, p in enumerate(rows, start=1):
+        if int(p["play_number"]) != rank:
+            cur.execute(
+                "UPDATE film_plays SET play_number = %s, "
+                "updated_at = now() WHERE id = %s", (rank, p["id"]))
+        out.append({**p, "play_number": rank})
+    return out
 
 
 def _game_completions(cur, game_id: int) -> set[str]:
@@ -1721,14 +1775,16 @@ def create_game(charting_id: int, grader: str, opponent: str,
             # charting begins immediately — no empty grid, no extra
             # tap to start.
             cur.execute(
-                "INSERT INTO film_plays (game_id, play_number, situation, "
-                "added_by) VALUES (%s, %s, 'Standard', %s) RETURNING id",
-                (gid, 1, grader))
+                "INSERT INTO film_plays (game_id, play_number, "
+                "game_number, situation, added_by) "
+                "VALUES (%s, %s, %s, 'Standard', %s) RETURNING id",
+                (gid, 1, 1, grader))
             pid = _row(cur.fetchone()).get("id")
             cur.execute(
                 "UPDATE film_chartings SET updated_at = now() WHERE id = %s",
                 (charting_id,))
-    starter = {"id": pid, "game_id": gid, "play_number": 1, "down": None,
+    starter = {"id": pid, "game_id": gid, "play_number": 1,
+               "game_number": 1, "down": None,
                "distance": "", "situation": "Standard", "play_result": "",
                "added_by": grader, "marks": {}, "notes": ""}
     return {"id": gid, "charting_id": charting_id,
@@ -1809,27 +1865,46 @@ def delete_game(game_id: int, grader: str) -> bool:
             return cur.rowcount > 0
 
 
-def create_play(game_id: int, grader: str) -> dict[str, Any]:
-    """Add a shared play row. Adds are allowed at any time — even on
-    a completed game: a fresh row carries no marks, and each scout's
-    own lock still governs their rating of it."""
+def create_play(game_id: int, grader: str,
+                game_number: int | None = None) -> dict[str, Any]:
+    """Add a shared play row AT a game number. Adds are allowed at
+    any time — even on a completed game: a fresh row carries no
+    marks, and each scout's own lock still governs their rating
+    of it.
+
+    With no game_number given, the play takes the next number after
+    the highest charted one (the in-sequence scout just taps
+    through). A scout filling a gap passes the real number; a number
+    already charted in the game is rejected. The new play's
+    play_number is resequenced so serving order stays game-number
+    order."""
     with get_conn() as conn:
         with conn.cursor() as cur:
             if not _game_state(cur, game_id):
                 raise NotOwnerError("game not found")
+            rows = _game_plays(cur, game_id)
+            taken = {_eff_number(p) for p in rows}
+            if game_number is None:
+                n = (max(taken) + 1) if taken else 1
+            else:
+                n = _validate_game_number(game_number)
+                if n in taken:
+                    raise ValueError(
+                        f"Play {n} is already charted in this game")
             cur.execute(
-                "SELECT COALESCE(MAX(play_number), 0) + 1 AS n FROM film_plays "
-                "WHERE game_id = %s", (game_id,))
-            n = _row(cur.fetchone()).get("n") or 1
-            cur.execute(
-                "INSERT INTO film_plays (game_id, play_number, situation, "
-                "added_by) VALUES (%s, %s, 'Standard', %s) RETURNING id",
-                (game_id, n, grader))
+                "INSERT INTO film_plays (game_id, play_number, "
+                "game_number, situation, added_by) "
+                "VALUES (%s, %s, %s, 'Standard', %s) RETURNING id",
+                (game_id, len(rows) + 1, n, grader))
             pid = _row(cur.fetchone()).get("id")
+            ordered = _resequence_play_numbers(cur, game_id)
+            play_number = next(p["play_number"] for p in ordered
+                               if int(p["id"]) == int(pid))
             cur.execute(
                 "UPDATE film_games SET updated_at = now() WHERE id = %s",
                 (game_id,))
-    return {"id": pid, "game_id": game_id, "play_number": n,
+    return {"id": pid, "game_id": game_id, "play_number": play_number,
+            "game_number": n,
             "down": None, "distance": "", "situation": "Standard",
             "play_result": "", "added_by": grader, "marks": {}, "notes": ""}
 
@@ -1844,34 +1919,46 @@ def reorder_plays(game_id: int, grader: str,
     content edits and deletes, which stay frozen — it is allowed even
     while a completion stands on the game, for either scout.
 
-    play_number IS the serving order (every play read sorts by it and
-    create appends MAX+1), so no separate order column is needed: the
-    reorder renumbers 1..n in the given order. The submitted list
-    must be exactly the game's current plays, each once.
+    Under the game-number anchor, a drag moves PLAYS between
+    numbered slots: the SET of game numbers in the game never
+    changes — the sorted numbers stay attached to their slots and
+    the plays submitted take them in the dropped order. So displayed
+    order always equals game-number order after a drag, and the gaps
+    between numbers are untouched. play_number is rewritten as the
+    dense rank of the same order. The submitted list must be exactly
+    the game's current plays, each once.
     """
     with get_conn() as conn:
         with conn.cursor() as cur:
             if not _game_state(cur, game_id):
                 raise NotOwnerError("game not found")
-            cur.execute(
-                "SELECT id FROM film_plays WHERE game_id = %s",
-                (game_id,))
-            current = [int(_row(r)["id"]) for r in cur.fetchall()]
+            rows = _game_plays(cur, game_id)
+            current = [int(p["id"]) for p in rows]
             wanted = [int(p) for p in play_ids]
             if len(wanted) != len(set(wanted)) \
                     or set(wanted) != set(current):
                 raise ValueError(
                     "play order must list every play in the game once")
-            for n, pid in enumerate(wanted, start=1):
+            slots = sorted(_eff_number(p) for p in rows)
+            # Numbers move between plays, so clear them first: the
+            # reassignment can then never collide with itself under
+            # the (game_id, game_number) unique index.
+            for pid in current:
+                cur.execute(
+                    "UPDATE film_plays SET game_number = %s, "
+                    "updated_at = now() WHERE id = %s", (None, pid))
+            out = []
+            for i, pid in enumerate(wanted):
                 cur.execute(
                     "UPDATE film_plays SET play_number = %s, "
-                    "updated_at = now() WHERE id = %s", (n, pid))
+                    "game_number = %s, updated_at = now() WHERE id = %s",
+                    (i + 1, slots[i], pid))
+                out.append({"id": pid, "play_number": i + 1,
+                            "game_number": slots[i]})
             cur.execute(
                 "UPDATE film_games SET updated_at = now() WHERE id = %s",
                 (game_id,))
-    return {"game_id": game_id,
-            "plays": [{"id": pid, "play_number": n}
-                      for n, pid in enumerate(wanted, start=1)]}
+    return {"game_id": game_id, "plays": out}
 
 
 _STRUCTURAL_COLS = ("down", "distance", "situation", "play_result")
@@ -1883,7 +1970,9 @@ def update_play(play_id: int, grader: str,
     only CHANGED fields count as edits, so a marks save on a
     structure-frozen game (payload still carries the row's unchanged
     down/distance/etc.) is not blocked by the freeze, and a structure
-    edit is not blocked by the other scout's marks lock.
+    edit is not blocked by the other scout's marks lock. A
+    game_number field is a renumber — a structure edit under the
+    same rules.
 
     Structural changes require the structure to be open (no
     completion standing); marks/notes changes require only that the
@@ -1902,6 +1991,23 @@ def update_play(play_id: int, grader: str,
             struct_changed = {
                 k: v for k, v in clean_struct.items()
                 if v != state.get(k)}
+            # A game_number change is a RENUMBER: a structure edit
+            # like any other (the freeze gate below), validated as a
+            # positive whole number that no other play in the game
+            # already carries — a collision is rejected outright,
+            # never swapped silently.
+            gn_changed = False
+            new_gn = None
+            if "game_number" in fields:
+                new_gn = _validate_game_number(fields["game_number"])
+                if new_gn != _eff_number(state):
+                    rows = _game_plays(cur, game_id)
+                    if any(int(p["id"]) != int(state["id"])
+                           and _eff_number(p) == new_gn for p in rows):
+                        raise ValueError(
+                            f"Play {new_gn} is already charted in "
+                            "this game")
+                    gn_changed = True
             mine = _my_marks_row(cur, play_id, grader) or {
                 "marks": {}, "notes": ""}
             new_marks = mine["marks"]
@@ -1915,7 +2021,7 @@ def update_play(play_id: int, grader: str,
                 new_notes = str(fields["notes"] or "")
                 notes_changed = new_notes != mine["notes"]
             completions = _game_completions(cur, game_id)
-            if struct_changed and completions:
+            if (struct_changed or gn_changed) and completions:
                 raise GameLockedError(
                     "a completed game locks its structure; "
                     "reopen it to edit")
@@ -1928,6 +2034,16 @@ def update_play(play_id: int, grader: str,
                 cur.execute(
                     f"UPDATE film_plays SET {', '.join(sets)} WHERE id = %s",
                     (*struct_changed.values(), play_id))
+            if gn_changed:
+                cur.execute(
+                    "UPDATE film_plays SET game_number = %s, "
+                    "updated_at = now() WHERE id = %s",
+                    (new_gn, play_id))
+                ordered = _resequence_play_numbers(cur, game_id)
+                state = {**state, "game_number": new_gn,
+                         "play_number": next(
+                             p["play_number"] for p in ordered
+                             if int(p["id"]) == play_id)}
             if marks_changed or notes_changed:
                 _ensure_charting(cur, int(state["film_player_id"]), pos,
                                  grader)
@@ -1941,12 +2057,14 @@ def update_play(play_id: int, grader: str,
                             updated_at = now()
                     """,
                     (play_id, grader, json.dumps(new_marks), new_notes))
-            if struct_changed or marks_changed or notes_changed:
+            if struct_changed or marks_changed or notes_changed \
+                    or gn_changed:
                 cur.execute(
                     "UPDATE film_games SET updated_at = now() WHERE id = %s",
                     (game_id,))
             out = {"id": state["id"], "game_id": game_id,
                    "play_number": state["play_number"],
+                   "game_number": state.get("game_number"),
                    "added_by": state.get("added_by"),
                    "marks": new_marks, "notes": new_notes}
             for k in _STRUCTURAL_COLS:

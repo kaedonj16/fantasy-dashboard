@@ -469,10 +469,17 @@ def api_film_delete_game(game_id):
                     methods=["POST"])
 @sa.scouting_required
 def api_film_create_play(game_id):
+    # An optional game_number anchors the new play in the game's
+    # real sequence (a scout filling a gap passes it; without one
+    # the play takes the next number after the highest charted).
+    data = request.get_json(silent=True) or {}
     try:
-        play = fr.create_play(game_id, sa.current_user())
+        play = fr.create_play(game_id, sa.current_user(),
+                              data.get("game_number"))
     except (fr.NotOwnerError, fr.GameLockedError) as e:
         return _locked_or_404(e)
+    except (ValueError, TypeError) as e:
+        return jsonify({"error": str(e)}), 400
     return jsonify({"play": play}), 201
 
 
