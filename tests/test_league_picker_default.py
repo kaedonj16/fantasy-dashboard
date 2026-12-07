@@ -266,3 +266,87 @@ def test_index_next_wins_over_picker_and_default(offline_client, monkeypatch):
     resp = offline_client.get("/?next=/portfolio")
     assert resp.status_code == 302
     assert resp.headers["Location"].endswith("/portfolio")
+
+
+# ── picker row markup ────────────────────────────────────────────────────────
+
+def _picker_row(**overrides):
+    row = {
+        "platform": "sleeper", "league_id": "A", "season": 2026,
+        "name": "Blackedraw", "team_name": "Caleb's Casting Couch",
+        "title": "Caleb's Casting Couch", "record": "9-3", "rank": 3,
+        "total_teams": 12, "posture": "Contend", "posture_cls": "contend",
+        "is_favorite": True, "is_default": False, "needs_reconnect": False,
+        "url": "/sleeper/2026/A/dashboard",
+    }
+    row.update(overrides)
+    return row
+
+
+def test_picker_row_text_sizes_and_tight_right_cluster():
+    from dashboard_services.league_picker import render_picker_html
+
+    out = render_picker_html([_picker_row()], "/portfolio")
+    # Smaller text so real names fit at phone width.
+    assert ".lp-name{font-size:15px" in out
+    assert ".lp-meta{display:flex;align-items:center;gap:5px;font-size:12px" in out
+    assert ".lp-rec{flex:0 0 auto;font-size:12.5px;padding:5px 8px" in out
+    # The right cluster is compact: one small row gap, controls keep
+    # their 28px boxes (padding carries the tap target, not the gaps).
+    assert ".lp-row{display:flex;align-items:center;gap:5px" in out
+    assert ".lp-check{flex:0 0 auto;width:28px;height:28px" in out
+    assert ".lp-fav{flex:0 0 auto;width:28px;height:28px" in out
+    assert ".lp-kebab{width:28px;height:28px" in out
+
+
+def test_picker_meta_bits_are_whole_or_absent_never_clipped():
+    from dashboard_services.league_picker import render_picker_html
+
+    out = render_picker_html([_picker_row()], "/portfolio")
+    # Platform and posture are flex-none spans: whole or dropped whole,
+    # never squeezed mid-word. Only the league bit may ellipsize.
+    assert ".lp-meta-plat{flex:0 0 auto;}" in out
+    assert ".lp-posture{flex:0 0 auto;font-weight:700;}" in out
+    assert "<span class='lp-meta-plat'>Sleeper" in out
+    assert "<span class='lp-posture contend'>Contend</span>" in out
+    # No stray leading separator: the dot leads straight into the first
+    # meta bit, and separators ride inside the bit they follow.
+    assert "lp-dot'" in out
+    meta_start = out.index("lp-meta'>")
+    meta_html = out[meta_start:out.index("</span></span>", meta_start)]
+    assert "aria-hidden='true'>·</span><span" not in meta_html.split("lp-meta-league")[0]
+    assert meta_html.index("lp-meta-league") < meta_html.index("lp-sep")
+
+
+def test_picker_meta_without_league_bit_starts_with_platform():
+    from dashboard_services.league_picker import render_picker_html
+
+    row = _picker_row(team_name="", title="Alpha", name="Alpha")
+    out = render_picker_html([row], "/portfolio")
+    assert "<span class='lp-meta-plat'>Sleeper" in out
+    assert "lp-meta-league" not in out.split("lp-list")[1]
+
+
+# ── What's New toast deferral on the picker ──────────────────────────────────
+
+def test_changelog_toast_never_auto_opens_over_the_picker():
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parent.parent / "static" / "app.js").read_text()
+    toast_at = src.index('_showNotifToast(changelogData[0])')
+    gate_region = src[max(0, toast_at - 1600):toast_at]
+    # The toast block is gated on the picker being absent, and the gate
+    # sits before the changelog_toast_last write, so skipping the block
+    # defers the entry instead of consuming it.
+    assert 'document.getElementById("lpBackdrop")' in gate_region
+    assert "!pickerOpen" in gate_region
+    assert gate_region.index("!pickerOpen") < gate_region.index(
+        'localStorage.setItem("changelog_toast_last"')
+
+
+def test_picker_markup_itself_has_no_toast_trigger():
+    from dashboard_services.league_picker import render_picker_html
+
+    out = render_picker_html([_picker_row()], "/portfolio")
+    assert "_showNotifToast" not in out
+    assert "changelog_toast_last" not in out
