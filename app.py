@@ -6369,14 +6369,15 @@ def build_nav(league_id: Optional[str], active: str, platform: str, season: int)
         if league_rows_html:
             parts.append("<div class='settings-menu-heading'>League</div>")
             parts.append(league_rows_html)
+        # Opening league: the default the league picker honors. It is a
+        # preference, so the row lives in Preferences with the other
+        # preference controls. The select is CSD-enhanced like every
+        # other site select; its options sync from /api/my-leagues
+        # whenever Settings opens (wired in app.js), so the menu stays
+        # cheap to render and only "Ask every time" is server-rendered.
+        opening_row_html = ""
         if session.get("account_id"):
-            # Opening league: the default the league picker honors. The
-            # select is CSD-enhanced like every other site select; its
-            # options load lazily from /api/my-leagues when the gear
-            # opens (wired in app.js), so the menu stays cheap to render.
-            if not league_rows_html:
-                parts.append("<div class='settings-menu-heading'>League</div>")
-            parts.append(
+            opening_row_html = (
                 "<div class='settings-opening-row'>"
                 "<label class='settings-menu-label' for='openingLeagueSelect'>Opening league</label>"
                 "<select id='openingLeagueSelect' class='opening-league-select' "
@@ -6387,6 +6388,8 @@ def build_nav(league_id: Optional[str], active: str, platform: str, season: int)
         parts.append("<div class='settings-menu-heading'>Preferences</div>")
         parts.append(notif_settings_row)
         parts.append(dark_mode_toggle_html)
+        if opening_row_html:
+            parts.append(opening_row_html)
         parts.append("<div class='settings-menu-heading'>Tools</div>")
         parts.append(refresh_row)
         parts.append("<div class='settings-menu-heading'>Help</div>")

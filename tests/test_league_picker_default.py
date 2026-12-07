@@ -405,3 +405,81 @@ def test_picker_markup_itself_has_no_toast_trigger():
     out = render_picker_html([_picker_row()], "/portfolio")
     assert "_showNotifToast" not in out
     assert "changelog_toast_last" not in out
+
+
+# ── Settings "Opening league" control ────────────────────────────────────────
+
+def _app_js_opening_block():
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parent.parent / "static" / "app.js").read_text()
+    start = src.index("Opening league (default league) settings control")
+    end = src.index("Global utilities", start)
+    return src[start:end]
+
+
+def test_settings_opening_row_lives_in_preferences(offline_client, monkeypatch):
+    _index_setup(monkeypatch, _LEAGUES, None)
+    _signed_in(offline_client)
+    resp = offline_client.get("/")
+    assert resp.status_code == 200
+    body = resp.get_data(as_text=True)
+    # The control renders for signed-in accounts, as a CSD select whose
+    # first (server-rendered) option is "Ask every time".
+    assert "id='openingLeagueSelect'" in body
+    assert "class='opening-league-select'" in body
+    assert "<option value=''>Ask every time</option>" in body
+    # It sits inside the Preferences section (after its heading, before
+    # Tools), not up in the League section with the switcher.
+    prefs = body.index("settings-menu-heading'>Preferences")
+    tools = body.index("settings-menu-heading'>Tools")
+    row = body.index("settings-opening-row")
+    assert prefs < row < tools
+
+
+def test_opening_loader_is_not_gated_on_a_bubbling_click():
+    block = _app_js_opening_block()
+    # Regression: the loader used to hang off a bubble-phase document
+    # click, but the gear button and the CSD trigger both stop their
+    # clicks from bubbling, so opening Settings (or tapping the select)
+    # never reached it and the options were never fetched. The sync
+    # triggers must listen in the capture phase, which runs before any
+    # stopPropagation, and must cover the mobile sheet's account toggle
+    # as well as the desktop gear.
+    assert "addEventListener('click', function (e) {" in block
+    capture_at = block.index("}, true);")
+    assert block.index("#settingsGearBtn") < capture_at
+    assert block.index("#brSheetAcctToggle") < capture_at
+    # No one-shot latch: every open re-syncs, so a default changed in
+    # the switcher or the picker (or a league added later) shows up the
+    # next time Settings opens.
+    assert "if (loaded ||" not in block
+    assert "loaded = true" not in block
+    # A sync rebuilds the league options around the pinned first
+    # option instead of only ever appending to an empty select.
+    assert "sel.remove(" in block
+    assert "window.brSyncOpeningLeague" in block
+
+
+def test_opening_select_fit_matches_the_settings_menu():
+    from pathlib import Path
+
+    css = (Path(__file__).resolve().parent.parent / "static"
+           / "dashboard.css").read_text()
+    # The row follows the menu's own rhythm: same 12px/16px padding as
+    # .settings-menu-item and the same hairline separator under it.
+    row_at = css.index(".settings-opening-row {")
+    row_rule = css[row_at:css.index("}", row_at)]
+    assert "padding: 12px 16px" in row_rule
+    assert "border-bottom: 0.5px solid var(--border)" in row_rule
+    # The select itself is styled like the league switcher select in
+    # the same dropdown, so the CSD trigger copies the same metrics
+    # (an unstyled select hands the trigger the UA defaults instead).
+    sel_at = css.index(".opening-league-select {")
+    sel_rule = css[sel_at:css.index("}", sel_at)]
+    assert "width: 100%" in sel_rule
+    assert "padding: 8px 12px" in sel_rule
+    assert "font-size: 13px" in sel_rule
+    assert "border: 1px solid var(--border)" in sel_rule
+    assert "border-radius: var(--radius-sm)" in sel_rule
+    assert "background: var(--bg)" in sel_rule

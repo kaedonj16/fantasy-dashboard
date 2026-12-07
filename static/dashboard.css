@@ -3035,11 +3035,31 @@ html[data-theme="dark"] img[src*="discord-brands-solid.png"] {
     display: flex;
     flex-direction: column;
     gap: 6px;
-    padding: 8px 16px 12px;
+    padding: 12px 16px;
+    border-bottom: 0.5px solid var(--border);
+}
+
+.settings-opening-row .settings-menu-label {
+    font-size: 15px;
+    font-weight: 500;
 }
 
 .settings-opening-row .csd-wrap {
     width: 100%;
+}
+
+/* Styled like the league switcher select in the same dropdown, so the
+   CSD trigger copies the same metrics (an unstyled select would hand
+   the trigger the UA defaults instead). */
+.opening-league-select {
+    width: 100%;
+    padding: 8px 12px;
+    font-size: 13px;
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    cursor: pointer;
 }
 
 .nav-center {
