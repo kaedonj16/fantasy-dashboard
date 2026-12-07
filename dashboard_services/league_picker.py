@@ -122,33 +122,35 @@ background:var(--accent-soft);color:var(--text);font-size:13px;line-height:1.45;
 .lp-notice button{border:0;background:none;color:var(--accent-strong);font:inherit;
 font-weight:700;cursor:pointer;padding:0;text-decoration:underline;}
 [data-theme="dark"] .lp-notice button{color:var(--accent);}
-.lp-list{overflow-y:auto;padding:2px 14px 14px;display:flex;flex-direction:column;gap:8px;}
+.lp-list{overflow-y:auto;padding:2px 10px 12px;display:flex;flex-direction:column;gap:8px;}
 @media (min-width:769px){.lp-list{scrollbar-width:none;}.lp-list::-webkit-scrollbar{display:none;}}
-.lp-row{display:flex;align-items:center;gap:10px;min-height:68px;padding:10px 12px;
+.lp-row{display:flex;align-items:center;gap:5px;min-height:68px;padding:10px;
 background:var(--card);border:1px solid var(--border);border-radius:var(--radius);
 cursor:pointer;text-align:left;}
 .lp-row:hover{border-color:var(--accent);}
 .lp-crest{flex:0 0 auto;width:38px;height:38px;border-radius:9px;display:grid;
 place-items:center;color:#fff;font-size:13px;font-weight:800;}
 .lp-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px;}
-.lp-title-line{display:flex;align-items:center;gap:8px;min-width:0;}
-.lp-name{font-size:16px;font-weight:800;color:var(--text);white-space:nowrap;
+.lp-title-line{display:flex;align-items:center;gap:6px;min-width:0;}
+.lp-name{font-size:15px;font-weight:800;color:var(--text);white-space:nowrap;
 overflow:hidden;text-overflow:ellipsis;min-width:0;}
 .lp-badge{flex:0 0 auto;font-size:11px;font-weight:700;padding:2px 7px;
 border-radius:var(--radius-pill);background:var(--accent);color:var(--on-accent);}
-.lp-meta{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text-muted);
+.lp-meta{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--text-muted);
 white-space:nowrap;overflow:hidden;}
 .lp-dot{flex:0 0 auto;width:8px;height:8px;border-radius:50%;}
-.lp-meta-league{overflow:hidden;text-overflow:ellipsis;}
-.lp-posture{font-weight:700;}
+.lp-meta-league{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;}
+.lp-meta-plat{flex:0 0 auto;}
+.lp-sep{display:inline-block;margin-left:5px;}
+.lp-posture{flex:0 0 auto;font-weight:700;}
 .lp-posture.contend{color:#15803d;}
 .lp-posture.fringe,.lp-posture.bubble{color:#92400e;}
 .lp-posture.rebuild{color:#b91c1c;}
-.lp-rec{flex:0 0 auto;font-size:13px;padding:6px 9px;border-radius:var(--radius-pill);
+.lp-rec{flex:0 0 auto;font-size:12.5px;padding:5px 8px;border-radius:var(--radius-pill);
 background:var(--accent-soft);color:var(--text);white-space:nowrap;}
 .lp-rec b{font-weight:800;}
 .lp-rec span{color:var(--text-muted);font-weight:600;}
-.lp-reconnect{flex:0 0 auto;font-size:12px;font-weight:700;padding:6px 9px;
+.lp-reconnect{flex:0 0 auto;font-size:12px;font-weight:700;padding:5px 8px;
 border-radius:var(--radius-pill);background:#fef3c7;color:#92400e;white-space:nowrap;}
 [data-theme="dark"] .lp-reconnect{background:rgba(245,158,11,.16);color:#fbbf24;}
 .lp-check{flex:0 0 auto;width:28px;height:28px;border:0;background:none;cursor:pointer;
@@ -274,16 +276,32 @@ def render_picker_html(rows: list[dict], dismiss_url: str) -> str:
         platform = row["platform"]
         plat_label = _PLAT_LABELS.get(platform, platform.title())
         title = row["title"]
-        meta_bits = []
+        # Each bit carries its own trailing separator inside its span, so
+        # the league bit (the only one that may ellipsize) takes its
+        # separator with it when it shrinks: the line can never open with
+        # a stray separator, and the platform and posture bits are
+        # flex-none, so they render whole or not at all.
+        raw_bits = []
         if row["team_name"] and row["name"]:
-            meta_bits.append(
-                f"<span class='lp-meta-league'>{html.escape(row['name'])}</span>")
-        meta_bits.append(f"<span>{html.escape(plat_label)}</span>")
+            raw_bits.append(("league", row["name"]))
+        raw_bits.append(("plat", plat_label))
         if row["posture"]:
-            cls = html.escape(row["posture_cls"], quote=True)
-            meta_bits.append(
-                f"<span class='lp-posture {cls}'>{html.escape(row['posture'])}</span>")
-        meta = "<span aria-hidden='true'>·</span>".join(meta_bits)
+            raw_bits.append(("posture", row["posture"]))
+        meta_bits = []
+        for i, (kind, text) in enumerate(raw_bits):
+            sep = ("<span class='lp-sep' aria-hidden='true'>·</span>"
+                   if i < len(raw_bits) - 1 else "")
+            if kind == "league":
+                meta_bits.append(
+                    f"<span class='lp-meta-league'>{html.escape(text)}{sep}</span>")
+            elif kind == "plat":
+                meta_bits.append(
+                    f"<span class='lp-meta-plat'>{html.escape(text)}{sep}</span>")
+            else:
+                cls = html.escape(row["posture_cls"], quote=True)
+                meta_bits.append(
+                    f"<span class='lp-posture {cls}'>{html.escape(text)}</span>")
+        meta = "".join(meta_bits)
         rec = ""
         if row["record"] and not row["needs_reconnect"]:
             standing = ""

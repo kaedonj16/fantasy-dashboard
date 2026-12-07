@@ -21338,7 +21338,14 @@ document.addEventListener("DOMContentLoaded", () => {
       // only, once per entry per device. Gate on localStorage (persists
       // across logins) rather than sessionStorage, so a new login doesn't
       // re-fire the same toast; the dot still nags until they open the bell.
-      if (changelogData.length > 0 && changelogUnseen() && isLoggedIn) {
+      // The league picker sheet owns the signed-in home page: never
+      // auto-open the toast over it. Skipping the block entirely (rather
+      // than just hiding the toast) leaves changelog_toast_last unset,
+      // so the same entry still fires on the next page, and
+      // changelog_last_seen is untouched either way: fully deferred,
+      // never consumed.
+      const pickerOpen = !!document.getElementById("lpBackdrop");
+      if (changelogData.length > 0 && changelogUnseen() && isLoggedIn && !pickerOpen) {
         const latestDate = changelogData[0].date;
         if (localStorage.getItem("changelog_toast_last") !== latestDate) {
           localStorage.setItem("changelog_toast_last", latestDate);
