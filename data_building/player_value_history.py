@@ -8,6 +8,7 @@ from datetime import date, timedelta
 from typing import Optional, Iterable
 
 from dashboard_services.db import get_conn
+from dashboard_services.picks import current_pick_cutoff_year, is_dead_pick
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +53,22 @@ _player_history_cache: dict = {}
 _PLAYER_HISTORY_TTL = 600  # 10 minutes - history only updates daily
 
 _PICK_ID_RE = re.compile(r'^(\d{4})_(\d+)(?:_(.+))?$')
+
+def _live_snapshot_rows(player_list: list[dict], cutoff_year: int) -> list[dict]:
+    """Snapshot rows minus dead picks.
+
+    Picks from the current season or earlier belong to a completed draft
+    (they are players now), so they are never snapshotted — otherwise
+    their frozen rows keep surfacing as movers long after the draft.
+    """
+    return [r for r in player_list if not is_dead_pick(r["pid"], cutoff_year)]
+
+
+def _drop_dead_pick_movers(movers: list[dict], cutoff_year: int) -> list[dict]:
+    """Movers rows minus dead picks (see _live_snapshot_rows)."""
+    return [m for m in movers
+            if not is_dead_pick(str(m.get("player_id") or ""), cutoff_year)]
+
 
 def _format_pick_id(pid: str) -> str | None:
     """Return a human-readable label for a pick ID, or None if not a pick."""
@@ -298,6 +315,10 @@ def record_model_value_snapshot(
             "sf_value_12": safe_float("sf_value_12"),
             "sf_value_14": safe_float("sf_value_14"),
         })
+
+    # Dead-pick cutoff (shared with the model build via
+    # dashboard_services.picks): completed-draft picks are not snapshotted.
+    player_list = _live_snapshot_rows(player_list, current_pick_cutoff_year())
 
     if not player_list:
         return 0
@@ -686,7 +707,9 @@ def _get_top_movers_uncached(
             FantasyCalc/DynastyProcess-zeroed, i.e. what shows everywhere else on
             the site). Supplied by the caller because that lives at the app layer
             (get_model_value_table_cached). Used together with min_current_value.
-            Draft picks aren't in the map and are always kept.
+            Draft picks aren't in the map, so future picks bypass this floor
+            and are kept; picks from completed drafts are dropped by the
+            dead-pick cutoff below regardless.
     """
     init_value_history_db()
 
@@ -865,7 +888,8 @@ def _get_top_movers_uncached(
         # FantasyCalc/DynastyProcess-zeroed, exactly what shows everywhere else -
         # is the truth. current_values is that displayed-value map, supplied by
         # the caller (which has get_model_value_table_cached). Draft picks aren't
-        # in it and are always kept.
+        # in it, so picks bypass this floor (dead-year picks are dropped
+        # later by the cutoff, not here).
         if min_current_value > 0 and current_values is not None:
             pos_u = str(row_dict.get("position") or "").upper()
             is_pick = pos_u == "PICK" or ("_" in player_id)
@@ -911,6 +935,13 @@ def _get_top_movers_uncached(
                 row_dict["delta"] = round(float(row_dict.get("delta") or 0) * _r, 1)
 
         movers.append(row_dict)
+
+    # Dead-pick cutoff: a pick from the current season or earlier belongs
+    # to a completed draft, so it is not a mover whatever its stale
+    # history says. Future picks are kept (they are real, tradable
+    # assets). Applied before the limit slice so dead picks never
+    # consume board slots.
+    movers = _drop_dead_pick_movers(movers, current_pick_cutoff_year())
 
     # Re-sort by the (possibly rescaled) delta so ordering matches the shown values.
     risers = sorted(movers, key=lambda x: (x["delta"], x["new_value"]), reverse=True)[:limit]
