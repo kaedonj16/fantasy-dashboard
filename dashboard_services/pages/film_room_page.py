@@ -94,11 +94,12 @@ select.fr-input:focus{outline:none;border-color:var(--accent,#122d4b);box-shadow
 .fr-play-table tr.fr-dragging td:first-child{background:#e8eff7}
 html.fr-drag-lock,html.fr-drag-lock body{overflow:hidden!important}
 .fr-play-wrap.fr-drag-lock{overflow:hidden!important}
-.fr-chart-grid{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:16px;align-items:start}
+.fr-chart-grid{display:grid;grid-template-columns:minmax(0,1fr)}
 .fr-games-sec{min-width:0;margin-bottom:16px}
 .fr-games-sec .fr-card-head{padding-left:0;padding-right:0}
 .fr-grades-panel{min-width:0}
-.fr-grades-panel{position:sticky;top:16px}
+@media (min-width:641px){#frTraitRows{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:32px}}
+@media (min-width:1100px){#frTraitRows{grid-template-columns:repeat(3,minmax(0,1fr))}}
 .fr-film-grade{margin-bottom:6px}
 .fr-film-grade-label{font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--text-subtle,#64748b);margin-bottom:2px}
 .fr-film-grade-value{font-size:32px;font-weight:800;color:#122d4b;line-height:1.1}
@@ -212,7 +213,6 @@ html.fr-drag-lock,html.fr-drag-lock body{overflow:hidden!important}
 .fr-pop .pop-mark b{flex:0 0 24px;text-align:center;color:#fff;background:#122d4b;border-radius:6px;height:18px;line-height:18px;font-size:11px}
 .fr-pop .pop-anchors{margin-top:9px;padding-top:8px;border-top:1px solid #eef2f6;font-size:12px;line-height:1.5;color:var(--text-muted,#6b7280)}
 .fr-pop .pop-anchors b{color:#122d4b}
-@media (max-width:1180px){.fr-chart-grid{grid-template-columns:minmax(0,1fr)}.fr-grades-panel{position:static}}
 @media (max-width:640px){.fr-wrap{padding:16px 12px 48px}.fr-card-head{padding:14px 16px}.fr-card-pad{padding:14px 16px}.fr-player-card{padding:16px}.fr-player-name{font-size:24px}.fr-play-table{min-width:1120px}#frChartView{margin:0 -4px}.fr-games-sec .fr-card-head{padding-left:0;padding-right:0}.fr-game-body{padding:10px 0 2px}.fr-play-table th,.fr-play-table td{padding:6px}.fr-play-table select[data-field="down"]{width:64px}.fr-play-table select[data-field="distance"]{width:68px}.fr-play-table select[data-field="situation"]{width:128px}.fr-play-table select[data-field="play_result"]{width:176px}.fr-grades-panel{background:transparent;border:0;box-shadow:none}.fr-grades-panel .fr-card-head{padding-left:0;padding-right:0}.fr-grades-panel .fr-card-pad{padding-left:0;padding-right:0}}
 """
 
