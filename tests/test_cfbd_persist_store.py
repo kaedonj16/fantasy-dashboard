@@ -279,3 +279,20 @@ class TestFlagOff:
         monkeypatch.setattr(ing.requests, "get", transport.get)
         assert ing._cfbd_get("/stats/season", {"year": 2016}) == [{"x": 1}]
         assert len(transport.calls) == 1
+
+
+
+# ─────────────────────────────────────────────────────────────────────
+# The /games seed contract (Film Room schedule reader)
+# ─────────────────────────────────────────────────────────────────────
+
+class TestGamesSeedKey:
+    def test_games_store_key_matches_film_room_reader(self):
+        # scripts/seed_cfbd_games_cache.py stores each season under
+        # this key; dashboard_services.film_room reads the schedule
+        # with cache_key LIKE '/games|%'. If the key format drifts,
+        # the Film Room picker silently falls back to the generic
+        # team list for every player — pin the two ends together.
+        key = ing._cfbd_store_key("/games", {"year": 2025})
+        assert key == '/games|{"year":2025}'
+        assert key.startswith("/games|")
