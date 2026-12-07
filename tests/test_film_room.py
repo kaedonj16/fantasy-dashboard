@@ -1326,6 +1326,109 @@ def test_rubric_matches_traits():
             assert all(entry["marks"].values())
 
 
+def test_popover_rubric_text_is_pinned():
+    # The trait popovers render RUBRIC verbatim; pin one full entry
+    # so any drift in the shared text fails loudly.
+    from dashboard_services.film_rubric import RUBRIC
+    entry = RUBRIC["WR"]["Release"]
+    assert entry["description"] == (
+        "Beating press coverage and clean releases off the line: "
+        "using hands, feet, and leverage to get into the route on "
+        "time without being rerouted, held up, or pushed to the "
+        "sideline.")
+    assert entry["marks"]["0"] == (
+        "No release tested: free release against off coverage, "
+        "motion into the snap, or a run play away from him.")
+    assert entry["anchors"].startswith(
+        "Davante Adams and Justin Jefferson define the top end")
+
+
+def test_rubric_sheet_has_position_tabs(app):
+    client = _login(app, "admin-pw")
+    body = client.get("/admin/scouting").get_data(as_text=True)
+    # Four position tabs, QB active first.
+    for pos in ("QB", "RB", "WR", "TE"):
+        assert f'data-rtab="{pos}"' in body
+    assert 'class="fr-rtab active" data-rtab="QB"' in body
+    assert "frRubricTab" in body
+    # Four panels, exactly one visible: QB renders open, the rest
+    # carry the hidden attribute.
+    assert 'data-rpanel="QB">' in body
+    for pos in ("RB", "WR", "TE"):
+        assert f'data-rpanel="{pos}" hidden>' in body
+    # Each panel carries its position's traits: 6/6/6/5 trait cards.
+    panels = body.split('class="fr-rubric-panel"')[1:]
+    assert len(panels) == 4
+    counts = [p.count('class="fr-rubric-trait"') for p in panels]
+    assert counts == [6, 6, 6, 5]
+
+
+def test_mark_tip_descriptors_served_from_film_rubric(app):
+    # The mark-value tooltip reads the rubric embedded in the page;
+    # pin that the embedded copy IS film_rubric.RUBRIC, so all
+    # 23 traits x 5 values of descriptors come from the single
+    # source and none are invented at render time.
+    import json as _json
+
+    from dashboard_services.film_rubric import RUBRIC
+    client = _login(app, "admin-pw")
+    body = client.get("/admin/scouting").get_data(as_text=True)
+    start = body.index("const _r=") + len("const _r=")
+    embedded, _ = _json.JSONDecoder().raw_decode(body[start:])
+    assert embedded == RUBRIC
+    n = sum(len(e["marks"]) for traits in RUBRIC.values()
+            for e in traits.values())
+    assert n == 23 * 5
+    assert all(v for traits in RUBRIC.values() for e in traits.values()
+               for v in e["marks"].values())
+
+
+def test_mark_tip_hover_and_long_press_wiring(app):
+    client = _login(app, "admin-pw")
+    body = client.get("/admin/scouting").get_data(as_text=True)
+    # The tooltip element and its show/hide machinery ship.
+    assert 'id="frMarkTip"' in body
+    assert "frShowMarkTip" in body and "frHideMarkTip" in body
+    assert "frBindMarkTip(group)" in body
+    # Hover preview on desktop, long-press preview on touch, and
+    # the long-press click swallow so a preview never selects.
+    assert "mouseenter" in body and "pointerdown" in body
+    assert "frLpSuppress" in body
+    assert "contextmenu" in body
+
+
+def test_grid_scrollbar_hidden_but_scroll_intact(app):
+    # The play grid keeps its internal horizontal scroll (the
+    # sticky header sync reads scrollLeft) but renders no visible
+    # scrollbar of its own.
+    client = _login(app, "admin-pw")
+    body = client.get("/admin/scouting").get_data(as_text=True)
+    assert ".fr-game-body .fr-play-wrap::-webkit-scrollbar{display:none}" in body
+    assert "scrollbar-width:none" in body
+
+
+def test_rubric_guidance_comes_from_film_rubric(app):
+    import html as _html
+
+    from dashboard_services.film_rubric import CHARTING_CALLS, METHOD_LINES
+    assert set(CHARTING_CALLS) == {"global", "QB", "RB", "WR", "TE"}
+    assert all(CHARTING_CALLS.values()) and METHOD_LINES
+    client = _login(app, "admin-pw")
+    body = client.get("/admin/scouting").get_data(as_text=True)
+    # Every method line and every charting-calls line, global and
+    # per position, is rendered on the sheet from the source.
+    for line in METHOD_LINES:
+        assert _html.escape(line) in body
+    for lines in CHARTING_CALLS.values():
+        for line in lines:
+            assert _html.escape(line) in body
+    # Per-position calls sit inside their own tab panel.
+    panels = body.split('class="fr-rubric-panel"')
+    for i, pos in enumerate(("QB", "RB", "WR", "TE"), start=1):
+        for line in CHARTING_CALLS[pos]:
+            assert _html.escape(line) in panels[i]
+
+
 # ── Opening a player is not scouting them ──────────────────────────
 
 
