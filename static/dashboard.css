@@ -35366,24 +35366,20 @@ table.mid-table {
 .rc-subline { font-size: 12px; color: var(--text-muted); margin: -4px 0 12px; line-height: 1.45; font-weight: 500; }
 .rc-empty { font-size: 13px; color: var(--text-muted); padding: 6px 0; }
 
-/* Game Log: the section head is the disclosure toggle (the modal's
-   own section-head grammar: accent hairline, uppercase label), the
-   body starts hidden, and the chevron rotates open. */
-.rc-gamelog-toggle { display: flex; align-items: baseline; gap: 10px; width: 100%; background: none; border: none; border-bottom: 2px solid var(--accent); padding: 0 0 7px; margin: 0; cursor: pointer; font: inherit; text-align: left; }
-.rc-gamelog-title { font-size: 13px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--text); white-space: nowrap; }
-.rc-gamelog-meta { font-size: 10px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--text-subtle); }
+/* Game Log: the section head is a plain section head like every
+   other section in the modal (not collapsible); only the seasons
+   inside collapse. border-radius: 0 on the year heads is
+   load-bearing: the global button radius otherwise curves their
+   bottom borders into an arc. */
 .rc-gamelog-chev { margin-left: auto; font-size: 16px; line-height: 1; color: var(--text-muted); transition: transform 0.18s var(--ease-out); }
-.rc-gamelog-toggle[aria-expanded="true"] .rc-gamelog-chev { transform: rotate(90deg); }
-.rc-gamelog-body { padding-top: 12px; }
 
-/* Game Log seasons: stacked year cards in the site game log's
-   pattern - the latest season open, earlier seasons behind their
-   own year heads. The table mirrors the standard log's frozen
+/* Game Log seasons: stacked year rows in the site game log's
+   pattern - every season starts behind its own year head. The table mirrors the standard log's frozen
    pane: the Opponent column sticks at the left edge of the
    scroll wrap so names never clip mid-scroll on a phone. */
 .rc-gamelog-year { margin-bottom: 14px; }
 .rc-gamelog-year:last-child { margin-bottom: 2px; }
-.rc-gamelog-year-head { display: flex; align-items: baseline; gap: 10px; width: 100%; background: none; border: none; border-bottom: 1px solid var(--border); padding: 0 0 6px; margin: 0 0 10px; cursor: pointer; font: inherit; text-align: left; }
+.rc-gamelog-year-head { display: flex; align-items: baseline; gap: 10px; width: 100%; background: none; border: none; border-bottom: 1px solid var(--border); border-radius: 0; padding: 0 0 6px; margin: 0 0 10px; cursor: pointer; font: inherit; text-align: left; }
 .rc-gamelog-year-title { font-size: 12px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--text); white-space: nowrap; }
 .rc-gamelog-year-meta { font-size: 10px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--text-subtle); }
 .rc-gamelog-year-head .rc-gamelog-chev { font-size: 14px; }
@@ -35410,10 +35406,10 @@ table.mid-table {
 .rc-zmap-cap { font-size: 12px; color: var(--text-muted); margin: 10px 0 0; line-height: 1.45; font-weight: 500; }
 
 /* Comparables + class standing (rail) */
-.rc-comp { display: flex; gap: 11px; align-items: center; padding: 11px 0; cursor: pointer; }
+.rc-comp { display: flex; gap: 11px; align-items: flex-start; padding: 11px 0 5px; cursor: pointer; }
 .rc-comp-wrap { border-bottom: 1px solid var(--border); }
 .rc-comp-wrap:last-of-type { border-bottom: none; }
-.rc-comp-chev { width: 8px; height: 8px; flex: none; margin-left: 2px; border-right: 2px solid var(--text-muted); border-bottom: 2px solid var(--text-muted); transform: rotate(45deg); transition: transform .15s ease; }
+.rc-comp-chev { width: 8px; height: 8px; flex: none; margin-left: 2px; margin-top: 5px; border-right: 2px solid var(--text-muted); border-bottom: 2px solid var(--text-muted); transform: rotate(45deg); transition: transform .15s ease; }
 .rc-comp-wrap.open .rc-comp-chev { transform: rotate(225deg); }
 .rc-comp-panel { padding: 0 0 14px 53px; }
 .rc-cmp-legend { font-size: 10.5px; color: var(--text-muted); letter-spacing: .02em; margin-bottom: 8px; }
@@ -35430,13 +35426,15 @@ table.mid-table {
 .rc-comp-av { position: relative; width: 42px; height: 42px; border-radius: 10px; background: var(--bg-alt); overflow: hidden; flex: 0 0 42px; }
 .rc-comp-av i { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-style: normal; font-size: 12px; font-weight: 800; color: var(--text-muted); }
 .rc-comp-av img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.rc-comp-sim { margin-left: auto; font-size: 11px; font-weight: 600; color: var(--text-muted); white-space: nowrap; }
+.rc-comp-sim { font-size: 11px; font-weight: 600; color: var(--text-muted); white-space: nowrap; }
+.rc-comp-foot { display: flex; align-items: center; gap: 10px; padding: 0 0 11px 53px; }
+.rc-comp-foot .rc-comp-cmp { margin-left: auto; }
 .rc-comp-sim b { font-size: 12.5px; font-weight: 800; color: var(--text); }
 .rc-comp-info { flex: 1; min-width: 0; }
 .rc-comp-name { font-size: 13.5px; font-weight: 800; line-height: 1.2; color: var(--text); }
 .rc-comp-meta { font-size: 11.5px; color: var(--text-muted); margin-top: 3px; font-weight: 500; line-height: 1.35; }
 .rc-comp-why { font-size: 11.5px; color: var(--text-muted); margin-top: 3px; font-weight: 500; line-height: 1.35; font-variant-numeric: tabular-nums; }
-.rc-comp-cmp { flex: none; margin-left: 8px; height: 26px; padding: 0 9px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--bg-alt); color: var(--text); font-size: 11px; font-weight: 700; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; }
+.rc-comp-cmp { flex: none; height: 26px; padding: 0 9px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--bg-alt); color: var(--text); font-size: 11px; font-weight: 700; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; }
 .rc-comp-cmp:hover { background: var(--surface); }
 .rc-panel { border: 1px solid var(--border); background: var(--bg-alt); padding: 14px 14px 12px; margin-top: 18px; }
 #rkModalContent .rc-panel { border: none; background: transparent; padding: 0; }

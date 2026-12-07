@@ -379,8 +379,79 @@ def _db_available() -> bool:
     return True
 
 
+def ensure_prospect_headshots(prospects: List[Dict], conn=None) -> int:
+    """Fill missing headshot_url values on prospect dicts, in place.
+
+    Every pathway that persists a prospect funnels through
+    upsert_prospects (full pipeline ingestion, mock-draft creation,
+    the evaluation pipeline's seed upserts, the API's single-prospect
+    adds), so resolving here covers them all: a prospect who reaches
+    the board through any of them gets the same ESPN roster lookup
+    the pipeline's own Stage 2 fill does. Before this lived only in
+    the pipeline run, prospects added by the other paths (Collin
+    Dixon, 2027, via the stats/featured path) kept a NULL
+    headshot_url forever and their modal fell back to initials even
+    though ESPN carries their photo.
+
+    Best-effort by design: a prospect whose DB row already has a URL
+    is refilled from the DB instead of re-scraping, any lookup failure
+    leaves the URL unset, and nothing here can block the write.
+    PROSPECT_HEADSHOT_RESOLVE=0 disables resolution entirely.
+    Returns how many dicts gained a URL.
+    """
+    if os.getenv("PROSPECT_HEADSHOT_RESOLVE", "1") == "0":
+        return 0
+    missing = [p for p in prospects if not p.get("headshot_url")]
+    if not missing:
+        return 0
+    filled = 0
+    if conn is not None:
+        try:
+            ids = [p.get("player_id") for p in missing if p.get("player_id")]
+            if ids:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT player_id, headshot_url FROM rookie_prospects "
+                        "WHERE player_id = ANY(%s) AND headshot_url IS NOT NULL",
+                        (ids,),
+                    )
+                    known = {row["player_id"]: row["headshot_url"]
+                             for row in cur.fetchall()}
+                for p in missing:
+                    url = known.get(p.get("player_id"))
+                    if url:
+                        p["headshot_url"] = url
+                        filled += 1
+                missing = [p for p in missing if not p.get("headshot_url")]
+        except Exception as exc:
+            print(f"[pipeline] Headshot DB refill skipped - "
+                  f"{type(exc).__name__}: {exc}")
+    if missing:
+        try:
+            from .espn_scraper import fetch_espn_headshots
+            hs_map = fetch_espn_headshots(
+                [p.get("name") or "" for p in missing],
+                prospects_meta=missing,
+            )
+            for p in missing:
+                url = (hs_map.get((p.get("name") or "").lower().strip())
+                       or hs_map.get(p.get("name") or ""))
+                if url:
+                    p["headshot_url"] = url
+                    filled += 1
+        except Exception as exc:
+            print(f"[pipeline] Headshot resolution skipped - "
+                  f"{type(exc).__name__}: {exc}")
+    return filled
+
+
 def upsert_prospects(prospects: List[Dict], conn) -> int:
     from .ingestion import derive_season_dominator as _derive_season_dominator
+
+    # Headshots for every pathway: resolve any missing URL before the
+    # write (see ensure_prospect_headshots); the upsert's COALESCE
+    # then never has to carry a stale NULL forward.
+    ensure_prospect_headshots(prospects, conn)
 
     saved = 0
     with conn.cursor() as cur:

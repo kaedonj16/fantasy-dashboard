@@ -283,6 +283,29 @@ def test_renderers_show_evidence_line_and_compare_button(rel, fn):
     assert "CmpOpen()" in src
 
 
+@pytest.mark.parametrize("rel", ["static/app.js", "static/prospects.js"])
+def test_renderers_put_sim_and_compare_on_their_own_foot_row(rel):
+    # The rail is 262px of content width: avatar + name/meta/evidence
+    # + similarity + Compare + chevron on ONE flex line squeezed the
+    # info column to ~26px and stacked every word on its own line
+    # (Kaedon's 2026-12-07 Dixon screenshot). The similarity and the
+    # Compare button now sit on a foot row under the info, and the
+    # evidence pairs read prospect/comp instead of a flat number
+    # chain joined by middots.
+    src = _read(rel)
+    assert "rc-comp-foot" in src
+    assert "p.prospect + '/' + p.comp" in src
+    assert "p.prospect + ' · ' + p.comp" not in src
+
+
+def test_comp_foot_styles_present():
+    css = _read("static/dashboard.css")
+    assert ".rc-comp-foot" in css
+    block = css[css.index(".rc-comp-foot {"):css.index(".rc-comp-foot {") + 300]
+    assert "padding: 0 0 11px 53px;" in block
+    assert ".rc-comp-foot .rc-comp-cmp { margin-left: auto; }" in css
+
+
 def test_compare_styles_present_and_no_banned_radius():
     css = _read("static/dashboard.css")
     assert ".rc-comp-why" in css
