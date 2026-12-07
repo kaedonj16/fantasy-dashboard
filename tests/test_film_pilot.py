@@ -338,10 +338,12 @@ def app(store, monkeypatch):
             return False
 
         def fetchone(self):
-            return {"password_hash": pw_hash, "disabled": False}
+            return {"username": "grader", "label": "Scout 1",
+                    "password_hash": pw_hash, "password_enc": None,
+                    "disabled": False}
 
         def fetchall(self):
-            return []
+            return [self.fetchone()]
 
         def execute(self, sql, params=()):
             assert "FROM film_graders" in " ".join(sql.split())
@@ -561,14 +563,20 @@ def test_other_grader_status_word_only(app):
     theirs = next(r for r in _pilot(grader)["players"]
                   if r["name"] == "Jaxson Dart")
     # The grader sees the owner's status as a word, and nothing else:
-    # no counts, no grades for the other side.
+    # no counts, no grades for the other side. The cross-scout fields
+    # are the legacy single-other pair plus the registry list, whose
+    # entries carry a label and a status word only.
     assert theirs["other_grader"] == "kaedon"
     assert theirs["other_status"] == "Complete"
+    assert theirs["others"] == [{"grader": "kaedon",
+                                  "status": "Complete",
+                                  "label": "Owner"}]
     assert theirs["my_status"] == "Not started"
     assert theirs["games_charted"] == 0 and theirs["plays_charted"] == 0
     assert theirs["film_grade"] is None
     other_keys = {k for k in theirs if k.startswith("other")}
-    assert other_keys == {"other_grader", "other_status"}
+    assert other_keys == {"other_grader", "other_status",
+                          "other_label", "others"}
     assert json.dumps(theirs)  # payload stays serializable
 
 

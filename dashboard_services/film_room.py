@@ -4,10 +4,10 @@ Data-entry support for routes/film_room_bp.py (Prospect Scouting in the
 admin portal). The structure belongs to the player, the rating belongs
 to the scout (migration 080): games and play rows (opponent, date,
 down, distance, situation, result) are SHARED per (player, charted
-position) across both graders, while trait marks and notes are stored
-per (play, grader) in film_play_marks and never cross over — neither
-grader ever sees the other's marks, notes, or grades, only a bare
-status word. Grades are computed here, on read, from the shared plays
+position) across all scouts, while trait marks and notes are stored
+per (play, grader) in film_play_marks and never cross over — no scout
+ever sees another's marks, notes, or grades, only a bare status word
+per scout. Grades are computed here, on read, from the shared plays
 plus the requesting grader's own marks — never stored, never merged
 across graders. Per trait, across ALL shared games for a player at one
 charted position: grade = clamp(5 + 2.5 * mean(mark), 0, 10) over the
@@ -17,7 +17,9 @@ grades.
 
 Completion is per (game, grader) (film_game_completions): it locks
 THAT grader's marks on the game until they reopen it, and it freezes
-the game's structure for both graders while any completion stands.
+the game's structure for every scout while any completion stands.
+Compare unlocks per scout pair: a grader sees a Compare against each
+other scout who has also completed the player.
 Completed games count toward grades exactly like open games.
 """
 from __future__ import annotations
@@ -843,11 +845,30 @@ def _status_for(cur, film_player_id: int, position: str,
     return view["status"]
 
 
-def _other_grader(grader: str, all_graders: list[str]) -> str | None:
-    for g in all_graders:
-        if g != grader:
-            return g
-    return None
+def _other_graders(grader: str, all_graders: list[str]) -> list[str]:
+    """Every OTHER live identity, in registry order (owner first):
+    the scouts whose bare status words and per-pair Compare this
+    grader's payloads carry."""
+    return [g for g in all_graders if g != grader]
+
+
+def _others_payload(games, plays, marks, completions,
+                    grader: str, others: list[str],
+                    my_status: str, position: str,
+                    my_grades: dict[str, Any]):
+    """(others, compares) for one grader over one shared structure:
+    each other scout's bare status word, and a Compare payload per
+    other scout who is Complete on the player while this grader is
+    too — Compare unlocks per pair, never globally."""
+    others_out = []
+    compares: dict[str, Any] = {}
+    for other in others:
+        view = _scout_view(games, plays, marks, completions, other)
+        others_out.append({"grader": other, "status": view["status"]})
+        if my_status == "Complete" and view["status"] == "Complete":
+            compares[other] = _build_compare(
+                position, my_grades, _marks_list(marks, other), other)
+    return others_out, compares
 
 
 # ── Charting CRUD (grader-scoped) ────────────────────────────────────────────
@@ -919,13 +940,15 @@ def _charting_head(cur, charting_id: int) -> dict[str, Any] | None:
 
 
 def _assemble_charting(cur, film_player_id: int, position: str,
-                       grader: str, other: str | None) -> dict[str, Any]:
+                       grader: str,
+                       others: list[str]) -> dict[str, Any]:
     """The charting view over the SHARED structure for one grader:
     the shared games/plays, the grader's own marks/notes layered on,
-    their grades, the other grader's bare status, and Compare when
-    both are complete. The other grader's marks are read only to
-    compute their status word and, once unlocked, Compare — they are
-    never placed in the payload."""
+    their grades, every other scout's bare status, and a Compare per
+    scout pair that is both-Complete. The other scouts' marks are
+    read only to compute their status words and, once a pair
+    unlocks, that pair's Compare — they are never placed in the
+    payload."""
     games = [g for g in _shared_games(cur, [film_player_id])
              if g["charted_position"] == position]
     gids = [int(g["id"]) for g in games]
@@ -968,24 +991,24 @@ def _assemble_charting(cur, film_player_id: int, position: str,
         })
     grades = compute_grades(position, _marks_list(marks, grader))
     my_view = _scout_view(games, plays, marks, completions, grader)
-    other_status = None
-    compare = None
-    if other:
-        other_view = _scout_view(games, plays, marks, completions, other)
-        other_status = other_view["status"]
-        if my_view["status"] == "Complete" and other_status == "Complete":
-            compare = _build_compare(position, grades,
-                                     _marks_list(marks, other), other)
+    others_out, compares = _others_payload(
+        games, plays, marks, completions, grader, others,
+        my_view["status"], position, grades)
+    first = others[0] if others else None
+    first_status = next((e["status"] for e in others_out
+                         if e["grader"] == first), None)
     return {"games": out_games, "games_charted": len(out_games),
             "plays_charted": total_plays, "grades": grades,
-            "other_status": other_status, "compare": compare}
+            "other_grader": first, "other_status": first_status,
+            "compare": compares.get(first) if first else None,
+            "others": others_out, "compares": compares}
 
 
 def get_charting(charting_id: int, grader: str,
                  all_graders: list[str] | None = None) -> dict[str, Any] | None:
     """One grader's full charting detail: the shared structure with
-    their own rating layer, plus the other grader's bare status and
-    (only when both are complete) the Compare payload."""
+    their own rating layer, plus every other scout's bare status and
+    (per pair, only when both are complete) the Compare payloads."""
     with get_conn() as conn:
         with conn.cursor() as cur:
             head = _charting_head(cur, charting_id)
@@ -993,13 +1016,13 @@ def get_charting(charting_id: int, grader: str,
                 return None
             head = {**head,
                     "school": display_school(head.get("school"))}
-            other = _other_grader(grader, all_graders or [])
+            others = _other_graders(grader, all_graders or [])
             body = _assemble_charting(cur, int(head["film_player_id"]),
                                       head["charted_position"], grader,
-                                      other)
+                                      others)
     return {**head, **body,
             "traits": TRAITS[head["charted_position"]],
-            "other_grader": other}
+            "other_grader": body["other_grader"]}
 
 
 def get_or_preview_charting(prospect: dict[str, Any],
@@ -1021,7 +1044,7 @@ def get_or_preview_charting(prospect: dict[str, Any],
     pos = (charted_position or prospect.get("position") or "").upper()
     if pos not in TRAITS:
         raise ValueError(f"unsupported charted position: {pos}")
-    other = _other_grader(grader, all_graders or [])
+    others = _other_graders(grader, all_graders or [])
     existing_id: int | None = None
     film_player_id: int | None = None
     body: dict[str, Any] | None = None
@@ -1038,10 +1061,10 @@ def get_or_preview_charting(prospect: dict[str, Any],
                     existing_id = int(ch["id"])
                 else:
                     # No charting of mine yet: the preview still
-                    # shows the shared structure (the other scout's
+                    # shows the shared structure (the other scouts'
                     # games and plays) with my empty rating layer.
                     body = _assemble_charting(cur, film_player_id, pos,
-                                              grader, other)
+                                              grader, others)
     if existing_id is not None:
         full = get_charting(existing_id, grader, all_graders)
         if full is not None:
@@ -1049,8 +1072,12 @@ def get_or_preview_charting(prospect: dict[str, Any],
     if body is None:
         body = {"games": [], "games_charted": 0, "plays_charted": 0,
                 "grades": compute_grades(pos, []),
-                "other_status": ("Not started" if other else None),
-                "compare": None}
+                "other_grader": others[0] if others else None,
+                "other_status": ("Not started" if others else None),
+                "compare": None,
+                "others": [{"grader": o, "status": "Not started"}
+                           for o in others],
+                "compares": {}}
     return {
         "charting_id": None,
         "charted_position": pos,
@@ -1064,7 +1091,7 @@ def get_or_preview_charting(prospect: dict[str, Any],
         "sleeper_id": prospect.get("sleeper_id"),
         **body,
         "traits": TRAITS[pos],
-        "other_grader": other,
+        "other_grader": body["other_grader"],
     }
 
 
@@ -1125,8 +1152,8 @@ def _shared_by_player(cur, film_player_ids: list[int]):
 
 def list_charted(grader: str,
                  all_graders: list[str] | None = None) -> list[dict[str, Any]]:
-    """The hub rows for one grader: their own numbers, plus the other
-    grader's bare status per player (never their numbers).
+    """The hub rows for one grader: their own numbers, plus every
+    other scout's bare status per player (never their numbers).
 
     Batched: heads in one join, then the shared structure (games,
     plays, marks, completions) in four reads — a constant number of
@@ -1134,10 +1161,10 @@ def list_charted(grader: str,
 
     The list is work, not visits, and the work is the grader's OWN:
     a player lists only when this grader has added a game, marked
-    plays, or completed games on them. The other grader's structure
+    plays, or completed games on them. The other scouts' structure
     existing never puts a player on this list.
     """
-    other = _other_grader(grader, all_graders or [])
+    others = _other_graders(grader, all_graders or [])
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -1168,6 +1195,11 @@ def list_charted(grader: str,
                     continue
                 grades = compute_grades(head["charted_position"],
                                         _marks_list(marks, grader))
+                others_out = [
+                    {"grader": o,
+                     "status": _scout_view(games, plays, marks,
+                                           completions, o)["status"]}
+                    for o in others]
                 out.append({
                     "charting_id": int(head["charting_id"]),
                     "player_ref": head["player_ref"],
@@ -1183,10 +1215,10 @@ def list_charted(grader: str,
                     "qualifying_count": grades["qualifying_count"],
                     "trait_count": grades["trait_count"],
                     "my_status": view["status"],
-                    "other_grader": other,
-                    "other_status": (
-                        _scout_view(games, plays, marks, completions,
-                                    other)["status"] if other else None),
+                    "other_grader": others[0] if others else None,
+                    "other_status": (others_out[0]["status"]
+                                     if others_out else None),
+                    "others": others_out,
                 })
     return out
 
@@ -1403,7 +1435,7 @@ def _charting_exists(player_ref: str, position: str, grader: str) -> bool:
 def list_pilot(grader: str,
                all_graders: list[str] | None = None) -> dict[str, Any]:
     """The Blind Pilot section payload: the seeded set with the
-    viewer's own progress, and the other grader's status as a word
+    viewer's own progress, and every other scout's status as a word
     only — the same _status_for definition Compare unlock uses.
 
     Batched like list_charted: resolution in two reads, film players
@@ -1411,7 +1443,7 @@ def list_pilot(grader: str,
     viewer's marks in one joined read (the per-entry loop this
     replaces ran up to ~9 queries for each of the 51 entries on
     every hub load)."""
-    other = _other_grader(grader, all_graders or [])
+    others = _other_graders(grader, all_graders or [])
     with get_conn() as conn:
         with conn.cursor() as cur:
             state = _pilot_state_from(cur)
@@ -1441,8 +1473,10 @@ def list_pilot(grader: str,
                     "games_charted": 0, "plays_charted": 0,
                     "film_grade": None,
                     "my_status": "Not started",
-                    "other_grader": other,
-                    "other_status": ("Not started" if other else None),
+                    "other_grader": others[0] if others else None,
+                    "other_status": ("Not started" if others else None),
+                    "others": [{"grader": o, "status": "Not started"}
+                               for o in others],
                 }
                 if prospect:
                     pid = player_ids.get(prospect["player_ref"])
@@ -1456,10 +1490,15 @@ def list_pilot(grader: str,
                         row["plays_charted"] = view["plays_worked"]
                         row["film_grade"] = compute_grades(
                             pos, _marks_list(marks, grader))["film_grade"]
-                        if other:
-                            row["other_status"] = _scout_view(
-                                games, plays, marks, completions,
-                                other)["status"]
+                        if others:
+                            row["others"] = [
+                                {"grader": o,
+                                 "status": _scout_view(
+                                     games, plays, marks, completions,
+                                     o)["status"]}
+                                for o in others]
+                            row["other_status"] = row["others"][0][
+                                "status"]
                 rows.append(row)
     completed_at = state.get("completed_at")
     return {"is_complete": state["is_complete"],

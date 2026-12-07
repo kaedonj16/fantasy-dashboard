@@ -195,14 +195,61 @@ class _Cursor:
         self._rows = []
         self.rowcount = 0
         now = datetime.datetime.now(datetime.timezone.utc)
-        if "FROM film_graders" in s:
-            # The second password's single row (fixed grader identity).
+        if "film_graders" in s:
+            # The scout registry behind scouting_auth.
+            registry = st.get("scouts")
+            if registry is not None:
+                # Multi-row registry store (the multi-scout tests):
+                # a {key: row} dict served as the whole registry.
+                if s.startswith("SELECT"):
+                    self._rows = [
+                        {"username": key, "label": row["label"],
+                         "password_hash": row["password_hash"],
+                         "password_enc": row.get("password_enc"),
+                         "disabled": row.get("disabled", False)}
+                        for key, row in registry.items()]
+                elif s.startswith("INSERT INTO film_graders"):
+                    registry[params[0]] = {
+                        "label": params[1],
+                        "password_hash": params[2],
+                        "password_enc": params[3], "disabled": False}
+                    self.rowcount = 1
+                elif s.startswith("UPDATE film_graders"):
+                    row = registry.get(params[-1])
+                    if row is not None:
+                        if "password_hash = %s" in s:
+                            row["password_hash"] = params[0]
+                            row["password_enc"] = params[1]
+                            row["disabled"] = False
+                            self.rowcount = 1
+                        elif "password_hash = NULL" in s:
+                            if row["password_hash"]:
+                                row["password_hash"] = None
+                                row["password_enc"] = None
+                                row["disabled"] = True
+                                self.rowcount = 1
+                        elif "SET label" in s:
+                            row["label"] = params[0]
+                            self.rowcount = 1
+                return
+            # Single-row model: scout #1 (the fixed 'grader' key),
+            # present when a hash is set.
             h = st.get("second_pw_hash")
-            if s.startswith("SELECT") and h and params \
-                    and params[0] == "grader":
-                self._rows = [{"password_hash": h, "disabled": False}]
+            if s.startswith("SELECT"):
+                self._rows = ([{"username": "grader",
+                                "label": "Scout 1",
+                                "password_hash": h, "password_enc": None,
+                                "disabled": False}] if h else [])
             elif s.startswith("INSERT INTO film_graders"):
-                st["second_pw_hash"] = params[1]
+                # add_scout: (username, label, password_hash,
+                # password_enc)
+                st["second_pw_hash"] = params[2]
+                self.rowcount = 1
+            elif s.startswith("UPDATE film_graders"):
+                if "password_hash = %s" in s:
+                    st["second_pw_hash"] = params[0]
+                elif "password_hash = NULL" in s:
+                    st["second_pw_hash"] = None
                 self.rowcount = 1
             elif s.startswith("DELETE FROM film_graders"):
                 self.rowcount = 1 if st.get("second_pw_hash") else 0
@@ -1308,3 +1355,126 @@ def test_charting_without_a_game_is_not_on_the_scouted_list(app, store):
     assert game.status_code == 201
     players = client.get("/api/film-room/players").get_json()["players"]
     assert [p["name"] for p in players] == ["Test Quarterback"]
+
+
+# ── Multi-scout registry: N identities over the shared structure ────────────
+
+def _seed_registry(users):
+    users["scouts"] = {
+        "grader": {"label": "Scout 1",
+                   "password_hash": generate_password_hash("pw-two"),
+                   "password_enc": None, "disabled": False},
+        "scout-b": {"label": "Scout B",
+                    "password_hash": generate_password_hash("pw-bee"),
+                    "password_enc": None, "disabled": False},
+    }
+
+
+def test_three_identities_marks_stay_isolated(app, store, users):
+    _seed_registry(users)
+    # Each password resolves to its own identity, and only its own.
+    assert sa.verify_password("pw-two") == {"username": "grader",
+                                            "role": "grader"}
+    assert sa.verify_password("pw-bee") == {"username": "scout-b",
+                                            "role": "grader"}
+    assert sa.all_graders() == ["kaedon", "grader", "scout-b"]
+
+    owner = _login(app, "admin-pw")
+    cid, game_ids = _chart(owner, [3], mark=1)
+    gid = game_ids[0]
+    trait = fr.TRAITS["QB"][0]
+    detail = owner.get(
+        f"/api/film-room/chartings/{cid}").get_json()["charting"]
+    play_id = detail["games"][0]["plays"][0]["id"]
+
+    scout_a = _login(app, "pw-two")
+    scout_b = _login(app, "pw-bee")
+    # Scout A rates the shared play; scout B's layer stays empty and
+    # the owner's layer is untouched.
+    resp = scout_a.patch(f"/api/film-room/plays/{play_id}",
+                         json={"marks": {trait: 2}, "notes": "a note"})
+    assert resp.status_code == 200
+    preview_b = scout_b.get(
+        "/api/film-room/charting?player_ref=p1").get_json()["charting"]
+    p_b = preview_b["games"][0]["plays"][0]
+    assert p_b["marks"] == {} and p_b["notes"] == ""
+    assert preview_b["grades"]["film_grade"] is None
+    mine = owner.get(
+        f"/api/film-room/chartings/{cid}").get_json()["charting"]
+    assert mine["games"][0]["plays"][0]["marks"] == {trait: 1}
+
+    # Every other scout appears as label + status word only — no
+    # counts, marks, notes, or grades ride along.
+    others = {o["grader"]: o for o in preview_b["others"]}
+    assert set(others) == {"kaedon", "grader"}
+    assert others["kaedon"] == {"grader": "kaedon",
+                                "status": "In progress",
+                                "label": "Owner"}
+    assert others["grader"] == {"grader": "grader",
+                                "status": "In progress",
+                                "label": "Scout 1"}
+    assert preview_b["compares"] == {}
+    # Scout B's Scouted list shows both other scouts the same way.
+    rows_b = scout_b.get("/api/film-room/players").get_json()["players"]
+    assert rows_b == []  # structure alone is not scout B's work
+    scout_b.patch(f"/api/film-room/plays/{play_id}",
+                  json={"marks": {trait: -1}})
+    rows_b = scout_b.get("/api/film-room/players").get_json()["players"]
+    assert len(rows_b) == 1
+    others = {o["grader"]: o for o in rows_b[0]["others"]}
+    assert others["kaedon"]["label"] == "Owner"
+    assert others["grader"]["label"] == "Scout 1"
+    assert all(set(o) == {"grader", "status", "label"}
+               for o in rows_b[0]["others"])
+
+
+def test_compare_unlocks_per_scout_pair(app, store, users):
+    _seed_registry(users)
+    owner = _login(app, "admin-pw")
+    scout_a = _login(app, "pw-two")
+    scout_b = _login(app, "pw-bee")
+
+    cid_o, games_o = _chart(owner, [25], mark=1)     # film grade 7.5
+    cid_a, games_a = _chart(scout_a, [25], mark=2)   # film grade 10.0
+    cid_b, games_b = _chart(scout_b, [25], mark=0)   # film grade 5.0
+    all_games = games_o + games_a + games_b
+
+    # Nobody has completed: no Compare for anyone.
+    detail = owner.get(
+        f"/api/film-room/chartings/{cid_o}").get_json()["charting"]
+    assert detail["compares"] == {} and detail["compare"] is None
+
+    # Owner + scout A complete every shared game: the owner's
+    # Compare unlocks against A only; B is still just a status word.
+    for gid in all_games:
+        owner.post(f"/api/film-room/games/{gid}/complete", json={})
+        scout_a.post(f"/api/film-room/games/{gid}/complete", json={})
+    detail = owner.get(
+        f"/api/film-room/chartings/{cid_o}").get_json()["charting"]
+    assert set(detail["compares"]) == {"grader"}
+    cmp_a = detail["compares"]["grader"]
+    assert cmp_a["other_label"] == "Scout 1"
+    assert cmp_a["my_film_grade"] == 7.5
+    assert cmp_a["their_film_grade"] == 10.0
+    # The legacy single-other fields track the first other scout.
+    assert detail["compare"]["other_grader"] == "grader"
+    statuses = {o["grader"]: o["status"] for o in detail["others"]}
+    assert statuses == {"grader": "Complete", "scout-b": "In progress"}
+
+    # Scout B completes too: now the owner has a Compare per pair,
+    # each carrying that scout's own grades.
+    for gid in all_games:
+        scout_b.post(f"/api/film-room/games/{gid}/complete", json={})
+    detail = owner.get(
+        f"/api/film-room/chartings/{cid_o}").get_json()["charting"]
+    assert set(detail["compares"]) == {"grader", "scout-b"}
+    cmp_b = detail["compares"]["scout-b"]
+    assert cmp_b["other_label"] == "Scout B"
+    assert cmp_b["their_film_grade"] == 5.0
+    assert cmp_b["film_delta"] == 2.5
+    # And from scout B's seat, both pairs are available as well.
+    detail_b = scout_b.get(
+        f"/api/film-room/chartings/{cid_b}").get_json()["charting"]
+    assert set(detail_b["compares"]) == {"kaedon", "grader"}
+    assert detail_b["compares"]["kaedon"]["their_film_grade"] == 7.5
+    assert detail_b["compares"]["grader"]["their_film_grade"] == 10.0

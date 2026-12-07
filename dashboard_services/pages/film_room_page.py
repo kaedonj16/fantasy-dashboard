@@ -163,6 +163,11 @@ _CSS = """
 .fr-pw-label{font-weight:700;color:#122d4b;min-width:150px}
 .fr-pw-val{font-weight:700;color:#122d4b}
 .fr-pw-set{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding-top:14px}
+.fr-scout{border-bottom:1px solid #eef2f6;padding-bottom:8px}
+.fr-scout .fr-pw-row{border-bottom:0;padding-bottom:2px}
+.fr-scout-actions{margin-left:auto;display:inline-flex;gap:8px;align-items:center}
+.fr-cmp-picker{display:flex;gap:8px;flex-wrap:wrap;padding:14px 20px 0}
+.fr-btn.fr-cmp-on{background:#122d4b;color:#fff;border-color:#122d4b}
 .fr-rubric-sec{margin-bottom:26px}
 .fr-rubric-sec:last-child{margin-bottom:0}
 .fr-rubric-sec h3{font-size:22px;font-weight:800;color:#122d4b;border-bottom:2px solid #122d4b;padding-bottom:8px;margin:0 0 14px}
@@ -252,6 +257,7 @@ document.addEventListener('DOMContentLoaded', ()=>{
            pop.addEventListener('mouseleave', ()=>{ frPopTimer=setTimeout(frClosePop, 180); }); }
 });
 let frCharting = null, frGameId = null, frSchedule = null;
+let frCompareKey = null;
 let frSaveTimers = {};
 let frView = 'hub', frRubricReturn = 'hub';
 let frCollapse = {pilot:null, scouted:null};
@@ -349,7 +355,7 @@ async function frOpenPreview(playerRef, pos){
   const q='/api/film-room/charting?player_ref='+encodeURIComponent(playerRef)
     +(pos?'&charted_position='+encodeURIComponent(pos):'');
   const data=await api(q);
-  frCharting=data.charting;
+  frCharting=data.charting; frCompareKey=null;
   frGameId = frCharting.games.length ? frCharting.games[0].id : null;
   // Clear the add-game form with the player switch: until the new
   // schedule lands it must not still offer the previous player's
@@ -374,7 +380,7 @@ async function frSwitchPosition(pos){
 async function frOpenCharting(cid){
   try{
     const d=await api('/api/film-room/chartings/'+cid);
-    frCharting=d.charting; frGameId = frCharting.games.length ? frCharting.games[0].id : null;
+    frCharting=d.charting; frCompareKey=null; frGameId = frCharting.games.length ? frCharting.games[0].id : null;
     frSchedule=null; frToggleAddGame(false); renderCharting(); renderAddGame(); loadSchedule(); showView('chart');
   }catch(e){ saved(e.message || 'Could not open charting'); }
 }
@@ -410,18 +416,34 @@ function frSortClick(key){
   else { frSort={key:null, dir:0}; }
   renderHub();
 }
+function frOthersOf(rows){
+  const seen={}, out=[];
+  (rows||[]).forEach(r=>{ (r.others||[]).forEach(o=>{ if(!seen[o.grader]){ seen[o.grader]=1; out.push(o); } }); });
+  return out;
+}
+function frOthersHead(rows){
+  const all=frOthersOf(rows);
+  if(!all.length) return '';
+  if(all.length===1) return all[0].label || all[0].grader || '';
+  return 'Other scouts';
+}
+function frOthersCell(p){
+  const others=p.others||[];
+  if(!others.length) return '';
+  if(others.length===1) return esc(others[0].status||'');
+  return others.map(o=>'<div>'+esc(o.label||o.grader)+': '+esc(o.status||'')+'</div>').join('');
+}
 function renderHub(){
   const tbody=$('#frIndexBody'); tbody.innerHTML='';
   const cnt=$('#frIndexCount'); if(cnt) cnt.textContent = frHubRows.length ? String(frHubRows.length) : '';
-  const otherName = frHubRows.length && frHubRows[0].other_grader ? frHubRows[0].other_grader : null;
-  const oh=$('#frOtherHead'); if(oh) oh.textContent = otherName || '';
+  const oh=$('#frOtherHead'); if(oh) oh.textContent = frOthersHead(frHubRows);
   document.querySelectorAll('.fr-sort-th').forEach(th=>{
     const caret = th.querySelector('.fr-caret');
     if(caret) caret.textContent = (frSort.key===th.dataset.sort && frSort.dir) ? (frSort.dir===-1?'▾':'▴') : '';
   });
   frSortedRows().forEach(p=>{
     const tr=document.createElement('tr');
-    tr.innerHTML='<td class="fr-hub-name">'+esc(p.name)+'</td><td>'+esc(p.charted_position)+'</td><td>'+esc(p.school||'')+'</td><td>'+esc(p.draft_class_year||'')+'</td><td>'+p.games_charted+'</td><td>'+p.plays_charted+'</td><td>'+(p.film_grade==null?'Not enough evidence':p.film_grade.toFixed(2)+' ('+p.qualifying_count+' of '+p.trait_count+' traits)')+'</td><td>'+esc(p.other_status||'')+'</td>';
+    tr.innerHTML='<td class="fr-hub-name">'+esc(p.name)+'</td><td>'+esc(p.charted_position)+'</td><td>'+esc(p.school||'')+'</td><td>'+esc(p.draft_class_year||'')+'</td><td>'+p.games_charted+'</td><td>'+p.plays_charted+'</td><td>'+(p.film_grade==null?'Not enough evidence':p.film_grade.toFixed(2)+' ('+p.qualifying_count+' of '+p.trait_count+' traits)')+'</td><td>'+frOthersCell(p)+'</td>';
     tr.style.cursor='pointer'; tr.onclick=()=>frOpenCharting(p.charting_id);
     tbody.appendChild(tr);
   });
@@ -448,7 +470,7 @@ function renderPilot(){
   const players=frPilot.players||[];
   const cnt=$('#frPilotCount'); if(cnt) cnt.textContent = players.length ? String(players.length) : '';
   const oh=$('#frPilotOtherHead');
-  if(oh) oh.textContent = players.length && players[0].other_grader ? players[0].other_grader : '';
+  if(oh) oh.textContent = frOthersHead(players);
   const ctl=$('#frPilotControls'); ctl.innerHTML='';
   if(frPilot.can_manage){
     const b=document.createElement('button'); b.type='button'; b.className='fr-btn small';
@@ -461,7 +483,7 @@ function renderPilot(){
   const tbody=$('#frPilotBody'); tbody.innerHTML='';
   players.forEach(p=>{
     const tr=document.createElement('tr');
-    tr.innerHTML='<td class="fr-hub-name">'+esc(p.name)+'</td><td>'+esc(p.position)+'</td><td>'+esc(p.school||'')+'</td><td>'+esc(p.draft_class_year||'')+'</td><td>'+p.games_charted+'</td><td>'+p.plays_charted+'</td><td>'+(p.film_grade==null?'Not enough evidence':p.film_grade.toFixed(2))+'</td><td>'+esc(p.my_status||'')+'</td><td>'+esc(p.other_status||'')+'</td>';
+    tr.innerHTML='<td class="fr-hub-name">'+esc(p.name)+'</td><td>'+esc(p.position)+'</td><td>'+esc(p.school||'')+'</td><td>'+esc(p.draft_class_year||'')+'</td><td>'+p.games_charted+'</td><td>'+p.plays_charted+'</td><td>'+(p.film_grade==null?'Not enough evidence':p.film_grade.toFixed(2))+'</td><td>'+esc(p.my_status||'')+'</td><td>'+frOthersCell(p)+'</td>';
     if(p.resolved && p.player_ref){
       tr.style.cursor='pointer';
       tr.onclick=()=>frSelectPlayer({player_ref:p.player_ref, position:p.position});
@@ -507,20 +529,33 @@ function renderGrades(){
   });
   renderCompare();
 }
+function frComparePick(key){ frCompareKey=key; renderCompare(); }
 function renderCompare(){
   const box=$('#frCompare'); if(!box) return;
   const c=frCharting;
-  if(!c.other_grader){ box.style.display='none'; return; }
+  const others=c.others||[];
+  if(!others.length){ box.style.display='none'; return; }
   box.style.display='block';
-  if(!c.compare){
-    box.innerHTML='<div class="fr-card-head"><h2>Compare</h2></div><div class="fr-card-pad"><p class="fr-muted" style="margin:0">'+esc(c.other_grader)+': '+esc(c.other_status||'')+'</p></div>';
+  const compares=c.compares||{};
+  const eligible=others.filter(o=>compares[o.grader]);
+  if(!eligible.length){
+    box.innerHTML='<div class="fr-card-head"><h2>Compare</h2></div><div class="fr-card-pad">'
+      +others.map(o=>'<p class="fr-muted" style="margin:0 0 4px">'+esc(o.label||o.grader)+': '+esc(o.status||'')+'</p>').join('')
+      +'</div>';
     return;
   }
-  const cmp=c.compare;
+  if(!frCompareKey || !compares[frCompareKey]) frCompareKey=eligible[0].grader;
+  const cmp=compares[frCompareKey];
   const noEv='<span class="fr-muted">Not enough evidence</span>';
   let rows=cmp.traits.map(t=>'<tr><td>'+esc(t.trait)+'</td><td>'+(t.mine==null?noEv:t.mine.toFixed(2))+'</td><td>'+(t.theirs==null?noEv:t.theirs.toFixed(2))+'</td><td>'+(t.delta==null?'':(t.delta>0?'+':'')+t.delta.toFixed(2))+'</td></tr>').join('');
   rows+='<tr class="fr-cmp-total"><td>Film grade</td><td>'+(cmp.my_film_grade==null?noEv:cmp.my_film_grade.toFixed(2))+'</td><td>'+(cmp.their_film_grade==null?noEv:cmp.their_film_grade.toFixed(2))+'</td><td>'+(cmp.film_delta==null?'':(cmp.film_delta>0?'+':'')+cmp.film_delta.toFixed(2))+'</td></tr>';
-  box.innerHTML='<div class="fr-card-head"><h2>Compare</h2></div><div class="fr-play-wrap"><table class="fr-table fr-compare-table"><thead><tr><th>Trait</th><th>Mine</th><th>'+esc(cmp.other_grader)+'</th><th>Δ</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
+  let picker='';
+  if(eligible.length>1){
+    picker='<div class="fr-cmp-picker">'
+      +eligible.map(o=>'<button type="button" class="fr-btn secondary small'+(o.grader===frCompareKey?' fr-cmp-on':'')+'" onclick="frComparePick(\\''+o.grader+'\\')">'+esc(o.label||o.grader)+'</button>').join('')
+      +'</div>';
+  }
+  box.innerHTML='<div class="fr-card-head"><h2>Compare</h2></div>'+picker+'<div class="fr-play-wrap"><table class="fr-table fr-compare-table"><thead><tr><th>Trait</th><th>Mine</th><th>'+esc(cmp.other_label||cmp.other_grader)+'</th><th>Δ</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
 }
 function currentGame(){ if(!frCharting || frGameId==null) return null; return frCharting.games.find(g=>g.id===frGameId) || null; }
 function renderCharting(){
@@ -691,14 +726,14 @@ function queueSavePlay(playId,tr,immediate){
       Object.assign(play,d.play||{});
       if(frCharting.charting_id){
         const detail=await api('/api/film-room/chartings/'+frCharting.charting_id);
-        frCharting.grades=detail.charting.grades; frCharting.plays_charted=detail.charting.plays_charted; frCharting.games_charted=detail.charting.games_charted; frCharting.compare=detail.charting.compare; frCharting.other_status=detail.charting.other_status;
+        frCharting.grades=detail.charting.grades; frCharting.plays_charted=detail.charting.plays_charted; frCharting.games_charted=detail.charting.games_charted; frCharting.compare=detail.charting.compare; frCharting.other_status=detail.charting.other_status; frCharting.others=detail.charting.others; frCharting.compares=detail.charting.compares;
       } else {
         // First mark from a preview: the save ensured my charting
         // server-side — pick up its id and my grades without a
         // full re-render of the grid I'm editing.
         const prev=await api('/api/film-room/charting?player_ref='+encodeURIComponent(frCharting.player_ref)+'&charted_position='+encodeURIComponent(frCharting.charted_position));
         if(prev.charting){
-          frCharting.charting_id=prev.charting.charting_id; frCharting.grades=prev.charting.grades; frCharting.plays_charted=prev.charting.plays_charted; frCharting.games_charted=prev.charting.games_charted; frCharting.compare=prev.charting.compare; frCharting.other_status=prev.charting.other_status;
+          frCharting.charting_id=prev.charting.charting_id; frCharting.grades=prev.charting.grades; frCharting.plays_charted=prev.charting.plays_charted; frCharting.games_charted=prev.charting.games_charted; frCharting.compare=prev.charting.compare; frCharting.other_status=prev.charting.other_status; frCharting.others=prev.charting.others; frCharting.compares=prev.charting.compares;
         }
       }
       renderGrades(); renderHubMeta(); saved('Saved'); loadIndex(); loadPilot().catch(()=>{});
@@ -842,34 +877,52 @@ def _rubric_sheet_html() -> str:
     return "".join(parts)
 
 
-_PASSWORDS_JS = """
-let frSecondPwSet = false, frPwRevealed = false, frPwCache = null;
-async function frLoadSecondPw(){
-  const state=$('#frSecondPwState'); if(!state) return;
-  const data=await api('/api/film-room/second-password');
-  frSecondPwSet=!!data.set; renderSecondPw();
+_SCOUTS_JS = """
+let frScouts=[], frPwRevealed=false, frPwCache=null;
+async function frLoadScouts(){
+  const box=$('#frScoutRows'); if(!box) return;
+  const data=await api('/api/film-room/scouts');
+  frScouts=data.scouts||[]; renderScouts();
 }
-function renderSecondPw(){
-  const state=$('#frSecondPwState'); if(!state) return;
-  state.textContent = frSecondPwSet ? 'Set' : 'Not set';
-  const rm=$('#frSecondPwRemove');
-  if(rm) rm.style.display = frSecondPwSet ? '' : 'none';
+function frScoutStatus(sc){ return sc.disabled ? 'Disabled' : (sc.has_password ? 'Set' : 'Not set'); }
+function renderScouts(){
+  const box=$('#frScoutRows'); if(!box) return;
+  box.innerHTML='';
+  frScouts.forEach(sc=>{
+    const wrap=document.createElement('div'); wrap.className='fr-scout';
+    wrap.innerHTML='<div class="fr-pw-row">'
+      +'<span class="fr-pw-label">'+esc(sc.label)+'</span>'
+      +'<span class="fr-muted">'+frScoutStatus(sc)+'</span>'
+      +'<span class="fr-pw-val" id="frScoutVal-'+sc.key+'"></span>'
+      +'<span class="fr-scout-actions">'
+      +'<button type="button" class="fr-btn-ghost" onclick="frScoutRenameToggle(\\''+sc.key+'\\')">Rename</button>'
+      +(sc.has_password?'<button type="button" class="fr-btn-ghost" onclick="frScoutRemove(\\''+sc.key+'\\')">Remove</button>':'')
+      +'</span></div>'
+      +'<div class="fr-pw-set" id="frScoutEdit-'+sc.key+'" style="display:none">'
+      +'<input id="frScoutLabel-'+sc.key+'" class="fr-input" type="text" value="'+esc(sc.label)+'" autocomplete="off">'
+      +'<button type="button" class="fr-btn secondary" onclick="frScoutRename(\\''+sc.key+'\\')">Save label</button>'
+      +'</div>'
+      +'<div class="fr-pw-set">'
+      +'<input id="frScoutPw-'+sc.key+'" class="fr-input" type="password" placeholder="Password" autocomplete="new-password">'
+      +'<button type="button" class="fr-btn" onclick="frScoutSetPw(\\''+sc.key+'\\')">Set password</button>'
+      +'<span id="frScoutMsg-'+sc.key+'" class="fr-muted"></span>'
+      +'</div>';
+    box.appendChild(wrap);
+  });
   renderPwVals();
 }
 function renderPwVals(){
   const btn=$('#frPwRevealBtn');
   if(btn) btn.textContent = frPwRevealed ? 'Hide' : 'Reveal';
-  const a=$('#frAdminPwVal'), s=$('#frSecondPwVal');
-  if(!frPwRevealed || !frPwCache){
-    if(a) a.textContent='';
-    if(s) s.textContent='';
-    return;
-  }
-  if(a) a.textContent = frPwCache.admin.password || 'Not set';
-  if(s){
-    const sec=frPwCache.second||{};
-    s.textContent = !sec.set ? 'Not set' : (sec.password || 'Unavailable');
-  }
+  const a=$('#frAdminPwVal');
+  if(a) a.textContent = (frPwRevealed && frPwCache) ? (frPwCache.admin.password || 'Not set') : '';
+  frScouts.forEach(sc=>{
+    const s=document.getElementById('frScoutVal-'+sc.key);
+    if(!s) return;
+    if(!frPwRevealed || !frPwCache){ s.textContent=''; return; }
+    const rec=(frPwCache.scouts||{})[sc.key]||{};
+    s.textContent = !rec.set ? '' : (rec.password || 'Unavailable');
+  });
 }
 async function frRevealPw(){
   if(frPwRevealed){ frPwRevealed=false; renderPwVals(); return; }
@@ -878,24 +931,47 @@ async function frRevealPw(){
   }
   frPwRevealed=true; renderPwVals();
 }
-function frPwChanged(){
+function frScoutsChanged(){
   frPwCache=null; frPwRevealed=false; renderPwVals();
-  frLoadSecondPw();
+  frLoadScouts().catch(()=>{});
 }
-async function frSetSecondPw(){
-  const p=$('#frSecondPw'), msg=$('#frSecondPwMsg');
-  if(!p.value) return;
+function frScoutMsg(key,msg){ const m=document.getElementById('frScoutMsg-'+key); if(m) m.textContent=msg||''; }
+async function frScoutSetPw(key){
+  const p=document.getElementById('frScoutPw-'+key);
+  if(!p || !p.value) return;
   try{
-    await api('/api/film-room/second-password',{method:'POST',body:JSON.stringify({password:p.value})});
-  }catch(e){ if(msg) msg.textContent='Not set'; return; }
-  p.value=''; if(msg) msg.textContent='';
-  frPwChanged();
+    await api('/api/film-room/scouts/'+key+'/password',{method:'POST',body:JSON.stringify({password:p.value})});
+  }catch(e){ frScoutMsg(key, e.message||'Not set'); return; }
+  frScoutsChanged();
 }
-async function frRemoveSecondPw(){
-  await api('/api/film-room/second-password',{method:'DELETE'});
-  frPwChanged();
+function frScoutRenameToggle(key){
+  const row=document.getElementById('frScoutEdit-'+key);
+  if(row) row.style.display = row.style.display==='none' ? '' : 'none';
 }
-document.addEventListener('DOMContentLoaded',()=>{ frLoadSecondPw().catch(()=>{}); });
+async function frScoutRename(key){
+  const p=document.getElementById('frScoutLabel-'+key);
+  if(!p || !p.value.trim()) return;
+  try{
+    await api('/api/film-room/scouts/'+key+'/label',{method:'POST',body:JSON.stringify({label:p.value})});
+  }catch(e){ frScoutMsg(key, e.message||'Not renamed'); return; }
+  frScoutsChanged();
+}
+async function frScoutRemove(key){
+  try{
+    await api('/api/film-room/scouts/'+key,{method:'DELETE'});
+  }catch(e){ frScoutMsg(key, e.message||'Not removed'); return; }
+  frScoutsChanged();
+}
+async function frAddScout(){
+  const l=$('#frNewScoutLabel'), p=$('#frNewScoutPw'), msg=$('#frScoutAddMsg');
+  if(!l.value.trim() || !p.value){ if(msg) msg.textContent='Label and password required'; return; }
+  try{
+    await api('/api/film-room/scouts',{method:'POST',body:JSON.stringify({label:l.value,password:p.value})});
+  }catch(e){ if(msg) msg.textContent=e.message||'Not added'; return; }
+  l.value=''; p.value=''; if(msg) msg.textContent='';
+  frScoutsChanged();
+}
+document.addEventListener('DOMContentLoaded',()=>{ frLoadScouts().catch(()=>{}); });
 """
 
 
@@ -917,18 +993,19 @@ def build_film_room_body(is_owner: bool = False) -> str:
         + "<th>School</th>" + _sort_th("class", "Class")
         + "<th>Games</th>" + _sort_th("plays", "Plays")
         + _sort_th("grade", "Film grade"))
-    # Password management renders ONLY for the owner session; a
-    # grader's page carries none of it (the API denies them
+    # Scout management renders ONLY for the owner session; a
+    # scout's page carries none of it (the API denies them
     # regardless). The admin password is env-managed: the card shows
-    # it as server-set, view only. Password values are never in this
-    # HTML; the Reveal button fetches them from the owner-only
-    # reveal endpoint at tap time.
+    # it as server-set, view only. Scout rows are rendered by the
+    # manager script from the owner-only scouts endpoint. Password
+    # values are never in this HTML; the Reveal button fetches them
+    # from the owner-only reveal endpoint at tap time.
     passwords_card = ""
     passwords_script = ""
     if is_owner:
         passwords_card = (
             '<section class="fr-card">'
-            '<div class="fr-card-head"><h2>Passwords</h2>'
+            '<div class="fr-card-head"><h2>Scouts</h2>'
             '<button type="button" class="fr-btn-ghost" '
             'id="frPwRevealBtn" onclick="frRevealPw()">Reveal</button>'
             '</div>'
@@ -938,23 +1015,18 @@ def build_film_room_body(is_owner: bool = False) -> str:
             '<span class="fr-muted">Server-set</span>'
             '<span class="fr-pw-val" id="frAdminPwVal"></span>'
             '</div>'
-            '<div class="fr-pw-row">'
-            '<span class="fr-pw-label">Second password</span>'
-            '<span id="frSecondPwState" class="fr-muted"></span>'
-            '<span class="fr-pw-val" id="frSecondPwVal"></span>'
-            '</div>'
+            '<div id="frScoutRows"></div>'
             '<div class="fr-pw-set">'
-            '<input id="frSecondPw" class="fr-input" type="password" '
+            '<input id="frNewScoutLabel" class="fr-input" type="text" '
+            'placeholder="Label" autocomplete="off">'
+            '<input id="frNewScoutPw" class="fr-input" type="password" '
             'placeholder="Password" autocomplete="new-password">'
             '<button type="button" class="fr-btn" '
-            'onclick="frSetSecondPw()">Set password</button>'
-            '<button type="button" class="fr-btn secondary" '
-            'id="frSecondPwRemove" style="display:none" '
-            'onclick="frRemoveSecondPw()">Remove</button>'
-            '<span id="frSecondPwMsg" class="fr-muted"></span>'
+            'onclick="frAddScout()">Add scout</button>'
+            '<span id="frScoutAddMsg" class="fr-muted"></span>'
             '</div>'
             '</div></section>')
-        passwords_script = f"<script>{_PASSWORDS_JS}</script>"
+        passwords_script = f"<script>{_SCOUTS_JS}</script>"
     return (
         f"<style>{_CSS}</style>"
         '<div class="fr-wrap">'
