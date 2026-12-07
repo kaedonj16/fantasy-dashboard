@@ -123,8 +123,7 @@ cursor:pointer;text-align:left;}
 .lp-title-line{flex:1 1 auto;display:flex;align-items:center;gap:6px;min-width:0;}
 .lp-name{font-size:15px;font-weight:800;color:var(--text);white-space:nowrap;
 overflow:hidden;text-overflow:ellipsis;min-width:0;}
-.lp-badge{flex:0 0 auto;font-size:11px;font-weight:700;padding:2px 7px;
-border-radius:var(--radius-pill);background:var(--accent);color:var(--on-accent);}
+.lp-badge{flex:0 0 auto;font-size:11px;font-weight:600;color:var(--text-muted);}
 .lp-meta{display:flex;align-items:center;gap:5px;width:100%;font-size:12px;
 color:var(--text-muted);white-space:nowrap;overflow:hidden;}
 .lp-dot{flex:0 0 auto;width:8px;height:8px;border-radius:50%;}

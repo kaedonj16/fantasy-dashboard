@@ -369,8 +369,12 @@ def test_picker_default_line_renders_only_when_a_default_is_set():
     assert "Opening the site goes straight there" not in out
     assert "Ask me every time" not in out
     assert "lp-notice" not in out
-    # The default row still carries its badge beside the title.
+    # The default row still carries its marker beside the title, as a
+    # plain text label (no pill: no background, border, padding, radius).
     assert "<span class='lp-badge'>Default</span>" in out
+    assert (".lp-badge{flex:0 0 auto;font-size:11px;font-weight:600;"
+            "color:var(--text-muted);}") in out
+    assert "border-radius:var(--radius-pill);background:var(--accent)" not in out
 
 
 def test_picker_meta_without_league_bit_starts_with_platform():
