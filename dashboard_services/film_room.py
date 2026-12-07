@@ -1650,7 +1650,7 @@ def create_game(charting_id: int, grader: str, opponent: str,
                  film_source or ""))
             gid = _row(cur.fetchone()).get("id")
             # A new game starts with one blank play row already in
-            # the grid (the same row the Add row control creates), so
+            # the grid (the same row the Add play control creates), so
             # charting begins immediately — no empty grid, no extra
             # tap to start.
             cur.execute(
