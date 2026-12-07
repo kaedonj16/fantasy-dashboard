@@ -8241,10 +8241,20 @@ def render_page(
     # swap of #page-root never destroys and repaints it - the JS reconciles its
     # active tab in place instead (mirrors how the desktop top nav persists). The
     # .has-tabbar wrapper stays inside page-root to reserve space for the fixed dock.
-    _bottom = _mobile_nav(active, _nav_lid, _nav_platform, _nav_season) if _league_chrome else ""
+    # The admin portal is its own shell: the site's bottom dock never
+    # renders on /admin or anything under it, whatever the session's
+    # league state. Keyed on the request path (not a per-page flag) so
+    # every current and future admin page is covered; with no dock the
+    # .has-tabbar wrapper below is skipped too, so no dock-sized bottom
+    # padding is reserved either.
+    _req_path = request.path or ""
+    _is_admin_path = _req_path == "/admin" or _req_path.startswith("/admin/")
+    _bottom = ("" if _is_admin_path else
+               _mobile_nav(active, _nav_lid, _nav_platform, _nav_season)
+               if _league_chrome else "")
     # Logged-out visitors get the league-less dock (incl. the landing page), so
     # every public page has the same bottom nav on phones as the league pages do.
-    if not _bottom:
+    if not _bottom and not _is_admin_path:
         _bottom = _mobile_nav_guest(active)
     if _bottom:
         wrapped_body = f"<div class='has-tabbar' data-active='{active}'>{wrapped_body}</div>"
