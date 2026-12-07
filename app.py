@@ -35042,6 +35042,13 @@ def _prospect_data_for_player(player_id: str):
                     found_row.get("projected_pick_high"),
                 ),
             }
+            # Charted-film bullets join the stored notes at serve
+            # time, the same assembly the prospect modal's own
+            # payload runs (rookie_api._with_film_notes). Only
+            # this response copy is touched; the cached rankings
+            # row is never mutated.
+            from dashboard_services.rookie_api import _with_film_notes
+            _with_film_notes(prospect_data, found_row.get("player_id"))
     except Exception as pe:
         logger.info(f"[api_player_details] prospect lookup error: {pe}")
     return prospect_data

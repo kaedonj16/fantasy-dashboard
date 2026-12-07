@@ -1168,6 +1168,73 @@ def _shared_by_player(cur, film_player_ids: list[int]):
     return grouped
 
 
+def pooled_grades_by_scout(player_ref: str
+                           ) -> dict[tuple[str, str], dict[str, Any]]:
+    """Every scout's pooled trait grades for one player:
+    {(charted_position, grader): compute_grades payload}.
+
+    The prospect notes display layer reads this; the math is the
+    Film Room's own (compute_grades over the shared structure plus
+    that scout's marks, pooled across all the games at the
+    position), never a reimplementation, and one scout's grades
+    are computed from his marks alone, exactly as his charting
+    view computes them. {} when the player has no film row or no
+    games. Fail-soft {} on any store error: a public notes
+    surface must never break on the film tables.
+    """
+    if not player_ref:
+        return {}
+    try:
+        with get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT id FROM film_players WHERE player_ref = %s",
+                    (player_ref,))
+                fp = _row(cur.fetchone())
+                if not fp:
+                    return {}
+                grouped = _shared_by_player(cur, [int(fp["id"])])
+    except Exception:
+        log.exception("[film-room] pooled grades read failed for %s",
+                      player_ref)
+        return {}
+    out: dict[tuple[str, str], dict[str, Any]] = {}
+    for (_pid, position), (_games, _plays, marks, _completions) \
+            in grouped.items():
+        for grader in sorted({m.get("grader") for m in marks
+                              if m.get("grader")}):
+            out[(position, grader)] = compute_grades(
+                position, _marks_list(marks, grader))
+    return out
+
+
+def resolve_archive_player_ref(name: Any, draft_class_year: Any,
+                               position: Any) -> str | None:
+    """The film player_ref (ARCHIVE_<id>) for an archive record,
+    resolved by the pilot resolution's exact-match rule: exactly
+    one archive row carrying this (name, class, position) wins;
+    zero or several resolve to None. The archive display id
+    carries no table id, so the record's own stored identity is
+    the join — never a fuzzy name search. Fail-soft None on any
+    store error.
+    """
+    entry = {"player_name": name,
+             "draft_class_year": draft_class_year,
+             "position": position}
+    try:
+        with get_conn() as conn:
+            with conn.cursor() as cur:
+                rows = _exact_match_map(
+                    cur, "prospect_class_archive", "player_name",
+                    [entry]).get((name, draft_class_year, position), [])
+    except Exception:
+        log.exception("[film-room] archive ref resolution failed")
+        return None
+    if len(rows) != 1:
+        return None
+    return f"ARCHIVE_{rows[0].get('id')}"
+
+
 def list_charted(grader: str,
                  all_graders: list[str] | None = None) -> list[dict[str, Any]]:
     """The hub rows for one grader: their own numbers, plus every
