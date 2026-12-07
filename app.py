@@ -40924,7 +40924,9 @@ def api_playoff_scenarios():
             return jsonify({"error": "league not found"}), 404
 
         from data_building.simulate_playoff_odds import build_sim_state, _n_byes
-        from data_building.playoff_scenarios import compute_scenarios, scenario_summary
+        from data_building.playoff_scenarios import (
+            compute_clinch_paths, compute_scenarios, scenario_summary,
+        )
 
         settings = ctx.get("league_settings") or {}
         current_week = int(ctx.get("current_week") or 0)
@@ -40956,10 +40958,20 @@ def api_playoff_scenarios():
         scen_teams = [
             {"roster_id": t["roster_id"], "wins": t.get("wins", 0),
              "ties": t.get("ties", 0), "pf": t.get("pf", 0.0),
+             "pa": t.get("pa", 0.0), "div_record": t.get("div_record"),
              "division": division_map.get(int(t["roster_id"]))}
             for t in sim_teams
         ]
         scen = compute_scenarios(
+            scen_teams, state.get("matchups") or {}, playoff_teams,
+            n_byes=n_byes, divisions=divisions,
+        )
+
+        # Clinch Scenarios: this week's exact result combinations, from
+        # the same teams and matchups. Only exact mode produces paths;
+        # anything else leaves clinch.show False and both surfaces (the
+        # standings banner and the Playoff Path sub tab) stay hidden.
+        clinch_raw = compute_clinch_paths(
             scen_teams, state.get("matchups") or {}, playoff_teams,
             n_byes=n_byes, divisions=divisions,
         )
@@ -40996,6 +41008,69 @@ def api_playoff_scenarios():
                 **entry,
             })
         teams_out.sort(key=lambda x: (x.get("best_seed") or 99, x.get("worst_seed") or 99))
+
+        # Shape the clinch payload for the client: rows in seed order
+        # (already eliminated teams are not rows; they are named in the
+        # footer list), with condition team names resolved. Condition
+        # dicts stay terse: a self result, or the roster id whose loss
+        # the path needs.
+        clinch = {"show": False}
+        if clinch_raw.get("show"):
+            def _clinch_conds(conds):
+                out_conds = []
+                for c in conds or []:
+                    if c.get("kind") == "self":
+                        out_conds.append({"kind": "self", "result": c.get("result")})
+                    else:
+                        _rid = int(c.get("roster_id"))
+                        out_conds.append({
+                            "kind": "loss", "roster_id": _rid,
+                            "name": name_by_rid.get(_rid),
+                        })
+                return out_conds
+
+            clinch_rows = []
+            for rid_s, entry in (clinch_raw.get("teams") or {}).items():
+                rid_i = int(rid_s)
+                if entry.get("status") == "eliminated":
+                    continue
+                w, l, ti = rec_by_rid.get(rid_i, (0, 0, 0))
+                clinch_rows.append({
+                    "roster_id": rid_i,
+                    "name": name_by_rid.get(rid_i),
+                    "record": f"{w}-{l}" + (f"-{ti}" if ti else ""),
+                    "pf": pf_by_rid.get(rid_i, 0.0),
+                    "seed": entry.get("seed"),
+                    "status": entry.get("status"),
+                    "note": entry.get("note"),
+                    "targets": [
+                        {"kind": tg.get("kind"),
+                         "paths": [_clinch_conds(p) for p in tg.get("paths") or []]}
+                        for tg in entry.get("targets") or []
+                    ],
+                    "eliminated_if": [
+                        _clinch_conds(p) for p in entry.get("eliminated_if") or []
+                    ],
+                })
+            clinch_rows.sort(key=lambda r: (r.get("seed") or 99))
+            _elim_seed = {
+                int(r): (clinch_raw.get("teams") or {}).get(int(r), {}).get("seed") or 99
+                for r in clinch_raw.get("eliminated") or []
+            }
+            clinch = {
+                "show": True,
+                "week": clinch_raw.get("week"),
+                "playoff_teams": playoff_teams,
+                "n_byes": n_byes,
+                "counts": clinch_raw.get("counts") or {},
+                "rows": clinch_rows,
+                "eliminated_names": [
+                    name_by_rid.get(rid_i)
+                    for rid_i in sorted(
+                        (int(r) for r in clinch_raw.get("eliminated") or []),
+                        key=lambda r: _elim_seed.get(r, 99))
+                ],
+            }
 
         # Playoff Path "Your Matchup" card (Overview): the viewer's game
         # in the first remaining week, scored with the matchup page's own
@@ -41200,6 +41275,7 @@ def api_playoff_scenarios():
             "n_byes": n_byes,
             "current_week": current_week,
             "teams": teams_out,
+            "clinch": clinch,
             "your_matchup": your_matchup,
             "your_matchup_pending": your_matchup_pending,
             "games_live": games_live,

@@ -391,6 +391,337 @@ def _bounds_classify(teams, own_games, playoff_teams, n_byes, next_game_fn,
     return out
 
 
+def _flatten_games(teams, matchups):
+    """Remaining games as (week, a_idx, b_idx) in week order, plus the
+    roster-id -> index map. Mirrors the flattening compute_scenarios does."""
+    idx_of = {int(t["roster_id"]): i for i, t in enumerate(teams)}
+    games: list = []
+    for wk in sorted(matchups or {}):
+        for pair in matchups[wk] or []:
+            if not pair or len(pair) < 2:
+                continue
+            a, b = int(pair[0]), int(pair[1])
+            if a in idx_of and b in idx_of and a != b:
+                games.append((int(wk), idx_of[a], idx_of[b]))
+    return games, idx_of
+
+
+def _seed_order_for(updated_teams):
+    """Seed order (indices, 1st seed first) for one scenario's team dicts.
+
+    Uses the site's own playoff_seed_order (division winners first, then
+    overall wins, division win%, PF, PA), the same helper the completed
+    season path in simulate_playoff_odds uses. Falls back to this module's
+    older winners-first ordering if the standings helper is unavailable
+    (e.g. a minimal test environment without the web deps utils.core
+    pulls in); the fallback orders by wins then PF only, so it can differ
+    from the site order exactly where a division record breaks a tie.
+    """
+    try:
+        from utils.standings import playoff_seed_order
+        return playoff_seed_order(updated_teams)
+    except Exception:
+        keys = []
+        for t in updated_teams:
+            pf = float(t.get("pf", 0.0) or 0.0)
+            keys.append(
+                float(t.get("wins", 0) or 0) + 0.5 * float(t.get("ties", 0) or 0)
+                + pf / ((max(float(x.get("pf", 0.0) or 0.0) for x in updated_teams) + 1.0) if updated_teams else 1.0)
+            )
+        divs = [_team_division(t) for t in updated_teams]
+        seeds, _flags = _playoff_in_and_seed(keys, divs, len(updated_teams))
+        return sorted(range(len(updated_teams)), key=lambda i: seeds[i])
+
+
+def _scenario_team_dicts(teams, games, outcome_bits):
+    """Team dicts with one enumerated outcome applied.
+
+    ``outcome_bits`` follows the compute_scenarios convention: bit gi set
+    means team A of game gi wins. Wins and (for same-division games)
+    division records advance; points-for is held at today's values, so a
+    tie that turns on future PF resolves in today's PF order, matching
+    how the site's projected picture seeds teams. A path that only holds
+    because of that held order is therefore exactly as strong as the
+    projected picture, never stronger.
+    """
+    out = []
+    for t in teams:
+        rec = t.get("div_record") or (0, 0, 0)
+        try:
+            dw, dl, dt = (float(rec[0] or 0), float(rec[1] or 0),
+                          float(rec[2] or 0))
+        except (TypeError, ValueError, IndexError):
+            dw, dl, dt = 0.0, 0.0, 0.0
+        out.append({
+            "roster_id": t.get("roster_id"),
+            "wins": float(t.get("wins", 0) or 0),
+            "ties": float(t.get("ties", 0) or 0),
+            "pf": float(t.get("pf", 0.0) or 0.0),
+            "pa": float(t.get("pa", 0.0) or 0.0),
+            "division": _team_division(t),
+            "div_record": (dw, dl, dt),
+            "_dw": dw, "_dl": dl,
+        })
+    for gi, (_wk, a, b) in enumerate(games):
+        winner = a if (outcome_bits >> gi) & 1 else b
+        loser = b if winner == a else a
+        out[winner]["wins"] += 1
+        if out[a]["division"] and out[a]["division"] == out[b]["division"]:
+            out[winner]["_dw"] += 1
+            out[loser]["_dl"] += 1
+    for t in out:
+        dw, dl = t.pop("_dw"), t.pop("_dl")
+        _w, _l, dt = t["div_record"]
+        t["div_record"] = (dw, dl, dt)
+    return out
+
+
+def compute_clinch_paths(
+    teams: "list[dict]",
+    matchups: "dict[int, list]",
+    playoff_teams: int,
+    *,
+    n_byes: int = 0,
+    divisions: bool = False,
+    show_weeks: int = SHOW_WITHIN_WEEKS,
+    max_paths: int = 3,
+) -> dict:
+    """This week's exact clinch / elimination result combinations.
+
+    Extends compute_scenarios: the same full enumeration of every
+    remaining game, grouped by this week's results. A combination of
+    this week's outcomes is listed for a target (a berth, a bye, the
+    1 seed, or elimination) only when the target holds in EVERY
+    completion of the later weeks, so a listed path is a guarantee, not
+    a projection. Only minimal combinations are kept: no listed path
+    contains a result another listed path proves unnecessary, and a
+    result in the team's own game is a single game outcome, so needing
+    the opponent in that game to lose never double counts (their loss
+    is the team's win).
+
+    Only exact mode can support this: in bounds mode, or outside the
+    final-weeks window, the result is ``show=False`` with no paths, and
+    callers hide the surface entirely rather than showing partial math.
+
+    Returns ``show`` (at least one team can clinch something, a berth, a
+    bye or the 1 seed, or be eliminated this week), ``week`` (the
+    current, first remaining, week), ``teams``
+    keyed by roster id with ``seed`` (today's seed) and ``status``
+    (clinched_bye / clinched / alive / eliminated, derived from this
+    enumeration so the status and the paths share one seeding),
+    ``targets`` (per target, the minimal paths as lists of condition
+    dicts), and ``eliminated_if`` paths, plus league ``counts`` and the
+    ``eliminated`` roster ids (already out).
+    """
+    empty = {
+        "show": False, "exact": False, "week": None, "teams": {},
+        "counts": {"can_clinch": 0, "bye_race": 0, "can_be_eliminated": 0,
+                   "already_clinched": 0},
+        "eliminated": [],
+    }
+    gate = compute_scenarios(
+        teams, matchups, playoff_teams,
+        n_byes=n_byes, divisions=divisions, show_weeks=show_weeks,
+    )
+    if not gate.get("show") or gate.get("mode") != "exact":
+        return empty
+    games, _idx_of = _flatten_games(teams, matchups)
+    if not games:
+        return empty
+    m = len(teams)
+    week = games[0][0]
+    week_gis = [gi for gi, g in enumerate(games) if g[0] == week]
+    k = len(week_gis)
+    g = len(games)
+    n_prefix = 1 << k
+
+    # Current seeds (no remaining game played), for row order.
+    base_order = _seed_order_for([{
+        "roster_id": t.get("roster_id"),
+        "wins": float(t.get("wins", 0) or 0),
+        "ties": float(t.get("ties", 0) or 0),
+        "pf": float(t.get("pf", 0.0) or 0.0),
+        "pa": float(t.get("pa", 0.0) or 0.0),
+        "division": _team_division(t),
+        "div_record": t.get("div_record") or (0, 0, 0),
+    } for t in teams])
+    seed_of = [0] * m
+    for rank, i in enumerate(base_order):
+        seed_of[i] = rank + 1
+
+    # One pass over every completion: for each this-week prefix, whether
+    # each target holds for every completion of the later weeks.
+    targets = ("berth", "bye", "first", "out")
+    holds = {name: [[True] * m for _ in range(n_prefix)] for name in targets}
+    ever_in = [False] * m
+    for s in range(1 << g):
+        updated = _scenario_team_dicts(teams, games, s)
+        order = _seed_order_for(updated)
+        seed = [0] * m
+        for rank, i in enumerate(order):
+            seed[i] = rank + 1
+        prefix = 0
+        for pos, gi in enumerate(week_gis):
+            if (s >> gi) & 1:
+                prefix |= 1 << pos
+        for i in range(m):
+            if seed[i] <= playoff_teams:
+                ever_in[i] = True
+            if seed[i] > playoff_teams:
+                holds["berth"][prefix][i] = False
+            if n_byes <= 0 or seed[i] > n_byes:
+                holds["bye"][prefix][i] = False
+            if seed[i] != 1:
+                holds["first"][prefix][i] = False
+            if seed[i] <= playoff_teams:
+                holds["out"][prefix][i] = False
+
+    def _secured(name, i):
+        return all(holds[name][p][i] for p in range(n_prefix))
+
+    def _minimal_paths(name, i):
+        """Minimal this-week outcome subsets that guarantee ``name``."""
+        if _secured(name, i):
+            return []
+        if not any(holds[name][p][i] for p in range(n_prefix)):
+            return []  # no this-week assignment reaches the target at all
+        found = []
+        # Subsets by increasing size: (chosen week games, winner per game).
+        from itertools import combinations
+        for size in range(1, k + 1):
+            level = []
+            for chosen in combinations(range(k), size):
+                for assign in range(1 << size):
+                    subset = {}
+                    for j, pos in enumerate(chosen):
+                        gi = week_gis[pos]
+                        subset[gi] = games[gi][1] if (assign >> j) & 1 else games[gi][2]
+                    ok = True
+                    for p in range(n_prefix):
+                        match = True
+                        for j, pos in enumerate(chosen):
+                            gi = week_gis[pos]
+                            winner = games[gi][1] if (p >> pos) & 1 else games[gi][2]
+                            if winner != subset[gi]:
+                                match = False
+                                break
+                        if match and not holds[name][p][i]:
+                            ok = False
+                            break
+                    if ok:
+                        items = set(subset.items())
+                        # Not minimal if an already found path is a
+                        # proper subset of this candidate.
+                        if any(set(f.items()) <= items for f in found):
+                            continue
+                        level.append(subset)
+            if level:
+                # Prefer paths that run through the team's own result,
+                # then the earliest games, for a stable, readable order.
+                def _rank(subset):
+                    own = [gi for gi in subset
+                           if i in (games[gi][1], games[gi][2])]
+                    own_win = any(subset[gi] == i for gi in own)
+                    return (0 if own_win else 1 if own else 2,
+                            tuple(sorted(subset)))
+                level.sort(key=_rank)
+                found.extend(level)
+                if len(found) >= max_paths:
+                    break
+        return found[:max_paths]
+
+    def _conditions(subset, i):
+        conds = []
+        for gi in sorted(subset, key=lambda gi: (0 if i in (games[gi][1], games[gi][2]) else 1, gi)):
+            _wk, a, b = games[gi]
+            winner = subset[gi]
+            loser = b if winner == a else a
+            if i in (a, b):
+                conds.append({"kind": "self",
+                              "result": "win" if winner == i else "loss"})
+            else:
+                conds.append({"kind": "loss",
+                              "roster_id": int(teams[loser]["roster_id"])})
+        return conds
+
+    out_teams: dict = {}
+    counts = {"can_clinch": 0, "bye_race": 0, "can_be_eliminated": 0,
+              "already_clinched": 0}
+    any_target_paths = False
+    eliminated_rids = []
+    for i, t in enumerate(teams):
+        rid = int(t["roster_id"])
+        # Status comes from this enumeration, not the gate's: the gate
+        # seeds by wins then PF, while this surface seeds by the site's
+        # playoff_seed_order (division record before PF), and the two can
+        # disagree about a team on a division record tiebreak. One
+        # seeding per surface keeps the rows and the paths consistent.
+        if not ever_in[i]:
+            status = "eliminated"
+        elif _secured("berth", i):
+            status = "clinched_bye" if _secured("bye", i) else "clinched"
+        else:
+            status = "alive"
+        team_out = {
+            "seed": seed_of[i], "status": status, "targets": [],
+            "eliminated_if": [], "note": None,
+        }
+        if status == "eliminated":
+            eliminated_rids.append(rid)
+            out_teams[rid] = team_out
+            continue
+        if status in ("clinched", "clinched_bye"):
+            counts["already_clinched"] += 1
+        secured = {name: _secured(name, i) for name in targets}
+        paths = {}
+        for name in ("first", "bye", "berth"):
+            if name == "bye" and n_byes <= 0:
+                continue
+            if secured[name]:
+                continue
+            found = _minimal_paths(name, i)
+            if found:
+                paths[name] = [_conditions(s, i) for s in found]
+        # A berth line only adds information when it is simpler than the
+        # bye line: if the same results clinch a bye, the berth is implied.
+        if "bye" in paths and "berth" in paths:
+            best_bye = min(len(p) for p in paths["bye"])
+            best_berth = min(len(p) for p in paths["berth"])
+            if best_berth >= best_bye:
+                del paths["berth"]
+        for name in ("first", "bye", "berth"):
+            if name in paths:
+                team_out["targets"].append({"kind": name, "paths": paths[name]})
+        if status == "alive":
+            elim = _minimal_paths("out", i)
+            if elim:
+                team_out["eliminated_if"] = [_conditions(s, i) for s in elim]
+                counts["can_be_eliminated"] += 1
+            if paths:
+                counts["can_clinch"] += 1
+        if status == "clinched_bye" or "bye" in paths:
+            counts["bye_race"] += 1
+        if paths:
+            # Any live target path this week, including a bye or the
+            # 1 seed for a team whose berth is already secured.
+            any_target_paths = True
+        if status in ("clinched", "clinched_bye") and secured["first"]:
+            # Even the 1 seed cannot move this week.
+            team_out["note"] = "locked"
+        elif (status in ("clinched", "clinched_bye")
+                and not team_out["targets"]
+                and not team_out["eliminated_if"]):
+            team_out["note"] = "seeding_only"
+        out_teams[rid] = team_out
+
+    show = (counts["can_clinch"] > 0 or counts["can_be_eliminated"] > 0
+            or any_target_paths)
+    return {
+        "show": show, "exact": True, "week": week, "teams": out_teams,
+        "counts": counts, "eliminated": eliminated_rids,
+    }
+
+
 def scenario_summary(entry: dict) -> str:
     """Short "what you need" label for a single team entry (no dashes)."""
     status = entry.get("status")

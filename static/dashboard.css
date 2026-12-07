@@ -5575,6 +5575,92 @@ td.pp-status-out .pp-sdot {
     background: color-mix(in srgb, var(--loss) 35%, transparent);
 }
 
+/* ══ Clinch Scenarios (2026-12) ════════════════════════════════════
+   The standings banner mirrors the .conn-banner notice structure and
+   the card header grammar: flat surface, hairline border, card radius,
+   a gold trophy at the front and a navy pill button. The scenario
+   component itself renders in the Playoff Path table system (.path-
+   table + .pp- context/legend); the rules below add only the inset
+   status bar and row tints the Playoff Picture rows carry, plus the
+   condition line grammar. */
+.clinch-banner {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 14px;
+    margin: 0 0 12px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-sm);
+}
+.clinch-banner-trophy {
+    flex: 0 0 auto;
+    width: 34px;
+    height: 34px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: color-mix(in srgb, #e9b81c 16%, transparent);
+    border-radius: var(--radius-sm);
+}
+.clinch-banner-main {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+}
+.clinch-banner-title {
+    font-size: 15px;
+    font-weight: 800;
+    color: var(--text);
+    line-height: 1.25;
+}
+.clinch-banner-sub {
+    font-size: 12.5px;
+    color: var(--text-subtle);
+    line-height: 1.4;
+}
+.clinch-banner-btn {
+    flex: 0 0 auto;
+    background: #122d4b;
+    color: #fff;
+    border: 1px solid #122d4b;
+    border-radius: var(--radius-pill);
+    padding: 8px 14px;
+    font-size: 13px;
+    font-weight: 700;
+    font-family: inherit;
+    cursor: pointer;
+    white-space: nowrap;
+}
+.clinch-banner-btn:hover { filter: brightness(1.15); }
+[data-theme="dark"] .clinch-banner-btn { border-color: var(--border); }
+@media (max-width: 640px) {
+    .clinch-banner { flex-wrap: wrap; }
+    .clinch-banner-btn { width: 100%; }
+}
+.clinch-modal { max-width: 880px; }
+.clinch-modal-body .pp-ctx { margin-top: 0; }
+.clinch-table tr.clinch-s-bye td:first-child { box-shadow: inset 4px 0 0 var(--pp-bye); }
+.clinch-table tr.clinch-s-in td:first-child { box-shadow: inset 4px 0 0 var(--win); }
+.clinch-table tr.clinch-s-bub td:first-child { box-shadow: inset 4px 0 0 var(--warning); }
+.clinch-table tr.clinch-s-out td:first-child { box-shadow: inset 4px 0 0 color-mix(in srgb, var(--text-subtle) 70%, transparent); }
+.clinch-table tr.clinch-s-bye td { background: color-mix(in srgb, var(--pp-bye) 6%, transparent); }
+.clinch-table tr.clinch-s-bub td { background: color-mix(in srgb, var(--warning) 6%, transparent); }
+.clinch-line { margin-top: 3px; line-height: 1.5; }
+.clinch-line-label {
+    font-weight: 800;
+    font-size: 11px;
+    letter-spacing: .04em;
+    text-transform: uppercase;
+    color: var(--text-subtle);
+    margin-right: 6px;
+}
+.clinch-line-elim { color: var(--loss); }
+.clinch-or { color: var(--text-subtle); font-weight: 700; padding: 0 2px; }
+
 @media (max-width: 640px) {
     .standings-table {
         font-size: 11px;
