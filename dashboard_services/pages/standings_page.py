@@ -5,6 +5,8 @@ live in app.py are lazy-imported inside the builder (request time).
 """
 from __future__ import annotations
 
+import html as _html
+
 def build_standings_body(ctx: dict) -> str:
     from app import (  # noqa: E402  (lazy: avoids a circular import at module load)
         _standings_available_weeks, _standings_panels, _standings_week_selector,
@@ -59,6 +61,12 @@ def build_standings_body(ctx: dict) -> str:
     </div>
     <div class="standings-main two-col-standings">
       <div class="standings-col st-sec-col-st">
+        <!-- Clinch scenarios banner slot: stays empty unless the
+             scenarios payload carries a live clinch object (exact
+             window, at least one team able to clinch or be eliminated
+             this week); app.js fills it and owns the modal. The
+             standings table itself is untouched. -->
+        <div data-clinch-banner data-platform="{_html.escape(str(ctx.get('platform') or ''), quote=True)}" data-league-id="{_html.escape(str(ctx.get('league_id') or ''), quote=True)}" data-season="{_html.escape(str(ctx.get('season') or ''), quote=True)}"></div>
         <div class="card">
           <div class="card-tabs">
             <div class="tab-strip">

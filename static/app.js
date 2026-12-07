@@ -8653,6 +8653,179 @@ function _pathRecVal(rec) {
   return (p[0] || 0) + 0.5 * (p[2] || 0);
 }
 
+// ---------------------------------------------------------------------------
+// Clinch Scenarios: this week's exact clinch and elimination combinations,
+// from the scenarios payload's clinch object (exact mode only; the object
+// is absent or show=false otherwise and every surface stays hidden). One
+// shared renderer feeds the standings banner modal and the Playoff Path
+// sub tab, styled with the Playoff Picture row system the Path tabs use.
+// ---------------------------------------------------------------------------
+
+function _clinchCondText(cond) {
+  if (!cond) return '';
+  if (cond.kind === 'self') return cond.result === 'win' ? 'Win' : 'Loss';
+  return `${cond.name || 'Team'} loss`;
+}
+
+function _clinchPathsText(paths) {
+  return (paths || [])
+    .map(p => (p || []).map(_clinchCondText).filter(Boolean).join(' + '))
+    .filter(Boolean);
+}
+
+function _renderClinchScenarios(clinch, viewerRid, opts) {
+  opts = opts || {};
+  const spots = clinch.playoff_teams || 6;
+  const nByes = clinch.n_byes || 0;
+  const week = clinch.week;
+  const infoFor = row => {
+    const seed = row.seed;
+    if (row.status === 'clinched_bye') return { word: 'Bye', color: 'var(--pp-bye)', bar: 'bye' };
+    if (row.status === 'clinched') return { word: 'Clinched', color: 'var(--win)', bar: 'in' };
+    if (row.status === 'eliminated') return { word: 'Out', color: 'var(--text-subtle)', bar: 'out' };
+    if (seed && nByes && seed <= nByes) return { word: 'Bye', color: 'var(--pp-bye)', bar: 'bye' };
+    if (seed && seed <= spots) return { word: 'In', color: 'var(--win)', bar: 'in' };
+    if (seed && seed <= spots + 2) return { word: 'Bubble', color: 'var(--warning)', bar: 'bub' };
+    return { word: 'Out', color: 'var(--text-subtle)', bar: 'out' };
+  };
+  const labelFor = kind => kind === 'first'
+    ? 'Clinches the 1 seed'
+    : kind === 'bye' ? 'Clinches the bye' : 'Clinches a berth';
+  const rows = clinch.rows || [];
+  let body = '';
+  rows.forEach((row, idx) => {
+    const info = infoFor(row);
+    const you = viewerRid && String(row.roster_id) === String(viewerRid);
+    const lines = [];
+    (row.targets || []).forEach(tg => {
+      const paths = _clinchPathsText(tg.paths);
+      if (paths.length) {
+        lines.push(`<div class="path-team-sub clinch-line"><span class="clinch-line-label">${labelFor(tg.kind)}</span>${paths.map(escapeHtml).join('<span class="clinch-or"> or </span>')}</div>`);
+      }
+    });
+    const elimPaths = _clinchPathsText(row.eliminated_if);
+    if (elimPaths.length) {
+      lines.push(`<div class="path-team-sub clinch-line"><span class="clinch-line-label clinch-line-elim">Eliminated if</span>${elimPaths.map(escapeHtml).join('<span class="clinch-or"> or </span>')}</div>`);
+    }
+    if (row.note === 'locked') {
+      lines.push('<div class="path-team-sub clinch-line">The 1 seed is locked up</div>');
+    }
+    if (row.note === 'seeding_only') {
+      lines.push('<div class="path-team-sub clinch-line">No clinch or elimination at stake this week, seeding only</div>');
+    }
+    if (!lines.length) {
+      if (row.status === 'clinched_bye') lines.push('<div class="path-team-sub clinch-line">Bye secured</div>');
+      else if (row.status === 'clinched') lines.push('<div class="path-team-sub clinch-line">Playoff spot secured</div>');
+      else lines.push('<div class="path-team-sub clinch-line">No clinch or elimination at stake this week</div>');
+    }
+    const recSub = `<div class="path-team-sub path-team-sub-rec">${escapeHtml(row.record || '')}${row.pf != null ? ` · ${Number(row.pf).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} PF` : ''}</div>`;
+    body += `<tr class="clinch-s-${info.bar}${idx % 2 ? ' path-alt' : ''}${you ? ' path-you' : ''}">
+        <td class="path-l path-num">${row.seed != null ? row.seed : ''}</td>
+        <td class="path-team-cell"><div class="path-team-name">${escapeHtml(row.name || '')}${you ? '<span class="path-you-tag">YOU</span>' : ''}</div>${recSub}${lines.join('')}</td>
+        <td class="path-pp-status" style="color:${info.color}"><span class="path-pp-sdot" style="background:${info.color}"></span><span class="path-pp-status-txt">${info.word}</span></td>
+      </tr>`;
+    if (row.seed === spots && idx < rows.length - 1) {
+      body += `<tr class="path-cutrow"><td colspan="3"><div class="pp-cut">Playoff cut line</div></td></tr>`;
+    }
+  });
+  const elimNames = (clinch.eliminated_names || []).filter(Boolean);
+  const elimHtml = elimNames.length
+    ? `<p class="path-tbl-note">Eliminated: ${elimNames.map(escapeHtml).join(', ')}</p>` : '';
+  const head = opts.head === false ? '' : `<div class="path-sect-head">
+        <div><h3 class="path-sect-title">Clinch Scenarios</h3>
+        <p class="path-sect-sub">Week ${week} results that clinch a spot or eliminate a team. Guarantees, not odds.</p></div>
+        <span class="path-wk-chip">Week ${week}</span>
+      </div>`;
+  return `${head}
+      <div class="pp-ctx" style="margin-top:12px">
+        <span class="pp-ctx-main">Top ${spots} in${nByes ? ` · Top ${nByes} get a bye` : ''}</span>
+        <span class="pp-legend">
+          ${nByes ? '<span class="pp-lg"><span class="pp-dot pp-d-bye"></span>Bye</span>' : ''}
+          <span class="pp-lg"><span class="pp-dot pp-d-in"></span>In</span>
+          <span class="pp-lg"><span class="pp-dot pp-d-bub"></span>Bubble</span>
+          <span class="pp-lg"><span class="pp-dot pp-d-out"></span>Out</span>
+        </span>
+      </div>
+      <div class="path-tblwrap">
+        <table class="path-table clinch-table" aria-label="Clinch scenarios">
+          <thead><tr><th class="path-l">Seed</th><th class="path-l">Team</th><th>Status</th></tr></thead>
+          <tbody>${body}</tbody>
+        </table>
+      </div>
+      ${elimHtml}`;
+}
+
+const CLINCH_TROPHY_SVG = '<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="#d9a50a" d="M5 3h14v2h3v3a5 5 0 0 1-5 5h-.42A6 6 0 0 1 13 15.92V18h3v2H8v-2h3v-2.08A6 6 0 0 1 7.42 13H7a5 5 0 0 1-5-5V5h3V3zm14 4v3.5a3.5 3.5 0 0 0 2-3.24V7h-2zM4 7H2v.26A3.5 3.5 0 0 0 4 10.5V7z"/></svg>';
+
+// Standings banner: the only entry point to Clinch Scenarios on the
+// standings page. The slot is an empty placeholder in the page markup;
+// it fills only when the scenarios payload carries a live clinch object
+// (exact window, at least one team able to clinch or be eliminated this
+// week). Out of window it stays empty: no placeholder, no banner.
+function initClinchBanner(root = document) {
+  root.querySelectorAll('[data-clinch-banner]').forEach(slot => {
+    if (slot.dataset.clinchLoaded) return;
+    slot.dataset.clinchLoaded = '1';
+    const q = `?platform=${encodeURIComponent(slot.dataset.platform || '')}` +
+      `&league_id=${encodeURIComponent(slot.dataset.leagueId || '')}` +
+      `&season=${encodeURIComponent(slot.dataset.season || '')}`;
+    const scenQ = (window._viewerRid != null && String(window._viewerRid) !== '')
+      ? q + `&roster_id=${encodeURIComponent(String(window._viewerRid))}` : q;
+    fetch(`/api/playoff-scenarios${scenQ}`).then(r => (r.ok ? r.json() : null)).catch(() => null)
+      .then(scen => {
+        const clinch = scen && scen.clinch;
+        if (!clinch || !clinch.show) return;
+        slot._clinch = clinch;
+        const c = clinch.counts || {};
+        const parts = [];
+        if (c.can_clinch) parts.push(`${c.can_clinch} team${c.can_clinch === 1 ? '' : 's'} can clinch a berth`);
+        if (c.bye_race) parts.push(`${c.bye_race} in the bye race`);
+        if (c.can_be_eliminated) parts.push(`${c.can_be_eliminated} can be eliminated`);
+        if (c.already_clinched) parts.push(`${c.already_clinched} already clinched`);
+        slot.innerHTML = `<div class="clinch-banner">
+          <span class="clinch-banner-trophy" aria-hidden="true">${CLINCH_TROPHY_SVG}</span>
+          <span class="clinch-banner-main">
+            <span class="clinch-banner-title">Clinch scenarios</span>
+            <span class="clinch-banner-sub">Week ${clinch.week}${parts.length ? ' · ' + parts.join(' · ') : ''}</span>
+          </span>
+          <button type="button" class="clinch-banner-btn" onclick="openClinchModal(this)">View scenarios</button>
+        </div>`;
+        normalizeClickableAccessibility(slot);
+      });
+  });
+}
+
+function openClinchModal(btn) {
+  const slot = btn.closest('[data-clinch-banner]');
+  const clinch = slot && slot._clinch;
+  if (!clinch) return;
+  closeClinchModal();
+  const viewerRid = (window._viewerRid != null && String(window._viewerRid) !== '')
+    ? String(window._viewerRid) : null;
+  const overlay = document.createElement('div');
+  overlay.className = 'for-modal-overlay clinch-modal-overlay';
+  overlay.id = 'clinchModalOverlay';
+  overlay.innerHTML = `<div class="for-modal clinch-modal" role="dialog" aria-modal="true" aria-label="Clinch scenarios">
+      <div class="for-modal-head"><div class="for-modal-title">Clinch Scenarios</div>
+      <button type="button" class="for-modal-close" onclick="closeClinchModal()" aria-label="Close">✕</button></div>
+      <div class="for-modal-body clinch-modal-body">${_renderClinchScenarios(clinch, viewerRid, { head: false })}</div>
+    </div>`;
+  document.body.appendChild(overlay);
+  overlay.addEventListener('click', e => { if (e.target === overlay) closeClinchModal(); });
+}
+
+function closeClinchModal() {
+  const overlay = document.getElementById('clinchModalOverlay');
+  if (overlay) overlay.remove();
+}
+
+if (!window._clinchEscBound) {
+  window._clinchEscBound = true;
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') closeClinchModal();
+  });
+}
+
 function _renderPlayoffPath(data, scen) {
   const odds = data.odds || [];
   const byRid = {};
@@ -9319,11 +9492,17 @@ function _renderPlayoffPath(data, scen) {
   const pictureTabHtml = seedOrder.length
     ? [tieHtml, pictureHtml].filter(Boolean).join('<hr class="path-hairline">')
     : '';
+  // Clinch Scenarios: the identical component the standings banner
+  // modal renders, gated by the payload (exact window only).
+  const clinchTabHtml = (scen.clinch && scen.clinch.show)
+    ? `<div class="path-sect">${_renderClinchScenarios(scen.clinch, viewerRid, {})}</div>`
+    : '';
   const subTabs = [
     { key: 'overview', label: 'Overview', html: overviewHtml },
     { key: 'rootfor', label: 'Root For', html: rootForHtml },
     { key: 'impact', label: 'Impact', html: impactHtml },
     { key: 'picture', label: 'Picture', html: pictureTabHtml },
+    { key: 'clinch', label: 'Clinch Scenarios', html: clinchTabHtml },
   ].filter(t => t.html);
   if (!subTabs.length) return '';
   const tabBtns = subTabs.map((t, i) =>
@@ -19016,6 +19195,7 @@ window.initPageRoot = function initPageRoot(root = document) {
   }
   initPlayoffOdds(root);
   initPlayoffPath(root);
+  initClinchBanner(root);
   initTeamTabs(root);
   initStandingsSort(root);
   initGenericTableSort(root);

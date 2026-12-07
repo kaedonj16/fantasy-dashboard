@@ -11,6 +11,12 @@ CHANGELOG = [
     {
         "date": "2026-12-07",
         "tag": "feature",
+        "text": "New Clinch Scenarios on Standings and in Playoff Path: see the exact results each team needs this week to clinch a playoff spot or a bye, and the results that would eliminate them.",
+        "link": "/standings"
+    },
+    {
+        "date": "2026-12-07",
+        "tag": "feature",
         "text": "Opening the site now asks which league you want to view. Set a default league and opening goes straight to it every time.",
         "link": "/"
     },
