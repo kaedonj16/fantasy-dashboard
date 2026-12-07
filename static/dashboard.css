@@ -2931,6 +2931,117 @@ html[data-theme="dark"] img[src*="discord-brands-solid.png"] {
     color: var(--accent);
 }
 
+/* Default league controls in the switcher menu: a leading reserved
+   check slot (current league), a Default badge, and a kebab column
+   that stays aligned on every row. */
+.br-ctx-menu-item {
+    align-items: center;
+}
+
+.br-ctx-check {
+    flex: 0 0 20px;
+    font-weight: 800;
+    color: var(--accent);
+    visibility: hidden;
+}
+
+.br-ctx-menu-item.is-current .br-ctx-check {
+    visibility: visible;
+}
+
+.br-ctx-badge {
+    flex: 0 0 auto;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1;
+    padding: 3px 7px;
+    border-radius: var(--radius-pill);
+    background: var(--accent);
+    color: var(--on-accent);
+}
+
+.br-ctx-kebab {
+    flex: 0 0 auto;
+    width: 28px;
+    height: 28px;
+    margin: -4px -6px -4px 0;
+    border: 0;
+    background: none;
+    color: var(--text-muted);
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+    border-radius: var(--radius-sm);
+}
+
+.br-ctx-kebab:hover {
+    background: var(--accent-soft);
+    color: var(--text);
+}
+
+.br-ctx-sep {
+    border-top: 1px solid var(--border);
+    margin: 4px 2px;
+}
+
+.br-ctx-menu-item.br-ctx-clear.is-current {
+    background: none;
+    color: var(--text);
+}
+
+.br-ctx-default-menu {
+    position: fixed;
+    z-index: var(--z-modal);
+    min-width: 180px;
+    background: var(--card);
+    border-radius: var(--radius);
+    padding: 6px;
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--border) 80%, transparent), var(--shadow-lg);
+}
+
+.br-ctx-default-menu button {
+    display: block;
+    width: 100%;
+    text-align: left;
+    border: 0;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    padding: 9px 10px;
+    border-radius: calc(var(--radius) - 6px);
+    cursor: pointer;
+}
+
+.br-ctx-default-menu button:hover {
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+}
+
+.ls-item-badge {
+    margin-left: 8px;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1;
+    padding: 3px 7px;
+    border-radius: var(--radius-pill);
+    background: var(--accent);
+    color: var(--on-accent);
+    vertical-align: 2px;
+}
+
+.settings-opening-row {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 16px 12px;
+}
+
+.settings-opening-row .csd-wrap {
+    width: 100%;
+}
+
 .nav-center {
     display: flex;
     justify-content: flex-end;
