@@ -4049,7 +4049,7 @@ def render_matchup_slide(
         # Stat line sits UNDER the drive bar (Kaedon's call), never truncated.
         # Stats come back from player_bits as element 6; keep the
         # "Stats unavailable" fallback that player_bits already builds.
-        def _stat_row(stats_tuple, span_cls, side_cls="", team=""):
+        def _stat_row(stats_tuple, span_cls, side_cls="", team="", side="left"):
             if not stats_tuple:
                 return ""
             stats_val, unavailable = stats_tuple
@@ -4083,10 +4083,19 @@ def render_matchup_slide(
                 # clicks to it at <=640px). Hidden on desktop, where the
                 # whole row stays tappable. It carries no data-gs-team of
                 # its own: the handler resolves the team from the row.
+                # Minimal chevron (Kaedon, 2026-12-06): the button is
+                # bare -- no box, border or background in the CSS, just
+                # the glyph. Both sides' glyphs point inward toward the
+                # centre rail: the left player's is &#8250; (right), the
+                # right player's is &#8249; (left; his row is mirrored,
+                # so the button sits at the centre-rail edge of his
+                # stat line).
                 gs_btn = (
                     "<button type='button' class='mb-gs-btn' "
                     "aria-label='Open game sheet'>"
-                    "<span aria-hidden='true'>&#8250;</span></button>"
+                    "<span aria-hidden='true'>"
+                    f"{'&#8249;' if side == 'right' else '&#8250;'}"
+                    "</span></button>"
                 )
             return (
                 f"<div class='mb-stat-row {span_cls} {side_cls}'{gs_attrs}>"
@@ -4095,7 +4104,8 @@ def render_matchup_slide(
 
         left_stat_row = _stat_row(_left_stats, "mb-fld-span-l", team=left_nfl)
         right_stat_row = _stat_row(
-            _right_stats, "mb-fld-span-r", "mb-cell-r", team=right_nfl
+            _right_stats, "mb-fld-span-r", "mb-cell-r", team=right_nfl,
+            side="right",
         )
 
         rows_html.append(

@@ -85,6 +85,15 @@ def test_stat_row_renders_explicit_game_sheet_button():
     assert "data-gs-team" not in btn
 
 
+def test_gs_button_chevrons_point_inward():
+    # Minimal chevron (Kaedon, 2026-12-06): the left player's glyph is
+    # › (points right, toward the centre rail) and the right player's
+    # is ‹ (points left, toward the centre rail); the right stat row is
+    # rendered with side="right" so it picks the flipped glyph.
+    assert "'&#8249;' if side == 'right' else '&#8250;'" in MATCHUPS
+    assert 'side="right"' in MATCHUPS
+
+
 def test_game_sheet_handler_gates_stat_rows_to_the_button_on_mobile():
     handler = JS.index("e.target.closest('.mb-fld-link, .mb-stat-row[data-gs-team]')")
     gate = JS[handler:handler + 1400]
@@ -99,12 +108,22 @@ def test_gs_button_hidden_on_desktop_shown_on_phones():
     assert ".mb-gs-btn { display: none; }" in CSS
     block = _mobile_mb_block()
     assert ".mb-gs-btn { display: inline-flex;" in block
-    # A real 44px-wide tap target, per the recommendation.
+    # A real tap target, per the recommendation: 44px wide and ~40px
+    # tall even though the visible glyph is only ~16px.
     assert "min-width: 44px" in block
-    # Site grammar: the button uses the radius token, never the banned
-    # pill radius (border-radius: 999px is forbidden in new CSS by the
-    # scorers / standings / teams contract tests).
-    assert "border-radius: var(--radius-sm)" in block
+    assert "min-height: 40px" in block
+    # Bare chevron (Kaedon, 2026-12-06): no box, border or background,
+    # and the glyph in muted slate rather than the accent navy box.
+    btn_rule = block[block.index(".mb-gs-btn { display: inline-flex;"):]
+    btn_rule = btn_rule[:btn_rule.index("}")]
+    assert "border: none" in btn_rule
+    assert "background: transparent" in btn_rule
+    assert "color: var(--text-muted)" in btn_rule
+    assert "font-size: 16px" in btn_rule
+    assert "border: 1px solid" not in btn_rule
+    assert "var(--card-soft)" not in btn_rule
+    # The banned pill radius never appears (forbidden in dashboard.css
+    # by the scorers / standings / teams contract tests).
     assert "border-radius: 999px" not in CSS
 
 
@@ -143,6 +162,11 @@ def test_rendered_slide_has_button_inside_tappable_stat_rows(monkeypatch):
     # One button per tappable stat row, and the row count is unchanged.
     assert html.count("mb-gs-btn") == html.count("data-gs-team=") == 2
     assert re.search(r"data-gs-team='BUF'[^>]*>.{0,400}mb-gs-btn", html, re.S)
+    # The chevrons point inward: the left (BUF) row's button carries
+    # › and the right (MIA) row's button carries ‹.
+    assert re.search(r"data-gs-team='BUF'.{0,600}?&#8250;", html, re.S)
+    assert re.search(r"data-gs-team='MIA'.{0,600}?&#8249;", html, re.S)
+    assert "&#8249;" not in html.split("data-gs-team='MIA'")[0]
     # Inert slides (no stats) render no button.
     html2 = gs._render_slide(monkeypatch, {}, matchup)
     assert "mb-gs-btn" not in html2
