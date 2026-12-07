@@ -146,3 +146,22 @@ def test_css_stops_scroll_chaining_at_overlay_boundaries():
 def test_trade_intel_trades_body_contains_overscroll():
     body = _block(TI_PAGE, ".ti-trades-body {{")
     assert "overscroll-behavior: contain" in body
+
+
+def test_root_scrollbar_is_auto_with_a_stable_gutter():
+    # Kaedon, 2026-12-07: the page scrollbar sat visible while idle and
+    # the top nav changed width when a popover opened. overflow-y:
+    # scroll forced the bar to draw permanently; the scroll lock's
+    # overflow: hidden then removed it, handing its width to the
+    # layout. The bar must draw only on scroll (auto) while the gutter
+    # stays reserved in both states, so the width never moves.
+    html = _block(CSS, "\nhtml {")
+    assert "overflow-y: auto" in html
+    assert "overflow-y: scroll" not in html
+    assert "scrollbar-gutter: stable" in html
+    locked = _block(CSS, "\nhtml.br-scroll-locked {")
+    assert "scrollbar-gutter: stable" in locked
+    # ...and never on the locked body rule: a gutter inside body would
+    # shrink the layout by the bar's width instead of preserving it.
+    locked_body = _block(CSS, "html.br-scroll-locked body {")
+    assert "scrollbar-gutter" not in locked_body
