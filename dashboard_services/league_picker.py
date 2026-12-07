@@ -38,20 +38,6 @@ def _ordinal(n) -> str:
     return f"{n}{suffix}"
 
 
-def _initials(title: str) -> str:
-    words = [w for w in str(title or "").split() if w]
-    if not words:
-        return "?"
-    if len(words) == 1:
-        return words[0][:2].upper()
-    return (words[0][0] + words[1][0]).upper()
-
-
-def _crest_color(title: str) -> str:
-    hue = sum(ord(c) for c in str(title or "")) % 360
-    return f"hsl({hue}, 52%, 46%)"
-
-
 def build_picker_rows(account_id: int) -> tuple[list[dict], dict | None]:
     """(rows, default league dict or None) for one account. DB reads only."""
     from dashboard_services.accounts import get_default_league, resolve_account_leagues
@@ -117,32 +103,39 @@ padding:16px 18px 10px;}
 .lp-close{flex:0 0 auto;width:32px;height:32px;border:0;border-radius:var(--radius-sm);
 background:none;color:var(--text-muted);font-size:22px;line-height:1;cursor:pointer;}
 .lp-close:hover{color:var(--text);background:var(--accent-soft);}
-.lp-notice{margin:0 18px 10px;padding:9px 12px;border-radius:var(--radius-sm);
-background:var(--accent-soft);color:var(--text);font-size:13px;line-height:1.45;}
-.lp-notice button{border:0;background:none;color:var(--accent-strong);font:inherit;
-font-weight:700;cursor:pointer;padding:0;text-decoration:underline;}
-[data-theme="dark"] .lp-notice button{color:var(--accent);}
+.lp-default-line{display:flex;align-items:center;gap:6px;margin:0 18px;
+padding:0 2px 10px;border-bottom:1px solid var(--border);font-size:12px;
+color:var(--text-muted);}
+.lp-default-line[hidden]{display:none;}
+.lp-default-line strong{color:var(--text);font-weight:700;white-space:nowrap;
+overflow:hidden;text-overflow:ellipsis;min-width:0;}
+.lp-default-line button{margin-left:auto;flex:0 0 auto;border:0;background:none;
+color:var(--accent-strong);font:inherit;font-weight:600;cursor:pointer;padding:0;}
+[data-theme="dark"] .lp-default-line button{color:var(--accent);}
 .lp-list{overflow-y:auto;padding:2px 10px 12px;display:flex;flex-direction:column;gap:8px;}
 @media (min-width:769px){.lp-list{scrollbar-width:none;}.lp-list::-webkit-scrollbar{display:none;}}
-.lp-row{display:flex;align-items:center;gap:5px;min-height:68px;padding:10px;
+.lp-row{display:flex;flex-direction:column;gap:4px;min-height:68px;padding:10px;
 background:var(--card);border:1px solid var(--border);border-radius:var(--radius);
 cursor:pointer;text-align:left;}
 .lp-row:hover{border-color:var(--accent);}
-.lp-crest{flex:0 0 auto;width:38px;height:38px;border-radius:9px;display:grid;
-place-items:center;color:#fff;font-size:13px;font-weight:800;}
-.lp-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px;}
-.lp-title-line{display:flex;align-items:center;gap:6px;min-width:0;}
+.lp-top{display:flex;align-items:center;gap:6px;min-width:0;}
+.lp-right{margin-left:auto;flex:0 0 auto;display:flex;align-items:center;gap:6px;}
+.lp-title-line{flex:1 1 auto;display:flex;align-items:center;gap:6px;min-width:0;}
 .lp-name{font-size:15px;font-weight:800;color:var(--text);white-space:nowrap;
 overflow:hidden;text-overflow:ellipsis;min-width:0;}
 .lp-badge{flex:0 0 auto;font-size:11px;font-weight:700;padding:2px 7px;
 border-radius:var(--radius-pill);background:var(--accent);color:var(--on-accent);}
-.lp-meta{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--text-muted);
-white-space:nowrap;overflow:hidden;}
+.lp-meta{display:flex;align-items:center;gap:5px;width:100%;font-size:12px;
+color:var(--text-muted);white-space:nowrap;overflow:hidden;}
 .lp-dot{flex:0 0 auto;width:8px;height:8px;border-radius:50%;}
-.lp-meta-league{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;}
+.lp-meta-league{flex:0 0 auto;}
 .lp-meta-plat{flex:0 0 auto;}
 .lp-sep{display:inline-block;margin-left:5px;}
 .lp-posture{flex:0 0 auto;font-weight:700;}
+.lp-reconnect-bit{flex:0 0 auto;font-weight:700;color:#92400e;}
+[data-theme="dark"] .lp-reconnect-bit{color:#fbbf24;}
+@media (max-width:480px){.lp-meta{font-size:11px;letter-spacing:-.02em;}}
+@media (max-width:339px){.lp-posture,.lp-reconnect-bit{display:none;}}
 .lp-posture.contend{color:#15803d;}
 .lp-posture.fringe,.lp-posture.bubble{color:#92400e;}
 .lp-posture.rebuild{color:#b91c1c;}
@@ -150,29 +143,11 @@ white-space:nowrap;overflow:hidden;}
 background:var(--accent-soft);color:var(--text);white-space:nowrap;}
 .lp-rec b{font-weight:800;}
 .lp-rec span{color:var(--text-muted);font-weight:600;}
-.lp-reconnect{flex:0 0 auto;font-size:12px;font-weight:700;padding:5px 8px;
-border-radius:var(--radius-pill);background:#fef3c7;color:#92400e;white-space:nowrap;}
-[data-theme="dark"] .lp-reconnect{background:rgba(245,158,11,.16);color:#fbbf24;}
 .lp-check{flex:0 0 auto;width:28px;height:28px;border:0;background:none;cursor:pointer;
 display:inline-flex;align-items:center;justify-content:center;padding:0;}
 .lp-check-box{width:18px;height:18px;border:2px solid var(--border);border-radius:var(--radius-sm);
 display:inline-flex;align-items:center;justify-content:center;color:transparent;}
 .lp-check.on .lp-check-box{background:var(--accent);border-color:var(--accent);color:var(--on-accent);}
-.lp-fav{flex:0 0 auto;width:28px;height:28px;border:0;background:none;cursor:pointer;
-font-size:17px;color:var(--text-muted);opacity:.55;padding:0;}
-.lp-fav.on{color:var(--gold,#ca8a04);opacity:1;}
-.lp-kebab-wrap{position:relative;flex:0 0 auto;}
-.lp-kebab{width:28px;height:28px;border:0;background:none;cursor:pointer;
-color:var(--text-muted);font-size:17px;padding:0;border-radius:var(--radius-sm);}
-.lp-kebab:hover{background:var(--accent-soft);color:var(--text);}
-.lp-menu{position:absolute;right:0;top:calc(100% + 4px);z-index:5;min-width:170px;
-background:var(--card);border-radius:var(--radius);padding:6px;
-box-shadow:0 0 0 1px color-mix(in srgb, var(--border) 80%, transparent), var(--shadow-lg);}
-.lp-menu button{display:block;width:100%;text-align:left;border:0;background:none;
-color:var(--text);font:inherit;font-size:13px;font-weight:500;padding:9px 10px;
-border-radius:calc(var(--radius) - 6px);cursor:pointer;}
-.lp-menu button:hover{background:var(--accent-soft);color:var(--accent-strong);}
-.lp-row:nth-last-child(-n+2) .lp-menu{top:auto;bottom:calc(100% + 4px);}
 @media (max-width:768px){
 .lp-backdrop{padding:0;align-items:flex-end;}
 .lp-sheet{width:100%;max-height:min(85dvh,100dvh);border-radius:var(--radius) var(--radius) 0 0;
@@ -192,7 +167,6 @@ var dismissUrl=backdrop.getAttribute('data-dismiss')||'/portfolio';
 function go(url){window.location.href=url;}
 function post(url,body){return fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},
 credentials:'same-origin',body:JSON.stringify(body||{})}).then(function(r){return r.json().catch(function(){return{};});});}
-function closeMenus(){backdrop.querySelectorAll('.lp-menu').forEach(function(m){m.hidden=true;});}
 var notice=document.getElementById('lpNotice'),noticeName=document.getElementById('lpNoticeName');
 function paintDefault(){
   var any=false;
@@ -201,7 +175,7 @@ function paintDefault(){
     var chk=row.querySelector('.lp-check');if(chk){chk.classList.toggle('on',on);
       chk.setAttribute('aria-pressed',on?'true':'false');}
     var badge=row.querySelector('.lp-badge');if(badge)badge.hidden=!on;
-    if(on&&noticeName)noticeName.textContent=row.getAttribute('data-title')||'';
+    if(on&&noticeName)noticeName.textContent=row.getAttribute('data-name')||row.getAttribute('data-title')||'';
   });
   if(notice)notice.hidden=!any;
 }
@@ -215,42 +189,26 @@ backdrop.querySelectorAll('.lp-row').forEach(function(row){
   var platform=row.getAttribute('data-platform'),lid=row.getAttribute('data-league-id'),
       season=parseInt(row.getAttribute('data-season')||'0',10)||0,
       url=row.getAttribute('data-url');
+  var dest=row.getAttribute('data-reconnect')==='1'?'/portfolio':url;
   var chk=row.querySelector('.lp-check');
-  if(chk)chk.addEventListener('click',function(e){e.stopPropagation();closeMenus();
+  if(chk)chk.addEventListener('click',function(e){e.stopPropagation();
     if(row.getAttribute('data-default')==='1'){clearDefault();return;}
     post('/api/default-league',{platform:platform,league_id:lid,season:season}).then(function(d){
       if(d&&d.ok){backdrop.querySelectorAll('.lp-row').forEach(function(r){r.setAttribute('data-default','0');});
         row.setAttribute('data-default','1');paintDefault();}
     });
   });
-  var fav=row.querySelector('.lp-fav');
-  if(fav)fav.addEventListener('click',function(e){e.stopPropagation();closeMenus();
-    var on=!fav.classList.contains('on');
-    post('/api/my-leagues/favorite',{platform:platform,league_id:lid,favorite:on}).then(function(d){
-      if(d&&d.ok){fav.classList.toggle('on',on);fav.setAttribute('aria-pressed',on?'true':'false');
-        if(window.brGetMyLeagues)window.brGetMyLeagues({force:true});}
-    });
-  });
-  var kebab=row.querySelector('.lp-kebab'),menu=row.querySelector('.lp-menu');
-  if(kebab&&menu)kebab.addEventListener('click',function(e){e.stopPropagation();
-    var was=menu.hidden;closeMenus();menu.hidden=!was;});
-  if(menu)menu.querySelectorAll('button').forEach(function(b){b.addEventListener('click',function(e){
-    e.stopPropagation();var act=b.getAttribute('data-act');
-    if(act==='open')go(url);else if(act==='reconnect')go('/portfolio');
-  });});
-  row.addEventListener('click',function(){go(url);});
+  row.addEventListener('click',function(){go(dest);});
   row.addEventListener('keydown',function(e){
-    if(e.target===row&&(e.key==='Enter'||e.key===' ')){e.preventDefault();go(url);}
+    if(e.target===row&&(e.key==='Enter'||e.key===' ')){e.preventDefault();go(dest);}
   });
 });
 var clearBtn=document.getElementById('lpClearDefault');
 if(clearBtn)clearBtn.addEventListener('click',function(){clearDefault();});
-var clearBtn2=document.getElementById('lpAskEveryTime');
-if(clearBtn2)clearBtn2.addEventListener('click',function(){clearDefault();});
 function dismiss(){go(dismissUrl);}
 var closeBtn=document.getElementById('lpClose');
 if(closeBtn)closeBtn.addEventListener('click',dismiss);
-backdrop.addEventListener('click',function(e){if(e.target===backdrop)dismiss();else closeMenus();});
+backdrop.addEventListener('click',function(e){if(e.target===backdrop)dismiss();});
 document.addEventListener('keydown',function(e){if(e.key==='Escape')dismiss();});
 paintDefault();
 })();</script>
@@ -266,27 +224,33 @@ def render_picker_html(rows: list[dict], dismiss_url: str) -> str:
         "<div class='lp-grab' aria-hidden='true'></div>",
         "<div class='lp-head'><h2 class='lp-title'>My Leagues</h2>"
         "<button type='button' class='lp-close' id='lpClose' aria-label='Close'>&times;</button></div>",
-        "<div class='lp-notice' id='lpNotice' hidden>Default: <strong id='lpNoticeName'></strong>. "
-        "Opening the site goes straight there. "
-        "<button type='button' id='lpClearDefault'>Clear default</button> · "
-        "<button type='button' id='lpAskEveryTime'>Ask me every time</button></div>",
-        "<div class='lp-list' id='lpList'>",
     ]
+    default_row = next((r for r in rows if r["is_default"]), None)
+    if default_row is not None:
+        default_name = default_row["name"] or default_row["title"]
+        parts.append(
+            "<div class='lp-default-line' id='lpNotice'><span>Default</span>"
+            f"<strong id='lpNoticeName'>{html.escape(default_name)}</strong>"
+            "<button type='button' id='lpClearDefault'>Clear</button></div>"
+        )
+    parts.append("<div class='lp-list' id='lpList'>")
     for row in rows:
         platform = row["platform"]
         plat_label = _PLAT_LABELS.get(platform, platform.title())
         title = row["title"]
-        # Each bit carries its own trailing separator inside its span, so
-        # the league bit (the only one that may ellipsize) takes its
-        # separator with it when it shrinks: the line can never open with
-        # a stray separator, and the platform and posture bits are
-        # flex-none, so they render whole or not at all.
+        # Each bit carries its own trailing separator inside its span,
+        # so the line can never open with a stray separator. Every bit
+        # is flex-none, so each renders whole or not at all; the meta
+        # line has the full row width on its own line, which is what
+        # leaves room for the longest league names to stay whole.
         raw_bits = []
         if row["team_name"] and row["name"]:
             raw_bits.append(("league", row["name"]))
         raw_bits.append(("plat", plat_label))
         if row["posture"]:
             raw_bits.append(("posture", row["posture"]))
+        if row["needs_reconnect"]:
+            raw_bits.append(("reconnect", "Needs reconnect"))
         meta_bits = []
         for i, (kind, text) in enumerate(raw_bits):
             sep = ("<span class='lp-sep' aria-hidden='true'>·</span>"
@@ -297,6 +261,9 @@ def render_picker_html(rows: list[dict], dismiss_url: str) -> str:
             elif kind == "plat":
                 meta_bits.append(
                     f"<span class='lp-meta-plat'>{html.escape(text)}{sep}</span>")
+            elif kind == "reconnect":
+                meta_bits.append(
+                    f"<span class='lp-reconnect-bit'>{html.escape(text)}</span>")
             else:
                 cls = html.escape(row["posture_cls"], quote=True)
                 meta_bits.append(
@@ -311,16 +278,9 @@ def render_picker_html(rows: list[dict], dismiss_url: str) -> str:
                     standing += (f"<span class='lp-rec-total'> / "
                                  f"{html.escape(str(row['total_teams']))}</span>")
             rec = f"<span class='lp-rec'><b>{html.escape(row['record'])}</b><span>{standing}</span></span>"
-        reconnect = ""
-        if row["needs_reconnect"]:
-            reconnect = "<span class='lp-reconnect'>Needs reconnect</span>"
-        menu_reconnect = ""
-        if row["needs_reconnect"]:
-            menu_reconnect = "<button type='button' data-act='reconnect'>Reconnect</button>"
         is_default = "1" if row["is_default"] else "0"
+        is_reconnect = "1" if row["needs_reconnect"] else "0"
         badge_hidden = "" if row["is_default"] else " hidden"
-        fav_cls = " on" if row["is_favorite"] else ""
-        fav_pressed = "true" if row["is_favorite"] else "false"
         check_cls = " on" if row["is_default"] else ""
         check_pressed = "true" if row["is_default"] else "false"
         parts.append(
@@ -328,29 +288,23 @@ def render_picker_html(rows: list[dict], dismiss_url: str) -> str:
             f"data-league-id='{html.escape(row['league_id'], quote=True)}' "
             f"data-season='{html.escape(str(row['season'] or ''), quote=True)}' "
             f"data-url='{html.escape(row['url'], quote=True)}' "
-            f"data-default='{is_default}' data-title='{html.escape(title, quote=True)}' "
+            f"data-default='{is_default}' data-reconnect='{is_reconnect}' "
+            f"data-name='{html.escape(row['name'], quote=True)}' "
+            f"data-title='{html.escape(title, quote=True)}' "
             f"role='link' tabindex='0' aria-label='Open {html.escape(title, quote=True)}'>"
-            f"<span class='lp-crest' style='background:{_crest_color(title)}'>"
-            f"{html.escape(_initials(title))}</span>"
-            "<span class='lp-main'>"
+            "<span class='lp-top'>"
             f"<span class='lp-title-line'><span class='lp-name'>{html.escape(title)}</span>"
             f"<span class='lp-badge'{badge_hidden}>Default</span></span>"
-            f"<span class='lp-meta'><span class='lp-dot' "
-            f"style='background:{_PLAT_DOTS.get(platform, '#64748b')}'></span>{meta}</span>"
-            "</span>"
-            f"{rec}{reconnect}"
+            "<span class='lp-right'>"
+            f"{rec}"
             f"<button type='button' class='lp-check{check_cls}' aria-label='Set as default' "
             f"aria-pressed='{check_pressed}' title='Open this league by default'>"
             "<span class='lp-check-box'><svg width='11' height='11' viewBox='0 0 12 12' "
             "aria-hidden='true'><path d='M2 6.5L4.8 9L10 3' fill='none' stroke='currentColor' "
             "stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/></svg></span></button>"
-            f"<button type='button' class='lp-fav{fav_cls}' aria-label='Favorite league' "
-            f"aria-pressed='{fav_pressed}' title='Favorite'>&#9733;</button>"
-            "<span class='lp-kebab-wrap'>"
-            "<button type='button' class='lp-kebab' aria-label='League actions' "
-            "aria-haspopup='true'>&vellip;</button>"
-            f"<span class='lp-menu' hidden><button type='button' data-act='open'>Open league</button>"
-            f"{menu_reconnect}</span></span>"
+            "</span></span>"
+            f"<span class='lp-meta'><span class='lp-dot' "
+            f"style='background:{_PLAT_DOTS.get(platform, '#64748b')}'></span>{meta}</span>"
             "</div>"
         )
     parts.append("</div></section></div>")

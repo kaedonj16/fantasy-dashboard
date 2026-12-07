@@ -283,39 +283,94 @@ def _picker_row(**overrides):
     return row
 
 
-def test_picker_row_text_sizes_and_tight_right_cluster():
+def test_picker_rows_are_icon_free_two_line_rows():
     from dashboard_services.league_picker import render_picker_html
 
     out = render_picker_html([_picker_row()], "/portfolio")
-    # Smaller text so real names fit at phone width.
+    # Picker rows carry no icons at all: no crest tile, no favorite
+    # star, no kebab or its menu (those controls live on My Leagues,
+    # the switcher, and Settings, not here).
+    for gone in ("lp-crest", "lp-fav", "lp-kebab", "lp-menu",
+                 "&#9733;", "&vellip;"):
+        assert gone not in out
+    # Two stacked lines: the title line up top, the meta line below it
+    # on its own full-width row.
+    assert ".lp-row{display:flex;flex-direction:column;gap:4px" in out
+    assert ".lp-top{display:flex;align-items:center;gap:6px" in out
+    assert (".lp-meta{display:flex;align-items:center;gap:5px;width:100%;"
+            "font-size:12px") in out
+    rows_html = out[out.index("id='lpList'"):]
+    assert rows_html.index("lp-top") < rows_html.index("lp-meta")
+    # The title stays 15px/800, and the right cluster is just the
+    # record pill and the default checkbox grouped tight together.
     assert ".lp-name{font-size:15px" in out
-    assert ".lp-meta{display:flex;align-items:center;gap:5px;font-size:12px" in out
+    assert (".lp-right{margin-left:auto;flex:0 0 auto;display:flex;"
+            "align-items:center;gap:6px;}") in out
     assert ".lp-rec{flex:0 0 auto;font-size:12.5px;padding:5px 8px" in out
-    # The right cluster is compact: one small row gap, controls keep
-    # their 28px boxes (padding carries the tap target, not the gaps).
-    assert ".lp-row{display:flex;align-items:center;gap:5px" in out
     assert ".lp-check{flex:0 0 auto;width:28px;height:28px" in out
-    assert ".lp-fav{flex:0 0 auto;width:28px;height:28px" in out
-    assert ".lp-kebab{width:28px;height:28px" in out
+    assert rows_html.index("lp-rec") < rows_html.index("lp-check")
 
 
 def test_picker_meta_bits_are_whole_or_absent_never_clipped():
     from dashboard_services.league_picker import render_picker_html
 
     out = render_picker_html([_picker_row()], "/portfolio")
-    # Platform and posture are flex-none spans: whole or dropped whole,
-    # never squeezed mid-word. Only the league bit may ellipsize.
+    # Every meta bit is flex-none, the league name included: each one
+    # renders whole or not at all, never squeezed mid-word. The meta
+    # line has the full row width, and at the narrowest widths it steps
+    # down a size, then drops the status whole under ~340px.
+    assert ".lp-meta-league{flex:0 0 auto;}" in out
     assert ".lp-meta-plat{flex:0 0 auto;}" in out
     assert ".lp-posture{flex:0 0 auto;font-weight:700;}" in out
+    assert "@media (max-width:480px){.lp-meta{font-size:11px" in out
+    assert ("@media (max-width:339px){.lp-posture,.lp-reconnect-bit"
+            "{display:none;}}") in out
+    assert "<span class='lp-meta-league'>Blackedraw" in out
     assert "<span class='lp-meta-plat'>Sleeper" in out
     assert "<span class='lp-posture contend'>Contend</span>" in out
     # No stray leading separator: the dot leads straight into the first
     # meta bit, and separators ride inside the bit they follow.
     assert "lp-dot'" in out
-    meta_start = out.index("lp-meta'>")
-    meta_html = out[meta_start:out.index("</span></span>", meta_start)]
-    assert "aria-hidden='true'>·</span><span" not in meta_html.split("lp-meta-league")[0]
-    assert meta_html.index("lp-meta-league") < meta_html.index("lp-sep")
+    assert "></span><span class='lp-meta-league'>Blackedraw" in out
+    assert "Blackedraw<span class='lp-sep'" in out
+
+
+def test_picker_reconnect_row_marks_meta_and_routes_the_tap():
+    from dashboard_services.league_picker import render_picker_html
+
+    out = render_picker_html(
+        [_picker_row(needs_reconnect=True, record="")], "/portfolio")
+    rows_html = out[out.index("id='lpList'"):]
+    # The reconnect state lives in the meta line now that the kebab is
+    # gone, and the record pill stays off a reconnect row.
+    assert "<span class='lp-reconnect-bit'>Needs reconnect</span>" in out
+    assert "data-reconnect='1'" in out
+    assert "<span class='lp-rec'>" not in rows_html
+    # A tap on a reconnect row goes to My Leagues, the destination the
+    # old kebab Reconnect action used; normal rows use their own url.
+    assert "data-reconnect')==='1'?'/portfolio':url" in out
+
+
+def test_picker_default_line_renders_only_when_a_default_is_set():
+    from dashboard_services.league_picker import render_picker_html
+
+    out = render_picker_html([_picker_row()], "/portfolio")
+    assert "id='lpNotice'" not in out
+
+    out = render_picker_html([_picker_row(is_default=True)], "/portfolio")
+    # One quiet line: muted label, the league name in semibold, and a
+    # small Clear button at the right over a hairline divider. No
+    # banner background, no explanatory sentence, no second action.
+    assert ".lp-default-line{display:flex;align-items:center;gap:6px" in out
+    assert "border-bottom:1px solid var(--border);font-size:12px" in out
+    assert ("<div class='lp-default-line' id='lpNotice'><span>Default</span>"
+            "<strong id='lpNoticeName'>Blackedraw</strong>") in out
+    assert "<button type='button' id='lpClearDefault'>Clear</button>" in out
+    assert "Opening the site goes straight there" not in out
+    assert "Ask me every time" not in out
+    assert "lp-notice" not in out
+    # The default row still carries its badge beside the title.
+    assert "<span class='lp-badge'>Default</span>" in out
 
 
 def test_picker_meta_without_league_bit_starts_with_platform():
