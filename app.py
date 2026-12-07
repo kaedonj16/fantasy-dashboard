@@ -3205,7 +3205,7 @@ BASE_HTML = """
 
       {ad_top}
 
-      <script>window._viewerRid = {viewer_roster_id_js}; window._viewerUid = {viewer_user_id_js}; window._isSignedIn = {signed_in_js}; window._hasAccount = {has_account_js}; window._accountEmail = {account_email_js}; window.__brPrewarmEnabled = {prewarm_enabled_js}; window.__FEATURES_JS = {features_js_js}; window.__PLAYER_MODAL_JS = {player_modal_js_js}; window.__DASHBOARD_CSS = {dashboard_css_js}; window.__brctx = {{is_logged_in:{signed_in_js},isPremium:{user_premium},platform:{platform_js},season:{season_js},leagueId:{league_id_js},leagueName:{league_name_js},leagueFormat:{league_format_js},currentWeek:{current_week_js},leagueType:{league_type_js},leagueSize:{league_size_js},scoringType:{league_scoring_type_js}}};</script>
+      <script>window._viewerRid = {viewer_roster_id_js}; window._viewerUid = {viewer_user_id_js}; window._isSignedIn = {signed_in_js}; window._hasAccount = {has_account_js}; window._accountEmail = {account_email_js}; window.__brPrewarmEnabled = {prewarm_enabled_js}; window.__FEATURES_JS = {features_js_js}; window.__PLAYER_MODAL_JS = {player_modal_js_js}; window.__DASHBOARD_CSS = {dashboard_css_js}; window.__brctx = {{is_logged_in:{signed_in_js},isPremium:{user_premium},platform:{platform_js},season:{season_js},leagueId:{league_id_js},leagueName:{league_name_js},leagueFormat:{league_format_js},currentWeek:{current_week_js},leagueType:{league_type_js},leagueSize:{league_size_js},scoringType:{league_scoring_type_js},adminShell:{admin_shell_js}}};</script>
       <main id="page-root" role="main" tabindex="-1" class="overview-layout" data-cache-ts="{cache_ts}" data-platform="{platform_attr}" data-season="{season_attr}" data-league-id="{league_id_attr}" data-premium="{user_premium}" data-ad-eligible="{ad_eligible}">
         {body}
       </main>
@@ -8218,7 +8218,17 @@ def render_page(
         og_tags = _default_social_tags(title, description)
     json_ld = _site_json_ld()
 
-    banner_html = _discord_banner()
+    # The admin portal is its own shell, keyed on the request path:
+    # /admin exactly or anything under it (a lookalike prefix such as
+    # "/administrator" does not count). The dock block below and the
+    # adminShell flag in __brctx use this same rule. The floating
+    # Discord invite banner never renders on admin pages either -- with
+    # the assistant suppressed there, the promo gate would otherwise
+    # hand it the slot and float it over the portal's own bars.
+    _req_path = request.path or ""
+    _is_admin_path = _req_path == "/admin" or _req_path.startswith("/admin/")
+
+    banner_html = "" if _is_admin_path else _discord_banner()
     banner_html += _google_link_pro_banner()
     banner_html += _pro_trial_banner()
     banner_html += _dunning_banner()
@@ -8241,14 +8251,12 @@ def render_page(
     # swap of #page-root never destroys and repaints it - the JS reconciles its
     # active tab in place instead (mirrors how the desktop top nav persists). The
     # .has-tabbar wrapper stays inside page-root to reserve space for the fixed dock.
-    # The admin portal is its own shell: the site's bottom dock never
-    # renders on /admin or anything under it, whatever the session's
-    # league state. Keyed on the request path (not a per-page flag) so
-    # every current and future admin page is covered; with no dock the
+    # The site's bottom dock never renders on admin paths (the
+    # _is_admin_path rule computed above), whatever the session's league
+    # state. Keyed on the request path (not a per-page flag) so every
+    # current and future admin page is covered; with no dock the
     # .has-tabbar wrapper below is skipped too, so no dock-sized bottom
     # padding is reserved either.
-    _req_path = request.path or ""
-    _is_admin_path = _req_path == "/admin" or _req_path.startswith("/admin/")
     _bottom = ("" if _is_admin_path else
                _mobile_nav(active, _nav_lid, _nav_platform, _nav_season)
                if _league_chrome else "")
@@ -8377,6 +8385,10 @@ def render_page(
         viewer_user_id_js=_json.dumps(str(viewer_user_id)),
         viewer_state_meta=_viewer_state_meta,
         signed_in_js="true" if _session_signed_in() else "false",
+        # Same path rule as the dock suppression above: the shell stamps
+        # admin documents so the JS-injected floating chrome (assistant
+        # launcher, Discord pill) never mounts there.
+        admin_shell_js="true" if _is_admin_path else "false",
         prewarm_enabled_js="true" if os.getenv("LEAGUE_PREWARM_ENABLED", "").lower() in {"1", "true", "yes", "on"} else "false",
         has_account_js="true" if session.get("account_id") else "false",
         account_email_js=_json.dumps(session.get("account_email") or ""),

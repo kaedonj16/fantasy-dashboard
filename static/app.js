@@ -5178,6 +5178,15 @@ function showLoginGate(target, opts) {
     // normalizeTimestamp remains tolerant of seconds at display boundaries.
     return main ? parseInt(main.dataset.cacheTs || '0', 10) : 0;
   }
+  // The admin portal is its own shell: render_page stamps adminShell into
+  // the server-injected __brctx on /admin documents (the same path rule
+  // that suppresses the bottom dock), and the floating chrome -- the
+  // assistant launcher and the Discord pill -- never mounts there. The
+  // decision is the server's; this only reads its flag before anything
+  // is created, so the buttons never appear on admin pages at all.
+  function adminShell() {
+    return !!(window.__brctx && window.__brctx.adminShell);
+  }
   function updateSheetTime(tsOverride) {
     var t = document.getElementById('brSheetRefreshTime');
     if (!t) return;
@@ -6284,6 +6293,7 @@ function showLoginGate(target, opts) {
 
   // Desktop, and any mobile page without the dock: floating Discord + freshness.
   function initPills() {
+    if (adminShell()) return;   // admin shell: no floating Discord pill
     if (mq.matches && document.getElementById('brMoreSheet')) return;   // sheet owns it
 
     var group = document.getElementById('floating-pill-group');
@@ -6334,6 +6344,7 @@ function showLoginGate(target, opts) {
   // text is injected with textContent; innerHTML is used only for static
   // skeleton markup and inline SVG icons defined in this function.
   function initAssistant() {
+    if (adminShell()) return;   // admin shell: no assistant chrome
     if (document.getElementById('brAsstLauncher')) return;
     var SVG_LIST = '<svg viewBox="0 0 448 512" aria-hidden="true"><path d="M0 96C0 60.7 28.7 32 64 32H384c35.3 0 64 28.7 64 64s-28.7 64-64 64H64C28.7 160 0 131.3 0 96zM0 256c0-35.3 28.7-64 64-64H384c35.3 0 64 28.7 64 64s-28.7 64-64 64H64C28.7 320 0 291.3 0 256zM448 416c0 35.3-28.7 64-64 64H64c-35.3 0-64-28.7-64-64s28.7-64 64-64H384c35.3 0 64 28.7 64 64z"/></svg>';
     var SVG_CHEVRON_DOWN = '<svg viewBox="0 0 512 512" aria-hidden="true"><path d="M233.4 406.6c12.5 12.5 32.8 12.5 45.3 0l192-192c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0L256 338.7 86.6 169.4c-12.5-12.5-32.8-12.5-45.3 0s-12.5 32.8 0 45.3l192 192z"/></svg>';
