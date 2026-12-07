@@ -1618,3 +1618,116 @@ def test_games_probe_matches_real_payload_fields():
     # The reader only ever reads '/games|...' rows — the prefix the
     # seed script's store keys carry.
     assert "cache_key LIKE '/games|%%'" in calls[0][0]
+
+
+# ── Drag reorder (adds class; play_number is the serving order) ──
+
+def _play_ids(client, cid):
+    detail = client.get(
+        f"/api/film-room/chartings/{cid}").get_json()["charting"]
+    return [p["id"] for p in detail["games"][0]["plays"]]
+
+
+def test_reorder_persists_and_renumbers(app, store):
+    client = _login(app, "admin-pw")
+    cid, game_ids = _chart(client, [3])
+    gid = game_ids[0]
+    ids = _play_ids(client, cid)
+    assert len(ids) == 3
+    new_order = [ids[2], ids[0], ids[1]]
+    resp = client.post(f"/api/film-room/games/{gid}/plays/reorder",
+                       json={"play_ids": new_order})
+    assert resp.status_code == 200, resp.get_json()
+    assert [p["id"] for p in resp.get_json()["plays"]] == new_order
+    assert [p["play_number"] for p in resp.get_json()["plays"]] == [1, 2, 3]
+    # The stored rows renumbered, and the charting serves the new order.
+    assert [store["plays"][pid]["play_number"] for pid in new_order] == [1, 2, 3]
+    assert _play_ids(client, cid) == new_order
+
+
+def test_reorder_serves_the_same_order_to_both_scouts(app, store):
+    kaedon = _login(app, "admin-pw")
+    cid, game_ids = _chart(kaedon, [3])
+    gid = game_ids[0]
+    ids = _play_ids(kaedon, cid)
+    resp = kaedon.post(f"/api/film-room/games/{gid}/plays/reorder",
+                       json={"play_ids": [ids[1], ids[2], ids[0]]})
+    assert resp.status_code == 200
+    grader2 = _login(app, "pw-two")
+    preview = grader2.get(
+        "/api/film-room/charting?player_ref=p1").get_json()["charting"]
+    served = [p["id"] for p in preview["games"][0]["plays"]]
+    assert served == [ids[1], ids[2], ids[0]]
+    assert [p["play_number"] for p in preview["games"][0]["plays"]] == [1, 2, 3]
+
+
+def test_reorder_allowed_under_completion_while_edit_stays_frozen(
+        app, store):
+    kaedon = _login(app, "admin-pw")
+    cid, game_ids = _chart(kaedon, [3])
+    gid = game_ids[0]
+    ids = _play_ids(kaedon, cid)
+    resp = kaedon.post(f"/api/film-room/games/{gid}/complete", json={})
+    assert resp.status_code == 200
+    grader2 = _login(app, "pw-two")
+    # The carve-out: reordering is in the adds class — it succeeds
+    # for the other scout even with Kaedon's completion standing.
+    resp = grader2.post(f"/api/film-room/games/{gid}/plays/reorder",
+                        json={"play_ids": [ids[2], ids[1], ids[0]]})
+    assert resp.status_code == 200, resp.get_json()
+    # A content edit under the same completion still 409s.
+    resp = grader2.patch(f"/api/film-room/plays/{ids[0]}",
+                         json={"down": 3})
+    assert resp.status_code == 409
+    # And the completer can reorder too.
+    resp = kaedon.post(f"/api/film-room/games/{gid}/plays/reorder",
+                       json={"play_ids": ids})
+    assert resp.status_code == 200
+
+
+def test_reorder_rejects_partial_foreign_and_unknown(app, store):
+    kaedon = _login(app, "admin-pw")
+    cid, game_ids = _chart(kaedon, [2, 2])
+    gid, gid2 = game_ids
+    ids = _play_ids(kaedon, cid)
+    other = kaedon.get(
+        f"/api/film-room/chartings/{cid}").get_json()["charting"]
+    other_ids = [p["id"] for p in other["games"][1]["plays"]]
+    # A subset of the game's plays.
+    resp = kaedon.post(f"/api/film-room/games/{gid}/plays/reorder",
+                       json={"play_ids": ids[:1]})
+    assert resp.status_code == 400
+    # A play from another game mixed in.
+    resp = kaedon.post(f"/api/film-room/games/{gid}/plays/reorder",
+                       json={"play_ids": ids + other_ids[:1]})
+    assert resp.status_code == 400
+    # A duplicate.
+    resp = kaedon.post(f"/api/film-room/games/{gid}/plays/reorder",
+                       json={"play_ids": [ids[0], ids[0]]})
+    assert resp.status_code == 400
+    # Unknown game.
+    resp = kaedon.post("/api/film-room/games/999999/plays/reorder",
+                       json={"play_ids": ids})
+    assert resp.status_code == 404
+    # Nothing moved.
+    assert _play_ids(kaedon, cid) == ids
+
+
+def test_charting_page_carries_undo_and_drag(app):
+    client = _login(app, "admin-pw")
+    body = client.get("/admin/scouting").get_data(as_text=True)
+    assert 'id="frUndoBtn"' in body
+    # Exactly one Undo button, and it renders inside the play
+    # grid's first header cell (the pinned zone), not the player
+    # card — the card's saved row carries no button anymore.
+    assert body.count('id="frUndoBtn"') == 1
+    assert '<th><button type="button" class="fr-undo-chip" ' \
+        'id="frUndoBtn"' in body
+    assert "frUndoStack" in body
+    assert "frStartDrag" in body
+    assert 'class="fr-drag"' in body  # the grip handle, in the row template
+    assert "/plays/reorder" in body
+    # The Distance list leads with Goal (after the blank), from the
+    # DISTANCES constant the page injects.
+    assert fr.DISTANCES[:2] == ["", "Goal"]
+    assert fr.DISTANCES[-1] == "30"

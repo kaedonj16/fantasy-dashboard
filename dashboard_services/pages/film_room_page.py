@@ -43,6 +43,9 @@ _CSS = """
 .fr-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .fr-input{font:inherit;font-size:14px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;background:var(--card,#fff);color:inherit;min-width:0;min-height:40px;box-sizing:border-box}
 .fr-input[readonly]{background:#f4f6f8}
+select.fr-input{appearance:none;-webkit-appearance:none;-moz-appearance:none;background-color:var(--card-bg,#fff);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%236b7280'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 11px center;border:1px solid var(--border,#e8eef4);border-radius:var(--radius,12px);padding:8px 30px 8px 12px;font-weight:500;color:var(--text,#122d4b);cursor:pointer;transition:border-color .15s ease,box-shadow .15s ease}
+select.fr-input:hover{border-color:var(--accent,#122d4b)}
+select.fr-input:focus{outline:none;border-color:var(--accent,#122d4b);box-shadow:0 0 0 3px rgba(59,130,246,.15)}
 .fr-btn{font:inherit;font-size:13px;font-weight:700;color:#fff;background:#122d4b;border:1px solid #122d4b;border-radius:8px;padding:9px 14px;cursor:pointer}
 .fr-btn:hover{background:#0f2747}
 .fr-btn.secondary{background:var(--card,#fff);color:#122d4b;border:1px solid var(--border,#e8eef4)}
@@ -77,6 +80,20 @@ _CSS = """
 .fr-pos-btn{font:inherit;font-size:13px;font-weight:700;padding:7px 14px;border-radius:6px;border:0;background:transparent;cursor:pointer;color:var(--text-subtle,#64748b)}
 .fr-pos-btn.active{background:#122d4b;color:#fff;box-shadow:0 1px 2px rgba(18,45,75,.05),0 1px 3px rgba(18,45,75,.06)}
 .fr-saved{font-size:12px;color:var(--text-muted,#64748b);min-height:16px;margin-top:8px}
+.fr-saved-row{display:flex;align-items:center;gap:10px;margin-top:8px}
+.fr-saved-row .fr-saved{margin-top:0}
+.fr-undo-chip{font:inherit;font-size:11px;font-weight:700;line-height:1;color:#122d4b;background:var(--card,#fff);border:1px solid #cbd5e1;border-radius:8px;padding:4px 6px;cursor:pointer;white-space:nowrap}
+.fr-undo-chip:hover:not(:disabled){background:#f8fafc;border-color:#94a3b8}
+.fr-undo-chip:disabled{opacity:.45;cursor:default}
+.fr-undo-chip:focus-visible{outline:none;border-color:var(--accent,#122d4b);box-shadow:0 0 0 3px rgba(59,130,246,.15)}
+.fr-drag-cell{display:inline-flex;align-items:center;gap:2px}
+.fr-row-num{display:inline-block;min-width:16px;text-align:center;font-variant-numeric:tabular-nums}
+.fr-drag{flex:0 0 auto;width:22px;height:38px;padding:0;border:0;border-radius:6px;background-color:transparent;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='16' viewBox='0 0 10 16'%3E%3Cg fill='%2394a3b8'%3E%3Ccircle cx='2.5' cy='2.5' r='1.4'/%3E%3Ccircle cx='7.5' cy='2.5' r='1.4'/%3E%3Ccircle cx='2.5' cy='8' r='1.4'/%3E%3Ccircle cx='7.5' cy='8' r='1.4'/%3E%3Ccircle cx='2.5' cy='13.5' r='1.4'/%3E%3Ccircle cx='7.5' cy='13.5' r='1.4'/%3E%3C/g%3E%3C/svg%3E");background-repeat:no-repeat;background-position:center;cursor:grab;touch-action:none}
+.fr-drag:active{cursor:grabbing}
+.fr-play-table tr.fr-dragging td{background:#e8eff7}
+.fr-play-table tr.fr-dragging td:first-child{background:#e8eff7}
+html.fr-drag-lock,html.fr-drag-lock body{overflow:hidden!important}
+.fr-play-wrap.fr-drag-lock{overflow:hidden!important}
 .fr-chart-grid{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:16px;align-items:start}
 .fr-games-sec{min-width:0;margin-bottom:16px}
 .fr-games-sec .fr-card-head{padding-left:0;padding-right:0}
@@ -129,29 +146,33 @@ _CSS = """
 .fr-play-table thead th:first-child,.fr-play-table tbody td:first-child{position:sticky;left:0;z-index:1;background:var(--card,#fff)}
 .fr-play-table thead th:first-child{background:#f8fafc;z-index:2}
 .fr-play-table tbody td:first-child{text-align:center;font-weight:800;color:var(--text-muted,#6b7280)}
+.fr-play-table tbody tr:nth-child(even) td:first-child{background:var(--row,#f8fafc)}
 .fr-play-table tbody tr:hover td{background:#f8fafc}
 .fr-play-table tbody tr:hover td:first-child{background:#f8fafc}
 .fr-play-table tr.fr-locked td{background:#f4f6f8;color:var(--text-muted,#6b7280)}
 .fr-play-table tr.fr-locked td:first-child{background:#f4f6f8}
 .fr-play-table tr.fr-locked select,.fr-play-table tr.fr-locked input,.fr-play-table tr.fr-locked .fr-marks{opacity:.55}
 .fr-play-table tr.fr-frozen select{opacity:.55}
-.fr-play-table select{font:inherit;font-size:13px;color:inherit;min-height:38px;padding:6px 24px 6px 9px;border:1px solid #cbd5e1;border-radius:6px;background-color:var(--card,#fff);background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'><path d='M1 1l4 4 4-4' fill='none' stroke='%2364748b' stroke-width='1.8' stroke-linecap='round'/></svg>");background-repeat:no-repeat;background-position:right 8px center;appearance:none;-webkit-appearance:none;cursor:pointer;box-sizing:border-box}
+.fr-play-table select{appearance:none;-webkit-appearance:none;-moz-appearance:none;font-family:inherit;font-size:13px;font-weight:500;color:var(--text,#122d4b);min-height:38px;padding:6px 25px 6px 8px;border:1px solid var(--border,#e8eef4);border-radius:var(--radius,12px);background-color:var(--card-bg,#fff);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%236b7280'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 11px center;cursor:pointer;box-sizing:border-box;transition:border-color .15s ease,box-shadow .15s ease}
+.fr-play-table select:hover{border-color:var(--accent,#122d4b)}
 .fr-play-table select[data-field="down"]{width:72px}
 .fr-play-table select[data-field="distance"]{width:76px}
 .fr-play-table select[data-field="situation"]{width:148px}
 .fr-play-table select[data-field="play_result"]{width:198px}
-.fr-play-table input{font:inherit;font-size:13px;color:inherit;width:100%;min-width:120px;min-height:38px;padding:6px 9px;border:1px solid transparent;border-radius:6px;background:transparent;box-sizing:border-box}
+.fr-play-table input{font:inherit;font-size:13px;color:inherit;width:100%;min-width:120px;min-height:38px;padding:6px 9px;border:1px solid #eef2f6;border-radius:6px;background:transparent;box-sizing:border-box}
 .fr-play-table input:hover{border-color:var(--border,#e8eef4)}
-.fr-play-table input:focus,.fr-play-table select:focus{border-color:#38bdf8;background-color:var(--card,#fff);outline:none}
+.fr-play-table input:focus{border-color:var(--accent,#122d4b);background-color:var(--card,#fff);outline:none;box-shadow:0 0 0 3px rgba(59,130,246,.15)}
+.fr-play-table select:focus{outline:none;border-color:var(--accent,#122d4b);box-shadow:0 0 0 3px rgba(59,130,246,.15)}
 .fr-play-table thead th{z-index:3}
 .fr-play-table thead th:first-child{z-index:4}
 .fr-play-table.fr-pinned thead th{box-shadow:0 8px 12px -8px rgba(18,45,75,.22)}
-.fr-marks{display:inline-flex;gap:2px;padding:2px;background:#f4f6f8;border:1px solid #eef2f6;border-radius:8px}
-.fr-mark{font:inherit;font-size:13px;font-weight:700;width:32px;height:36px;border:0;border-radius:6px;background:transparent;cursor:pointer;color:var(--text-subtle,#64748b);padding:0}
+.fr-marks{display:inline-flex;gap:2px;padding:1px;background:#f4f6f8;border:1px solid #eef2f6;border-radius:8px}
+.fr-mark{font:inherit;font-size:13px;font-weight:700;width:34px;height:34px;border:0;border-radius:6px;background:transparent;cursor:pointer;color:var(--text-subtle,#64748b);padding:0}
 .fr-mark:hover{background:#e9eef5;color:#122d4b}
 .fr-mark.active{background:#122d4b;color:#fff}
 .fr-mark:disabled{cursor:default}
-.fr-marks:focus{outline:2px solid #38bdf8;outline-offset:2px}
+.fr-marks:focus{outline:none;border-color:var(--accent,#122d4b);box-shadow:0 0 0 3px rgba(59,130,246,.15)}
+.fr-mark:focus-visible,.fr-drag:focus-visible{outline:2px solid #38bdf8;outline-offset:-2px}
 .fr-del{font:inherit;font-size:12px;font-weight:700;border:0;background:transparent;color:#b91c1c;cursor:pointer}
 .fr-muted{color:var(--text-muted,#6b7280);font-size:13px}
 .fr-note{color:var(--text-muted,#6b7280);font-size:12px;margin-top:8px}
@@ -192,7 +213,7 @@ _CSS = """
 .fr-pop .pop-anchors{margin-top:9px;padding-top:8px;border-top:1px solid #eef2f6;font-size:12px;line-height:1.5;color:var(--text-muted,#6b7280)}
 .fr-pop .pop-anchors b{color:#122d4b}
 @media (max-width:1180px){.fr-chart-grid{grid-template-columns:minmax(0,1fr)}.fr-grades-panel{position:static}}
-@media (max-width:640px){.fr-wrap{padding:16px 12px 48px}.fr-card-head{padding:14px 16px}.fr-card-pad{padding:14px 16px}.fr-player-card{padding:16px}.fr-player-name{font-size:24px}.fr-play-table{min-width:1120px}.fr-mark{width:34px;height:38px}#frChartView{margin:0 -4px}.fr-games-sec .fr-card-head{padding-left:0;padding-right:0}.fr-game-body{padding:10px 0 2px}.fr-play-table th,.fr-play-table td{padding:6px}.fr-play-table select[data-field="down"]{width:64px}.fr-play-table select[data-field="distance"]{width:68px}.fr-play-table select[data-field="situation"]{width:128px}.fr-play-table select[data-field="play_result"]{width:176px}.fr-grades-panel{background:transparent;border:0;box-shadow:none}.fr-grades-panel .fr-card-head{padding-left:0;padding-right:0}.fr-grades-panel .fr-card-pad{padding-left:0;padding-right:0}}
+@media (max-width:640px){.fr-wrap{padding:16px 12px 48px}.fr-card-head{padding:14px 16px}.fr-card-pad{padding:14px 16px}.fr-player-card{padding:16px}.fr-player-name{font-size:24px}.fr-play-table{min-width:1120px}#frChartView{margin:0 -4px}.fr-games-sec .fr-card-head{padding-left:0;padding-right:0}.fr-game-body{padding:10px 0 2px}.fr-play-table th,.fr-play-table td{padding:6px}.fr-play-table select[data-field="down"]{width:64px}.fr-play-table select[data-field="distance"]{width:68px}.fr-play-table select[data-field="situation"]{width:128px}.fr-play-table select[data-field="play_result"]{width:176px}.fr-grades-panel{background:transparent;border:0;box-shadow:none}.fr-grades-panel .fr-card-head{padding-left:0;padding-right:0}.fr-grades-panel .fr-card-pad{padding-left:0;padding-right:0}}
 """
 
 _JS = """
@@ -310,6 +331,92 @@ let frHubRows = [], frSort = {key:null, dir:0};
 const $ = s => document.querySelector(s);
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 function saved(msg){ const el=$('#frSaved'); if(el) el.textContent = msg || ''; }
+// ── Undo (charting edits) ────────────────────────────────────────
+// One in-page stack for the open charting view: the last ~20 field
+// edits (trait marks, notes, Down/Distance/Situation/Result), each
+// carrying the value from BEFORE the edit. Undo pops an entry,
+// restores that value in state + control, and re-saves through the
+// normal autosave path (an undo is not itself recorded). Drag
+// reorders are structure, not field edits — never recorded here.
+// The one Undo button renders inside the play grid's first header
+// cell (renderGameBody), so it rides the sticky header's pinning
+// and stays reachable at any scroll depth while a game is open.
+let frUndoStack = [], frFieldSnap = {}, frNotesBase = {}, frUndoFor = '';
+function frPlayCtx(playId){
+  if(!frCharting) return null;
+  for(const g of frCharting.games){
+    const p=g.plays.find(x=>x.id===playId);
+    if(p) return {game:g, play:p};
+  }
+  return null;
+}
+function frPushUndo(e){
+  const ctx=frPlayCtx(e.play_id); if(ctx) e.game_id=ctx.game.id;
+  frUndoStack.push(e);
+  if(frUndoStack.length>20) frUndoStack.shift();
+  frSyncUndoBtn();
+}
+function frSyncUndoBtn(){
+  const b=$('#frUndoBtn'); if(b) b.disabled=!frUndoStack.length;
+}
+function frResetUndoFor(refKey){
+  if(frUndoFor===refKey) return;
+  frUndoFor=refKey; frUndoStack=[]; frFieldSnap={}; frNotesBase={};
+  frSyncUndoBtn();
+}
+async function frUndo(){
+  while(frUndoStack.length){
+    const e=frUndoStack.pop(); frSyncUndoBtn();
+    const ctx=frPlayCtx(e.play_id); if(!ctx) continue;  // play deleted
+    const game=ctx.game, play=ctx.play;
+    // Inert under the locks: my completion locks my marks + notes;
+    // any completion freezes the structural selects.
+    if(e.kind==='mark' || e.field==='notes'){
+      if(game.is_complete) continue;
+    } else if(game.is_complete || game.structure_frozen){ continue; }
+    if(e.kind==='mark'){
+      play.marks=play.marks||{};
+      if(e.prev==null) delete play.marks[e.trait];
+      else play.marks[e.trait]=e.prev;
+    } else {
+      play[e.field]=e.prev;
+      if(frFieldSnap[play.id]) frFieldSnap[play.id][e.field]=e.prev;
+    }
+    const tr=document.querySelector('tr[data-play-id="'+play.id+'"]');
+    if(tr){
+      if(e.kind==='mark'){
+        tr.querySelectorAll('.fr-marks').forEach(grp=>{
+          if(grp.dataset.trait!==e.trait) return;
+          grp.querySelectorAll('.fr-mark').forEach(b=>
+            b.classList.toggle('active',
+              (play.marks||{})[e.trait]===parseInt(b.dataset.v,10)));
+        });
+      } else if(e.field==='notes'){
+        const inp=tr.querySelector('input[data-field="notes"]');
+        if(inp) inp.value=e.prev||'';
+      } else {
+        const sel=tr.querySelector('select[data-field="'+e.field+'"]');
+        if(sel) sel.value=(e.prev==null?'':String(e.prev));
+      }
+      queueSavePlay(play.id, tr, true);
+    } else {
+      // The play's game is not the open one: save from the play
+      // object itself, same PATCH + refresh as a grid save.
+      frSavePlayObject(play);
+    }
+    return;
+  }
+}
+document.addEventListener('keydown', e=>{
+  if(!((e.ctrlKey||e.metaKey) && !e.shiftKey &&
+       (e.key==='z' || e.key==='Z'))) return;
+  const t=e.target;
+  // Typing in a text field keeps the browser's native text undo.
+  if(t && (t.tagName==='INPUT' || t.tagName==='TEXTAREA')) return;
+  const cv=$('#frChartView');
+  if(!cv || cv.style.display==='none' || !frUndoStack.length) return;
+  e.preventDefault(); frUndo();
+});
 async function api(path, opts){
   const r = await fetch(path, Object.assign({headers:{'Content-Type':'application/json'}}, opts||{}));
   if(!r.ok){
@@ -400,6 +507,7 @@ async function frOpenPreview(playerRef, pos){
     +(pos?'&charted_position='+encodeURIComponent(pos):'');
   const data=await api(q);
   frCharting=data.charting; frCompareKey=null;
+  frResetUndoFor(frCharting.player_ref+'|'+frCharting.charted_position);
   frGameId = frCharting.games.length ? frCharting.games[0].id : null;
   // Clear the add-game form with the player switch: until the new
   // schedule lands it must not still offer the previous player's
@@ -425,6 +533,7 @@ async function frOpenCharting(cid){
   try{
     const d=await api('/api/film-room/chartings/'+cid);
     frCharting=d.charting; frCompareKey=null; frGameId = frCharting.games.length ? frCharting.games[0].id : null;
+    frResetUndoFor(frCharting.player_ref+'|'+frCharting.charted_position);
     frSchedule=null; frToggleAddGame(false); renderCharting(); renderAddGame(); loadSchedule(); showView('chart');
   }catch(e){ saved(e.message || 'Could not open charting'); }
 }
@@ -668,11 +777,11 @@ function renderGameBody(wrap, g){
   let h='<div class="fr-game-actions">'
     +(g.last_edited?'<span class="fr-ga-meta">Last edited '+esc(String(g.last_edited).slice(0,10))+'</span>':'')
     +'<span class="fr-gb-actions"><button type="button" class="fr-btn secondary small" id="frDelGame"'+(structLock?' disabled':'')+'>Delete game</button></span></div>'
-    +'<div class="fr-play-wrap"><table class="fr-table fr-play-table"><thead><tr><th>#</th><th>Down</th><th>Distance</th><th>Situation</th><th>Result</th><th>'
+    +'<div class="fr-play-wrap"><table class="fr-table fr-play-table"><thead><tr><th><button type="button" class="fr-undo-chip" id="frUndoBtn" onclick="frUndo()"'+(frUndoStack.length?'':' disabled')+'>Undo</button></th><th>Down</th><th>Distance</th><th>Situation</th><th>Result</th><th>'
     + traits.map(t=>'<button type="button" class="fr-th-btn" data-trait="'+esc(t)+'">'+esc(t)+'<span class="fr-th-info">i</span></button>').join('</th><th>')
     +'</th><th>Notes</th><th></th></tr></thead><tbody>';
   g.plays.forEach(p=>{
-    h+='<tr data-play-id="'+p.id+'"'+(myLock?' class="fr-locked"':(structLock?' class="fr-frozen"':''))+'><td>'+p.play_number+'</td>'
+    h+='<tr data-play-id="'+p.id+'"'+(myLock?' class="fr-locked"':(structLock?' class="fr-frozen"':''))+'><td><span class="fr-drag-cell"><button type="button" class="fr-drag" data-drag="'+p.id+'" aria-label="Drag to reorder play"></button><span class="fr-row-num">'+p.play_number+'</span></span></td>'
       +'<td>'+selHtml('down', downOpts, p.down, structLock)+'</td>'
       +'<td>'+selHtml('distance', distOpts, p.distance||'', structLock)+'</td>'
       +'<td>'+selHtml('situation', sitOpts, p.situation||'', structLock)+'</td>'
@@ -697,10 +806,37 @@ function renderGameBody(wrap, g){
   wrap.innerHTML=h;
   frBindTraitHeaders(wrap);
   const tbody=wrap.querySelector('tbody');
+  tbody.querySelectorAll('.fr-drag').forEach(h=>h.addEventListener('pointerdown',e=>frStartDrag(e,h)));
   tbody.querySelectorAll('tr').forEach(tr=>{
     const play=findPlay(parseInt(tr.dataset.playId,10)); if(!play) return;
-    tr.querySelectorAll('select,input').forEach(inp=>inp.addEventListener('change',()=>queueSavePlay(play.id,tr)));
-    tr.querySelectorAll('input').forEach(inp=>inp.addEventListener('input',()=>queueSavePlay(play.id,tr)));
+    // Undo snapshots: selects record their pre-edit value on change;
+    // notes record the value from before the editing burst (focus)
+    // when the burst commits (change).
+    if(!frFieldSnap[play.id]) frFieldSnap[play.id]={
+      down:(play.down==null?null:play.down), distance:play.distance||'',
+      situation:play.situation||'', play_result:play.play_result||''};
+    tr.querySelectorAll('select').forEach(inp=>inp.addEventListener('change',()=>{
+      const f=inp.dataset.field; let nv=inp.value;
+      if(f==='down') nv=(nv===''?null:parseInt(nv,10));
+      const snap=frFieldSnap[play.id];
+      if(snap && snap[f]!==nv){
+        frPushUndo({play_id:play.id, kind:'field', field:f, prev:snap[f]});
+        snap[f]=nv;
+      }
+      queueSavePlay(play.id,tr);
+    }));
+    tr.querySelectorAll('input').forEach(inp=>{
+      inp.addEventListener('input',()=>queueSavePlay(play.id,tr));
+      inp.addEventListener('focus',()=>{
+        if(frNotesBase[play.id]===undefined)
+          frNotesBase[play.id]=play.notes||'';
+      });
+      inp.addEventListener('change',()=>{
+        const base=frNotesBase[play.id]; delete frNotesBase[play.id];
+        if(base!==undefined && inp.value!==base)
+          frPushUndo({play_id:play.id, kind:'field', field:'notes', prev:base});
+      });
+    });
     tr.querySelectorAll('.fr-marks').forEach(group=>{
       group.querySelectorAll('.fr-mark').forEach(b=>b.addEventListener('click',()=>{ setMark(play,group,b); queueSavePlay(play.id,tr,true); }));
       group.addEventListener('keydown',e=>markKey(e,play,group,tr));
@@ -734,10 +870,95 @@ function renderGameBody(wrap, g){
   };
   frQueueStickyHead();
 }
+// ── Drag reorder ─────────────────────────────────────────────────
+// Dragging starts ONLY from the row's grip handle (pointer capture +
+// touch-action:none on the handle), so page scroll, the grid's
+// horizontal scroll, and every other control in the row behave as
+// usual. While a drag is active, page and grid scrolling are locked
+// (html.fr-drag-lock + the wrap's own lock class). The dragged row
+// itself hops slot to slot in the DOM as the pointer crosses each
+// neighbour's midpoint — no transform on the <tr>, so the sticky
+// first column and the pinned thead are untouched. On release the
+// new order commits through the reorder endpoint (shared structure,
+// adds class: allowed under a completion); on failure the grid
+// re-renders from state, snapping the rows back, and the error
+// surfaces in the save line. Moves are NOT undo entries.
+function frStartDrag(e, handle){
+  if(e.pointerType==='mouse' && e.button!==0) return;
+  const tr=handle.closest('tr'); if(!tr) return;
+  const tbody=tr.parentNode, wrap=tr.closest('.fr-play-wrap');
+  const game=currentGame(); if(!game) return;
+  e.preventDefault();
+  try{ handle.setPointerCapture(e.pointerId); }catch(err){}
+  const startOrder=Array.from(tbody.querySelectorAll('tr'))
+    .map(r=>parseInt(r.dataset.playId,10));
+  tr.classList.add('fr-dragging');
+  document.documentElement.classList.add('fr-drag-lock');
+  if(wrap) wrap.classList.add('fr-drag-lock');
+  let done=false;
+  const move=ev=>{
+    let idx=Array.from(tbody.children).indexOf(tr);
+    while(idx>0){
+      const above=tbody.children[idx-1];
+      const r=above.getBoundingClientRect();
+      if(ev.clientY < r.top + r.height/2){
+        tbody.insertBefore(tr, above); idx--;
+      } else break;
+    }
+    while(idx<tbody.children.length-1){
+      const below=tbody.children[idx+1];
+      const r=below.getBoundingClientRect();
+      if(ev.clientY > r.top + r.height/2){
+        tbody.insertBefore(below, tr); idx++;
+      } else break;
+    }
+  };
+  const finish=async cancelled=>{
+    if(done) return; done=true;
+    document.removeEventListener('pointermove', move);
+    document.removeEventListener('pointerup', up);
+    document.removeEventListener('pointercancel', cancel);
+    tr.classList.remove('fr-dragging');
+    document.documentElement.classList.remove('fr-drag-lock');
+    if(wrap) wrap.classList.remove('fr-drag-lock');
+    if(cancelled){ renderGamesList(); return; }
+    const newOrder=Array.from(tbody.querySelectorAll('tr'))
+      .map(r=>parseInt(r.dataset.playId,10));
+    if(newOrder.join(',')===startOrder.join(',')) return;
+    try{
+      const d=await api('/api/film-room/games/'+game.id+'/plays/reorder',
+        {method:'POST', body:JSON.stringify({play_ids:newOrder})});
+      const byId={};
+      (d.plays||[]).forEach(p=>{ byId[p.id]=p.play_number; });
+      game.plays.sort((a,b)=>newOrder.indexOf(a.id)-newOrder.indexOf(b.id));
+      game.plays.forEach(p=>{ if(byId[p.id]) p.play_number=byId[p.id]; });
+      tbody.querySelectorAll('tr').forEach((r,i)=>{
+        const n=r.querySelector('.fr-row-num');
+        if(n) n.textContent=i+1;
+      });
+      saved('Saved');
+    }catch(err){
+      renderGamesList();
+      saved(err.message || 'Could not reorder plays');
+    }
+  };
+  const up=()=>finish(false);
+  const cancel=()=>finish(true);
+  // Move/up listen on the document, not the handle: each DOM swap
+  // re-parents the dragged row, which drops the handle's pointer
+  // capture in Chromium — document-level listeners keep the drag
+  // (and, critically, the drop) alive across every swap.
+  document.addEventListener('pointermove', move);
+  document.addEventListener('pointerup', up);
+  document.addEventListener('pointercancel', cancel);
+}
 function setMark(play,group,btn){
   const v=parseInt(btn.dataset.v,10); const trait=group.dataset.trait;
   play.marks=play.marks||{};
+  const prev=(play.marks[trait]===undefined?null:play.marks[trait]);
   if(play.marks[trait]===v){ delete play.marks[trait]; } else { play.marks[trait]=v; }
+  const now=(play.marks[trait]===undefined?null:play.marks[trait]);
+  if(prev!==now) frPushUndo({play_id:play.id, kind:'mark', trait:trait, prev:prev});
   group.querySelectorAll('.fr-mark').forEach(b=>b.classList.toggle('active', play.marks[trait]===parseInt(b.dataset.v,10)));
 }
 function markKey(e,play,group,tr){
@@ -748,7 +969,10 @@ function markKey(e,play,group,tr){
   else if(group.dataset.plus && ['1','2'].includes(e.key)){ v=parseInt(e.key,10); group.dataset.plus=''; }
   else return;
   e.preventDefault(); play.marks=play.marks||{}; const trait=group.dataset.trait;
+  const prev=(play.marks[trait]===undefined?null:play.marks[trait]);
   if(v==='blank') delete play.marks[trait]; else play.marks[trait]=v;
+  const now=(play.marks[trait]===undefined?null:play.marks[trait]);
+  if(prev!==now) frPushUndo({play_id:play.id, kind:'mark', trait:trait, prev:prev});
   group.querySelectorAll('.fr-mark').forEach(b=>b.classList.toggle('active', play.marks[trait]===parseInt(b.dataset.v,10)));
   queueSavePlay(play.id,tr,true);
 }
@@ -761,6 +985,34 @@ function playPayload(tr,play){
   });
   return p;
 }
+async function frAfterPlaySave(play, d){
+  Object.assign(play,d.play||{});
+  if(frCharting.charting_id){
+    const detail=await api('/api/film-room/chartings/'+frCharting.charting_id);
+    frCharting.grades=detail.charting.grades; frCharting.plays_charted=detail.charting.plays_charted; frCharting.games_charted=detail.charting.games_charted; frCharting.compare=detail.charting.compare; frCharting.other_status=detail.charting.other_status; frCharting.others=detail.charting.others; frCharting.compares=detail.charting.compares;
+  } else {
+    // First mark from a preview: the save ensured my charting
+    // server-side — pick up its id and my grades without a
+    // full re-render of the grid I'm editing.
+    const prev=await api('/api/film-room/charting?player_ref='+encodeURIComponent(frCharting.player_ref)+'&charted_position='+encodeURIComponent(frCharting.charted_position));
+    if(prev.charting){
+      frCharting.charting_id=prev.charting.charting_id; frCharting.grades=prev.charting.grades; frCharting.plays_charted=prev.charting.plays_charted; frCharting.games_charted=prev.charting.games_charted; frCharting.compare=prev.charting.compare; frCharting.other_status=prev.charting.other_status; frCharting.others=prev.charting.others; frCharting.compares=prev.charting.compares;
+    }
+  }
+  renderGrades(); renderHubMeta(); saved('Saved'); loadIndex(); loadPilot().catch(()=>{});
+}
+async function frSavePlayObject(play){
+  // Save a play whose row is not rendered (its game is collapsed):
+  // the payload comes from the play object instead of grid controls.
+  saved('Saving…');
+  try{
+    const p={marks:play.marks||{}, down:(play.down==null?null:play.down),
+      distance:play.distance||'', situation:play.situation||'',
+      play_result:play.play_result||'', notes:play.notes||''};
+    const d=await api('/api/film-room/plays/'+play.id,{method:'PATCH',body:JSON.stringify(p)});
+    await frAfterPlaySave(play, d);
+  }catch(e){ saved('Save failed'); }
+}
 function queueSavePlay(playId,tr,immediate){
   saved('Saving…');
   const run=async()=>{
@@ -768,20 +1020,7 @@ function queueSavePlay(playId,tr,immediate){
     const play=findPlay(playId); if(!play) return;
     try{
       const d=await api('/api/film-room/plays/'+playId,{method:'PATCH',body:JSON.stringify(playPayload(tr,play))});
-      Object.assign(play,d.play||{});
-      if(frCharting.charting_id){
-        const detail=await api('/api/film-room/chartings/'+frCharting.charting_id);
-        frCharting.grades=detail.charting.grades; frCharting.plays_charted=detail.charting.plays_charted; frCharting.games_charted=detail.charting.games_charted; frCharting.compare=detail.charting.compare; frCharting.other_status=detail.charting.other_status; frCharting.others=detail.charting.others; frCharting.compares=detail.charting.compares;
-      } else {
-        // First mark from a preview: the save ensured my charting
-        // server-side — pick up its id and my grades without a
-        // full re-render of the grid I'm editing.
-        const prev=await api('/api/film-room/charting?player_ref='+encodeURIComponent(frCharting.player_ref)+'&charted_position='+encodeURIComponent(frCharting.charted_position));
-        if(prev.charting){
-          frCharting.charting_id=prev.charting.charting_id; frCharting.grades=prev.charting.grades; frCharting.plays_charted=prev.charting.plays_charted; frCharting.games_charted=prev.charting.games_charted; frCharting.compare=prev.charting.compare; frCharting.other_status=prev.charting.other_status; frCharting.others=prev.charting.others; frCharting.compares=prev.charting.compares;
-        }
-      }
-      renderGrades(); renderHubMeta(); saved('Saved'); loadIndex(); loadPilot().catch(()=>{});
+      await frAfterPlaySave(play, d);
     }catch(e){ saved('Save failed'); }
   };
   // One timer per play: a single shared timer let an edit to play B
@@ -795,6 +1034,10 @@ function renderHubMeta(){
 function findPlay(id){ if(!frCharting) return null; for(const g of frCharting.games){ for(const p of g.plays){ if(p.id===id) return p; } } return null; }
 async function reloadCharting(){
   if(!frCharting) return;
+  // Fresh server state replaces the grid: pre-edit snapshots are
+  // rebuilt lazily from the new play objects (undo entries carry
+  // their own previous values and survive).
+  frFieldSnap={}; frNotesBase={};
   if(!frCharting.charting_id){
     // A previewed player has no record to re-read; re-run the read.
     await frOpenPreview(frCharting.player_ref, frCharting.charted_position);
@@ -891,6 +1134,12 @@ async function frToggleComplete(){
   const action=g.is_complete?'reopen':'complete';
   try{
     await api('/api/film-room/games/'+g.id+'/'+action,{method:'POST',body:'{}'});
+    if(action==='complete'){
+      // A completed game's edits are locked; its undo entries would
+      // be inert, so they leave the stack here.
+      frUndoStack=frUndoStack.filter(e=>e.game_id!==g.id);
+      frSyncUndoBtn();
+    }
     await reloadCharting(); saved('Saved');
   }catch(e){
     saved(e.message || 'Could not update the game');
@@ -1136,7 +1385,9 @@ def build_film_room_body(is_owner: bool = False) -> str:
         '<h2 id="frPlayerTitle" class="fr-player-name"></h2>'
         '<p id="frPlayerMeta" class="fr-player-meta"></p>'
         f'<div class="fr-pos-switch">{pos_buttons}</div>'
+        '<div class="fr-saved-row">'
         '<div id="frSaved" class="fr-saved" aria-live="polite"></div>'
+        '</div>'
         '</section>'
         '<div class="fr-chart-grid">'
         '<section class="fr-games-sec">'

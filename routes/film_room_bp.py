@@ -476,6 +476,24 @@ def api_film_create_play(game_id):
     return jsonify({"play": play}), 201
 
 
+@film_room_bp.route("/api/film-room/games/<int:game_id>/plays/reorder",
+                    methods=["POST"])
+@sa.scouting_required
+def api_film_reorder_plays(game_id):
+    # Drag reorder is in the adds class: it persists even while a
+    # completion stands on the game (see fr.reorder_plays), so this
+    # route maps no GameLockedError — the service never raises it.
+    data = request.get_json(silent=True) or {}
+    try:
+        result = fr.reorder_plays(game_id, sa.current_user(),
+                                  data.get("play_ids") or [])
+    except fr.NotOwnerError:
+        return jsonify({"error": "Game not found"}), 404
+    except (ValueError, TypeError) as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify(result)
+
+
 @film_room_bp.route("/api/film-room/plays/<int:play_id>", methods=["PATCH"])
 @sa.scouting_required
 def api_film_update_play(play_id):
