@@ -1719,6 +1719,48 @@ def test_reorder_rejects_partial_foreign_and_unknown(app, store):
     assert _play_ids(kaedon, cid) == ids
 
 
+def test_charting_header_is_one_line(app):
+    client = _login(app, "admin-pw")
+    body = client.get("/admin/scouting").get_data(as_text=True)
+    # The "charting as" suffix is gone from the title entirely.
+    assert "charting as" not in body
+    # Name, meta, position switcher and the save state share one
+    # header line inside the player card.
+    assert '<div class="fr-player-line">' in body
+    line = body.split('<div class="fr-player-line">', 1)[1]
+    line = line.split("</section>", 1)[0]
+    assert 'id="frPlayerTitle"' in line
+    assert 'id="frPlayerMeta"' in line
+    assert 'class="fr-pos-switch"' in line
+    assert 'id="frSaved"' in line
+    # The title carries the name only; the meta is built by the
+    # shared helper (charted position, live counts, pluralized).
+    assert "$('#frPlayerTitle').textContent=c.player_name;" in body
+    assert "function frMetaText(c){" in body
+    assert "$('#frPlayerMeta').textContent=frMetaText(c);" in body
+    assert "$('#frPlayerMeta').textContent=frMetaText(frCharting);" \
+        in body
+
+
+def test_charting_header_phone_two_rows(app):
+    client = _login(app, "admin-pw")
+    body = client.get("/admin/scouting").get_data(as_text=True)
+    # On the phone the one-line header becomes two compact rows in
+    # the same block (name + Saved, then meta + switcher) instead of
+    # crushing every part below legibility: the name keeps the
+    # card-head size untruncated and nothing drops under 11px.
+    phone = body.split("@media (max-width:640px)", 1)[1]
+    assert "grid-template-areas:'name saved' 'meta switch'" in phone
+    assert ".fr-player-name{font-size:16px;grid-area:name" in phone
+    assert ".fr-player-meta{font-size:11px" in phone
+    assert ".fr-pos-btn{padding:8px 6px;font-size:11px}" in phone
+    assert ".fr-saved{font-size:12px;grid-area:saved" in phone
+    # The crushed one-line phone sizes are gone.
+    assert "font-size:9.5px" not in body
+    assert ".fr-player-meta{font-size:10px" not in body
+    assert ".fr-saved{font-size:10px}" not in body
+
+
 def test_charting_page_carries_undo_and_drag(app):
     client = _login(app, "admin-pw")
     body = client.get("/admin/scouting").get_data(as_text=True)

@@ -74,14 +74,13 @@ select.fr-input:focus{outline:none;border-color:var(--accent,#122d4b);box-shadow
 .fr-back{font:inherit;font-size:13px;font-weight:700;color:var(--text-muted,#6b7280);background:none;border:0;padding:0;cursor:pointer}
 .fr-back:hover{color:#122d4b}
 .fr-player-card{padding:20px}
-.fr-player-name{margin:0;font-size:28px;font-weight:800;color:#122d4b}
-.fr-player-meta{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0 0;color:var(--text-muted,#6b7280);font-size:14px}
-.fr-pos-switch{display:inline-flex;gap:2px;flex-wrap:wrap;margin:14px 0 0;background:#f4f6f8;border:1px solid #eef2f6;border-radius:8px;padding:2px}
+.fr-player-line{display:flex;align-items:center;gap:12px;flex-wrap:nowrap;min-width:0;overflow:hidden}
+.fr-player-name{margin:0;font-size:28px;font-weight:800;color:#122d4b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1 1 auto}
+.fr-player-meta{color:var(--text-muted,#6b7280);font-size:13px;white-space:nowrap;flex:0 0 auto}
+.fr-pos-switch{display:inline-flex;gap:2px;flex-wrap:nowrap;margin:0;background:#f4f6f8;border:1px solid #eef2f6;border-radius:8px;padding:2px;flex:0 0 auto}
 .fr-pos-btn{font:inherit;font-size:13px;font-weight:700;padding:7px 14px;border-radius:6px;border:0;background:transparent;cursor:pointer;color:var(--text-subtle,#64748b)}
 .fr-pos-btn.active{background:#122d4b;color:#fff;box-shadow:0 1px 2px rgba(18,45,75,.05),0 1px 3px rgba(18,45,75,.06)}
-.fr-saved{font-size:12px;color:var(--text-muted,#64748b);min-height:16px;margin-top:8px}
-.fr-saved-row{display:flex;align-items:center;gap:10px;margin-top:8px}
-.fr-saved-row .fr-saved{margin-top:0}
+.fr-saved{font-size:12px;color:var(--text-muted,#64748b);white-space:nowrap;flex:0 0 auto}
 .fr-undo-chip{font:inherit;font-size:11px;font-weight:700;line-height:1;color:#122d4b;background:var(--card,#fff);border:1px solid #cbd5e1;border-radius:8px;padding:4px 6px;cursor:pointer;white-space:nowrap}
 .fr-undo-chip:hover:not(:disabled){background:#f8fafc;border-color:#94a3b8}
 .fr-undo-chip:disabled{opacity:.45;cursor:default}
@@ -213,7 +212,7 @@ html.fr-drag-lock,html.fr-drag-lock body{overflow:hidden!important}
 .fr-pop .pop-mark b{flex:0 0 24px;text-align:center;color:#fff;background:#122d4b;border-radius:6px;height:18px;line-height:18px;font-size:11px}
 .fr-pop .pop-anchors{margin-top:9px;padding-top:8px;border-top:1px solid #eef2f6;font-size:12px;line-height:1.5;color:var(--text-muted,#6b7280)}
 .fr-pop .pop-anchors b{color:#122d4b}
-@media (max-width:640px){.fr-wrap{padding:16px 12px 48px}.fr-card-head{padding:14px 16px}.fr-card-pad{padding:14px 16px}.fr-player-card{padding:16px}.fr-player-name{font-size:24px}.fr-play-table{min-width:1120px}#frChartView{margin:0 -4px}.fr-games-sec .fr-card-head{padding-left:0;padding-right:0}.fr-game-body{padding:10px 0 2px}.fr-play-table th,.fr-play-table td{padding:6px}.fr-play-table select[data-field="down"]{width:64px}.fr-play-table select[data-field="distance"]{width:68px}.fr-play-table select[data-field="situation"]{width:128px}.fr-play-table select[data-field="play_result"]{width:176px}.fr-grades-panel{background:transparent;border:0;box-shadow:none}.fr-grades-panel .fr-card-head{padding-left:0;padding-right:0}.fr-grades-panel .fr-card-pad{padding-left:0;padding-right:0}}
+@media (max-width:640px){.fr-wrap{padding:16px 12px 48px}.fr-card-head{padding:14px 16px}.fr-card-pad{padding:14px 16px}.fr-player-card{padding:16px}.fr-player-line{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:'name saved' 'meta switch';column-gap:10px;row-gap:8px}.fr-player-name{font-size:16px;grid-area:name;white-space:normal;overflow:visible;text-overflow:clip}.fr-player-meta{font-size:11px;letter-spacing:-.4px;grid-area:meta;white-space:normal;min-width:0}.fr-pos-switch{grid-area:switch}.fr-pos-btn{padding:8px 6px;font-size:11px}.fr-saved{font-size:12px;grid-area:saved;justify-self:end}.fr-play-table{min-width:1120px}#frChartView{margin:0 -4px}.fr-games-sec .fr-card-head{padding-left:0;padding-right:0}.fr-game-body{padding:10px 0 2px}.fr-play-table th,.fr-play-table td{padding:6px}.fr-play-table select[data-field="down"]{width:64px}.fr-play-table select[data-field="distance"]{width:68px}.fr-play-table select[data-field="situation"]{width:128px}.fr-play-table select[data-field="play_result"]{width:176px}.fr-grades-panel{background:transparent;border:0;box-shadow:none}.fr-grades-panel .fr-card-head{padding-left:0;padding-right:0}.fr-grades-panel .fr-card-pad{padding-left:0;padding-right:0}}
 """
 
 _JS = """
@@ -711,10 +710,19 @@ function renderCompare(){
   box.innerHTML='<div class="fr-card-head"><h2>Compare</h2></div>'+picker+'<div class="fr-play-wrap"><table class="fr-table fr-compare-table"><thead><tr><th>Trait</th><th>Mine</th><th>'+esc(cmp.other_label||cmp.other_grader)+'</th><th>Δ</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
 }
 function currentGame(){ if(!frCharting || frGameId==null) return null; return frCharting.games.find(g=>g.id===frGameId) || null; }
+function frMetaText(c){
+  // The one-line header meta: the charted position (it follows
+  // the position switcher, not the record position), the display
+  // school, the class, and the live game/play counts.
+  const g=c.games_charted||0, p=c.plays_charted||0;
+  return [c.charted_position||'', c.school||'', c.draft_class_year||'',
+    g+(g===1?' game':' games'), p+(p===1?' play':' plays')]
+    .filter(s=>s!=='').join(' · ');
+}
 function renderCharting(){
   const c=frCharting; if(!c){ return; }
-  $('#frPlayerTitle').textContent=c.player_name+' · charting as '+c.charted_position;
-  $('#frPlayerMeta').textContent=(c.record_position||'')+' · '+(c.school||'')+' · '+(c.draft_class_year||'')+' · '+c.games_charted+' games · '+c.plays_charted+' plays';
+  $('#frPlayerTitle').textContent=c.player_name;
+  $('#frPlayerMeta').textContent=frMetaText(c);
   document.querySelectorAll('.fr-pos-btn').forEach(b=>b.classList.toggle('active', b.dataset.pos===c.charted_position));
   renderGrades();
   renderGamesList();
@@ -1029,7 +1037,7 @@ function queueSavePlay(playId,tr,immediate){
   if(immediate) run(); else frSaveTimers[playId]=setTimeout(run,400);
 }
 function renderHubMeta(){
-  $('#frPlayerMeta').textContent=(frCharting.record_position||'')+' · '+(frCharting.school||'')+' · '+(frCharting.draft_class_year||'')+' · '+frCharting.games_charted+' games · '+frCharting.plays_charted+' plays';
+  $('#frPlayerMeta').textContent=frMetaText(frCharting);
 }
 function findPlay(id){ if(!frCharting) return null; for(const g of frCharting.games){ for(const p of g.plays){ if(p.id===id) return p; } } return null; }
 async function reloadCharting(){
@@ -1382,10 +1390,10 @@ def build_film_room_body(is_owner: bool = False) -> str:
         'onclick="frShowRubric()">Rubric</button>'
         '</div>'
         '<section class="fr-card fr-player-card">'
+        '<div class="fr-player-line">'
         '<h2 id="frPlayerTitle" class="fr-player-name"></h2>'
-        '<p id="frPlayerMeta" class="fr-player-meta"></p>'
+        '<span id="frPlayerMeta" class="fr-player-meta"></span>'
         f'<div class="fr-pos-switch">{pos_buttons}</div>'
-        '<div class="fr-saved-row">'
         '<div id="frSaved" class="fr-saved" aria-live="polite"></div>'
         '</div>'
         '</section>'
