@@ -78,7 +78,8 @@ _CSS = """
 .fr-pos-btn.active{background:#122d4b;color:#fff;box-shadow:0 1px 2px rgba(18,45,75,.05),0 1px 3px rgba(18,45,75,.06)}
 .fr-saved{font-size:12px;color:var(--text-muted,#64748b);min-height:16px;margin-top:8px}
 .fr-chart-grid{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:16px;align-items:start}
-.fr-games-card{min-width:0}
+.fr-games-sec{min-width:0;margin-bottom:16px}
+.fr-games-sec .fr-card-head{padding-left:0;padding-right:0}
 .fr-grades-panel{min-width:0}
 .fr-grades-panel{position:sticky;top:16px}
 .fr-film-grade{margin-bottom:6px}
@@ -98,7 +99,7 @@ _CSS = """
 .fr-meter span.qual{background:#122d4b}
 .fr-games-list{display:flex;flex-direction:column;gap:8px;margin-top:14px}
 .fr-games-list:empty{margin-top:0}
-.fr-game-item{background:var(--card,#fff);border:1px solid var(--border,#e8eef4);border-radius:var(--radius,12px);box-shadow:0 1px 2px rgba(18,45,75,.05),0 1px 3px rgba(18,45,75,.06);overflow:hidden}
+.fr-game-item{min-width:0}
 .fr-game-head{font:inherit;width:100%;display:flex;align-items:center;gap:10px;background:var(--card,#fff);border:0;padding:10px 12px;cursor:pointer;color:#122d4b;text-align:left}
 .fr-game-head .fr-gh-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;align-items:flex-start}
 .fr-game-head .fr-gh-opp{font-size:14px;font-weight:800}
@@ -107,7 +108,7 @@ _CSS = """
 .fr-game-head.active .fr-gh-meta{color:#cbd5e1}
 .fr-game-head .fr-chev{display:inline-block;font-size:10px;flex:0 0 auto;transition:transform .18s ease}
 .fr-game-head[aria-expanded="false"] .fr-chev{transform:rotate(-90deg)}
-.fr-game-body{padding:12px;border-top:1px solid #eef2f6}
+.fr-game-body{padding:12px 0 4px}
 .fr-game-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}
 .fr-game-actions .fr-ga-meta{color:var(--text-muted,#6b7280);font-size:13px}
 .fr-game-actions .fr-gb-actions{margin-left:auto;display:flex;gap:8px}
@@ -155,8 +156,7 @@ _CSS = """
 .fr-del{font:inherit;font-size:12px;font-weight:700;border:0;background:transparent;color:#b91c1c;cursor:pointer}
 .fr-muted{color:var(--text-muted,#6b7280);font-size:13px}
 .fr-note{color:var(--text-muted,#6b7280);font-size:12px;margin-top:8px}
-.fr-games-card .fr-complete-bar{margin:0 20px 16px}
-.fr-complete-bar{position:sticky;bottom:16px;display:flex;justify-content:flex-end;align-items:center;gap:12px;background:var(--card,#fff);border:1px solid var(--border,#e8eef4);border-radius:var(--radius,12px);box-shadow:0 12px 32px rgba(18,45,75,.14),0 2px 8px rgba(18,45,75,.08);padding:10px 12px;z-index:5}
+.fr-complete-bar{display:flex;justify-content:flex-end;align-items:center;gap:12px;border-top:1px solid #eef2f6;margin-top:14px;padding:12px 0 0}
 .fr-compare-table th,.fr-compare-table td{padding:8px 12px}
 .fr-compare-table tr.fr-cmp-total td{font-weight:800;border-top:1px solid var(--border,#e8eef4)}
 .fr-pw-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 0;border-bottom:1px solid #eef2f6}
@@ -193,7 +193,7 @@ _CSS = """
 .fr-pop .pop-anchors{margin-top:9px;padding-top:8px;border-top:1px solid #eef2f6;font-size:12px;line-height:1.5;color:var(--text-muted,#6b7280)}
 .fr-pop .pop-anchors b{color:#122d4b}
 @media (max-width:1180px){.fr-chart-grid{grid-template-columns:minmax(0,1fr)}.fr-grades-panel{position:static}}
-@media (max-width:640px){.fr-wrap{padding:16px 12px 48px}.fr-card-head{padding:14px 16px}.fr-card-pad{padding:14px 16px}.fr-player-card{padding:16px}.fr-player-name{font-size:24px}.fr-play-table{min-width:1120px}.fr-mark{width:34px;height:38px}.fr-games-card .fr-complete-bar{margin:0 16px 14px}}
+@media (max-width:640px){.fr-wrap{padding:16px 12px 48px}.fr-card-head{padding:14px 16px}.fr-card-pad{padding:14px 16px}.fr-player-card{padding:16px}.fr-player-name{font-size:24px}.fr-play-table{min-width:1120px}.fr-mark{width:34px;height:38px}#frChartView{margin:0 -4px}.fr-games-sec .fr-card-head{padding-left:0;padding-right:0}.fr-game-body{padding:10px 0 2px}.fr-play-table th,.fr-play-table td{padding:6px}.fr-play-table select[data-field="down"]{width:64px}.fr-play-table select[data-field="distance"]{width:68px}.fr-play-table select[data-field="situation"]{width:128px}.fr-play-table select[data-field="play_result"]{width:176px}.fr-grades-panel{background:transparent;border:0;box-shadow:none}.fr-grades-panel .fr-card-head{padding-left:0;padding-right:0}.fr-grades-panel .fr-card-pad{padding-left:0;padding-right:0}}
 """
 
 _JS = """
@@ -1094,9 +1094,8 @@ def build_film_room_body(is_owner: bool = False) -> str:
         '<div id="frSaved" class="fr-saved" aria-live="polite"></div>'
         '</section>'
         '<div class="fr-chart-grid">'
-        '<section class="fr-card fr-games-card">'
+        '<section class="fr-games-sec">'
         '<div class="fr-card-head"><h2>Games</h2></div>'
-        '<div class="fr-card-pad">'
         '<button type="button" class="fr-btn" '
         'id="frShowAddGame" onclick="frToggleAddGame(true)">Add game</button>'
         '<div class="fr-add-game-section" id="frAddGameSection" hidden>'
@@ -1116,7 +1115,6 @@ def build_film_room_body(is_owner: bool = False) -> str:
         '</div>'
         '</div>'
         '<div id="frGamesList" class="fr-games-list"></div>'
-        '</div>'
         '<div class="fr-complete-bar" id="frCompleteBar" style="display:none">'
         '<span class="fr-complete-tag" id="frCompleteTag"></span>'
         '<button type="button" class="fr-btn" id="frCompleteBtn" '
