@@ -591,6 +591,21 @@ def test_avenue_scoping_in_portal_header(app):
     assert "/admin/analytics" not in body2  # avenue does not exist
 
 
+def test_scouting_page_has_no_site_dock(app):
+    # The admin portal is its own shell: the main site's bottom dock
+    # (.br-tabbar) never renders on the scouting page, and with no
+    # dock there is no .has-tabbar wrapper reserving dock space at
+    # the bottom either. Both roles get the dock-free page.
+    for password in ("admin-pw", "pw-two"):
+        client = _login(app, password)
+        body = client.get("/admin/scouting").get_data(as_text=True)
+        # Element markup, not the bare string: the inlined critical
+        # CSS carries .br-tabbar rules even when no dock renders.
+        assert "class='br-tabbar'" not in body
+        assert "id='brMoreSheet'" not in body
+        assert "class='has-tabbar'" not in body
+
+
 def test_owner_signs_in_with_admin_password_alone(app, monkeypatch):
     # No second password set at all: Kaedon's current (admin)
     # password still signs him into scouting, as the owner.
