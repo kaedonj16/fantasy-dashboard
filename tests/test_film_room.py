@@ -666,6 +666,10 @@ def test_scouting_page_has_no_site_dock(app):
         assert "class='br-tabbar'" not in body
         assert "id='brMoreSheet'" not in body
         assert "class='has-tabbar'" not in body
+        # The floating assistant launcher and Discord pill are
+        # JS-injected; the shell stamps its admin decision into
+        # __brctx so their mount points never create them here.
+        assert "adminShell:true" in body
 
 
 def test_owner_signs_in_with_admin_password_alone(app, monkeypatch):
