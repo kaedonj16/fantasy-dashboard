@@ -3513,6 +3513,22 @@ def _archive_ref_lookup(position):
     return out
 
 
+def _archive_headshot(store_row, pos):
+    """(sleeper_id, headshot_url) for an archive row: his stored
+    sleeper_id's Sleeper CDN thumb, resolving the id from
+    players_index by name+position (the comp resolver's rule) when
+    the row has none. Archive players are drafted NFL players, so
+    the Sleeper thumb is their photo; a row with no resolvable id
+    keeps '' and the modal falls back to initials rather than
+    showing a wrong face."""
+    sid = store_row.get("sleeper_id")
+    if not sid:
+        sid = _comp_index_sleeper_id(
+            {"name": store_row.get("player_name"), "position": pos})
+    sid = str(sid) if sid else None
+    return sid, _sleeper_thumb(sid)
+
+
 def _shape_archive_rows(store_rows):
     """Archive store rows -> board rows: ranks from grade order
     (overall across the given set, position rank within position),
@@ -3533,6 +3549,7 @@ def _shape_archive_rows(store_rows):
             pops[pos] = reference_population(pos)
             ref_lookups[pos] = _archive_ref_lookup(pos)
         yr = r.get("draft_class_year")
+        _archive_sid, _archive_hs = _archive_headshot(r, pos)
         ref_row = ref_lookups[pos].get(
             ((r.get("player_name") or "").strip().lower(),
              int(yr) if yr is not None else None))
@@ -3564,8 +3581,12 @@ def _shape_archive_rows(store_rows):
             # modal does not read it — its prospect lookup scans the
             # live classes only.) Absent (None) until the
             # builder/backfill resolves him.
-            "sleeper_id": (str(r["sleeper_id"])
-                           if r.get("sleeper_id") else None),
+            "sleeper_id": _archive_sid,
+            # His NFL photo, from the same sleeper_id: archive
+            # profiles (Hyatt, Fournette) rendered initials-only
+            # before this, because the shaped row carried no
+            # headshot field at all.
+            "headshot_url": _archive_hs,
         }
         # Scouting Notes: the stored key_reasons (migration 071)
         # ride the row exactly as the live rankings rows carry them,
@@ -4154,9 +4175,8 @@ def rankings():
                 d.get("projected_pick_high"),
             )
             
-            # Add headshot URL as espnHeadshot for modal compatibility
-            if d.get("headshot_url"):
-                d["espnHeadshot"] = d["headshot_url"]
+            # Headshot as espnHeadshot for modal compatibility
+            _stamp_headshot(d)
 
             result.append(d)
 
@@ -4362,9 +4382,8 @@ def player_detail(player_id: str):
         # (the live player_id IS the film player_ref).
         _with_film_notes(player_data, player_id)
 
-        # Add headshot URL as espnHeadshot for modal compatibility
-        if player_data.get("headshot_url"):
-            player_data["espnHeadshot"] = player_data["headshot_url"]
+        # Headshot as espnHeadshot for modal compatibility
+        _stamp_headshot(player_data)
 
         # Modal detail bundle: seasons, athleticism, computed extras. Additive
         # and null-safe; the page renders fine when pieces are missing.
@@ -4841,6 +4860,24 @@ def _comp_index_sleeper_id(row: dict):
     return None
 
 
+def _sleeper_thumb(sleeper_id) -> str:
+    """The Sleeper CDN NFL headshot for a sleeper_id ('' when none)."""
+    return (f"https://sleepercdn.com/content/nfl/players/thumb/{sleeper_id}.jpg"
+            if sleeper_id else "")
+
+
+def _stamp_headshot(d: dict) -> dict:
+    """espnHeadshot for a live prospect row: the stored headshot_url
+    first, then the Sleeper NFL thumb when he has a sleeper_id but no
+    stored photo (a drafted player the ESPN college fill missed).
+    Every prospect surface should carry a photo when one exists."""
+    if d.get("headshot_url"):
+        d["espnHeadshot"] = d["headshot_url"]
+    elif d.get("sleeper_id"):
+        d["espnHeadshot"] = _sleeper_thumb(d["sleeper_id"])
+    return d
+
+
 def _comp_headshot(row: dict) -> str:
     """Stored headshot first, then the Sleeper CDN thumb by sleeper_id,
     resolving the id from players_index by name when the row has none."""
@@ -5041,8 +5078,7 @@ def by_sleeper(sleeper_id: str):
                     d.get("projected_round"), d.get("projected_pick"),
                     d.get("projected_pick_low"), d.get("projected_pick_high"),
                 )
-                if d.get("headshot_url"):
-                    d["espnHeadshot"] = d["headshot_url"]
+                _stamp_headshot(d)
                 return jsonify(d)
 
         # Fallback: query DB directly
@@ -5081,8 +5117,7 @@ def by_sleeper(sleeper_id: str):
                         d.get("projected_round"), d.get("projected_pick"),
                         d.get("projected_pick_low"), d.get("projected_pick_high"),
                     )
-                    if d.get("headshot_url"):
-                        d["espnHeadshot"] = d["headshot_url"]
+                    _stamp_headshot(d)
                     return jsonify(_row_to_dict(d))
         except Exception as db_exc:
             log.warning("[rookie_api] by-sleeper DB error: %s", db_exc)

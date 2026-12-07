@@ -690,14 +690,15 @@
         (hs ? '<img src="' + rkEsc(hs) + '" alt="" loading="lazy" decoding="async" width="42" height="42" onerror="this.remove()">' : '') + '</span>';
       var sim = c.similarity ? '<span class="rc-comp-sim"><b>' + c.similarity + '%</b> match</span>' : '';
       var why = (c.closest || []).map(function(p) {
-        return p.label + ' ' + p.prospect + ' · ' + p.comp;
+        return p.label + ' ' + p.prospect + '/' + p.comp;
       }).join(' · ');
       var whyHtml = why ? '<div class="rc-comp-why">' + rkEsc(why) + '</div>' : '';
       return '<div class="rc-comp-wrap"><div class="rc-comp" data-comp-idx="' + idx + '">' + av +
         '<div class="rc-comp-info"><div class="rc-comp-name">' + rkEsc(c.name) + '</div>' +
-        '<div class="rc-comp-meta">' + rkEsc(meta) + '</div>' + whyHtml + '</div>' + sim +
-        '<button class="rc-comp-cmp" type="button" data-comp-cmp="' + idx + '">Compare</button>' +
+        '<div class="rc-comp-meta">' + rkEsc(meta) + '</div>' + whyHtml + '</div>' +
         '<span class="rc-comp-chev"></span></div>' +
+        '<div class="rc-comp-foot">' + sim +
+        '<button class="rc-comp-cmp" type="button" data-comp-cmp="' + idx + '">Compare</button></div>' +
         '<div class="rc-comp-panel" hidden></div></div>';
     }).join('');
     host.addEventListener('click', function(ev) {
@@ -1573,7 +1574,7 @@
       return html;
     }
     host.innerHTML = seasons.map(function(sg, i) {
-      return seasonHTML(sg, i === 0);
+      return seasonHTML(sg, false);
     }).join('');
     var heads = host.querySelectorAll('[data-rk-gamelog-year]');
     for (var hi = 0; hi < heads.length; hi++) {
@@ -1964,14 +1965,9 @@
             '<div id="rkRcSeasonTable">' + rkLoadingHtml() + '</div>' +
           '</section>' +
           '<section class="rc-section rc-sec-gamelog" id="rkRcGameLogSection" style="display:none">' +
-            '<button type="button" class="rc-gamelog-toggle" data-rk-gamelog-toggle aria-expanded="false" aria-controls="rkRcGameLogBody">' +
-              '<span class="rc-gamelog-title">Game Log</span>' +
-              '<span class="rc-gamelog-meta" id="rkRcGameLogMeta"></span>' +
-              '<span class="rc-gamelog-chev" aria-hidden="true">&rsaquo;</span>' +
-            '</button>' +
-            '<div class="rc-gamelog-body" id="rkRcGameLogBody" hidden>' +
-              '<div id="rkRcGameLog"></div>' +
-            '</div>' +
+            '<div class="rc-sec-head"><h3>Game Log</h3>' +
+              '<span class="rc-side" id="rkRcGameLogMeta"></span></div>' +
+            '<div id="rkRcGameLog"></div>' +
           '</section>' +
           '<section class="rc-section rc-sec-zones" id="rkRcTargetMapSection" style="display:none">' +
             '<div class="rc-sec-head"><h3>Target Map</h3></div>' +
@@ -1997,17 +1993,6 @@
     var starBtn = content.querySelector('[data-rk-star]');
     if (starBtn) starBtn.addEventListener('click', function(ev) {
       rkToggleWatchModal(ev, pid, name);
-    });
-    // Game Log disclosure: collapsed by default (the body starts
-    // hidden and the toggle at aria-expanded=false in the markup);
-    // the modal content is rebuilt on every open, so the state
-    // resets with it.
-    var glToggle = content.querySelector('[data-rk-gamelog-toggle]');
-    if (glToggle) glToggle.addEventListener('click', function() {
-      var body = document.getElementById('rkRcGameLogBody');
-      var open = glToggle.getAttribute('aria-expanded') === 'true';
-      glToggle.setAttribute('aria-expanded', open ? 'false' : 'true');
-      if (body) body.hidden = open;
     });
     // Compare entry: the left side is this prospect; any previous
     // pairing is cleared so each modal open starts a fresh compare.

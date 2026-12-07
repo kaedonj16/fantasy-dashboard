@@ -1,8 +1,9 @@
 """Game Log section in the prospect modal (2026-12-03).
 
 The section sits directly under Season Lines (before Target Map)
-in both modal renderers, starts COLLAPSED (its head is a disclosure
-toggle: aria-expanded=false, body hidden), and renders only when
+in both modal renderers, with a STATIC section head (not
+collapsible; only the seasons inside collapse, each starting
+closed), and renders only when
 the detail payload's pbp block carries game lines that clear the
 same coverage gate as the PBP summary rows (>=3 games, >=60% of the
 season's games played).  Historical players have no PBP rows, so
@@ -233,12 +234,22 @@ class TestRendererPlacement:
         assert season < gamelog < zones
 
     @pytest.mark.parametrize("src,prefix", [(SSR, "rk"), (APPJS, "rcf")])
-    def test_section_starts_collapsed(self, src, prefix):
-        assert (f'data-{prefix}-gamelog-toggle aria-expanded="false"'
-                in src)
-        assert f'id="{prefix}RcGameLogBody" hidden' in src
-        # The toggle binding flips aria-expanded and the hidden body.
-        assert f"getElementById('{prefix}RcGameLogBody')" in src
+    def test_section_head_is_static_not_collapsible(self, src, prefix):
+        # Kaedon 2026-12-07: the Game Log header itself must not
+        # collapse; only the seasons inside do. The head is the
+        # modal's plain section head, the season/year meta rides its
+        # right side, and no toggle markup or binding survives.
+        assert ('<div class="rc-sec-head"><h3>Game Log</h3>' in src)
+        assert f'<span class="rc-side" id="{prefix}RcGameLogMeta">' in src
+        assert f'data-{prefix}-gamelog-toggle' not in src
+        assert f'{prefix}RcGameLogBody' not in src
+
+    @pytest.mark.parametrize("src,prefix", [(SSR, "rk"), (APPJS, "rcf")])
+    def test_every_season_starts_closed(self, src, prefix):
+        # No season is rendered pre-expanded: the render call passes
+        # a literal false for every season, never i === 0.
+        assert "return seasonHTML(sg, false);" in src
+        assert "seasonHTML(sg, i === 0)" not in src
 
     @pytest.mark.parametrize("src,prefix", [(SSR, "rk"), (APPJS, "rcf")])
     def test_fill_renders_gamelog_between_season_and_target_map(
@@ -262,10 +273,17 @@ class TestPhoneOrderAndCss:
         assert ".rc-sec-metrics { order: 8; }" in CSS
         assert ".rc-comps-head { order: 9;" in CSS
 
-    def test_toggle_styles_exist_without_pill_radius(self):
-        assert ".rc-gamelog-toggle" in CSS
-        assert ('.rc-gamelog-toggle[aria-expanded="true"] '
+    def test_year_head_styles_exist_without_pill_radius(self):
+        # The section head is a plain .rc-sec-head now; the year
+        # heads are the only collapsible headers left.
+        assert ".rc-gamelog-toggle" not in CSS
+        assert ('.rc-gamelog-year-head[aria-expanded="true"] '
                 ".rc-gamelog-chev" in CSS)
+        # The global button radius must not curve a year head's
+        # bottom border into an arc.
+        block = CSS[CSS.index(".rc-gamelog-year-head {"):
+                    CSS.index(".rc-gamelog-year-head {") + 500]
+        assert "border-radius: 0;" in block
         # The banned radius never appears in the modal CSS block.
         start = CSS.index("/* Game Log:")
         assert "999px" not in CSS[start:start + 1600]
