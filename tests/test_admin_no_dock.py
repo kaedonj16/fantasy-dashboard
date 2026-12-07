@@ -1,19 +1,21 @@
 """The admin portal is its own shell: render_page never emits the
-site's bottom dock (.br-tabbar) on /admin paths, and the floating
-chrome -- the assistant launcher and the Discord pill -- never mounts
-there either.
+site's bottom dock (.br-tabbar) or its top header/nav (.top-nav) on
+/admin paths, and the floating chrome -- the assistant launcher and
+the Discord pill -- never mounts there either.
 
 The suppression is keyed on the request path in app.render_page, so
 every current and future admin page rendered through the shell is
-covered without a per-page flag. The dock is server-rendered, so it
-is simply not emitted; the two floating buttons are injected by
-static/app.js, so the shell stamps the same decision into the
-server-injected __brctx (adminShell) and the JS mount points
-(initAssistant / initPills) refuse to create them when it is set.
+covered without a per-page flag. The dock and the top nav are
+server-rendered, so they are simply not emitted (the link-a-league
+modal and its bundle, which ride inside the nav slot, go with the
+nav); the two floating buttons are injected by static/app.js, so
+the shell stamps the same decision into the server-injected
+__brctx (adminShell) and the JS mount points (initAssistant /
+initPills) refuse to create them when it is set.
 Normal pages keep the dock (and the .has-tabbar wrapper that reserves
-space for it) and both floating buttons exactly as before, and a
-path that merely starts with the letters "/admin" (e.g.
-"/administrator") is NOT in the admin space.
+space for it), the full top header/nav and both floating buttons
+exactly as before, and a path that merely starts with the letters
+"/admin" (e.g. "/administrator") is NOT in the admin space.
 """
 from pathlib import Path
 
@@ -82,6 +84,47 @@ def test_admin_prefix_lookalike_keeps_dock():
     html = _render("/administrator", active="rankings")
     assert "class='br-tabbar'" in html
     assert "adminShell:false" in html
+
+
+@pytest.mark.parametrize("path", [
+    "/admin",
+    "/admin/login",
+    "/admin/analytics",
+    "/admin/scouting",
+    "/admin/scouting/login",
+])
+def test_no_top_nav_on_admin_paths(path):
+    html = _render(path)
+    # The site's top header/nav bar element (assertions target the
+    # ELEMENT markup, not the bare class name, which also appears in
+    # the inlined critical CSS rules).
+    assert "<nav class='top-nav" not in html
+    assert "id='navPills'" not in html
+    assert "id='settingsGearBtn'" not in html
+    # The link-a-league modal and its bundle ride inside the nav
+    # slot, so they are not emitted on admin paths either.
+    assert 'id="linkModal"' not in html
+    assert app_module._LINK_MODAL_JS_FILE not in html
+
+
+def test_top_nav_kept_on_normal_page():
+    html = _render("/rankings", active="rankings")
+    assert "<nav class='top-nav" in html
+    assert "id='navPills'" in html
+    assert 'id="linkModal"' in html
+    assert app_module._LINK_MODAL_JS_FILE in html
+
+
+def test_admin_prefix_lookalike_keeps_top_nav():
+    html = _render("/administrator", active="rankings")
+    assert "<nav class='top-nav" in html
+    assert 'id="linkModal"' in html
+
+
+def test_nav_build_is_admin_gated_in_render_page():
+    src = (ROOT / "app.py").read_text(encoding="utf-8")
+    assert 'nav_html = ""' in src
+    assert '_is_admin_path = _req_path == "/admin" or _req_path.startswith("/admin/")' in src
 
 
 def _app_js_function_body(name):
