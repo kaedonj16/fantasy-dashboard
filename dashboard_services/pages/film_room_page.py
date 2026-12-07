@@ -21,7 +21,7 @@ from dashboard_services.film_room import (
     SITUATIONS,
     TRAITS,
 )
-from dashboard_services.film_rubric import RUBRIC
+from dashboard_services.film_rubric import CHARTING_CALLS, METHOD_LINES, RUBRIC
 
 _CSS = """
 .fr-wrap{width:100%;min-width:0;max-width:1280px;margin:0 auto;padding:24px 20px 64px;box-sizing:border-box}
@@ -141,6 +141,8 @@ html.fr-drag-lock,html.fr-drag-lock body{overflow:hidden!important}
 .fr-field label{display:block;font-size:12px;font-weight:700;color:var(--text-muted,#6b7280);margin:0 0 5px}
 .fr-field .fr-input{width:100%;min-height:44px}
 .fr-play-wrap{overflow-x:auto}
+.fr-game-body .fr-play-wrap{scrollbar-width:none}
+.fr-game-body .fr-play-wrap::-webkit-scrollbar{display:none}
 .fr-play-table{min-width:1180px}
 .fr-play-table th,.fr-play-table td{padding:8px}
 .fr-play-table thead th:first-child,.fr-play-table tbody td:first-child{position:sticky;left:0;z-index:1;background:var(--card,#fff)}
@@ -173,6 +175,10 @@ html.fr-drag-lock,html.fr-drag-lock body{overflow:hidden!important}
 .fr-mark:disabled{cursor:default}
 .fr-marks:focus{outline:none;border-color:var(--accent,#122d4b);box-shadow:0 0 0 3px rgba(59,130,246,.15)}
 .fr-mark:focus-visible,.fr-drag:focus-visible{outline:2px solid #38bdf8;outline-offset:-2px}
+.fr-mark{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.fr-marktip{position:absolute;z-index:1300;width:300px;max-width:calc(100vw - 16px);background:#122d4b;color:#fff;border-radius:8px;padding:8px 10px;font-size:12px;line-height:1.45;box-shadow:0 10px 28px rgba(18,45,75,.28);pointer-events:none;box-sizing:border-box}
+.fr-marktip[hidden]{display:none}
+.fr-marktip .mt-h{font-weight:800;margin-bottom:2px}
 .fr-del{font:inherit;font-size:12px;font-weight:700;border:0;background:transparent;color:#b91c1c;cursor:pointer}
 .fr-num-btn{font:inherit;font-weight:800;color:inherit;background:none;border:0;padding:0;cursor:pointer;border-radius:6px}
 .fr-num-btn:hover{color:#122d4b;text-decoration:underline}
@@ -201,17 +207,24 @@ html.fr-drag-lock,html.fr-drag-lock body{overflow:hidden!important}
 .fr-scout-actions{margin-left:auto;display:inline-flex;gap:8px;align-items:center}
 .fr-cmp-picker{display:flex;gap:8px;flex-wrap:wrap;padding:14px 20px 0}
 .fr-btn.fr-cmp-on{background:#122d4b;color:#fff;border-color:#122d4b}
-.fr-rubric-sec{margin-bottom:26px}
-.fr-rubric-sec:last-child{margin-bottom:0}
-.fr-rubric-sec h3{font-size:22px;font-weight:800;color:#122d4b;border-bottom:2px solid #122d4b;padding-bottom:8px;margin:0 0 14px}
-.fr-rubric-trait{border:1px solid var(--border,#e8eef4);border-radius:var(--radius,12px);box-shadow:0 1px 2px rgba(18,45,75,.05),0 1px 3px rgba(18,45,75,.06);padding:16px 20px;margin-bottom:12px}
-.fr-rubric-trait h4{font-size:16px;font-weight:800;color:#122d4b;margin:0 0 6px}
-.fr-rubric-trait p{font-size:14px;line-height:1.55;margin:0}
-.fr-rubric-marks{margin-top:10px;border-top:1px solid #eef2f6}
-.fr-rubric-mark{display:flex;gap:10px;padding:7px 0;border-bottom:1px solid #eef2f6;font-size:13px;line-height:1.5}
+.fr-rubric-method{margin-bottom:16px}
+.fr-rubric-method h3{font-size:18px;font-weight:800;color:#122d4b;border-bottom:2px solid #122d4b;padding-bottom:6px;margin:0 0 8px}
+.fr-calls{margin:0;padding-left:18px;font-size:12.5px;line-height:1.45}
+.fr-calls li{margin:0 0 3px}
+.fr-calls li:last-child{margin-bottom:0}
+.fr-calls-head{font-size:12px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--text-muted,#6b7280);margin:12px 0 6px}
+.fr-rubric-panel .fr-calls-head{margin-top:0}
+.fr-rubric-tabs{display:inline-flex;gap:2px;flex-wrap:nowrap;margin:0 0 14px;background:#f4f6f8;border:1px solid #eef2f6;border-radius:8px;padding:2px}
+.fr-rtab{font:inherit;font-size:13px;font-weight:700;padding:7px 20px;border-radius:6px;border:0;background:transparent;cursor:pointer;color:var(--text-subtle,#64748b)}
+.fr-rtab.active{background:#122d4b;color:#fff;box-shadow:0 1px 2px rgba(18,45,75,.05),0 1px 3px rgba(18,45,75,.06)}
+.fr-rubric-trait{border:1px solid var(--border,#e8eef4);border-radius:var(--radius,12px);box-shadow:0 1px 2px rgba(18,45,75,.05),0 1px 3px rgba(18,45,75,.06);padding:12px 14px;margin-bottom:8px}
+.fr-rubric-trait h4{font-size:14px;font-weight:800;color:#122d4b;margin:0 0 4px}
+.fr-rubric-trait p{font-size:13px;line-height:1.45;margin:0}
+.fr-rubric-marks{margin-top:7px;border-top:1px solid #eef2f6}
+.fr-rubric-mark{display:flex;gap:10px;padding:4px 0;border-bottom:1px solid #eef2f6;font-size:12.5px;line-height:1.4}
 .fr-rubric-mark:last-child{border-bottom:0}
 .fr-rubric-mark b{flex:0 0 26px;text-align:center;color:#fff;background:#122d4b;border-radius:6px;height:20px;line-height:20px;font-size:12px}
-.fr-rubric-trait .fr-anchors{margin-top:10px;padding-top:9px;border-top:1px solid #eef2f6;font-size:12.5px;line-height:1.5;color:var(--text-muted,#6b7280)}
+.fr-rubric-trait .fr-anchors{margin-top:7px;padding-top:7px;border-top:1px solid #eef2f6;font-size:12px;line-height:1.45;color:var(--text-muted,#6b7280)}
 .fr-rubric-trait .fr-anchors b{color:#122d4b}
 .fr-th-btn{font:inherit;font-size:12px;font-weight:700;color:#122d4b;background:none;border:0;border-radius:6px;padding:4px 6px;cursor:pointer;white-space:normal;text-align:left;display:inline-flex;align-items:center;gap:6px;min-height:36px;max-width:176px}
 .fr-th-btn:hover{background:#eef4fb}
@@ -275,6 +288,69 @@ function frBindTraitHeaders(scope){
     });
   });
 }
+// Mark-value descriptors: hovering a mark button (or long-pressing
+// it on touch) previews what that value means for that trait, from
+// the rubric's own per-trait mark definitions. A plain tap still
+// selects the mark; a long-press only previews and swallows the
+// click it would otherwise cause, so the row is never disturbed.
+let frTipTimer=null, frLpTimer=null, frLpSuppress=false, frLpStart=null;
+function frMarkDesc(btn){
+  const group=btn.closest('.fr-marks'); if(!group) return null;
+  const trait=group.dataset.trait;
+  const v=parseInt(btn.dataset.v,10);
+  const key=v>0?('+'+v):(''+v);
+  const pos=frCharting?frCharting.charted_position:null;
+  const entry=(FR_RUBRIC[pos]||{})[trait];
+  const desc=entry && entry.marks ? entry.marks[key] : null;
+  return desc ? {trait:trait, key:key, desc:desc, group:group} : null;
+}
+function frShowMarkTip(btn){
+  const info=frMarkDesc(btn); if(!info) return;
+  const tip=$('#frMarkTip'); if(!tip) return;
+  tip.innerHTML='<div class="mt-h">'+esc(info.trait)+' · '+info.key+'</div>'
+    +'<div>'+esc(info.desc)+'</div>';
+  tip.hidden=false;
+  const r=info.group.getBoundingClientRect();
+  const tw=tip.offsetWidth, th=tip.offsetHeight;
+  const vw=document.documentElement.clientWidth;
+  let left=r.left+window.scrollX+r.width/2-tw/2;
+  left=Math.max(window.scrollX+8, Math.min(left, window.scrollX+vw-tw-8));
+  let top=r.top+window.scrollY-th-8;
+  if(r.top-8-th<0){ top=r.bottom+window.scrollY+8; }
+  tip.style.left=left+'px'; tip.style.top=top+'px';
+}
+function frHideMarkTip(){
+  const tip=$('#frMarkTip'); if(tip) tip.hidden=true;
+  clearTimeout(frTipTimer); clearTimeout(frLpTimer);
+}
+function frBindMarkTip(group){
+  group.querySelectorAll('.fr-mark').forEach(b=>{
+    b.addEventListener('mouseenter', ()=>{ clearTimeout(frTipTimer); frTipTimer=setTimeout(()=>frShowMarkTip(b), 250); });
+    b.addEventListener('mouseleave', ()=>{ clearTimeout(frTipTimer); frHideMarkTip(); });
+    b.addEventListener('pointerdown', e=>{
+      if(e.pointerType==='mouse') return;
+      frLpStart={x:e.clientX, y:e.clientY};
+      clearTimeout(frLpTimer);
+      frLpTimer=setTimeout(()=>{ frLpSuppress=true; frShowMarkTip(b); }, 450);
+    });
+    b.addEventListener('pointermove', e=>{
+      if(!frLpStart) return;
+      if(Math.abs(e.clientX-frLpStart.x)>10 || Math.abs(e.clientY-frLpStart.y)>10){
+        clearTimeout(frLpTimer); frLpStart=null;
+      }
+    });
+    ['pointerup','pointercancel'].forEach(ev=>b.addEventListener(ev, ()=>{
+      clearTimeout(frLpTimer); frLpStart=null;
+    }));
+    b.addEventListener('contextmenu', e=>{ e.preventDefault(); });
+  });
+}
+document.addEventListener('scroll', frHideMarkTip, {capture:true, passive:true});
+document.addEventListener('pointerdown', e=>{
+  const tip=$('#frMarkTip'); if(!tip || tip.hidden) return;
+  if(e.target.closest && e.target.closest('.fr-marks')) return;
+  frHideMarkTip();
+}, true);
 // Sticky play-grid header. The grid lives inside .fr-play-wrap, a
 // horizontal scroller; a scroller is the sticky constraint for its
 // descendants, so a CSS-only sticky top on the header row pins
@@ -458,6 +534,7 @@ async function frRefreshPage(){
 }
 window.brPageRefresh = frRefreshPage;
 function showView(name){
+  frHideMarkTip();
   const prev=frView; frView=name;
   $('#frHubView').style.display = name==='hub' ? 'block' : 'none';
   $('#frChartView').style.display = name==='chart' ? 'block' : 'none';
@@ -470,6 +547,16 @@ function showView(name){
 function frShowRubric(){
   frRubricReturn = frView==='chart' ? 'chart' : 'hub';
   showView('rubric');
+}
+function frRubricTab(pos){
+  document.querySelectorAll('.fr-rtab').forEach(b=>{
+    const on=b.dataset.rtab===pos;
+    b.classList.toggle('active',on);
+    b.setAttribute('aria-selected', on?'true':'false');
+  });
+  document.querySelectorAll('.fr-rubric-panel').forEach(p=>{
+    p.hidden = p.dataset.rpanel!==pos;
+  });
 }
 function frBackFromRubric(){ showView(frRubricReturn); }
 function frCollapseDefault(which){
@@ -831,6 +918,7 @@ function frStartRenumber(btn){
   input.addEventListener('blur',()=>commit(true));
 }
 function renderGameBody(wrap, g){
+  frHideMarkTip();
   // Two locks on shared structure: MY completion locks my marks
   // (and, like any completion, the structure); the OTHER scout's
   // completion freezes only the structure — my rating stays open.
@@ -933,7 +1021,12 @@ function renderGameBody(wrap, g){
       });
     });
     tr.querySelectorAll('.fr-marks').forEach(group=>{
-      group.querySelectorAll('.fr-mark').forEach(b=>b.addEventListener('click',()=>{ setMark(play,group,b); queueSavePlay(play.id,tr,true); }));
+      group.querySelectorAll('.fr-mark').forEach(b=>b.addEventListener('click',()=>{
+        if(frLpSuppress){ frLpSuppress=false; return; }
+        frHideMarkTip();
+        setMark(play,group,b); queueSavePlay(play.id,tr,true);
+      }));
+      frBindMarkTip(group);
       group.addEventListener('keydown',e=>markKey(e,play,group,tr));
     });
     const del=tr.querySelector('.fr-del');
@@ -1268,10 +1361,35 @@ document.addEventListener('DOMContentLoaded',()=>{ window.brPageRefresh = frRefr
 """
 
 
+def _calls_list(lines: list[str]) -> str:
+    items = "".join(f"<li>{html.escape(line)}</li>" for line in lines)
+    return f'<ul class="fr-calls">{items}</ul>'
+
+
 def _rubric_sheet_html() -> str:
-    parts = []
-    for pos in ("QB", "RB", "WR", "TE"):
-        parts.append(f'<div class="fr-rubric-sec"><h3>{pos}</h3>')
+    positions = ("QB", "RB", "WR", "TE")
+    parts = [
+        # Shared method + global charting calls, shown once above
+        # the position tabs.
+        '<div class="fr-rubric-method"><h3>Method</h3>',
+        _calls_list(METHOD_LINES),
+        '<h4 class="fr-calls-head">Charting calls</h4>',
+        _calls_list(CHARTING_CALLS["global"]),
+        "</div>",
+    ]
+    tabs = "".join(
+        f'<button type="button" class="fr-rtab'
+        f'{" active" if i == 0 else ""}" data-rtab="{pos}" role="tab" '
+        f'aria-selected="{"true" if i == 0 else "false"}" '
+        f'onclick="frRubricTab(\'{pos}\')">{pos}</button>'
+        for i, pos in enumerate(positions))
+    parts.append(f'<div class="fr-rubric-tabs" role="tablist">{tabs}</div>')
+    for i, pos in enumerate(positions):
+        hidden = "" if i == 0 else " hidden"
+        parts.append(
+            f'<div class="fr-rubric-panel" data-rpanel="{pos}"{hidden}>')
+        parts.append('<h4 class="fr-calls-head">Charting calls</h4>')
+        parts.append(_calls_list(CHARTING_CALLS[pos]))
         for trait, entry in RUBRIC[pos].items():
             marks = "".join(
                 f'<div class="fr-rubric-mark"><b>{html.escape(m)}</b>'
@@ -1557,6 +1675,7 @@ def build_film_room_body(is_owner: bool = False) -> str:
         '</div></section></div>'
         '</div>'
         '<div class="fr-pop" id="frPop" hidden></div>'
+        '<div class="fr-marktip" id="frMarkTip" hidden></div>'
         f"<script>const _t={json.dumps(TRAITS)};"
         f"const _r={json.dumps(RUBRIC)};"
         f"const _s={json.dumps(SITUATIONS)};"

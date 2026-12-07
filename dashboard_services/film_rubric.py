@@ -7,6 +7,11 @@ by charted position -> trait -> {description, marks, anchors}, in the
 same trait order as dashboard_services.film_room.TRAITS. The charting
 page renders its trait-header popovers from this structure; do not
 copy this content anywhere else.
+
+METHOD_LINES and CHARTING_CALLS below are the shared method and the
+charting-calls guidance layer (Kaedon, 2026-12-07). The Rubric sheet
+view renders them from here; the rubric document is generated from
+here. Same rule: never copy these strings anywhere else.
 """
 from __future__ import annotations
 
@@ -272,4 +277,110 @@ RUBRIC: dict = {
       }
     }
   }
+}
+
+# ── Shared method ───────────────────────────────────────────────────
+# Terse lines for the method shared by every position: rendered once
+# above the position tabs on the Rubric sheet and as the rubric
+# document's Method section.
+METHOD_LINES: list[str] = [
+    "Marks run -2 to +2 per play, given only when the trait appears on the play.",
+    "Trait grade = clamp(5 + 2.5 x mean of the marks, 0, 10). All-neutral marks give 5.0.",
+    "Bands: 8.5-10 Elite NFL level; 7.0-8.4 NFL starter; 5.5-6.9 Fringe starter; 4.0-5.4 Backup; under 4.0 Liability.",
+    "A trait grades only at 25+ charted plays. Below that it reports not enough evidence, never a low score.",
+    "Film grade is the mean of the traits that qualify.",
+]
+
+# ── Charting calls ──────────────────────────────────────────────────
+# The practical judgment layer (Kaedon, 2026-12-07): which plays get
+# a mark, which stay blank, and which trait owns a rep. "global"
+# renders above the position tabs; each position's lines render at
+# the top of its tab, and all of them appear in the rubric document.
+CHARTING_CALLS: dict[str, list[str]] = {
+    "global": [
+        "Mark 0 when the trait was tested and the rep was ordinary. Leave the trait blank when the play did not test it.",
+        "A 0 counts toward the trait average. A blank does not count.",
+        "Mark every play that tests a trait, including ordinary reps.",
+        "Add a row only for plays he was on the field for. He was not on the field for the snap: no row.",
+        "The Result field is recorded for context only. It is never scored.",
+        "He engages his defender, wins the block, and the carrier is tackled at the line of scrimmage. Blocking: the mark for the block rep stands. The play result does not change it.",
+        "His penalty was caused by a trait failing (holding because his man beat him; pushing off to separate). The failed trait: negative mark per the trait table.",
+        "His penalty has no trait owner (false start, lining up wrong). All traits: blank.",
+        "A penalty on another player does not change his marks. Mark each trait for the rep he played.",
+        "A defender is called for holding him on a route. Route craft and separation: mark the rep per the trait table.",
+        "Write who the penalty was on in the play's Notes.",
+    ],
+    "QB": [
+        "Kneel-down or spike. All traits: blank.",
+        "Designed run or scramble. Processing and reads: blank. Playmaking and mobility: mark the rep.",
+    ],
+    "RB": [
+        "Pass play, he is not targeted. Result: 'Not involved'.",
+        "He stays in to protect and a rusher enters his area. Pass protection: mark the rep.",
+        "He stays in to protect and no rusher enters his area. Pass protection: blank.",
+        "He screens a rusher with position and the rusher does not get past him. Pass protection: 0.",
+        "A rusher gets past his position and reaches the QB's area. Pass protection: -1.",
+        "A free rusher comes and he picks him up; the rusher does not reach the QB. Pass protection: +1.",
+        "He releases and is targeted. Result: 'Target: caught' or 'Target: incomplete'. Receiving: mark the rep. Pass protection: blank.",
+    ],
+    "WR": [
+        "He is a read in the progression, targeted or not, including late and dump options (drags, flats). Route craft and separation: mark the rep.",
+        "Rub or pick route: he impedes a defender instead of running a route. Route craft and separation: blank.",
+        "He makes contact that picks the defender on a rub or pick route. Blocking: mark the rep.",
+        "Clear-out route: he runs a defender off to open a zone for a teammate. Route craft and separation: blank.",
+        "He is a decoy on a designed run or a throw to the other side. Route craft and separation: blank.",
+        "The route does not develop (sack, or the ball is out before his break). Route craft and separation: blank.",
+        "Slant against heavy inside shade. Route craft and separation: mark the rep. The defender's shade does not change whether the rep counts.",
+        "He stems outside, crosses the defender's face, and gets open inside against inside shade. Route craft and separation: positive mark per the trait table.",
+        "He stems and works to cross the defender's face, the defender walls him off, and he does not get open. Route craft and separation: 0.",
+        "He runs straight into the shade and never threatens outside. Route craft and separation: negative mark per the trait table.",
+        "He gives up on the route before the throw. Route craft and separation: negative mark per the trait table.",
+        "The play is checked out of pre-snap because of the coverage look, before the route runs. Route craft and separation: blank.",
+        "Write the defender's shade in the play's Notes.",
+        "Hands is graded on what his hands did, not on whether the catch was completed. The branch condition is whether the ball reached his hands.",
+        "The DB bats the ball before it reaches his hands. Hands and contested catch: blank.",
+        "He gets both hands on the ball and the DB knocks or rips it loose. Hands and contested catch: -1.",
+        "He possesses the ball and gives it up to the DB's contact. Hands and contested catch: -2.",
+        "The DB gets a hand on the ball at the catch point and he secures it and holds on. Hands and contested catch: +2.",
+        "He secures the ball through contact and holds on, and the DB does not touch the ball. Hands and contested catch: +1.",
+        "The ball reaches his hands, the DB does not touch the ball, and he drops it. Hands and contested catch: -2.",
+        "He body-catches the ball. Hands and contested catch: -1.",
+        "He double-catches the ball before securing it. Hands and contested catch: -1.",
+        "The bobble does not change the Yards after catch mark. Yards after catch is graded on the run after possession only, the same as a clean catch.",
+        "Underthrown ball. Ball tracking and body control: grade his adjustment. The quality of the throw is not part of his grade.",
+        "He reads the underthrow early, throttles down, comes back to the ball, and boxes the DB out. Ball tracking and body control: positive mark per the trait table.",
+        "He reads the underthrow late, drifts deep, and the DB undercuts him and plays the ball uncontested. Ball tracking and body control: negative mark per the trait table.",
+        "The DB nearly intercepts the underthrow and the ball never reaches his hands. Hands and contested catch: blank.",
+        "He fouls the DB to prevent the interception. All traits: blank. Write the foul in the play's Notes.",
+        "Run play, he engages a defender. Result: 'Not targeted'. Blocking: mark the rep.",
+        "Run play, he is on the far side and engages no one. No row for the play.",
+        "A defender enters his area and he engages, positions, or screens the defender. Blocking: mark the rep.",
+        "The ball goes to the other side and no defender enters his area. Blocking: blank.",
+        "He screens a defender with position and the defender does not get past him. Blocking: 0.",
+        "His screen seals the defender and the carrier runs through the lane the seal opened. Blocking: +1.",
+        "The defender beats his position and gets past him. Blocking: -1.",
+    ],
+    "TE": [
+        "Chip-and-release: he chips a defender before releasing. Inline blocking: mark the chip rep.",
+        "After a chip-and-release, he becomes a read in the progression. Route running and separation: mark the rep.",
+        "After a chip-and-release, he does not become a read in the progression. Route running and separation: blank.",
+        "A defender enters his area at his edge and he engages, positions, or screens the defender. Inline blocking: mark the rep.",
+        "The run goes to the other side and no defender enters his area at his edge. Inline blocking: blank.",
+        "He screens a defender with position and the defender does not get past him. Inline blocking: 0.",
+        "His screen seals the defender and the carrier runs through the lane the seal opened. Inline blocking: +1.",
+        "The defender beats his position and gets past him. Inline blocking: -1.",
+        "Hands is graded on what his hands did, not on whether the catch was completed. The branch condition is whether the ball reached his hands.",
+        "The DB bats the ball before it reaches his hands. Hands and contested catch: blank.",
+        "He gets both hands on the ball and the DB knocks or rips it loose. Hands and contested catch: -1.",
+        "He possesses the ball and gives it up to the DB's contact. Hands and contested catch: -2.",
+        "The DB gets a hand on the ball at the catch point and he secures it and holds on. Hands and contested catch: +2.",
+        "He secures the ball through contact and holds on, and the DB does not touch the ball. Hands and contested catch: +1.",
+        "The ball reaches his hands, the DB does not touch the ball, and he drops it. Hands and contested catch: -2.",
+        "He body-catches the ball. Hands and contested catch: -1.",
+        "He double-catches the ball before securing it. Hands and contested catch: -1.",
+        "The bobble does not change the Yards after catch mark. Yards after catch is graded on the run after possession only, the same as a clean catch.",
+        "Underthrown ball. TE has no ball-tracking trait: the adjustment itself gets no mark.",
+        "The DB nearly intercepts the underthrow and the ball never reaches his hands. Hands and contested catch: blank.",
+        "He fouls the DB to prevent the interception. All traits: blank. Write the foul in the play's Notes.",
+    ],
 }
