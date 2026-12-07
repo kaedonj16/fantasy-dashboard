@@ -783,7 +783,16 @@ table, .standings-table, .mini-value, .mini-stat, .sr-stat-value,
 
 html {
     scroll-behavior: auto;
-    overflow-y: scroll;
+    /* The scrollbar gutter is always reserved, but the bar itself is
+       only drawn while the page actually scrolls (auto, not the old
+       forced always-on value). Reserving the gutter permanently is
+       what the forced value was really for: without it the layout width
+       changes whenever the bar appears or disappears -- most visibly
+       when the br-scroll-lock below flips overflow to hidden while a
+       popover/modal is open, which stretched the top nav by the bar's
+       width until the popover closed. */
+    overflow-y: auto;
+    scrollbar-gutter: stable;
     overflow-x: hidden;
 }
 
@@ -2932,8 +2941,8 @@ html[data-theme="dark"] img[src*="discord-brands-solid.png"] {
 }
 
 /* Default league controls in the switcher menu: a leading reserved
-   check slot (current league), a Default badge, and a kebab column
-   that stays aligned on every row. */
+   check slot (current league), a plain Default text label, and a
+   kebab column that stays aligned on every row. */
 .br-ctx-menu-item {
     align-items: center;
 }
@@ -2949,15 +2958,12 @@ html[data-theme="dark"] img[src*="discord-brands-solid.png"] {
     visibility: visible;
 }
 
-.br-ctx-badge {
+.br-ctx-default-label {
     flex: 0 0 auto;
     font-size: 11px;
-    font-weight: 700;
+    font-weight: 600;
     line-height: 1;
-    padding: 3px 7px;
-    border-radius: var(--radius-pill);
-    background: var(--accent);
-    color: var(--on-accent);
+    color: var(--text-muted);
 }
 
 .br-ctx-kebab {
@@ -3019,15 +3025,79 @@ html[data-theme="dark"] img[src*="discord-brands-solid.png"] {
     color: var(--accent-strong);
 }
 
+/* Default-change feedback in the chrome switcher: when a default is
+   set or removed from the switcher, the outgoing label/check fade out
+   in place, the fresh label/check animate in once after the refresh
+   re-render, and the top-nav league pill answers with a single ring
+   pulse (accent when a default is set, muted when it is removed).
+   The switcher JS adds these classes once per successful change;
+   nothing here runs on a plain menu render or page load. */
+@keyframes brCtxLabelIn {
+    from { opacity: 0; transform: scale(0.8); }
+    to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes brCtxFadeOut {
+    from { opacity: 1; transform: scale(1); }
+    to { opacity: 0; transform: scale(0.85); }
+}
+
+@keyframes brCtxCheckIn {
+    from { opacity: 0; transform: translateX(-4px); }
+    to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes brCtxPulseAccent {
+    0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent); }
+    100% { box-shadow: 0 0 0 10px color-mix(in srgb, var(--accent) 0%, transparent); }
+}
+
+@keyframes brCtxPulseMuted {
+    0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--text-muted) 35%, transparent); }
+    100% { box-shadow: 0 0 0 10px color-mix(in srgb, var(--text-muted) 0%, transparent); }
+}
+
+.br-ctx-default-label.br-ctx-label-in {
+    animation: brCtxLabelIn 220ms ease-out;
+}
+
+.br-ctx-default-label.br-ctx-label-out {
+    animation: brCtxFadeOut 150ms ease-in forwards;
+}
+
+.br-ctx-check.br-ctx-check-in {
+    animation: brCtxCheckIn 200ms ease-out;
+}
+
+.br-ctx-check.br-ctx-check-out {
+    animation: brCtxFadeOut 150ms ease-in forwards;
+}
+
+.br-ctx-league.br-ctx-pulse-accent {
+    animation: brCtxPulseAccent 450ms ease-out;
+}
+
+.br-ctx-league.br-ctx-pulse-muted {
+    animation: brCtxPulseMuted 450ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .br-ctx-default-label.br-ctx-label-in,
+    .br-ctx-default-label.br-ctx-label-out,
+    .br-ctx-check.br-ctx-check-in,
+    .br-ctx-check.br-ctx-check-out,
+    .br-ctx-league.br-ctx-pulse-accent,
+    .br-ctx-league.br-ctx-pulse-muted {
+        animation: none;
+    }
+}
+
 .ls-item-badge {
     margin-left: 8px;
     font-size: 11px;
-    font-weight: 700;
+    font-weight: 600;
     line-height: 1;
-    padding: 3px 7px;
-    border-radius: var(--radius-pill);
-    background: var(--accent);
-    color: var(--on-accent);
+    color: var(--text-muted);
     vertical-align: 2px;
 }
 
@@ -64422,6 +64492,15 @@ html.br-scroll-locked,
 html.br-scroll-locked body {
     overflow: hidden;
     overscroll-behavior: none;
+}
+/* Keep the root gutter reserved while locked: hiding the scrollbar
+   must not hand its width back to the layout, or every sticky /
+   full-width bar (the top nav first) jumps wider until the last
+   overlay closes. On the html element only -- the same declaration
+   on body would reserve a second gutter inside the body and shrink
+   the layout by the bar's width instead. */
+html.br-scroll-locked {
+    scrollbar-gutter: stable;
 }
 /* Backdrops and overlay shells: a gesture that starts here has
    nowhere to scroll, and must not chain to the background. */
