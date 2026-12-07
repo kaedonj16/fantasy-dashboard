@@ -102,7 +102,7 @@ FILM_SOURCES: list[str] = [
 ]
 
 DOWNS: list[int] = [1, 2, 3, 4]
-DISTANCES: list[str] = [""] + [str(n) for n in range(1, 31)] + ["Goal"]
+DISTANCES: list[str] = [""] + ["Goal"] + [str(n) for n in range(1, 31)]
 
 
 class GameLockedError(Exception):
@@ -1765,6 +1765,46 @@ def create_play(game_id: int, grader: str) -> dict[str, Any]:
     return {"id": pid, "game_id": game_id, "play_number": n,
             "down": None, "distance": "", "situation": "Standard",
             "play_result": "", "added_by": grader, "marks": {}, "notes": ""}
+
+
+def reorder_plays(game_id: int, grader: str,
+                  play_ids: list[int]) -> dict[str, Any]:
+    """Persist a new play order for a game (drag reorder).
+
+    Reordering is in the ADDS class (Kaedon, 2026-12-06): a scout who
+    spots a missed play adds it and drags it into place. The move
+    changes no play's content and no scout's marks, so — unlike
+    content edits and deletes, which stay frozen — it is allowed even
+    while a completion stands on the game, for either scout.
+
+    play_number IS the serving order (every play read sorts by it and
+    create appends MAX+1), so no separate order column is needed: the
+    reorder renumbers 1..n in the given order. The submitted list
+    must be exactly the game's current plays, each once.
+    """
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            if not _game_state(cur, game_id):
+                raise NotOwnerError("game not found")
+            cur.execute(
+                "SELECT id FROM film_plays WHERE game_id = %s",
+                (game_id,))
+            current = [int(_row(r)["id"]) for r in cur.fetchall()]
+            wanted = [int(p) for p in play_ids]
+            if len(wanted) != len(set(wanted)) \
+                    or set(wanted) != set(current):
+                raise ValueError(
+                    "play order must list every play in the game once")
+            for n, pid in enumerate(wanted, start=1):
+                cur.execute(
+                    "UPDATE film_plays SET play_number = %s, "
+                    "updated_at = now() WHERE id = %s", (n, pid))
+            cur.execute(
+                "UPDATE film_games SET updated_at = now() WHERE id = %s",
+                (game_id,))
+    return {"game_id": game_id,
+            "plays": [{"id": pid, "play_number": n}
+                      for n, pid in enumerate(wanted, start=1)]}
 
 
 _STRUCTURAL_COLS = ("down", "distance", "situation", "play_result")
