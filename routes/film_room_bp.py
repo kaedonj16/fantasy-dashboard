@@ -2,24 +2,24 @@
 
 Access is the password-only portal login
 (dashboard_services.scouting_auth): there are no usernames, and which
-of the two passwords matches decides the role. The owner's password
-is the site ADMIN_PASSWORD — the same password as /admin/analytics —
-and a successful sign-in at either login page marks both his admin
-session and his scouting identity and lands him on the portal hub,
-which presents both avenues. The second password, set by the owner
-in the portal (a hash in the film_graders table), works only for
-scouting: its sign-in goes straight to Prospect Scouting, its session
-never carries the admin mark, and the Analytics avenue does not exist
-for it. Second-password management is the owner's alone: its API
-denies grader sessions fail-closed.
+password matches decides who you are. The owner's password is the
+site ADMIN_PASSWORD — the same password as /admin/analytics — and a
+successful sign-in at either login page marks both his admin session
+and his scouting identity and lands him on the portal hub, which
+presents both avenues. Each scout has their own password (a row in
+the film_graders registry): it works only for scouting, its sign-in
+goes straight to Prospect Scouting, its session never carries the
+admin mark, and the Analytics avenue does not exist for it. Scout
+management is the owner's alone: its API denies scout sessions
+fail-closed.
 
-Games and play rows are SHARED structure (migration 080): both
-graders see and build the same games/plays for a player, while marks
-and notes stay scoped to the signed-in grader — their payload never
-carries the other grader's rating layer. The other grader appears
-solely as a bare status word, and the Compare payload is served only
-when both graders have completed the player (film_room.get_charting
-enforces that).
+Games and play rows are SHARED structure (migration 080): all
+scouts see and build the same games/plays for a player, while marks
+and notes stay scoped to the signed-in scout — their payload never
+carries another scout's rating layer. Each other scout appears
+solely as a label plus a bare status word, and a Compare payload is
+served per scout pair only when both of that pair have completed
+the player (film_room.get_charting enforces that).
 """
 from __future__ import annotations
 
@@ -48,6 +48,35 @@ def render_page(*args, **kwargs):
 
 def _all_graders() -> list[str]:
     return sa.all_graders()
+
+
+def _enrich_labels(row, labels: dict) -> None:
+    """Attach display labels to a payload's cross-scout fields, in
+    place: each `others` entry gains its scout's label, the legacy
+    single-other fields gain `other_label`, and each Compare payload
+    gains its scout's label. Labels are display only — the payload
+    still carries keys and status words, never another scout's
+    numbers. Callers fetch the label map once per request."""
+    if not isinstance(row, dict):
+        return
+    others = row.get("others")
+    if isinstance(others, list):
+        for entry in others:
+            if isinstance(entry, dict):
+                entry["label"] = labels.get(entry.get("grader")) \
+                    or entry.get("grader")
+    other = row.get("other_grader")
+    if other:
+        row["other_label"] = labels.get(other) or other
+    compares = row.get("compares")
+    if isinstance(compares, dict):
+        for key, cmp_payload in compares.items():
+            if isinstance(cmp_payload, dict):
+                cmp_payload["other_label"] = labels.get(key) or key
+    compare = row.get("compare")
+    if isinstance(compare, dict) and compare.get("other_grader"):
+        compare["other_label"] = labels.get(compare["other_grader"]) \
+            or compare["other_grader"]
 
 
 def _can_analytics() -> bool:
@@ -128,7 +157,7 @@ def scouting_login_submit():
             # he lands on the hub, which presents both avenues.
             mark_admin_session()
             return redirect("/admin")
-        # The second password's session is scouting-only: drop any
+        # A scout password's session is scouting-only: drop any
         # admin mark this browser session happened to carry, so
         # Analytics denies it as if the avenue did not exist, and go
         # straight to Prospect Scouting — no hub, no choice.
@@ -158,7 +187,8 @@ def page_scouting():
     from dashboard_services.pages.film_room_page import build_film_room_body
     header = build_portal_header(
         active="scouting",
-        viewer_name="Owner" if sa.is_owner() else "Grader",
+        viewer_name=("Owner" if sa.is_owner()
+                     else sa.scout_label(sa.current_user())),
         can_analytics=_can_analytics(),
         logout_href="/admin/scouting/logout")
     body = header + build_film_room_body(is_owner=sa.is_owner())
@@ -178,37 +208,65 @@ def page_film_room_legacy():
     return redirect("/admin/scouting")
 
 
-# ── Second password management (owner only) ──────────────────────────────────
+# ── Scout management (owner only) ────────────────────────────────────────────
 
-@film_room_bp.route("/api/film-room/second-password")
+@film_room_bp.route("/api/film-room/scouts")
 @sa.owner_required
-def api_film_second_password_status():
-    return jsonify({"set": sa.second_password_set()})
+def api_film_scouts_list():
+    return jsonify({"scouts": sa.list_scouts()})
 
 
-@film_room_bp.route("/api/film-room/second-password", methods=["POST"])
+@film_room_bp.route("/api/film-room/scouts", methods=["POST"])
 @sa.owner_required
-def api_film_second_password_set():
+def api_film_scouts_add():
     data = request.get_json(silent=True) or {}
     try:
-        sa.set_second_password(str(data.get("password") or ""))
+        scout = sa.add_scout(str(data.get("label") or ""),
+                             str(data.get("password") or ""))
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
-    return jsonify({"set": True})
+    return jsonify({"scout": scout}), 201
 
 
-@film_room_bp.route("/api/film-room/second-password", methods=["DELETE"])
+@film_room_bp.route("/api/film-room/scouts/<key>/password",
+                    methods=["POST"])
 @sa.owner_required
-def api_film_second_password_remove():
-    if not sa.remove_second_password():
-        return jsonify({"error": "No second password is set"}), 404
-    return jsonify({"set": False})
+def api_film_scouts_set_password(key):
+    data = request.get_json(silent=True) or {}
+    try:
+        ok = sa.set_scout_password(key, str(data.get("password") or ""))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    if not ok:
+        return jsonify({"error": "Scout not found"}), 404
+    return jsonify({"ok": True})
+
+
+@film_room_bp.route("/api/film-room/scouts/<key>/label", methods=["POST"])
+@sa.owner_required
+def api_film_scouts_rename(key):
+    data = request.get_json(silent=True) or {}
+    try:
+        ok = sa.rename_scout(key, str(data.get("label") or ""))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    if not ok:
+        return jsonify({"error": "Scout not found"}), 404
+    return jsonify({"ok": True})
+
+
+@film_room_bp.route("/api/film-room/scouts/<key>", methods=["DELETE"])
+@sa.owner_required
+def api_film_scouts_remove(key):
+    if not sa.remove_scout(key):
+        return jsonify({"error": "Scout not found"}), 404
+    return jsonify({"removed": True})
 
 
 @film_room_bp.route("/api/film-room/passwords/reveal")
 @sa.owner_required
 def api_film_passwords_reveal():
-    # Owner only (owner_required denies grader and anonymous
+    # Owner only (owner_required denies scout and anonymous
     # sessions). The values are fetched at reveal time only: they are
     # never embedded in the page and never logged.
     return jsonify(sa.reveal_passwords())
@@ -232,6 +290,9 @@ def api_film_pilot():
         pilot = {**fr.get_pilot_state(), "player_count": 0,
                  "resolved_count": 0, "players": []}
     pilot["can_manage"] = sa.is_owner()
+    labels = sa.scout_labels()
+    for row in pilot.get("players") or []:
+        _enrich_labels(row, labels)
     return jsonify({"pilot": pilot})
 
 
@@ -256,8 +317,11 @@ def api_film_pilot_reopen():
 @film_room_bp.route("/api/film-room/players")
 @sa.scouting_required
 def api_film_players():
-    return jsonify({"players": fr.list_charted(sa.current_user(),
-                                               _all_graders())})
+    rows = fr.list_charted(sa.current_user(), _all_graders())
+    labels = sa.scout_labels()
+    for row in rows:
+        _enrich_labels(row, labels)
+    return jsonify({"players": rows})
 
 
 @film_room_bp.route("/api/film-room/search")
@@ -290,6 +354,7 @@ def api_film_preview_charting():
             sa.current_user(), _all_graders())
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
+    _enrich_labels(charting, sa.scout_labels())
     return jsonify({"charting": charting})
 
 
@@ -308,11 +373,13 @@ def api_film_create_charting():
         return jsonify({"error": str(e)}), 403
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
-    # Re-read so the create response carries the same cross-grader
+    # Re-read so the create response carries the same cross-scout
     # status / Compare fields as the GET detail.
     full = fr.get_charting(int(charting["charting_id"]), sa.current_user(),
                            _all_graders())
-    return jsonify({"charting": full or charting}), 201
+    payload = full or charting
+    _enrich_labels(payload, sa.scout_labels())
+    return jsonify({"charting": payload}), 201
 
 
 @film_room_bp.route("/api/film-room/chartings/<int:charting_id>")
@@ -322,6 +389,7 @@ def api_film_get_charting(charting_id):
                                 _all_graders())
     if not charting:
         return jsonify({"error": "Charting not found"}), 404
+    _enrich_labels(charting, sa.scout_labels())
     return jsonify({"charting": charting})
 
 

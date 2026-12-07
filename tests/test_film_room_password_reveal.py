@@ -1,16 +1,16 @@
-"""Owner password reveal: the Passwords card on the Prospect
-Scouting hub.
+"""Owner password reveal: the Scouts card on the Prospect Scouting
+hub.
 
-The owner can VIEW both passwords through an owner-only reveal
+The owner can VIEW every password through an owner-only reveal
 endpoint (fetched at tap time, never embedded in the page): his own
-admin password (env-managed, view only) and the second password,
+admin password (env-managed, view only) and each scout's password,
 which is stored as a Werkzeug hash for verification plus a Fernet-
-encrypted copy (migration 079) the reveal decrypts. A grader or
-anonymous session is denied every password endpoint and never sees
-the card in its page HTML.
+encrypted copy (migration 079) the reveal decrypts. A scout or
+anonymous session is denied every management endpoint and never
+sees the card in its page HTML.
 
-Builds a minimal Flask app with the film-room blueprint and a
-dict-backed fake for the film_graders store, mirroring
+This suite exercises scout #1 (the fixed 'grader' key) through a
+dict-backed fake for the film_graders registry, mirroring
 test_film_room_second_password.py.
 """
 import pytest
@@ -20,6 +20,7 @@ pytest.importorskip("flask")
 from contextlib import contextmanager
 
 from flask import Flask
+from werkzeug.security import generate_password_hash
 
 from dashboard_services import film_room as fr
 from dashboard_services import scouting_auth as sa
@@ -49,18 +50,43 @@ class _Cursor:
         st = self.store
         self._rows = []
         self.rowcount = 0
-        if s.startswith("SELECT password_hash, password_enc, disabled "
-                        "FROM film_graders"):
+        if "film_graders" in s:
+            # The scout registry. This store models the single row
+            # for scout #1 (the fixed 'grader' key).
             row = st["second"]
-            if row:
-                self._rows = [dict(row)]
-        elif s.startswith("INSERT INTO film_graders"):
-            st["second"] = {"password_hash": params[1],
-                            "password_enc": params[2], "disabled": False}
-            self.rowcount = 1
-        elif s.startswith("DELETE FROM film_graders"):
-            self.rowcount = 1 if st["second"] else 0
-            st["second"] = None
+            if s.startswith("SELECT"):
+                if row:
+                    self._rows = [{"username": "grader",
+                                   "label": "Scout 1",
+                                   "password_hash": row["password_hash"],
+                                   "password_enc": row["password_enc"],
+                                   "disabled": row["disabled"]}]
+            elif s.startswith("INSERT INTO film_graders"):
+                # add_scout: (username, label, password_hash,
+                # password_enc)
+                st["second"] = {"password_hash": params[2],
+                                "password_enc": params[3],
+                                "disabled": False}
+                self.rowcount = 1
+            elif s.startswith("UPDATE film_graders"):
+                if row is None:
+                    self.rowcount = 0
+                elif "password_hash = %s" in s:
+                    row["password_hash"] = params[0]
+                    row["password_enc"] = params[1]
+                    row["disabled"] = False
+                    self.rowcount = 1
+                elif "password_hash = NULL" in s:
+                    if row["password_hash"]:
+                        row["password_hash"] = None
+                        row["password_enc"] = None
+                        row["disabled"] = True
+                        self.rowcount = 1
+                else:  # label rename
+                    self.rowcount = 1
+            elif s.startswith("DELETE FROM film_graders"):
+                self.rowcount = 1 if st["second"] else 0
+                st["second"] = None
         elif s.startswith("SELECT c.id FROM film_chartings c") or (
                 "FROM film_chartings c" in s and "WHERE c.grader" in s):
             self._rows = []
@@ -123,8 +149,15 @@ def _owner(app):
     return _login(app, "admin-pw")
 
 
+def _seed_scout_one(store, password="seed-pw"):
+    # Scout #1's registry row as migration 081 leaves it.
+    store["second"] = {
+        "password_hash": generate_password_hash(password),
+        "password_enc": None, "disabled": False}
+
+
 def _set_second(owner, password="second-pw"):
-    resp = owner.post("/api/film-room/second-password",
+    resp = owner.post("/api/film-room/scouts/grader/password",
                       json={"password": password})
     assert resp.status_code == 200, resp.status_code
     return resp
@@ -134,13 +167,12 @@ def _set_second(owner, password="second-pw"):
 
 def test_owner_reveal_returns_current_passwords(app, store):
     owner = _owner(app)
-    # Nothing set yet: the second password reports not-set, and the
-    # admin password is the env value.
+    # Nothing set yet: no scouts, and the admin password is the env
+    # value.
     data = owner.get("/api/film-room/passwords/reveal").get_json()
-    assert data == {"admin": {"password": "admin-pw"},
-                    "second": {"set": False, "password": None,
-                               "reveal_unavailable": False}}
+    assert data == {"admin": {"password": "admin-pw"}, "scouts": {}}
 
+    _seed_scout_one(store)
     _set_second(owner)
     # The stored copy is encrypted at rest, never plaintext.
     row = store["second"]
@@ -151,23 +183,25 @@ def test_owner_reveal_returns_current_passwords(app, store):
 
     data = owner.get("/api/film-room/passwords/reveal").get_json()
     assert data["admin"] == {"password": "admin-pw"}
-    assert data["second"] == {"set": True, "password": "second-pw",
-                              "reveal_unavailable": False}
+    assert data["scouts"] == {"grader": {
+        "label": "Scout 1", "set": True, "password": "second-pw",
+        "reveal_unavailable": False}}
 
 
 def test_reveal_tracks_change_and_remove(app, store):
+    _seed_scout_one(store)
     owner = _owner(app)
     _set_second(owner, "first-pw")
     assert owner.get(
-        "/api/film-room/passwords/reveal").get_json()["second"][
-            "password"] == "first-pw"
+        "/api/film-room/passwords/reveal").get_json()["scouts"][
+            "grader"]["password"] == "first-pw"
 
     # Change: reveal shows the new password, the old one no longer
     # signs in, the new one does.
     _set_second(owner, "second-pw-v2")
     assert owner.get(
-        "/api/film-room/passwords/reveal").get_json()["second"][
-            "password"] == "second-pw-v2"
+        "/api/film-room/passwords/reveal").get_json()["scouts"][
+            "grader"]["password"] == "second-pw-v2"
     stale = app.test_client()
     resp = stale.post("/admin/scouting/login",
                       data={"password": "first-pw"})
@@ -176,13 +210,18 @@ def test_reveal_tracks_change_and_remove(app, store):
     grader = _login(app, "second-pw-v2")
     assert grader.get("/api/film-room/players").status_code == 200
 
-    # Remove: reveal shows not-set and sign-in fails closed.
+    # Remove: the scout's credentials are cleared, so reveal reports
+    # not-set for it and sign-in fails closed. The registry row
+    # remains as a disabled tombstone.
     assert owner.delete(
-        "/api/film-room/second-password").get_json() == {"set": False}
+        "/api/film-room/scouts/grader").get_json() == {"removed": True}
     data = owner.get("/api/film-room/passwords/reveal").get_json()
-    assert data["second"] == {"set": False, "password": None,
-                              "reveal_unavailable": False}
-    assert store["second"] is None
+    assert data["scouts"]["grader"] == {
+        "label": "Scout 1", "set": False, "password": None,
+        "reveal_unavailable": False}
+    row = store["second"]
+    assert row is not None and row["disabled"] is True
+    assert row["password_hash"] is None and row["password_enc"] is None
     fresh = app.test_client()
     resp = fresh.post("/admin/scouting/login",
                       data={"password": "second-pw-v2"})
@@ -190,9 +229,10 @@ def test_reveal_tracks_change_and_remove(app, store):
     assert b"Incorrect password" in resp.data
 
 
-# ── Only the owner: grader and anonymous are denied everywhere ───────────────
+# ── Only the owner: scout and anonymous are denied everywhere ────────────────
 
 def test_password_endpoints_deny_grader_and_anonymous(app, store):
+    _seed_scout_one(store)
     owner = _owner(app)
     _set_second(owner)
     grader = _login(app, "second-pw")
@@ -200,27 +240,30 @@ def test_password_endpoints_deny_grader_and_anonymous(app, store):
     for client in (grader, app.test_client()):
         assert client.get(
             "/api/film-room/passwords/reveal").status_code == 403
-        assert client.get(
-            "/api/film-room/second-password").status_code == 403
-        assert client.post("/api/film-room/second-password",
+        assert client.get("/api/film-room/scouts").status_code == 403
+        assert client.post("/api/film-room/scouts",
+                           json={"label": "Sneaky",
+                                 "password": "other"}).status_code == 403
+        assert client.post("/api/film-room/scouts/grader/password",
                            json={"password": "other"}).status_code == 403
         assert client.delete(
-            "/api/film-room/second-password").status_code == 403
+            "/api/film-room/scouts/grader").status_code == 403
     # The denied calls changed nothing.
     assert sa.verify_password("second-pw")["role"] == "grader"
     assert sa.verify_password("other") is None
 
 
 def test_passwords_card_owner_only_and_values_never_in_html(app, store):
+    _seed_scout_one(store)
     owner = _owner(app)
     _set_second(owner)
     grader = _login(app, "second-pw")
 
     body = owner.get("/admin/scouting").get_data(as_text=True)
-    assert "<h2>Passwords</h2>" in body
+    assert "<h2>Scouts</h2>" in body
     assert 'id="frPwRevealBtn"' in body
     assert 'id="frAdminPwVal"' in body
-    assert 'id="frSecondPw"' in body and "Set password" in body
+    assert 'id="frNewScoutLabel"' in body and "Add scout" in body
     # Values are fetched at reveal time only: neither password, nor
     # the stored hash or ciphertext, appears in the page HTML.
     assert "second-pw" not in body
@@ -231,5 +274,5 @@ def test_passwords_card_owner_only_and_values_never_in_html(app, store):
     body2 = grader.get("/admin/scouting").get_data(as_text=True)
     assert "frPwRevealBtn" not in body2
     assert "frAdminPwVal" not in body2
-    assert "frSecondPw" not in body2
-    assert "Set password" not in body2
+    assert "frNewScoutLabel" not in body2
+    assert "Add scout" not in body2
