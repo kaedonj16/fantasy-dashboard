@@ -184,83 +184,60 @@ class _Cursor:
                     "school": p["school"],
                     "draft_class_year": p["draft_class_year"],
                     "sleeper_id": p["sleeper_id"]}]
-        elif s.startswith("SELECT id, opponent, game_date"):
-            cid = params[0]
-            self._rows = [dict(g) for g in st["games"].values()
-                          if g["charting_id"] == cid]
-        elif s.startswith("SELECT id, game_id, play_number") \
-                and "ANY" in s:
-            gids = set(params[0])
-            self._rows = [dict(p) for p in sorted(
-                (p for p in st["plays"].values() if p["game_id"] in gids),
-                key=lambda p: p["play_number"])]
-        elif s.startswith("SELECT id, play_number, down, distance"):
-            gid = params[0]
-            self._rows = [dict(p) for p in sorted(
-                (p for p in st["plays"].values() if p["game_id"] == gid),
-                key=lambda p: p["play_number"])]
         elif s.startswith("SELECT id, player_ref FROM film_players"):
             refs = set(params[0])
             self._rows = [{"id": p["id"], "player_ref": p["player_ref"]}
                           for p in st["players"].values()
                           if p["player_ref"] in refs]
         elif s.startswith("SELECT id, film_player_id, charted_position, "
-                          "grader FROM film_chartings"):
-            ids = set(params[0])
-            self._rows = [dict(c) for c in st["chartings"].values()
-                          if c["film_player_id"] in ids]
-        elif s.startswith("SELECT g.charting_id AS charting_id, pl.marks"):
-            cids = set(params[0])
-            gid_to_cid = {g["id"]: g["charting_id"]
-                          for g in st["games"].values()}
+                          "opponent"):
+            pids = set(params[0])
+            rows = [dict(g) for g in st["games"].values()
+                    if g["film_player_id"] in pids]
+            rows.sort(key=lambda g: (g["game_date"] is None,
+                                     g["game_date"] or datetime.date.min,
+                                     g["id"]))
+            self._rows = rows
+        elif s.startswith("SELECT id, game_id, play_number") \
+                and "ANY" in s:
+            gids = set(params[0])
+            self._rows = [dict(p) for p in sorted(
+                (p for p in st["plays"].values() if p["game_id"] in gids),
+                key=lambda p: p["play_number"])]
+        elif s.startswith("SELECT pm.play_id"):
+            gids = set(params[0])
             self._rows = [
-                {"charting_id": gid_to_cid[p["game_id"]],
-                 "marks": dict(p["marks"])}
-                for p in st["plays"].values()
-                if gid_to_cid.get(p["game_id"]) in cids]
-        elif s.startswith("SELECT charting_id, COUNT(*) AS n"):
-            out = []
-            for cid in params[0]:
-                games = [g for g in st["games"].values()
-                         if g["charting_id"] == cid]
-                if games:
-                    out.append({"charting_id": cid, "n": len(games),
-                                "done": sum(1 for g in games
-                                            if g["is_complete"])})
-            self._rows = out
-        elif s.startswith("SELECT pl.marks FROM film_plays pl"):
-            cid = params[0]
-            gids = [g["id"] for g in st["games"].values()
-                    if g["charting_id"] == cid]
-            self._rows = [{"marks": dict(p["marks"])}
-                          for p in st["plays"].values()
-                          if p["game_id"] in gids]
-        elif "SUM(CASE WHEN is_complete" in s:
-            cid = params[0]
-            games = [g for g in st["games"].values()
-                     if g["charting_id"] == cid]
-            self._rows = [{"n": len(games),
-                           "done": sum(1 for g in games
-                                       if g["is_complete"])}]
-        elif s.startswith("SELECT COUNT(*) AS n FROM film_games"):
-            cid = params[0]
-            self._rows = [{"n": sum(1 for g in st["games"].values()
-                                    if g["charting_id"] == cid)}]
-        elif s.startswith("SELECT g.id, g.charting_id"):
+                {"play_id": pid, "grader": grader,
+                 "marks": dict(rec["marks"]), "notes": rec["notes"],
+                 "game_id": st["plays"][pid]["game_id"]}
+                for (pid, grader), rec in st["play_marks"].items()
+                if st["plays"][pid]["game_id"] in gids]
+        elif s.startswith("SELECT game_id, grader FROM "
+                          "film_game_completions"):
+            gids = set(params[0])
+            self._rows = [{"game_id": gid, "grader": grader}
+                          for (gid, grader) in st["completions"]
+                          if gid in gids]
+        elif s.startswith("SELECT g.id, g.film_player_id"):
             game = st["games"].get(params[0])
             if game:
-                ch = self._charting_by_id(game["charting_id"])
+                p = self._player_by_id(game["film_player_id"])
                 self._rows = [{"id": game["id"],
-                               "charting_id": game["charting_id"],
-                               "is_complete": game["is_complete"],
-                               "grader": ch["grader"],
-                               "charted_position": ch["charted_position"]}]
+                               "film_player_id": game["film_player_id"],
+                               "charted_position": game["charted_position"],
+                               "added_by": game["added_by"],
+                               "opponent": game["opponent"],
+                               "player_ref": p["player_ref"]}]
+        elif s.startswith("SELECT player_ref FROM film_players"):
+            p = self._player_by_id(params[0])
+            self._rows = [{"player_ref": p["player_ref"]}] if p else []
         elif s.startswith("INSERT INTO film_games"):
             gid = st["next_id"]()
             st["games"][gid] = {
-                "id": gid, "charting_id": params[0], "opponent": params[1],
-                "game_date": _as_date(params[2]), "film_source": params[3],
-                "is_complete": False, "updated_at": now}
+                "id": gid, "film_player_id": params[0],
+                "charted_position": params[1], "added_by": params[2],
+                "opponent": params[3], "game_date": _as_date(params[4]),
+                "film_source": params[5], "updated_at": now}
             self._rows = [{"id": gid}]
             self.rowcount = 1
         elif s.startswith("INSERT INTO film_plays"):
@@ -268,15 +245,21 @@ class _Cursor:
             st["plays"][pid] = {
                 "id": pid, "game_id": params[0], "play_number": params[1],
                 "down": None, "distance": "", "situation": "Standard",
-                "play_result": "", "marks": {}, "notes": ""}
+                "play_result": "", "added_by": params[2]}
             self._rows = [{"id": pid}]
             self.rowcount = 1
-        elif "SET is_complete" in s:
-            game = st["games"].get(params[1])
+        elif s.startswith("INSERT INTO film_game_completions"):
+            st["completions"].add((params[0], params[1]))
+            self.rowcount = 1
+        elif s.startswith("DELETE FROM film_game_completions"):
+            st["completions"].discard((params[0], params[1]))
+            self.rowcount = 1
+        elif s.startswith("UPDATE film_games SET updated_at"):
+            game = st["games"].get(params[0])
             if game:
-                game["is_complete"] = params[0]
                 game["updated_at"] = now
-                self._rows = [{"updated_at": now}]
+                if "RETURNING" in s:
+                    self._rows = [{"updated_at": now}]
                 self.rowcount = 1
         elif s.startswith("UPDATE film_chartings SET updated_at"):
             self.rowcount = 1
@@ -323,6 +306,7 @@ def store(monkeypatch):
         "pilot_state": {"is_complete": False, "completed_by": None,
                         "completed_at": None},
         "players": {}, "chartings": {}, "games": {}, "plays": {},
+        "play_marks": {}, "completions": set(),
         "next_id": next_id,
     }
 
@@ -486,6 +470,40 @@ def test_pilot_player_charts_and_game_gate(app):
     assert resp.status_code == 201
     # The pre-existing non-pilot charting itself is untouched/readable.
     assert owner.get(f"/api/film-room/chartings/{ocid}").status_code == 200
+
+
+def test_game_gate_binds_the_second_scout_too(app):
+    # The gate is on game creation, for every grader: while the
+    # pilot is active the second scout can add games only for pilot
+    # players, exactly like the owner.
+    owner = _login(app, "pw-one")
+    owner.post("/api/film-room/pilot/complete", json={})
+    other = owner.post("/api/film-room/chartings",
+                       json={"player_ref": "p1"})
+    assert other.status_code == 201
+    ocid = other.get_json()["charting"]["charting_id"]
+    owner.post("/api/film-room/pilot/reopen", json={})
+
+    grader = _login(app, "pw-two")
+    resp = grader.post(f"/api/film-room/chartings/{ocid}/games", json={
+        "opponent": "Rival U", "game_date": "2026-09-05",
+        "film_source": "Broadcast"})
+    # Not their charting at all — and a game on a non-pilot player is
+    # gated for chartings they DO own, below.
+    assert resp.status_code in (403, 404)
+    created = grader.post("/api/film-room/chartings",
+                          json={"player_ref": "p1"})
+    assert created.status_code == 403  # non-pilot charting itself gated
+    pilot = _pilot(grader)
+    dart = _ref(pilot, "Jaxson Dart")
+    created = grader.post("/api/film-room/chartings",
+                          json={"player_ref": dart})
+    assert created.status_code == 201
+    gcid = created.get_json()["charting"]["charting_id"]
+    game = grader.post(f"/api/film-room/chartings/{gcid}/games", json={
+        "opponent": "Alabama", "game_date": "2024-09-14",
+        "film_source": "Patreon film library"})
+    assert game.status_code == 201  # pilot player: the gate passes
 
 
 # ── Complete / reopen ────────────────────────────────────────────────────────

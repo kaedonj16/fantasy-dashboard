@@ -1,18 +1,24 @@
 """Film Room service: prospect film charting storage + grade math.
 
 Data-entry support for routes/film_room_bp.py (Prospect Scouting in the
-admin portal). Two graders chart fully independently: every charting
-belongs to one grader, and grades are computed here, on read, from that
-grader's stored per-play marks — never stored, never merged across
-graders. Per trait, across ALL of a grader's games for a player at one
+admin portal). The structure belongs to the player, the rating belongs
+to the scout (migration 080): games and play rows (opponent, date,
+down, distance, situation, result) are SHARED per (player, charted
+position) across both graders, while trait marks and notes are stored
+per (play, grader) in film_play_marks and never cross over — neither
+grader ever sees the other's marks, notes, or grades, only a bare
+status word. Grades are computed here, on read, from the shared plays
+plus the requesting grader's own marks — never stored, never merged
+across graders. Per trait, across ALL shared games for a player at one
 charted position: grade = clamp(5 + 2.5 * mean(mark), 0, 10) over the
 non-blank marks; a trait needs >= 25 charted plays before a grade is
 shown. The overall Film grade is the mean of the qualifying trait
 grades.
 
-A game's complete flag is a state marker, not a save (every entry
-autosaves): completed games are locked server-side against edits until
-reopened, and they count toward grades exactly like open games.
+Completion is per (game, grader) (film_game_completions): it locks
+THAT grader's marks on the game until they reopen it, and it freezes
+the game's structure for both graders while any completion stands.
+Completed games count toward grades exactly like open games.
 """
 from __future__ import annotations
 
@@ -98,7 +104,13 @@ DISTANCES: list[str] = [""] + [str(n) for n in range(1, 31)] + ["Goal"]
 
 
 class GameLockedError(Exception):
-    """A mutation was attempted on a completed (locked) game."""
+    """A mutation was attempted against a lock: the editor's own
+    completion locks their marks; any completion freezes structure."""
+
+
+class OtherMarksError(Exception):
+    """A delete was blocked because the OTHER grader has marks or
+    notes on the play/game — their rating work is never destroyed."""
 
 
 class NotOwnerError(Exception):
@@ -714,83 +726,121 @@ def _find_charting(cur, film_player_id: int, position: str,
     return row or None
 
 
-def _marks_for_charting(cur, charting_id: int) -> list[dict[str, Any]]:
+def _shared_games(cur, film_player_ids: list[int]) -> list[dict[str, Any]]:
+    """Every shared game for the given players (all positions), in
+    one read. Games belong to (player, charted position), not to a
+    grader: both scouts see and build the same structure."""
+    if not film_player_ids:
+        return []
     cur.execute(
-        "SELECT pl.marks FROM film_plays pl "
-        "JOIN film_games g ON g.id = pl.game_id "
-        "WHERE g.charting_id = %s", (charting_id,))
-    return [_marks_of(_row(r)) for r in cur.fetchall()]
+        "SELECT id, film_player_id, charted_position, opponent, "
+        "game_date, film_source, added_by, updated_at "
+        "FROM film_games WHERE film_player_id = ANY(%s) "
+        "ORDER BY game_date NULLS LAST, id ASC", (list(film_player_ids),))
+    return [_row(g) for g in cur.fetchall()]
+
+
+def _shared_plays(cur, game_ids: list[int]) -> list[dict[str, Any]]:
+    """Every shared play row (structure only) for the given games."""
+    if not game_ids:
+        return []
+    cur.execute(
+        "SELECT id, game_id, play_number, down, distance, situation, "
+        "play_result, added_by FROM film_plays "
+        "WHERE game_id = ANY(%s) ORDER BY play_number ASC, id ASC",
+        (list(game_ids),))
+    return [_row(p) for p in cur.fetchall()]
+
+
+def _shared_marks(cur, game_ids: list[int]) -> list[dict[str, Any]]:
+    """Every per-scout rating row on plays of the given games:
+    {play_id, game_id, grader, marks, notes}. Callers must only ever
+    surface the REQUESTING grader's rows; the other grader's rows are
+    read solely to compute their status word / Compare grades."""
+    if not game_ids:
+        return []
+    cur.execute(
+        "SELECT pm.play_id, pm.grader, pm.marks, pm.notes, pl.game_id "
+        "FROM film_play_marks pm "
+        "JOIN film_plays pl ON pl.id = pm.play_id "
+        "WHERE pl.game_id = ANY(%s)", (list(game_ids),))
+    out = []
+    for r in cur.fetchall():
+        d = _row(r)
+        d["marks"] = _marks_of(d)
+        out.append(d)
+    return out
+
+
+def _shared_completions(cur, game_ids: list[int]) -> dict[int, set[str]]:
+    """game_id -> the graders who marked that game complete."""
+    if not game_ids:
+        return {}
+    cur.execute(
+        "SELECT game_id, grader FROM film_game_completions "
+        "WHERE game_id = ANY(%s)", (list(game_ids),))
+    out: dict[int, set[str]] = {}
+    for r in cur.fetchall():
+        d = _row(r)
+        out.setdefault(int(d["game_id"]), set()).add(d["grader"])
+    return out
+
+
+def _scout_view(games: list[dict[str, Any]],
+                plays: list[dict[str, Any]],
+                marks: list[dict[str, Any]],
+                completions: dict[int, set[str]],
+                grader: str) -> dict[str, Any]:
+    """One scout's standing over ONE (player, position) shared
+    structure: their status word and their own work counts.
+
+    The structure existing is not the scout's work: a player counts
+    as scouted BY a scout only from that scout's own work — games
+    they added, plays carrying their marks/notes, their completions.
+    Complete means the scout has marked every shared game complete.
+    """
+    game_ids = [int(g["id"]) for g in games]
+    done = sum(1 for gid in game_ids
+               if grader in completions.get(gid, set()))
+    my_play_ids = {int(m["play_id"]) for m in marks
+                   if m.get("grader") == grader}
+    play_game = {int(p["id"]): int(p["game_id"]) for p in plays}
+    worked: set[int] = set()
+    for g in games:
+        gid = int(g["id"])
+        if g.get("added_by") == grader or grader in completions.get(gid, set()):
+            worked.add(gid)
+    for pid in my_play_ids:
+        if pid in play_game:
+            worked.add(play_game[pid])
+    if game_ids and done == len(game_ids):
+        status = "Complete"
+    elif worked or my_play_ids or done:
+        status = "In progress"
+    else:
+        status = "Not started"
+    return {"status": status, "games_worked": len(worked),
+            "plays_worked": len(my_play_ids), "done": done,
+            "total_games": len(game_ids)}
+
+
+def _marks_list(marks: list[dict[str, Any]], grader: str) -> list[dict]:
+    """The grader's own marks dicts, for compute_grades."""
+    return [m["marks"] for m in marks if m.get("grader") == grader]
 
 
 def _status_for(cur, film_player_id: int, position: str,
                 grader: str) -> str:
     """One grader's bare status on a player: no numbers, ever."""
-    ch = _find_charting(cur, film_player_id, position, grader)
-    if not ch:
+    games = [g for g in _shared_games(cur, [film_player_id])
+             if g["charted_position"] == position]
+    if not games:
         return "Not started"
-    cur.execute(
-        "SELECT COUNT(*) AS n, "
-        "SUM(CASE WHEN is_complete THEN 1 ELSE 0 END) AS done "
-        "FROM film_games WHERE charting_id = %s", (ch["id"],))
-    d = _row(cur.fetchone())
-    n = int(d.get("n") or 0)
-    done = int(d.get("done") or 0)
-    if n == 0:
-        return "Not started"
-    if done == n:
-        return "Complete"
-    return "In progress"
-
-
-def _summary(cur, head: dict[str, Any]) -> dict[str, Any]:
-    marks = _marks_for_charting(cur, int(head["charting_id"]))
-    cur.execute(
-        "SELECT COUNT(*) AS n FROM film_games WHERE charting_id = %s",
-        (head["charting_id"],))
-    games_n = int(_row(cur.fetchone()).get("n") or 0)
-    grades = compute_grades(head["charted_position"], marks)
-    return {"games_charted": games_n, "plays_charted": len(marks),
-            "grades": grades}
-
-
-def _game_counts(cur, charting_ids: list[int]) -> dict[int, tuple[int, int]]:
-    """charting_id -> (games, completed games), in one grouped read."""
-    if not charting_ids:
-        return {}
-    cur.execute(
-        "SELECT charting_id, COUNT(*) AS n, "
-        "SUM(CASE WHEN is_complete THEN 1 ELSE 0 END) AS done "
-        "FROM film_games WHERE charting_id = ANY(%s) "
-        "GROUP BY charting_id", (list(charting_ids),))
-    return {int(d["charting_id"]): (int(d.get("n") or 0),
-                                    int(d.get("done") or 0))
-            for d in (_row(r) for r in cur.fetchall())}
-
-
-def _marks_by_charting(cur,
-                       charting_ids: list[int]) -> dict[int, list[dict]]:
-    """charting_id -> every play's marks, in one joined read."""
-    if not charting_ids:
-        return {}
-    cur.execute(
-        "SELECT g.charting_id AS charting_id, pl.marks "
-        "FROM film_plays pl "
-        "JOIN film_games g ON g.id = pl.game_id "
-        "WHERE g.charting_id = ANY(%s)", (list(charting_ids),))
-    out: dict[int, list[dict]] = {}
-    for r in cur.fetchall():
-        d = _row(r)
-        out.setdefault(int(d["charting_id"]), []).append(_marks_of(d))
-    return out
-
-
-def _status_from_counts(n: int, done: int) -> str:
-    """The _status_for word for a (games, completed games) pair."""
-    if n == 0:
-        return "Not started"
-    if done == n:
-        return "Complete"
-    return "In progress"
+    gids = [int(g["id"]) for g in games]
+    view = _scout_view(games, _shared_plays(cur, gids),
+                       _shared_marks(cur, gids),
+                       _shared_completions(cur, gids), grader)
+    return view["status"]
 
 
 def _other_grader(grader: str, all_graders: list[str]) -> str | None:
@@ -868,10 +918,74 @@ def _charting_head(cur, charting_id: int) -> dict[str, Any] | None:
     return head or None
 
 
+def _assemble_charting(cur, film_player_id: int, position: str,
+                       grader: str, other: str | None) -> dict[str, Any]:
+    """The charting view over the SHARED structure for one grader:
+    the shared games/plays, the grader's own marks/notes layered on,
+    their grades, the other grader's bare status, and Compare when
+    both are complete. The other grader's marks are read only to
+    compute their status word and, once unlocked, Compare — they are
+    never placed in the payload."""
+    games = [g for g in _shared_games(cur, [film_player_id])
+             if g["charted_position"] == position]
+    gids = [int(g["id"]) for g in games]
+    plays = _shared_plays(cur, gids)
+    marks = _shared_marks(cur, gids)
+    completions = _shared_completions(cur, gids)
+    plays_by_game: dict[int, list[dict[str, Any]]] = {}
+    for p in plays:
+        plays_by_game.setdefault(int(p["game_id"]), []).append(p)
+    mine_by_play = {int(m["play_id"]): m for m in marks
+                    if m.get("grader") == grader}
+    out_games = []
+    total_plays = 0
+    for gd in games:
+        gid = int(gd["id"])
+        plist = []
+        for pd in plays_by_game.get(gid, []):
+            mine = mine_by_play.get(int(pd["id"]))
+            plist.append({
+                "id": pd["id"], "play_number": pd["play_number"],
+                "down": pd["down"], "distance": pd["distance"],
+                "situation": pd["situation"],
+                "play_result": pd["play_result"],
+                "added_by": pd.get("added_by"),
+                "marks": mine["marks"] if mine else {},
+                "notes": mine["notes"] if mine else "",
+            })
+        total_plays += len(plist)
+        out_games.append({
+            "id": gid, "opponent": gd["opponent"],
+            "game_date": (gd["game_date"].isoformat()
+                          if gd.get("game_date") else None),
+            "film_source": gd["film_source"],
+            "is_complete": grader in completions.get(gid, set()),
+            "structure_frozen": bool(completions.get(gid)),
+            "added_by": gd.get("added_by"),
+            "last_edited": (gd["updated_at"].isoformat()
+                            if gd.get("updated_at") else None),
+            "plays": plist,
+        })
+    grades = compute_grades(position, _marks_list(marks, grader))
+    my_view = _scout_view(games, plays, marks, completions, grader)
+    other_status = None
+    compare = None
+    if other:
+        other_view = _scout_view(games, plays, marks, completions, other)
+        other_status = other_view["status"]
+        if my_view["status"] == "Complete" and other_status == "Complete":
+            compare = _build_compare(position, grades,
+                                     _marks_list(marks, other), other)
+    return {"games": out_games, "games_charted": len(out_games),
+            "plays_charted": total_plays, "grades": grades,
+            "other_status": other_status, "compare": compare}
+
+
 def get_charting(charting_id: int, grader: str,
                  all_graders: list[str] | None = None) -> dict[str, Any] | None:
-    """One grader's full charting detail, plus the other grader's bare
-    status and (only when both are complete) the Compare payload."""
+    """One grader's full charting detail: the shared structure with
+    their own rating layer, plus the other grader's bare status and
+    (only when both are complete) the Compare payload."""
     with get_conn() as conn:
         with conn.cursor() as cur:
             head = _charting_head(cur, charting_id)
@@ -879,59 +993,13 @@ def get_charting(charting_id: int, grader: str,
                 return None
             head = {**head,
                     "school": display_school(head.get("school"))}
-            cur.execute(
-                "SELECT id, opponent, game_date, film_source, is_complete, "
-                "updated_at FROM film_games WHERE charting_id = %s "
-                "ORDER BY game_date NULLS LAST, id ASC", (charting_id,))
-            game_rows = [_row(g) for g in cur.fetchall()]
-            # One read for every play of every game (was one per game),
-            # grouped back onto their games in Python.
-            plays_by_game: dict[int, list[dict[str, Any]]] = {}
-            if game_rows:
-                cur.execute(
-                    "SELECT id, game_id, play_number, down, distance, "
-                    "situation, play_result, marks, notes FROM film_plays "
-                    "WHERE game_id = ANY(%s) "
-                    "ORDER BY play_number ASC, id ASC",
-                    ([int(g["id"]) for g in game_rows],))
-                for p in cur.fetchall():
-                    pd = _row(p)
-                    gid = pd.pop("game_id")
-                    pd["marks"] = _marks_of(pd)
-                    plays_by_game.setdefault(int(gid), []).append(pd)
-            games = []
-            all_marks: list[dict[str, Any]] = []
-            total_plays = 0
-            for gd in game_rows:
-                plays = plays_by_game.get(int(gd["id"]), [])
-                for pd in plays:
-                    all_marks.append(pd["marks"])
-                total_plays += len(plays)
-                gd["plays"] = plays
-                gd["game_date"] = (gd["game_date"].isoformat()
-                                   if gd.get("game_date") else None)
-                gd["is_complete"] = bool(gd.get("is_complete"))
-                gd["last_edited"] = (gd["updated_at"].isoformat()
-                                     if gd.get("updated_at") else None)
-                gd.pop("updated_at", None)
-                games.append(gd)
-            grades = compute_grades(head["charted_position"], all_marks)
             other = _other_grader(grader, all_graders or [])
-            other_status = None
-            compare = None
-            if other:
-                other_status = _status_for(cur, int(head["film_player_id"]),
-                                           head["charted_position"], other)
-                my_status = _status_for(cur, int(head["film_player_id"]),
-                                        head["charted_position"], grader)
-                if my_status == "Complete" and other_status == "Complete":
-                    compare = _build_compare(
-                        cur, head, grader, grades, other)
-    return {**head, "games": games, "games_charted": len(games),
-            "plays_charted": total_plays, "grades": grades,
+            body = _assemble_charting(cur, int(head["film_player_id"]),
+                                      head["charted_position"], grader,
+                                      other)
+    return {**head, **body,
             "traits": TRAITS[head["charted_position"]],
-            "other_grader": other, "other_status": other_status,
-            "compare": compare}
+            "other_grader": other}
 
 
 def get_or_preview_charting(prospect: dict[str, Any],
@@ -940,8 +1008,9 @@ def get_or_preview_charting(prospect: dict[str, Any],
                             ) -> dict[str, Any]:
     """The charting view's payload for one prospect, WITHOUT creating
     anything: the grader's real charting when one exists, otherwise a
-    transient preview built from the prospect record (charting_id
-    None, no games, empty grades).
+    transient preview (charting_id None) carrying the shared
+    structure — the other scout's games and plays included — with
+    the viewer's own (empty) rating layer and grades.
 
     Opening a player is not scouting them. The charting record comes
     into existence only at the first real work — get_or_create_
@@ -955,7 +1024,7 @@ def get_or_preview_charting(prospect: dict[str, Any],
     other = _other_grader(grader, all_graders or [])
     existing_id: int | None = None
     film_player_id: int | None = None
-    other_status: str | None = "Not started" if other else None
+    body: dict[str, Any] | None = None
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -967,13 +1036,21 @@ def get_or_preview_charting(prospect: dict[str, Any],
                 ch = _find_charting(cur, film_player_id, pos, grader)
                 if ch:
                     existing_id = int(ch["id"])
-                elif other:
-                    other_status = _status_for(
-                        cur, film_player_id, pos, other)
+                else:
+                    # No charting of mine yet: the preview still
+                    # shows the shared structure (the other scout's
+                    # games and plays) with my empty rating layer.
+                    body = _assemble_charting(cur, film_player_id, pos,
+                                              grader, other)
     if existing_id is not None:
         full = get_charting(existing_id, grader, all_graders)
         if full is not None:
             return full
+    if body is None:
+        body = {"games": [], "games_charted": 0, "plays_charted": 0,
+                "grades": compute_grades(pos, []),
+                "other_status": ("Not started" if other else None),
+                "compare": None}
     return {
         "charting_id": None,
         "charted_position": pos,
@@ -985,30 +1062,23 @@ def get_or_preview_charting(prospect: dict[str, Any],
         "school": display_school(prospect.get("school")),
         "draft_class_year": prospect.get("draft_class_year"),
         "sleeper_id": prospect.get("sleeper_id"),
-        "games": [],
-        "games_charted": 0,
-        "plays_charted": 0,
-        "grades": compute_grades(pos, []),
+        **body,
         "traits": TRAITS[pos],
         "other_grader": other,
-        "other_status": other_status,
-        "compare": None,
     }
 
 
-def _build_compare(cur, head: dict[str, Any], grader: str,
-                   my_grades: dict[str, Any],
-                   other: str) -> dict[str, Any] | None:
-    ch = _find_charting(cur, int(head["film_player_id"]),
-                        head["charted_position"], other)
-    if not ch:
-        return None
-    their_marks = _marks_for_charting(cur, int(ch["id"]))
-    their_grades = compute_grades(head["charted_position"], their_marks)
+def _build_compare(position: str, my_grades: dict[str, Any],
+                   their_marks: list[dict[str, Any]],
+                   other: str) -> dict[str, Any]:
+    """Side-by-side trait grades over the SAME shared plays: mine
+    from my marks, theirs from theirs. Served only when both scouts
+    are Complete on the player (the caller enforces that)."""
+    their_grades = compute_grades(position, their_marks)
     mine = {t["trait"]: t for t in my_grades["traits"]}
     theirs = {t["trait"]: t for t in their_grades["traits"]}
     rows = []
-    for trait in TRAITS[head["charted_position"]]:
+    for trait in TRAITS[position]:
         mg = mine.get(trait, {}).get("grade")
         tg = theirs.get(trait, {}).get("grade")
         delta = (round(mg - tg, 2) if mg is not None and tg is not None
@@ -1024,20 +1094,48 @@ def _build_compare(cur, head: dict[str, Any], grader: str,
             "film_delta": film_delta}
 
 
+def _shared_by_player(cur, film_player_ids: list[int]):
+    """The shared structure for a set of players, grouped for per-
+    scout views: {(player_id, position): (games, plays, marks,
+    completions)}. Four batched reads however many players."""
+    grouped: dict[tuple[int, str], tuple[list, list, list, dict]] = {}
+    games = _shared_games(cur, film_player_ids)
+    if not games:
+        return grouped
+    gids = [int(g["id"]) for g in games]
+    plays = _shared_plays(cur, gids)
+    marks = _shared_marks(cur, gids)
+    completions = _shared_completions(cur, gids)
+    plays_by_game: dict[int, list] = {}
+    for p in plays:
+        plays_by_game.setdefault(int(p["game_id"]), []).append(p)
+    marks_by_game: dict[int, list] = {}
+    for m in marks:
+        marks_by_game.setdefault(int(m["game_id"]), []).append(m)
+    for g in games:
+        key = (int(g["film_player_id"]), g["charted_position"])
+        slot = grouped.setdefault(key, ([], [], [], {}))
+        slot[0].append(g)
+        slot[1].extend(plays_by_game.get(int(g["id"]), []))
+        slot[2].extend(marks_by_game.get(int(g["id"]), []))
+        if int(g["id"]) in completions:
+            slot[3][int(g["id"])] = completions[int(g["id"])]
+    return grouped
+
+
 def list_charted(grader: str,
                  all_graders: list[str] | None = None) -> list[dict[str, Any]]:
     """The hub rows for one grader: their own numbers, plus the other
     grader's bare status per player (never their numbers).
 
-    Batched: heads in one join, game counts in one grouped read, all
-    marks in one joined read, the other grader's statuses from one
-    more pair of reads — a constant number of queries however many
-    chartings the grader owns (the per-charting loop this replaces
-    ran ~7 queries per charting on every hub load).
+    Batched: heads in one join, then the shared structure (games,
+    plays, marks, completions) in four reads — a constant number of
+    queries however many chartings the grader owns.
 
-    The list is work, not visits: a charting with no game yet is an
-    opened player, not a scouted one, and stays off the list until
-    its first game lands.
+    The list is work, not visits, and the work is the grader's OWN:
+    a player lists only when this grader has added a game, marked
+    plays, or completed games on them. The other grader's structure
+    existing never puts a player on this list.
     """
     other = _other_grader(grader, all_graders or [])
     with get_conn() as conn:
@@ -1056,57 +1154,39 @@ def list_charted(grader: str,
             heads = [_row(r) for r in cur.fetchall()]
             if not heads:
                 return []
-            counts = _game_counts(
-                cur, [int(h["charting_id"]) for h in heads])
-            heads = [h for h in heads
-                     if counts.get(int(h["charting_id"]), (0, 0))[0] > 0]
-            if not heads:
-                return []
-            marks = _marks_by_charting(
-                cur, [int(h["charting_id"]) for h in heads])
-            other_counts: dict[tuple[int, str], tuple[int, int]] = {}
-            if other:
-                cur.execute(
-                    "SELECT id, film_player_id, charted_position, grader "
-                    "FROM film_chartings WHERE film_player_id = ANY(%s)",
-                    ([int(h["film_player_id"]) for h in heads],))
-                other_ids: dict[tuple[int, str], int] = {}
-                for r in cur.fetchall():
-                    d = _row(r)
-                    if d.get("grader") == other:
-                        other_ids[(int(d["film_player_id"]),
-                                   d["charted_position"])] = int(d["id"])
-                if other_ids:
-                    oc = _game_counts(cur, list(other_ids.values()))
-                    other_counts = {k: oc.get(v, (0, 0))
-                                    for k, v in other_ids.items()}
+            shared = _shared_by_player(
+                cur, [int(h["film_player_id"]) for h in heads])
             out = []
             for head in heads:
-                cid = int(head["charting_id"])
-                n, done = counts.get(cid, (0, 0))
+                key = (int(head["film_player_id"]),
+                       head["charted_position"])
+                games, plays, marks, completions = shared.get(
+                    key, ([], [], [], {}))
+                view = _scout_view(games, plays, marks, completions,
+                                   grader)
+                if view["status"] == "Not started":
+                    continue
                 grades = compute_grades(head["charted_position"],
-                                        marks.get(cid, []))
-                on, odone = other_counts.get(
-                    (int(head["film_player_id"]),
-                     head["charted_position"]), (0, 0))
+                                        _marks_list(marks, grader))
                 out.append({
-                    "charting_id": cid,
+                    "charting_id": int(head["charting_id"]),
                     "player_ref": head["player_ref"],
                     "name": head["player_name"],
                     "position": head["record_position"],
                     "charted_position": head["charted_position"],
                     "school": display_school(head["school"]),
                     "draft_class_year": head["draft_class_year"],
-                    "games_charted": n,
-                    "plays_charted": len(marks.get(cid, [])),
+                    "games_charted": view["games_worked"],
+                    "plays_charted": view["plays_worked"],
                     "film_grade": grades["film_grade"],
                     "film_band": grades["film_band"],
                     "qualifying_count": grades["qualifying_count"],
                     "trait_count": grades["trait_count"],
-                    "my_status": _status_from_counts(n, done),
+                    "my_status": view["status"],
                     "other_grader": other,
-                    "other_status": (_status_from_counts(on, odone)
-                                     if other else None),
+                    "other_status": (
+                        _scout_view(games, plays, marks, completions,
+                                    other)["status"] if other else None),
                 })
     return out
 
@@ -1346,21 +1426,7 @@ def list_pilot(grader: str,
                 for r in cur.fetchall():
                     d = _row(r)
                     player_ids[d["player_ref"]] = int(d["id"])
-            chartings: dict[tuple[int, str, str], int] = {}
-            if player_ids:
-                cur.execute(
-                    "SELECT id, film_player_id, charted_position, grader "
-                    "FROM film_chartings WHERE film_player_id = ANY(%s)",
-                    (list(player_ids.values()),))
-                for r in cur.fetchall():
-                    d = _row(r)
-                    chartings[(int(d["film_player_id"]),
-                               d["charted_position"],
-                               d["grader"])] = int(d["id"])
-            counts = _game_counts(cur, list(chartings.values()))
-            marks = _marks_by_charting(
-                cur, [cid for (pid, pos, g), cid in chartings.items()
-                      if g == grader])
+            shared = _shared_by_player(cur, list(player_ids.values()))
             rows = []
             for entry, prospect in zip(entries, prospects):
                 pos = entry.get("position")
@@ -1381,21 +1447,19 @@ def list_pilot(grader: str,
                 if prospect:
                     pid = player_ids.get(prospect["player_ref"])
                     if pid is not None:
-                        my_cid = chartings.get((pid, pos, grader))
-                        if my_cid is not None:
-                            n, done = counts.get(my_cid, (0, 0))
-                            row["my_status"] = _status_from_counts(n, done)
-                            row["games_charted"] = n
-                            row["plays_charted"] = len(
-                                marks.get(my_cid, []))
-                            row["film_grade"] = compute_grades(
-                                pos, marks.get(my_cid, []))["film_grade"]
+                        games, plays, marks, completions = shared.get(
+                            (pid, pos), ([], [], [], {}))
+                        view = _scout_view(games, plays, marks,
+                                           completions, grader)
+                        row["my_status"] = view["status"]
+                        row["games_charted"] = view["games_worked"]
+                        row["plays_charted"] = view["plays_worked"]
+                        row["film_grade"] = compute_grades(
+                            pos, _marks_list(marks, grader))["film_grade"]
                         if other:
-                            o_cid = chartings.get((pid, pos, other))
-                            on, odone = (counts.get(o_cid, (0, 0))
-                                         if o_cid is not None else (0, 0))
-                            row["other_status"] = _status_from_counts(
-                                on, odone)
+                            row["other_status"] = _scout_view(
+                                games, plays, marks, completions,
+                                other)["status"]
                 rows.append(row)
     completed_at = state.get("completed_at")
     return {"is_complete": state["is_complete"],
@@ -1408,37 +1472,100 @@ def list_pilot(grader: str,
             "players": rows}
 
 
-# ── Game / play mutations (ownership + complete-lock enforced) ───────────────
+# ── Game / play mutations (shared structure, per-scout locks) ────────────────
+#
+# Either scout may add games/plays at any time (the pilot gate still
+# binds game creation). Two locks guard the rest:
+#   * Structure freeze: while ANY scout's completion stands on a
+#     game, its structure (game fields, play down/distance/situation/
+#     result, deletes) is frozen for both; the completing scout's
+#     reopen unfreezes it (when no other completion stands).
+#   * Marks lock: a scout's own completion locks only THEIR marks
+#     and notes on that game; the other scout rates on regardless.
+# Deletes are additionally blocked when the OTHER scout has marks or
+# notes on the play/game — one scout's rating work is never destroyed
+# by the other's delete.
 
 def _game_state(cur, game_id: int) -> dict[str, Any] | None:
     cur.execute(
-        "SELECT g.id, g.charting_id, g.is_complete, c.grader, "
-        "c.charted_position FROM film_games g "
-        "JOIN film_chartings c ON c.id = g.charting_id WHERE g.id = %s",
-        (game_id,))
+        "SELECT g.id, g.film_player_id, g.charted_position, g.added_by, "
+        "g.opponent, fp.player_ref FROM film_games g "
+        "JOIN film_players fp ON fp.id = g.film_player_id "
+        "WHERE g.id = %s", (game_id,))
     row = _row(cur.fetchone())
     return row or None
 
 
 def _play_state(cur, play_id: int) -> dict[str, Any] | None:
     cur.execute(
-        "SELECT pl.id, pl.game_id, g.is_complete, c.grader, "
-        "c.charted_position FROM film_plays pl "
-        "JOIN film_games g ON g.id = pl.game_id "
-        "JOIN film_chartings c ON c.id = g.charting_id WHERE pl.id = %s",
+        "SELECT pl.id, pl.game_id, pl.play_number, pl.down, pl.distance, "
+        "pl.situation, pl.play_result, pl.added_by, "
+        "g.film_player_id, g.charted_position FROM film_plays pl "
+        "JOIN film_games g ON g.id = pl.game_id WHERE pl.id = %s",
         (play_id,))
     row = _row(cur.fetchone())
     return row or None
 
 
-def _require_game(cur, game_id: int, grader: str,
-                  mutable: bool) -> dict[str, Any]:
-    state = _game_state(cur, game_id)
-    if not state or state.get("grader") != grader:
-        raise NotOwnerError("game not found for this grader")
-    if mutable and state.get("is_complete"):
-        raise GameLockedError("game is complete; reopen it to edit")
-    return state
+def _game_completions(cur, game_id: int) -> set[str]:
+    return _shared_completions(cur, [game_id]).get(game_id, set())
+
+
+def _require_structure_open(cur, game_id: int) -> None:
+    if _game_completions(cur, game_id):
+        raise GameLockedError(
+            "a completed game locks its structure; reopen it to edit")
+
+
+def _my_marks_row(cur, play_id: int, grader: str) -> dict[str, Any] | None:
+    cur.execute(
+        "SELECT marks, notes FROM film_play_marks "
+        "WHERE play_id = %s AND grader = %s", (play_id, grader))
+    d = _row(cur.fetchone())
+    if not d:
+        return None
+    return {"marks": _marks_of(d), "notes": d.get("notes") or ""}
+
+
+def _other_has_marks(cur, play_ids: list[int], grader: str) -> bool:
+    """True when a grader OTHER than `grader` has marks or notes on
+    any of the given plays."""
+    if not play_ids:
+        return False
+    cur.execute(
+        "SELECT play_id, grader, marks, notes FROM film_play_marks "
+        "WHERE play_id = ANY(%s) AND grader <> %s",
+        (list(play_ids), grader))
+    for r in cur.fetchall():
+        d = _row(r)
+        if _marks_of(d) or (d.get("notes") or "").strip():
+            return True
+    return False
+
+
+def _ensure_charting(cur, film_player_id: int, position: str,
+                     grader: str) -> None:
+    """Make the grader's charting (engagement) row exist, so their
+    work lists on the hub. A NEW charting is still pilot-gated,
+    exactly as get_or_create_charting gates it; an existing one is
+    left alone. Called when a grader's own work lands (marks,
+    completion) on structure they did not open first."""
+    if _find_charting(cur, film_player_id, position, grader):
+        return
+    cur.execute("SELECT player_ref FROM film_players WHERE id = %s",
+                (film_player_id,))
+    ref_row = _row(cur.fetchone())
+    pilot_active, pilot_refs = _pilot_gate()
+    if pilot_active and (not ref_row
+                         or ref_row.get("player_ref") not in pilot_refs):
+        raise PilotGateError(
+            "Blind Pilot is active: only pilot players can be charted")
+    cur.execute(
+        """
+        INSERT INTO film_chartings (film_player_id, charted_position, grader)
+        VALUES (%s, %s, %s)
+        ON CONFLICT (film_player_id, charted_position, grader) DO NOTHING
+        """, (film_player_id, position, grader))
 
 
 def create_game(charting_id: int, grader: str, opponent: str,
@@ -1458,9 +1585,11 @@ def create_game(charting_id: int, grader: str, opponent: str,
                     "Blind Pilot is active: only pilot players can be "
                     "charted")
             cur.execute(
-                "INSERT INTO film_games (charting_id, opponent, game_date, "
-                "film_source) VALUES (%s, %s, %s, %s) RETURNING id",
-                (charting_id, (opponent or "").strip(), game_date or None,
+                "INSERT INTO film_games (film_player_id, charted_position, "
+                "added_by, opponent, game_date, film_source) "
+                "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
+                (int(head["film_player_id"]), head["charted_position"],
+                 grader, (opponent or "").strip(), game_date or None,
                  film_source or ""))
             gid = _row(cur.fetchone()).get("id")
             # A new game starts with one blank play row already in
@@ -1468,18 +1597,20 @@ def create_game(charting_id: int, grader: str, opponent: str,
             # charting begins immediately — no empty grid, no extra
             # tap to start.
             cur.execute(
-                "INSERT INTO film_plays (game_id, play_number, situation) "
-                "VALUES (%s, %s, 'Standard') RETURNING id", (gid, 1))
+                "INSERT INTO film_plays (game_id, play_number, situation, "
+                "added_by) VALUES (%s, %s, 'Standard', %s) RETURNING id",
+                (gid, 1, grader))
             pid = _row(cur.fetchone()).get("id")
             cur.execute(
                 "UPDATE film_chartings SET updated_at = now() WHERE id = %s",
                 (charting_id,))
     starter = {"id": pid, "game_id": gid, "play_number": 1, "down": None,
                "distance": "", "situation": "Standard", "play_result": "",
-               "marks": {}, "notes": ""}
+               "added_by": grader, "marks": {}, "notes": ""}
     return {"id": gid, "charting_id": charting_id,
             "opponent": (opponent or "").strip(), "game_date": game_date,
             "film_source": film_source or "", "is_complete": False,
+            "structure_frozen": False, "added_by": grader,
             "last_edited": None, "plays": [starter]}
 
 
@@ -1500,19 +1631,38 @@ def update_game(game_id: int, grader: str,
     vals.append(game_id)
     with get_conn() as conn:
         with conn.cursor() as cur:
-            _require_game(cur, game_id, grader, mutable=True)
+            if not _game_state(cur, game_id):
+                raise NotOwnerError("game not found")
+            _require_structure_open(cur, game_id)
             cur.execute(f"UPDATE film_games SET {', '.join(sets)} WHERE id = %s",
                         tuple(vals))
             return cur.rowcount > 0
 
 
 def set_game_complete(game_id: int, grader: str, complete: bool) -> dict[str, Any]:
+    """Mark/unmark the CALLER's completion on a game. It locks the
+    caller's marks and freezes the structure while it stands; it
+    never touches the other scout's completion."""
     with get_conn() as conn:
         with conn.cursor() as cur:
-            _require_game(cur, game_id, grader, mutable=False)
+            state = _game_state(cur, game_id)
+            if not state:
+                raise NotOwnerError("game not found")
+            if complete:
+                _ensure_charting(cur, int(state["film_player_id"]),
+                                 state["charted_position"], grader)
+                cur.execute(
+                    "INSERT INTO film_game_completions (game_id, grader) "
+                    "VALUES (%s, %s) ON CONFLICT DO NOTHING",
+                    (game_id, grader))
+            else:
+                cur.execute(
+                    "DELETE FROM film_game_completions "
+                    "WHERE game_id = %s AND grader = %s",
+                    (game_id, grader))
             cur.execute(
-                "UPDATE film_games SET is_complete = %s, updated_at = now() "
-                "WHERE id = %s RETURNING updated_at", (complete, game_id))
+                "UPDATE film_games SET updated_at = now() WHERE id = %s "
+                "RETURNING updated_at", (game_id,))
             row = _row(cur.fetchone())
     return {"id": game_id, "is_complete": complete,
             "last_edited": (row["updated_at"].isoformat()
@@ -1522,80 +1672,133 @@ def set_game_complete(game_id: int, grader: str, complete: bool) -> dict[str, An
 def delete_game(game_id: int, grader: str) -> bool:
     with get_conn() as conn:
         with conn.cursor() as cur:
-            _require_game(cur, game_id, grader, mutable=True)
+            if not _game_state(cur, game_id):
+                raise NotOwnerError("game not found")
+            _require_structure_open(cur, game_id)
+            cur.execute("SELECT id FROM film_plays WHERE game_id = %s",
+                        (game_id,))
+            play_ids = [int(_row(r)["id"]) for r in cur.fetchall()]
+            if _other_has_marks(cur, play_ids, grader):
+                raise OtherMarksError(
+                    "The other scout has marks on this game")
             cur.execute("DELETE FROM film_games WHERE id = %s", (game_id,))
             return cur.rowcount > 0
 
 
 def create_play(game_id: int, grader: str) -> dict[str, Any]:
+    """Add a shared play row. Adds are allowed at any time — even on
+    a completed game: a fresh row carries no marks, and each scout's
+    own lock still governs their rating of it."""
     with get_conn() as conn:
         with conn.cursor() as cur:
-            _require_game(cur, game_id, grader, mutable=True)
+            if not _game_state(cur, game_id):
+                raise NotOwnerError("game not found")
             cur.execute(
                 "SELECT COALESCE(MAX(play_number), 0) + 1 AS n FROM film_plays "
                 "WHERE game_id = %s", (game_id,))
             n = _row(cur.fetchone()).get("n") or 1
             cur.execute(
-                "INSERT INTO film_plays (game_id, play_number, situation) "
-                "VALUES (%s, %s, 'Standard') RETURNING id", (game_id, n))
+                "INSERT INTO film_plays (game_id, play_number, situation, "
+                "added_by) VALUES (%s, %s, 'Standard', %s) RETURNING id",
+                (game_id, n, grader))
             pid = _row(cur.fetchone()).get("id")
             cur.execute(
                 "UPDATE film_games SET updated_at = now() WHERE id = %s",
                 (game_id,))
     return {"id": pid, "game_id": game_id, "play_number": n,
             "down": None, "distance": "", "situation": "Standard",
-            "play_result": "", "marks": {}, "notes": ""}
+            "play_result": "", "added_by": grader, "marks": {}, "notes": ""}
+
+
+_STRUCTURAL_COLS = ("down", "distance", "situation", "play_result")
 
 
 def update_play(play_id: int, grader: str,
                 fields: dict[str, Any]) -> dict[str, Any] | None:
+    """One autosave of a play row. The client sends the whole row;
+    only CHANGED fields count as edits, so a marks save on a
+    structure-frozen game (payload still carries the row's unchanged
+    down/distance/etc.) is not blocked by the freeze, and a structure
+    edit is not blocked by the other scout's marks lock.
+
+    Structural changes require the structure to be open (no
+    completion standing); marks/notes changes require only that the
+    EDITOR has not completed the game.
+    """
     with get_conn() as conn:
         with conn.cursor() as cur:
             state = _play_state(cur, play_id)
-            if not state or state.get("grader") != grader:
+            if not state:
                 return None
-            if state.get("is_complete"):
-                raise GameLockedError("game is complete; reopen it to edit")
             pos = state["charted_position"]
-            clean = validate_play_fields(
-                pos, {k: fields[k] for k in
-                      ("down", "distance", "situation", "play_result",
-                       "notes") if k in fields})
-            sets, vals = [], []
-            for col in ("down", "distance", "situation", "play_result",
-                        "notes"):
-                if col in clean:
-                    sets.append(f"{col} = %s")
-                    vals.append(clean[col])
+            game_id = int(state["game_id"])
+            clean_struct = validate_play_fields(
+                pos, {k: fields[k] for k in _STRUCTURAL_COLS
+                      if k in fields})
+            struct_changed = {
+                k: v for k, v in clean_struct.items()
+                if v != state.get(k)}
+            mine = _my_marks_row(cur, play_id, grader) or {
+                "marks": {}, "notes": ""}
+            new_marks = mine["marks"]
+            marks_changed = False
             if "marks" in fields:
-                clean_marks = validate_marks(pos, fields["marks"])
-                sets.append("marks = %s")
-                vals.append(json.dumps(clean_marks))
-            sets.append("updated_at = now()")
-            vals.append(play_id)
-            cur.execute(f"UPDATE film_plays SET {', '.join(sets)} WHERE id = %s",
-                        tuple(vals))
-            if cur.rowcount == 0:
-                return None
-            cur.execute(
-                "UPDATE film_games SET updated_at = now() WHERE id = %s",
-                (state["game_id"],))
-            cur.execute(
-                "SELECT id, game_id, play_number, down, distance, situation, "
-                "play_result, marks, notes FROM film_plays WHERE id = %s",
-                (play_id,))
-            d = _row(cur.fetchone())
-            d["marks"] = _marks_of(d)
-            return d
+                new_marks = validate_marks(pos, fields["marks"])
+                marks_changed = new_marks != mine["marks"]
+            new_notes = mine["notes"]
+            notes_changed = False
+            if "notes" in fields:
+                new_notes = str(fields["notes"] or "")
+                notes_changed = new_notes != mine["notes"]
+            completions = _game_completions(cur, game_id)
+            if struct_changed and completions:
+                raise GameLockedError(
+                    "a completed game locks its structure; "
+                    "reopen it to edit")
+            if (marks_changed or notes_changed) and grader in completions:
+                raise GameLockedError(
+                    "game is complete; reopen it to edit your marks")
+            if struct_changed:
+                sets = [f"{k} = %s" for k in struct_changed]
+                sets.append("updated_at = now()")
+                cur.execute(
+                    f"UPDATE film_plays SET {', '.join(sets)} WHERE id = %s",
+                    (*struct_changed.values(), play_id))
+            if marks_changed or notes_changed:
+                _ensure_charting(cur, int(state["film_player_id"]), pos,
+                                 grader)
+                cur.execute(
+                    """
+                    INSERT INTO film_play_marks (play_id, grader, marks, notes)
+                    VALUES (%s, %s, %s, %s)
+                    ON CONFLICT (play_id, grader) DO UPDATE
+                        SET marks = EXCLUDED.marks,
+                            notes = EXCLUDED.notes,
+                            updated_at = now()
+                    """,
+                    (play_id, grader, json.dumps(new_marks), new_notes))
+            if struct_changed or marks_changed or notes_changed:
+                cur.execute(
+                    "UPDATE film_games SET updated_at = now() WHERE id = %s",
+                    (game_id,))
+            out = {"id": state["id"], "game_id": game_id,
+                   "play_number": state["play_number"],
+                   "added_by": state.get("added_by"),
+                   "marks": new_marks, "notes": new_notes}
+            for k in _STRUCTURAL_COLS:
+                out[k] = struct_changed.get(k, state.get(k))
+            return out
 
 
 def delete_play(play_id: int, grader: str) -> bool:
     with get_conn() as conn:
         with conn.cursor() as cur:
             state = _play_state(cur, play_id)
-            if not state or state.get("grader") != grader:
+            if not state:
                 return False
-            if state.get("is_complete"):
-                raise GameLockedError("game is complete; reopen it to edit")
+            _require_structure_open(cur, int(state["game_id"]))
+            if _other_has_marks(cur, [play_id], grader):
+                raise OtherMarksError(
+                    "The other scout has marks on this play")
             cur.execute("DELETE FROM film_plays WHERE id = %s", (play_id,))
             return cur.rowcount > 0
