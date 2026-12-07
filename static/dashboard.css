@@ -56004,7 +56004,10 @@ a, button, [role="button"], [role="tab"], summary, label,
     .mb-stat-row[data-gs-team] { display: flex; align-items: center; gap: 6px; cursor: default; }
     .mb-stat-row[data-gs-team] .mb-stat { flex: 1 1 auto; min-width: 0; }
     .mb-stat-row.mb-cell-r[data-gs-team] { flex-direction: row-reverse; }
-    .mb-gs-btn { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; min-width: 44px; min-height: 26px; padding: 0 6px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card-soft); color: var(--accent); font-size: 16px; font-weight: 800; line-height: 1; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+    /* Bare chevron only (Kaedon, 2026-12-06): no box, border or
+       background -- just the ~16px glyph in muted slate. The button
+       itself stays a full 44x40px tap target; only the visual shrinks. */
+    .mb-gs-btn { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; min-width: 44px; min-height: 40px; padding: 0; border: none; background: transparent; color: var(--text-muted); font-size: 16px; font-weight: 700; line-height: 1; cursor: pointer; -webkit-tap-highlight-color: transparent; }
     .mb-gs-btn:active { opacity: .65; }
     .mb-gs-btn:focus-visible { outline: 2px solid var(--accent, #122d4b); outline-offset: 2px; }
     .mb-fld-link::after { inset: 0; }
