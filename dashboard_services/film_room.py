@@ -534,22 +534,29 @@ def _season_teams(cur, source_id: str | None) -> dict[int, dict[str, str]]:
 def _games_payload_rows(cur, probes: list[tuple[int, str]]) -> list:
     """The cached /games payloads that can hold the wanted games.
 
-    The store holds every cached CFBD /games response (every season,
-    every week slate), so the unscoped read transfers and parses the
-    whole table on every charting open. The (season, team spelling)
-    containment probes narrow the read server-side to payloads
-    holding a game for one of the spellings in one of the seasons;
-    the Python filter in get_schedule then decides identity by
-    school key, so probe spellings only need to OVERLAP the payload
-    spellings, never to be the canonical form. Any failure of the
-    scoped read — or a scoped read that finds nothing — falls back
-    to the unscoped read, so the result is never narrower than the
-    historical behavior.
+    The store holds the cached CFBD /games responses (one payload
+    per season, seeded by scripts/seed_cfbd_games_cache.py — the
+    persist store only ever holds endpoints something actually
+    fetched, and no pipeline path fetches /games), so the unscoped
+    read transfers and parses every season on every charting open.
+    The (season, team spelling) containment probes narrow the read
+    server-side to payloads holding a game for one of the spellings
+    in one of the seasons; the Python filter in get_schedule then
+    decides identity by school key, so probe spellings only need to
+    OVERLAP the payload spellings, never to be the canonical form.
+    Any failure of the scoped read — or a scoped read that finds
+    nothing — falls back to the unscoped read, so the result is
+    never narrower than the historical behavior.
+
+    Real CFBD /games payloads name the teams homeTeam / awayTeam
+    (camelCase — verified against a captured live response); the
+    snake_case spellings are probed too so older fixtures shaped
+    like the parser's first assumption still resolve.
     """
     clauses: list[str] = []
     params: list[str] = []
     for season, spelling in probes:
-        for field in ("home_team", "away_team"):
+        for field in ("homeTeam", "home_team", "awayTeam", "away_team"):
             clauses.append("response @> %s::jsonb")
             params.append(json.dumps([{field: spelling, "season": season}]))
     if clauses:
@@ -601,10 +608,18 @@ def _fallback_teams(cur) -> list[str]:
 def get_schedule(player_ref: str) -> dict[str, Any] | None:
     """The player's REAL schedule from the site's cached CFBD games.
 
-    The rookie pipeline persists CFBD /games responses in
-    cfbd_response_cache; those payloads carry home/away teams and
-    start dates, which is everything the Add Game opponent select
-    needs. Which (season, team) pairs are his comes from his stored
+    CFBD /games responses live in cfbd_response_cache under
+    '/games|{...}' keys once something has fetched them through the
+    pipeline's persistent store (scripts/seed_cfbd_games_cache.py
+    does exactly that, one call per season; no pipeline path fetches
+    /games on its own, so an unseeded store serves the fallback for
+    every player). The payloads are the API's real shape — camelCase
+    homeTeam / awayTeam / startDate, verified against a captured
+    live response; the snake_case spellings are read too, for the
+    fixtures the first build was shaped on. Those fields are
+    everything the Add Game opponent select needs.
+
+    Which (season, team) pairs are his comes from his stored
     season lines (rookie_prospect_source_data): every college season
     he actually played, at the school he played it for — a scout may
     chart any of them, not just the last. Identity is decided by
@@ -688,15 +703,18 @@ def get_schedule(player_ref: str) -> dict[str, Any] | None:
                                 continue
                             if g_season not in season_teams:
                                 continue
-                            home = str(g.get("home_team") or "").strip()
-                            away = str(g.get("away_team") or "").strip()
+                            home = str(g.get("homeTeam")
+                                       or g.get("home_team") or "").strip()
+                            away = str(g.get("awayTeam")
+                                       or g.get("away_team") or "").strip()
                             if _is_his(home, g_season):
                                 opponent, is_home = away, True
                             elif _is_his(away, g_season):
                                 opponent, is_home = home, False
                             else:
                                 continue
-                            date = str(g.get("start_date") or "")[:10]
+                            date = str(g.get("startDate")
+                                       or g.get("start_date") or "")[:10]
                             dedupe = (opponent, date, g_season)
                             if not opponent or dedupe in seen:
                                 continue

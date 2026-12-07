@@ -1478,3 +1478,139 @@ def test_compare_unlocks_per_scout_pair(app, store, users):
     assert set(detail_b["compares"]) == {"kaedon", "grader"}
     assert detail_b["compares"]["kaedon"]["their_film_grade"] == 7.5
     assert detail_b["compares"]["grader"]["their_film_grade"] == 10.0
+
+
+# ── Schedule: live players + the REAL CFBD /games payload shape ─────────────
+#
+# Regression coverage for the picker serving the generic team list
+# for KC Concepcion (live class 2026) in production. The Dart test
+# above seeds snake_case payloads (home_team / start_date) — the
+# shape the first build ASSUMED. The real CFBD /games API answers
+# camelCase (homeTeam / awayTeam / startDate), verified against a
+# captured live response (3,793 games, December 2026 cache probe);
+# the store only holds /games rows once seeded
+# (scripts/seed_cfbd_games_cache.py), because no pipeline path
+# fetches that endpoint. These tests pin the reader against the
+# real shape, for a live player whose season lines span two schools.
+
+def _cfbd_game(game_id, season, week, home, away, date,
+               season_type="regular"):
+    """One game in the real CFBD /games payload shape (camelCase),
+    carrying the fields a captured live response carries."""
+    return {"id": game_id, "season": season, "week": week,
+            "seasonType": season_type,
+            "startDate": f"{date}T17:00:00.000Z", "startTimeTBD": False,
+            "completed": True, "neutralSite": False,
+            "homeTeam": home, "awayTeam": away,
+            "homePoints": 30, "awayPoints": 20}
+
+
+def test_schedule_live_player_real_cfbd_shape(app, store):
+    # KC Concepcion as production carries him: live record (class
+    # 2026, final school Texas A&M), season lines keyed on his live
+    # player_id — NC State 2023 + 2024, Texas A&M 2025.
+    store["live"].append({
+        "player_id": "ROOKIE_2026_KC_CONCEPCION",
+        "name": "KC Concepcion", "position": "WR",
+        "school": "Texas A&M", "draft_class_year": 2026,
+        "sleeper_id": None})
+    store["source_data"]["ROOKIE_2026_KC_CONCEPCION"] = [
+        _season_row(2023, "NC State", receiving_yards=767,
+                    receptions=71),
+        _season_row(2024, "NC State", receiving_yards=460,
+                    receptions=53),
+        _season_row(2025, "Texas A&M", receiving_yards=919,
+                    receptions=61),
+    ]
+    games = [
+        # His real 2025 Texas A&M schedule.
+        _cfbd_game(1, 2025, 1, "Texas A&M", "UTSA", "2025-08-30"),
+        _cfbd_game(2, 2025, 2, "Texas A&M", "Utah State", "2025-09-06"),
+        _cfbd_game(3, 2025, 3, "Notre Dame", "Texas A&M", "2025-09-13"),
+        _cfbd_game(4, 2025, 5, "Texas A&M", "Auburn", "2025-09-27"),
+        _cfbd_game(5, 2025, 6, "Texas A&M", "Mississippi State",
+                   "2025-10-04"),
+        _cfbd_game(6, 2025, 7, "Texas A&M", "Florida", "2025-10-11"),
+        _cfbd_game(7, 2025, 8, "Arkansas", "Texas A&M", "2025-10-18"),
+        _cfbd_game(8, 2025, 9, "LSU", "Texas A&M", "2025-10-25"),
+        _cfbd_game(9, 2025, 11, "Missouri", "Texas A&M", "2025-11-08"),
+        _cfbd_game(10, 2025, 12, "Texas A&M", "South Carolina",
+                   "2025-11-15"),
+        _cfbd_game(11, 2025, 13, "Texas A&M", "Samford", "2025-11-22"),
+        _cfbd_game(12, 2025, 14, "Texas", "Texas A&M", "2025-11-28"),
+        _cfbd_game(13, 2025, 16, "Texas A&M", "Miami", "2025-12-20",
+                   "postseason"),
+        # His NC State seasons.
+        _cfbd_game(14, 2023, 2, "NC State", "Notre Dame", "2023-09-09"),
+        _cfbd_game(15, 2023, 13, "NC State", "North Carolina",
+                   "2023-11-25"),
+        _cfbd_game(16, 2024, 4, "Clemson", "NC State", "2024-09-21"),
+        _cfbd_game(17, 2024, 11, "NC State", "Duke", "2024-11-09"),
+        _cfbd_game(18, 2024, 13, "Georgia Tech", "NC State",
+                   "2024-11-21"),
+        _cfbd_game(19, 2024, 14, "North Carolina", "NC State",
+                   "2024-11-30"),
+        # Decoys: right school, wrong season (he was at the other
+        # school both years); a same-season game neither of his
+        # teams is in; a season he has no lines for.
+        _cfbd_game(20, 2025, 4, "NC State", "Duke", "2025-09-20"),
+        _cfbd_game(21, 2024, 9, "Texas A&M", "LSU", "2024-10-26"),
+        _cfbd_game(22, 2025, 8, "Texas", "Georgia", "2025-10-18"),
+        _cfbd_game(23, 2026, 6, "Texas A&M", "Arkansas", "2026-10-03"),
+    ]
+    store["cfbd"] = [games]
+    client = _login(app, "admin-pw")
+    sched = client.get(
+        "/api/film-room/schedule?player_ref=ROOKIE_2026_KC_CONCEPCION"
+    ).get_json()["schedule"]
+    assert sched["school"] == "Texas A&M"
+    assert sched["seasons"] == [2023, 2024, 2025]
+    assert [(g["opponent"], g["game_date"], g["season"], g["home"])
+            for g in sched["games"]] == [
+        ("Notre Dame", "2023-09-09", 2023, True),
+        ("North Carolina", "2023-11-25", 2023, True),
+        ("Clemson", "2024-09-21", 2024, False),
+        ("Duke", "2024-11-09", 2024, True),
+        ("Georgia Tech", "2024-11-21", 2024, False),
+        ("North Carolina", "2024-11-30", 2024, False),
+        ("UTSA", "2025-08-30", 2025, True),
+        ("Utah State", "2025-09-06", 2025, True),
+        ("Notre Dame", "2025-09-13", 2025, False),
+        ("Auburn", "2025-09-27", 2025, True),
+        ("Mississippi State", "2025-10-04", 2025, True),
+        ("Florida", "2025-10-11", 2025, True),
+        ("Arkansas", "2025-10-18", 2025, False),
+        ("LSU", "2025-10-25", 2025, False),
+        ("Missouri", "2025-11-08", 2025, False),
+        ("South Carolina", "2025-11-15", 2025, True),
+        ("Samford", "2025-11-22", 2025, True),
+        ("Texas", "2025-11-28", 2025, False),
+        ("Miami", "2025-12-20", 2025, True),
+    ]
+
+
+def test_games_probe_matches_real_payload_fields():
+    # The scoped read's containment probes must name the fields the
+    # real payloads carry (homeTeam / awayTeam), or the probe can
+    # never match a stored /games row and every lookup pays the full
+    # scan. A recording stub stands in for the cursor.
+    calls = []
+
+    class _StubCursor:
+        def execute(self, sql, params=()):
+            calls.append((sql, params))
+            self._rows = [{"response": []}]
+
+        def fetchall(self):
+            return self._rows
+
+    rows = fr._games_payload_rows(_StubCursor(), [(2025, "Texas A&M")])
+    assert rows == [{"response": []}]
+    assert len(calls) == 1  # scoped read hit; no fallback scan
+    probes = [json.loads(p)[0] for _sql, params in calls
+              for p in params]
+    assert {"homeTeam": "Texas A&M", "season": 2025} in probes
+    assert {"awayTeam": "Texas A&M", "season": 2025} in probes
+    # The reader only ever reads '/games|...' rows — the prefix the
+    # seed script's store keys carry.
+    assert "cache_key LIKE '/games|%%'" in calls[0][0]
