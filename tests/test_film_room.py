@@ -466,12 +466,22 @@ class _Cursor:
             nums = [p["play_number"] for p in st["plays"].values()
                     if p["game_id"] == params[0]]
             self._rows = [{"n": (max(nums) + 1) if nums else 1}]
+        elif s.startswith("SELECT id, play_number, game_number "
+                          "FROM film_plays"):
+            self._rows = [
+                {"id": p["id"], "play_number": p["play_number"],
+                 "game_number": p.get("game_number")}
+                for p in sorted(
+                    (p for p in st["plays"].values()
+                     if p["game_id"] == params[0]),
+                    key=lambda p: p["play_number"])]
         elif s.startswith("INSERT INTO film_plays"):
             pid = st["next_id"]()
             st["plays"][pid] = {
                 "id": pid, "game_id": params[0], "play_number": params[1],
+                "game_number": params[2],
                 "down": None, "distance": "", "situation": "Standard",
-                "play_result": "", "added_by": params[2]}
+                "play_result": "", "added_by": params[3]}
             self._rows = [{"id": pid}]
             self.rowcount = 1
         elif s.startswith("UPDATE film_plays"):
@@ -1737,3 +1747,206 @@ def test_charting_page_carries_undo_and_drag(app):
     # DISTANCES constant the page injects.
     assert fr.DISTANCES[:2] == ["", "Goal"]
     assert fr.DISTANCES[-1] == "30"
+
+
+# ── Game-number anchor (migration 082) ─────────────────────────────
+#
+# Rows are anchored to the game's real sequence: every play carries
+# its game number, the grid displays it, and the holes between
+# charted numbers are visible to every scout as "not charted" gaps.
+
+def _numbers(client, cid, game_idx=0):
+    detail = client.get(
+        f"/api/film-room/chartings/{cid}").get_json()["charting"]
+    return [(p["id"], p["game_number"], p["play_number"])
+            for p in detail["games"][game_idx]["plays"]]
+
+
+def _chart_gapped(client):
+    """One game charted at game numbers 1, 2, 5 — the first scout
+    skipped 3 and 4 (the player was out). Returns (cid, gid, ids)
+    with ids in game-number order."""
+    charting = client.post(
+        "/api/film-room/chartings", json={"player_ref": "p1"}).get_json()
+    cid = charting["charting"]["charting_id"]
+    game = client.post(f"/api/film-room/chartings/{cid}/games", json={
+        "opponent": "Rival U", "game_date": "2026-09-05",
+        "film_source": "Broadcast"}).get_json()["game"]
+    gid = game["id"]
+    starter = game["plays"][0]
+    assert starter["game_number"] == 1 and starter["play_number"] == 1
+    p2 = client.post(f"/api/film-room/games/{gid}/plays",
+                     json={}).get_json()["play"]
+    assert p2["game_number"] == 2  # suggested: highest charted + 1
+    p5 = client.post(f"/api/film-room/games/{gid}/plays",
+                     json={"game_number": 5}).get_json()["play"]
+    assert p5["game_number"] == 5
+    return cid, gid, [starter["id"], p2["id"], p5["id"]]
+
+
+def test_migration_082_backfill_shape():
+    # The migration adds the column, backfills from the play_number
+    # ORDER within each game (a dense rank, so a pre-migration
+    # delete leaves no phantom gap), and hardens one-number-per-
+    # game with a unique index.
+    import pathlib
+    sql = (pathlib.Path(__file__).resolve().parent.parent
+           / "migrations" / "082_film_game_number.sql").read_text()
+    assert "ADD COLUMN IF NOT EXISTS game_number INTEGER" in sql
+    assert "ROW_NUMBER() OVER" in sql
+    assert "PARTITION BY game_id" in sql
+    assert "ORDER BY play_number ASC, id ASC" in sql
+    assert "p.game_number IS NULL" in sql
+    assert "UNIQUE INDEX IF NOT EXISTS idx_film_plays_game_number" in sql
+    assert "ON film_plays (game_id, game_number)" in sql
+
+
+def test_create_play_suggestion_gap_fill_and_order(app, store):
+    client = _login(app, "admin-pw")
+    cid, gid, ids = _chart_gapped(client)
+    # Serving order is game-number order, play_number the dense rank.
+    assert _numbers(client, cid) == [
+        (ids[0], 1, 1), (ids[1], 2, 2), (ids[2], 5, 3)]
+    # No body: the suggestion is the next number after the highest.
+    p6 = client.post(f"/api/film-room/games/{gid}/plays",
+                     json={}).get_json()["play"]
+    assert p6["game_number"] == 6 and p6["play_number"] == 4
+    # A typed gap number lands IN the gap, in place.
+    resp = client.post(f"/api/film-room/games/{gid}/plays",
+                       json={"game_number": 3})
+    assert resp.status_code == 201, resp.get_json()
+    p3 = resp.get_json()["play"]
+    assert p3["game_number"] == 3 and p3["play_number"] == 3
+    assert _numbers(client, cid) == [
+        (ids[0], 1, 1), (ids[1], 2, 2), (p3["id"], 3, 3),
+        (ids[2], 5, 4), (p6["id"], 6, 5)]
+    # Stored rows agree.
+    assert store["plays"][ids[2]]["game_number"] == 5
+    assert store["plays"][ids[2]]["play_number"] == 4
+
+
+def test_create_play_duplicate_and_invalid_numbers_rejected(app, store):
+    client = _login(app, "admin-pw")
+    cid, gid, ids = _chart_gapped(client)
+    resp = client.post(f"/api/film-room/games/{gid}/plays",
+                       json={"game_number": 2})
+    assert resp.status_code == 400
+    assert "Play 2 is already charted in this game" \
+        in resp.get_json()["error"]
+    for bad in (0, -3, "four", 2.5, True):
+        resp = client.post(f"/api/film-room/games/{gid}/plays",
+                           json={"game_number": bad})
+        assert resp.status_code == 400, bad
+    # Nothing was added by the rejected posts.
+    assert len(_numbers(client, cid)) == 3
+
+
+def test_renumber_moves_the_play_and_resequences(app, store):
+    client = _login(app, "admin-pw")
+    cid, gid, ids = _chart_gapped(client)
+    # Move the play charted at 5 back to 4: order and ranks follow.
+    resp = client.patch(f"/api/film-room/plays/{ids[2]}",
+                        json={"game_number": 4})
+    assert resp.status_code == 200, resp.get_json()
+    play = resp.get_json()["play"]
+    assert play["game_number"] == 4 and play["play_number"] == 3
+    assert _numbers(client, cid) == [
+        (ids[0], 1, 1), (ids[1], 2, 2), (ids[2], 4, 3)]
+    # Renumbering to the number it already has is a no-op save.
+    resp = client.patch(f"/api/film-room/plays/{ids[2]}",
+                        json={"game_number": 4})
+    assert resp.status_code == 200
+
+
+def test_renumber_rejects_duplicates_and_bad_values(app, store):
+    client = _login(app, "admin-pw")
+    cid, gid, ids = _chart_gapped(client)
+    resp = client.patch(f"/api/film-room/plays/{ids[0]}",
+                        json={"game_number": 5})
+    assert resp.status_code == 400
+    assert "Play 5 is already charted in this game" \
+        in resp.get_json()["error"]
+    for bad in (0, -1, "x", None):
+        resp = client.patch(f"/api/film-room/plays/{ids[0]}",
+                            json={"game_number": bad})
+        assert resp.status_code == 400, bad
+    assert _numbers(client, cid) == [
+        (ids[0], 1, 1), (ids[1], 2, 2), (ids[2], 5, 3)]
+
+
+def test_renumber_is_frozen_under_a_completion(app, store):
+    kaedon = _login(app, "admin-pw")
+    cid, gid, ids = _chart_gapped(kaedon)
+    resp = kaedon.post(f"/api/film-room/games/{gid}/complete", json={})
+    assert resp.status_code == 200
+    grader2 = _login(app, "pw-two")
+    # A renumber is a structure edit: frozen for BOTH scouts while
+    # any completion stands, exactly like a down/distance edit.
+    resp = grader2.patch(f"/api/film-room/plays/{ids[2]}",
+                         json={"game_number": 4})
+    assert resp.status_code == 409
+    resp = kaedon.patch(f"/api/film-room/plays/{ids[2]}",
+                        json={"game_number": 4})
+    assert resp.status_code == 409
+    # The completer's reopen unfreezes it.
+    resp = kaedon.post(f"/api/film-room/games/{gid}/reopen", json={})
+    assert resp.status_code == 200
+    resp = grader2.patch(f"/api/film-room/plays/{ids[2]}",
+                         json={"game_number": 4})
+    assert resp.status_code == 200, resp.get_json()
+    assert _numbers(kaedon, cid) == [
+        (ids[0], 1, 1), (ids[1], 2, 2), (ids[2], 4, 3)]
+
+
+def test_drag_preserves_the_game_number_set(app, store):
+    client = _login(app, "admin-pw")
+    cid, gid, ids = _chart_gapped(client)
+    # Drag the play at game 5 to the front: the plays exchange
+    # slots, the number SET {1, 2, 5} never changes.
+    resp = client.post(f"/api/film-room/games/{gid}/plays/reorder",
+                       json={"play_ids": [ids[2], ids[0], ids[1]]})
+    assert resp.status_code == 200, resp.get_json()
+    plays = resp.get_json()["plays"]
+    assert [(p["id"], p["play_number"], p["game_number"])
+            for p in plays] == [
+        (ids[2], 1, 1), (ids[0], 2, 2), (ids[1], 3, 5)]
+    assert sorted(store["plays"][pid]["game_number"] for pid in ids) \
+        == [1, 2, 5]
+    # Served order is the new game-number order.
+    assert _numbers(client, cid) == [
+        (ids[2], 1, 1), (ids[0], 2, 2), (ids[1], 5, 3)]
+
+
+def test_second_scout_sees_identical_numbers_and_gaps(app, store):
+    kaedon = _login(app, "admin-pw")
+    cid, gid, ids = _chart_gapped(kaedon)
+    grader2 = _login(app, "pw-two")
+    preview = grader2.get(
+        "/api/film-room/charting?player_ref=p1").get_json()["charting"]
+    served = [(p["id"], p["game_number"])
+              for p in preview["games"][0]["plays"]]
+    assert served == [(ids[0], 1), (ids[1], 2), (ids[2], 5)]
+    # The gap the second scout must see — plays 3 and 4 uncharted —
+    # is exactly the hole in the served numbers.
+    nums = [n for _pid, n in served]
+    gaps = [(a + 1, b - 1) for a, b in zip([0] + nums, nums)
+            if b - a > 1]
+    assert gaps == [(3, 4)]
+
+
+def test_charting_page_carries_the_anchor_ui(app):
+    client = _login(app, "admin-pw")
+    body = client.get("/admin/scouting").get_data(as_text=True)
+    # Gap lines: singular and plural wording, an add affordance at
+    # the first missing number, and no trailing-gap concept.
+    assert "frGapRowHtml" in body
+    assert "'Play '+from+' not charted'" in body
+    assert "'Plays '+from+" in body and "not charted" in body
+    assert 'class="fr-gap-add"' in body
+    assert "Add play '+from+'" in body
+    # The # cell shows the game number and is the renumber control.
+    assert 'data-renum="' in body
+    assert "frStartRenumber" in body
+    assert "game_number" in body
+    # The Add play bar carries the editable suggested number.
+    assert 'id="frAddNum"' in body
