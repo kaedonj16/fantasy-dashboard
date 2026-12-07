@@ -96,16 +96,23 @@ _CSS = """
 .fr-meter{height:6px;background:#e9eef5;border-radius:var(--radius,12px);margin-top:6px;overflow:hidden}
 .fr-meter span{display:block;height:100%;background:#38bdf8;border-radius:var(--radius,12px)}
 .fr-meter span.qual{background:#122d4b}
-.fr-games{display:flex;gap:8px;flex-wrap:wrap}
-.fr-game-chip{font:inherit;display:flex;flex-direction:column;gap:2px;align-items:flex-start;background:var(--card,#fff);border:1px solid var(--border,#e8eef4);border-radius:var(--radius,12px);box-shadow:0 1px 2px rgba(18,45,75,.05),0 1px 3px rgba(18,45,75,.06);padding:10px 12px;cursor:pointer;color:#122d4b;text-align:left}
-.fr-game-chip .fr-chip-opp{font-size:14px;font-weight:800}
-.fr-game-chip .fr-chip-meta{font-size:12px;color:var(--text-muted,#6b7280)}
-.fr-game-chip.active{background:#122d4b;color:#fff;border-color:#122d4b}
-.fr-game-chip.active .fr-chip-meta{color:#cbd5e1}
+.fr-games-list{display:flex;flex-direction:column;gap:8px;margin-top:14px}
+.fr-games-list:empty{margin-top:0}
+.fr-game-item{background:var(--card,#fff);border:1px solid var(--border,#e8eef4);border-radius:var(--radius,12px);box-shadow:0 1px 2px rgba(18,45,75,.05),0 1px 3px rgba(18,45,75,.06);overflow:hidden}
+.fr-game-head{font:inherit;width:100%;display:flex;align-items:center;gap:10px;background:var(--card,#fff);border:0;padding:10px 12px;cursor:pointer;color:#122d4b;text-align:left}
+.fr-game-head .fr-gh-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;align-items:flex-start}
+.fr-game-head .fr-gh-opp{font-size:14px;font-weight:800}
+.fr-game-head .fr-gh-meta{font-size:12px;color:var(--text-muted,#6b7280)}
+.fr-game-head.active{background:#122d4b;color:#fff}
+.fr-game-head.active .fr-gh-meta{color:#cbd5e1}
+.fr-game-head .fr-chev{display:inline-block;font-size:10px;flex:0 0 auto;transition:transform .18s ease}
+.fr-game-head[aria-expanded="false"] .fr-chev{transform:rotate(-90deg)}
+.fr-game-body{padding:12px;border-top:1px solid #eef2f6}
+.fr-game-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.fr-game-actions .fr-ga-meta{color:var(--text-muted,#6b7280);font-size:13px}
+.fr-game-actions .fr-gb-actions{margin-left:auto;display:flex;gap:8px}
 .fr-complete-tag{display:inline-flex;align-items:center;border:1px solid currentColor;border-radius:8px;padding:2px 7px;font-size:11px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:#0284c7}
 .fr-complete-tag:empty{display:none}
-.fr-game-chip .fr-complete-tag{margin-top:2px}
-.fr-add-open{margin-top:12px}
 .fr-add-game-section{margin-top:14px;padding-top:14px;border-top:1px solid #eef2f6}
 .fr-add-game{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:end}
 .fr-add-actions{display:flex;gap:8px;justify-content:flex-end;align-items:center;grid-column:1/-1}
@@ -115,10 +122,6 @@ _CSS = """
 .fr-field{min-width:0}
 .fr-field label{display:block;font-size:12px;font-weight:700;color:var(--text-muted,#6b7280);margin:0 0 5px}
 .fr-field .fr-input{width:100%;min-height:44px}
-.fr-game-bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:#0f2747;color:#fff;border-radius:var(--radius,12px);padding:10px 14px;margin-bottom:12px}
-.fr-game-bar .fr-gb-opp{font-weight:800;font-size:16px}
-.fr-game-bar .fr-gb-meta{color:#cbd5e1;font-size:13px}
-.fr-game-bar .fr-gb-actions{margin-left:auto;display:flex;gap:8px}
 .fr-play-wrap{overflow-x:auto}
 .fr-play-table{min-width:1180px}
 .fr-play-table th,.fr-play-table td{padding:8px}
@@ -130,6 +133,7 @@ _CSS = """
 .fr-play-table tr.fr-locked td{background:#f4f6f8;color:var(--text-muted,#6b7280)}
 .fr-play-table tr.fr-locked td:first-child{background:#f4f6f8}
 .fr-play-table tr.fr-locked select,.fr-play-table tr.fr-locked input,.fr-play-table tr.fr-locked .fr-marks{opacity:.55}
+.fr-play-table tr.fr-frozen select{opacity:.55}
 .fr-play-table select{font:inherit;font-size:13px;color:inherit;min-height:38px;padding:6px 24px 6px 9px;border:1px solid #cbd5e1;border-radius:6px;background-color:var(--card,#fff);background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'><path d='M1 1l4 4 4-4' fill='none' stroke='%2364748b' stroke-width='1.8' stroke-linecap='round'/></svg>");background-repeat:no-repeat;background-position:right 8px center;appearance:none;-webkit-appearance:none;cursor:pointer;box-sizing:border-box}
 .fr-play-table select[data-field="down"]{width:72px}
 .fr-play-table select[data-field="distance"]{width:76px}
@@ -518,66 +522,98 @@ function renderCompare(){
   rows+='<tr class="fr-cmp-total"><td>Film grade</td><td>'+(cmp.my_film_grade==null?noEv:cmp.my_film_grade.toFixed(2))+'</td><td>'+(cmp.their_film_grade==null?noEv:cmp.their_film_grade.toFixed(2))+'</td><td>'+(cmp.film_delta==null?'':(cmp.film_delta>0?'+':'')+cmp.film_delta.toFixed(2))+'</td></tr>';
   box.innerHTML='<div class="fr-card-head"><h2>Compare</h2></div><div class="fr-play-wrap"><table class="fr-table fr-compare-table"><thead><tr><th>Trait</th><th>Mine</th><th>'+esc(cmp.other_grader)+'</th><th>Δ</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
 }
-function currentGame(){ if(!frCharting) return null; return frCharting.games.find(g=>g.id===frGameId) || frCharting.games[0] || null; }
+function currentGame(){ if(!frCharting || frGameId==null) return null; return frCharting.games.find(g=>g.id===frGameId) || null; }
 function renderCharting(){
   const c=frCharting; if(!c){ return; }
   $('#frPlayerTitle').textContent=c.player_name+' · charting as '+c.charted_position;
   $('#frPlayerMeta').textContent=(c.record_position||'')+' · '+(c.school||'')+' · '+(c.draft_class_year||'')+' · '+c.games_charted+' games · '+c.plays_charted+' plays';
   document.querySelectorAll('.fr-pos-btn').forEach(b=>b.classList.toggle('active', b.dataset.pos===c.charted_position));
   renderGrades();
-  const strip=$('#frGamesStrip'); strip.innerHTML='';
+  renderGamesList();
+}
+function renderGamesList(){
+  // One list, each game exactly once: a header row carrying
+  // everything the old chip and the old game bar each repeated
+  // (opponent, date, source, plays, my completion). The open game's
+  // grid expands directly beneath its own header; tapping the open
+  // header collapses it.
+  const c=frCharting; if(!c) return;
+  const list=$('#frGamesList'); list.innerHTML='';
+  const open=currentGame();
   c.games.forEach(g=>{
-    const b=document.createElement('button'); b.type='button';
-    b.className='fr-game-chip'+(currentGame() && g.id===currentGame().id?' active':'');
-    b.innerHTML='<span class="fr-chip-opp">'+esc(g.opponent||'Game')+'</span><span class="fr-chip-meta">'+esc(g.game_date||'')+(g.film_source?' · '+esc(g.film_source):'')+' · '+g.plays.length+' plays</span>'+(g.is_complete?'<span class="fr-complete-tag">Complete</span>':'');
-    b.onclick=()=>{ frGameId=g.id; renderCharting(); };
-    strip.appendChild(b);
+    const isOpen = !!open && g.id===open.id;
+    const item=document.createElement('div');
+    item.className='fr-game-item'+(isOpen?' open':'');
+    const head=document.createElement('button'); head.type='button';
+    head.className='fr-game-head'+(isOpen?' active':'');
+    head.setAttribute('aria-expanded', isOpen?'true':'false');
+    head.innerHTML='<span class="fr-gh-main"><span class="fr-gh-opp">'+esc(g.opponent||'Game')+'</span><span class="fr-gh-meta">'+esc(g.game_date||'')+(g.film_source?' · '+esc(g.film_source):'')+' · '+g.plays.length+(g.plays.length===1?' play':' plays')+'</span></span>'
+      +(g.is_complete?'<span class="fr-complete-tag">Complete</span>':'')
+      +'<span class="fr-chev">&#9660;</span>';
+    head.onclick=()=>{ frGameId = isOpen ? null : g.id; renderCharting(); };
+    item.appendChild(head);
+    if(isOpen){
+      const body=document.createElement('div');
+      body.className='fr-game-body';
+      item.appendChild(body);
+    }
+    list.appendChild(item);
   });
-  renderGameGrid();
+  const bar=$('#frCompleteBar');
+  if(open){
+    bar.style.display='flex';
+    $('#frCompleteTag').textContent = open.is_complete ? 'Complete' : '';
+    $('#frCompleteBtn').textContent = open.is_complete ? 'Reopen' : 'Mark game complete';
+  } else {
+    bar.style.display='none';
+  }
+  const bodyEl=list.querySelector('.fr-game-body');
+  if(bodyEl && open) renderGameBody(bodyEl, open);
 }
 function selHtml(field, options, cur, locked, extra){
   let h='<select data-field="'+field+'"'+(locked?' disabled':'')+(extra||'')+'>';
   options.forEach(o=>{ h+='<option value="'+esc(o.v)+'"'+(String(cur==null?'':cur)===String(o.v)?' selected':'')+'>'+esc(o.t)+'</option>'; });
   return h+'</select>';
 }
-function renderGameGrid(){
-  const wrap=$('#frGameGrid'); const g=currentGame();
-  const bar=$('#frCompleteBar');
-  if(!g){ wrap.innerHTML=''; bar.style.display='none'; return; }
-  bar.style.display='flex';
-  $('#frCompleteTag').textContent = g.is_complete ? 'Complete' : '';
-  $('#frCompleteBtn').textContent = g.is_complete ? 'Reopen' : 'Mark game complete';
-  const locked=g.is_complete;
+function renderGameBody(wrap, g){
+  // Two locks on shared structure: MY completion locks my marks
+  // (and, like any completion, the structure); the OTHER scout's
+  // completion freezes only the structure — my rating stays open.
+  const myLock=!!g.is_complete;
+  const structLock=myLock || !!g.structure_frozen;
   const traits=FR_TRAITS[frCharting.charted_position]||[];
   const downOpts=[{v:'',t:''},{v:'1',t:'1st'},{v:'2',t:'2nd'},{v:'3',t:'3rd'},{v:'4',t:'4th'}];
   const distOpts=FR_DISTANCES.map(d=>({v:d,t:d}));
   const sitOpts=[{v:'',t:''}].concat(FR_SITUATIONS.map(s=>({v:s,t:s})));
   const resOpts=[{v:'',t:''}].concat((FR_RESULTS[frCharting.charted_position]||[]).map(s=>({v:s,t:s})));
-  let h='<div class="fr-game-bar"><span class="fr-gb-opp">'+esc(g.opponent||'Game')+'</span><span class="fr-gb-meta">'+esc(g.game_date||'')+(g.film_source?' · '+esc(g.film_source):'')+'</span>'
-    +(g.last_edited?'<span class="fr-gb-meta">Last edited '+esc(String(g.last_edited).slice(0,10))+'</span>':'')
-    +'<span class="fr-gb-actions"><button type="button" class="fr-btn on-dark small" id="frDelGame"'+(locked?' disabled':'')+'>Delete game</button></span></div>'
+  let h='<div class="fr-game-actions">'
+    +(g.last_edited?'<span class="fr-ga-meta">Last edited '+esc(String(g.last_edited).slice(0,10))+'</span>':'')
+    +'<span class="fr-gb-actions"><button type="button" class="fr-btn secondary small" id="frDelGame"'+(structLock?' disabled':'')+'>Delete game</button></span></div>'
     +'<div class="fr-play-wrap"><table class="fr-table fr-play-table"><thead><tr><th>#</th><th>Down</th><th>Distance</th><th>Situation</th><th>Result</th><th>'
     + traits.map(t=>'<button type="button" class="fr-th-btn" data-trait="'+esc(t)+'">'+esc(t)+'<span class="fr-th-info">i</span></button>').join('</th><th>')
     +'</th><th>Notes</th><th></th></tr></thead><tbody>';
   g.plays.forEach(p=>{
-    h+='<tr data-play-id="'+p.id+'"'+(locked?' class="fr-locked"':'')+'><td>'+p.play_number+'</td>'
-      +'<td>'+selHtml('down', downOpts, p.down, locked)+'</td>'
-      +'<td>'+selHtml('distance', distOpts, p.distance||'', locked)+'</td>'
-      +'<td>'+selHtml('situation', sitOpts, p.situation||'', locked)+'</td>'
-      +'<td>'+selHtml('play_result', resOpts, p.play_result||'', locked)+'</td><td>'
+    h+='<tr data-play-id="'+p.id+'"'+(myLock?' class="fr-locked"':(structLock?' class="fr-frozen"':''))+'><td>'+p.play_number+'</td>'
+      +'<td>'+selHtml('down', downOpts, p.down, structLock)+'</td>'
+      +'<td>'+selHtml('distance', distOpts, p.distance||'', structLock)+'</td>'
+      +'<td>'+selHtml('situation', sitOpts, p.situation||'', structLock)+'</td>'
+      +'<td>'+selHtml('play_result', resOpts, p.play_result||'', structLock)+'</td><td>'
       + traits.map(t=>{
           const cur=p.marks ? p.marks[t] : null;
-          const btns=[-2,-1,0,1,2].map(v=>'<button type="button" class="fr-mark'+(cur===v?' active':'')+'" data-v="'+v+'"'+(locked?' disabled':'')+'>'+(v>0?'+'+v:v)+'</button>').join('');
+          const btns=[-2,-1,0,1,2].map(v=>'<button type="button" class="fr-mark'+(cur===v?' active':'')+'" data-v="'+v+'"'+(myLock?' disabled':'')+'>'+(v>0?'+'+v:v)+'</button>').join('');
           return '<div class="fr-marks" tabindex="0" data-play="'+p.id+'" data-trait="'+esc(t)+'" title="'+esc(t)+'">'+btns+'</div>';
         }).join('</td><td>')
-      +'</td><td><input data-field="notes" value="'+esc(p.notes||'')+'"'+(locked?' disabled':'')+'></td>'
-      +'<td>'+(locked?'':'<button type="button" class="fr-del">Delete</button>')+'</td></tr>';
+      +'</td><td><input data-field="notes" value="'+esc(p.notes||'')+'"'+(myLock?' disabled':'')+'></td>'
+      +'<td>'+(structLock?'':'<button type="button" class="fr-del">Delete</button>')+'</td></tr>';
   });
   h+='</tbody></table></div>'
     // Add row lives under the last play row, at the bottom of the
     // grid: charting is append-at-the-bottom, so the control is
     // always where the next row goes, never back up in the game bar.
-    +'<div class="fr-add-row-bar"><button type="button" class="fr-btn secondary small" id="frAddRow"'+(locked?' disabled':'')+'>Add row</button></div>'
+    // Adding a row is allowed even on a completed game — the row is
+    // shared structure with no marks yet; each scout's own lock
+    // still governs their rating of it.
+    +'<div class="fr-add-row-bar"><button type="button" class="fr-btn secondary small" id="frAddRow">Add row</button></div>'
     +'<p class="fr-note">Result: recorded for context only, never scored.</p>';
   wrap.innerHTML=h;
   frBindTraitHeaders(wrap);
@@ -656,6 +692,14 @@ function queueSavePlay(playId,tr,immediate){
       if(frCharting.charting_id){
         const detail=await api('/api/film-room/chartings/'+frCharting.charting_id);
         frCharting.grades=detail.charting.grades; frCharting.plays_charted=detail.charting.plays_charted; frCharting.games_charted=detail.charting.games_charted; frCharting.compare=detail.charting.compare; frCharting.other_status=detail.charting.other_status;
+      } else {
+        // First mark from a preview: the save ensured my charting
+        // server-side — pick up its id and my grades without a
+        // full re-render of the grid I'm editing.
+        const prev=await api('/api/film-room/charting?player_ref='+encodeURIComponent(frCharting.player_ref)+'&charted_position='+encodeURIComponent(frCharting.charted_position));
+        if(prev.charting){
+          frCharting.charting_id=prev.charting.charting_id; frCharting.grades=prev.charting.grades; frCharting.plays_charted=prev.charting.plays_charted; frCharting.games_charted=prev.charting.games_charted; frCharting.compare=prev.charting.compare; frCharting.other_status=prev.charting.other_status;
+        }
       }
       renderGrades(); renderHubMeta(); saved('Saved'); loadIndex(); loadPilot().catch(()=>{});
     }catch(e){ saved('Save failed'); }
@@ -981,8 +1025,7 @@ def build_film_room_body(is_owner: bool = False) -> str:
         '<section class="fr-card fr-games-card">'
         '<div class="fr-card-head"><h2>Games</h2></div>'
         '<div class="fr-card-pad">'
-        '<div id="frGamesStrip" class="fr-games"></div>'
-        '<button type="button" class="fr-btn fr-add-open" '
+        '<button type="button" class="fr-btn" '
         'id="frShowAddGame" onclick="frToggleAddGame(true)">Add game</button>'
         '<div class="fr-add-game-section" id="frAddGameSection" hidden>'
         '<div class="fr-add-game">'
@@ -1000,8 +1043,8 @@ def build_film_room_body(is_owner: bool = False) -> str:
         '</div>'
         '</div>'
         '</div>'
+        '<div id="frGamesList" class="fr-games-list"></div>'
         '</div>'
-        '<div id="frGameGrid" style="padding:0 20px 16px"></div>'
         '<div class="fr-complete-bar" id="frCompleteBar" style="display:none">'
         '<span class="fr-complete-tag" id="frCompleteTag"></span>'
         '<button type="button" class="fr-btn" id="frCompleteBtn" '

@@ -13,10 +13,13 @@ never carries the admin mark, and the Analytics avenue does not exist
 for it. Second-password management is the owner's alone: its API
 denies grader sessions fail-closed.
 
-Every API is scoped to the signed-in grader: their own chartings,
-games and plays only. The other grader appears solely as a bare status
-word, and the Compare payload is served only when both graders have
-completed the player (film_room.get_charting enforces that).
+Games and play rows are SHARED structure (migration 080): both
+graders see and build the same games/plays for a player, while marks
+and notes stay scoped to the signed-in grader — their payload never
+carries the other grader's rating layer. The other grader appears
+solely as a bare status word, and the Compare payload is served only
+when both graders have completed the player (film_room.get_charting
+enforces that).
 """
 from __future__ import annotations
 
@@ -214,7 +217,7 @@ def api_film_passwords_reveal():
 # ── API (all scoped to the signed-in grader) ─────────────────────────────────
 
 def _locked_or_404(exc: Exception):
-    if isinstance(exc, fr.GameLockedError):
+    if isinstance(exc, (fr.GameLockedError, fr.OtherMarksError)):
         return jsonify({"error": str(exc)}), 409
     return jsonify({"error": "Not found"}), 404
 
@@ -347,7 +350,8 @@ def api_film_update_game(game_id):
     data = request.get_json(silent=True) or {}
     try:
         ok = fr.update_game(game_id, sa.current_user(), data)
-    except (fr.NotOwnerError, fr.GameLockedError) as e:
+    except (fr.NotOwnerError, fr.GameLockedError,
+            fr.OtherMarksError) as e:
         return _locked_or_404(e)
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
@@ -362,6 +366,8 @@ def api_film_update_game(game_id):
 def api_film_complete_game(game_id):
     try:
         state = fr.set_game_complete(game_id, sa.current_user(), True)
+    except fr.PilotGateError as e:
+        return jsonify({"error": str(e)}), 403
     except fr.NotOwnerError:
         return jsonify({"error": "Game not found"}), 404
     return jsonify({"game": state})
@@ -383,7 +389,8 @@ def api_film_reopen_game(game_id):
 def api_film_delete_game(game_id):
     try:
         ok = fr.delete_game(game_id, sa.current_user())
-    except (fr.NotOwnerError, fr.GameLockedError) as e:
+    except (fr.NotOwnerError, fr.GameLockedError,
+            fr.OtherMarksError) as e:
         return _locked_or_404(e)
     if not ok:
         return jsonify({"error": "Game not found"}), 404
@@ -407,6 +414,8 @@ def api_film_update_play(play_id):
     data = request.get_json(silent=True) or {}
     try:
         play = fr.update_play(play_id, sa.current_user(), data)
+    except fr.PilotGateError as e:
+        return jsonify({"error": str(e)}), 403
     except fr.GameLockedError as e:
         return jsonify({"error": str(e)}), 409
     except (ValueError, TypeError) as e:
@@ -421,7 +430,7 @@ def api_film_update_play(play_id):
 def api_film_delete_play(play_id):
     try:
         ok = fr.delete_play(play_id, sa.current_user())
-    except fr.GameLockedError as e:
+    except (fr.GameLockedError, fr.OtherMarksError) as e:
         return jsonify({"error": str(e)}), 409
     if not ok:
         return jsonify({"error": "Play not found"}), 404

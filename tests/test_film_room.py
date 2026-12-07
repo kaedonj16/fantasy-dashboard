@@ -296,96 +296,99 @@ class _Cursor:
                     "school": p["school"],
                     "draft_class_year": p["draft_class_year"],
                     "sleeper_id": p["sleeper_id"]}]
-        elif s.startswith("SELECT id, opponent, game_date"):
-            cid = params[0]
-            self._rows = [dict(g) for g in st["games"].values()
-                          if g["charting_id"] == cid]
+        elif s.startswith("SELECT id, film_player_id, charted_position, "
+                          "opponent"):
+            pids = set(params[0])
+            rows = [dict(g) for g in st["games"].values()
+                    if g["film_player_id"] in pids]
+            rows.sort(key=lambda g: (g["game_date"] is None,
+                                     g["game_date"] or datetime.date.min,
+                                     g["id"]))
+            self._rows = rows
         elif s.startswith("SELECT id, game_id, play_number") \
                 and "ANY" in s:
             gids = set(params[0])
             self._rows = [dict(p) for p in sorted(
                 (p for p in st["plays"].values() if p["game_id"] in gids),
                 key=lambda p: p["play_number"])]
-        elif s.startswith("SELECT id, play_number, down, distance"):
-            gid = params[0]
-            self._rows = [dict(p) for p in sorted(
-                (p for p in st["plays"].values() if p["game_id"] == gid),
-                key=lambda p: p["play_number"])]
-        elif s.startswith("SELECT g.charting_id AS charting_id, pl.marks"):
-            cids = set(params[0])
-            gid_to_cid = {g["id"]: g["charting_id"]
-                          for g in st["games"].values()}
+        elif s.startswith("SELECT pm.play_id"):
+            gids = set(params[0])
             self._rows = [
-                {"charting_id": gid_to_cid[p["game_id"]],
-                 "marks": dict(p["marks"])}
-                for p in st["plays"].values()
-                if gid_to_cid.get(p["game_id"]) in cids]
-        elif s.startswith("SELECT charting_id, COUNT(*) AS n"):
-            out = []
-            for cid in params[0]:
-                games = [g for g in st["games"].values()
-                         if g["charting_id"] == cid]
-                if games:
-                    out.append({"charting_id": cid, "n": len(games),
-                                "done": sum(1 for g in games
-                                            if g["is_complete"])})
-            self._rows = out
-        elif s.startswith("SELECT pl.marks FROM film_plays pl"):
-            cid = params[0]
-            gids = [g["id"] for g in st["games"].values()
-                    if g["charting_id"] == cid]
-            self._rows = [{"marks": dict(p["marks"])}
-                          for p in st["plays"].values()
-                          if p["game_id"] in gids]
-        elif "SUM(CASE WHEN is_complete" in s:
-            cid = params[0]
-            games = [g for g in st["games"].values()
-                     if g["charting_id"] == cid]
-            self._rows = [{"n": len(games),
-                           "done": sum(1 for g in games if g["is_complete"])}]
-        elif s.startswith("SELECT COUNT(*) AS n FROM film_games"):
-            cid = params[0]
-            self._rows = [{"n": sum(1 for g in st["games"].values()
-                                    if g["charting_id"] == cid)}]
-        elif s.startswith("SELECT g.id, g.charting_id"):
+                {"play_id": pid, "grader": grader,
+                 "marks": dict(rec["marks"]), "notes": rec["notes"],
+                 "game_id": st["plays"][pid]["game_id"]}
+                for (pid, grader), rec in st["play_marks"].items()
+                if st["plays"][pid]["game_id"] in gids]
+        elif s.startswith("SELECT game_id, grader FROM "
+                          "film_game_completions"):
+            gids = set(params[0])
+            self._rows = [{"game_id": gid, "grader": grader}
+                          for (gid, grader) in st["completions"]
+                          if gid in gids]
+        elif s.startswith("SELECT g.id, g.film_player_id"):
             game = st["games"].get(params[0])
             if game:
-                ch = self._charting_by_id(game["charting_id"])
+                p = self._player_by_id(game["film_player_id"])
                 self._rows = [{"id": game["id"],
-                               "charting_id": game["charting_id"],
-                               "is_complete": game["is_complete"],
-                               "grader": ch["grader"],
-                               "charted_position": ch["charted_position"]}]
+                               "film_player_id": game["film_player_id"],
+                               "charted_position": game["charted_position"],
+                               "added_by": game["added_by"],
+                               "opponent": game["opponent"],
+                               "player_ref": p["player_ref"]}]
         elif s.startswith("SELECT pl.id, pl.game_id"):
             play = st["plays"].get(params[0])
             if play:
                 game = st["games"][play["game_id"]]
-                ch = self._charting_by_id(game["charting_id"])
-                self._rows = [{"id": play["id"], "game_id": play["game_id"],
-                               "is_complete": game["is_complete"],
-                               "grader": ch["grader"],
-                               "charted_position": ch["charted_position"]}]
+                row = dict(play)
+                row["film_player_id"] = game["film_player_id"]
+                row["charted_position"] = game["charted_position"]
+                self._rows = [row]
+        elif s.startswith("SELECT marks, notes FROM film_play_marks"):
+            rec = st["play_marks"].get((params[0], params[1]))
+            self._rows = [dict(rec)] if rec else []
+        elif s.startswith("SELECT play_id, grader, marks, notes FROM "
+                          "film_play_marks"):
+            pids, other = set(params[0]), params[1]
+            self._rows = [
+                {"play_id": pid, "grader": grader,
+                 "marks": dict(rec["marks"]), "notes": rec["notes"]}
+                for (pid, grader), rec in st["play_marks"].items()
+                if pid in pids and grader != other]
+        elif s.startswith("SELECT player_ref FROM film_players"):
+            p = self._player_by_id(params[0])
+            self._rows = [{"player_ref": p["player_ref"]}] if p else []
+        elif s.startswith("SELECT id FROM film_plays WHERE game_id"):
+            self._rows = [{"id": p["id"]} for p in st["plays"].values()
+                          if p["game_id"] == params[0]]
         elif s.startswith("INSERT INTO film_games"):
             gid = st["next_id"]()
             st["games"][gid] = {
-                "id": gid, "charting_id": params[0], "opponent": params[1],
-                "game_date": _as_date(params[2]), "film_source": params[3],
-                "is_complete": False, "updated_at": now}
+                "id": gid, "film_player_id": params[0],
+                "charted_position": params[1], "added_by": params[2],
+                "opponent": params[3], "game_date": _as_date(params[4]),
+                "film_source": params[5], "updated_at": now}
             self._rows = [{"id": gid}]
             self.rowcount = 1
-        elif "SET is_complete" in s:
-            game = st["games"].get(params[1])
-            if game:
-                game["is_complete"] = params[0]
-                game["updated_at"] = now
-                self._rows = [{"updated_at": now}]
-                self.rowcount = 1
+        elif s.startswith("INSERT INTO film_game_completions"):
+            st["completions"].add((params[0], params[1]))
+            self.rowcount = 1
+        elif s.startswith("DELETE FROM film_game_completions"):
+            st["completions"].discard((params[0], params[1]))
+            self.rowcount = 1
+        elif s.startswith("INSERT INTO film_play_marks"):
+            marks = json.loads(params[2]) if isinstance(params[2], str) \
+                else params[2]
+            st["play_marks"][(params[0], params[1])] = {
+                "marks": marks, "notes": params[3]}
+            self.rowcount = 1
         elif s.startswith("UPDATE film_chartings SET updated_at"):
             self.rowcount = 1
         elif s.startswith("UPDATE film_games SET updated_at"):
             game = st["games"].get(params[0])
             if game:
                 game["updated_at"] = now
+                if "RETURNING" in s:
+                    self._rows = [{"updated_at": now}]
                 self.rowcount = 1
         elif s.startswith("UPDATE film_games"):
             game = st["games"].get(params[-1])
@@ -406,6 +409,11 @@ class _Cursor:
                 for pid in [p["id"] for p in st["plays"].values()
                             if p["game_id"] == gid]:
                     st["plays"].pop(pid, None)
+                    for key in [k for k in st["play_marks"]
+                                if k[0] == pid]:
+                        st["play_marks"].pop(key, None)
+                st["completions"] = {
+                    c for c in st["completions"] if c[0] != gid}
                 self.rowcount = 1
         elif "COALESCE(MAX(play_number)" in s:
             nums = [p["play_number"] for p in st["plays"].values()
@@ -416,7 +424,7 @@ class _Cursor:
             st["plays"][pid] = {
                 "id": pid, "game_id": params[0], "play_number": params[1],
                 "down": None, "distance": "", "situation": "Standard",
-                "play_result": "", "marks": {}, "notes": ""}
+                "play_result": "", "added_by": params[2]}
             self._rows = [{"id": pid}]
             self.rowcount = 1
         elif s.startswith("UPDATE film_plays"):
@@ -436,7 +444,13 @@ class _Cursor:
             play = st["plays"].get(params[0])
             self._rows = [dict(play)] if play else []
         elif s.startswith("DELETE FROM film_plays"):
-            self.rowcount = 1 if st["plays"].pop(params[0], None) else 0
+            if st["plays"].pop(params[0], None):
+                for key in [k for k in st["play_marks"]
+                            if k[0] == params[0]]:
+                    st["play_marks"].pop(key, None)
+                self.rowcount = 1
+            else:
+                self.rowcount = 0
         else:  # pragma: no cover
             raise AssertionError(f"fake DB: unhandled SQL: {s}")
 
@@ -471,6 +485,7 @@ def store(monkeypatch):
                      "position": "WR", "school": "Old U",
                      "draft_class_year": 2020, "sleeper_id": None}],
         "players": {}, "chartings": {}, "games": {}, "plays": {},
+        "play_marks": {}, "completions": set(),
         "cfbd": [], "source_data": {},
         "next_id": next_id,
     }
@@ -741,20 +756,26 @@ def test_complete_locks_server_side_and_never_changes_grades(app, store):
     assert resp.status_code == 200
     assert resp.get_json()["game"]["is_complete"] is True
 
-    # Locked: no play edits, no new plays, no metadata edits, no deletes.
+    # My completion locks MY rating and freezes the structure: no
+    # marks/notes edits, no structure edits, no metadata edits, no
+    # deletes. Adding a row is still allowed — a fresh shared row
+    # carries no marks, and my lock governs only my rating of it.
     assert client.patch(f"/api/film-room/plays/{play_id}",
                         json={"notes": "x"}).status_code == 409
-    assert client.post(f"/api/film-room/games/{gid}/plays",
-                       json={}).status_code == 409
+    assert client.patch(f"/api/film-room/plays/{play_id}",
+                        json={"down": 3}).status_code == 409
     assert client.patch(f"/api/film-room/games/{gid}",
                         json={"opponent": "Other"}).status_code == 409
     assert client.delete(
         f"/api/film-room/plays/{play_id}").status_code == 409
+    added = client.post(f"/api/film-room/games/{gid}/plays", json={})
+    assert added.status_code == 201
 
     after = client.get(
         f"/api/film-room/chartings/{cid}").get_json()["charting"]
     assert after["grades"] == before["grades"]  # completion changes nothing
     assert after["games"][0]["is_complete"] is True
+    assert after["games"][0]["structure_frozen"] is True
     assert after["games"][0]["last_edited"]
 
     # Reopen restores editing.
@@ -771,31 +792,43 @@ def test_graders_are_private_and_compare_unlocks(app, store):
     cid_k, games_k = _chart(kaedon, [25], mark=1)   # film grade 7.5
     grader2 = _login(app, "pw-two")
 
-    # Grader 2 cannot see or touch Kaedon's charting at all.
+    # Grader 2 cannot open Kaedon's charting record, and the shared
+    # structure alone does not put the player on their Scouted list.
     assert grader2.get(f"/api/film-room/chartings/{cid_k}").status_code == 404
     assert grader2.get("/api/film-room/players").get_json()["players"] == []
     gid_k = games_k[0]
-    assert grader2.post(f"/api/film-room/games/{gid_k}/plays",
-                        json={}).status_code == 404
 
-    # Kaedon sees grader 2 only as a status word; Compare stays locked.
+    # The structure IS shared, though: grader 2 can add a play row
+    # to Kaedon's game, and it shows up in Kaedon's grid (blank row,
+    # no marks for anyone).
+    added = grader2.post(f"/api/film-room/games/{gid_k}/plays", json={})
+    assert added.status_code == 201
     detail = kaedon.get(
         f"/api/film-room/chartings/{cid_k}").get_json()["charting"]
+    assert len(detail["games"][0]["plays"]) == 26
+    assert detail["grades"]["film_grade"] == 7.5  # blank row changes nothing
+
+    # Kaedon sees grader 2 only as a status word; Compare stays locked.
     assert detail["other_grader"] == "grader"
     assert detail["other_status"] == "Not started"
     assert detail["compare"] is None
 
-    # Grader 2 charts the same player independently (different marks).
-    cid_g, games_g = _chart(grader2, [25], mark=2)  # film grade 10.0
+    # Grader 2 charts the same player with their own game (shared
+    # structure grows) and their own marks (film grade 10.0).
+    cid_g, games_g = _chart(grader2, [25], mark=2)
     assert cid_g != cid_k
     detail_g = grader2.get(
         f"/api/film-room/chartings/{cid_g}").get_json()["charting"]
     assert detail_g["grades"]["film_grade"] == 10.0
     assert detail_g["compare"] is None  # neither side complete yet
+    # Their view of Kaedon's game carries NONE of his marks.
+    g1 = next(g for g in detail_g["games"] if g["id"] == gid_k)
+    assert all(p["marks"] == {} and p["notes"] == "" for p in g1["plays"])
 
-    # Both complete every game -> Compare unlocks on both sides.
-    kaedon.post(f"/api/film-room/games/{gid_k}/complete", json={})
-    grader2.post(f"/api/film-room/games/{games_g[0]}/complete", json={})
+    # Both scouts complete EVERY shared game -> Compare unlocks.
+    for gid in (gid_k, games_g[0]):
+        kaedon.post(f"/api/film-room/games/{gid}/complete", json={})
+        grader2.post(f"/api/film-room/games/{gid}/complete", json={})
     detail = kaedon.get(
         f"/api/film-room/chartings/{cid_k}").get_json()["charting"]
     assert detail["other_status"] == "Complete"
@@ -811,6 +844,204 @@ def test_graders_are_private_and_compare_unlocks(app, store):
     # Grader 2's CSV carries only their own grades.
     csv_g = grader2.get("/api/film-room/export.csv").get_data(as_text=True)
     assert "10.0" in csv_g and "7.5" not in csv_g
+
+
+# ── Shared structure, per-scout ratings (migration 080) ─────────────────────
+
+def test_second_scout_sees_shared_structure_with_empty_marks(app, store):
+    kaedon = _login(app, "admin-pw")
+    cid, game_ids = _chart(kaedon, [3], mark=1)
+    gid = game_ids[0]
+    trait = fr.TRAITS["QB"][0]
+
+    grader2 = _login(app, "pw-two")
+    # The preview (no charting of their own) shows Kaedon's game and
+    # plays — the shared structure — with an EMPTY rating layer.
+    preview = grader2.get(
+        "/api/film-room/charting?player_ref=p1").get_json()["charting"]
+    assert preview["charting_id"] is None
+    assert preview["games_charted"] == 1
+    game = preview["games"][0]
+    assert game["id"] == gid and game["opponent"] == "Rival U"
+    assert game["is_complete"] is False
+    assert len(game["plays"]) == 3
+    for p in game["plays"]:
+        assert p["down"] == 2 and p["play_result"] == "Complete"
+        assert p["marks"] == {} and p["notes"] == ""
+    assert preview["grades"]["film_grade"] is None
+    assert preview["other_status"] == "In progress"  # Kaedon, as a word
+    # Structure alone is not THEIR work: still off their Scouted list.
+    assert grader2.get("/api/film-room/players").get_json()["players"] == []
+
+    # Grader 2 rates a play; Kaedon's layer is untouched by it.
+    play_id = game["plays"][0]["id"]
+    resp = grader2.patch(f"/api/film-room/plays/{play_id}",
+                         json={"marks": {trait: -2}, "notes": "late"})
+    assert resp.status_code == 200
+    assert resp.get_json()["play"]["marks"] == {trait: -2}
+    mine = kaedon.get(
+        f"/api/film-room/chartings/{cid}").get_json()["charting"]
+    p0 = mine["games"][0]["plays"][0]
+    assert p0["marks"] == {trait: 1} and p0["notes"] == "quick read"
+    # And grader 2's own grades now count only their marks.
+    players = grader2.get("/api/film-room/players").get_json()["players"]
+    assert len(players) == 1 and players[0]["plays_charted"] == 1
+    assert players[0]["my_status"] == "In progress"
+
+
+def test_complete_locks_only_the_completing_scouts_marks(app, store):
+    kaedon = _login(app, "admin-pw")
+    cid, game_ids = _chart(kaedon, [2], mark=1)
+    gid = game_ids[0]
+    detail = kaedon.get(
+        f"/api/film-room/chartings/{cid}").get_json()["charting"]
+    play_id = detail["games"][0]["plays"][0]["id"]
+    trait = fr.TRAITS["QB"][0]
+
+    kaedon.post(f"/api/film-room/games/{gid}/complete", json={})
+    grader2 = _login(app, "pw-two")
+    # The other scout rates on: Kaedon's completion is not their lock.
+    resp = grader2.patch(f"/api/film-room/plays/{play_id}",
+                         json={"marks": {trait: 2}})
+    assert resp.status_code == 200
+    # But the structure is frozen for BOTH while a completion stands.
+    resp = grader2.patch(f"/api/film-room/plays/{play_id}",
+                         json={"down": 4})
+    assert resp.status_code == 409
+    resp = kaedon.patch(f"/api/film-room/plays/{play_id}",
+                        json={"down": 4})
+    assert resp.status_code == 409
+    # Grader 2's payload still shows the game open FOR THEM.
+    preview = grader2.get(
+        "/api/film-room/charting?player_ref=p1").get_json()["charting"]
+    assert preview["games"][0]["is_complete"] is False
+    assert preview["games"][0]["structure_frozen"] is True
+    # Kaedon's reopen unfreezes the structure for both.
+    kaedon.post(f"/api/film-room/games/{gid}/reopen", json={})
+    resp = grader2.patch(f"/api/film-room/plays/{play_id}",
+                         json={"down": 4})
+    assert resp.status_code == 200
+    assert resp.get_json()["play"]["down"] == 4
+
+
+def test_delete_blocked_when_other_scout_has_marks(app, store):
+    kaedon = _login(app, "admin-pw")
+    cid, game_ids = _chart(kaedon, [2], mark=1)
+    gid = game_ids[0]
+    detail = kaedon.get(
+        f"/api/film-room/chartings/{cid}").get_json()["charting"]
+    play_a, play_b = (detail["games"][0]["plays"][0]["id"],
+                      detail["games"][0]["plays"][1]["id"])
+    trait = fr.TRAITS["QB"][0]
+    grader2 = _login(app, "pw-two")
+    grader2.patch(f"/api/film-room/plays/{play_a}",
+                  json={"marks": {trait: 0}})
+
+    # Kaedon cannot delete the play (or the game) carrying grader
+    # 2's marks; his own marks never block his own delete.
+    assert kaedon.delete(
+        f"/api/film-room/plays/{play_a}").status_code == 409
+    assert kaedon.delete(f"/api/film-room/games/{gid}").status_code == 409
+    assert kaedon.delete(
+        f"/api/film-room/plays/{play_b}").status_code == 200
+    # Play A also carries KAEDON's marks from _chart, so grader 2 is
+    # blocked too — the rule is symmetric. Once Kaedon clears his
+    # layer, grader 2 (whose marks are the only ones left) can
+    # delete it, and then the game deletes cleanly.
+    assert grader2.delete(
+        f"/api/film-room/plays/{play_a}").status_code == 409
+    resp = kaedon.patch(f"/api/film-room/plays/{play_a}",
+                        json={"marks": {}, "notes": ""})
+    assert resp.status_code == 200
+    assert grader2.delete(
+        f"/api/film-room/plays/{play_a}").status_code == 200
+    assert kaedon.delete(f"/api/film-room/games/{gid}").status_code == 200
+
+
+def test_grades_use_only_own_marks_over_shared_plays(app, store):
+    kaedon = _login(app, "admin-pw")
+    cid, game_ids = _chart(kaedon, [25], mark=1)   # 25 plays at +1
+    gid = game_ids[0]
+    detail = kaedon.get(
+        f"/api/film-room/chartings/{cid}").get_json()["charting"]
+    trait = fr.TRAITS["QB"][0]
+    grader2 = _login(app, "pw-two")
+    # Grader 2 rates the SAME 25 shared plays at +2.
+    for p in detail["games"][0]["plays"]:
+        resp = grader2.patch(f"/api/film-room/plays/{p['id']}",
+                             json={"marks": {trait: 2}})
+        assert resp.status_code == 200
+    preview = grader2.get(
+        "/api/film-room/charting?player_ref=p1").get_json()["charting"]
+    assert preview["grades"]["film_grade"] == 10.0
+    assert preview["plays_charted"] == 25  # the shared rows
+    mine = kaedon.get(
+        f"/api/film-room/chartings/{cid}").get_json()["charting"]
+    assert mine["grades"]["film_grade"] == 7.5  # unchanged by their marks
+    rows = {r["name"]: r for r in
+            grader2.get("/api/film-room/players").get_json()["players"]}
+    assert rows["Test Quarterback"]["film_grade"] == 10.0
+    assert rows["Test Quarterback"]["plays_charted"] == 25
+
+
+def test_migration_carry_shape_serves_both_scouts(app, store):
+    # The store seeded here in exactly the shape migration 080's
+    # carry produces from a pre-existing per-author charting: the
+    # game/play became shared structure (added_by = original
+    # author), the completion became the author's completion row,
+    # and the play's marks/notes became the author's marks row.
+    pid = store["next_id"]()
+    store["players"]["p1"] = {
+        "id": pid, "player_ref": "p1", "prospect_player_id": "p1",
+        "archive_id": None, "sleeper_id": None,
+        "player_name": "Test Quarterback", "record_position": "QB",
+        "school": "State U", "draft_class_year": 2027}
+    cid = store["next_id"]()
+    store["chartings"][(pid, "QB", "kaedon")] = {
+        "id": cid, "film_player_id": pid, "charted_position": "QB",
+        "grader": "kaedon"}
+    gid = store["next_id"]()
+    now = datetime.datetime.now(datetime.timezone.utc)
+    store["games"][gid] = {
+        "id": gid, "film_player_id": pid, "charted_position": "QB",
+        "added_by": "kaedon", "opponent": "Rival U",
+        "game_date": datetime.date(2026, 9, 5),
+        "film_source": "Broadcast", "updated_at": now}
+    play_id = store["next_id"]()
+    store["plays"][play_id] = {
+        "id": play_id, "game_id": gid, "play_number": 1, "down": 2,
+        "distance": "7", "situation": "Standard",
+        "play_result": "Complete", "added_by": "kaedon"}
+    trait = fr.TRAITS["QB"][0]
+    store["play_marks"][(play_id, "kaedon")] = {
+        "marks": {trait: 1}, "notes": "quick read"}
+    store["completions"].add((gid, "kaedon"))
+
+    kaedon = _login(app, "admin-pw")
+    detail = kaedon.get(
+        f"/api/film-room/chartings/{cid}").get_json()["charting"]
+    game = detail["games"][0]
+    assert game["is_complete"] is True and game["structure_frozen"] is True
+    assert game["plays"][0]["marks"] == {trait: 1}
+    assert game["plays"][0]["notes"] == "quick read"
+    row = kaedon.get("/api/film-room/players").get_json()["players"][0]
+    assert row["my_status"] == "Complete" and row["games_charted"] == 1
+
+    grader2 = _login(app, "pw-two")
+    preview = grader2.get(
+        "/api/film-room/charting?player_ref=p1").get_json()["charting"]
+    game2 = preview["games"][0]
+    assert game2["plays"][0]["down"] == 2  # structure carried over
+    assert game2["plays"][0]["marks"] == {}
+    assert game2["plays"][0]["notes"] == ""
+    assert game2["is_complete"] is False  # the completion was Kaedon's
+    assert preview["other_status"] == "Complete"
+
+
+def test_game_chip_play_count_pluralizes(app):
+    client = _login(app, "admin-pw")
+    body = client.get("/admin/scouting").get_data(as_text=True)
+    assert "g.plays.length===1?' play':' plays'" in body
 
 
 def test_create_response_carries_other_status(app, store):
@@ -980,15 +1211,18 @@ def test_page_renders_and_rubric_sheet(app):
     assert resp.status_code == 200
     body = resp.get_data(as_text=True)
     assert "Prospect Scouting" in body
-    assert "frIndexBody" in body and "frGameGrid" in body
-    # Games card organization: chips + one Add game button; the form
-    # lives in a hidden section below the button, not wedged between
-    # the chips and the selected game.
+    assert "frIndexBody" in body and "frGamesList" in body
+    # Games card organization: one Add game button at the top with
+    # the form in a hidden section below it; then a single list
+    # where each game appears once, as a header row — no chip strip
+    # above and no second game bar repeating the selected game.
     assert 'id="frShowAddGame"' in body
     assert 'class="fr-add-game-section" id="frAddGameSection" hidden' in body
     assert "frToggleAddGame" in body
+    assert "fr-game-head" in body and "frGamesStrip" not in body
+    assert "fr-game-bar" not in body
     # Add row renders under the grid (its own bar), not in the game
-    # bar's action cluster.
+    # actions cluster; Delete game lives in those actions.
     assert "fr-add-row-bar" in body
     bar = body.split('class="fr-gb-actions"', 1)[1].split("</span>", 1)[0]
     assert "frAddRow" not in bar and "frDelGame" in bar
