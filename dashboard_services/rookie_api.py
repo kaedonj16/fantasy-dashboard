@@ -232,6 +232,228 @@ def _with_capital_note(d: dict) -> dict:
     return d
 
 
+# ── Charted film as DISPLAY context (Film Room) ─────────────────────────────
+# A scout's charted film is first-hand evidence on a player's file.
+# When a trait has been charted on enough plays to qualify in the
+# Film Room (25+, the room's own minimum) and the pooled read lands
+# in an extreme band, it earns one scouting-note bullet here,
+# assembled at serve time from the film tables: the stored
+# key_reasons are never rewritten and no grade field is touched.
+# Mid-band traits write nothing. When two scouts qualify the same
+# trait in opposite directions the trait is contested and writes
+# nothing either: silence beats a coin flip.
+
+FILM_NOTE_STRENGTH_MIN = 8.5
+FILM_NOTE_WEAKNESS_MAX = 4.0
+
+# (strength bullet, weakness bullet) per charted trait, in the
+# scout voice of the stored notes: the trait quality in words with
+# the observable behind it. No numbers, no mechanism, no grade
+# talk — the notes lint in tests/test_film_notes_pipe.py pins
+# every line.
+_FILM_TRAIT_NOTES: dict[str, tuple[str, str]] = {
+    # QB
+    "Processing and reads": (
+        "On film he processes the whole field: works through his "
+        "progressions quickly and throws with anticipation before "
+        "his receivers come open.",
+        "On film his processing is a real concern: he locks onto "
+        "his first read, comes off it late, and throws after "
+        "windows have closed."),
+    "Pocket movement and pressure response": (
+        "On film he is comfortable in a muddy pocket: slides away "
+        "from pressure without dropping his eyes and resets to "
+        "throw.",
+        "On film pressure unsettles him: he drifts backward or "
+        "bails early instead of climbing, and his throws fall "
+        "apart as the pocket moves."),
+    "Accuracy and placement": (
+        "On film his ball placement is a strength: throws arrive "
+        "on the correct shoulder and lead receivers into space.",
+        "On film his accuracy is erratic: routine throws sail or "
+        "arrive behind receivers, and the placement costs yards "
+        "after the catch."),
+    "Decision-making": (
+        "On film he protects the football: takes the profit "
+        "underneath and rarely throws into coverage he has "
+        "already read.",
+        "On film his decision-making needs coaching: he forces "
+        "throws into tight coverage and puts the ball in danger "
+        "too often."),
+    "Arm talent": (
+        "On film the arm is a weapon: he drives the ball to the "
+        "far sideline and fits throws into closing windows "
+        "downfield.",
+        "On film his arm limits the offense: deep outs hang in "
+        "the air, and downfield throws lose their energy before "
+        "they arrive."),
+    "Playmaking and mobility": (
+        "On film he creates outside structure: extends plays with "
+        "his legs and stays a throwing threat on the move.",
+        "On film there is little playmaking when the play breaks "
+        "down: he is a stationary target in the pocket and offers "
+        "nothing as a runner."),
+    # RB
+    "Vision and decisions": (
+        "On film his vision is a genuine asset: he presses the "
+        "hole, sets up his blocks, and cuts at the right moment.",
+        "On film his vision is a liability: he misses open lanes "
+        "and runs into traffic that patience would have avoided."),
+    "Burst and long speed": (
+        "On film he is explosive: top speed arrives in a hurry, "
+        "and he has the long speed to finish runs in the open "
+        "field.",
+        "On film he lacks a second gear: defenders catch him from "
+        "behind in the open field and long runs go unfinished."),
+    "Contact balance and finish": (
+        "On film he runs through contact: he absorbs hits without "
+        "going down and finishes his runs falling forward.",
+        "On film he goes down too easily: first contact ends runs "
+        "that his frame should power through."),
+    "Elusiveness": (
+        "On film he is slippery in space: the first defender "
+        "misses in tight quarters and he strings moves together.",
+        "On film he is a straight-line runner: he rarely makes "
+        "anyone miss and needs the run blocked clean to gain "
+        "ground."),
+    "Receiving": (
+        "On film he is a natural receiver out of the backfield: "
+        "clean hands, and he turns upfield in one motion.",
+        "On film his receiving is a weakness: he fights the ball "
+        "and offers little beyond a checkdown."),
+    "Pass protection": (
+        "On film his pass protection is a real asset: he steps "
+        "up, squares rushers, and holds his ground.",
+        "On film his pass protection is a liability: rushers run "
+        "through or around him, which will keep him off the field "
+        "on passing downs."),
+    # WR
+    "Release": (
+        "On film his release is a genuine weapon: he wins off the "
+        "line with his footwork and hands, and press coverage "
+        "rarely disrupts the route.",
+        "On film his release is a problem: press coverage jams "
+        "him at the line and too many routes start late and "
+        "crowded."),
+    "Route craft and separation": (
+        "On film separation comes easily: he stems routes with "
+        "purpose and snaps out of his breaks with room to work.",
+        "On film he struggles to separate: routes round off at "
+        "the top and defenders stay attached through the break."),
+    "Hands and contested catch": (
+        "On film his hands are a strength: he catches through "
+        "contact and wins the ball in traffic.",
+        "On film his hands are a concern: catchable balls hit "
+        "the ground and he loses too many contested situations."),
+    "Yards after catch": (
+        "On film he is dangerous after the catch: short throws "
+        "turn into long gains behind his balance and burst.",
+        "On film there is little after the catch: the first "
+        "defender ends the play where the ball arrives."),
+    "Ball tracking and body control": (
+        "On film he tracks the deep ball naturally: adjusts to "
+        "throws in flight and controls his body along the "
+        "boundary.",
+        "On film his ball tracking is shaky: he misjudges throws "
+        "over his shoulder and loses speed whenever he has to "
+        "adjust."),
+    "Blocking": (
+        "On film his blocking is a plus: he stalks defenders, "
+        "engages with effort, and sustains long enough for runs "
+        "to break.",
+        "On film his blocking is a liability: he gives ground on "
+        "the perimeter and the effort comes and goes."),
+    # TE
+    "Inline blocking": (
+        "On film his inline blocking is a strength: he seals the "
+        "edge, moves defenders off the ball, and finishes what "
+        "he starts.",
+        "On film his inline blocking is a liability: edge "
+        "defenders cross his face and collapse the runs aimed "
+        "behind him."),
+    "Route running and separation": (
+        "On film he runs routes like a receiver: separates on "
+        "option routes and presents a clean target up the seam.",
+        "On film separation is hard work for him: linebackers "
+        "run with him and his breaks create no space."),
+    "Versatility and alignment usage": (
+        "On film his versatility shows up everywhere: he lines "
+        "up inline, in the slot, and out wide without changing "
+        "the shape of the offense.",
+        "On film his alignment tells the defense the plan: he "
+        "lines up in one spot and lets coverages key on the "
+        "formation."),
+}
+
+
+def _film_note_bullets(player_ref) -> list[str]:
+    """The charted-film bullets for one player: at most two, the
+    strongest qualifying strength first, then the clearest
+    qualifying weakness. A trait qualifies when at least one
+    scout's pooled film read on it reaches the Film Room's own
+    25-play minimum in an extreme band; a trait qualified in
+    opposite directions by different scouts is contested and
+    earns no bullet. [] for an uncharted player, a player with
+    no qualifying trait, or any film-store failure.
+    """
+    if not player_ref:
+        return []
+    try:
+        from dashboard_services import film_room
+        pooled = film_room.pooled_grades_by_scout(player_ref)
+    except Exception:
+        return []
+    strength: dict[str, float] = {}
+    weakness: dict[str, float] = {}
+    for grades in (pooled or {}).values():
+        for row in grades.get("traits") or []:
+            if not row.get("qualifying") or row.get("grade") is None:
+                continue
+            trait = row.get("trait")
+            grade = float(row["grade"])
+            if grade >= FILM_NOTE_STRENGTH_MIN:
+                strength[trait] = max(grade, strength.get(trait, grade))
+            elif grade < FILM_NOTE_WEAKNESS_MAX:
+                weakness[trait] = min(grade, weakness.get(trait, grade))
+    for trait in set(strength) & set(weakness):
+        del strength[trait]
+        del weakness[trait]
+    out: list[str] = []
+    if strength:
+        trait = sorted(strength.items(),
+                       key=lambda kv: (-kv[1], kv[0]))[0][0]
+        text = (_FILM_TRAIT_NOTES.get(trait) or (None, None))[0]
+        if text:
+            out.append(text)
+    if weakness:
+        trait = sorted(weakness.items(),
+                       key=lambda kv: (kv[1], kv[0]))[0][0]
+        text = (_FILM_TRAIT_NOTES.get(trait) or (None, None))[1]
+        if text:
+            out.append(text)
+    return out
+
+
+def _with_film_notes(d: dict, player_ref) -> dict:
+    """Prepend the charted-film bullets to a payload's key_reasons.
+
+    Prepended, not appended like the capital note: the notes
+    renderers cap the section at five lines, and charted film is
+    the evidence the section exists to surface, so a film bullet
+    must never be the line the cap hides. Mutates and returns the
+    given dict — callers pass their response copy, never a cached
+    rankings row. A player with no qualifying film gets his
+    key_reasons back byte-identical.
+    """
+    bullets = _film_note_bullets(player_ref)
+    if not bullets:
+        return d
+    existing = d.get("key_reasons") or ""
+    head = "\n".join("• " + b for b in bullets)
+    d["key_reasons"] = head + (("\n" + str(existing)) if existing else "")
+    return d
+
+
 # ── Prospect redesign: detail helpers ─────────────────────────────────────────
 # The Advanced metrics section shows ONLY metrics the pipeline actually stores.
 # Raw values come straight from the DB tables; grades are simple documented
@@ -3622,6 +3844,21 @@ def _archive_detail(player_id):
             detail.pop("pbp_derived", None)
             log.debug("[rookie_api] archive pbp failed for %s",
                       player_id, exc_info=True)
+    # Scouting Notes: charted-film bullets join the stored notes
+    # at serve time. The archive display id carries no table id,
+    # so the film join resolves through the archive record's own
+    # stored identity (the exact-match rule the Film Room's pilot
+    # resolution uses), never a name search from the display id.
+    try:
+        from dashboard_services import film_room as _film_room
+        _film_ref = _film_room.resolve_archive_player_ref(
+            match.get("player_name"), match.get("draft_class_year"),
+            match.get("position"))
+        if _film_ref:
+            _with_film_notes(detail, _film_ref)
+    except Exception:
+        log.debug("[rookie_api] archive film notes failed for %s",
+                  player_id, exc_info=True)
     # Profile bridge: archive rows are drafted by construction and
     # their sleeper_id came through the gsis crosswalk, so the
     # stored id plus a pool hit is the whole gate.
@@ -4120,6 +4357,10 @@ def player_detail(player_id: str):
         player_data = _row_to_dict(row)
         # Display-only: same capital note assembly as /rankings.
         _with_capital_note(player_data)
+        # Display-only: charted-film bullets in the scouting
+        # notes, assembled at serve time from the film tables
+        # (the live player_id IS the film player_ref).
+        _with_film_notes(player_data, player_id)
 
         # Add headshot URL as espnHeadshot for modal compatibility
         if player_data.get("headshot_url"):
