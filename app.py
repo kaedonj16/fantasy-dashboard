@@ -6369,6 +6369,21 @@ def build_nav(league_id: Optional[str], active: str, platform: str, season: int)
         if league_rows_html:
             parts.append("<div class='settings-menu-heading'>League</div>")
             parts.append(league_rows_html)
+        if session.get("account_id"):
+            # Opening league: the default the league picker honors. The
+            # select is CSD-enhanced like every other site select; its
+            # options load lazily from /api/my-leagues when the gear
+            # opens (wired in app.js), so the menu stays cheap to render.
+            if not league_rows_html:
+                parts.append("<div class='settings-menu-heading'>League</div>")
+            parts.append(
+                "<div class='settings-opening-row'>"
+                "<label class='settings-menu-label' for='openingLeagueSelect'>Opening league</label>"
+                "<select id='openingLeagueSelect' class='opening-league-select' "
+                "aria-label='Opening league'>"
+                "<option value=''>Ask every time</option>"
+                "</select></div>"
+            )
         parts.append("<div class='settings-menu-heading'>Preferences</div>")
         parts.append(notif_settings_row)
         parts.append(dark_mode_toggle_html)
@@ -27491,11 +27506,49 @@ def index():
 
     # Signed-in users skip the guest landing page entirely -- otherwise they'd see
     # the logged-out "Load your league" onboarding underneath their logged-in nav.
-    # Send them to ?next= if provided, else their last league dashboard.
+    # Send them to ?next= if provided. Account users then follow the opening
+    # rules: a set default league (or a single saved league) opens straight
+    # away; a multi-league account with no default gets the league picker
+    # instead of being dropped into whichever league was viewed last.
     # Google-only accounts have account_id without a Sleeper username.
     if _session_signed_in():
         if next_url:
             return redirect(next_url)
+        _account_id = session.get("account_id")
+        if _account_id:
+            _picker_html = None
+            try:
+                from dashboard_services.accounts import (
+                    resolve_account_leagues, resolve_opening_league,
+                )
+                _leagues = resolve_account_leagues(int(_account_id))
+                if _leagues:
+                    _opening = resolve_opening_league(int(_account_id), _leagues)
+                    if _opening:
+                        return redirect(url_for(
+                            "page_dashboard", platform=_opening["platform"],
+                            season=int(_opening["season"]),
+                            league_id=_opening["league_id"],
+                        ))
+                    from dashboard_services.league_picker import (
+                        build_picker_rows, render_picker_html,
+                    )
+                    _rows, _default = build_picker_rows(int(_account_id))
+                    _dismiss = "/portfolio"
+                    _dl = session.get("last_league_id")
+                    _dp = session.get("last_platform")
+                    _ds = session.get("last_season")
+                    if _dl and _dp and _ds:
+                        _dismiss = url_for(
+                            "page_dashboard", platform=_dp,
+                            season=int(_ds), league_id=_dl,
+                        )
+                    _picker_html = render_picker_html(_rows, _dismiss)
+            except Exception:
+                logger.warning("[picker] opening resolution failed", exc_info=True)
+                _picker_html = None
+            if _picker_html is not None:
+                return render_page("My Leagues", None, "portfolio", _picker_html)
         _lid = session.get("last_league_id")
         _plt = session.get("last_platform")
         _ssn = session.get("last_season")
@@ -48426,10 +48479,13 @@ def build_portfolio_body(
             f"title='Remove this linked league' aria-label='Remove league'>Remove league</button>"
         )
 
-    def _lg_tools(is_favorite=False, *extra):
+    def _lg_tools(is_favorite=False, *extra, is_default=False,
+                  plat="", lid="", card_season=0):
         # Favorite star plus a kebab menu on the same top row. The remove
         # (unlink) action lives inside the menu, not as a bare x on the
-        # header (Direction A redesign, 2026-10-29).
+        # header (Direction A redesign, 2026-10-29). The default checkbox
+        # sits before the star: the same control the league picker uses,
+        # so the default can be changed or cleared off the picker too.
         bits = "".join(x for x in extra if x)
         menu = ""
         if bits:
@@ -48439,8 +48495,25 @@ def build_portfolio_body(
                 "aria-haspopup='true' aria-expanded='false'>&vellip;</button>"
                 f"<span class='pf-lg-menu' hidden>{bits}</span></span>"
             )
+        check = ""
+        if lid:
+            check = (
+                f"<button type='button' class='pf-lg-default{' on' if is_default else ''}' "
+                f"data-platform='{html.escape(str(plat), quote=True)}' "
+                f"data-league-id='{html.escape(str(lid), quote=True)}' "
+                f"data-season='{int(card_season or 0)}' "
+                f"aria-label='Set as default' "
+                f"aria-pressed='{'true' if is_default else 'false'}' "
+                "title='Open this league by default'>"
+                "<span class='pf-lg-default-box'>"
+                "<svg width='9' height='9' viewBox='0 0 12 12' aria-hidden='true'>"
+                "<path d='M2 6.5L4.8 9L10 3' fill='none' stroke='currentColor' "
+                "stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/></svg>"
+                "</span></button>"
+            )
         return (
             "<div class='pf-lg-tools'>"
+            f"{check}"
             f"<button type='button' class='pf-lg-fav{' on' if is_favorite else ''}' aria-label='Favorite league' "
             f"aria-pressed='{'true' if is_favorite else 'false'}' title='Favorite'>&#9733;</button>"
             f"{menu}</div>"
@@ -48530,7 +48603,7 @@ def build_portfolio_body(
             league_rows += (
                 f"<div class='pf-lg-card' data-summary-card data-lg-key='{plat}:{lid}' data-favorite='{'true' if lg.get('is_favorite') else 'false'}' "
                 f"data-platform='{html.escape(str(plat), quote=True)}' data-league-id='{html.escape(str(lid), quote=True)}' data-season='{card_season}'>"
-                f"{_lg_header(name_link, _lg_tools(bool(lg.get('is_favorite')), _unlink_btn(plat, lid, card_season)), plat, posture_html=_POSTURE_PH)}"
+                f"{_lg_header(name_link, _lg_tools(bool(lg.get('is_favorite')), _unlink_btn(plat, lid, card_season), is_default=bool(lg.get('is_default')), plat=plat, lid=lid, card_season=card_season), plat, posture_html=_POSTURE_PH)}"
                 f"<div class='pf-lg-live' aria-busy='true' data-lg-live data-platform='{html.escape(str(plat), quote=True)}' "
                 f"data-league-id='{html.escape(str(lid), quote=True)}' data-season='{html.escape(str(_lg_season_shell), quote=True)}'>"
                 "<div class='pf-live-skel' aria-hidden='true'>"
@@ -48603,7 +48676,7 @@ def build_portfolio_body(
                 )
             league_rows += (
                 f"<div class='{_card_pending_cls}' data-lg-key='{plat}:{lid}' data-favorite='{'true' if lg.get('is_favorite') else 'false'}'>"
-                f"{_lg_header(name_link, _lg_tools(bool(lg.get('is_favorite')), _unlink_btn(plat, lid, card_season)), plat)}"
+                f"{_lg_header(name_link, _lg_tools(bool(lg.get('is_favorite')), _unlink_btn(plat, lid, card_season), is_default=bool(lg.get('is_default')), plat=plat, lid=lid, card_season=card_season), plat)}"
                 f"{countdown}"
                 f"<div class='pf-lg-pending-row'>"
                 f"<span class='{_pill_cls}'>{reason}</span>"
@@ -48623,7 +48696,7 @@ def build_portfolio_body(
                 # "couldn't load" bar with no way to act on it.)
                 league_rows += (
                     f"<div class='pf-lg-card' data-summary-card data-lg-key='{plat}:{lid}' data-favorite='{'true' if lg.get('is_favorite') else 'false'}' data-platform='{html.escape(str(plat), quote=True)}' data-league-id='{html.escape(str(lid), quote=True)}' data-season='{card_season}'>"
-                    f"{_lg_header(name_muted, _lg_tools(bool(lg.get('is_favorite')), _unlink_btn(plat, lid, card_season)), plat)}"
+                    f"{_lg_header(name_muted, _lg_tools(bool(lg.get('is_favorite')), _unlink_btn(plat, lid, card_season), is_default=bool(lg.get('is_default')), plat=plat, lid=lid, card_season=card_season), plat)}"
                     f"<div class='pf-lg-stats' data-summary-stats><span class='pf-lg-l'>couldn’t load</span></div>"
                     f"<button type='button' class='pf-lg-retry' data-summary-retry>Retry</button>"
                     f"</div>"
@@ -48631,7 +48704,7 @@ def build_portfolio_body(
                 continue
             league_rows += (
                 f"<div class='pf-lg-card' data-lg-key='{plat}:{lid}' data-favorite='{'true' if lg.get('is_favorite') else 'false'}' data-platform='{html.escape(str(plat), quote=True)}' data-league-id='{html.escape(str(lid), quote=True)}' data-season='{card_season}'>"
-                f"{_lg_header(name_muted, _lg_tools(bool(lg.get('is_favorite')), _unlink_btn(plat, lid, card_season)), plat)}"
+                f"{_lg_header(name_muted, _lg_tools(bool(lg.get('is_favorite')), _unlink_btn(plat, lid, card_season), is_default=bool(lg.get('is_default')), plat=plat, lid=lid, card_season=card_season), plat)}"
                 f"<div class='pf-lg-err'>couldn’t load</div>"
                 f"</div>"
             )
@@ -48857,7 +48930,7 @@ def build_portfolio_body(
             _ap_bar_entries.append(_ap_entry)
         league_rows += (
             f"<div class='pf-lg-card' data-summary-card data-lg-key='{plat}:{lid}' data-href='{html.escape(str(href), quote=True)}' data-rank='{_rank_i if _rank_i else 999}' data-favorite='{'true' if lg.get('is_favorite') else 'false'}' data-platform='{html.escape(str(plat), quote=True)}' data-league-id='{html.escape(str(lid), quote=True)}' data-season='{card_season}' data-wins='{wins}' data-losses='{losses}' data-ties='{ties}'{_lw_attr}>"
-            f"{_lg_header(_headline, _lg_tools(bool(lg.get('is_favorite')), _unlink_btn(plat, lid, card_season)), plat, league_name=_meta_league, posture_html=posture_html, extra=off_note)}"
+            f"{_lg_header(_headline, _lg_tools(bool(lg.get('is_favorite')), _unlink_btn(plat, lid, card_season), is_default=bool(lg.get('is_default')), plat=plat, lid=lid, card_season=card_season), plat, league_name=_meta_league, posture_html=posture_html, extra=off_note)}"
             f"{_ap_line}"
             f"<div class='pf-lg-stats' data-summary-stats>"
             f"<span class='pf-lg-band-main'>"
@@ -49082,6 +49155,11 @@ def build_portfolio_body(
         "color:var(--text-subtle);opacity:.5;transition:opacity .12s,color .12s;}"
         ".pf-lg-fav:hover{opacity:1;color:var(--gold,#ca8a04);}"
         ".pf-lg-fav.on{opacity:1;color:var(--gold,#ca8a04);}"
+        ".pf-lg-default{flex:0 0 auto;width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;"
+        "background:none;border:0;cursor:pointer;margin:0;padding:0;}"
+        ".pf-lg-default-box{width:15px;height:15px;border:2px solid var(--border);border-radius:var(--radius-sm);"
+        "display:inline-flex;align-items:center;justify-content:center;color:transparent;}"
+        ".pf-lg-default.on .pf-lg-default-box{background:var(--accent);border-color:var(--accent);color:var(--on-accent);}"
         ".pf-lg-pager{display:flex;align-items:center;justify-content:center;gap:14px;margin-top:10px;}"
         ".pf-lg-pager button{border:1px solid var(--grid);background:var(--card);color:var(--text);"
         "border-radius:8px;padding:5px 12px;font-size:13px;font-weight:700;cursor:pointer;}"
@@ -49239,6 +49317,16 @@ def build_portfolio_body(
         "if(m&&!wasOpen){m.hidden=false;mb.setAttribute('aria-expanded','true');}return;}"
         "if(!e.target.closest('.pf-lg-menu')){grid.querySelectorAll('.pf-lg-menu').forEach(function(x){x.hidden=true;});"
         "grid.querySelectorAll('.pf-lg-menu-btn').forEach(function(x){x.setAttribute('aria-expanded','false');});}"
+        "var dc=e.target.closest('.pf-lg-default');"
+        "if(dc){e.preventDefault();e.stopPropagation();"
+        "var isDef=dc.classList.contains('on');"
+        "var dbody=isDef?{clear:true}:{platform:dc.getAttribute('data-platform'),league_id:dc.getAttribute('data-league-id'),season:parseInt(dc.getAttribute('data-season')||'0',10)||0};"
+        "fetch('/api/default-league',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(dbody)})"
+        ".then(function(r){if(!r.ok)throw new Error('default save failed');return r.json();})"
+        ".then(function(){grid.querySelectorAll('.pf-lg-default').forEach(function(x){x.classList.remove('on');x.setAttribute('aria-pressed','false');});"
+        "if(!isDef){dc.classList.add('on');dc.setAttribute('aria-pressed','true');}"
+        "if(window.brGetMyLeagues)window.brGetMyLeagues({force:true});})"
+        ".catch(function(){});return;}"
         "var s=e.target.closest('.pf-lg-fav');"
         "if(s){e.preventDefault();e.stopPropagation();var c=s.closest('.pf-lg-card');if(!c)return;"
         "var k=keyOf(c);if(!k)return;var f=favs(),idx=f.indexOf(k);"

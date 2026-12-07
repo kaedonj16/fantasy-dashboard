@@ -652,6 +652,18 @@ def page_portfolio():
     leagues_data = [_league_card(lg) for lg in (league_inputs or [])]
     leagues_data = [r for r in leagues_data if r]
     leagues_data.sort(key=lambda x: (not x.get("is_favorite", False), x.get("name", "")))
+    if account_id:
+        try:
+            from dashboard_services.accounts import _default_ref
+            _dref = _default_ref(int(account_id))
+        except Exception:
+            _dref = None
+        if _dref:
+            for _lgd in leagues_data:
+                _lgd["is_default"] = bool(
+                    str(_lgd.get("platform") or "").lower() == _dref["platform"]
+                    and str(_lgd.get("league_id") or "") == _dref["league_id"]
+                )
 
     valid_leagues = [lg for lg in leagues_data
                      if not lg.get("error") and not lg.get("not_in_league")

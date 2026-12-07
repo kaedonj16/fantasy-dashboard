@@ -9,6 +9,12 @@ leave it out.
 
 CHANGELOG = [
     {
+        "date": "2026-12-07",
+        "tag": "feature",
+        "text": "Opening the site now asks which league you want to view. Set a default league and opening goes straight to it every time.",
+        "link": "/"
+    },
+    {
         "date": "2026-12-05",
         "tag": "update",
         "text": "Page titles got a cleanup: every page now opens with the same clear title, and the long text under them is replaced by just the context that matters, like the season, format, or last update.",

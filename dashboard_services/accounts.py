@@ -103,6 +103,9 @@ def init_accounts_tables() -> None:
         conn.execute("ALTER TABLE accounts ADD COLUMN IF NOT EXISTS last_active_platform TEXT")
         conn.execute("ALTER TABLE accounts ADD COLUMN IF NOT EXISTS last_active_league_id TEXT")
         conn.execute("ALTER TABLE accounts ADD COLUMN IF NOT EXISTS last_active_season INTEGER")
+        conn.execute("ALTER TABLE accounts ADD COLUMN IF NOT EXISTS default_platform TEXT")
+        conn.execute("ALTER TABLE accounts ADD COLUMN IF NOT EXISTS default_league_id TEXT")
+        conn.execute("ALTER TABLE accounts ADD COLUMN IF NOT EXISTS default_season INTEGER")
         conn.execute(
             """CREATE TABLE IF NOT EXISTS account_auth_identities (
                 id SERIAL PRIMARY KEY,
@@ -1559,28 +1562,124 @@ def set_last_active_league(account_id: int, platform: str, league_id: str, seaso
     return True
 
 
+def _default_ref(account_id: int) -> Optional[dict]:
+    """The raw stored default league reference, unresolved. Database only."""
+    if not account_id:
+        return None
+    init_accounts_tables()
+    from dashboard_services.db import get_conn
+    with get_conn() as conn:
+        account = conn.execute(
+            "SELECT default_platform,default_league_id,default_season FROM accounts WHERE id=%s",
+            (int(account_id),),
+        ).fetchone()
+    if not account or not account.get("default_league_id"):
+        return None
+    return {
+        "platform": str(account.get("default_platform") or "").lower(),
+        "league_id": str(account["default_league_id"]),
+        "season": account.get("default_season"),
+    }
+
+
+def set_default_league(account_id: int, platform: str, league_id: str, season: int = 0) -> bool:
+    """Set the account's default league. Only for an account-owned saved league.
+
+    The stored season is the owned row's own season, so a caller passing a
+    stale or missing season cannot point the default at a season the account
+    does not actually hold.
+    """
+    if not (account_id and platform and league_id):
+        return False
+    init_accounts_tables()
+    from dashboard_services.db import get_conn
+    with get_conn() as conn:
+        rows = conn.execute(
+            """SELECT season FROM user_leagues WHERE account_id=%s AND platform=%s
+               AND league_id=%s ORDER BY season DESC""",
+            (int(account_id), str(platform).lower(), str(league_id)),
+        ).fetchall()
+        if not rows:
+            return False
+        try:
+            wanted = int(season or 0)
+        except (TypeError, ValueError):
+            wanted = 0
+        owned_season = next(
+            (r.get("season") for r in rows if int(r.get("season") or 0) == wanted),
+            rows[0].get("season"),
+        )
+        conn.execute(
+            """UPDATE accounts SET default_platform=%s,default_league_id=%s,
+               default_season=%s WHERE id=%s""",
+            (str(platform).lower(), str(league_id), owned_season, int(account_id)),
+        )
+        conn.commit()
+    return True
+
+
+def clear_default_league(account_id: int) -> bool:
+    """Clear the account's default league, returning to the picker on open."""
+    if not account_id:
+        return False
+    init_accounts_tables()
+    from dashboard_services.db import get_conn
+    with get_conn() as conn:
+        conn.execute(
+            """UPDATE accounts SET default_platform=NULL,default_league_id=NULL,
+               default_season=NULL WHERE id=%s""",
+            (int(account_id),),
+        )
+        conn.commit()
+    return True
+
+
+def get_default_league(account_id: int, leagues: list = None) -> Optional[dict]:
+    """The account's default league, resolved against its current leagues.
+
+    A default pointing at a league the account no longer owns is ignored.
+    Matching is by platform + league_id (not season) so a league that rolled
+    to a new season keeps its default. Database metadata only.
+    """
+    ref = _default_ref(account_id)
+    if not ref:
+        return None
+    if leagues is None:
+        leagues = resolve_account_leagues(account_id)
+    return next(
+        (league for league in leagues
+         if str(league.get("platform") or "").lower() == ref["platform"]
+         and str(league.get("league_id") or "") == ref["league_id"]),
+        None,
+    )
+
+
+def resolve_opening_league(account_id: int, leagues: list = None) -> Optional[dict]:
+    """The league an open should go straight to, if any.
+
+    The user's default wins; a single-league account goes straight to its
+    one league. Multi-league accounts with no default get None here, which
+    callers turn into the league picker.
+    """
+    if leagues is None:
+        leagues = resolve_account_leagues(account_id)
+    if not leagues:
+        return None
+    chosen = get_default_league(account_id, leagues)
+    if chosen is None and len(leagues) == 1:
+        chosen = leagues[0]
+    return chosen
+
+
 def get_post_login_destination(account_id: int) -> Optional[str]:
     """Choose a saved destination using database metadata only."""
     leagues = resolve_account_leagues(account_id)  # shared resolver loads list_user_leagues
     if not leagues:
         return None
-    from dashboard_services.db import get_conn
-    with get_conn() as conn:
-        account = conn.execute(
-            "SELECT last_active_platform,last_active_league_id,last_active_season FROM accounts WHERE id=%s",
-            (account_id,),
-        ).fetchone()
-    chosen = None
-    if account and account.get("last_active_league_id"):
-        chosen = next((league for league in leagues
-                       if league["platform"] == account["last_active_platform"]
-                       and str(league["league_id"]) == str(account["last_active_league_id"])
-                       and int(league["season"] or 0) == int(account["last_active_season"] or 0)), None)
-    if chosen is None and len(leagues) == 1:
-        chosen = leagues[0]
+    chosen = resolve_opening_league(account_id, leagues)
     if chosen:
         return f"/{chosen['platform']}/{chosen['season']}/{chosen['league_id']}/dashboard"
-    return "/portfolio"
+    return "/"
 
 
 def league_connection_status(

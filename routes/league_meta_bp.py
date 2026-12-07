@@ -100,6 +100,13 @@ def api_my_leagues():
     live metadata enrichment. Each entry carries its own platform
     so the switcher can navigate cross-platform."""
     out = []
+    _default_ref = None
+    if session.get("account_id"):
+        try:
+            from dashboard_services.accounts import _default_ref as _get_default_ref
+            _default_ref = _get_default_ref(int(session["account_id"]))
+        except Exception:
+            _default_ref = None
     try:
         _cur_season = int((get_nfl_state() or {}).get("season") or 0) or None
     except Exception:
@@ -135,6 +142,11 @@ def api_my_leagues():
                 "last_successful_sync_at": m.get("last_successful_sync_at"),
                 "needs_reconnect": m.get("connection_status") == "reauth_required",
                 "is_favorite": bool(m.get("is_favorite")),
+                "is_default": bool(
+                    _default_ref
+                    and _default_ref["platform"] == str(plat).lower()
+                    and _default_ref["league_id"] == str(m.get("league_id") or "")
+                ),
             }
             # Autopilot mode for usable ESPN leagues under
             # autopilot_access (PRO + usable league); absent elsewhere.
@@ -164,7 +176,7 @@ def api_my_leagues():
     except Exception as exc:
         logger.warning("[my-leagues] resolve failed: %s", exc)
 
-    resp = jsonify({"ok": True, "leagues": out})
+    resp = jsonify({"ok": True, "leagues": out, "default": _default_ref})
     # Account-scoped list must never be cached -- leagues added on another device
     # need to appear on the next refresh/tab focus here.
     resp.headers["Cache-Control"] = "no-store"
@@ -187,6 +199,46 @@ def api_favorite_my_league():
     if not set_user_league_favorite(account_id, platform, league_id, favorite):
         return jsonify({"ok": False, "error": "League not found"}), 404
     resp = jsonify({"ok": True, "is_favorite": favorite})
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@league_meta_bp.route("/api/default-league", methods=["POST"])
+def api_set_default_league():
+    """Set or clear the account's default league.
+
+    POST {platform, league_id, season} sets it (account-owned leagues
+    only); POST {} or {clear: true} clears it, returning the open flow to
+    the league picker. Returns the new stored state either way.
+    """
+    account_id = session.get("account_id")
+    if not account_id:
+        return jsonify({"ok": False, "error": "Sign in to set a default league"}), 401
+    data = request.get_json(silent=True) or {}
+    platform = str(data.get("platform") or "").strip().lower()
+    league_id = str(data.get("league_id") or "").strip()
+    from dashboard_services.accounts import (
+        clear_default_league, get_default_league, set_default_league,
+    )
+    if data.get("clear") or not league_id:
+        clear_default_league(int(account_id))
+        resp = jsonify({"ok": True, "default": None})
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+    if not platform:
+        return jsonify({"ok": False, "error": "Invalid default league request"}), 400
+    try:
+        season = int(data.get("season") or 0)
+    except (TypeError, ValueError):
+        season = 0
+    if not set_default_league(int(account_id), platform, league_id, season):
+        return jsonify({"ok": False, "error": "League not found"}), 404
+    current = get_default_league(int(account_id))
+    resp = jsonify({"ok": True, "default": {
+        "platform": current["platform"],
+        "league_id": str(current["league_id"]),
+        "season": current.get("season"),
+    } if current else None})
     resp.headers["Cache-Control"] = "no-store"
     return resp
 

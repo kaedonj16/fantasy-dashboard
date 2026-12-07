@@ -816,6 +816,77 @@ document.addEventListener('click', function (e) {
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){window.initCustomSelects();});else window.initCustomSelects();
 }());
 
+// ── Opening league (default league) settings control ────────────────────
+// The settings dropdown carries an #openingLeagueSelect (CSD-enhanced).
+// Its options load lazily from /api/my-leagues the first time the gear
+// opens, and changes post to the same /api/default-league the picker
+// and the switcher use, so all three surfaces share one state.
+(function () {
+  var loaded = false;
+  function postDefault(lg) {
+    var body = lg
+      ? { platform: lg.platform, league_id: lg.league_id, season: lg.season || 0 }
+      : { clear: true };
+    fetch('/api/default-league', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin', body: JSON.stringify(body),
+    }).then(function () {
+      if (window.brGetMyLeagues) window.brGetMyLeagues({ force: true });
+      if (window.refreshLeagueSwitcher) window.refreshLeagueSwitcher({ force: true });
+    }).catch(function () {});
+  }
+  function load(sel) {
+    if (loaded || !window.brGetMyLeagues) return;
+    loaded = true;
+    window.brGetMyLeagues().then(function (data) {
+      var leagues = (data && data.leagues) || [];
+      var def = (data && data.default) || null;
+      leagues.forEach(function (l) {
+        var opt = document.createElement('option');
+        opt.value = [l.platform || '', l.season || '', l.league_id || ''].join(':');
+        opt.textContent = l.name || l.label || 'League';
+        opt.dataset.platform = l.platform || '';
+        opt.dataset.season = l.season || '';
+        opt.dataset.leagueId = l.league_id || '';
+        sel.appendChild(opt);
+      });
+      sel._olSuppress = true;
+      sel.value = '';
+      if (def) {
+        for (var i = 0; i < sel.options.length; i++) {
+          var o = sel.options[i];
+          if (o.dataset.platform === (def.platform || '')
+              && o.dataset.leagueId === String(def.league_id || '')) {
+            sel.value = o.value;
+            break;
+          }
+        }
+      }
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    }).catch(function () { loaded = false; });
+  }
+  function wire() {
+    var sel = document.getElementById('openingLeagueSelect');
+    if (!sel || sel._olWired) return;
+    sel._olWired = true;
+    sel.addEventListener('change', function () {
+      if (sel._olSuppress) { sel._olSuppress = false; return; }
+      if (!sel.value) { postDefault(null); return; }
+      var opt = sel.options[sel.selectedIndex];
+      if (opt) postDefault({
+        platform: opt.dataset.platform,
+        league_id: opt.dataset.leagueId,
+        season: opt.dataset.season,
+      });
+    });
+    document.addEventListener('click', function (e) {
+      if (e.target.closest('#settingsGearBtn') || e.target.closest('.settings-opening-row')) load(sel);
+    });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wire);
+  else wire();
+})();
+
 // ── Global utilities ──────────────────────────────────────────────────────────
 
 /**
@@ -21823,6 +21894,30 @@ document.addEventListener('DOMContentLoaded', function() {
     const currentSeason = leagueSwitcher.getAttribute('data-current-season');
     const username = leagueSwitcher.getAttribute('data-current-username');
 
+    // Default league (the opening league): one shared ref for every
+    // switcher surface on the page, refreshed from /api/my-leagues.
+    let defaultLeagueRef = null;
+    function leagueKeyOf(l) {
+      return String((l && l.platform) || '').toLowerCase() + ':' + String((l && l.league_id) || '');
+    }
+    function isDefaultLeague(l) {
+      return !!defaultLeagueRef && leagueKeyOf(l) === leagueKeyOf(defaultLeagueRef);
+    }
+    function postDefaultLeague(lg) {
+      const body = lg
+        ? { platform: lg.platform, league_id: lg.league_id, season: lg.season || 0 }
+        : { clear: true };
+      return fetch('/api/default-league', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin', body: JSON.stringify(body),
+      }).then(r => r.json().catch(() => ({}))).then(d => {
+        if (d && d.ok) {
+          defaultLeagueRef = d.default || null;
+          if (window.refreshLeagueSwitcher) window.refreshLeagueSwitcher({ force: true });
+        }
+      }).catch(() => {});
+    }
+
     // Pretty platform name for the muted platform tag shown beside each league
     // in both switchers (chrome chip menu + settings list).
     function platformLabel(platform) {
@@ -21847,6 +21942,7 @@ document.addEventListener('DOMContentLoaded', function() {
         // current) so the dropdown reflects where you actually are instead of
         // showing some other league as selected -- and so a single linked league
         // still gives you something to switch between.
+        defaultLeagueRef = data.default || null;
         const leagues = Array.isArray(data.leagues) ? data.leagues.slice() : [];
         const hasCurrent = leagues.some(l => String(l.league_id) === String(currentLeagueId));
         if (!hasCurrent && currentLeagueId) {
@@ -21934,11 +22030,32 @@ document.addEventListener('DOMContentLoaded', function() {
                 platEl.textContent = rowPlat;
                 row.appendChild(platEl);
               }
+              if (isDefaultLeague(league)) {
+                const badge = document.createElement('span');
+                badge.className = 'ls-item-badge';
+                badge.textContent = 'Default';
+                row.appendChild(badge);
+              }
               row.addEventListener('click', function () {
                 navigateToLeague(this.dataset.league, this.dataset.platform, this.dataset.season);
               });
               items.appendChild(row);
             });
+            // Separated final row: clearing the default returns the open
+            // flow to the picker. It carries the current check while no
+            // default is set.
+            const clearRow = document.createElement('button');
+            clearRow.type = 'button';
+            clearRow.className = 'ls-item ls-clear-row' + (!defaultLeagueRef ? ' is-current' : '');
+            clearRow.setAttribute('role', 'option');
+            const clearLabel = document.createElement('span');
+            clearLabel.className = 'ls-item-label';
+            clearLabel.textContent = 'No default, ask every time';
+            clearRow.appendChild(clearLabel);
+            clearRow.addEventListener('click', function () {
+              if (defaultLeagueRef) postDefaultLeague(null);
+            });
+            items.appendChild(clearRow);
             listEl.appendChild(items);
 
             toggle.addEventListener('click', function (e) {
@@ -22090,6 +22207,43 @@ document.addEventListener('DOMContentLoaded', function() {
       }
     }
 
+    // One shared mini menu for the switcher rows' kebabs: set or remove
+    // the default league without leaving the menu. Body-level and fixed
+    // so the switcher menu's own overflow cannot clip it.
+    var brCtxDefaultMenu = null;
+    function closeBrCtxDefaultMenu() {
+      if (brCtxDefaultMenu) brCtxDefaultMenu.hidden = true;
+    }
+    function openBrCtxDefaultMenu(anchorBtn, lg) {
+      if (!brCtxDefaultMenu) {
+        brCtxDefaultMenu = document.createElement('div');
+        brCtxDefaultMenu.className = 'br-ctx-default-menu';
+        brCtxDefaultMenu.hidden = true;
+        document.body.appendChild(brCtxDefaultMenu);
+        document.addEventListener('click', function (e) {
+          if (brCtxDefaultMenu && !brCtxDefaultMenu.hidden
+              && !brCtxDefaultMenu.contains(e.target)) closeBrCtxDefaultMenu();
+        });
+        document.addEventListener('keydown', function (e) {
+          if (e.key === 'Escape') closeBrCtxDefaultMenu();
+        });
+      }
+      brCtxDefaultMenu.innerHTML = '';
+      const act = document.createElement('button');
+      act.type = 'button';
+      const isDef = isDefaultLeague(lg);
+      act.textContent = isDef ? 'Remove default' : 'Set as default';
+      act.addEventListener('click', function () {
+        closeBrCtxDefaultMenu();
+        postDefaultLeague(isDef ? null : lg);
+      });
+      brCtxDefaultMenu.appendChild(act);
+      const rect = anchorBtn.getBoundingClientRect();
+      brCtxDefaultMenu.style.top = (rect.bottom + 4) + 'px';
+      brCtxDefaultMenu.style.left = Math.max(8, rect.right - 180) + 'px';
+      brCtxDefaultMenu.hidden = false;
+    }
+
     function fillLeagueChromeMenu(leagues) {
       var btn = document.getElementById('brCtxLeagueBtn');
       var menu = document.getElementById('brCtxLeagueMenu');
@@ -22113,14 +22267,26 @@ document.addEventListener('DOMContentLoaded', function() {
       }
       if (!can || !menu) return;
       list.forEach(function (lg) {
-        var item = document.createElement('button');
-        item.type = 'button';
+        var item = document.createElement('div');
         item.className = 'br-ctx-menu-item' + (String(lg.league_id) === String(currentLeagueId) ? ' is-current' : '');
         item.setAttribute('role', 'option');
+        // Leading reserved check slot: the current league's check lives
+        // here so every row's kebab stays in one right column.
+        var check = document.createElement('span');
+        check.className = 'br-ctx-check';
+        check.setAttribute('aria-hidden', 'true');
+        check.textContent = '✓';
+        item.appendChild(check);
         var itemName = document.createElement('span');
         itemName.className = 'br-ctx-menu-name';
         itemName.textContent = lg.name || lg.label || 'Unnamed League';
         item.appendChild(itemName);
+        if (isDefaultLeague(lg)) {
+          var badge = document.createElement('span');
+          badge.className = 'br-ctx-badge';
+          badge.textContent = 'Default';
+          item.appendChild(badge);
+        }
         var itemPlat = platformLabel(lg.platform);
         if (itemPlat) {
           var platSpan = document.createElement('span');
@@ -22128,13 +22294,49 @@ document.addEventListener('DOMContentLoaded', function() {
           platSpan.textContent = itemPlat;
           item.appendChild(platSpan);
         }
-        item.addEventListener('click', function () {
+        var kebab = document.createElement('button');
+        kebab.type = 'button';
+        kebab.className = 'br-ctx-kebab';
+        kebab.setAttribute('aria-label', 'League actions');
+        kebab.setAttribute('aria-haspopup', 'true');
+        kebab.textContent = '⋮';
+        kebab.addEventListener('click', function (e) {
+          e.stopPropagation();
+          openBrCtxDefaultMenu(kebab, lg);
+        });
+        item.appendChild(kebab);
+        item.addEventListener('click', function (e) {
+          if (e.target.closest('.br-ctx-kebab')) return;
           menu.hidden = true;
           btn.setAttribute('aria-expanded', 'false');
           navigateToLeague(lg.league_id, lg.platform, lg.season);
         });
         menu.appendChild(item);
       });
+      // Separated final row: clearing the default returns the open flow
+      // to the picker. Its leading slot carries the check while no
+      // default is set.
+      var sep = document.createElement('div');
+      sep.className = 'br-ctx-sep';
+      menu.appendChild(sep);
+      var clearItem = document.createElement('div');
+      clearItem.className = 'br-ctx-menu-item br-ctx-clear' + (!defaultLeagueRef ? ' is-current' : '');
+      clearItem.setAttribute('role', 'option');
+      var clearCheck = document.createElement('span');
+      clearCheck.className = 'br-ctx-check';
+      clearCheck.setAttribute('aria-hidden', 'true');
+      clearCheck.textContent = '✓';
+      clearItem.appendChild(clearCheck);
+      var clearName = document.createElement('span');
+      clearName.className = 'br-ctx-menu-name';
+      clearName.textContent = 'No default, ask every time';
+      clearItem.appendChild(clearName);
+      clearItem.addEventListener('click', function () {
+        menu.hidden = true;
+        btn.setAttribute('aria-expanded', 'false');
+        if (defaultLeagueRef) postDefaultLeague(null);
+      });
+      menu.appendChild(clearItem);
     }
 
     (function wireLeagueChromeChip() {
