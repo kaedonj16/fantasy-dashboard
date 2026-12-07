@@ -783,7 +783,16 @@ table, .standings-table, .mini-value, .mini-stat, .sr-stat-value,
 
 html {
     scroll-behavior: auto;
-    overflow-y: scroll;
+    /* The scrollbar gutter is always reserved, but the bar itself is
+       only drawn while the page actually scrolls (auto, not the old
+       forced always-on value). Reserving the gutter permanently is
+       what the forced value was really for: without it the layout width
+       changes whenever the bar appears or disappears -- most visibly
+       when the br-scroll-lock below flips overflow to hidden while a
+       popover/modal is open, which stretched the top nav by the bar's
+       width until the popover closed. */
+    overflow-y: auto;
+    scrollbar-gutter: stable;
     overflow-x: hidden;
 }
 
@@ -64463,6 +64472,15 @@ html.br-scroll-locked,
 html.br-scroll-locked body {
     overflow: hidden;
     overscroll-behavior: none;
+}
+/* Keep the root gutter reserved while locked: hiding the scrollbar
+   must not hand its width back to the layout, or every sticky /
+   full-width bar (the top nav first) jumps wider until the last
+   overlay closes. On the html element only -- the same declaration
+   on body would reserve a second gutter inside the body and shrink
+   the layout by the bar's width instead. */
+html.br-scroll-locked {
+    scrollbar-gutter: stable;
 }
 /* Backdrops and overlay shells: a gesture that starts here has
    nowhere to scroll, and must not chain to the background. */
