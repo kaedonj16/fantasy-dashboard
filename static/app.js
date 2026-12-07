@@ -21910,7 +21910,52 @@ document.addEventListener('DOMContentLoaded', function() {
     function isDefaultLeague(l) {
       return !!defaultLeagueRef && leagueKeyOf(l) === leagueKeyOf(defaultLeagueRef);
     }
-    function postDefaultLeague(lg) {
+    // One-shot animation state for a default change made from the chrome
+    // switcher: armed on API success only, consumed by the next chrome
+    // menu render so the fresh rows animate in exactly once (never on
+    // page load or on unrelated refreshes).
+    let pendingDefaultAnim = null;
+    let keepChromeMenuOpenOnce = false;
+    const reduceMotion = !!(window.matchMedia
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+    // Feedback for a successful default change: fade the outgoing
+    // badge/check out in the still-open chrome menu, pulse the top-nav
+    // league pill once (accent for a set, muted for a removal), and arm
+    // the in-animation the post-refresh render applies. Returns how long
+    // to hold that refresh so a fade-out can read (0 when nothing faded).
+    function animateDefaultChange(action, fromKebab) {
+      let holdMs = 0;
+      const btn = document.getElementById('brCtxLeagueBtn');
+      if (btn) {
+        btn.classList.remove('br-ctx-pulse-accent', 'br-ctx-pulse-muted');
+        void btn.offsetWidth; // restart the ring if a pulse is mid-flight
+        const pulseCls = action === 'set' ? 'br-ctx-pulse-accent' : 'br-ctx-pulse-muted';
+        btn.classList.add(pulseCls);
+        const clearPulse = () => btn.classList.remove(pulseCls);
+        btn.addEventListener('animationend', clearPulse, { once: true });
+        setTimeout(clearPulse, 700);
+      }
+      const menu = document.getElementById('brCtxLeagueMenu');
+      if (menu && !menu.hidden) {
+        const oldLabel = menu.querySelector('.br-ctx-default-label');
+        if (action === 'set') {
+          if (oldLabel) { oldLabel.classList.add('br-ctx-label-out'); holdMs = 170; }
+          const clearCheck = menu.querySelector('.br-ctx-clear.is-current .br-ctx-check');
+          if (clearCheck) { clearCheck.classList.add('br-ctx-check-out'); holdMs = 170; }
+        } else if (oldLabel) {
+          oldLabel.style.animationDuration = '180ms';
+          oldLabel.classList.add('br-ctx-label-out');
+          holdMs = 200;
+        }
+        if (fromKebab) keepChromeMenuOpenOnce = true;
+      }
+      pendingDefaultAnim = { action: action, at: Date.now() };
+      return holdMs;
+    }
+
+    function postDefaultLeague(lg, opts) {
+      const fromKebab = !!(opts && opts.fromKebab);
       const body = lg
         ? { platform: lg.platform, league_id: lg.league_id, season: lg.season || 0 }
         : { clear: true };
@@ -21920,7 +21965,12 @@ document.addEventListener('DOMContentLoaded', function() {
       }).then(r => r.json().catch(() => ({}))).then(d => {
         if (d && d.ok) {
           defaultLeagueRef = d.default || null;
-          if (window.refreshLeagueSwitcher) window.refreshLeagueSwitcher({ force: true });
+          const holdMs = animateDefaultChange(lg ? 'set' : 'clear', fromKebab);
+          const refresh = () => {
+            if (window.refreshLeagueSwitcher) window.refreshLeagueSwitcher({ force: true });
+          };
+          if (holdMs && !reduceMotion) setTimeout(refresh, holdMs);
+          else refresh();
         }
       }).catch(() => {});
     }
@@ -22242,7 +22292,7 @@ document.addEventListener('DOMContentLoaded', function() {
       act.textContent = isDef ? 'Remove default' : 'Set as default';
       act.addEventListener('click', function () {
         closeBrCtxDefaultMenu();
-        postDefaultLeague(isDef ? null : lg);
+        postDefaultLeague(isDef ? null : lg, { fromKebab: true });
       });
       brCtxDefaultMenu.appendChild(act);
       const rect = anchorBtn.getBoundingClientRect();
@@ -22267,12 +22317,19 @@ document.addEventListener('DOMContentLoaded', function() {
       var can = list.length > 1;
       btn.classList.toggle('is-static', !can);
       btn.setAttribute('aria-disabled', can ? 'false' : 'true');
+      var menuWasOpen = false;
+      // Consume any armed default-change animation: only the render the
+      // change's own refresh triggers may apply it, and only while fresh.
+      var anim = pendingDefaultAnim;
+      pendingDefaultAnim = null;
+      if (anim && (Date.now() - anim.at > 4000)) anim = null;
       if (menu) {
+        menuWasOpen = !menu.hidden;
         menu.innerHTML = '';
         menu.hidden = true;
         btn.setAttribute('aria-expanded', 'false');
       }
-      if (!can || !menu) return;
+      if (!can || !menu) { keepChromeMenuOpenOnce = false; return; }
       list.forEach(function (lg) {
         var item = document.createElement('div');
         item.className = 'br-ctx-menu-item' + (String(lg.league_id) === String(currentLeagueId) ? ' is-current' : '');
@@ -22289,10 +22346,10 @@ document.addEventListener('DOMContentLoaded', function() {
         itemName.textContent = lg.name || lg.label || 'Unnamed League';
         item.appendChild(itemName);
         if (isDefaultLeague(lg)) {
-          var badge = document.createElement('span');
-          badge.className = 'br-ctx-badge';
-          badge.textContent = 'Default';
-          item.appendChild(badge);
+          var label = document.createElement('span');
+          label.className = 'br-ctx-default-label';
+          label.textContent = 'Default';
+          item.appendChild(label);
         }
         var itemPlat = platformLabel(lg.platform);
         if (itemPlat) {
@@ -22344,6 +22401,43 @@ document.addEventListener('DOMContentLoaded', function() {
         if (defaultLeagueRef) postDefaultLeague(null);
       });
       menu.appendChild(clearItem);
+      // One-shot default-change feedback on the fresh rows: a change made
+      // from a row kebab keeps the menu open so its result is visible,
+      // and the new state's label/check animate in exactly once.
+      if (keepChromeMenuOpenOnce) {
+        keepChromeMenuOpenOnce = false;
+        if (menuWasOpen) {
+          menu.hidden = false;
+          btn.setAttribute('aria-expanded', 'true');
+        }
+      }
+      if (anim) {
+        const animTargets = [];
+        if (anim.action === 'set') {
+          const freshLabel = menu.querySelector('.br-ctx-default-label');
+          if (freshLabel) {
+            freshLabel.classList.add('br-ctx-label-in');
+            animTargets.push(freshLabel);
+            const row = freshLabel.closest('.br-ctx-menu-item');
+            const rowCheck = row && row.querySelector('.br-ctx-check');
+            if (rowCheck) {
+              rowCheck.classList.add('br-ctx-check-in');
+              animTargets.push(rowCheck);
+            }
+          }
+        } else {
+          const clearCheck = menu.querySelector('.br-ctx-clear.is-current .br-ctx-check');
+          if (clearCheck) {
+            clearCheck.classList.add('br-ctx-check-in');
+            animTargets.push(clearCheck);
+          }
+        }
+        if (animTargets.length) {
+          setTimeout(() => animTargets.forEach(el => {
+            el.classList.remove('br-ctx-label-in', 'br-ctx-check-in');
+          }), 500);
+        }
+      }
     }
 
     (function wireLeagueChromeChip() {

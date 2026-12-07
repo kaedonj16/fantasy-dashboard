@@ -405,3 +405,60 @@ def test_picker_markup_itself_has_no_toast_trigger():
     out = render_picker_html([_picker_row()], "/portfolio")
     assert "_showNotifToast" not in out
     assert "changelog_toast_last" not in out
+
+
+# ── Chrome switcher default-change animation ─────────────────────────────
+
+def test_switcher_default_animation_css_exists_with_reduced_motion_guard():
+    from pathlib import Path
+
+    css = (Path(__file__).resolve().parent.parent / "static" / "dashboard.css").read_text()
+    for token in ("@keyframes brCtxLabelIn", "@keyframes brCtxFadeOut",
+                  "@keyframes brCtxCheckIn", "@keyframes brCtxPulseAccent",
+                  "@keyframes brCtxPulseMuted",
+                  ".br-ctx-default-label.br-ctx-label-in",
+                  ".br-ctx-default-label.br-ctx-label-out",
+                  ".br-ctx-check.br-ctx-check-in", ".br-ctx-check.br-ctx-check-out",
+                  ".br-ctx-league.br-ctx-pulse-accent", ".br-ctx-league.br-ctx-pulse-muted"):
+        assert token in css, token
+    # The Default marker is a plain text label, not a pill: 11px,
+    # semibold, muted, with no background, border, padding, or radius.
+    label_rule = css[css.index(".br-ctx-default-label {"):css.index(".br-ctx-kebab {")]
+    assert "font-size: 11px" in label_rule
+    assert "font-weight: 600" in label_rule
+    assert "color: var(--text-muted)" in label_rule
+    for banned in ("background", "border", "padding", "border-radius"):
+        assert banned not in label_rule, banned
+    assert ".br-ctx-badge" not in css
+    # The settings league list carries the same plain label treatment.
+    ls_rule = css[css.index(".ls-item-badge {"):css.index(".settings-opening-row {")]
+    assert "background" not in ls_rule
+    assert "border-radius" not in ls_rule
+    assert "color: var(--text-muted)" in ls_rule
+    # The animation classes sit under a reduced-motion guard that kills
+    # the animation outright.
+    guard_at = css.index("@media (prefers-reduced-motion: reduce)", css.index("brCtxPulseMuted"))
+    guard_block = css[guard_at:guard_at + 700]
+    assert ".br-ctx-pulse-accent" in guard_block
+    assert "animation: none" in guard_block
+    # No banned pill radius rides along with the new styles.
+    anim_block = css[css.index("@keyframes brCtxLabelIn"):guard_at]
+    assert "border-radius: 999px" not in anim_block
+
+
+def test_switcher_default_animation_is_armed_only_on_api_success():
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parent.parent / "static" / "app.js").read_text()
+    # Arming happens inside the postDefaultLeague success branch, after
+    # the d.ok check, so a failed call never animates.
+    post_at = src.index("function postDefaultLeague")
+    block = src[post_at:post_at + 1600]
+    assert block.index("d.ok") < block.index("animateDefaultChange(")
+    # The kebab action is the switcher entry point that keeps the menu
+    # open for the result.
+    assert "postDefaultLeague(isDef ? null : lg, { fromKebab: true })" in src
+    # The render consumes the armed state exactly once.
+    fill_at = src.index("function fillLeagueChromeMenu")
+    fill_block = src[fill_at:fill_at + 1600]
+    assert "pendingDefaultAnim = null" in fill_block
