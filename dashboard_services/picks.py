@@ -6,6 +6,7 @@ import json
 import glob
 import logging
 import os
+import re
 import threading
 from datetime import date
 from typing import Dict
@@ -13,6 +14,54 @@ from typing import Dict
 from utils.paths import DATA_DIR
 
 logger = logging.getLogger(__name__)
+
+
+# ── Dead-pick cutoff ────────────────────────────────────────────────────────
+# A pick id encodes its draft year ("2027_1_mid"); once that year is the
+# current NFL season, the draft has already happened and the pick has
+# become players, so it must never be offered, snapshotted, or shown as a
+# mover (FantasyCalc drops the completed class's picks entirely, for the
+# same reason). The model build (value_model_training) and the history
+# snapshot / movers path (player_value_history) share this helper so every
+# surface applies the same cutoff. load_pick_value_table itself is
+# deliberately NOT filtered: trade-intel historical pricing calls it
+# season-aware and still needs older picks.
+_PICK_ID_RE = re.compile(r"^(\d{4})_(\d+)(?:_(.+))?$")
+
+
+def pick_id_year(player_id) -> int | None:
+    """Draft year encoded in a pick id ("2027_1_mid" -> 2027), else None."""
+    m = _PICK_ID_RE.match(str(player_id or ""))
+    if not m:
+        return None
+    return int(m.group(1))
+
+
+def current_pick_cutoff_year() -> int:
+    """Current NFL season: picks from this year or earlier are dead.
+
+    Mirrors app.py's league-players cutoff: the season from Sleeper's NFL
+    state, falling back to today's calendar year when the state is
+    unavailable. get_nfl_state is imported lazily so importing this module
+    never risks an import cycle with dashboard_services.api.
+    """
+    try:
+        from dashboard_services.api import get_nfl_state
+
+        season = int((get_nfl_state() or {}).get("season") or 0)
+    except Exception:
+        season = 0
+    return season or date.today().year
+
+
+def is_dead_pick(player_id, cutoff_year: int | None = None) -> bool:
+    """True when player_id is a pick from a completed draft."""
+    year = pick_id_year(player_id)
+    if year is None:
+        return False
+    if cutoff_year is None:
+        cutoff_year = current_pick_cutoff_year()
+    return year <= cutoff_year
 
 
 # ── mtime-guarded cache for load_pick_value_table ────────────────────────────
@@ -243,6 +292,7 @@ def load_pick_value_table(
     current_year: int | None = None,
     *,
     is_sf: bool = False,
+    use_wls_overlay: bool = True,
     **_kwargs,
 ) -> Dict[str, float]:
     """
@@ -254,6 +304,14 @@ def load_pick_value_table(
 
     When ``is_sf`` is True, uses the WLS/FantasyCalc SF axis so SF trade and
     draft boards don't price picks with 1QB capital.
+
+    ``use_wls_overlay=False`` skips the WLS file entirely and builds the
+    table from the remaining sources (the trade_intel_pick_stats DB
+    fallback, with the market-calibration scale applied). The trade WLS
+    solve passes False for its pick prior: the prior must be external,
+    never the solve's own previous output — feeding the WLS file back as
+    its own prior let pick values compound on themselves (the December
+    2026 pick inflation). Default behavior is unchanged.
 
     Keys: "{season}_{round}_{slot_or_bucket}"
       e.g. "2026_1_01", "2026_1_early", "2027_2_mid"
@@ -267,11 +325,11 @@ def load_pick_value_table(
     if current_year is None:
         current_year = date.today().year
 
-    wls_path = _resolve_wls_path()
+    wls_path = _resolve_wls_path() if use_wls_overlay else None
     cache_key = None
     signature = None
     try:
-        wls_exists = wls_path.exists()
+        wls_exists = wls_path.exists() if wls_path is not None else False
     except Exception:
         wls_exists = False
     if wls_exists:
@@ -284,7 +342,7 @@ def load_pick_value_table(
 
     result = _load_pick_value_table_uncached(
         league_teams=league_teams, current_year=current_year,
-        is_sf=is_sf, wls_path=wls_path,
+        is_sf=is_sf, wls_path=wls_path, use_wls_overlay=use_wls_overlay,
     )
 
     if cache_key is not None:
@@ -301,6 +359,7 @@ def _load_pick_value_table_uncached(
     *,
     is_sf: bool = False,
     wls_path=None,
+    use_wls_overlay: bool = True,
 ) -> Dict[str, float]:
     if current_year is None:
         current_year = date.today().year
@@ -308,11 +367,14 @@ def _load_pick_value_table_uncached(
     final: Dict[str, float] = {}
     axis = "sf" if is_sf else "1qb"
 
-    # Primary source: WLS latest file (has both slot and bucket picks)
-    if wls_path is None:
+    # Primary source: WLS latest file (has both slot and bucket picks).
+    # Skipped entirely when use_wls_overlay is False (see
+    # load_pick_value_table): the table then comes only from the DB
+    # fallback below, never from the WLS solve's own previous output.
+    if wls_path is None and use_wls_overlay:
         wls_path = _resolve_wls_path()
 
-    if wls_path.exists():
+    if use_wls_overlay and wls_path is not None and wls_path.exists():
         try:
             wls_data = json.loads(
                 wls_path.read_text(encoding="utf-8")

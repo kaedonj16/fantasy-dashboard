@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 
 from dashboard_services.api import get_nfl_state
-from dashboard_services.picks import load_pick_value_table
+from dashboard_services.picks import is_dead_pick, load_pick_value_table
 from data_building.external_data.player_history import load_player_history_df, build_player_history_features
 from data_building.external_data.player_investment import load_player_investment_context
 from data_building.value_guardrails import basket_mean, blend_wls_value, ema_anchor_scale, headroom_capped, overmarket_capped, qb_te_fc_capped, quantile_map_to_reference, scarcity_curve_correct, sf_nonqb_floor
@@ -1397,6 +1397,14 @@ def rewrite_value_table_with_model() -> Path:
         cleaned_assets.append(asset)
 
     pick_values = load_pick_value_table() or {}
+
+    # Dead-pick cutoff: picks from the current season or earlier belong
+    # to a completed draft (they are players now), so they never enter
+    # the model table. Mirrors the league-players payload cutoff in
+    # app.py. The pick table itself stays unfiltered — trade-intel
+    # historical pricing still needs older picks.
+    pick_values = {k: v for k, v in pick_values.items()
+                   if not is_dead_pick(k)}
 
     # Track which (year, round) pairs have slot entries (YYYY_R_NN where NN is numeric).
     # For those pairs, skip bucket picks — slots are more precise.

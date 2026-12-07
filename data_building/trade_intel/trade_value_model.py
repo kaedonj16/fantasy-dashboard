@@ -837,6 +837,25 @@ def _solve(
 # DB / file writes
 # ---------------------------------------------------------------------------
 
+def _band_pick_values(values, priors, has_real_prior, min_lift, max_lift):
+    """Band pick solve outputs to [min_lift, max_lift] x prior, like players.
+
+    Only picks with a REAL external prior are banded: a pick whose prior
+    is the no-external-value floor has nothing honest to band against, so
+    trade data prices it freely (floored at 0, as before). Pure function
+    over the pick slice (indices n_pl: of the solve vectors) so it is
+    testable without the DB or the solver.
+    """
+    out = np.clip(np.asarray(values, dtype=float), 0.0, None)
+    for j in range(len(out)):
+        if not has_real_prior[j]:
+            continue
+        prior = float(priors[j])
+        if prior > 0:
+            out[j] = min(max(out[j], prior * min_lift), prior * max_lift)
+    return out
+
+
 def _clamp_to_prev(new_val, prev_val):
     """Bound a new calibrated value to ±DAILY_MOVE_CAP of its previous value.
 
@@ -965,17 +984,46 @@ def _write_redraft_values(
     return written
 
 
+def _read_prev_pick_values() -> tuple[dict, dict]:
+    """Previous (1qb, sf) pick dicts from the WLS pick file, or ({}, {})
+    when the file is missing/unreadable (first run: nothing to clamp
+    against, so values establish freely)."""
+    try:
+        path = DATA_DIR / "pick_values_wls_latest.json"
+        if path.exists():
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return (data.get("1qb") or {}, data.get("sf") or {})
+    except Exception:
+        logger.debug("[trade_value_model] could not read previous pick values",
+                     exc_info=True)
+    return {}, {}
+
+
 def _write_pick_values(pick_values_1qb: dict[str, float], pick_values_sf: dict[str, float]) -> None:
     """
     Write WLS-derived pick values to a JSON file consumed by load_pick_value_table().
     Keys are in load_pick_value_table() format: '{year}_{rd}_{bucket}'.
+
+    Each value is clamped to ±DAILY_MOVE_CAP vs the value in the file
+    being overwritten — the same _clamp_to_prev the calibrated player
+    writes use. This file feeds back as the model build's pick table, so
+    an unclamped step here compounds day over day; player writes were
+    clamped all along and pick writes were not, which is how 1QB bucket
+    picks ran ~+19%/day for a week in December 2026. Keys with no
+    previous value pass through unclamped.
     """
+    prev_1qb, prev_sf = _read_prev_pick_values()
+    clamped_1qb = {k: _clamp_to_prev(v, prev_1qb.get(k))
+                   for k, v in pick_values_1qb.items()}
+    clamped_sf = {k: _clamp_to_prev(v, prev_sf.get(k))
+                  for k, v in pick_values_sf.items()}
+
     today = date.today().isoformat()
-    payload = {"date": today, "1qb": pick_values_1qb, "sf": pick_values_sf}
+    payload = {"date": today, "1qb": clamped_1qb, "sf": clamped_sf}
 
     (DATA_DIR / "pick_values_wls_latest.json").write_text(json.dumps(payload, indent=2))
 
-    logger.info("[trade_value_model] Wrote %d WLS pick values", len(pick_values_1qb))
+    logger.info("[trade_value_model] Wrote %d WLS pick values", len(clamped_1qb))
 
 
 # ---------------------------------------------------------------------------
@@ -1087,11 +1135,22 @@ def run_trade_value_model(
     )
 
     # Build prior vectors: player priors then pick priors
-    def _pick_prior(key: str, fmt: str) -> float:
+    def _pick_prior_lookup(key: str) -> float | None:
         # key format: "pick_{year}_{rd}_{bucket}" - strip prefix for lookup
         lookup = key[len("pick_"):]  # e.g. "2026_1_early"
         val = ext_pick_values.get(lookup) or ext_pick_values.get(lookup.rsplit("_", 1)[0])
-        return float(val) if val else 50.0  # 50-point floor if no external prior
+        return float(val) if val else None
+
+    def _pick_prior(key: str, fmt: str) -> float:
+        val = _pick_prior_lookup(key)
+        return val if val is not None else 50.0  # 50-point floor if no external prior
+
+    # Which picks carry a REAL external prior (vs the 50-point floor).
+    # Only real-prior picks are banded to their prior after the solve;
+    # the external table is format-agnostic, so one flag per pick serves
+    # both axes (the SF prior is the same value x 1.5, applied below).
+    pick_has_real_prior = [_pick_prior_lookup(k) is not None
+                           for k in pick_keys]
 
     prior_1qb = np.array(
         [player_prior[pid]["value_1qb"] for pid in player_ids] +
@@ -1211,9 +1270,19 @@ def run_trade_value_model(
         if prior_sf[i] > 0:
             v_sf_pos[i]  = max(v_sf_pos[i],  prior_sf[i]  * min_lift)
             v_sf_pos[i]  = min(v_sf_pos[i],  prior_sf[i]  * max_lift)
-    # Picks: floor at 0, let trade data determine the value freely
-    v_1qb_pos[n_pl:] = np.clip(v_1qb[n_pl:], 0.0, None)
-    v_sf_pos[n_pl:]  = np.clip(v_sf[n_pl:],  0.0, None)
+    # Picks: band to ±25% of the prior like players, but ONLY where the
+    # prior is a real external value — floor-only picks have nothing
+    # honest to band against and stay free (floored at 0). Picks used to
+    # be left entirely free here while players were banded AND their
+    # writes clamped; after the 2026-12-01 solve retune (λ 20 -> 5) that
+    # asymmetry let 1QB bucket picks compound ~+19%/day for a week,
+    # because the written pick file feeds back as the next run's prior.
+    v_1qb_pos[n_pl:] = _band_pick_values(
+        v_1qb[n_pl:], prior_1qb[n_pl:], pick_has_real_prior,
+        min_lift, max_lift)
+    v_sf_pos[n_pl:] = _band_pick_values(
+        v_sf[n_pl:], prior_sf[n_pl:], pick_has_real_prior,
+        min_lift, max_lift)
 
     # Normalize by anchoring the top-N basket MEAN to MAX_VALUE (not a single #1
     # player). The scale factor (MAX_VALUE / basket mean) is smoothed across
