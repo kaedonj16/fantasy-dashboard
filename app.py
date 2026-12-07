@@ -8110,29 +8110,46 @@ def render_page(
     _league_chrome = bool(
         _nav_lid and _nav_platform and _nav_season and (bool(league_id) or _signed_in)
     )
-    nav_html = (build_nav(_nav_lid, active, _nav_platform, _nav_season)
-                if _league_chrome
-                else build_nav(None, active, _nav_platform, _nav_season))
+    # The admin portal is its own shell, keyed on the request path:
+    # /admin exactly or anything under it (a lookalike prefix such as
+    # "/administrator" does not count). The nav suppression below, the
+    # dock block further down, and the adminShell flag in __brctx all
+    # use this same rule.
+    _req_path = request.path or ""
+    _is_admin_path = _req_path == "/admin" or _req_path.startswith("/admin/")
 
-    # The landing-page ticker belongs to the site chrome rather than the page
-    # content so it sits flush immediately beneath the top navigation.
-    if active == "home":
-        _nav_end = nav_html.find("</nav>") + len("</nav>")
-        nav_html = nav_html[:_nav_end] + HOME_TICKER_HTML + nav_html[_nav_end:]
+    if _is_admin_path:
+        # No site header/nav at all on admin paths: the portal pages
+        # carry their own in-content header (avenue tabs, role, sign
+        # out), so the shell's top bar is not emitted -- and neither
+        # are the link-a-league modal and its bundle, which ride
+        # inside the nav slot and belong to the site's chrome, not
+        # the portal's.
+        nav_html = ""
+    else:
+        nav_html = (build_nav(_nav_lid, active, _nav_platform, _nav_season)
+                    if _league_chrome
+                    else build_nav(None, active, _nav_platform, _nav_season))
 
-    # Inject the "Link a league" modal once per page (hidden until opened).
-    # Available to logged-out visitors too, so they can select a league and then
-    # get signed in via Google (select-league-then-login). nav_html is placed a
-    # single time, so appending here keeps the modal's element ids unique even
-    # though the settings gear itself renders twice.
-    nav_html = nav_html + _link_modal_html()
-    # The modal's JS lives in a versioned bundle (static/link_modal.js)
-    # instead of an inline <script> in every document: browsers cache it
-    # across pages instead of re-parsing ~39 KB per navigation. Deferred,
-    # so window.openLinkModal & friends exist before any click can land.
-    nav_html += (
-        f'\n<script src="/static/{_LINK_MODAL_JS_FILE}?v={_LINK_MODAL_JS_V}" defer></script>'
-    )
+        # The landing-page ticker belongs to the site chrome rather than the page
+        # content so it sits flush immediately beneath the top navigation.
+        if active == "home":
+            _nav_end = nav_html.find("</nav>") + len("</nav>")
+            nav_html = nav_html[:_nav_end] + HOME_TICKER_HTML + nav_html[_nav_end:]
+
+        # Inject the "Link a league" modal once per page (hidden until opened).
+        # Available to logged-out visitors too, so they can select a league and then
+        # get signed in via Google (select-league-then-login). nav_html is placed a
+        # single time, so appending here keeps the modal's element ids unique even
+        # though the settings gear itself renders twice.
+        nav_html = nav_html + _link_modal_html()
+        # The modal's JS lives in a versioned bundle (static/link_modal.js)
+        # instead of an inline <script> in every document: browsers cache it
+        # across pages instead of re-parsing ~39 KB per navigation. Deferred,
+        # so window.openLinkModal & friends exist before any click can land.
+        nav_html += (
+            f'\n<script src="/static/{_LINK_MODAL_JS_FILE}?v={_LINK_MODAL_JS_V}" defer></script>'
+        )
 
     # Logged-out visitors on lite_js pages (landing + public SEO surfaces) get
     # the slim public.js for a fast first paint. public.js omits everything below
@@ -8218,16 +8235,10 @@ def render_page(
         og_tags = _default_social_tags(title, description)
     json_ld = _site_json_ld()
 
-    # The admin portal is its own shell, keyed on the request path:
-    # /admin exactly or anything under it (a lookalike prefix such as
-    # "/administrator" does not count). The dock block below and the
-    # adminShell flag in __brctx use this same rule. The floating
-    # Discord invite banner never renders on admin pages either -- with
-    # the assistant suppressed there, the promo gate would otherwise
-    # hand it the slot and float it over the portal's own bars.
-    _req_path = request.path or ""
-    _is_admin_path = _req_path == "/admin" or _req_path.startswith("/admin/")
-
+    # The floating Discord invite banner never renders on admin pages
+    # either -- with the assistant suppressed there, the promo gate
+    # would otherwise hand it the slot and float it over the portal's
+    # own bars. (_is_admin_path is computed with the nav build above.)
     banner_html = "" if _is_admin_path else _discord_banner()
     banner_html += _google_link_pro_banner()
     banner_html += _pro_trial_banner()

@@ -666,6 +666,12 @@ def test_scouting_page_has_no_site_dock(app):
         assert "class='br-tabbar'" not in body
         assert "id='brMoreSheet'" not in body
         assert "class='has-tabbar'" not in body
+        # The site's top header/nav bar never renders here either:
+        # the portal's own in-content header (avenue tabs, role,
+        # sign out) is the page's only header.
+        assert "<nav class='top-nav" not in body
+        assert "id='navPills'" not in body
+        assert 'id="linkModal"' not in body
         # The floating assistant launcher and Discord pill are
         # JS-injected; the shell stamps its admin decision into
         # __brctx so their mount points never create them here.
