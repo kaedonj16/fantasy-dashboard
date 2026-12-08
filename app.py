@@ -22990,12 +22990,18 @@ def _rankings_methodology_faq() -> str:
 def page_players(platform: str = None, season: int = None, league_id: str = None,
                  _title: str | None = None, _desc: str | None = None,
                  _canonical: str | None = None,
-                 _extra_editorial: str | None = None):
+                 _extra_editorial: str | None = None,
+                 _updated_label: str | None = None):
     """Player Rankings page - searchable, filterable, sortable list of all players.
 
     _extra_editorial: optional extra server-rendered editorial HTML for a
     single public page (AdSense Tier 3 uses it for the dynasty trade value
     chart only). Callers that do not pass it render exactly as before.
+
+    _updated_label: optional pre-formatted date for the "Updated <date>"
+    stamp under the dynasty trade value chart's H1. The chart route
+    derives it from the value data's own build timestamp; when it is not
+    passed, no stamp renders.
     """
     from dashboard_services.pages.players_page import build_players_shell
     body_html = build_players_shell()
@@ -23039,8 +23045,17 @@ def page_players(platform: str = None, season: int = None, league_id: str = None
     if not platform:
         _h1 = ""
         if _canonical == "/dynasty-trade-value-chart":
-            _h1 = """
-      <h1 class="page-head-title" style="margin:0 0 8px;">Dynasty Trade Value Chart</h1>
+            # Dated freshness stamp directly under the title, the same
+            # subtitle slot the sibling boards use (dynasty hub, ROS,
+            # top movers). Rendered only when the route derived a label
+            # from the value data; never a render-time date.
+            _stamp = (
+                f'\n      <p class="page-head-sub" style="margin:0 0 8px;">'
+                f"Updated {html.escape(_updated_label)}</p>"
+                if _updated_label else ""
+            )
+            _h1 = f"""
+      <h1 class="page-head-title" style="margin:0 0 8px;">Dynasty Trade Value Chart</h1>{_stamp}
 """
         _intro = f"""
     <div class="static-section" style="max-width:860px;margin:0 auto 10px;">
