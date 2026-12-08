@@ -3561,6 +3561,7 @@ def _wrapped_timo_body(s, *, scope="league", weekly=False, season="",
         return f"<div class='{cls}'>{''.join(out)}</div>" if out else ""
 
     body = None
+    _body_cls = ""
     if kind in ("cover", "intro"):
         if weekly:
             body = (kick
@@ -3789,9 +3790,22 @@ def _wrapped_timo_body(s, *, scope="league", weekly=False, season="",
     elif kind in ("coaching", "playoffs"):
         body = None  # sections-based: handled below
         parts = [kick, huge(title or label, "tw-huge-sm")]
+        if kind == "playoffs":
+            # Height-locked slide: the counts ride as ONE compact row of
+            # three (never the tall two-per-row totgrid boxes) and the
+            # body carries the density tier the slide data computed, so
+            # the compact CSS in dashboard.css can shrink rows to fit.
+            _body_cls = (f" tw-body-playoffs"
+                         f" tw-density-{int(s.get('density') or 0)}")
         if s.get("lede"):
             parts.append(f"<p class='tw-translate'>{E(str(s['lede']))}</p>")
-        if s.get("counts"):
+        if s.get("counts") and kind == "playoffs":
+            parts.append(
+                "<div class='tw-counts'>" + "".join(
+                    f"<div class='tw-count'><b>{E(str(c.get('num') or 0))}</b>"
+                    f"<span>{E(str(c.get('label') or ''))}</span></div>"
+                    for c in s["counts"]) + "</div>")
+        elif s.get("counts"):
             parts.append(boxes_grid(
                 [{"num": str(c.get("num") or 0), "label": c.get("label") or ""}
                  for c in s["counts"]], "tw-totgrid"))
@@ -3929,7 +3943,7 @@ def _wrapped_timo_body(s, *, scope="league", weekly=False, season="",
         body = kick + huge(big, "tw-huge-word") + translate(sub)
     if body is None:
         return None
-    return f"<div class='tw-body'>{body}</div>"
+    return f"<div class='tw-body{_body_cls}'>{body}</div>"
 
 
 def _wrapped_overlay_markup(slides: list, share_data: dict | None = None,
@@ -4684,9 +4698,11 @@ def _wrapped_overlay_markup(slides: list, share_data: dict | None = None,
                     f"<span>{_esc(_head or '')}</span></div>"
                     + _bd_html + body + _foot)
             _foot = ""
+        _density_cls = (f" tw-density-{int(s.get('density') or 0)}"
+                        if kind == "playoffs" and s.get("density") else "")
         slide_html.append(
             f"<section class='wrapped-slide wrapped-timo timo-t-{_theme}{_light}"
-            f"{' wrapped-mvp' if s.get('mvp') else ''}{' wrapped-compact' if s.get('compact') else ''}'"
+            f"{' wrapped-mvp' if s.get('mvp') else ''}{' wrapped-compact' if s.get('compact') else ''}{_density_cls}'"
             f" style='--tacc:{_acc}'"
             f" data-kind='{kind}' data-head='{_esc(_head or '', quote=True)}'{_bgw}>{body}{_foot}</section>"
         )
@@ -5219,6 +5235,22 @@ def _wrapped_schedule_pairs(entries) -> list:
     return pairs
 
 
+def _playoff_density(total_rows: int) -> int:
+    """Density tier for a Playoff Picture slide, by settled row count.
+
+    The slide is height-locked with no scrolling, so a stretch-run week
+    that settles most of the league (the Week 13 shape: a bye locked,
+    four more clinched, four eliminated) must shrink to fit: tier 1 past
+    six settled rows, tier 2 past eight. The renderers key compact CSS
+    off this value; the Personal deck recomputes it for its filtered
+    sections."""
+    if total_rows > 8:
+        return 2
+    if total_rows > 6:
+        return 1
+    return 0
+
+
 def _weekly_wrapped_playoff_slide(ctx: dict, week: int):
     """'Playoff Picture' slide for a completed week: the teams that have
     mathematically clinched a berth (or a bye) and the teams eliminated, as
@@ -5480,6 +5512,7 @@ def _weekly_wrapped_playoff_slide(ctx: dict, week: int):
                 "num": False, "big": "", "dp": 0, "suffix": "", "label": "",
                 "sub": f"{' · '.join(_parts)} through Week {week}",
                 "sections": sections, "bgword": "PLAYOFFS",
+                "density": _playoff_density(_in + _out),
                 "alive": alive,
                 "counts": _counts,
                 "lede": _lede,
@@ -5506,6 +5539,196 @@ def _wrapped_team_name_is_plural(name) -> bool:
     if last.endswith("'s"):
         return False
     return last.endswith("s")
+
+
+def _weekly_wrapped_gotw_slide(ctx: dict, week: int, season,
+                               playoff_slide=None, seeds=None):
+    """The Weekly Wrapped 'Game of the Week' slide: a look AHEAD at next
+    week's featured matchup, built from the same deterministic pick the
+    hub badge and the recap use (_next_week_gotw_game). Carries the duel
+    teams with record/seed meta, the projected win-% split and scoreline,
+    stakes cards, an optional Playoff Picture watch card, a form strip
+    (last-3 average + streak per team) and a season-series line. None
+    when there is no next-week game to preview. Shared by the deck
+    builder and the Weekly Recap's Up Next section so both surfaces
+    carry the same furniture for the same matchup."""
+    _game = _next_week_gotw_game(
+        ctx, week, str(ctx.get("platform") or "sleeper"),
+        str(ctx.get("resolved_league_id") or ctx.get("league_id") or ""),
+        season)
+    if not _game or not _game.get("team_a") or not _game.get("team_b"):
+        return None
+    _nw = int(_game.get("target_week") or (week + 1))
+    _ra, _rb = _game.get("rank_a"), _game.get("rank_b")
+    _why = ""
+    if _ra and _rb:
+        _why = (f"#{_ra} ({_game.get('record_a') or '?'}) vs "
+                f"#{_rb} ({_game.get('record_b') or '?'})")
+    _pa, _pb = _game.get("proj_a"), _game.get("proj_b")
+    if isinstance(_pa, (int, float)) and isinstance(_pb, (int, float)):
+        _sub = f"Projected {_pa:.1f}–{_pb:.1f}"
+        _scoreline = f"{_pa:.1f}-{_pb:.1f}"
+    else:
+        _sub = "Next week's featured showdown"
+        _scoreline = ""
+    # Per-team duel meta (record · seed), rendered inside each
+    # duel box -- the mock's treatment; the standalone why line
+    # only renders when a meta is missing.
+    _duel_meta = []
+    for _rec_x, _rank_x in ((_game.get("record_a"), _ra),
+                            (_game.get("record_b"), _rb)):
+        _bits = [str(_rec_x)] if _rec_x else []
+        if _rank_x:
+            _bits.append(f"Seed {_rank_x}")
+        _duel_meta.append(" · ".join(_bits))
+    _g = {"kind": "gotw", "eyebrow": f"WEEK {_nw} · GAME OF THE WEEK",
+          "big": f"{_game['team_a']} vs {_game['team_b']}",
+          "num": False, "dp": 0, "suffix": "", "label": "", "sub": _sub,
+          "title": "Game of the Week", "title_em": "Week",
+          "preview_teams": [_game["team_a"], _game["team_b"]],
+          "duel_meta": _duel_meta,
+          "win_prob_a": _game.get("win_prob_a"),
+          "why": _why}
+    _g["scoreline"] = _scoreline
+    _g["bgword"] = "SHOWDOWN"
+    # Stakes, from the seeds through the wrapped week vs the
+    # league's playoff cut and bye lines. Only teams at or near a
+    # line get a line; a mid-table game carries none.
+    _stakes = []
+    try:
+        from utils.standings import bye_count as _bye_count
+        _pset: dict = {}
+        _pset.update((ctx.get("league") or {}).get("settings") or {})
+        _pset.update(ctx.get("league_settings") or {})
+        _pt = int(_pset.get("playoff_teams") or 6)
+        _nbyes = int(_bye_count(_pt))
+    except Exception:
+        _pt, _nbyes = 6, 0
+    for _tm, _rid in ((_game["team_a"], _game.get("roster_id_a")),
+                      (_game["team_b"], _game.get("roster_id_b"))):
+        _sd = (seeds or {}).get(str(_rid)) if _rid is not None else None
+        if _sd is None:
+            continue
+        if _nbyes and _sd <= _nbyes:
+            _phrase = "in a bye spot"
+        elif _sd <= _pt:
+            _phrase = "in playoff position"
+        elif _sd <= _pt + 2:
+            _phrase = "on the bubble"
+        else:
+            continue
+        _stakes.append((str(_tm), f"#{_sd} seed · {_phrase}"))
+    if _stakes:
+        _g["stakes"] = _stakes
+    # Third stakes card: the first watch candidate from the
+    # Playoff Picture slide's scenario run whose subject is
+    # neither GOTW team (clinch / elimination / spoiler). No
+    # candidate (the common bounds-mode case) keeps two cards.
+    for _wc in ((playoff_slide or {}).get("watch") or []):
+        if _wc.get("subject") not in (_game["team_a"],
+                                      _game["team_b"]):
+            _g["watch"] = _wc
+            break
+    # Form strip + season series, from the same finalized
+    # df_weekly the standings slide aggregates: each team's
+    # last-three scoring average and current streak, and the
+    # pair's earlier meetings this season. Best-effort like
+    # the standings slide; absent data simply omits the block.
+    try:
+        _fdf = ctx.get("df_weekly")
+        if (_fdf is not None and not getattr(_fdf, "empty", True)
+                and "points" in _fdf.columns
+                and "roster_id" in _fdf.columns):
+            _fdf = _fdf.copy()
+            _fdf = _fdf[pd.to_numeric(_fdf["week"], errors="coerce") <= week]
+            if "finalized" in _fdf.columns:
+                _fdf = _fdf[_fdf["finalized"] == True]
+            _fpts = pd.to_numeric(_fdf["points"], errors="coerce")
+            _fdf = _fdf[_fpts.notna() & (_fpts > 0)]
+            _fdf["points"] = _fpts.loc[_fdf.index]
+            _ra_s = str(_game.get("roster_id_a"))
+            _rb_s = str(_game.get("roster_id_b"))
+            _form = []
+            for _rid_x, _tm_x in ((_ra_s, _game["team_a"]),
+                                  (_rb_s, _game["team_b"])):
+                _t = _fdf[_fdf["roster_id"].astype(str) == _rid_x]
+                if _t.empty:
+                    continue
+                _t = _t.sort_values("week")
+                _last = _t.tail(3)
+                _streak = ""
+                if "points_against" in _t.columns:
+                    _res = ["W" if p > a else "L" if p < a else "T"
+                            for p, a in zip(
+                                _t["points"],
+                                pd.to_numeric(_t["points_against"],
+                                              errors="coerce"))]
+                    if _res:
+                        _cnt = 1
+                        for _r0 in reversed(_res[:-1]):
+                            if _r0 == _res[-1]:
+                                _cnt += 1
+                            else:
+                                break
+                        _streak = f"{_res[-1]}{_cnt}"
+                _form.append({
+                    "team": str(_tm_x),
+                    "avg": float(_last["points"].mean()),
+                    "n": int(len(_last)),
+                    "streak": _streak})
+            if len(_form) == 2:
+                _g["form"] = _form
+            if "matchup_id" in _fdf.columns:
+                _mtg = _aw = _bw = 0
+                _last_m = None
+                for (_w_x, _m_x), _grp in _fdf.groupby(
+                        ["week", "matchup_id"]):
+                    if len(_grp) != 2:
+                        continue
+                    _gm = {str(r["roster_id"]): float(r["points"])
+                           for _, r in _grp.iterrows()}
+                    if _ra_s not in _gm or _rb_s not in _gm:
+                        continue
+                    _mtg += 1
+                    _pa_x, _pb_x = _gm[_ra_s], _gm[_rb_s]
+                    if _pa_x > _pb_x:
+                        _aw += 1
+                    elif _pb_x > _pa_x:
+                        _bw += 1
+                    _last_m = (int(_w_x), _pa_x, _pb_x)
+                if _last_m:
+                    _w_x, _pa_x, _pb_x = _last_m
+                    if _pa_x == _pb_x:
+                        _g["series"] = (
+                            f"Week {_w_x}: {_game['team_a']} and "
+                            f"{_game['team_b']} tied "
+                            f"{_pa_x:.1f}–{_pb_x:.1f}.")
+                    else:
+                        if _pa_x > _pb_x:
+                            _win_t, _win_p = _game["team_a"], _pa_x
+                            _los_t, _los_p = _game["team_b"], _pb_x
+                        else:
+                            _win_t, _win_p = _game["team_b"], _pb_x
+                            _los_t, _los_p = _game["team_a"], _pa_x
+                        _stxt = (f"Week {_w_x}: {_win_t} beat "
+                                 f"{_los_t} {_win_p:.1f}–{_los_p:.1f}.")
+                        if _mtg > 1 and _aw != _bw:
+                            _lead_t = (_game["team_a"] if _aw > _bw
+                                       else _game["team_b"])
+                            _lead_v = ("lead" if
+                                       _wrapped_team_name_is_plural(
+                                           _lead_t) else "leads")
+                            _stxt += (f" {_lead_t} {_lead_v} the "
+                                      f"season series "
+                                      f"{max(_aw, _bw)}–"
+                                      f"{min(_aw, _bw)}.")
+                        elif _mtg > 1:
+                            _stxt += (f" The season series is "
+                                      f"tied {_aw}–{_bw}.")
+                        _g["series"] = _stxt
+    except Exception:
+        pass  # form/series are best-effort GOTW furniture
+    return _g
 
 
 def _build_weekly_wrapped_slides(ctx: dict, league_name: str, season, week,
@@ -5877,186 +6100,14 @@ def _build_weekly_wrapped_slides(ctx: dict, league_name: str, season, week,
             slides.append(_playoff_slide)
 
     # ── Game of the week: a look AHEAD at next week's featured matchup ─────
-    # The GOTW is a preview concept -- there is no winner yet. Closing teaser
-    # of the deck, built from the same deterministic pick the hub badge and
-    # the recap use. Lazy-build only (fetches next-week previews +
+    # Built by _weekly_wrapped_gotw_slide (shared with the Weekly Recap's
+    # Up Next section). Lazy-build only (fetches next-week previews +
     # projections), so the hub's cheap launcher check skips it.
     if include_players:
-        _game = _next_week_gotw_game(
-            ctx, week, str(ctx.get("platform") or "sleeper"),
-            str(ctx.get("resolved_league_id") or ctx.get("league_id") or ""),
-            season)
-        if _game and _game.get("team_a") and _game.get("team_b"):
-            _nw = int(_game.get("target_week") or (week + 1))
-            _ra, _rb = _game.get("rank_a"), _game.get("rank_b")
-            _why = ""
-            if _ra and _rb:
-                _why = (f"#{_ra} ({_game.get('record_a') or '?'}) vs "
-                        f"#{_rb} ({_game.get('record_b') or '?'})")
-            _pa, _pb = _game.get("proj_a"), _game.get("proj_b")
-            if isinstance(_pa, (int, float)) and isinstance(_pb, (int, float)):
-                _sub = f"Projected {_pa:.1f}–{_pb:.1f}"
-                _scoreline = f"{_pa:.1f}-{_pb:.1f}"
-            else:
-                _sub = "Next week's featured showdown"
-                _scoreline = ""
-            # Per-team duel meta (record · seed), rendered inside each
-            # duel box -- the mock's treatment; the standalone why line
-            # only renders when a meta is missing.
-            _duel_meta = []
-            for _rec_x, _rank_x in ((_game.get("record_a"), _ra),
-                                    (_game.get("record_b"), _rb)):
-                _bits = [str(_rec_x)] if _rec_x else []
-                if _rank_x:
-                    _bits.append(f"Seed {_rank_x}")
-                _duel_meta.append(" · ".join(_bits))
-            _g = {**_txt("gotw", f"WEEK {_nw} · GAME OF THE WEEK",
-                         f"{_game['team_a']} vs {_game['team_b']}", "", _sub),
-                  "title": "Game of the Week", "title_em": "Week",
-                  "preview_teams": [_game["team_a"], _game["team_b"]],
-                  "duel_meta": _duel_meta,
-                  "win_prob_a": _game.get("win_prob_a"),
-                  "why": _why}
-            _g["scoreline"] = _scoreline
-            _g["bgword"] = "SHOWDOWN"
-            # Stakes, from the seeds through the wrapped week vs the
-            # league's playoff cut and bye lines. Only teams at or near a
-            # line get a line; a mid-table game carries none.
-            _stakes = []
-            try:
-                from utils.standings import bye_count as _bye_count
-                _pset: dict = {}
-                _pset.update((ctx.get("league") or {}).get("settings") or {})
-                _pset.update(ctx.get("league_settings") or {})
-                _pt = int(_pset.get("playoff_teams") or 6)
-                _nbyes = int(_bye_count(_pt))
-            except Exception:
-                _pt, _nbyes = 6, 0
-            for _tm, _rid in ((_game["team_a"], _game.get("roster_id_a")),
-                              (_game["team_b"], _game.get("roster_id_b"))):
-                _sd = _seeds.get(str(_rid)) if _rid is not None else None
-                if _sd is None:
-                    continue
-                if _nbyes and _sd <= _nbyes:
-                    _phrase = "in a bye spot"
-                elif _sd <= _pt:
-                    _phrase = "in playoff position"
-                elif _sd <= _pt + 2:
-                    _phrase = "on the bubble"
-                else:
-                    continue
-                _stakes.append((str(_tm), f"#{_sd} seed · {_phrase}"))
-            if _stakes:
-                _g["stakes"] = _stakes
-            # Third stakes card: the first watch candidate from the
-            # Playoff Picture slide's scenario run whose subject is
-            # neither GOTW team (clinch / elimination / spoiler). No
-            # candidate (the common bounds-mode case) keeps two cards.
-            for _wc in ((_playoff_slide or {}).get("watch") or []):
-                if _wc.get("subject") not in (_game["team_a"],
-                                              _game["team_b"]):
-                    _g["watch"] = _wc
-                    break
-            # Form strip + season series, from the same finalized
-            # df_weekly the standings slide aggregates: each team's
-            # last-three scoring average and current streak, and the
-            # pair's earlier meetings this season. Best-effort like
-            # the standings slide; absent data simply omits the block.
-            try:
-                _fdf = ctx.get("df_weekly")
-                if (_fdf is not None and not getattr(_fdf, "empty", True)
-                        and "points" in _fdf.columns
-                        and "roster_id" in _fdf.columns):
-                    _fdf = _fdf.copy()
-                    _fdf = _fdf[pd.to_numeric(_fdf["week"], errors="coerce") <= week]
-                    if "finalized" in _fdf.columns:
-                        _fdf = _fdf[_fdf["finalized"] == True]
-                    _fpts = pd.to_numeric(_fdf["points"], errors="coerce")
-                    _fdf = _fdf[_fpts.notna() & (_fpts > 0)]
-                    _fdf["points"] = _fpts.loc[_fdf.index]
-                    _ra_s = str(_game.get("roster_id_a"))
-                    _rb_s = str(_game.get("roster_id_b"))
-                    _form = []
-                    for _rid_x, _tm_x in ((_ra_s, _game["team_a"]),
-                                          (_rb_s, _game["team_b"])):
-                        _t = _fdf[_fdf["roster_id"].astype(str) == _rid_x]
-                        if _t.empty:
-                            continue
-                        _t = _t.sort_values("week")
-                        _last = _t.tail(3)
-                        _streak = ""
-                        if "points_against" in _t.columns:
-                            _res = ["W" if p > a else "L" if p < a else "T"
-                                    for p, a in zip(
-                                        _t["points"],
-                                        pd.to_numeric(_t["points_against"],
-                                                      errors="coerce"))]
-                            if _res:
-                                _cnt = 1
-                                for _r0 in reversed(_res[:-1]):
-                                    if _r0 == _res[-1]:
-                                        _cnt += 1
-                                    else:
-                                        break
-                                _streak = f"{_res[-1]}{_cnt}"
-                        _form.append({
-                            "team": str(_tm_x),
-                            "avg": float(_last["points"].mean()),
-                            "n": int(len(_last)),
-                            "streak": _streak})
-                    if len(_form) == 2:
-                        _g["form"] = _form
-                    if "matchup_id" in _fdf.columns:
-                        _mtg = _aw = _bw = 0
-                        _last_m = None
-                        for (_w_x, _m_x), _grp in _fdf.groupby(
-                                ["week", "matchup_id"]):
-                            if len(_grp) != 2:
-                                continue
-                            _gm = {str(r["roster_id"]): float(r["points"])
-                                   for _, r in _grp.iterrows()}
-                            if _ra_s not in _gm or _rb_s not in _gm:
-                                continue
-                            _mtg += 1
-                            _pa_x, _pb_x = _gm[_ra_s], _gm[_rb_s]
-                            if _pa_x > _pb_x:
-                                _aw += 1
-                            elif _pb_x > _pa_x:
-                                _bw += 1
-                            _last_m = (int(_w_x), _pa_x, _pb_x)
-                        if _last_m:
-                            _w_x, _pa_x, _pb_x = _last_m
-                            if _pa_x == _pb_x:
-                                _g["series"] = (
-                                    f"Week {_w_x}: {_game['team_a']} and "
-                                    f"{_game['team_b']} tied "
-                                    f"{_pa_x:.1f}–{_pb_x:.1f}.")
-                            else:
-                                if _pa_x > _pb_x:
-                                    _win_t, _win_p = _game["team_a"], _pa_x
-                                    _los_t, _los_p = _game["team_b"], _pb_x
-                                else:
-                                    _win_t, _win_p = _game["team_b"], _pb_x
-                                    _los_t, _los_p = _game["team_a"], _pa_x
-                                _stxt = (f"Week {_w_x}: {_win_t} beat "
-                                         f"{_los_t} {_win_p:.1f}–{_los_p:.1f}.")
-                                if _mtg > 1 and _aw != _bw:
-                                    _lead_t = (_game["team_a"] if _aw > _bw
-                                               else _game["team_b"])
-                                    _lead_v = ("lead" if
-                                               _wrapped_team_name_is_plural(
-                                                   _lead_t) else "leads")
-                                    _stxt += (f" {_lead_t} {_lead_v} the "
-                                              f"season series "
-                                              f"{max(_aw, _bw)}–"
-                                              f"{min(_aw, _bw)}.")
-                                elif _mtg > 1:
-                                    _stxt += (f" The season series is "
-                                              f"tied {_aw}–{_bw}.")
-                                _g["series"] = _stxt
-            except Exception:
-                pass  # form/series are best-effort GOTW furniture
-            slides.append(_g)
+        _gotw_slide = _weekly_wrapped_gotw_slide(
+            ctx, week, season, playoff_slide=_playoff_slide, seeds=_seeds)
+        if _gotw_slide:
+            slides.append(_gotw_slide)
 
     # ── Oh My: the week's extremes — heartbreak, blowout, bench regret —
     # from the same matchup rows and lineup analysis the deck already built.
@@ -6502,7 +6553,10 @@ def _build_weekly_personal_slides(ctx: dict, league_name: str, season,
                                      "rows": _my_rows})
         if _my_sections:
             slides.append({**_pp, "sections": _my_sections, "alive": [],
-                           "title": "Playoff Picture"})
+                           "title": "Playoff Picture",
+                           "density": _playoff_density(sum(
+                               len(_sec.get("rows") or [])
+                               for _sec in _my_sections))})
 
     # 8. GOTW: theirs when they are in it; else the league GOTW, with
     # their own next opponent riding as the watch card when the schedule

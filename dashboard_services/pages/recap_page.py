@@ -514,6 +514,198 @@ def _recap_standings_rows(df_weekly, division_by_rid, has_divisions, *, median_m
     return rows
 
 
+_PLAYOFF_PICTURE_CSS = """
+<style>
+  .rc-pp-card { padding:14px 16px; display:flex; flex-direction:column; gap:12px; }
+  .rc-pp-counts { display:flex; flex-wrap:wrap; gap:8px; }
+  .rc-pp-count { display:inline-flex; align-items:baseline; gap:6px; padding:5px 10px;
+                 border:1px solid var(--border); border-radius:8px; font-size:11px;
+                 font-weight:700; letter-spacing:.06em; text-transform:uppercase;
+                 color:var(--muted); }
+  .rc-pp-count b { font-size:16px; font-weight:800; color:var(--text); letter-spacing:0; }
+  .rc-pp-group-h { display:flex; align-items:baseline; gap:8px; font-size:11px;
+                   font-weight:800; letter-spacing:.07em; text-transform:uppercase;
+                   color:var(--muted); }
+  .rc-pp-group-h span { font-weight:600; letter-spacing:0; text-transform:none; }
+  .rc-pp-row { display:flex; align-items:center; gap:10px; padding:6px 0;
+               border-bottom:1px dashed var(--border); }
+  .rc-pp-row:last-child { border-bottom:none; }
+  .rc-pp-seed { font-size:11px; font-weight:800; color:var(--muted); width:26px; flex-shrink:0; }
+  .rc-pp-name { flex:1; min-width:0; font-size:14px; font-weight:700; overflow-wrap:anywhere; }
+  .rc-pp-name span { font-weight:600; color:var(--muted); font-size:12px; }
+  .rc-pp-pf { font-size:12px; color:var(--muted); flex-shrink:0; font-variant-numeric:tabular-nums; }
+  .rc-pp-rec { font-size:15px; font-weight:800; flex-shrink:0; font-variant-numeric:tabular-nums; }
+  .rc-pp-alive { font-size:13px; color:var(--muted); line-height:1.5; }
+  .rc-pp-alive b { color:var(--text); font-size:11px; letter-spacing:.07em; text-transform:uppercase; }
+  .rc-pp-watch { border:1px solid var(--border); border-radius:8px; padding:9px 11px; }
+  .rc-pp-watch-lead { font-size:11px; font-weight:800; letter-spacing:.07em;
+                      text-transform:uppercase; color:var(--accent); }
+  .rc-pp-watch-text { font-size:13px; margin-top:2px; line-height:1.45; }
+</style>"""
+
+
+def _playoff_picture_section_html(slide) -> str:
+    """The Recap page's Playoff Picture section, rendered in the page's own
+    grammar from the Weekly Wrapped slide dict
+    (history_page._weekly_wrapped_playoff_slide): the counts strip, the
+    CLINCHED A BYE / CLINCHED / ELIMINATED groups with seed, record and
+    points for, the still-alive list and any watch items. '' when the
+    helper produced no slide (outside the stretch window, or nothing
+    settled yet), so the section simply does not exist those weeks."""
+    import html as _html
+
+    if not slide:
+        return ""
+    sections = [s for s in (slide.get("sections") or []) if s.get("rows")]
+    if not sections:
+        return ""
+    esc = _html.escape
+    counts_html = ""
+    if slide.get("counts"):
+        counts_html = ('<div class="rc-pp-counts">' + "".join(
+            f'<span class="rc-pp-count"><b>{esc(str(c.get("num") or 0))}</b>'
+            f'{esc(str(c.get("label") or ""))}</span>'
+            for c in slide["counts"]) + "</div>")
+    groups_html = []
+    for sec in sections:
+        rows = []
+        for r in sec.get("rows") or []:
+            mgr = (f' <span>@{esc(str(r["mgr"]))}</span>' if r.get("mgr") else "")
+            rows.append(
+                f'<div class="rc-pp-row"><span class="rc-pp-seed">{esc(str(r.get("k") or ""))}</span>'
+                f'<div class="rc-pp-name">{esc(str(r.get("n") or ""))}{mgr}</div>'
+                f'<span class="rc-pp-pf">{esc(str(r.get("vnote") or ""))}</span>'
+                f'<span class="rc-pp-rec">{esc(str(r.get("v") or ""))}</span></div>')
+        note = (f'<span>{esc(str(sec["note"]))}</span>' if sec.get("note") else "")
+        groups_html.append(
+            f'<div class="rc-pp-group"><div class="rc-pp-group-h">'
+            f'{esc(str(sec.get("title") or ""))}{note}</div>{"".join(rows)}</div>')
+    alive_html = ""
+    if slide.get("alive"):
+        alive_html = (f'<div class="rc-pp-alive"><b>Still alive</b> &middot; '
+                      + " &middot; ".join(esc(str(a)) for a in slide["alive"]) + "</div>")
+    watch_html = ""
+    if slide.get("watch"):
+        watch_html = "".join(
+            f'<div class="rc-pp-watch"><div class="rc-pp-watch-lead">'
+            f'{esc(str(w.get("lead") or ""))}</div>'
+            f'<div class="rc-pp-watch-text">{esc(str(w.get("text") or ""))}</div></div>'
+            for w in slide["watch"] if w.get("text"))
+    lede = (f'<small>{esc(str(slide["lede"]))}</small>' if slide.get("lede") else "")
+    return (f'<section class="recap-section recap-playoff-picture">'
+            f'<div class="recap-section-heading"><h2>Playoff Picture</h2>{lede}</div>'
+            f'{_PLAYOFF_PICTURE_CSS}<div class="card rc-pp-card">'
+            f'{counts_html}{"".join(groups_html)}{alive_html}{watch_html}'
+            f'</div></section>')
+
+
+_GOTW_CARD_CSS = """
+<style>
+  .rc-gotw { padding:14px 16px; margin-bottom:14px; display:flex; flex-direction:column; gap:10px; }
+  .rc-gotw-duel { display:grid; grid-template-columns:1fr auto 1fr; gap:10px; align-items:center; }
+  .rc-gotw-team { min-width:0; }
+  .rc-gotw-team:last-child { text-align:right; }
+  .rc-gotw-name { font-size:16px; font-weight:800; overflow-wrap:anywhere; }
+  .rc-gotw-meta { font-size:12px; color:var(--muted); font-weight:600; margin-top:2px; }
+  .rc-gotw-vs { font-size:12px; font-weight:800; color:var(--muted); letter-spacing:.08em; }
+  .rc-gotw-winbar { display:flex; height:22px; border-radius:8px; overflow:hidden;
+                    border:1px solid var(--border); }
+  .rc-gotw-winbar div { display:flex; align-items:center; justify-content:center;
+                        font-size:12px; font-weight:800; min-width:0; }
+  .rc-gotw-winbar-a { background:var(--accent); color:#fff; }
+  .rc-gotw-winbar-b { background:var(--border); color:var(--text); }
+  .rc-gotw-proj { font-size:13px; font-weight:700; color:var(--muted); text-align:center; }
+  .rc-gotw-h { font-size:11px; font-weight:800; letter-spacing:.07em;
+               text-transform:uppercase; color:var(--muted); }
+  .rc-gotw-stake { display:flex; gap:8px; align-items:baseline; font-size:13px; padding:4px 0; }
+  .rc-gotw-stake b { font-weight:700; }
+  .rc-gotw-stake span { color:var(--muted); font-weight:600; }
+  .rc-gotw-form { display:flex; flex-wrap:wrap; gap:8px 18px; font-size:13px; }
+  .rc-gotw-form b { font-weight:700; }
+  .rc-gotw-form span { color:var(--muted); font-weight:600; }
+  .rc-gotw-streak { font-weight:800; color:var(--text); }
+  .rc-gotw-series { font-size:13px; color:var(--muted); line-height:1.45; }
+  .rc-gotw .rc-pp-watch { border:1px solid var(--border); border-radius:8px; padding:9px 11px; }
+  .rc-gotw .rc-pp-watch-lead { font-size:11px; font-weight:800; letter-spacing:.07em;
+                      text-transform:uppercase; color:var(--accent); }
+  .rc-gotw .rc-pp-watch-text { font-size:13px; margin-top:2px; line-height:1.45; }
+</style>"""
+
+
+def _gotw_card_html(slide, *, full: bool = True) -> str:
+    """Deterministic Game of the Week card for the Recap's Up Next section,
+    from the Weekly Wrapped GOTW slide dict
+    (history_page._weekly_wrapped_gotw_slide): duel teams with record/seed
+    meta, the projected win-% split bar, the projected scoreline, stakes
+    rows, the watch card, the form strip (last-3 average + streak) and the
+    season-series line.
+
+    ``full=False`` drops the duel / win bar / scoreline when the AI
+    next-week card for the same matchup already renders them directly
+    above, keeping only the furniture the AI card does not carry (stakes,
+    watch, form, series). '' when there is no GOTW slide."""
+    import html as _html
+
+    if not slide:
+        return ""
+    teams = [str(t) for t in (slide.get("preview_teams") or [])[:2]]
+    if len(teams) < 2:
+        return ""
+    esc = _html.escape
+    parts = []
+    if full:
+        metas = [str(t) for t in (slide.get("duel_meta") or [])[:2]]
+        duel = []
+        for i, t in enumerate(teams):
+            meta = (f'<div class="rc-gotw-meta">{esc(metas[i])}</div>'
+                    if i < len(metas) and metas[i] else "")
+            duel.append(f'<div class="rc-gotw-team"><div class="rc-gotw-name">'
+                        f'{esc(t)}</div>{meta}</div>')
+        parts.append(f'<div class="rc-gotw-duel">{duel[0]}'
+                     f'<div class="rc-gotw-vs">VS</div>{duel[1]}</div>')
+        wpa = slide.get("win_prob_a")
+        if isinstance(wpa, (int, float)):
+            wpi = int(round(wpa))
+            parts.append(
+                f'<div class="rc-gotw-winbar"><div class="rc-gotw-winbar-a" '
+                f'style="width:{wpi}%;">{wpi}%</div>'
+                f'<div class="rc-gotw-winbar-b" style="width:{100 - wpi}%;">'
+                f'{100 - wpi}%</div></div>')
+        if slide.get("scoreline"):
+            parts.append(f'<div class="rc-gotw-proj">Projected '
+                         f'{esc(str(slide["scoreline"]).replace("-", "–"))}</div>')
+    if slide.get("stakes"):
+        stake_rows = "".join(
+            f'<div class="rc-gotw-stake"><b>{esc(str(a))}</b>'
+            f'<span>{esc(str(b))}</span></div>'
+            for a, b in slide["stakes"])
+        parts.append(f'<div><div class="rc-gotw-h">What\'s at stake</div>'
+                     f'{stake_rows}</div>')
+    watch = slide.get("watch") or {}
+    if watch.get("text"):
+        parts.append(
+            f'<div class="rc-pp-watch"><div class="rc-pp-watch-lead">'
+            f'{esc(str(watch.get("lead") or ""))}</div>'
+            f'<div class="rc-pp-watch-text">{esc(str(watch["text"]))}</div></div>')
+    if slide.get("form"):
+        form_rows = []
+        for f in slide["form"]:
+            streak = (f' <span class="rc-gotw-streak">{esc(str(f["streak"]))}</span>'
+                      if f.get("streak") else "")
+            form_rows.append(
+                f'<div class="rc-gotw-form-row"><b>{esc(str(f.get("team") or ""))}</b> '
+                f'<span>Last {int(f.get("n") or 3)} avg '
+                f'{float(f.get("avg") or 0):.1f}</span>{streak}</div>')
+        parts.append(f'<div><div class="rc-gotw-h">Form</div>'
+                     f'<div class="rc-gotw-form">{"".join(form_rows)}</div></div>')
+    if slide.get("series"):
+        parts.append(f'<div class="rc-gotw-series">{esc(str(slide["series"]))}</div>')
+    if not parts:
+        return ""
+    return (f'<div class="card rc-gotw">{_GOTW_CARD_CSS}'
+            + "".join(parts) + "</div>")
+
+
 def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
                      viewer_snapshot: Optional[dict] = None,
                      generic: bool = False,
@@ -886,33 +1078,46 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
 <div class="card rc-award" style="--rc-accent:{accent};">{header}{body}
 </div>"""
 
-    def matchup_card(icon, label, m, accent="var(--accent)"):
+    def matchup_card(icon, label, m, accent="var(--accent)", loser_first=False):
         w_team = team_name(m["winner"], m["w_rid"])
         l_team = team_name(m["loser"], m["l_rid"])
+
+        def _side_row(owner, rid, team_html, pts, lead):
+            wrap = "" if lead else ' style="opacity:0.5;"'
+            weight = 700 if lead else 600
+            color = f"color:{accent};" if lead else ""
+            return f"""
+    <div style="display:flex;align-items:center;gap:10px;"{wrap}>
+      {ava_img(owner, rid, 34)}
+      <div style="flex:1;min-width:0;">
+        <div style="font-size:15px;font-weight:{weight};overflow-wrap:anywhere;">{team_html}</div>
+      </div>
+      <div style="font-size:22px;font-weight:800;{color}flex-shrink:0;letter-spacing:-.5px;">{pts:.1f}</div>
+    </div>"""
+
+        w_row = _side_row(m["winner"], m["w_rid"], w_team, m["w_pts"],
+                          lead=not loser_first)
+        l_row = _side_row(m["loser"], m["l_rid"], l_team, m["l_pts"],
+                          lead=loser_first)
+        rows = (l_row, w_row) if loser_first else (w_row, l_row)
+        if loser_first:
+            # The Wrapped Oh My heartbreak framing: the loser leads, with
+            # the same "Lost to X by Y" line the deck carries.
+            foot = (f"Lost to {html.escape(str(m['winner']))} by {m['margin']:.1f} &middot; "
+                    f'<a class="recap-view-matchup" href="/{_platform}/{_season}/{_league_id}/weekly?week={selected_week}">View matchup <span aria-hidden="true">&rsaquo;</span></a>')
+        else:
+            foot = (f"margin {m['margin']:.1f} &middot; "
+                    f'<a class="recap-view-matchup" href="/{_platform}/{_season}/{_league_id}/weekly?week={selected_week}">View matchup <span aria-hidden="true">&rsaquo;</span></a>')
         return f"""
 <div class="card rc-award" style="--rc-accent:{accent};">
   <div class="rc-award-h">
     <span class="rc-award-chip"><i class="{icon}" aria-hidden="true"></i></span>
     <span class="rc-award-lbl">{label}</span>
   </div>
-  <div style="display:flex;flex-direction:column;gap:8px;">
-    <div style="display:flex;align-items:center;gap:10px;">
-      {ava_img(m["winner"], m["w_rid"], 34)}
-      <div style="flex:1;min-width:0;">
-        <div style="font-size:15px;font-weight:700;overflow-wrap:anywhere;">{w_team}</div>
-      </div>
-      <div style="font-size:22px;font-weight:800;color:{accent};flex-shrink:0;letter-spacing:-.5px;">{m['w_pts']:.1f}</div>
-    </div>
-    <div style="height:1px;background:var(--border);"></div>
-    <div style="display:flex;align-items:center;gap:10px;opacity:0.5;">
-      {ava_img(m["loser"], m["l_rid"], 34)}
-      <div style="flex:1;min-width:0;">
-        <div style="font-size:15px;font-weight:600;overflow-wrap:anywhere;">{l_team}</div>
-      </div>
-      <div style="font-size:22px;font-weight:800;flex-shrink:0;letter-spacing:-.5px;">{m['l_pts']:.1f}</div>
-    </div>
+  <div style="display:flex;flex-direction:column;gap:8px;">{rows[0]}
+    <div style="height:1px;background:var(--border);"></div>{rows[1]}
   </div>
-  <div class="rc-award-foot">margin {m['margin']:.1f} &middot; <a class="recap-view-matchup" href="/{_platform}/{_season}/{_league_id}/weekly?week={selected_week}">View matchup <span aria-hidden="true">&rsaquo;</span></a></div>
+  <div class="rc-award-foot">{foot}</div>
 </div>"""
 
     high_sub = "Season high" if season_high else f"+{float(high_row['points']) - league_avg:.1f} vs avg"
@@ -988,7 +1193,7 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
                float(low_row["points"]), str(low_row.get("roster_id", "")),
                low_sub, "var(--loss)" )}
   {matchup_card("fa-solid fa-trophy", "BIGGEST WIN", blowout, "var(--accent)") if blowout else '<div class="card rc-award"><div class="rc-award-h"><span class="rc-award-lbl">BIGGEST WIN</span></div><div class="rc-award-foot">No decisive result</div></div>'}
-  {matchup_card("fa-solid fa-bolt", "CLOSEST GAME", closest, "var(--warning)") if closest else ""}
+  {matchup_card("fa-solid fa-bolt", "CLOSEST GAME", closest, "var(--warning)", loser_first=True) if closest else ""}
 </div>{pos_scorers_html}</section>"""
 
     # ── Scoreboard ─────────────────────────────────────────────────────────
@@ -1323,6 +1528,22 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
             item.update(power_rank=power.get("power_rank"), power_score=power.get("power_score"))
         recap_team_context[rid] = {k: v for k, v in item.items() if v is not None}
 
+    # ── Playoff Picture: the Weekly Wrapped slide's settled race, rendered
+    # as a Recap section (league-wide data, so the generic cached body
+    # carries it too). The helper returns None outside the stretch window
+    # or before anything settles, and the section renders nothing then.
+    playoff_slide = None
+    playoff_html = ""
+    if not preview_mode:
+        try:
+            from dashboard_services.pages.history_page import (
+                _weekly_wrapped_playoff_slide,
+            )
+            playoff_slide = _weekly_wrapped_playoff_slide(ctx, selected_week)
+            playoff_html = _playoff_picture_section_html(playoff_slide)
+        except Exception:
+            playoff_slide, playoff_html = None, ""
+
     # ── AI weekly storyline column + next-week game-of-the-week ────────────
     if preview_mode:
         from dashboard_services.ai.weekly_recap import get_weekly_ai_recap_preview
@@ -1552,13 +1773,43 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
                 f'{_RECAP_ACTIVITY_CSS}<div class="card rc-act-card">{"".join(act_items)}</div></section>'
             )
 
+    # ── Deterministic GOTW card for Up Next: the Wrapped GOTW slide's
+    # furniture (stakes, watch, form strip, season series, and — when the
+    # AI next-week card is absent — the duel, win-% split and projected
+    # scoreline) for the same matchup the AI card previews. Generic
+    # bodies skip it here: their Up Next slot is filled from the
+    # per-viewer section API, whose viewer build includes this card.
+    gotw_card_html = ""
+    if not preview_mode and not generic:
+        try:
+            from dashboard_services.recap_calculations import upcoming_week_applicable
+            if upcoming_week_applicable(selected_week, available_weeks):
+                from dashboard_services.pages.history_page import (
+                    _weekly_wrapped_gotw_slide,
+                )
+                _seeds_for_gotw = {
+                    rid: item.get("standing_rank")
+                    for rid, item in recap_team_context.items()
+                    if item.get("standing_rank")}
+                _gotw_slide = _weekly_wrapped_gotw_slide(
+                    ctx, selected_week, _season,
+                    playoff_slide=playoff_slide, seeds=_seeds_for_gotw)
+                gotw_card_html = _gotw_card_html(
+                    _gotw_slide, full=not next_week_html)
+        except Exception:
+            gotw_card_html = ""
+
     story_html = (f'<section class="recap-section recap-story"><div class="recap-section-heading">'
                   f'<h2>Weekly Story</h2></div>{ai_column_html}</section>') if ai_column_html else ""
     up_next_html = ""
     weekly_url = f"/{_platform}/{_season}/{_league_id}/weekly?week={selected_week + 1}"
     if next_week_html:
         up_next_html = (f'<section class="recap-section recap-up-next"><div class="recap-section-heading">'
-                        f'<h2>Up Next — Week {selected_week + 1}</h2></div>{next_week_html}'
+                        f'<h2>Up Next — Week {selected_week + 1}</h2></div>{gotw_card_html}{next_week_html}'
+                        f'<a class="recap-next-link" href="{weekly_url}">View matchup</a></section>')
+    elif gotw_card_html:
+        up_next_html = (f'<section class="recap-section recap-up-next"><div class="recap-section-heading">'
+                        f'<h2>Up Next — Week {selected_week + 1}</h2></div>{gotw_card_html}'
                         f'<a class="recap-next-link" href="{weekly_url}">View matchup</a></section>')
     elif not preview_mode and selected_week < available_weeks[-1]:
         up_next_html = (f'<section class="recap-section recap-up-next"><div class="recap-section-heading">'
@@ -1607,6 +1858,7 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
             + lineup_html
             + '<!--recap-ai-start-->' + story_html + '<!--recap-ai-end-->'
             + standings_html
+            + playoff_html
             + '<!--recap-upnext-start-->' + up_next_html + '<!--recap-upnext-end-->'
             + '</div></main>')
     body += _recap_client_script(_platform, _season, _league_id, selected_week,

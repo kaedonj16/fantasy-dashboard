@@ -9,6 +9,12 @@ leave it out.
 
 CHANGELOG = [
     {
+        "date": "2026-12-08",
+        "tag": "feature",
+        "text": "The Weekly Recap now carries the Playoff Picture from Weekly Wrapped, and its Up Next preview adds the Game of the Week stakes, form and season series.",
+        "link": "/weekly"
+    },
+    {
         "date": "2026-12-07",
         "tag": "feature",
         "text": "New Clinch Scenarios on Standings and in Playoff Path: see the exact results each team needs this week to clinch a playoff spot or a bye, and the results that would eliminate them.",
