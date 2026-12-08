@@ -2095,3 +2095,112 @@ def test_charting_page_carries_the_anchor_ui(app):
     assert "game_number" in body
     # The Add play bar carries the editable suggested number.
     assert 'id="frAddNum"' in body
+
+
+# ── Situational rep counts (grade context in the grades panel) ──────
+
+def test_compute_grades_situation_breakdown():
+    pos = "WR"
+    t0, t1 = fr.TRAITS["WR"][0], fr.TRAITS["WR"][1]
+    marks = [
+        {t0: 1}, {t0: 1}, {t0: 0},        # Standard x3
+        {t0: 2}, {t0: -1},                # Play-action x2
+        {t0: 1},                          # Red zone x1
+        {t0: 1},                          # blank situation: pool only
+        {t1: 1},                          # other trait only
+        {t0: 5},                          # out of range: excluded
+        {t0: 1},                          # Goal line x1
+    ]
+    sits = ["Standard", "Standard", "Standard", "Play-action",
+            "Play-action", "Red zone", "", "Screen", "Standard",
+            "Goal line"]
+    out = fr.compute_grades(pos, marks, sits)
+    rows = {t["trait"]: t for t in out["traits"]}
+    # Exact per-situation counts, canonical SITUATIONS order,
+    # zero-count situations omitted; the blank-situation play and
+    # the out-of-range mark count toward nothing here, and the
+    # other trait's play never enters this trait's breakdown.
+    assert rows[t0]["situations"] == [
+        {"situation": "Standard", "count": 3},
+        {"situation": "Play-action", "count": 2},
+        {"situation": "Red zone", "count": 1},
+        {"situation": "Goal line", "count": 1},
+    ]
+    assert rows[t0]["plays_charted"] == 8  # 7 bucketed + 1 blank
+    # A trait marked in one situation shows a single-entry line.
+    assert rows[t1]["situations"] == [{"situation": "Screen", "count": 1}]
+    assert rows[t1]["plays_charted"] == 1
+    # A trait with no marks carries an empty breakdown.
+    assert rows[fr.TRAITS["WR"][2]]["situations"] == []
+    # Grades are byte-identical to the no-situations call: the
+    # breakdown is an added key on each trait row, nothing else.
+    base = fr.compute_grades(pos, marks)
+    assert all("situations" not in t for t in base["traits"])
+    stripped = [{k: v for k, v in t.items() if k != "situations"}
+                for t in out["traits"]]
+    assert stripped == base["traits"]
+    assert {k: v for k, v in out.items() if k != "traits"} == \
+        {k: v for k, v in base.items() if k != "traits"}
+
+
+def test_situation_breakdown_is_per_scout(app, store):
+    owner = _login(app, "admin-pw")
+    trait, other = fr.TRAITS["QB"][0], fr.TRAITS["QB"][1]
+    cid = owner.post("/api/film-room/chartings",
+                     json={"player_ref": "p1"}).get_json()["charting"]["charting_id"]
+    game = owner.post(f"/api/film-room/chartings/{cid}/games", json={
+        "opponent": "Rival U", "game_date": "2026-09-05",
+        "film_source": "Broadcast"}).get_json()["game"]
+    gid = game["id"]
+    starter = (game.get("plays") or [None])[0]
+    plan = [("Standard", {trait: 1}), ("Standard", {trait: 1}),
+            ("Red zone", {trait: 0}), ("Screen", {other: 2})]
+    play_ids = []
+    for i, (sit, mk) in enumerate(plan):
+        if i == 0 and starter:
+            play = starter
+        else:
+            play = owner.post(f"/api/film-room/games/{gid}/plays",
+                              json={}).get_json()["play"]
+        play_ids.append(play["id"])
+        resp = owner.patch(f"/api/film-room/plays/{play['id']}",
+                           json={"situation": sit, "marks": mk})
+        assert resp.status_code == 200
+    # The second scout marks two of the same plays: the breakdowns
+    # must stay separate, each scout seeing only his own pool.
+    scout = _login(app, "pw-two")
+    assert scout.patch(f"/api/film-room/plays/{play_ids[0]}",
+                       json={"marks": {trait: -2}}).status_code == 200
+    assert scout.patch(f"/api/film-room/plays/{play_ids[3]}",
+                       json={"marks": {trait: 2}}).status_code == 200
+
+    mine = owner.get(f"/api/film-room/chartings/{cid}").get_json()["charting"]
+    rows = {t["trait"]: t for t in mine["grades"]["traits"]}
+    assert rows[trait]["plays_charted"] == 3
+    assert rows[trait]["situations"] == [
+        {"situation": "Standard", "count": 2},
+        {"situation": "Red zone", "count": 1},
+    ]
+    assert rows[other]["situations"] == [{"situation": "Screen", "count": 1}]
+
+    theirs = scout.get("/api/film-room/charting?player_ref=p1").get_json()["charting"]
+    rows2 = {t["trait"]: t for t in theirs["grades"]["traits"]}
+    assert rows2[trait]["plays_charted"] == 2
+    assert rows2[trait]["situations"] == [
+        {"situation": "Standard", "count": 1},
+        {"situation": "Screen", "count": 1},
+    ]
+    assert rows2[other]["plays_charted"] == 0
+    assert rows2[other]["situations"] == []
+
+
+def test_grades_panel_renders_the_situation_line(app):
+    client = _login(app, "admin-pw")
+    body = client.get("/admin/scouting").get_data(as_text=True)
+    # The muted breakdown line under each trait's grade/count,
+    # built from the payload's per-trait situations in order,
+    # entries joined exactly as "Standard 18 · Play-action 4".
+    assert ".fr-trait-sits{font-size:12px" in body
+    assert "'<div class=\"fr-trait-sits\">'" in body
+    assert "t.situations.map(s=>esc(s.situation)+' '+s.count)" in body
+    assert ".join(' · ')" in body

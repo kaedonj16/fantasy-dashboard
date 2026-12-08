@@ -111,6 +111,7 @@ html.fr-drag-lock,html.fr-drag-lock body{overflow:hidden!important}
 .fr-trait-grade{font-weight:800;font-size:16px;color:#122d4b;font-variant-numeric:tabular-nums;white-space:nowrap}
 .fr-trait-grade.none{font-size:12px;font-weight:700;color:var(--text-muted,#6b7280)}
 .fr-trait-meta{font-size:12px;color:var(--text-muted,#6b7280);margin-top:1px}
+.fr-trait-sits{font-size:12px;color:var(--text-muted,#6b7280);margin-top:2px}
 .fr-meter{height:6px;background:#e9eef5;border-radius:var(--radius,12px);margin-top:6px;overflow:hidden}
 .fr-meter span{display:block;height:100%;background:#38bdf8;border-radius:var(--radius,12px)}
 .fr-meter span.qual{background:#122d4b}
@@ -776,7 +777,10 @@ function renderGrades(){
     } else {
       gradeHtml='Not enough evidence'; meta='0 plays charted'; pct=0;
     }
-    row.innerHTML='<div class="fr-trait-top"><span class="fr-trait-name">'+esc(t.trait)+'</span><span class="fr-trait-grade'+(qual?'':' none')+'">'+gradeHtml+'</span></div><div class="fr-trait-meta">'+meta+'</div><div class="fr-meter"><span class="'+(qual?'qual':'')+'" style="width:'+pct+'%"></span></div>';
+    const sits=(t.situations&&t.situations.length)
+      ? '<div class="fr-trait-sits">'+t.situations.map(s=>esc(s.situation)+' '+s.count).join(' · ')+'</div>'
+      : '';
+    row.innerHTML='<div class="fr-trait-top"><span class="fr-trait-name">'+esc(t.trait)+'</span><span class="fr-trait-grade'+(qual?'':' none')+'">'+gradeHtml+'</span></div><div class="fr-trait-meta">'+meta+'</div>'+sits+'<div class="fr-meter"><span class="'+(qual?'qual':'')+'" style="width:'+pct+'%"></span></div>';
     box.appendChild(row);
   });
   renderCompare();

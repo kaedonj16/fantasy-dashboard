@@ -160,13 +160,32 @@ def trait_grade(marks: list[int]) -> dict[str, Any]:
 
 
 def compute_grades(charted_position: str,
-                   play_marks: list[dict[str, Any]]) -> dict[str, Any]:
-    """Grades for one charting from every play's marks dict."""
+                   play_marks: list[dict[str, Any]],
+                   play_situations: list[Any] | None = None
+                   ) -> dict[str, Any]:
+    """Grades for one charting from every play's marks dict.
+
+    When play_situations is given (a list parallel to play_marks
+    holding each play's stored situation), every trait row also
+    carries "situations": the count of that trait's charted plays
+    per situation, in SITUATIONS order, situations with no charted
+    plays omitted. It is display context for the grade, counted
+    from the identical pool under the identical mark rules; a play
+    whose stored situation is blank or off-vocabulary counts
+    toward the trait's plays but toward no situation. Callers
+    that do not pass it get rows exactly as before.
+    """
     traits = TRAITS.get((charted_position or "").upper(), [])
     by_trait: dict[str, list[int]] = {t: [] for t in traits}
-    for marks in play_marks:
+    by_trait_sit: dict[str, dict[str, int]] = {t: {} for t in traits}
+    for idx, marks in enumerate(play_marks):
         if not isinstance(marks, dict):
             continue
+        sit = None
+        if play_situations is not None and idx < len(play_situations):
+            s = play_situations[idx]
+            if s in SITUATIONS:
+                sit = s
         for trait in traits:
             v = marks.get(trait)
             if v is None or v == "":
@@ -177,6 +196,9 @@ def compute_grades(charted_position: str,
                 continue
             if -2 <= iv <= 2:
                 by_trait[trait].append(iv)
+                if sit is not None:
+                    by_trait_sit[trait][sit] = \
+                        by_trait_sit[trait].get(sit, 0) + 1
     trait_rows = []
     qualifying_grades: list[float] = []
     closest_trait: str | None = None
@@ -184,6 +206,10 @@ def compute_grades(charted_position: str,
     for trait in traits:
         row = trait_grade(by_trait[trait])
         row = {"trait": trait, **row}
+        if play_situations is not None:
+            row["situations"] = [
+                {"situation": s, "count": by_trait_sit[trait][s]}
+                for s in SITUATIONS if by_trait_sit[trait].get(s)]
         trait_rows.append(row)
         if row["qualifying"] and row["grade"] is not None:
             qualifying_grades.append(row["grade"])
@@ -849,6 +875,18 @@ def _marks_list(marks: list[dict[str, Any]], grader: str) -> list[dict]:
     return [m["marks"] for m in marks if m.get("grader") == grader]
 
 
+def _marks_and_situations(marks: list[dict[str, Any]], grader: str,
+                          plays: list[dict[str, Any]]):
+    """_marks_list with each play's stored situation alongside, in
+    the same order, for compute_grades' situation breakdown. The
+    pool is identical: the grader's own rows only, so one scout's
+    breakdown can never carry the other scout's marks."""
+    sit_by_play = {int(p["id"]): p.get("situation") for p in plays}
+    rows = [m for m in marks if m.get("grader") == grader]
+    return ([m["marks"] for m in rows],
+            [sit_by_play.get(m.get("play_id")) for m in rows])
+
+
 def _status_for(cur, film_player_id: int, position: str,
                 grader: str) -> str:
     """One grader's bare status on a player: no numbers, ever."""
@@ -1008,7 +1046,8 @@ def _assemble_charting(cur, film_player_id: int, position: str,
                             if gd.get("updated_at") else None),
             "plays": plist,
         })
-    grades = compute_grades(position, _marks_list(marks, grader))
+    grades = compute_grades(
+        position, *_marks_and_situations(marks, grader, plays))
     my_view = _scout_view(games, plays, marks, completions, grader)
     others_out, compares = _others_payload(
         games, plays, marks, completions, grader, others,
@@ -1205,7 +1244,7 @@ def pooled_grades_by_scout(player_ref: str
         for grader in sorted({m.get("grader") for m in marks
                               if m.get("grader")}):
             out[(position, grader)] = compute_grades(
-                position, _marks_list(marks, grader))
+                position, *_marks_and_situations(marks, grader, _plays))
     return out
 
 
