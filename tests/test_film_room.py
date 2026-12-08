@@ -1806,6 +1806,169 @@ def test_games_probe_matches_real_payload_fields():
     assert "cache_key LIKE '/games|%%'" in calls[0][0]
 
 
+# ── Schedule: the pipeline self-seed ends the fallback ──────────────────────
+#
+# The production failure behind the self-seed: the reader and the
+# seed script agreed from the start, but the seed was a MANUAL step
+# that never ran, so the store held zero /games rows and the picker
+# fell back for everyone. The staged pipeline now runs
+# ingestion.ensure_cfbd_games_cache as Stage 0. This test drives
+# the whole chain with fakes: unseeded store -> fallback; the seed
+# fetches each season once and stores it under the canonical key;
+# the same payloads then serve Concepcion's real games.
+
+class _SeedCursor:
+    """ingestion._persist_connect fake (cfbd_response_cache only)."""
+
+    def __init__(self, store):
+        self.store = store
+        self._row = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def execute(self, sql, params=None):
+        norm = " ".join(sql.split()).upper()
+        if norm.startswith("CREATE TABLE"):
+            return
+        if norm.startswith("SELECT RESPONSE FROM CFBD_RESPONSE_CACHE"):
+            key = params[0]
+            self._row = (self.store[key],) if key in self.store else None
+            return
+        if norm.startswith("INSERT INTO CFBD_RESPONSE_CACHE"):
+            self.store[params[0]] = json.loads(params[1])
+            return
+        raise AssertionError(f"unexpected SQL: {sql}")
+
+    def fetchone(self):
+        return self._row
+
+
+class _SeedConn:
+    def __init__(self, store):
+        self.store = store
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def cursor(self):
+        return _SeedCursor(self.store)
+
+
+class _SeedResp:
+    def __init__(self, payload):
+        self._payload = payload
+        self.status_code = 200
+        self.reason = "OK"
+        self.headers = {}
+
+    def raise_for_status(self):
+        return None
+
+    def json(self):
+        return self._payload
+
+
+def test_schedule_serves_concepcion_after_self_seed(app, store,
+                                                    monkeypatch):
+    from data_building.rookie_pipeline import ingestion as ing
+
+    store["live"].append({
+        "player_id": "ROOKIE_2026_KC_CONCEPCION",
+        "name": "KC Concepcion", "position": "WR",
+        "school": "Texas A&M", "draft_class_year": 2026,
+        "sleeper_id": None})
+    store["source_data"]["ROOKIE_2026_KC_CONCEPCION"] = [
+        _season_row(2023, "NC State", receiving_yards=767,
+                    receptions=71),
+        _season_row(2024, "NC State", receiving_yards=460,
+                    receptions=53),
+        _season_row(2025, "Texas A&M", receiving_yards=919,
+                    receptions=61),
+    ]
+    client = _login(app, "admin-pw")
+    sched = client.get(
+        "/api/film-room/schedule?player_ref=ROOKIE_2026_KC_CONCEPCION"
+    ).get_json()["schedule"]
+    assert sched["games"] == []  # unseeded store: the fallback state
+
+    by_year = {
+        2023: [_cfbd_game(14, 2023, 2, "NC State", "Notre Dame",
+                          "2023-09-09"),
+               _cfbd_game(15, 2023, 13, "NC State", "North Carolina",
+                          "2023-11-25")],
+        2024: [_cfbd_game(16, 2024, 4, "Clemson", "NC State",
+                          "2024-09-21"),
+               _cfbd_game(17, 2024, 11, "NC State", "Duke",
+                          "2024-11-09")],
+        2025: [_cfbd_game(1, 2025, 1, "Texas A&M", "UTSA", "2025-08-30"),
+               _cfbd_game(2, 2025, 2, "Texas A&M", "Utah State",
+                          "2025-09-06"),
+               _cfbd_game(3, 2025, 3, "Notre Dame", "Texas A&M",
+                          "2025-09-13"),
+               _cfbd_game(10, 2025, 12, "Texas A&M", "South Carolina",
+                          "2025-11-15"),
+               _cfbd_game(12, 2025, 14, "Texas", "Texas A&M",
+                          "2025-11-28")],
+    }
+    calls = []
+
+    def fake_get(url, headers=None, params=None, timeout=None):
+        calls.append(params["year"])
+        return _SeedResp(by_year[params["year"]])
+
+    persisted: dict = {}
+    monkeypatch.setattr(ing, "_persist_connect",
+                        lambda: _SeedConn(persisted))
+    monkeypatch.setattr(ing.requests, "get", fake_get)
+    monkeypatch.setattr(ing.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(ing, "CFBD_NETWORK_CALLS", 0)
+    monkeypatch.setattr(ing, "CFBD_STORE_HITS", 0)
+    monkeypatch.setattr(ing, "_PERSIST_TABLE_READY", False)
+    ing._CFBD_CACHE.clear()
+    monkeypatch.setenv("DATABASE_URL", "postgres://fake")
+    monkeypatch.delenv("CFBD_PERSIST_STORE", raising=False)
+    monkeypatch.delenv("CFBD_CALL_BUDGET", raising=False)
+
+    out = ing.ensure_cfbd_games_cache([2023, 2024, 2025])
+    assert {s: v["status"] for s, v in out.items()} == {
+        2023: "fetched", 2024: "fetched", 2025: "fetched"}
+    assert sorted(calls) == [2023, 2024, 2025]  # one call per season
+
+    # What the seed stored is exactly what the reader reads.
+    store["cfbd"] = [
+        persisted[ing._cfbd_store_key("/games", {"year": y})]
+        for y in (2023, 2024, 2025)]
+    sched = client.get(
+        "/api/film-room/schedule?player_ref=ROOKIE_2026_KC_CONCEPCION"
+    ).get_json()["schedule"]
+    assert [(g["opponent"], g["game_date"], g["season"], g["home"])
+            for g in sched["games"]] == [
+        ("Notre Dame", "2023-09-09", 2023, True),
+        ("North Carolina", "2023-11-25", 2023, True),
+        ("Clemson", "2024-09-21", 2024, False),
+        ("Duke", "2024-11-09", 2024, True),
+        ("UTSA", "2025-08-30", 2025, True),
+        ("Utah State", "2025-09-06", 2025, True),
+        ("Notre Dame", "2025-09-13", 2025, False),
+        ("South Carolina", "2025-11-15", 2025, True),
+        ("Texas", "2025-11-28", 2025, False),
+    ]
+
+    # A second seed run is all store hits: no season is ever rebought.
+    calls.clear()
+    out = ing.ensure_cfbd_games_cache([2023, 2024, 2025])
+    assert {s: v["status"] for s, v in out.items()} == {
+        2023: "stored", 2024: "stored", 2025: "stored"}
+    assert calls == []
+
+
 # ── Drag reorder (adds class; play_number is the serving order) ──
 
 def _play_ids(client, cid):
