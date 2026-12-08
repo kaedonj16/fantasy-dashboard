@@ -2,7 +2,9 @@
 
 The Fallers card is the Usage risers card's mirror: same trends data
 (data_building.weekly_metrics.get_usage_trends), same row grammar, but
-delta <= -1.5 with >= 3 weeks played, biggest drop first, top 3. It
+delta <= -1.5 with >= 3 weeks played, biggest drop first, top 3 — except
+snap % (the QB stat), which needs a >= 10-point drop: a starting QB's
+1.5-4 point snap wobble is noise (Kaedon, 2026-12-08). It
 renders as its own card (class usage-fallers-card) so the mobile stack
 can place it directly after Usage risers; the desktop layout hides it
 via CSS (see test_dashboard_mobile_reorder).
@@ -91,6 +93,31 @@ def test_fallers_card_markup_rows_and_chip(monkeypatch):
     assert '<span class="um-delta down">&#9660;3.6</span>' in out
     assert '<span class="um-delta down">&#9660;15.5</span>' in out
     assert 'um-delta up' not in out
+
+
+def test_qb_snap_noise_excluded_but_real_snap_drop_qualifies(monkeypatch):
+    trends = {
+        # Kaedon's screenshot: Bo Nix 98.7 -> 94.7 (-4) is noise for a
+        # starting QB and must not appear, despite passing the old flat
+        # -1.5 bar.
+        "200": {"stat": "snap_pct", "season_avg": 98.7, "recent_avg": 94.7,
+                "delta": -4.0, "weeks_played": 6},
+        # A real snap collapse (timeshare / benching pattern) clears the
+        # 10-point QB bar.
+        "201": {"stat": "snap_pct", "season_avg": 99.0, "recent_avg": 84.0,
+                "delta": -15.0, "weeks_played": 6},
+    }
+    index = {
+        "200": {"full_name": "Noisy QB", "pos": "QB", "team": "DEN"},
+        "201": {"full_name": "Collapsing QB", "pos": "QB", "team": "CLE"},
+    }
+    ctx = _ctx(players_index=index, pids=("200", "201"))
+    monkeypatch.setattr(
+        _weekly_metrics, "get_usage_trends", lambda season: trends
+    )
+    out = _render_usage_fallers(ctx, "1")
+    assert "Collapsing QB" in out
+    assert "Noisy QB" not in out
 
 
 def test_fallers_and_risers_are_disjoint(monkeypatch):

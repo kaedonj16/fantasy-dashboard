@@ -4,6 +4,8 @@ Locks in the restyled player-row markup (position/team subtext, season vs
 recent mini bars, delta chip) and the behavioral contracts around it: max 3
 movers, delta >= 1.5 with >= 3 weeks played, "" when nobody qualifies or
 there is no viewer, and "" (never a raise) when the trends lookup fails.
+Snap % (the QB stat) is the exception: it needs a >= 10-point move, since
+a starting QB's 1.5-4 point snap wobble is noise (Kaedon, 2026-12-08).
 """
 from __future__ import annotations
 
@@ -100,6 +102,32 @@ def test_card_markup_rows_bars_and_chip(monkeypatch):
     # Delta is a chip, not bare text.
     assert '<span class="um-delta up">&#9650;3.6</span>' in out
     assert '<span class="um-delta up">&#9650;15.5</span>' in out
+
+
+def test_qb_snap_noise_excluded_but_real_snap_move_qualifies(monkeypatch):
+    trends = {
+        # Kaedon's screenshot: Caleb Williams 98.5 -> 100 (+1.5) is noise
+        # for a starting QB and must not appear, despite passing the old
+        # flat 1.5 bar.
+        "200": {"stat": "snap_pct", "season_avg": 98.5, "recent_avg": 100.0,
+                "delta": 1.5, "weeks_played": 6},
+        # Just under the QB bar: still noise.
+        "201": {"stat": "snap_pct", "season_avg": 85.0, "recent_avg": 94.9,
+                "delta": 9.9, "weeks_played": 6},
+        # A real snap takeover clears the 10-point QB bar.
+        "202": {"stat": "snap_pct", "season_avg": 80.0, "recent_avg": 92.0,
+                "delta": 12.0, "weeks_played": 6},
+    }
+    index = {
+        "200": {"full_name": "Noisy QB", "pos": "QB", "team": "CHI"},
+        "201": {"full_name": "Borderline QB", "pos": "QB", "team": "DEN"},
+        "202": {"full_name": "Takeover QB", "pos": "QB", "team": "NYJ"},
+    }
+    ctx = _ctx(players_index=index, pids=("200", "201", "202"))
+    out = _render(monkeypatch, ctx, trends=trends)
+    assert "Takeover QB" in out
+    assert "Noisy QB" not in out
+    assert "Borderline QB" not in out
 
 
 def test_rows_carry_real_player_ids_for_the_modal(monkeypatch):

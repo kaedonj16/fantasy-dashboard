@@ -11358,9 +11358,12 @@ def _render_usage_movers_impl(ctx: dict, viewer_roster_id, falling: bool) -> str
     """Compact strip of the viewer's rostered players whose recent usage is
     moving fastest -- last-3-week average vs season average of the position's
     key volume stat (QB snap %, RB touches, WR/TE targets). falling=False
-    renders the Usage risers card (delta >= +1.5); falling=True renders the
-    Usage fallers card (delta <= -1.5) in the same visual grammar. Returns ''
-    when there's nothing meaningful to show."""
+    renders the Usage risers card; falling=True renders the Usage fallers
+    card in the same visual grammar. The qualifying bar is 1.5 for the
+    per-game volume stats (touches / targets), but 10 points for snap %:
+    a starting QB sits at 95-100% every week, so a 1.5-4 point snap move
+    is noise, not a trend (Kaedon, 2026-12-08). Returns '' when there's
+    nothing meaningful to show."""
     if not viewer_roster_id:
         return ""
     try:
@@ -11391,13 +11394,15 @@ def _render_usage_movers_impl(ctx: dict, viewer_roster_id, falling: bool) -> str
                 continue
             delta = t.get("delta")
             # Genuine movers only (matches the card title); ignore noise and
-            # players without enough weeks to trust the trend.
+            # players without enough weeks to trust the trend. Snap % (the
+            # QB stat) needs a 10-point move; touches/targets need 1.5.
             if delta is None or int(t.get("weeks_played") or 0) < 3:
                 continue
+            min_delta = 10.0 if t.get("stat") == "snap_pct" else 1.5
             if falling:
-                if delta > -1.5:
+                if delta > -min_delta:
                     continue
-            elif delta < 1.5:
+            elif delta < min_delta:
                 continue
             pmeta = players_index.get(pid) or {}
             name = pmeta.get("full_name") or pmeta.get("name") or f"Player {pid}"
