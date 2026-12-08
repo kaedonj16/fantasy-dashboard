@@ -2488,14 +2488,59 @@ def rank_team_waiver_suggestions(candidates, *, owned_ids=None, roster_pids=None
                       "room has a hole" if _qb_spot else None)),
         })
     _order = {"add": 0, "add_drop": 0, "cannot_evaluate": 1, None: 1, "stash": 2}
-    # Deterministic tie-breaks (iteration 3): score ties must resolve
-    # identically on every load, never by input iteration order.
-    results.sort(key=lambda r: (
-        _order.get(r.get("outcome"), 1), -float(r.get("score") or 0),
-        -float(r.get("value") or 0), str(r.get("name") or ""),
-        str(r.get("player_id") or "")))
+
+    def _sort_key(r):
+        # Team fit first (2026-12-08): within the add tier, rank by the
+        # lineup gain the selector already computed, not the generic
+        # pickup score — that score is projection-scale biased (a QB's
+        # ~20 ppg saturates components a ~10 ppg TE can never reach), so
+        # score-first ordering put covered-room QBs and other
+        # high-projection names above the smaller-score move that
+        # actually helps this roster more. Gain is only the ranking key
+        # inside the add tier: stash/cannot-evaluate rows carry no real
+        # gain and keep score order.
+        gain = r.get("lineup_gain")
+        gain_key = -float(gain) if gain is not None else 1.0
+        if _order.get(r.get("outcome"), 1) != 0:
+            gain_key = 0.0
+        # Deterministic tie-breaks (iteration 3): ties must resolve
+        # identically on every load, never by input iteration order.
+        return (
+            _order.get(r.get("outcome"), 1), gain_key,
+            -float(r.get("score") or 0),
+            -float(r.get("value") or 0), str(r.get("name") or ""),
+            str(r.get("player_id") or ""))
+
+    results.sort(key=_sort_key)
     if limit is not None:
-        results = results[:max(0, int(limit))]
+        limit = max(0, int(limit))
+        if len(results) > limit:
+            # Hole reservation (2026-12-08): a candidate filling an
+            # attested starter hole (starter_gap > 0) must survive the
+            # cut even when higher-gain/score adds at covered positions
+            # fill the limit — otherwise the one move the team actually
+            # needs is the first thing truncated away.
+            hole_pos = []
+            for r in results:
+                if r.get("outcome") in ("add", "add_drop") \
+                        and float(r.get("starter_gap") or 0) > 0 \
+                        and r.get("position") not in hole_pos:
+                    hole_pos.append(r.get("position"))
+            reserved = []
+            for pos in hole_pos:
+                pick = next((r for r in results
+                             if r.get("position") == pos
+                             and r.get("outcome") in ("add", "add_drop")), None)
+                if pick is not None:
+                    reserved.append(pick)
+            keep = list(reserved)
+            for r in results:
+                if len(keep) >= limit:
+                    break
+                if r not in keep:
+                    keep.append(r)
+            keep.sort(key=_sort_key)
+            results = keep[:limit]
     return results
 
 

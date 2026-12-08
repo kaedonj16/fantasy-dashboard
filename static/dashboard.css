@@ -56805,6 +56805,7 @@ a, button, [role="button"], [role="tab"], summary, label,
 .wv-cx-add { background: color-mix(in srgb, var(--win) 16%, transparent); color: var(--win); }
 .wv-cx-adddrop { background: color-mix(in srgb, var(--win) 16%, transparent); color: var(--win); border: 1.5px solid color-mix(in srgb, var(--win) 35%, transparent); }
 .wv-cx-stash { background: var(--bg-alt); color: var(--text-muted); }
+.wv-cx-hold { background: var(--bg-alt); color: var(--text-muted); }
 .wv-cx-main { flex: 1; min-width: 0; }
 .wv-cx-name { font-size: 15px; font-weight: 700; letter-spacing: -0.1px; color: var(--text); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .wv-cx-role { font-size: 11px; font-weight: 600; color: var(--text-muted); white-space: nowrap; }

@@ -2056,18 +2056,15 @@ function wvSetTab(tab) {{
 }}
 
 function wvSetPos(pos) {{
-  const prev = wvCurrentPos;
   wvCurrentPos = pos;
   document.querySelectorAll('.wv-pos-btn').forEach(b => {{
     const key = b.getAttribute('data-pos') || b.textContent;
     b.classList.toggle('active', key === pos);
   }});
-  // K / D/ST tabs are a separate server-side ranked list (streaming rankers),
-  // so switching to or from one refetches; skill-position filters re-render
-  // the already-fetched list.
-  const kd = p => p === 'K' || p === 'DEF';
-  if (kd(pos) || kd(prev)) wvLoadCandidates();
-  else wvRenderWaivers();
+  // Every position is ranked server-side (see wvLoadCandidates), so any
+  // position change refetches; the old client-side filter could only
+  // show positions that survived the shared list's global top-30 cut.
+  wvLoadCandidates();
   wvRenderStartSit();
   wvRenderTrending(wvTrendingData);
   wvRenderBigGames(wvBigGamesData);
@@ -2310,9 +2307,12 @@ function wvLoadCandidates() {{
   wvCandidateController = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const _wvRid = window._viewerRid ? ('&rid=' + encodeURIComponent(window._viewerRid)) : '';
   const _h = '&horizon=' + encodeURIComponent(requestedHorizon);
-  // K / D/ST tabs are scored server-side by the streaming rankers, so they get
-  // their own position-filtered request; skill positions keep the shared fetch.
-  const _pos = (requestedPos === 'K' || requestedPos === 'DEF')
+  // Every position tab is ranked server-side: K / D/ST by the streaming
+  // rankers, skill positions by the team-fit pipeline. Filtering the
+  // shared ALL fetch client-side could only ever show the positions
+  // that survived the global top-30 cut — a TE view came back empty
+  // while TE free agents existed (2026-12-08).
+  const _pos = (requestedPos !== 'ALL')
     ? ('&position=' + encodeURIComponent(requestedPos)) : '';
   // Without an identified roster we can't claim personalized improvement (#1).
   const bm = document.getElementById('wvBestMovesTitle');
@@ -2862,9 +2862,12 @@ function wvRenderBigGames(items) {{
 // the single best move before any row is read.
 function wvBmGroupVerdict(players) {{
   if (!window._viewerRid || !players.length) return '';
-  const top = players[0];
+  // The verdict names the best REAL move: the first row with a positive
+  // lineup gain, not blindly row 0 (a hold/stash can sit above a gain
+  // in a position-filtered view).
+  const top = players.find(p => (Number(p.lineup_gain) || 0) > 0);
+  if (!top) return '';
   const gain = Number(top.lineup_gain) || 0;
-  if (!(gain > 0)) return '';
   // Signed gain, never "+-5.0".
   const gainTxt = '+' + gain.toFixed(1);
   let txt = `Top move: add <b>${{top.name}}</b> (${{gainTxt}} pts).`;
@@ -2919,11 +2922,16 @@ function wvRenderWaivers() {{
     add: ['ADD', 'wv-cx-add'],
     add_drop: ['ADD & DROP', 'wv-cx-adddrop'],
     stash: ['STASH', 'wv-cx-stash'],
+    hold: ['HOLD', 'wv-cx-hold'],
+    cannot_evaluate: ['HOLD', 'wv-cx-hold'],
   }};
   const verdict = wvBmGroupVerdict(players);
   list.innerHTML = (verdict ? `<div class="wv-cx-group"><div class="wv-cx-group-head">${{verdict}}</div></div>` : '') +
     '<div class="wv-cx-card">' + players.slice(0, 20).map(p => {{
-    const oc = OUTCOME[p.outcome] || ['ADD', 'wv-cx-add'];
+    // Only a missing outcome (the unpersonalized Top-available list)
+    // defaults to ADD; a known non-move outcome must never wear the
+    // ADD badge — a covered QB room's hold rendered as ADD before.
+    const oc = OUTCOME[p.outcome] || (p.outcome ? ['HOLD', 'wv-cx-hold'] : ['ADD', 'wv-cx-add']);
     const badge = `<span class="wv-cx-badge ${{oc[1]}}">${{oc[0]}}</span>`;
 
     // One-line summary: the lineup gain is the answer to "why add?".

@@ -942,7 +942,25 @@ def _waiver_targets(ctx: dict, viewer_roster_id: str, model_value_lookup: dict,
     except Exception:
         logger.debug("[front-office] waiver horizon scoring skipped", exc_info=True)
         cands.sort(key=lambda c: (0 if c["position"] in weak_set else 1, -c["value"]))
-    return cands[:4]
+    if len(cands) <= 4:
+        return cands
+    # Hole reservation (2026-12-08): the [:4] cut ran before
+    # _apply_urgency ever saw the list, so a candidate filling an
+    # urgent hole (bye/injury) ranked 5th+ was already gone and could
+    # never be bubbled back. Reserve the top candidate at each hole
+    # position inside the four, keeping the sorted order for display.
+    keep = []
+    for pos in sorted(holes):
+        pick = next((c for c in cands if c["position"] == pos), None)
+        if pick is not None:
+            keep.append(pick)
+    for c in cands:
+        if len(keep) >= 4:
+            break
+        if c not in keep:
+            keep.append(c)
+    keep.sort(key=lambda c: cands.index(c))
+    return keep[:4]
 
 
 def _cut_candidates(roster_rows: list[dict]) -> list[dict]:
