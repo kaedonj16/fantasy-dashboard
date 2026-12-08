@@ -1894,6 +1894,91 @@ def test_charting_page_carries_undo_and_drag(app):
     assert fr.DISTANCES[-1] == "30"
 
 
+# ── Custom dropdowns (CSD port) ─────────────────────────────────────
+#
+# The charting page does not load app.js, so the site's custom
+# select component is ported into the page: the native select stays
+# as the hidden value store inside .csd-wrap, and the trigger + the
+# fixed-position list carry the interaction for the six dropdown
+# fields (Down, Distance, Situation, Result on every play row;
+# Opponent and Film source on the game header).
+
+def test_charting_controls_render_custom_dropdowns(app):
+    client = _login(app, "admin-pw")
+    body = client.get("/admin/scouting").get_data(as_text=True)
+    # The ported enhancer and its stylesheet are on the page.
+    assert "__brCustomSelectInstalled" in body
+    assert "window.initCustomSelects" in body
+    assert "csd-trigger" in body and "csd-list" in body
+    # The native select is never the visible control: it is hidden
+    # inside its wrap, and the menu layer is fixed-positioned so the
+    # grid's scroll window can never clip it.
+    assert ".csd-wrap > select{display:none!important" in body
+    assert ".csd-list{position:fixed" in body
+    # The six fields: the four play-row selects (built per row) and
+    # the two game-header selects.
+    for field in ("down", "distance", "situation", "play_result"):
+        assert f"selHtml('{field}'" in body
+    assert 'id="frOpp"' in body and 'id="frSource"' in body
+    # Rows are enhanced in place after every grid render.
+    assert "window.initCustomSelects(wrap)" in body
+    # A pick writes the select's value and fires its own change
+    # event, so the autosave path is the native one, unchanged.
+    assert "sel.dispatchEvent(new Event('change',{bubbles:true}))" in body
+    assert "tr.querySelectorAll('select')" in body  # change binding
+    assert "tr.querySelectorAll('select,input')" in body  # payload
+    # The menu closes on scroll/resize rather than trailing its row.
+    assert "openWrap._csdClose(true)" in body
+    # The grid's per-field widths ride on the wraps, so the columns
+    # keep their exact sizes with the selects hidden.
+    assert '.fr-play-table .csd-wrap:has(> select[data-field="down"])' \
+        '{width:72px}' in body
+    assert '.fr-play-table .csd-wrap:has(> select[data-field=' \
+        '"play_result"]){width:198px}' in body
+    # The add-game fields are full-width wraps, like the site's
+    # full-width CSD contexts.
+    assert ".fr-field .csd-wrap{display:block;width:100%}" in body
+
+
+def test_custom_dropdown_locks_disable_the_trigger(app):
+    client = _login(app, "admin-pw")
+    body = client.get("/admin/scouting").get_data(as_text=True)
+    # Locked rows still render their selects disabled (the lock
+    # inputs are unchanged) ...
+    assert "(locked?' disabled':'')" in body
+    # ... and the enhancer mirrors the disabled state onto the
+    # visible trigger, closing any open menu.
+    assert "trigger.disabled=!!sel.disabled" in body
+    assert ".csd-trigger:disabled{cursor:not-allowed;opacity:.55}" in body
+    # The locked / frozen dimming lands on the trigger too.
+    assert ".fr-play-table tr.fr-locked .csd-trigger" in body
+    assert ".fr-play-table tr.fr-frozen .csd-trigger" in body
+    # Undo restores the select's value and re-syncs the trigger's
+    # label through the wrap.
+    assert "cw._csdSync()" in body
+    assert "wrap._csdSync=sync" in body
+
+
+def test_marks_group_has_no_native_title_tooltip(app):
+    client = _login(app, "admin-pw")
+    body = client.get("/admin/scouting").get_data(as_text=True)
+    # The marks group carried title="<trait>", so hovering a mark
+    # showed the browser's native tooltip next to the custom
+    # descriptor tooltip. The title is gone; the trait name rides
+    # as the group's aria-label instead (it is the keyboard focus
+    # target for mark entry).
+    assert "data-trait=\"'+esc(t)+'\" title=" not in body
+    assert "data-trait=\"'+esc(t)+'\" aria-label=\"'+esc(t)+'\"" in body
+    # The custom descriptor tooltip wiring is untouched: the tip
+    # element, its binder on every marks group, and the show path.
+    assert 'id="frMarkTip"' in body
+    assert "frBindMarkTip(group)" in body
+    assert "frShowMarkTip" in body
+    # Unrelated titles stay: the renumber button has no competing
+    # custom tooltip.
+    assert 'title="Set the game number for this play"' in body
+
+
 # ── Game-number anchor (migration 082) ─────────────────────────────
 #
 # Rows are anchored to the game's real sequence: every play carries
