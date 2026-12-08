@@ -1496,6 +1496,45 @@ def test_rubric_calls_behind_toggles(app):
     assert "frCollapseCalls('.fr-rubric-mcalls .fr-calls-toggle')" in body
 
 
+def test_pilot_list_starts_collapsed_behind_its_toggle(app):
+    client = _login(app, "admin-pw")
+    body = client.get("/admin/scouting").get_data(as_text=True)
+    # The header stays at the top of the hub with the title, the
+    # progress slot and the owner controls; the 51-player list
+    # starts collapsed behind the header toggle, still in the DOM.
+    assert "<h2>Blind Pilot</h2>" in body
+    assert 'id="frPilotCount"' in body
+    assert ('id="frPilotToggle" aria-expanded="false" '
+            'aria-label="Expand"') in body
+    assert 'class="fr-play-wrap fr-collapsible collapsed" id="frPilotWrap"' \
+        in body
+    assert body.index('id="frPilotWrap"') < body.index('id="frPilotBody"')
+    # The owner controls (Mark pilot complete / Reopen) live in
+    # the header, outside the collapsible region, so they stay
+    # visible and usable in both states.
+    assert body.index('id="frPilotControls"') < body.index('id="frPilotWrap"')
+    assert "frPilot.is_complete ? 'Reopen pilot' : 'Mark pilot complete'" \
+        in body
+    # Wiring: the toggle flips the pilot wrap through the shared
+    # collapse machinery, and the pilot's default is collapsed in
+    # both states (active: the rows bury the hub; complete: the
+    # section is a finished record and stays shut).
+    assert "onclick=\"frToggleCollapse('pilot')\"" in body
+    assert "function frToggleCollapse(which)" in body
+    assert "frApplyCollapse('pilot')" in body
+    assert "if(which==='pilot') return false;" in body
+    # The header carries the requesting scout's progress, counted
+    # off the same my_status words the list rows carry; the
+    # completed record keeps the bare count it has always shown.
+    assert "p.my_status==='Complete'" in body
+    assert "p.my_status!=='Not started'" in body
+    assert "' charted · '" in body and "' complete of '" in body
+    assert "frPilot.is_complete || !players.length" in body
+    # The completed state's own rendering is untouched: the
+    # Complete tag still keys off is_complete alone.
+    assert "frPilot.is_complete ? 'Complete' : ''" in body
+
+
 # ── Opening a player is not scouting them ──────────────────────────
 
 
