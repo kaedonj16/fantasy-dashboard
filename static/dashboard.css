@@ -49433,6 +49433,7 @@ table.rz-bs-table tr[data-pid]:not([data-pid=""]) td.rz-bs-pname { cursor: point
     position: relative;
     width: min(680px, 92vw);
     height: min(80vh, 760px);
+    height: min(80dvh, 760px);
 }
 
 /* Desktop: bind the story into a centered portrait card (with the progress bar
@@ -49443,6 +49444,7 @@ table.rz-bs-table tr[data-pid]:not([data-pid=""]) td.rz-bs-pname { cursor: point
     .wrapped-overlay {
         --wrap-w: 460px;
         --wrap-h: min(84vh, 780px);
+        --wrap-h: min(84dvh, 780px);
     }
 
     .wrapped-stage {
@@ -49462,10 +49464,12 @@ table.rz-bs-table tr[data-pid]:not([data-pid=""]) td.rz-bs-pname { cursor: point
         box-sizing: border-box;
         padding: 16px 20px;
         top: calc((100vh - var(--wrap-h)) / 2 + 6px);
+        top: calc((100dvh - var(--wrap-h)) / 2 + 6px);
     }
 
     .wrapped-close {
         top: calc((100vh - var(--wrap-h)) / 2 + 44px);
+        top: calc((100dvh - var(--wrap-h)) / 2 + 44px);
         right: calc((100vw - var(--wrap-w)) / 2 + 14px);
     }
 }
@@ -51937,6 +51941,7 @@ table.rz-bs-table tr[data-pid]:not([data-pid=""]) td.rz-bs-pname { cursor: point
     .wrapped-overlay-season .wrapped-stage {
         width: min(680px, 92vw);
         height: min(88vh, 840px);
+        height: min(88dvh, 840px);
         border: 1px solid rgba(27, 64, 102, .7);
         border-radius: 18px;
         overflow: hidden;
@@ -64732,7 +64737,13 @@ html.br-scroll-locked {
     flex: 1;
     display: flex;
     flex-direction: column;
-    justify-content: center;
+    /* safe center: when a dense slide's content is taller than the body,
+       alignment falls back to the top instead of centering the overflow
+       and clipping the title under the mono head (Kaedon 2026-12-08,
+       Coaching Report in a mobile browser). The height tiers below are
+       what actually make content fit; this is the guarantee that the
+       title can never be the part that gets cut. */
+    justify-content: safe center;
     min-height: 0;
     overflow: hidden;
     padding: 2cqw 0;
@@ -65400,6 +65411,316 @@ html.br-scroll-locked {
 .tw-body-playoffs.tw-density-2 .tw-row .tw-r-sub { font-size: clamp(9.5px, 2.5cqw, 10.5px); }
 .tw-body-playoffs.tw-density-2 .tw-row .tw-r-pts { font-size: clamp(15px, 4.4cqw, 19px); }
 .tw-body-playoffs.tw-density-2 .tw-pill { margin-top: 2cqw; padding: 1.4cqw 2.6cqw; }
+
+/* ── Share-card stat boxes: three clean lines (Kaedon 2026-12-08) ──────
+   Value on one line (numeric values never break mid-number), the
+   category label alone in small caps, and the subject name as its own
+   quieter sentence-case line under it. The renderer emits .tw-tg-k for
+   the category and .tw-tg-n for the name; the Playoff Picture box
+   carries no name at all (fixed in the share-data builder). */
+.tw-tg b.tw-tg-num {
+    white-space: nowrap;
+    overflow-wrap: normal;
+}
+
+.tw-final-grid .tw-tg b.tw-tg-num {
+    font-size: clamp(16px, 5.2cqw, 24px);
+}
+
+.tw-totgrid .tw-tg span.tw-tg-n,
+.tw-final-grid .tw-tg span.tw-tg-n {
+    font-family: "Archivo", -apple-system, BlinkMacSystemFont, sans-serif;
+    text-transform: none;
+    letter-spacing: .01em;
+    font-weight: 700;
+    font-size: clamp(11.5px, 3.3cqw, 14px);
+    line-height: 1.3;
+    opacity: .88;
+    margin-top: 1cqw;
+}
+
+.tw-totgrid .tw-tg span.tw-tg-n-long,
+.tw-final-grid .tw-tg span.tw-tg-n-long {
+    font-size: clamp(10.5px, 3cqw, 12.5px);
+}
+
+/* ── Recap (share card) slide base fit ─────────────────────────────────
+   The finale stacks a profile/outro head, a stat grid and closing lines
+   and was the tallest slide in the deck — it overflowed even at full
+   PWA height with a dense payload. Its own components run one step
+   tighter than the deck-wide sizes at every height. */
+.tw-body-recap .tw-huge-word { font-size: min(13.5cqw, 18cqh); }
+.tw-body-recap .tw-huge-sm { font-size: min(11.5cqw, 15cqh); }
+.tw-body-recap .tw-translate {
+    font-size: clamp(13px, 3.9cqw, 16px);
+    line-height: 1.42;
+    margin-top: 2cqw;
+}
+.tw-body-recap .tw-avatar {
+    width: clamp(38px, 11.5cqw, 46px);
+    height: clamp(38px, 11.5cqw, 46px);
+}
+.tw-body-recap .tw-final-grid .tw-tg b { font-size: clamp(18px, 5.6cqw, 24px); }
+.tw-body-recap .tw-final-grid .tw-tg b.tw-tg-num {
+    font-size: clamp(17px, 5.2cqw, 23px);
+}
+.tw-body-recap .tw-tg span.tw-tg-n {
+    max-height: 2.62em;
+    overflow: hidden;
+}
+.tw-body-recap .tw-final-grid { margin-top: 2.6cqw; }
+.tw-body-recap .tw-totgrid { margin-top: 2.6cqw; }
+.tw-body-recap .tw-final-lines { margin-top: 2.4cqw; }
+.tw-body-recap .tw-final-lines div { font-size: clamp(13.5px, 4cqw, 17px); }
+.tw-body-recap .tw-final-profile .tw-fp-name {
+    font-size: clamp(22px, 6.9cqw, 34px);
+}
+
+/* ── Short-stage fit tiers (Kaedon 2026-12-08) ─────────────────────────
+   The deck is sized from the VISIBLE viewport (100dvh on phone, dvh
+   card caps on desktop), so in a mobile browser — URL bar + bottom
+   toolbar — the stage can be ~660-700px tall where the PWA shows 844.
+   Component sizes keyed to cqw alone stayed tall and the centered body
+   clipped titles and last rows. These tiers key off the stage's own
+   height (the stage is the size container) and compact every shared
+   .tw-* component, so all slides — Weekly, Season, Personal, in-app
+   and share page — fit the smallest stage by construction. No visual
+   viewport JS: the overlay is fixed and the deck never scrolls, so the
+   browser chrome state cannot change mid-deck and dvh cannot jump. */
+@container (max-height: 780px) {
+    .wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo {
+        padding-top: calc(env(safe-area-inset-top) + 84px);
+        padding-bottom: 3.4cqw;
+    }
+    .tw-huge-sm { font-size: min(11cqw, 16.5cqh); }
+    .tw-huge-word { font-size: min(15cqw, 22cqh); }
+    .tw-num { font-size: min(30cqw, 36cqh); }
+    .tw-sig-name { font-size: min(12cqw, 16cqh); margin-top: 1.6cqw; }
+    .tw-headline { font-size: clamp(21px, 6.6cqw, 30px); line-height: 1.18; }
+    .tw-kicker { margin-bottom: 1.2cqw; }
+    .tw-rows { margin-top: 2.4cqw; }
+    .tw-row { padding: 1.9cqw 0; }
+    .tw-row .tw-r-name { font-size: clamp(14px, 4.1cqw, 17.5px); }
+    .tw-row .tw-r-pts { font-size: clamp(18px, 5.4cqw, 25px); }
+    .tw-translate { font-size: clamp(13.5px, 4cqw, 17px); margin-top: 2cqw; }
+    .tw-sec { margin-top: 2.6cqw; }
+    .tw-plaques { gap: 1.6cqw; margin-top: 2.4cqw; }
+    .tw-plaque { padding: 2cqw 2.4cqw; }
+    .tw-totgrid { margin-top: 3cqw; }
+    .tw-totgrid .tw-tg, .tw-final-grid .tw-tg { padding: 2.2cqw 2.6cqw; }
+    .tw-totgrid .tw-tg b { font-size: min(10cqw, 12cqh); }
+    .tw-final-grid { margin-top: 2.4cqw; gap: 1.6cqw; }
+    .tw-final-grid .tw-tg b { font-size: clamp(17px, 5.4cqw, 24px); }
+    .tw-final-profile .tw-fp-name { font-size: clamp(21px, 6.8cqw, 32px); }
+    .tw-avatar { width: clamp(38px, 11.5cqw, 48px); height: clamp(38px, 11.5cqw, 48px); }
+    .tw-final-lines { margin-top: 2.2cqw; }
+    .tw-splitbar { height: 10.5cqw; margin-top: 2.4cqw; }
+    .tw-gotw-vs { margin-top: 2.2cqw; }
+    .tw-standings .tw-srow { padding: 1.05cqw 0; }
+    .tw-pill { margin-top: 2.2cqw; padding: 1.6cqw 3cqw; }
+    .tw-body-playoffs .tw-row { padding: 1.4cqw 0; }
+}
+
+@container (max-height: 712px) {
+    .wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo {
+        padding-top: calc(env(safe-area-inset-top) + 82px);
+    }
+    .tw-huge-sm { font-size: min(10cqw, 15cqh); }
+    .tw-huge-word { font-size: min(13.5cqw, 20cqh); }
+    .tw-num { font-size: min(27cqw, 32cqh); }
+    .tw-sig-name { font-size: min(11cqw, 14.5cqh); }
+    .tw-headline { font-size: clamp(19px, 6cqw, 27px); }
+    .tw-row { padding: 1.55cqw 0; }
+    .tw-row .tw-r-name { font-size: clamp(13.5px, 3.9cqw, 16.5px); }
+    .tw-row .tw-r-pts { font-size: clamp(17px, 5cqw, 23px); }
+    .tw-translate { font-size: clamp(12.5px, 3.7cqw, 15.5px); margin-top: 1.6cqw; }
+    .tw-sec { margin-top: 2.1cqw; }
+    .tw-totgrid .tw-tg, .tw-final-grid .tw-tg { padding: 1.7cqw 2.2cqw; }
+    .tw-totgrid .tw-tg b { font-size: min(9cqw, 10.5cqh); }
+    .tw-final-grid .tw-tg b { font-size: clamp(15px, 5cqw, 22px); }
+    .tw-final-grid .tw-tg b.tw-tg-num { font-size: clamp(14px, 4.8cqw, 20px); }
+    .tw-final-profile .tw-fp-name { font-size: clamp(19px, 6.2cqw, 28px); }
+    .tw-avatar { width: clamp(34px, 10.5cqw, 42px); height: clamp(34px, 10.5cqw, 42px); }
+    .tw-splitbar { height: 9.5cqw; }
+    .tw-standings .tw-srow { padding: .85cqw 0; }
+    .tw-body-playoffs .tw-row { padding: 1.1cqw 0; }
+    .tw-body-playoffs .tw-count { padding: 1.2cqw 2cqw; }
+    .tw-body-playoffs.tw-density-1 .tw-huge,
+    .tw-body-playoffs.tw-density-2 .tw-huge { font-size: min(9cqw, 12cqh); }
+    .tw-body-playoffs .tw-counts { margin-top: 2cqw; }
+    .tw-body-playoffs .tw-sec { margin-top: 1.6cqw; }
+    .tw-body-playoffs .tw-rows { margin-top: 1.2cqw; }
+    .tw-body-playoffs .tw-translate {
+        font-size: clamp(12.5px, 3.7cqw, 15px);
+        margin-top: 1.6cqw;
+    }
+    .tw-body-recap .tw-translate {
+        font-size: clamp(13px, 3.9cqw, 16px);
+        line-height: 1.42;
+    }
+    .tw-body-recap .tw-huge-sm { font-size: min(11cqw, 14cqh); }
+    .tw-body-recap .tw-avatar { width: 38px; height: 38px; }
+    .tw-body-recap .tw-final-grid { margin-top: 1.8cqw; }
+    .tw-body-recap .tw-final-grid .tw-tg { padding: 1.3cqw 2.1cqw; }
+    .tw-body-recap .tw-final-grid .tw-tg b { font-size: 18px; }
+    .tw-body-recap .tw-final-grid .tw-tg b.tw-tg-num { font-size: 17.5px; }
+    .tw-body-recap .tw-final-profile .tw-fp-name {
+        font-size: clamp(18px, 5.9cqw, 24px);
+    }
+    .tw-body-recap .tw-translate {
+        font-size: clamp(12.5px, 3.8cqw, 15px);
+        line-height: 1.4;
+    }
+    .tw-body-recap .tw-huge-sm { font-size: min(10.5cqw, 13cqh, 38px); }
+    .tw-body-recap .tw-tg span.tw-tg-n { font-size: 12px; }
+    .tw-body-recap .tw-kicker { margin-bottom: 1.2cqw; }
+    .tw-body-recap .tw-final-grid { gap: 1.2cqw; }
+    .tw-body-recap .tw-translate { margin-top: 1.6cqw; }
+    .wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo .tw-body {
+        padding-bottom: 10cqw;
+    }
+    .tw-body-recap .tw-avatar { width: 36px; height: 36px; }
+    .tw-body-recap .tw-tg span.tw-tg-n { line-height: 1.18; }
+    .tw-body-recap .tw-tg span.tw-tg-k { line-height: 1.15; }
+    .tw-body-playoffs .tw-row .tw-r-name { line-height: 1.18; }
+    .tw-body-recap .tw-tg span { margin-top: .7cqw; }
+    .tw-body-recap .tw-tg span.tw-tg-n { line-height: 1.22; }
+    .tw-body-recap .tw-final-grid .tw-tg b { line-height: 1; }
+    /* Season stage is wide (680px) as well as short on desktop, so
+       cqw-keyed sizes inflate there; cap the big pieces by cqh too. */
+    .wrapped-overlay-season .tw-num { font-size: min(21cqw, 23cqh); }
+    .wrapped-overlay-season .tw-huge-sm { font-size: min(10.5cqw, 15cqh); }
+    .wrapped-overlay-season .tw-huge-word { font-size: min(13.5cqw, 19cqh); }
+    .wrapped-overlay-season .tw-totgrid .tw-tg b {
+        font-size: min(8.5cqw, 10cqh, 40px);
+    }
+    .wrapped-overlay.wrapped-overlay-season .wrapped-stage .wrapped-slide.wrapped-timo .tw-body {
+        padding-bottom: 9cqw;
+    }
+    .tw-plaque .tw-pl-team { font-size: clamp(13.5px, 3.9cqw, 16.5px); }
+    .tw-plaque .tw-pl-why { line-height: 1.4; }
+}
+
+@container (max-height: 680px) {
+    .wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo {
+        padding-top: calc(env(safe-area-inset-top) + 82px);
+        padding-bottom: 3cqw;
+    }
+    .wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo .tw-body {
+        padding-bottom: 8cqw;
+    }
+    .tw-rows { margin-top: 1.6cqw; }
+    .tw-huge-sm { font-size: min(9.5cqw, 14cqh); }
+    .tw-huge-word { font-size: min(12.5cqw, 18.5cqh); }
+    .tw-num { font-size: min(25cqw, 30cqh); }
+    .tw-headline { font-size: clamp(18px, 5.6cqw, 25px); line-height: 1.15; }
+    .tw-row { padding: 1.3cqw 0; }
+    .tw-row .tw-r-name { font-size: clamp(13px, 3.8cqw, 16px); }
+    .tw-row .tw-r-pts { font-size: clamp(16px, 4.8cqw, 22px); }
+    .tw-translate { font-size: clamp(12px, 3.6cqw, 15px); margin-top: 1.4cqw; }
+    .tw-sec { margin-top: 1.8cqw; }
+    .tw-plaque { padding: 1.7cqw 2.2cqw; }
+    .tw-totgrid .tw-tg, .tw-final-grid .tw-tg { padding: 1.5cqw 2.1cqw; }
+    .tw-totgrid .tw-tg b { font-size: min(8.5cqw, 10cqh); }
+    .tw-final-grid { margin-top: 2cqw; }
+    .tw-final-grid .tw-tg b { font-size: clamp(14px, 4.8cqw, 21px); }
+    .tw-final-grid .tw-tg b.tw-tg-num { font-size: clamp(13px, 4.5cqw, 19px); }
+    .tw-final-profile .tw-fp-name { font-size: clamp(18px, 5.9cqw, 26px); }
+    .tw-body-recap .tw-huge-word { font-size: min(11.5cqw, 15.5cqh); }
+    .tw-body-recap .tw-huge-sm { font-size: min(10.5cqw, 13.5cqh, 40px); }
+    .tw-body-recap .tw-tg span.tw-tg-n { font-size: 11.5px; }
+    .tw-body-recap .tw-tg span.tw-tg-n-long { font-size: 10.5px; }
+    .tw-body-playoffs.tw-density-1 .tw-huge,
+    .tw-body-playoffs.tw-density-2 .tw-huge {
+        font-size: min(8.6cqw, 11cqh, 36px);
+    }
+    .tw-body-playoffs .tw-count b { font-size: clamp(15px, 4.4cqw, 18px); }
+    .tw-body-recap .tw-translate {
+        font-size: clamp(12.5px, 3.8cqw, 15px);
+        line-height: 1.4;
+    }
+    .tw-final-grid .tw-tg span.tw-tg-k {
+        font-size: clamp(8.5px, 2.2cqw, 10px);
+        letter-spacing: .08em;
+    }
+    .tw-splitbar { height: 8.5cqw; margin-top: 2cqw; }
+    .tw-gotw-vs .tw-gt b { font-size: clamp(14px, 4.1cqw, 17px); }
+    .tw-standings .tw-srow { padding: .7cqw 0; }
+    /* Playoff Picture at full density (12 settled teams) on the
+       shortest stage: rows go to standings density so the whole
+       picture still fits; names still never truncate. */
+    .tw-body-playoffs.tw-density-1 .tw-huge,
+    .tw-body-playoffs.tw-density-2 .tw-huge { font-size: min(8.6cqw, 11cqh); }
+    .tw-body-playoffs .tw-counts { margin-top: 1.6cqw; }
+    .tw-body-playoffs .tw-count { padding: .9cqw 1.8cqw; }
+    .tw-body-playoffs .tw-count b { font-size: clamp(15px, 4.4cqw, 19px); }
+    .tw-body-playoffs .tw-sec { margin-top: 1.3cqw; }
+    .tw-body-playoffs .tw-row,
+    .tw-body-playoffs.tw-density-1 .tw-row,
+    .tw-body-playoffs.tw-density-2 .tw-row { padding: .55cqw 0; }
+    .tw-body-playoffs .tw-row .tw-r-name,
+    .tw-body-playoffs.tw-density-2 .tw-row .tw-r-name {
+        font-size: clamp(11.5px, 3.3cqw, 13.5px);
+    }
+    .tw-body-playoffs .tw-row .tw-r-pts { font-size: clamp(14px, 4.2cqw, 18px); }
+    .tw-body-playoffs .tw-pill { margin-top: 1.6cqw; padding: 1.2cqw 2.4cqw; }
+    .tw-body-playoffs .tw-rows { margin-top: 1cqw; }
+    .tw-body-playoffs .tw-counts { margin-top: 1.2cqw; }
+    .tw-body-playoffs .tw-row .tw-r-pts { font-size: clamp(13px, 4cqw, 16px); }
+    .tw-body-recap .tw-final-grid { margin-top: 1.6cqw; }
+    .tw-body-recap .tw-translate { line-height: 1.38; }
+    .tw-body-recap .tw-avatar { width: 36px; height: 36px; }
+    .tw-body-recap .tw-final-grid .tw-tg { padding: 1.1cqw 1.9cqw; }
+    .tw-body-recap .tw-final-grid .tw-tg b { font-size: 17px; }
+    .tw-body-recap .tw-final-grid .tw-tg b.tw-tg-num { font-size: 16.5px; }
+    .tw-body-recap .tw-final-profile .tw-fp-name {
+        font-size: clamp(17px, 5.6cqw, 24px);
+    }
+    .tw-body-playoffs .tw-kicker { margin-bottom: .8cqw; }
+    .tw-body-playoffs .tw-rows { margin-top: .8cqw; }
+    .tw-body-playoffs .tw-sec { margin-top: 1.1cqw; }
+    .wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo .tw-body-playoffs {
+        padding-bottom: 6cqw;
+    }
+    .tw-body-recap .tw-kicker { margin-bottom: 1cqw; }
+    .tw-body-recap .tw-huge-sm { font-size: min(10.5cqw, 13.5cqh, 38px); }
+    .tw-body-recap .tw-translate {
+        font-size: clamp(12px, 3.7cqw, 14.5px);
+        line-height: 1.36;
+    }
+    .tw-body-recap .tw-tg span { margin-top: .7cqw; }
+    .tw-body-recap .tw-tg span.tw-tg-n { line-height: 1.18; }
+    .tw-body-recap .tw-tg span.tw-tg-k { line-height: 1.15; }
+    .tw-body-recap .tw-final-grid .tw-tg b { line-height: 1; }
+    .tw-body-recap .tw-avatar { width: 34px; height: 34px; }
+    .wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo .tw-body-recap {
+        padding-bottom: 7cqw;
+    }
+    .tw-body-playoffs .tw-row .tw-r-name { line-height: 1.15; }
+    .tw-body-playoffs .tw-count { padding: .7cqw 1.8cqw; }
+    .tw-body-playoffs .tw-pill { padding: 1cqw 2.4cqw; }
+    .tw-body-playoffs .tw-kicker { margin-bottom: .5cqw; }
+    .tw-body-playoffs .tw-sec { margin-top: .9cqw; }
+    .tw-body-playoffs .tw-translate { line-height: 1.4; }
+    .tw-body-playoffs.tw-density-1 .tw-counts,
+    .tw-body-playoffs.tw-density-2 .tw-counts { margin-top: 1cqw; }
+    .tw-body-playoffs.tw-density-2 .tw-translate { margin-top: 1.2cqw; }
+    .wrapped-overlay-season .tw-num { font-size: min(19cqw, 20cqh); }
+    .wrapped-overlay.wrapped-overlay-season .wrapped-stage .wrapped-slide.wrapped-timo .tw-body {
+        padding-bottom: 7cqw;
+    }
+}
+
+/* Desktop card: the control buttons sit at the card's top corners, not
+   over a full-width stage, so the head row clears them with less top
+   padding than a phone needs (there the buttons overlay the stage and
+   the tiers above hold 82px). Restores the body room the short desktop
+   card needs. */
+@media (min-width: 769px) {
+    .wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo {
+        padding-top: calc(env(safe-area-inset-top) + 64px);
+    }
+}
 
 .wrapped-overlay .wrapped-scope-seg .wrapped-scope-btn {
     height: 34px;

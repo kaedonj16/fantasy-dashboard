@@ -3423,6 +3423,15 @@ def _timo_pos_cls(pos):
     return {"QB": "qb", "RB": "rb", "WR": "wr", "TE": "te"}.get(p, "kdst")
 
 
+def _tw_value_is_numeric(v) -> bool:
+    """True when a stat-box value is a number / scoreline / in-out count
+    that must never break mid-value ("117.2-125.3", "5 in · 2 out",
+    "1,292.2"). Sentences and names return False and may wrap."""
+    import re
+    _t = re.sub(r"\b(?:in|out)\b", "", str(v or ""))
+    return bool(re.fullmatch(r"[\d][\d.,\s·\-–—]*", _t.strip()))
+
+
 def _wrapped_timo_body(s, *, scope="league", weekly=False, season="",
                        league_name="", team_name=""):
     """Mock-exact slide body for one slide dict, or None to fall back."""
@@ -3555,8 +3564,9 @@ def _wrapped_timo_body(s, *, scope="league", weekly=False, season="",
                        f" data-w-suffix='{E(str(b.get('suffix') or ''), quote=True)}'")
             except (TypeError, ValueError):
                 pass
+            _b_cls = " class='tw-tg-num'" if _cu else ""
             out.append(
-                f"<div class='tw-tg'><b{_cu}>{E(num)}</b>"
+                f"<div class='tw-tg'><b{_cu}{_b_cls}>{E(num)}</b>"
                 f"<span>{E(str(b.get('label') or ''))}</span></div>")
         return f"<div class='{cls}'>{''.join(out)}</div>" if out else ""
 
@@ -3868,6 +3878,7 @@ def _wrapped_timo_body(s, *, scope="league", weekly=False, season="",
             + translate(sub) \
             + (translate(str(s["why"])) if s.get("why") else "")
     elif kind == "recap":
+        _body_cls = " tw-body-recap"
         d = s.get("recap") or {}
         name = str(d.get("team") or d.get("league") or league_name or "")
         initials = "".join(w[:1] for w in name.split()[:2]).upper() or "BR"
@@ -3879,13 +3890,24 @@ def _wrapped_timo_body(s, *, scope="league", weekly=False, season="",
             arch = f"{d.get('season') or ''} SEASON \u00b7 LEAGUE WRAPPED".strip()
         elif not arch and weekly:
             arch = f"WEEK {d.get('week') or ''} \u00b7 PERSONAL WRAPPED".strip()
-        stats = "".join(
-            f"<div class='tw-tg'><b>{E(str(h.get('v') or ''))}</b>"
-            f"<span>{E(str(h.get('k') or ''))}"
-            + (f" · {E(str(h['n']))}" if h.get('n') and
-               str(h['n']) not in (name,) else "")
-            + "</span></div>"
-            for h in (d.get("highlights") or [])[:6])
+        # Share-card stat boxes are three clean lines (Kaedon 2026-12-08):
+        # the value (one line, never broken mid-number), the category
+        # label on its own (no names glued on with separators), and the
+        # subject name as its own quieter sentence-case line.
+        def _stat_cell(h):
+            _v = str(h.get('v') or '')
+            _b_cls = " class='tw-tg-num'" if _tw_value_is_numeric(_v) else ""
+            _n = str(h.get('n') or '')
+            _n_html = ""
+            if _n and _n not in (name,):
+                _n_cls = "tw-tg-n tw-tg-n-long" if len(_n) > 26 else "tw-tg-n"
+                _n_html = f"<span class='{_n_cls}'>{E(_n)}</span>"
+            return (f"<div class='tw-tg'><b{_b_cls}>{E(_v)}</b>"
+                    f"<span class='tw-tg-k'>{E(str(h.get('k') or ''))}</span>"
+                    f"{_n_html}</div>")
+
+        stats = "".join(_stat_cell(h)
+                        for h in (d.get("highlights") or [])[:6])
         lines = ""
         if d.get("champion"):
             _champ = str(d["champion"])
@@ -3894,7 +3916,11 @@ def _wrapped_timo_body(s, *, scope="league", weekly=False, season="",
             lines += (f"<div><span>Champion</span><b>{E(_champ)}</b></div>")
         _acr = {"MVP", "QB", "RB", "WR", "TE", "K", "DEF", "PF", "PPG"}
         for h in (d.get("highlights") or [])[:2]:
-            if h.get("n"):
+            # A name line only when the stat box did NOT already carry
+            # the name (boxes skip n == the deck name; those rows ride
+            # here instead). Repeating a boxed name below the grid was
+            # pure duplication once boxes gained their own name line.
+            if h.get("n") and str(h["n"]) == name:
                 _kl = " ".join(w if w in _acr else w.capitalize()
                                for w in str(h.get("k") or "").split())
                 lines += (f"<div><span>{E(_kl)}</span>"
@@ -3902,10 +3928,14 @@ def _wrapped_timo_body(s, *, scope="league", weekly=False, season="",
         _outro = s.get("outro") or {}
         _outro_html = ""
         if _outro:
-            _ocells = "".join(
-                f"<div class='tw-tg'><b>{E(str(b.get('text') or ''))}</b>"
-                f"<span>{E(str(b.get('label') or ''))}</span></div>"
-                for b in (_outro.get("boxes") or []))
+            def _ocell(b):
+                _t = str(b.get('text') or '')
+                _c = " class='tw-tg-num'" if _tw_value_is_numeric(_t) else ""
+                return (f"<div class='tw-tg'><b{_c}>{E(_t)}</b>"
+                        f"<span>{E(str(b.get('label') or ''))}</span></div>")
+
+            _ocells = "".join(_ocell(b)
+                              for b in (_outro.get("boxes") or []))
             _outro_html = (
                 huge(str(_outro.get("big") or ""), "tw-huge-sm")
                 + (f"<div class='tw-final-grid'>{_ocells}</div>" if _ocells else "")
@@ -6658,10 +6688,10 @@ def _wrapped_weekly_share_data(slides: list, league_name: str, season, week) -> 
             _bits.append(f"{len(pp['clinched'])} in")
         if pp.get("eliminated"):
             _bits.append(f"{len(pp['eliminated'])} out")
-        highlights.append(_hi("PLAYOFF PICTURE",
-                              ", ".join((pp.get("clinched") or [])[:2]
-                                        + (pp.get("eliminated") or [])[:1]),
-                              " · ".join(_bits)))
+        # No name list on the share card: the value IS the stat and the
+        # names live on the Playoff Picture slide itself (Kaedon
+        # 2026-12-08: a box listing team names balloons the grid).
+        highlights.append(_hi("PLAYOFF PICTURE", "", " · ".join(_bits)))
     gw = by_kind.get("gotw")
     if gw and gw.get("big"):
         highlights.append(_hi("GAME OF THE WEEK", gw["big"],
