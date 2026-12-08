@@ -765,6 +765,29 @@ def pick_waiver_push_candidate(
     columns); the defaults preserve the historical dynasty ``value`` read.
     Returns ``{name, position, value, player_id}`` or None.
     """
+    pool = waiver_push_pool(
+        value_tbl, rostered, min_value=min_value, players=players,
+        value_key=value_key, fallback_key=fallback_key)
+    return pool[0] if pool else None
+
+
+def waiver_push_pool(
+    value_tbl: list,
+    rostered: set,
+    *,
+    min_value: float = 500.0,
+    players: dict | None = None,
+    value_key: str = "value",
+    fallback_key: str | None = None,
+) -> list:
+    """The full sorted free-agent pool behind the waiver push.
+
+    Same filters as the historical single pick (unrostered skill
+    positions with an NFL team, serious-injury screen, value floor),
+    returned as the whole value-sorted list so per-roster
+    personalization can choose from it instead of every subscriber
+    getting the same league-wide name.
+    """
     available = []
     rostered_ids = {str(p) for p in (rostered or set())}
     for p in value_tbl or []:
@@ -800,22 +823,117 @@ def pick_waiver_push_candidate(
             "position": pos,
             "value": val,
         })
-    if not available:
+    available.sort(key=lambda row: (-row["value"], str(row["player_id"])))
+    return available
+
+
+def pick_waiver_push_candidate_for_roster(
+    pool: list,
+    roster_pids,
+    positions_by_pid,
+    injured_by_pid=None,
+    roster_positions=None,
+    *,
+    is_sf: bool = False,
+    calendar_need: dict | None = None,
+    roster_values_by_pid: dict | None = None,
+) -> dict | None:
+    """Personalized waiver push pick for ONE roster (2026-12-08).
+
+    The league-wide pick told a manager rostering three healthy QBs to
+    add a fourth. This gate is deliberately solver-free (the push is a
+    teaser; the Waivers page does the full lineup math): a candidate
+    survives only if his position is a real need for this roster — a
+    calendar/room starter hole, a room deficit, or he clears the
+    room's weakest starter value by x1.05 (the selector's own stash
+    bar). QB follows the shared coverage rule: a covered room gets no
+    QB push, period. Hole fills rank ahead of value; the rest rank by
+    value. Returns the candidate dict with ``fills_hole`` set to the
+    hole position it fills (or None), or None when nothing fits —
+    no push is better than a wrong push.
+    """
+    roster_pids = [str(p) for p in (roster_pids or [])]
+    if not roster_pids or not pool:
         return None
-    available.sort(key=lambda row: row["value"], reverse=True)
-    return available[0]
+    positions_by_pid = positions_by_pid or {}
+    injured_by_pid = injured_by_pid or {}
+    roster_values_by_pid = roster_values_by_pid or {}
+    gaps: dict = {}
+    for pos, nd in (calendar_need or {}).items():
+        try:
+            g = float((nd or {}).get("starter_gap") or 0)
+        except (TypeError, ValueError):
+            g = 0.0
+        if g > 0:
+            gaps[str(pos).upper()] = g
+    qb_cov = qb_coverage_detail(
+        roster_pids, positions_by_pid, injured_by_pid,
+        roster_positions or [], is_sf=is_sf)
+    rooms: dict = {}
+
+    def _room(pos):
+        if pos not in rooms:
+            rooms[pos] = position_room_detail(
+                roster_pids, positions_by_pid, injured_by_pid,
+                roster_positions or [], position=pos,
+                values_by_pid=roster_values_by_pid)
+        return rooms[pos]
+
+    survivors = []
+    for cand in pool:
+        pos = str(cand.get("position") or "").upper()
+        if pos == "QB" and qb_cov.get("covered"):
+            continue
+        hole = pos in gaps or (pos == "QB" and qb_cov.get("hole"))
+        ok = hole
+        if not ok:
+            room = _room(pos)
+            weakest = room.get("weakest_starter_value")
+            try:
+                _cval = float(cand.get("value") or 0)
+            except (TypeError, ValueError):
+                _cval = 0.0
+            if room.get("deficit"):
+                # A deficit alone is weak evidence (the flex slot is
+                # counted against every eligible position), so the
+                # candidate must also beat the room's weakest starter;
+                # with no weakest starter the room cannot field the
+                # position at all and the deficit stands on its own.
+                ok = weakest is None or _cval > float(weakest)
+            elif weakest is not None:
+                ok = _cval > float(weakest) * 1.05
+        if ok:
+            survivors.append((0 if hole else 1, cand, pos if hole else None))
+    if not survivors:
+        return None
+    survivors.sort(key=lambda t: (t[0], -float(t[1].get("value") or 0),
+                                  str(t[1].get("player_id") or "")))
+    _tier, pick, hole_pos = survivors[0]
+    out = dict(pick)
+    out["fills_hole"] = hole_pos
+    return out
 
 
-def waiver_push_copy(candidate: dict) -> tuple[str, str]:
-    """Title + body for the waiver-of-the-week push."""
+def waiver_push_copy(candidate: dict, *, hole_position: str | None = None) -> tuple[str, str]:
+    """Title + body for the waiver push.
+
+    Personalized picks (``hole_position`` set) name the hole the add
+    fills; the league-wide default copy is unchanged.
+    """
     name = str((candidate or {}).get("name") or "A top player").strip() or "A top player"
     pos = str((candidate or {}).get("position") or "").strip()
     label = f"{name} ({pos})" if pos else name
     title = "Waiver of the week"
-    body = (
-        f"{label} leads available adds in your league. "
-        "Open Waivers for FAAB bands, drop suggestions, and Start/Sit."
-    )
+    if hole_position:
+        body = (
+            f"{label} fills your {hole_position} hole this week. "
+            "Open Waivers for FAAB bands, drop suggestions, and Start/Sit."
+        )
+    else:
+        body = (
+            f"{label} leads available adds in your league. "
+            "Open Waivers for FAAB bands, drop suggestions, and Start/Sit."
+        )
     return title, body
 
 
@@ -1596,6 +1714,74 @@ def claim_guidance_for(pickup_score, *, adds_count=None, trending_adds=None,
         "reason": "; ".join(bits),
         "heuristic": True,
     }
+
+
+def suggestion_why(row, *, names_by_pid=None, hole_positions=None) -> str:
+    """One shared why-line for a waiver suggestion (2026-12-08).
+
+    Every surface (Waivers page, digest, Next Steps, Front Office,
+    assistant) used to explain a suggestion in its own words or not at
+    all. This builder is the single phrasing: hole first, then the
+    points, then who he starts over and who gets dropped, using only
+    facts the row itself carries. ``names_by_pid`` resolves
+    replaces/drop ids where the caller has them; without it the line
+    stays generic rather than naming an id.
+    """
+    if not isinstance(row, dict):
+        return ""
+    names = names_by_pid or {}
+    pos = str(row.get("position") or row.get("pos") or "").upper()
+    outcome = row.get("outcome")
+    gain = row.get("lineup_gain")
+    gap = row.get("starter_gap")
+    try:
+        gap = float(gap) if gap is not None else 0.0
+    except (TypeError, ValueError):
+        gap = 0.0
+    is_hole = gap > 0 or (hole_positions and pos in hole_positions)
+    bits: list = []
+    if is_hole and pos:
+        bits.append(f"Fills your {pos} hole")
+    if row.get("starting_role") and row.get("role_reason"):
+        bits.append(str(row["role_reason"]))
+    if outcome in ("add", "add_drop") and gain is not None:
+        try:
+            g = float(gain)
+        except (TypeError, ValueError):
+            g = 0.0
+        if g > 0:
+            bits.append(f"+{g:.1f} lineup pts this week")
+        elif is_hole:
+            bits.append("starts right away")
+    replaces = row.get("replaces_pid") or row.get("replaces")
+    if isinstance(replaces, dict):
+        rname = replaces.get("name")
+        if rname:
+            bits.append(f"starts over {rname}")
+        replaces = replaces.get("player_id") or replaces.get("id")
+    if replaces:
+        rname = names.get(str(replaces))
+        if rname:
+            bits.append(f"starts over {rname}")
+    if outcome == "stash":
+        bits.append("Stash: no lineup gain yet")
+    if outcome == "cannot_evaluate":
+        bits.append("Not enough projection data to judge the fit")
+    drop = row.get("drop_pid") or row.get("drop")
+    drop_name = None
+    if isinstance(drop, dict):
+        drop_name = drop.get("name")
+        drop = drop.get("player_id") or drop.get("id")
+    if drop_name:
+        bits.append(f"drop {drop_name}")
+    elif drop:
+        dname = names.get(str(drop)) or (
+            drop if isinstance(drop, str) and not str(drop).isdigit() else None)
+        if dname:
+            bits.append(f"drop {dname}")
+    if not bits and outcome in ("add", "add_drop"):
+        bits.append("Improves your lineup")
+    return " · ".join(bits)
 
 
 def weekly_availability_from_roster(roster_players, pidx, *, current_week=None,
@@ -2444,6 +2630,16 @@ def rank_team_waiver_suggestions(candidates, *, owned_ids=None, roster_pids=None
             if not _stash_ok:
                 continue
         adds_count = raw.get("adds_count", raw.get("trending_adds", raw.get("adds_48h")))
+        _why = suggestion_why({
+            "position": pos, "outcome": outcome,
+            "lineup_gain": lineup_gain, "starter_gap": gap,
+            "replaces_pid": replaces_pid, "drop_pid": drop_pid,
+            "starting_role": _sr is not None or _qb_spot,
+            "role_reason": (
+                (_sr or {}).get("reason") if _sr
+                else ("Projects as a starter this week while your QB "
+                      "room has a hole" if _qb_spot else None)),
+        })
         guidance = claim_guidance_for(
             score, adds_count=adds_count, competing_holes=competing_holes,
             waiver_type=waiver_type, budget_remaining=budget_remaining,
@@ -2462,6 +2658,7 @@ def rank_team_waiver_suggestions(candidates, *, owned_ids=None, roster_pids=None
             "value": val, "age": age, "score": score,
             "pos_rank": rk, "pos_rank_label": raw.get("pos_rank_label") or "",
             "outcome": outcome,
+            "why": _why,
             "lineup_gain": lineup_gain,
             "lineup_gain_horizon": horizon_gain,
             "lineup_gain_4wk": horizon_gain,

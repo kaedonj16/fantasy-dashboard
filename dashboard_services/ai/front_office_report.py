@@ -899,6 +899,15 @@ def _waiver_targets(ctx: dict, viewer_roster_id: str, model_value_lookup: dict,
                    "adds_count", "trending_adds", "adds_48h"):
             if row.get(_k) is not None:
                 cand[_k] = row[_k]
+        # Shared why-line (2026-12-08): this surface has no lineup-gain
+        # evaluation, so the why is the gate fact itself — a true hole,
+        # the weakest room, or plain best available.
+        if gap:
+            cand["why"] = f"Fills your {pos} hole"
+        elif pos in (weakest or []):
+            cand["why"] = f"Targets your weakest room at {pos}"
+        else:
+            cand["why"] = "Best available free agent"
         cands.append(cand)
     # Horizon-weighted re-score (items 3, 4, 6): weakest rooms keep a small
     # need bump inside the shared score, then claim guidance is attached.
@@ -3379,6 +3388,10 @@ def _waivers_cuts_html(data: dict, ai: dict) -> str:
             if w.get("stash_only") else ""
         )
         note_html = f"<div class='for-pick-note'>{note}</div>" if note else ""
+        if w.get("why"):
+            note_html += (
+                f"<div class='for-pick-note'>{html.escape(str(w['why']))}</div>"
+            )
         if w.get("claim_guidance"):
             note_html += (
                 f"<div class='for-pick-note'>{html.escape(str(w['claim_guidance']))}</div>"

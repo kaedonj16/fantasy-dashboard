@@ -2830,17 +2830,34 @@ def notify_value_drops():
 # ── Notification 3: Waiver wire ───────────────────────────────────────────────
 
 def notify_waiver_candidates():
-    """Notify league subscribers about the top available free agent once per week.
+    """Notify each roster about ITS best available free agent, once per week.
 
-    R05.4: deep-link into Waivers (FAAB bands / drop suggestions live there) and
-    use shared copy helpers so the push body stays action-oriented.
+    Personalized 2026-12-08: the old version picked one league-wide
+    top-value free agent and broadcast it to every subscriber, so a
+    manager rostering three healthy QBs was told to add a fourth while
+    a manager with a TE hole heard nothing useful. Now the pool is
+    built once per league and each roster gets its own gated pick via
+    ``pick_waiver_push_candidate_for_roster`` (QB coverage, room
+    deficit, calendar hole, x1.05 weakest-starter bar — solver-free;
+    the Waivers page does the full lineup math). A roster with no
+    fitting candidate gets no push. Subscribers whose roster cannot be
+    identified still get the league-wide pick, excluding every
+    identified roster owner so nobody gets both.
+
+    R05.4: deep-link into Waivers (FAAB bands / drop suggestions live
+    there) and use shared copy helpers so the push body stays
+    action-oriented.
     """
     try:
         from dashboard_services.db import get_conn
         from dashboard_services.api import get_nfl_state
-        from dashboard_services.platform_api import get_rosters
+        from dashboard_services.platform_api import get_rosters, get_league
         from utils.data_cache import load_model_value_table
-        from utils.waiver_score import pick_waiver_push_candidate, waiver_push_copy
+        from utils.waiver_score import (
+            waiver_push_pool,
+            pick_waiver_push_candidate_for_roster,
+            waiver_push_copy,
+        )
 
         state  = get_nfl_state() or {}
         season = state.get("season")
@@ -2848,19 +2865,13 @@ def notify_waiver_candidates():
         if not season:
             return
 
-        state_key = f"waiver_notified_{season}_{week}"
-        with get_conn() as conn:
-            if _app_state_get(conn, state_key):
-                return
-
         leagues  = _get_subscribed_leagues()
         if not leagues:
             return
 
         value_tbl = load_model_value_table() or []
-        notified_any = False
 
-        # Full players feed for the injury screen in pick_waiver_push_candidate:
+        # Full players feed for the injury screen in the pool builder:
         # never recommend a pickup for a player who is OUT / on IR. Fail open
         # (no screen) rather than failing the whole notification batch.
         _push_players = None
@@ -2872,37 +2883,149 @@ def notify_waiver_candidates():
 
         for league_id, platform in leagues:
             try:
+                fmt = _league_format(platform, league_id, season)
                 rosters  = get_rosters(platform, league_id, season) or []
                 rostered = {pid for r in rosters for pid in (r.get("players") or [])}
                 from utils.digest import value_keys_for_format
-                _primary, _fallback = value_keys_for_format(
-                    _league_format(platform, league_id, season))
-                top = pick_waiver_push_candidate(value_tbl, rostered,
-                                                 players=_push_players,
-                                                 value_key=_primary,
-                                                 fallback_key=_fallback)
-                if not top:
+                _primary, _fallback = value_keys_for_format(fmt)
+                pool = waiver_push_pool(value_tbl, rostered,
+                                        players=_push_players,
+                                        value_key=_primary,
+                                        fallback_key=_fallback)
+                if not pool:
                     continue
-                title, body = waiver_push_copy(top)
                 league_name = _league_display_name(platform, league_id, season)
+                url = f"/{platform}/{season}/{league_id}/waivers"
+
+                # League-level maps, built once: positions/injuries from
+                # the players feed (value table as fallback for
+                # position), roster values on the format's own scale,
+                # and the league's roster_positions for slot counts.
+                _feed = _push_players or {}
+                positions_by_pid: dict = {}
+                injured_by_pid: dict = {}
+                for _row in value_tbl:
+                    if isinstance(_row, dict) and _row.get("id"):
+                        positions_by_pid[str(_row["id"])] = str(
+                            _row.get("position") or "").upper()
+                for _pid, _meta in _feed.items():
+                    if not isinstance(_meta, dict):
+                        continue
+                    _pos = str(_meta.get("position") or _meta.get("pos") or "").upper()
+                    if _pos:
+                        positions_by_pid[str(_pid)] = _pos
+                    _st = _meta.get("injury_status") or _meta.get("status")
+                    if _st:
+                        injured_by_pid[str(_pid)] = str(_st)
+                roster_values: dict = {}
+                for _row in value_tbl:
+                    if not isinstance(_row, dict) or not _row.get("id"):
+                        continue
+                    for _k in (_primary, _fallback):
+                        if _k and _row.get(_k) is not None:
+                            try:
+                                roster_values[str(_row["id"])] = float(_row[_k])
+                            except (TypeError, ValueError):
+                                pass
+                            break
+                roster_positions: list = []
+                try:
+                    _lg = get_league(platform, str(league_id), int(season)) or {}
+                    roster_positions = list(_lg.get("roster_positions") or [])
+                except Exception:
+                    roster_positions = []
+                _dedicated: dict = {}
+                try:
+                    from utils.lineups import count_lineup_slots as _cls_push
+                    _dedicated = _cls_push(roster_positions)
+                except Exception:
+                    _dedicated = {}
+
+                identified_owners: list = []
+                identified_rosters: list = []
+                for roster in rosters:
+                    if not isinstance(roster, dict):
+                        continue
+                    _rid = roster.get("roster_id")
+                    _owner = roster.get("owner_id") or ""
+                    if _owner:
+                        identified_owners.append(_owner)
+                    if _rid is not None:
+                        identified_rosters.append(_rid)
+                    _pids = [str(p) for p in (roster.get("players") or [])]
+                    if not _pids:
+                        continue
+                    _cal_need = None
+                    try:
+                        from utils.waiver_score import (
+                            weekly_availability_from_roster as _war_push,
+                            calendar_need_by_position as _cnp_push,
+                        )
+                        _avail = _war_push(
+                            _pids, _feed, current_week=int(week or 0) or None,
+                            injured_by_pid=injured_by_pid)
+                        if _avail and _dedicated:
+                            _cal_need = _cnp_push(_avail, _dedicated)
+                    except Exception:
+                        _cal_need = None
+                    pick = pick_waiver_push_candidate_for_roster(
+                        pool, _pids, positions_by_pid,
+                        injured_by_pid=injured_by_pid,
+                        roster_positions=roster_positions,
+                        is_sf=bool(fmt.get("is_superflex")),
+                        calendar_need=_cal_need,
+                        roster_values_by_pid=roster_values)
+                    if not pick:
+                        continue
+                    _claim_key = (
+                        f"waiver_notified_{season}_{week}:{league_id}:{_rid}")
+                    with get_conn() as conn:
+                        if not _app_state_claim(conn, _claim_key):
+                            continue
+                        conn.commit()
+                    title, body = waiver_push_copy(
+                        pick, hole_position=pick.get("fills_hole"))
+                    if league_name and "in your league" in body:
+                        body = body.replace("in your league", f"in {league_name}")
+                    _broadcast_owner_for_roster(
+                        platform, league_id, season, _rid, _owner,
+                        title=title, body=body, url=url,
+                        tag=f"waiver-{league_id}-{week}",
+                        notif_type="waiver_candidates",
+                    )
+
+                # Unidentified subscribers (no roster linkage on file)
+                # keep the old league-wide pick; identified owners are
+                # excluded so a covered roster never gets the generic
+                # QB push on top of (or instead of) its own pick.
+                _claim_key = f"waiver_notified_{season}_{week}:{league_id}:league"
+                with get_conn() as conn:
+                    _claimed = _app_state_claim(conn, _claim_key)
+                    conn.commit()
+                if not _claimed:
+                    continue
+                title, body = waiver_push_copy(pool[0])
                 if league_name:
                     body = body.replace("in your league", f"in {league_name}")
-                _broadcast_league(
+                _yahoo_keys: list = []
+                if _is_yahoo(platform):
+                    try:
+                        for _rid2 in identified_rosters:
+                            _yahoo_keys.extend(
+                                yahoo_roster_account_ids(league_id, season, _rid2))
+                    except Exception:
+                        _yahoo_keys = []
+                _broadcast_league_excluding(
                     league_id,
-                    title=title,
-                    body=body,
-                    url=f"/{platform}/{season}/{league_id}/waivers",
-                    notif_type="waiver_candidates",
+                    exclude_owner_ids=identified_owners,
+                    exclude_roster_ids=identified_rosters,
+                    exclude_account_keys=_yahoo_keys or None,
+                    title=title, body=body, url=url,
                     tag=f"waiver-{league_id}-{week}",
+                    notif_type="waiver_candidates",
                 )
-                notified_any = True
             except Exception as le:
                 logger.warning("[notify] waiver_candidates league %s: %s", league_id, le)
-
-        if notified_any:
-            with get_conn() as conn:
-                _app_state_set(conn, state_key, "1")
-                conn.commit()
     except Exception as exc:
         logger.warning("[notify] waiver_candidates failed: %s", exc)
 

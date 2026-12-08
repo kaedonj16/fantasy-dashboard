@@ -31,6 +31,7 @@ from utils.waivers import (
     deterministic_candidate_order as _deterministic_candidate_order,
     effective_roster_positions as _effective_roster_positions,
     forward_coverage_protected_ids as _forward_coverage_protected_ids,
+    suggestion_why as _suggestion_why_wv,
 )
 from utils.waiver_score import (
     HORIZONS as _HORIZONS,
@@ -1676,6 +1677,20 @@ def api_waiver_candidates():
                     _viewer_roster is not None
                     and str(c.get("position") or "").upper()
                     in _hole_positions_wv),
+                # Shared why-line (2026-12-08): the same phrasing the
+                # digest, Next Steps and Front Office use, built by the
+                # one builder in utils.waivers.
+                "why": _suggestion_why_wv({
+                    "position": c.get("position"), "outcome": _outcome,
+                    "lineup_gain": _lineup_gain,
+                    "starter_gap": 1.0 if (
+                        _viewer_roster is not None
+                        and str(c.get("position") or "").upper()
+                        in _hole_positions_wv) else 0.0,
+                    "replaces": _replaces, "drop": _drop,
+                    "starting_role": bool(c.get("starting_role")),
+                    "role_reason": c.get("role_reason"),
+                }),
                 "lineup_gain": _lineup_gain,
                 "lineup_gain_4wk": _lineup_gain_4wk,
                 "replaces": _replaces,
@@ -1746,6 +1761,12 @@ def api_waiver_candidates():
     )
     _payload = {"candidates": result, "total": len(result),
                 "faab_enabled": _faab_enabled,
+                # True only when at least one row is a real move for
+                # this team (2026-12-08): the page shows its honest
+                # no-moves state instead of dressing stashes/holds up
+                # as Best moves when this is False.
+                "has_real_move": any(
+                    r.get("outcome") in ("add", "add_drop") for r in result),
                 # Drives the "link your team" banner: True only when ?rid=
                 # resolved to a real roster in this league.
                 "personalized": _viewer_roster is not None,
