@@ -268,6 +268,191 @@ def test_index_next_wins_over_picker_and_default(offline_client, monkeypatch):
     assert resp.headers["Location"].endswith("/portfolio")
 
 
+# ── default persistence: the full user story ─────────────────────────────────
+#
+# Kaedon, 2026-12-08: "I'm setting a default and opening the league but
+# then next time I come in there is no default set." The write path was
+# walked end to end against a STATEFUL fake connection (the canned
+# _Conn above cannot catch a persistence loss because it stores
+# nothing): set via the real API handler exactly as the picker posts
+# it, open the league (render_page's set_last_active_league call), then
+# re-read the way a fresh visit does. Storage, the API, and the
+# resolution all hold up -- the default is never lost server-side.
+# What lies is the READ side in the browser: the service worker's page
+# cache stores the picker document under "/" and paints it on the next
+# launch whenever the network loses its 3.5s race (the network has to
+# follow the redirect and cold-build the league dashboard), so the
+# user is shown the picker as it was rendered BEFORE the default
+# existed. The tests after this story lock the fix: the picker
+# document is marked so the SW never caches it and never paints a
+# cached copy of it.
+
+
+class _StatefulConn:
+    """A fake connection that actually stores what the helpers write."""
+
+    def __init__(self, state):
+        self.state = state
+        self._result = None
+        self.rowcount = 0
+
+    def execute(self, sql, args=()):
+        norm = " ".join(str(sql).split())
+        st = self.state
+        if norm.startswith("SELECT season FROM user_leagues"):
+            acct, plat, lid = args
+            rows = [r for r in st["leagues"]
+                    if r["account_id"] == acct and r["platform"] == plat
+                    and r["league_id"] == lid]
+            rows.sort(key=lambda r: -(r["season"] or 0))
+            self._result = [{"season": r["season"]} for r in rows]
+        elif norm.startswith("SELECT 1 FROM user_leagues"):
+            acct, plat, lid, season = args
+            hit = any(r["account_id"] == acct and r["platform"] == plat
+                      and r["league_id"] == lid and r["season"] == season
+                      for r in st["leagues"])
+            self._result = {"?column?": 1} if hit else None
+        elif "FROM user_leagues l" in norm:  # list_user_leagues
+            acct = args[0]
+            self._result = [dict(r) for r in st["leagues"]
+                            if r["account_id"] == acct]
+        elif norm.startswith("SELECT default_platform"):
+            self._result = st["accounts"].get(args[0])
+        elif norm.startswith("UPDATE accounts SET default_platform=%s"):
+            plat, lid, season, acct = args
+            st["accounts"][acct].update({
+                "default_platform": plat, "default_league_id": lid,
+                "default_season": season})
+            self.rowcount = 1
+            self._result = None
+        elif norm.startswith("UPDATE accounts SET default_platform=NULL"):
+            st["accounts"][args[0]].update({
+                "default_platform": None, "default_league_id": None,
+                "default_season": None})
+            self.rowcount = 1
+            self._result = None
+        elif norm.startswith("UPDATE accounts SET last_active"):
+            plat, lid, season, acct = args
+            st["accounts"][acct].update({
+                "last_active_platform": plat, "last_active_league_id": lid,
+                "last_active_season": season})
+            self.rowcount = 1
+            self._result = None
+        else:
+            raise AssertionError(f"unhandled SQL: {norm}")
+        return self
+
+    def fetchone(self):
+        if isinstance(self._result, list):
+            return self._result[0] if self._result else None
+        return self._result
+
+    def fetchall(self):
+        return self._result if isinstance(self._result, list) else []
+
+    def commit(self):
+        pass
+
+
+def _stateful_league(acct, plat, lid, season, name):
+    return {
+        "account_id": acct, "platform": plat, "league_id": lid,
+        "season": season, "team_id": "t1", "name": name,
+        "is_favorite": False, "favorited_at": None,
+        "connection_status": "connected", "last_synced_at": None,
+        "last_successful_sync_at": None, "last_error_code": None,
+    }
+
+
+def test_default_survives_set_open_and_a_fresh_visit(monkeypatch):
+    state = {
+        "accounts": {7: {
+            "default_platform": None, "default_league_id": None,
+            "default_season": None, "last_active_platform": None,
+            "last_active_league_id": None, "last_active_season": None,
+        }},
+        "leagues": [
+            _stateful_league(7, "sleeper", "A", 2026, "Alpha"),
+            _stateful_league(7, "espn", "B", 2026, "Beta"),
+        ],
+    }
+    conn = _StatefulConn(state)
+
+    @contextmanager
+    def _get_conn():
+        yield conn
+
+    monkeypatch.setattr(accounts, "init_accounts_tables", lambda: None)
+    monkeypatch.setattr("dashboard_services.db.get_conn", _get_conn)
+
+    import flask
+
+    from routes.league_meta_bp import league_meta_bp
+
+    app = flask.Flask(__name__)
+    app.secret_key = "test"
+    app.register_blueprint(league_meta_bp)
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session["account_id"] = 7
+
+    # Set the default with the exact payload the picker posts.
+    resp = client.post("/api/default-league", json={
+        "platform": "sleeper", "league_id": "A", "season": 2026})
+    assert resp.status_code == 200
+    assert resp.get_json()["default"]["league_id"] == "A"
+    assert state["accounts"][7]["default_league_id"] == "A"
+
+    # Open the league: the account-touching call a dashboard render makes.
+    assert accounts.set_last_active_league(7, "sleeper", "A", 2026) is True
+
+    # A fresh visit must still resolve the stored default.
+    assert accounts._default_ref(7)["league_id"] == "A"
+    assert accounts.get_post_login_destination(7) == "/sleeper/2026/A/dashboard"
+
+
+# ── the picker document must never become a cached SW shell ─────────────────
+
+def test_index_picker_response_is_marked_for_the_sw(offline_client, monkeypatch):
+    _index_setup(monkeypatch, _LEAGUES, None)
+    _signed_in(offline_client)
+    resp = offline_client.get("/")
+    assert resp.status_code == 200
+    assert "lp-backdrop" in resp.get_data(as_text=True)
+    # The SW keys on this header: a picker document is a snapshot of a
+    # state (no default yet) that setting a default invalidates, so it
+    # must never be stored in or painted from the SW page cache.
+    assert resp.headers.get("X-BR-Opening-Picker") == "1"
+
+
+def test_sw_never_caches_or_paints_a_picker_document():
+    from pathlib import Path
+
+    sw = (Path(__file__).resolve().parent.parent / "static" / "sw.js").read_text()
+    nav = sw[sw.index("async function handleNavigate"):]
+    # The worker recognizes picker documents by the server header, and
+    # (for entries cached before the header existed) by the sheet's
+    # own marker in the body.
+    assert "X-BR-Opening-Picker" in sw
+    assert "lpBackdrop" in sw
+    assert "isPickerShell" in sw
+    # A fresh picker response is returned but never written to the
+    # page cache.
+    assert "cache.put(request, clean.clone())" in nav
+    put_at = nav.index("cache.put(request, clean.clone())")
+    assert "pickerHeader" in nav[max(0, put_at - 200):put_at]
+    # A cached picker document is discarded before the paint decision,
+    # not returned as the shell for "/".
+    discard_at = nav.index("cached = null")
+    assert "isPickerShell" in nav[max(0, discard_at - 200):discard_at]
+    assert discard_at < nav.index("if (cached) {")
+    # The offline/home fallback must not resurrect the picker either:
+    # it applies the same filter to its own cache match for "/".
+    fallback = sw[sw.index("async function navigationFallback"):]
+    fallback = fallback[:fallback.index("async function handleNavigate")]
+    assert "isPickerShell" in fallback
+
+
 # ── picker row markup ────────────────────────────────────────────────────────
 
 def _picker_row(**overrides):

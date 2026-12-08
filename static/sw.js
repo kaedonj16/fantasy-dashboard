@@ -232,6 +232,31 @@ function viewerStateOf(text) {
   return m ? m[1] : null;
 }
 
+// The league picker served on "/" is a snapshot of one account state: it
+// is rendered only while NO opening league resolves, so the moment a
+// default league is set the document is wrong (it shows no default and
+// unchecked boxes). It must never become a cached navigation shell --
+// painting it on the next launch tells the user their default is gone
+// when the stored default is untouched in the database. The server
+// marks fresh picker documents with an X-BR-Opening-Picker header;
+// documents cached before the header existed are recognized by the
+// sheet's own lpBackdrop marker in the body.
+function pickerHeader(response) {
+  try {
+    return !!(response && response.headers
+      && response.headers.get('X-BR-Opening-Picker'));
+  } catch (_) { return false; }
+}
+
+async function isPickerShell(response) {
+  if (!response) return false;
+  if (pickerHeader(response)) return true;
+  try {
+    const text = await response.clone().text();
+    return text.indexOf('lpBackdrop') !== -1;
+  } catch (_) { return false; }
+}
+
 function notifyNavFresh(request, networkFetch, cachedResponse) {
   // Cached / offline shell went to the screen; when the real page lands, tell
   // the client so it can swap the stale paint for fresh data (app.js and
@@ -274,7 +299,7 @@ async function navigationFallback(cache, cached, requestUrl) {
   const pathname = (() => { try { return new URL(requestUrl).pathname; } catch (_) { return '/'; } })();
   if (pathname === '/' || pathname === '') {
     const home = await cache.match('/');
-    if (home) return home;
+    if (home && !(await isPickerShell(home))) return home;
   }
   // The offline shell is precached into the ASSET bucket (CACHE_NAME), not
   // the page bucket this navigation is reading, so check there too before
@@ -284,7 +309,7 @@ async function navigationFallback(cache, cached, requestUrl) {
     const assets = await caches.open(CACHE_NAME);
     if (pathname === '/' || pathname === '') {
       const home = await assets.match('/');
-      if (home) return home;
+      if (home && !(await isPickerShell(home))) return home;
     }
     const offline = await assets.match(OFFLINE_URL);
     if (offline) return offline;
@@ -297,7 +322,7 @@ async function handleNavigate(request) {
   // Pages live in the stable page bucket (see PAGE_CACHE_NAME above), not
   // the asset-derived bucket, so an asset-only deploy no longer wipes them.
   const cache = await caches.open(PAGE_CACHE_NAME);
-  const cached = await cache.match(request);
+  let cached = await cache.match(request);
   const skipStaleShell = forceNetworkNav(request);
   // The ScoreZone page (/<platform>/<season>/<league>/scorezone) embeds that
   // visit's plays in the HTML. Its cached shell is actively misleading, so
@@ -324,6 +349,14 @@ async function handleNavigate(request) {
       && /^\d{4}$/.test(parts[1]);
   } catch (_) {}
 
+  // A cached picker document is not a paintable shell (see isPickerShell
+  // above): discard it, so a home navigation whose network copy is slow
+  // waits for the network like an uncached launch instead of painting
+  // the pre-default snapshot.
+  if (cached && homeNav && await isPickerShell(cached)) {
+    cached = null;
+  }
+
   // Kick off the network request. Normalize redirects and only treat OK
   // responses as usable wins -- a fast 502 must not beat a good cached shell.
   // Clone BEFORE returning so the body isn't already consumed when we stash
@@ -336,7 +369,11 @@ async function handleNavigate(request) {
   const networkFetch = fetch(request).then(async response => {
     const clean = await unredirect(response);
     if (clean && clean.ok) {
-      try { cache.put(request, clean.clone()); } catch (_) {}
+      // Picker documents are returned to the navigation but never
+      // written into the page cache (see pickerHeader above).
+      if (!pickerHeader(clean)) {
+        try { cache.put(request, clean.clone()); } catch (_) {}
+      }
       return clean;
     }
     networkError = clean || null;
