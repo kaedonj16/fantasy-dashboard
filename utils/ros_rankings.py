@@ -111,14 +111,20 @@ at each position's small schedule weight, with its z-score
 contribution capped at +/-1.0: near-week opponents are already priced
 into the projections, so only the far slate carries new information.
 
-Cross-position order (the All view) is by VOR total: (window PPG minus
-the replacement PPG at his position) x expected window games, with the
-replacement convention in ros_replacement_map below. The All view
+Cross-position order (the All view) is by VOR per game: window PPG minus
+the replacement PPG at his position, with the replacement convention in
+ros_replacement_map below. Games left is NOT multiplied in (Kaedon,
+2026-12-08: the ranking states a per-game order end to end — the
+positional score went per-game the same day, and a VOR total here
+would have kept charging a bye player for the missed week in the
+overall order alone; graded at least even against the totals fill on
+the 2022-2025 harness, OVERALL_FILL_PERGAME_2026-12-08.md in
+~/workspace/ros-rankings/). The All view
 slot-fills that order (order_overall): VOR decides which slots each
 position occupies, and each position's players fill their slots in
 factor order, so within-position order on the All view always matches
 the position views. The All view's tier dividers
-are computed from those VOR totals (compute_ros_vor_tier_thresholds), NOT
+are computed from those per-game VOR values (compute_ros_vor_tier_thresholds), NOT
 from the positional totals: a mixed list keyed to raw totals stamps each
 player with his own position's scale, so the dividers repeat and run out
 of order (a QB whose raw total is elite-scale but whose VOR is mid-pack
@@ -1029,10 +1035,10 @@ def _ros_gap_tier_thresholds(values: List[float]) -> list:
 def _ros_tier_thresholds_for_values(rows: List[Tuple[Optional[str], float]]) -> list:
     """Tier thresholds for one ROS list of (position, value) rows.
 
-    The values are the ROS numbers the list itself orders by (VOR totals
-    for the All view, ROS scores/totals for position views, per window /
-    format / size), and the breaks come straight from that list's own
-    gaps via _ros_gap_tier_thresholds.
+    The values are the ROS numbers the list itself orders by (VOR per
+    game for the All view, ROS scores/totals for position views, per
+    window / format / size), and the breaks come straight from that
+    list's own gaps via _ros_gap_tier_thresholds.
     """
     return _ros_gap_tier_thresholds([v for _pos, v in rows])
 
@@ -1067,7 +1073,7 @@ def compute_ros_tier_thresholds(ros_by_pid: Dict[str, dict],
 # ── Cross-position VOR: replacement convention + All-view tiers ─────────────
 # One convention, read by every ROS surface: the public overall page calls
 # ros_replacement_map directly, the payload's All-view tier thresholds are
-# computed from ros_vor_totals, and the /players board mirrors the same
+# computed from ros_vor_per_game, and the /players board mirrors the same
 # math in JS (prRosReplacementMap in static/rankings.js). Every line is
 # derived from the ROS pool itself; no constant is a hardcoded PPG.
 #
@@ -1251,13 +1257,24 @@ def ros_replacement_map(by_pos_ppgs: Dict[str, List[float]], league_size: int,
     return out
 
 
-def ros_vor_totals(ros_by_pid: Dict[str, dict],
-                   positions_by_pid: Dict[str, str],
-                   league_size: int, league_type: str) -> Dict[str, Dict[str, float]]:
-    """{window: {pid: VOR total}} for one league shape.
+def ros_vor_per_game(ros_by_pid: Dict[str, dict],
+                     positions_by_pid: Dict[str, str],
+                     league_size: int, league_type: str) -> Dict[str, Dict[str, float]]:
+    """{window: {pid: VOR per game}} for one league shape.
 
-    VOR total = (window PPG - replacement PPG at his position) x window
-    games: the All view's cross-position ordering metric.
+    VOR per game = window PPG - replacement PPG at his position: the
+    All view's cross-position ordering metric. Games left is
+    deliberately NOT multiplied in (Kaedon, 2026-12-08, the per-game
+    ruling at ROS_MODEL_WEIGHTS extended to the overall fill): the
+    ranking states who has the most points per game over the window,
+    in order, and a bye player is not charged for the missed week
+    here any more than he is in his positional score. Graded against
+    the old VOR-total fill on the 2022-2025 harness
+    (OVERALL_FILL_PERGAME_2026-12-08.md in ~/workspace/ros-rankings/):
+    at least even on the per-game read in both formats (+0.641 vs
+    +0.638 in 1QB, +0.759 vs +0.751 in Superflex), and no worse on
+    the totals read either. (This function was ros_vor_totals, with
+    the games multiplier, until the ruling.)
     """
     out: Dict[str, Dict[str, float]] = {}
     for window_key, prefix in _WINDOW_PREFIXES:
@@ -1282,8 +1299,7 @@ def ros_vor_totals(ros_by_pid: Dict[str, dict],
             base = repl.get(str(positions_by_pid.get(pid) or "").upper())
             if base is None:
                 continue
-            window_vor[pid] = round(
-                (float(fields[ppg_key]) - base) * float(fields[games_key]), 1)
+            window_vor[pid] = round(float(fields[ppg_key]) - base, 1)
         out[window_key] = window_vor
     return out
 
@@ -1423,8 +1439,8 @@ def order_overall(rows: List[dict], league_type: str = "1qb") -> List[dict]:
     the one sanctioned deviation from the raw VOR slots, and it moves
     quarterbacks only.
 
-    Rows are dicts carrying "position", "_vor" (the VOR total at the
-    surface's replacement defaults), "ros_score", "ros_total",
+    Rows are dicts carrying "position", "_vor" (the per-game VOR at
+    the surface's replacement defaults), "ros_score", "ros_total",
     "ros_ppg" and "name". A pool whose rows carry no factor scores
     fills in ROS-total order, the position views' own fallback. The
     /players board mirrors this rule in JS (prRosSlotFillOrder in
@@ -1467,10 +1483,11 @@ def order_overall(rows: List[dict], league_type: str = "1qb") -> List[dict]:
 
 def compute_ros_vor_tier_thresholds(ros_by_pid: Dict[str, dict],
                                     positions_by_pid: Dict[str, str]) -> dict:
-    """Tier thresholds for the All view, computed on VOR totals.
+    """Tier thresholds for the All view, computed on VOR per game.
 
-    The All view orders by VOR total, so its dividers must be thresholds
-    on VOR totals: one monotonic T1..Tn sequence for the mixed list.
+    The All view orders by VOR per game, so its dividers must be
+    thresholds on VOR per game: one monotonic T1..Tn sequence for the
+    mixed list.
     Keyed per window x league type x league size, the same shape the
     client looks up for dynasty tiers:
     {"all": {"1qb": {"10": [...]}, "sf": {...}}, "stretch": ..., ...}.
@@ -1481,7 +1498,7 @@ def compute_ros_vor_tier_thresholds(ros_by_pid: Dict[str, dict],
         for league_type in ROS_LEAGUE_TYPES:
             by_size: dict = {}
             for size in ROS_LEAGUE_SIZES:
-                vors = ros_vor_totals(
+                vors = ros_vor_per_game(
                     ros_by_pid, positions_by_pid, size, league_type)[window_key]
                 rows = [(positions_by_pid.get(pid), v) for pid, v in vors.items()]
                 by_size[str(size)] = _ros_tier_thresholds_for_values(rows)
@@ -1514,7 +1531,10 @@ _ROS_LAST_GOOD: dict = {"key": None, "payload": None}
 # v4: per-game ordering (2026-12-08): games leaves the score
 # entirely; the score is the z-scored PPG rate alone at every
 # position (see ROS_MODEL_WEIGHTS).
-ROS_BUILD_VERSION = 4
+# v5: the overall fill goes per-game too (2026-12-08): the All
+# view's VOR drops its games multiplier (ros_vor_per_game), so the
+# cached tier thresholds rebuild on the per-game scale.
+ROS_BUILD_VERSION = 5
 
 
 def _ros_disk_cache_path(season: int) -> str:

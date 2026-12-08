@@ -46,7 +46,7 @@ from utils.ros_rankings import (
     ros_model_scores,
     ros_qb_replacement_ppg,
     ros_replacement_map,
-    ros_vor_totals,
+    ros_vor_per_game,
     window_projection_stats,
 )
 
@@ -1336,26 +1336,74 @@ def _vor_pool():
     return pool, pos
 
 
-def test_ros_vor_totals_qb_discount_1qb_only():
+def test_ros_vor_per_game_qb_discount_1qb_only():
     pool, pos = _vor_pool()
-    vor_1qb = ros_vor_totals(pool, pos, 10, "1qb")["all"]
-    vor_sf = ros_vor_totals(pool, pos, 10, "sf")["all"]
+    vor_1qb = ros_vor_per_game(pool, pos, 10, "1qb")["all"]
+    vor_sf = ros_vor_per_game(pool, pos, 10, "sf")["all"]
     # 1QB replacement QB is the streaming line: this pool carries no
     # weekly series and has only two quarterbacks below the size-10
     # starter line (20.0 and 19.4), so the best-of fallback line is
-    # their mean, 19.7, and QB1's VOR is (26 - 19.7) x 8 = 50.4.
-    assert vor_1qb["qb0"] == pytest.approx(50.4)
+    # their mean, 19.7, and QB1's per-game VOR is 26 - 19.7 = 6.3
+    # (per-game since the 2026-12-08 ruling: no games multiplier).
+    assert vor_1qb["qb0"] == pytest.approx(6.3)
     # SF: idx 30 clamps to this pool's QB12 (19.4): a strictly bigger edge.
-    assert vor_sf["qb0"] == pytest.approx((26.0 - 19.4) * 8)
+    assert vor_sf["qb0"] == pytest.approx(26.0 - 19.4)
     assert vor_sf["qb0"] > vor_1qb["qb0"]
     # RB replacement is format-independent: identical VOR either way.
     # Flex-aware line: 20 dedicated RBs + 6 of the 10 flex spots (the
     # combined leftovers order RB-heavy on this pool) -> RB idx 26.
-    assert vor_1qb["rb0"] == vor_sf["rb0"] == pytest.approx((24.0 - 12.3) * 8)
+    assert vor_1qb["rb0"] == vor_sf["rb0"] == pytest.approx(24.0 - 12.3)
     # The point of the streaming line: in 1QB QB1's edge is priced
-    # against the waiver tier, so he no longer out-VORs the top RB on
-    # raw totals; in SF he closes most of the gap back.
+    # against the waiver tier, so he no longer out-VORs the top RB;
+    # in SF he closes most of the gap back.
     assert vor_1qb["qb0"] < vor_1qb["rb0"]
+
+
+def test_ros_vor_per_game_ignores_games_left():
+    # Kaedon (2026-12-08): games left is information, never an
+    # ordering input. Shrink one player's window (a bye: 8 games
+    # becomes 3, total rescaled to match) and his per-game VOR —
+    # and the whole pool's, replacement lines included — is
+    # byte-identical.
+    pool, pos = _vor_pool()
+    before = ros_vor_per_game(pool, pos, 12, "1qb")["all"]
+    pool["rb0"]["ros_games"] = 3
+    pool["rb0"]["ros_total"] = pool["rb0"]["ros_ppg"] * 3
+    after = ros_vor_per_game(pool, pos, 12, "1qb")["all"]
+    assert after == before
+
+
+def test_overall_fill_bye_star_keeps_his_slot():
+    # The Javonte Williams shape (2026-12-08): a star whose team has
+    # a bye inside the window holds the exact overall slot his
+    # fuller-window twin holds, because the fill reads per-game VOR.
+    # Under the old VOR-total fill his slot fell behind backs priced
+    # points per game below him, purely for the missed week.
+    def overall_order(pool):
+        vor = ros_vor_per_game(pool, pos, 12, "1qb")["all"]
+        by_pos = {}
+        for pid in pool:
+            by_pos.setdefault(pos[pid], []).append(pid)
+        rank = {}
+        for members in by_pos.values():
+            for i, pid in enumerate(sorted(
+                    members, key=lambda p: -pool[p]["ros_ppg"]), 1):
+                rank[pid] = i
+        rows = [{
+            "pid": pid, "name": pid, "position": pos[pid],
+            "_vor": vor[pid], "ros_score": fields["ros_ppg"],
+            "ros_total": fields["ros_total"],
+            "ros_ppg": fields["ros_ppg"], "ros_pos_rank": rank[pid],
+        } for pid, fields in pool.items()]
+        return [r["pid"] for r in order_overall(rows, "1qb")]
+
+    pool, pos = _vor_pool()
+    full = overall_order(pool)
+    pool["rb0"]["ros_games"] = 3
+    pool["rb0"]["ros_total"] = pool["rb0"]["ros_ppg"] * 3
+    byed = overall_order(pool)
+    assert byed == full
+    assert byed.index("rb0") == full.index("rb0")
 
 
 def _tier_of(thresholds, value):
@@ -1373,9 +1421,10 @@ def test_vor_tier_thresholds_shape_and_scale():
     assert set(out["all"]["1qb"]) == {"8", "10", "12", "14"}
     t = out["all"]["1qb"]["10"]
     assert t and t == sorted(t, reverse=True)
-    # Thresholds live on the VOR scale: the pool's max VOR (RB1, 93.6
-    # under the flex-aware RB line) bounds the top threshold.
-    assert max(t) <= 93.6
+    # Thresholds live on the per-game VOR scale: the pool's max VOR
+    # (RB1, 11.7 under the flex-aware RB line) bounds the top
+    # threshold.
+    assert max(t) <= 11.7
 
 
 def test_all_view_tiers_come_from_vor_not_positional_totals():
@@ -1384,13 +1433,13 @@ def test_all_view_tiers_come_from_vor_not_positional_totals():
     # positional-total thresholds the position views use...
     totals_t = compute_ros_tier_thresholds(pool, pos)["all"]
     assert _tier_of(totals_t, pool["qb0"]["ros_total"]) == 1
-    # ...but his VOR (50.4) is priced against the streaming line, well
-    # behind the actual VOR leader, so the All view's VOR thresholds
-    # must NOT stamp him T1, while RB1 (the actual VOR leader at 93.6)
-    # is T1. One metric, one sequence.
+    # ...but his VOR (6.3 per game) is priced against the streaming
+    # line, well behind the actual VOR leader, so the All view's VOR
+    # thresholds must NOT stamp him T1, while RB1 (the actual VOR
+    # leader at 11.7 per game) is T1. One metric, one sequence.
     vor_t = compute_ros_vor_tier_thresholds(pool, pos)["all"]["1qb"]["10"]
-    qb1_vor = ros_vor_totals(pool, pos, 10, "1qb")["all"]["qb0"]
-    rb1_vor = ros_vor_totals(pool, pos, 10, "1qb")["all"]["rb0"]
+    qb1_vor = ros_vor_per_game(pool, pos, 10, "1qb")["all"]["qb0"]
+    rb1_vor = ros_vor_per_game(pool, pos, 10, "1qb")["all"]["rb0"]
     assert _tier_of(vor_t, rb1_vor) == 1
     assert _tier_of(vor_t, qb1_vor) != 1
 

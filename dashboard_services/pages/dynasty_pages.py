@@ -1434,9 +1434,11 @@ def build_ros_rankings_body(ros_payload: dict, value_table: list[dict],
     # utils/ros_rankings.py: the same replacement map the /players All
     # view uses, including the 1QB QB streaming level, the Superflex
     # scarcity line, and the flex-aware RB/WR/TE lines (all of which
-    # move with team size). The stamped ros_games are expected games
-    # (availability-weighted), so the VOR below rides the same games
-    # the position pages total from.
+    # move with team size). The VOR below is per game (Kaedon,
+    # 2026-12-08): PPG minus the replacement line, no games
+    # multiplier, matching ros_vor_per_game in utils/ros_rankings.py —
+    # the overall order states a per-game order, so a bye player is
+    # not charged for the missed week here either.
     repl: dict = {}
     if not pos_filter:
         from utils.ros_rankings import order_overall, ros_replacement_map
@@ -1459,9 +1461,9 @@ def build_ros_rankings_body(ros_payload: dict, value_table: list[dict],
             qb_weekly_series_desc=[r.get("ros_weekly") for r in qb_rows])
         for r in rows:
             base = repl.get(r["position"])
-            r["_vor"] = ((float(r["ros_ppg"]) - base) * float(r["ros_games"])
+            r["_vor"] = (float(r["ros_ppg"]) - base
                          if base is not None and r.get("ros_ppg") is not None
-                         and r.get("ros_games") else 0.0)
+                         else 0.0)
         # No guest-only floor (2026-11-20 audit D3): this branch used to
         # drop ros_games < 2.0 and VOR < 0 on the overall board only,
         # which silently cut 60 of the 140 pool players (including
