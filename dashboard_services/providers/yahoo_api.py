@@ -75,6 +75,17 @@ _LEAGUE_PATH_RE = re.compile(r"(?:^|/)league/([^/;]+)")
 class YahooLeagueAccessDenied(Exception):
     """This Yahoo token is not a member of the requested league."""
 
+
+class YahooAuthExpired(requests.HTTPError):
+    """A Yahoo 401 that force-refresh recovery could not fix.
+
+    Subclasses requests.HTTPError so existing callers that treat a Yahoo
+    OAuth failure as a plain HTTPError keep working, while layers that care
+    (league-context build, the error handlers) can tell a dead-refresh-token
+    401 -- where reconnecting Yahoo is the only fix -- apart from a generic
+    provider outage.
+    """
+
 # Per-process map of a bare numeric league_id -> its full Yahoo league key
 # (e.g. "461.l.123456"). Yahoo's "nfl" game code only resolves to the CURRENT
 # season, so a league from any other season needs its real, season-specific game
@@ -421,6 +432,18 @@ def save_tokens(guid: str, access_token: str, refresh_token: str, expires_in: in
                 expires_at    = EXCLUDED.expires_at,
                 updated_at    = NOW()
         """, (guid, access_token, refresh_token, expires_at))
+    # A token save only happens after Yahoo issued fresh credentials (OAuth
+    # reconnect, or a refresh that produced a new access token), so any
+    # reauth_required flag for this account is stale: clear it, or the
+    # reconnect prompt the flag drives would stay stuck on after the user
+    # did exactly what it asked. Fail-soft -- a clearing failure must never
+    # break the token save itself.
+    try:
+        from dashboard_services.accounts import clear_yahoo_reauth_required
+        clear_yahoo_reauth_required(guid=guid)
+    except Exception:
+        logger.debug("[yahoo] clear reauth flag after token save failed",
+                     exc_info=True)
 
 
 def load_tokens(guid: str) -> Optional[Dict[str, Any]]:
@@ -608,6 +631,37 @@ def _force_refreshed_token(path: str, used_token: str) -> str:
         if new_tok and new_tok != used_token:
             return new_tok
     return ""
+
+
+def _mark_yahoo_reauth_for_path(path: str) -> None:
+    """Flag the league behind a dead-token 401 as reauth_required.
+
+    Mirrors ESPN's provider-level denial marking: every prompt surface
+    (league picker, My Leagues, the league-page banner) reads the stored
+    connection status, so an unrecoverable 401 must write it -- otherwise
+    those surfaces keep serving the last-known-good league as healthy.
+    Fail-soft by contract: marking must never mask the original 401.
+    """
+    league_key = _league_key_from_yahoo_path(path)
+    if not league_key or ".l." not in league_key:
+        return
+    game_key, _, _lid = league_key.partition(".l.")
+    season = None
+    if game_key == _GAME_CODE:
+        season = datetime.now().year
+    else:
+        for year, key in _NFL_GAME_KEYS_FALLBACK.items():
+            if str(key) == game_key:
+                season = int(year)
+                break
+    try:
+        from dashboard_services.accounts import mark_yahoo_reauth_required
+        mark_yahoo_reauth_required(
+            _bare_yahoo_id(league_key), season=season,
+            error_code="yahoo_auth_rejected",
+        )
+    except Exception:
+        logger.debug("[yahoo] reauth marking failed", exc_info=True)
 
 
 def get_league_token(league_id: str, season: int) -> Optional[str]:
@@ -824,6 +878,18 @@ def _yahoo_get(
                     _retried=True, _retried_key=_retried_key,
                     cache_max_age=cache_max_age,
                 )
+        if resp.status_code == 401:
+            # Unrecoverable: no refresh yielded a working token (or this is
+            # the refreshed token's own retry 401ing). The refresh token is
+            # dead; reconnecting Yahoo is the only fix, so flag the league's
+            # connection reauth_required for the prompt surfaces and raise
+            # the auth-specific error instead of a generic outage.
+            _mark_yahoo_reauth_for_path(path)
+            raise YahooAuthExpired(
+                f"401 Client Error: Yahoo authorization rejected for {path} "
+                "(refresh token no longer valid; reconnect required)",
+                response=resp,
+            )
         if _yahoo_not_in_league(resp.status_code, body):
             _mark_yahoo_access_denied(league_key, access_token)
             if not _retried_key:

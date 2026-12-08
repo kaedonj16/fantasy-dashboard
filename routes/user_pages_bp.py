@@ -596,6 +596,17 @@ def page_portfolio():
                     "platform": lg_platform, "season": lg_season,
                     "loading": True, "is_favorite": is_fav}
 
+        # A stored reauth_required membership outranks any cached summary:
+        # the SWR cache below deliberately serves last-good "ready" cards,
+        # which would otherwise paint a dead connection as a healthy league
+        # indefinitely (the summary rebuild that could replace the cache is
+        # background and failure-swallowed).
+        if lg.get("connection_status") == "reauth_required":
+            return {"league_id": lid,
+                    "name": lg.get("name") or "Unknown",
+                    "platform": lg_platform, "season": lg_season,
+                    "is_favorite": is_fav, "error": True}
+
         try:
             cached = get_cached_summary(account_id, lg_platform, lid, lg_season)
         except Exception:

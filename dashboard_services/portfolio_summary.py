@@ -154,8 +154,15 @@ def build_league_summary(account_id, membership, context_loader):
             "name": membership.get("name") or "Unknown"}
     sections = {name: {"status": "loading"} for name in ("core", "record", "streak", "position_rankings")}
     if membership.get("connection_status") == "reauth_required":
-        return {**base, "state": "reconnect_required", "failure_category": "auth_required", "sections": sections,
-                "message": "Reconnect provider"}
+        result = {**base, "state": "reconnect_required", "failure_category": "auth_required",
+                  "sections": sections, "message": "Reconnect provider",
+                  "generated_at": datetime.now(timezone.utc).isoformat()}
+        # Persist it: the ready-only store below would otherwise leave the
+        # last "ready" summary in the cache forever, and cache readers
+        # (picker posture, /api/portfolio/card's stale fallback) would keep
+        # serving the league as healthy after its connection died.
+        _store_persistent(cache_key(account_id, platform, league_id, season), result)
+        return result
     ctx = context_loader(platform, league_id, season)
     if not ctx:
         raise ContextPending("league context is warming")

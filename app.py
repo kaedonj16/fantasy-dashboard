@@ -8765,12 +8765,29 @@ def build_league_context(platform: str, league_id: str, season: int) -> dict:
             )
         except Exception:
             YahooLeagueAccessDenied = None
+        try:
+            from dashboard_services.providers.yahoo_api import (
+                YahooAuthExpired,
+            )
+        except Exception:
+            YahooAuthExpired = None
         for _failed_task, _failed_exc in _core_failures.items():
             if YahooLeagueAccessDenied is not None and isinstance(
                 _failed_exc, YahooLeagueAccessDenied
             ):
                 raise ProviderAuthenticationError(
                     f"Yahoo league access denied while loading {_failed_task} "
+                    f"for league {resolved_league_id}: {_failed_exc}"
+                ) from _failed_exc
+            if YahooAuthExpired is not None and isinstance(
+                _failed_exc, YahooAuthExpired
+            ):
+                # A Yahoo 401 the force-refresh could not recover: this is
+                # an auth failure (reconnect fixes it), not a generic
+                # provider outage, so it must reach the auth error handler
+                # instead of the "Temporarily unavailable" page.
+                raise ProviderAuthenticationError(
+                    f"Yahoo authorization expired while loading {_failed_task} "
                     f"for league {resolved_league_id}: {_failed_exc}"
                 ) from _failed_exc
         _first_task = sorted(_core_failures)[0]
@@ -9389,6 +9406,47 @@ def _espn_league_route_ids():
     return None, None
 
 
+def _yahoo_league_route_ids():
+    """Return (season, league_id) when the request is a Yahoo league page."""
+    va = request.view_args or {}
+    platform = str(va.get("platform") or "").lower().strip()
+    season = va.get("season")
+    league_id = str(va.get("league_id") or "").strip()
+    if platform == "yahoo" and league_id.isdigit():
+        try:
+            return int(season), league_id
+        except (TypeError, ValueError):
+            pass
+    parts = [p for p in request.path.strip("/").split("/") if p]
+    if (
+        len(parts) >= 3
+        and parts[0].lower() == "yahoo"
+        and parts[1].isdigit()
+        and parts[2].isdigit()
+    ):
+        return int(parts[1]), parts[2]
+    return None, None
+
+
+def _yahoo_reconnect_url(season=None, league_id=None) -> str:
+    """Deep-link into the Yahoo OAuth flow in reauth mode (account chooser on).
+
+    reauth=1 forces Yahoo's account chooser, so a user whose saved token
+    belongs to the wrong/dead authorization can pick the right account
+    instead of being silently re-authorized as the same one.
+    """
+    from urllib.parse import urlencode
+    params = {"reauth": "1"}
+    if league_id and str(league_id).isdigit():
+        params["league_id"] = str(league_id)
+        if season is not None:
+            try:
+                params["next"] = f"/yahoo/{int(season)}/{league_id}/dashboard"
+            except (TypeError, ValueError):
+                pass
+    return "/auth/yahoo?" + urlencode(params)
+
+
 def _espn_reconnect_home_url(season=None, league_id=None) -> str:
     """Deep-link to the dedicated ESPN reconnect page with the cookie form."""
     from urllib.parse import urlencode
@@ -9727,6 +9785,23 @@ def handle_provider_auth(e):
         e, "This league is private or requires authentication.",
     )
     logger.warning("[403] provider access denied: %s", message)
+    yahoo_season, yahoo_league_id = _yahoo_league_route_ids()
+    if yahoo_league_id is not None:
+        # A dead Yahoo authorization (401 the refresh could not recover, or
+        # a membership denial) needs a reconnect, not a blind retry. The
+        # reauth flow forces Yahoo's account chooser.
+        return _branded_status_page(
+            "League access required",
+            "This league could not be accessed",
+            "Your Yahoo connection expired or can't access this league. "
+            "Reconnect Yahoo to restore access.",
+            403,
+            primary_href=_yahoo_reconnect_url(yahoo_season, yahoo_league_id),
+            primary_label="Reconnect Yahoo",
+            secondary_href="/",
+            secondary_label="Back to home",
+            code="provider_access_denied",
+        )
     season, league_id = _espn_league_route_ids()
     is_espn = isinstance(e, ESPNAccessDenied) or season is not None
     if is_espn:
@@ -17121,12 +17196,25 @@ def _build_league_ctx_light(platform: str, league_id: str, season: int) -> dict:
             )
         except Exception:
             YahooLeagueAccessDenied = None
+        try:
+            from dashboard_services.providers.yahoo_api import (
+                YahooAuthExpired,
+            )
+        except Exception:
+            YahooAuthExpired = None
         for _failed_exc in _core_failures.values():
             if YahooLeagueAccessDenied is not None and isinstance(
                 _failed_exc, YahooLeagueAccessDenied
             ):
                 raise ProviderAuthenticationError(
                     f"Yahoo league access denied while loading league data "
+                    f"for league {resolved_league_id}: {_failed_exc}"
+                ) from _failed_exc
+            if YahooAuthExpired is not None and isinstance(
+                _failed_exc, YahooAuthExpired
+            ):
+                raise ProviderAuthenticationError(
+                    f"Yahoo authorization expired while loading league data "
                     f"for league {resolved_league_id}: {_failed_exc}"
                 ) from _failed_exc
         _first_task = sorted(_core_failures)[0]

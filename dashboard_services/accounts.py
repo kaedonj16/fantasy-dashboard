@@ -1764,6 +1764,148 @@ def mark_espn_connection_status(
     )
 
 
+# ── Yahoo connection status ────────────────────────────────────────────────
+# Yahoo OAuth is account-level, but its tokens live in yahoo_oauth_tokens and
+# leagues attach via add_user_league() with no provider_connection_id, so the
+# generic mark_provider_connection_status() UPDATE (which joins through
+# provider_connection_id) can never land for a Yahoo league. These helpers
+# keep ONE fantasy_provider_connections row per account for Yahoo
+# (connection_method='oauth', created on demand -- no migration, no backfill)
+# and link the account's Yahoo user_leagues rows to it, so the existing
+# readers (list_user_leagues / league_connection_status) report the status
+# for leagues attached the old way too.
+
+def _yahoo_connection_id(conn, account_id: int) -> Optional[int]:
+    """The account's Yahoo OAuth connection row id, creating it if needed."""
+    row = conn.execute(
+        """SELECT id FROM fantasy_provider_connections
+           WHERE account_id=%s AND provider='yahoo' AND connection_method='oauth'
+           ORDER BY id LIMIT 1""",
+        (int(account_id),),
+    ).fetchone()
+    if row:
+        return int(row["id"] if isinstance(row, dict) else row[0])
+    row = conn.execute(
+        """INSERT INTO fantasy_provider_connections
+               (account_id, provider, connection_method, status)
+           VALUES (%s, 'yahoo', 'oauth', 'connected') RETURNING id""",
+        (int(account_id),),
+    ).fetchone()
+    return int(row["id"] if isinstance(row, dict) else row[0]) if row else None
+
+
+def mark_yahoo_reauth_required(
+    league_id: str, season: Optional[int] = None,
+    error_code: Optional[str] = "yahoo_auth_rejected",
+) -> list:
+    """Flag every account linked to a Yahoo league as reauth_required.
+
+    Called when a Yahoo 401 survives the force-refresh recovery: the refresh
+    token is dead and only a fresh OAuth consent restores access. Resolves
+    accounts from user_leagues (background calls have no session), links
+    their Yahoo rows to the account's Yahoo connection row (creating it on
+    demand), and sets its status. Returns the account ids marked. ``season``
+    is a hint from the Yahoo game key; a stored row from another season of
+    the same league still marks, because the OAuth connection is
+    account-level and league_id is the identity.
+    """
+    if not league_id:
+        return []
+    init_accounts_tables()
+    from dashboard_services.db import get_conn
+    marked: list = []
+    with get_conn() as conn:
+        rows = conn.execute(
+            """SELECT DISTINCT account_id, season FROM user_leagues
+               WHERE platform='yahoo' AND league_id=%s""",
+            (str(league_id),),
+        ).fetchall()
+        targets = rows
+        if season is not None:
+            same = [r for r in rows
+                    if int((r["season"] if isinstance(r, dict) else r[1]) or 0) == int(season)]
+            if same:
+                targets = same
+        seen: set = set()
+        for r in targets:
+            account_id = int(r["account_id"] if isinstance(r, dict) else r[0])
+            if account_id in seen:
+                continue
+            seen.add(account_id)
+            connection_id = _yahoo_connection_id(conn, account_id)
+            if connection_id is None:
+                continue
+            conn.execute(
+                """UPDATE user_leagues SET provider_connection_id=%s
+                   WHERE account_id=%s AND platform='yahoo' AND league_id=%s""",
+                (connection_id, account_id, str(league_id)),
+            )
+            conn.execute(
+                """UPDATE fantasy_provider_connections
+                   SET status='reauth_required', last_error_code=%s, updated_at=now()
+                   WHERE id=%s""",
+                ((error_code or "")[:64] or None, connection_id),
+            )
+            marked.append(account_id)
+        conn.commit()
+    return marked
+
+
+def clear_yahoo_reauth_required(
+    account_id: Optional[int] = None, guid: Optional[str] = None,
+) -> list:
+    """Clear a Yahoo reauth_required flag after a successful token save.
+
+    A fresh token (OAuth reconnect, or a refresh that actually produced a
+    new access token) proves Yahoo auth works again for the account, so the
+    reconnect prompt must not stay stuck on. Resolves the account from the
+    explicit id or from the Yahoo guid identity. No-op when the account has
+    no Yahoo connection row (nothing was ever marked).
+    """
+    init_accounts_tables()
+    from dashboard_services.db import get_conn
+    account_ids: list = []
+    with get_conn() as conn:
+        if account_id:
+            account_ids = [int(account_id)]
+        elif guid:
+            rows = conn.execute(
+                """SELECT account_id FROM account_identities
+                   WHERE platform='yahoo' AND platform_user_id=%s""",
+                (str(guid),),
+            ).fetchall()
+            account_ids = [
+                int(r["account_id"] if isinstance(r, dict) else r[0]) for r in rows
+            ]
+        cleared: list = []
+        for acct in account_ids:
+            row = conn.execute(
+                """SELECT id FROM fantasy_provider_connections
+                   WHERE account_id=%s AND provider='yahoo' AND connection_method='oauth'
+                   ORDER BY id LIMIT 1""",
+                (acct,),
+            ).fetchone()
+            if not row:
+                continue
+            connection_id = int(row["id"] if isinstance(row, dict) else row[0])
+            conn.execute(
+                """UPDATE fantasy_provider_connections
+                   SET status='connected', last_error_code=NULL,
+                       last_authenticated_at=now(), updated_at=now()
+                   WHERE id=%s""",
+                (connection_id,),
+            )
+            conn.execute(
+                """UPDATE user_leagues SET provider_connection_id=%s
+                   WHERE account_id=%s AND platform='yahoo'
+                     AND provider_connection_id IS NULL""",
+                (connection_id, acct),
+            )
+            cleared.append(acct)
+        conn.commit()
+    return cleared
+
+
 def replace_provider_credentials(
     account_id: int, provider: str, league_id: str, season: int, credentials: dict,
 ) -> bool:
