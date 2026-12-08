@@ -157,6 +157,10 @@ assert.ok(html.includes('19.2 FP'), 'RB group header shows combined FP (16.2 + 3
 assert.ok(html.includes('rz-bs-fp is-lead'), 'group FP leader gets the lead class');
 assert.ok(!html.includes('>Fum</th>'), 'all-dash columns are dropped');
 
+// ── 1c. Shared stat-slot grid: DET's groups are both 4 columns wide ─────
+assert.ok(!html.includes('rz-bs-pad'), 'no pad slots when every group fills the grid');
+assert.ok(html.includes('min-width:384px'), 'table min-width uses the shared slot count (176 + 52*4)');
+
 // ── 2. Team toggle swaps tables ──────────────────────────────────────────
 const sheetEl = appended.find((el) => el.className.includes('rz-bs-sheet'));
 assert.ok(sheetEl, 'sheet element mounted on body');
@@ -169,6 +173,11 @@ html = els.body.innerHTML;
 assert.equal(api._getSheet().team, 'GB', 'toggle switches selected team');
 assert.match(html, /J\. Love/, 'GB players render after toggle');
 assert.ok(!html.includes('J. Goff'), 'DET players gone after toggle');
+// GB's WR group has only 3 stat columns: it pads one empty slot (header
+// + the single body row) so its FP column lands at the QB group's x.
+assert.equal((html.match(/rz-bs-pad/g) || []).length, 2,
+  'narrower WR group pads to the shared 4-slot grid');
+assert.ok(html.includes('min-width:384px'), 'padded table keeps the shared min-width');
 
 // ── 3. Player rows tap through to the player modal ───────────────────────
 let modalArgs = null;

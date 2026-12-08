@@ -39308,9 +39308,11 @@ window.__brSzLiveCache = (function () {
         return v !== null && v !== undefined && v !== '';
       });
     }
-    var tables = groups.map(function (gr) {
-      var allCols = gr.columns || [];
-      var cols = allCols.filter(function (c) {
+    // Prep pass, same as the ScoreZone builder in scorezone.js: drop
+    // all-dash columns and empty rows per group before building, so the
+    // shared slot count reflects only the groups that actually render.
+    var rendered = groups.map(function (gr) {
+      var cols = (gr.columns || []).filter(function (c) {
         return (gr.players || []).some(function (p) {
           var v = (p.cells || {})[c.key];
           return v !== null && v !== undefined && v !== '';
@@ -39320,15 +39322,31 @@ window.__brSzLiveCache = (function () {
         .filter(function (p) { return gsBoxHasData(p, cols); })
         .map(function (p) { return { p: p, fp: gsBoxFantasyPts(p.cells) }; })
         .sort(function (a, b) { return b.fp - a.fp; });
-      if (!rows.length) return '';
-      var groupFp = rows.reduce(function (s, r) { return s + r.fp; }, 0);
+      return { gr: gr, cols: cols, rows: rows };
+    }).filter(function (r) { return r.rows.length; });
+    // One fixed grid for every group in the panel: name + FP + slotCount
+    // stat slots (the widest rendered group, floored at 4). Narrower
+    // groups pad with empty .rz-bs-pad slots so FP and the stat columns
+    // land in the exact same x position in every group.
+    var slotCount = rendered.reduce(function (m, r) {
+      return Math.max(m, r.cols.length);
+    }, 4);
+    var tables = rendered.map(function (r) {
+      var gr = r.gr, cols = r.cols, rows = r.rows;
+      var groupFp = rows.reduce(function (s, r2) { return s + r2.fp; }, 0);
       var leadFp = rows[0].fp;
+      var padHead = '', padCells = '', padCols = '';
+      for (var i = cols.length; i < slotCount; i++) {
+        padHead += '<th scope="col" class="rz-bs-pad"></th>';
+        padCells += '<td class="rz-bs-pad"></td>';
+        padCols += '<col class="rz-bs-cstat">';
+      }
       var head = '<tr><th scope="col"><span class="rz-sr">Player</span></th>'
         + '<th scope="col" class="rz-bs-fp" title="Fantasy points (PPR)">FP</th>'
         + cols.map(function (c) { return '<th scope="col">' + esc(c.label || c.key) + '</th>'; }).join('')
-        + '</tr>';
-      var body = rows.map(function (r) {
-        var p = r.p;
+        + padHead + '</tr>';
+      var body = rows.map(function (r2) {
+        var p = r2.p;
         var cells = cols.map(function (c) {
           var v = (p.cells || {})[c.key];
           return '<td>' + (v === null || v === undefined || v === '' ? '–' : esc(String(v))) + '</td>';
@@ -39338,20 +39356,21 @@ window.__brSzLiveCache = (function () {
         return '<tr data-pid="' + esc(p.id || '') + '" data-pname="' + esc(p.name || '') + '">'
           + '<td class="rz-bs-pname"><span class="gs-prow">' + hs
           + '<span class="gs-pname">' + esc(p.name || '–') + '</span></span></td>'
-          + '<td class="rz-bs-fp' + (r.fp === leadFp && r.fp > 0 ? ' is-lead' : '') + '">'
-          + r.fp.toFixed(1) + '</td>' + cells + '</tr>';
+          + '<td class="rz-bs-fp' + (r2.fp === leadFp && r2.fp > 0 ? ' is-lead' : '') + '">'
+          + r2.fp.toFixed(1) + '</td>' + cells + padCells + '</tr>';
       }).join('');
       // Same fixed-layout colgroup as the ScoreZone box-score builder in
-      // scorezone.js: FP 48px + one 52px column per stat, name takes the
-      // rest; inline min-width (128 name floor + FP + stats) is where the
-      // table starts scrolling instead of squeezing, and where the FP
-      // sticky offset (128px in CSS) is exact.
+      // scorezone.js: FP 48px + one 52px column per stat slot (real or
+      // pad), name takes the rest; inline min-width (128 name floor + FP
+      // + slots) is where the table starts scrolling instead of
+      // squeezing, and where the FP sticky offset (128px in CSS) is exact.
       var colgroup = '<colgroup><col class="rz-bs-cname"><col class="rz-bs-cfp">'
-        + cols.map(function () { return '<col class="rz-bs-cstat">'; }).join('') + '</colgroup>';
+        + cols.map(function () { return '<col class="rz-bs-cstat">'; }).join('')
+        + padCols + '</colgroup>';
       return '<div class="rz-bs-ptitle"><span>' + esc(GS_BOX_POS[gr.pos] || gr.pos)
         + '</span><span class="rz-bs-gfp">' + groupFp.toFixed(1) + ' FP</span></div>'
         + '<div class="rz-bs-tscroll"><table class="rz-bs-table" data-sortable style="min-width:'
-        + (176 + 52 * cols.length) + 'px">' + colgroup + '<thead>' + head
+        + (176 + 52 * slotCount) + 'px">' + colgroup + '<thead>' + head
         + '</thead><tbody>' + body + '</tbody></table></div>';
     }).join('');
     if (!tables) {

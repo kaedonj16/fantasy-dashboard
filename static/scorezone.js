@@ -7885,11 +7885,12 @@
         return v !== null && v !== undefined && v !== '';
       });
     }
-    var tables = groups.map(function(gr) {
-      var allCols = gr.columns || [];
-      // Drop columns with no recorded data at all (all-dash columns), so the
-      // tables stay compact instead of scrolling through empty stat columns.
-      var cols = allCols.filter(function(c) {
+    // Prep pass: drop columns with no recorded data at all (all-dash
+    // columns) and rows with no data, per group, before any table is
+    // built -- the shared slot count below must reflect only the groups
+    // that actually render.
+    var rendered = groups.map(function(gr) {
+      var cols = (gr.columns || []).filter(function(c) {
         return (gr.players || []).some(function(p) {
           var v = (p.cells || {})[c.key];
           return v !== null && v !== undefined && v !== '';
@@ -7899,34 +7900,54 @@
         .filter(function(p) { return _boxHasData(p, cols); })
         .map(function(p) { return { p: p, fp: _boxFantasyPts(p.cells) }; })
         .sort(function(a, b) { return b.fp - a.fp; });
-      if (!rows.length) return '';
-      var groupFp = rows.reduce(function(s, r) { return s + r.fp; }, 0);
+      return { gr: gr, cols: cols, rows: rows };
+    }).filter(function(r) { return r.rows.length; });
+    // One fixed grid for every group in the panel: name + FP + slotCount
+    // stat slots, where slotCount is the widest rendered group's column
+    // count, floored at 4 (the approved mock's grid). Narrower groups pad
+    // with empty .rz-bs-pad slots, so FP and the stat columns land in the
+    // exact same x position in QB/RB/WR/TE instead of each group's table
+    // sizing to its own columns and FP drifting group to group.
+    var slotCount = rendered.reduce(function(m, r) {
+      return Math.max(m, r.cols.length);
+    }, 4);
+    var tables = rendered.map(function(r) {
+      var gr = r.gr, cols = r.cols, rows = r.rows;
+      var groupFp = rows.reduce(function(s, r2) { return s + r2.fp; }, 0);
       var leadFp = rows[0].fp;
+      var padHead = '', padCells = '', padCols = '';
+      for (var i = cols.length; i < slotCount; i++) {
+        padHead += '<th scope="col" class="rz-bs-pad"></th>';
+        padCells += '<td class="rz-bs-pad"></td>';
+        padCols += '<col class="rz-bs-cstat">';
+      }
       var head = '<tr><th scope="col"><span class="rz-sr">Player</span></th>'
         + '<th scope="col" class="rz-bs-fp" title="Fantasy points (PPR)">FP</th>'
         + cols.map(function(c) { return '<th scope="col">' + _esc(c.label || c.key) + '</th>'; }).join('')
-        + '</tr>';
-      var body = rows.map(function(r) {
-        var p = r.p;
+        + padHead + '</tr>';
+      var body = rows.map(function(r2) {
+        var p = r2.p;
         var cells = cols.map(function(c) {
           var v = (p.cells || {})[c.key];
           return '<td>' + (v === null || v === undefined || v === '' ? '–' : _esc(String(v))) + '</td>';
         }).join('');
         return '<tr data-pid="' + _esc(p.id || '') + '" data-pname="' + _esc(p.name || '') + '">'
           + '<td class="rz-bs-pname">' + _esc(p.name || '–') + '</td>'
-          + '<td class="rz-bs-fp' + (r.fp === leadFp && r.fp > 0 ? ' is-lead' : '') + '">'
-          + r.fp.toFixed(1) + '</td>' + cells + '</tr>';
+          + '<td class="rz-bs-fp' + (r2.fp === leadFp && r2.fp > 0 ? ' is-lead' : '') + '">'
+          + r2.fp.toFixed(1) + '</td>' + cells + padCells + '</tr>';
       }).join('');
-      // Fixed-layout colgroup: FP 48px + one 52px column per stat, name
-      // takes the rest. The inline min-width (128 name floor + FP + stats)
-      // is the width below which the table scrolls instead of squeezing,
-      // and at that width the FP sticky offset (128px in CSS) is exact.
+      // Fixed-layout colgroup: FP 48px + one 52px column per stat slot
+      // (real or pad), name takes the rest -- identical tracks in every
+      // group. The inline min-width (128 name floor + FP + slots) is the
+      // width below which the table scrolls instead of squeezing, and at
+      // that width the FP sticky offset (128px in CSS) is exact.
       var colgroup = '<colgroup><col class="rz-bs-cname"><col class="rz-bs-cfp">'
-        + cols.map(function() { return '<col class="rz-bs-cstat">'; }).join('') + '</colgroup>';
+        + cols.map(function() { return '<col class="rz-bs-cstat">'; }).join('')
+        + padCols + '</colgroup>';
       return '<div class="rz-bs-ptitle"><span>' + _esc(_BOX_SKILL_POS[gr.pos] || gr.pos)
         + '</span><span class="rz-bs-gfp">' + groupFp.toFixed(1) + ' FP</span></div>'
         + '<div class="rz-bs-tscroll"><table class="rz-bs-table" data-sortable style="min-width:'
-        + (176 + 52 * cols.length) + 'px">' + colgroup + '<thead>' + head
+        + (176 + 52 * slotCount) + 'px">' + colgroup + '<thead>' + head
         + '</thead><tbody>' + body + '</tbody></table></div>';
     }).join('');
     if (!tables) {
