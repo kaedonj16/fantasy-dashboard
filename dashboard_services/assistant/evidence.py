@@ -5939,6 +5939,32 @@ def build_waivers(bundle, entities, player_ids=None) -> tuple[dict, list[str]]:
     except Exception:
         qb_cov = {"covered": False, "healthy_qbs": 0, "qb_slots": 1, "hole": False}
     pack["qb_coverage"] = qb_cov
+    # Slot-level holes (2026-12-08): the zero-body check above misses
+    # the common case — a TE IS rostered but is Out/IR, so the team has
+    # nobody to field at the position this week. Count AVAILABLE bodies
+    # (not seriously hurt) against the lineup's dedicated slots and
+    # call that a hole too. Bye weeks are not visible to this pack, so
+    # a bye-only hole still relies on the calendar-aware surfaces.
+    try:
+        from utils.lineups import count_lineup_slots as _slots_for_holes
+        from utils.waivers import is_seriously_hurt as _ish_holes
+        _dedicated_holes = _slots_for_holes(ctx.get("roster_positions") or [])
+        _avail_holes: dict = {}
+        for pid in roster_ids:
+            _i = _player_info(pid, index)
+            _p = _i.get("position")
+            if _p not in ("QB", "RB", "WR", "TE"):
+                continue
+            if _ish_holes(_i.get("injury_status") or ""):
+                continue
+            _avail_holes[_p] = _avail_holes.get(_p, 0) + 1
+        for _p in ("QB", "RB", "WR", "TE"):
+            if _avail_holes.get(_p, 0) < int(_dedicated_holes.get(_p) or 0) \
+                    and _p not in holes:
+                holes.append(_p)
+        pack["roster_holes"] = holes
+    except Exception:
+        pass
     # Do-not-drop protected ids (cleared drops are rostered players NOT in it).
     protected = set()
     try:
@@ -5991,7 +6017,26 @@ def build_waivers(bundle, entities, player_ids=None) -> tuple[dict, list[str]]:
     if pos_filter:
         candidates = [c for c in candidates if c.get("position") == pos_filter]
     candidates.sort(key=lambda c: c["value"], reverse=True)
-    pack["candidates"] = [c for c in candidates if c["passes_gate"]][:8] or candidates[:0]
+    _passing = [c for c in candidates if c["passes_gate"]]
+    if len(_passing) > 8:
+        # Hole reservation (2026-12-08): value order alone crowded the
+        # one candidate who fills a roster hole out of the pack's top 8
+        # (TE values sit far below QB/RB/WR values). Reserve the top
+        # gate-passing candidate at each hole position.
+        _keep = []
+        for _hp in holes:
+            _pick = next((c for c in _passing
+                          if c.get("position") == _hp), None)
+            if _pick is not None:
+                _keep.append(_pick)
+        for c in _passing:
+            if len(_keep) >= 8:
+                break
+            if c not in _keep:
+                _keep.append(c)
+        _keep.sort(key=lambda c: _passing.index(c))
+        _passing = _keep
+    pack["candidates"] = _passing[:8] or candidates[:0]
     pack["gate_passing_count"] = len([c for c in candidates if c["passes_gate"]])
     # Drops ranked weakest first: the drop question is answered off this
     # order, and the do-not-drop list is the only protection. (This list

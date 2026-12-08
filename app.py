@@ -14413,6 +14413,21 @@ def _next_steps_waiver_claims(ctx: dict, viewer_roster_id, model_value_table: li
     # is this week's projection, which only the opportunity inputs know.
     eval_pool = pool[:48]
     _eval_ids = {c["player_id"] for c in eval_pool}
+    # Per-position reservation (2026-12-08): a pure top-48-by-value cut
+    # can exclude every candidate at a position the team actually has a
+    # hole at: TE free agents sit low on the global value scale, so a
+    # team with no startable TE got no TE claim from this surface even
+    # though the selector's calendar-need bypass would have surfaced
+    # one. The best few at EACH position always reach the selector.
+    _per_pos_eval: dict = {}
+    for c in eval_pool:
+        _per_pos_eval[c["position"]] = _per_pos_eval.get(c["position"], 0) + 1
+    for c in pool[48:]:
+        if _per_pos_eval.get(c["position"], 0) < 6 \
+                and c["player_id"] not in _eval_ids:
+            eval_pool.append(c)
+            _eval_ids.add(c["player_id"])
+            _per_pos_eval[c["position"]] = _per_pos_eval.get(c["position"], 0) + 1
     for c in pool[48:]:
         try:
             _bs = float((waiver_breakout or {}).get(c["player_id"]) or 0.0)

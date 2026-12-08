@@ -957,6 +957,63 @@ def api_waiver_candidates():
     except Exception:
         logger.debug("suppressed exception", exc_info=True)
 
+    # This-week starter holes (2026-12-08): the count-based need score
+    # above cannot see a hole created by THIS week's availability — a
+    # rostered TE who is Out or on bye still counts as a body, so a team
+    # with no startable TE got no TE need signal at all, while its three
+    # healthy QBs read as merely "no bonus" and generic QB scores topped
+    # the list. A hole is: fewer AVAILABLE players at a position (not
+    # seriously hurt, team playing this week) than the lineup's
+    # dedicated slots for it. Hole positions get the maximum need score
+    # here, are guaranteed evaluation pool slots below, and their fills
+    # rank by lineup gain in the team-fit ordering of the result.
+    _hole_positions_wv: set = set()
+    try:
+        _hole_rid = str((request.args.get("rid") or "")).strip()
+        _hole_ros = None
+        for _cand_rid in (_hole_rid, _vrid if "_vrid" in dir() else ""):
+            if _cand_rid:
+                _hole_ros = next(
+                    (r for r in rosters
+                     if str(r.get("roster_id")) == str(_cand_rid)), None)
+                if _hole_ros is not None:
+                    break
+        if _hole_ros is not None:
+            from utils.lineup_slots import count_lineup_slots as _cls_wv
+            from utils.waivers import is_seriously_hurt as _ish_wv2
+            _dedicated = _cls_wv(_rp_wv or [])
+            _inactive = {str(p) for p in (_hole_ros.get("reserve") or [])}
+            _inactive |= {str(p) for p in (_hole_ros.get("taxi") or [])}
+            _teams_wk0 = (_future_week_teams_wv[0]
+                          if _future_week_teams_wv else set())
+            _avail: dict = {}
+            for _pid in (_hole_ros.get("players") or []):
+                _pid = str(_pid)
+                if _pid in _inactive:
+                    continue
+                _pp = _full_players_wv.get(_pid) or {}
+                _pi = players_index.get(_pid) or {}
+                _ppos = str(_pp.get("position") or _pp.get("pos")
+                            or _pi.get("position") or _pi.get("pos")
+                            or "").upper()
+                if _ppos not in ("QB", "RB", "WR", "TE"):
+                    continue
+                _status = _pp.get("injury_status") or _pp.get("status") \
+                    or _pi.get("injury_status") or _pi.get("status") or ""
+                if _ish_wv2(_status):
+                    continue
+                _team = str(_pp.get("team") or _pi.get("team") or "").upper()
+                if _teams_wk0 and _team and _team not in _teams_wk0:
+                    continue  # on bye this week
+                _avail[_ppos] = _avail.get(_ppos, 0) + 1
+            for _pos in ("QB", "RB", "WR", "TE"):
+                if _avail.get(_pos, 0) < int(_dedicated.get(_pos) or 0):
+                    _hole_positions_wv.add(_pos)
+                    _need_scores_wv[_pos] = 1.0
+    except Exception:
+        logger.debug("suppressed exception", exc_info=True)
+        _hole_positions_wv = set()
+
     _now_ms_wv = time.time() * 1000.0
 
     def _freshness_wv(injured_pids):
@@ -1152,7 +1209,31 @@ def api_waiver_candidates():
     candidates = _gated
 
     result = []
-    _shown = candidates[:30]
+    if position_filter:
+        _shown = candidates[:30]
+    else:
+        # Evaluation pool (2026-12-08): the old global top-30-by-score
+        # cut ran BEFORE team-fit evaluation, so a position whose
+        # projections sit on a lower scale (TE ~10 ppg vs QB ~20+) could
+        # be crowded out entirely — a team with no startable TE saw no
+        # TE at all. Reserve per-position slots in the pool: the top
+        # candidates at EACH position are evaluated, and the team-fit
+        # ordering after evaluation decides the final 30.
+        _shown = list(candidates[:30])
+        _shown_ids = {c["player_id"] for c in _shown}
+        _per_pos: dict = {}
+        for c in _shown:
+            _per_pos[c["position"]] = _per_pos.get(c["position"], 0) + 1
+        for c in candidates[30:]:
+            if len(_shown) >= 62:
+                break
+            if _per_pos.get(c["position"], 0) >= 8:
+                continue
+            if c["player_id"] in _shown_ids:
+                continue
+            _shown.append(c)
+            _shown_ids.add(c["player_id"])
+            _per_pos[c["position"]] = _per_pos.get(c["position"], 0) + 1
     # One bulk local read. SportsGameOdds ingestion is scheduled separately and
     # never runs in this request path.
     try:
@@ -1588,6 +1669,13 @@ def api_waiver_candidates():
                 "faab_heuristic": _faab.get("heuristic"),
                 # Roster-aware outcome (#1/#3).
                 "outcome": _outcome,
+                # This-week starter hole at the candidate's position
+                # (2026-12-08): the viewer has no available player to
+                # field there this week.
+                "position_hole": bool(
+                    _viewer_roster is not None
+                    and str(c.get("position") or "").upper()
+                    in _hole_positions_wv),
                 "lineup_gain": _lineup_gain,
                 "lineup_gain_4wk": _lineup_gain_4wk,
                 "replaces": _replaces,
@@ -1622,6 +1710,29 @@ def api_waiver_candidates():
         except Exception:
             logger.exception("[waiver-candidates] result row failed for %s", c.get("player_id"))
             continue
+
+    if not position_filter:
+        # Team-fit ordering (2026-12-08): "Best moves for your team"
+        # ranks by what a move does for THIS team, not by the generic
+        # pickup score that decided the evaluation pool. Real moves
+        # (add / add_drop) first, by lineup gain; stashes next, by
+        # score; holds and unevaluable rows last — a covered room's QB
+        # stays browsable at the bottom instead of topping the list on
+        # projection scale alone. Unpersonalized rows (outcome None)
+        # keep score order, which is all "Top available" ever claimed.
+        _tier = {"add": 0, "add_drop": 0, "stash": 1, None: 1,
+                 "cannot_evaluate": 2, "hold": 2}
+
+        def _fit_key(r):
+            tier = _tier.get(r.get("outcome"), 2)
+            gain = r.get("lineup_gain")
+            gain_key = -float(gain) if (tier == 0 and gain is not None) else 0.0
+            return (tier, gain_key,
+                    -float(r.get("composite_score") or 0),
+                    str(r.get("player_id") or ""))
+
+        result.sort(key=_fit_key)
+        result = result[:30]
 
     _kd_flags = _waiver_uses_k_def(_rp_wv)
     # Product analytics: waiver candidates were viewed.
