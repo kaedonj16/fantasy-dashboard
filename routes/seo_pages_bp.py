@@ -107,12 +107,54 @@ def page_prospects(*args, **kwargs):
 
 # ── Dynasty Trade Value Chart ─────────────────────────────────────────────────
 
+def _value_table_updated_label(rows) -> str | None:
+    """Dated "Updated" stamp for the value pages, from the data itself.
+
+    player_values.last_updated is stamped NOW() by the daily value build
+    (data_building/build_daily_value_table.py), and every row the chart
+    serves carries it via get_model_value_table_cached /
+    load_current_values_from_db. The stamp is the newest such timestamp,
+    formatted "%B %d, %Y" like the sibling boards (dynasty hub, ROS, top
+    movers). Returns None when no row carries a usable timestamp, so the
+    caller fails soft to no stamp rather than a render-time date that
+    would claim a freshness the data may not have.
+    """
+    latest = None
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        lu = row.get("last_updated")
+        if lu is None:
+            continue
+        if isinstance(lu, datetime):
+            day = lu.date()
+        else:
+            try:
+                day = datetime.fromisoformat(str(lu)).date()
+            except ValueError:
+                continue
+        if latest is None or day > latest:
+            latest = day
+    if latest is None:
+        return None
+    return latest.strftime("%B %d, %Y")
+
+
 @seo_pages_bp.route("/dynasty-trade-value-chart")
 def dynasty_trade_value_chart():
     """Public dynasty trade value chart -- same UI as player rankings, with SEO-optimised metadata."""
     from datetime import datetime as _dt
     from dashboard_services.pages.dynasty_pages import build_chart_editorial_html
-    as_of = _dt.now().strftime("%B %Y")
+    # The stamp comes from the values themselves (newest player_values
+    # last_updated in the table this page serves), the same dated
+    # "Updated" line the sibling boards render. Fail-soft: no timestamp
+    # in the data, no visible stamp, and the meta falls back to the
+    # month/year form it carried before.
+    try:
+        updated_label = _value_table_updated_label(get_model_value_table_cached())
+    except Exception:
+        updated_label = None
+    as_of = updated_label or _dt.now().strftime("%B %Y")
     year  = _dt.now().year
     return page_players(
         _title=f"Dynasty Fantasy Football Trade Value Chart {year} | BR Fantasy",
@@ -124,6 +166,7 @@ def dynasty_trade_value_chart():
         # AdSense Tier 3: chart-only editorial. page_players renders this
         # block solely when it is passed, so /players is unchanged.
         _extra_editorial=build_chart_editorial_html(),
+        _updated_label=updated_label,
     )
 
 
