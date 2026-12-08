@@ -324,7 +324,7 @@ var prSortDir = 'desc';    // 'asc' | 'desc' -- flipped by clicking a column hea
 var prRosWindow = 'all';   // ROS sub-window: 'all' | 'stretch' | 'playoffs'
 var prRosWindowInfo = null; // {start_week, end_week} from the payload's ros_window
 var prTierThresholdsRos = {}; // {all: [...], stretch: [...], playoffs: [...]} on ROS totals
-var prTierThresholdsRosVor = {}; // {window: {1qb|sf: {size: [...]}}} on VOR totals (All view)
+var prTierThresholdsRosVor = {}; // {window: {1qb|sf: {size: [...]}}} on VOR per game (All view)
 // Default direction when a sort key is first chosen (AM-table convention:
 // names, ages, ADPs and ranks ascend; values and point totals descend).
 var PR_SORT_DIRS = { value: 'desc', adp: 'asc', age: 'asc', pos_rank: 'asc', ppg: 'desc', total_pts: 'desc', name: 'asc', ros_total: 'desc', ros_ppg: 'desc' };
@@ -481,8 +481,8 @@ function prSortBase(a, b, sortBy) {
   if (sortBy === 'total_pts') { var aT = a.total_pts_raw != null ? a.total_pts_raw : a.total_pts, bT = b.total_pts_raw != null ? b.total_pts_raw : b.total_pts; return (aT != null ? aT : -1) - (bT != null ? bT : -1); }
   if (sortBy === 'ros_ppg')   { var aR = prRosVal(a, 'ppg'), bR = prRosVal(b, 'ppg'); return (aR != null ? aR : -1) - (bR != null ? bR : -1); }
   if (sortBy === 'ros_total') {
-    // All-positions view: order by total value over replacement for the
-    // active window (the spec's cross-position ROS ordering). prRender
+    // All-positions view: order by value over replacement per game for
+    // the active window (the spec's cross-position ROS ordering). prRender
     // then slot-fills that order (prRosSlotFillOrder) so each position
     // keeps its position-view order inside the combined list. A single
     // position filter in the full window orders by the factor model
@@ -830,11 +830,16 @@ function prRosReplacementMap() {
   return map;
 }
 function prRosVor(p) {
-  var ppg = prRosVal(p, 'ppg'), g = prRosVal(p, 'games');
-  if (ppg == null || g == null) return null;
+  // Per-game VOR (Kaedon, 2026-12-08): PPG minus the replacement
+  // line, no games multiplier — mirrors ros_vor_per_game in
+  // utils/ros_rankings.py. Games left is display information only;
+  // the All-view order states a per-game order, so a bye player is
+  // not charged for the missed week.
+  var ppg = prRosVal(p, 'ppg');
+  if (ppg == null) return null;
   var repl = prRosReplacementMap()[p.position];
   if (repl == null) return null;
-  return (ppg - repl) * g;
+  return ppg - repl;
 }
 // ROS tier breaks, computed from the DISPLAYED list itself, for
 // every ROS view (Kaedon's rule, 2026-11-23: tiers derive from the
