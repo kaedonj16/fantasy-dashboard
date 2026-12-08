@@ -736,7 +736,11 @@ function frRubricTab(pos){
 }
 function frBackFromRubric(){ showView(frRubricReturn); }
 function frCollapseDefault(which){
-  if(which==='pilot') return frPilot ? !frPilot.is_complete : true;
+  // The pilot list starts collapsed in both states: while the
+  // pilot runs, its 51 rows would bury the hub's tools below
+  // them; once it completes, the section is a finished record
+  // and stays shut. The header carries the progress instead.
+  if(which==='pilot') return false;
   return frHubRows.length > 0;
 }
 function frCollapseExpanded(which){
@@ -896,7 +900,23 @@ function renderPilot(){
   const card=$('#frPilotCard'); if(!card) return;
   $('#frPilotState').textContent = frPilot.is_complete ? 'Complete' : '';
   const players=frPilot.players||[];
-  const cnt=$('#frPilotCount'); if(cnt) cnt.textContent = players.length ? String(players.length) : '';
+  const cnt=$('#frPilotCount');
+  if(cnt){
+    if(frPilot.is_complete || !players.length){
+      // The finished record keeps the bare count it has always
+      // shown next to the Complete tag.
+      cnt.textContent = players.length ? String(players.length) : '';
+    } else {
+      // The header carries the requesting scout's progress so
+      // the list itself can stay collapsed: how many of the set
+      // he has charted, and how many of those are complete.
+      const done=players.filter(p=>p.my_status==='Complete').length;
+      const charted=players.filter(
+        p=>p.my_status && p.my_status!=='Not started').length;
+      cnt.textContent = charted+' charted · '+done+' complete of '
+        +players.length;
+    }
+  }
   const oh=$('#frPilotOtherHead');
   if(oh) oh.textContent = frOthersHead(players);
   const ctl=$('#frPilotControls'); ctl.innerHTML='';
@@ -1775,11 +1795,11 @@ def build_film_room_body(is_owner: bool = False) -> str:
         '<span class="fr-complete-tag" id="frPilotState"></span>'
         '<span class="fr-head-actions" id="frPilotControls"></span>'
         '<button type="button" class="fr-collapse-btn" id="frPilotToggle" '
-        'aria-expanded="true" aria-label="Collapse" '
+        'aria-expanded="false" aria-label="Expand" '
         'onclick="frToggleCollapse(\'pilot\')">'
         '<span class="fr-chev">&#9660;</span></button>'
         '</span></div>'
-        '<div class="fr-play-wrap fr-collapsible" id="frPilotWrap">'
+        '<div class="fr-play-wrap fr-collapsible collapsed" id="frPilotWrap">'
         '<table class="fr-table fr-hub-table"><thead><tr>'
         '<th>Player</th><th>Position</th><th>School</th><th>Class</th>'
         '<th>Games</th><th>Plays</th><th>Film grade</th><th>Status</th>'
