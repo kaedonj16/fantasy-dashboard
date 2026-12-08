@@ -215,6 +215,11 @@ html.fr-drag-lock,html.fr-drag-lock body{overflow:hidden!important}
 .fr-calls li:last-child{margin-bottom:0}
 .fr-calls-head{font-size:12px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--text-muted,#6b7280);margin:12px 0 6px}
 .fr-rubric-panel .fr-calls-head{margin-top:0}
+.fr-calls-toggle{font:inherit;display:flex;align-items:center;gap:8px;width:100%;background:none;border:0;padding:0;cursor:pointer;font-size:12px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--text-muted,#6b7280);margin:12px 0 6px;text-align:left}
+.fr-calls-toggle:hover{color:#122d4b}
+.fr-calls-count{font-size:12px;font-weight:700;letter-spacing:0;font-variant-numeric:tabular-nums}
+.fr-calls-toggle .fr-chev{margin-left:auto;display:inline-block;font-size:10px;transition:transform .18s ease}
+.fr-calls-toggle[aria-expanded="false"] .fr-chev{transform:rotate(-90deg)}
 .fr-rubric-tabs{display:inline-flex;gap:2px;flex-wrap:nowrap;margin:0 0 14px;background:#f4f6f8;border:1px solid #eef2f6;border-radius:8px;padding:2px}
 .fr-rtab{font:inherit;font-size:13px;font-weight:700;padding:7px 20px;border-radius:6px;border:0;background:transparent;cursor:pointer;color:var(--text-subtle,#64748b)}
 .fr-rtab.active{background:#122d4b;color:#fff;box-shadow:0 1px 2px rgba(18,45,75,.05),0 1px 3px rgba(18,45,75,.06)}
@@ -685,6 +690,17 @@ function showView(name){
   // and coming back from the Rubric keeps the chart's place too.
   if(prev!==name && name!=='hub' && prev!=='rubric') window.scrollTo(0,0);
 }
+function frSetCalls(btn, open){
+  btn.setAttribute('aria-expanded', open?'true':'false');
+  const w=btn.nextElementSibling;
+  if(w) w.classList.toggle('collapsed', !open);
+}
+function frToggleCalls(btn){
+  frSetCalls(btn, btn.getAttribute('aria-expanded')!=='true');
+}
+function frCollapseCalls(sel){
+  document.querySelectorAll(sel).forEach(b=>frSetCalls(b,false));
+}
 function frShowRubric(){
   frRubricReturn = frView==='chart' ? 'chart' : 'hub';
   // The rubric follows the player being scouted: entered from a
@@ -696,6 +712,8 @@ function frShowRubric(){
     && ['QB','RB','WR','TE'].includes(frCharting.charted_position))
     ? frCharting.charted_position : 'QB';
   frRubricTab(pos);
+  // Both calls disclosures start collapsed on every entry.
+  frCollapseCalls('.fr-rubric-method .fr-calls-toggle');
   showView('rubric');
 }
 function frRubricTab(pos){
@@ -712,6 +730,9 @@ function frRubricTab(pos){
   document.querySelectorAll('.fr-rubric-mcalls').forEach(p=>{
     p.hidden = p.dataset.mcalls!==pos;
   });
+  // The position's calls disclosure restarts collapsed on
+  // every tab switch; the toggle follows the active position.
+  frCollapseCalls('.fr-rubric-mcalls .fr-calls-toggle');
 }
 function frBackFromRubric(){ showView(frRubricReturn); }
 function frCollapseDefault(which){
@@ -1527,25 +1548,41 @@ def _calls_list(lines: list[str]) -> str:
     return f'<ul class="fr-calls">{items}</ul>'
 
 
+def _calls_disclosure(label: str, lines: list[str]) -> str:
+    """A charting-calls list behind a collapsed-by-default
+    disclosure, in the page's existing pattern: a header row
+    (label, call count, chevron) over a .fr-collapsible wrap
+    that starts collapsed. The list stays in the DOM either
+    way; frToggleCalls flips it."""
+    return (
+        '<button type="button" class="fr-calls-toggle" '
+        'aria-expanded="false" onclick="frToggleCalls(this)">'
+        f"<span>{html.escape(label)}</span>"
+        f'<span class="fr-calls-count">{len(lines)}</span>'
+        '<span class="fr-chev">&#9660;</span></button>'
+        '<div class="fr-collapsible collapsed">'
+        + _calls_list(lines) + "</div>")
+
+
 def _rubric_sheet_html() -> str:
     positions = ("QB", "RB", "WR", "TE")
     parts = [
-        # Shared method + global charting calls, shown once above
-        # the position tabs, then the ACTIVE position's charting
-        # calls as part of the method (one section per position,
-        # toggled with the tabs — each position's calls live in
-        # exactly this one place, never also in the tab panel).
+        # Shared method lines stay visible; the global charting
+        # calls and the ACTIVE position's charting calls each sit
+        # behind a collapsed-by-default disclosure in the method
+        # block (one section per position, toggled with the tabs —
+        # each position's calls live in exactly this one place,
+        # never also in the tab panel).
         '<div class="fr-rubric-method"><h3>Method</h3>',
         _calls_list(METHOD_LINES),
-        '<h4 class="fr-calls-head">Charting calls</h4>',
-        _calls_list(CHARTING_CALLS["global"]),
+        _calls_disclosure("Charting calls", CHARTING_CALLS["global"]),
     ]
     for i, pos in enumerate(positions):
         hidden = "" if i == 0 else " hidden"
         parts.append(
-            f'<div class="fr-rubric-mcalls" data-mcalls="{pos}"{hidden}>'
-            f'<h4 class="fr-calls-head">{pos} charting calls</h4>')
-        parts.append(_calls_list(CHARTING_CALLS[pos]))
+            f'<div class="fr-rubric-mcalls" data-mcalls="{pos}"{hidden}>')
+        parts.append(_calls_disclosure(f"{pos} charting calls",
+                                       CHARTING_CALLS[pos]))
         parts.append("</div>")
     parts.append("</div>")
     tabs = "".join(

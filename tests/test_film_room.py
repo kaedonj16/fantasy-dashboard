@@ -1463,6 +1463,39 @@ def test_rubric_opens_on_the_charted_position(app):
     assert "p.dataset.mcalls!==pos" in body
 
 
+def test_rubric_calls_behind_toggles(app):
+    import html as _html
+
+    from dashboard_services.film_rubric import CHARTING_CALLS, METHOD_LINES
+    client = _login(app, "admin-pw")
+    body = client.get("/admin/scouting").get_data(as_text=True)
+    # The 5 method lines stay visible: they render before the
+    # first calls toggle, outside any collapsible wrap.
+    first_toggle = body.index('class="fr-calls-toggle"')
+    for line in METHOD_LINES:
+        assert body.index(_html.escape(line)) < first_toggle
+    # One toggle per calls list (global + 4 positions), each
+    # rendered collapsed: aria-expanded=false over a wrap that
+    # starts with the collapsed class, list still in the DOM.
+    assert body.count('class="fr-calls-toggle"') == 5
+    assert body.count('aria-expanded="false" '
+                      'onclick="frToggleCalls(this)"') == 5
+    assert body.count('class="fr-collapsible collapsed"') == 5
+    # Header rows carry the label and the source call count.
+    assert "<span>Charting calls</span>" in body
+    for pos in ("QB", "RB", "WR", "TE"):
+        assert f"<span>{pos} charting calls</span>" in body
+    assert (f'<span class="fr-calls-count">'
+            f'{len(CHARTING_CALLS["global"])}</span>') in body
+    assert (f'<span class="fr-calls-count">'
+            f'{len(CHARTING_CALLS["WR"])}</span>') in body
+    # Wiring: a tap toggles; entry collapses both disclosures;
+    # a tab switch restarts the position disclosure collapsed.
+    assert "function frToggleCalls(btn)" in body
+    assert "frCollapseCalls('.fr-rubric-method .fr-calls-toggle')" in body
+    assert "frCollapseCalls('.fr-rubric-mcalls .fr-calls-toggle')" in body
+
+
 # ── Opening a player is not scouting them ──────────────────────────
 
 
