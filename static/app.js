@@ -818,11 +818,18 @@ document.addEventListener('click', function (e) {
 
 // ── Opening league (default league) settings control ────────────────────
 // The settings dropdown carries an #openingLeagueSelect (CSD-enhanced).
-// Its options load lazily from /api/my-leagues the first time the gear
-// opens, and changes post to the same /api/default-league the picker
-// and the switcher use, so all three surfaces share one state.
+// Its options sync from /api/my-leagues every time Settings opens, and
+// changes post to the same /api/default-league the picker and the
+// switcher use, so all three surfaces share one state.
+//
+// The sync triggers listen in the CAPTURE phase on purpose: the gear
+// button's own click handler and the CSD trigger both stopPropagation,
+// so a bubble-phase listener never sees the clicks that open Settings
+// or the select (the original wiring did exactly that, and the options
+// simply never loaded). Capture runs before either handler, and the
+// mobile sheet's account toggle is covered the same way.
 (function () {
-  var loaded = false;
+  var userPicked = false;
   function postDefault(lg) {
     var body = lg
       ? { platform: lg.platform, league_id: lg.league_id, season: lg.season || 0 }
@@ -831,16 +838,25 @@ document.addEventListener('click', function (e) {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin', body: JSON.stringify(body),
     }).then(function () {
-      if (window.brGetMyLeagues) window.brGetMyLeagues({ force: true });
+      if (window.brGetMyLeagues) return window.brGetMyLeagues({ force: true });
+    }).then(function () {
+      userPicked = false;
+      sync();
       if (window.refreshLeagueSwitcher) window.refreshLeagueSwitcher({ force: true });
     }).catch(function () {});
   }
-  function load(sel) {
-    if (loaded || !window.brGetMyLeagues) return;
-    loaded = true;
+  function sync() {
+    var sel = document.getElementById('openingLeagueSelect');
+    if (!sel || !window.brGetMyLeagues) return;
     window.brGetMyLeagues().then(function (data) {
       var leagues = (data && data.leagues) || [];
       var def = (data && data.default) || null;
+      var keep = userPicked ? sel.value : null;
+      // Rebuild the league options around the pinned "Ask every time"
+      // first option, so leagues added or removed on another surface
+      // show up the next time Settings opens.
+      while (sel.options.length > 1) sel.remove(1);
+      var next = '';
       leagues.forEach(function (l) {
         var opt = document.createElement('option');
         opt.value = [l.platform || '', l.season || '', l.league_id || ''].join(':');
@@ -849,42 +865,54 @@ document.addEventListener('click', function (e) {
         opt.dataset.season = l.season || '';
         opt.dataset.leagueId = l.league_id || '';
         sel.appendChild(opt);
+        if (def && opt.dataset.platform === (def.platform || '')
+            && opt.dataset.leagueId === String(def.league_id || '')) {
+          next = opt.value;
+        }
       });
-      sel._olSuppress = true;
-      sel.value = '';
-      if (def) {
+      // A choice the user just made (whose POST may still be landing)
+      // wins over the fetched default until the post confirms it.
+      if (keep !== null) {
         for (var i = 0; i < sel.options.length; i++) {
-          var o = sel.options[i];
-          if (o.dataset.platform === (def.platform || '')
-              && o.dataset.leagueId === String(def.league_id || '')) {
-            sel.value = o.value;
-            break;
-          }
+          if (sel.options[i].value === keep) { next = keep; break; }
         }
       }
-      sel.dispatchEvent(new Event('change', { bubbles: true }));
-    }).catch(function () { loaded = false; });
+      if (sel.value !== next) {
+        sel._olSuppress = true;
+        sel.value = next;
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    }).catch(function () {});
   }
-  function wire() {
-    var sel = document.getElementById('openingLeagueSelect');
-    if (!sel || sel._olWired) return;
-    sel._olWired = true;
-    sel.addEventListener('change', function () {
-      if (sel._olSuppress) { sel._olSuppress = false; return; }
-      if (!sel.value) { postDefault(null); return; }
-      var opt = sel.options[sel.selectedIndex];
-      if (opt) postDefault({
-        platform: opt.dataset.platform,
-        league_id: opt.dataset.leagueId,
-        season: opt.dataset.season,
-      });
+  window.brSyncOpeningLeague = sync;
+  // Delegated change handling: it survives the select being re-rendered,
+  // and the sync's own programmatic change is suppressed via _olSuppress.
+  document.addEventListener('change', function (e) {
+    var sel = e.target;
+    if (!sel || sel.id !== 'openingLeagueSelect') return;
+    if (sel._olSuppress) { sel._olSuppress = false; return; }
+    userPicked = true;
+    if (!sel.value) { postDefault(null); return; }
+    var opt = sel.options[sel.selectedIndex];
+    if (opt) postDefault({
+      platform: opt.dataset.platform,
+      league_id: opt.dataset.leagueId,
+      season: opt.dataset.season,
     });
-    document.addEventListener('click', function (e) {
-      if (e.target.closest('#settingsGearBtn') || e.target.closest('.settings-opening-row')) load(sel);
-    });
-  }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wire);
-  else wire();
+  });
+  document.addEventListener('click', function (e) {
+    var t = e.target;
+    if (!t || !t.closest) return;
+    if (t.closest('.csd-option')) return; // a pick in flight, not an open
+    if (t.closest('#settingsGearBtn') || t.closest('#brSheetAcctToggle')
+        || t.closest('.settings-opening-row')) sync();
+  }, true);
+  // Keyboard path: tabbing into the control syncs it too (no click fires
+  // until a pick is made).
+  document.addEventListener('focusin', function (e) {
+    var t = e.target;
+    if (t && t.closest && t.closest('.settings-opening-row')) sync();
+  }, true);
 })();
 
 // ── Global utilities ──────────────────────────────────────────────────────────

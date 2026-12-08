@@ -411,58 +411,79 @@ def test_picker_markup_itself_has_no_toast_trigger():
     assert "changelog_toast_last" not in out
 
 
-# ── Chrome switcher default-change animation ─────────────────────────────
+# ── Settings "Opening league" control ────────────────────────────────────────
 
-def test_switcher_default_animation_css_exists_with_reduced_motion_guard():
-    from pathlib import Path
-
-    css = (Path(__file__).resolve().parent.parent / "static" / "dashboard.css").read_text()
-    for token in ("@keyframes brCtxLabelIn", "@keyframes brCtxFadeOut",
-                  "@keyframes brCtxCheckIn", "@keyframes brCtxPulseAccent",
-                  "@keyframes brCtxPulseMuted",
-                  ".br-ctx-default-label.br-ctx-label-in",
-                  ".br-ctx-default-label.br-ctx-label-out",
-                  ".br-ctx-check.br-ctx-check-in", ".br-ctx-check.br-ctx-check-out",
-                  ".br-ctx-league.br-ctx-pulse-accent", ".br-ctx-league.br-ctx-pulse-muted"):
-        assert token in css, token
-    # The Default marker is a plain text label, not a pill: 11px,
-    # semibold, muted, with no background, border, padding, or radius.
-    label_rule = css[css.index(".br-ctx-default-label {"):css.index(".br-ctx-kebab {")]
-    assert "font-size: 11px" in label_rule
-    assert "font-weight: 600" in label_rule
-    assert "color: var(--text-muted)" in label_rule
-    for banned in ("background", "border", "padding", "border-radius"):
-        assert banned not in label_rule, banned
-    assert ".br-ctx-badge" not in css
-    # The settings league list carries the same plain label treatment.
-    ls_rule = css[css.index(".ls-item-badge {"):css.index(".settings-opening-row {")]
-    assert "background" not in ls_rule
-    assert "border-radius" not in ls_rule
-    assert "color: var(--text-muted)" in ls_rule
-    # The animation classes sit under a reduced-motion guard that kills
-    # the animation outright.
-    guard_at = css.index("@media (prefers-reduced-motion: reduce)", css.index("brCtxPulseMuted"))
-    guard_block = css[guard_at:guard_at + 700]
-    assert ".br-ctx-pulse-accent" in guard_block
-    assert "animation: none" in guard_block
-    # No banned pill radius rides along with the new styles.
-    anim_block = css[css.index("@keyframes brCtxLabelIn"):guard_at]
-    assert "border-radius: 999px" not in anim_block
-
-
-def test_switcher_default_animation_is_armed_only_on_api_success():
+def _app_js_opening_block():
     from pathlib import Path
 
     src = (Path(__file__).resolve().parent.parent / "static" / "app.js").read_text()
-    # Arming happens inside the postDefaultLeague success branch, after
-    # the d.ok check, so a failed call never animates.
-    post_at = src.index("function postDefaultLeague")
-    block = src[post_at:post_at + 1600]
-    assert block.index("d.ok") < block.index("animateDefaultChange(")
-    # The kebab action is the switcher entry point that keeps the menu
-    # open for the result.
-    assert "postDefaultLeague(isDef ? null : lg, { fromKebab: true })" in src
-    # The render consumes the armed state exactly once.
-    fill_at = src.index("function fillLeagueChromeMenu")
-    fill_block = src[fill_at:fill_at + 1600]
-    assert "pendingDefaultAnim = null" in fill_block
+    start = src.index("Opening league (default league) settings control")
+    end = src.index("Global utilities", start)
+    return src[start:end]
+
+
+def test_settings_opening_row_lives_in_preferences(offline_client, monkeypatch):
+    _index_setup(monkeypatch, _LEAGUES, None)
+    _signed_in(offline_client)
+    resp = offline_client.get("/")
+    assert resp.status_code == 200
+    body = resp.get_data(as_text=True)
+    # The control renders for signed-in accounts, as a CSD select whose
+    # first (server-rendered) option is "Ask every time".
+    assert "id='openingLeagueSelect'" in body
+    assert "class='opening-league-select'" in body
+    assert "<option value=''>Ask every time</option>" in body
+    # It sits inside the Preferences section (after its heading, before
+    # Tools), not up in the League section with the switcher.
+    prefs = body.index("settings-menu-heading'>Preferences")
+    tools = body.index("settings-menu-heading'>Tools")
+    row = body.index("settings-opening-row")
+    assert prefs < row < tools
+
+
+def test_opening_loader_is_not_gated_on_a_bubbling_click():
+    block = _app_js_opening_block()
+    # Regression: the loader used to hang off a bubble-phase document
+    # click, but the gear button and the CSD trigger both stop their
+    # clicks from bubbling, so opening Settings (or tapping the select)
+    # never reached it and the options were never fetched. The sync
+    # triggers must listen in the capture phase, which runs before any
+    # stopPropagation, and must cover the mobile sheet's account toggle
+    # as well as the desktop gear.
+    assert "addEventListener('click', function (e) {" in block
+    capture_at = block.index("}, true);")
+    assert block.index("#settingsGearBtn") < capture_at
+    assert block.index("#brSheetAcctToggle") < capture_at
+    # No one-shot latch: every open re-syncs, so a default changed in
+    # the switcher or the picker (or a league added later) shows up the
+    # next time Settings opens.
+    assert "if (loaded ||" not in block
+    assert "loaded = true" not in block
+    # A sync rebuilds the league options around the pinned first
+    # option instead of only ever appending to an empty select.
+    assert "sel.remove(" in block
+    assert "window.brSyncOpeningLeague" in block
+
+
+def test_opening_select_fit_matches_the_settings_menu():
+    from pathlib import Path
+
+    css = (Path(__file__).resolve().parent.parent / "static"
+           / "dashboard.css").read_text()
+    # The row follows the menu's own rhythm: same 12px/16px padding as
+    # .settings-menu-item and the same hairline separator under it.
+    row_at = css.index(".settings-opening-row {")
+    row_rule = css[row_at:css.index("}", row_at)]
+    assert "padding: 12px 16px" in row_rule
+    assert "border-bottom: 0.5px solid var(--border)" in row_rule
+    # The select itself is styled like the league switcher select in
+    # the same dropdown, so the CSD trigger copies the same metrics
+    # (an unstyled select hands the trigger the UA defaults instead).
+    sel_at = css.index(".opening-league-select {")
+    sel_rule = css[sel_at:css.index("}", sel_at)]
+    assert "width: 100%" in sel_rule
+    assert "padding: 8px 12px" in sel_rule
+    assert "font-size: 13px" in sel_rule
+    assert "border: 1px solid var(--border)" in sel_rule
+    assert "border-radius: var(--radius-sm)" in sel_rule
+    assert "background: var(--bg)" in sel_rule
