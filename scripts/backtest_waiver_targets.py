@@ -367,6 +367,65 @@ def evaluate(snapshots: List[WeekSnapshot], weights: WaiverWeights, k: int = 15)
     }
 
 
+def evaluate_by_position(snapshots: List[WeekSnapshot], weights: WaiverWeights,
+                         k: int = 10) -> dict:
+    """Per-position grading of the pickup score (2026-12-08).
+
+    Pooled metrics hide position-scale bias: a QB suggestion can post
+    big realized points while adding nothing over the best QB nobody
+    suggested, and a broken TE ranking disappears inside a healthy
+    pooled Spearman. For each position with enough graded candidates
+    in a week (at least k suggested plus one more to define the
+    replacement line), report the model Spearman, precision@k, and
+    points over replacement: the mean realized points of the model's
+    top-k at the position minus the best realized points among the
+    NOT-suggested candidates at that position. A position with no
+    covered week reports ``weeks: 0`` and ``None`` metrics, never a
+    fabricated zero.
+    """
+    acc: dict = {}
+    for snap in snapshots:
+        by_pos: dict = {}
+        for c in snap.candidates:
+            pid = c.get("player_id")
+            if pid not in snap.realized_points:
+                continue
+            pos = str(c.get("position") or "").upper()
+            if pos not in _CORE_POS:
+                continue
+            by_pos.setdefault(pos, []).append(c)
+        for pos, cands in by_pos.items():
+            if len(cands) < k + 1:
+                continue
+            scores = [waiver_pickup_score(c, snap.breakout, w=weights)
+                      for c in cands]
+            actual = [float(snap.realized_points[c["player_id"]]) for c in cands]
+            order = sorted(range(len(cands)), key=lambda i: -scores[i])
+            top = order[:k]
+            rest = order[k:]
+            replacement = max(actual[i] for i in rest)
+            par = sum(actual[i] for i in top) / len(top) - replacement
+            slot = acc.setdefault(pos, {"spearman": [], "precision": [], "par": []})
+            slot["spearman"].append(spearman(scores, actual))
+            slot["precision"].append(precision_at_k(scores, actual, k))
+            slot["par"].append(par)
+
+    def _avg(xs):
+        return round(sum(xs) / len(xs), 4) if xs else None
+
+    out: dict = {}
+    for pos in _CORE_POS:
+        slot = acc.get(pos) or {"spearman": [], "precision": [], "par": []}
+        out[pos] = {
+            "weeks": len(slot["par"]),
+            "spearman_model": _avg(slot["spearman"]),
+            "precision_at_k": _avg(slot["precision"]),
+            "points_over_replacement": _avg(slot["par"]),
+            "k": k,
+        }
+    return out
+
+
 def persist_recommendation_snapshot(season: int, week: int, snap: WeekSnapshot,
                                     weights: WaiverWeights, out_dir: str,
                                     k: int = 25) -> str:
@@ -436,6 +495,19 @@ def _print_report(label: str, m: dict) -> None:
         print("  vs last-week points (no weekly metrics in range — uncovered)")
 
 
+def _print_by_position(table: dict) -> None:
+    print("\nPer-position grading (points over replacement vs the best "
+          "not-suggested player at the position):")
+    for pos in _CORE_POS:
+        row = table.get(pos) or {}
+        if not row.get("weeks"):
+            print(f"  {pos}: uncovered (no week had enough graded candidates)")
+            continue
+        print(f"  {pos}: weeks {row['weeks']} · spearman {row['spearman_model']} · "
+              f"precision@{row['k']} {row['precision_at_k']} · "
+              f"points over replacement {row['points_over_replacement']}")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -450,6 +522,10 @@ def main() -> int:
     ap.add_argument("--snapshot-dir", default=None,
                     help="if set, persist the model's leakage-safe top-k recommendations "
                          "per week to this directory for later quality audits")
+    ap.add_argument("--by-position", action="store_true",
+                    help="also print the per-position grading table (Spearman, "
+                         "precision@k, points over replacement) so position-scale "
+                         "bias cannot hide inside the pooled metrics")
     args = ap.parse_args()
 
     loader: Callable = _default_snapshot_loader
@@ -478,6 +554,8 @@ def main() -> int:
 
     if not args.sweep:
         _print_report("waiver-target model", evaluate(snaps, WEIGHTS, args.k))
+        if args.by_position:
+            _print_by_position(evaluate_by_position(snaps, WEIGHTS, k=min(args.k, 10)))
         return 0
 
     if args.sweep not in {f.name for f in dataclasses.fields(WaiverWeights)}:
