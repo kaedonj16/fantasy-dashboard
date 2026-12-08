@@ -561,9 +561,11 @@ def _games_payload_rows(cur, probes: list[tuple[int, str]]) -> list:
     """The cached /games payloads that can hold the wanted games.
 
     The store holds the cached CFBD /games responses (one payload
-    per season, seeded by scripts/seed_cfbd_games_cache.py — the
-    persist store only ever holds endpoints something actually
-    fetched, and no pipeline path fetches /games), so the unscoped
+    per season, seeded by ingestion.ensure_cfbd_games_cache — the
+    staged pipeline's Stage 0, with scripts/seed_cfbd_games_cache.py
+    as the manual path; the persist store only ever holds endpoints
+    something actually fetched, and no other pipeline path fetches
+    /games), so the unscoped
     read transfers and parses every season on every charting open.
     The (season, team spelling) containment probes narrow the read
     server-side to payloads holding a game for one of the spellings
@@ -636,10 +638,12 @@ def get_schedule(player_ref: str) -> dict[str, Any] | None:
 
     CFBD /games responses live in cfbd_response_cache under
     '/games|{...}' keys once something has fetched them through the
-    pipeline's persistent store (scripts/seed_cfbd_games_cache.py
-    does exactly that, one call per season; no pipeline path fetches
-    /games on its own, so an unseeded store serves the fallback for
-    every player). The payloads are the API's real shape — camelCase
+    pipeline's persistent store (ingestion.ensure_cfbd_games_cache
+    does exactly that, one call per season — the staged pipeline
+    runs it as Stage 0 and scripts/seed_cfbd_games_cache.py is the
+    manual path; no other pipeline path fetches /games, so an
+    unseeded store serves the fallback for every player). The
+    payloads are the API's real shape — camelCase
     homeTeam / awayTeam / startDate, verified against a captured
     live response; the snake_case spellings are read too, for the
     fixtures the first build was shaped on. Those fields are

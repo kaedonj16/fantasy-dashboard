@@ -296,3 +296,117 @@ class TestGamesSeedKey:
         key = ing._cfbd_store_key("/games", {"year": 2025})
         assert key == '/games|{"year":2025}'
         assert key.startswith("/games|")
+
+
+# ─────────────────────────────────────────────────────────────────────
+# The /games self-seed (ingestion.ensure_cfbd_games_cache)
+#
+# The seed used to be a manual step (run the CLI where DATABASE_URL
+# + CFBD_API_KEY can reach production) and was simply never run, so
+# the store held zero /games rows and the Film Room picker fell back
+# for everyone. The staged pipeline now calls this as Stage 0.
+# ─────────────────────────────────────────────────────────────────────
+
+_GAMES_2025 = [{"id": 1, "season": 2025, "week": 1,
+                "homeTeam": "Texas A&M", "awayTeam": "UTSA",
+                "startDate": "2025-08-30T17:00:00.000Z"}]
+
+
+class TestGamesCacheSelfSeed:
+    def test_missing_season_fetched_and_stored_under_canonical_key(
+            self, cfbd, monkeypatch):
+        # CFBD_PERSIST_STORE deliberately NOT set by the caller: the
+        # seed switches the store on itself, so no caller config can
+        # leave the picker unseeded again.
+        monkeypatch.setenv("DATABASE_URL", "postgres://fake")
+        monkeypatch.delenv("CFBD_PERSIST_STORE", raising=False)
+        monkeypatch.delenv("CFBD_CALL_BUDGET", raising=False)
+        transport = _Transport([_Resp(_GAMES_2025)])
+        monkeypatch.setattr(ing.requests, "get", transport.get)
+
+        out = ing.ensure_cfbd_games_cache([2025])
+
+        assert out == {2025: {"status": "fetched", "games": 1}}
+        assert cfbd['/games|{"year":2025}'] == _GAMES_2025
+        assert len(transport.calls) == 1
+        # The caller's env is restored: the flag was off, stays off.
+        assert "CFBD_PERSIST_STORE" not in os.environ
+
+    def test_stored_season_is_never_refetched(self, store_on, monkeypatch):
+        store_on['/games|{"year":2025}'] = _GAMES_2025
+        transport = _Transport([])  # any network call raises
+        monkeypatch.setattr(ing.requests, "get", transport.get)
+
+        out = ing.ensure_cfbd_games_cache([2025])
+
+        assert out == {2025: {"status": "stored", "games": 1}}
+        assert transport.calls == []
+
+    def test_dry_run_reports_missing_without_fetching(
+            self, store_on, monkeypatch):
+        transport = _Transport([])
+        monkeypatch.setattr(ing.requests, "get", transport.get)
+
+        out = ing.ensure_cfbd_games_cache([2025], write=False)
+
+        assert out == {2025: {"status": "missing", "games": None}}
+        assert transport.calls == []
+        assert store_on == {}
+
+    def test_fetch_failure_marks_failed_and_the_run_continues(
+            self, store_on, monkeypatch):
+        def fake_get(path, params=None, retries=5):
+            if params["year"] == 2024:
+                raise ing.CfbdBudgetExhausted("budget gone")
+            return _GAMES_2025
+
+        monkeypatch.setattr(ing, "_cfbd_get", fake_get)
+
+        out = ing.ensure_cfbd_games_cache([2024, 2025])
+
+        assert out[2024]["status"] == "failed"
+        assert out[2025]["status"] == "fetched"
+        assert '/games|{"year":2024}' not in store_on
+
+    def test_empty_fetch_is_a_failure_not_a_store(
+            self, store_on, monkeypatch):
+        transport = _Transport([_Resp([])])
+        monkeypatch.setattr(ing.requests, "get", transport.get)
+
+        out = ing.ensure_cfbd_games_cache([2025])
+
+        assert out[2025]["status"] == "failed"
+        assert store_on == {}
+
+    def test_no_database_url_skips_without_buying_a_fetch(
+            self, cfbd, monkeypatch):
+        monkeypatch.delenv("DATABASE_URL", raising=False)
+        transport = _Transport([])
+        monkeypatch.setattr(ing.requests, "get", transport.get)
+
+        out = ing.ensure_cfbd_games_cache([2025])
+
+        assert out == {2025: {"status": "skipped", "games": None}}
+        assert transport.calls == []
+
+    def test_pipeline_stage_zero_calls_the_seed(self):
+        # The wiring pin: run_rookie_pipeline_staged must call the
+        # seed, before Stage 1, or the manual step is skippable again.
+        import inspect
+
+        from data_building.rookie_pipeline import pipeline
+        src = inspect.getsource(pipeline.run_rookie_pipeline_staged)
+        assert "ensure_cfbd_games_cache" in src
+        assert (src.index("ensure_cfbd_games_cache")
+                < src.index("STAGE 1: Fetch Prospects"))
+
+    def test_seed_cli_without_env_is_a_clean_refusal(self):
+        import subprocess
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("DATABASE_URL", "CFBD_API_KEY")}
+        proc = subprocess.run(
+            [sys.executable,
+             os.path.join(_REPO, "scripts", "seed_cfbd_games_cache.py")],
+            capture_output=True, text=True, env=env, timeout=180)
+        assert proc.returncode == 2
+        assert "DATABASE_URL is not set" in proc.stdout

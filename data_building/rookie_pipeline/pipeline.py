@@ -2604,6 +2604,21 @@ def run_rookie_pipeline_staged(
         print("[pipeline] DATABASE_URL not configured - cannot run staged pipeline")
         return {}
 
+    # STAGE 0 (fail-soft): seed the CFBD /games schedule cache the
+    # Film Room opponent picker reads. No other pipeline path fetches
+    # /games, so without this the picker falls back to the generic
+    # team list for every player. One network call per missing
+    # chartable season, ever; stored seasons are skipped. Any failure
+    # is logged and the run continues — the schedule cache must never
+    # break the daily run.
+    try:
+        from .ingestion import ensure_cfbd_games_cache
+        _games_seed = ensure_cfbd_games_cache()
+        print(f"[pipeline] CFBD /games schedule cache seed: {_games_seed}")
+    except Exception as exc:
+        print(f"[pipeline] CFBD /games schedule cache seed failed "
+              f"(non-fatal): {type(exc).__name__}: {exc}")
+
     print("[pipeline] ====== STAGE 1: Fetch Prospects + Bio Data ======")
 
     # Check for required API keys

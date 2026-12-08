@@ -766,6 +766,116 @@ def _cfbd_get(path: str, params: Dict[str, Any] = None, retries: int = 5) -> Opt
     print(f"[cfbd] {path} FAILED after {max_attempts} attempts - Last error: {last_error}")
     return None
 
+
+# ─────────────────────────────────────────────────────────────────────
+# CFBD /games schedule cache seed (Film Room picker)
+#
+# The Film Room's Add Game opponent picker reads a player's real
+# schedule from the /games responses in the persistent store, under
+# '/games|{"year":YYYY}' keys. Nothing else in the pipeline fetches
+# /games, so unless something seeds those rows the picker falls back
+# to the generic team list for EVERY player. This is that seed,
+# shared by the pipeline (run_rookie_pipeline_staged calls it as a
+# fail-soft Stage 0, so the manual step can never be skipped again)
+# and the manual CLI (scripts/seed_cfbd_games_cache.py): for each
+# chartable season, one /games fetch through _cfbd_get — which
+# writes through the store — the first time the season is missing,
+# and never again. Stored seasons are skipped without a network
+# call, and past-season schedules are immutable, so a stored row
+# never goes stale.
+# ─────────────────────────────────────────────────────────────────────
+
+def chartable_seasons() -> List[int]:
+    """Every season present in rookie_prospect_source_data — exactly
+    the seasons chartable players have stored lines for, so the
+    /games seed covers every season the Film Room picker can be
+    asked about and no others."""
+    from dashboard_services.db import get_conn
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT DISTINCT season FROM rookie_prospect_source_data "
+                "WHERE season IS NOT NULL ORDER BY season")
+            return [int(r["season"] if isinstance(r, dict) else r[0])
+                    for r in cur.fetchall()]
+
+
+def ensure_cfbd_games_cache(
+    seasons: Optional[List[int]] = None,
+    write: bool = True,
+) -> Dict[int, Dict[str, Any]]:
+    """Make sure the persistent store holds a /games row for every
+    chartable season. Returns {season: {"status": ..., "games": n}}:
+
+    - "stored":  the row was already in the store; no network call.
+    - "fetched": the season was missing and this call fetched and
+      stored it (one network call for that season, ever).
+    - "missing": write=False (dry run) and the season is not stored.
+    - "failed":  the fetch came back empty or raised; the season
+      stays missing and a later run retries it.
+    - "skipped": the persistent store cannot hold anything in this
+      process (no DATABASE_URL), so no fetch was bought.
+
+    Fail-soft by contract: this function never raises. The schedule
+    cache must never break the pipeline run that carries it, so
+    every failure is logged and reported, not thrown. The persistent
+    store is switched on for the duration of the call (and restored
+    afterwards) so the fetch writes through to the store under the
+    canonical key no matter how the caller process is configured.
+    """
+    out: Dict[int, Dict[str, Any]] = {}
+    try:
+        if seasons is None:
+            seasons = chartable_seasons()
+        seasons = sorted({int(s) for s in seasons if s})
+        if not seasons:
+            return out
+        if not os.environ.get("DATABASE_URL"):
+            print("[cfbd] /games seed skipped: DATABASE_URL is unset, "
+                  "so the persistent store cannot hold the responses")
+            return {s: {"status": "skipped", "games": None}
+                    for s in seasons}
+        prev_flag = os.environ.get("CFBD_PERSIST_STORE")
+        os.environ["CFBD_PERSIST_STORE"] = "1"
+        try:
+            for season in seasons:
+                key = _cfbd_store_key("/games", {"year": season})
+                try:
+                    stored = _persist_lookup(key)
+                    if stored is not _STORE_MISS:
+                        out[season] = {
+                            "status": "stored",
+                            "games": (len(stored)
+                                      if isinstance(stored, list)
+                                      else None)}
+                        continue
+                    if not write:
+                        out[season] = {"status": "missing", "games": None}
+                        continue
+                    data = _cfbd_get("/games", {"year": season})
+                    if data:
+                        out[season] = {"status": "fetched",
+                                       "games": len(data)}
+                    else:
+                        out[season] = {"status": "failed", "games": None}
+                        print(f"[cfbd] /games seed: season {season} "
+                              "fetch returned nothing; it stays "
+                              "missing and a later run retries it")
+                except Exception as exc:
+                    out[season] = {"status": "failed", "games": None}
+                    print(f"[cfbd] /games seed: season {season} failed "
+                          f"({type(exc).__name__}: {exc}); continuing")
+        finally:
+            if prev_flag is None:
+                os.environ.pop("CFBD_PERSIST_STORE", None)
+            else:
+                os.environ["CFBD_PERSIST_STORE"] = prev_flag
+    except Exception as exc:
+        print(f"[cfbd] /games seed aborted (non-fatal): "
+              f"{type(exc).__name__}: {exc}")
+    return out
+
+
 def _compute_depth_ranks(by_name: Dict[int, Dict[str, List]], years: List[int]) -> Dict:
     """
     Infer positional depth chart ranks from CFBD raw stat rows.
