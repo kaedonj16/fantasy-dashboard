@@ -687,6 +687,15 @@ function showView(name){
 }
 function frShowRubric(){
   frRubricReturn = frView==='chart' ? 'chart' : 'hub';
+  // The rubric follows the player being scouted: entered from a
+  // charting view it opens on that charting's position (the
+  // position switcher's current value); entered from the hub it
+  // opens on the first tab. A manual tab switch then stands
+  // until the next entry.
+  const pos = (frRubricReturn==='chart' && frCharting
+    && ['QB','RB','WR','TE'].includes(frCharting.charted_position))
+    ? frCharting.charted_position : 'QB';
+  frRubricTab(pos);
   showView('rubric');
 }
 function frRubricTab(pos){
@@ -697,6 +706,11 @@ function frRubricTab(pos){
   });
   document.querySelectorAll('.fr-rubric-panel').forEach(p=>{
     p.hidden = p.dataset.rpanel!==pos;
+  });
+  // The method block carries the active position's charting
+  // calls as part of the method; they live only there.
+  document.querySelectorAll('.fr-rubric-mcalls').forEach(p=>{
+    p.hidden = p.dataset.mcalls!==pos;
   });
 }
 function frBackFromRubric(){ showView(frRubricReturn); }
@@ -1517,13 +1531,23 @@ def _rubric_sheet_html() -> str:
     positions = ("QB", "RB", "WR", "TE")
     parts = [
         # Shared method + global charting calls, shown once above
-        # the position tabs.
+        # the position tabs, then the ACTIVE position's charting
+        # calls as part of the method (one section per position,
+        # toggled with the tabs — each position's calls live in
+        # exactly this one place, never also in the tab panel).
         '<div class="fr-rubric-method"><h3>Method</h3>',
         _calls_list(METHOD_LINES),
         '<h4 class="fr-calls-head">Charting calls</h4>',
         _calls_list(CHARTING_CALLS["global"]),
-        "</div>",
     ]
+    for i, pos in enumerate(positions):
+        hidden = "" if i == 0 else " hidden"
+        parts.append(
+            f'<div class="fr-rubric-mcalls" data-mcalls="{pos}"{hidden}>'
+            f'<h4 class="fr-calls-head">{pos} charting calls</h4>')
+        parts.append(_calls_list(CHARTING_CALLS[pos]))
+        parts.append("</div>")
+    parts.append("</div>")
     tabs = "".join(
         f'<button type="button" class="fr-rtab'
         f'{" active" if i == 0 else ""}" data-rtab="{pos}" role="tab" '
@@ -1535,8 +1559,6 @@ def _rubric_sheet_html() -> str:
         hidden = "" if i == 0 else " hidden"
         parts.append(
             f'<div class="fr-rubric-panel" data-rpanel="{pos}"{hidden}>')
-        parts.append('<h4 class="fr-calls-head">Charting calls</h4>')
-        parts.append(_calls_list(CHARTING_CALLS[pos]))
         for trait, entry in RUBRIC[pos].items():
             marks = "".join(
                 f'<div class="fr-rubric-mark"><b>{html.escape(m)}</b>'

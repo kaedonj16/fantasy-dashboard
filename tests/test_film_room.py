@@ -1422,11 +1422,45 @@ def test_rubric_guidance_comes_from_film_rubric(app):
     for lines in CHARTING_CALLS.values():
         for line in lines:
             assert _html.escape(line) in body
-    # Per-position calls sit inside their own tab panel.
+    # Per-position calls sit inside their own method section
+    # (data-mcalls): the method follows the active tab, so the
+    # calls live there now, exactly one list per position, and
+    # never inside the tab panels (traits only).
+    assert body.count('class="fr-calls"') == 6  # method, global, 4 positions
+    sections = body.split('class="fr-rubric-mcalls"')
+    assert len(sections) == 5
+    for i, pos in enumerate(("QB", "RB", "WR", "TE"), start=1):
+        assert f'data-mcalls="{pos}"' in sections[i][:40]
+        for line in CHARTING_CALLS[pos]:
+            assert _html.escape(line) in sections[i]
+    # Each position's distinctive opening call renders once.
+    for pos in ("QB", "RB", "WR", "TE"):
+        first = _html.escape(CHARTING_CALLS[pos][0])
+        assert body.count(f"<li>{first}</li>") == 1
     panels = body.split('class="fr-rubric-panel"')
     for i, pos in enumerate(("QB", "RB", "WR", "TE"), start=1):
         for line in CHARTING_CALLS[pos]:
-            assert _html.escape(line) in panels[i]
+            assert _html.escape(line) not in panels[i]
+
+
+def test_rubric_opens_on_the_charted_position(app):
+    client = _login(app, "admin-pw")
+    body = client.get("/admin/scouting").get_data(as_text=True)
+    # One method section per position; the server render opens
+    # the first (QB), the rest hidden — the same default the
+    # tabs render with.
+    assert 'data-mcalls="QB">' in body
+    for pos in ("RB", "WR", "TE"):
+        assert f'data-mcalls="{pos}" hidden>' in body
+    assert "QB charting calls" in body and "WR charting calls" in body
+    # Entry wiring: from a charting view the rubric preselects
+    # the charting's position (the position switcher's current
+    # value rides the charting payload); the hub entry falls
+    # back to the first tab.
+    assert "frCharting.charted_position" in body
+    assert "frRubricTab(pos)" in body
+    # A tab switch moves the method's calls with the tab.
+    assert "p.dataset.mcalls!==pos" in body
 
 
 # ── Opening a player is not scouting them ──────────────────────────
