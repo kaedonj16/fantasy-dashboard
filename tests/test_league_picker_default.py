@@ -355,7 +355,12 @@ def test_picker_default_line_renders_only_when_a_default_is_set():
     from dashboard_services.league_picker import render_picker_html
 
     out = render_picker_html([_picker_row()], "/portfolio")
-    assert "id='lpNotice'" not in out
+    # The line's element is always in the sheet, hidden while no
+    # default is set: paintDefault reveals it by toggling the hidden
+    # flag after an in-picker set, so the element cannot be omitted
+    # here (see the tap-wiring regression tests below).
+    assert "id='lpNotice' hidden>" in out
+    assert "id='lpClearDefault'" in out
 
     out = render_picker_html([_picker_row(is_default=True)], "/portfolio")
     # One quiet line: muted label, the league name in semibold, and a
@@ -375,6 +380,59 @@ def test_picker_default_line_renders_only_when_a_default_is_set():
     assert (".lp-badge{flex:0 0 auto;font-size:11px;font-weight:600;"
             "color:var(--text-muted);}") in out
     assert "border-radius:var(--radius-pill);background:var(--accent)" not in out
+
+
+# ── picker default tap wiring (regression) ───────────────────────────────────
+#
+# Kaedon, 2026-12-07: on the live picker, tapping a row's default
+# checkbox did nothing. The handlers were attached to each row node,
+# the slim default line's element only existed when a default was
+# already stored (so an in-picker set could never reveal it or its
+# Clear button), and the clear path repainted success without ever
+# checking the server's response. The wiring below is the contract
+# that keeps the tap alive: one delegated listener on the backdrop
+# (the pattern the rest of the app uses because page-root DOM nodes
+# get swapped in place by the refresh machinery), an always-present
+# default line, and response-checked paints.
+
+def _picker_js():
+    from dashboard_services.league_picker import render_picker_html
+
+    out = render_picker_html([_picker_row()], "/portfolio")
+    return out[out.index("<script>"):]
+
+
+def test_picker_taps_are_delegated_from_the_backdrop():
+    js = _picker_js()
+    # One delegated click listener on the backdrop resolves the tap
+    # target at event time, so replacing row nodes (a page-root or
+    # section swap) cannot orphan the visible rows' handlers the way
+    # per-row addEventListener attachments are orphaned.
+    assert "backdrop.addEventListener('click'" in js
+    assert "closest('.lp-check')" in js
+    assert "chk.addEventListener" not in js
+    assert "row.addEventListener('click'" not in js
+    # The set call still posts the endpoint's payload keys.
+    assert "post('/api/default-league',{platform:platform,league_id:lid,season:season})" in js
+
+
+def test_picker_clear_only_paints_after_an_ok_response():
+    js = _picker_js()
+    clear = js[js.index("function clearDefault()"):]
+    clear = clear[:clear.index("paintDefault();")]
+    # Clearing used to repaint unconditionally inside the .then, so a
+    # rejected clear still wiped the local state and the picker lied
+    # until the next open bounced back to the stored default.
+    assert "d.ok" in clear
+
+
+def test_picker_set_paints_the_default_line_from_row_data():
+    js = _picker_js()
+    # paintDefault fills the line's name from the defaulted row, which
+    # is what makes the always-rendered (but hidden) line useful the
+    # moment a set succeeds.
+    assert "noticeName.textContent=row.getAttribute('data-name')" in js
+    assert "notice.hidden=!any" in js
 
 
 def test_picker_meta_without_league_bit_starts_with_platform():
