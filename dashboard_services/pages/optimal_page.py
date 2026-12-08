@@ -34,7 +34,8 @@ def verified_completed_weeks(df_weekly, *, season_complete=False, matchups_by_we
 
 def _player(pid, players, score) -> str:
     if not pid:
-        return '<span class="opt-empty">Empty slot</span>'
+        return ('<span class="opt-empty empty-starter-name">Empty</span>'
+                '<strong class="opt-score">&mdash;</strong>')
     info = players.get(str(pid)) or {}
     name = info.get("name") or str(pid)
     pos = (info.get("pos") or "—").upper()
@@ -644,7 +645,7 @@ def _build_lineup_this_week(ctx):
 
     def _cell(pid):
         if not pid:
-            return "Empty slot"
+            return "Empty · —"
         nm = (info.get(pid) or {}).get("name") or pid
         return f"{nm} · {proj.get(pid, 0.0):.1f}"
 
@@ -675,10 +676,11 @@ def _build_lineup_this_week(ctx):
         list_rows = ""
         for i, slot in enumerate(slots):
             a = actual_asg[i]
-            nm = ((info.get(a) or {}).get("name") or a) if a else "Empty slot"
-            pts = f"{proj.get(a, 0.0):.1f}" if a else ""
+            nm = ((info.get(a) or {}).get("name") or a) if a else "Empty"
+            pts = f"{proj.get(a, 0.0):.1f}" if a else "—"
+            _empty_cls = "" if a else " lw-strow--empty"
             list_rows += (
-                f"<div class='lw-strow'>"
+                f"<div class='lw-strow{_empty_cls}'>"
                 f"<span class='lw-stslot'>{_esc(str(slot).replace('_', '/'))}</span>"
                 f"<span class='lw-stname'>{_esc(nm)}</span>"
                 f"<span class='lw-stpts'>{pts}</span></div>")

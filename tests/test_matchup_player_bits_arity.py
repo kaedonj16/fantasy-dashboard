@@ -13,7 +13,10 @@ def test_player_bits_empty_returns_nine_values():
     end = SRC.find("rows_html: List[str] = []", start)
     body = SRC[start:end]
     assert 'if not p:' in body
-    assert 'return "", "", 0.0, None, False, False, None, "", ""' in body
+    # Empty slots render a visible placeholder and an em-dash score box:
+    # actual is None (not the old blank-info 0.0), the other fields match.
+    assert 'return _info, "", None, None, False, False, None, "", ""' in body
+    assert "mb-info--empty" in body
     # Success path returns the same 9 values, ending in the nfl / pid strings.
     assert 'str(nfl or "").upper()' in body
     assert 'str(pid or "")' in body
