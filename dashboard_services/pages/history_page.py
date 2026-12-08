@@ -6141,7 +6141,8 @@ def _build_weekly_wrapped_slides(ctx: dict, league_name: str, season, week,
         _bye_names: list = []
         for _sec in (_playoff_slide.get("sections") or []):
             if _sec.get("title") == "CLINCHED A BYE":
-                _bye_names = [str(r[1]) for r in (_sec.get("rows") or [])]
+                _bye_names = [str(r["n"]) for r in (_sec.get("rows") or [])
+                              if isinstance(r, dict) and r.get("n")]
         _plain_in = [n for n in _clinched if n not in _bye_names]
         def _verb(_ns):
             # Verb agreement is with the NAME, not the count: a lone

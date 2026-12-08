@@ -257,6 +257,44 @@ def test_weekly_headline_long_single_clause_drops_top_score_sentence():
     assert "tw-headline" in html
 
 
+def test_weekly_headline_with_clinched_bye_section():
+    """Regression (live Blackedraw Week 13, 2026-12-08): the first week a
+    bye is clinched, the Playoff Picture slide carries a CLINCHED A BYE
+    section whose rows are dicts ({"n": name, ...}). The headline builder
+    read them as tuples (r[1]), raised KeyError, and the whole /wrapped
+    endpoint 500'd, so Weekly Wrapped never loaded that week."""
+    from unittest import mock
+    from dashboard_services.pages import history_page as H
+
+    _bye_row = {"k": "#1", "n": "Alpha", "v": "11-2", "mgr": "",
+                "vnote": "1,600.0 PF", "seed": 1, "pf": "1,600.0"}
+    _clinched_row = {"k": "#3", "n": "Gamma", "v": "9-4", "mgr": "",
+                     "vnote": "1,500.0 PF", "seed": 3, "pf": "1,500.0"}
+    stub = {"kind": "playoffs", "eyebrow": "PLAYOFF PICTURE",
+            "num": False, "big": "", "dp": 0, "suffix": "", "label": "",
+            "sub": "", "title": "Playoff Picture",
+            "clinched": ["Alpha", "Gamma"],
+            "eliminated": [], "alive": ["Delta"],
+            "sections": [
+                {"title": "CLINCHED A BYE", "note": "1 team",
+                 "rows": [_bye_row]},
+                {"title": "CLINCHED", "note": "1 team",
+                 "rows": [_clinched_row]}]}
+    ctx = _mock_week_ctx()
+    with mock.patch("dashboard_services.platform_api.get_matchups",
+                    return_value=[]), \
+         mock.patch.object(H, "_weekly_wrapped_playoff_slide",
+                           return_value=stub), \
+         mock.patch.object(H, "_next_week_gotw_game", return_value=None):
+        slides = H._build_weekly_wrapped_slides(ctx, "Test League", 2026, 3)
+        # The full overlay (the endpoint's payload) builds too.
+        html = H.render_weekly_wrapped_overlay(ctx, 3)
+    by_kind = {s["kind"]: s for s in slides}
+    assert by_kind["headline"]["text"] == (
+        "Alpha locked up a first-round bye. Gamma is in.")
+    assert 'id="weekly-wrappedOverlay"' in html
+
+
 def test_weekly_player_leaders_by_pos_and_dud():
     """The leaders helper still computes every position's best and the dud;
     the deck just no longer gives them their own slides."""
