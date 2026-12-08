@@ -45827,6 +45827,13 @@ a.rz-demo-link:hover {
     margin-top: 4px;
 }
 
+.rz-pm-tl-q-total {
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: normal;
+    color: var(--text);
+}
+
 .rz-pm-trow {
     display: flex;
     align-items: center;
@@ -45837,6 +45844,10 @@ a.rz-demo-link:hover {
 }
 
 .rz-pm-trow:last-child {
+    border-bottom: none;
+}
+
+.rz-pm-trow.pre-q {
     border-bottom: none;
 }
 

@@ -952,6 +952,61 @@ console.log(JSON.stringify({{ wr: wrRows, qb: qbRows, html: html }}));
     assert html.index("10-yard reception") < html.index("intercepted")
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
+def test_player_modal_timeline_quarter_totals_and_no_double_border():
+    """Quarter dividers carry that quarter's point total on the right, and
+    the play above a divider drops its bottom border so the divider line
+    is the only line at a quarter change (Kaedon, 2026-12-07)."""
+    app_js = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
+    helpers = app_js[
+        app_js.index("window._rzPlayerLogEvents") : app_js.index(
+            "window._rzSyncTabLive"
+        )
+    ]
+    script = f"""
+var window = {{ location: {{ pathname: '/sleeper/2026/123/scorezone' }} }};
+var document = {{ getElementById: function() {{ return {{}}; }} }};
+{helpers}
+window._rzRenderGameBoard = function() {{ return ''; }};
+var RB = '5';
+function ev(playId, seq, ts, q, clock, desc, pts) {{
+  return {{ playId: playId, gameId: 'g1', seq: seq, playSortTs: ts,
+    gameQuarter: q, gameClock: clock, desc: desc, playState: 'VALID',
+    contributions: [{{pid: RB, name: 'Jonah Coleman', pos: 'RB',
+      line: {{carries: 1, rush_yds: 5}}, pts: pts, kind: 'gain'}}] }};
+}}
+var events = [
+  ev('a', 1, 100, '3', '7:09', 'Q3 run one', 0.5),
+  ev('b', 2, 200, '3', '3:58', 'Q3 run two', 0.2),
+  ev('c', 3, 300, '4', '13:39', 'Q4 run one', 1.3),
+  ev('d', 4, 400, '4', '12:48', 'Q4 run two', 0.7),
+  ev('e', 5, 500, '4', '12:02', 'Q4 run three', 6.3)
+];
+var state = {{
+  player_info: {{ '5': {{ name: 'Jonah Coleman', pos: 'RB', team: 'DEN',
+    home: 'MIA', away: 'DEN', away_pts: '20', home_pts: '17', game_id: 'g1',
+    game_code: '2', game_status: 'Final',
+    stat_line: {{ carries: 5, rush_yds: 25, rush_td: 1 }} }} }},
+  scoring: {{ rush_yd: 0.1, rush_td: 6 }},
+  matchups: [], games: {{}}
+}};
+console.log(window._rzBuildLiveHtml(RB, state, events));
+"""
+    html = subprocess.check_output(["node", "-e", script], text=True)
+    # Quarter totals: Q3 = 0.5 + 0.2, Q4 = 1.3 + 0.7 + 6.3 = 8.3.
+    assert 'Quarter 3<span class="rz-pm-tl-q-total">0.7</span>' in html
+    assert 'Quarter 4<span class="rz-pm-tl-q-total">8.3</span>' in html
+    # Exactly one row sits directly before a quarter change (Q3 -> Q4), and
+    # it is the one carrying the no-border class.
+    assert html.count("pre-q") == 1
+    q4_head = html.index("Quarter 4")
+    last_row_before = html.rindex("rz-pm-trow", 0, q4_head)
+    assert "pre-q" in html[last_row_before:q4_head]
+    # The CSS half of both changes.
+    assert ".rz-pm-trow.pre-q" in DASHBOARD_CSS
+    assert ".rz-pm-tl-q-total" in DASHBOARD_CSS
+
+
 # ── Drive-bar redesign (2026-10-30) ─────────────────────────────────────────
 # The classic bar (shared board path via _rzRenderGameBoard, Matchups page
 # via driveBarHtml) was restyled in the ScoreZone field board's language.
