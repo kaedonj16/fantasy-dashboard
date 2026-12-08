@@ -17,8 +17,9 @@ import json
 from dashboard_services.film_room import (
     DISTANCES,
     FILM_SOURCES,
+    PLAY_CONTEXTS,
+    PLAY_TYPES,
     RESULTS_BY_POSITION,
-    SITUATIONS,
     TRAITS,
 )
 from dashboard_services.film_rubric import CHARTING_CALLS, METHOD_LINES, RUBRIC
@@ -144,7 +145,7 @@ html.fr-drag-lock,html.fr-drag-lock body{overflow:hidden!important}
 .fr-play-wrap{overflow-x:auto}
 .fr-game-body .fr-play-wrap{scrollbar-width:none}
 .fr-game-body .fr-play-wrap::-webkit-scrollbar{display:none}
-.fr-play-table{min-width:1180px}
+.fr-play-table{min-width:1320px}
 .fr-play-table th,.fr-play-table td{padding:8px}
 .fr-play-table thead th:first-child,.fr-play-table tbody td:first-child{position:sticky;left:0;z-index:1;background:var(--card,#fff)}
 .fr-play-table thead th:first-child{background:#f8fafc;z-index:2}
@@ -160,7 +161,8 @@ html.fr-drag-lock,html.fr-drag-lock body{overflow:hidden!important}
 .fr-play-table select:hover{border-color:var(--accent,#122d4b)}
 .fr-play-table select[data-field="down"]{width:72px}
 .fr-play-table select[data-field="distance"]{width:76px}
-.fr-play-table select[data-field="situation"]{width:148px}
+.fr-play-table select[data-field="play_type"]{width:148px}
+.fr-play-table select[data-field="play_context"]{width:136px}
 .fr-play-table select[data-field="play_result"]{width:198px}
 .fr-play-table input{font:inherit;font-size:13px;color:inherit;width:100%;min-width:120px;min-height:38px;padding:6px 9px;border:1px solid #eef2f6;border-radius:6px;background:transparent;box-sizing:border-box}
 .fr-play-table input:hover{border-color:var(--border,#e8eef4)}
@@ -244,7 +246,7 @@ html.fr-drag-lock,html.fr-drag-lock body{overflow:hidden!important}
 .fr-pop .pop-mark b{flex:0 0 24px;text-align:center;color:#fff;background:#122d4b;border-radius:6px;height:18px;line-height:18px;font-size:11px}
 .fr-pop .pop-anchors{margin-top:9px;padding-top:8px;border-top:1px solid #eef2f6;font-size:12px;line-height:1.5;color:var(--text-muted,#6b7280)}
 .fr-pop .pop-anchors b{color:#122d4b}
-@media (max-width:640px){.fr-wrap{padding:16px 12px 48px}.fr-card-head{padding:14px 16px}.fr-card-pad{padding:14px 16px}.fr-player-card{padding:16px}.fr-player-line{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:'name saved' 'meta switch';column-gap:10px;row-gap:8px}.fr-player-name{font-size:16px;grid-area:name;white-space:normal;overflow:visible;text-overflow:clip}.fr-player-meta{font-size:11px;letter-spacing:-.4px;grid-area:meta;white-space:normal;min-width:0}.fr-pos-switch{grid-area:switch}.fr-pos-btn{padding:8px 6px;font-size:11px}.fr-saved{font-size:12px;grid-area:saved;justify-self:end}.fr-play-table{min-width:1120px}#frChartView{margin:0 -4px}.fr-games-sec .fr-card-head{padding-left:0;padding-right:0}.fr-game-body{padding:10px 0 2px}.fr-play-table th,.fr-play-table td{padding:6px}.fr-play-table select[data-field="down"]{width:64px}.fr-play-table select[data-field="distance"]{width:68px}.fr-play-table select[data-field="situation"]{width:128px}.fr-play-table select[data-field="play_result"]{width:176px}.fr-grades-panel{background:transparent;border:0;box-shadow:none}.fr-grades-panel .fr-card-head{padding-left:0;padding-right:0}.fr-grades-panel .fr-card-pad{padding-left:0;padding-right:0}}
+@media (max-width:640px){.fr-wrap{padding:16px 12px 48px}.fr-card-head{padding:14px 16px}.fr-card-pad{padding:14px 16px}.fr-player-card{padding:16px}.fr-player-line{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:'name saved' 'meta switch';column-gap:10px;row-gap:8px}.fr-player-name{font-size:16px;grid-area:name;white-space:normal;overflow:visible;text-overflow:clip}.fr-player-meta{font-size:11px;letter-spacing:-.4px;grid-area:meta;white-space:normal;min-width:0}.fr-pos-switch{grid-area:switch}.fr-pos-btn{padding:8px 6px;font-size:11px}.fr-saved{font-size:12px;grid-area:saved;justify-self:end}.fr-play-table{min-width:1260px}#frChartView{margin:0 -4px}.fr-games-sec .fr-card-head{padding-left:0;padding-right:0}.fr-game-body{padding:10px 0 2px}.fr-play-table th,.fr-play-table td{padding:6px}.fr-play-table select[data-field="down"]{width:64px}.fr-play-table select[data-field="distance"]{width:68px}.fr-play-table select[data-field="play_type"]{width:128px}.fr-play-table select[data-field="play_context"]{width:120px}.fr-play-table select[data-field="play_result"]{width:176px}.fr-grades-panel{background:transparent;border:0;box-shadow:none}.fr-grades-panel .fr-card-head{padding-left:0;padding-right:0}.fr-grades-panel .fr-card-pad{padding-left:0;padding-right:0}}
 /* ── Custom Select Dropdown (CSD) ──────────────────────────────────
    Ported from the site component (static/dashboard.css): the native
    select stays in the DOM as the value store, hidden inside its
@@ -281,16 +283,18 @@ html.fr-drag-lock,html.fr-drag-lock body{overflow:hidden!important}
    / frozen dimming lands on the visible trigger. */
 .fr-play-table .csd-wrap:has(> select[data-field="down"]){width:72px}
 .fr-play-table .csd-wrap:has(> select[data-field="distance"]){width:76px}
-.fr-play-table .csd-wrap:has(> select[data-field="situation"]){width:148px}
+.fr-play-table .csd-wrap:has(> select[data-field="play_type"]){width:148px}
+.fr-play-table .csd-wrap:has(> select[data-field="play_context"]){width:136px}
 .fr-play-table .csd-wrap:has(> select[data-field="play_result"]){width:198px}
 .fr-play-table tr.fr-locked .csd-trigger,.fr-play-table tr.fr-frozen .csd-trigger{opacity:.55}
-@media (max-width:640px){.fr-play-table .csd-wrap:has(> select[data-field="down"]){width:64px}.fr-play-table .csd-wrap:has(> select[data-field="distance"]){width:68px}.fr-play-table .csd-wrap:has(> select[data-field="situation"]){width:128px}.fr-play-table .csd-wrap:has(> select[data-field="play_result"]){width:176px}}
+@media (max-width:640px){.fr-play-table .csd-wrap:has(> select[data-field="down"]){width:64px}.fr-play-table .csd-wrap:has(> select[data-field="distance"]){width:68px}.fr-play-table .csd-wrap:has(> select[data-field="play_type"]){width:128px}.fr-play-table .csd-wrap:has(> select[data-field="play_context"]){width:120px}.fr-play-table .csd-wrap:has(> select[data-field="play_result"]){width:176px}}
 """
 
 _JS = """
 const FR_TRAITS = __TRAITS__;
 const FR_RUBRIC = __RUBRIC__;
-const FR_SITUATIONS = __SITUATIONS__;
+const FR_PLAY_TYPES = __PLAY_TYPES__;
+const FR_PLAY_CONTEXTS = __PLAY_CONTEXTS__;
 const FR_RESULTS = __RESULTS__;
 const FR_SOURCES = __SOURCES__;
 const FR_DISTANCES = __DISTANCES__;
@@ -566,7 +570,7 @@ function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','
 function saved(msg){ const el=$('#frSaved'); if(el) el.textContent = msg || ''; }
 // ── Undo (charting edits) ────────────────────────────────────────
 // One in-page stack for the open charting view: the last ~20 field
-// edits (trait marks, notes, Down/Distance/Situation/Result), each
+// edits (trait marks, notes, Down/Distance/Type/Context/Result), each
 // carrying the value from BEFORE the edit. Undo pops an entry,
 // restores that value in state + control, and re-saves through the
 // normal autosave path (an undo is not itself recorded). Drag
@@ -972,10 +976,13 @@ function renderGrades(){
     } else {
       gradeHtml='Not enough evidence'; meta='0 plays charted'; pct=0;
     }
-    const sits=(t.situations&&t.situations.length)
-      ? '<div class="fr-trait-sits">'+t.situations.map(s=>esc(s.situation)+' '+s.count).join(' · ')+'</div>'
+    const typeLine=(t.play_types&&t.play_types.length)
+      ? '<div class="fr-trait-sits">'+t.play_types.map(s=>esc(s.play_type)+' '+s.count).join(' · ')+'</div>'
       : '';
-    row.innerHTML='<div class="fr-trait-top"><span class="fr-trait-name">'+esc(t.trait)+'</span><span class="fr-trait-grade'+(qual?'':' none')+'">'+gradeHtml+'</span></div><div class="fr-trait-meta">'+meta+'</div>'+sits+'<div class="fr-meter"><span class="'+(qual?'qual':'')+'" style="width:'+pct+'%"></span></div>';
+    const ctxLine=(t.play_contexts&&t.play_contexts.length)
+      ? '<div class="fr-trait-sits">'+t.play_contexts.map(s=>esc(s.play_context)+' '+s.count).join(' · ')+'</div>'
+      : '';
+    row.innerHTML='<div class="fr-trait-top"><span class="fr-trait-name">'+esc(t.trait)+'</span><span class="fr-trait-grade'+(qual?'':' none')+'">'+gradeHtml+'</span></div><div class="fr-trait-meta">'+meta+'</div>'+typeLine+ctxLine+'<div class="fr-meter"><span class="'+(qual?'qual':'')+'" style="width:'+pct+'%"></span></div>';
     box.appendChild(row);
   });
   renderCompare();
@@ -1078,7 +1085,7 @@ function frGapRowHtml(from, to, nTraits){
   const label=(from===to)
     ? 'Play '+from+' not charted'
     : 'Plays '+from+'\u2013'+to+' not charted';
-  return '<tr class="fr-gap-row"><td colspan="'+(7+nTraits)
+  return '<tr class="fr-gap-row"><td colspan="'+(8+nTraits)
     +'"><span class="fr-gap-in"><span class="fr-gap-label">'+label
     +'</span><button type="button" class="fr-gap-add" data-n="'
     +from+'">Add play '+from+'</button></span></td></tr>';
@@ -1126,12 +1133,13 @@ function renderGameBody(wrap, g){
   const traits=FR_TRAITS[frCharting.charted_position]||[];
   const downOpts=[{v:'',t:''},{v:'1',t:'1st'},{v:'2',t:'2nd'},{v:'3',t:'3rd'},{v:'4',t:'4th'}];
   const distOpts=FR_DISTANCES.map(d=>({v:d,t:d}));
-  const sitOpts=[{v:'',t:''}].concat(FR_SITUATIONS.map(s=>({v:s,t:s})));
+  const typeOpts=[{v:'',t:''}].concat(FR_PLAY_TYPES.map(s=>({v:s,t:s})));
+  const ctxOpts=[{v:'',t:''}].concat(FR_PLAY_CONTEXTS.map(s=>({v:s,t:s})));
   const resOpts=[{v:'',t:''}].concat((FR_RESULTS[frCharting.charted_position]||[]).map(s=>({v:s,t:s})));
   let h='<div class="fr-game-actions">'
     +(g.last_edited?'<span class="fr-ga-meta">Last edited '+esc(String(g.last_edited).slice(0,10))+'</span>':'')
     +'<span class="fr-gb-actions"><button type="button" class="fr-btn secondary small" id="frDelGame"'+(structLock?' disabled':'')+'>Delete game</button></span></div>'
-    +'<div class="fr-play-wrap"><table class="fr-table fr-play-table"><thead><tr><th><button type="button" class="fr-undo-chip" id="frUndoBtn" onclick="frUndo()"'+(frUndoStack.length?'':' disabled')+'>Undo</button></th><th>Down</th><th>Distance</th><th>Situation</th><th>Result</th><th>'
+    +'<div class="fr-play-wrap"><table class="fr-table fr-play-table"><thead><tr><th><button type="button" class="fr-undo-chip" id="frUndoBtn" onclick="frUndo()"'+(frUndoStack.length?'':' disabled')+'>Undo</button></th><th>Down</th><th>Distance</th><th>Type</th><th>Context</th><th>Result</th><th>'
     + traits.map(t=>'<button type="button" class="fr-th-btn" data-trait="'+esc(t)+'">'+esc(t)+'<span class="fr-th-info">i</span></button>').join('</th><th>')
     +'</th><th>Notes</th><th></th></tr></thead><tbody>';
   // The grid thinks in GAME numbers (the offense's play number in
@@ -1152,7 +1160,8 @@ function renderGameBody(wrap, g){
     h+='<tr data-play-id="'+p.id+'"'+(myLock?' class="fr-locked"':(structLock?' class="fr-frozen"':''))+'><td><span class="fr-drag-cell"><button type="button" class="fr-drag" data-drag="'+p.id+'" aria-label="Drag to reorder play"></button>'+numHtml+'</span></td>'
       +'<td>'+selHtml('down', downOpts, p.down, structLock)+'</td>'
       +'<td>'+selHtml('distance', distOpts, p.distance||'', structLock)+'</td>'
-      +'<td>'+selHtml('situation', sitOpts, p.situation||'', structLock)+'</td>'
+      +'<td>'+selHtml('play_type', typeOpts, p.play_type||'', structLock)+'</td>'
+      +'<td>'+selHtml('play_context', ctxOpts, p.play_context||'', structLock)+'</td>'
       +'<td>'+selHtml('play_result', resOpts, p.play_result||'', structLock)+'</td><td>'
       + traits.map(t=>{
           const cur=p.marks ? p.marks[t] : null;
@@ -1196,7 +1205,8 @@ function renderGameBody(wrap, g){
     // when the burst commits (change).
     if(!frFieldSnap[play.id]) frFieldSnap[play.id]={
       down:(play.down==null?null:play.down), distance:play.distance||'',
-      situation:play.situation||'', play_result:play.play_result||''};
+      play_type:play.play_type||'', play_context:play.play_context||'',
+      play_result:play.play_result||''};
     tr.querySelectorAll('select').forEach(inp=>inp.addEventListener('change',()=>{
       const f=inp.dataset.field; let nv=inp.value;
       if(f==='down') nv=(nv===''?null:parseInt(nv,10));
@@ -1419,7 +1429,8 @@ async function frSavePlayObject(play){
   saved('Saving…');
   try{
     const p={marks:play.marks||{}, down:(play.down==null?null:play.down),
-      distance:play.distance||'', situation:play.situation||'',
+      distance:play.distance||'', play_type:play.play_type||'',
+      play_context:play.play_context||'',
       play_result:play.play_result||'', notes:play.notes||''};
     const d=await api('/api/film-room/plays/'+play.id,{method:'PATCH',body:JSON.stringify(p)});
     await frAfterPlaySave(play, d);
@@ -1904,10 +1915,11 @@ def build_film_room_body(is_owner: bool = False) -> str:
         '<div class="fr-marktip" id="frMarkTip" hidden></div>'
         f"<script>const _t={json.dumps(TRAITS)};"
         f"const _r={json.dumps(RUBRIC)};"
-        f"const _s={json.dumps(SITUATIONS)};"
+        f"const _st={json.dumps(PLAY_TYPES)};"
+        f"const _sc={json.dumps(PLAY_CONTEXTS)};"
         f"const _res={json.dumps(RESULTS_BY_POSITION)};"
         f"const _src={json.dumps(FILM_SOURCES)};"
         f"const _d={json.dumps(DISTANCES)};</script>"
-        f"<script>{_JS.replace('__TRAITS__', ' _t ').replace('__RUBRIC__', ' _r ').replace('__SITUATIONS__', ' _s ').replace('__RESULTS__', ' _res ').replace('__SOURCES__', ' _src ').replace('__DISTANCES__', ' _d ')}</script>"
+        f"<script>{_JS.replace('__TRAITS__', ' _t ').replace('__RUBRIC__', ' _r ').replace('__PLAY_TYPES__', ' _st ').replace('__PLAY_CONTEXTS__', ' _sc ').replace('__RESULTS__', ' _res ').replace('__SOURCES__', ' _src ').replace('__DISTANCES__', ' _d ')}</script>"
         + passwords_script
     )

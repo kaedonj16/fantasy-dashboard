@@ -86,9 +86,11 @@ def test_traits_and_vocabularies_exact():
         "Inline blocking", "Route running and separation",
         "Hands and contested catch", "Yards after catch",
         "Versatility and alignment usage"]
-    assert fr.SITUATIONS == [
+    assert fr.PLAY_TYPES == [
         "Standard", "Play-action", "RPO", "Screen", "Deep shot",
-        "Red zone", "Goal line", "Two-minute"]
+        "Broken play"]
+    assert fr.PLAY_CONTEXTS == [
+        "Open field", "Red zone", "Goal line", "Two-minute"]
     assert fr.FILM_SOURCES == [
         "Catapult Film Room", "Patreon film library", "Broadcast",
         "Every-play cutup", "Other"]
@@ -99,17 +101,26 @@ def test_traits_and_vocabularies_exact():
 
 def test_validate_play_fields():
     clean = fr.validate_play_fields("WR", {
-        "down": 2, "distance": "7", "situation": "Red zone",
+        "down": 2, "distance": "7", "play_type": "Play-action",
+        "play_context": "Red zone",
         "play_result": "Target: caught", "notes": "x"})
-    assert clean == {"down": 2, "distance": "7", "situation": "Red zone",
+    assert clean == {"down": 2, "distance": "7",
+                     "play_type": "Play-action",
+                     "play_context": "Red zone",
                      "play_result": "Target: caught", "notes": "x"}
+    # The two axes validate independently: a context value is not
+    # a type, and a type value is not a context.
     assert fr.validate_play_fields("QB", {"down": ""}) == {"down": None}
     assert fr.validate_play_fields("QB", {"distance": "Goal"}) == {
         "distance": "Goal"}
     with pytest.raises(ValueError):
         fr.validate_play_fields("WR", {"play_result": "Complete"})
     with pytest.raises(ValueError):
-        fr.validate_play_fields("QB", {"situation": "Shotgun"})
+        fr.validate_play_fields("QB", {"play_type": "Shotgun"})
+    with pytest.raises(ValueError):
+        fr.validate_play_fields("QB", {"play_type": "Red zone"})
+    with pytest.raises(ValueError):
+        fr.validate_play_fields("QB", {"play_context": "Play-action"})
     with pytest.raises(ValueError):
         fr.validate_play_fields("QB", {"down": 5})
     with pytest.raises(ValueError):
@@ -480,8 +491,9 @@ class _Cursor:
             st["plays"][pid] = {
                 "id": pid, "game_id": params[0], "play_number": params[1],
                 "game_number": params[2],
-                "down": None, "distance": "", "situation": "Standard",
-                "play_result": "", "added_by": params[3]}
+                "down": None, "distance": "",
+                "play_type": params[3], "play_context": params[4],
+                "play_result": "", "added_by": params[5]}
             self._rows = [{"id": pid}]
             self.rowcount = 1
         elif s.startswith("UPDATE film_plays"):
@@ -783,7 +795,8 @@ def _chart(client, plays_per_game, mark=1):
                     f"/api/film-room/games/{game['id']}/plays",
                     json={}).get_json()["play"]
             resp = client.patch(f"/api/film-room/plays/{play['id']}", json={
-                "down": 2, "distance": "7", "situation": "Play-action",
+                "down": 2, "distance": "7", "play_type": "Play-action",
+                "play_context": "Open field",
                 "play_result": "Complete", "marks": {trait: mark},
                 "notes": "quick read"})
             assert resp.status_code == 200
@@ -804,7 +817,8 @@ def test_marks_persist_pool_and_reload(app, store):
     trait = fr.TRAITS["QB"][0]
     assert saved_play["marks"] == {trait: 1}
     assert saved_play["down"] == 2 and saved_play["distance"] == "7"
-    assert saved_play["situation"] == "Play-action"
+    assert saved_play["play_type"] == "Play-action"
+    assert saved_play["play_context"] == "Open field"
     assert saved_play["play_result"] == "Complete"
     grades = {t["trait"]: t for t in detail["grades"]["traits"]}
     # Neither game alone reaches 25; pooled they qualify at mean +1.
@@ -1092,7 +1106,8 @@ def test_migration_carry_shape_serves_both_scouts(app, store):
     play_id = store["next_id"]()
     store["plays"][play_id] = {
         "id": play_id, "game_id": gid, "play_number": 1, "down": 2,
-        "distance": "7", "situation": "Standard",
+        "distance": "7", "play_type": "Standard",
+        "play_context": "Open field",
         "play_result": "Complete", "added_by": "kaedon"}
     trait = fr.TRAITS["QB"][0]
     store["play_marks"][(play_id, "kaedon")] = {
@@ -1276,7 +1291,9 @@ def test_new_game_starts_with_one_blank_play(app, store):
     assert len(game["plays"]) == 1
     starter = game["plays"][0]
     assert starter["play_number"] == 1 and starter["marks"] == {}
-    assert starter["situation"] == "Standard"
+    # A new game has no preceding play: no carry-forward, both axes
+    # start blank.
+    assert starter["play_type"] == "" and starter["play_context"] == ""
     detail = client.get(
         f"/api/film-room/chartings/{cid}").get_json()["charting"]
     assert detail["plays_charted"] == 1
@@ -2168,8 +2185,8 @@ def test_charting_page_carries_undo_and_drag(app):
 # The charting page does not load app.js, so the site's custom
 # select component is ported into the page: the native select stays
 # as the hidden value store inside .csd-wrap, and the trigger + the
-# fixed-position list carry the interaction for the six dropdown
-# fields (Down, Distance, Situation, Result on every play row;
+# fixed-position list carry the interaction for the seven dropdown
+# fields (Down, Distance, Type, Context, Result on every play row;
 # Opponent and Film source on the game header).
 
 def test_charting_controls_render_custom_dropdowns(app):
@@ -2184,9 +2201,10 @@ def test_charting_controls_render_custom_dropdowns(app):
     # grid's scroll window can never clip it.
     assert ".csd-wrap > select{display:none!important" in body
     assert ".csd-list{position:fixed" in body
-    # The six fields: the four play-row selects (built per row) and
-    # the two game-header selects.
-    for field in ("down", "distance", "situation", "play_result"):
+    # The seven fields: the five play-row selects (built per row)
+    # and the two game-header selects.
+    for field in ("down", "distance", "play_type", "play_context",
+                  "play_result"):
         assert f"selHtml('{field}'" in body
     assert 'id="frOpp"' in body and 'id="frSource"' in body
     # Rows are enhanced in place after every grid render.
@@ -2300,6 +2318,36 @@ def test_migration_082_backfill_shape():
     assert "ON film_plays (game_id, game_number)" in sql
 
 
+def test_migration_084_situation_split_backfill():
+    # The migration adds the two axis columns and maps every stored
+    # situation value onto exactly one (Type, Context) pair: type
+    # values keep their Type with Context Open field; zone/clock
+    # values become Type Standard with the value as Context. The
+    # old column stays (never dropped, never written again).
+    import pathlib
+    sql = (pathlib.Path(__file__).resolve().parent.parent
+           / "migrations" / "084_film_situation_split.sql").read_text()
+    assert "ADD COLUMN IF NOT EXISTS play_type TEXT NOT NULL DEFAULT ''" in sql
+    assert "ADD COLUMN IF NOT EXISTS play_context TEXT NOT NULL DEFAULT ''" in sql
+    type_map = {"Standard": "Standard", "Play-action": "Play-action",
+                "RPO": "RPO", "Screen": "Screen",
+                "Deep shot": "Deep shot", "Red zone": "Standard",
+                "Goal line": "Standard", "Two-minute": "Standard"}
+    ctx_map = {"Standard": "Open field", "Play-action": "Open field",
+               "RPO": "Open field", "Screen": "Open field",
+               "Deep shot": "Open field", "Red zone": "Red zone",
+               "Goal line": "Goal line", "Two-minute": "Two-minute"}
+    for old, new in type_map.items():
+        assert f"WHEN '{old}' THEN '{new}'" in sql
+    for old, new in ctx_map.items():
+        assert f"WHEN '{old}' THEN '{new}'" in sql
+    # Blank stays blank in both, and a re-run never clobbers rows
+    # the split (or a scout since) already filled.
+    assert "WHERE situation IS NOT NULL AND situation <> ''" in sql
+    assert "AND play_type = '' AND play_context = ''" in sql
+    assert "DROP COLUMN" not in sql
+
+
 def test_create_play_suggestion_gap_fill_and_order(app, store):
     client = _login(app, "admin-pw")
     cid, gid, ids = _chart_gapped(client)
@@ -2338,6 +2386,78 @@ def test_create_play_duplicate_and_invalid_numbers_rejected(app, store):
         assert resp.status_code == 400, bad
     # Nothing was added by the rejected posts.
     assert len(_numbers(client, cid)) == 3
+
+
+def test_create_play_carry_forward(app, store):
+    client = _login(app, "admin-pw")
+    cid, gid, ids = _chart_gapped(client)
+    # Plays charted at 1, 2, 5. Set distinct axes on 2 and 5.
+    assert client.patch(f"/api/film-room/plays/{ids[1]}", json={
+        "play_type": "Play-action", "play_context": "Red zone"}
+    ).status_code == 200
+    assert client.patch(f"/api/film-room/plays/{ids[2]}", json={
+        "play_type": "Screen", "play_context": "Two-minute"}
+    ).status_code == 200
+    # Append (no number): carries from the highest charted play (5).
+    p6 = client.post(f"/api/film-room/games/{gid}/plays",
+                     json={}).get_json()["play"]
+    assert p6["game_number"] == 6
+    assert p6["play_type"] == "Screen"
+    assert p6["play_context"] == "Two-minute"
+    # Gap fill at 3: carries from the play BEFORE the gap (2), not
+    # from the play after it (5).
+    p3 = client.post(f"/api/film-room/games/{gid}/plays",
+                     json={"game_number": 3}).get_json()["play"]
+    assert p3["play_type"] == "Play-action"
+    assert p3["play_context"] == "Red zone"
+    # The carried values are stored, not just returned.
+    assert store["plays"][p3["id"]]["play_type"] == "Play-action"
+    assert store["plays"][p3["id"]]["play_context"] == "Red zone"
+    # And they are only starting values: the scout can change them,
+    # and the change does not reach back to the source play.
+    resp = client.patch(f"/api/film-room/plays/{p3['id']}", json={
+        "play_type": "Broken play", "play_context": "Goal line"})
+    assert resp.status_code == 200
+    play = resp.get_json()["play"]
+    assert play["play_type"] == "Broken play"
+    assert play["play_context"] == "Goal line"
+    assert store["plays"][ids[1]]["play_type"] == "Play-action"
+    # The charting payload serves the new fields on every play.
+    detail = client.get(
+        f"/api/film-room/chartings/{cid}").get_json()["charting"]
+    served = {p["id"]: p for p in detail["games"][0]["plays"]}
+    assert served[p3["id"]]["play_type"] == "Broken play"
+    assert served[p3["id"]]["play_context"] == "Goal line"
+    assert "situation" not in served[p3["id"]]
+
+
+def test_create_play_no_preceding_play_starts_blank(app, store):
+    client = _login(app, "admin-pw")
+    cid, gid, ids = _chart_gapped(client)
+    # A fresh game on the same charting: its starter has no
+    # preceding play in ITS game, so nothing carries across games.
+    game2 = client.post(f"/api/film-room/chartings/{cid}/games", json={
+        "opponent": "Other U", "game_date": "2026-09-12",
+        "film_source": "Broadcast"}).get_json()["game"]
+    starter2 = game2["plays"][0]
+    assert starter2["play_type"] == "" and starter2["play_context"] == ""
+
+
+def test_play_axes_validation_over_the_api(app, store):
+    client = _login(app, "admin-pw")
+    cid, gid, ids = _chart_gapped(client)
+    # Each axis rejects the other axis's values and off-vocabulary
+    # values, with the same 400 the old situation validation gave.
+    for bad in ({"play_type": "Red zone"}, {"play_type": "Shotgun"},
+                {"play_context": "Play-action"},
+                {"play_context": "Midfield"}):
+        resp = client.patch(f"/api/film-room/plays/{ids[0]}", json=bad)
+        assert resp.status_code == 400, bad
+    # The new Broken play type is accepted.
+    resp = client.patch(f"/api/film-room/plays/{ids[0]}", json={
+        "play_type": "Broken play", "play_context": "Open field"})
+    assert resp.status_code == 200
+    assert resp.get_json()["play"]["play_type"] == "Broken play"
 
 
 def test_renumber_moves_the_play_and_resequences(app, store):
@@ -2451,53 +2571,68 @@ def test_charting_page_carries_the_anchor_ui(app):
     assert 'id="frAddNum"' in body
 
 
-# ── Situational rep counts (grade context in the grades panel) ──────
+# ── Type/Context rep counts (grade context in the grades panel) ─────
 
-def test_compute_grades_situation_breakdown():
+def test_compute_grades_axes_breakdown():
     pos = "WR"
     t0, t1 = fr.TRAITS["WR"][0], fr.TRAITS["WR"][1]
     marks = [
         {t0: 1}, {t0: 1}, {t0: 0},        # Standard x3
         {t0: 2}, {t0: -1},                # Play-action x2
-        {t0: 1},                          # Red zone x1
-        {t0: 1},                          # blank situation: pool only
+        {t0: 1},                          # Broken play x1
+        {t0: 1},                          # blank both axes: pool only
         {t1: 1},                          # other trait only
         {t0: 5},                          # out of range: excluded
-        {t0: 1},                          # Goal line x1
+        {t0: 1},                          # no axes recorded: pool only
+        {t0: 1},                          # off-vocabulary: pool only
     ]
-    sits = ["Standard", "Standard", "Standard", "Play-action",
-            "Play-action", "Red zone", "", "Screen", "Standard",
-            "Goal line"]
-    out = fr.compute_grades(pos, marks, sits)
+    axes = [("Standard", "Open field"), ("Standard", "Open field"),
+            ("Standard", "Red zone"), ("Play-action", "Open field"),
+            ("Play-action", "Goal line"), ("Broken play", "Two-minute"),
+            ("", ""), ("Screen", "Open field"),
+            ("Standard", "Open field"), None, ("Shotgun", "Mars")]
+    out = fr.compute_grades(pos, marks, axes)
     rows = {t["trait"]: t for t in out["traits"]}
-    # Exact per-situation counts, canonical SITUATIONS order,
-    # zero-count situations omitted; the blank-situation play and
-    # the out-of-range mark count toward nothing here, and the
-    # other trait's play never enters this trait's breakdown.
-    assert rows[t0]["situations"] == [
-        {"situation": "Standard", "count": 3},
-        {"situation": "Play-action", "count": 2},
-        {"situation": "Red zone", "count": 1},
-        {"situation": "Goal line", "count": 1},
+    # Exact per-axis counts, canonical PLAY_TYPES / PLAY_CONTEXTS
+    # order, zero-count values omitted; the blank, unrecorded, and
+    # off-vocabulary plays and the out-of-range mark count toward
+    # nothing here, and the other trait's play never enters this
+    # trait's breakdown. The two axes count independently: a
+    # Play-action play in the Goal line buckets on both.
+    assert rows[t0]["play_types"] == [
+        {"play_type": "Standard", "count": 3},
+        {"play_type": "Play-action", "count": 2},
+        {"play_type": "Broken play", "count": 1},
     ]
-    assert rows[t0]["plays_charted"] == 8  # 7 bucketed + 1 blank
-    # A trait marked in one situation shows a single-entry line.
-    assert rows[t1]["situations"] == [{"situation": "Screen", "count": 1}]
+    assert rows[t0]["play_contexts"] == [
+        {"play_context": "Open field", "count": 3},
+        {"play_context": "Red zone", "count": 1},
+        {"play_context": "Goal line", "count": 1},
+        {"play_context": "Two-minute", "count": 1},
+    ]
+    assert rows[t0]["plays_charted"] == 9  # 6 bucketed + 3 unbucketed
+    # A trait marked on one play shows single-entry lines.
+    assert rows[t1]["play_types"] == [{"play_type": "Screen", "count": 1}]
+    assert rows[t1]["play_contexts"] == [
+        {"play_context": "Open field", "count": 1}]
     assert rows[t1]["plays_charted"] == 1
-    # A trait with no marks carries an empty breakdown.
-    assert rows[fr.TRAITS["WR"][2]]["situations"] == []
-    # Grades are byte-identical to the no-situations call: the
-    # breakdown is an added key on each trait row, nothing else.
+    # A trait with no marks carries empty breakdowns.
+    assert rows[fr.TRAITS["WR"][2]]["play_types"] == []
+    assert rows[fr.TRAITS["WR"][2]]["play_contexts"] == []
+    # Grades are byte-identical to the no-axes call: the breakdowns
+    # are added keys on each trait row, nothing else.
     base = fr.compute_grades(pos, marks)
-    assert all("situations" not in t for t in base["traits"])
-    stripped = [{k: v for k, v in t.items() if k != "situations"}
+    assert all("play_types" not in t and "play_contexts" not in t
+               for t in base["traits"])
+    stripped = [{k: v for k, v in t.items()
+                  if k not in ("play_types", "play_contexts")}
                 for t in out["traits"]]
     assert stripped == base["traits"]
     assert {k: v for k, v in out.items() if k != "traits"} == \
         {k: v for k, v in base.items() if k != "traits"}
 
 
-def test_situation_breakdown_is_per_scout(app, store):
+def test_axes_breakdown_is_per_scout(app, store):
     owner = _login(app, "admin-pw")
     trait, other = fr.TRAITS["QB"][0], fr.TRAITS["QB"][1]
     cid = owner.post("/api/film-room/chartings",
@@ -2507,10 +2642,12 @@ def test_situation_breakdown_is_per_scout(app, store):
         "film_source": "Broadcast"}).get_json()["game"]
     gid = game["id"]
     starter = (game.get("plays") or [None])[0]
-    plan = [("Standard", {trait: 1}), ("Standard", {trait: 1}),
-            ("Red zone", {trait: 0}), ("Screen", {other: 2})]
+    plan = [(("Standard", "Open field"), {trait: 1}),
+            (("Standard", "Open field"), {trait: 1}),
+            (("Standard", "Red zone"), {trait: 0}),
+            (("Screen", "Open field"), {other: 2})]
     play_ids = []
-    for i, (sit, mk) in enumerate(plan):
+    for i, ((ptype, pctx), mk) in enumerate(plan):
         if i == 0 and starter:
             play = starter
         else:
@@ -2518,7 +2655,8 @@ def test_situation_breakdown_is_per_scout(app, store):
                               json={}).get_json()["play"]
         play_ids.append(play["id"])
         resp = owner.patch(f"/api/film-room/plays/{play['id']}",
-                           json={"situation": sit, "marks": mk})
+                           json={"play_type": ptype,
+                                 "play_context": pctx, "marks": mk})
         assert resp.status_code == 200
     # The second scout marks two of the same plays: the breakdowns
     # must stay separate, each scout seeing only his own pool.
@@ -2531,30 +2669,39 @@ def test_situation_breakdown_is_per_scout(app, store):
     mine = owner.get(f"/api/film-room/chartings/{cid}").get_json()["charting"]
     rows = {t["trait"]: t for t in mine["grades"]["traits"]}
     assert rows[trait]["plays_charted"] == 3
-    assert rows[trait]["situations"] == [
-        {"situation": "Standard", "count": 2},
-        {"situation": "Red zone", "count": 1},
+    assert rows[trait]["play_types"] == [
+        {"play_type": "Standard", "count": 3}]
+    assert rows[trait]["play_contexts"] == [
+        {"play_context": "Open field", "count": 2},
+        {"play_context": "Red zone", "count": 1},
     ]
-    assert rows[other]["situations"] == [{"situation": "Screen", "count": 1}]
+    assert rows[other]["play_types"] == [
+        {"play_type": "Screen", "count": 1}]
+    assert rows[other]["play_contexts"] == [
+        {"play_context": "Open field", "count": 1}]
 
     theirs = scout.get("/api/film-room/charting?player_ref=p1").get_json()["charting"]
     rows2 = {t["trait"]: t for t in theirs["grades"]["traits"]}
     assert rows2[trait]["plays_charted"] == 2
-    assert rows2[trait]["situations"] == [
-        {"situation": "Standard", "count": 1},
-        {"situation": "Screen", "count": 1},
+    assert rows2[trait]["play_types"] == [
+        {"play_type": "Standard", "count": 1},
+        {"play_type": "Screen", "count": 1},
     ]
+    assert rows2[trait]["play_contexts"] == [
+        {"play_context": "Open field", "count": 2}]
     assert rows2[other]["plays_charted"] == 0
-    assert rows2[other]["situations"] == []
+    assert rows2[other]["play_types"] == []
+    assert rows2[other]["play_contexts"] == []
 
 
-def test_grades_panel_renders_the_situation_line(app):
+def test_grades_panel_renders_the_axes_lines(app):
     client = _login(app, "admin-pw")
     body = client.get("/admin/scouting").get_data(as_text=True)
-    # The muted breakdown line under each trait's grade/count,
-    # built from the payload's per-trait situations in order,
+    # The muted breakdown lines under each trait's grade/count, one
+    # per axis, built from the payload's per-trait counts in order,
     # entries joined exactly as "Standard 18 · Play-action 4".
     assert ".fr-trait-sits{font-size:12px" in body
     assert "'<div class=\"fr-trait-sits\">'" in body
-    assert "t.situations.map(s=>esc(s.situation)+' '+s.count)" in body
+    assert "t.play_types.map(s=>esc(s.play_type)+' '+s.count)" in body
+    assert "t.play_contexts.map(s=>esc(s.play_context)+' '+s.count)" in body
     assert ".join(' · ')" in body

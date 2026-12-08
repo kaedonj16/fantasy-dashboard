@@ -245,8 +245,9 @@ class _Cursor:
             st["plays"][pid] = {
                 "id": pid, "game_id": params[0], "play_number": params[1],
                 "game_number": params[2],
-                "down": None, "distance": "", "situation": "Standard",
-                "play_result": "", "added_by": params[3]}
+                "down": None, "distance": "",
+                "play_type": params[3], "play_context": params[4],
+                "play_result": "", "added_by": params[5]}
             self._rows = [{"id": pid}]
             self.rowcount = 1
         elif s.startswith("INSERT INTO film_game_completions"):
