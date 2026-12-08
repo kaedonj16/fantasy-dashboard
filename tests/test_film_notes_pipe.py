@@ -155,7 +155,8 @@ def _chart(st, ref, position, grader, trait_marks, games=1):
             play_id = st["next_id"]()
             st["plays"][play_id] = {
                 "id": play_id, "game_id": gid, "play_number": j + 1,
-                "down": 1, "distance": "10", "situation": "Standard",
+                "down": 1, "distance": "10", "play_type": "Standard",
+                "play_context": "Open field",
                 "play_result": "", "added_by": grader}
             marks = {t: v[idx] for t, v in trait_marks.items()
                      if idx < len(v)}

@@ -3,9 +3,10 @@
 Data-entry support for routes/film_room_bp.py (Prospect Scouting in the
 admin portal). The structure belongs to the player, the rating belongs
 to the scout (migration 080): games and play rows (opponent, date,
-down, distance, situation, result) are SHARED per (player, charted
-position) across all scouts, while trait marks and notes are stored
-per (play, grader) in film_play_marks and never cross over — no scout
+down, distance, play type, context, result) are SHARED per
+(player, charted position) across all scouts, while trait marks
+and notes are stored per (play, grader) in film_play_marks and
+never cross over — no scout
 ever sees another's marks, notes, or grades, only a bare status word
 per scout. Grades are computed here, on read, from the shared plays
 plus the requesting grader's own marks — never stored, never merged
@@ -71,9 +72,17 @@ MIN_PLAYS_FOR_GRADE = 25
 
 # ── Selectable field vocabularies (the UI offers exactly these) ─────────────
 
-SITUATIONS: list[str] = [
+# The old single Situation select mixed three axes into one pick
+# (play type, field zone, clock); migration 084 split it in two.
+# Every play carries one of each, either possibly blank. Fixed
+# boundary: Goal line is inside the 5, Red zone is the 6 to the 20.
+PLAY_TYPES: list[str] = [
     "Standard", "Play-action", "RPO", "Screen", "Deep shot",
-    "Red zone", "Goal line", "Two-minute",
+    "Broken play",
+]
+
+PLAY_CONTEXTS: list[str] = [
+    "Open field", "Red zone", "Goal line", "Two-minute",
 ]
 
 RESULTS_BY_POSITION: dict[str, list[str]] = {
@@ -161,31 +170,36 @@ def trait_grade(marks: list[int]) -> dict[str, Any]:
 
 def compute_grades(charted_position: str,
                    play_marks: list[dict[str, Any]],
-                   play_situations: list[Any] | None = None
+                   play_axes: list[Any] | None = None
                    ) -> dict[str, Any]:
     """Grades for one charting from every play's marks dict.
 
-    When play_situations is given (a list parallel to play_marks
-    holding each play's stored situation), every trait row also
-    carries "situations": the count of that trait's charted plays
-    per situation, in SITUATIONS order, situations with no charted
-    plays omitted. It is display context for the grade, counted
-    from the identical pool under the identical mark rules; a play
-    whose stored situation is blank or off-vocabulary counts
-    toward the trait's plays but toward no situation. Callers
-    that do not pass it get rows exactly as before.
+    When play_axes is given (a list parallel to play_marks holding
+    each play's (play_type, play_context) pair), every trait row
+    also carries "play_types" and "play_contexts": the count of
+    that trait's charted plays per value on each axis, in
+    PLAY_TYPES / PLAY_CONTEXTS order, values with no charted plays
+    omitted. It is display context for the grade, counted from the
+    identical pool under the identical mark rules; a play whose
+    stored value on an axis is blank or off-vocabulary counts
+    toward the trait's plays but toward no value on that axis.
+    Callers that do not pass it get rows exactly as before.
     """
     traits = TRAITS.get((charted_position or "").upper(), [])
     by_trait: dict[str, list[int]] = {t: [] for t in traits}
-    by_trait_sit: dict[str, dict[str, int]] = {t: {} for t in traits}
+    by_trait_type: dict[str, dict[str, int]] = {t: {} for t in traits}
+    by_trait_ctx: dict[str, dict[str, int]] = {t: {} for t in traits}
     for idx, marks in enumerate(play_marks):
         if not isinstance(marks, dict):
             continue
-        sit = None
-        if play_situations is not None and idx < len(play_situations):
-            s = play_situations[idx]
-            if s in SITUATIONS:
-                sit = s
+        ptype = pctx = None
+        if play_axes is not None and idx < len(play_axes):
+            pair = play_axes[idx]
+            if isinstance(pair, (list, tuple)) and len(pair) == 2:
+                if pair[0] in PLAY_TYPES:
+                    ptype = pair[0]
+                if pair[1] in PLAY_CONTEXTS:
+                    pctx = pair[1]
         for trait in traits:
             v = marks.get(trait)
             if v is None or v == "":
@@ -196,9 +210,12 @@ def compute_grades(charted_position: str,
                 continue
             if -2 <= iv <= 2:
                 by_trait[trait].append(iv)
-                if sit is not None:
-                    by_trait_sit[trait][sit] = \
-                        by_trait_sit[trait].get(sit, 0) + 1
+                if ptype is not None:
+                    by_trait_type[trait][ptype] = \
+                        by_trait_type[trait].get(ptype, 0) + 1
+                if pctx is not None:
+                    by_trait_ctx[trait][pctx] = \
+                        by_trait_ctx[trait].get(pctx, 0) + 1
     trait_rows = []
     qualifying_grades: list[float] = []
     closest_trait: str | None = None
@@ -206,10 +223,13 @@ def compute_grades(charted_position: str,
     for trait in traits:
         row = trait_grade(by_trait[trait])
         row = {"trait": trait, **row}
-        if play_situations is not None:
-            row["situations"] = [
-                {"situation": s, "count": by_trait_sit[trait][s]}
-                for s in SITUATIONS if by_trait_sit[trait].get(s)]
+        if play_axes is not None:
+            row["play_types"] = [
+                {"play_type": t, "count": by_trait_type[trait][t]}
+                for t in PLAY_TYPES if by_trait_type[trait].get(t)]
+            row["play_contexts"] = [
+                {"play_context": c, "count": by_trait_ctx[trait][c]}
+                for c in PLAY_CONTEXTS if by_trait_ctx[trait].get(c)]
         trait_rows.append(row)
         if row["qualifying"] and row["grade"] is not None:
             qualifying_grades.append(row["grade"])
@@ -273,11 +293,16 @@ def validate_play_fields(charted_position: str,
         if v not in DISTANCES:
             raise ValueError("distance out of range")
         out["distance"] = v
-    if "situation" in fields:
-        v = str(fields["situation"] or "")
-        if v and v not in SITUATIONS:
-            raise ValueError("unknown situation")
-        out["situation"] = v
+    if "play_type" in fields:
+        v = str(fields["play_type"] or "")
+        if v and v not in PLAY_TYPES:
+            raise ValueError("unknown play type")
+        out["play_type"] = v
+    if "play_context" in fields:
+        v = str(fields["play_context"] or "")
+        if v and v not in PLAY_CONTEXTS:
+            raise ValueError("unknown play context")
+        out["play_context"] = v
     if "play_result" in fields:
         v = str(fields["play_result"] or "")
         allowed = RESULTS_BY_POSITION.get(pos, [])
@@ -796,7 +821,7 @@ def _shared_plays(cur, game_ids: list[int]) -> list[dict[str, Any]]:
         return []
     cur.execute(
         "SELECT id, game_id, play_number, game_number, down, distance, "
-        "situation, play_result, added_by FROM film_plays "
+        "play_type, play_context, play_result, added_by FROM film_plays "
         "WHERE game_id = ANY(%s) ORDER BY play_number ASC, id ASC",
         (list(game_ids),))
     return [_row(p) for p in cur.fetchall()]
@@ -879,16 +904,19 @@ def _marks_list(marks: list[dict[str, Any]], grader: str) -> list[dict]:
     return [m["marks"] for m in marks if m.get("grader") == grader]
 
 
-def _marks_and_situations(marks: list[dict[str, Any]], grader: str,
-                          plays: list[dict[str, Any]]):
-    """_marks_list with each play's stored situation alongside, in
-    the same order, for compute_grades' situation breakdown. The
-    pool is identical: the grader's own rows only, so one scout's
-    breakdown can never carry the other scout's marks."""
-    sit_by_play = {int(p["id"]): p.get("situation") for p in plays}
+def _marks_and_axes(marks: list[dict[str, Any]], grader: str,
+                    plays: list[dict[str, Any]]):
+    """_marks_list with each play's (play_type, play_context) pair
+    alongside, in the same order, for compute_grades' per-axis
+    breakdown. The pool is identical: the grader's own rows only,
+    so one scout's breakdown can never carry the other scout's
+    marks."""
+    axes_by_play = {int(p["id"]): (p.get("play_type"),
+                                    p.get("play_context"))
+                    for p in plays}
     rows = [m for m in marks if m.get("grader") == grader]
     return ([m["marks"] for m in rows],
-            [sit_by_play.get(m.get("play_id")) for m in rows])
+            [axes_by_play.get(m.get("play_id")) for m in rows])
 
 
 def _status_for(cur, film_player_id: int, position: str,
@@ -1031,7 +1059,8 @@ def _assemble_charting(cur, film_player_id: int, position: str,
                 "id": pd["id"], "play_number": pd["play_number"],
                 "game_number": pd.get("game_number"),
                 "down": pd["down"], "distance": pd["distance"],
-                "situation": pd["situation"],
+                "play_type": pd.get("play_type") or "",
+                "play_context": pd.get("play_context") or "",
                 "play_result": pd["play_result"],
                 "added_by": pd.get("added_by"),
                 "marks": mine["marks"] if mine else {},
@@ -1051,7 +1080,7 @@ def _assemble_charting(cur, film_player_id: int, position: str,
             "plays": plist,
         })
     grades = compute_grades(
-        position, *_marks_and_situations(marks, grader, plays))
+        position, *_marks_and_axes(marks, grader, plays))
     my_view = _scout_view(games, plays, marks, completions, grader)
     others_out, compares = _others_payload(
         games, plays, marks, completions, grader, others,
@@ -1248,7 +1277,7 @@ def pooled_grades_by_scout(player_ref: str
         for grader in sorted({m.get("grader") for m in marks
                               if m.get("grader")}):
             out[(position, grader)] = compute_grades(
-                position, *_marks_and_situations(marks, grader, _plays))
+                position, *_marks_and_axes(marks, grader, _plays))
     return out
 
 
@@ -1645,8 +1674,8 @@ def list_pilot(grader: str,
 # Either scout may add games/plays at any time (the pilot gate still
 # binds game creation). Two locks guard the rest:
 #   * Structure freeze: while ANY scout's completion stands on a
-#     game, its structure (game fields, play down/distance/situation/
-#     result, deletes) is frozen for both; the completing scout's
+#     game, its structure (game fields, play down/distance/type/
+#     context/result, deletes) is frozen for both; the completing scout's
 #     reopen unfreezes it (when no other completion stands).
 #   * Marks lock: a scout's own completion locks only THEIR marks
 #     and notes on that game; the other scout rates on regardless.
@@ -1668,7 +1697,7 @@ def _play_state(cur, play_id: int) -> dict[str, Any] | None:
     cur.execute(
         "SELECT pl.id, pl.game_id, pl.play_number, pl.game_number, "
         "pl.down, pl.distance, "
-        "pl.situation, pl.play_result, pl.added_by, "
+        "pl.play_type, pl.play_context, pl.play_result, pl.added_by, "
         "g.film_player_id, g.charted_position FROM film_plays pl "
         "JOIN film_games g ON g.id = pl.game_id WHERE pl.id = %s",
         (play_id,))
@@ -1816,19 +1845,22 @@ def create_game(charting_id: int, grader: str, opponent: str,
             # A new game starts with one blank play row already in
             # the grid (the same row the Add play control creates), so
             # charting begins immediately — no empty grid, no extra
-            # tap to start.
+            # tap to start. A new game has no preceding play, so the
+            # starter's Type and Context start blank (no
+            # carry-forward source).
             cur.execute(
                 "INSERT INTO film_plays (game_id, play_number, "
-                "game_number, situation, added_by) "
-                "VALUES (%s, %s, %s, 'Standard', %s) RETURNING id",
-                (gid, 1, 1, grader))
+                "game_number, play_type, play_context, added_by) "
+                "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
+                (gid, 1, 1, "", "", grader))
             pid = _row(cur.fetchone()).get("id")
             cur.execute(
                 "UPDATE film_chartings SET updated_at = now() WHERE id = %s",
                 (charting_id,))
     starter = {"id": pid, "game_id": gid, "play_number": 1,
                "game_number": 1, "down": None,
-               "distance": "", "situation": "Standard", "play_result": "",
+               "distance": "", "play_type": "", "play_context": "",
+               "play_result": "",
                "added_by": grader, "marks": {}, "notes": ""}
     return {"id": gid, "charting_id": charting_id,
             "opponent": (opponent or "").strip(), "game_date": game_date,
@@ -1920,7 +1952,14 @@ def create_play(game_id: int, grader: str,
     through). A scout filling a gap passes the real number; a number
     already charted in the game is rejected. The new play's
     play_number is resequenced so serving order stays game-number
-    order."""
+    order.
+
+    The new play starts with the Type and Context of the nearest
+    preceding charted play in the game (carry-forward: drives share
+    context for stretches, so most adds need no touch on either
+    select). With no preceding play both start blank. They are only
+    starting values — the scout can change them, and autosave works
+    as usual."""
     with get_conn() as conn:
         with conn.cursor() as cur:
             if not _game_state(cur, game_id):
@@ -1934,11 +1973,19 @@ def create_play(game_id: int, grader: str,
                 if n in taken:
                     raise ValueError(
                         f"Play {n} is already charted in this game")
+            carry_type = carry_context = ""
+            preceding = [p for p in rows if _eff_number(p) < n]
+            if preceding:
+                prev = max(preceding, key=_eff_number)
+                prev_state = _play_state(cur, int(prev["id"])) or {}
+                carry_type = prev_state.get("play_type") or ""
+                carry_context = prev_state.get("play_context") or ""
             cur.execute(
                 "INSERT INTO film_plays (game_id, play_number, "
-                "game_number, situation, added_by) "
-                "VALUES (%s, %s, %s, 'Standard', %s) RETURNING id",
-                (game_id, len(rows) + 1, n, grader))
+                "game_number, play_type, play_context, added_by) "
+                "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
+                (game_id, len(rows) + 1, n, carry_type, carry_context,
+                 grader))
             pid = _row(cur.fetchone()).get("id")
             ordered = _resequence_play_numbers(cur, game_id)
             play_number = next(p["play_number"] for p in ordered
@@ -1948,7 +1995,8 @@ def create_play(game_id: int, grader: str,
                 (game_id,))
     return {"id": pid, "game_id": game_id, "play_number": play_number,
             "game_number": n,
-            "down": None, "distance": "", "situation": "Standard",
+            "down": None, "distance": "", "play_type": carry_type,
+            "play_context": carry_context,
             "play_result": "", "added_by": grader, "marks": {}, "notes": ""}
 
 
@@ -2004,7 +2052,8 @@ def reorder_plays(game_id: int, grader: str,
     return {"game_id": game_id, "plays": out}
 
 
-_STRUCTURAL_COLS = ("down", "distance", "situation", "play_result")
+_STRUCTURAL_COLS = ("down", "distance", "play_type", "play_context",
+                    "play_result")
 
 
 def update_play(play_id: int, grader: str,
