@@ -818,29 +818,32 @@ def test_assign_ros_ranks_per_window():
 # ── Factor model (full-window positional order) ─────────────────────────────
 
 def test_model_weights_are_the_locked_set():
-    # Tournament winner (2026-11-22, NEW_RANKING_METHOD_2026-11-22.md):
+    # Per-game ruling (Kaedon, 2026-12-08): PPG alone at every
+    # position, and games left is not a scored factor at all — the
+    # ranking states a per-game order (see
+    # test_model_per_game_order_ignores_the_bye). The tournament
+    # winner (2026-11-22, NEW_RANKING_METHOD_2026-11-22.md) was
     # score = z(PPG) + w * z(expected games), w = 0.20 QB/RB, 0 WR,
-    # 0.05 TE relative to PPG 1.0, normalized below to sum 1.0. Every
-    # other factor — sched, consistency, offense, and the earlier
-    # stripped form/ceiling/role — is out of the score at every
-    # position; they stay computed as display/context signals.
-    # Pooled +0.711 across 2022-2025 vs the stripped base +0.703.
+    # 0.05 TE relative to PPG 1.0; the z-scored games factor is out
+    # because its near-constant pool values made a one-game-short
+    # player a ~3 SD outlier (Javonte Williams, RB9 by rate, scored
+    # RB20 over a bye). Every other factor — sched, consistency,
+    # offense, and the earlier stripped form/ceiling/role — is out
+    # of the score at every position; they stay computed as
+    # display/context signals.
     assert ROS_MODEL_WEIGHTS == {
-        "QB": {"ppg": 0.833, "games": 0.167},
-        "RB": {"ppg": 0.833, "games": 0.167},
-        "WR": {"ppg": 1.000},
-        "TE": {"ppg": 0.952, "games": 0.048},
+        "QB": {"ppg": 1.0},
+        "RB": {"ppg": 1.0},
+        "WR": {"ppg": 1.0},
+        "TE": {"ppg": 1.0},
     }
     for pos, weights in ROS_MODEL_WEIGHTS.items():
         assert sum(weights.values()) == pytest.approx(1.0), pos
-        # The zero-weight factors carry no score weight anywhere.
+        # The zero-weight factors carry no score weight anywhere,
+        # and games is no longer a scored factor of its own.
         for dropped in ("form", "ceiling", "role",
-                        "sched", "consistency", "offense"):
+                        "sched", "consistency", "offense", "games"):
             assert dropped not in weights, (pos, dropped)
-    # WR is PPG-only; TE PPG outweighs every other factor combined.
-    assert set(ROS_MODEL_WEIGHTS["WR"]) == {"ppg"}
-    w = ROS_MODEL_WEIGHTS["TE"]
-    assert w["ppg"] > sum(v for k, v in w.items() if k != "ppg")
 
 
 def test_opportunity_form_last_four_played():
@@ -963,19 +966,57 @@ def test_model_order_beats_total_order():
 
 
 def test_model_missing_factor_is_neutral():
-    # Probed on games, a factor the tournament-winner score reads:
-    # a missing value fills with the pool mean (z = 0), so the player
-    # with no value sits exactly between the high and low carriers.
-    base = {"ppg": 15.0, "ceiling": 22.0, "sched": -15.0,
+    # Probed on ppg, the one factor the score reads: a missing value
+    # fills with the pool mean (z = 0), so the player with no value
+    # sits exactly between the high and low carriers.
+    base = {"games": 6.0, "ceiling": 22.0, "sched": -15.0,
             "form": 15.0, "role": 0.0, "consistency": 0.6,
             "offense": 22.0}
     factors = {
-        "hot": {**base, "games": 7.0},
-        "none": {**base, "games": None},
-        "cold": {**base, "games": 5.0},
+        "hot": {**base, "ppg": 20.0},
+        "none": {**base, "ppg": None},
+        "cold": {**base, "ppg": 10.0},
     }
     scores = ros_model_scores(factors, "RB")
     assert scores["hot"] > scores["none"] > scores["cold"]
+
+
+def test_model_games_left_is_not_scored():
+    # Per-game ruling (2026-12-08): games left is display
+    # information only and never enters the score, so at equal PPG
+    # the full-slate player, the one-short player and the player
+    # with no games value all score exactly the same, ahead of the
+    # lower-rate player.
+    base = {"ceiling": 22.0, "sched": -15.0, "form": 15.0,
+            "role": 0.0, "consistency": 0.6, "offense": 22.0}
+    factors = {
+        "full": {**base, "ppg": 15.0, "games": 7.0},
+        "none": {**base, "ppg": 15.0, "games": None},
+        "short": {**base, "ppg": 15.0, "games": 5.0},
+        "line": {**base, "ppg": 8.0, "games": 7.0},
+    }
+    scores = ros_model_scores(factors, "RB")
+    assert scores["full"] == scores["none"] == scores["short"] \
+        > scores["line"]
+
+
+def test_model_per_game_order_ignores_the_bye():
+    # The 2026-12-08 Javonte Williams shape: the pool's best rate
+    # (16.66) on a 3-game slate (his team has the window bye) ranks
+    # purely on that rate — tied with his identical 4-game twin and
+    # ahead of the 13.1 / 12.75 backs on full slates. The old
+    # z-scored games factor buried him below both.
+    factors = {
+        "twin": {"ppg": 16.66, "games": 4.0},
+        "star": {"ppg": 16.66, "games": 3.0},
+        "mid1": {"ppg": 13.1, "games": 4.0},
+        "mid2": {"ppg": 12.75, "games": 4.0},
+        "low1": {"ppg": 11.0, "games": 4.0},
+        "low2": {"ppg": 9.0, "games": 4.0},
+    }
+    scores = ros_model_scores(factors, "RB")
+    assert scores["twin"] == scores["star"] > scores["mid1"] \
+        > scores["mid2"]
 
 
 def test_model_ignores_stripped_factors():
