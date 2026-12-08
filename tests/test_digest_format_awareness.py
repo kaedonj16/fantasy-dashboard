@@ -61,6 +61,13 @@ class _FakeConn:
             v = self.app_state.get(params[0])
             return _R({"value": v} if v is not None else None)
         if "INSERT INTO app_state" in sql:
+            if "DO NOTHING" in sql:
+                # _app_state_claim: RETURNING yields a row only when
+                # this call actually inserted the key.
+                if params[0] in self.app_state:
+                    return _R(None)
+                self.app_state[params[0]] = params[1]
+                return _R({"key": params[0]})
             self.app_state[params[0]] = params[1]
             return _R(None)
         return _R(None)
@@ -84,7 +91,11 @@ def env(monkeypatch):
     import dashboard_services.db as db
     import dashboard_services.platform_api as papi
 
-    monkeypatch.setattr(db, "get_conn", lambda: _FakeConn())
+    # One shared conn per test: the waiver notifier now claims its
+    # per-roster dedupe keys through _app_state_claim, so app_state has
+    # to persist across get_conn() calls within a run.
+    _shared_conn = _FakeConn()
+    monkeypatch.setattr(db, "get_conn", lambda: _shared_conn)
     monkeypatch.setattr(api, "get_nfl_state", lambda: {
         "season": SEASON, "week": 7, "season_type": "reg"})
     monkeypatch.setattr(pn, "_league_display_name",
@@ -238,10 +249,18 @@ def _run_waivers(monkeypatch, league_id, platform="sleeper"):
     app_stub.get_players_global = lambda: None
     monkeypatch.setitem(sys.modules, "app", app_stub)
     sends = []
+    # The stub roster has no players, so no personalized pick can be
+    # made for it; the send under test is the league-wide fallback to
+    # unidentified subscribers (_broadcast_league_excluding).
     monkeypatch.setattr(
-        pn, "_broadcast_league",
-        lambda league_id, title, body, url, tag, notif_type=None:
+        pn, "_broadcast_league_excluding",
+        lambda league_id, exclude_owner_ids=None, title=None, body=None,
+               url=None, tag=None, notif_type=None, **kw:
             sends.append({"title": title, "body": body}) or 1)
+    monkeypatch.setattr(
+        pn, "_broadcast_owner_for_roster",
+        lambda *a, **kw: sends.append(
+            {"title": kw.get("title"), "body": kw.get("body")}) or 1)
     pn.notify_waiver_candidates()
     return sends
 

@@ -5999,7 +5999,17 @@ def build_waivers(bundle, entities, player_ids=None) -> tuple[dict, list[str]]:
             passes = False
             receipt = (f"QB room covered: {qb_cov.get('healthy_qbs', 0)} healthy QBs rostered "
                        f"for {qb_cov.get('qb_slots', 1)} QB slot(s), so no QB claim surfaces")
-        candidates.append({**info, "value": v, "passes_gate": passes, "gate_receipt": receipt})
+        # Shared why-line (2026-12-08): same builder as every other
+        # surface, alongside this pack's own gate receipt.
+        _why_a = ""
+        try:
+            from utils.waivers import suggestion_why as _sw_a
+            _why_a = _sw_a({"position": pos,
+                            "starter_gap": 1.0 if pos in holes else 0.0})
+        except Exception:
+            _why_a = ""
+        candidates.append({**info, "value": v, "passes_gate": passes,
+                           "gate_receipt": receipt, "why": _why_a})
     # Ask shape: a position filter ("best available RB") narrows the gate
     # list to that position, and the mode decides which extra ranking the
     # pack carries (stash score, drop ranking, this-week streamers).

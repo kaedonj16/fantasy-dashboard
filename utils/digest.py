@@ -476,7 +476,11 @@ def recommend_waivers(
         except Exception:
             badge = ""
         reason_bits = []
-        if res.get("role_reason"):
+        # Shared why-line leads (2026-12-08): one phrasing for the
+        # suggestion on every surface, from utils.waivers.
+        if res.get("why"):
+            reason_bits.append(str(res["why"]))
+        if res.get("role_reason") and not res.get("why"):
             reason_bits.append(str(res["role_reason"]))
         if (cand.get("need_mult") or 1.0) > 1.05:
             reason_bits.append(f"{pos} need")
@@ -484,10 +488,11 @@ def recommend_waivers(
             reason_bits.append(badge)
         elif res["value"] >= 40:
             reason_bits.append(f"value {int(round(res['value']))}")
-        if res.get("outcome") == "stash":
-            reason_bits.append("Stash only, no lineup gain yet")
-        elif res.get("lineup_gain"):
-            reason_bits.append(f"+{res['lineup_gain']:g} lineup pts")
+        if not res.get("why"):
+            if res.get("outcome") == "stash":
+                reason_bits.append("Stash only, no lineup gain yet")
+            elif res.get("lineup_gain"):
+                reason_bits.append(f"+{res['lineup_gain']:g} lineup pts")
         if res.get("claim_guidance"):
             reason_bits.append(str(res["claim_guidance"]))
         scored.append({
@@ -496,6 +501,7 @@ def recommend_waivers(
             "pos": pos,
             "value": res["value"],
             "score": res["score"],
+            "why": res.get("why"),
             "reason": ", ".join(reason_bits),
             "outcome": res.get("outcome"),
             "lineup_gain": res.get("lineup_gain"),
@@ -3056,14 +3062,25 @@ def select_waiver_add(
         is_redraft=is_redraft, starter_gap=gap, pos_rank=rk,
         is_sf=is_sf, n_teams=n_teams)
     extra = []
-    if res.get("role_reason"):
-        # The role reason leads: "Starting for BAL this week" is why
-        # this claim exists at all (spec §2.3).
-        extra.append(str(res["role_reason"]))
-    if res.get("outcome") == "stash":
-        extra.append("Stash only, no lineup gain yet")
-    elif res.get("lineup_gain"):
-        extra.append(f"+{res['lineup_gain']:g} lineup pts")
+    # Shared why-line leads (2026-12-08), regenerated here with roster
+    # names so it can name who he starts over and who gets dropped.
+    _why = ""
+    try:
+        from utils.waivers import suggestion_why as _sw_digest
+        _why = _sw_digest(res, names_by_pid=name_by_pid)
+    except Exception:
+        _why = ""
+    if _why:
+        extra.append(_why)
+    else:
+        if res.get("role_reason"):
+            # The role reason leads: "Starting for BAL this week" is why
+            # this claim exists at all (spec §2.3).
+            extra.append(str(res["role_reason"]))
+        if res.get("outcome") == "stash":
+            extra.append("Stash only, no lineup gain yet")
+        elif res.get("lineup_gain"):
+            extra.append(f"+{res['lineup_gain']:g} lineup pts")
     if res.get("claim_guidance"):
         extra.append(str(res["claim_guidance"]))
     if extra:
@@ -3079,6 +3096,7 @@ def select_waiver_add(
         "starter_gap": gap,
         "severity": severity,
         "reason": reason,
+        "why": _why or res.get("why"),
         "starting_role": bool(res.get("starting_role")),
         "signal_kind": res.get("signal_kind"),
         "role_state": res.get("role_state"),

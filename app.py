@@ -14600,28 +14600,47 @@ def _next_steps_waiver_actions(ctx: dict, viewer_roster_id, model_value_table: l
             _gap = float(res.get("starter_gap") or 0)
             _gap_weeks = ((calendar_need or {}).get(_pos) or {}).get("gap_weeks") or []
 
-            # The why-line is built only from gate outcomes.
+            # The why-line is built only from gate outcomes. The
+            # shared builder (utils.waivers.suggestion_why) leads when
+            # it has something to say, so this surface phrases a
+            # suggestion the same way as the Waivers page and digest;
+            # the local bits below remain the fallback and add the
+            # 4-week horizon this queue shows.
             _bits = []
-            if res.get("role_reason"):
-                # Starting-role claim (spec §2.3): the role reason is
-                # the headline ("Starting for BAL this week").
-                _bits.append(str(res["role_reason"]))
-            if _outcome in ("add", "add_drop"):
-                if _gain:
-                    _bits.append(f"+{_gain:g} lineup pts this week")
+            try:
+                from utils.waivers import suggestion_why as _sw_ns
+                _shared_why = _sw_ns(res, names_by_pid=names_by_pid)
+            except Exception:
+                _shared_why = ""
+            if _shared_why:
+                _bits.append(_shared_why)
+                if _gap_weeks and _gap > 0:
+                    # The shared line names the hole; the week it bites
+                    # is this queue's own fact and still belongs here.
+                    _bits.append(f"Covers your {_pos} hole in Week {_gap_weeks[0]}")
                 if _hgain and _hgain > _gain:
                     _bits.append(f"+{_hgain:g} lineup pts over the next 4 weeks")
-                if _gap_weeks and _gap > 0:
-                    _bits.append(f"Covers your {_pos} hole in Week {_gap_weeks[0]}")
-            elif _outcome == "stash":
-                _bits.append("Stash only, no lineup gain yet")
             else:
-                if _gap_weeks and _gap > 0:
-                    _bits.append(f"Covers your {_pos} hole in Week {_gap_weeks[0]}")
-                elif _gap > 0:
-                    _bits.append(f"Fills your {_pos} starter hole")
+                if res.get("role_reason"):
+                    # Starting-role claim (spec §2.3): the role reason is
+                    # the headline ("Starting for BAL this week").
+                    _bits.append(str(res["role_reason"]))
+                if _outcome in ("add", "add_drop"):
+                    if _gain:
+                        _bits.append(f"+{_gain:g} lineup pts this week")
+                    if _hgain and _hgain > _gain:
+                        _bits.append(f"+{_hgain:g} lineup pts over the next 4 weeks")
+                    if _gap_weeks and _gap > 0:
+                        _bits.append(f"Covers your {_pos} hole in Week {_gap_weeks[0]}")
+                elif _outcome == "stash":
+                    _bits.append("Stash only, no lineup gain yet")
                 else:
-                    _bits.append(f"Clears your positional gate at {_pos}")
+                    if _gap_weeks and _gap > 0:
+                        _bits.append(f"Covers your {_pos} hole in Week {_gap_weeks[0]}")
+                    elif _gap > 0:
+                        _bits.append(f"Fills your {_pos} starter hole")
+                    else:
+                        _bits.append(f"Clears your positional gate at {_pos}")
             # The drop candidate is deliberately not named here: the
             # shared evaluator costs a drop on this week's points alone,
             # which can point at a bye-week starter. The Waivers page

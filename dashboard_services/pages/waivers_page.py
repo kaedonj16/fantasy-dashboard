@@ -2926,7 +2926,13 @@ function wvRenderWaivers() {{
     cannot_evaluate: ['HOLD', 'wv-cx-hold'],
   }};
   const verdict = wvBmGroupVerdict(players);
-  list.innerHTML = (verdict ? `<div class="wv-cx-group"><div class="wv-cx-group-head">${{verdict}}</div></div>` : '') +
+  // Honest no-moves state (2026-12-08): a personalized Best-moves list
+  // with no real move in it must say so, instead of dressing stashes
+  // and holds up as recommendations.
+  const hasRealMove = players.some(p => p.outcome === 'add' || p.outcome === 'add_drop');
+  const noMoves = (window._viewerRid && wvCurrentPos === 'ALL' && players.length && !hasRealMove)
+    ? `<div class="wv-cx-group"><div class="wv-cx-group-head">No moves worth making this week. Your lineup is set. Below are stashes and holds, not upgrades.</div></div>` : '';
+  list.innerHTML = noMoves + (verdict ? `<div class="wv-cx-group"><div class="wv-cx-group-head">${{verdict}}</div></div>` : '') +
     '<div class="wv-cx-card">' + players.slice(0, 20).map(p => {{
     // Only a missing outcome (the unpersonalized Top-available list)
     // defaults to ADD; a known non-move outcome must never wear the
@@ -2944,6 +2950,13 @@ function wvRenderWaivers() {{
     }} else if (p.signal) {{
       gainTxt = p.signal;
       gainLbl = 'Why add';
+    }}
+    // The server's shared why-line (utils.waivers.suggestion_why) is the
+    // canonical phrasing across every surface; it carries the hole and
+    // the drop, which the gain text above cannot.
+    if (p.why) {{
+      gainTxt = String(p.why).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      gainLbl = 'Why';
     }}
 
     const sub = [p.position, p.team, p.pos_rank_label,
