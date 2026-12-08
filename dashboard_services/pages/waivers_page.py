@@ -2349,6 +2349,8 @@ function wvLoadCandidates() {{
         return;
       }}
       wvWaiverData = d.candidates || [];
+      window._wvClaimChain = d.claim_chain || [];
+      window._wvStreamingPlans = d.streaming_plans || [];
       // League K/DST usage flags also reveal the position pills (independent of
       // the start-sit data path in wvSyncPosPills).
       wvUsesK = wvUsesK || d.league_uses_k === true;
@@ -2932,7 +2934,36 @@ function wvRenderWaivers() {{
   const hasRealMove = players.some(p => p.outcome === 'add' || p.outcome === 'add_drop');
   const noMoves = (window._viewerRid && wvCurrentPos === 'ALL' && players.length && !hasRealMove)
     ? `<div class="wv-cx-group"><div class="wv-cx-group-head">No moves worth making this week. Your lineup is set. Below are stashes and holds, not upgrades.</div></div>` : '';
-  list.innerHTML = noMoves + (verdict ? `<div class="wv-cx-group"><div class="wv-cx-group-head">${{verdict}}</div></div>` : '') +
+  // Claim chain (2026-12-08): the real moves as a submittable order:
+  // primary, same-position fallback if beaten, then the rest.
+  let chainHtml = '';
+  const chain = (window._wvClaimChain || []);
+  if (window._viewerRid && wvCurrentPos === 'ALL' && chain.length >= 2) {{
+    const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const steps = chain.map(s => {{
+      const bid = s.faab_dollars_target != null ? ' · $' + Math.round(s.faab_dollars_target)
+        : (s.faab_target != null ? ' · ' + Math.round(s.faab_target) + '% FAAB' : '');
+      const kind = s.kind === 'fallback' ? ` (if ${{esc(s.fallback_for || 'your top claim')}} is taken)` : '';
+      const drop = s.drop_name ? ` · drop ${{esc(s.drop_name)}}` : '';
+      return `<div class="wv-cx-evl"><span class="k">${{s.rank}}</span>${{esc(s.name)}} (${{esc(s.position)}})${{kind}}${{drop}}${{bid}}</div>`;
+    }}).join('');
+    chainHtml = `<div class="wv-cx-group"><div class="wv-cx-group-head">Your claim order</div></div><div class="wv-cx-card">${{steps}}</div>`;
+  }}
+  // Streaming plans (2026-12-08): how a QB/TE hole gets covered for
+  // the next three weeks, not just this one.
+  let planHtml = '';
+  const plans = (window._wvStreamingPlans || []);
+  if (window._viewerRid && wvCurrentPos === 'ALL' && plans.length) {{
+    const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    planHtml = plans.map(pl => {{
+      const names = Object.fromEntries((pl.players || []).map(p => [String(p.player_id), p.name]));
+      const wk = (pl.weeks || []).map(w => `${{names[String(w.player_id)] || ''}} ${{w.pts}}`).join(' · ');
+      const who = (pl.players || []).map(p => esc(p.name)).join(' + ');
+      return `<div class="wv-cx-group"><div class="wv-cx-group-head">${{esc(pl.position)}} streaming plan: ${{who}}</div></div>` +
+        `<div class="wv-cx-card"><div class="wv-cx-evl"><span class="k">NEXT 3 WKS</span>${{esc(wk)}}</div></div>`;
+    }}).join('');
+  }}
+  list.innerHTML = noMoves + chainHtml + planHtml + (verdict ? `<div class="wv-cx-group"><div class="wv-cx-group-head">${{verdict}}</div></div>` : '') +
     '<div class="wv-cx-card">' + players.slice(0, 20).map(p => {{
     // Only a missing outcome (the unpersonalized Top-available list)
     // defaults to ADD; a known non-move outcome must never wear the

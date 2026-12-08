@@ -28,6 +28,8 @@ from utils.lineup_slots import starter_need_counts as _starter_need_counts
 from utils.validation import safe_int as _safe_int
 from utils.value_helpers import apply_te_premium, te_premium_from_settings
 from utils.waivers import (
+    build_claim_chain as _build_claim_chain_wv,
+    build_streaming_plan as _build_streaming_plan_wv,
     deterministic_candidate_order as _deterministic_candidate_order,
     effective_roster_positions as _effective_roster_positions,
     forward_coverage_protected_ids as _forward_coverage_protected_ids,
@@ -1618,6 +1620,24 @@ def api_waiver_candidates():
                 _lineup_gain_4wk = None
                 _drop = _drop_for(c)
                 _replaces = None
+            # Weekly projection series (next 3 weeks, None on a bye)
+            # for the streaming-plan builder; evaluated rows only.
+            _weekly_pts_row = None
+            if _le is not None:
+                try:
+                    _ct_row = str(c.get("team") or "").upper()
+                    _weekly_pts_row = []
+                    for _wi, _wm in enumerate((_future_week_projs_wv or [])[:3]):
+                        _tset = (_future_week_teams_wv[_wi]
+                                 if _wi < len(_future_week_teams_wv) else set())
+                        if _tset and _ct_row and _ct_row not in _tset:
+                            _weekly_pts_row.append(None)
+                        else:
+                            _weekly_pts_row.append(
+                                _week_pts_wv(_wm, str(c["player_id"]))
+                                if _wm else None)
+                except Exception:
+                    _weekly_pts_row = None
             _confidence_inputs = sum([
                 c.get("ros_ppg") is not None,
                 c.get("usage_delta") is not None,
@@ -1677,6 +1697,7 @@ def api_waiver_candidates():
                     _viewer_roster is not None
                     and str(c.get("position") or "").upper()
                     in _hole_positions_wv),
+                "weekly_pts": _weekly_pts_row,
                 # Shared why-line (2026-12-08): the same phrasing the
                 # digest, Next Steps and Front Office use, built by the
                 # one builder in utils.waivers.
@@ -1770,6 +1791,17 @@ def api_waiver_candidates():
                 # Drives the "link your team" banner: True only when ?rid=
                 # resolved to a real roster in this league.
                 "personalized": _viewer_roster is not None,
+                # Claim chain + streaming plans (2026-12-08): the real
+                # moves ordered as a submittable sequence, and a
+                # multi-week plan for any QB/TE hole. Personalized
+                # only; both builders are pure over the result rows.
+                "claim_chain": (
+                    _build_claim_chain_wv(result)
+                    if _viewer_roster is not None else []),
+                "streaming_plans": (
+                    _build_streaming_plan_wv(
+                        result, hole_positions=_hole_positions_wv)
+                    if _viewer_roster is not None else []),
                 "league_uses_k": _kd_flags["k"],
                 "league_uses_def": _kd_flags["def"]}
     _waiver_candidates_cache_put(_cand_key, _payload)

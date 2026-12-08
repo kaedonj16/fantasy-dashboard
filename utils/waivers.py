@@ -1784,6 +1784,124 @@ def suggestion_why(row, *, names_by_pid=None, hole_positions=None) -> str:
     return " · ".join(bits)
 
 
+def build_claim_chain(rows, *, limit: int = 4) -> list:
+    """Order a team's real waiver moves into a claim chain (2026-12-08).
+
+    Waivers are not one claim, they are a sequence: a primary target, a
+    fallback at the same position if that claim is beaten, then the
+    next independent moves. ``rows`` are evaluated suggestion rows in
+    display order (Waivers API shape: outcome, faab_target /
+    faab_dollars_target, drop{name}, why). Only add / add_drop rows
+    enter the chain; stashes and holds are not claims. Each step keeps
+    its own FAAB target so the sequence can be submitted as priced.
+    """
+    adds = [r for r in (rows or [])
+            if isinstance(r, dict)
+            and r.get("outcome") in ("add", "add_drop")]
+    steps: list = []
+    primary = None
+    for r in adds[:max(1, int(limit or 4))]:
+        pos = str(r.get("position") or "").upper()
+        if primary is None:
+            kind, fallback_for = "primary", None
+            primary = r
+        elif pos and pos == str(primary.get("position") or "").upper():
+            kind = "fallback"
+            fallback_for = primary.get("name")
+        else:
+            kind, fallback_for = "additional", None
+        drop = r.get("drop") or {}
+        steps.append({
+            "rank": len(steps) + 1,
+            "kind": kind,
+            "fallback_for": fallback_for,
+            "player_id": r.get("player_id"),
+            "name": r.get("name"),
+            "position": pos,
+            "team": r.get("team"),
+            "drop_name": drop.get("name") if isinstance(drop, dict) else None,
+            "faab_target": r.get("faab_target"),
+            "faab_dollars_target": r.get("faab_dollars_target"),
+            "why": r.get("why") or "",
+        })
+    return steps
+
+
+def build_streaming_plan(candidates, *, hole_positions, weeks: int = 3) -> list:
+    """Multi-week streaming plan for a hole at QB or TE (2026-12-08).
+
+    One-week adds at the streaming positions are how managers end up
+    back on the wire every Tuesday. For each hole position, take the
+    candidates' own weekly projections (``weekly_pts``, None or 0 for
+    a bye / no projection) and either confirm the best single streamer
+    covers every week, or pair him with the partner whose projections
+    best cover the weeks he misses. Returns one plan per hole
+    position: {position, kind: "single"|"pair", players: [{player_id,
+    name, team}], weeks: [{offset, player_id, pts}]}.
+    """
+    holes = {str(p).upper() for p in (hole_positions or set())}
+    plans: list = []
+    n_weeks = max(1, int(weeks or 3))
+    for pos in ("QB", "TE"):
+        if pos not in holes:
+            continue
+        cands = []
+        for c in candidates or []:
+            if not isinstance(c, dict):
+                continue
+            if str(c.get("position") or "").upper() != pos:
+                continue
+            wp = c.get("weekly_pts") or []
+            if not wp:
+                continue
+            cands.append(c)
+        if not cands:
+            continue
+
+        def _wk(c, i):
+            wp = c.get("weekly_pts") or []
+            if i >= len(wp) or wp[i] is None:
+                return 0.0
+            try:
+                return float(wp[i] or 0)
+            except (TypeError, ValueError):
+                return 0.0
+
+        def _total(c):
+            return sum(_wk(c, i) for i in range(n_weeks))
+
+        cands.sort(key=lambda c: (-_total(c), str(c.get("player_id") or "")))
+        a = cands[0]
+
+        def _brief(c):
+            return {"player_id": c.get("player_id"), "name": c.get("name"),
+                    "team": c.get("team")}
+
+        if all(_wk(a, i) > 0 for i in range(n_weeks)) or len(cands) == 1:
+            plans.append({
+                "position": pos, "kind": "single", "players": [_brief(a)],
+                "weeks": [{"offset": i, "player_id": a.get("player_id"),
+                           "pts": round(_wk(a, i), 1)} for i in range(n_weeks)],
+            })
+            continue
+        best_b, best_cov = None, -1.0
+        for b in cands[1:]:
+            cov = sum(max(_wk(a, i), _wk(b, i)) for i in range(n_weeks))
+            if cov > best_cov:
+                best_b, best_cov = b, cov
+        week_rows = []
+        for i in range(n_weeks):
+            pick = a if _wk(a, i) >= _wk(best_b, i) else best_b
+            week_rows.append({"offset": i, "player_id": pick.get("player_id"),
+                              "pts": round(max(_wk(a, i), _wk(best_b, i)), 1)})
+        plans.append({
+            "position": pos, "kind": "pair",
+            "players": [_brief(a), _brief(best_b)],
+            "weeks": week_rows,
+        })
+    return plans
+
+
 def weekly_availability_from_roster(roster_players, pidx, *, current_week=None,
                                     weeks: int = 4, bye_week_by_team=None,
                                     injured_by_pid=None) -> list:
