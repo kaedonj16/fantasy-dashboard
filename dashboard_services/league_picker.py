@@ -179,35 +179,48 @@ function paintDefault(){
   if(notice)notice.hidden=!any;
 }
 function clearDefault(){
-  return post('/api/default-league',{clear:true}).then(function(){
-    backdrop.querySelectorAll('.lp-row').forEach(function(r){r.setAttribute('data-default','0');});
-    paintDefault();
+  return post('/api/default-league',{clear:true}).then(function(d){
+    if(d&&d.ok){
+      backdrop.querySelectorAll('.lp-row').forEach(function(r){r.setAttribute('data-default','0');});
+      paintDefault();
+    }
   });
 }
-backdrop.querySelectorAll('.lp-row').forEach(function(row){
+function rowDest(row){
+  var url=row.getAttribute('data-url');
+  return row.getAttribute('data-reconnect')==='1'?'/portfolio':url;
+}
+function toggleDefault(row){
   var platform=row.getAttribute('data-platform'),lid=row.getAttribute('data-league-id'),
-      season=parseInt(row.getAttribute('data-season')||'0',10)||0,
-      url=row.getAttribute('data-url');
-  var dest=row.getAttribute('data-reconnect')==='1'?'/portfolio':url;
-  var chk=row.querySelector('.lp-check');
-  if(chk)chk.addEventListener('click',function(e){e.stopPropagation();
-    if(row.getAttribute('data-default')==='1'){clearDefault();return;}
-    post('/api/default-league',{platform:platform,league_id:lid,season:season}).then(function(d){
-      if(d&&d.ok){backdrop.querySelectorAll('.lp-row').forEach(function(r){r.setAttribute('data-default','0');});
-        row.setAttribute('data-default','1');paintDefault();}
-    });
+      season=parseInt(row.getAttribute('data-season')||'0',10)||0;
+  if(row.getAttribute('data-default')==='1'){clearDefault();return;}
+  post('/api/default-league',{platform:platform,league_id:lid,season:season}).then(function(d){
+    if(d&&d.ok){backdrop.querySelectorAll('.lp-row').forEach(function(r){r.setAttribute('data-default','0');});
+      row.setAttribute('data-default','1');paintDefault();}
   });
-  row.addEventListener('click',function(){go(dest);});
-  row.addEventListener('keydown',function(e){
-    if(e.target===row&&(e.key==='Enter'||e.key===' ')){e.preventDefault();go(dest);}
-  });
-});
-var clearBtn=document.getElementById('lpClearDefault');
-if(clearBtn)clearBtn.addEventListener('click',function(){clearDefault();});
+}
 function dismiss(){go(dismissUrl);}
-var closeBtn=document.getElementById('lpClose');
-if(closeBtn)closeBtn.addEventListener('click',dismiss);
-backdrop.addEventListener('click',function(e){if(e.target===backdrop)dismiss();});
+// One delegated listener on the backdrop resolves every tap at event
+// time. The picker lives on the portfolio page, whose refresh
+// machinery swaps page-root DOM nodes in place; listeners attached to
+// each row node die with the nodes they were attached to, leaving the
+// visible rows dead, while a delegated listener keeps working because
+// it re-resolves the target from the live DOM on every tap.
+backdrop.addEventListener('click',function(e){
+  if(e.target===backdrop){dismiss();return;}
+  if(!e.target.closest)return;
+  if(e.target.closest('#lpClose')){dismiss();return;}
+  if(e.target.closest('#lpClearDefault')){clearDefault();return;}
+  var chk=e.target.closest('.lp-check');
+  if(chk){var crow=chk.closest('.lp-row');if(crow)toggleDefault(crow);return;}
+  var row=e.target.closest('.lp-row');
+  if(row)go(rowDest(row));
+});
+backdrop.addEventListener('keydown',function(e){
+  if((e.key==='Enter'||e.key===' ')&&e.target.classList
+      &&e.target.classList.contains('lp-row')){
+    e.preventDefault();go(rowDest(e.target));}
+});
 document.addEventListener('keydown',function(e){if(e.key==='Escape')dismiss();});
 paintDefault();
 })();</script>
@@ -225,13 +238,20 @@ def render_picker_html(rows: list[dict], dismiss_url: str) -> str:
         "<button type='button' class='lp-close' id='lpClose' aria-label='Close'>&times;</button></div>",
     ]
     default_row = next((r for r in rows if r["is_default"]), None)
+    # The default line is always in the sheet, hidden while no default
+    # is set: paintDefault reveals it by toggling the hidden flag the
+    # moment an in-picker set succeeds, so omitting the element when no
+    # default is stored yet would leave a successful set with no line
+    # and no Clear button until the next full page load.
+    default_name = ""
     if default_row is not None:
         default_name = default_row["name"] or default_row["title"]
-        parts.append(
-            "<div class='lp-default-line' id='lpNotice'><span>Default</span>"
-            f"<strong id='lpNoticeName'>{html.escape(default_name)}</strong>"
-            "<button type='button' id='lpClearDefault'>Clear</button></div>"
-        )
+    notice_hidden = "" if default_row is not None else " hidden"
+    parts.append(
+        f"<div class='lp-default-line' id='lpNotice'{notice_hidden}><span>Default</span>"
+        f"<strong id='lpNoticeName'>{html.escape(default_name)}</strong>"
+        "<button type='button' id='lpClearDefault'>Clear</button></div>"
+    )
     parts.append("<div class='lp-list' id='lpList'>")
     for row in rows:
         platform = row["platform"]
