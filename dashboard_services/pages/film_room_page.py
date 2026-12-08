@@ -239,6 +239,46 @@ html.fr-drag-lock,html.fr-drag-lock body{overflow:hidden!important}
 .fr-pop .pop-anchors{margin-top:9px;padding-top:8px;border-top:1px solid #eef2f6;font-size:12px;line-height:1.5;color:var(--text-muted,#6b7280)}
 .fr-pop .pop-anchors b{color:#122d4b}
 @media (max-width:640px){.fr-wrap{padding:16px 12px 48px}.fr-card-head{padding:14px 16px}.fr-card-pad{padding:14px 16px}.fr-player-card{padding:16px}.fr-player-line{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:'name saved' 'meta switch';column-gap:10px;row-gap:8px}.fr-player-name{font-size:16px;grid-area:name;white-space:normal;overflow:visible;text-overflow:clip}.fr-player-meta{font-size:11px;letter-spacing:-.4px;grid-area:meta;white-space:normal;min-width:0}.fr-pos-switch{grid-area:switch}.fr-pos-btn{padding:8px 6px;font-size:11px}.fr-saved{font-size:12px;grid-area:saved;justify-self:end}.fr-play-table{min-width:1120px}#frChartView{margin:0 -4px}.fr-games-sec .fr-card-head{padding-left:0;padding-right:0}.fr-game-body{padding:10px 0 2px}.fr-play-table th,.fr-play-table td{padding:6px}.fr-play-table select[data-field="down"]{width:64px}.fr-play-table select[data-field="distance"]{width:68px}.fr-play-table select[data-field="situation"]{width:128px}.fr-play-table select[data-field="play_result"]{width:176px}.fr-grades-panel{background:transparent;border:0;box-shadow:none}.fr-grades-panel .fr-card-head{padding-left:0;padding-right:0}.fr-grades-panel .fr-card-pad{padding-left:0;padding-right:0}}
+/* ── Custom Select Dropdown (CSD) ──────────────────────────────────
+   Ported from the site component (static/dashboard.css): the native
+   select stays in the DOM as the value store, hidden inside its
+   wrap; the trigger button and the fixed-position list carry the
+   visuals, so the menu is never clipped by the grid's scroll window.
+   Var fallbacks match this file's convention (the site values). */
+.csd-wrap > select{display:none!important;position:absolute;pointer-events:none}
+.csd-wrap{position:relative;display:inline-block;vertical-align:middle}
+/* Full-width form context (the add-game fields): the wrap fills the
+   field, mirroring the site's full-width CSD contexts. */
+.fr-field .csd-wrap{display:block;width:100%}
+.csd-trigger{display:inline-flex;align-items:center;width:100%;box-sizing:border-box;text-align:left;cursor:pointer;font-family:inherit;line-height:1.4;background-color:var(--card-bg,#fff);color:var(--text,#122d4b);border:1px solid var(--border,#e8eef4);border-radius:var(--radius,12px);padding:6px 10px 6px 12px;font-size:13px;font-weight:500;transition:border-color .15s ease,box-shadow .15s ease}
+.csd-trigger:hover{border-color:var(--accent,#122d4b)}
+.csd-trigger:focus{outline:none;border-color:var(--accent,#122d4b);box-shadow:0 0 0 3px rgba(59,130,246,.15)}
+.csd-value{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.csd-arrow{flex-shrink:0;margin-left:8px;color:var(--text-muted,#6b7280);display:inline-flex;align-items:center;transition:transform .2s var(--ease-out,cubic-bezier(.2,.8,.3,1))}
+.csd-wrap.is-open .csd-arrow{transform:rotate(180deg)}
+.csd-list{position:fixed;top:0;left:0;background:var(--card,#fff);border:1px solid var(--border,#e8eef4);border-radius:var(--radius,12px);box-shadow:0 8px 28px rgba(15,23,42,.14);z-index:var(--z-chrome,9999);overflow:hidden;overflow-y:auto;max-height:280px;scrollbar-width:thin;opacity:0;transform:translateY(-6px);transition:opacity .14s ease,transform .14s var(--ease-out,cubic-bezier(.2,.8,.3,1))}
+.csd-list.is-visible{opacity:1;transform:translateY(0)}
+.csd-option{padding:8px 14px;font-size:13px;color:var(--text,#122d4b);cursor:pointer;white-space:nowrap;transition:background .08s}
+.csd-option:hover,.csd-option.is-focused{background:var(--bg-alt,#f4f6f8)}
+.csd-option.is-selected{color:var(--accent,#122d4b);font-weight:600;background:var(--accent-soft,#e9eef5)}
+.csd-option.is-selected.is-focused,.csd-option.is-selected:hover{background:var(--accent-soft-2,#eef4fb)}
+.csd-option.is-disabled{opacity:.4;cursor:not-allowed;pointer-events:none}
+.csd-group-label{padding:8px 14px 3px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--text-muted,#6b7280)}
+.csd-option + .csd-group-label,.csd-group-label + .csd-group-label{border-top:1px solid var(--border,#e8eef4);margin-top:4px;padding-top:10px}
+.csd-trigger:disabled{cursor:not-allowed;opacity:.55}
+.csd-option[aria-disabled="true"]{cursor:not-allowed;opacity:.5}
+.csd-wrap.is-invalid .csd-trigger{border-color:var(--loss,#ef4444);outline:2px solid color-mix(in srgb,var(--loss,#ef4444) 28%,transparent)}
+.csd-error{color:var(--loss,#ef4444);font-size:11px;line-height:1.35;margin-top:5px}
+.csd-error[hidden]{display:none}
+/* The grid's per-field widths move from the (now hidden) selects to
+   their wraps, so the columns keep their exact sizes, and the locked
+   / frozen dimming lands on the visible trigger. */
+.fr-play-table .csd-wrap:has(> select[data-field="down"]){width:72px}
+.fr-play-table .csd-wrap:has(> select[data-field="distance"]){width:76px}
+.fr-play-table .csd-wrap:has(> select[data-field="situation"]){width:148px}
+.fr-play-table .csd-wrap:has(> select[data-field="play_result"]){width:198px}
+.fr-play-table tr.fr-locked .csd-trigger,.fr-play-table tr.fr-frozen .csd-trigger{opacity:.55}
+@media (max-width:640px){.fr-play-table .csd-wrap:has(> select[data-field="down"]){width:64px}.fr-play-table .csd-wrap:has(> select[data-field="distance"]){width:68px}.fr-play-table .csd-wrap:has(> select[data-field="situation"]){width:128px}.fr-play-table .csd-wrap:has(> select[data-field="play_result"]){width:176px}}
 """
 
 _JS = """
@@ -409,6 +449,105 @@ document.addEventListener('DOMContentLoaded', ()=>{
   if(pop){ pop.addEventListener('mouseenter', ()=>clearTimeout(frPopTimer));
            pop.addEventListener('mouseleave', ()=>{ frPopTimer=setTimeout(frClosePop, 180); }); }
 });
+// ── Custom Select Dropdown (CSD) ───────────────────────────────
+// Ported from the site component in static/app.js (the enhancer
+// behind the Settings selects and the league switcher), because
+// this page does not load app.js. The native select stays in the
+// DOM as the value store (CSS-hidden inside .csd-wrap); the
+// trigger button and the fixed-position list carry the visuals
+// and the interaction, and a pick sets the select's value and
+// dispatches its change event, so the grid's autosave, the Undo
+// snapshots, and the payload reads run exactly as before. Film
+// adaptations: the trigger also copies the select's font size and
+// min-height (the grid's controls share a 38px height the site
+// surfaces never set), the wrap exposes _csdSync so Undo can
+// refresh the trigger after a programmatic value set, an open
+// menu CLOSES on scroll/resize instead of repositioning — the
+// grid scrolls under a fixed menu, so a repositioned menu would
+// detach from its row — and focusAt scrolls the focused option
+// into view within the list only: the site's scrollIntoView also
+// scrolls the grid under the menu (the list's layout box sits in
+// a grid cell), which would trip the close-on-scroll rule on
+// open and on every arrow-key step.
+(function () {
+  if (window.__brCustomSelectInstalled) return;
+  window.__brCustomSelectInstalled = true;
+  var seq = 0, openWrap = null, ARROW = '<svg width="10" height="6" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1L5 5L9 1" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>';
+  function labelText(sel) {
+    var labelled = sel.getAttribute('aria-labelledby');
+    if (labelled) return labelled.split(/\\s+/).map(function(id){ var e=document.getElementById(id); return e ? e.textContent.trim() : ''; }).filter(Boolean).join(' ');
+    if (sel.getAttribute('aria-label')) return sel.getAttribute('aria-label');
+    var label = sel.id && document.querySelector('label[for="' + CSS.escape(sel.id) + '"]');
+    if (!label) label = sel.closest('label');
+    return label ? label.textContent.trim() : (sel.name || 'Select option');
+  }
+  function initOne(sel) {
+    if (sel._csdDone || sel.multiple || sel.hasAttribute('data-no-custom')) return;
+    sel._csdDone = true;
+    var cs = getComputedStyle(sel), wrap=document.createElement('div'), trigger=document.createElement('button'), list=document.createElement('div'), error=document.createElement('div');
+    wrap.className='csd-wrap'; if(sel.style.display==='none') wrap.style.display='none';
+    var mw=parseFloat(cs.minWidth); if(mw>0) wrap.style.minWidth=mw+'px';
+    var listId='csd-list-'+(++seq); trigger.type='button'; trigger.className='csd-trigger';
+    trigger.setAttribute('role','combobox'); trigger.setAttribute('aria-haspopup','listbox'); trigger.setAttribute('aria-expanded','false'); trigger.setAttribute('aria-controls',listId);
+    trigger.style.fontWeight=cs.fontWeight; trigger.style.fontSize=cs.fontSize; trigger.style.minHeight=cs.minHeight; trigger.style.borderRadius=cs.borderRadius; trigger.style.paddingTop=cs.paddingTop; trigger.style.paddingBottom=cs.paddingBottom; trigger.style.paddingLeft=cs.paddingLeft;
+    trigger.innerHTML='<span class="csd-value"></span><span class="csd-arrow">'+ARROW+'</span>';
+    list.id=listId; list.className='csd-list'; list.setAttribute('role','listbox'); list.style.display='none';
+    error.id=listId+'-error'; error.className='csd-error'; error.setAttribute('role','alert'); error.hidden=true;
+    sel.parentNode.insertBefore(wrap,sel); wrap.append(trigger,list,error,sel);
+    var valueEl=trigger.querySelector('.csd-value'), isOpen=false, focusIndex=-1, typeBuffer='', typeTimer;
+    function disabled(opt){ return opt.disabled || (opt.parentElement && opt.parentElement.tagName==='OPTGROUP' && opt.parentElement.disabled); }
+    function rebuild(){
+      list.innerHTML=''; Array.from(sel.children).forEach(function(child){
+        if(child.tagName==='OPTGROUP') { var gl=document.createElement('div'); gl.className='csd-group-label'; gl.textContent=child.label; gl.setAttribute('role','presentation'); list.appendChild(gl); Array.from(child.children).forEach(add); }
+        else if(child.tagName==='OPTION') add(child);
+      }); sync();
+      function add(opt){ var el=document.createElement('div'), off=disabled(opt), selected=opt.selected; el.id=listId+'-opt-'+Array.from(sel.options).indexOf(opt); el.className='csd-option'+(off?' is-disabled':'')+(selected?' is-selected':''); el.dataset.value=opt.value; el.textContent=opt.textContent.trim(); el.setAttribute('role','option'); el.setAttribute('aria-selected',selected?'true':'false'); if(off) el.setAttribute('aria-disabled','true'); list.appendChild(el); }
+    }
+    function sync(){
+      var opt=sel.options[sel.selectedIndex]; valueEl.textContent=opt?opt.textContent.trim():'';
+      trigger.disabled=!!sel.disabled; trigger.setAttribute('aria-disabled',sel.disabled?'true':'false');
+      if(sel.required) trigger.setAttribute('aria-required','true'); else trigger.removeAttribute('aria-required');
+      // NOTE: use validity.valid, NOT checkValidity(). checkValidity() synchronously
+      // fires an 'invalid' event when the select is invalid, and the 'invalid'
+      // handler below calls sync() -> infinite recursion -> stack overflow.
+      var bad=!sel.disabled && !(sel.validity && sel.validity.valid); trigger.setAttribute('aria-invalid',bad?'true':'false'); wrap.classList.toggle('is-invalid',bad);
+      if(!bad){error.hidden=true;error.textContent='';trigger.removeAttribute('aria-describedby');}
+      var label=labelText(sel); trigger.setAttribute('aria-label',label+(valueEl.textContent?': '+valueEl.textContent:''));
+      Array.from(list.querySelectorAll('[role=option]')).forEach(function(el){ var on=el.dataset.value===sel.value; el.classList.toggle('is-selected',on); el.setAttribute('aria-selected',on?'true':'false'); });
+      if(sel.disabled) close();
+    }
+    function enabled(){ return Array.from(list.querySelectorAll('.csd-option:not(.is-disabled)')); }
+    function focusAt(i){ var all=enabled(); if(!all.length)return; focusIndex=Math.max(0,Math.min(i,all.length-1)); all.forEach(function(e,n){e.classList.toggle('is-focused',n===focusIndex);}); trigger.setAttribute('aria-activedescendant',all[focusIndex].id); var el=all[focusIndex], lt=list.scrollTop, lb=lt+list.clientHeight, et=el.offsetTop, eb=et+el.offsetHeight; if(et<lt)list.scrollTop=et; else if(eb>lb)list.scrollTop=eb-list.clientHeight; }
+    function position(){ var r=trigger.getBoundingClientRect(), vv=window.visualViewport, vh=vv?vv.height:innerHeight, vw=vv?vv.width:innerWidth, below=vh-r.bottom-8, above=r.top-8, up=above>below&&below<120; list.style.minWidth=r.width+'px'; list.style.maxWidth=Math.max(160,vw-16)+'px'; list.style.left=Math.max(8,Math.min(r.left,vw-(list.offsetWidth||r.width)-8))+'px'; list.style.top=up?'auto':(r.bottom+4)+'px'; list.style.bottom=up?(vh-r.top+4)+'px':'auto'; list.style.maxHeight=Math.max(80,Math.min(280,up?above:below))+'px'; }
+    function open(){ if(isOpen||sel.disabled)return; if(openWrap&&openWrap!==wrap)openWrap._csdClose(); openWrap=wrap; isOpen=true; wrap.classList.add('is-open'); trigger.setAttribute('aria-expanded','true'); list.style.display='block'; position(); requestAnimationFrame(function(){list.classList.add('is-visible');}); var all=enabled(), ix=all.findIndex(function(e){return e.dataset.value===sel.value;}); focusAt(ix<0?0:ix); }
+    function close(instant){ if(!isOpen)return; isOpen=false; if(openWrap===wrap)openWrap=null; wrap.classList.remove('is-open'); trigger.setAttribute('aria-expanded','false'); trigger.removeAttribute('aria-activedescendant'); list.classList.remove('is-visible'); if(instant){ list.style.display='none'; } else { setTimeout(function(){if(!isOpen)list.style.display='none';},150); } }
+    function pick(el){ if(!el||el.classList.contains('is-disabled')||sel.disabled)return; sel.value=el.dataset.value; sel.dispatchEvent(new Event('change',{bubbles:true})); sync(); close(); trigger.focus(); }
+    trigger.addEventListener('click',function(e){e.stopPropagation();isOpen?close():open();});
+    list.addEventListener('click',function(e){pick(e.target.closest('.csd-option'));});
+    trigger.addEventListener('keydown',function(e){ var all=enabled(), k=e.key;
+      if(k==='ArrowDown'||k==='ArrowUp'){e.preventDefault();if(!isOpen)open();else focusAt(focusIndex+(k==='ArrowDown'?1:-1));}
+      else if(k==='Home'||k==='End'){e.preventDefault();if(!isOpen)open();focusAt(k==='Home'?0:all.length-1);}
+      else if(k==='Enter'||k===' '){e.preventDefault();if(isOpen)pick(all[focusIndex]);else open();}
+      else if(k==='Escape'){e.preventDefault();close(true);trigger.focus();} else if(k==='Tab')close();
+      else if(k.length===1&&!e.ctrlKey&&!e.metaKey&&!e.altKey){ typeBuffer+=k.toLowerCase(); clearTimeout(typeTimer); typeTimer=setTimeout(function(){typeBuffer='';},600); var ix=all.findIndex(function(x){return x.textContent.trim().toLowerCase().startsWith(typeBuffer);}); if(ix>=0){e.preventDefault();if(!isOpen)open();focusAt(ix);} }
+    });
+    // Preserve native label activation after the select is visually replaced.
+    var explicit=sel.id&&document.querySelector('label[for="'+CSS.escape(sel.id)+'"]'); if(explicit) explicit.addEventListener('click',function(e){if(e.target!==trigger){e.preventDefault();trigger.focus();}});
+    sel.addEventListener('invalid',function(e){
+      e.preventDefault(); sync(); error.textContent=sel.validationMessage||'Choose an option.'; error.hidden=false; trigger.setAttribute('aria-describedby',error.id); trigger.setAttribute('aria-invalid','true'); wrap.classList.add('is-invalid'); trigger.focus();
+    });
+    sel.addEventListener('change',sync); new MutationObserver(rebuild).observe(sel,{childList:true,subtree:true,attributes:true,attributeFilter:['disabled','selected','label']}); new MutationObserver(function(){wrap.style.display=sel.style.display==='none'?'none':'';sync();}).observe(sel,{attributes:true,attributeFilter:['style','disabled','required','aria-label','aria-labelledby']});
+    wrap._csdClose=close; wrap._csdSync=sync; wrap._csdReposition=function(){if(isOpen)position();}; rebuild();
+  }
+  document.addEventListener('click',function(){if(openWrap)openWrap._csdClose();});
+  // Film adaptation (see the header note): the open menu closes on
+  // any scroll outside its own option list and on resize, instead
+  // of trailing its row.
+  document.addEventListener('scroll',function(e){ if(!openWrap)return; var l=openWrap.querySelector('.csd-list'); if(l&&(e.target===l||l.contains(e.target)))return; openWrap._csdClose(true); },true);
+  addEventListener('resize',function(){if(openWrap)openWrap._csdClose(true);}); if(window.visualViewport) visualViewport.addEventListener('resize',function(){if(openWrap)openWrap._csdClose(true);});
+  window.initCustomSelects=function(root){(root||document).querySelectorAll('select:not([data-no-custom]):not([multiple])').forEach(initOne);};
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){window.initCustomSelects();});else window.initCustomSelects();
+}());
 let frCharting = null, frGameId = null, frSchedule = null;
 let frCompareKey = null;
 let frSaveTimers = {};
@@ -484,7 +623,8 @@ async function frUndo(){
         if(inp) inp.value=e.prev||'';
       } else {
         const sel=tr.querySelector('select[data-field="'+e.field+'"]');
-        if(sel) sel.value=(e.prev==null?'':String(e.prev));
+        if(sel){ sel.value=(e.prev==null?'':String(e.prev));
+          const cw=sel.closest('.csd-wrap'); if(cw&&cw._csdSync) cw._csdSync(); }
       }
       queueSavePlay(play.id, tr, true);
     } else {
@@ -958,7 +1098,7 @@ function renderGameBody(wrap, g){
       + traits.map(t=>{
           const cur=p.marks ? p.marks[t] : null;
           const btns=[-2,-1,0,1,2].map(v=>'<button type="button" class="fr-mark'+(cur===v?' active':'')+'" data-v="'+v+'"'+(myLock?' disabled':'')+'>'+(v>0?'+'+v:v)+'</button>').join('');
-          return '<div class="fr-marks" tabindex="0" data-play="'+p.id+'" data-trait="'+esc(t)+'" title="'+esc(t)+'">'+btns+'</div>';
+          return '<div class="fr-marks" tabindex="0" data-play="'+p.id+'" data-trait="'+esc(t)+'" aria-label="'+esc(t)+'">'+btns+'</div>';
         }).join('</td><td>')
       +'</td><td><input data-field="notes" value="'+esc(p.notes||'')+'"'+(myLock?' disabled':'')+'></td>'
       +'<td>'+(structLock?'':'<button type="button" class="fr-del">Delete</button>')+'</td></tr>';
@@ -1057,7 +1197,7 @@ function renderGameBody(wrap, g){
       g.plays.splice(at,0,np);
       frCharting.plays_charted+=1; renderCharting();
       const live=document.querySelector('tr[data-play-id="'+np.id+'"]');
-      if(live){ const first=live.querySelector('select,input'); if(first) first.focus(); }
+      if(live){ const first=live.querySelector('.csd-trigger,select,input'); if(first) first.focus(); }
       saved('Saved');
     }catch(e){ saved(e.message || 'Could not add the play'); }
     frAddingRow=false;
@@ -1068,6 +1208,9 @@ function renderGameBody(wrap, g){
     try{ await api('/api/film-room/games/'+g.id,{method:'DELETE'}); frGameId=null; await reloadCharting(); }
     catch(e){ saved(e.message || 'Could not delete the game'); }
   };
+  // The row selects render native in the markup above; the CSD
+  // enhancer wraps them in place (idempotent per select).
+  if(window.initCustomSelects) window.initCustomSelects(wrap);
   frQueueStickyHead();
 }
 // ── Drag reorder ─────────────────────────────────────────────────
@@ -1270,7 +1413,7 @@ function frToggleAddGame(open){
   const sec=$('#frAddGameSection'); const btn=$('#frShowAddGame');
   if(sec) sec.hidden=!open;
   if(btn) btn.style.display=open?'none':'';
-  if(open){ const sel=$('#frOpp'); if(sel) sel.focus(); }
+  if(open){ const sel=$('#frOpp'); if(sel){ const cw=sel.closest('.csd-wrap'); const trig=cw?cw.querySelector('.csd-trigger'):null; (trig||sel).focus(); } }
 }
 function renderAddGame(){
   const sel=$('#frOpp'); const date=$('#frDate');
