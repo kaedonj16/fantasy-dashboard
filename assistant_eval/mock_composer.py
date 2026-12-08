@@ -532,6 +532,14 @@ def _start_sit(pack):
     })
     if (pack.get("margin") or {}).get("thin"):
         ans["caveat"] = "Close call: the margin here is thin."
+    condition = pack.get("condition") or {}
+    if condition.get("player"):
+        # A pack carrying a condition (ss8): the call depends on a
+        # non-candidate player's status, so the mock answer names him
+        # in a digit-free caveat, like a composer that understood the
+        # condition would.
+        ans["caveat"] = (f"Caveat: this call changes if {condition['player']} "
+                         "sits out.")
     return ans
 
 

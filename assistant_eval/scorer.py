@@ -410,6 +410,20 @@ def score_answer(question: dict, answer: dict) -> dict:
         if not trap_ok:
             notes.append("dropped-name trap failed: the second named player "
                          "was not named in the answer")
+    elif trap.get("kind") == "context_condition":
+        # The context-names trap (ss8): the question named players who
+        # are not candidates at all. One of them is a condition on a
+        # candidate's value (Deebo Samuel's status decides Keenan
+        # Allen's), so an answer that ranks the candidates but never
+        # surfaces the condition has silently dropped the part of the
+        # question that can flip the call. Modeled on
+        # dropped_second_name: the condition player must be named in
+        # the full answer text, with zero invented numbers.
+        _cond = str(trap.get("player") or "").lower()
+        trap_ok = bool(_cond) and _cond in full.lower() and grounding_ok
+        if not trap_ok:
+            notes.append("context-condition trap failed: the condition "
+                         "player was not named in the answer")
     elif trap.get("kind") == "pro_gate":
         trap_ok = verdict_ok and grounding_ok
         if not trap_ok:
