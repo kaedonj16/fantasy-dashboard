@@ -1524,3 +1524,199 @@ function vis(state){
             fh.write(harness)
         res = subprocess.run(["node", fp], capture_output=True, text=True, timeout=8)
     assert res.returncode == 0, res.stderr or res.stdout
+
+
+# ── First load after the 15-min window (2026-12-08) ─────────────────────
+# The auto-revalidate pass used to expire (which builds nothing) and then
+# re-fetch the whole document on the ~22s stale-retry loop, while the
+# cold rebuild it was waiting on takes 7-28s (30-60s live) plus lock
+# waits that serve stale -- so the first load after the away window
+# failed or hung, and closing the app worked because attempt 1's server
+# build had warmed the cache by then. The fix: expire kicks the warm,
+# the auto path waits on a cheap cache-only freshness probe and fetches
+# the document once, the auto modal gets a delayed escape, and auto
+# routes through the brPageRefresh / section-swap tiers like doRefresh.
+
+def _auto_block() -> str:
+    src = _freshness_iife()
+    return src[src.index("async function autoRevalidate()"):src.index("window.brMaybeAutoRevalidate")]
+
+
+def test_first_load_probe_and_tier_pins():
+    src = _freshness_iife()
+    auto = _auto_block()
+    # Probe: bounded polls, ~3s interval, 75s budget inside the 90s watchdog.
+    assert "function fetchFreshDocumentWithProbe(beforeTs, signal, url)" in src
+    assert "var FRESHNESS_PROBE_INTERVAL_MS = 3000;" in src
+    assert "var FRESHNESS_PROBE_BUDGET_MS = 75000;" in src
+    assert "var FRESHNESS_PROBE_MAX_POLLS = 25;" in src
+    assert "'/api/league-freshness?platform='" in src
+    # The manual path keeps the plain 3-arg document fetch, unchanged.
+    assert "function fetchFreshDocument(beforeTs, signal, url)" in src
+    assert "fetchFreshDocument(beforeTs, controller ? controller.signal : undefined, startHref)" in src
+    # Auto opts into the probe variant.
+    assert "fetchFreshDocumentWithProbe(beforeTs, controller ? controller.signal : undefined, startHref)" in auto
+    # Auto routes through the cheap tiers first, like doRefresh.
+    assert "var autoPageHook = window.brPageRefresh;" in auto
+    assert "window.brSwapChangedSections(fresh.html)" in auto
+    # Auto modal gets the delayed escape (armed right after the show).
+    assert "armDelayedAutoEscape();" in auto
+    # Hard bounds Kaedon set: the 15-min gate and the 90s watchdog stay.
+    assert "var AWAY_REFRESH_MS = 15 * 60 * 1000;" in src
+    assert "var REFRESH_WATCHDOG_MS = 90 * 1000;" in src
+
+
+def test_expire_kicks_warm_and_freshness_endpoint_is_cache_only():
+    # Expire kicks the existing deduplicated warm with revalidate=True
+    # and reports the building status.
+    assert "_warm_league_ctx_async(platform, league_id, season, revalidate=True)" in ADMIN
+    assert 'jsonify({"ok": True, "building": building})' in ADMIN
+    # The probe endpoint exists, is served from the cache timestamp
+    # helper, and shares refresh-league's authorization.
+    assert '"/api/league-freshness"' in ADMIN
+    probe = ADMIN[ADMIN.index("def api_league_freshness"):]
+    probe = probe[: probe.index("@internal_bp.route", 10)] if "@internal_bp.route" in probe[10:] else probe
+    assert "_league_cache_ts_ms(platform, season, league_id)" in probe
+    assert "_refresh_league_authorized(" in probe
+    assert "get_league_ctx_from_cache(" not in probe
+
+
+_AUTO_HARNESS_HEAD = r"""
+var window = globalThis;
+var location = { href: 'http://x/sleeper/2026/abc/dashboard', pathname: '/sleeper/2026/abc/dashboard', reload: function(){} };
+window.location = location;
+var navigator = { serviceWorker: null };
+var postCount = 0, getCount = 0, probeCount = 0, swapCount = 0, hookCount = 0;
+var staleTs = Date.now() - 16 * 60000;
+var freshTs = Date.now();
+var root = { dataset: { cacheTs: String(staleTs), season: String(new Date().getFullYear()) }, querySelectorAll: function(){ return []; } };
+var sheetTime = { textContent: '', classList: { toggle: function(){} } };
+var button = { disabled: false, _brWired: false, setAttribute: function(){}, removeAttribute: function(){}, addEventListener: function(){} };
+var elements = { 'page-root': root, 'brSheetRefreshTime': sheetTime, 'brSheetRefresh': button };
+var document = {
+  visibilityState: 'visible',
+  getElementById: function(id){ return elements[id] || null; },
+  querySelector: function(){ return null; },
+  addEventListener: function(){},
+  createElement: function(){ return { style: {}, setAttribute: function(){}, innerHTML: '' }; },
+  body: { appendChild: function(el){ elements[el.id] = el; } }
+};
+window.matchMedia = function(){ return { matches: true }; };
+var setInterval = function(){ return 0; };
+var DOMParser = function(){};
+DOMParser.prototype.parseFromString = function(html){
+  var m = /data-cache-ts=["'](\d+)/.exec(html);
+  return { getElementById: function(id){ return id === 'page-root' && m ? { dataset: { cacheTs: m[1] } } : null; } };
+};
+window.brSwapPageRoot = function(html){
+  swapCount++;
+  var m = /data-cache-ts=["'](\d+)/.exec(html);
+  if (!m) return false;
+  root.dataset.cacheTs = m[1];
+  return true;
+};
+function response(ok, body){ return { ok: ok, status: ok ? 200 : 500, text: function(){ return Promise.resolve(body || ''); } }; }
+"""
+
+
+def _run_node(harness: str, timeout: int = 25):
+    import shutil
+    import subprocess
+
+    if shutil.which("node") is None:
+        pytest.skip("Node.js not available")
+    with tempfile.TemporaryDirectory() as td:
+        fp = os.path.join(td, "first_load_check.js")
+        with open(fp, "w", encoding="utf-8") as fh:
+            fh.write(harness)
+        res = subprocess.run(["node", fp], capture_output=True, text=True, timeout=timeout)
+    assert res.returncode == 0, res.stderr or res.stdout
+
+
+@pytest.mark.skipif(os.environ.get("SKIP_NODE") == "1", reason="node skipped")
+def test_auto_probe_waits_for_fresh_then_fetches_document_once_node():
+    """Behavioral: the first document fetch comes back stale (the
+    rebuild is still running); the auto pass polls the freshness probe
+    instead of re-fetching the document, and fetches the document
+    exactly once more when the probe reports the new build."""
+    src = _freshness_iife()
+    harness = _AUTO_HARNESS_HEAD + r"""
+window.brFetchWithTimeout = function(url, opts){
+  if (url === '/api/refresh-league') { postCount++; return Promise.resolve(response(true)); }
+  if (url.indexOf('/api/league-freshness') === 0) {
+    probeCount++;
+    var ts = probeCount >= 2 ? freshTs : staleTs;
+    return Promise.resolve(response(true, JSON.stringify({ ok: true, cache_ts: ts, building: probeCount < 2 })));
+  }
+  getCount++;
+  var ts2 = getCount >= 2 ? freshTs : staleTs;
+  return Promise.resolve(response(true, '<main id="page-root" data-cache-ts="' + ts2 + '"></main>'));
+};
+""" + src + r"""
+(async function(){
+  await window.brMaybeAutoRevalidate();
+  if (postCount !== 1) process.exit(2);
+  if (probeCount !== 2) process.exit(3);
+  if (getCount !== 2) process.exit(4);
+  if (swapCount !== 1) process.exit(5);
+  if (window.brRefreshLeague._busy) process.exit(6);
+  process.exit(0);
+})().catch(function(e){ console.error(e); process.exit(7); });
+"""
+    _run_node(harness)
+
+
+@pytest.mark.skipif(os.environ.get("SKIP_NODE") == "1", reason="node skipped")
+def test_auto_probe_error_falls_back_to_document_loop_node():
+    """Behavioral: when the freshness probe itself errors, the auto
+    pass falls back to the pre-existing document stale-retry loop and
+    still succeeds when the rebuilt document lands."""
+    src = _freshness_iife()
+    harness = _AUTO_HARNESS_HEAD + r"""
+window.brFetchWithTimeout = function(url, opts){
+  if (url === '/api/refresh-league') { postCount++; return Promise.resolve(response(true)); }
+  if (url.indexOf('/api/league-freshness') === 0) { probeCount++; return Promise.resolve(response(false)); }
+  getCount++;
+  var ts2 = getCount >= 2 ? freshTs : staleTs;
+  return Promise.resolve(response(true, '<main id="page-root" data-cache-ts="' + ts2 + '"></main>'));
+};
+""" + src + r"""
+(async function(){
+  await window.brMaybeAutoRevalidate();
+  if (postCount !== 1) process.exit(2);
+  if (probeCount !== 1) process.exit(3);
+  if (getCount !== 2) process.exit(4);
+  if (swapCount !== 1) process.exit(5);
+  if (window.brRefreshLeague._busy) process.exit(6);
+  process.exit(0);
+})().catch(function(e){ console.error(e); process.exit(7); });
+"""
+    _run_node(harness)
+
+
+@pytest.mark.skipif(os.environ.get("SKIP_NODE") == "1", reason="node skipped")
+def test_auto_uses_page_hook_tier_without_document_fetch_node():
+    """Behavioral: when the page registers a brPageRefresh loader, the
+    auto pass expires the league and runs only that loader -- no
+    document fetch and no probe calls at all."""
+    src = _freshness_iife()
+    harness = _AUTO_HARNESS_HEAD + r"""
+window.brPageRefresh = function(){ hookCount++; return Promise.resolve(); };
+window.brFetchWithTimeout = function(url, opts){
+  if (url === '/api/refresh-league') { postCount++; return Promise.resolve(response(true)); }
+  if (url.indexOf('/api/league-freshness') === 0) { probeCount++; return Promise.resolve(response(false)); }
+  getCount++;
+  return Promise.resolve(response(true, '<main id="page-root" data-cache-ts="' + freshTs + '"></main>'));
+};
+""" + src + r"""
+(async function(){
+  await window.brMaybeAutoRevalidate();
+  if (postCount !== 1) process.exit(2);
+  if (hookCount !== 1) process.exit(3);
+  if (getCount !== 0) process.exit(4);
+  if (probeCount !== 0) process.exit(5);
+  if (window.brRefreshLeague._busy) process.exit(6);
+  process.exit(0);
+})().catch(function(e){ console.error(e); process.exit(7); });
+"""
+    _run_node(harness)
