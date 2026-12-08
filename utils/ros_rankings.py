@@ -54,12 +54,19 @@ and 2.584 for the originally pitched 65/35 blend):
     PPG / total / games and positional rank. Weeks-out and bye handling
     apply inside each window independently.
   * Positional order in the full window is a factor model (Kaedon,
-    2026-11-18), NOT the ROS Pts total: within each position, five
-    factors are z-scored across the eligible pool and combined at
-    position-specific weights (ROS_MODEL_WEIGHTS, the tournament
-    winner as of 2026-11-22: ROS PPG plus expected games only —
-    QB/RB .833/.167, WR PPG alone, TE .952/.048; schedule,
-    consistency and team offense carry no score weight). Form,
+    2026-11-18), NOT the ROS Pts total: within each position the
+    score is the z-score of one rate, the ROS PPG itself
+    (ROS_MODEL_WEIGHTS, PPG alone at every position since the
+    2026-12-08 per-game ruling; schedule, consistency and team
+    offense carry no score weight). Games left never enters the
+    score: the old z-scored games factor was a cliff — a 3-game
+    player sat ~3 SD below a pool of 4-game players on that
+    factor alone (Javonte Williams, RB9 by rate, fell to RB20
+    and off the overall board over Dallas's Week 14 bye) — and
+    the owner's principle is that the ranking states a per-game
+    order: over the next four weeks, these players will have the
+    most points per game, in that order. Games left is shown on
+    the board as information only. Form,
     ceiling and role trend are
     still computed for every player but carry no score weight: the
     v3 audit found all three cost accuracy at every position. Form is
@@ -70,8 +77,8 @@ and 2.584 for the originally pitched 65/35 blend):
     ``ros_score`` and ``ros_pos_rank`` follows it; the Stretch and
     Playoff windows keep the total-points order. There is NO
     availability floor on the ranking: a returner stays ranked on his
-    post-return scheduled games, differentiated by the games factor
-    alone.
+    post-return scheduled games, differentiated by his per-game
+    rate alone.
 
 Eligibility (the playoff boards' gates): at least 3 games played this
 season AND a real role: the team's #1 at his position (by points per
@@ -373,11 +380,39 @@ def qb_ros_ppg(fwd_ppg: float, form_ppg: Optional[float],
 # and the overall machinery (VOR slot-fill + QB calibration) are
 # unchanged: graded as prod_win in OVERALL_TOURNAMENT_2026-11-22.md
 # (1QB +0.655 / SF +0.773).
+#
+# Per-game ordering (Kaedon, 2026-12-08, "I care more about
+# accuracy than people's perception. My rankings should
+# basically say: over the next four weeks these players will
+# have the most points per game, and it should be in order of
+# that"): games left is OUT of the score entirely, at every
+# position. The tournament set's z-scored games factor was a
+# cliff: games left in a ROS window are nearly constant (almost
+# every player has the same count), so the pool SD is a fraction
+# of a game and a player one game short sat ~3 SD below the pool
+# on that factor alone; at the QB/RB .167 weight that was a
+# ~0.55 score swing, more than a 4-PPG talent gap is worth. The
+# live case was Javonte Williams (2026-12-08): season RB5, RB9
+# by ROS rate (16.66), scored RB20 and off the overall Top 50
+# purely because Dallas's Week 14 bye leaves him 3 games —
+# behind backs priced 12.75-13.1 that no manager would take over
+# him for one missed week. CeeDee Lamb, also 3 games, stayed
+# WR3 only because WR never carried the factor: the charge was
+# not even consistent across positions. A replacement-priced
+# games blend was built first and set aside the same day: the
+# owner's principle is that the ranking states a per-game order,
+# and games left is information for the reader (the pill still
+# shows it), never an ordering input. The weights below are
+# therefore PPG alone everywhere. This is an owner ruling on
+# what the ranking MEANS, NOT a tournament result: the
+# tournament crowned games-as-a-z-factor, and neither the blend
+# nor pure per-game order has been graded against it on the
+# historical harness.
 ROS_MODEL_WEIGHTS = {
-    "QB": {"ppg": 0.833, "games": 0.167},
-    "RB": {"ppg": 0.833, "games": 0.167},
-    "WR": {"ppg": 1.000},
-    "TE": {"ppg": 0.952, "games": 0.048},
+    "QB": {"ppg": 1.0},
+    "RB": {"ppg": 1.0},
+    "WR": {"ppg": 1.0},
+    "TE": {"ppg": 1.0},
 }
 # The schedule factor's z-score contribution is clipped to +/- this
 # before weighting (v3): the factor reads Weeks 15-17 opponents only
@@ -480,18 +515,22 @@ def ros_model_scores(
         position: str,
 ) -> Dict[str, float]:
     """Weighted z-score sum for one position's pool, at
-    ROS_MODEL_WEIGHTS (the tournament winner: ppg, plus games at
-    QB/RB/TE; every other factor is unscored).
+    ROS_MODEL_WEIGHTS (PPG alone at every position since the
+    2026-12-08 per-game ruling; every other factor is unscored).
 
     ``factors_by_pid`` maps pid -> raw factor values (``sched``
-    already inverted, so a softer slate is a larger number); only the
-    factors named in ROS_MODEL_WEIGHTS are read, so the computed
-    form / ceiling / role / sched / consistency / offense values ride
-    along unscored. Every factor is z-scored across the pool exactly
-    as given, so the caller passes one position's eligible pool. The
-    schedule z-score clip at +/- SCHED_Z_CAP still applies to any
-    factor named ``sched`` before weighting; no position weights it
-    since the 2026-11-22 tournament set.
+    already inverted, so a softer slate is a larger number); only
+    the factors named in ROS_MODEL_WEIGHTS are read, so the computed
+    form / ceiling / role / sched / consistency / offense values —
+    and ``games`` itself — ride along unscored. Games left is
+    display information only (see the per-game ruling at
+    ROS_MODEL_WEIGHTS): the score is the pool z-score of the raw
+    PPG rate, so a 3-game player and a 4-game player at the same
+    rate score exactly the same. Every factor is z-scored across
+    the pool exactly as given, so the caller passes one position's
+    eligible pool. The schedule z-score clip at +/- SCHED_Z_CAP
+    still applies to any factor named ``sched`` before weighting;
+    no position weights it since the 2026-11-22 tournament set.
     """
     weights = ROS_MODEL_WEIGHTS[str(position or "").upper()]
     per_factor = {
@@ -1472,7 +1511,10 @@ _ROS_LAST_GOOD: dict = {"key": None, "payload": None}
 # v2: the role-trend PPG adjustment (2026-12-01).
 # v3: expected games = scheduled games, the availability discount is
 # out (Kaedon, 2026-12-01).
-ROS_BUILD_VERSION = 3
+# v4: per-game ordering (2026-12-08): games leaves the score
+# entirely; the score is the z-scored PPG rate alone at every
+# position (see ROS_MODEL_WEIGHTS).
+ROS_BUILD_VERSION = 4
 
 
 def _ros_disk_cache_path(season: int) -> str:
