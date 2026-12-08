@@ -27551,7 +27551,18 @@ def index():
                 logger.warning("[picker] opening resolution failed", exc_info=True)
                 _picker_html = None
             if _picker_html is not None:
-                return render_page("My Leagues", None, "portfolio", _picker_html)
+                _picker_resp = make_response(
+                    render_page("My Leagues", None, "portfolio", _picker_html))
+                # The picker is a snapshot of one account state: it is
+                # rendered only while no opening league resolves, so the
+                # moment a default is set this document is wrong (it
+                # shows no default and unchecked boxes). Mark it so the
+                # service worker never stores it in, or paints it from,
+                # its page cache as the shell for "/" -- otherwise the
+                # next launch can paint this pre-default snapshot while
+                # the stored default sits untouched in the database.
+                _picker_resp.headers["X-BR-Opening-Picker"] = "1"
+                return _picker_resp
         _lid = session.get("last_league_id")
         _plt = session.get("last_platform")
         _ssn = session.get("last_season")
