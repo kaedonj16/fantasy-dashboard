@@ -62,6 +62,14 @@ def _league_ctx_cache_valid(*a, **k):
     from app import _league_ctx_cache_valid as _fn
     return _fn(*a, **k)
 
+def _warm_league_ctx_async(*a, **k):
+    from app import _warm_league_ctx_async as _fn
+    return _fn(*a, **k)
+
+def _league_cache_ts_ms(*a, **k):
+    from app import _league_cache_ts_ms as _fn
+    return _fn(*a, **k)
+
 def get_league_ctx_from_cache(*a, **k):
     from app import get_league_ctx_from_cache as _fn
     return _fn(*a, **k)
@@ -279,7 +287,75 @@ def api_refresh_league():
                 _DRAFT_GRADES_CACHE.pop(_k, None)
     except Exception:
         logger.debug("suppressed exception", exc_info=True)
-    return jsonify({"ok": True})
+    # Kick the rebuild NOW instead of leaving it to the client's next
+    # document fetch (2026-12-08: the first load after the 15-minute
+    # auto-refresh window failed / never finished because expire only
+    # marked force_refresh, and the client's ~22s stale-retry loop gave
+    # up while the cold rebuild it was waiting on had not even started
+    # until a document fetch won the build locks). The warm is the
+    # existing deduplicated path: _LEAGUE_WARM_INFLIGHT plus the
+    # cross-worker single-flight lock inside get_league_ctx_from_cache
+    # mean exactly one build per league runs while one is in flight, on
+    # this worker or a sibling. revalidate=True makes the warm force a
+    # real rebuild rather than being answered by the live-window SWR
+    # branch. Fail-soft: the expire itself already succeeded, and the
+    # client's probe/document loop remains as the fallback.
+    building = False
+    try:
+        _warm_league_ctx_async(platform, league_id, season, revalidate=True)
+        building = True
+    except Exception:
+        logger.debug("[refresh-league] warm kick failed", exc_info=True)
+    return jsonify({"ok": True, "building": building})
+
+
+@internal_bp.route("/api/league-freshness", methods=["GET"])
+@limiter.limit("120 per minute")
+def api_league_freshness():
+    """Cache-only freshness probe for the auto-refresh wait loop.
+
+    Returns the league snapshot's last successful build time (ms, from
+    _league_cache_ts_ms -- a bare DASHBOARD_CACHE read, allow_build=False
+    in effect: this endpoint never builds a context, renders a page, or
+    touches a provider). The client polls it after an expire while the
+    kicked warm rebuilds, and fetches the full document exactly once
+    when cache_ts passes the timestamp it started from, instead of
+    re-fetching (and re-rendering) the whole document on every retry.
+    ``building`` is True while a force_refresh marker is still pending
+    on this worker's entry. Same authorization as /api/refresh-league.
+    """
+    platform = (request.args.get("platform") or "sleeper").strip().lower()
+    league_id = (request.args.get("league_id") or "").strip()
+    try:
+        season = int(request.args.get("season") or datetime.now().year)
+    except (TypeError, ValueError):
+        season = datetime.now().year
+    if not league_id:
+        return jsonify({"error": "league_id required"}), 400
+
+    if not _refresh_league_authorized(
+        platform=platform,
+        season=season,
+        league_id=league_id,
+        provided_secret=str(request.args.get("secret") or ""),
+        last_league_id=str(session.get("last_league_id") or ""),
+        member_id=session.get("viewer_user_id") or session.get("viewer_username"),
+        account_id=session.get("account_id"),
+    ):
+        return jsonify({"error": "forbidden"}), 403
+
+    ts_ms = 0
+    try:
+        ts_ms = int(_league_cache_ts_ms(platform, season, league_id) or 0)
+    except Exception:
+        logger.debug("[league-freshness] ts read failed", exc_info=True)
+    building = False
+    try:
+        entry = _dashboard_cache().get(_cache_key(platform, season, league_id)) or {}
+        building = bool(entry.get("force_refresh"))
+    except Exception:
+        logger.debug("[league-freshness] entry read failed", exc_info=True)
+    return jsonify({"ok": True, "cache_ts": ts_ms, "building": building})
 
 
 @internal_bp.route("/api/flush-value-cache", methods=["POST"])

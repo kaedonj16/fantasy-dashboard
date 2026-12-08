@@ -5700,6 +5700,37 @@ function showLoginGate(target, opts) {
     }
   }
 
+  // Delayed loading escape for auto-revalidate runs. An auto run the
+  // user did not start keeps skipEscape's no-Cancel behaviour while it
+  // is young (showRefreshOverlay disarmed the escape), but a genuinely
+  // stuck first load used to offer no exit at all until the 90s
+  // watchdog fired. Arm the escape with the standard hard threshold
+  // (~22s): its Cancel / Try again / Reload actions only surface once
+  // that timer elapses, so a normal short auto run is unchanged, and a
+  // long one gives the user a way out well before the watchdog. The
+  // escape's own settle paths disarm it, as do the modal's
+  // success/failure/hide paths.
+  function armDelayedAutoEscape() {
+    var el = document.getElementById('brRefreshOverlay');
+    if (!el || !window.brLoadingEscape) return;
+    window.brLoadingEscape.arm(el, {
+      slowMessage: 'Still refreshing… rebuilding league data can take a moment.',
+      hardMessage: 'Refresh is taking longer than usual.',
+      hardMs: 22000,
+      onCancel: function () {
+        cancelRefresh();
+      },
+      onRetry: function () {
+        // Mirror the manual escape's trap fix: cancel first (clears
+        // _busy synchronously), then start a fresh manual run.
+        cancelRefresh();
+        doRefresh();
+      },
+      fallbackHref: location.href,
+      fallbackLabel: 'Reload page',
+    });
+  }
+
   function ackBypassCache(url) {
     return new Promise(function (resolve) {
       var done = false;
@@ -5787,6 +5818,17 @@ function showLoginGate(target, opts) {
   }
 
   function fetchFreshDocument(beforeTs, signal, url) {
+    return fetchFreshDocumentImpl(beforeTs, signal, url, null);
+  }
+
+  // Auto-revalidate variant: on a stale answer, wait on the cheap
+  // freshness probe instead of re-fetching the whole document on the
+  // document retry loop's short budget (see fetchFreshDocumentImpl).
+  function fetchFreshDocumentWithProbe(beforeTs, signal, url) {
+    return fetchFreshDocumentImpl(beforeTs, signal, url, { probeFreshness: true });
+  }
+
+  function fetchFreshDocumentImpl(beforeTs, signal, url, opts) {
     // Fetch the URL the refresh run STARTED on, never the live location:
     // the user may have navigated to another page while the league was
     // expiring, and refetching (then swapping in) whatever page they are
@@ -5845,10 +5887,98 @@ function showLoginGate(target, opts) {
         }
       });
     }
+    // Freshness-probe wait (auto-revalidate only, opts.probeFreshness):
+    // the document loop below spends a full page render on every stale
+    // retry, and its ~22s of waits can still run out before a cold
+    // rebuild lands (7-28s, 30-60s live) -- the first-load-after-15-min
+    // failure. When the caller opts in, a stale answer instead polls
+    // the cheap cache-only /api/league-freshness probe (a bare cache
+    // timestamp read; no build, no render) every ~3s for up to 75s --
+    // inside the 90s watchdog -- and fetches the full document exactly
+    // ONCE once the probe reports a build newer than beforeTs. Polls
+    // are hard-bounded (<=25). If the probe itself errors (transport,
+    // auth, parse), the run falls back to the document retry loop
+    // below, unchanged. Manual Refresh Data does not opt in, so its
+    // behaviour is untouched.
+    var FRESHNESS_PROBE_INTERVAL_MS = 3000;
+    var FRESHNESS_PROBE_BUDGET_MS = 75000;
+    var FRESHNESS_PROBE_MAX_POLLS = 25;
+    var probeEnabled = !!(opts && opts.probeFreshness);
+    var probeAttempted = false;
+    function probeFreshnessTs() {
+      var parts = [];
+      try {
+        parts = new URL(target, location.href).pathname.split('/').filter(Boolean);
+      } catch (e) {
+        parts = String(target).split('/').filter(Boolean);
+      }
+      if (parts.length < 3) return Promise.reject(new Error('freshness probe unavailable'));
+      var probeUrl = '/api/league-freshness?platform=' + encodeURIComponent(parts[0])
+        + '&season=' + encodeURIComponent(parts[1])
+        + '&league_id=' + encodeURIComponent(parts[2]);
+      var probeOpts = {
+        credentials: 'same-origin', signal: signal,
+        headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' }
+      };
+      var probeReq = typeof window.brFetchWithTimeout === 'function'
+        ? window.brFetchWithTimeout(probeUrl, probeOpts, 10000)
+        : fetch(probeUrl, probeOpts);
+      return probeReq.then(function (res) {
+        if (!res.ok) throw new Error('league-freshness ' + res.status);
+        return res.text();
+      }).then(function (text) {
+        var data = JSON.parse(text);
+        var ts = data ? parseInt(data.cache_ts != null ? data.cache_ts : data.cacheTs, 10) : NaN;
+        if (!isFinite(ts)) throw new Error('league-freshness bad payload');
+        return ts;
+      });
+    }
+    function waitForFreshViaProbe(staleErr) {
+      var startedAt = Date.now();
+      var polls = 0;
+      function poll() {
+        if (signal && signal.aborted) throw staleErr;
+        if (polls >= FRESHNESS_PROBE_MAX_POLLS) throw staleErr;
+        if (polls > 0 && Date.now() - startedAt >= FRESHNESS_PROBE_BUDGET_MS) throw staleErr;
+        polls++;
+        return probeFreshnessTs().then(function (ts) {
+          if (ts && beforeTs && ts > beforeTs) {
+            // The rebuild has landed: fetch the document exactly once
+            // for this fresh signal. A stale answer here is a race
+            // (a sibling worker served the old build), so keep polling
+            // inside the same budget instead of burning document
+            // retries; any other error is fatal to the probe path.
+            return attempt().catch(function (err) {
+              if (err && err.message === 'stale refreshed document') return poll();
+              if (err) err._probeFatal = true;
+              throw err;
+            });
+          }
+          if (polls >= FRESHNESS_PROBE_MAX_POLLS) throw staleErr;
+          if (Date.now() - startedAt >= FRESHNESS_PROBE_BUDGET_MS) throw staleErr;
+          return abortableWait(FRESHNESS_PROBE_INTERVAL_MS).then(poll);
+        });
+      }
+      return poll();
+    }
     function attemptWithStaleWait(retryIdx) {
       return attempt().catch(function (err) {
         if (!err || err.message !== 'stale refreshed document') throw err;
         if (signal && signal.aborted) throw err;
+        if (probeEnabled && !probeAttempted) {
+          probeAttempted = true;
+          return waitForFreshViaProbe(err).catch(function (probeErr) {
+            if (probeErr && probeErr.name === 'AbortError') throw probeErr;
+            if (signal && signal.aborted) throw err;
+            // The probe worked but the budget ran out: the run fails
+            // as a normal stale failure, exactly as the old loop did.
+            if (probeErr && probeErr.message === 'stale refreshed document') throw probeErr;
+            if (probeErr && probeErr._probeFatal) throw probeErr;
+            // The probe itself errored: fall back to the document
+            // retry loop, unchanged.
+            return attemptWithStaleWait(0);
+          });
+        }
         if (retryIdx >= STALE_RETRY_DELAYS_MS.length) throw err;
         return abortableWait(STALE_RETRY_DELAYS_MS[retryIdx])
           .then(function () { return attemptWithStaleWait(retryIdx + 1); });
@@ -6265,6 +6395,11 @@ function showLoginGate(target, opts) {
     // animateIn: on open the modal eases in instead of snapping open;
     // the expire/fetch work below starts immediately either way.
     showRefreshOverlay(true, { skipEscape: true, animateIn: true });
+    // ...but not escape-less forever: arm the delayed escape so a run
+    // still going at the ~22s hard threshold surfaces Cancel / Try
+    // again / Reload instead of stranding the user on a bare spinner
+    // until the 90s watchdog (see armDelayedAutoEscape).
+    armDelayedAutoEscape();
     // Outcome for this run's modal settle: null until the run actually
     // completes its work, so a superseded/navigated-away run just
     // closes the modal instead of claiming a success it did not earn.
@@ -6273,14 +6408,49 @@ function showLoginGate(target, opts) {
       await expireLeague(controller ? controller.signal : undefined);
       if (runId !== doRefresh._run) return;
       if (location.href !== startHref) return;
-      var fresh = await fetchFreshDocument(beforeTs, controller ? controller.signal : undefined, startHref);
+      // Cheap tier first, like doRefresh: a page that registers its own
+      // targeted loader (brPageRefresh) already owns a verified
+      // in-place load for exactly its data, and the expire above is the
+      // actual data refresh -- so run only that loader and settle,
+      // with no document fetch, no stale-timestamp check, and no full
+      // rebuild-and-render wait on the first load. If the targeted
+      // load fails, fall through to the document path below rather
+      // than failing the run (the same fall-through doRefresh uses).
+      var autoPageHook = window.brPageRefresh;
+      if (typeof autoPageHook === 'function') {
+        try {
+          await autoPageHook();
+          if (runId !== doRefresh._run) return;
+          if (location.href !== startHref) return;
+          updateLabels();
+          tapOutcome = 'success';
+          return;
+        } catch (hookErr) {
+          if (runId !== doRefresh._run) return;
+          // Targeted load failed: fall through to the global path.
+        }
+      }
+      var fresh = await fetchFreshDocumentWithProbe(beforeTs, controller ? controller.signal : undefined, startHref);
       if (runId !== doRefresh._run) return;
       if (location.href !== startHref) return;
       // Swap in place when the page allows it; otherwise leave the cache warmed
       // so the next load is fresh. A background pass must never yank the page out
       // from under the reader with a full reload the way an explicit Refresh may.
-      if (!autoSwapBlocked() && canSwapInPlace() && window.brSwapPageRoot(fresh.html)) {
-        updateLabels();
+      // Section tier before the full-root swap, again like doRefresh:
+      // swap only the sections whose markup changed when the page is
+      // section-swappable. Swap-blocked pages (Advanced Metrics, Trade
+      // Database) skip both tiers and just keep the warmed cache.
+      if (!autoSwapBlocked()) {
+        var autoSectionRes = null;
+        try {
+          autoSectionRes = typeof window.brSwapChangedSections === 'function'
+            ? window.brSwapChangedSections(fresh.html) : null;
+        } catch (sectionErr) { autoSectionRes = null; }
+        if (autoSectionRes) {
+          updateLabels();
+        } else if (!autoSwapBlocked() && canSwapInPlace() && window.brSwapPageRoot(fresh.html)) {
+          updateLabels();
+        }
       }
       tapOutcome = 'success';
     } catch (e) {
