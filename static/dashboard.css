@@ -47337,22 +47337,25 @@ table.rz-bs-table th {
     text-transform: uppercase;
     letter-spacing: .05em;
     padding: 6px 6px 6px 0;
-    text-align: right;
+    /* Stat headers centre over their values, like the FP column. */
+    text-align: center;
     white-space: nowrap;
 }
 table.rz-bs-table th:first-child,
 table.rz-bs-table td:first-child { text-align: left; }
 table.rz-bs-table td {
     padding: 8px 6px 8px 0;
-    text-align: right;
+    text-align: center;
     border-top: 1px solid var(--rz-border);
     color: var(--rz-muted);
-    white-space: nowrap;
 }
 table.rz-bs-table td.rz-bs-pname {
     color: var(--rz-text);
     font-weight: 700;
+    /* Player names are never truncated in the box score: no nowrap, no
+       ellipsis -- a long name wraps to a second line and the row grows. */
     white-space: normal;
+    overflow-wrap: break-word;
 }
 table.rz-bs-table tr[data-pid]:not([data-pid=""]) td.rz-bs-pname { cursor: pointer; }
 .rz-bs-empty { text-align: center; padding: 36px 20px; color: var(--rz-muted); font-size: 13px; }
@@ -57384,10 +57387,13 @@ table.rz-bs-table td.rz-bs-fp.is-lead {
 /* ── Tight, uniform stat columns ───────────────────────────────────────────
    FP is 48px and every stat column is 52px, in every group, so the stat
    cluster packs tight against the right edge and the same column edges line
-   up across QB/RB/WR/TE. The colgroup carries the widths (fixed layout
-   reads those first); the th/td rules below state the same widths for the
-   first row. Longer headers wrap to two lines, bottom aligned with
-   single-line headers. */
+   up across QB/RB/WR/TE. The builders pad every group in a panel to the
+   same stat-slot count (empty .rz-bs-pad cells, minimum 4 slots), so with
+   these identical tracks the FP column itself sits at the same x in every
+   group instead of drifting with each group's own column count. The
+   colgroup carries the widths (fixed layout reads those first); the th/td
+   rules below state the same widths for the first row. Longer headers
+   wrap to two lines, bottom aligned with single-line headers. */
 table.rz-bs-table col.rz-bs-cfp { width: 48px; }
 table.rz-bs-table col.rz-bs-cstat { width: 52px; }
 table.rz-bs-table th.rz-bs-fp,
