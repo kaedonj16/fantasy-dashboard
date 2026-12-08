@@ -43,7 +43,7 @@ def build_nfl_teams_body(
         for s in seasons
     )
     tabs = "".join(
-        f'<button type="button" role="tab" data-view="{v}" aria-selected="{str(v == view).lower()}">{label}</button>'
+        f'<button type="button" class="tab-btn{" active" if v == view else ""}" role="tab" data-view="{v}" aria-selected="{str(v == view).lower()}">{label}</button>'
         for v, label in VIEW_DEFS
     )
     return f"""
@@ -60,12 +60,12 @@ def build_nfl_teams_body(
 .nt-hbtn:hover{{background:var(--row)}}
 .nt-seaslab{{font-size:13px;color:var(--text-muted)}}
 .nt-csel select{{appearance:none;background:var(--card);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px 30px 8px 12px;font-size:13px;min-height:38px;cursor:pointer;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%23888' fill='none' stroke-width='1.5'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 10px center}}
-.nt-tabs{{display:flex;gap:20px;margin:14px 0 0;flex-wrap:wrap;border-bottom:1px solid var(--border);padding:0 2px}}
-.nt-tabs button{{padding:8px 2px 10px;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;background:transparent;color:var(--text-muted);font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap;min-height:36px;font-family:inherit}}
-.nt-tabs button:hover{{color:var(--text)}}
-.nt-tabs button[aria-selected="true"]{{background:transparent;border-bottom-color:var(--accent);color:var(--text);font-weight:700}}
+.nt-page .tab-strip{{margin:14px 0 0}}
+.nt-page .tab-btn[aria-selected="true"]{{background:var(--accent-soft);color:var(--accent)}}
+.nt-page .tab-btn:focus-visible{{outline:none !important}}
+@media(max-width:640px){{.nt-page .tab-strip{{flex-wrap:nowrap;overflow-x:auto}}.nt-page .tab-btn{{flex:0 0 auto;white-space:nowrap}}}}
 .nt-legend{{display:flex;align-items:center;justify-content:flex-end;gap:6px;margin:10px 2px 0;font-size:11px;color:var(--text-muted)}}
-.nt-sw{{display:inline-block;width:22px;height:10px;border-radius:3px;flex:none}}
+.nt-sw{{display:inline-block;width:28px;height:14px;border-radius:3px;flex:none}}
 .nt-tcard{{overflow:hidden;margin-top:12px}}
 .nt-tscroll{{overflow-x:auto}}
 table.nt-rank{{border-collapse:separate;border-spacing:0;width:100%;min-width:680px}}
@@ -245,8 +245,8 @@ table.nt-depth>thead>tr>th:first-child{{z-index:2}}
     </div>
   </div>
   <div class="nt-cbody">
-    <div class="nt-tabs" role="tablist" id="ntTabs" aria-label="Ranking views">{tabs}</div>
-    <div class="nt-legend" aria-hidden="true"><span>Strongest</span><span class="nt-sw" style="background:#22c55e18"></span><span class="nt-sw" style="background:#84cc1618"></span><span class="nt-sw" style="background:#f59e0b18"></span><span class="nt-sw" style="background:#ef444418"></span><span>Weakest</span></div>
+    <div class="tab-strip" role="tablist" id="ntTabs" aria-label="Ranking views">{tabs}</div>
+    <div class="nt-legend" aria-hidden="true"><span>Strongest</span><span class="nt-sw" style="background:#22c55e"></span><span class="nt-sw" style="background:#84cc16"></span><span class="nt-sw" style="background:#f59e0b"></span><span class="nt-sw" style="background:#ef4444"></span><span>Weakest</span></div>
     <div class="nt-tcard" id="ntListWrap">
       <div class="nt-tscroll"><table class="nt-rank" id="ntTbl" aria-label="NFL team rankings"></table></div>
       <p class="nt-tnote" id="ntTableNote"></p>
@@ -411,6 +411,7 @@ function renderTabs(){{
     var v=b.getAttribute("data-view");
     var on=(v===state.view);
     b.setAttribute("aria-selected",on?"true":"false");
+    b.classList.toggle("active",on);
     if(b.__ntv!==v){{b.__ntv=v;b.onclick=function(){{update({{view:v,sortKey:VIEWS[v].def,sortDir:defaultDir(VIEWS[v].cols[0])}},true);}};}}
   }});
 }}
