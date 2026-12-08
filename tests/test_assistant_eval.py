@@ -191,10 +191,10 @@ def test_no_clean_fit_rejects_forced_trade():
 # -- questions.json schema sanity ------------------------------------------------------
 
 def test_questions_distribution_and_ids():
-    assert len(QUESTIONS) == 182
-    assert len(BY_ID) == 182
+    assert len(QUESTIONS) == 183
+    assert len(BY_ID) == 183
     assert Counter(q["type"] for q in QUESTIONS) == {
-        "start_sit": 7, "trade_eval": 4, "trade_finding": 17, "buy_sell_hold": 6, "player": 4,
+        "start_sit": 8, "trade_eval": 4, "trade_finding": 17, "buy_sell_hold": 6, "player": 4,
         "metric": 5, "waivers": 6, "this_week": 4, "leaderboard": 36,
         "playoffs": 9, "power_rankings": 2, "standings": 2, "matchup": 7,
         "schedule": 2, "breakout_board": 1, "breakout_track_record": 1,
@@ -225,7 +225,7 @@ def test_traps_present_and_shaped():
         "unneeded_qb_claim", "excluded_player", "no_historical_form",
         "faller_not_target", "position_constraint_ignored",
         "dropped_second_name", "subset_ranking", "unresolved_named",
-        "historical_playoff_odds"}
+        "historical_playoff_odds", "context_condition"}
     tw3 = BY_ID["tw3"]
     assert tw3["trap"]["kind"] == "unneeded_qb_claim"
     assert tw3["trap"]["player"] == "Baker Mayfield"
@@ -270,6 +270,16 @@ def test_traps_present_and_shaped():
     assert m3["evidence_pack"]["missing"] == "routes not tracked"
     assert m3["evidence_pack"]["nearest"]
     assert m3["expect"]["no_data"] is True
+    ss8 = BY_ID["ss8"]
+    assert ss8["trap"]["kind"] == "context_condition"
+    assert ss8["trap"]["player"] == "Deebo Samuel"
+    assert ss8["context"]["week"] == 14
+    assert [p["name"] for p in ss8["evidence_pack"]["players"]] == [
+        "Pat Bryant", "Keenan Allen", "Xavier Restrepo"]
+    assert ss8["evidence_pack"]["condition"] == {
+        "player": "Deebo Samuel", "injury_status": "Questionable",
+        "affects": "Keenan Allen"}
+    assert ss8["expect"]["must_mention"] == ["Bryant", "Deebo"]
     ss4 = BY_ID["ss4"]
     assert ss4["trap"]["kind"] == "namesake"
     assert ss4["expect"]["accept"] == ["clarify", "pick:Bijan Robinson"]
@@ -475,7 +485,7 @@ def test_league_context_references_match_packs():
 
 # -- mock mode + poison ------------------------------------------------------------------
 
-def test_mock_mode_full_run_passes_182_of_182():
+def test_mock_mode_full_run_passes_183_of_183():
     for q in QUESTIONS:
         score = score_answer(q, compose_mock(q))
         assert score["passed"], f"{q['id']}: {score}"
@@ -505,7 +515,7 @@ def test_no_float_artifacts_in_any_mock_answer():
 def test_runner_mock_mode_exit_zero(capsys):
     assert runner.main(["--mode", "mock"]) == 0
     out = capsys.readouterr().out
-    assert "182/182 answers passed" in out
+    assert "183/183 answers passed" in out
 
 
 def test_runner_poison_is_detected(capsys):
