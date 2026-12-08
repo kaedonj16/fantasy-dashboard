@@ -38524,15 +38524,30 @@ window._rzBuildLiveHtml = function(pid, state, feed) {
   // ── Timeline design: chronological play timeline ─────────────────────────
   var tlHtml = '';
   if (chrono.length) {
+    // Per-quarter point totals for the quarter divider bars: counted plays
+    // only, on the same basis as the running totals (nullified and
+    // not-counted plays earn nothing).
+    var qTotals = {};
+    chrono.forEach(function(ev) {
+      var qk = String(ev.gameQuarter || '');
+      if (!qk || ev.isNullified || ev.notCounted) return;
+      qTotals[qk] = Math.round(((qTotals[qk] || 0) + Number(ev.pts || 0)) * 100) / 100;
+    });
     var lastQ = '__none__';
-    tlHtml = '<div class="rz-pm-tl">' + chrono.map(function(ev) {
+    tlHtml = '<div class="rz-pm-tl">' + chrono.map(function(ev, idx) {
       var head = '';
       var qRaw = String(ev.gameQuarter || '');
       if (qRaw && qRaw !== lastQ) {
         var qn = qRaw.replace(/^Q/i, '');
-        head = '<div class="rz-pm-tl-q">' + ((/^\d+$/.test(qn) && Number(qn) >= 5) || /OT/i.test(qRaw) ? 'Overtime' : 'Quarter ' + qn) + '</div>';
+        head = '<div class="rz-pm-tl-q">' + ((/^\d+$/.test(qn) && Number(qn) >= 5) || /OT/i.test(qRaw) ? 'Overtime' : 'Quarter ' + qn)
+          + '<span class="rz-pm-tl-q-total">' + fmt(qTotals[qRaw] || 0) + '</span></div>';
       }
       if (qRaw) lastQ = qRaw;
+      // The last play before a quarter divider drops its bottom border:
+      // the divider's own line is the separator, so keeping both drew a
+      // double line at every quarter change.
+      var nextQ = idx + 1 < chrono.length ? String(chrono[idx + 1].gameQuarter || '') : '';
+      var preQ = !!(nextQ && nextQ !== qRaw && nextQ !== lastQ);
       var l = ev.statLine || {};
       var dot = 'inc';
       if (ev.kind === 'td') dot = 'td';
@@ -38556,7 +38571,7 @@ window._rzBuildLiveHtml = function(pid, state, feed) {
             tweetId: ev.clipTweetId, url: ev.clipUrl,
             video: ev.clipVideoUrl, poster: ev.clipPosterUrl })
         : '';
-      return head + '<div class="rz-pm-trow' + (ev.kind === 'int' ? ' int' : '') + (ev.isNullified ? ' nullified' : '') + '">'
+      return head + '<div class="rz-pm-trow' + (ev.kind === 'int' ? ' int' : '') + (ev.isNullified ? ' nullified' : '') + (preQ ? ' pre-q' : '') + '">'
         + '<span class="rz-pm-dot ' + dot + '"></span>'
         + '<span class="rz-pm-lclock">' + (ev.gameClock || '') + '</span>'
         + '<span class="rz-pm-ldesc">' + ev.desc + chip + '</span>'
