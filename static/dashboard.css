@@ -55961,7 +55961,12 @@ a, button, [role="button"], [role="tab"], summary, label,
 .csd-option[aria-disabled="true"] { cursor:not-allowed; opacity:.5; }
 
 @media (max-width:768px) {
-  .top-nav.br-mnav .br-ctx-league-wrap { min-width:0; max-width:calc(100vw - 112px); }
+  /* position:static so the switcher menu below anchors to the top nav
+     instead of the league pill: pill-anchored (left:0 on the wrap), a
+     menu up to 80vw wide started past the logo and ran off the right
+     edge of the screen. Same pattern as the mobile changelog panel. */
+  .top-nav.br-mnav .br-ctx-league-wrap { min-width:0; max-width:calc(100vw - 112px); position: static; }
+  .top-nav.br-mnav .br-ctx-menu { top: calc(100% + 8px); left: 12px; right: 12px; width: auto; max-width: none; }
   .top-nav.br-mnav .br-ctx-name { display:block; max-width:calc(100vw - 162px); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .rz-load-error { margin-inline:12px; }
 }
