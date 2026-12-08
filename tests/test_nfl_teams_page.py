@@ -412,6 +412,37 @@ def test_page_builder_adv_metrics_shell():
     assert 'id="ntProfile"' in html
 
 
+def test_page_tabs_use_canonical_tab_strip_and_solid_legend():
+    from dashboard_services.pages.nfl_teams_page import build_nfl_teams_body
+
+    html = build_nfl_teams_body(2026, team="", view="overview",
+                                available_seasons=[2026])
+    # View tabs use the canonical in-card strip from the other pages
+    # (Standings / Power Rankings / Teams), not the bespoke .nt-tabs CSS.
+    assert ".nt-tabs" not in PAGE_SRC
+    assert 'class="tab-strip" role="tablist" id="ntTabs"' in html
+    assert 'class="tab-btn' in html
+    # Active tab carries both the global .active convention and
+    # aria-selected, and renderTabs() keeps .active in sync.
+    assert 'aria-selected="true"' in html
+    assert 'classList.toggle("active",on)' in PAGE_SRC
+    assert '.tab-btn[aria-selected="true"]' in PAGE_SRC
+    # The leaked global [role="tab"] focus ring (the sticky pill outline
+    # on touch) is opted out for these tabs, mirroring .ni-tab.
+    assert ".tab-btn:focus-visible" in PAGE_SRC
+    assert "outline:none !important" in PAGE_SRC
+    # Mobile: one scrollable line, never a wrap to a second row.
+    assert "flex-wrap:nowrap;overflow-x:auto" in PAGE_SRC
+    # Legend swatches are the SOLID EASE_FG colors the cell numbers use,
+    # not the 9.4%-alpha washes (which read as off-white at 22x10px).
+    for solid in ("#22c55e", "#84cc16", "#f59e0b", "#ef4444"):
+        assert f'class="nt-sw" style="background:{solid}"' in html
+    legend = html.split('class="nt-legend"', 1)[1].split("</div>", 1)[0]
+    for wash in ("#22c55e18", "#84cc1618", "#f59e0b18", "#ef444418"):
+        assert wash not in legend
+    assert "width:28px;height:14px" in PAGE_SRC
+
+
 def test_page_source_adv_metrics_table_markup():
     # Rank badges and heatmap wash-tile cells (B direction). The abbr chip
     # was removed; the team column is sticky instead.
