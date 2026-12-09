@@ -1823,6 +1823,15 @@ _INJURY_STATUS_CACHE: dict = {"ts": 0.0, "map": {}}
 _INJURY_STATUS_TTL = 1800.0
 
 
+# The players feed is ~38MB. A sim build (often a background thread
+# behind the dashboard's playoff-odds tile) must never sit blocked on
+# that download: the feed fetch runs on a side thread and the build
+# waits at most this long for it. On a cold process the first build
+# simply runs without statuses (position-average hazards) while the
+# fetch warms the provider cache for the next build.
+_INJURY_FEED_WAIT_SEC = 3.0
+
+
 def _injury_status_map() -> dict:
     """Best-effort {pid: INJURY_STATUS} from the live Sleeper players
     feed (the raw feed carries injury_status; the slim players index
@@ -1831,17 +1840,31 @@ def _injury_status_map() -> dict:
     now = time.time()
     if now - _INJURY_STATUS_CACHE["ts"] < _INJURY_STATUS_TTL and _INJURY_STATUS_CACHE["map"]:
         return _INJURY_STATUS_CACHE["map"]
-    out: dict = {}
-    try:
-        from dashboard_services.api import get_nfl_players
-        players = get_nfl_players() or {}
-        for pid, meta in players.items():
-            if isinstance(meta, dict):
-                status = str(meta.get("injury_status") or "").strip().upper()
-                if status:
-                    out[str(pid)] = status
-    except Exception:
-        out = {}
+    holder: dict = {}
+
+    def _load() -> None:
+        out: dict = {}
+        try:
+            from dashboard_services.api import get_nfl_players
+            players = get_nfl_players() or {}
+            for pid, meta in players.items():
+                if isinstance(meta, dict):
+                    status = str(meta.get("injury_status") or "").strip().upper()
+                    if status:
+                        out[str(pid)] = status
+        except Exception:
+            out = {}
+        holder["map"] = out
+
+    worker = threading.Thread(target=_load, daemon=True)
+    worker.start()
+    worker.join(timeout=_INJURY_FEED_WAIT_SEC)
+    if worker.is_alive():
+        # Feed still loading (cold cache / slow provider): proceed
+        # without statuses rather than blocking the sim on it. The
+        # side thread keeps running and warms the provider cache.
+        return {}
+    out = holder.get("map") or {}
     if out:
         _INJURY_STATUS_CACHE["ts"] = now
         _INJURY_STATUS_CACHE["map"] = out

@@ -3116,6 +3116,7 @@ def render_matchup_slide(
         div_by_rid: Optional[dict] = None,
         streaks: Optional[dict] = None,
         live_week_stats: Optional[dict] = None,
+        win_prob_out: Optional[dict] = None,
 ) -> str:
     """One slide with rows like:
        [Left Name] [Left Pts/Proj] [Right Pts/Proj] [Right Name]
@@ -4173,6 +4174,11 @@ def render_matchup_slide(
                 frac_lookup=_frac_lookup, margin_lookup=_margin_lookup,
             )
         if l_prob is not None:
+            if win_prob_out is not None:
+                # Share the exact number the win bar renders so callers
+                # (the dashboard hero) never recompute a second,
+                # slightly different win probability for the same game.
+                win_prob_out["left_win_prob"] = float(l_prob)
             lp = round(l_prob * 100)
             rp = 100 - lp
             l_leading = l_prob >= 0.5

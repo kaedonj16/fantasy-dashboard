@@ -128,3 +128,44 @@ def test_hero_win_prob_uses_the_slide_model():
     hero = hero[:hero.index("except Exception")]
     assert "simulate_matchup_line" in hero
     assert hero.index("simulate_matchup_line") < hero.index("compute_win_prob")
+
+
+def test_hero_win_prob_comes_from_the_slide():
+    """Even after the hero moved to the Lab sim it still drifted from
+    the card (32% vs 37%): the hero's own sim call used raw statuses
+    and differently-built frac/margin lookups. Now the slide reports
+    the exact probability its win bar renders through win_prob_out,
+    the dashboard passes that dict in, and the hero reads it BEFORE
+    any recompute of its own."""
+    import pathlib
+    root = pathlib.Path(spo.__file__).resolve().parents[1]
+    dash = (root / "dashboard_services" / "pages" / "dashboard_page.py").read_text()
+    matchups = (root / "dashboard_services" / "matchups.py").read_text()
+    assert "win_prob_out: Optional[dict] = None" in matchups
+    assert 'win_prob_out["left_win_prob"] = float(l_prob)' in matchups
+    assert "win_prob_out=_dash_win_prob" in dash
+    hero = dash[dash.index("Win probability for the viewer's matchup"):]
+    hero = hero[:hero.index("except Exception")]
+    assert hero.index('_dash_win_prob.get("left_win_prob")') < hero.index(
+        "simulate_matchup_line")
+
+
+def test_injury_status_map_never_blocks_on_a_slow_feed(monkeypatch):
+    """The players feed is ~38MB; a sim build must not sit blocked on
+    it. With the feed hanging, the map gives up after the bounded wait
+    and returns {} (the build runs on position-average hazards)."""
+    import time as _time
+
+    import dashboard_services.api as api
+    spo._INJURY_STATUS_CACHE["ts"] = 0.0
+    spo._INJURY_STATUS_CACHE["map"] = {}
+    monkeypatch.setattr(spo, "_INJURY_FEED_WAIT_SEC", 0.2)
+
+    def _slow_players():
+        _time.sleep(5)
+        return {}
+
+    monkeypatch.setattr(api, "get_nfl_players", _slow_players)
+    start = _time.time()
+    assert spo._injury_status_map() == {}
+    assert _time.time() - start < 2.0
