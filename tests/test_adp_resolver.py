@@ -316,7 +316,7 @@ def test_resolve_brfantasy_source_value(monkeypatch):
 
 def test_source_options_redraft_offers_yahoo_and_brfantasy():
     # The draft crawler now ingests keeper/redraft drafts, so BR Fantasy is a
-    # redraft source alongside Yahoo. Live (7d) is selector-extra after it.
+    # redraft source alongside Yahoo. Live (14d) is selector-extra after it.
     opts = A.adp_source_options("redraft")
     values = [v for v, _label in opts]
     assert values[0] == "consensus"
@@ -325,7 +325,7 @@ def test_source_options_redraft_offers_yahoo_and_brfantasy():
     assert values.index("brfantasy_live") > values.index("brfantasy")
     assert dict(opts)["yahoo"] == "Yahoo"
     assert dict(opts)["brfantasy"] == "BR Fantasy"
-    assert dict(opts)["brfantasy_live"] == "BR Fantasy Live (7d)"
+    assert dict(opts)["brfantasy_live"] == "BR Fantasy Live (14d)"
 
 
 def test_source_options_dynasty_offers_brfantasy_not_yahoo():

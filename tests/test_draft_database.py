@@ -35,12 +35,13 @@ class _FakeConn:
     """Routes execute() by SQL substring to canned rows."""
 
     def __init__(self, drafts, picks=None, adp_rows=None, recent=0,
-                 segment_drafts=None):
+                 segment_drafts=None, hi_lo=None):
         self.drafts = drafts
         self.picks = picks or []
         self.adp_rows = adp_rows or []
         self.recent = recent
         self.segment_drafts = segment_drafts
+        self.hi_lo = hi_lo or {}
         self.queries = []
 
     def __enter__(self):
@@ -76,14 +77,23 @@ class _FakeConn:
         if "FROM draft_adp " in q or "FROM draft_adp\n" in q:
             rows = self.adp_rows
             if "sample_size >= %s" in q:
-                floor = params[-1]
+                # Floor param sits just before the trailing LIMIT param.
+                floor = params[-2] if "LIMIT %s" in q else params[-1]
                 rows = [r for r in rows
                         if int(r.get("sample_size") or 0) >= floor]
             return _Cursor(rows)
-        if "draft_started_at >= %s" in q and "GROUP BY" in q:
+        if "percentile_disc" in q and "ANY(%s)" in q:
+            # Season-view high/low (percentile) lookup over raw picks,
+            # restricted to the returned player ids (last param).
+            ids = params[-1]
+            return _Cursor([{"player_id": pid, **self.hi_lo[pid]}
+                            for pid in ids if pid in self.hi_lo])
+        if "make_interval" in q and "GROUP BY" in q:
+            # adp_service live-segment aggregation over raw picks; the
+            # per-player floor is the second-to-last param (LIMIT last).
             rows = self.adp_rows
             if "HAVING COUNT(*) >= %s" in q:
-                floor = params[-1]
+                floor = params[-2]
                 rows = [r for r in rows
                         if int(r.get("sample_size") or 0) >= floor]
             return _Cursor(rows)
@@ -287,29 +297,39 @@ def test_board_headshot_fallback_when_no_espn_id(monkeypatch):
 # ── ADP basis ───────────────────────────────────────────────────────────────
 
 def test_choose_adp_basis_threshold():
-    assert ddb.choose_adp_basis(ddb.ADP_RECENT_MIN_DRAFTS) == "last_30_days"
-    assert ddb.choose_adp_basis(ddb.ADP_RECENT_MIN_DRAFTS - 1) == "season_aggregate"
+    assert ddb.choose_adp_basis(ddb.ADP_LIVE_MIN_DRAFTS) == "live"
+    assert ddb.choose_adp_basis(ddb.ADP_LIVE_MIN_DRAFTS - 1) == "season_aggregate"
     assert ddb.choose_adp_basis(0) == "season_aggregate"
+
+
+def test_adp_floors_live_in_adp_service():
+    # The floors/window are owned by adp_service (the rankings page's
+    # ADP module), never re-declared in the endpoint: season floor 20
+    # (fetch_crawler_adp), Live floor 5 over a 7-day window
+    # (fetch_crawler_adp_live).
+    from dashboard_services import adp_service
+    assert adp_service.BRFANTASY_LIVE_DAYS == 14
+    assert adp_service.BRFANTASY_LIVE_MIN_SAMPLES == 5
+    assert not hasattr(ddb, "ADP_SEASON_MIN_SAMPLES")
+    assert not hasattr(ddb, "ADP_LIVE_MIN_SAMPLES")
+    assert not hasattr(ddb, "ADP_LIVE_WINDOW_DAYS")
 
 
 def test_adp_api_fallback_labels_season_aggregate(monkeypatch):
     adp_rows = [{"player_id": "p1", "avg_pick": 3.5, "std_pick": 1.2,
                  "avg_round": 1.0, "sample_size": 40, "drafts": 25}]
-    conn = _FakeConn([], adp_rows=adp_rows, recent=2)
+    conn = _FakeConn([], adp_rows=adp_rows, recent=2,
+                     hi_lo={"p1": {"high_pick": 1, "low_pick": 9}})
     client = _app(monkeypatch, conn)
     data = client.get("/api/draft-database/adp?season=2026").get_json()
     assert data["basis"] == "season_aggregate"
     assert "Season aggregate" in data["basis_line"]
+    assert "last 14 days had only 2 drafts" in data["basis_line"]
+    assert "minimum 10 to quote Live ADP" in data["basis_line"]
     assert data["items"][0]["name"] == "Player One"
     assert data["items"][0]["adp"] == 3.5
-
-
-def test_adp_min_samples_scales_with_segment():
-    assert ddb.adp_min_samples(1516) == 16
-    assert ddb.adp_min_samples(1000) == 10
-    assert ddb.adp_min_samples(250) == 3
-    assert ddb.adp_min_samples(25) == 3
-    assert ddb.adp_min_samples(0) == 3
+    assert data["items"][0]["high_pick"] == 1
+    assert data["items"][0]["low_pick"] == 9
 
 
 def test_adp_api_excludes_one_draft_flukes(monkeypatch):
@@ -321,12 +341,15 @@ def test_adp_api_excludes_one_draft_flukes(monkeypatch):
         {"player_id": "p2", "avg_pick": 3.6, "std_pick": 1.5,
          "avg_round": 1.0, "sample_size": 1421, "drafts": 1516},
     ]
-    conn = _FakeConn([], adp_rows=adp_rows, recent=0, segment_drafts=1516)
+    conn = _FakeConn([], adp_rows=adp_rows, recent=0, segment_drafts=1516,
+                     hi_lo={"p2": {"high_pick": 1, "low_pick": 14}})
     client = _app(monkeypatch, conn)
     data = client.get("/api/draft-database/adp?season=2026").get_json()
     assert data["basis"] == "season_aggregate"
     assert data["segment_drafts"] == 1516
     assert [it["name"] for it in data["items"]] == ["Player Two"]
+    assert data["items"][0]["high_pick"] == 1
+    assert data["items"][0]["low_pick"] == 14
 
 
 def test_adp_api_excludes_unmapped_player_ids(monkeypatch):
@@ -345,18 +368,58 @@ def test_adp_api_excludes_unmapped_player_ids(monkeypatch):
     assert all(it["player_id"] != "6629" for it in data["items"])
 
 
-def test_adp_api_recent_window_also_floored(monkeypatch):
+def test_adp_api_live_window_also_floored(monkeypatch):
+    # Live basis: a player with fewer than BRFANTASY_LIVE_MIN_SAMPLES
+    # (5) picks in the window is excluded even at avg pick 1.0, and the
+    # surviving rows carry their in-window high/low picks.
     adp_rows = [
         {"player_id": "p1", "avg_pick": 1.0, "std_pick": 0.0,
-         "avg_round": 1.0, "sample_size": 1, "drafts": 1},
+         "avg_round": 1.0, "sample_size": 1, "drafts": 1,
+         "high_pick": 1, "low_pick": 1},
         {"player_id": "p2", "avg_pick": 4.0, "std_pick": 1.0,
-         "avg_round": 1.0, "sample_size": 18, "drafts": 18},
+         "avg_round": 1.0, "sample_size": 18, "drafts": 18,
+         "high_pick": 2, "low_pick": 7},
     ]
     conn = _FakeConn([], adp_rows=adp_rows, recent=20)
     client = _app(monkeypatch, conn)
     data = client.get("/api/draft-database/adp?season=2026").get_json()
-    assert data["basis"] == "last_30_days"
+    assert data["basis"] == "live"
+    assert data["basis_line"].startswith(
+        "Live ADP: based on 20 drafts from the last 14 days")
     assert [it["name"] for it in data["items"]] == ["Player Two"]
+    assert data["items"][0]["high_pick"] == 2
+    assert data["items"][0]["low_pick"] == 7
+
+
+def test_adp_api_matches_adp_service_rows(monkeypatch):
+    # The endpoint must serve exactly the numbers the shared service
+    # computes for the same segment (single source of truth).
+    from dashboard_services import adp_service
+    adp_rows = [
+        {"player_id": "p1", "avg_pick": 3.5, "std_pick": 1.2,
+         "avg_round": 1.0, "sample_size": 40, "drafts": 25},
+        {"player_id": "p2", "avg_pick": 9.25, "std_pick": 2.5,
+         "avg_round": 1.5, "sample_size": 33, "drafts": 25},
+    ]
+    hi_lo = {"p1": {"high_pick": 1, "low_pick": 9},
+             "p2": {"high_pick": 4, "low_pick": 18}}
+    conn = _FakeConn([], adp_rows=adp_rows, recent=0, segment_drafts=25,
+                     hi_lo=hi_lo)
+    client = _app(monkeypatch, conn)
+    data = client.get(
+        "/api/draft-database/adp?season=2026&draft_type=startup"
+        "&league_type=sf&num_teams=12").get_json()
+    svc = adp_service.fetch_crawler_adp_segment(
+        2026, True, "startup", num_teams=12)
+    assert [it["player_id"] for it in data["items"]] == \
+        [r["player_id"] for r in svc]
+    for item, row in zip(data["items"], svc):
+        assert item["adp"] == row["adp"]
+        assert item["avg_round"] == row["avg_round"]
+        assert item["std_pick"] == row["std_pick"]
+        assert item["high_pick"] == row["high_pick"]
+        assert item["low_pick"] == row["low_pick"]
+        assert item["sample_size"] == row["sample_size"]
 
 
 # ── ADP page CSS / chrome ───────────────────────────────────────────────────
@@ -371,7 +434,13 @@ def test_adp_table_fits_phone_without_horizontal_scroll():
     assert ".ddb-adp-opt { display: none; }" in src
     assert ".ddb-adp-player { overflow: hidden; text-overflow: ellipsis; }" in src
     # The third column is spelled out, never a clipped "AVG".
-    assert "<th>Avg round</th>" in ddb._PAGE_JS
+    assert '<th class="ddb-adp-opt">Avg round</th>' in ddb._PAGE_JS
+    # High/Low columns exist and stay visible on phones (not in the
+    # hidden-on-phone opt set), with fixed widths in the phone layout.
+    assert "<th>High</th>" in ddb._PAGE_JS
+    assert "<th>Low</th>" in ddb._PAGE_JS
+    assert ".ddb-adp-table th:nth-child(4), .ddb-adp-table td:nth-child(4) { width: 44px; }" in src
+    assert ".ddb-adp-table th:nth-child(5), .ddb-adp-table td:nth-child(5) { width: 44px; }" in src
     assert "999px" not in src
 
 

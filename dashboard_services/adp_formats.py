@@ -269,7 +269,7 @@ SOURCE_CAPABILITIES: Dict[str, SourceCapability] = {
     # the past N days (Live ADP). Selector-only -- never blended into Consensus
     # (that would double-count recent drafts already in season-long BR Fantasy).
     "brfantasy_live": SourceCapability(
-        key="brfantasy_live", display_name="BR Fantasy Live (7d)", scope="observed",
+        key="brfantasy_live", display_name="BR Fantasy Live (14d)", scope="observed",
         formats=(
             FormatCapability(frozenset({"redraft", "startup", "rookie"}),
                              frozenset({"1qb", "2qb", "superflex"}), ppr=UNKNOWN),
@@ -282,7 +282,7 @@ SOURCE_CAPABILITIES: Dict[str, SourceCapability] = {
         ),
         provides_tep=True, real_vs_mock_known=True, league_size_known=True,
         notes="Rolling window over recently started BR Fantasy observed drafts "
-              "(default past 7 days). Not part of Consensus.",
+              "(default past 14 days). Not part of Consensus.",
     ),
     "yahoo": SourceCapability(
         key="yahoo", display_name="Yahoo", scope="global",

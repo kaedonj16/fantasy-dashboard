@@ -267,7 +267,7 @@
       { value: "yahoo", label: "Yahoo" },
       { value: "mfl", label: "MFL" },
       { value: "brfantasy", label: "BR Fantasy" },
-      { value: "brfantasy_live", label: "BR Fantasy Live (7d)" }
+      { value: "brfantasy_live", label: "BR Fantasy Live (14d)" }
     ]
   };
   let autoTimer = null, clockTimer = null;

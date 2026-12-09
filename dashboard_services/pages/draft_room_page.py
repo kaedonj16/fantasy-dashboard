@@ -308,11 +308,11 @@ _DRAFT_ROOM_HTML = r"""
           <div class="wz-field">
             <label for="drCpuAdpSource">CPU drafts from</label>
             <!-- Original select: draft_room.js rebuilds its options per draft type. -->
-            <select class="wz-inline" id="drCpuAdpSource" title="Which ADP source the CPU opponents draft against. Consensus blends every platform. Live (7d) is recent BR Fantasy drafts only.">
+            <select class="wz-inline" id="drCpuAdpSource" title="Which ADP source the CPU opponents draft against. Consensus blends every platform. Live (14d) is recent BR Fantasy drafts only.">
               <option value="consensus" selected>Consensus (all platforms)</option>
               <option value="sleeper">Sleeper</option>
               <option value="brfantasy">BR Fantasy</option>
-              <option value="brfantasy_live">BR Fantasy Live (7d)</option>
+              <option value="brfantasy_live">BR Fantasy Live (14d)</option>
               <option value="espn">ESPN</option>
               <option value="mfl">MFL</option>
               <option value="yahoo">Yahoo</option>

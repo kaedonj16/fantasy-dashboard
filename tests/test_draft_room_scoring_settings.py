@@ -575,7 +575,7 @@ def test_cpu_drafts_from_options_filtered_by_draft_type():
     assert "startup: ['consensus', 'sleeper', 'brfantasy', 'brfantasy_live']" in source
     assert "rookie:  ['consensus', 'sleeper', 'brfantasy', 'brfantasy_live']" in source
     assert "redraft: ['consensus', 'sleeper', 'espn', 'yahoo', 'mfl', 'brfantasy', 'brfantasy_live']" in source
-    assert "brfantasy_live: 'BR Fantasy Live (7d)'" in source
+    assert "brfantasy_live: 'BR Fantasy Live (14d)'" in source
     assert "if (t === 'keeper') t = 'redraft';" in source
     # Prefers the payload's season-gated list when a pool has loaded.
     assert "adpSourceOptions && adpSourceOptions[t] && adpSourceOptions[t].length" in source
