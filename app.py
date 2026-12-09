@@ -10947,6 +10947,7 @@ def render_standings(team_stats, length, all_play: dict = None,
                      movement: dict = None, owner_to_rid: dict = None,
                      sparklines: dict = None, divisions: dict = None,
                      detailed_df=None, efficiency: dict = None,
+                     max_pf: dict = None,
                      playoff_rules_note: str = "") -> str:
     if team_stats is None or team_stats.empty:
         return """
@@ -11168,7 +11169,7 @@ def render_standings(team_stats, length, all_play: dict = None,
         # Division section header between groups (skip when no divisions).
         if _use_div and div_id and div_id != _prev_div:
             _label = str(_div_names.get(div_id) or f"Division {div_id}")
-            rows.append(_standings_div_header(_label, _div_counts.get(div_id, 0), 19))
+            rows.append(_standings_div_header(_label, _div_counts.get(div_id, 0), 20))
             _prev_div = div_id
             _is_div_lead = True
 
@@ -11219,6 +11220,10 @@ def render_standings(team_stats, length, all_play: dict = None,
             _eff = "–" if pd.isna(_eff_raw) else f"{float(_eff_raw):.0f}%"
         except (TypeError, ValueError):
             _eff = "–"
+        # Max PF: the same optimal-lineup season total EFF divides by, so it
+        # is already computed wherever EFF is; dash when it never arrived.
+        _maxpf_raw = (max_pf or {}).get(str(_rid)) if _rid is not None else None
+        _dmaxpf = _dnum(_maxpf_raw, 1)
         _davg = _dnum(row.get("AVG"), 2)
         _dstd = _dnum(row.get("STD"), 2)
         _dbest = _dnum(_best_wk.get(owner), 2)
@@ -11314,6 +11319,7 @@ def render_standings(team_stats, length, all_play: dict = None,
               <td class="st-detail-col num">{_allplay}</td>
               <td class="st-detail-col num">{_winpct}</td>
               <td class="st-detail-col num">{_eff}</td>
+              <td class="st-detail-col num">{_dmaxpf}</td>
               <td class="st-detail-col num">{_davg}</td>
               <td class="st-detail-col num">{_dstd}</td>
               <td class="st-detail-col num">{_dbest}</td>
@@ -11328,7 +11334,7 @@ def render_standings(team_stats, length, all_play: dict = None,
         if (not _use_div and _spots and int(row['Rank']) == _spots
                 and _spots < len(df)):
             rows.append(
-                "<tr class='pp-cutrow'><td colspan='19'>"
+                "<tr class='pp-cutrow'><td colspan='20'>"
                 "<div class='pp-cut'>Playoff line</div></td></tr>"
             )
 
@@ -11357,6 +11363,7 @@ def render_standings(team_stats, length, all_play: dict = None,
               <th scope="col" class="st-detail-col" title="All-play win rate: how this team fares against every other team each week. This is what the power rankings sort by.">All-Play</th>
               <th scope="col" class="st-detail-col" title="Fraction of games won.">Win %</th>
               <th scope="col" class="st-detail-col" title="Season lineup efficiency: actual points ÷ optimal-start points.">EFF</th>
+              <th scope="col" class="st-detail-col" title="Max PF: the most points this team could have scored all season by starting its optimal lineup every week. EFF is PF ÷ Max PF.">Max PF</th>
               <th scope="col" class="st-detail-col" title="Average points per game.">Average</th>
               <th scope="col" class="st-detail-col" title="Standard deviation of weekly points.">Std Dev</th>
               <th scope="col" class="st-detail-col" title="Highest single-week score.">Best Week</th>
@@ -13325,13 +13332,15 @@ def _standings_panels(ctx: dict, power_rankings=None, prev_power_ranks=None) -> 
     # completed-week snapshot, so this does not recompute on every render.
     try:
         from dashboard_services.season_efficiency import compute_league_season_efficiency
-        _eff_by_rid = {
-            rid: v.get("eff")
-            for rid, v in (compute_league_season_efficiency(ctx).get("by_rid") or {}).items()
-        }
+        _eff_result = compute_league_season_efficiency(ctx).get("by_rid") or {}
+        _eff_by_rid = {rid: v.get("eff") for rid, v in _eff_result.items()}
+        # Max PF rides the same computation: "optimal" is the season total a
+        # team would have with its best lineup every week.
+        _maxpf_by_rid = {rid: v.get("optimal") for rid, v in _eff_result.items()}
     except Exception:
         logger.debug("[standings] lineup efficiency skipped", exc_info=True)
         _eff_by_rid = {}
+        _maxpf_by_rid = {}
 
     if (
             df_weekly is not None
@@ -13347,6 +13356,7 @@ def _standings_panels(ctx: dict, power_rankings=None, prev_power_ranks=None) -> 
         playoff_spots=_pp_spots, total_regular_weeks=_pp_weeks,
         movement=_movement, owner_to_rid=_o2r, sparklines=_sparks,
         divisions=_div_info, detailed_df=detailed_df, efficiency=_eff_by_rid,
+        max_pf=_maxpf_by_rid,
         playoff_rules_note=_playoff_rules_confirm_note(ctx, num_teams, _settings),
     )
 

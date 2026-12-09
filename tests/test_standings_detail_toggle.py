@@ -1,7 +1,7 @@
 """The Standings page "Detailed" tab is now a toggle on the single standings table.
 
-The standings table carries 9 extra columns (All-Play, Win %, EFF, Average,
-Std Dev, Best Week, Worst Week, SOS Past, SOS Future) after Exp. Seed, hidden via
+The standings table carries 10 extra columns (All-Play, Win %, EFF, Max PF,
+Average, Std Dev, Best Week, Worst Week, SOS Past, SOS Future) after Exp. Seed, hidden via
 .st-detail-col until the toggle adds .show-detail. Standings row order,
 division headers, and playoff-picture rows are unchanged; there is no
 click-to-sort (the old #stats sorter only ever bound to the deleted table).
@@ -41,12 +41,16 @@ def _render(**kw):
 
 
 def test_detail_columns_render_with_correct_formatting():
-    html = _render(detailed_df=_detailed_df(), efficiency={"1": 87.4, "2": 92.0})
-    # 9 header cells + 9 per data row.
-    assert html.count("st-detail-col") == 9 + 9 * 2
-    for header in ("All-Play", "Win %", "EFF", "Average", "Std Dev", "Best Week",
-                   "Worst Week", "SOS Past", "SOS Future"):
+    html = _render(detailed_df=_detailed_df(), efficiency={"1": 87.4, "2": 92.0},
+                   max_pf={"1": 1601.6, "2": 1304.3})
+    # 10 header cells + 10 per data row.
+    assert html.count("st-detail-col") == 10 + 10 * 2
+    for header in ("All-Play", "Win %", "EFF", "Max PF", "Average", "Std Dev",
+                   "Best Week", "Worst Week", "SOS Past", "SOS Future"):
         assert f">{header}</th>" in html
+    # Max PF: the optimal-lineup season total, 1 decimal like PF.
+    assert ">1601.6</td>" in html
+    assert ">1304.3</td>" in html
     # Win %: 3 decimals; EFF: whole percent; SOS: 1 decimal; rest: 2.
     assert ">0.833</td>" in html
     assert ">87%</td>" in html
@@ -65,8 +69,8 @@ def test_detail_columns_fall_back_to_dash_without_data():
     import app as appmod
     html = appmod.render_standings(
         df, length=2, owner_to_rid={"Alpha": "1", "Bravo": "2"})
-    assert html.count("st-detail-col") == 9 + 9 * 2
-    assert "–" in html  # missing Best/Worst, EFF, SOS, AVG, STD all dash out
+    assert html.count("st-detail-col") == 10 + 10 * 2
+    assert "–" in html  # missing Best/Worst, EFF, Max PF, SOS, AVG, STD all dash out
 
 
 def test_standings_row_order_and_format_unchanged():
@@ -78,12 +82,14 @@ def test_standings_row_order_and_format_unchanged():
                             "Trend", "Form", "Luck", "Exp. Seed"]
     # All-Play is the first detail column, right after Exp. Seed.
     assert headers[10] == "All-Play"
-    assert len(headers) == 19
+    # Max PF sits right after EFF (EFF is PF / Max PF).
+    assert headers[13] == "Max PF"
+    assert len(headers) == 20
     # Seed order preserved (Alpha 10-2 before Bravo 7-5).
     assert html.index("Alpha") < html.index("Bravo")
 
 
-def test_full_width_rows_span_all_19_columns():
+def test_full_width_rows_span_all_20_columns():
     import app as appmod
     df = _team_stats()
     divisions = {"by_rid": {1: 1, 2: 2}, "names": {1: "East", 2: "West"},
@@ -92,8 +98,8 @@ def test_full_width_rows_span_all_19_columns():
         df, length=2, owner_to_rid={"Alpha": "1", "Bravo": "2"},
         divisions=divisions)
     assert "st-div-row" in html
-    assert "colspan='19'" in html
-    assert "colspan='18'" not in html
+    assert "colspan='20'" in html
+    assert "colspan='19'" not in html
     assert "colspan='9'" not in html
     assert 'colspan="11"' not in html and "colspan='11'" not in html
 
@@ -206,3 +212,35 @@ def test_team_column_is_sticky_with_frozen_pane():
     # Full-width rows (division headers, scenario/cut rows) must never be frozen.
     for cls in ("st-div-row", "pp-scnrow", "pp-cutrow"):
         assert f":not(.{cls})" in css
+
+
+def test_mobile_detail_compacts_frozen_pane_and_metrics():
+    """On phones, Detailed mode shrinks the frozen Seed+Team pane to ~156px
+    and tightens metric columns so 3-4 are visible at a time (Kaedon,
+    2026-12-08). Desktop widths and the non-Detailed layout keep the
+    original 56px seed column."""
+    import re
+    from pathlib import Path
+    css = Path("static/dashboard.css").read_text()
+    block = css.split("Standings Detailed on phones", 1)[1]
+    block = block[:block.index("/* Value Rankings") if "/* Value Rankings" in block else 4000]
+    # The compact rules live inside a phone-width media query gated on
+    # .show-detail.
+    assert "@media (max-width: 640px)" in block
+    assert ".show-detail" in block
+    # Seed column 40px (was 56px), team column pinned right after it at
+    # 116px wide, metric columns at a 58px floor.
+    assert "width: 40px" in block
+    assert "left: 40px" in block
+    assert "width: 116px" in block
+    assert "min-width: 58px" in block
+    # Team names shrink and clamp to two lines instead of blowing the pane out.
+    assert "-webkit-line-clamp: 2" in block
+    assert not re.search(r"border-radius:\s*999px", block)
+
+
+def test_max_pf_dashes_when_optimal_total_missing():
+    html = _render(detailed_df=_detailed_df(), efficiency={"1": 87.4, "2": 92.0})
+    assert ">Max PF</th>" in html
+    # No max_pf passed: the two Max PF cells dash out, never a fake 0.
+    assert ">0.0</td>" not in html
