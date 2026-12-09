@@ -410,3 +410,144 @@ class TestGamesCacheSelfSeed:
             capture_output=True, text=True, env=env, timeout=180)
         assert proc.returncode == 2
         assert "DATABASE_URL is not set" in proc.stdout
+
+
+# ─────────────────────────────────────────────────────────────────────
+# The /stats/player/season seed contract (archive season stats)
+# ─────────────────────────────────────────────────────────────────────
+
+class TestSeasonStatsSeedKey:
+    def test_sps_store_key_matches_archive_reader(self):
+        # fetch_cfbd_college_stats reads each season via
+        # _cfbd_get("/stats/player/season", {"year": yr,
+        # "seasonType": "both"}); the seed must store under the key
+        # that exact call produces, or the reader keeps missing and
+        # re-buys the payload. Pin the literal key.
+        key = ing._cfbd_store_key(
+            "/stats/player/season", {"year": 2016, "seasonType": "both"})
+        assert key == '/stats/player/season|{"seasonType":"both","year":2016}'
+
+
+# ─────────────────────────────────────────────────────────────────────
+# The /stats/player/season self-seed
+# (ingestion.ensure_cfbd_season_stats_cache)
+#
+# Same failure story as the /games seed: the combined season-stats
+# payloads for 2016-2026 were never fetched with the store on, so
+# the store holds only 2012-2015 and the archive build re-buys a
+# decade of immutable payloads. The staged pipeline now calls this
+# as Stage 0 alongside the /games seed.
+# ─────────────────────────────────────────────────────────────────────
+
+_SPS_2020 = [{"player": "Test Passer", "playerId": 1,
+              "position": "QB", "team": "Test U", "season": 2020,
+              "category": "passing", "statType": "YDS", "stat": "3000"},
+             {"player": "Test Runner", "playerId": 2,
+              "position": "RB", "team": "Test U", "season": 2020,
+              "category": "rushing", "statType": "YDS", "stat": "900"}]
+
+_SPS_2020_KEY = '/stats/player/season|{"seasonType":"both","year":2020}'
+
+
+class TestSeasonStatsCacheSelfSeed:
+    def test_missing_season_fetched_and_stored_under_canonical_key(
+            self, cfbd, monkeypatch):
+        # CFBD_PERSIST_STORE deliberately NOT set by the caller: the
+        # seed switches the store on itself.
+        monkeypatch.setenv("DATABASE_URL", "postgres://fake")
+        monkeypatch.delenv("CFBD_PERSIST_STORE", raising=False)
+        monkeypatch.delenv("CFBD_CALL_BUDGET", raising=False)
+        transport = _Transport([_Resp(_SPS_2020)])
+        monkeypatch.setattr(ing.requests, "get", transport.get)
+
+        out = ing.ensure_cfbd_season_stats_cache([2020])
+
+        assert out == {2020: {"status": "fetched", "rows": 2}}
+        assert cfbd[_SPS_2020_KEY] == _SPS_2020
+        assert len(transport.calls) == 1
+        # The fetch carries the reader's exact params.
+        assert transport.calls[0][1] == {"year": 2020,
+                                         "seasonType": "both"}
+        # The caller's env is restored: the flag was off, stays off.
+        assert "CFBD_PERSIST_STORE" not in os.environ
+
+    def test_stored_season_is_never_refetched(self, store_on, monkeypatch):
+        store_on[_SPS_2020_KEY] = _SPS_2020
+        transport = _Transport([])  # any network call raises
+        monkeypatch.setattr(ing.requests, "get", transport.get)
+
+        out = ing.ensure_cfbd_season_stats_cache([2020])
+
+        assert out == {2020: {"status": "stored", "rows": 2}}
+        assert transport.calls == []
+
+    def test_dry_run_reports_missing_without_fetching(
+            self, store_on, monkeypatch):
+        transport = _Transport([])
+        monkeypatch.setattr(ing.requests, "get", transport.get)
+
+        out = ing.ensure_cfbd_season_stats_cache([2020], write=False)
+
+        assert out == {2020: {"status": "missing", "rows": None}}
+        assert transport.calls == []
+        assert store_on == {}
+
+    def test_fetch_failure_marks_failed_and_the_run_continues(
+            self, store_on, monkeypatch):
+        def fake_get(path, params=None, retries=5):
+            if params["year"] == 2019:
+                raise ing.CfbdBudgetExhausted("budget gone")
+            return _SPS_2020
+
+        monkeypatch.setattr(ing, "_cfbd_get", fake_get)
+
+        out = ing.ensure_cfbd_season_stats_cache([2019, 2020])
+
+        assert out[2019]["status"] == "failed"
+        assert out[2020]["status"] == "fetched"
+        assert ('/stats/player/season|{"seasonType":"both","year":2019}'
+                not in store_on)
+
+    def test_empty_fetch_is_a_failure_not_a_store(
+            self, store_on, monkeypatch):
+        transport = _Transport([_Resp([])])
+        monkeypatch.setattr(ing.requests, "get", transport.get)
+
+        out = ing.ensure_cfbd_season_stats_cache([2020])
+
+        assert out[2020]["status"] == "failed"
+        assert store_on == {}
+
+    def test_no_database_url_skips_without_buying_a_fetch(
+            self, cfbd, monkeypatch):
+        monkeypatch.delenv("DATABASE_URL", raising=False)
+        transport = _Transport([])
+        monkeypatch.setattr(ing.requests, "get", transport.get)
+
+        out = ing.ensure_cfbd_season_stats_cache([2020])
+
+        assert out == {2020: {"status": "skipped", "rows": None}}
+        assert transport.calls == []
+
+    def test_pipeline_stage_zero_calls_the_seed(self):
+        # The wiring pin: run_rookie_pipeline_staged must call the
+        # seed, before Stage 1, or the manual step is skippable again.
+        import inspect
+
+        from data_building.rookie_pipeline import pipeline
+        src = inspect.getsource(pipeline.run_rookie_pipeline_staged)
+        assert "ensure_cfbd_season_stats_cache" in src
+        assert (src.index("ensure_cfbd_season_stats_cache")
+                < src.index("STAGE 1: Fetch Prospects"))
+
+    def test_seed_cli_without_env_is_a_clean_refusal(self):
+        import subprocess
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("DATABASE_URL", "CFBD_API_KEY")}
+        proc = subprocess.run(
+            [sys.executable,
+             os.path.join(_REPO, "scripts",
+                          "seed_cfbd_season_stats_cache.py")],
+            capture_output=True, text=True, env=env, timeout=180)
+        assert proc.returncode == 2
+        assert "DATABASE_URL is not set" in proc.stdout

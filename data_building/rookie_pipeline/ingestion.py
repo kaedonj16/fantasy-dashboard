@@ -876,6 +876,109 @@ def ensure_cfbd_games_cache(
     return out
 
 
+# ─────────────────────────────────────────────────────────────────────
+# CFBD /stats/player/season cache seed (archive season stats)
+#
+# fetch_cfbd_college_stats — the read the reference-population /
+# archive build grades historical classes from — pulls each season's
+# combined player season stats through
+# _cfbd_get("/stats/player/season", {"year": yr, "seasonType":
+# "both"}), which consults the persistent store first. The store
+# only ever holds what some run actually fetched with the store on,
+# and the combined payloads for 2016-2026 were never among them:
+# only the 2012-2015 rows are stored, so grading an archive class
+# re-buys a decade of immutable payloads (or, quota gone, grades
+# without them). This is the same self-seed as the /games one above,
+# shared by the pipeline (Stage 0 of run_rookie_pipeline_staged)
+# and the manual CLI (scripts/seed_cfbd_season_stats_cache.py): one
+# fetch per missing season, through _cfbd_get so it writes through
+# the store under the canonical key, and never again. The payloads
+# are multi-MB, which is exactly why the fetch must happen here, in
+# the pipeline's own environment, and not from a remote client.
+# ─────────────────────────────────────────────────────────────────────
+
+def ensure_cfbd_season_stats_cache(
+    seasons: Optional[List[int]] = None,
+    write: bool = True,
+) -> Dict[int, Dict[str, Any]]:
+    """Make sure the persistent store holds a combined
+    /stats/player/season row for every chartable season. Returns
+    {season: {"status": ..., "rows": n}}:
+
+    - "stored":  the row was already in the store; no network call.
+    - "fetched": the season was missing and this call fetched and
+      stored it (one network call for that season, ever).
+    - "missing": write=False (dry run) and the season is not stored.
+    - "failed":  the fetch came back empty or raised; the season
+      stays missing and a later run retries it.
+    - "skipped": the persistent store cannot hold anything in this
+      process (no DATABASE_URL), so no fetch was bought.
+
+    Fail-soft by contract, exactly like ensure_cfbd_games_cache:
+    this function never raises. The season-stats cache must never
+    break the pipeline run that carries it, so every failure is
+    logged and reported, not thrown. The persistent store is
+    switched on for the duration of the call (and restored
+    afterwards) so the fetch writes through to the store under the
+    canonical key no matter how the caller process is configured.
+    """
+    out: Dict[int, Dict[str, Any]] = {}
+    try:
+        if seasons is None:
+            seasons = chartable_seasons()
+        seasons = sorted({int(s) for s in seasons if s})
+        if not seasons:
+            return out
+        if not os.environ.get("DATABASE_URL"):
+            print("[cfbd] /stats/player/season seed skipped: "
+                  "DATABASE_URL is unset, so the persistent store "
+                  "cannot hold the responses")
+            return {s: {"status": "skipped", "rows": None}
+                    for s in seasons}
+        prev_flag = os.environ.get("CFBD_PERSIST_STORE")
+        os.environ["CFBD_PERSIST_STORE"] = "1"
+        try:
+            for season in seasons:
+                params = {"year": season, "seasonType": "both"}
+                key = _cfbd_store_key("/stats/player/season", params)
+                try:
+                    stored = _persist_lookup(key)
+                    if stored is not _STORE_MISS:
+                        out[season] = {
+                            "status": "stored",
+                            "rows": (len(stored)
+                                     if isinstance(stored, list)
+                                     else None)}
+                        continue
+                    if not write:
+                        out[season] = {"status": "missing", "rows": None}
+                        continue
+                    data = _cfbd_get("/stats/player/season", params)
+                    if data:
+                        out[season] = {"status": "fetched",
+                                       "rows": len(data)}
+                    else:
+                        out[season] = {"status": "failed", "rows": None}
+                        print(f"[cfbd] /stats/player/season seed: "
+                              f"season {season} fetch returned "
+                              "nothing; it stays missing and a later "
+                              "run retries it")
+                except Exception as exc:
+                    out[season] = {"status": "failed", "rows": None}
+                    print(f"[cfbd] /stats/player/season seed: season "
+                          f"{season} failed ({type(exc).__name__}: "
+                          f"{exc}); continuing")
+        finally:
+            if prev_flag is None:
+                os.environ.pop("CFBD_PERSIST_STORE", None)
+            else:
+                os.environ["CFBD_PERSIST_STORE"] = prev_flag
+    except Exception as exc:
+        print(f"[cfbd] /stats/player/season seed aborted (non-fatal): "
+              f"{type(exc).__name__}: {exc}")
+    return out
+
+
 def _compute_depth_ranks(by_name: Dict[int, Dict[str, List]], years: List[int]) -> Dict:
     """
     Infer positional depth chart ranks from CFBD raw stat rows.

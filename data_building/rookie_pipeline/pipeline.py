@@ -2619,6 +2619,22 @@ def run_rookie_pipeline_staged(
         print(f"[pipeline] CFBD /games schedule cache seed failed "
               f"(non-fatal): {type(exc).__name__}: {exc}")
 
+    # STAGE 0 (fail-soft): seed the CFBD /stats/player/season cache
+    # the archive reader (fetch_cfbd_college_stats) grades historical
+    # classes from. The store holds the combined payloads only for
+    # 2012-2015; without this the archive build re-buys 2016-2026 (or
+    # grades without them once the quota is gone). The payloads are
+    # multi-MB, so the fetch has to happen here, in the pipeline's
+    # own environment. One network call per missing chartable
+    # season, ever; stored seasons are skipped.
+    try:
+        from .ingestion import ensure_cfbd_season_stats_cache
+        _sps_seed = ensure_cfbd_season_stats_cache()
+        print(f"[pipeline] CFBD /stats/player/season cache seed: {_sps_seed}")
+    except Exception as exc:
+        print(f"[pipeline] CFBD /stats/player/season cache seed failed "
+              f"(non-fatal): {type(exc).__name__}: {exc}")
+
     print("[pipeline] ====== STAGE 1: Fetch Prospects + Bio Data ======")
 
     # Check for required API keys
