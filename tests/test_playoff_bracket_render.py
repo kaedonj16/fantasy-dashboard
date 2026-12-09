@@ -392,25 +392,105 @@ def test_no_score_dash_on_projected_bracket():
     assert "&ndash;" in html
 
 
-def test_tiles_connector_width_gives_names_room():
+def test_mobile_box_names_wrap_whole():
     import pathlib
     import re
     css = pathlib.Path(__file__).resolve().parent.parent.joinpath(
         "static", "dashboard.css").read_text()
-    assert ".pb-scroll--tiles .pb-conn { flex-basis: 12px; }" in css
-    assert ".pb-scroll--tiles .pb-head-sp { flex-basis: 12px; }" in css
-    tiles_name = re.search(
-        r"\.pb-scroll--tiles \.pb-tname \{([^}]*)\}", css).group(1)
-    assert "overflow-wrap: anywhere" in tiles_name
+    box_name = re.search(
+        r"\.pb-mtree \.pb-tname \{([^}]*)\}", css).group(1)
+    # break-word, not anywhere: anywhere split normal words mid-word at
+    # phone widths ("Pittsburg / h Pilots", "Trustfun / d QBs") when the
+    # seed + word narrowly missed the line. break-word wraps the word
+    # whole to its own line and only splits a word longer than the full
+    # line, so names never overflow and never break mid-word.
+    assert "overflow-wrap: break-word" in box_name
+    assert "anywhere" not in box_name
+    # The phone tree is hidden on desktop and swapped in on phones.
+    assert ".pb-mtree { display: none; }" in css
+    assert ".pb-scroll:has(+ .pb-mtree) { display: none; }" in css
 
 
-def test_tiles_gate_by_round_count():
-    # 3-round winners bracket gets the phone tile layout; a 4-round
-    # (16-team) bracket keeps the scrolling tree.
-    assert "pb-scroll--tiles" in _render()
+def test_mobile_tree_structure():
+    html = _render()
+    assert "pb-mtree" in html
+    # Bye teams get their own BYE box in the round before they enter.
+    assert "pb-mpair--bye" in html
+    assert "pb-mbye" in html
+    # The finals pair carries the championship label; there is no
+    # fourth champion column in the phone tree.
+    assert "pb-mchamp" in html
+    assert "Championship" in html
+    mtree = html[html.index("pb-mtree"):]
+    assert "pb-mcol" in mtree
+    assert "pb-col--champ" not in mtree
+
+
+def test_desktop_subs_wrap_not_truncate():
+    # Regression (Kaedon screenshot, 2026-12-08): every record + PF sub
+    # ellipsized mid-number ("10-3 · 1,999....") and the Finals TBD subs
+    # cut team names ("Pittsburgh Pi..."). Subs wrap whole on desktop
+    # like team names do; the phone rule alone did not cover this width.
+    import pathlib
+    import re
+    css = pathlib.Path(__file__).resolve().parent.parent.joinpath(
+        "static", "dashboard.css").read_text()
+    base = re.search(r"\.pb-tsub \{([^}]*)\}", css).group(1)
+    assert "white-space: normal" in base
+    assert "nowrap" not in base
+    assert "text-overflow: ellipsis" not in base
+
+
+def test_match_head_week_never_collides_or_splits():
+    # Same screenshot: the Finals head read "CHAMPIONSHIPWEEK 17" with
+    # the week split over two lines. The head needs a real gap and the
+    # week label must stay on one line at full width.
+    import pathlib
+    import re
+    css = pathlib.Path(__file__).resolve().parent.parent.joinpath(
+        "static", "dashboard.css").read_text()
+    head = re.search(r"\.pb-mhead \{([^}]*)\}", css).group(1)
+    assert "gap:" in head
+    wk = re.search(r"\.pb-wk \{([^}]*)\}", css).group(1)
+    assert "white-space: nowrap" in wk
+    right = re.search(r"\.pb-mright \{([^}]*)\}", css).group(1)
+    assert "flex-shrink: 0" in right
+
+
+def test_single_match_and_champ_boxes_do_not_stretch_full_height():
+    # Kaedon, 2026-12-08: the bracket boxes don't look good. The Finals
+    # card and the Champion box were flex-stretched to the full column
+    # height, so both rendered as tall, mostly empty slabs with the
+    # content floating in the middle. A lone match keeps its natural
+    # height centered in its column (its center stays at 50%, where the
+    # connector formula puts the destination line), and the Champion
+    # box takes a min-height instead of the full column.
+    import pathlib
+    import re
+    css = pathlib.Path(__file__).resolve().parent.parent.joinpath(
+        "static", "dashboard.css").read_text()
+    lone = re.search(r"\.pb-col \.pb-match:only-child \{([^}]*)\}", css)
+    assert lone is not None
+    assert "flex: 0 1 auto" in lone.group(1)
+    champ = re.search(r"\.pb-champ \{([^}]*)\}", css).group(1)
+    assert "flex: 1;" not in champ
+    assert "min-height:" in champ
+
+
+def test_mobile_tree_gate_by_round_count():
+    # 3-round winners bracket gets the phone box tree; a 4-round
+    # (16-team) bracket gets the dense variant; a 5-round bracket
+    # keeps the scrolling tree on phones.
+    assert "pb-mtree" in _render()
+    assert "pb-mtree--dense" not in _render()
     big = build_full_bracket([str(i) for i in range(1, 17)])
     names = {str(i): f"Team {i}" for i in range(1, 17)}
     html = playoff_bracket(big, names, {}, seed_map={str(i): i for i in range(1, 17)})
-    assert "pb-scroll--tiles" not in html
+    assert "pb-mtree--dense" in html
+    huge = build_full_bracket([str(i) for i in range(1, 33)])
+    names32 = {str(i): f"Team {i}" for i in range(1, 33)}
+    html32 = playoff_bracket(huge, names32, {},
+                             seed_map={str(i): i for i in range(1, 33)})
+    assert "pb-mtree" not in html32
     # Week labels ride along in the heads for the phone layout.
     assert "pb-head-wk'>Week 15<" in _render()

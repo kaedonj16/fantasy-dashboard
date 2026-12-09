@@ -2264,9 +2264,10 @@ def playoff_bracket(
         def direct_teams(m):
             return [m.get(s) for s in ("t1", "t2") if m.get(s) is not None]
 
-        def team_row(match, side, rid):
+        def team_row(match, side, rid, bare=False):
             winner = winner_rid_of(match)
-            is_win = winner is not None and _k(winner) == _k(rid)
+            is_win = (not bare and winner is not None
+                      and _k(winner) == _k(rid))
             nm = name_of(rid)
             s = seed_of(rid)
             pill = ""
@@ -2301,9 +2302,10 @@ def playoff_bracket(
             tseed = (f"<span class='pb-tseed'>{s}</span>"
                      if s is not None else "")
             cls = "pb-trow pb-trow--winner" if is_win else "pb-trow"
+            score = "" if bare else score_span(match, side)
             return (f"<div class='{cls}'>{pill}{av}<div class='pb-tmain'>"
                     f"<div class='pb-tname'>{tseed}{click}</div>{sub}</div>"
-                    f"{score_span(match, side)}"
+                    f"{score}"
                     f"</div>")
 
         def from_subline(src_m):
@@ -2491,15 +2493,141 @@ def playoff_bracket(
                 col_parts.append(
                     f"<div class='pb-col pb-col--champ'>{champ_slot()}</div>")
         scroll_cls = "pb-scroll pb-scroll--losers" if losers else "pb-scroll"
-        if len(cols) <= 3:
-            # Phone tile layout (M1) only fits brackets up to 3 rounds;
-            # bigger fields keep the sideways-scrolling tree.
-            scroll_cls += " pb-scroll--tiles"
         tree_html = (
             f"<div class='{scroll_cls}'><div class='pb-scroll-inner'>"
             f"<div class='pb-heads'>{''.join(head_parts)}</div>"
             f"<div class='pb-cols'>{''.join(col_parts)}</div>"
             f"</div></div>")
+
+        # --- phone box tree ---------------------------------------------
+        # A second, phone-only tree (CSS swaps it in at <=768px) for
+        # brackets of 4 rounds or fewer; bigger fields keep the
+        # sideways-scrolling tree on phones too. Every team is its own
+        # box, a bye is its own box in the round before the team enters,
+        # and the finals column carries the championship label instead
+        # of a fifth champion column, so the whole bracket fits one
+        # screen wide. The 4-round variant carries a dense class: a
+        # fourth column leaves each box ~77px, so its type steps down.
+        # Pairs are ordered so each sits next to the pair it feeds, and
+        # connector fractions use pair centers exactly like the desktop
+        # tree uses match centers.
+        def mobile_tree():
+            if len(cols) > 4:
+                return ""
+            pair_cols = []
+            for ci, (r, col) in enumerate(cols):
+                pairs = {}
+                for k, m in col:
+                    body = (f"{slot_row(m, 't1')}{slot_row(m, 't2')}")
+                    if k == final_key:
+                        body = (
+                            f"<div class='pb-mchamp'>"
+                            f"<span class='pb-mchamp-star'>&#9733;</span> "
+                            f"{final_name}</div>" + body)
+                    pairs[k] = f"<div class='pb-mpair'>{body}</div>"
+                pair_cols.append(pairs)
+            # ordered[ci] = [(target pair index in col ci+1 or None, html)]
+            ordered = [None] * len(cols)
+            last = cols[-1][1]
+            ordered[-1] = [(None, pair_cols[-1][k]) for k, _ in last]
+            for ci in range(len(cols) - 2, -1, -1):
+                nxt = cols[ci + 1][1]
+                nxt_pair_idx = {}
+                for k2, _m2 in nxt:
+                    for pos, (_t, html) in enumerate(ordered[ci + 1]):
+                        if html is pair_cols[ci + 1][k2]:
+                            nxt_pair_idx[k2] = pos
+                            break
+                byes = {}
+                for k2, m2 in nxt:
+                    r2 = m2.get("r")
+                    for side in ("t1", "t2"):
+                        rid = m2.get(side)
+                        if rid is not None and first_seen.get(_k(rid)) == r2:
+                            byes.setdefault(k2, []).append(
+                                "<div class='pb-mpair pb-mpair--bye'>"
+                                + team_row(m2, side, rid, bare=True)
+                                + "<div class='pb-trow pb-mbye'>"
+                                  "<span>BYE</span></div></div>")
+                consumer = {}
+                for k2, nm in nxt:
+                    for side in ("t1", "t2"):
+                        fs = from_spec(nm, side)
+                        if fs and fs[0] == "w":
+                            consumer[fs[1]] = k2
+                seq = []
+                used = set()
+                for k2, _m2 in nxt:
+                    tgt = nxt_pair_idx.get(k2)
+                    for bp in byes.get(k2, []):
+                        seq.append((tgt, bp))
+                    for k, _m in cols[ci][1]:
+                        if consumer.get(k) == k2 and k not in used:
+                            seq.append((tgt, pair_cols[ci][k]))
+                            used.add(k)
+                for k, _m in cols[ci][1]:
+                    if k not in used:
+                        seq.append((None, pair_cols[ci][k]))
+                ordered[ci] = seq
+
+            def m_connector(ci):
+                left = ordered[ci]
+                right = ordered[ci + 1]
+                n_left, n_right = len(left), len(right)
+                groups = {}
+                for i, (tgt, _html) in enumerate(left):
+                    if tgt is not None:
+                        groups.setdefault(tgt, []).append(
+                            (2 * i + 1) / (2 * n_left) * 100)
+                lines = []
+                for tgt, feeders in sorted(groups.items()):
+                    dest = (2 * tgt + 1) / (2 * n_right) * 100
+                    feeders = sorted(set(feeders))
+                    for f in feeders:
+                        lines.append(
+                            f"<line x1='0' y1='{f:.2f}' x2='7' y2='{f:.2f}' "
+                            f"vector-effect='non-scaling-stroke'/>")
+                    lo = min(feeders + [dest])
+                    hi = max(feeders + [dest])
+                    if hi - lo > 0.01:
+                        lines.append(
+                            f"<line x1='7' y1='{lo:.2f}' x2='7' "
+                            f"y2='{hi:.2f}' "
+                            f"vector-effect='non-scaling-stroke'/>")
+                    lines.append(
+                        f"<line x1='7' y1='{dest:.2f}' x2='14' "
+                        f"y2='{dest:.2f}' "
+                        f"vector-effect='non-scaling-stroke'/>")
+                if not lines:
+                    return "<div class='pb-mconn'></div>"
+                return ("<div class='pb-mconn'>"
+                        "<svg viewBox='0 0 14 100' preserveAspectRatio='none'>"
+                        + "".join(lines) + "</svg></div>")
+
+            mhead_parts = []
+            mcol_parts = []
+            for ci, (r, col) in enumerate(cols):
+                wk_html = ""
+                if playoff_week_start:
+                    wk_html = (f"<span class='pb-head-wk'>Week "
+                               f"{playoff_week_start + (r - bracket_first_round)}"
+                               f"</span>")
+                mhead_parts.append(
+                    f"<div class='pb-mhead-col'><span class='pb-head-rd'>"
+                    f"{round_label(r)}</span>{wk_html}</div>")
+                mcol_parts.append(
+                    "<div class='pb-mcol'>"
+                    + "".join(html for _t, html in ordered[ci]) + "</div>")
+                if ci < len(cols) - 1:
+                    mhead_parts.append("<div class='pb-mhead-sp'></div>")
+                    mcol_parts.append(m_connector(ci))
+            dense = " pb-mtree--dense" if len(cols) == 4 else ""
+            return (f"<div class='pb-mtree{dense}'>"
+                    f"<div class='pb-mheads'>{''.join(mhead_parts)}</div>"
+                    f"<div class='pb-mcols'>{''.join(mcol_parts)}</div>"
+                    f"</div>")
+
+        mobile_html = mobile_tree()
 
         # --- placement strip ----------------------------------------------
         strip_html = ""
@@ -2536,7 +2664,7 @@ def playoff_bracket(
                         f"<span class='pb-plab'>{lab}</span>{wk_html}</div>")
             strip_html = f"<div class='pb-places'>{''.join(items)}</div>"
 
-        return tree_html + strip_html
+        return tree_html + mobile_html + strip_html
 
     winners_html = build_tree(winners_bracket, "Champion", "Championship")
     if not winners_html:
