@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import logging
 import time
 from datetime import datetime, timedelta, timezone
@@ -468,6 +469,18 @@ def api_draft_database_board(draft_id: str):
 
 # ── ADP API ─────────────────────────────────────────────────────────────────
 
+def adp_min_samples(segment_drafts: int) -> int:
+    """Minimum times a player must have been drafted in the segment to
+    appear on the ADP list: at least 3 drafts, scaling to 1% of the
+    segment. Without a floor, a player drafted once at pick 1 would top
+    the list ahead of players drafted in nearly every draft."""
+    try:
+        n = int(segment_drafts or 0)
+    except (TypeError, ValueError):
+        n = 0
+    return max(3, math.ceil(0.01 * n))
+
+
 def choose_adp_basis(recent_draft_count: int) -> str:
     """'last_30_days' when the recent window has enough drafts to quote,
     else 'season_aggregate' (the draft_adp table)."""
@@ -516,6 +529,7 @@ def api_draft_database_adp():
             ).fetchone()
             recent_n = int(recent["n"]) if recent else 0
             basis = choose_adp_basis(recent_n)
+            season_drafts = recent_n
             if basis == "last_30_days":
                 rows = conn.execute(
                     """
@@ -531,33 +545,43 @@ def api_draft_database_adp():
                       AND d.is_superflex = %s AND d.num_teams = %s
                       AND d.draft_started_at >= %s
                     GROUP BY p.player_id
+                    HAVING COUNT(*) >= %s
                     ORDER BY avg_pick ASC
                     LIMIT 300
                     """,
-                    (draft_type, season, is_sf, num_teams, cutoff),
+                    (draft_type, season, is_sf, num_teams, cutoff,
+                     adp_min_samples(recent_n)),
                 ).fetchall()
             else:
+                seg_row = conn.execute(
+                    "SELECT COUNT(*) AS n FROM draft_adp_drafts "
+                    "WHERE draft_type = %s AND season = %s "
+                    "AND is_superflex = %s AND num_teams = %s",
+                    (draft_type, season, is_sf, num_teams),
+                ).fetchone()
+                season_drafts = int(seg_row["n"]) if seg_row else 0
                 rows = conn.execute(
                     """
                     SELECT player_id, avg_pick, std_pick, avg_round,
-                           sample_size,
-                           (SELECT COUNT(*) FROM draft_adp_drafts
-                            WHERE draft_type = %s AND season = %s
-                              AND is_superflex = %s AND num_teams = %s)
-                               AS drafts
+                           sample_size
                     FROM draft_adp
                     WHERE draft_type = %s AND season = %s
                       AND is_superflex = %s AND num_teams = %s
+                      AND sample_size >= %s
                     ORDER BY avg_pick ASC
                     LIMIT 300
                     """,
                     (draft_type, season, is_sf, num_teams,
-                     draft_type, season, is_sf, num_teams),
+                     adp_min_samples(season_drafts)),
                 ).fetchall()
         players_map = _players_map()
         items = []
-        seg_drafts = recent_n
+        seg_drafts = recent_n if basis == "last_30_days" else season_drafts
         for r in rows:
+            if str(r["player_id"]) not in players_map:
+                # No real name in the players index: never render a raw
+                # player_id as a name on this view.
+                continue
             info = _player_out(r["player_id"], players_map)
             if r.get("drafts") is not None:
                 seg_drafts = max(seg_drafts, int(r["drafts"] or 0))
@@ -566,7 +590,7 @@ def api_draft_database_adp():
                 "adp": float(r["avg_pick"]) if r.get("avg_pick") is not None else None,
                 "avg_round": float(r["avg_round"]) if r.get("avg_round") is not None else None,
                 "std_pick": float(r["std_pick"]) if r.get("std_pick") is not None else None,
-                "drafts": int(r.get("drafts") or recent_n),
+                "drafts": int(r.get("drafts") or seg_drafts),
                 "sample_size": int(r.get("sample_size") or 0),
             })
         seg = _segment_label({**f, "draft_type": draft_type,
@@ -636,9 +660,15 @@ _PAGE_CSS = """
       .ddb-sheet-backdrop { display: none; }
       .ddb-filters-badge[hidden], .ddb-active-chips[hidden], .ddb-filter-panel[hidden] { display: none; }
       @media(max-width: 700px) {
-        .ddb-filter-panel { position: fixed; left: 0; right: 0; bottom: 0; z-index: 210; margin: 0; padding: 16px 16px calc(14px + env(safe-area-inset-bottom)); background: var(--card); border-top: 1px solid var(--border); border-radius: 16px 16px 0 0; box-shadow: 0 -12px 32px rgba(10,25,42,.25); max-height: 84vh; overflow-y: auto; }
+        /* Modal tier (--z-modal 10000): above the mobile bottom dock
+           (.br-tabbar at --z-chrome, 9999) and the assistant launcher
+           (9995), so the sheet's Apply footer is never covered by them.
+           The panel's bottom padding already carries the safe-area
+           inset, and the sticky footer sticks to the panel's padding
+           box, so Apply always sits clear of the home-indicator zone. */
+        .ddb-filter-panel { position: fixed; left: 0; right: 0; bottom: 0; z-index: calc(var(--z-modal, 10000) + 1); margin: 0; padding: 16px 16px calc(14px + env(safe-area-inset-bottom)); background: var(--card); border-top: 1px solid var(--border); border-radius: 16px 16px 0 0; box-shadow: 0 -12px 32px rgba(10,25,42,.25); max-height: 84vh; overflow-y: auto; }
         .ddb-filter-panel[hidden] { display: none; }
-        .ddb-sheet-backdrop { display: block; position: fixed; inset: 0; z-index: 200; background: rgba(10,25,42,.45); }
+        .ddb-sheet-backdrop { display: block; position: fixed; inset: 0; z-index: var(--z-modal, 10000); background: rgba(10,25,42,.45); }
         .ddb-sheet-backdrop[hidden] { display: none; }
         .ddb-panel-groups { flex-direction: column; gap: 16px; }
         .ddb-panel-foot { position: sticky; bottom: 0; background: var(--card); padding: 10px 0 2px; }
@@ -686,12 +716,24 @@ _PAGE_CSS = """
       .ddb-board-head h3 { margin: 0 0 4px; font-size: 20px; font-weight: 800; }
       .ddb-board-note { font-size: 12px; color: var(--text-muted); margin-top: 8px; }
       .ddb-adp-basis { font-size: 13px; color: var(--text); background: var(--bg-alt); border: 1px solid var(--border); border-radius: 8px; padding: 9px 12px; margin-bottom: 12px; }
-      .ddb-adp-scroll { overflow-x: auto; }
-      .ddb-adp-table { width: 100%; border-collapse: collapse; min-width: 600px; }
+      .ddb-sort-group[hidden] { display: none; }
+      .ddb-adp-scroll { overflow-x: hidden; }
+      .ddb-adp-table { width: 100%; border-collapse: collapse; min-width: 0; }
       .ddb-adp-table th, .ddb-adp-table td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--border); font-size: 13px; }
-      .ddb-adp-table th { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--text-muted); }
+      .ddb-adp-table th { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--text-muted); white-space: nowrap; }
+      .ddb-adp-num { white-space: nowrap; }
       .ddb-adp-big { font-weight: 800; color: var(--text); }
       .ddb-adp-tm { color: var(--text-muted); font-size: 12px; font-weight: 600; }
+      @media(max-width: 640px) {
+        .ddb-adp-table { table-layout: fixed; }
+        .ddb-adp-table th, .ddb-adp-table td { padding: 6px 6px; font-size: 12px; white-space: nowrap; }
+        .ddb-adp-table th { font-size: 10px; letter-spacing: .03em; }
+        .ddb-adp-table th:nth-child(2), .ddb-adp-table td:nth-child(2) { width: 48px; }
+        .ddb-adp-table th:nth-child(3), .ddb-adp-table td:nth-child(3) { width: 74px; }
+        .ddb-adp-player { overflow: hidden; text-overflow: ellipsis; }
+        .ddb-adp-opt { display: none; }
+        .ddb-adp-tm { font-size: 11px; }
+      }
       /* Hit-area floor (44px rule, 2026-11-14): coarse pointers only.
          Tabs were 26px tall; board/back buttons carry a fixed 32px height. */
       @media (pointer: coarse) {
@@ -948,13 +990,13 @@ _PAGE_JS = """
               return;
             }
             let html = '<div class="ddb-adp-basis">' + esc(data.basis_line) + '</div>' +
-              '<div class="ddb-adp-scroll"><table class="ddb-adp-table"><thead><tr><th>Player</th><th>ADP</th><th>Avg round</th><th>Drafts</th><th>Std dev</th></tr></thead><tbody>';
+              '<div class="ddb-adp-scroll"><table class="ddb-adp-table"><thead><tr><th>Player</th><th>ADP</th><th>Avg round</th><th class="ddb-adp-opt">Drafts</th><th class="ddb-adp-opt">Std dev</th></tr></thead><tbody>';
             data.items.forEach(it => {
-              html += '<tr><td><span class="ddb-adp-big">' + esc(it.name) + '</span> <span class="ddb-adp-tm">' + esc([it.position, it.team].filter(Boolean).join(' · ')) + '</span></td>' +
-                '<td class="ddb-adp-big">' + (it.adp != null ? it.adp.toFixed(1) : '-') + '</td>' +
-                '<td>' + (it.avg_round != null ? it.avg_round.toFixed(1) : '-') + '</td>' +
-                '<td>' + it.drafts + '</td>' +
-                '<td>' + (it.std_pick != null ? it.std_pick.toFixed(1) : '-') + '</td></tr>';
+              html += '<tr><td class="ddb-adp-player"><span class="ddb-adp-big">' + esc(it.name) + '</span> <span class="ddb-adp-tm">' + esc([it.position, it.team].filter(Boolean).join(' · ')) + '</span></td>' +
+                '<td class="ddb-adp-big ddb-adp-num">' + (it.adp != null ? it.adp.toFixed(1) : '-') + '</td>' +
+                '<td class="ddb-adp-num">' + (it.avg_round != null ? it.avg_round.toFixed(1) : '-') + '</td>' +
+                '<td class="ddb-adp-opt">' + it.drafts + '</td>' +
+                '<td class="ddb-adp-opt">' + (it.std_pick != null ? it.std_pick.toFixed(1) : '-') + '</td></tr>';
             });
             html += '</tbody></table></div>';
             el.innerHTML = html;
@@ -964,6 +1006,9 @@ _PAGE_JS = """
 
       function setTab(t) {
         view = t;
+        // ADP ordering is fixed by ADP itself, so the list Sort control
+        // does nothing on that view: hide it there, restore on Drafts.
+        document.getElementById('ddbSortGroup').hidden = (t === 'adp');
         document.querySelectorAll('.ddb-tab').forEach(b => b.classList.toggle('active', b.dataset.view === t));
         if (t === 'adp') {
           document.getElementById('ddbListView').style.display = 'none';
@@ -1163,7 +1208,7 @@ def page_draft_database(platform: str, season: int, league_id: str):
               <i class="fa-solid fa-sliders"></i> Filters
               <span id="ddbFiltersBadge" class="ddb-filters-badge" hidden></span>
             </button>
-            <div class="ddb-sort-group">
+            <div class="ddb-sort-group" id="ddbSortGroup">
               <label class="ddb-fgroup-label" for="ddbSort">Sort</label>
               <select id="ddbSort" class="ddb-select">
                 <option value="recent">Most recent</option>

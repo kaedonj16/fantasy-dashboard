@@ -34,11 +34,13 @@ class _Cursor:
 class _FakeConn:
     """Routes execute() by SQL substring to canned rows."""
 
-    def __init__(self, drafts, picks=None, adp_rows=None, recent=0):
+    def __init__(self, drafts, picks=None, adp_rows=None, recent=0,
+                 segment_drafts=None):
         self.drafts = drafts
         self.picks = picks or []
         self.adp_rows = adp_rows or []
         self.recent = recent
+        self.segment_drafts = segment_drafts
         self.queries = []
 
     def __enter__(self):
@@ -63,11 +65,28 @@ class _FakeConn:
         if "FROM draft_adp_picks WHERE draft_id" in q:
             return _Cursor(self.picks)
         if "COUNT(*) AS n FROM draft_adp_drafts" in q:
+            if "draft_started_at" not in q:
+                # Season-aggregate segment count (no recent-window cut).
+                n = self.segment_drafts
+                if n is None:
+                    n = max((int(r.get("drafts") or 0)
+                             for r in self.adp_rows), default=len(self.drafts))
+                return _Cursor([{"n": n}])
             return _Cursor([{"n": self.recent}])
         if "FROM draft_adp " in q or "FROM draft_adp\n" in q:
-            return _Cursor(self.adp_rows)
+            rows = self.adp_rows
+            if "sample_size >= %s" in q:
+                floor = params[-1]
+                rows = [r for r in rows
+                        if int(r.get("sample_size") or 0) >= floor]
+            return _Cursor(rows)
         if "draft_started_at >= %s" in q and "GROUP BY" in q:
-            return _Cursor(self.adp_rows)
+            rows = self.adp_rows
+            if "HAVING COUNT(*) >= %s" in q:
+                floor = params[-1]
+                rows = [r for r in rows
+                        if int(r.get("sample_size") or 0) >= floor]
+            return _Cursor(rows)
         return _Cursor([])
 
 
@@ -283,6 +302,98 @@ def test_adp_api_fallback_labels_season_aggregate(monkeypatch):
     assert "Season aggregate" in data["basis_line"]
     assert data["items"][0]["name"] == "Player One"
     assert data["items"][0]["adp"] == 3.5
+
+
+def test_adp_min_samples_scales_with_segment():
+    assert ddb.adp_min_samples(1516) == 16
+    assert ddb.adp_min_samples(1000) == 10
+    assert ddb.adp_min_samples(250) == 3
+    assert ddb.adp_min_samples(25) == 3
+    assert ddb.adp_min_samples(0) == 3
+
+
+def test_adp_api_excludes_one_draft_flukes(monkeypatch):
+    # A player drafted once at pick 1 must not top the list ahead of a
+    # player drafted in nearly every draft in the segment.
+    adp_rows = [
+        {"player_id": "p1", "avg_pick": 1.0, "std_pick": 0.0,
+         "avg_round": 1.0, "sample_size": 1, "drafts": 1516},
+        {"player_id": "p2", "avg_pick": 3.6, "std_pick": 1.5,
+         "avg_round": 1.0, "sample_size": 1421, "drafts": 1516},
+    ]
+    conn = _FakeConn([], adp_rows=adp_rows, recent=0, segment_drafts=1516)
+    client = _app(monkeypatch, conn)
+    data = client.get("/api/draft-database/adp?season=2026").get_json()
+    assert data["basis"] == "season_aggregate"
+    assert data["segment_drafts"] == 1516
+    assert [it["name"] for it in data["items"]] == ["Player Two"]
+
+
+def test_adp_api_excludes_unmapped_player_ids(monkeypatch):
+    # IDs missing from the players index must never render as a raw
+    # numeric "name" on the ADP view, however big their sample is.
+    adp_rows = [
+        {"player_id": "6629", "avg_pick": 6.0, "std_pick": 0.0,
+         "avg_round": 1.0, "sample_size": 900, "drafts": 1000},
+        {"player_id": "p1", "avg_pick": 3.5, "std_pick": 1.2,
+         "avg_round": 1.0, "sample_size": 900, "drafts": 1000},
+    ]
+    conn = _FakeConn([], adp_rows=adp_rows, recent=0, segment_drafts=1000)
+    client = _app(monkeypatch, conn)
+    data = client.get("/api/draft-database/adp?season=2026").get_json()
+    assert [it["name"] for it in data["items"]] == ["Player One"]
+    assert all(it["player_id"] != "6629" for it in data["items"])
+
+
+def test_adp_api_recent_window_also_floored(monkeypatch):
+    adp_rows = [
+        {"player_id": "p1", "avg_pick": 1.0, "std_pick": 0.0,
+         "avg_round": 1.0, "sample_size": 1, "drafts": 1},
+        {"player_id": "p2", "avg_pick": 4.0, "std_pick": 1.0,
+         "avg_round": 1.0, "sample_size": 18, "drafts": 18},
+    ]
+    conn = _FakeConn([], adp_rows=adp_rows, recent=20)
+    client = _app(monkeypatch, conn)
+    data = client.get("/api/draft-database/adp?season=2026").get_json()
+    assert data["basis"] == "last_30_days"
+    assert [it["name"] for it in data["items"]] == ["Player Two"]
+
+
+# ── ADP page CSS / chrome ───────────────────────────────────────────────────
+
+def test_adp_table_fits_phone_without_horizontal_scroll():
+    src = open("routes/draft_db_bp.py").read()
+    # No wide min-width forcing the table past a phone card.
+    assert "min-width: 600px" not in src
+    assert ".ddb-adp-table { width: 100%; border-collapse: collapse; min-width: 0; }" in src
+    assert ".ddb-adp-scroll { overflow-x: hidden; }" in src
+    assert ".ddb-adp-table { table-layout: fixed; }" in src
+    assert ".ddb-adp-opt { display: none; }" in src
+    assert ".ddb-adp-player { overflow: hidden; text-overflow: ellipsis; }" in src
+    # The third column is spelled out, never a clipped "AVG".
+    assert "<th>Avg round</th>" in ddb._PAGE_JS
+    assert "999px" not in src
+
+
+def test_filter_sheet_sits_above_dock_and_assistant():
+    src = open("routes/draft_db_bp.py").read()
+    # In static/dashboard.css the mobile bottom dock (.br-tabbar) sits
+    # at --z-chrome (9999) and the assistant launcher at 9995; the sheet
+    # and its backdrop must clear both, at the --z-modal tier (10000).
+    assert "z-index: var(--z-modal, 10000); background: rgba(10,25,42,.45)" in src
+    assert "z-index: calc(var(--z-modal, 10000) + 1)" in src
+    # The old page-local values that left the sheet behind the dock.
+    assert "z-index: 210" not in src
+    assert "z-index: 200;" not in src
+    # Apply footer clearance: the sheet keeps its safe-area bottom pad.
+    assert "calc(14px + env(safe-area-inset-bottom))" in src
+
+
+def test_sort_control_hidden_on_adp_view():
+    src = open("routes/draft_db_bp.py").read()
+    assert 'id="ddbSortGroup"' in src
+    assert ".ddb-sort-group[hidden] { display: none; }" in src
+    assert "document.getElementById('ddbSortGroup').hidden = (t === 'adp');" in ddb._PAGE_JS
 
 
 # ── Grade summary builder ───────────────────────────────────────────────────
