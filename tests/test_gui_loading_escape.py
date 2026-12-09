@@ -124,7 +124,7 @@ def test_waiver_candidates_fetch_times_out_into_error_state():
     src = _waivers()
     cand = src.split("function wvLoadCandidates()")[1].split("// ── Start/Sit guests")[0]
     assert "candTimedOut" in cand
-    assert "20000" in cand
+    assert "45000" in cand
     # Timeout abort reaches the error state; supersede abort stays quiet.
     assert "err.name === 'AbortError' && !candTimedOut" in cand
 
