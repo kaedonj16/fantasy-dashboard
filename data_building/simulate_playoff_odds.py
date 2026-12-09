@@ -50,6 +50,51 @@ _BENCH_SLOTS  = {"BN", "IR", "TAXI"}
 # 1 game -> 83.3% / 16.7%, 5 games -> 50% / 50%, 10 games -> 33.3% / 66.7%.
 _PRESEASON_PRIOR_GAMES = 5.0
 
+# Fail-closed cap on the week-specific availability adjustment in
+# _team_week_profile: if the implied swing vs the normal-week optimal
+# total exceeds this share, the week's projection map is treated as
+# untrustworthy for that team (a partial slate that still passed the
+# >=50-entry real-slate check, or a player-id mismatch) and the legacy
+# blend is used instead. A real bye week is far below this: even four
+# starters out on bye, net of their bench replacements, swings a typical
+# optimal total by ~20%.
+_MAX_WEEK_SPECIFIC_SWING = 0.40
+
+# Lineup-execution uncertainty. The sim's mean assumes every team fields
+# its optimal lineup every week; real managers leave a bye starter
+# slotted, miss a late swap, or lose a start/sit coin flip. But that
+# execution risk is NOT uniform across a lineup: a locked-in star
+# (CeeDee Lamb when available — a huge projection gap over his
+# replacement) is started every week by everyone, so his slot carries
+# almost no execution variance, while a rotated fringe player (an
+# Ollie Gordon flex spot, where the bench option projects within a
+# point or two) is exactly where lineups get set wrong. So the
+# execution variance is built per slot: each starter contributes
+# _LINEUP_EXEC_SLOT_STD^2 weighted by exp(-gap / _LINEUP_EXEC_GAP_SCALE),
+# where gap is his projection minus his replacement's. Locked slots
+# (gap >> scale) contribute ~0; coin-flip slots (gap ~ 0) contribute
+# fully. The total widens the distribution (pulling extreme odds
+# toward 50%) without moving the mean, which stays the
+# optimal-lineup estimate. Calibration check (2026-12-09): measured
+# hindsight lineup regret in Kaedon's Blackedraw league, Weeks 1-13
+# (130 team-weeks), had std 14.7 points — an upper bound, since
+# hindsight-optimal is unattainable and part of that noise already
+# lives in the historical-variance share of the blend; a typical
+# lineup under this model (2-3 genuinely contested slots) lands at
+# ~4 points of execution std.
+_LINEUP_EXEC_SLOT_STD = 3.0
+_LINEUP_EXEC_GAP_SCALE = 5.0
+_LINEUP_EXEC_MAX_STD = 10.0
+
+
+def _lineup_execution_variance(starters: list, repls: list) -> float:
+    """Per-slot lineup-execution variance (see the constants above)."""
+    var = 0.0
+    for (_, s_ppg, _), r_ppg in zip(starters, repls):
+        gap = max(float(s_ppg) - float(r_ppg), 0.0)
+        var += math.exp(-gap / _LINEUP_EXEC_GAP_SCALE) * _LINEUP_EXEC_SLOT_STD ** 2
+    return min(var, _LINEUP_EXEC_MAX_STD ** 2)
+
 # Weekly fantasy team totals are right-skewed (boom weeks, thin left tail),
 # not Gaussian. We model each team's weekly score as a skew-normal with a
 # fixed positive shape, rescaled to preserve the team's (mean, std). alpha=2
@@ -629,10 +674,21 @@ def _build_sim_state_impl(ctx: dict, platform: str = "sleeper") -> Optional[dict
     week_ppg_maps = _build_week_ppg_maps(
         season, remaining_weeks, raw_ss, pos_map, season_ppg_map
     )
+    reference_ppg_map = _build_reference_ppg_map(
+        season, remaining_weeks, raw_ss, pos_map, season_ppg_map
+    )
+    player_team_map = _player_team_map()
+    bye_teams_by_week = _bye_teams_by_week(season, remaining_weeks)
+    injury_status_map = _injury_status_map()
     week_profiles = _compute_week_profiles(
         roster_pid_map, week_ppg_maps, pos_map, roster_positions,
         hist_avg_by_rid, hist_std_by_rid, strength_weights_by_rid,
         season=season,
+        reference_ppg_map=reference_ppg_map,
+        season_ppg_map=season_ppg_map,
+        player_team_map=player_team_map,
+        bye_teams_by_week=bye_teams_by_week,
+        injury_status_map=injury_status_map,
     )
 
     return {
@@ -648,6 +704,11 @@ def _build_sim_state_impl(ctx: dict, platform: str = "sleeper") -> Optional[dict
         "roster_pid_map":   roster_pid_map,
         "strength_weights_by_rid": strength_weights_by_rid,
         "week_ppg_maps":    week_ppg_maps,
+        "reference_ppg_map": reference_ppg_map,
+        "season_ppg_map":   season_ppg_map,
+        "player_team_map":  player_team_map,
+        "bye_teams_by_week": bye_teams_by_week,
+        "injury_status_map": injury_status_map,
         "week_profiles":    week_profiles,
         "hist_avg_by_rid":  hist_avg_by_rid,
         "hist_std_by_rid":  hist_std_by_rid,
@@ -762,11 +823,46 @@ def _viewer_profiles_for_roster(sim_state: dict, viewer_roster_id: int, pids: li
         games_played = None
     pos_map  = sim_state["pos_map"]
     rpos     = sim_state["roster_positions"]
+    reference_ppg_map = sim_state.get("reference_ppg_map")
+    season_ppg_map = sim_state.get("season_ppg_map")
+    player_team_map = sim_state.get("player_team_map")
+    bye_teams_by_week = sim_state.get("bye_teams_by_week")
+    status_map = sim_state.get("injury_status_map") or {}
+    known_out = {
+        str(p) for p in pids
+        if status_map.get(str(p)) in _KNOWN_OUT_STATUSES
+    } or None
     out: dict[int, dict] = {}
-    for week, ppg_map in (sim_state.get("week_ppg_maps") or {}).items():
+    for week_index, (week, ppg_map) in enumerate(
+            (sim_state.get("week_ppg_maps") or {}).items()):
+        week_is_real = (
+            reference_ppg_map is not None
+            and len(ppg_map) >= 50
+            and ppg_map is not season_ppg_map
+        )
+        sched = _schedule_unavailable_pids(
+            pids, week, player_team_map, bye_teams_by_week,
+        )
+        if week_index == 0:
+            sched |= {str(p) for p in pids if status_map.get(str(p)) == "OUT"}
+        haz_mult = {
+            str(p): _status_hazard_mult(status_map.get(str(p), ""), week_index)
+            for p in pids
+            if _status_hazard_mult(status_map.get(str(p), ""), week_index) != 1.0
+        }
         out[week] = _team_week_profile(
             pids, ppg_map, pos_map, rpos, hist_avg, hist_std, projection_weight,
             rid=viewer_roster_id, games_played=games_played,
+            reference_ppg_map=reference_ppg_map,
+            week_is_real=week_is_real,
+            normal_ppg_map=(
+                {**reference_ppg_map, **ppg_map}
+                if reference_ppg_map is not None and (week_is_real or sched)
+                else None
+            ),
+            schedule_unavailable_pids=sched or None,
+            known_out_pids=known_out,
+            hazard_mult_by_pid=haz_mult or None,
         )
     return out
 
@@ -1132,10 +1228,18 @@ def _build_ctx_week_profiles(
     week_ppg_maps = _build_week_ppg_maps(
         season, remaining_weeks, raw_ss, pos_map, season_ppg_map
     )
+    reference_ppg_map = _build_reference_ppg_map(
+        season, remaining_weeks, raw_ss, pos_map, season_ppg_map
+    )
     return _compute_week_profiles(
         roster_pid_map, week_ppg_maps, pos_map, roster_positions,
         hist_avg_by_rid, hist_std_by_rid, strength_weights_by_rid,
         season=season,
+        reference_ppg_map=reference_ppg_map,
+        season_ppg_map=season_ppg_map,
+        player_team_map=_player_team_map(),
+        bye_teams_by_week=_bye_teams_by_week(season, remaining_weeks),
+        injury_status_map=_injury_status_map(),
     )
 
 
@@ -1300,6 +1404,7 @@ def _lineup_with_replacements(
     ppg_map: dict,
     pos_map: dict,
     roster_positions: list,
+    unavailable_pids: Optional[set] = None,
 ) -> tuple[float, list[tuple[str, float, str]], list[float]]:
     """Optimal lineup plus, for each starter, the best benched replacement.
 
@@ -1335,8 +1440,15 @@ def _lineup_with_replacements(
 
     # Resolve each player to (pos, ppg, pid); pools carry the pid so the
     # shared player distribution model can supply per-player stds.
+    # Players in ``unavailable_pids`` are known to be out for this specific
+    # week (bye / no projection on a real slate): they are excluded from the
+    # pools entirely instead of receiving the positional fallback average,
+    # which would phantom-credit a missing starter with league-average
+    # points at his position.
     by_pos: dict[str, list[tuple[float, str]]] = {}
     for pid in pids:
+        if unavailable_pids and str(pid) in unavailable_pids:
+            continue
         info = ppg_map.get(str(pid))
         if info:
             pos = info["pos"]
@@ -1435,10 +1547,41 @@ def _team_week_profile(
     rid: Optional[int] = None,
     games_played: Optional[int] = None,
     profile_std_map: Optional[dict] = None,
+    reference_ppg_map: Optional[dict] = None,
+    week_is_real: bool = False,
+    normal_ppg_map: Optional[dict] = None,
+    schedule_unavailable_pids: Optional[set] = None,
+    known_out_pids: Optional[set] = None,
+    hazard_mult_by_pid: Optional[dict] = None,
 ) -> dict:
     """Build a single team's (mean, std, injury params) for one week.
 
     mean = projection_weight * week_projection + actual_weight * season_avg
+
+    Week-specific availability (bye weeks, a starter ruled out that week)
+    is applied at FULL weight, not at the projection weight. The blended
+    season average was earned with those starters playing, so diluting a
+    known one-week absence by the projection weight (27.8% at 13 games
+    played) systematically overstates a short-handed team in exactly the
+    week it is short-handed — e.g. a Week 14 team missing its ARI and DAL
+    starters on bye read as a ~54% bye-week winner while its own matchup
+    projection, which prices the absences in full, said ~42%. When a
+    reference map (what each player projects in a normal week) and a real
+    weekly slate are supplied, the mean is instead:
+
+        mean = week_projection + actual_weight * (season_avg - normal_proj)
+
+    where normal_proj is the optimal-lineup total under the merged
+    reference+week map. In a normal week week_projection == normal_proj
+    and this collapses to the blend above; in a bye week the shortfall
+    (normal_proj - week_projection, net of the bench replacement the
+    optimal lineup actually fields) comes off the mean in full. Players
+    absent from BOTH maps (a multi-week absence, a player Sleeper never
+    projects) stay out of normal_proj too, so only week-specific
+    absences move the mean this way. Fail-closed: a swing larger than
+    ``_MAX_WEEK_SPECIFIC_SWING`` of normal_proj is not a real bye week —
+    it means the maps disagree about the roster (partial slate, id
+    mismatch) — and the legacy blend is used for that team-week instead.
 
     Preseason has projection_weight = 1.0 (pure projection — the optimal-
     lineup total from Sleeper's weekly projections, unchanged by this
@@ -1453,16 +1596,77 @@ def _team_week_profile(
     so 1-2 games of noisy realized scoring can't collapse the team's future
     volatility to whatever that small sample happened to produce.
 
-    Injury loss per starter = (starter − best replacement) put on the same
-    scale as the projection term (× projection_weight), so a no-op stays a
-    no-op and in-season injuries are discounted consistently with the
-    projection's weight.
+    Injury loss per starter = (starter − best replacement) at FULL weight:
+    ``_apply_injuries`` subtracts it from that week's realised drawn
+    score, and a starter lost in a realised week costs the whole gap —
+    scaling it by projection_weight (27.8% at 13 games played) understated
+    simulated injuries exactly the way the old blend understated byes.
+
+    ``schedule_unavailable_pids`` are players the NFL schedule itself
+    puts out this week (their team has no game — a bye), derived from
+    the week's schedule and each player's team, not inferred from
+    projection absence. They are unavailable even if a projection map
+    erroneously carries a number for them, and even in a week whose
+    projection map fell back to the season baseline: the schedule is
+    independent evidence, so it does not need the ``week_is_real`` gate
+    that projection-absence inference does.
+
+    ``known_out_pids`` (a current IR / PUP / NFI designation) are
+    removed from the roster entirely for this profile: out of the
+    lineup and out of the normal-week baseline, in every remaining
+    week — a multi-week absence, not a week-specific shortfall.
+    ``hazard_mult_by_pid`` scales a starter's in-sim injury hazard
+    (a current Questionable / Doubtful tag whose risk persists,
+    decaying, into the next weeks).
     """
+    if known_out_pids:
+        pids = [p for p in pids if str(p) not in known_out_pids]
     actual_weight = 1.0 - projection_weight
+    unavailable: set = set()
+    if reference_ppg_map and week_is_real:
+        unavailable = {
+            str(pid) for pid in pids
+            if str(pid) not in ppg_map and str(pid) in reference_ppg_map
+        }
+    if schedule_unavailable_pids:
+        unavailable |= {str(pid) for pid in schedule_unavailable_pids}
     proj, starters, repls = _lineup_with_replacements(
-        pids, ppg_map, pos_map, roster_positions
+        pids, ppg_map, pos_map, roster_positions,
+        unavailable_pids=unavailable or None,
     )
-    mean = projection_weight * proj + actual_weight * hist_avg
+    mean = None
+    if unavailable:
+        if normal_ppg_map:
+            merged_map = normal_ppg_map
+        elif reference_ppg_map:
+            merged_map = {**reference_ppg_map, **ppg_map}
+        else:
+            # Schedule-confirmed absences with no reference map (legacy
+            # callers): the week map itself carries the normal values.
+            merged_map = ppg_map
+        normal_proj, _, _ = _lineup_with_replacements(
+            pids, merged_map, pos_map, roster_positions
+        )
+        swing = normal_proj - proj
+        if normal_proj > 0 and abs(swing) <= _MAX_WEEK_SPECIFIC_SWING * normal_proj:
+            mean = proj + actual_weight * (hist_avg - normal_proj)
+        else:
+            # Implausible swing: the week map and the reference map
+            # disagree about this roster far beyond any real bye week
+            # (partial slate, id mismatch). Fail closed: rebuild the
+            # profile exactly as the legacy path would (positional
+            # fallbacks included) rather than charging a fabricated
+            # shortfall.
+            logger.warning(
+                "[playoff_odds] rid=%s week-specific swing %.1f on "
+                "normal %.1f exceeds cap; using legacy blend",
+                rid, swing, normal_proj,
+            )
+            proj, starters, repls = _lineup_with_replacements(
+                pids, ppg_map, pos_map, roster_positions
+            )
+    if mean is None:
+        mean = projection_weight * proj + actual_weight * hist_avg
 
     projected_std = _team_std_from_starters(starters, profile_std_map)
     projected_variance = projected_std ** 2
@@ -1470,15 +1674,22 @@ def _team_week_profile(
     blended_variance = (
         projection_weight * projected_variance + actual_weight * historical_variance
     )
+    if pids:
+        # The mean assumes the optimal lineup; the fielded lineup varies
+        # around it, slot by slot (see _lineup_execution_variance).
+        blended_variance += _lineup_execution_variance(starters, repls)
     std = max(math.sqrt(max(blended_variance, 0.0)), _MIN_STD)
 
-    scale = projection_weight
     lost = np.array(
-        [max(s_ppg - r_ppg, 0.0) * scale for (_, s_ppg, _), r_ppg in zip(starters, repls)],
+        [max(s_ppg - r_ppg, 0.0) for (_, s_ppg, _), r_ppg in zip(starters, repls)],
         dtype=np.float32,
     )
     haz = np.array(
-        [_inj._INJURY_HAZARD.get(str(pos).upper(), _inj._INJURY_HAZARD_DEFAULT) for pos, _, _ in starters],
+        [
+            _inj._INJURY_HAZARD.get(str(pos).upper(), _inj._INJURY_HAZARD_DEFAULT)
+            * float((hazard_mult_by_pid or {}).get(str(pid), 1.0))
+            for pos, _, pid in starters
+        ],
         dtype=np.float32,
     )
     if rid is not None and logger.isEnabledFor(logging.DEBUG):
@@ -1536,6 +1747,212 @@ def _build_week_ppg_maps(
     return out
 
 
+def _build_reference_ppg_map(
+    season: int,
+    weeks: list[int],
+    raw_scoring_settings: dict,
+    pos_map: dict,
+    season_ppg_map: dict,
+) -> dict:
+    """A "normal week" projection map: what each player projects when he
+    is not out for the week in question.
+
+    Built from the most recent completed week's projections overlaid
+    with the season baseline map (the upcoming week's projections), the
+    baseline winning wherever both have the player: his current role is
+    the better "normal" value, and last week's map should only fill the
+    gaps the baseline can't — above all a player on bye in the upcoming
+    week, who is missing from the baseline but present last week. A
+    player whose bye is a later week is in the baseline at full value,
+    and that later week's own map (where he is absent) is what marks
+    him unavailable then. Falls back to the baseline alone when last
+    week's slate can't be fetched or is too sparse to be real.
+    """
+    reference: dict = {}
+    if not weeks:
+        return dict(season_ppg_map or {})
+    prev_week = min(weeks) - 1
+    if prev_week < 1 or not season:
+        return dict(season_ppg_map or {})
+    try:
+        from utils.utils import (
+            fetch_week_projections, get_week_projections_cached,
+        )
+        from utils.fantasy_scoring import projection_points
+        multi = get_week_projections_cached(
+            season, prev_week,
+            lambda s, wk: fetch_week_projections(s, wk, raw_scoring_settings),
+        ) or {}
+        prev_map: dict = {}
+        for pid, variants in multi.items():
+            if not isinstance(variants, dict):
+                continue
+            pts = projection_points(
+                variants, raw_scoring_settings, pos_map.get(str(pid), ""))
+            if pts > 0:
+                prev_map[str(pid)] = {
+                    "ppg": float(pts), "pos": pos_map.get(str(pid), ""),
+                }
+        if len(prev_map) >= 50:
+            reference.update(prev_map)
+    except Exception:
+        logger.debug("playoff_odds: reference projection map unavailable",
+                     exc_info=True)
+    # The baseline (upcoming week) wins wherever it has the player; the
+    # prev-week values underneath only fill its gaps.
+    reference.update(season_ppg_map or {})
+    return reference
+
+
+# Sleeper injury designations that mean "out for the foreseeable
+# future" (IR / PUP / NFI): the player is excluded from every remaining
+# week's lineup AND from the normal-week baseline — the multi-week
+# absence semantics — until a later sim rebuild sees him activated.
+_KNOWN_OUT_STATUSES = {"IR", "PUP", "NFI"}
+
+# Near-term hazard multipliers for a starter carrying a current injury
+# designation. Current-week designations are already priced into
+# Sleeper's projections (see data_building/injury_rates.py), but a
+# Questionable starter's elevated absence risk persists into the next
+# weeks too, decaying as he either recovers or goes out: multiplier =
+# 1 + (base - 1) * 0.5 ** weeks_out.
+_STATUS_HAZARD_BASE = {"QUESTIONABLE": 2.0, "DOUBTFUL": 3.0}
+_STATUS_HAZARD_DECAY = 0.5
+
+_INJURY_STATUS_CACHE: dict = {"ts": 0.0, "map": {}}
+_INJURY_STATUS_TTL = 1800.0
+
+
+def _injury_status_map() -> dict:
+    """Best-effort {pid: INJURY_STATUS} from the live Sleeper players
+    feed (the raw feed carries injury_status; the slim players index
+    never has). Cached for 30 minutes in-process; {} on any failure, in
+    which case the sim simply runs with position-average hazards."""
+    now = time.time()
+    if now - _INJURY_STATUS_CACHE["ts"] < _INJURY_STATUS_TTL and _INJURY_STATUS_CACHE["map"]:
+        return _INJURY_STATUS_CACHE["map"]
+    out: dict = {}
+    try:
+        from dashboard_services.api import get_nfl_players
+        players = get_nfl_players() or {}
+        for pid, meta in players.items():
+            if isinstance(meta, dict):
+                status = str(meta.get("injury_status") or "").strip().upper()
+                if status:
+                    out[str(pid)] = status
+    except Exception:
+        out = {}
+    if out:
+        _INJURY_STATUS_CACHE["ts"] = now
+        _INJURY_STATUS_CACHE["map"] = out
+    return out
+
+
+def _status_hazard_mult(status: str, weeks_out: int) -> float:
+    """Hazard multiplier for a designated starter ``weeks_out`` weeks
+    from now (0 = the first remaining week)."""
+    base = _STATUS_HAZARD_BASE.get(str(status or "").upper())
+    if not base:
+        return 1.0
+    return 1.0 + (base - 1.0) * (_STATUS_HAZARD_DECAY ** max(weeks_out, 0))
+
+
+def _player_team_map() -> dict:
+    """Best-effort Sleeper pid -> current NFL team (canonical abbr).
+
+    From the site's players index (which carries a daily-refreshed team
+    overlay). Empty when the index is unavailable — schedule-based bye
+    detection then simply doesn't fire and projection-absence inference
+    still applies.
+    """
+    try:
+        from utils.utils import load_players_index
+        index = load_players_index() or {}
+    except Exception:
+        return {}
+    out: dict = {}
+    for pid, meta in index.items():
+        if isinstance(meta, dict):
+            team = str(meta.get("team") or "").strip().upper()
+            if team:
+                out[str(pid)] = team
+    return out
+
+
+# The 32 NFL team abbreviations, used only when the teams index is
+# unavailable for deriving a week's bye teams from its schedule.
+_ALL_NFL_TEAMS = {
+    "ARI", "ATL", "BAL", "BUF", "CAR", "CHI", "CIN", "CLE", "DAL", "DEN",
+    "DET", "GB", "HOU", "IND", "JAX", "KC", "LV", "LAC", "LAR", "MIA",
+    "MIN", "NE", "NO", "NYG", "NYJ", "PHI", "PIT", "SEA", "SF", "TB",
+    "TEN", "WAS",
+}
+
+
+def _bye_teams_by_week(season: int, weeks: list) -> dict:
+    """Week -> set of NFL teams with NO game that week (their bye).
+
+    Derived from the actual schedule files: the teams appearing in a
+    week's games are playing; every other NFL team is on bye. Fail
+    closed per week: a week whose schedule can't be read, or that lists
+    implausibly few teams (partial file), yields no bye set rather than
+    a fabricated one.
+    """
+    if not season:
+        return {}
+    try:
+        from utils.utils import load_week_schedule
+    except Exception:
+        return {}
+    all_teams = set(_ALL_NFL_TEAMS)
+    try:
+        from utils.utils import load_teams_index
+        teams_index = load_teams_index() or {}
+        keys = {str(k).strip().upper() for k in teams_index.keys()}
+        if len(keys) >= 28:
+            all_teams = keys
+    except Exception:
+        pass
+    out: dict = {}
+    for week in weeks:
+        try:
+            games = load_week_schedule(season, int(week)) or []
+        except Exception:
+            continue
+        playing: set = set()
+        for game in games:
+            if not isinstance(game, dict):
+                continue
+            for key in ("home", "away"):
+                team = str(game.get(key) or "").strip().upper()
+                if team:
+                    playing.add(team)
+        if len(playing) >= 20:
+            out[int(week)] = all_teams - playing
+    return out
+
+
+def _schedule_unavailable_pids(
+    pids: list,
+    week: int,
+    player_team_map: Optional[dict],
+    bye_teams_by_week: Optional[dict],
+) -> set:
+    """Rostered players whose NFL team has no game in ``week``.
+
+    A DST's pid IS its team abbreviation, so it is checked directly as
+    well as through the team map.
+    """
+    bye_teams = (bye_teams_by_week or {}).get(week) or set()
+    if not bye_teams:
+        return set()
+    team_map = player_team_map or {}
+    return {
+        str(pid) for pid in pids
+        if str(pid) in bye_teams or team_map.get(str(pid)) in bye_teams
+    }
+
+
 def _compute_week_profiles(
     roster_pid_map: dict[int, list],
     week_ppg_maps: dict[int, dict],
@@ -1545,6 +1962,11 @@ def _compute_week_profiles(
     hist_std_by_rid: dict[int, float],
     strength_weights_by_rid: dict[int, dict],
     season: int = 0,
+    reference_ppg_map: Optional[dict] = None,
+    season_ppg_map: Optional[dict] = None,
+    player_team_map: Optional[dict] = None,
+    bye_teams_by_week: Optional[dict] = None,
+    injury_status_map: Optional[dict] = None,
 ) -> dict[int, dict]:
     """Per-week (mean, std, injury params) for every team.
 
@@ -1552,26 +1974,76 @@ def _compute_week_profiles(
     projection/actual weighting (see ``_strength_weights_for_teams``) so a
     team with 4 completed games and one with 1 completed game are blended
     independently instead of sharing one league-wide scalar.
+
+    ``reference_ppg_map`` / ``season_ppg_map`` drive the full-weight
+    week-specific availability adjustment in ``_team_week_profile``: a
+    week only counts as a real slate (where an absent projection means
+    the player is out that week) when its map is a real fetched slate,
+    not the season-baseline fallback object.
     """
     profiles: dict[int, dict] = {}
     # Per-week player-profile std maps, built once per (season, week) and
     # cached — every roster's _team_week_profile in the same week shares it.
     profile_maps: dict[int, Optional[dict]] = {}
     all_pids = sorted({str(p) for pids in roster_pid_map.values() for p in pids})
-    for week, ppg_map in week_ppg_maps.items():
+    status_map = injury_status_map or {}
+    known_out = {
+        pid for pid in all_pids
+        if status_map.get(pid) in _KNOWN_OUT_STATUSES
+    } or None
+    out_this_week = {
+        pid for pid in all_pids if status_map.get(pid) == "OUT"
+    }
+    for week_index, (week, ppg_map) in enumerate(week_ppg_maps.items()):
         if week not in profile_maps:
             profile_maps[week] = _profile_std_map(
                 all_pids, ppg_map, pos_map, season, week)
         pmap = profile_maps[week]
+        week_is_real = (
+            reference_ppg_map is not None
+            and len(ppg_map) >= 50
+            and ppg_map is not season_ppg_map
+        )
+        week_bye_teams = (bye_teams_by_week or {}).get(week) or set()
+        # The merged normal-week map is the same for every roster this
+        # week; build it once instead of once per team profile. A week
+        # with schedule-confirmed byes also needs it even when its
+        # projection map fell back to the season baseline.
+        normal_map = (
+            {**reference_ppg_map, **ppg_map}
+            if reference_ppg_map is not None and (
+                week_is_real or week_bye_teams
+                or (week_index == 0 and out_this_week)
+            )
+            else None
+        )
         wp: dict[int, dict] = {}
         for rid, pids in roster_pid_map.items():
             w = strength_weights_by_rid.get(rid) or {}
+            sched = _schedule_unavailable_pids(
+                pids, week, player_team_map, bye_teams_by_week,
+            )
+            if week_index == 0:
+                # A current "Out" designation is this week's absence:
+                # week-specific, like a bye, for the first week only.
+                sched |= {str(p) for p in pids if str(p) in out_this_week}
+            haz_mult = {
+                str(p): _status_hazard_mult(status_map.get(str(p), ""), week_index)
+                for p in pids
+                if _status_hazard_mult(status_map.get(str(p), ""), week_index) != 1.0
+            }
             wp[rid] = _team_week_profile(
                 pids, ppg_map, pos_map, roster_positions,
                 hist_avg_by_rid.get(rid, 0.0), hist_std_by_rid.get(rid, 0.0),
                 float(w.get("projection_weight", 1.0)),
                 rid=rid, games_played=w.get("games_played"),
                 profile_std_map=pmap,
+                reference_ppg_map=reference_ppg_map,
+                week_is_real=week_is_real,
+                normal_ppg_map=normal_map,
+                schedule_unavailable_pids=sched or None,
+                known_out_pids=known_out,
+                hazard_mult_by_pid=haz_mult or None,
             )
         profiles[week] = wp
     return profiles
@@ -2402,6 +2874,42 @@ def _team_kmax(week_profiles: dict, roster_id: int) -> int:
     return k
 
 
+# Opponent correlation: two teams in the same game share pace and
+# game environment, so their fantasy totals co-move (shootouts lift
+# both, rock fights sink both). Independent draws miss that entirely.
+# Each matchup-week gets a shared standard-normal game factor, seeded
+# deterministically from (seed, week, the pair) so both teams — and a
+# trade re-sim of just one of them — draw the SAME factor. A team's
+# score keeps its own mean/std; the shared factor induces correlation
+# _GAME_ENV_CORR between opponents' totals.
+_GAME_ENV_CORR = 0.15
+_GAME_ENV_COEF = math.sqrt(_GAME_ENV_CORR)
+_GAME_ENV_SHRINK = math.sqrt(1.0 - _GAME_ENV_CORR)
+
+
+def _game_factor(
+    seed: Optional[int], week: int, rid_a: int, rid_b: int, n_sims: int,
+) -> "np.ndarray":
+    lo, hi = (rid_a, rid_b) if rid_a <= rid_b else (rid_b, rid_a)
+    mix = (
+        (int(seed) if seed is not None else 0)
+        ^ (int(week) * 0x85EBCA6B)
+        ^ (int(lo) * 0x27D4EB2F)
+        ^ (int(hi) * 0x165667B1)
+    ) & 0xFFFFFFFF
+    return np.random.default_rng(mix).standard_normal(n_sims).astype(np.float32)
+
+
+def _opponents_by_rid_week(matchups_by_week: dict) -> dict:
+    """{roster_id: {week: opponent_roster_id}} from the matchup pairs."""
+    out: dict[int, dict[int, int]] = defaultdict(dict)
+    for week, pairs in (matchups_by_week or {}).items():
+        for a, b in pairs:
+            out[a][week] = b
+            out[b][week] = a
+    return out
+
+
 def _score_one_team(
     roster_id: int,
     playing_weeks: list[int],
@@ -2411,11 +2919,17 @@ def _score_one_team(
     n_sims: int,
     seed: Optional[int],
     kmax: int,
+    opponents_by_week: Optional[dict] = None,
 ) -> dict[int, "np.ndarray"]:
     """Draw this team's weekly scores from its own RNG stream.
 
     Injury state carries across the weeks this team actually plays (bye weeks
     are skipped, matching the historical matchup-loop behaviour).
+
+    When ``opponents_by_week`` names this week's opponent, the drawn
+    score is blended with that matchup's shared game factor (see
+    _GAME_ENV_CORR) so opponents' totals co-move; the team's own mean
+    and std are preserved.
     """
     rng = _rng_for_team(seed, roster_id)
     state = np.zeros((n_sims, kmax), dtype=np.int16) if kmax else None
@@ -2431,6 +2945,14 @@ def _score_one_team(
             mean, std, lost, onset = fb_avg, fb_std, None, None
         sa = _sample_scores(rng, mean, std, n_sims)
         sa, state = _apply_injuries(rng, sa, lost, onset, state, n_sims)
+        opp = (opponents_by_week or {}).get(week)
+        if opp is not None and std > 0:
+            g = _game_factor(seed, week, roster_id, int(opp), n_sims)
+            sa = np.maximum(
+                mean + (sa - mean) * np.float32(_GAME_ENV_SHRINK)
+                + np.float32(_GAME_ENV_COEF * std) * g,
+                0,
+            ).astype(np.float32)
         out[week] = sa
     return out
 
@@ -2465,6 +2987,7 @@ def _simulate_week_scores(
     fb_std = {
         t["roster_id"]: max(float(t.get("std", _MIN_STD)), _MIN_STD) for t in teams
     }
+    opp_map = _opponents_by_rid_week(matchups_by_week)
     score_map: dict[int, dict[int, np.ndarray]] = defaultdict(dict)
     for t in teams:
         rid = t["roster_id"]
@@ -2477,6 +3000,7 @@ def _simulate_week_scores(
             n_sims,
             seed,
             _team_kmax(week_profiles, rid),
+            opponents_by_week=opp_map.get(rid),
         )
         for week, arr in sm.items():
             score_map[week][rid] = arr
@@ -2928,6 +3452,7 @@ def _standings_with_overrides(
     }
     playing = freeze["playing_weeks"]
     seed = sim_state.get("seed")
+    opp_map = _opponents_by_rid_week(sim_state.get("matchups") or {})
     overlays: dict[int, dict[int, np.ndarray]] = {}
     for rid in overrides:
         overlays[rid] = _score_one_team(
@@ -2939,6 +3464,7 @@ def _standings_with_overrides(
             n_sims,
             seed,
             _team_kmax(after_profiles, rid),
+            opponents_by_week=opp_map.get(rid),
         )
     return _standings_from_score_map(
         teams,

@@ -430,7 +430,14 @@ def build_dashboard_body(ctx: dict, defer_injury: bool = False) -> str:
             _hero_cards.append(("Points for", f"{float(_vrow['PF']):.0f}", _dash_ord(_pf_rank)))
             _streak = str(_vrow.get("Streak") or "").strip()
             # Win probability for the viewer's matchup, from the same model the
-            # matchup slides' win bar uses. Only for a live/upcoming week.
+            # matchup slides' win bar uses: the Lineup Lab simulation
+            # (simulate_matchup_line), with the analytic compute_win_prob
+            # only as its fallback — exactly the slide builder's order, so
+            # the hero and the matchup card below it can never quote two
+            # different win probabilities for the same game. (They did:
+            # the hero kept the analytic model after the slides moved to
+            # the Lab sim, e.g. 40% in the hero vs 42% on the card.)
+            # Only for a live/upcoming week.
             _win_sub = ""
             try:
                 if _dash_matchups and matchup_week > last_final_week:
@@ -440,14 +447,29 @@ def build_dashboard_body(ctx: dict, defer_injury: bool = False) -> str:
                     if _dash_vid and _dash_vid in (str(_l0.get("roster_id", "")), str(_r0.get("roster_id", ""))):
                         _wp_proj = (proj_by_week.get(matchup_week) or {}).get("projections") or {}
                         _wp_status = (statuses.get(matchup_week) or {}).get("statuses", {})
-                        from dashboard_services.matchups import make_frac_lookup
-                        _wp_frac = make_frac_lookup(team_game_lookup)
-                        _wp = compute_win_prob(
-                            _l0, _r0, _wp_status, _wp_proj, frac_lookup=_wp_frac,
+                        from dashboard_services.matchups import (
+                            make_frac_lookup, make_margin_lookup,
+                            simulate_matchup_line,
                         )
-                        if str(_r0.get("roster_id", "")) == _dash_vid:
-                            _wp = 1.0 - _wp
-                        _win_sub = f"{round(_wp * 100)}% to win"
+                        _wp_frac = make_frac_lookup(team_game_lookup)
+                        _wp_margin = make_margin_lookup(team_game_lookup)
+                        _line = simulate_matchup_line(
+                            _l0, _r0, _wp_status, _wp_proj,
+                            season=season, week=matchup_week,
+                            league_id=str(league_id),
+                            frac_lookup=_wp_frac, margin_lookup=_wp_margin,
+                        )
+                        if _line is not None:
+                            _wp = float(_line["win_prob"])
+                        else:
+                            _wp = compute_win_prob(
+                                _l0, _r0, _wp_status, _wp_proj,
+                                frac_lookup=_wp_frac, margin_lookup=_wp_margin,
+                            )
+                        if _wp is not None:
+                            if str(_r0.get("roster_id", "")) == _dash_vid:
+                                _wp = 1.0 - _wp
+                            _win_sub = f"{round(_wp * 100)}% to win"
             except Exception:
                 logger.debug("hero win prob failed", exc_info=True)
             if _win_sub and _streak:
