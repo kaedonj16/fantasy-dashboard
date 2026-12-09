@@ -11,6 +11,12 @@ CHANGELOG = [
     {
         "date": "2026-12-08",
         "tag": "feature",
+        "text": "League Activity now has a season picker: jump to any past season, or pick All time to see every trade and waiver claim in your league's history in one feed.",
+        "link": "/activity"
+    },
+    {
+        "date": "2026-12-08",
+        "tag": "feature",
         "text": "The Weekly Recap now carries the Playoff Picture from Weekly Wrapped, and its Up Next preview adds the Game of the Week stakes, form and season series.",
         "link": "/weekly"
     },

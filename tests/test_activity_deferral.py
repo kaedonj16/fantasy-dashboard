@@ -220,7 +220,7 @@ def test_activity_route_built_ctx_renders_synchronously(monkeypatch):
     ctx["activity_df"] = pd.DataFrame(columns=["kind", "week", "ts", "data"])
     ctx["injury_df"] = pd.DataFrame()
     key = _seed_activity_route(appmod, monkeypatch, ctx)
-    monkeypatch.setattr(appmod, "build_activity_body", lambda c: "SYNC BODY")
+    monkeypatch.setattr(appmod, "build_activity_body", lambda c, **_kw: "SYNC BODY")
     try:
         with appmod.app.test_client() as client:
             response = client.get("/sleeper/2026/L1/activity")

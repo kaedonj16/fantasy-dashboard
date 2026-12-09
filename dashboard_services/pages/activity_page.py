@@ -24,7 +24,8 @@ def _activity_pick_order_is_final(year: int, current_season: int) -> bool:
     return year > 0 and current_season > 0 and year <= current_season
 
 
-def build_activity_body(ctx: dict) -> str:
+def build_activity_body(ctx: dict, activity_df=None, activity_range: str = "season",
+                        history_map=None) -> str:
     from app import (  # noqa: E402  (lazy: avoids a circular import at module load)
         _activity_your_players_block,
         _rel_time,
@@ -32,6 +33,7 @@ def build_activity_body(ctx: dict) -> str:
         apply_te_premium,
         apply_tier_stack_adjustment,
         ensure_activity_bits,
+        ensure_injury_bits,
         get_users,
         html,
         load_pick_value_table,
@@ -44,16 +46,48 @@ def build_activity_body(ctx: dict) -> str:
     )
 
     # Activity + injury data is deferred out of the league-context build
-    # (None = pending); fill it on first use. No-op once built.
-    ensure_activity_bits(ctx)
+    # (None = pending); fill it on first use. No-op once built. When the
+    # caller supplies its own frame (the All time view), the ctx season
+    # frame must NOT be built or read -- only the injury rail is filled.
+    if activity_df is None:
+        ensure_activity_bits(ctx)
+        activity_df = ctx["activity_df"]
+    else:
+        ensure_injury_bits(ctx)
 
     league_id = ctx["league_id"]
     resolved_league_id = ctx.get("resolved_league_id", league_id)
-    activity_df = ctx["activity_df"]
     injury_df = ctx["injury_df"]
     standings_map = ctx["standings_map"]
     platform = ctx["platform"]
     season = _safe_int(ctx["season"], 0)
+
+    # ── Season picker ────────────────────────────────────────────────────
+    # Only seasons the history chain actually returned are offered; a
+    # first-year league (0-1 seasons in the map) renders no picker at all.
+    _hist_seasons: list = []
+    if history_map:
+        for _hk in history_map.keys():
+            _hs = _safe_int(_hk, 0)
+            if _hs:
+                _hist_seasons.append(_hs)
+        _hist_seasons = sorted(set(_hist_seasons), reverse=True)
+    picker_html = ""
+    if len(_hist_seasons) >= 2:
+        _picker_links = []
+        for _hs in _hist_seasons:
+            _hlid = history_map.get(_hs) or history_map.get(str(_hs)) or league_id
+            _hactive = " active" if (activity_range != "all" and _hs == season) else ""
+            _picker_links.append(
+                f"<a class='act-tgl act-season-link{_hactive}' "
+                f"href='/{platform}/{_hs}/{_hlid}/activity'>{_hs}</a>"
+            )
+        _all_active = " active" if activity_range == "all" else ""
+        _picker_links.append(
+            f"<a class='act-tgl act-season-link{_all_active}' "
+            f"href='/{platform}/{season}/{league_id}/activity?range=all'>All time</a>"
+        )
+        picker_html = "".join(_picker_links) + "<span class='act-tb-div'></span>"
 
     players_values_raw = ctx.get("model_value_table") or []
     _tep = te_premium_from_settings(ctx.get("scoring_settings"))
@@ -365,7 +399,24 @@ def build_activity_body(ctx: dict) -> str:
 
             data = txrow["data"]
             teams = data["teams"]
-            users = get_users(platform, resolved_league_id, season)
+            # All time rows carry their own season: resolve that season's
+            # users (owner names for pick sublines) from that season's
+            # league in the chain. Season views keep today's lookup.
+            _row_season = season
+            _row_league_id = resolved_league_id
+            try:
+                _rsv = txrow.get("season")
+                if _rsv is not None and not (isinstance(_rsv, float) and pd.isna(_rsv)):
+                    _row_season = _safe_int(_rsv, season) or season
+            except Exception:
+                _row_season = season
+            if _row_season != season and history_map:
+                _row_league_id = (
+                    history_map.get(_row_season)
+                    or history_map.get(str(_row_season))
+                    or resolved_league_id
+                )
+            users = get_users(platform, _row_league_id, _row_season)
 
             rid_to_name = {}
             for tm in teams:
@@ -927,6 +978,9 @@ def build_activity_body(ctx: dict) -> str:
                 return "Yesterday"
             if days < 7:
                 return d.strftime("%A")
+            if activity_range == "all":
+                # All time spans years: date labels must name the year.
+                return d.strftime("%b %d, %Y").replace(" 0", " ")
             return d.strftime("%b %d").replace(" 0", " ")
 
         def _ts_key(ts) -> int:
@@ -939,22 +993,52 @@ def build_activity_body(ctx: dict) -> str:
 
         # Merge trades + waivers into one stream, newest first, grouped under day
         # headers so the feed reads as a chronological timeline (League Pulse).
+        def _row_season_of(row) -> int:
+            try:
+                _rsv = row.get("season")
+                if _rsv is not None and not (isinstance(_rsv, float) and pd.isna(_rsv)):
+                    return _safe_int(_rsv, season) or season
+            except Exception:
+                pass
+            return season
+
         dated_cards = []
         for _, row in activity_df.iterrows():
             _card = html_trade(row) if row["kind"] == "trade" else html_waiver(row)
-            dated_cards.append((row.get("ts"), _card))
+            dated_cards.append((row.get("ts"), _card, _row_season_of(row)))
         dated_cards.sort(key=lambda it: _ts_key(it[0]), reverse=True)
 
-        _day_groups: list = []
-        for _ts, _card in dated_cards:
-            _lbl = _day_label(_ts)
-            if not _day_groups or _day_groups[-1][0] != _lbl:
-                _day_groups.append((_lbl, []))
-            _day_groups[-1][1].append(_card)
-        cards_html = "".join(
-            f"<div class='act-daygroup'><div class='act-dayhdr'>{html.escape(lbl)}</div>{''.join(cs)}</div>"
-            for lbl, cs in _day_groups
-        )
+        def _day_groups_html(_groups: list) -> str:
+            return "".join(
+                f"<div class='act-daygroup'><div class='act-dayhdr'>{html.escape(lbl)}</div>{''.join(cs)}</div>"
+                for lbl, cs in _groups
+            )
+
+        if activity_range == "all":
+            # Season segments, newest first; day grouping resets at each
+            # season boundary so identical day labels never merge across
+            # seasons.
+            _segments: list = []  # [(season, [(day_label, [cards])])]
+            for _ts, _card, _rseason in dated_cards:
+                if not _segments or _segments[-1][0] != _rseason:
+                    _segments.append((_rseason, []))
+                _groups = _segments[-1][1]
+                _lbl = _day_label(_ts)
+                if not _groups or _groups[-1][0] != _lbl:
+                    _groups.append((_lbl, []))
+                _groups[-1][1].append(_card)
+            cards_html = "".join(
+                f"<div class='act-seasonhdr'>{_rseason} season</div>{_day_groups_html(_groups)}"
+                for _rseason, _groups in _segments
+            )
+        else:
+            _day_groups: list = []
+            for _ts, _card, _rseason in dated_cards:
+                _lbl = _day_label(_ts)
+                if not _day_groups or _day_groups[-1][0] != _lbl:
+                    _day_groups.append((_lbl, []))
+                _day_groups[-1][1].append(_card)
+            cards_html = _day_groups_html(_day_groups)
 
         most_active_team = max(most_active_counts.items(), key=lambda x: x[1])[0] if most_active_counts else "None"
         most_moved_asset = max(traded_asset_counts.items(), key=lambda x: x[1])[0] if traded_asset_counts else "None"
@@ -1130,6 +1214,15 @@ def build_activity_body(ctx: dict) -> str:
       }}
       .act-tgl.active {{ background: var(--accent); border-color: var(--accent); color: #fff; box-shadow: 0 3px 10px rgba(18,45,75,.20); }}
       .act-tgl.active .act-tgl-cnt {{ background: rgba(255,255,255,.22); color: #fff; }}
+      /* Season picker: .act-tgl look on plain anchors */
+      .act-season-link {{ text-decoration: none; }}
+      /* Season segment header in the All time feed: like .act-dayhdr but
+         stronger, so the year reads as the primary grouping. */
+      .act-seasonhdr {{
+        font-size: 14px; font-weight: 800; letter-spacing: .03em;
+        color: var(--text); padding: 18px 2px 2px; display: flex; align-items: center; gap: 10px;
+      }}
+      .act-seasonhdr::after {{ content: ""; flex: 1; height: 1px; background: var(--border); }}
       /* Injuries: connected segmented control */
       .act-segctrl {{ display: inline-flex; background: var(--accent-soft); border: 1px solid var(--border); border-radius: 11px; padding: 3px; gap: 2px; }}
       .act-segctrl button {{
@@ -1270,6 +1363,7 @@ def build_activity_body(ctx: dict) -> str:
 
       <main class="page-main act-pulse-main">
         <div class="act-toolbar">
+          {picker_html}
           <span class="act-tb-label">Show</span>
           <button class="act-tgl act-toggle active" data-kind="trade" type="button" aria-pressed="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3l4 4-4 4"/><path d="M21 7H3"/><path d="M7 21l-4-4 4-4"/><path d="M3 17h18"/></svg>
