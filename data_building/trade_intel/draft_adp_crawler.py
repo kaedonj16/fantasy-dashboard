@@ -18,6 +18,9 @@ a dynasty startup by round count):
 Idempotent: draft_adp_drafts.draft_id is a PRIMARY KEY, so re-running never
 double-counts picks.  Leagues are stamped with last_draft_adp_crawled_at so
 the daily run only re-checks leagues whose stamp is older than RECRAWL_DAYS.
+Selection ("both" mode) runs three capped lanes -- a short-cycle fresh lane
+for current-season leagues with no stored draft yet, never-crawled leagues,
+and a stale-stamp lane ordered OLDEST stamp first -- see _leagues_to_crawl.
 """
 from __future__ import annotations
 
@@ -75,6 +78,15 @@ _RATE_LIMIT_BACKOFF = 60  # seconds to wait on 429
 
 # How many days before we re-check a league's draft list for new drafts
 RECRAWL_DAYS = 30
+
+# Fresh lane ("both" mode): a current-season league that has been crawled
+# but has not yielded a stored draft yet is re-checked on this short cycle,
+# so a draft completed just after its last crawl is picked up within days
+# instead of waiting for the flat RECRAWL_DAYS rotation. Lane shares of the
+# "both" batch: fresh / new / existing (the remainder).
+FRESH_RECRAWL_DAYS = 3
+_BOTH_FRESH_SHARE = 0.20
+_BOTH_NEW_SHARE = 0.50
 
 
 def _get(path: str) -> list | dict | None:
@@ -630,14 +642,38 @@ def compute_adp() -> int:
         return row["n"] if row else 0
 
 
+def _current_season() -> int:
+    """Current NFL season year for the fresh-lane filter.
+
+    Uses the site's calendar rule (Jan/Feb still belong to the season that
+    just ended); falls back to the plain calendar year if the helper is
+    unavailable.
+    """
+    try:
+        from utils.nfl import calendar_nfl_season
+        return int(calendar_nfl_season())
+    except Exception:
+        return datetime.now(timezone.utc).year
+
+
 def _leagues_to_crawl(batch_size: int, crawl_mode: str = "both", recrawl_days: int = 2) -> list[dict]:
     """
     Return dynasty leagues based on crawl mode.
 
     crawl_mode:
       - "new": Only uncrawled leagues
-      - "existing": Previously crawled leagues not crawled in recrawl_days
-      - "both": Mix of new and existing leagues
+      - "existing": Previously crawled leagues not crawled in recrawl_days,
+        OLDEST stamp first. (The pre-fix DESC order kept re-picking the
+        most recently crawled of the eligible leagues and starved the
+        oldest stamps indefinitely -- the trade crawler orders the same
+        stamp ASC for exactly this reason.)
+      - "both": Three capped lanes, in priority order:
+          1. fresh: crawled more than FRESH_RECRAWL_DAYS ago, current-season
+             league, and no draft stored for it yet -- the leagues most
+             likely to have completed a draft since their last check.
+          2. new: never crawled, newest discoveries first.
+          3. existing: not crawled in recrawl_days, oldest stamp first.
+        A league picked by two lanes is de-duplicated (first lane wins).
     """
     with get_conn() as conn:
         if crawl_mode == "new":
@@ -667,13 +703,31 @@ def _leagues_to_crawl(batch_size: int, crawl_mode: str = "both", recrawl_days: i
                   AND league_type IN (0, 2)    -- 2=dynasty, 0=true redraft (keeper=1 excluded)
                   AND last_draft_adp_crawled_at IS NOT NULL
                   AND last_draft_adp_crawled_at < NOW() - INTERVAL '%s days'
-                ORDER BY last_draft_adp_crawled_at DESC
+                ORDER BY last_draft_adp_crawled_at ASC
                 LIMIT %s
             """
             params = (recrawl_days, batch_size)
         else:  # both
-            # Mix of new and existing, prioritize new
+            # Three capped lanes: fresh / new / existing (see docstring).
+            fresh_batch = int(batch_size * _BOTH_FRESH_SHARE)
+            new_batch = int(batch_size * _BOTH_NEW_SHARE)
+            existing_batch = batch_size - fresh_batch - new_batch
+            season = _current_season()
             query = """
+                (SELECT t.league_id, t.num_teams, t.is_superflex,
+                        COALESCE(t.league_type, 2) AS league_type, 0 as priority
+                FROM trade_intel_leagues t
+                WHERE t.crawl_enabled = TRUE
+                  AND t.league_type IN (0, 2)
+                  AND t.last_draft_adp_crawled_at IS NOT NULL
+                  AND t.last_draft_adp_crawled_at < NOW() - INTERVAL '%s days'
+                  AND COALESCE(t.season, %s) >= %s
+                  AND NOT EXISTS (
+                      SELECT 1 FROM draft_adp_drafts d
+                      WHERE d.league_id = t.league_id)
+                ORDER BY t.last_draft_adp_crawled_at ASC
+                LIMIT %s)
+                UNION ALL
                 (SELECT league_id, num_teams, is_superflex,
                         COALESCE(league_type, 2) AS league_type, 1 as priority
                 FROM trade_intel_leagues
@@ -690,16 +744,24 @@ def _leagues_to_crawl(batch_size: int, crawl_mode: str = "both", recrawl_days: i
                   AND league_type IN (0, 2)
                   AND last_draft_adp_crawled_at IS NOT NULL
                   AND last_draft_adp_crawled_at < NOW() - INTERVAL '%s days'
-                ORDER BY last_draft_adp_crawled_at DESC
+                ORDER BY last_draft_adp_crawled_at ASC
                 LIMIT %s)
                 ORDER BY priority ASC, league_id
                 LIMIT %s
             """
-            # Split batch between new and existing (70% new, 30% existing)
-            new_batch = int(batch_size * 0.7)
-            existing_batch = batch_size - new_batch
-            params = (new_batch, recrawl_days, existing_batch, batch_size)
-        
+            params = (FRESH_RECRAWL_DAYS, season, season, fresh_batch,
+                      new_batch, recrawl_days, existing_batch, batch_size)
+            rows = conn.execute(query, params).fetchall()
+            seen: set = set()
+            out: list[dict] = []
+            for r in rows:
+                lid = r["league_id"]
+                if lid in seen:
+                    continue
+                seen.add(lid)
+                out.append(r)
+            return out
+
         return conn.execute(query, params).fetchall()
 
 
