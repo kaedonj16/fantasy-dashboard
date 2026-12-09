@@ -1558,11 +1558,15 @@ print(f"[cron] ESPN injury return dates: {len(rows)} players")
 
     # ------------------------------------------------------------------ #
     # Step 8: Draft ADP crawl                                            #
+    # Batch/workers match the crawler's designed scale (2000 leagues,    #
+    # 10 workers; the old 150/2 starved a ~400k-league pool). Runtime    #
+    # stays bounded by _run_step's default 3600s step timeout: at 10     #
+    # workers the no-new-draft case is one Sleeper call per league.      #
     # ------------------------------------------------------------------ #
     _run_step("""
 from dotenv import load_dotenv; load_dotenv()
 from data_building.trade_intel.draft_adp_crawler import run_draft_adp_crawl
-result = run_draft_adp_crawl(batch_size=150, workers=2, crawl_mode="both", recrawl_days=30)
+result = run_draft_adp_crawl(batch_size=2000, workers=10, crawl_mode="both", recrawl_days=30)
 print(f"[cron] Draft ADP: {result}")
 """, "draft_adp_crawl")
 
