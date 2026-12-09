@@ -110,7 +110,15 @@ def _waiver_value_index() -> dict:
 # cached payload is always one the live pipeline would have produced inside
 # the TTL window.
 _WAIVER_CANDIDATES_CACHE: dict = {}  # key -> (monotonic ts, payload)
-_WAIVER_CANDIDATES_CACHE_TTL = 300.0
+# The key above already fingerprints every input that can change the
+# payload (rosters, transactions delta, role states, value table, NFL
+# state), so a long TTL cannot serve a stale answer; it only decides how
+# often a visitor pays the full pipeline build. That build measured
+# 12-28s cold on production (2026-12-09), over the Waivers page's fetch
+# bound, so at 300s nearly every real visit was a cold build and the
+# Best moves list errored out. One hour keeps repeat visits warm while
+# any real change still misses instantly via the key.
+_WAIVER_CANDIDATES_CACHE_TTL = 3600.0
 _WAIVER_CANDIDATES_CACHE_MAX = 64
 
 
@@ -449,8 +457,8 @@ def api_waiver_candidates():
 
     # Result cache (see _WAIVER_CANDIDATES_CACHE above): an identical repeat
     # request inside the TTL serves the finished payload instead of re-running
-    # the pipeline below. The delta hash is part of the key so the 300s
-    # result cache can never serve a pre-delta payload.
+    # the pipeline below. The delta hash is part of the key so the result
+    # cache can never serve a pre-delta payload.
     _role_fp = ""
     try:
         # Resolve BEFORE keying, through the same call the pipeline makes
@@ -1747,7 +1755,7 @@ def api_waiver_candidates():
             logger.exception("[waiver-candidates] result row failed for %s", c.get("player_id"))
             continue
 
-    if not position_filter:
+    if not position_filter or _viewer_roster is not None:
         # Team-fit ordering (2026-12-08): "Best moves for your team"
         # ranks by what a move does for THIS team, not by the generic
         # pickup score that decided the evaluation pool. Real moves
@@ -1756,19 +1764,31 @@ def api_waiver_candidates():
         # stays browsable at the bottom instead of topping the list on
         # projection scale alone. Unpersonalized rows (outcome None)
         # keep score order, which is all "Top available" ever claimed.
+        # Personalized POSITION views get the same ordering (2026-12-09):
+        # gating this on "no filter" left the TE view ranked by the
+        # generic composite, so a trending name (Raridon, +5.2) sat
+        # above the best actual fill (Okonkwo, +9.2) and the page's
+        # "Top move" verdict named him.
         _tier = {"add": 0, "add_drop": 0, "stash": 1, None: 1,
                  "cannot_evaluate": 2, "hold": 2}
 
         def _fit_key(r):
             tier = _tier.get(r.get("outcome"), 2)
+            # A hole fill outranks a bigger upgrade elsewhere (2026-12-09):
+            # with no startable TE, the top suggestion is the TE, even if
+            # an RB upgrade is worth more points on paper — the upgrade
+            # is optional, the empty slot is not.
+            if tier == 0 and r.get("position_hole"):
+                tier = -1
             gain = r.get("lineup_gain")
-            gain_key = -float(gain) if (tier == 0 and gain is not None) else 0.0
+            gain_key = -float(gain) if (tier <= 0 and gain is not None) else 0.0
             return (tier, gain_key,
                     -float(r.get("composite_score") or 0),
                     str(r.get("player_id") or ""))
 
         result.sort(key=_fit_key)
-        result = result[:30]
+        if not position_filter:
+            result = result[:30]
 
     _kd_flags = _waiver_uses_k_def(_rp_wv)
     # Product analytics: waiver candidates were viewed.

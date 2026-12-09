@@ -1754,15 +1754,18 @@ def suggestion_why(row, *, names_by_pid=None, hole_positions=None) -> str:
         elif is_hole:
             bits.append("starts right away")
     replaces = row.get("replaces_pid") or row.get("replaces")
+    starts_over_names: set = set()
     if isinstance(replaces, dict):
         rname = replaces.get("name")
         if rname:
             bits.append(f"starts over {rname}")
+            starts_over_names.add(str(rname).strip().lower())
         replaces = replaces.get("player_id") or replaces.get("id")
     if replaces:
         rname = names.get(str(replaces))
         if rname:
             bits.append(f"starts over {rname}")
+            starts_over_names.add(str(rname).strip().lower())
     if outcome == "stash":
         bits.append("Stash: no lineup gain yet")
     if outcome == "cannot_evaluate":
@@ -1772,12 +1775,16 @@ def suggestion_why(row, *, names_by_pid=None, hole_positions=None) -> str:
     if isinstance(drop, dict):
         drop_name = drop.get("name")
         drop = drop.get("player_id") or drop.get("id")
+    # When the drop IS the player he starts over (a hole fill replacing
+    # the bench body at the same position), "starts over X" already says
+    # it; a second "drop X" segment just repeats the name (2026-12-09).
     if drop_name:
-        bits.append(f"drop {drop_name}")
+        if str(drop_name).strip().lower() not in starts_over_names:
+            bits.append(f"drop {drop_name}")
     elif drop:
         dname = names.get(str(drop)) or (
             drop if isinstance(drop, str) and not str(drop).isdigit() else None)
-        if dname:
+        if dname and str(dname).strip().lower() not in starts_over_names:
             bits.append(f"drop {dname}")
     if not bits and outcome in ("add", "add_drop"):
         bits.append("Improves your lineup")
