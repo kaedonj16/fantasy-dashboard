@@ -5802,6 +5802,14 @@ td.pp-status-out .pp-sdot {
 .clinch-table tr.clinch-s-in td:first-child { box-shadow: inset 4px 0 0 var(--win); }
 .clinch-table tr.clinch-s-bub td:first-child { box-shadow: inset 4px 0 0 var(--warning); }
 .clinch-table tr.clinch-s-out td:first-child { box-shadow: inset 4px 0 0 color-mix(in srgb, var(--text-subtle) 70%, transparent); }
+/* Clinch rows are not a status encoding, so they must not pick up
+   the global zebra fill (tbody tr:nth-child(even) further down this
+   file paints var(--row) on every even row, the cut line row
+   included). Pin every clinch row to the card surface; the
+   :nth-child(even) selector is repeated so this override outranks
+   the later global rule on specificity, not source order. */
+.clinch-table tbody tr,
+.clinch-table tbody tr:nth-child(even) { background: var(--card); }
 .clinch-line { margin-top: 3px; line-height: 1.5; }
 /* Clinch component v2: plain rows (no bye/bubble background washes;
    the inset status bar above carries the status color), a one line
