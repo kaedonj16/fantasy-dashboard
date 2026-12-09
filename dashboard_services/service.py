@@ -2697,10 +2697,26 @@ def render_teams_sidebar(teams: List[dict]) -> str:
             out.append("<div class='player-list'>")
             if players:
                 for p in players:
+                    # Empty starter slot: a None placeholder, or the
+                    # provider's "0" id with no real name. Render the same
+                    # visible placeholder as the matchup board (Empty /
+                    # No starter, muted, not clickable) instead of a bare
+                    # "Empty" / "Unknown" row -- and never crash on None.
+                    _p_name = p.get("name") if isinstance(p, dict) else None
+                    _p_pid = p.get("pid") if isinstance(p, dict) else None
+                    if str(_p_pid or "") in ("", "0") and str(_p_name or "").strip() in ("", "0", "Empty"):
+                        _slot = ""
+                        if isinstance(p, dict):
+                            _slot = str(p.get("slot") or p.get("pos") or "").strip()
+                        _meta = f"{html.escape(_slot)} \u2022 No starter" if _slot else "No starter"
+                        out.append(
+                            "<div class='player-row empty empty-starter'>"
+                            "<span class='pname empty-starter-name' style='color:var(--text-muted);'>Empty</span>"
+                            f"<span class='meta empty-starter-meta'>{_meta}</span>"
+                            "</div>"
+                        )
+                        continue
                     row_cls = "player-row"
-                    if p.get("name") == "0":
-                        p['name'] = "Empty"
-                        row_cls = "player-row empty"
                     if extra_class:
                         row_cls += f" {extra_class}"
                     pos = p.get("pos")

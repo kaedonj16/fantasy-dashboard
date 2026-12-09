@@ -42467,6 +42467,13 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
   function rgSide(starters, status) {
     return rgGroup(starters).map(function (g) {
       var s = g.first;
+      // Empty starter slot (no pid, no name): visible placeholder with an
+      // em dash, never a blank row or a 0.0 line.
+      if (!s.pid && !s.name) {
+        return '<div class="pf-rg-p pf-rg-empty"><span class="pos-badge ' + esc(s.pos || '') + '">' + esc(s.pos || '') + '</span>' +
+          '<span class="pf-rg-id"><span class="pf-rg-pname">Empty</span></span>' +
+          '<span class="pf-rg-pts">&mdash;</span></div>';
+      }
       var chips = g.entries.map(function (e) {
         var crest = crestFor(e.league_name || '');
         return '<span class="pf-rg-lg" style="background:' + crest.hue + '" title="' + esc(e.league_name || '') + '">' + crest.ini + '</span>';

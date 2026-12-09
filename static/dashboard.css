@@ -56047,6 +56047,8 @@ a, button, [role="button"], [role="tab"], summary, label,
    same fix the legacy .p-text--right rows already use. */
 .m-combo .mb-cell-r .mb-info .mb-game { justify-content: flex-end; }
 .mb-info--bye { opacity: .45; }
+.mb-info--empty > .pname { color: var(--text-subtle); }
+.mb-info--empty .empty-starter-meta { text-transform: none; letter-spacing: normal; }
 /* The bye game slot carries the literal BYE label, not a kickoff line:
    style it as a label so it reads at a glance inside the greyed block. */
 .mb-info--bye .mb-game { font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }

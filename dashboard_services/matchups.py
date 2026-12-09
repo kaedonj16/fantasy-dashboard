@@ -3639,12 +3639,25 @@ def render_matchup_slide(
             p,
             side: str,
             left_side: bool,
+            slot: str = "",
     ):
         if not p:
             # Must match the 9-tuple success path: info, pos, actual, proj, bye,
             # not_started, stats, nfl, pid. Empty starter slots (zip_longest fill)
             # hit this branch and used to 500 the dashboard on league switch.
-            return "", "", 0.0, None, False, False, None, "", ""
+            # Visible placeholder instead of a blank cell + big 0.0: the name
+            # reads Empty, the sub-line names the lineup slot, and actual is
+            # None so _score_box renders an em dash (numeric consumers skip
+            # falsy starters, so totals / win prob still count the slot as 0).
+            _slot_label = _slot_chip(slot, "", "")[1] if slot else ""
+            _meta = f"{_slot_label} \u2022 No starter" if _slot_label else "No starter"
+            _info = (
+                "<div class='mb-info mb-info--empty'>"
+                "<span class='pname empty-starter-name'>Empty</span>"
+                f"<span class='meta p-team mb-team empty-starter-meta'>{html.escape(_meta)}</span>"
+                "</div>"
+            )
+            return _info, "", None, None, False, False, None, "", ""
 
         pid = p.get("pid")
         name = p.get("name", "")
@@ -4013,10 +4026,11 @@ def render_matchup_slide(
     )
 
     for _row_idx, (L, R) in enumerate(_starter_pairs):
+        _slot = _slot_order[_row_idx] if _row_idx < len(_slot_order) else ""
         (left_info, left_pos, left_actual, left_proj, left_is_bye,
-         left_not_started, _left_stats, left_nfl, left_pid) = player_bits(L, "left", True)
+         left_not_started, _left_stats, left_nfl, left_pid) = player_bits(L, "left", True, slot=_slot)
         (right_info, right_pos, right_actual, right_proj, right_is_bye,
-         right_not_started, _right_stats, right_nfl, right_pid) = player_bits(R, "right", False)
+         right_not_started, _right_stats, right_nfl, right_pid) = player_bits(R, "right", False, slot=_slot)
 
         la = 0.0 if left_is_bye else left_actual
         ra = 0.0 if right_is_bye else right_actual
@@ -4031,7 +4045,6 @@ def render_matchup_slide(
         # reads FLEX and a superflex row reads SF even though the two players
         # in it are different positions; ordinary slots read QB/RB/WR/TE/K/
         # D/ST. Reuses the site-wide .pos-badge colours (+ FLEX teal, SF blue).
-        _slot = _slot_order[_row_idx] if _row_idx < len(_slot_order) else ""
         _chip_class, _chip_label = _slot_chip(_slot, left_pos, right_pos)
         pos_chip = (
             f"<span class='pos-badge {html.escape(_chip_class)}'>{html.escape(_chip_label)}</span>"
@@ -4043,8 +4056,16 @@ def render_matchup_slide(
         # the ball (from the shared live game feed); inert until then and only
         # for started games. Each mount is its own grid row spanning the
         # player's cell plus their points column (never past the centre).
-        left_fld = f"<div class='mb-fld mb-fld-span-l' data-team='{html.escape(left_nfl)}'></div>"
-        right_fld = f"<div class='mb-fld mb-fld-span-r' data-team='{html.escape(right_nfl)}'></div>"
+        # Empty slots keep the (inert) mount div for grid alignment but get
+        # no data-team, so the client never paints a drive bar for them.
+        left_fld = (
+            f"<div class='mb-fld mb-fld-span-l' data-team='{html.escape(left_nfl)}'></div>"
+            if L else "<div class='mb-fld mb-fld-span-l'></div>"
+        )
+        right_fld = (
+            f"<div class='mb-fld mb-fld-span-r' data-team='{html.escape(right_nfl)}'></div>"
+            if R else "<div class='mb-fld mb-fld-span-r'></div>"
+        )
 
         # Stat line sits UNDER the drive bar (Kaedon's call), never truncated.
         # Stats come back from player_bits as element 6; keep the
