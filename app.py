@@ -32028,7 +32028,7 @@ def _attach_adp_from_source(players, adp_season, source, league_id=None, token=N
     # some drafts, so the mean floats to ~3), so we show it as a clean 1..N draft
     # board. Rank it over the players WE actually list (this pool), not the whole
     # crawl population -- otherwise a crawl-only player nobody sees holds slot #1
-    # and the top player we show reads as #2. Same treatment for Live (7d).
+    # and the top player we show reads as #2. Same treatment for Live (14d).
     _brf = (source in ("brfantasy", "brfantasy_live"))
     _pool_ids = {str(_p.get("id") or "") for _p in players}
     # Rookie-draft pool: rank the rookie axis among these alone so any source
@@ -33193,7 +33193,7 @@ def _build_league_players_payload_uncached(kdef: bool = False) -> dict:
     _adp_sources = _attach_adp_to_players(model_value_table, _adp_season)
     # Per-source ADP for the rankings "sort by ADP" view (one column per source).
     # Tokenless, league-agnostic sources: Sleeper, BR Fantasy, BR Fantasy Live
-    # (past-7-days observed drafts), and the global snapshot feeds ESPN + MFL +
+    # (past-14-days observed drafts), and the global snapshot feeds ESPN + MFL +
     # Yahoo (redraft-only; each is dropped by _attach_all_adp_sources when its
     # snapshot has no data, so they never show as empty columns). BR Fantasy Live
     # is a selector-only column: it is deliberately kept out of the displayed
@@ -36606,7 +36606,7 @@ def api_player_adp(player_id: str):
         # snapshot never produces a bare row. Consensus stays last.
         _source_specs = [
             ("brfantasy", "BR Fantasy"),
-            ("brfantasy_live", "BR Fantasy Live (7d)"),
+            ("brfantasy_live", "BR Fantasy Live (14d)"),
             ("espn", "ESPN"),
             ("yahoo", "Yahoo"),
             ("mfl", "MFL"),

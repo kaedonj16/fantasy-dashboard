@@ -681,7 +681,7 @@ _SLEEPER_ADP_FIELDS = {
 # Sleeper is (cache, then fetch) and BR Fantasy is (shared DB), so they stay
 # visible after a web deploy whose local disk starts empty.
 #
-# ``brfantasy_live`` (past-7-days observed drafts) is selector-only -- see
+# ``brfantasy_live`` (past-14-days observed drafts) is selector-only -- see
 # ADP_SELECTOR_EXTRA. Including it in Consensus would double-count recent
 # drafts already present in season-long BR Fantasy. Other platforms (Sleeper /
 # ESPN / Yahoo / MFL) publish season/global snapshots with no pick-level
@@ -706,13 +706,13 @@ ADP_SOURCE_LABELS = {
     "yahoo":           "Yahoo",
     "mfl":             "MFL",
     "brfantasy":       "BR Fantasy",
-    "brfantasy_live":  "BR Fantasy Live (7d)",
+    "brfantasy_live":  "BR Fantasy Live (14d)",
     "consensus":       "Consensus",
 }
 
 # Default rolling window for Live ADP (days).
-BRFANTASY_LIVE_DAYS = 7
-# Lower sample floor than season-long (20): a 7-day window has fewer drafts.
+BRFANTASY_LIVE_DAYS = 14
+# Lower sample floor than season-long (20): a 14-day window has fewer drafts.
 BRFANTASY_LIVE_MIN_SAMPLES = 5
 
 # resolver scoring axis -> draft_adp.draft_type produced by the BR Fantasy crawler.
@@ -967,6 +967,265 @@ def fetch_crawler_adp_live(
         _CRAWLER_ADP_LOCK.release()
 
 
+# ── Segment-rich crawler ADP (Draft Database) ─────────────────────────────
+# fetch_crawler_adp / fetch_crawler_adp_live above return id -> avg-pick
+# dicts blended across team sizes 8-18 for the rankings surfaces. The
+# Draft Database needs the same two bases cut by ONE exact segment, with
+# the full row (avg round, std dev, sample size, high/low pick). These
+# functions are that cut, and they are the single source of truth for
+# both bases' floors and windows: season rows require min_samples = 20
+# (the fetch_crawler_adp floor) and live rows use the BRFANTASY_LIVE_*
+# window/floor. Unlike the dict functions, they take the crawler's
+# stored draft_type ("startup" / "rookie" / "redraft") directly, not
+# the resolver scoring axis. num_teams=None blends across sizes 8-18
+# (sample-weighted, like fetch_crawler_adp; std_pick is then None --
+# a blended stddev would not be honest). Not cached: callers fetch one
+# segment list per page view, not per player.
+_SEGMENT_DRAFT_TYPES = ("startup", "rookie", "redraft")
+_SEGMENT_LIMIT = 300
+
+
+def _segment_row(r, drafts=None) -> dict:
+    def _f(key):
+        v = r.get(key)
+        try:
+            return float(v) if v is not None else None
+        except (TypeError, ValueError):
+            return None
+
+    def _i(key):
+        v = r.get(key)
+        try:
+            return int(v) if v is not None else None
+        except (TypeError, ValueError):
+            return None
+
+    return {
+        "player_id": str(r.get("player_id")),
+        "adp": _f("avg_pick"),
+        "avg_round": _f("avg_round"),
+        "std_pick": _f("std_pick"),
+        "sample_size": _i("sample_size") or 0,
+        "high_pick": _i("high_pick"),
+        "low_pick": _i("low_pick"),
+        "drafts": drafts if drafts is not None else _i("drafts"),
+    }
+
+
+def _segment_hilo(conn, season: int, is_sf: bool, draft_type: str,
+                  num_teams, player_ids) -> dict:
+    """player_id -> pick-range row for the segment's drafts. draft_adp
+    stores no pick range, so high/low come from draft_adp_picks,
+    restricted to the players a floored query actually returned. The
+    range is TRIMMED (5th/95th percentile, percentile_disc so both ends
+    are real observed picks): with ~1,400 drafts in a segment, one fluke
+    draft where a star fell to pick 25 cannot set his low -- the range
+    shows where he realistically goes, the middle 90% of drafts."""
+    if not player_ids:
+        return {}
+    teams_sql = "AND d.num_teams = %s " if num_teams else ""
+    params = [draft_type, int(season), bool(is_sf)]
+    if num_teams:
+        params.append(int(num_teams))
+    params.append([str(p) for p in player_ids])
+    rows = conn.execute(
+        f"""
+        SELECT p.player_id,
+               percentile_disc(0.05) WITHIN GROUP (ORDER BY p.pick_no)
+                   AS high_pick,
+               percentile_disc(0.95) WITHIN GROUP (ORDER BY p.pick_no)
+                   AS low_pick
+        FROM draft_adp_picks p
+        JOIN draft_adp_drafts d ON d.draft_id = p.draft_id
+        WHERE d.draft_type = %s AND d.season = %s AND d.is_superflex = %s
+          {teams_sql}
+          AND p.player_id = ANY(%s)
+        GROUP BY p.player_id
+        """,
+        params,
+    ).fetchall()
+    return {str(r["player_id"]): r for r in rows or []}
+
+
+def fetch_crawler_adp_segment(season: int, is_sf: bool, draft_type: str,
+                              num_teams=None,
+                              min_samples: int = 20) -> list:
+    """Rich season ADP rows for one segment from the draft_adp table.
+
+    Row shape: {player_id, adp, avg_round, std_pick, sample_size,
+    high_pick, low_pick, drafts}. Only players with at least
+    ``min_samples`` drafts in the segment appear (default 20, the
+    fetch_crawler_adp floor), ordered by ADP, capped at 300. Empty on
+    any failure."""
+    if draft_type not in _SEGMENT_DRAFT_TYPES:
+        return []
+    try:
+        min_i = max(1, int(min_samples))
+    except (TypeError, ValueError):
+        min_i = 20
+    try:
+        from dashboard_services.db import get_conn
+        with get_conn() as conn:
+            if num_teams:
+                rows = conn.execute(
+                    """
+                    SELECT player_id, avg_pick, std_pick, avg_round,
+                           sample_size
+                    FROM draft_adp
+                    WHERE draft_type = %s AND season = %s
+                      AND is_superflex = %s AND num_teams = %s
+                      AND sample_size >= %s
+                    ORDER BY avg_pick ASC
+                    LIMIT %s
+                    """,
+                    (draft_type, int(season), bool(is_sf),
+                     int(num_teams), min_i, _SEGMENT_LIMIT),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT player_id,
+                           SUM(avg_pick * sample_size)
+                               / NULLIF(SUM(sample_size), 0) AS avg_pick,
+                           SUM(avg_round * sample_size)
+                               / NULLIF(SUM(sample_size), 0) AS avg_round,
+                           SUM(sample_size) AS sample_size
+                    FROM draft_adp
+                    WHERE draft_type = %s AND season = %s
+                      AND is_superflex = %s
+                      AND num_teams BETWEEN 8 AND 18
+                    GROUP BY player_id
+                    HAVING SUM(sample_size) >= %s
+                    ORDER BY avg_pick ASC
+                    LIMIT %s
+                    """,
+                    (draft_type, int(season), bool(is_sf), min_i,
+                     _SEGMENT_LIMIT),
+                ).fetchall()
+            hilo = _segment_hilo(conn, season, is_sf, draft_type, num_teams,
+                                 [r["player_id"] for r in rows or []])
+        out = []
+        for r in rows or []:
+            row = _segment_row(r)
+            hr = hilo.get(row["player_id"]) or {}
+            row["high_pick"] = hr.get("high_pick")
+            row["low_pick"] = hr.get("low_pick")
+            try:
+                row["high_pick"] = (int(row["high_pick"])
+                                    if row["high_pick"] is not None else None)
+                row["low_pick"] = (int(row["low_pick"])
+                                   if row["low_pick"] is not None else None)
+            except (TypeError, ValueError):
+                row["high_pick"] = row["low_pick"] = None
+            out.append(row)
+        return out
+    except Exception:
+        logger.debug("adp_service: segment crawler ADP failed", exc_info=True)
+        return []
+
+
+def fetch_crawler_adp_live_segment(season: int, is_sf: bool,
+                                   draft_type: str, num_teams=None,
+                                   days: int = BRFANTASY_LIVE_DAYS,
+                                   min_samples: int = BRFANTASY_LIVE_MIN_SAMPLES) -> list:
+    """Rich Live ADP rows for one segment from raw draft_adp_picks.
+
+    Same window and floor as fetch_crawler_adp_live (COALESCE
+    draft_started_at/crawled_at inside the last ``days``, per-player
+    COUNT(*) >= ``min_samples``), plus avg round, std dev, high/low pick
+    and per-player draft count. Row shape matches
+    fetch_crawler_adp_segment. Empty on any failure."""
+    if draft_type not in _SEGMENT_DRAFT_TYPES:
+        return []
+    try:
+        days_i = max(1, int(days))
+    except (TypeError, ValueError):
+        days_i = BRFANTASY_LIVE_DAYS
+    try:
+        min_i = max(1, int(min_samples))
+    except (TypeError, ValueError):
+        min_i = BRFANTASY_LIVE_MIN_SAMPLES
+    if num_teams:
+        teams_sql = "AND d.num_teams = %s "
+        params = [draft_type, int(season), bool(is_sf), int(num_teams),
+                  days_i, min_i, _SEGMENT_LIMIT]
+    else:
+        teams_sql = "AND COALESCE(d.num_teams, 12) BETWEEN 8 AND 18 "
+        params = [draft_type, int(season), bool(is_sf), days_i, min_i,
+                  _SEGMENT_LIMIT]
+    try:
+        from dashboard_services.db import get_conn
+        with get_conn() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT p.player_id,
+                       ROUND(AVG(p.pick_no)::numeric, 2) AS avg_pick,
+                       ROUND(STDDEV(p.pick_no)::numeric, 2) AS std_pick,
+                       ROUND(AVG(p.round)::numeric, 2) AS avg_round,
+                       percentile_disc(0.05) WITHIN GROUP
+                           (ORDER BY p.pick_no) AS high_pick,
+                       percentile_disc(0.95) WITHIN GROUP
+                           (ORDER BY p.pick_no) AS low_pick,
+                       COUNT(DISTINCT p.draft_id) AS drafts,
+                       COUNT(*) AS sample_size
+                FROM draft_adp_picks p
+                JOIN draft_adp_drafts d ON d.draft_id = p.draft_id
+                WHERE d.draft_type = %s AND d.season = %s
+                  AND d.is_superflex = %s
+                  {teams_sql}
+                  AND COALESCE(d.draft_started_at, d.crawled_at)
+                        >= NOW() - make_interval(days => %s)
+                GROUP BY p.player_id
+                HAVING COUNT(*) >= %s
+                ORDER BY avg_pick ASC
+                LIMIT %s
+                """,
+                params,
+            ).fetchall()
+        return [_segment_row(r) for r in rows or []]
+    except Exception:
+        logger.debug("adp_service: live segment crawler ADP failed",
+                     exc_info=True)
+        return []
+
+
+def count_crawler_adp_segment_drafts(season: int, is_sf: bool,
+                                     draft_type: str, num_teams=None,
+                                     days=None) -> int:
+    """How many drafts in one segment exist (the Draft Database's basis
+    counts). With ``days``, only drafts inside the Live window
+    (COALESCE draft_started_at/crawled_at) count. 0 on any failure."""
+    if draft_type not in _SEGMENT_DRAFT_TYPES:
+        return 0
+    clauses = ["draft_type = %s", "season = %s", "is_superflex = %s"]
+    params: list = [draft_type, int(season), bool(is_sf)]
+    if num_teams:
+        clauses.append("num_teams = %s")
+        params.append(int(num_teams))
+    if days:
+        try:
+            days_i = max(1, int(days))
+        except (TypeError, ValueError):
+            days_i = BRFANTASY_LIVE_DAYS
+        clauses.append(
+            "COALESCE(draft_started_at, crawled_at) "
+            ">= NOW() - make_interval(days => %s)")
+        params.append(days_i)
+    try:
+        from dashboard_services.db import get_conn
+        with get_conn() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS n FROM draft_adp_drafts WHERE "
+                + " AND ".join(clauses),
+                params,
+            ).fetchone()
+        return int(row["n"]) if row and row.get("n") is not None else 0
+    except Exception:
+        logger.debug("adp_service: segment draft count failed",
+                     exc_info=True)
+        return 0
+
+
 def _crawler_adp_source(season: int, is_sf: bool, scoring_type: str) -> Dict[str, float]:
     return fetch_crawler_adp(int(season), is_sf, scoring_type)
 
@@ -1162,7 +1421,7 @@ def resolve_market_adp(season: int, is_sf: bool, scoring_type: str = "redraft",
                   ``brfantasy_live`` | ``consensus``.
                   ``yahoo`` / ``espn`` / ``mfl`` are redraft-only;
                   ``brfantasy`` / ``brfantasy_live`` cover every axis.
-                  ``brfantasy_live`` is past-7-days observed drafts and is never
+                  ``brfantasy_live`` is past-14-days observed drafts and is never
                   part of Consensus. Requesting a source off its axis yields
                   nothing and the resolver falls back. Empty result means no
                   data (the caller can apply its own fallback, e.g. value rank).

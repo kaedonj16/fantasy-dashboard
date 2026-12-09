@@ -23,10 +23,9 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import logging
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 
 from flask import Blueprint, jsonify, request, session
 
@@ -39,11 +38,16 @@ draft_db_bp = Blueprint("draft_db", __name__)
 _COUNT_CACHE: dict = {}
 _COUNT_TTL = 3600
 
-# ADP view: prefer drafts from the last 30 days; below this many drafts
-# in the window the segment is too thin to quote, so the view falls back
-# to the season aggregate table and says so on the basis line.
-ADP_RECENT_WINDOW_DAYS = 30
-ADP_RECENT_MIN_DRAFTS = 10
+# ADP view: the aggregation itself lives in dashboard_services.
+# adp_service (fetch_crawler_adp_segment / fetch_crawler_adp_live_
+# segment) -- the same module the rankings page's BR Fantasy and
+# BR Fantasy Live ADP sources come from, so floors and windows can
+# never drift between pages. This endpoint only adds its exact segment
+# filters and one policy of its own: below ADP_LIVE_MIN_DRAFTS drafts
+# in the Live window the segment is too thin to quote live, so the
+# view falls back to the season aggregate and says so on the basis
+# line.
+ADP_LIVE_MIN_DRAFTS = 10
 
 TEAM_SIZES = (8, 10, 12, 14, 16)
 DRAFT_TYPES = ("startup", "rookie", "redraft")
@@ -469,22 +473,11 @@ def api_draft_database_board(draft_id: str):
 
 # ── ADP API ─────────────────────────────────────────────────────────────────
 
-def adp_min_samples(segment_drafts: int) -> int:
-    """Minimum times a player must have been drafted in the segment to
-    appear on the ADP list: at least 3 drafts, scaling to 1% of the
-    segment. Without a floor, a player drafted once at pick 1 would top
-    the list ahead of players drafted in nearly every draft."""
-    try:
-        n = int(segment_drafts or 0)
-    except (TypeError, ValueError):
-        n = 0
-    return max(3, math.ceil(0.01 * n))
-
-
-def choose_adp_basis(recent_draft_count: int) -> str:
-    """'last_30_days' when the recent window has enough drafts to quote,
-    else 'season_aggregate' (the draft_adp table)."""
-    return ("last_30_days" if recent_draft_count >= ADP_RECENT_MIN_DRAFTS
+def choose_adp_basis(live_draft_count: int) -> str:
+    """'live' when the Live window (adp_service.BRFANTASY_LIVE_DAYS
+    days) has enough segment drafts to quote Live ADP, else
+    'season_aggregate' (the draft_adp table)."""
+    return ("live" if live_draft_count >= ADP_LIVE_MIN_DRAFTS
             else "season_aggregate")
 
 
@@ -505,10 +498,14 @@ def _segment_label(f: dict) -> str:
 
 @draft_db_bp.route("/api/draft-database/adp")
 def api_draft_database_adp():
-    """ADP for the filtered segment. Last-30-days cut from raw picks
-    when at least ADP_RECENT_MIN_DRAFTS drafts in the window match;
-    otherwise the season aggregate (draft_adp). The basis line names
-    the exact filters and which basis was used."""
+    """ADP for the filtered segment, aggregated by adp_service's
+    segment functions (the rankings page's ADP module). Live ADP when
+    at least ADP_LIVE_MIN_DRAFTS drafts in the Live window match;
+    otherwise the season aggregate. The basis line names the exact
+    filters and which basis was used. Every item also carries the
+    player's high/low pick range in the basis's draft set: the 5th /
+    95th percentile pick, trimmed so one fluke draft cannot set the
+    range (see adp_service's segment functions)."""
     try:
         f = parse_filters(request.args)
         season = f.get("season") or datetime.now().year
@@ -517,96 +514,53 @@ def api_draft_database_adp():
             draft_type = "startup"
         is_sf = True if f["league_type"] == "sf" else False
         num_teams = f.get("num_teams") or 12
-        cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(
-            days=ADP_RECENT_WINDOW_DAYS)
-        from dashboard_services.db import get_conn
-        with get_conn() as conn:
-            recent = conn.execute(
-                "SELECT COUNT(*) AS n FROM draft_adp_drafts "
-                "WHERE draft_type = %s AND season = %s AND is_superflex = %s "
-                "AND num_teams = %s AND draft_started_at >= %s",
-                (draft_type, season, is_sf, num_teams, cutoff),
-            ).fetchone()
-            recent_n = int(recent["n"]) if recent else 0
-            basis = choose_adp_basis(recent_n)
-            season_drafts = recent_n
-            if basis == "last_30_days":
-                rows = conn.execute(
-                    """
-                    SELECT p.player_id,
-                           ROUND(AVG(p.pick_no)::numeric, 2) AS avg_pick,
-                           ROUND(STDDEV(p.pick_no)::numeric, 2) AS std_pick,
-                           ROUND(AVG(p.round)::numeric, 2) AS avg_round,
-                           COUNT(DISTINCT p.draft_id) AS drafts,
-                           COUNT(*) AS sample_size
-                    FROM draft_adp_picks p
-                    JOIN draft_adp_drafts d ON d.draft_id = p.draft_id
-                    WHERE d.draft_type = %s AND d.season = %s
-                      AND d.is_superflex = %s AND d.num_teams = %s
-                      AND d.draft_started_at >= %s
-                    GROUP BY p.player_id
-                    HAVING COUNT(*) >= %s
-                    ORDER BY avg_pick ASC
-                    LIMIT 300
-                    """,
-                    (draft_type, season, is_sf, num_teams, cutoff,
-                     adp_min_samples(recent_n)),
-                ).fetchall()
-            else:
-                seg_row = conn.execute(
-                    "SELECT COUNT(*) AS n FROM draft_adp_drafts "
-                    "WHERE draft_type = %s AND season = %s "
-                    "AND is_superflex = %s AND num_teams = %s",
-                    (draft_type, season, is_sf, num_teams),
-                ).fetchone()
-                season_drafts = int(seg_row["n"]) if seg_row else 0
-                rows = conn.execute(
-                    """
-                    SELECT player_id, avg_pick, std_pick, avg_round,
-                           sample_size
-                    FROM draft_adp
-                    WHERE draft_type = %s AND season = %s
-                      AND is_superflex = %s AND num_teams = %s
-                      AND sample_size >= %s
-                    ORDER BY avg_pick ASC
-                    LIMIT 300
-                    """,
-                    (draft_type, season, is_sf, num_teams,
-                     adp_min_samples(season_drafts)),
-                ).fetchall()
+        from dashboard_services import adp_service
+        live_days = adp_service.BRFANTASY_LIVE_DAYS
+        recent_n = adp_service.count_crawler_adp_segment_drafts(
+            season, is_sf, draft_type, num_teams=num_teams, days=live_days)
+        basis = choose_adp_basis(recent_n)
+        if basis == "live":
+            rows = adp_service.fetch_crawler_adp_live_segment(
+                season, is_sf, draft_type, num_teams=num_teams)
+            seg_drafts = recent_n
+        else:
+            seg_drafts = adp_service.count_crawler_adp_segment_drafts(
+                season, is_sf, draft_type, num_teams=num_teams)
+            rows = adp_service.fetch_crawler_adp_segment(
+                season, is_sf, draft_type, num_teams=num_teams)
         players_map = _players_map()
         items = []
-        seg_drafts = recent_n if basis == "last_30_days" else season_drafts
         for r in rows:
-            if str(r["player_id"]) not in players_map:
+            pid = str(r.get("player_id"))
+            if pid not in players_map:
                 # No real name in the players index: never render a raw
                 # player_id as a name on this view.
                 continue
-            info = _player_out(r["player_id"], players_map)
-            if r.get("drafts") is not None:
-                seg_drafts = max(seg_drafts, int(r["drafts"] or 0))
+            info = _player_out(pid, players_map)
             items.append({
                 **info,
-                "adp": float(r["avg_pick"]) if r.get("avg_pick") is not None else None,
-                "avg_round": float(r["avg_round"]) if r.get("avg_round") is not None else None,
-                "std_pick": float(r["std_pick"]) if r.get("std_pick") is not None else None,
+                "adp": r.get("adp"),
+                "avg_round": r.get("avg_round"),
+                "std_pick": r.get("std_pick"),
+                "high_pick": r.get("high_pick"),
+                "low_pick": r.get("low_pick"),
                 "drafts": int(r.get("drafts") or seg_drafts),
                 "sample_size": int(r.get("sample_size") or 0),
             })
         seg = _segment_label({**f, "draft_type": draft_type,
                               "season": season, "num_teams": num_teams,
                               "league_type": "sf" if is_sf else "1qb"})
-        if basis == "last_30_days":
+        if basis == "live":
             basis_line = (
-                f"Based on {recent_n} drafts from the last "
-                f"{ADP_RECENT_WINDOW_DAYS} days matching these filters: {seg}")
+                f"Live ADP: based on {recent_n} drafts from the last "
+                f"{live_days} days matching these filters: {seg}")
         else:
             basis_line = (
                 f"Season aggregate: based on {seg_drafts} drafts matching "
                 f"these filters: {seg}. The last "
-                f"{ADP_RECENT_WINDOW_DAYS} days had only {recent_n} drafts "
-                f"in this segment (minimum {ADP_RECENT_MIN_DRAFTS} to quote "
-                f"a recent window).")
+                f"{live_days} days had only {recent_n} drafts "
+                f"in this segment (minimum {ADP_LIVE_MIN_DRAFTS} to quote "
+                f"Live ADP).")
         return jsonify({
             "basis": basis,
             "basis_line": basis_line,
@@ -729,7 +683,8 @@ _PAGE_CSS = """
         .ddb-adp-table th, .ddb-adp-table td { padding: 6px 6px; font-size: 12px; white-space: nowrap; }
         .ddb-adp-table th { font-size: 10px; letter-spacing: .03em; }
         .ddb-adp-table th:nth-child(2), .ddb-adp-table td:nth-child(2) { width: 48px; }
-        .ddb-adp-table th:nth-child(3), .ddb-adp-table td:nth-child(3) { width: 74px; }
+        .ddb-adp-table th:nth-child(4), .ddb-adp-table td:nth-child(4) { width: 44px; }
+        .ddb-adp-table th:nth-child(5), .ddb-adp-table td:nth-child(5) { width: 44px; }
         .ddb-adp-player { overflow: hidden; text-overflow: ellipsis; }
         .ddb-adp-opt { display: none; }
         .ddb-adp-tm { font-size: 11px; }
@@ -990,11 +945,13 @@ _PAGE_JS = """
               return;
             }
             let html = '<div class="ddb-adp-basis">' + esc(data.basis_line) + '</div>' +
-              '<div class="ddb-adp-scroll"><table class="ddb-adp-table"><thead><tr><th>Player</th><th>ADP</th><th>Avg round</th><th class="ddb-adp-opt">Drafts</th><th class="ddb-adp-opt">Std dev</th></tr></thead><tbody>';
+              '<div class="ddb-adp-scroll"><table class="ddb-adp-table"><thead><tr><th>Player</th><th>ADP</th><th class="ddb-adp-opt">Avg round</th><th>High</th><th>Low</th><th class="ddb-adp-opt">Drafts</th><th class="ddb-adp-opt">Std dev</th></tr></thead><tbody>';
             data.items.forEach(it => {
               html += '<tr><td class="ddb-adp-player"><span class="ddb-adp-big">' + esc(it.name) + '</span> <span class="ddb-adp-tm">' + esc([it.position, it.team].filter(Boolean).join(' · ')) + '</span></td>' +
                 '<td class="ddb-adp-big ddb-adp-num">' + (it.adp != null ? it.adp.toFixed(1) : '-') + '</td>' +
-                '<td class="ddb-adp-num">' + (it.avg_round != null ? it.avg_round.toFixed(1) : '-') + '</td>' +
+                '<td class="ddb-adp-num ddb-adp-opt">' + (it.avg_round != null ? it.avg_round.toFixed(1) : '-') + '</td>' +
+                '<td class="ddb-adp-num">' + (it.high_pick != null ? it.high_pick : '-') + '</td>' +
+                '<td class="ddb-adp-num">' + (it.low_pick != null ? it.low_pick : '-') + '</td>' +
                 '<td class="ddb-adp-opt">' + it.drafts + '</td>' +
                 '<td class="ddb-adp-opt">' + (it.std_pick != null ? it.std_pick.toFixed(1) : '-') + '</td></tr>';
             });
