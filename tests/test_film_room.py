@@ -284,7 +284,19 @@ class _Cursor:
             self._rows = [dict(r) for r in
                           st["source_data"].get(params[0], [])]
         elif "FROM cfbd_response_cache" in s:
-            self._rows = [{"response": r} for r in st["cfbd"]]
+            by_key = st.get("cfbd_by_key")
+            if by_key is not None:
+                # Key-aware mode: only the exact-key read serves
+                # rows, and only under the requested canonical keys;
+                # the probe and unscoped reads serve nothing, so a
+                # schedule that resolves proves the primary path.
+                if "cache_key = ANY" in s:
+                    self._rows = [{"response": by_key[k]}
+                                  for k in params[0] if k in by_key]
+                else:
+                    self._rows = []
+            else:
+                self._rows = [{"response": r} for r in st["cfbd"]]
         elif s.startswith("INSERT INTO film_players"):
             ref = params[0]
             if ref not in st["players"]:
@@ -555,7 +567,7 @@ def store(monkeypatch):
                      "draft_class_year": 2020, "sleeper_id": None}],
         "players": {}, "chartings": {}, "games": {}, "plays": {},
         "play_marks": {}, "completions": set(),
-        "cfbd": [], "source_data": {},
+        "cfbd": [], "cfbd_by_key": None, "source_data": {},
         "next_id": next_id,
     }
 
@@ -1836,30 +1848,153 @@ def test_schedule_live_player_real_cfbd_shape(app, store):
 
 
 def test_games_probe_matches_real_payload_fields():
-    # The scoped read's containment probes must name the fields the
-    # real payloads carry (homeTeam / awayTeam), or the probe can
-    # never match a stored /games row and every lookup pays the full
-    # scan. A recording stub stands in for the cursor.
+    # The containment probes (now the fallback behind the exact-key
+    # primary read) must name the fields the real payloads carry
+    # (homeTeam / awayTeam), or the probe can never match a stored
+    # /games row and every lookup pays the full scan. A recording
+    # stub stands in for the cursor; its exact-key read finds
+    # nothing, so the probes are what serve the row.
     calls = []
 
     class _StubCursor:
         def execute(self, sql, params=()):
             calls.append((sql, params))
-            self._rows = [{"response": []}]
+            self._rows = ([] if "cache_key = ANY" in sql
+                          else [{"response": []}])
 
         def fetchall(self):
             return self._rows
 
     rows = fr._games_payload_rows(_StubCursor(), [(2025, "Texas A&M")])
     assert rows == [{"response": []}]
-    assert len(calls) == 1  # scoped read hit; no fallback scan
-    probes = [json.loads(p)[0] for _sql, params in calls
-              for p in params]
+    assert len(calls) == 2  # exact-key miss, then the probe hit
+    probes = [json.loads(p)[0] for p in calls[1][1]]
     assert {"homeTeam": "Texas A&M", "season": 2025} in probes
     assert {"awayTeam": "Texas A&M", "season": 2025} in probes
     # The reader only ever reads '/games|...' rows — the prefix the
     # seed script's store keys carry.
-    assert "cache_key LIKE '/games|%%'" in calls[0][0]
+    assert "cache_key LIKE '/games|%%'" in calls[1][0]
+
+
+def test_games_payload_rows_exact_key_read_is_primary():
+    # When the seeded per-season payloads exist under their
+    # canonical keys, one exact-key lookup returns them and the
+    # containment probes (~0.8s each in production) never run.
+    calls = []
+    payload = [{"season": 2025, "homeTeam": "Texas A&M",
+                "awayTeam": "UTSA"}]
+
+    class _StubCursor:
+        def execute(self, sql, params=()):
+            calls.append((sql, params))
+            self._rows = ([{"response": payload}]
+                          if "cache_key = ANY" in sql else [])
+
+        def fetchall(self):
+            return self._rows
+
+    probes = [(2025, "Texas A&M"), (2025, "TEXAS A&M"),
+              (2024, "NC State")]
+    rows = fr._games_payload_rows(_StubCursor(), probes)
+    assert rows == [{"response": payload}]
+    assert len(calls) == 1
+    sql, params = calls[0]
+    assert "cache_key = ANY(%s)" in sql
+    assert "@>" not in sql  # no containment probe was issued
+    # Distinct seasons only, under the canonical store keys
+    # ingestion._cfbd_store_key('/games', {'year': season}) writes.
+    assert params == (['/games|{"year":2024}',
+                       '/games|{"year":2025}'],)
+
+
+def test_games_payload_rows_probe_fallback_when_exact_key_empty():
+    # No rows under the exact keys (key-format drift, unseeded
+    # store): the containment-probe read runs exactly as before.
+    calls = []
+
+    class _StubCursor:
+        def execute(self, sql, params=()):
+            calls.append((sql, params))
+            self._rows = ([] if "cache_key = ANY" in sql
+                          else [{"response": ["scoped"]}])
+
+        def fetchall(self):
+            return self._rows
+
+    rows = fr._games_payload_rows(_StubCursor(), [(2025, "Texas A&M")])
+    assert rows == [{"response": ["scoped"]}]
+    assert len(calls) == 2
+    assert "cache_key = ANY" in calls[0][0]
+    assert "response @> %s::jsonb" in calls[1][0]
+
+
+def test_games_payload_rows_probe_fallback_when_exact_key_raises():
+    # A failing exact-key read rolls back and falls through to the
+    # probes rather than failing the schedule.
+    calls = []
+    rolled_back = []
+
+    class _StubConn:
+        def rollback(self):
+            rolled_back.append(True)
+
+    class _StubCursor:
+        connection = _StubConn()
+
+        def execute(self, sql, params=()):
+            calls.append(sql)
+            if "cache_key = ANY" in sql:
+                raise RuntimeError("boom")
+            self._rows = [{"response": ["scoped"]}]
+
+        def fetchall(self):
+            return self._rows
+
+    rows = fr._games_payload_rows(_StubCursor(), [(2025, "Texas A&M")])
+    assert rows == [{"response": ["scoped"]}]
+    assert len(calls) == 2
+    assert rolled_back == [True]
+
+
+def test_schedule_two_school_player_via_exact_key_read(app, store):
+    # End to end through the exact-key primary read: the fake cache
+    # serves rows ONLY for the exact-key query, under the canonical
+    # keys the seed writes (see the _Cursor cfbd branch), so Dart's
+    # two-school schedule resolving at all proves the primary path
+    # served it — the probe and unscoped reads return nothing here.
+    from data_building.rookie_pipeline import ingestion as ing
+
+    store["archive"].append({
+        "id": 42, "player_name": "Jaxson Dart", "position": "QB",
+        "school": "Mississippi; USC", "draft_class_year": 2025,
+        "sleeper_id": None})
+    store["source_data"]["ROOKIE_2025_JAXSON_DART"] = [
+        _season_row(2021, "USC", pass_yards=1353, pass_attempts=189),
+        _season_row(2024, "Ole Miss", pass_yards=4279,
+                    pass_attempts=398),
+    ]
+    store["cfbd_by_key"] = {
+        ing._cfbd_store_key("/games", {"year": 2021}): [
+            _cfbd_game(1, 2021, 12, "USC", "UCLA", "2021-11-20")],
+        ing._cfbd_store_key("/games", {"year": 2024}): [
+            _cfbd_game(2, 2024, 4, "Ole Miss", "Georgia Southern",
+                       "2024-09-21"),
+            _cfbd_game(3, 2024, 8, "LSU", "Ole Miss", "2024-10-12")],
+        # A season he never played: never probed, never served.
+        ing._cfbd_store_key("/games", {"year": 2022}): [
+            _cfbd_game(4, 2022, 4, "Ole Miss", "Kentucky",
+                       "2022-10-01")],
+    }
+    client = _login(app, "admin-pw")
+    sched = client.get(
+        "/api/film-room/schedule?player_ref=ARCHIVE_42"
+    ).get_json()["schedule"]
+    assert [(g["opponent"], g["game_date"], g["season"], g["home"])
+            for g in sched["games"]] == [
+        ("UCLA", "2021-11-20", 2021, True),
+        ("Georgia Southern", "2024-09-21", 2024, True),
+        ("LSU", "2024-10-12", 2024, False),
+    ]
 
 
 # ── Schedule: the pipeline self-seed ends the fallback ──────────────────────

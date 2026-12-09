@@ -582,6 +582,18 @@ def _season_teams(cur, source_id: str | None) -> dict[int, dict[str, str]]:
     return out
 
 
+def _rollback_cursor(cur) -> None:
+    """Roll back after a failed statement so a fallback read can run
+    on the same connection (a failed statement aborts the Postgres
+    transaction)."""
+    conn = getattr(cur, "connection", None)
+    if conn is not None:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+
+
 def _games_payload_rows(cur, probes: list[tuple[int, str]]) -> list:
     """The cached /games payloads that can hold the wanted games.
 
@@ -590,22 +602,54 @@ def _games_payload_rows(cur, probes: list[tuple[int, str]]) -> list:
     staged pipeline's Stage 0, with scripts/seed_cfbd_games_cache.py
     as the manual path; the persist store only ever holds endpoints
     something actually fetched, and no other pipeline path fetches
-    /games), so the unscoped
-    read transfers and parses every season on every charting open.
-    The (season, team spelling) containment probes narrow the read
-    server-side to payloads holding a game for one of the spellings
-    in one of the seasons; the Python filter in get_schedule then
-    decides identity by school key, so probe spellings only need to
-    OVERLAP the payload spellings, never to be the canonical form.
-    Any failure of the scoped read — or a scoped read that finds
-    nothing — falls back to the unscoped read, so the result is
-    never narrower than the historical behavior.
+    /games).
+
+    Primary read: each season's payload lives under the canonical
+    store key ('/games|{"year":YYYY}', ingestion._cfbd_store_key),
+    so the distinct seasons named by the probes fetch their
+    payloads by exact key in one indexed lookup. That returns a
+    superset of what the containment probes below return for those
+    seasons, and the Python filter in get_schedule still decides
+    identity by school key, so WHICH games serve is unchanged —
+    only the cost. The probes cost ~0.8s EACH against the
+    production store (measured 2026-12-09: 4 probes 2.1s, 12
+    probes 6.6s, 36 probes 29.9s), and a multi-season,
+    multi-school player needs 36+ of them, so the probe read had
+    become the slow path it was meant to replace.
+
+    Fallbacks, in order, so the result is never narrower than the
+    historical behavior: if the exact-key read fails or finds
+    nothing (key-format drift), the (season, team spelling)
+    containment probes narrow the read server-side to payloads
+    holding a game for one of the spellings in one of the seasons;
+    probe spellings only need to OVERLAP the payload spellings,
+    never to be the canonical form. If the probes also fail or
+    find nothing, the unscoped read runs.
 
     Real CFBD /games payloads name the teams homeTeam / awayTeam
     (camelCase — verified against a captured live response); the
     snake_case spellings are probed too so older fixtures shaped
     like the parser's first assumption still resolve.
     """
+    seasons = sorted({season for season, _spelling in probes})
+    if seasons:
+        keys = ["/games|" + json.dumps({"year": season},
+                                       sort_keys=True,
+                                       separators=(",", ":"))
+                for season in seasons]
+        try:
+            cur.execute(
+                "SELECT response FROM cfbd_response_cache "
+                "WHERE cache_key = ANY(%s)",
+                (keys,))
+            rows = cur.fetchall()
+            if rows:
+                return rows
+        except Exception:
+            log.warning("[film-room] exact-key schedule read failed; "
+                        "falling back to the containment probes",
+                        exc_info=True)
+            _rollback_cursor(cur)
     clauses: list[str] = []
     params: list[str] = []
     for season, spelling in probes:
@@ -627,12 +671,7 @@ def _games_payload_rows(cur, probes: list[tuple[int, str]]) -> list:
                         "falling back to the full scan", exc_info=True)
             # A failed statement aborts the Postgres transaction; roll
             # back so the fallback read can run on this connection.
-            conn = getattr(cur, "connection", None)
-            if conn is not None:
-                try:
-                    conn.rollback()
-                except Exception:
-                    pass
+            _rollback_cursor(cur)
     cur.execute(
         "SELECT response FROM cfbd_response_cache "
         "WHERE cache_key LIKE '/games|%%'")
