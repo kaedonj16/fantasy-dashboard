@@ -10,6 +10,12 @@ leave it out.
 CHANGELOG = [
     {
         "date": "2026-12-08",
+        "tag": "update",
+        "text": "Clinch Scenarios are easier to read: each team now leads with what it needs in plain language, with 1 seed and bye scenarios alongside the berth paths, and points tiebreaks spelled out when they are close enough to matter.",
+        "link": "/standings"
+    },
+    {
+        "date": "2026-12-08",
         "tag": "feature",
         "text": "The Weekly Recap now carries the Playoff Picture from Weekly Wrapped, and its Up Next preview adds the Game of the Week stakes, form and season series.",
         "link": "/weekly"

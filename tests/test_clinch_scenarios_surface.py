@@ -97,6 +97,44 @@ def test_clinch_component_styles():
     assert ".clinch-or" in CSS
 
 
+def test_clinch_rows_have_no_background_tints():
+    # Kaedon's call: the bye / bubble background washes come off the
+    # clinch rows; every row sits on the plain surface and the inset
+    # status bar carries the color. (Scoped to the clinch component:
+    # the Playoff Picture rows keep their own tints.)
+    assert "tr.clinch-s-bye td { background" not in CSS
+    assert "tr.clinch-s-bub td { background" not in CSS
+    assert "inset 4px 0 0 var(--warning)" in CSS
+
+
+def test_clinch_v2_component_styles():
+    # Needs line, per path lines with an "or" hairline divider, and
+    # result words as the most prominent token in a segment.
+    assert ".clinch-needs" in CSS
+    assert ".clinch-ordiv" in CSS
+    assert ".clinch-path" in CSS
+    assert ".clinch-res-win" in CSS
+    assert ".clinch-res-loss" in CSS
+    assert "color: var(--win)" in CSS
+    assert "color: var(--loss)" in CSS
+
+
+def test_shared_renderer_needs_line_and_points_segments():
+    fn = _section(APP_JS, "function _renderClinchScenarios",
+                  "const CLINCH_TROPHY_SVG")
+    assert "_clinchNeedsHtml" in APP_JS
+    assert "Needs: " in APP_JS
+    # The honest fallback when the 1 seed cannot be settled on results.
+    assert "runs through the tiebreaks" in APP_JS
+    assert "A loss eliminates them." in APP_JS
+    # Points conditions render: a margin on a head to head loss (only
+    # "Lose" carries the result treatment) and a stay-ahead segment.
+    assert "by less than" in fn or "by less than" in APP_JS
+    assert "on points (up" in APP_JS
+    assert "clinch-ordiv" in fn
+    assert EM_DASH not in fn
+
+
 # --- Shared component -------------------------------------------------------
 
 def test_shared_renderer_uses_picture_row_system():
@@ -138,6 +176,14 @@ def test_api_ships_clinch_payload_from_the_engine():
     assert "compute_clinch_paths" in APP_PY
     assert '"clinch": clinch' in APP_PY
     assert '"eliminated_names"' in APP_PY
+
+
+def test_api_passes_points_conditions_through():
+    # Margin conditions on a self loss and stay-ahead points
+    # conditions reach the client with names resolved.
+    assert '"margin_below"' in APP_PY or "margin_below" in APP_PY
+    assert '"kind": "points"' in APP_PY
+    assert '"first_live"' in APP_PY
 
 
 # --- Changelog ----------------------------------------------------------------

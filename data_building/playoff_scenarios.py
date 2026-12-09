@@ -55,6 +55,15 @@ MAX_ENUM_GAMES = 14
 # the Monte Carlo odds instead (callers see show=False).
 SHOW_WITHIN_WEEKS = 5
 
+# Points-for tiebreak reachability: both teams score in the remaining
+# week(s), so a PF gap bigger than this cannot realistically flip before
+# the season ends. A clinch path that leans on a PF tiebreak against a
+# team within this gap must say so with an explicit points condition;
+# a gap beyond it is treated as locked and the path stays a pure
+# results path. (Kaedon, 2026-12-08: nobody makes up 70 plus points in
+# one week while both teams are scoring.)
+POINTS_GAP_LIMIT = 70.0
+
 
 def compute_scenarios(
     teams: "list[dict]",
@@ -499,6 +508,12 @@ def compute_clinch_paths(
     the opponent in that game to lose never double counts (their loss
     is the team's win).
 
+    Points honesty: a clinch path whose guarantee leans on a PF
+    tiebreak against a team within POINTS_GAP_LIMIT carries an explicit
+    points condition (a margin on a head to head loss, or a stay-ahead
+    condition); only a PF gap beyond that limit may be treated as
+    locked and assumed silently. See _pf_dependence / _annotate.
+
     Only exact mode can support this: in bounds mode, or outside the
     final-weeks window, the result is ``show=False`` with no paths, and
     callers hide the surface entirely rather than showing partial math.
@@ -550,23 +565,76 @@ def compute_clinch_paths(
         seed_of[i] = rank + 1
 
     # One pass over every completion: for each this-week prefix, whether
-    # each target holds for every completion of the later weeks.
+    # each target holds for every completion of the later weeks. Per
+    # completion seeds and pre-PF keys (wins, division win%) are kept for
+    # the points-dependence pass below.
     targets = ("berth", "bye", "first", "out")
     holds = {name: [[True] * m for _ in range(n_prefix)] for name in targets}
     ever_in = [False] * m
+    ever_first = [False] * m
+    completion_seeds: list = []
+    base_pf = [float(t.get("pf", 0.0) or 0.0) for t in teams]
+    base_wins = [
+        float(t.get("wins", 0) or 0) + 0.5 * float(t.get("ties", 0) or 0)
+        for t in teams
+    ]
+    base_div = []
+    for t in teams:
+        rec = t.get("div_record") or (0, 0, 0)
+        try:
+            base_div.append((float(rec[0] or 0), float(rec[1] or 0),
+                             float(rec[2] or 0)))
+        except (TypeError, ValueError, IndexError):
+            base_div.append((0.0, 0.0, 0.0))
+    div_of = [_team_division(t) for t in teams]
+
+    own_games: list = [[] for _ in range(m)]  # (game_idx, is_a)
+    for gi, (_wk, a, b) in enumerate(games):
+        own_games[a].append((gi, True))
+        own_games[b].append((gi, False))
+
+    def _pre_pf_key(idx, s):
+        """(win points, division win%) for a team in one completion.
+
+        PF is the next seed key after these two, so two teams level on
+        this key are ordered by PF (then PA) in that completion.
+        """
+        w = base_wins[idx]
+        dw, dl, dt = base_div[idx]
+        for gi, is_a in own_games[idx]:
+            _wk, a, b = games[gi]
+            winner = a if (s >> gi) & 1 else b
+            if winner == idx:
+                w += 1
+            if div_of[a] and div_of[a] == div_of[b]:
+                if winner == idx:
+                    dw += 1
+                else:
+                    dl += 1
+        total = dw + dl + dt
+        pct = (dw + 0.5 * dt) / total if total > 0 else 0.0
+        return (w, pct)
+
+    completion_keys: list = []
+    completion_prefix: list = []
     for s in range(1 << g):
         updated = _scenario_team_dicts(teams, games, s)
         order = _seed_order_for(updated)
         seed = [0] * m
         for rank, i in enumerate(order):
             seed[i] = rank + 1
+        completion_seeds.append(seed)
+        completion_keys.append([_pre_pf_key(i, s) for i in range(m)])
         prefix = 0
         for pos, gi in enumerate(week_gis):
             if (s >> gi) & 1:
                 prefix |= 1 << pos
+        completion_prefix.append(prefix)
         for i in range(m):
             if seed[i] <= playoff_teams:
                 ever_in[i] = True
+            if seed[i] == 1:
+                ever_first[i] = True
             if seed[i] > playoff_teams:
                 holds["berth"][prefix][i] = False
             if n_byes <= 0 or seed[i] > n_byes:
@@ -575,6 +643,81 @@ def compute_clinch_paths(
                 holds["first"][prefix][i] = False
             if seed[i] <= playoff_teams:
                 holds["out"][prefix][i] = False
+
+    def _target_holds(seed_i, name):
+        if name == "berth":
+            return seed_i <= playoff_teams
+        if name == "bye":
+            return n_byes > 0 and seed_i <= n_byes
+        if name == "first":
+            return seed_i == 1
+        return seed_i > playoff_teams
+
+    def _pf_dependence(name, i, subset):
+        """Opponents whose PF tiebreak a path silently leans on.
+
+        Team j qualifies when team i leads j on PF by a reachable gap
+        (see POINTS_GAP_LIMIT) and some completion consistent with the
+        path has the target holding for i only because i stays ahead
+        of j on PF: the two are level on wins and division win% there,
+        and seeding that completion with j's PF bumped just past i's
+        breaks the target. A gap beyond the limit is locked, so no
+        dependence is reported and the held PF order may be assumed.
+
+        Returns {j: margin_ok}. margin_ok is True when i plays j this
+        week and every witness completion has i losing that game: the
+        tiebreak only comes into play through that loss, so the path
+        can name the loss itself with a margin (losing by less than
+        the PF gap is exactly what keeps i ahead of j on points)
+        instead of a stay-ahead condition.
+        """
+        deps = {}
+        for j in range(m):
+            if j == i:
+                continue
+            gap = base_pf[i] - base_pf[j]
+            if gap <= 0 or gap > POINTS_GAP_LIMIT:
+                continue
+            head_gi = None
+            for gi in week_gis:
+                _wk, a, b = games[gi]
+                if {a, b} == {i, j}:
+                    head_gi = gi
+                    break
+            margin_ok = head_gi is not None
+            found = False
+            # The subset as a (mask, value) pair over this week's
+            # prefix bits, so consistency per completion is one AND.
+            mask = 0
+            value = 0
+            for gi, w in subset.items():
+                pos = week_gis.index(gi)
+                mask |= 1 << pos
+                if w == games[gi][1]:
+                    value |= 1 << pos
+            for s in range(1 << g):
+                if (completion_prefix[s] & mask) != value:
+                    continue
+                if not _target_holds(completion_seeds[s][i], name):
+                    continue
+                if completion_keys[s][i] != completion_keys[s][j]:
+                    continue
+                updated = _scenario_team_dicts(teams, games, s)
+                updated[j]["pf"] = base_pf[i] + 0.001
+                order = _seed_order_for(updated)
+                seed2 = [0] * m
+                for rank, ix in enumerate(order):
+                    seed2[ix] = rank + 1
+                if not _target_holds(seed2[i], name):
+                    found = True
+                    if head_gi is not None:
+                        _wk, a, b = games[head_gi]
+                        winner = a if (s >> head_gi) & 1 else b
+                        if winner != j:
+                            margin_ok = False
+            if found:
+                deps[j] = margin_ok
+        return deps
 
     def _secured(name, i):
         return all(holds[name][p][i] for p in range(n_prefix))
@@ -644,6 +787,42 @@ def compute_clinch_paths(
                               "roster_id": int(teams[loser]["roster_id"])})
         return conds
 
+    def _annotate(name, subset, i):
+        """Conditions for one clinch path, with points conditions added.
+
+        Where the path's guarantee leans on a reachable PF tiebreak
+        (see _pf_dependence), the held PF order may not be assumed
+        silently: the path carries an explicit points condition. When
+        the tiebreak comes into play only through a head to head loss
+        this week, the condition is that loss with a margin ("lose by
+        less than the current PF gap" is exactly what keeps the team
+        ahead on points); otherwise it is a stay-ahead condition
+        naming the opponent and the current lead.
+        """
+        conds = _conditions(subset, i)
+        for j, margin_ok in _pf_dependence(name, i, subset).items():
+            gap = round(base_pf[i] - base_pf[j], 1)
+            if margin_ok:
+                # The path gains the head to head loss itself as a
+                # condition, carrying the margin: this is the narrow
+                # loss clinch, a sufficient path the held PF order
+                # alone could not state honestly.
+                self_cond = None
+                for c in conds:
+                    if c["kind"] == "self" and c["result"] == "loss":
+                        self_cond = c
+                        break
+                if self_cond is None:
+                    self_cond = {"kind": "self", "result": "loss"}
+                    conds.insert(0, self_cond)
+                self_cond["margin_below"] = gap
+                self_cond["margin_rid"] = int(teams[j]["roster_id"])
+            else:
+                conds.append({"kind": "points",
+                              "roster_id": int(teams[j]["roster_id"]),
+                              "lead": gap})
+        return conds
+
     out_teams: dict = {}
     counts = {"can_clinch": 0, "bye_race": 0, "can_be_eliminated": 0,
               "already_clinched": 0}
@@ -665,6 +844,11 @@ def compute_clinch_paths(
         team_out = {
             "seed": seed_of[i], "status": status, "targets": [],
             "eliminated_if": [], "note": None,
+            # Still able to finish 1st in some completion without having
+            # it secured: the renderer uses this for the honest
+            # "runs through the tiebreaks" needs line when no results
+            # path settles the 1 seed this week.
+            "first_live": bool(ever_first[i]) and status != "eliminated",
         }
         if status == "eliminated":
             eliminated_rids.append(rid)
@@ -681,7 +865,7 @@ def compute_clinch_paths(
                 continue
             found = _minimal_paths(name, i)
             if found:
-                paths[name] = [_conditions(s, i) for s in found]
+                paths[name] = [_annotate(name, s, i) for s in found]
         # A berth line only adds information when it is simpler than the
         # bye line: if the same results clinch a bye, the berth is implied.
         if "bye" in paths and "berth" in paths:
