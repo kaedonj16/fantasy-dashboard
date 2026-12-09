@@ -1774,8 +1774,14 @@ def api_waiver_candidates():
 
         def _fit_key(r):
             tier = _tier.get(r.get("outcome"), 2)
+            # A hole fill outranks a bigger upgrade elsewhere (2026-12-09):
+            # with no startable TE, the top suggestion is the TE, even if
+            # an RB upgrade is worth more points on paper — the upgrade
+            # is optional, the empty slot is not.
+            if tier == 0 and r.get("position_hole"):
+                tier = -1
             gain = r.get("lineup_gain")
-            gain_key = -float(gain) if (tier == 0 and gain is not None) else 0.0
+            gain_key = -float(gain) if (tier <= 0 and gain is not None) else 0.0
             return (tier, gain_key,
                     -float(r.get("composite_score") or 0),
                     str(r.get("player_id") or ""))
