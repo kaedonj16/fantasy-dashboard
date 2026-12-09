@@ -10089,6 +10089,174 @@ def ensure_activity_bits(ctx: dict) -> None:
         ctx["activity_df"] = pd.DataFrame(columns=["kind", "week", "ts", "data"])
 
 
+def _activity_history_map(platform: str, league_id: str, season: int) -> dict:
+    """League history chain {season: league_id} for the Activity picker.
+
+    Returns {} on any failure so callers can fall back to the current
+    season alone (and render no picker) instead of failing the page.
+    """
+    try:
+        return build_league_history_map(platform, league_id, season) or {}
+    except Exception:
+        logger.debug("[activity] league history map failed", exc_info=True)
+        return {}
+
+
+# ── All-time activity frame cache ────────────────────────────────────────
+# The All time Activity view rescans every season in the league history
+# chain (19 weeks of transactions per season). League trade data changes
+# rarely, so cache the built frame briefly, same shape as
+# _PLAYER_TRADES_CACHE. Frames are league data (no per-user content), so
+# entries are safe to share across requests. The frame is NEVER stored on
+# the shared league ctx: the same ctx serves the default season view, and
+# poisoning ctx["activity_df"] would corrupt it.
+_ACTIVITY_ALL_TIME_CACHE: dict = {}  # key -> (monotonic ts, frame)
+_ACTIVITY_ALL_TIME_TTL = 600.0
+_ACTIVITY_ALL_TIME_MAX = 64
+_ACTIVITY_ALL_TIME_LOCK = threading.Lock()
+
+
+def _activity_row_fingerprint(kind, ts, data) -> tuple:
+    """Identity of one activity row for cross-season dedupe.
+
+    The same offseason trade can surface in two leagues of the history
+    chain (it is recorded against both season league ids); kind + timestamp
+    + the canonical payload (player ids, pick identities, roster ids) is
+    what makes two rows the same event.
+    """
+    data = data or {}
+    try:
+        ts_key = int(pd.Timestamp(ts).value) if ts is not None and not pd.isna(ts) else None
+    except Exception:
+        ts_key = None
+
+    def _pid(p) -> str:
+        return str(p.get("pid") or p.get("player_id") or p.get("name") or "")
+
+    if kind == "trade":
+        teams_part = []
+        for tm in data.get("teams") or []:
+            gets = tuple(sorted(_pid(p) for p in (tm.get("gets") or [])))
+            sends = tuple(sorted(_pid(p) for p in (tm.get("sends") or [])))
+            rid = tm.get("roster_id")
+            if rid is None:
+                rid = tm.get("rid")
+            teams_part.append((str(rid or ""), gets, sends))
+        picks_part = tuple(sorted(
+            (
+                str(pk.get("season") or ""), str(pk.get("round") or ""),
+                str(pk.get("roster_id") or ""), str(pk.get("owner_id") or ""),
+                str(pk.get("previous_owner_id") or ""),
+            )
+            for pk in (data.get("draft_picks") or [])
+        ))
+        payload = (tuple(sorted(teams_part)), picks_part)
+    elif kind == "waiver":
+        payload = (
+            str(data.get("rid") or ""),
+            tuple(sorted(_pid(p) for p in (data.get("adds") or []))),
+        )
+    else:
+        payload = (repr(sorted(data.items())),)
+    return (str(kind), ts_key, payload)
+
+
+def build_activity_all_time_df(ctx: dict, force: bool = False):
+    """Every trade + waiver claim in the league's history, one frame.
+
+    Walks the league history chain newest season first, building each
+    season's activity with THAT season's users/rosters (team names and
+    avatars are baked into the rows) and sweeping weeks 0..18 so offseason
+    trades are included. Injuries are never included: the injury report is
+    a live snapshot, not history. A season whose build fails is logged and
+    skipped; it never fails the whole view. Rows are deduped across
+    seasons by fingerprint, newest season's copy wins.
+    """
+    platform = ctx.get("platform")
+    league_id = ctx.get("resolved_league_id") or ctx.get("league_id")
+    try:
+        season = int(ctx.get("season") or 0)
+    except (TypeError, ValueError):
+        season = 0
+    cache_key = (platform, str(league_id), season)
+    if not force:
+        with _ACTIVITY_ALL_TIME_LOCK:
+            hit = _ACTIVITY_ALL_TIME_CACHE.get(cache_key)
+            if hit and time.monotonic() - hit[0] < _ACTIVITY_ALL_TIME_TTL:
+                return hit[1]
+
+    history_map = _activity_history_map(platform, league_id, season)
+    if not history_map:
+        history_map = {season: league_id}
+
+    empty = pd.DataFrame(columns=["kind", "week", "ts", "data", "season"])
+    kept_frames = []
+    seen: set = set()
+    _map_seasons = []
+    for _k in history_map.keys():
+        try:
+            _map_seasons.append(int(_k))
+        except (TypeError, ValueError):
+            continue
+    for s in sorted(set(_map_seasons), reverse=True):
+        lid = history_map.get(s) or history_map.get(str(s))
+        if not lid:
+            continue
+        try:
+            users_s = get_users(platform, lid, s)
+        except Exception:
+            logger.debug("[activity all-time] users failed for %s", s, exc_info=True)
+            users_s = ctx.get("users")
+        try:
+            rosters_s = get_rosters(platform, lid, s)
+        except Exception:
+            logger.debug("[activity all-time] rosters failed for %s", s, exc_info=True)
+            rosters_s = ctx.get("rosters")
+        try:
+            frame = build_week_activity(
+                lid, platform, s,
+                players_map=ctx.get("players_map"),
+                users=users_s, rosters=rosters_s,
+                injury_df=None, weeks=list(range(0, 19)),
+            )
+        except Exception:
+            logger.warning("[activity all-time] season %s build failed; skipped", s, exc_info=True)
+            continue
+        if frame is None or frame.empty or "kind" not in frame.columns:
+            continue
+        frame = frame[frame["kind"].isin(["trade", "waiver"])]
+        if frame.empty:
+            continue
+        frame = frame.copy()
+        frame["season"] = s
+        keep_mask = []
+        for _, row in frame.iterrows():
+            fp = _activity_row_fingerprint(row.get("kind"), row.get("ts"), row.get("data"))
+            if fp in seen:
+                keep_mask.append(False)
+            else:
+                seen.add(fp)
+                keep_mask.append(True)
+        frame = frame[keep_mask]
+        if not frame.empty:
+            kept_frames.append(frame)
+
+    if kept_frames:
+        out = pd.concat(kept_frames, ignore_index=True)
+        out["ts"] = pd.to_datetime(out["ts"], errors="coerce")
+        out = out.sort_values("ts", ascending=False, na_position="last").reset_index(drop=True)
+        out = out[["kind", "week", "ts", "data", "season"]]
+    else:
+        out = empty
+
+    with _ACTIVITY_ALL_TIME_LOCK:
+        _ACTIVITY_ALL_TIME_CACHE[cache_key] = (time.monotonic(), out)
+        if len(_ACTIVITY_ALL_TIME_CACHE) > _ACTIVITY_ALL_TIME_MAX:
+            oldest = min(_ACTIVITY_ALL_TIME_CACHE, key=lambda k: _ACTIVITY_ALL_TIME_CACHE[k][0])
+            del _ACTIVITY_ALL_TIME_CACHE[oldest]
+    return out
+
+
 _ACTIVITY_FILL_INFLIGHT: set = set()
 _ACTIVITY_FILL_LOCK = threading.Lock()
 
@@ -10569,7 +10737,7 @@ def refresh_league_ctx_section(platform: str, league_id: str, page: str, season:
     # ---------- Invalidate rendered HTML cache for refreshable pages ----------
     page_html = entry.setdefault("page_html", {})
     if full or page == "dashboard":
-        for p in ("dashboard", "activity", "teams", "graphs", "standings", "weekly"):
+        for p in ("dashboard", "activity", "activity_all", "teams", "graphs", "standings", "weekly"):
             page_html.pop(p, None)
     else:
         page_html.pop(page, None)
@@ -16688,7 +16856,7 @@ def _maybe_check_roster_freshness(platform: str, league_id: str, season: int,
                 _touch_league_bust(platform, season, league_id)
             except Exception:
                 pass
-            for page in ("dashboard", "activity", "teams", "graphs", "standings", "weekly"):
+            for page in ("dashboard", "activity", "activity_all", "teams", "graphs", "standings", "weekly"):
                 try:
                     p = _page_html_tmp_path(platform, season, league_id, page)
                     if os.path.exists(p):
@@ -22640,22 +22808,37 @@ _ACTIVITY_BUILDING: set = set()
 _ACTIVITY_BUILDING_LOCK = threading.Lock()
 
 
-def _background_build_activity(platform: str, league_id: str, season: int) -> None:
+def _background_build_activity(platform: str, league_id: str, season: int, range_all: bool = False) -> None:
     """Build the activity page HTML off the request thread and cache it.
 
     Labeling traded draft picks pulls prior-season league contexts and playoff
     brackets, which can be slow on a cold cache; doing it here lets the request
     return a skeleton immediately (same pattern as the teams page).
+
+    range_all builds the All time variant (every season in the league
+    history chain) and caches it under its own page key so the two variants
+    never collide.
     """
     import logging as _log
     _logger = _log.getLogger(__name__)
-    build_key = f"{platform}:{season}:{league_id}"
-    fail_key = f"activity:{platform}:{season}:{league_id}"
+    _suffix = ":all" if range_all else ""
+    build_key = f"{platform}:{season}:{league_id}{_suffix}"
+    fail_key = f"activity:{platform}:{season}:{league_id}{_suffix}"
+    page_key = "activity_all" if range_all else "activity"
     try:
         t0 = time.time()
         ctx = get_league_ctx_from_cache(platform, league_id, season)
-        body_html = build_activity_body(ctx)
-        store_page_html(platform, season, league_id, "activity", body_html)
+        history_map = _activity_history_map(platform, league_id, season)
+        if range_all:
+            ensure_injury_bits(ctx)
+            all_df = build_activity_all_time_df(ctx)
+            body_html = build_activity_body(
+                ctx, activity_df=all_df, activity_range="all",
+                history_map=history_map,
+            )
+        else:
+            body_html = build_activity_body(ctx, history_map=history_map)
+        store_page_html(platform, season, league_id, page_key, body_html)
         with _PAGE_BG_LOCK:
             _PAGE_BG_FAILED.discard(fail_key)
         _logger.info("Activity build complete in %.1fs", time.time() - t0)
@@ -22668,7 +22851,7 @@ def _background_build_activity(platform: str, league_id: str, season: int) -> No
             _ACTIVITY_BUILDING.discard(build_key)
 
 
-def _build_activity_skeleton(platform: str, season: int, league_id: str) -> str:
+def _build_activity_skeleton(platform: str, season: int, league_id: str, range_all: bool = False) -> str:
     """Lightweight shimmer placeholder shown while the feed builds in the background."""
 
     def _row() -> str:
@@ -22685,6 +22868,9 @@ def _build_activity_skeleton(platform: str, season: int, league_id: str) -> str:
         )
 
     rows = "".join(_row() for _ in range(6))
+    _poll_url = f"/api/activity-ready?platform={platform}&league_id={league_id}&season={season}"
+    if range_all:
+        _poll_url += "&range=all"
     return f"""
     <div class="activity-page">
       <div class="teams-loading-indicator" id="brPageLoad" style="margin-bottom:14px;">
@@ -22693,29 +22879,32 @@ def _build_activity_skeleton(platform: str, season: int, league_id: str) -> str:
       </div>
       {rows}
     </div>
-    """ + _bg_poll_script(
-        f"/api/activity-ready?platform={platform}&league_id={league_id}&season={season}"
-    )
+    """ + _bg_poll_script(_poll_url)
 
 
 @app.route("/api/activity-ready")
 def api_activity_ready():
     platform = request.args.get("platform", "sleeper")
     league_id = request.args.get("league_id", "")
+    range_all = request.args.get("range") == "all"
     try:
         season = int(request.args.get("season", datetime.now().year))
     except (TypeError, ValueError):
         season = datetime.now().year
-    if get_page_html_from_cache(platform, season, league_id, "activity"):
+    page_key = "activity_all" if range_all else "activity"
+    if get_page_html_from_cache(platform, season, league_id, page_key):
         return jsonify({"ready": True})
+    _suffix = ":all" if range_all else ""
     with _PAGE_BG_LOCK:
-        failed = f"activity:{platform}:{season}:{league_id}" in _PAGE_BG_FAILED
+        failed = f"activity:{platform}:{season}:{league_id}{_suffix}" in _PAGE_BG_FAILED
     return jsonify({"ready": False, "failed": failed})
 
 
 @app.route("/<platform>/<int:season>/<league_id>/activity")
 def page_activity(platform: str, season: int, league_id: str):
-    cached = get_page_html_from_cache(platform, season, league_id, "activity")
+    range_all = request.args.get("range") == "all"
+    page_key = "activity_all" if range_all else "activity"
+    cached = get_page_html_from_cache(platform, season, league_id, page_key)
     if cached:
         return render_page("BR Fantasy Activity", league_id, "activity", cached, platform, season)
 
@@ -22724,26 +22913,38 @@ def page_activity(platform: str, season: int, league_id: str):
     # once the data is cached and avoids the poll round-trip. A warm ctx whose
     # activity section is still pending (deferred out of the first build)
     # takes the background path below so the sweep doesn't block this request.
+    # The All time variant never requires the season activity_df: it builds
+    # its own frame (cached separately), so a warm ctx is enough.
     ctx_entry = DASHBOARD_CACHE.get(_cache_key(platform, season, league_id))
-    if (
-        _league_ctx_cache_valid(ctx_entry, platform, season, league_id)
-        and ctx_entry["ctx"].get("activity_df") is not None
+    if _league_ctx_cache_valid(ctx_entry, platform, season, league_id) and (
+        range_all or ctx_entry["ctx"].get("activity_df") is not None
     ):
         try:
-            body = build_activity_body(ctx_entry["ctx"])
-            store_page_html(platform, season, league_id, "activity", body)
+            _ctx = ctx_entry["ctx"]
+            history_map = _activity_history_map(platform, league_id, season)
+            if range_all:
+                ensure_injury_bits(_ctx)
+                all_df = build_activity_all_time_df(_ctx)
+                body = build_activity_body(
+                    _ctx, activity_df=all_df, activity_range="all",
+                    history_map=history_map,
+                )
+            else:
+                body = build_activity_body(_ctx, history_map=history_map)
+            store_page_html(platform, season, league_id, page_key, body)
             return render_page("BR Fantasy Activity", league_id, "activity", body, platform, season)
         except Exception as exc:  # noqa: BLE001
             import logging as _log
             _log.getLogger(__name__).error("Sync activity build failed: %s", exc, exc_info=True)
 
     # Cold load - kick off a background build and show a skeleton while it runs.
-    build_key = f"{platform}:{season}:{league_id}"
+    _suffix = ":all" if range_all else ""
+    build_key = f"{platform}:{season}:{league_id}{_suffix}"
     with _ACTIVITY_BUILDING_LOCK:
         if build_key not in _ACTIVITY_BUILDING:
             _ACTIVITY_BUILDING.add(build_key)
             with _PAGE_BG_LOCK:
-                _PAGE_BG_FAILED.discard(f"activity:{platform}:{season}:{league_id}")
+                _PAGE_BG_FAILED.discard(f"activity:{platform}:{season}:{league_id}{_suffix}")
             if not _BG_HEAVY_SEM.acquire(blocking=False):
                 # Aggregate background slots are full: drop this kick (see
                 # the cap note at _BG_HEAVY_SEM). Un-mark the key so a
@@ -22753,7 +22954,7 @@ def page_activity(platform: str, season: int, league_id: str):
                 try:
                     threading.Thread(
                         target=_bg_heavy_target,
-                        args=(_background_build_activity, platform, league_id, season),
+                        args=(_background_build_activity, platform, league_id, season, range_all),
                         daemon=True,
                     ).start()
                 except Exception:
@@ -22761,7 +22962,7 @@ def page_activity(platform: str, season: int, league_id: str):
                     _ACTIVITY_BUILDING.discard(build_key)
                     raise
 
-    skeleton = _build_activity_skeleton(platform, season, league_id)
+    skeleton = _build_activity_skeleton(platform, season, league_id, range_all)
     resp = make_response(render_page("BR Fantasy Activity", league_id, "activity", skeleton, platform, season))
     resp.headers["Cache-Control"] = "no-store"
     return resp
@@ -28101,8 +28302,19 @@ def api_refresh_page():
                 store_page_html(platform, season, league_id, "graphs", body_html)
 
         elif page == "activity":
-            body_html = build_activity_body(ctx)
-            store_page_html(platform, season, league_id, "activity", body_html)
+            if payload.get("range") == "all":
+                ensure_injury_bits(ctx)
+                all_df = build_activity_all_time_df(ctx, force=True)
+                body_html = build_activity_body(
+                    ctx, activity_df=all_df, activity_range="all",
+                    history_map=_activity_history_map(platform, league_id, season),
+                )
+                store_page_html(platform, season, league_id, "activity_all", body_html)
+            else:
+                body_html = build_activity_body(
+                    ctx, history_map=_activity_history_map(platform, league_id, season),
+                )
+                store_page_html(platform, season, league_id, "activity", body_html)
 
         elif page == "teams":
             body_html = build_teams_body(ctx)

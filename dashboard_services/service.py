@@ -1123,6 +1123,7 @@ def build_week_activity(
         users: Optional[list[dict]] = None,
         rosters: Optional[list[dict]] = None,
         injury_df=None,
+        weeks=None,
 ) -> pd.DataFrame:
     """
     Builds a season-long activity table with:
@@ -1140,7 +1141,9 @@ def build_week_activity(
     """
 
     # Sweep only weeks that can contain transactions (see _activity_sweep_weeks).
-    season_weeks = _activity_sweep_weeks(season)
+    # An explicit weeks list (e.g. the all-time history build, which needs
+    # week 0 for offseason trades) overrides the default sweep verbatim.
+    season_weeks = list(weeks) if weeks is not None else _activity_sweep_weeks(season)
 
     try:
         roster_name, roster_avatar = build_roster_display_maps(
