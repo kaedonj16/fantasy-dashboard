@@ -14172,6 +14172,12 @@ button.compare-roles-comp:hover .compare-roles-comp-name { text-decoration: unde
     justify-content: center;
 }
 
+/* A lone match in its column (the Finals) keeps its natural height and
+   centers in the column instead of stretching into one tall, mostly
+   empty box. Its center stays at 50%, exactly where the connector
+   formula puts that round's destination line. */
+.pb-col .pb-match:only-child { flex: 0 1 auto; }
+
 .pb-conn { flex: 0 0 30px; position: relative; }
 
 .pb-conn svg {
@@ -14199,6 +14205,7 @@ button.compare-roles-comp:hover .compare-roles-comp-name { text-decoration: unde
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 8px;
     font-size: 10px;
     font-weight: 800;
     letter-spacing: .07em;
@@ -14207,8 +14214,8 @@ button.compare-roles-comp:hover .compare-roles-comp-name { text-decoration: unde
     margin-bottom: 5px;
 }
 
-.pb-mright { display: inline-flex; align-items: center; }
-.pb-wk { letter-spacing: .02em; font-weight: 700; }
+.pb-mright { display: inline-flex; align-items: center; flex-shrink: 0; }
+.pb-wk { letter-spacing: .02em; font-weight: 700; white-space: nowrap; }
 
 .pb-hb {
     color: #7c3aed;
@@ -14296,12 +14303,16 @@ button.compare-roles-comp:hover .compare-roles-comp-name { text-decoration: unde
 
 .pb-tname--tbd { color: var(--text-subtle); font-weight: 600; }
 
+/* Sub-lines (record + PF, "Winner of" possible teams) wrap whole like
+   team names do: a nowrap ellipsis here cut the PF mid-number
+   ("10-3 · 1,999....") and hid team names in the Finals slots. */
 .pb-tsub {
     font-size: 11px;
     color: var(--text-muted);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    line-height: 1.3;
     margin-top: 1px;
 }
 
@@ -14329,7 +14340,10 @@ button.compare-roles-comp:hover .compare-roles-comp-name { text-decoration: unde
     border-radius: 10px;
     padding: 22px 10px;
     width: 100%;
-    flex: 1;
+    /* Natural height with a floor, centered by its column: flex: 1 here
+       stretched the Champion into a full-height empty slab. */
+    flex: 0 1 auto;
+    min-height: 240px;
 }
 
 .pb-ring {
@@ -14428,6 +14442,10 @@ button.compare-roles-comp:hover .compare-roles-comp-name { text-decoration: unde
     color: var(--text-subtle);
 }
 
+/* Phone box tree: emitted next to the desktop tree, swapped in by the
+   <=768px rules below. */
+.pb-mtree { display: none; }
+
 @media (max-width: 768px) {
     .pb-scroll-inner { min-width: 800px; }
     .pb-places { grid-template-columns: 1fr; }
@@ -14448,59 +14466,110 @@ button.compare-roles-comp:hover .compare-roles-comp-name { text-decoration: unde
     /* Placement strip: label on its own line above the pairing. */
     .pb-place { flex-direction: column; align-items: flex-start; gap: 3px; }
 
-    /* M1 Sleeper tiles (brackets of 3 rounds or fewer): the whole tree fits
-       one screen. Match cards dissolve; every team row becomes its own tile
-       with the name on a full-width line. Weeks replace round names in the
-       column heads when the caller knows them; the champion column folds
-       away (the final is the championship; its winner tile goes gold). */
-    .pb-scroll--tiles { overflow-x: visible; -webkit-mask-image: none; mask-image: none; }
-    .pb-scroll--tiles .pb-scroll-inner { min-width: 0; }
-    /* Connectors shrink on tiles so the three round columns get the
-       width: at 22px each, a ~100px column left a long one-word name
-       (e.g. "Pittsburgh") wider than its tile and clipped at the edge. */
-    .pb-scroll--tiles .pb-conn { flex-basis: 12px; }
-    .pb-scroll--tiles .pb-head-sp { flex-basis: 12px; }
-    .pb-scroll--tiles .pb-head:has(.pb-head-wk) .pb-head-rd { display: none; }
-    .pb-scroll--tiles .pb-head-wk { display: inline; }
-    .pb-scroll--tiles .pb-head--champ,
-    .pb-scroll--tiles .pb-heads > .pb-head-sp:last-of-type { display: none; }
-    .pb-scroll--tiles .pb-cols > .pb-conn:last-of-type,
-    .pb-scroll--tiles .pb-col--champ { display: none; }
-    .pb-scroll--tiles .pb-match {
-        background: none; border: 0; box-shadow: none; padding: 0; gap: 5px;
+    /* Phone box bracket (brackets of 4 rounds or fewer): the renderer
+       emits a second, phone-only tree after the desktop one; swap to it
+       so the whole bracket fits one screen wide. Every team is its own
+       box, a bye is its own box, and the finals column carries the
+       championship label instead of a fifth champion column. */
+    .pb-scroll:has(+ .pb-mtree) { display: none; }
+    .pb-mtree { display: block; }
+    .pb-mheads { display: flex; align-items: flex-start; margin-bottom: 8px; }
+    .pb-mhead-col {
+        flex: 1 1 0; min-width: 0; text-align: center;
+        font-size: 10px; font-weight: 800; letter-spacing: .05em;
+        text-transform: uppercase; color: var(--text);
     }
-    .pb-scroll--tiles .pb-mhead { display: none; }
-    .pb-scroll--tiles .pb-head {
-        font-size: 12px; font-weight: 700; letter-spacing: 0;
-        text-transform: none; color: var(--text-muted);
+    .pb-mhead-col .pb-head-wk {
+        display: block; font-size: 8.5px; font-weight: 600;
+        color: var(--text-subtle); text-transform: none;
+        letter-spacing: 0; margin-top: 2px;
     }
-    .pb-scroll--tiles .pb-trow {
+    .pb-mhead-sp { flex: 0 0 14px; }
+    .pb-mcols { display: flex; align-items: stretch; }
+    .pb-mcol {
+        flex: 1 1 0; min-width: 0; display: flex; flex-direction: column;
+        justify-content: space-around; gap: 10px;
+    }
+    .pb-mconn { flex: 0 0 14px; position: relative; }
+    .pb-mconn svg {
+        position: absolute; inset: 0; width: 100%; height: 100%;
+        overflow: visible;
+    }
+    .pb-mconn line { stroke: #bfcfe0; stroke-width: 2.5; fill: none; }
+    .pb-mpair { display: flex; flex-direction: column; gap: 6px; }
+    .pb-mchamp {
+        text-align: center; font-size: 11.5px; font-weight: 800;
+        color: var(--text);
+    }
+    .pb-mchamp-star { color: var(--gold); }
+    .pb-mtree .pb-trow {
         background: var(--card);
         border: 1px solid var(--border);
         border-radius: 10px;
-        box-shadow: 0 1px 3px rgba(18, 45, 75, .05);
-        padding: 7px 6px;
+        box-shadow: 0 1px 2px rgba(18, 45, 75, .05);
+        padding: 6px 8px;
+        height: 90px;
+        overflow: hidden;
         flex-wrap: wrap;
+        align-content: flex-start;
+        row-gap: 3px;
     }
-    .pb-scroll--tiles .pb-trow + .pb-trow { border-top: 0; }
-    .pb-scroll--tiles .pb-tmain { flex: 1 1 100%; order: 3; }
-    .pb-scroll--tiles .pb-tscore { margin-left: auto; font-size: 11px; }
-    /* anywhere: a single word longer than the tile column breaks
-       instead of overflowing the tile (never triggers once the word
-       fits, which the narrower connectors above arrange). */
-    .pb-scroll--tiles .pb-tname { font-size: 11.5px; overflow-wrap: anywhere; }
-    .pb-scroll--tiles .pb-tsub { display: none; }
-    /* M1 tiles carry the seed as a small grey number on the name line,
-       not the desktop pill. */
-    .pb-scroll--tiles .pb-seed { display: none; }
-    .pb-scroll--tiles .pb-tseed {
-        display: inline; color: var(--text-subtle); font-weight: 800;
-        font-size: 11px; margin-right: 4px;
+    /* Each box carries its own full border; the in-card divider rule
+       must not repaint the second box's top edge. */
+    .pb-mtree .pb-trow + .pb-trow { border-top: 1px solid var(--border); }
+    .pb-mtree .pb-trow:has(.pb-av--tbd) {
+        background: var(--card-soft); border-style: dashed; height: 102px;
     }
-    .pb-scroll--tiles .pb-trow--winner {
+    .pb-mtree .pb-trow--winner {
         border-color: #e3d193; background: #fffdf3;
     }
-    .pb-scroll--tiles .pb-av { width: 24px; height: 24px; font-size: 9px; }
+    .pb-mtree .pb-tmain { flex: 1 1 100%; order: 3; }
+    .pb-mtree .pb-tscore { margin-left: auto; font-size: 11px; }
+    /* break-word: a word wraps whole to its own line instead of
+       overflowing the box, and only a word longer than the full line
+       ever splits. (anywhere split normal words mid-word at phone
+       widths: "Pittsburg / h Pilots".) */
+    .pb-mtree .pb-tname {
+        font-size: 10px; line-height: 1.15; overflow-wrap: break-word;
+    }
+    /* A phone media rule elsewhere sets .team-name to 13px, which
+       blows the box height; the name span takes the box's size. */
+    .pb-mtree .pb-tname .team-name { font-size: inherit; }
+    .pb-mtree .pb-tsub { font-size: 9px; line-height: 1.3; }
+    .pb-mtree .pb-trow:has(.pb-av--tbd) .pb-tsub {
+        font-size: 8.5px; text-wrap: balance;
+    }
+    .pb-mtree .pb-av { width: 20px; height: 20px; font-size: 8.5px; }
+    .pb-mtree .pb-seed {
+        min-width: 15px; height: 16px; font-size: 9.5px; padding: 0 3px;
+    }
+    .pb-mtree .pb-seed--ghost { display: none; }
+    .pb-mtree .pb-mbye {
+        background: var(--card-soft); border-color: #d7e1ec;
+        box-shadow: none;
+        display: flex; align-items: center; justify-content: center;
+        /* The box rule packs wrapped lines at the top; the lone BYE
+           label centers in the box instead. */
+        align-content: center;
+        font-size: 10px; font-weight: 800; letter-spacing: .14em;
+        color: var(--text-subtle);
+    }
+    /* Dense variant (4 rounds): a fourth column leaves each box ~77px
+       wide, so type steps down and boxes grow a little taller to hold
+       the extra name lines. */
+    .pb-mtree--dense .pb-mhead-col { font-size: 9px; }
+    .pb-mtree--dense .pb-trow { height: 98px; padding: 5px 6px; }
+    .pb-mtree--dense .pb-trow:has(.pb-av--tbd) { height: 110px; }
+    .pb-mtree--dense .pb-tname { font-size: 9px; }
+    /* 7px keeps "10-0 · 1,962.7 PF" on one line in a dense box;
+       at 8px it wrapped and orphaned "PF" on a second line. */
+    .pb-mtree--dense .pb-tsub { font-size: 7px; }
+    .pb-mtree--dense .pb-trow:has(.pb-av--tbd) .pb-tsub { font-size: 7.5px; }
+    .pb-mtree--dense .pb-av { width: 16px; height: 16px; font-size: 7px; }
+    .pb-mtree--dense .pb-seed {
+        min-width: 13px; height: 14px; font-size: 8.5px; padding: 0 2px;
+    }
+    .pb-mtree--dense .pb-mchamp { font-size: 10px; }
 }
 
 /* Big-moment build-in for the tree, mirroring .br-mo-play.bracket: columns
