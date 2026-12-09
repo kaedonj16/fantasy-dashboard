@@ -297,6 +297,7 @@ def build_dashboard_body(ctx: dict, defer_injury: bool = False) -> str:
         key=lambda m: 0 if _dash_vid and _dash_vid in (str((m.get("left") or {}).get("roster_id", "")),
                                                        str((m.get("right") or {}).get("roster_id", ""))) else 1,
     ) if _show_matchup_preview else []
+    _dash_win_prob: dict = {}
     if _show_matchup_preview:
         from utils.standings_divisions import division_records_for_ctx, div_map_for_ctx
         _dash_div_records = division_records_for_ctx(ctx)
@@ -304,6 +305,9 @@ def build_dashboard_body(ctx: dict, defer_injury: bool = False) -> str:
         # Only the first slide is ever displayed (the sort above puts the
         # viewer's matchup first); rendering the rest was pure waste, one
         # full slide render per league matchup on every dashboard load.
+        # The slide reports its win probability back through
+        # _dash_win_prob so the hero tile below shows the SAME number
+        # the matchup card's win bar shows, by construction.
         _dash_preview_slide = render_matchup_slide(
             season,
             _dash_matchups[0],
@@ -319,6 +323,7 @@ def build_dashboard_body(ctx: dict, defer_injury: bool = False) -> str:
             scoring_settings=ctx.get("raw_scoring_settings") or ctx.get("scoring_settings"),
             div_records=_dash_div_records,
             div_by_rid=_dash_div_by_rid,
+            win_prob_out=_dash_win_prob,
         ) if _dash_matchups else ""
         _matchup_href = ""
         try:
@@ -429,14 +434,15 @@ def build_dashboard_body(ctx: dict, defer_injury: bool = False) -> str:
             _pf_rank = int(_pf.index[_pf["owner"].astype(str) == _vname][0]) + 1
             _hero_cards.append(("Points for", f"{float(_vrow['PF']):.0f}", _dash_ord(_pf_rank)))
             _streak = str(_vrow.get("Streak") or "").strip()
-            # Win probability for the viewer's matchup, from the same model the
-            # matchup slides' win bar uses: the Lineup Lab simulation
-            # (simulate_matchup_line), with the analytic compute_win_prob
-            # only as its fallback — exactly the slide builder's order, so
-            # the hero and the matchup card below it can never quote two
-            # different win probabilities for the same game. (They did:
-            # the hero kept the analytic model after the slides moved to
-            # the Lab sim, e.g. 40% in the hero vs 42% on the card.)
+            # Win probability for the viewer's matchup. The matchup slide
+            # above already computed the number its win bar renders and
+            # reported it back through _dash_win_prob — the hero reads
+            # THAT number, so the two surfaces agree by construction.
+            # (Recomputing here kept drifting: the hero's own sim call
+            # used raw statuses and differently-built frac/margin
+            # lookups, so it quoted 32% against the card's 37% for the
+            # same game.) The recompute below survives only as a
+            # fallback for when the slide produced no probability.
             # Only for a live/upcoming week.
             _win_sub = ""
             try:
@@ -445,27 +451,29 @@ def build_dashboard_body(ctx: dict, defer_injury: bool = False) -> str:
                     _l0 = _m0.get("left") or {}
                     _r0 = _m0.get("right") or {}
                     if _dash_vid and _dash_vid in (str(_l0.get("roster_id", "")), str(_r0.get("roster_id", ""))):
-                        _wp_proj = (proj_by_week.get(matchup_week) or {}).get("projections") or {}
-                        _wp_status = (statuses.get(matchup_week) or {}).get("statuses", {})
-                        from dashboard_services.matchups import (
-                            make_frac_lookup, make_margin_lookup,
-                            simulate_matchup_line,
-                        )
-                        _wp_frac = make_frac_lookup(team_game_lookup)
-                        _wp_margin = make_margin_lookup(team_game_lookup)
-                        _line = simulate_matchup_line(
-                            _l0, _r0, _wp_status, _wp_proj,
-                            season=season, week=matchup_week,
-                            league_id=str(league_id),
-                            frac_lookup=_wp_frac, margin_lookup=_wp_margin,
-                        )
-                        if _line is not None:
-                            _wp = float(_line["win_prob"])
-                        else:
-                            _wp = compute_win_prob(
+                        _wp = _dash_win_prob.get("left_win_prob")
+                        if _wp is None:
+                            _wp_proj = (proj_by_week.get(matchup_week) or {}).get("projections") or {}
+                            _wp_status = (statuses.get(matchup_week) or {}).get("statuses", {})
+                            from dashboard_services.matchups import (
+                                make_frac_lookup, make_margin_lookup,
+                                simulate_matchup_line,
+                            )
+                            _wp_frac = make_frac_lookup(team_game_lookup)
+                            _wp_margin = make_margin_lookup(team_game_lookup)
+                            _line = simulate_matchup_line(
                                 _l0, _r0, _wp_status, _wp_proj,
+                                season=season, week=matchup_week,
+                                league_id=str(league_id),
                                 frac_lookup=_wp_frac, margin_lookup=_wp_margin,
                             )
+                            if _line is not None:
+                                _wp = float(_line["win_prob"])
+                            else:
+                                _wp = compute_win_prob(
+                                    _l0, _r0, _wp_status, _wp_proj,
+                                    frac_lookup=_wp_frac, margin_lookup=_wp_margin,
+                                )
                         if _wp is not None:
                             if str(_r0.get("roster_id", "")) == _dash_vid:
                                 _wp = 1.0 - _wp
