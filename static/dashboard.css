@@ -4865,6 +4865,71 @@ button:hover {
     outline-offset: 2px;
 }
 
+/* Standings Detailed on phones: the frozen Seed + Team pane used to eat
+   ~230px of a ~390px screen (56px seed column + a 45%-wide team column at
+   15px type), leaving room for only ~1.5 metric columns. Compact the pane
+   to ~156px and tighten the metric columns so 3-4 metrics are visible at
+   a time while scrolling. Desktop and the non-Detailed scoreboard layout
+   are untouched: every rule is gated on .show-detail inside 640px. */
+@media (max-width: 640px) {
+    .st-tblscroll .standings-table[data-page="standings"].show-detail th,
+    .st-tblscroll .standings-table[data-page="standings"].show-detail td {
+        padding: 7px 4px;
+        font-size: 13px;
+        font-variant-numeric: tabular-nums;
+    }
+    .st-tblscroll .standings-table[data-page="standings"].show-detail thead th {
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+    }
+    /* Frozen seed column: just the rank chip, movement arrow tucked under. */
+    .st-tblscroll .standings-table[data-page="standings"].show-detail thead tr:not(.st-div-row):not(.pp-scnrow):not(.pp-cutrow) th:nth-child(1),
+    .st-tblscroll .standings-table[data-page="standings"].show-detail tbody tr:not(.st-div-row):not(.pp-scnrow):not(.pp-cutrow) td:nth-child(1) {
+        width: 40px;
+        min-width: 40px;
+        max-width: 40px;
+    }
+    .st-tblscroll .standings-table[data-page="standings"].show-detail td.rank-cell .rank-mark {
+        min-width: 24px !important;
+    }
+    .st-tblscroll .standings-table[data-page="standings"].show-detail td.rank-cell .rank-move {
+        font-size: 9px;
+    }
+    /* Frozen team column: narrower, smaller type, names wrap to two lines. */
+    .st-tblscroll .standings-table[data-page="standings"].show-detail thead tr:not(.st-div-row):not(.pp-scnrow):not(.pp-cutrow) th:nth-child(2),
+    .st-tblscroll .standings-table[data-page="standings"].show-detail tbody tr:not(.st-div-row):not(.pp-scnrow):not(.pp-cutrow) td:nth-child(2) {
+        left: 40px;
+        width: 116px;
+        min-width: 116px;
+        max-width: 116px;
+    }
+    .st-tblscroll .standings-table[data-page="standings"].show-detail td.team {
+        font-size: 13px;
+        line-height: 1.2;
+    }
+    .st-tblscroll .standings-table[data-page="standings"].show-detail td.team .team-clickable,
+    .st-tblscroll .standings-table[data-page="standings"].show-detail td.team .pp-team-name {
+        white-space: normal;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        font-size: 13px;
+        font-weight: 700;
+        line-height: 1.2;
+    }
+    .st-tblscroll .standings-table[data-page="standings"].show-detail td.team .st-div-sub {
+        font-size: 10px;
+    }
+    /* Metric columns: ~58px each, so the ~205px left of the screen after
+       the frozen pane shows 3-4 at a time. */
+    .st-tblscroll .standings-table[data-page="standings"].show-detail thead tr:not(.st-div-row):not(.pp-scnrow):not(.pp-cutrow) th:nth-child(n+3),
+    .st-tblscroll .standings-table[data-page="standings"].show-detail tbody tr:not(.st-div-row):not(.pp-scnrow):not(.pp-cutrow) td:nth-child(n+3) {
+        min-width: 58px;
+    }
+}
+
 /* Value Rankings -- a more editorial take on the shared standings table
    (scoped to .dynasty-table so every other standings table is unchanged):
    medal ranks for the top 3, a value bar scaled to the leader, an emphasised

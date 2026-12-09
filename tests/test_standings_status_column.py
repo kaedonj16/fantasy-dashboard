@@ -99,7 +99,7 @@ def test_status_column_header_and_cells(_third_party_stubs):
     thead = html.split("<thead>")[1].split("</thead>")[0]
     headers = [h.split(">")[-1] for h in thead.split("</th>")[:-1]]
     assert headers[2] == "Status"
-    assert len(headers) == 19
+    assert len(headers) == 20
     # In team: green dot + "In".
     assert "pp-status-cell pp-status-in" in html
     assert "<i class='pp-sdot'></i>In</td>" in html
@@ -166,8 +166,8 @@ def test_division_leader_subline_and_colspan(_third_party_stubs):
         playoff_spots=2, total_regular_weeks=14)
     assert "<div class='st-div-sub'>Division leader</div>" in html
     assert "<span class='st-div-lead'" not in html
-    assert "colspan='19'" in html
-    assert "colspan='18'" not in html
+    assert "colspan='20'" in html
+    assert "colspan='19'" not in html
 
 
 def _css():
