@@ -2109,6 +2109,10 @@ function wvMuClass(rank, total) {{
 function wvInjBadge(inj) {{
   if (!inj) return '';
   const u = inj.toUpperCase();
+  // Healthy is not an injury flag: the API carries Sleeper's "Active"
+  // status on every healthy player, and the fall-through below wore it
+  // as an amber pill next to every name (2026-12-09).
+  if (['ACTIVE', 'ACT', 'HEALTHY'].includes(u)) return '';
   if (['IR','OUT','PUP','SUSP'].includes(u)) return `<span class="wv-inj-out">${{u}}</span>`;
   if (['DOUBTFUL','D'].includes(u))          return `<span class="wv-inj-d">D</span>`;
   if (['QUESTIONABLE','Q','GTD'].includes(u)) return `<span class="wv-inj-q">Q</span>`;
@@ -2318,25 +2322,28 @@ function wvLoadCandidates() {{
   const bm = document.getElementById('wvBestMovesTitle');
   if (bm) bm.textContent = window._viewerRid ? 'Best moves for your team' : 'Top available players';
   window.brLoadingState('wvWaiverList', {{ rows: 4, compact: true, message: 'Loading ' + requestedHorizon.replace('_', ' ') + ' recommendations' }});
-  // Bound the wait like wvLoadStartSit / wvLoadBigGames on this page: the
-  // controller existed but nothing ever timed it out, so a hung backend
-  // left the loading skeleton up forever. Abort at 20s; the catch below
-  // treats a timeout abort (unlike a superseding load's abort) as the
-  // error state with a retry.
+  // Bound the wait: the controller existed but nothing ever timed it
+  // out, so a hung backend left the loading skeleton up forever. This
+  // endpoint gets 45s, not the 20s the sibling sections use: a cold
+  // pipeline build measured 12-28s on production (2026-12-09), so the
+  // old 20s bound aborted legitimate first loads into the error state
+  // while the server was still working. The catch below treats a
+  // timeout abort (unlike a superseding load's abort) as the error
+  // state with a retry.
   let candTimedOut = false;
   const candTimer = setTimeout(() => {{
     candTimedOut = true;
     if (wvCandidateController) {{ try {{ wvCandidateController.abort(); }} catch (_) {{}} }}
-  }}, 20000);
+  }}, 45000);
   // DOM failsafe, matching the sibling sections: if the skeleton is somehow
-  // still up at 25s (the abort did not reject the fetch, r.json() hung),
+  // still up at 50s (the abort did not reject the fetch, r.json() hung),
   // force the error state. A late success for this same load still renders
   // over it, and a superseding load's seq check keeps this quiet.
   const candFailsafe = setTimeout(() => {{
     if (requestSeq !== wvCandidateRequestSeq) return;
     const list = document.getElementById('wvWaiverList');
     if (list && list.querySelector('.skeleton')) window.brErrorState('wvWaiverList', 'Unable to load waiver data.', wvLoadCandidates);
-  }}, 25000);
+  }}, 50000);
   fetch(`/api/waiver-candidates?platform=${{WV_PLATFORM}}&league_id=${{WV_LEAGUE_ID}}&season=${{WV_SEASON}}${{_wvRid}}${{_h}}${{_pos}}`,
         wvCandidateController ? {{ signal: wvCandidateController.signal }} : {{}})
     .then(r => r.json().then(d => ({{ ok: r.ok, d }})))

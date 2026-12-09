@@ -56940,6 +56940,20 @@ a, button, [role="button"], [role="tab"], summary, label,
 .wv-cx-proj-sub { display: block; font-size: 11px; font-weight: 700; color: var(--text-muted); margin-top: 2px; }
 .wv-cx-chev { color: var(--text-subtle); font-size: 22px; flex-shrink: 0; transition: transform 0.2s; line-height: 1; }
 .wv-cx-row-wrap.wv-cx-expanded .wv-cx-chev { transform: rotate(90deg); }
+/* Phone cleanup for the shared compact rows (2026-12-09): at phone
+   widths the badge + proj column squeezed the main column until the
+   meta and why lines wrapped into tall narrow strips. Tighten the
+   row's fixed costs (padding, badge, proj size) and give the text
+   lines a slightly smaller, airier measure instead. */
+@media (max-width: 640px) {
+  .wv-cx-row { padding: 12px; gap: 8px; }
+  .wv-cx-badge { font-size: 10.5px; padding: 4px 7px; letter-spacing: 0.4px; }
+  .wv-cx-name { font-size: 14.5px; flex-wrap: nowrap; }
+  .wv-cx-sub { font-size: 12.5px; margin-top: 2px; }
+  .wv-cx-why { font-size: 12.5px; line-height: 1.45; margin-top: 4px; }
+  .wv-cx-proj-num { font-size: 20px; }
+  .wv-cx-main > .wv-cx-chip { margin: 6px 4px 0 0; }
+}
 .wv-cx-detail { max-height: 0; overflow: hidden; transition: max-height 0.25s ease; }
 .wv-cx-evidence {
   display: flex; flex-direction: column; gap: 10px;

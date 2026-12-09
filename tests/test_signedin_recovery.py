@@ -120,17 +120,17 @@ def test_chart_draw_is_verified_and_never_swallowed():
 
 # ── Item 3: candidates DOM failsafe (on top of #2704's abort timer) ─────
 
-def test_candidates_has_25s_dom_failsafe():
+def test_candidates_has_50s_dom_failsafe():
     block = _block(WAIVERS, "function wvLoadCandidates()", "// ── Start/Sit guests")
     assert "const candFailsafe = setTimeout(() => {" in block
-    assert "25000" in block
+    assert "50000" in block
     assert "if (requestSeq !== wvCandidateRequestSeq) return;" in block
     assert "list.querySelector('.skeleton')" in block
     assert "window.brErrorState('wvWaiverList', 'Unable to load waiver data.', wvLoadCandidates);" in block
     # Settling clears the failsafe on both paths (success and catch).
     assert block.count("clearTimeout(candFailsafe);") == 2
     # #2704's abort timer is still the first line of defense.
-    assert "candTimedOut" in block and "20000" in block
+    assert "candTimedOut" in block and "45000" in block
 
 
 # ── SW ───────────────────────────────────────────────────────────────────
