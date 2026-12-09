@@ -448,6 +448,12 @@ def test_standings_page_has_mobile_section_switch():
     assert 'class="opt-seg st-sec-seg"' in STANDINGS_PAGE
     assert "switchStandingsSection(this, 'standings')" in STANDINGS_PAGE
     assert "switchStandingsSection(this, 'power')" in STANDINGS_PAGE
+    # The outer section switch is the general "League Outlook" label (it
+    # houses Power Rankings + Playoff Picture + Playoff Odds + Playoff
+    # Path); the inner rail tab itself stays "Power Rankings".
+    assert "switchStandingsSection(this, 'power')\">League Outlook</button>" in STANDINGS_PAGE
+    assert "switchStandingsSection(this, 'power')\">Power Rankings</button>" not in STANDINGS_PAGE
+    assert '<button class="tab-btn active" data-tab="power">Power Rankings</button>' in APP_PY
     # The two columns carry the section classes the CSS switches on.
     assert 'class="standings-col st-sec-col-st"' in STANDINGS_PAGE
     assert 'class="standings-col st-sec-col-pw"' in STANDINGS_PAGE
