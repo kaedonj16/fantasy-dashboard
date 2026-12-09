@@ -107,6 +107,22 @@ def test_clinch_rows_have_no_background_tints():
     assert "inset 4px 0 0 var(--warning)" in CSS
 
 
+def test_clinch_rows_pinned_against_global_zebra():
+    # Regression: the global zebra rule (tbody tr:nth-child(even)
+    # paints var(--row)) sits later in dashboard.css and greyed every
+    # even clinch row, the cut line row shifting the count. Clinch
+    # rows are not a status encoding, so the component pins them to
+    # the card surface with a selector that outranks the global rule
+    # on specificity: .clinch-table plus :nth-child(even).
+    assert ".clinch-table tbody tr:nth-child(even)" in CSS
+    block = _section(CSS, ".clinch-table tbody tr,",
+                     ".clinch-line {")
+    assert "background: var(--card)" in block
+    # The fix is scoped: the global zebra rule itself is untouched,
+    # so every other table keeps its striping.
+    assert "tbody tr:nth-child(even) {\n    background: var(--row);\n}" in CSS
+
+
 def test_clinch_v2_component_styles():
     # Needs line, per path lines with an "or" hairline divider, and
     # result words as the most prominent token in a segment.
