@@ -2493,6 +2493,35 @@ input[type="search"] {
         display: none;
     }
 
+    /* iOS Safari / WKWebView (e.g. the X in-app browser) drops the
+       player name out of this cell on scroll repaint: the name cell is
+       both display:flex and position:sticky (left:0) via the site-wide
+       sticky-column block below, and WebKit loses the flexible name
+       link when the pinned cell repaints, leaving the badge / team /
+       role spilling past the cell's right border. On phones the wrap
+       is not a horizontal scroller, so there is nothing to pin
+       against: lay the cell out as a plain table cell and un-pin it.
+       The thead/tbody in the selectors out-specify the sticky block,
+       which sits later in this file. The Player header keeps its
+       vertical (top) stickiness, just not the left pin. */
+    .rnk-table tbody td.rnk-name-cell {
+        position: static;
+        display: table-cell;
+        border-right: none;
+    }
+
+    /* The flex gap goes away with the table-cell layout; restore the
+       same 6px separation as margins between the cell's pieces. */
+    .rnk-table tbody td.rnk-name-cell .rnk-pos-badge,
+    .rnk-table tbody td.rnk-name-cell .rnk-player-link,
+    .rnk-table tbody td.rnk-name-cell .rnk-team {
+        margin-right: 6px;
+    }
+
+    .rnk-table thead th.rnk-player {
+        left: auto;
+    }
+
     .rnk-table-wrap {
         max-height: none;
         overflow: visible;
