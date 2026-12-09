@@ -5736,8 +5736,8 @@ td.pp-status-out .pp-sdot {
    a gold trophy at the front and a navy pill button. The scenario
    component itself renders in the Playoff Path table system (.path-
    table + .pp- context/legend); the rules below add only the inset
-   status bar and row tints the Playoff Picture rows carry, plus the
-   condition line grammar. */
+   status bar (no row background tints in this component), plus the
+   Needs / path line grammar. */
 .clinch-banner {
     display: flex;
     align-items: center;
@@ -5802,19 +5802,47 @@ td.pp-status-out .pp-sdot {
 .clinch-table tr.clinch-s-in td:first-child { box-shadow: inset 4px 0 0 var(--win); }
 .clinch-table tr.clinch-s-bub td:first-child { box-shadow: inset 4px 0 0 var(--warning); }
 .clinch-table tr.clinch-s-out td:first-child { box-shadow: inset 4px 0 0 color-mix(in srgb, var(--text-subtle) 70%, transparent); }
-.clinch-table tr.clinch-s-bye td { background: color-mix(in srgb, var(--pp-bye) 6%, transparent); }
-.clinch-table tr.clinch-s-bub td { background: color-mix(in srgb, var(--warning) 6%, transparent); }
 .clinch-line { margin-top: 3px; line-height: 1.5; }
+/* Clinch component v2: plain rows (no bye/bubble background washes;
+   the inset status bar above carries the status color), a one line
+   Needs summary, then each path on its own line separated by a slim
+   "or" hairline. Result words are the most prominent token in a
+   segment: weight 800 in the win/loss colors (700 in Needs lines). */
+.clinch-needs { margin-top: 2px; line-height: 1.45; color: var(--text); }
+.clinch-group { margin-top: 7px; }
 .clinch-line-label {
     font-weight: 800;
     font-size: 11px;
     letter-spacing: .04em;
     text-transform: uppercase;
     color: var(--text-subtle);
-    margin-right: 6px;
+    margin-bottom: 1px;
 }
 .clinch-line-elim { color: var(--loss); }
-.clinch-or { color: var(--text-subtle); font-weight: 700; padding: 0 2px; }
+.clinch-path { line-height: 1.45; padding: 1px 0; }
+.clinch-seg { font-weight: 600; color: var(--text); white-space: nowrap; }
+.clinch-seg-points { font-weight: 500; color: var(--text-subtle); white-space: normal; }
+.clinch-res { font-weight: 800; }
+.clinch-res-win { color: var(--win); }
+.clinch-res-loss { color: var(--loss); }
+.clinch-needs .clinch-res { font-weight: 700; }
+.clinch-plus { color: var(--text-subtle); font-weight: 700; padding: 0 5px; }
+.clinch-ordiv {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 2px 0;
+    color: var(--text-subtle);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: .05em;
+    text-transform: uppercase;
+}
+.clinch-ordiv::before, .clinch-ordiv::after {
+    content: "";
+    flex: 1 1 auto;
+    border-top: 1px solid var(--border);
+}
 
 @media (max-width: 640px) {
     .standings-table {

@@ -9,10 +9,12 @@ it, so the conditions are guarantees, not odds.
 
 PF honesty: future PF cannot be known, so the enumeration holds each
 team's PF at today's value and future tiebreaks resolve in today's PF
-order, exactly like the site's projected Playoff Picture. The PF tests
-below pin that behavior: flipping today's PF order flips which paths
-exist, so a PF dependent path is never presented as cleaner than the
-held order makes it.
+order, exactly like the site's projected Playoff Picture. On top of
+that, the 70 point rule pins when a path may lean on that held order
+silently: a PF gap beyond 70 is locked, but a path whose guarantee
+turns on a tiebreak inside the gap carries an explicit points
+condition (a margin on a head to head loss, or a stay-ahead segment),
+so a PF dependent path is never presented as cleaner than it is.
 
 The module skips where utils.standings cannot import (the lint shard
 installs a minimal dependency set); the integration environment runs
@@ -48,6 +50,10 @@ def _norm(path):
     for c in path:
         if c["kind"] == "self":
             out.append(("self", c["result"]))
+            if c.get("margin_below") is not None:
+                out.append(("margin", c["margin_rid"], c["margin_below"]))
+        elif c["kind"] == "points":
+            out.append(("points", c["roster_id"], c["lead"]))
         else:
             out.append(("loss", c["roster_id"]))
     return tuple(out)
@@ -115,12 +121,14 @@ def test_first_seed_minimal_alternative_paths():
     res = _clinch_a()
     first = _paths(res["teams"][1], "first")
     # Two distinct one-result paths, and nothing longer: a path that
-    # merely adds results to a working one is not minimal.
+    # merely adds results to a working one is not minimal. Both paths
+    # lean on the PF tiebreak against team 2 (level on wins and
+    # division record, team 1 ahead by 50, inside the reachable gap),
+    # so each also carries the stay-ahead points condition.
     assert _normset(first) == {
-        (("self", "win"),),
-        (("loss", 2),),
+        (("self", "win"), ("points", 2, 50.0)),
+        (("loss", 2), ("points", 2, 50.0)),
     }
-    assert all(len(p) == 1 for p in first)
 
 
 def test_first_seed_path_can_require_two_results():
@@ -247,6 +255,91 @@ def test_head_to_head_loser_is_out_without_double_count():
     assert res["teams"][1]["status"] == "clinched"
     assert res["teams"][4]["status"] == "eliminated"
     assert res["eliminated"] == [4]
+
+
+# ---------------------------------------------------------------------------
+# The 70 point rule: a clinch path that leans on a PF tiebreak against
+# a team within POINTS_GAP_LIMIT carries an explicit points condition.
+# A gap beyond the limit is locked, so the path stays pure results.
+# ---------------------------------------------------------------------------
+
+from data_building.playoff_scenarios import POINTS_GAP_LIMIT
+
+
+def test_points_gap_limit_is_70():
+    assert POINTS_GAP_LIMIT == 70.0
+
+
+def _league_d(pf_rival):
+    # Team 2 (8 wins, PF 1500) plays team 3 head to head. Team 4
+    # (8 wins) takes the last berth on wins if it wins, so team 2's
+    # loss only survives when team 4 also loses, and then the berth
+    # turns on the PF tiebreak against team 3.
+    teams = [
+        _team(1, 11, 2000), _team(2, 8, 1500), _team(3, 7, pf_rival),
+        _team(4, 8, 1420), _team(5, 3, 900), _team(6, 3, 800),
+    ]
+    return teams, {14: [(2, 3), (4, 5), (1, 6)]}
+
+
+def test_narrow_loss_clinch_path_exists_head_to_head():
+    # Team 2 leads team 3 by 50 PF, inside the reachable gap: the
+    # berth can be clinched by losing narrowly to team 3 (plus a
+    # team 4 loss). The old held-PF engine could only state this as a
+    # stay-ahead condition on some other path; the margin path is a
+    # genuinely new, sufficient path whose only extra condition is
+    # the margin itself.
+    teams, matchups = _league_d(1450)
+    res = compute_clinch_paths(teams, matchups, 2, n_byes=0, divisions=False)
+    entry = res["teams"][2]
+    assert entry["status"] == "alive"
+    berth = _paths(entry, "berth")
+    assert _normset(berth) == {
+        (("self", "win"),),
+        (("self", "loss"), ("margin", 3, 50.0), ("loss", 4)),
+    }
+
+
+def test_gap_over_limit_stays_pure_results():
+    # Same league with the PF gap at 100: the tiebreak is locked, so
+    # no margin and no points condition anywhere on team 2's paths.
+    teams, matchups = _league_d(1400)
+    res = compute_clinch_paths(teams, matchups, 2, n_byes=0, divisions=False)
+    berth = _paths(res["teams"][2], "berth")
+    assert _normset(berth) == {
+        (("self", "win"),),
+        (("loss", 4),),
+    }
+    for path in berth:
+        assert all(c["kind"] != "points" for c in path)
+        assert all(c.get("margin_below") is None for c in path)
+
+
+def _league_e(pf_rival):
+    # Team 2 (8 wins, PF 1500) and team 3 (8 wins) chase one berth
+    # behind locked team 1, but do not play each other: team 2's win
+    # only holds if it stays ahead of team 3 on points.
+    teams = [
+        _team(1, 10, 2000), _team(2, 8, 1500), _team(3, 8, pf_rival),
+        _team(4, 7, 1550), _team(5, 3, 900), _team(6, 3, 800),
+    ]
+    return teams, {14: [(2, 4), (3, 5), (1, 6)]}
+
+
+def test_stay_ahead_points_segment_when_not_head_to_head():
+    teams, matchups = _league_e(1460)
+    res = compute_clinch_paths(teams, matchups, 2, n_byes=0, divisions=False)
+    berth = _paths(res["teams"][2], "berth")
+    assert _normset(berth) == {
+        (("self", "win"), ("points", 3, 40.0)),
+    }
+
+
+def test_stay_ahead_segment_dropped_beyond_the_limit():
+    teams, matchups = _league_e(1400)
+    res = compute_clinch_paths(teams, matchups, 2, n_byes=0, divisions=False)
+    berth = _paths(res["teams"][2], "berth")
+    assert _normset(berth) == {(("self", "win"),)}
 
 
 # ---------------------------------------------------------------------------

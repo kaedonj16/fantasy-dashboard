@@ -41186,7 +41186,23 @@ def api_playoff_scenarios():
                 out_conds = []
                 for c in conds or []:
                     if c.get("kind") == "self":
-                        out_conds.append({"kind": "self", "result": c.get("result")})
+                        oc = {"kind": "self", "result": c.get("result")}
+                        if c.get("margin_below") is not None:
+                            # Narrow loss condition: losing to this
+                            # opponent by less than the PF gap keeps
+                            # the team ahead on points.
+                            oc["margin_below"] = c.get("margin_below")
+                            _mrid = int(c.get("margin_rid"))
+                            oc["margin_rid"] = _mrid
+                            oc["margin_name"] = name_by_rid.get(_mrid)
+                        out_conds.append(oc)
+                    elif c.get("kind") == "points":
+                        _rid = int(c.get("roster_id"))
+                        out_conds.append({
+                            "kind": "points", "roster_id": _rid,
+                            "name": name_by_rid.get(_rid),
+                            "lead": c.get("lead"),
+                        })
                     else:
                         _rid = int(c.get("roster_id"))
                         out_conds.append({
@@ -41209,6 +41225,7 @@ def api_playoff_scenarios():
                     "seed": entry.get("seed"),
                     "status": entry.get("status"),
                     "note": entry.get("note"),
+                    "first_live": bool(entry.get("first_live")),
                     "targets": [
                         {"kind": tg.get("kind"),
                          "paths": [_clinch_conds(p) for p in tg.get("paths") or []]}

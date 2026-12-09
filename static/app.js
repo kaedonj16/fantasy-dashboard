@@ -8859,16 +8859,106 @@ function _pathRecVal(rec) {
 // sub tab, styled with the Playoff Picture row system the Path tabs use.
 // ---------------------------------------------------------------------------
 
-function _clinchCondText(cond) {
-  if (!cond) return '';
-  if (cond.kind === 'self') return cond.result === 'win' ? 'Win' : 'Loss';
-  return `${cond.name || 'Team'} loss`;
+function _clinchFmtPts(n) {
+  return Number(n).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 }
 
-function _clinchPathsText(paths) {
-  return (paths || [])
-    .map(p => (p || []).map(_clinchCondText).filter(Boolean).join(' + '))
-    .filter(Boolean);
+// One condition as a path segment: the result word is the most
+// prominent token (weight 800, win green / loss red), team names stay
+// semibold navy, and a points condition reads as its own muted
+// segment. In a margin condition only "Lose" gets the result
+// treatment; "by less than N" stays in the normal segment styling.
+function _clinchSegHtml(cond) {
+  if (!cond) return '';
+  if (cond.kind === 'self') {
+    if (cond.result === 'win') return '<span class="clinch-seg"><span class="clinch-res clinch-res-win">Win</span></span>';
+    if (cond.margin_below != null) return `<span class="clinch-seg"><span class="clinch-res clinch-res-loss">Lose</span> by less than ${_clinchFmtPts(cond.margin_below)}</span>`;
+    return '<span class="clinch-seg"><span class="clinch-res clinch-res-loss">Loss</span></span>';
+  }
+  if (cond.kind === 'points') {
+    return `<span class="clinch-seg clinch-seg-points">stays ahead of ${escapeHtml(cond.name || 'Team')} on points (up ${_clinchFmtPts(cond.lead)})</span>`;
+  }
+  return `<span class="clinch-seg">${escapeHtml(cond.name || 'Team')} <span class="clinch-res clinch-res-loss">loss</span></span>`;
+}
+
+function _clinchPathHtml(path) {
+  return (path || []).map(_clinchSegHtml).filter(Boolean)
+    .join('<span class="clinch-plus">+</span>');
+}
+
+// One condition as a plain language fragment for the Needs line
+// (result words keep their colors at the lighter needs weight).
+function _clinchCondSentence(cond) {
+  if (!cond) return '';
+  if (cond.kind === 'self') {
+    if (cond.result === 'win') return 'a <span class="clinch-res clinch-res-win">win</span>';
+    if (cond.margin_below != null) return `a <span class="clinch-res clinch-res-loss">loss</span> by less than ${_clinchFmtPts(cond.margin_below)}`;
+    return 'a <span class="clinch-res clinch-res-loss">loss</span>';
+  }
+  if (cond.kind === 'points') return `staying ahead of ${escapeHtml(cond.name || 'Team')} on points`;
+  return `a ${escapeHtml(cond.name || 'Team')} <span class="clinch-res clinch-res-loss">loss</span>`;
+}
+
+function _clinchCondKey(cond) {
+  if (!cond) return '';
+  if (cond.kind === 'self') return `self:${cond.result}${cond.margin_below != null ? ':m' : ''}`;
+  if (cond.kind === 'points') return `points:${cond.roster_id}`;
+  return `loss:${cond.roster_id}`;
+}
+
+// The one line Needs summary: the team's simplest live path in plain
+// language, generated from the computed paths. Sibling paths that
+// differ only in which other team loses compress into an "or" (a win,
+// plus a Team A or Team B loss). When nothing honest can be
+// summarised, the simplest path is restated instead.
+function _clinchNeedsHtml(row) {
+  const groups = (row.targets || []).filter(tg => (tg.paths || []).length);
+  const parts = [];
+  let suffix = '';
+  const primary = groups[0];
+  if (primary) {
+    const paths = primary.paths;
+    const base = paths[0] || [];
+    let merged = null;
+    const sameLen = paths.filter(p => p.length === base.length);
+    if (sameLen.length > 1) {
+      const baseKeys = base.map(_clinchCondKey);
+      let diffIdx = -1;
+      let ok = true;
+      const variants = [base];
+      for (const p of sameLen.slice(1)) {
+        const keys = p.map(_clinchCondKey);
+        const diffs = keys.map((k, ix) => (k !== baseKeys[ix] ? ix : -1)).filter(ix => ix >= 0);
+        if (diffs.length !== 1) { ok = false; break; }
+        if (diffIdx === -1) diffIdx = diffs[0];
+        if (diffs[0] !== diffIdx) { ok = false; break; }
+        if (base[diffIdx].kind !== 'loss' || p[diffIdx].kind !== 'loss') { ok = false; break; }
+        variants.push(p);
+      }
+      if (ok && diffIdx >= 0 && variants.length > 1) {
+        const names = variants.map(p => escapeHtml(p[diffIdx].name || 'Team'));
+        const joined = names.length > 2
+          ? `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`
+          : names.join(' or ');
+        merged = base.map((c, ix) => (ix === diffIdx
+          ? `a ${joined} <span class="clinch-res clinch-res-loss">loss</span>`
+          : _clinchCondSentence(c)));
+      }
+    }
+    const sentenceParts = merged || base.map(_clinchCondSentence);
+    if (sentenceParts.length) parts.push(sentenceParts.join(', plus '));
+    if (primary.kind === 'first') suffix = ' for the 1 seed';
+    else if (primary.kind === 'bye') suffix = ' for the bye';
+  }
+  let needs = parts.length ? `Needs: ${parts[0]}${suffix}.` : '';
+  const hasFirstGroup = groups.some(tg => tg.kind === 'first');
+  if (row.first_live && !hasFirstGroup && row.note !== 'locked') {
+    needs = needs ? `${needs} The 1 seed runs through the tiebreaks.` : 'The 1 seed runs through the tiebreaks.';
+  }
+  const loseAndOut = (row.eliminated_if || []).some(p =>
+    (p || []).length === 1 && p[0].kind === 'self' && p[0].result === 'loss' && p[0].margin_below == null);
+  if (loseAndOut) needs = needs ? `${needs} A loss eliminates them.` : 'A loss eliminates them.';
+  return needs ? `<div class="path-team-sub clinch-needs">${needs}</div>` : '';
 }
 
 function _renderClinchScenarios(clinch, viewerRid, opts) {
@@ -8895,15 +8985,21 @@ function _renderClinchScenarios(clinch, viewerRid, opts) {
     const info = infoFor(row);
     const you = viewerRid && String(row.roster_id) === String(viewerRid);
     const lines = [];
+    const needsHtml = _clinchNeedsHtml(row);
+    if (needsHtml) lines.push(needsHtml);
     (row.targets || []).forEach(tg => {
-      const paths = _clinchPathsText(tg.paths);
+      const paths = (tg.paths || []).filter(p => (p || []).length);
       if (paths.length) {
-        lines.push(`<div class="path-team-sub clinch-line"><span class="clinch-line-label">${labelFor(tg.kind)}</span>${paths.map(escapeHtml).join('<span class="clinch-or"> or </span>')}</div>`);
+        const pathHtml = paths.map(p => `<div class="clinch-path">${_clinchPathHtml(p)}</div>`)
+          .join('<div class="clinch-ordiv"><span>or</span></div>');
+        lines.push(`<div class="clinch-group"><div class="clinch-line-label">${labelFor(tg.kind)}</div>${pathHtml}</div>`);
       }
     });
-    const elimPaths = _clinchPathsText(row.eliminated_if);
+    const elimPaths = (row.eliminated_if || []).filter(p => (p || []).length);
     if (elimPaths.length) {
-      lines.push(`<div class="path-team-sub clinch-line"><span class="clinch-line-label clinch-line-elim">Eliminated if</span>${elimPaths.map(escapeHtml).join('<span class="clinch-or"> or </span>')}</div>`);
+      const pathHtml = elimPaths.map(p => `<div class="clinch-path">${_clinchPathHtml(p)}</div>`)
+        .join('<div class="clinch-ordiv"><span>or</span></div>');
+      lines.push(`<div class="clinch-group"><div class="clinch-line-label clinch-line-elim">Eliminated if</div>${pathHtml}</div>`);
     }
     if (row.note === 'locked') {
       lines.push('<div class="path-team-sub clinch-line">The 1 seed is locked up</div>');
