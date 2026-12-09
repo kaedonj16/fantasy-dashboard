@@ -41963,6 +41963,22 @@ button:disabled {
         flex-wrap: nowrap;
     }
 
+    /* Same iOS fix as seo_lite.css: the sticky-column block appended
+       to this file pins this cell (position:sticky; left:0), and
+       WebKit drops the flexible name link out of a sticky flex cell
+       when it repaints on scroll. On phones the wrap is not a
+       horizontal scroller, so un-pin the cell (flex/ellipsis layout
+       above stays). thead/tbody out-specify the later sticky block.
+       The Player header keeps its vertical (top) stickiness. */
+    .rnk-table tbody td.rnk-name-cell {
+        position: static;
+        border-right: none;
+    }
+
+    .rnk-table thead th.rnk-player {
+        left: auto;
+    }
+
     .rnk-player-link {
         min-width: 0;
         overflow: hidden;

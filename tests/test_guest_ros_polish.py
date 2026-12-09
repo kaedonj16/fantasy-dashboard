@@ -198,6 +198,36 @@ def test_phone_rankings_table_flows_with_page_scroll():
         assert "max-height: 80vh" in base  # desktop panel unchanged
 
 
+def test_phone_rankings_name_cell_is_unpinned():
+    # Regression (2026-12-09): on iOS the player name vanished from the
+    # guest rankings table after first paint. The name cell is both
+    # display:flex and pinned by the site-wide sticky-column block
+    # (position:sticky; left:0), and WebKit drops the flexible name
+    # link when the pinned cell repaints on scroll, leaving the badge /
+    # team / role spilling past the cell's right border. At phone
+    # widths the table is not a horizontal scroller, so the phone
+    # block un-pins the cell in both sheets (the lite sheet, which
+    # guests actually get, also drops the flex layout); the desktop
+    # sticky pin stays in place.
+    for block in (_rnk_css_block(), _lite_rnk_block()):
+        phone = block[block.index("@media (max-width: 640px)"):]
+        assert ".rnk-table tbody td.rnk-name-cell" in phone
+        seg = phone[phone.index(".rnk-table tbody td.rnk-name-cell"):]
+        seg = seg[:seg.index("}")]
+        assert "position: static" in seg
+        assert ".rnk-table thead th.rnk-player" in phone
+        hseg = phone[phone.index(".rnk-table thead th.rnk-player"):]
+        hseg = hseg[:hseg.index("}")]
+        assert "left: auto" in hseg
+    lite_phone = _lite_rnk_block()
+    lite_phone = lite_phone[lite_phone.index("@media (max-width: 640px)"):]
+    seg = lite_phone[lite_phone.index(".rnk-table tbody td.rnk-name-cell"):]
+    seg = seg[:seg.index("}")]
+    assert "display: table-cell" in seg
+    # The desktop sticky pin itself is untouched in the lite sheet.
+    assert "position: sticky" in _lite_css()
+
+
 # ── Lite shell swapper ───────────────────────────────────────────────────
 
 def test_lite_nav_js_is_conservative():
