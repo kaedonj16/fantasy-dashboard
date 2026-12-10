@@ -16,18 +16,21 @@ as the live endpoints define them:
     needs player values / starter PPG inputs the corpus does not carry,
     so the persisted team grade is the endpoint's letter, not that score.
 
-(b) Performance family (GET /api/draft-recap): each pick is graded by
-    how the player actually performed. ``delta_pick`` is the positional
-    draft rank minus the positional finish rank, and the verdict bands
-    are utils/draft_recap.py's own ``verdict_for`` (Steal >= +8,
-    Hit >= +3, As drafted -2..+2, Reach -7..-3, Bust <= -8). The finish
-    rank here is the rank among the players drafted at the position in
-    this draft (the recap's rookie-mode "class finish" basis); the
-    recap's startup/redraft basis ranks against the whole league pool,
-    which the corpus cannot reproduce per league. Only computed when a
-    PPG map for the draft's season is supplied; rookie drafts without
-    performance data carry the note that performance grades land after
-    Week 18, mirroring the recap's pending state.
+(b) Performance family: each pick is graded by how the player actually
+    performed, via utils/draft_recap.py's ``performance_grade`` -- one
+    score (the scarcity-weighted percentile edge of positional finish
+    rank versus positional draft rank, with elite-finish floors) from
+    which BOTH the per-pick letter and the verdict derive, so the pair
+    shown on a board can never contradict. ``delta_pick`` (positional
+    draft rank minus positional finish rank, both ranks taken among the
+    graded pool at the position in this draft -- the recap's rookie-mode
+    "class finish" basis) is kept on each pick for context. When a
+    performance grade exists for a pick it replaces the at-draft letter
+    in ``per_pick``: the board's letter is then the performance letter.
+    Only computed when a PPG map for the draft's season is supplied;
+    rookie drafts without performance data carry the note that
+    performance grades land after Week 18, mirroring the recap's
+    pending state.
 
 Summary shape (JSON, stored on draft_adp_drafts.grade_summary):
 
@@ -51,8 +54,14 @@ Summary shape (JSON, stored on draft_adp_drafts.grade_summary):
       "per_pick": {player_id: {"grade": letter | None,
                                "adp_diff": float | None,
                                "verdict": str | None,
-                               "delta_pick": int | None}},
+                               "delta_pick": int | None,
+                               "score": float | None}},
     }
+
+    ``grade`` is the at-draft letter until a performance grade exists
+    for the pick, at which point it is the performance letter (same
+    score as ``verdict``). ``score`` is the performance model's
+    percentile edge; None until performance grades exist.
 
 Pick fields: player_id, pick_no, round, roster_id, team.
 """
@@ -60,7 +69,7 @@ from __future__ import annotations
 
 from typing import Dict, List, Optional
 
-from utils.draft_recap import rank_values, verdict_for
+from utils.draft_recap import performance_grade, rank_values
 
 CORE_POSITIONS = ("QB", "RB", "WR", "TE")
 
@@ -174,7 +183,7 @@ def build_grade_summary(picks: List[dict], adp_map: Dict[str, float],
         if adp_diff is None:
             letter = "N/A"
             entry = {"grade": None, "adp_diff": None,
-                     "verdict": None, "delta_pick": None}
+                     "verdict": None, "delta_pick": None, "score": None}
         else:
             later_best = suffix_best[i + 1]
             is_bpa = later_best is None or (avg_pick is not None and later_best >= avg_pick)
@@ -185,7 +194,7 @@ def build_grade_summary(picks: List[dict], adp_map: Dict[str, float],
                                 bool(is_superflex), qb_counts.get(rid, 0),
                                 int(num_teams or 12))
             entry = {"grade": letter, "adp_diff": round(float(adp_diff), 1),
-                     "verdict": None, "delta_pick": None}
+                     "verdict": None, "delta_pick": None, "score": None}
             graded.append({**p, "grade": letter, "adp_diff": float(adp_diff)})
         per_pick[pid] = entry
         if pos == "QB":
@@ -236,52 +245,69 @@ def build_grade_summary(picks: List[dict], adp_map: Dict[str, float],
     performance = None
     performance_note = None
     if ppg_by_player:
-        # Positional draft rank + finish rank among the drafted pool at
-        # the position (recap rookie-mode class-finish basis).
-        draft_counter: Dict[str, int] = {}
+        # Graded pool: core-position picks with a PPG line. Draft rank
+        # and finish rank are both taken inside this pool (recap
+        # rookie-mode class-finish basis), so the percentile edge in
+        # performance_grade compares like with like.
         rows: List[dict] = []
         for p in ordered:
             pid = str(p["player_id"])
             pos = str(positions.get(pid) or "").upper()
             if pos not in CORE_POSITIONS:
                 continue
-            draft_counter[pos] = draft_counter.get(pos, 0) + 1
-            rows.append({**p, "pos": pos,
-                         "draft_pos_rank": draft_counter[pos],
-                         "ppg": ppg_by_player.get(pid)})
+            ppg = ppg_by_player.get(pid)
+            if ppg is None:
+                continue
+            rows.append({**p, "pos": pos, "ppg": ppg})
+        draft_counter: Dict[str, int] = {}
+        for r in rows:
+            draft_counter[r["pos"]] = draft_counter.get(r["pos"], 0) + 1
+            r["draft_pos_rank"] = draft_counter[r["pos"]]
+        pool_sizes = dict(draft_counter)
         finish = {
             pos: rank_values({str(r["player_id"]): r["ppg"] for r in rows
-                              if r["pos"] == pos and r["ppg"] is not None})
+                              if r["pos"] == pos})
             for pos in CORE_POSITIONS
         }
+        overall_finish = rank_values(
+            {str(r["player_id"]): r["ppg"] for r in rows})
         perf_rows = []
         for r in rows:
             fin = finish.get(r["pos"], {}).get(str(r["player_id"]))
             if fin is None:
                 continue
-            delta = r["draft_pos_rank"] - fin
-            verdict = verdict_for(delta)[0]
-            perf_rows.append({**r, "delta_pick": delta, "verdict": verdict})
+            g = performance_grade(
+                r["draft_pos_rank"], fin, pool_sizes.get(r["pos"], 0),
+                r["pos"], is_superflex=bool(is_superflex),
+                overall_finish_rank=overall_finish.get(str(r["player_id"])),
+                pick_no=r.get("pick_no"))
+            perf_rows.append({**r, "delta_pick": g["delta"],
+                              "verdict": g["verdict"], "grade": g["letter"],
+                              "score": g["score"]})
             entry = per_pick.get(str(r["player_id"]))
             if entry is not None:
-                entry["verdict"] = verdict
-                entry["delta_pick"] = delta
+                # The performance letter replaces the at-draft letter:
+                # letter and verdict now come from the same score.
+                entry["grade"] = g["letter"]
+                entry["verdict"] = g["verdict"]
+                entry["delta_pick"] = g["delta"]
+                entry["score"] = g["score"]
         if perf_rows:
             steal = max(perf_rows,
-                        key=lambda r: (r["delta_pick"], -(r.get("pick_no") or 0)))
+                        key=lambda r: (r["score"], -(r.get("pick_no") or 0)))
             total = len(ordered)
             first_half = [r for r in perf_rows
                           if (r.get("pick_no") or 0) <= (total / 2)] or perf_rows
             bust = min(first_half,
-                       key=lambda r: (r["delta_pick"], r.get("pick_no") or 0))
+                       key=lambda r: (r["score"], r.get("pick_no") or 0))
             performance = {
                 "family": "performance",
                 "graded_picks": len(perf_rows),
                 "biggest_steal": _pick_out(steal, {
-                    "verdict": steal["verdict"],
+                    "verdict": steal["verdict"], "grade": steal["grade"],
                     "delta_pick": steal["delta_pick"]}),
                 "biggest_bust": _pick_out(bust, {
-                    "verdict": bust["verdict"],
+                    "verdict": bust["verdict"], "grade": bust["grade"],
                     "delta_pick": bust["delta_pick"]}),
             }
     if performance is None and draft_type == "rookie":

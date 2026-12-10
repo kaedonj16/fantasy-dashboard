@@ -201,8 +201,10 @@ def _roster_names(users, rosters) -> dict:
     """roster_id (str) -> team/owner display name.
 
     Same precedence as dashboard_services.players.build_roster_map:
-    the owner's Sleeper team_name, then display name, then username.
-    Rosters whose owner cannot be resolved are omitted (never guessed).
+    the ROSTER's own metadata team_name first (that is where Sleeper
+    team names live), then the owner's user-metadata team_name, then
+    display name, then username. Rosters whose owner cannot be
+    resolved are omitted (never guessed).
     """
     by_user: dict[str, str] = {}
     for u in users or []:
@@ -218,8 +220,12 @@ def _roster_names(users, rosters) -> dict:
     for r in rosters or []:
         rid = r.get("roster_id")
         owner = str(r.get("owner_id") or "")
-        if rid is not None and owner in by_user:
-            out[str(rid)] = by_user[owner]
+        if rid is None:
+            continue
+        rmeta = r.get("metadata") or {}
+        name = rmeta.get("team_name") or by_user.get(owner) or ""
+        if name:
+            out[str(rid)] = str(name)
     return out
 
 

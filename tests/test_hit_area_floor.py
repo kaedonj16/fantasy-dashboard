@@ -87,7 +87,10 @@ def test_players_page_block_floors_segmented_and_sort():
 def test_draft_db_block_floors_tabs_and_buttons():
     text = _read("routes/draft_db_bp.py")
     block = _coarse_block(text, "Hit-area floor (44px rule")
-    for sel in (".ddb-tab", ".ddb-board-btn", ".ddb-back", ".ddb-search"):
+    # .ddb-search left the list when the Draft Database search input was
+    # removed; the pagination buttons took its place in the floor.
+    for sel in (".ddb-tab", ".ddb-board-btn", ".ddb-back",
+                ".ti-pagination-btn", ".ti-page-number"):
         assert sel in block, sel
 
 
