@@ -27056,6 +27056,87 @@ var rcfDraftYear = null;
     if (section) section.style.display = '';
   }
 
+  // Cohort strip: the historical hit-rate distribution for the
+  // player's own grade window at his position, computed server-side
+  // from the archive classes with complete four-year outcomes. A
+  // stacked bar of best-season finishes — strongest sky for the
+  // top tier, stepping down to the faintest outside segment —
+  // with a one-line legend under it; absent when the payload
+  // carries no cohort (small samples are suppressed server-side,
+  // never estimated).
+  function rcfRcRenderCohort(r, d) {
+    var host = document.getElementById('rcfRcCohort');
+    if (!host) return;
+    var metaEl = host.querySelector('.rc-cohort-meta');
+    var barEl = host.querySelector('.rc-cohort-bar');
+    var legEl = host.querySelector('.rc-cohort-legend');
+    var c = d && d.cohort;
+    if (!c || !c.tiers || !c.tiers.length) {
+      host.style.display = 'none';
+      if (metaEl) metaEl.textContent = '';
+      if (barEl) barEl.innerHTML = '';
+      if (legEl) legEl.innerHTML = '';
+      host.removeAttribute('title');
+      return;
+    }
+    if (metaEl) metaEl.textContent = c.meta || '';
+    var bar = '', leg = '';
+    c.tiers.forEach(function(t, i) {
+      var pctTxt = Math.round(t.share) + '%';
+      bar += '<i class="rc-cohort-seg t' + (i + 1) +
+        '" style="width:' + t.share + '%" title="' +
+        rcfEsc(t.label + ': ' + pctTxt + ' of the cohort (' +
+          t.count + ' of ' + c.n + ')') + '"></i>';
+      leg += '<span class="rc-cohort-leg"><i class="rc-cohort-chip t' +
+        (i + 1) + '"></i>' + rcfEsc(t.label) +
+        (t.share >= 7 ? ' <b>' + pctTxt + '</b>' : '') + '</span>';
+    });
+    if (barEl) barEl.innerHTML = bar;
+    if (legEl) legEl.innerHTML = leg;
+    if (c.basis) host.title = c.basis;
+    else host.removeAttribute('title');
+    host.style.display = '';
+  }
+
+  // Grade meta: the within-class z-score and the grade
+  // trajectory as two label-over-value stat cells at the top of
+  // Grade Breakdown, split by a hairline in the section's own
+  // row language. Each cell renders only when the payload
+  // carries it; the movement cell bolds the two scores and
+  // leaves the date muted, with no directional tint.
+  var RCF_RC_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+                      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  function rcfRcRenderGradeMeta(r, d) {
+    var host = document.getElementById('rcfRcGradeMeta');
+    if (!host) return;
+    var cells = [];
+    var z = d && d.class_z != null && d.class_z !== '' ? +d.class_z : NaN;
+    if (!isNaN(z)) {
+      cells.push('<div class="rc-gm-stat"><div class="rc-gm-label">' +
+        'Class Z-Score</div><div class="rc-gm-line"><b>' +
+        z.toFixed(2) + '</b></div></div>');
+    }
+    var t = d && d.trajectory;
+    if (t && t.from_date && t.from_score != null && t.to_score != null) {
+      var dt = new Date(String(t.from_date) + 'T12:00:00');
+      if (!isNaN(dt.getTime())) {
+        cells.push('<div class="rc-gm-stat"><div class="rc-gm-label">' +
+          'Grade Trend</div><div class="rc-gm-line"><b>' +
+          (+t.from_score).toFixed(1) + '</b> on ' +
+          RCF_RC_MONTHS[dt.getMonth()] + ' ' + dt.getDate() +
+          ' <span class="rc-gm-arrow">\u2192</span> <b>' +
+          (+t.to_score).toFixed(1) + '</b> now</div></div>');
+      }
+    }
+    if (!cells.length) {
+      host.style.display = 'none';
+      host.innerHTML = '';
+      return;
+    }
+    host.innerHTML = cells.join('');
+    host.style.display = '';
+  }
+
   function rcfRcRenderChart(r, d) {
     var host = document.getElementById('rcfRcChart');
     if (!host) return;
@@ -27687,6 +27768,8 @@ var rcfDraftYear = null;
     rcfRcFillContext(r, d);
     rcfRcFillHeroNote(r, d);
     rcfRcRenderArch(r, d);
+    rcfRcRenderCohort(r, d);
+    rcfRcRenderGradeMeta(r, d);
     rcfRcRenderGrade(r, d);
     rcfRcRenderNotes(r, d);
     rcfRcRenderChart(r, d);
@@ -27903,6 +27986,11 @@ var rcfDraftYear = null;
         '</div>' +
         '<section class="rc-arch" id="rcfRcArch" style="display:none"></section>' +
       '</div>' +
+        '<div class="rc-cohort" id="rcfRcCohort" style="display:none">' +
+          '<div class="rc-cohort-head"><span class="rc-cohort-label">Historical Hit Rate</span>' +
+          '<span class="rc-cohort-meta"></span></div>' +
+          '<div class="rc-cohort-bar"></div>' +
+          '<div class="rc-cohort-legend"></div></div>' +
       '</div>' +
       '<div class="rc-profile-row" id="rcfRcProfileLink" style="display:none"></div>' +
       '<div class="rc-body">' +
@@ -27919,6 +28007,7 @@ var rcfDraftYear = null;
             '<div class="rc-sec-head"><h3>Grade Breakdown</h3>' +
               '<span class="rc-side" id="rcfRcGradeSide"></span></div>' +
             '<div class="rc-grade-conf" id="rcfRcConf" style="display:none"></div>' +
+            '<div class="rc-grade-meta" id="rcfRcGradeMeta" style="display:none"></div>' +
             '<div id="rcfRcGradeBreakdown"></div>' +
           '</section>' +
           '<section class="rc-section rc-sec-notes" id="rcfRcNotesSection">' +
@@ -27974,6 +28063,8 @@ var rcfDraftYear = null;
     rcfRcFillContext(r, {});
     rcfRcFillHeroNote(r, {});
     rcfRcRenderArch(r, {});
+    rcfRcRenderCohort(r, {});
+    rcfRcRenderGradeMeta(r, {});
     // In the combined (All) view the board row's ranks are combined
     // ranks, so the class-standing panel waits for the detail payload
     // (which carries class ranks) instead of mislabeling them.

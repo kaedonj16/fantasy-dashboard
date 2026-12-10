@@ -2779,6 +2779,412 @@ def _pbp_derived_payload(player_id: str, seasons: list, position):
     return block, rows
 
 
+# ── Explanation layer: hit-rate cohorts, class z-score, trajectory ──
+# Display only. Nothing in this section feeds a grade: the cohort is
+# DEFINED by the grade, so feeding it back would be circular. Every
+# figure is computed from stored data at serve time, and every piece
+# is absent (never estimated) when its data cannot support it.
+
+# Cohort outcome basis. Classes 2016-2022 are the archive classes
+# whose four-year NFL outcome windows are complete. Member outcomes
+# come from prospect_nfl_outcomes (migration 086), populated from
+# nflverse season stats keyed by gsis — the verified source. The
+# store the cohort read before (player_weekly_metrics) is a partial
+# Sleeper cache: it never carried most 2016-2018 players at all
+# (41% of linked archive players in those classes have zero weekly
+# rows in their whole window; where it does carry a player it is
+# accurate), which is why the classes used to stop at 2019. The
+# outcomes table joins to the archive through
+# historical_prospect_grades on (class, position, normalized name)
+# — the same bridge the populate script resolved identities with;
+# a key shared by two outcome rows with different peaks is
+# ambiguous and dropped, and an archive player with no matching
+# outcome row carries a peak of 0 (no verified NFL production),
+# never the weekly figure. A "top-N season" is a season whose PPR
+# total clears the position's top-N cutoff, the cutoff measured on
+# the deep-pool 2023-2025 seasons (median of the three yearly
+# cutoffs) in the weekly store, whose recent seasons are complete,
+# so a player's outcome never depends on how thin his own seasons'
+# pool was.
+_COHORT_CLASSES = (2016, 2017, 2018, 2019, 2020, 2021, 2022)
+_COHORT_TIERS = {"QB": 12, "TE": 12, "RB": 24, "WR": 24}
+# Outcome tiers for the stacked distribution bar: each cohort
+# member's best season (NFL years 1-4) bucketed by finish,
+# position-relative, measured with the same serve-time cutoff
+# machinery as the headline tier (the headline tier is the second
+# boundary of each list). RB/WR: top-12 / 13-24 / 25-36 / outside
+# top-36; QB/TE: top-6 / 7-12 / 13-24 / outside top-24.
+_COHORT_TIER_RANKS = {"QB": (6, 12, 24), "TE": (6, 12, 24),
+                      "RB": (12, 24, 36), "WR": (12, 24, 36)}
+_COHORT_CUTOFF_SEASONS = (2023, 2024, 2025)
+# The cohort floor starts five points under the player's own
+# grade and snaps UP to a display-band floor (94/90/80/70) when
+# one lies in that span, so a 93.5 reads against 90+, not against
+# a widened pool around his grade. The block prints only when at
+# least _COHORT_MIN_N players clear the floor; below that the
+# floor steps down in fives (never under _COHORT_FLOOR_MIN) and
+# the cohort is suppressed rather than padded.
+_COHORT_MIN_N = 5
+_COHORT_BAND_FLOORS = (94, 90, 80, 70)
+_COHORT_FLOOR_MIN = 60
+
+_cohort_cache: dict[str, Any] = {}
+_class_z_cache: dict[tuple, Any] = {}
+
+
+def _cohort_name_key(name):
+    """Identity bridge key between the archive and the grades /
+    outcomes tables: the exact normalization the outcomes populate
+    script resolves with (NFKD, combining marks stripped, lowercase
+    a-z and spaces only, trailing generational suffixes dropped).
+    The two must not drift apart, or the join silently thins."""
+    import re
+    import unicodedata
+    n = unicodedata.normalize("NFKD", name or "")
+    n = "".join(c for c in n if not unicodedata.combining(c))
+    n = n.lower()
+    n = re.sub(r"[^a-z ]", "", n)
+    n = re.sub(r"\s+", " ", n).strip()
+    for suf in (" jr", " sr", " iii", " ii", " iv", " v"):
+        if n.endswith(suf):
+            n = n[: -len(suf)]
+    return n
+
+
+def _cohort_floor(grade):
+    """The cohort floor for a grade: five points under the grade,
+    snapped UP to a display-band floor when one lies inside
+    [grade-5, grade] — Mestemaker's 93.54 floors at 90, Marsh's
+    82.42 at 80, Green's 74.89 at 70; Baugh's 77.83 has no band
+    floor in its span and stays 72.83. When two floors sit in the
+    span the higher one wins: the cohort hugs the player's own
+    band first."""
+    lo = float(grade) - 5.0
+    for f in _COHORT_BAND_FLOORS:
+        if lo <= f <= grade:
+            return float(f)
+    return lo
+
+
+def _cohort_floor_step(floor_now):
+    """One five-point step down from a cohort floor, snapping UP
+    to a band floor the step crosses (from 94 the next floor is
+    90, not 89; from 72.83 it is 70, not 67.83)."""
+    nxt = float(floor_now) - 5.0
+    for f in _COHORT_BAND_FLOORS:
+        if nxt < f < floor_now:
+            return float(f)
+    return nxt
+
+
+def _cohort_stats(members, cutoffs, position, grade):
+    """Pure cohort math. members: [(grade, peak_ppr)] for one
+    position (archive classes, linked players only); cutoffs:
+    {position: {rank: points}} — the serve-time top-N season
+    cutoffs. Returns the cohort dict, or None when the sample
+    cannot support it: the cohort is every member graded at or
+    above a floor anchored to this player's own grade — five
+    points under it, snapped up to his display-band floor when
+    one sits in that span (see _cohort_floor). There is no upper
+    bound: everyone graded above the player is in. When fewer
+    than _COHORT_MIN_N members clear the floor it steps down in
+    fives, snapping to band floors it crosses, never under
+    _COHORT_FLOOR_MIN; below _COHORT_MIN_N even there, the
+    cohort is suppressed, never padded. The printed floor is the
+    exact floor floored to a whole number, so it never reads
+    higher than the truth.
+
+    Alongside the headline line, the payload carries the full
+    outcome distribution for the stacked bar: every pool member
+    bucketed by his best-season finish (peak vs the tier
+    cutoffs), shares rounded to a tenth with the residual on the
+    largest bucket so they sum to exactly 100."""
+    pos = (position or "").upper()
+    cuts = (cutoffs or {}).get(pos) or {}
+    ranks = _COHORT_TIER_RANKS.get(pos) or ()
+    tier = _COHORT_TIERS.get(pos)
+    if not ranks or tier is None or tier not in cuts \
+            or any(r not in cuts for r in ranks):
+        return None
+    if grade is None or not members:
+        return None
+    grade = float(grade)
+    floor_l = _cohort_floor(grade)
+    pool = [(g, p) for g, p in members if g >= floor_l]
+    while len(pool) < _COHORT_MIN_N and floor_l > _COHORT_FLOOR_MIN:
+        floor_l = max(float(_COHORT_FLOOR_MIN),
+                      _cohort_floor_step(floor_l))
+        pool = [(g, p) for g, p in members if g >= floor_l]
+    n = len(pool)
+    if n < _COHORT_MIN_N:
+        return None
+    import math
+    floor_label = f"{int(math.floor(floor_l))}+"
+    thr = cuts[tier]
+    hits = sum(1 for _, p in pool if p >= thr)
+    pct = int(round(100.0 * hits / n))
+    bounds = [cuts[r] for r in ranks]
+    counts = [0] * (len(ranks) + 1)
+    for _, p in pool:
+        for i, bound in enumerate(bounds):
+            if p >= bound:
+                counts[i] += 1
+                break
+        else:
+            counts[-1] += 1
+    shares = [round(100.0 * c / n, 1) for c in counts]
+    resid = round(100.0 - sum(shares), 1)
+    if resid:
+        big = max(range(len(counts)), key=lambda i: counts[i])
+        shares[big] = round(shares[big] + resid, 1)
+    labels = ([f"Top {ranks[0]}"]
+              + [f"{ranks[i - 1] + 1}-{ranks[i]}"
+                 for i in range(1, len(ranks))]
+              + [f"Outside top {ranks[-1]}"])
+    tiers = [{"label": labels[i], "count": counts[i],
+              "share": shares[i]} for i in range(len(counts))]
+    classes = f"{_COHORT_CLASSES[0]}-{_COHORT_CLASSES[-1]}"
+    classes_short = f"{_COHORT_CLASSES[0]}-{str(_COHORT_CLASSES[-1])[-2:]}"
+    line = (f"Of {n} {pos}s graded {floor_label} in the {classes} "
+            f"classes, {pct}% posted a top-{tier} season in their "
+            f"first 4 years.")
+    basis = (f"Top-{tier} season: {thr:.0f}+ PPR points in one "
+             f"season, the top-{tier} cutoff across "
+             f"{_COHORT_CUTOFF_SEASONS[0]}-{_COHORT_CUTOFF_SEASONS[-1]}. "
+             f"Cohort: {pos}s graded {floor_label} in the "
+             f"{classes} classes — the floor is this prospect's "
+             f"grade minus five, snapped up to his grade-band "
+             f"floor when one sits in that span, stepping down "
+             f"in fives only when fewer than {_COHORT_MIN_N} "
+             f"players clear it (complete four-year outcomes, "
+             f"verified NFL stats).")
+    meta = f"{n} {pos}s graded {floor_label} · {classes_short}"
+    return {"n": n, "hits": hits, "pct": pct, "tier": tier,
+            "points": int(round(thr)), "line": line, "basis": basis,
+            "floor": floor_label, "meta": meta, "tiers": tiers}
+
+
+def _cohort_data():
+    """Assemble {position: [(grade, peak_ppr)]} plus the positional
+    per-rank points cutoffs. Member peaks come from
+    prospect_nfl_outcomes (best of ppr_y1..ppr_y4), joined to the
+    archive through historical_prospect_grades on (class,
+    position, normalized name); the cutoffs come from the weekly
+    store's deep-pool boards for the cutoff seasons. Cached for
+    the process lifetime, like the module's other population
+    caches; None when either store is unavailable."""
+    if "data" in _cohort_cache:
+        return _cohort_cache["data"]
+    data = None
+    try:
+        from dashboard_services.db import get_conn
+        with get_conn() as conn:
+            arows = conn.execute(
+                "SELECT player_name, position, prospect_score,"
+                " draft_class_year FROM prospect_class_archive"
+                " WHERE draft_class_year = ANY(%s)"
+                " AND position = ANY(%s) AND sleeper_id IS NOT NULL"
+                " AND prospect_score IS NOT NULL",
+                (list(_COHORT_CLASSES), list(_COHORT_TIERS)),
+            ).fetchall()
+            orows = conn.execute(
+                "SELECT g.name, g.position, g.draft_class_year,"
+                " o.ppr_y1, o.ppr_y2, o.ppr_y3, o.ppr_y4"
+                " FROM prospect_nfl_outcomes o"
+                " JOIN historical_prospect_grades g"
+                "   ON g.player_id = o.player_id"
+                " WHERE g.draft_class_year = ANY(%s)"
+                " AND g.position = ANY(%s)",
+                (list(_COHORT_CLASSES), list(_COHORT_TIERS)),
+            ).fetchall()
+            srows = conn.execute(
+                "SELECT player_id, season, position, SUM(ppr_pts) AS tot"
+                " FROM player_weekly_metrics"
+                " WHERE season = ANY(%s)"
+                " GROUP BY player_id, season, position",
+                (list(_COHORT_CUTOFF_SEASONS),),
+            ).fetchall()
+        peaks: dict[tuple, float] = {}
+        ambiguous: set = set()
+        for r in orows:
+            year = r.get("draft_class_year")
+            pos = (r.get("position") or "").upper()
+            name = _cohort_name_key(r.get("name"))
+            if year is None or pos not in _COHORT_TIERS or not name:
+                continue
+            key = (int(year), pos, name)
+            peak = max((_safe_float(r.get(c)) or 0.0) for c in
+                       ("ppr_y1", "ppr_y2", "ppr_y3", "ppr_y4"))
+            if key in peaks and peaks[key] != peak:
+                ambiguous.add(key)
+            peaks.setdefault(key, peak)
+        for key in ambiguous:
+            peaks.pop(key, None)
+        boards: dict[tuple, list] = {}
+        for r in srows:
+            pid, season = r.get("player_id"), r.get("season")
+            tot = _safe_float(r.get("tot"))
+            if pid is None or season is None or tot is None:
+                continue
+            bkey = (int(season), (r.get("position") or "").upper())
+            boards.setdefault(bkey, []).append(tot)
+        cutoffs: dict[str, dict] = {}
+        for pos, ranks in _COHORT_TIER_RANKS.items():
+            pos_cuts: dict[int, float] = {}
+            for rank in ranks:
+                yearly = []
+                for season in _COHORT_CUTOFF_SEASONS:
+                    vals = sorted(boards.get((season, pos)) or [],
+                                  reverse=True)
+                    if len(vals) >= rank:
+                        yearly.append(vals[rank - 1])
+                if len(yearly) == len(_COHORT_CUTOFF_SEASONS):
+                    yearly.sort()
+                    pos_cuts[rank] = yearly[len(yearly) // 2]
+            if len(pos_cuts) == len(ranks):
+                cutoffs[pos] = pos_cuts
+        members: dict[str, list] = {}
+        for r in arows:
+            pos = (r.get("position") or "").upper()
+            grade = _safe_float(r.get("prospect_score"))
+            year = r.get("draft_class_year")
+            if pos not in _COHORT_TIERS or grade is None \
+                    or year is None:
+                continue
+            key = (int(year), pos,
+                   _cohort_name_key(r.get("player_name")))
+            members.setdefault(pos, []).append(
+                (grade, peaks.get(key, 0.0)))
+        if members and len(cutoffs) == len(_COHORT_TIER_RANKS):
+            data = {"members": members, "cutoffs": cutoffs}
+    except Exception:
+        log.debug("[rookie_api] cohort data failed", exc_info=True)
+        data = None
+    if data:
+        _cohort_cache["data"] = data
+    return data
+
+
+def _prospect_cohort(position, grade):
+    data = _cohort_data()
+    if not data:
+        return None
+    pos = (position or "").upper()
+    return _cohort_stats(
+        data["members"].get(pos) or [], data["cutoffs"], pos, grade)
+
+
+def _class_z(grade, grades):
+    """Z of a grade within a population of grades (population SD).
+    None when the population is too small (< 10) or has no spread."""
+    import math
+    vals = [float(g) for g in grades if g is not None]
+    if grade is None or len(vals) < 10:
+        return None
+    mean = sum(vals) / len(vals)
+    var = sum((v - mean) ** 2 for v in vals) / len(vals)
+    sd = math.sqrt(var)
+    if sd <= 0:
+        return None
+    return round((float(grade) - mean) / sd, 2)
+
+
+def _live_class_z(row):
+    """Z of a live player's stored grade within his own class at his
+    position (the rookie_rankings population for that class)."""
+    year = row.get("draft_class_year")
+    pos = (row.get("position") or "").upper()
+    grade = _safe_float(row.get("prospect_score"))
+    if year is None or not pos or grade is None:
+        return None
+    key = (int(year), pos)
+    if key not in _class_z_cache:
+        grades: list = []
+        try:
+            from dashboard_services.db import get_conn
+            with get_conn() as conn:
+                rows = conn.execute(
+                    "SELECT rr.prospect_score FROM rookie_rankings rr"
+                    " JOIN rookie_prospects rp"
+                    " ON rp.player_id = rr.player_id"
+                    " WHERE rr.draft_class_year = %s"
+                    " AND rp.position = %s"
+                    " AND rr.prospect_score IS NOT NULL",
+                    (int(year), pos),
+                ).fetchall()
+            grades = [_safe_float(r.get("prospect_score")) for r in rows]
+        except Exception:
+            log.debug("[rookie_api] class z population failed",
+                      exc_info=True)
+            grades = []
+        _class_z_cache[key] = grades
+    return _class_z(grade, _class_z_cache[key])
+
+
+def _trajectory_for(snaps, current):
+    """Pure trajectory math. snaps: [(date, score)] in any order.
+    The anchor is the latest snapshot at least 30 days before the
+    newest snapshot, skipping the player's first week of history
+    (the intake ramp, when the pipeline is still assembling his
+    file and the stored grades swing wildly). None when no anchor
+    qualifies or the grade has not moved."""
+    from datetime import timedelta
+    if current is None:
+        return None
+    by_date: dict[Any, float] = {}
+    for d, s in snaps:
+        if d is None or s is None:
+            continue
+        by_date[d] = float(s)
+    if len(by_date) < 2:
+        return None
+    dates = sorted(by_date)
+    first, latest = dates[0], dates[-1]
+    cutoff = latest - timedelta(days=30)
+    ramp_end = first + timedelta(days=7)
+    cands = [d for d in dates if ramp_end <= d <= cutoff]
+    if not cands:
+        return None
+    anchor = cands[-1]
+    a_score = by_date[anchor]
+    if abs(float(current) - a_score) < 0.05:
+        return None
+    return {"from_score": round(a_score, 1),
+            "from_date": anchor.isoformat(),
+            "to_score": round(float(current), 1)}
+
+
+def _grade_trajectory(player_id, current):
+    """Grade trajectory from the dated snapshot history the pipeline
+    already stores (rookie_value_history). None when the player has
+    no usable history."""
+    if not player_id or current is None:
+        return None
+    try:
+        from datetime import datetime
+        from dashboard_services.db import get_conn
+        with get_conn() as conn:
+            rows = conn.execute(
+                "SELECT snapshot_date, prospect_score"
+                " FROM rookie_value_history"
+                " WHERE player_id = %s AND prospect_score IS NOT NULL"
+                " ORDER BY snapshot_date",
+                (player_id,),
+            ).fetchall()
+        snaps = []
+        for r in rows:
+            d = r.get("snapshot_date")
+            if isinstance(d, datetime):
+                d = d.date()
+            s = _safe_float(r.get("prospect_score"))
+            if d is not None and s is not None:
+                snaps.append((d, s))
+        return _trajectory_for(snaps, _safe_float(current))
+    except Exception:
+        log.debug("[rookie_api] trajectory failed", exc_info=True)
+        return None
+
+
 def _get_prospect_detail(player_id: str, row: dict) -> dict:
     """Everything the prospect modal needs beyond the rankings row.
 
@@ -2811,6 +3217,9 @@ def _get_prospect_detail(player_id: str, row: dict) -> dict:
         "capital_delta": None,
         "composite_stars": None,
         "in_season": False,
+        "cohort": None,
+        "class_z": None,
+        "trajectory": None,
     }
     seasons: list[dict[str, Any]] = []
     athleticism: dict[str, Any] = {}
@@ -3102,6 +3511,25 @@ def _get_prospect_detail(player_id: str, row: dict) -> dict:
         detail["testing"] = _testing_rows(athleticism, row.get("position"))
     except Exception:
         detail["testing"] = []
+    # Explanation layer (display only; see the section at the top of
+    # this builder's helpers): the hit-rate cohort for his grade
+    # floor, his z within his own class at his position, and his
+    # grade trajectory. Each stays None when its data cannot
+    # support it, and the modal omits what is absent.
+    try:
+        detail["cohort"] = _prospect_cohort(
+            row.get("position"), _safe_float(row.get("prospect_score")))
+    except Exception:
+        detail["cohort"] = None
+    try:
+        detail["class_z"] = _live_class_z(row)
+    except Exception:
+        detail["class_z"] = None
+    try:
+        detail["trajectory"] = _grade_trajectory(
+            player_id, _safe_float(row.get("prospect_score")))
+    except Exception:
+        detail["trajectory"] = None
     return detail
 
 
@@ -3766,6 +4194,35 @@ def _archive_detail(player_id):
         for comp, field in _PCT_SCORE_FIELD.items()
         if comp in ("production", "efficiency", "breakout", "competition")
     }
+    # Explanation layer (display only, same builders as the live
+    # detail): the hit-rate cohort for his grade floor, his z within
+    # his own class at his position (the archive store rows are the
+    # population), and his grade trajectory when the snapshot
+    # history carries his pipeline id. Each stays None when its
+    # data cannot support it.
+    detail["cohort"] = None
+    detail["class_z"] = None
+    detail["trajectory"] = None
+    try:
+        detail["cohort"] = _prospect_cohort(
+            pos, _safe_float(match.get("prospect_score")))
+    except Exception:
+        detail["cohort"] = None
+    try:
+        detail["class_z"] = _class_z(
+            _safe_float(match.get("prospect_score")),
+            [_safe_float(r.get("prospect_score")) for r in store
+             if (r.get("position") or "").upper() == pos])
+    except Exception:
+        detail["class_z"] = None
+    try:
+        _src_id = _archive_source_player_id(
+            year, match.get("player_name"))
+        if _src_id:
+            detail["trajectory"] = _grade_trajectory(
+                _src_id, _safe_float(match.get("prospect_score")))
+    except Exception:
+        detail["trajectory"] = None
     # Testing: the reference row for this player stored his combine
     # marks at backfill time (testing_marks, keyed by the athleticism
     # field names). An untested player stored {} and gets no rows.
