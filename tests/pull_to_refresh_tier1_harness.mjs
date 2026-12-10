@@ -61,7 +61,11 @@ const undouble = (s) => s.replaceAll('{{', '{').replaceAll('}}', '}');
   check('rankings: detached list does not reload', calls === 1);
 }
 
-// ── Waivers: hook re-runs wvLoad(); settle polled off the skeleton ─────────
+// ── Waivers: hook re-runs wvLoad(); settle is the verified record ─────────
+// Batch E: the hook settles on wvCandidateLoad, the outcome record
+// wvLoadCandidates writes only when its payload renders (ok:true) or
+// lands in the error state (ok:false, which the hook rejects on) --
+// never on "the skeleton is gone", which the error state also causes.
 {
   const src = read('dashboard_services/pages/waivers_page.py');
   const block = undouble(extract(
@@ -71,10 +75,10 @@ const undouble = (s) => s.replaceAll('{{', '{').replaceAll('}}', '}');
   ));
   const window = { scrollY: 0, pageYOffset: 0, scrollTo: () => {} };
   let wvLoadCalls = 0;
-  let skeletonUntil = 0;
+  let failNext = false;
   const listEl = {
     isConnected: true,
-    querySelector: (sel) => (sel === '.skeleton' && Date.now() < skeletonUntil ? {} : null),
+    querySelector: (sel) => (sel === '.skeleton' ? {} : null),
   };
   const document = {
     documentElement: { scrollTop: 0 },
@@ -84,12 +88,18 @@ const undouble = (s) => s.replaceAll('{{', '{').replaceAll('}}', '}');
   const wvLoad = () => {
     wvLoadCalls++;
     globalThis.wvCandidateRequestSeq++;
-    skeletonUntil = Date.now() + 350;
+    const seq = globalThis.wvCandidateRequestSeq;
+    const fail = failNext;
+    setTimeout(() => {
+      globalThis.wvCandidateLoad = { seq: seq, ok: !fail, at: Date.now() };
+    }, 350);
   };
-  // The hook reads the bare page global wvCandidateRequestSeq (its settle
-  // poll re-reads it live); leave it out of the Function params so the
-  // bare name resolves to globalThis, exactly as in the page.
+  // The hook reads the bare page globals wvCandidateRequestSeq and
+  // wvCandidateLoad (its settle poll re-reads them live); leave them
+  // out of the Function params so the bare names resolve to
+  // globalThis, exactly as in the page.
   globalThis.wvCandidateRequestSeq = 0;
+  globalThis.wvCandidateLoad = { seq: 0, ok: false, at: 0 };
   const hook = new Function(
     'window', 'document', 'wvLoad',
     block + '\nreturn window.brPageRefresh;',
@@ -100,13 +110,18 @@ const undouble = (s) => s.replaceAll('{{', '{').replaceAll('}}', '}');
   hook().then(() => { settledAt = Date.now(); });
   check('waivers: wvLoad called exactly once', wvLoadCalls === 1);
   await sleep(200);
-  check('waivers: still pending while the skeleton is up', settledAt === 0);
+  check('waivers: still pending before the load records an outcome', settledAt === 0);
   await sleep(600);
-  check('waivers: settles after the skeleton clears', settledAt > 0 && settledAt - t0 >= 300);
+  check('waivers: resolves after the load records success', settledAt > 0 && settledAt - t0 >= 300);
+  // A recorded failure must REJECT so the core refresh falls through.
+  failNext = true;
+  let rejected = false;
+  await hook().then(() => {}, () => { rejected = true; });
+  check('waivers: recorded failure rejects', rejected === true);
   listEl.isConnected = false;
   await hook();
   check('waivers: detached list drops the registration', !('brPageRefresh' in window));
-  check('waivers: detached list does not reload', wvLoadCalls === 1);
+  check('waivers: detached list does not reload', wvLoadCalls === 2);
 }
 
 // ── Standings: hook re-dispatches the week change; settle is the class ─────

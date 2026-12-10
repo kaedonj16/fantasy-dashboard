@@ -561,6 +561,34 @@ if (navigator.serviceWorker) {
       location.reload();
       return;
     }
+    // Data-only change: the fresh copy's build stamp differs from the
+    // painted shell's, so the shell's DATA is stale. Unlike the load
+    // swap below, this one is allowed after the user has started
+    // interacting (scrolling/tapping to read is exactly the "opened
+    // the app and started reading" case the stand-down used to strand
+    // on stale data) -- but never while the user is EDITING: a
+    // focused form field or any dirty text input stands the swap
+    // down, since a reload would erase their input. League pages
+    // also run auto-revalidate for their data; this covers the
+    // pages/timing that pass misses, with the same per-URL dedupe.
+    if (!userRefresh && d.dataChanged === true) {
+      var editing = false;
+      try {
+        var ae = document.activeElement;
+        if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || ae.isContentEditable)) editing = true;
+        if (!editing && brHomeFormTouched()) editing = true;
+      } catch (e) {}
+      if (!editing) {
+        var dataSwapKey = 'brDataSwapAt';
+        var lastDataSwap = {};
+        try { lastDataSwap = JSON.parse(sessionStorage.getItem(dataSwapKey) || '{}'); } catch (e) {}
+        var dataNowTs = Date.now();
+        if (lastDataSwap.url === location.href && dataNowTs - (lastDataSwap.ts || 0) < 30000) return;
+        try { sessionStorage.setItem(dataSwapKey, JSON.stringify({ url: location.href, ts: dataNowTs })); } catch (e) {}
+        location.reload();
+        return;
+      }
+    }
     var brSwapWindowMs = brIsHomeNav ? HOME_LOAD_SWAP_WINDOW_MS : LOAD_SWAP_WINDOW_MS;
     var brSwapBlocked = brInteracted && !(brIsHomeNav && !brHomeFormTouched());
     if (!userRefresh && !brSwapBlocked && Date.now() - brLoadAt < brSwapWindowMs) {
@@ -2600,9 +2628,13 @@ window.brHaptic = function (pattern) {
   // through the shared initialisers, and the run never hard-reloads a page
   // the full-root swap would have rejected for its external scripts.
   //
-  // Returns { swapped, skipped } when the swap applied (swapped may be 0:
-  // the data did not change, so only the freshness timestamp moves), or
-  // null when the page is not section-swappable -- structural mismatch,
+  // Returns { swapped, skipped, skippedChanged } when the swap applied
+  // (swapped may be 0: the data did not change, so only the freshness
+  // timestamp moves), or null when the page is not section-swappable.
+  // skippedChanged > 0 means a region that DIFFERS was preserved, so
+  // the result is partial: the timestamp is NOT stamped and callers
+  // must fall through to the full-root swap / hard reload rather than
+  // reporting success. (The null cases are: structural mismatch,
   // a non-re-runnable external script, an ad-eligibility change, or a
   // page on the exclusion list -- so the caller can fall back to the
   // full-root swap / hard reload instead of reporting a false success.
@@ -2678,12 +2710,20 @@ window.brHaptic = function (pattern) {
     // A region is preserved (counted as skipped, never swapped) when it
     // holds state a markup replacement would destroy.
     function preserved(el) {
+      // Load-once mounts are preserved THEMSELVES, never their
+      // ancestors: this check used to match any element that merely
+      // CONTAINED a skip-list descendant, so on the dashboard the
+      // whole .os-main-col -- which holds #os-jump-actions and
+      // #sinceLastVisitCard as siblings of #dash-sec-matchup -- was
+      // preserved on every swap, and the hero, matchup preview,
+      // action queue, tools and movers could never update via this
+      // tier while the run still reported success. The walk recurses
+      // into aligned children, so it reaches the mount itself and
+      // preserves exactly that node; its siblings swap normally.
       if (el.id && SECTION_SKIP_IDS[el.id]) return true;
+      if (el.hasAttribute && el.hasAttribute('data-slv-init')) return true;
+      if (el.tagName === 'CANVAS') return true;
       if (el.querySelector) {
-        for (var sid in SECTION_SKIP_IDS) {
-          if (el.querySelector('#' + sid)) return true;
-        }
-        if (el.querySelector('[data-slv-init], canvas')) return true;
         var gm = el.querySelector('#gm-memo-result');
         if (gm && gm.children.length) return true;
       }
@@ -2703,7 +2743,14 @@ window.brHaptic = function (pattern) {
       }
       return false;
     }
-    var stats = { swapped: 0, skipped: 0 };
+    // skippedChanged counts regions the walk reached BECAUSE they
+    // differ (walk only descends into differing nodes) but then
+    // preserved, where the fresh side carries real content the live
+    // page does not (see freshSideEmpty). Callers must not report
+    // success -- or stamp the new freshness timestamp -- over a
+    // skippedChanged > 0 result; they fall through to the full-root
+    // swap / hard reload instead.
+    var stats = { swapped: 0, skipped: 0, skippedChanged: 0 };
     function swapUnit(cur, next) {
       if (cur.tagName === 'SCRIPT') {
         // A changed standalone script (e.g. Graphs' embedded figure
@@ -2722,9 +2769,29 @@ window.brHaptic = function (pattern) {
       if (window.brInitMoments) window.brInitMoments(imported);
       stats.swapped++;
     }
+    // A preserved region only counts as skipped-CHANGED when the
+    // fresh side actually carries content the live page is missing.
+    // Load-once mounts (the skip list, data-slv-init) ship as EMPTY
+    // mounts in the fresh document -- there is no fresh content to
+    // withhold, the live fill is the only copy, so preserving them
+    // is complete, not partial. A preserved region whose fresh side
+    // has real content (a dirty form's section, a skip mount the
+    // server now renders filled) IS a change the swap did not apply.
+    function freshSideEmpty(el) {
+      for (var n = 0; n < el.childNodes.length; n++) {
+        var node = el.childNodes[n];
+        if (node.nodeType === 1) return false;
+        if (node.nodeType === 3 && String(node.nodeValue || '').trim()) return false;
+      }
+      return true;
+    }
     function walk(cur, next) {
       if (cur.outerHTML === next.outerHTML) return;
-      if (preserved(cur)) { stats.skipped++; return; }
+      if (preserved(cur)) {
+        stats.skipped++;
+        if (!freshSideEmpty(next)) stats.skippedChanged++;
+        return;
+      }
       var cc = kids(cur), nc = kids(next);
       var aligned = cc.length > 0 && cc.length === nc.length;
       if (aligned) {
@@ -2776,9 +2843,18 @@ window.brHaptic = function (pattern) {
       document.querySelectorAll('.ad-container').forEach(function (el) { el.remove(); });
       document.querySelectorAll('ins.adsbygoogle').forEach(function (el) { el.remove(); });
     }
-    if (newRoot.dataset.cacheTs != null) curRoot.dataset.cacheTs = newRoot.dataset.cacheTs;
-    if (newRoot.dataset.premium != null) curRoot.dataset.premium = newRoot.dataset.premium;
-    if (newRoot.dataset.adEligible != null) curRoot.dataset.adEligible = newRoot.dataset.adEligible;
+    // The freshness timestamp (and the root's other server-state
+    // attributes) may only move when every changed region was
+    // actually applied. Copying cacheTs over a skippedChanged > 0
+    // swap is what made the dashboard read "Updated just now" while
+    // its main column still showed the old data -- and it disarmed
+    // the caller's own cacheTs() !== acceptedTs honesty check, which
+    // compares against the value this copy just planted.
+    if (!stats.skippedChanged) {
+      if (newRoot.dataset.cacheTs != null) curRoot.dataset.cacheTs = newRoot.dataset.cacheTs;
+      if (newRoot.dataset.premium != null) curRoot.dataset.premium = newRoot.dataset.premium;
+      if (newRoot.dataset.adEligible != null) curRoot.dataset.adEligible = newRoot.dataset.adEligible;
+    }
     if (doc.title) document.title = doc.title;
     return stats;
   };
@@ -5768,6 +5844,14 @@ function showLoginGate(target, opts) {
       : fetch('/api/refresh-league', req);
     return p.then(function (res) {
       if (!res.ok) throw new Error('refresh-league ' + res.status);
+      // Surface the server's honest building flag: building=false
+      // means the warm kick was dropped (heavy slots full), so no
+      // build is coming and waiting on the freshness probe would
+      // poll a dead timestamp. Callers that get a parsed body can
+      // route around the probe; an unparseable body resolves null
+      // and callers keep the previous behaviour.
+      if (typeof res.json !== 'function') return null;
+      return res.json().catch(function () { return null; });
     });
   }
 
@@ -5930,18 +6014,23 @@ function showLoginGate(target, opts) {
         var data = JSON.parse(text);
         var ts = data ? parseInt(data.cache_ts != null ? data.cache_ts : data.cacheTs, 10) : NaN;
         if (!isFinite(ts)) throw new Error('league-freshness bad payload');
-        return ts;
+        // building is tri-state: an explicit false is the server's
+        // honest "no build in flight"; a MISSING field (older payload)
+        // is unknown and must not be read as a dropped warm.
+        return { ts: ts, building: (data && typeof data.building === 'boolean') ? data.building : null };
       });
     }
     function waitForFreshViaProbe(staleErr) {
       var startedAt = Date.now();
+      var stallSince = startedAt;
       var polls = 0;
       function poll() {
         if (signal && signal.aborted) throw staleErr;
         if (polls >= FRESHNESS_PROBE_MAX_POLLS) throw staleErr;
         if (polls > 0 && Date.now() - startedAt >= FRESHNESS_PROBE_BUDGET_MS) throw staleErr;
         polls++;
-        return probeFreshnessTs().then(function (ts) {
+        return probeFreshnessTs().then(function (probe) {
+          var ts = probe.ts;
           if (ts && beforeTs && ts > beforeTs) {
             // The rebuild has landed: fetch the document exactly once
             // for this fresh signal. A stale answer here is a race
@@ -5954,8 +6043,35 @@ function showLoginGate(target, opts) {
               throw err;
             });
           }
+          // The probe says NOTHING is building and the timestamp has
+          // not moved: the warm kick was dropped after the expire
+          // reported (or never landed), so there is no build to wait
+          // for. Bail out to the document retry loop, whose fetch can
+          // win the build locks and rebuild synchronously, instead of
+          // polling a dead timestamp for the whole budget.
+          if (probe.building === false) {
+            var droppedErr = new Error('freshness probe: no build in flight');
+            droppedErr._probeDropped = true;
+            throw droppedErr;
+          }
           if (polls >= FRESHNESS_PROBE_MAX_POLLS) throw staleErr;
           if (Date.now() - startedAt >= FRESHNESS_PROBE_BUDGET_MS) throw staleErr;
+          // Stalled warm: "building" has claimed a build for over
+          // 45s with no timestamp movement (documented live builds
+          // run 30-60s, so this is the tail, not the norm). Spend ONE
+          // document attempt -- it can win the locks and finish the
+          // build itself -- then resume polling for the rest of the
+          // budget if the answer is still stale.
+          if (Date.now() - stallSince >= 45000) {
+            stallSince = Date.now();
+            return attempt().catch(function (err) {
+              if (err && err.message === 'stale refreshed document') {
+                return abortableWait(FRESHNESS_PROBE_INTERVAL_MS).then(poll);
+              }
+              if (err) err._probeFatal = true;
+              throw err;
+            });
+          }
           return abortableWait(FRESHNESS_PROBE_INTERVAL_MS).then(poll);
         });
       }
@@ -5974,7 +6090,9 @@ function showLoginGate(target, opts) {
             // as a normal stale failure, exactly as the old loop did.
             if (probeErr && probeErr.message === 'stale refreshed document') throw probeErr;
             if (probeErr && probeErr._probeFatal) throw probeErr;
-            // The probe itself errored: fall back to the document
+            // The probe itself errored, or it reported no build in
+            // flight (_probeDropped: the warm was dropped, so waiting
+            // would poll a dead timestamp): fall back to the document
             // retry loop, unchanged.
             return attemptWithStaleWait(0);
           });
@@ -5998,6 +6116,13 @@ function showLoginGate(target, opts) {
   // path, where a silent hide is correct. The runId guard means a
   // settled run's timer and a newer run are never touched.
   var REFRESH_WATCHDOG_MS = 90 * 1000;
+  // Auto-revalidate runs get a longer watchdog: their budget stack is
+  // expire (<=20s) + freshness-probe wait (75s) + one document fetch
+  // for a build the code documents at 30-60s in live windows, which
+  // cannot fit the manual run's 90s. 150s covers that stack with
+  // margin; the delayed escape (~22s) still lets the user bail out
+  // of a stuck auto run long before the watchdog fires.
+  var AUTO_REFRESH_WATCHDOG_MS = 150 * 1000;
 
   function clearRefreshWatchdog(runId) {
     if (runId != null && doRefresh._watchdogRun != null && doRefresh._watchdogRun !== runId) return;
@@ -6030,7 +6155,7 @@ function showLoginGate(target, opts) {
     showRefreshFailure(false, function () { doRefresh(); });
   }
 
-  function armRefreshWatchdog(runId) {
+  function armRefreshWatchdog(runId, watchdogMs) {
     clearRefreshWatchdog();
     doRefresh._watchdogRun = runId;
     doRefresh._watchdog = setTimeout(function () {
@@ -6042,7 +6167,7 @@ function showLoginGate(target, opts) {
       if (!doRefresh._busy) return;
       if (doRefresh._run !== runId) return;
       failStuckRefresh();
-    }, REFRESH_WATCHDOG_MS);
+    }, watchdogMs || REFRESH_WATCHDOG_MS);
   }
 
   function cancelRefresh() {
@@ -6175,6 +6300,12 @@ function showLoginGate(target, opts) {
         sectionRes = typeof window.brSwapChangedSections === 'function'
           ? window.brSwapChangedSections(fresh.html) : null;
       } catch (sectionErr) { sectionRes = null; }
+      // A swap that preserved a region which had CHANGED is partial,
+      // not a success: fall through to the full-root swap / hard
+      // reload below so the skipped content actually updates, instead
+      // of stamping success over stale sections (the dashboard
+      // main-column false success).
+      if (sectionRes && sectionRes.skippedChanged) sectionRes = null;
       if (sectionRes) {
         if (cacheTs() !== acceptedTs) throw new Error('freshness timestamp was not applied');
         updateLabels();
@@ -6266,6 +6397,10 @@ function showLoginGate(target, opts) {
     var res = typeof window.brSwapChangedSections === 'function'
       ? window.brSwapChangedSections(fresh.html) : null;
     if (!res) throw new Error('section swap not applicable');
+    // Same honesty rule as doRefresh: a changed-but-preserved region
+    // means this tier did not deliver the fresh page, so reject and
+    // let the pull settle on its fallback instead of a false success.
+    if (res.skippedChanged) throw new Error('section swap skipped changed regions');
     updateLabels();
     return res;
   };
@@ -6375,7 +6510,7 @@ function showLoginGate(target, opts) {
     var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     doRefresh._controller = controller;
     var runId = doRefresh._run = (doRefresh._run || 0) + 1;
-    armRefreshWatchdog(runId);
+    armRefreshWatchdog(runId, AUTO_REFRESH_WATCHDOG_MS);
     var beforeTs = cacheTs();
     // The page this pass started on. On first launch the served snapshot is
     // stale, so this pass fires immediately -- exactly when the user is most
@@ -6405,7 +6540,7 @@ function showLoginGate(target, opts) {
     // closes the modal instead of claiming a success it did not earn.
     var tapOutcome = null;
     try {
-      await expireLeague(controller ? controller.signal : undefined);
+      var expireRes = await expireLeague(controller ? controller.signal : undefined);
       if (runId !== doRefresh._run) return;
       if (location.href !== startHref) return;
       // Cheap tier first, like doRefresh: a page that registers its own
@@ -6430,7 +6565,13 @@ function showLoginGate(target, opts) {
           // Targeted load failed: fall through to the global path.
         }
       }
-      var fresh = await fetchFreshDocumentWithProbe(beforeTs, controller ? controller.signal : undefined, startHref);
+      // If the expire's warm kick was dropped (the server now says
+      // so honestly with building=false), no build is coming: skip
+      // the probe and take the plain document path, whose fetches
+      // can win the build locks and rebuild synchronously.
+      var fresh = (expireRes && expireRes.building === false)
+        ? await fetchFreshDocument(beforeTs, controller ? controller.signal : undefined, startHref)
+        : await fetchFreshDocumentWithProbe(beforeTs, controller ? controller.signal : undefined, startHref);
       if (runId !== doRefresh._run) return;
       if (location.href !== startHref) return;
       // Swap in place when the page allows it; otherwise leave the cache warmed
@@ -6446,7 +6587,7 @@ function showLoginGate(target, opts) {
           autoSectionRes = typeof window.brSwapChangedSections === 'function'
             ? window.brSwapChangedSections(fresh.html) : null;
         } catch (sectionErr) { autoSectionRes = null; }
-        if (autoSectionRes) {
+        if (autoSectionRes && !autoSectionRes.skippedChanged) {
           updateLabels();
         } else if (!autoSwapBlocked() && canSwapInPlace() && window.brSwapPageRoot(fresh.html)) {
           updateLabels();

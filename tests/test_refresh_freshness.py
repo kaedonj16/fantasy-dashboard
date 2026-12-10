@@ -976,9 +976,14 @@ def test_refresh_busy_tap_feedback_and_watchdog_pins():
     # manual and the silent path, and recovers through failStuckRefresh()
     # (failure-card settle), NOT the silent cancelRefresh() hide.
     assert "REFRESH_WATCHDOG_MS = 90 * 1000" in src
-    assert "function armRefreshWatchdog(runId)" in src
+    assert "function armRefreshWatchdog(runId, watchdogMs)" in src
     assert "function clearRefreshWatchdog(runId)" in src
-    assert src.count("armRefreshWatchdog(runId);") == 2
+    assert src.count("armRefreshWatchdog(runId);") == 1
+    # Auto-revalidate runs arm the longer watchdog: their budget stack
+    # (expire + 75s probe + a documented 30-60s live build) cannot fit
+    # the manual run's 90s.
+    assert "AUTO_REFRESH_WATCHDOG_MS = 150 * 1000" in src
+    assert "armRefreshWatchdog(runId, AUTO_REFRESH_WATCHDOG_MS);" in src
     arm = src[src.index("function armRefreshWatchdog") : src.index("function cancelRefresh")]
     assert "if (doRefresh._watchdogRun !== runId) return;" in arm
     assert "if (doRefresh._run !== runId) return;" in arm
@@ -1071,7 +1076,7 @@ window.brFetchWithTimeout = function(url, opts){
 };
 """ + src + r"""
 function wait(ms){ return new Promise(function(resolve){ realSetTimeout(resolve, ms); }); }
-function watchdogTimers(){ return Object.keys(timers).map(function(k){ return timers[k]; }).filter(function(t){ return t.ms === 90000; }); }
+function watchdogTimers(){ return Object.keys(timers).map(function(k){ return timers[k]; }).filter(function(t){ return t.ms === 150000; }); }
 (async function(){
   var p = window.brMaybeAutoRevalidate();
   await wait(30);
@@ -1561,7 +1566,9 @@ def test_first_load_probe_and_tier_pins():
     assert "window.brSwapChangedSections(fresh.html)" in auto
     # Auto modal gets the delayed escape (armed right after the show).
     assert "armDelayedAutoEscape();" in auto
-    # Hard bounds Kaedon set: the 15-min gate and the 90s watchdog stay.
+    # Hard bounds Kaedon set: the 15-min gate and the manual run's 90s
+    # watchdog stay. (Auto runs arm AUTO_REFRESH_WATCHDOG_MS instead --
+    # the Batch B budget reconciliation approved 2026-12-10.)
     assert "var AWAY_REFRESH_MS = 15 * 60 * 1000;" in src
     assert "var REFRESH_WATCHDOG_MS = 90 * 1000;" in src
 
@@ -1576,7 +1583,10 @@ def test_expire_kicks_warm_and_freshness_endpoint_is_cache_only():
     assert '"/api/league-freshness"' in ADMIN
     probe = ADMIN[ADMIN.index("def api_league_freshness"):]
     probe = probe[: probe.index("@internal_bp.route", 10)] if "@internal_bp.route" in probe[10:] else probe
-    assert "_league_cache_ts_ms(platform, season, league_id)" in probe
+    # Cross-worker truth (Batch B): the probe answers from the shared
+    # freshness snapshot (local ts vs the single-flight generation
+    # marker), not this worker's cache entry alone.
+    assert "_league_freshness_snapshot(platform, season, league_id)" in probe
     assert "_refresh_league_authorized(" in probe
     assert "get_league_ctx_from_cache(" not in probe
 

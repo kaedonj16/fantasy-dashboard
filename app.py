@@ -3590,6 +3590,60 @@ def _league_cache_ts_ms(platform, season, league_id) -> int:
     return 0
 
 
+def _league_freshness_snapshot(platform, season, league_id) -> dict:
+    """Cross-worker freshness truth for the /api/league-freshness probe.
+
+    The probe used to read only this worker's DASHBOARD_CACHE entry, so
+    on a recycled or sibling worker it reported ts=0 / building=False
+    while another worker's build had already landed (or was still
+    running) -- the client then polled a dead timestamp until its
+    budget ran out. The shared single-flight generation marker
+    (``league_singleflight.read_generation``: a tiny JSON file in the
+    shared temp dir, bumped by ``mark_success`` on EVERY successful
+    build on any worker) carries the cross-worker build time, and the
+    shared bust file's mtime carries "a Refresh was requested after
+    the last successful build" -- together they answer both probe
+    questions without unpickling the Redis ctx envelope (a multi-MB
+    read the probe must never pay).
+
+    Returns {"ts_ms": int, "building": bool, "generation": int}.
+    Fail-soft: any store that cannot be read degrades to the local
+    entry's answer, which is the pre-existing behaviour.
+    """
+    ts_ms = _league_cache_ts_ms(platform, season, league_id)
+    building = False
+    generation = 0
+    try:
+        entry = DASHBOARD_CACHE.get(
+            _cache_key(str(platform), int(season), str(league_id))) or {}
+        building = bool(entry.get("force_refresh"))
+    except Exception:
+        pass
+    completed_at = 0.0
+    try:
+        from dashboard_services.league_singleflight import read_generation
+
+        gen = read_generation(str(platform), int(season), str(league_id)) or {}
+        generation = int(gen.get("generation") or 0)
+        completed_at = float(gen.get("completed_at") or 0)
+        if completed_at > 0:
+            ts_ms = max(ts_ms, int(completed_at * 1000))
+    except Exception:
+        logger.debug("[league-freshness] generation read failed", exc_info=True)
+    if not building:
+        try:
+            bust = _league_bust_mtime(str(platform), int(season), str(league_id))
+            # A bust newer than the last completed build (on any
+            # worker) means a refresh was requested and no build has
+            # satisfied it yet -- that IS "building", even when this
+            # worker never saw the force_refresh marker.
+            if bust > 0 and bust > completed_at:
+                building = True
+        except Exception:
+            pass
+    return {"ts_ms": int(ts_ms or 0), "building": building, "generation": generation}
+
+
 def get_page_html_from_cache(platform: str, season: int, league_id: str, page: str) -> Optional[str]:
     bust = _league_bust_mtime(platform, season, league_id)
     # Fast path: check in-process memory first
@@ -16899,6 +16953,10 @@ try:
 except (TypeError, ValueError):
     _LEAGUE_WARM_SEM = threading.BoundedSemaphore(2)
 
+# Consecutive failed builds tolerated before a force_refresh marker is
+# dropped (see the build-exception path in _get_league_ctx_from_cache_impl).
+_FORCE_REFRESH_MAX_FAILS = 3
+
 # Process-wide cap on how many league contexts build at once. Each build fans out
 # ~6 parallel provider fetches and holds a full roster/players payload in memory,
 # so several concurrent builds (a portfolio refresh rebuilding every league, plus
@@ -16913,7 +16971,7 @@ except (TypeError, ValueError):
     _LEAGUE_BUILD_SEM = threading.BoundedSemaphore(2)
 
 
-def _warm_league_ctx_async(platform: str, league_id: str, season: int, *, revalidate: bool = False) -> None:
+def _warm_league_ctx_async(platform: str, league_id: str, season: int, *, revalidate: bool = False) -> bool:
     """Build a league context off the request path so a later best-effort poll
     finds it cached. The cross-worker single-flight lock inside
     get_league_ctx_from_cache prevents duplicate provider work across workers.
@@ -16921,14 +16979,22 @@ def _warm_league_ctx_async(platform: str, league_id: str, season: int, *, revali
     ``revalidate=True`` is the stale-while-revalidate kick (Batch 3 / F-2):
     the caller just served the stale ctx in a live window, so the warm must
     force a real rebuild instead of being answered by the same SWR branch.
+
+    Returns True when a build is now in flight for this league (kicked
+    here, or already running -- the dedupe case IS a building league),
+    and False when the kick was DROPPED (bad key, aggregate heavy slots
+    full, thread could not start). Callers that report a ``building``
+    state to a client (POST /api/refresh-league) must use this return
+    value: reporting building=True for a dropped kick left the client
+    polling a freshness probe for a build that did not exist.
     """
     try:
         key = _cache_key(platform, season, league_id)
     except Exception:
-        return
+        return False
     with _LEAGUE_WARM_LOCK:
         if key in _LEAGUE_WARM_INFLIGHT:
-            return
+            return True
         _LEAGUE_WARM_INFLIGHT.add(key)
 
     agg_token = _heavy_kick_acquire()
@@ -16938,7 +17004,7 @@ def _warm_league_ctx_async(platform: str, league_id: str, season: int, *, revali
         # re-requests the warm once a running build finishes.
         with _LEAGUE_WARM_LOCK:
             _LEAGUE_WARM_INFLIGHT.discard(key)
-        return
+        return False
 
     def _run() -> None:
         prev = _heavy_job_start(agg_token)
@@ -16968,10 +17034,12 @@ def _warm_league_ctx_async(platform: str, league_id: str, season: int, *, revali
         threading.Thread(
             target=_run, name=f"warm-{platform}-{league_id}", daemon=True,
         ).start()
+        return True
     except Exception:
         _heavy_kick_release(agg_token)
         with _LEAGUE_WARM_LOCK:
             _LEAGUE_WARM_INFLIGHT.discard(key)
+        return False
 
 
 # ── Cross-worker league context persistence (Redis) ──────────────────────────
@@ -17812,7 +17880,16 @@ def _get_league_ctx_from_cache_impl(
                 # allow_build=False path returns when it has nothing
                 # usable, instead of queueing this thread indefinitely
                 # behind builds it may never outlive (1 worker x 4 threads).
-                if not _LEAGUE_BUILD_SEM.acquire(timeout=10):
+                # Forced revalidations (an explicit Refresh Data /
+                # /api/refresh-league expire, or the warm it kicked) get
+                # a much longer wait: a user-asked rebuild that timed
+                # out at 10s behind best-effort background warms was
+                # stale-served even though the build it asked for was
+                # exactly the one that should have won the slot.
+                _forced_build = bool(
+                    force_revalidate or (stale_entry or {}).get("force_refresh")
+                )
+                if not _LEAGUE_BUILD_SEM.acquire(timeout=45 if _forced_build else 10):
                     old = (stale_entry or {}).get("ctx")
                     old_ts = float((stale_entry or {}).get("ts") or 0)
                     stale_window = _positive_env_int("LEAGUE_STALE_IF_ERROR_SECONDS", 21600)
@@ -17854,14 +17931,27 @@ def _get_league_ctx_from_cache_impl(
                 _kick_modal_league_warm(platform, league_id, season, ctx)
                 return _stamp_viewer(ctx)
             except Exception:
-                # One refresh attempt failed: drop the force marker so later
-                # requests fall back to normal cache rules instead of retrying
-                # the expensive rebuild on every hit. This request still gets
-                # the stale entry below.
+                # A refresh attempt failed. The marker used to be popped
+                # after this ONE failure, so the rebuild the user asked
+                # for was silently abandoned and later loads stopped
+                # forcing it -- the refresh "failed once, then never
+                # retried". Keep the marker across failures (counting
+                # them on the entry) so the next read retries the build;
+                # only after _FORCE_REFRESH_MAX_FAILS consecutive
+                # failures drop it, so a league whose provider is truly
+                # down still falls back to normal cache rules instead of
+                # rebuilding on every hit forever. A successful build
+                # replaces the whole entry, which resets the count.
+                # This request still gets the stale entry below.
                 try:
                     _failed_ent = DASHBOARD_CACHE.get(key)
-                    if _failed_ent is not None:
-                        _failed_ent.pop("force_refresh", None)
+                    if _failed_ent is not None and _failed_ent.get("force_refresh"):
+                        _fails = int(_failed_ent.get("force_refresh_fails") or 0) + 1
+                        if _fails >= _FORCE_REFRESH_MAX_FAILS:
+                            _failed_ent.pop("force_refresh", None)
+                            _failed_ent.pop("force_refresh_fails", None)
+                        else:
+                            _failed_ent["force_refresh_fails"] = _fails
                 except Exception:
                     pass
                 old = (stale_entry or {}).get("ctx")
