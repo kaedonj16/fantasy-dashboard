@@ -9,6 +9,12 @@ leave it out.
 
 CHANGELOG = [
     {
+        "date": "2026-12-10",
+        "tag": "feature",
+        "text": "Prospect report cards now put the grade in context: how often players with similar grades became top fantasy starters, where the grade sits inside its own class, and how it has moved over the season.",
+        "link": "/prospects"
+    },
+    {
         "date": "2026-12-08",
         "tag": "update",
         "text": "Clinch Scenarios are easier to read: each team now leads with what it needs in plain language, with 1 seed and bye scenarios alongside the berth paths, and points tiebreaks spelled out when they are close enough to matter.",

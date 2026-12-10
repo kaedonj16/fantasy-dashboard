@@ -35913,6 +35913,36 @@ table.mid-table {
 .rc-gb-val { font-size: 14px; font-weight: 800; color: var(--text); font-variant-numeric: tabular-nums; }
 .rc-read-line { margin: 12px 0 0; font-size: 12.5px; line-height: 1.55; color: var(--text-muted); font-weight: 500; }
 .rc-gb-basis { margin: 7px 0 0; font-size: 12px; line-height: 1.45; color: var(--text-muted); font-weight: 500; }
+/* Cohort strip: a surface block in the header family (same
+   --bg-alt cell, radius and padding as the grade / role cells
+   above it). Caps label + cohort descriptor on one line, then
+   a stacked bar of best-season finishes in single-hue sky,
+   stepping down from the top tier to the faintest outside
+   segment, with a small legend row. No pill, no badge. */
+.rc-cohort { margin: 8px 16px 0; background: var(--bg-alt); border-radius: 12px; padding: 10px 12px; }
+.rc-cohort-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.rc-cohort-label { font-size: 9.5px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--text-muted); }
+.rc-cohort-meta { font-size: 9.5px; font-weight: 700; letter-spacing: .08em; color: var(--text-muted); white-space: nowrap; }
+.rc-cohort-bar { display: flex; height: 10px; margin-top: 8px; border-radius: 99px; overflow: hidden; background: color-mix(in srgb, #38bdf8 7%, transparent); }
+.rc-cohort-seg { display: block; height: 100%; }
+.rc-cohort-seg.t1, .rc-cohort-chip.t1 { background: #38bdf8; }
+.rc-cohort-seg.t2, .rc-cohort-chip.t2 { background: color-mix(in srgb, #38bdf8 62%, transparent); }
+.rc-cohort-seg.t3, .rc-cohort-chip.t3 { background: color-mix(in srgb, #38bdf8 36%, transparent); }
+.rc-cohort-seg.t4, .rc-cohort-chip.t4 { background: color-mix(in srgb, #38bdf8 17%, transparent); }
+.rc-cohort-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 7px; }
+.rc-cohort-leg { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; line-height: 1.35; color: var(--text-muted); font-weight: 500; }
+.rc-cohort-chip { width: 8px; height: 8px; border-radius: 2px; flex: none; }
+.rc-cohort-leg b { color: var(--text); font-weight: 700; }
+/* Grade meta: two label-over-value stat cells at the top of
+   Grade Breakdown, split by a hairline, with a hairline under
+   the strip in the section's own row language. */
+.rc-grade-meta { display: flex; gap: 18px; padding: 4px 0 12px; margin-bottom: 2px; border-bottom: 1px solid var(--border); }
+.rc-gm-stat { min-width: 0; }
+.rc-gm-stat + .rc-gm-stat { border-left: 1px solid var(--border); padding-left: 18px; }
+.rc-gm-label { font-size: 9.5px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--text-muted); white-space: nowrap; }
+.rc-gm-line { margin-top: 4px; font-size: 13.5px; line-height: 1.4; color: var(--text-muted); font-weight: 500; font-variant-numeric: tabular-nums; }
+.rc-gm-line b { color: var(--text); font-weight: 800; font-size: 15px; }
+.rc-gm-arrow { color: var(--text-subtle); }
 /* Season-table Prod column: plain text marker, no pill chrome. */
 .rc-priced { font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--text-muted); }
 .rc-sg-row .rc-priced { font-size: 9px; letter-spacing: .02em; }
@@ -35995,6 +36025,13 @@ table.mid-table {
      right. The taller band drops the name fully below the buttons. */
   .rc-hero { min-height: 120px; }
   .rc-topbar { margin: 10px 12px 0; }
+  .rc-cohort { margin: 8px 12px 0; padding: 9px 10px; }
+  .rc-cohort-label, .rc-gm-label { font-size: 8.5px; letter-spacing: .1em; }
+  .rc-cohort-meta { font-size: 8.5px; letter-spacing: .06em; }
+  .rc-grade-meta { gap: 14px; }
+  .rc-gm-stat + .rc-gm-stat { padding-left: 14px; }
+  .rc-gm-line { font-size: 12.5px; }
+  .rc-gm-line b { font-size: 14px; }
   .rc-bar-cell, .rc-arch-main { padding: 9px 10px; }
   .rc-grade-label { font-size: 8.5px; letter-spacing: .1em; white-space: nowrap; }
   .rc-grade-num { font-size: 28px; }
