@@ -620,6 +620,40 @@ def _latest_season(seasons: List[Dict]) -> Optional[Dict]:
     return max(pool, key=lambda s: _safe(s.get("season"), 0))
 
 
+def _season_targets_guarded(season: Dict) -> Dict:
+    """Targets-integrity guard. Two stored-targets shapes are
+    pipeline fragments, not data, and read as missing:
+    (1) targets below the season's receptions - a receiver cannot
+    catch more passes than he was thrown; (2) targets at or above
+    receptions, on at least 20 targets, with an implied catch rate
+    over 90% - a near-complete targets value the partial feed
+    cannot honestly produce at season scale (catch-rate arm,
+    Kaedon's rulings 2026-12-10). The arm's 20-target minimum
+    keeps it off small lines, where a perfect rate is honest
+    noise - a handful of targets can be caught in full; the base
+    arm carries no floor because shape (1) is impossible at any
+    volume. (The targets feed is a separate step that can
+    partially land, and the source-data upsert can mix a partial
+    targets value with a fuller receptions line - see
+    rookie_db_storage.py.) Read such a value as missing so every
+    leg prices the receptions proxy instead of the fragment: the
+    utilization leg otherwise trusts any targets > 0, and a
+    fragment can zero a receiving component outright. Plausible
+    targets (catch rate at or below 90%, or over 90% on fewer
+    than 20 targets) and absent targets pass through untouched;
+    a guarded season is returned as a copy."""
+    targets = season.get("targets")
+    if targets is None:
+        return season
+    targets_f = _safe(targets)
+    receptions_f = _safe(season.get("receptions"))
+    if targets_f < receptions_f:
+        return {**season, "targets": None}
+    if targets_f >= 20 and receptions_f / targets_f > 0.90:
+        return {**season, "targets": None}
+    return season
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Conference quality table
 # Power 5 / big non-conf → higher competition score
@@ -5767,6 +5801,11 @@ def score_prospect(
     # percentile panel hides and pool builders exclude flagged rows).
     seasons  = [s for s in (prospect.get("seasons") or [])
                 if season_has_counting_stats(s)]
+    # Targets-integrity guard (see _season_targets_guarded): applied
+    # here, at the model's single entry, so every leg, gate and note
+    # below reads the same guarded seasons - a fragment targets value
+    # is missing data for all of them, never a price.
+    seasons  = [_season_targets_guarded(s) for s in seasons]
     _data_quality = "ok" if seasons else "truncated"
     # v3.14 (SSD lab, scoped classification): when the profile
     # carries NO schedule data of its own - the exact condition
