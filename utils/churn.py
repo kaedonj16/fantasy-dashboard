@@ -696,6 +696,7 @@ def run_daily_scan() -> dict:
             first_name=acct.get("first_name"),
             days_left=want,
             plan=str(trial.get("plan") or ""),
+            trial_ends_at=trial.get("trial_ends_at"),
         ):
             record_event(aid, f"trial_reminder_{want}d", {"plan": trial.get("plan")})
             summary["trial_reminders"] += 1

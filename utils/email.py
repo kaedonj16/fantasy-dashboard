@@ -1059,7 +1059,7 @@ def _section(title: str, body_html: str) -> str:
     t = escape(title, quote=False)
     return (
         f'<h3 class="em-h" style="margin:22px 0 10px;font-size:11px;font-weight:800;text-transform:uppercase;'
-        f'letter-spacing:.06em;color:#0f2747;">{t}</h3>'
+        f'letter-spacing:.08em;color:#64748b;">{t}</h3>'
         f'<div class="em-t" style="margin:0;font-size:15px;color:#122d4b;line-height:1.55;">{body_html}</div>'
     )
 
@@ -1076,60 +1076,72 @@ def _link_label(title: str, href: str = "") -> str:
     label = escape(title, quote=False)
     if href:
         return (
-            f'<a class="em-cta-a" href="{escape(href, quote=True)}" style="color:#3b82f6;'
+            f'<a class="em-cta-a" href="{escape(href, quote=True)}" style="color:#122d4b;'
             f'text-decoration:none;font-weight:700;">{label}</a>'
         )
     return f'<strong class="em-t" style="color:#122d4b;">{label}</strong>'
 
 
 def _step(num: int, title: str, detail: str, href: str = "") -> str:
-    """A numbered step: accent circle + title + one line of detail."""
+    """A numbered step as a v3 hairline row: 'N · Title', detail, arrow."""
+    label = f"{int(num)} \u00b7 {escape(title, quote=False)}"
+    if href:
+        title_html = (
+            f'<a class="em-cta-a" href="{escape(href, quote=True)}" '
+            f'style="font-size:15px;font-weight:700;color:#122d4b;'
+            f'text-decoration:none;">{label}</a>'
+        )
+        arrow = (
+            f'<td class="em-row" style="padding:12px 0;border-bottom:1px solid '
+            f'#e6ebf2;text-align:right;vertical-align:middle;">'
+            f'<a class="em-cta-a" href="{escape(href, quote=True)}" '
+            f'style="font-size:16px;color:#122d4b;text-decoration:none;'
+            f'font-weight:800;">\u2192</a></td>'
+        )
+    else:
+        title_html = (
+            f'<strong class="em-t" style="font-size:15px;color:#122d4b;">'
+            f"{label}</strong>"
+        )
+        arrow = ""
     return (
         f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>'
-        f'<td style="width:34px;vertical-align:top;padding:0 12px 16px 0;">'
-        f'<div style="width:26px;height:26px;border-radius:50%;background:#122d4b;'
-        f'color:#ffffff;font-size:13px;font-weight:800;line-height:26px;text-align:center;">'
-        f"{int(num)}</div></td>"
-        f'<td style="vertical-align:top;padding:0 0 16px;">'
-        f'<div style="font-size:15px;line-height:1.4;">{_link_label(title, href)}</div>'
-        f'<div class="em-t3" style="margin-top:3px;font-size:13px;color:#6b7280;line-height:1.5;">'
+        f'<td class="em-row" style="padding:12px 0;border-bottom:1px solid #e6ebf2;">'
+        f'<div style="font-size:15px;line-height:1.4;">{title_html}</div>'
+        f'<div class="em-t3" style="margin-top:2px;font-size:13px;color:#64748b;line-height:1.5;">'
         f"{escape(detail, quote=False)}</div>"
-        f"</td></tr></table>"
+        f"</td>{arrow}</tr></table>"
     )
 
 
 def _feature(title: str, detail: str, href: str = "", first: bool = False) -> str:
-    """A compact divided list row (no heavy card border)."""
-    border = "" if first else "border-top:1px solid #e8eef4;"
+    """A v3 hairline row (title, detail, arrow when linked)."""
+    arrow = ""
+    if href:
+        arrow = (
+            f'<td class="em-row" style="padding:12px 0;border-bottom:1px solid '
+            f'#e6ebf2;text-align:right;vertical-align:middle;">'
+            f'<a class="em-cta-a" href="{escape(href, quote=True)}" '
+            f'style="font-size:16px;color:#122d4b;text-decoration:none;'
+            f'font-weight:800;">\u2192</a></td>'
+        )
     return (
         f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0">'
-        f'<tr><td style="padding:12px 0;{border}">'
+        f'<tr><td class="em-row" style="padding:12px 0;border-bottom:1px solid #e6ebf2;">'
         f'<div style="font-size:15px;line-height:1.4;">{_link_label(title, href)}</div>'
-        f'<div class="em-t3" style="margin-top:2px;font-size:13px;color:#6b7280;line-height:1.5;">'
+        f'<div class="em-t3" style="margin-top:2px;font-size:13px;color:#64748b;line-height:1.5;">'
         f"{escape(detail, quote=False)}</div>"
-        f"</td></tr></table>"
+        f"</td>{arrow}</tr></table>"
     )
 
 
 def _hero_banner(logos: dict[str, str], eyebrow: str = "") -> str:
-    """Light accent strip under the greeting.
+    """Retired in v3: the eyebrow now rides the shell as its kicker.
 
-    The masthead already carries the wordmark, so this no longer repeats the
-    logo. It is just an eyebrow label on a tinted, accent-ruled bar.
+    Kept for import compatibility; returns "" so any lingering caller
+    renders nothing instead of the old tinted banner bar.
     """
-    eye = escape(eyebrow, quote=False) if eyebrow else ""
-    if not eye:
-        return ""
-    return (
-        f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
-        f'style="margin:0 0 16px;background:#eef4fb;border:1px solid #e8eef4;'
-        f'border-left:3px solid #122d4b;border-radius:10px;">'
-        f'<tr><td style="padding:12px 16px;">'
-        f'<div style="font-size:13px;font-weight:800;letter-spacing:.08em;'
-        f'text-transform:uppercase;color:#0f2747;" class="em-h">{eye}</div>'
-        f"</td></tr></table>"
-    )
-
+    return ""
 
 
 def build_signup_welcome(
@@ -1151,7 +1163,6 @@ def build_signup_welcome(
 
     parts = [
         greeting_html(first_name),
-        _hero_banner(logos, eyebrow="Your front office is ready"),
         _lead(
             "Welcome to <strong>BR Fantasy</strong>, the front office for your dynasty, "
             "redraft, and keeper leagues. Connect a league and the whole site builds "
@@ -1208,7 +1219,7 @@ def build_signup_welcome(
             "Every Tuesday we send a personalized digest for your main league: start/sit, "
             "waivers, and value moves. When you want deeper tools like trade suggestions, "
             "playoff sims, and breakout detection, PRO starts at $10/year "
-            f'(<a href="{escape(pricing, quote=True)}" class="em-cta-a" style="color:#3b82f6;font-weight:700;'
+            f'(<a href="{escape(pricing, quote=True)}" class="em-cta-a" style="color:#122d4b;font-weight:700;'
             'text-decoration:none;">see plans</a>).'
         ),
     ]
@@ -1217,12 +1228,13 @@ def build_signup_welcome(
         "".join(parts),
         subtitle="Welcome to BR Fantasy",
         dash_url=dash,
-        cta_label="Open BR Fantasy →",
+        cta_label="Open BR Fantasy",
         unsub_href=unsub_href,
         logo_url=logos["logo"],
         brand_mark_url="",
         footer_kind="onboarding",
         header_theme="light",
+        kicker="Your front office is ready",
     )
     hi = (first_name or "").strip() or "there"
     return {
@@ -1351,7 +1363,6 @@ def build_pro_welcome(
 
     parts = [
         greeting_html(first_name),
-        _hero_banner(logos, eyebrow=f"{plan_label} unlocked"),
         _lead(
             f"Thanks for going <strong>{escape(plan_label, quote=False)}</strong>. "
             f"{escape(plan_blurb, quote=False)} Here is where to start."
@@ -1394,12 +1405,13 @@ def build_pro_welcome(
         "".join(parts),
         subtitle=f"Welcome to {plan_label}",
         dash_url=trade_sugg if "trade" in trade_sugg else dash,
-        cta_label="Open Trade Suggestions →",
+        cta_label="Open Trade Suggestions",
         unsub_href=unsub_href,
         logo_url=logos["logo"],
         brand_mark_url="",
         footer_kind="onboarding",
         header_theme="light",
+        kicker=f"{plan_label} unlocked",
     )
     return {
         "subject": f"Your {plan_label} is ready",
@@ -1714,7 +1726,6 @@ def _cta_shell(
     logos = _logos()
     parts = [
         greeting_html(greeting_first_name),
-        _hero_banner(logos, eyebrow=eyebrow),
         _lead(lead_html),
     ]
     if body_html:
@@ -1729,8 +1740,58 @@ def _cta_shell(
         brand_mark_url="",
         footer_kind="billing",
         header_theme="light",
+        kicker=eyebrow,
     )
     return {"html": html, "tags": tags}
+
+
+def _detail_rows(pairs: list) -> str:
+    """v3 detail table: label left (muted), value right (bold navy).
+
+    Only pairs with a real value render; callers pass None for fields
+    the source system did not actually provide, and those rows are
+    omitted rather than filled with a plausible default.
+    """
+    rows = ""
+    for label, value in pairs:
+        if value is None or str(value).strip() == "":
+            continue
+        rows += (
+            f'<tr><td class="em-row" style="padding:11px 8px 11px 0;'
+            f'font-size:14px;color:#64748b;line-height:1.45;text-align:left;'
+            f'border-bottom:1px solid #e6ebf2;vertical-align:top;">'
+            f"{escape(str(label), quote=False)}</td>"
+            f'<td class="em-row" style="padding:11px 8px 11px 0;'
+            f'font-size:14px;color:#122d4b;line-height:1.45;text-align:right;'
+            f'border-bottom:1px solid #e6ebf2;vertical-align:top;'
+            f'font-weight:800;">{escape(str(value), quote=False)}</td></tr>'
+        )
+    if not rows:
+        return ""
+    return (
+        '<div style="margin:24px 0 0;font-size:11px;font-weight:800;'
+        'letter-spacing:.08em;text-transform:uppercase;color:#64748b;">'
+        "Details</div>"
+        '<table role="presentation" width="100%" cellpadding="0" '
+        'cellspacing="0" style="border-collapse:collapse;margin-top:4px;">'
+        f"{rows}</table>"
+    )
+
+
+def _fmt_day(value) -> str:
+    """'Dec 7' / 'Friday, December 6' style formatting, fail-soft."""
+    try:
+        from datetime import datetime as _dt
+
+        if isinstance(value, (int, float)):
+            from datetime import timezone as _tz
+            value = _dt.fromtimestamp(float(value), tz=_tz.utc)
+        if isinstance(value, str):
+            value = _dt.fromisoformat(value.replace("Z", "+00:00"))
+        return f"{value:%B} {value.day}, {value:%Y}".replace(
+            f"{value:%B} ", f"{value:%A}, {value:%B} ", 1)
+    except Exception:
+        return str(value or "")
 
 
 def build_dunning_touch(
@@ -1739,6 +1800,8 @@ def build_dunning_touch(
     first_name: Optional[str] = None,
     plan: str = "",
     billing_url: str = "",
+    amount_cents=None,
+    next_retry_at=None,
 ) -> dict:
     """Failed renewal payment: touch 1 (immediate) and touch 2 (day 3)."""
     plan_label = _PLAN_LABELS.get((plan or "").strip().lower(), "PRO")
@@ -1762,11 +1825,22 @@ def build_dunning_touch(
             "Stripe will retry automatically, but you can fix it in under a minute."
         )
         tags = ["dunning-touch-1", "billing"]
+    amount = None
+    if amount_cents is not None:
+        try:
+            amount = f"${float(amount_cents) / 100:,.2f}"
+        except (TypeError, ValueError):
+            amount = None
     payload = _cta_shell(
         greeting_first_name=first_name,
         eyebrow=eyebrow,
         subtitle="PRO payment failed",
         lead_html=lead,
+        body_html=_detail_rows([
+            ("Amount", amount),
+            ("Next automatic retry",
+             _fmt_day(next_retry_at) if next_retry_at else None),
+        ]),
         cta_label="Update payment method",
         cta_url=url,
         tags=tags,
@@ -1781,6 +1855,7 @@ def build_trial_reminder(
     first_name: Optional[str] = None,
     plan: str = "",
     pricing_url: str = "",
+    trial_ends_at=None,
 ) -> dict:
     """Trial expiring: 2-day and 1-day reminders."""
     days_left = 1 if int(days_left or 2) <= 1 else 2
@@ -1797,6 +1872,10 @@ def build_trial_reminder(
             "Keep Trade Intel, Breakouts, the Front Office Report, and the rest of PRO "
             "without missing a beat."
         ),
+        body_html=_detail_rows([
+            ("Trial ends", _fmt_day(trial_ends_at) if trial_ends_at else None),
+            ("Plan after trial", plan_label),
+        ]),
         cta_label="Keep PRO",
         cta_url=url,
         tags=[f"trial-reminder-{days_left}d", "billing"],
@@ -1891,12 +1970,16 @@ def send_dunning_touch(
     first_name: Optional[str] = None,
     plan: str = "",
     touch: int = 1,
+    amount_cents=None,
+    next_retry_at=None,
 ) -> bool:
     ok, reason = _should_send_churn(email)
     if not ok:
         logger.info("[churn-email] dunning skip reason=%s", reason)
         return False
-    payload = build_dunning_touch(touch=touch, first_name=first_name, plan=plan)
+    payload = build_dunning_touch(
+        touch=touch, first_name=first_name, plan=plan,
+        amount_cents=amount_cents, next_retry_at=next_retry_at)
     return _deliver_churn_email(
         account_id=account_id, email=email, payload=payload,
         email_type=f"dunning_touch_{touch}",
@@ -1910,12 +1993,15 @@ def send_trial_reminder(
     first_name: Optional[str] = None,
     days_left: int = 2,
     plan: str = "",
+    trial_ends_at=None,
 ) -> bool:
     ok, reason = _should_send_churn(email)
     if not ok:
         logger.info("[churn-email] trial reminder skip reason=%s", reason)
         return False
-    payload = build_trial_reminder(days_left=days_left, first_name=first_name, plan=plan)
+    payload = build_trial_reminder(
+        days_left=days_left, first_name=first_name, plan=plan,
+        trial_ends_at=trial_ends_at)
     return _deliver_churn_email(
         account_id=account_id, email=email, payload=payload,
         email_type=f"trial_reminder_{2 if int(days_left or 2) > 1 else 1}d",

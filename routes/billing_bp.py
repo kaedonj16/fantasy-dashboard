@@ -2251,7 +2251,7 @@ def _handle_subscription_lifecycle_event(s, etype: str) -> None:
         )
 
 
-def _handle_payment_failed(sub_id: str) -> None:
+def _handle_payment_failed(sub_id: str, invoice=None) -> None:
     """Dunning touch 1 on a failed renewal payment. Best-effort; never raises."""
     try:
         from utils import churn as _churn
@@ -2282,9 +2282,16 @@ def _handle_payment_failed(sub_id: str) -> None:
             return
         aid = row.get("id")
         if _churn.open_dunning(sub_id, aid, row["email"].strip(), plan):
+            # The invoice.payment_failed event object already carries
+            # the real amount due and Stripe's next retry time; pass
+            # them through so the email can show them. Card brand /
+            # last4 are NOT on the invoice, so they are not shown.
+            amount_due = _stripe_field(invoice, "amount_due") if invoice is not None else None
+            next_retry = _stripe_field(invoice, "next_payment_attempt") if invoice is not None else None
             sent = _churn_email.send_dunning_touch(
                 account_id=aid, email=row["email"].strip(),
                 first_name=row.get("first_name"), plan=plan, touch=1,
+                amount_cents=amount_due, next_retry_at=next_retry,
             )
             _churn.record_event(aid, "dunning_touch_1",
                                {"sub_id": sub_id, "plan": plan, "sent": bool(sent)})
@@ -2416,7 +2423,7 @@ def stripe_webhook():
         s      = event["data"]["object"]
         sub_id = _stripe_id(_stripe_field(s, "subscription"))
         if sub_id:
-            _handle_payment_failed(sub_id)
+            _handle_payment_failed(sub_id, invoice=s)
 
     elif etype in ("customer.subscription.deleted", "customer.subscription.updated"):
         s = event["data"]["object"]

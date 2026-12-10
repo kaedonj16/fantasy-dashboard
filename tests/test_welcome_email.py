@@ -36,15 +36,15 @@ def test_unsubscribe_onboarding_sets_preference_false():
         se.assert_called_once_with(9, False, ONBOARDING)
 
 
-def test_signup_welcome_html_has_logos_and_depth(monkeypatch):
+def test_signup_welcome_html_has_depth_no_header_image(monkeypatch):
     monkeypatch.setenv("SITE_BASE_URL", "https://brfantasyfootball.com")
     monkeypatch.setenv("FLASK_SECRET_KEY", "unit-test-secret")
     out = we.build_signup_welcome(first_name="Pat", dash_url="https://brfantasyfootball.com/")
     html = out["html"]
     assert out["subject"].startswith("Welcome to BR Fantasy")
-    # Light-mode masthead: single full-color wordmark, no dark logo, no
-    # redundant square mark.
-    assert "BR_Logo.png" in html
+    # v3 shell: text wordmark bar, no header image at all (the broken
+    # logo problem disappears), no redundant square mark.
+    assert "BR_Logo.png" not in html
     assert "BR_Logo_dark.png" not in html
     assert "BR_Mark" not in html
     assert "sleeper-logo.png" not in html
@@ -66,8 +66,8 @@ def test_signup_welcome_html_has_logos_and_depth(monkeypatch):
     assert "#2563eb" not in html
     assert "{UNSUB}" in html or "unsubscribe" in html.lower()
     assert "—" not in html and "\u2014" not in html
-    # Single wordmark in the header; hero strip is logo-free; no screenshots.
-    assert html.count("<img ") == 1
+    # No images anywhere in the v3 welcome: text wordmark only.
+    assert html.count("<img ") == 0
 
 
 def test_pro_welcome_html_covers_toolkit(monkeypatch):
@@ -87,7 +87,7 @@ def test_pro_welcome_html_covers_toolkit(monkeypatch):
     assert "Do this first" in html
     assert "Playoff Impact" in html
     assert "The rest of your PRO toolkit" in html
-    assert "BR_Logo.png" in html
+    assert "BR_Logo.png" not in html
     assert "BR_Logo_dark.png" not in html
     assert "email/trade.jpg" not in html
     assert "email/draft.jpg" not in html
@@ -96,7 +96,7 @@ def test_pro_welcome_html_covers_toolkit(monkeypatch):
     assert "welcome and onboarding emails" in html
     assert "—" not in html and "\u2014" not in html
     assert "BR_Mark" not in html
-    assert html.count("<img ") == 1
+    assert html.count("<img ") == 0
 
 
 def test_send_signup_respects_opt_out(monkeypatch):
