@@ -308,6 +308,15 @@ def build_front_office_prompt_payload(data: dict) -> dict:
             {"type": m.get("type"), "move": m.get("line"), "why": m.get("why")}
             for m in (data.get("top_moves") or [])
         ],
+        "playoff_checklist": [
+            {
+                "kind": i.get("kind"), "move": i.get("line"),
+                "why": i.get("why"), "drop": i.get("drop_name"),
+                "add": i.get("add_name"),
+            }
+            for i in (data.get("playoff_checklist") or [])
+            if isinstance(i, dict)
+        ],
         "qb_note": data.get("qb_note"),
         "waiver_targets": [
             {
