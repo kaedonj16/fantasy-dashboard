@@ -308,6 +308,15 @@ def build_dashboard_body(ctx: dict, defer_injury: bool = False) -> str:
         # The slide reports its win probability back through
         # _dash_win_prob so the hero tile below shows the SAME number
         # the matchup card's win bar shows, by construction.
+        # One win sim: hand the compact slide the SAME schedule lookup
+        # the full Matchups-page slide builds internally, so its sim
+        # runs on identical inputs (compact slides never load it
+        # themselves). Guarded: any failure keeps the old behaviour.
+        try:
+            from dashboard_services.matchups import slide_shared_lookups as _dash_shared
+            _dash_schedule_lookup = _dash_shared(season, matchup_week)[2]
+        except Exception:
+            _dash_schedule_lookup = None
         _dash_preview_slide = render_matchup_slide(
             season,
             _dash_matchups[0],
@@ -323,6 +332,8 @@ def build_dashboard_body(ctx: dict, defer_injury: bool = False) -> str:
             scoring_settings=ctx.get("raw_scoring_settings") or ctx.get("scoring_settings"),
             div_records=_dash_div_records,
             div_by_rid=_dash_div_by_rid,
+            league_id=str(league_id),
+            schedule_lookup=_dash_schedule_lookup,
             win_prob_out=_dash_win_prob,
         ) if _dash_matchups else ""
         _matchup_href = ""

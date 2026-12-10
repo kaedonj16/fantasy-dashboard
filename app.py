@@ -28184,7 +28184,7 @@ def api_weekly_week():
     _api_ls_payload = []
     if request.args.get("ls") != "0":
         try:
-            from dashboard_services.matchups import build_league_scores_list, build_slide_proj_lookups, make_margin_lookup
+            from dashboard_services.matchups import build_league_scores_list, build_slide_proj_lookups, make_margin_lookup, slide_shared_lookups
             _api_ls_proj_map, _api_ls_pid_proj, _api_ls_frac = build_slide_proj_lookups(
                 season, week, last_final_week, proj_by_week,
                 team_game_lookup or {},
@@ -28193,7 +28193,12 @@ def api_weekly_week():
             _api_ls_payload = build_league_scores_list(
                 matchups, _api_vid, status_by_pid, _api_ls_proj_map,
                 proj_lookup=_api_ls_pid_proj, frac_lookup=_api_ls_frac,
-                margin_lookup=make_margin_lookup(team_game_lookup or {}),
+                margin_lookup=make_margin_lookup(
+                    team_game_lookup or {},
+                    slide_shared_lookups(season, week)[2],
+                ),
+                league_id=str(ctx.get("resolved_league_id") or league_id),
+                season=season, week=week,
             )
         except Exception:
             logger.debug("[api_weekly_week] league-scores payload failed", exc_info=True)
