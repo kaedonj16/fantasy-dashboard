@@ -3185,6 +3185,25 @@ def _grade_trajectory(player_id, current):
         return None
 
 
+def _archetype_fits_payload(arch: dict) -> list:
+    """R6 fits disclosure for one classify_archetype result: the
+    top two fits by value, plus any gate-capped fit beyond them
+    (a capped fit must be visible even when it is not top-two -
+    Mestemaker's Distributor sits third, at exactly its 68 cap).
+    Each entry: {"label", "fit", "capped"}; capped marks a fit a
+    gate printed at its ceiling rather than measured."""
+    fits = (arch or {}).get("fits") or {}
+    capped = set((arch or {}).get("fits_capped") or [])
+    ranked = sorted(
+        ((k, v) for k, v in fits.items() if v is not None),
+        key=lambda kv: -kv[1])
+    picked = [k for k, _v in ranked[:2]]
+    picked += [k for k, _v in ranked[2:] if k in capped]
+    by_label = dict(ranked)
+    return [{"label": k, "fit": by_label[k], "capped": k in capped}
+            for k in picked]
+
+
 def _get_prospect_detail(player_id: str, row: dict) -> dict:
     """Everything the prospect modal needs beyond the rankings row.
 
@@ -3209,6 +3228,7 @@ def _get_prospect_detail(player_id: str, row: dict) -> dict:
         "archetype": None,
         "archetype_receipt": None,
         "archetype_confidence": None,
+        "archetype_fits": [],
         "component_scores": {},
         "production_basis": None,
         "target_zones": None,
@@ -3423,7 +3443,7 @@ def _get_prospect_detail(player_id: str, row: dict) -> dict:
     detail["archetype"] = row.get("archetype")
     detail["archetype_receipt"] = row.get("archetype_receipt")
     detail["archetype_confidence"] = row.get("archetype_confidence")
-    if not detail["archetype"] and seasons:
+    if seasons:
         try:
             from data_building.rookie_pipeline.prospect_archetypes import (
                 classify_archetype,
@@ -3439,9 +3459,20 @@ def _get_prospect_detail(player_id: str, row: dict) -> dict:
             }
             _arch = classify_archetype(
                 row.get("position") or "", seasons, profile=_arch_profile)
-            detail["archetype"] = _arch.get("archetype")
-            detail["archetype_receipt"] = _arch.get("archetype_receipt")
-            detail["archetype_confidence"] = _arch.get("archetype_confidence")
+            if not detail["archetype"]:
+                detail["archetype"] = _arch.get("archetype")
+                detail["archetype_receipt"] = _arch.get("archetype_receipt")
+                detail["archetype_confidence"] = _arch.get(
+                    "archetype_confidence")
+            # R6 (2026-12-10 audit F6): disclose the fits behind the
+            # label - the top two, plus any gate-capped fit beyond
+            # them (a capped fit is a ceiling, not a measurement, and
+            # is marked as such). Attached only when the recompute
+            # agrees with the served label, so the numbers can never
+            # argue with the title above them.
+            if (detail["archetype"]
+                    and _arch.get("archetype") == detail["archetype"]):
+                detail["archetype_fits"] = _archetype_fits_payload(_arch)
         except Exception:
             pass
     # Percentile display model: full panel, band tag, in-season state and
@@ -4321,6 +4352,64 @@ def _archive_detail(player_id):
         except Exception:
             detail.pop("pbp_derived", None)
             log.debug("[rookie_api] archive pbp failed for %s",
+                      player_id, exc_info=True)
+    # Projected Role (R3, 2026-12-10 audit F3): the archive stores
+    # no archetype at any layer, so the label is classified at serve
+    # time from the season lines loaded above - the same pure
+    # function the live fallback runs, with the profile assembled
+    # the same way: the reference row's testing marks (his forty;
+    # the marks never carry weight), superseded by the live stores
+    # when a rookie_prospects row exists under the source id (the
+    # graded classes live in both stores, and the live row carries
+    # the weight/age the marks lack). No seasons, no label - the
+    # band stays absent, as every other dataless section does.
+    if seasons:
+        try:
+            from data_building.rookie_pipeline.prospect_archetypes import (
+                classify_archetype,
+            )
+            _marks = detail.get("athleticism") or {}
+            _arch_profile = {
+                "weight_lbs": _marks.get("weight_lbs")
+                or _marks.get("weight"),
+                "forty_yard": _marks.get("forty_yard"),
+                "age": _marks.get("age"),
+            }
+            _src_id = _archive_source_player_id(
+                year, match.get("player_name"))
+            if _src_id:
+                try:
+                    from dashboard_services.db import get_conn
+                    with get_conn() as conn:
+                        _prow = conn.execute(
+                            "SELECT weight_lbs, age FROM rookie_prospects"
+                            " WHERE player_id = %s",
+                            (_src_id,)).fetchone()
+                        _arow = conn.execute(
+                            "SELECT forty_yard"
+                            " FROM rookie_prospect_athleticism"
+                            " WHERE player_id = %s",
+                            (_src_id,)).fetchone()
+                    if _prow:
+                        _arch_profile["weight_lbs"] = _prow.get(
+                            "weight_lbs")
+                        _arch_profile["age"] = _prow.get("age")
+                    if _arow and _arow.get("forty_yard") is not None:
+                        _arch_profile["forty_yard"] = _arow.get(
+                            "forty_yard")
+                except Exception:
+                    pass
+            _arch = classify_archetype(pos, seasons,
+                                       profile=_arch_profile)
+            detail["archetype"] = _arch.get("archetype")
+            detail["archetype_receipt"] = _arch.get("archetype_receipt")
+            detail["archetype_confidence"] = _arch.get(
+                "archetype_confidence")
+            # R6 disclosure rides the archive path too.
+            if detail["archetype"]:
+                detail["archetype_fits"] = _archetype_fits_payload(_arch)
+        except Exception:
+            log.debug("[rookie_api] archive archetype failed for %s",
                       player_id, exc_info=True)
     # Scouting Notes: charted-film bullets join the stored notes
     # at serve time. The archive display id carries no table id,

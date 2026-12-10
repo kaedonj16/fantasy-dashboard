@@ -407,6 +407,33 @@ class TestArchiveDetailSeasonLines:
                        "advanced_seasons", "advanced_marks"):
             assert absent not in detail
 
+    def test_detail_classifies_archetype_at_serve_time(
+            self, monkeypatch):
+        # R3 (2026-12-10 audit F3): the archive stores no archetype
+        # at any layer, so the detail classifies from the loaded
+        # season lines - the same pure function the live fallback
+        # runs. Beta Back has source seasons; Gamma Wideout has
+        # none and keeps the section absent.
+        _patch_archive(monkeypatch, {2020: _store_rows()})
+        ra._advanced_dist_cache.clear()
+        _patch_source_conn(
+            monkeypatch, {"ROOKIE_2020_BETA_BACK": _BETA_BACK_SEASONS})
+        pid = ra.archive_player_id(2020, "RB", "Beta Back")
+        detail = ra._archive_detail(pid)
+        assert detail is not None
+        assert detail["archetype"]
+        assert detail["archetype_confidence"] in (
+            "High", "Medium", "Low")
+        # R6 disclosure rides along: the first disclosed fit is
+        # the label's primary.
+        assert detail["archetype_fits"]
+        assert detail["archetype_fits"][0]["label"] == (
+            detail["archetype"].split(" · ")[0])
+        pid = ra.archive_player_id(2020, "WR", "Gamma Wideout")
+        detail = ra._archive_detail(pid)
+        assert detail is not None
+        assert not detail.get("archetype")
+
     def test_archive_sections_match_live_builders(self, monkeypatch):
         # Same stored seasons in: the archive detail's two sections
         # equal the live detail path's, key for key.
