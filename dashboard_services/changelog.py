@@ -10,6 +10,12 @@ leave it out.
 CHANGELOG = [
     {
         "date": "2026-12-10",
+        "tag": "update",
+        "text": "Every BR Fantasy email got a redesign: a cleaner layout that matches the site, a working button in Autopilot emails that takes you straight to your Autopilot page, and billing emails that show the amount and retry date when a payment fails.",
+        "link": "/pricing"
+    },
+    {
+        "date": "2026-12-10",
         "tag": "feature",
         "text": "Prospect report cards now put the grade in context: how often players with similar grades became top fantasy starters, where the grade sits inside its own class, and how it has moved over the season.",
         "link": "/prospects"

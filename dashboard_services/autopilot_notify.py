@@ -55,6 +55,7 @@ from __future__ import annotations
 
 import html
 import logging
+import os
 from typing import Any, Dict, List, Optional
 
 from dashboard_services import autopilot_store as store
@@ -64,6 +65,14 @@ logger = logging.getLogger(__name__)
 
 def _page_url(platform, season, league_id) -> str:
     return f"/{platform}/{season}/{league_id}/autopilot"
+
+
+def _absolute_page_url(platform, season, league_id) -> str:
+    """Absolute Autopilot-page URL for the email CTA (push keeps the
+    relative path). Same base rule as utils.email._base_url."""
+    base = (os.environ.get("SITE_BASE_URL")
+            or "https://brfantasyfootball.com").rstrip("/")
+    return f"{base}{_page_url(platform, season, league_id)}"
 
 
 def _group_label(plan: Dict[str, Any], index: int) -> str:
@@ -205,23 +214,60 @@ def _send(account_id, platform, league_id, season, settings,
             if email:
                 from utils.email import send_email
 
-                items = "".join(
-                    f"<li>{html.escape(line)}</li>" for line in email_lines
+                from utils.digest import email_shell
+
+                rows = "".join(
+                    f'<tr><td class="em-row" style="padding:11px 8px 11px 0;'
+                    f'font-size:14px;color:#122d4b;line-height:1.45;'
+                    f'text-align:left;border-bottom:1px solid #e6ebf2;'
+                    f'vertical-align:top;">{html.escape(line)}</td></tr>'
+                    for line in email_lines
+                )
+                table = (
+                    '<table role="presentation" width="100%" cellpadding="0" '
+                    'cellspacing="0" style="border-collapse:collapse;'
+                    f'margin-top:10px;">{rows}</table>'
+                    if rows else ""
                 )
                 opener_html = (
-                    f"<p>{html.escape(email_opener)}</p>" if email_opener else ""
+                    f'<p class="em-t" style="margin:14px 0 0;font-size:15px;'
+                    f'color:#122d4b;line-height:1.6;">'
+                    f"{html.escape(email_opener)}</p>"
+                    if email_opener else ""
+                )
+                inner = (
+                    f"{opener_html}{table}"
+                    f'<p class="em-t2" style="margin:14px 0 0;font-size:13px;'
+                    f'color:#64748b;line-height:1.6;">Details and the full '
+                    f"audit log are on your Autopilot page.</p>"
+                )
+                headline = email_subject
+                if league_name and headline.endswith(f" \u00b7 {league_name}"):
+                    headline = headline[: -len(f" \u00b7 {league_name}")]
+                body_html = email_shell(
+                    inner,
+                    subtitle=email_subject,
+                    headline=headline,
+                    kicker=(
+                        f"Autopilot \u00b7 {league_name}"
+                        if league_name else "Autopilot"
+                    ),
+                    dash_url=_absolute_page_url(platform, season, league_id),
+                    cta_label="Open Autopilot",
+                    footer_kind="autopilot",
+                    preheader=email_opener or email_subject,
                 )
                 text_parts = [email_subject]
                 if email_opener:
                     text_parts.append(email_opener)
                 text_parts.append("\n".join(email_lines))
+                text_parts.append(
+                    "Autopilot page: "
+                    + _absolute_page_url(platform, season, league_id))
                 result = send_email(
                     email,
                     email_subject,
-                    f"{opener_html}"
-                    f"<ul>{items}</ul>"
-                    f"<p>Details and the full audit log are on your "
-                    f"Autopilot page.</p>",
+                    body_html,
                     text="\n\n".join(text_parts),
                     tags=["autopilot"],
                 )

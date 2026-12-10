@@ -110,6 +110,111 @@ def build_email(season: int, rows: list, latest_week=None) -> tuple:
     return render_email(report)
 
 
+def _row(label: str, value) -> str:
+    return (
+        '<tr><td class="em-row" style="padding:11px 8px 11px 0;'
+        'font-size:14px;color:#64748b;line-height:1.45;text-align:left;'
+        'border-bottom:1px solid #e6ebf2;vertical-align:top;">'
+        f"{html_lib.escape(str(label))}</td>"
+        '<td class="em-row" style="padding:11px 8px 11px 0;'
+        'font-size:14px;color:#122d4b;line-height:1.45;text-align:right;'
+        'border-bottom:1px solid #e6ebf2;vertical-align:top;'
+        f'font-weight:800;">{html_lib.escape(str(value))}</td></tr>'
+    )
+
+
+def _table(pairs: list) -> str:
+    if not pairs:
+        return ""
+    rows = "".join(_row(label, value) for label, value in pairs)
+    return (
+        '<table role="presentation" width="100%" cellpadding="0" '
+        'cellspacing="0" style="border-collapse:collapse;margin-top:4px;">'
+        f"{rows}</table>"
+    )
+
+
+def _section(title: str, inner: str) -> str:
+    if not inner:
+        return ""
+    return (
+        '<div style="margin:24px 0 0;font-size:11px;font-weight:800;'
+        'letter-spacing:.08em;text-transform:uppercase;color:#64748b;">'
+        f"{html_lib.escape(title)}</div>{inner}"
+    )
+
+
+def build_html(season: int, rows: list, latest_week=None) -> str:
+    """The report as a v3-shell HTML email: record tables, not a <pre>.
+
+    Built from the same structured report dict as the plain-text
+    render, so the two parts can never disagree. Pure.
+    """
+    from data_building.breakout_engine.weekly_report import (
+        build_weekly_report,
+    )
+    from utils.digest import email_shell
+
+    report = build_weekly_report(rows, season, latest_week=latest_week)
+    new_bucket = report["newly_graded"]["bucket"]
+    overall = report["cumulative"]["overall"]
+    week = report.get("latest_week")
+    headline = (
+        f"Breakout report \u00b7 Week {week}" if week else "Breakout report"
+    )
+    lead = (
+        f"Wednesday grading for the {season} breakout calls, "
+        f"scoring version {report['scoring_version']}."
+    )
+    graded = int(overall.get("graded") or 0)
+    hit_rate = ""
+    if graded:
+        hit_rate = (
+            f"{(int(overall.get('hit') or 0) + int(overall.get('partial') or 0)) / graded:.1%}"
+        )
+    plan = report.get("suggested_changes") or {}
+    plan_lines = []
+    for key in ("conversions", "investigations"):
+        plan_lines.extend(str(x) for x in (plan.get(key) or []))
+    if not plan_lines and plan.get("no_change_reason"):
+        plan_lines.append(str(plan["no_change_reason"]))
+    plan_html = "".join(
+        f'<p class="em-t" style="margin:10px 0 0;font-size:14px;'
+        f'color:#122d4b;line-height:1.6;">{html_lib.escape(line)}</p>'
+        for line in plan_lines
+    )
+    inner = (
+        f'<p class="em-t" style="margin:14px 0 0;font-size:15px;'
+        f'color:#122d4b;line-height:1.6;">{html_lib.escape(lead)}</p>'
+        + _section("Graded this week", _table([
+            ("Calls graded", new_bucket.get("graded", 0)),
+            ("Hits", new_bucket.get("hit", 0)),
+            ("Partial", new_bucket.get("partial", 0)),
+            ("Misses", new_bucket.get("miss", 0)),
+        ]))
+        + _section("Season record", _table([
+            ("Calls graded", overall.get("graded", 0)),
+            ("Hits", overall.get("hit", 0)),
+            ("Partial", overall.get("partial", 0)),
+            ("Misses", overall.get("miss", 0)),
+            ("Season: hit or partial", hit_rate),
+        ]))
+        + _section("Suggested changes", plan_html)
+    )
+    base = (os.environ.get("SITE_BASE_URL")
+            or "https://brfantasyfootball.com").rstrip("/")
+    return email_shell(
+        inner,
+        subtitle=headline,
+        headline=headline,
+        kicker="Internal \u00b7 Wednesday grading",
+        dash_url=base + "/",
+        cta_label="Open BR Fantasy",
+        footer_kind="internal",
+        preheader=lead,
+    )
+
+
 def resolve_recipient() -> str:
     """Where the report goes: the dedicated override first, then the
     sending account (the report is for the account owner)."""
@@ -120,15 +225,16 @@ def resolve_recipient() -> str:
     return ""
 
 
-def deliver(subject: str, body: str, recipient: str):
+def deliver(subject: str, body: str, recipient: str, html_body: str = ""):
     """Send via the app's existing email path. Returns the SendResult."""
     from utils.email_delivery import send_email
 
-    html_body = (
-        '<pre style="font-family: ui-monospace, Menlo, Consolas, '
-        'monospace; font-size: 13px; line-height: 1.5; white-space: '
-        f'pre-wrap;">{html_lib.escape(body)}</pre>'
-    )
+    if not html_body:
+        html_body = (
+            '<pre style="font-family: ui-monospace, Menlo, Consolas, '
+            'monospace; font-size: 13px; line-height: 1.5; white-space: '
+            f'pre-wrap;">{html_lib.escape(body)}</pre>'
+        )
     return send_email(
         recipient, subject, html_body, text=body,
         tags=["breakout-weekly-report"],
@@ -172,7 +278,11 @@ def main(argv=None) -> int:
         print("[email] breakout-report: sent=0 (email not configured)")
         return 0
 
-    result = deliver(subject, body, recipient)
+    try:
+        html_body = build_html(season, rows, _latest_week(season))
+    except Exception:
+        html_body = ""
+    result = deliver(subject, body, recipient, html_body=html_body)
     print()
     if result.ok:
         print(f"Report emailed to {recipient} via {result.provider}.")

@@ -32,18 +32,20 @@ logger = logging.getLogger(__name__)
 
 
 # White cards on the cool-gray email canvas. Accent = left navy-blue bar for actions.
+# v3 (2026-12-10): sections are hairline rows, not cards - a muted section
+# heading over content separated by a 1px rule, like the site's tables.
 EMAIL_CARD_STYLE = (
-    "margin:16px 0 0;padding:14px 16px;border-radius:12px;"
-    "background:#ffffff;border:1px solid #e6ebf2;"
+    "margin:16px 0 0;padding:14px 0 2px;"
+    "border-top:1px solid #e6ebf2;"
 )
-EMAIL_CARD_ACCENT_STYLE = EMAIL_CARD_STYLE + "border-left:3px solid #2563eb;"
+EMAIL_CARD_ACCENT_STYLE = EMAIL_CARD_STYLE
 _EMAIL_KICKER = (
     "font-size:11px;font-weight:800;letter-spacing:.06em;"
-    "text-transform:uppercase;color:#334155;"
+    "text-transform:uppercase;color:#64748b;"
 )
 _EMAIL_CTA = (
     "display:inline-block;margin-top:2px;font-size:13px;font-weight:700;"
-    "color:#2563eb;text-decoration:none;"
+    "color:#122d4b;text-decoration:none;"
 )
 
 
@@ -79,7 +81,7 @@ def section_card(
     return (
         f'<div class="em-sect" style="{chrome}">'
         f'<div class="em-k" style="{_EMAIL_KICKER}">{title_s}</div>'
-        f'<div class="em-t" style="margin-top:8px;font-size:15px;color:#0f172a;line-height:1.5;">{inner}</div>'
+        f'<div class="em-t" style="margin-top:8px;font-size:15px;color:#122d4b;line-height:1.5;">{inner}</div>'
         f"{link}</div>"
     )
 
@@ -1522,30 +1524,32 @@ MAX_WIDTH_PX = 600
 # [data-ogsc] on the markup instead, so the same rules ship under both.
 _DARK_MODE_RULES: tuple = (
     (".em-wrap", (("background", "#0b1220"),)),
-    (".em-card", (("background", "#1a2438"), ("border-color", "#2f3f5c"))),
-    (".em-head", (("background", "#0b1220"),)),
+    (".em-card", (("background", "#16233a"), ("border-color", "#2f3f5c"))),
+    (".em-head", (("background", "#122d4b"),)),
     (".em-sub", (("color", "#ffffff"),)),
-    (".em-kicker", (("color", "#93c5fd"),)),
-    (".em-cbody", (("background", "#1a2438"),)),
-    (".em-foot", (("background", "#1a2438"), ("border-color", "#2f3f5c"))),
+    (".em-kicker", (("color", "#38bdf8"),)),
+    (".em-cbody", (("background", "#16233a"),)),
+    (".em-foot", (("background", "#16233a"), ("border-color", "#2f3f5c"))),
     (".em-foot-t", (("color", "#94a3b8"),)),
-    (".em-cta-btn", (("background", "#3b82f6"),)),
-    (".em-h", (("color", "#cbd5e1"),)),
-    (".em-greet", (("color", "#f1f5f9"),)),
-    (".em-t", (("color", "#f1f5f9"),)),
-    (".em-t2", (("color", "#cbd5e1"),)),
+    (".em-cta-btn", (("background", "#38bdf8"), ("color", "#122d4b"))),
+    (".em-hl", (("color", "#ffffff"),)),
+    (".em-h", (("color", "#e5e7eb"),)),
+    (".em-greet", (("color", "#e5e7eb"),)),
+    (".em-t", (("color", "#e5e7eb"),)),
+    (".em-t2", (("color", "#94a3b8"),)),
     (".em-t3", (("color", "#94a3b8"),)),
-    (".em-k", (("color", "#cbd5e1"),)),
-    (".em-link", (("color", "#60a5fa"),)),
-    (".em-cta-a", (("color", "#60a5fa"),)),
-    (".em-sect", (("background", "#222f47"), ("border-color", "#2f3f5c"))),
-    (".em-chip", (("background", "#1e3a8a"), ("color", "#bfdbfe"))),
-    (".em-alert", (("background", "#451a03"), ("border-color", "#92400e"))),
-    (".em-alert-k", (("color", "#fbbf24"),)),
-    (".em-alert-t", (("color", "#fde68a"),)),
+    (".em-k", (("color", "#94a3b8"),)),
+    (".em-link", (("color", "#38bdf8"),)),
+    (".em-cta-a", (("color", "#38bdf8"),)),
+    (".em-sect", (("border-top-color", "#2f3f5c"),)),
+    (".em-chip", (("background", "#122d4b"), ("color", "#38bdf8"))),
+    (".em-alert", (("background", "#3f1d1d"), ("border-color", "#7f1d1d"))),
+    (".em-alert-k", (("color", "#fecaca"),)),
+    (".em-alert-t", (("color", "#fecaca"),)),
     (".em-up", (("color", "#4ade80"),)),
-    (".em-dn", (("color", "#f87171"),)),
-    (".em-urgent", (("color", "#7fb0ff"),)),
+    (".em-dn", (("color", "#ff6b69"),)),
+    (".em-urgent", (("color", "#38bdf8"),)),
+    (".em-row", (("border-color", "#2f3f5c"),)),
     (".em-rowb", (("border-top-color", "#2f3f5c"), ("border-bottom-color", "#2f3f5c"))),
 )
 
@@ -1557,6 +1561,20 @@ def _dark_mode_css() -> str:
         for sel, decls in _DARK_MODE_RULES:
             body = ";".join(f"{prop}:{val} !important" for prop, val in decls)
             parts.append(f"{prefix}{sel}{{{body};}}")
+        # Inline-style flips from the v3 mock: body copy carries its light
+        # color inline, so dark mode recolors it by style match. Order
+        # matters - the .12em letter-spacing rule (the kicker) must win
+        # over the navy-text rule, exactly as in the mock.
+        parts.append(
+            f'{prefix}[style*="color:#122d4b"]{{color:#e5e7eb !important}}'
+            f'{prefix}[style*="color:#64748b"]{{color:#94a3b8 !important}}'
+            f'{prefix}[style*="color:#16a34a"]{{color:#4ade80 !important}}'
+            f'{prefix}[style*="color:#dc2626"]{{color:#ff6b69 !important}}'
+            f'{prefix}[style*="color:#7f1d1d"]{{color:#fecaca !important}}'
+            f'{prefix}[style*="letter-spacing:.12em"]{{color:#38bdf8 !important}}'
+            f'{prefix}[style*="border-bottom:2px solid #122d4b"]'
+            "{border-bottom-color:#38bdf8 !important}"
+        )
         return "".join(parts)
     return (
         "<style>"
@@ -1572,36 +1590,53 @@ def email_shell(
     *,
     subtitle: str,
     dash_url: str = "",
-    cta_label: str = "Open your dashboard →",
+    cta_label: str = "Open your dashboard",
     unsub_href: str = "{UNSUB}",
     logo_url: str = "",
     brand_mark_url: str = "",
     footer_kind: str = "weekly_digest",
     header_theme: str = "dark",
     preheader: str = "",
+    headline: str = "",
+    kicker: str = "",
+    context_label: str = "",
 ) -> str:
-    """Wrap email body in the BR Fantasy chrome.
+    """Wrap email body in the BR Fantasy v3 chrome (2026-12-10).
 
-    ``footer_kind`` controls unsubscribe copy:
+    The v3 shell is the slim, data-forward design Kaedon approved from
+    the email-redesign-v3 mock: a slim navy wordmark bar (text only, no
+    header image) with an optional small context label on the right,
+    then the headline inside the body under a small kicker, content as
+    tables and hairline rows (no cards), one accent (sky #38bdf8, on
+    the bar and the dark-mode CTA flip), and a navy CTA that flips to
+    sky with navy text in dark mode. ``logo_url`` / ``brand_mark_url``
+    and ``header_theme`` are accepted for call-site compatibility and
+    ignored: the v3 header carries no image and there is one shell for
+    every email.
+
+    ``footer_kind`` controls the footer copy:
       - ``weekly_digest`` (default)
       - ``onboarding``: signup / PRO welcome emails
-      - ``billing``: transactional account notices (dunning, trial expiry,
-        win-back). No unsubscribe link: these are required billing notices,
-        not marketing.
+      - ``billing``: transactional account notices (dunning, trial
+        expiry, win-back). No unsubscribe link: these are required
+        billing notices, not marketing.
+      - ``autopilot``: Autopilot run reports for a connected league.
+      - ``internal``: internal reports for the account owner.
 
-    ``header_theme`` controls the masthead:
-      - ``dark`` (default): navy header with the light distressed wordmark.
-      - ``light``: white header with the full-color navy wordmark and no
-        redundant kicker line (pair with light-mode logo assets).
+    ``headline`` is the in-body headline (defaults to ``subtitle``,
+    which also stays the document title). ``kicker`` is the small
+    uppercase label above the headline; ``context_label`` sits at the
+    right of the navy bar (e.g. a week label).
 
-    ``preheader`` is hidden inbox preview text. It must be the first text in
-    the HTML body; zero-width padding keeps clients from pulling body copy
-    into the snippet.
+    ``preheader`` is hidden inbox preview text. It must be the first
+    text in the HTML body; zero-width padding keeps clients from
+    pulling body copy into the snippet.
 
-    The shell returns a full HTML document with ``color-scheme`` meta tags
-    and a dark-mode stylesheet, so clients that support it (Apple Mail,
-    Outlook apps) render an intentional dark theme instead of smart-inverting
-    the light one.
+    The shell returns a full HTML document with ``color-scheme`` meta
+    tags and a dark-mode stylesheet, so clients that support it (Apple
+    Mail, Outlook apps) render an intentional dark theme instead of
+    smart-inverting the light one. Every text element carries an em-*
+    class or a mock-matched inline style so the dark rules flip it.
     """
     pre = (preheader or "").strip()
     pre_html = ""
@@ -1613,62 +1648,25 @@ def email_shell(
             f"{escape(pre, quote=False)}{pad}</div>"
         )
     sub = escape(subtitle or "Your weekly fantasy digest", quote=False)
-    base_logo = (logo_url or "").strip()
-    mark = (brand_mark_url or "").strip()
-    logo_block = ""
-    if base_logo or mark:
-        imgs = []
-        if mark:
-            imgs.append(
-                f'<img src="{escape(mark, quote=True)}" alt="" width="36" height="36" '
-                f'style="display:block;border:0;outline:none;width:36px;height:36px;'
-                f'border-radius:8px;" />'
-            )
-        if base_logo:
-            imgs.append(
-                f'<img src="{escape(base_logo, quote=True)}" alt="BR Fantasy" width="160" '
-                f'style="display:block;border:0;outline:none;width:160px;height:auto;'
-                f'max-width:70%;" />'
-            )
-        logo_block = (
-            '<div style="margin:0 0 14px;">'
-            + (
-                f'<table role="presentation" cellpadding="0" cellspacing="0"><tr>'
-                f'<td style="vertical-align:middle;padding-right:12px;">{imgs[0]}</td>'
-                f'<td style="vertical-align:middle;">{imgs[1] if len(imgs) > 1 else ""}</td>'
-                f"</tr></table>"
-                if len(imgs) == 2
-                else imgs[0]
-            )
-            + "</div>"
-        )
-    # Palette. "light" matches the site theme (navy --accent #122d4b on a
-    # white masthead); "dark" keeps the original weekly-digest chrome so that
-    # email is unchanged.
-    if header_theme == "light":
-        wrapper_bg = "#f4f6f8"
-        card_border = "#e8eef4"
-        header_bg = "#ffffff"
-        subtitle_color = "#122d4b"
-        divider = "#122d4b"
-        body_bg = "#f8fafc"
-        cta_bg = "#122d4b"
-        footer_border = "#e8eef4"
-        footer_color = "#64748b"
-        kicker_html = ""
-    else:
-        wrapper_bg = "#e8eef5"
-        card_border = "#dbe3ee"
-        header_bg = "#0b1220"
-        subtitle_color = "#ffffff"
-        divider = "#2563eb"
-        body_bg = "#f7f9fc"
-        cta_bg = "#2563eb"
-        footer_border = "#e6ebf2"
-        footer_color = "#94a3b8"
+    head = escape(headline or subtitle or "", quote=False)
+    kick = escape(kicker or "", quote=False)
+    ctx = escape(context_label or "", quote=False)
+    ctx_html = (
+        f'<td style="text-align:right;font-size:12px;color:#94a3b8;'
+        f'padding:14px 20px 14px 0;">{ctx}</td>'
+        if ctx else '<td></td>'
+    )
+    kicker_html = ""
+    if kick:
         kicker_html = (
-            '<div class="em-kicker" style="color:#93c5fd;font-size:11px;font-weight:800;'
-            'letter-spacing:.14em;text-transform:uppercase;">BR Fantasy</div>'
+            '<div style="font-size:11px;font-weight:800;letter-spacing:.12em;'
+            f'text-transform:uppercase;color:#122d4b;">{kick}</div>'
+        )
+    headline_html = ""
+    if head:
+        headline_html = (
+            f'<div class="em-hl" style="font-size:23px;font-weight:800;'
+            f'color:#122d4b;line-height:1.25;margin-top:6px;">{head}</div>'
         )
     cta = ""
     if dash_url:
@@ -1676,10 +1674,11 @@ def email_shell(
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:24px;">
   <tr>
     <td>
-      <a class="em-cta-btn" href="{escape(dash_url, quote=True)}" style="display:block;background:{cta_bg};color:#ffffff;text-decoration:none;font-weight:700;font-size:15px;padding:14px 20px;border-radius:10px;text-align:center;">{escape(cta_label, quote=False)}</a>
+      <a class="em-cta-btn" href="{escape(dash_url, quote=True)}" style="display:block;background:#122d4b;color:#ffffff;text-decoration:none;font-weight:700;font-size:15px;padding:14px 20px;border-radius:10px;text-align:center;">{escape(cta_label, quote=False)}</a>
     </td>
   </tr>
 </table>"""
+    footer_color = "#64748b"
     if footer_kind == "billing":
         footer = (
             "You're getting this because you have (or had) BR Fantasy PRO. "
@@ -1692,6 +1691,14 @@ def email_shell(
             f'<a href="{escape(unsub_href, quote=True)}" style="color:{footer_color};">Unsubscribe</a> '
             "from welcome and onboarding emails. Weekly digests are separate."
         )
+    elif footer_kind == "autopilot":
+        footer = (
+            "Autopilot ran on a league you connected to BR Fantasy. "
+            "Manage Autopilot and email notifications on the league's "
+            "Autopilot page."
+        )
+    elif footer_kind == "internal":
+        footer = "Internal report for the BR Fantasy account owner."
     else:
         footer = (
             "You're getting this because you signed in to BR Fantasy. "
@@ -1710,20 +1717,22 @@ def email_shell(
 {_dark_mode_css()}
 </head>
 <body style="margin:0;padding:0;word-spacing:normal;">
-<div class="em-wrap" style="background:{wrapper_bg};padding:28px 12px;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;">
+<div class="em-wrap" style="background:#eef2f7;padding:28px 12px;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;">
   {pre_html}
-  <div class="em-card" style="max-width:{MAX_WIDTH_PX}px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid {card_border};">
-    <div class="em-head" style="background:{header_bg};padding:22px 24px 18px;">
-      {logo_block}
+  <div class="em-card" style="max-width:{MAX_WIDTH_PX}px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #dbe3ee;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#122d4b;">
+      <tr>
+        <td style="padding:14px 20px;font-size:16px;font-weight:800;color:#ffffff;letter-spacing:.01em;">BR <span style="color:#38bdf8;">Fantasy</span></td>
+        {ctx_html}
+      </tr>
+    </table>
+    <div class="em-cbody" style="padding:22px 20px 24px;background:#ffffff;">
       {kicker_html}
-      <div class="em-sub" style="color:{subtitle_color};font-size:22px;font-weight:800;margin-top:6px;line-height:1.25;">{sub}</div>
-    </div>
-    <div style="height:4px;background:{divider};line-height:4px;font-size:0;">&nbsp;</div>
-    <div class="em-cbody" style="padding:22px 20px 24px;background:{body_bg};">
+      {headline_html}
       {inner_html}
       {cta}
     </div>
-    <div class="em-foot" style="padding:16px 22px;background:#ffffff;border-top:1px solid {footer_border};">
+    <div class="em-foot" style="padding:14px 20px;background:#ffffff;border-top:1px solid #e6ebf2;">
       <p class="em-foot-t" style="margin:0;font-size:11px;color:{footer_color};line-height:1.6;">
         {footer}
       </p>
@@ -1737,7 +1746,7 @@ def email_shell(
 def greeting_html(first_name: Optional[str]) -> str:
     hi = escape(first_name.strip(), quote=False) if first_name and first_name.strip() else "there"
     return (
-        f'<p class="em-greet" style="margin:0 0 12px;font-size:15px;color:#0f172a;font-weight:600;">'
+        f'<p class="em-greet" style="margin:0 0 12px;font-size:15px;color:#122d4b;font-weight:600;">'
         f"Hey {hi},</p>"
     )
 
@@ -1748,7 +1757,7 @@ def heading(title: str) -> str:
         return ""
     return (
         f'<h3 class="em-h" style="margin:20px 0 0;font-size:11px;font-weight:800;text-transform:uppercase;'
-        f'letter-spacing:.06em;color:#334155;">{t}</h3>'
+        f'letter-spacing:.08em;color:#64748b;">{t}</h3>'
     )
 
 
@@ -1758,7 +1767,7 @@ def format_chip_html(label: str) -> str:
         return ""
     return (
         f'<span class="em-chip" style="display:inline-block;margin-top:8px;padding:5px 12px;border-radius:999px;'
-        f'background:#dbeafe;color:#1d4ed8;font-size:11px;font-weight:700;letter-spacing:.02em;">'
+        f'background:#122d4b;color:#38bdf8;font-size:11px;font-weight:700;letter-spacing:.02em;">'
         f"{escape(text, quote=False)}</span>"
     )
 
@@ -1871,17 +1880,17 @@ def leagues_snapshot_table_html(entries: list) -> str:
         label = escape(name, quote=False)
         if href:
             label = (
-                f'<a class="em-t" href="{escape(href, quote=True)}" style="color:#0f172a;'
+                f'<a class="em-t" href="{escape(href, quote=True)}" style="color:#122d4b;'
                 f'text-decoration:none;">{label}</a>'
             )
         meta = escape(chip, quote=False)
         focus_cls = "em-urgent" if urgent else "em-t2"
-        focus_color = "#1d4ed8" if urgent else "#334155"
+        focus_color = "#122d4b" if urgent else "#64748b"
         rowb_cls = "em-rowb" if i else ""
         border = "border-top:1px solid #eef2f7;" if i else ""
         standing_html = (
             f'<td class="{rowb_cls} em-t" style="padding:12px 0 12px 12px;{border}font-size:13px;font-weight:700;'
-            f'color:#0f172a;text-align:right;white-space:nowrap;vertical-align:top;">'
+            f'color:#122d4b;text-align:right;white-space:nowrap;vertical-align:top;">'
             f"{escape(standing, quote=False)}</td>"
             if standing else
             f'<td class="{rowb_cls}" style="padding:12px 0;{border}"></td>'
@@ -1898,7 +1907,7 @@ def leagues_snapshot_table_html(entries: list) -> str:
         body += (
             f"<tr>"
             f'<td class="{rowb_cls}" style="padding:12px 0;{border}vertical-align:top;">'
-            f'<div class="em-t" style="font-size:15px;font-weight:700;color:#0f172a;line-height:1.3;">{label}</div>'
+            f'<div class="em-t" style="font-size:15px;font-weight:700;color:#122d4b;line-height:1.3;">{label}</div>'
             f"{meta_html}{focus_html}</td>"
             f"{standing_html}</tr>"
         )
@@ -1973,7 +1982,7 @@ def thursday_alert_html(items: Optional[list], *, compact: bool = False) -> str:
             escape(str(it.get("name") or ""), quote=False) for it in rows[:3]
         )
         return (
-            '<p class="em-alert-t" style="margin:0 0 8px;font-size:13px;color:#92400e;line-height:1.5;">'
+            '<p class="em-alert-t" style="margin:0 0 8px;font-size:13px;color:#7f1d1d;line-height:1.5;">'
             f"<strong>Thursday night:</strong> set your lineup early, {names} "
             "play Thursday.</p>"
         )
@@ -1996,12 +2005,12 @@ def thursday_alert_html(items: Optional[list], *, compact: bool = False) -> str:
         body += f". Kickoff {sorted(kickoffs)[0]}"
     body += "."
     return (
-        '<div class="em-alert" style="margin:0 0 12px;padding:12px 14px;border-radius:12px;'
-        'background:#fffbeb;border:1px solid #fcd34d;">'
-        '<div class="em-alert-k" style="font-size:11px;font-weight:800;color:#92400e;'
+        '<div class="em-alert" style="margin:0 0 12px;padding:13px 15px;border-radius:10px;'
+        'background:#fef2f2;border:1px solid #fecaca;">'
+        '<div class="em-alert-k" style="font-size:11px;font-weight:800;color:#dc2626;'
         'text-transform:uppercase;letter-spacing:.08em;margin-bottom:4px;">'
         "Thursday night</div>"
-        f'<div class="em-alert-t" style="font-size:15px;color:#78350f;line-height:1.5;">{body}</div>'
+        f'<div class="em-alert-t" style="font-size:15px;color:#7f1d1d;line-height:1.5;">{body}</div>'
         "</div>"
     )
 
@@ -2012,7 +2021,7 @@ def league_activity_html(bullets: Optional[list], *, href: str = "") -> str:
     if not clean:
         return ""
     items = "".join(
-        f'<li class="em-t" style="margin:0 0 6px;font-size:15px;color:#0f172a;line-height:1.5;">'
+        f'<li class="em-t" style="margin:0 0 6px;font-size:15px;color:#122d4b;line-height:1.5;">'
         f"{escape(b, quote=False)}</li>"
         for b in clean[:4]
     )
@@ -2047,11 +2056,11 @@ def league_summary_html(
     stakes = ""
     if (stakes_line or "").strip():
         stakes = (
-            '<div class="em-t2" style="font-size:13px;color:#475569;margin-top:3px;">'
+            '<div class="em-t2" style="font-size:13px;color:#64748b;margin-top:3px;">'
             f"{escape(stakes_line.strip(), quote=False)}</div>"
         )
     return (
-        f'<div class="em-t" style="margin:0 0 8px;font-size:{size};color:#0f172a;line-height:1.4;">'
+        f'<div class="em-t" style="margin:0 0 8px;font-size:{size};color:#122d4b;line-height:1.4;">'
         f"{headline}{chip}{stakes}</div>"
     )
 
@@ -2123,14 +2132,14 @@ def waiver_html(
         if base and platform and season and league_id and pid:
             link = player_deep_link(base, platform, season, league_id, pid, name)
             label = (
-                f'<a class="em-link" href="{escape(link, quote=True)}" style="color:#0f172a;'
+                f'<a class="em-link" href="{escape(link, quote=True)}" style="color:#122d4b;'
                 f'text-decoration:none;font-weight:700;">{label}</a>'
             )
         meta = " · ".join(p for p in (pos, reason) if p)
-        border = "border-top:1px solid #e2e8f0;" if shown else ""
+        border = "border-top:1px solid #e6ebf2;" if shown else ""
         rowb = "em-rowb" if shown else ""
         rows += (
-            f'<tr><td class="{rowb} em-t" style="padding:8px 0;{border}font-size:15px;color:#0f172a;">{label}'
+            f'<tr><td class="{rowb} em-t" style="padding:8px 0;{border}font-size:15px;color:#122d4b;">{label}'
             f'<div class="em-t3" style="font-size:13px;color:#64748b;margin-top:2px;">{escape(meta, quote=False)}</div>'
             f"</td></tr>"
         )
@@ -2172,14 +2181,14 @@ def roster_core_html(
         if base and platform and season and league_id and pid:
             link = player_deep_link(base, platform, season, league_id, pid, name)
             label = (
-                f'<a class="em-link" href="{escape(link, quote=True)}" style="color:#0f172a;'
+                f'<a class="em-link" href="{escape(link, quote=True)}" style="color:#122d4b;'
                 f'text-decoration:none;font-weight:600;">{label}</a>'
             )
         pos_s = escape(pos, quote=False)
         rows += (
             f'<tr><td class="em-t" style="padding:6px 0;font-size:15px;">{label}'
             f'<div class="em-t3" style="font-size:13px;color:#64748b;">{pos_s}</div></td>'
-            f'<td class="em-t" style="padding:6px 0;font-size:15px;font-weight:700;color:#0f172a;'
+            f'<td class="em-t" style="padding:6px 0;font-size:15px;font-weight:700;color:#122d4b;'
             f'text-align:right;white-space:nowrap;">{val:.0f}</td></tr>'
         )
     if not rows:
@@ -2244,7 +2253,7 @@ def _mover_rows(
         )
         cells += (
             f'<tr><td class="em-t" style="padding:6px 0;font-size:15px;">'
-            f'<a class="em-link" href="{href}" style="color:#0f172a;text-decoration:none;font-weight:600;">'
+            f'<a class="em-link" href="{href}" style="color:#122d4b;text-decoration:none;font-weight:600;">'
             f"{nm}</a>{note_html}</td>"
             f'<td class="{dcls}" style="padding:6px 0;font-size:15px;font-weight:700;color:{color};'
             f'text-align:right;white-space:nowrap;">{arrow} {abs(delta):.0f}</td></tr>'

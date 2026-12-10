@@ -115,5 +115,8 @@ def test_cross_league_action_without_league_still_renders():
 def test_light_mode_defaults_unchanged():
     html = email_shell(greeting_html("Kaedon"), subtitle="Test")
     assert "background:#ffffff" in html  # card stays white in light mode
-    assert "color:#0f172a" in html  # primary text stays dark in light mode
-    assert "background:#0b1220" in html  # navy masthead unchanged
+    assert "color:#122d4b" in html  # primary text is site navy in light mode
+    assert "background:#122d4b" in html  # slim navy wordmark bar
+    assert "color:#38bdf8" in html  # sky is the sole accent (on the bar)
+    assert "#2563eb" not in html and "#3b82f6" not in html  # no royal blue
+    assert "#0f172a" not in html

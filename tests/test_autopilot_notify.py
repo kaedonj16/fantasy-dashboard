@@ -384,3 +384,47 @@ def test_routine_reports_compile_into_one_email(sent):
     assert "Autopilot set your lineup in Josh Allen's Twitter" in mail["text"]
     assert "Autopilot added Pat Freiermuth" in mail["text"]
     assert sent["queue"] == []
+
+
+def test_autopilot_email_uses_v3_shell_with_cta(sent, monkeypatch):
+    """v3 (2026-12-10): Autopilot email HTML goes through email_shell.
+
+    Pins the shell markers (slim navy wordmark bar, em-* classes, the
+    dedicated Autopilot footer) and a real CTA link to the league's
+    Autopilot page - the bare <p>/<ul> fragment is gone.
+    """
+    monkeypatch.setenv(
+        "SITE_BASE_URL", "https://brfantasyfootball.com")
+    notify.notify_execution(
+        ACCOUNT, "espn", LEAGUE, SEASON, EXECUTED, PLAN)
+    notify.flush_queued_notifications()
+    mail = sent["email"][0]
+    body = mail["html"]
+    # Shell markers: full document, navy bar with the sky-accent wordmark.
+    assert body.startswith("<!DOCTYPE html>")
+    assert 'class="em-wrap"' in body
+    assert 'class="em-card"' in body
+    assert 'style="background:#122d4b;"' in body
+    assert '<span style="color:#38bdf8;">Fantasy</span>' in body
+    # Kicker + headline inside the body, Autopilot footer kind.
+    assert "Autopilot · Josh Allen's Twitter" in body
+    assert 'class="em-hl"' in body
+    assert "Autopilot ran on a league you connected to BR Fantasy." in body
+    assert "from weekly digest emails" not in body
+    # Real CTA: absolute href to this league's Autopilot page.
+    cta = (
+        'href="https://brfantasyfootball.com/espn/2026/'
+        '887776065/autopilot"'
+    )
+    assert cta in body
+    assert 'class="em-cta-btn"' in body
+    assert "Open Autopilot" in body
+    # The detail lines render as hairline rows, not a bare <ul>.
+    assert "<ul>" not in body
+    assert 'class="em-row"' in body
+    # No banned/off-palette colors anywhere in the email.
+    for banned in ("#2563eb", "#3b82f6", "#0f172a", "#0284c7", "#93c5fd"):
+        assert banned not in body
+    # Plain-text part stays sensible and carries the page URL.
+    assert "Autopilot page: https://brfantasyfootball.com/espn/2026/" \
+        "887776065/autopilot" in mail["text"]

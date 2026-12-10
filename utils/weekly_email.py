@@ -329,7 +329,7 @@ def compact_league_blurb(
         detail = chip
     return (
         f'<tr><td class="em-rowb" style="padding:10px 0;border-bottom:1px solid #eef2f7;">'
-        f'<a class="em-t" href="{escape(href)}" style="font-size:15px;font-weight:600;color:#0f172a;'
+        f'<a class="em-t" href="{escape(href)}" style="font-size:15px;font-weight:600;color:#122d4b;'
         f'text-decoration:none;">{escape(name)}</a>'
         + (f'<div class="em-t3" style="font-size:13px;color:#64748b;margin-top:2px;">{escape(detail)}</div>' if detail else "")
         + "</td></tr>"
@@ -502,8 +502,8 @@ def multi_league_sections_html(
             for card in blurbs:
                 if card.strip().startswith("<tr"):
                     card = (
-                        '<div style="margin:8px 0 0;padding:4px 16px 8px;border-radius:12px;'
-                        'background:#ffffff;border:1px solid #e6ebf2;">'
+                        '<div style="margin:8px 0 0;padding:10px 0 2px;'
+                        'border-top:1px solid #e6ebf2;">'
                         '<table style="width:100%;border-collapse:collapse;">'
                         + card + "</table></div>"
                     )
@@ -1391,15 +1391,16 @@ def build_digest(platform: str, league_id: str, season: int, roster_id: str,
         return None
 
     inner = greeting_html(first_name) + "".join(blocks)
-    subtitle = league_name if league_name else "Your weekly fantasy digest"
-    html = email_shell(inner, subtitle=subtitle, dash_url=dash_url,
-                       preheader=choose_preheader(snap))
-
     subject = choose_subject(
         league_name, fmt, rank=rank, wins=wins, losses=losses,
         lineup_note=lineup_note, matchup=matchup, waivers=waivers,
         my_risers=my_risers, pidx=pidx_s, thursday=thursday,
     )
+    subtitle = league_name if league_name else "Your weekly fantasy digest"
+    html = email_shell(inner, subtitle=subtitle, dash_url=dash_url,
+                       headline=subject, kicker="Weekly digest",
+                       context_label=league_name,
+                       preheader=choose_preheader(snap))
     return {
         "subject": subject,
         "html": html,
@@ -1484,7 +1485,7 @@ def build_multi_league_digest(
     else:
         intro_txt = f"Snapshot across {n} connected leagues."
     intro = (
-        f'<p class="em-t2" style="margin:0 0 4px;font-size:15px;color:#475569;line-height:1.5;">'
+        f'<p class="em-t2" style="margin:0 0 4px;font-size:15px;color:#64748b;line-height:1.5;">'
         f"{escape(intro_txt, quote=False)}</p>"
     )
     moves = ""
@@ -1522,7 +1523,8 @@ def build_multi_league_digest(
         inner,
         subtitle="Your leagues this week",
         dash_url=f"{base}/portfolio",
-        cta_label="Open your leagues →",
+        cta_label="Open your leagues",
+        kicker="Weekly digest",
         preheader=intro_txt,
     )
     tags = ["weekly-digest", "multi-league"]
