@@ -3117,6 +3117,7 @@ def render_matchup_slide(
         streaks: Optional[dict] = None,
         live_week_stats: Optional[dict] = None,
         win_prob_out: Optional[dict] = None,
+        schedule_lookup: Optional[dict] = None,
 ) -> str:
     """One slide with rows like:
        [Left Name] [Left Pts/Proj] [Right Pts/Proj] [Right Name]
@@ -3163,7 +3164,11 @@ def render_matchup_slide(
         offense_ranks = {}
         _fpts_data: dict = {}
         week_stats = {}
-        team_schedule_lookup = {}
+        # Compact keeps its no-loads contract (no week stats, no
+        # schedule fetch): a caller that needs the compact slide's win
+        # sim to match the full slide's — the dashboard — passes the
+        # shared schedule lookup in explicitly via schedule_lookup.
+        team_schedule_lookup = schedule_lookup or {}
     else:
         teams_index, offense_ranks, team_schedule_lookup = slide_shared_lookups(season, w)
         _fpts_data = fpts_against or {}
@@ -4434,7 +4439,7 @@ def render_matchup_slide(
     """
 
 
-def build_league_scores_list(matchups, viewer_rid, status_by_pid, proj_map, proj_lookup=None, frac_lookup=None, margin_lookup=None):
+def build_league_scores_list(matchups, viewer_rid, status_by_pid, proj_map, proj_lookup=None, frac_lookup=None, margin_lookup=None, league_id=None, season=None, week=None):
     """Build the League Scores payload from already-computed matchup data.
 
     The Weekly Hub carousel and the League Scores tab show the same numbers
@@ -4484,10 +4489,25 @@ def build_league_scores_list(matchups, viewer_rid, status_by_pid, proj_map, proj
         win_prob = None
         if right_side:
             try:
-                win_prob = round(compute_win_prob(
-                    left, right, status_by_pid, proj_map, frac_lookup=frac_lookup,
-                    margin_lookup=margin_lookup,
-                ) * 100.0, 1)
+                # ONE win sim: the League Scores tab prices games with
+                # the same Lineup Lab simulation the slides' win bar
+                # uses (same inputs, same seeded cache), falling back
+                # to the analytic model only when the sim has no line —
+                # exactly the slide builder's order. (This payload used
+                # to run the analytic model unconditionally, so the tab
+                # quoted different odds from the carousel above it.)
+                _line = simulate_matchup_line(
+                    left, right, status_by_pid, proj_map,
+                    frac_lookup=frac_lookup, margin_lookup=margin_lookup,
+                    league_id=league_id, season=season, week=week,
+                ) if week is not None else None
+                if _line is not None:
+                    win_prob = round(float(_line["win_prob"]) * 100.0, 1)
+                else:
+                    win_prob = round(compute_win_prob(
+                        left, right, status_by_pid, proj_map, frac_lookup=frac_lookup,
+                        margin_lookup=margin_lookup,
+                    ) * 100.0, 1)
             except Exception:
                 win_prob = None
         pids = [p.get("pid") for p in (left.get("starters") or []) if p]
