@@ -88,15 +88,39 @@ def _roster_map_owner(roster_map: dict, roster_id) -> Any:
     return roster_map.get(roster_id)
 
 
-def _record_pf_pa_for_roster(ctx: dict, roster_id: str, roster: dict | None = None) -> tuple[str, float, float]:
-    """Best-effort (record, PF, PA) for a roster.
+def _parse_record_games(record) -> int:
+    """Games played (W+L+T) implied by a "W-L" / "W-L-T" record string."""
+    parts = str(record or "").replace("–", "-").split("-")
+    total = 0
+    seen = False
+    for part in parts[:3]:
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            total += int(float(part))
+            seen = True
+        except (TypeError, ValueError):
+            return 0
+    return total if seen else 0
 
-    Prefer ``team_stats`` (platform-agnostic). Fall back to a dict-shaped
-    standings_map fixture, then ``roster.settings``.
+
+def _record_candidates(ctx: dict, roster_id: str, roster: dict | None = None) -> list:
+    """Whole-record candidates from every snapshot a ctx carries.
+
+    Each candidate is ``{record, pf, pa, games, source}`` taken ENTIRELY
+    from one source (standings_map entry, team_stats row, or the
+    roster's own settings). Iteration 5: surfaces used to mix fields
+    per-field (a stale standings_map's wins with fresher settings'
+    losses), and different page ctxs carry snapshots of different
+    weeks, so one league showed 5-6, 6-6 and 7-6 in a single visit.
+    Callers pick the candidate with the most games played: the
+    freshest snapshot wins whole, never a blend.
     """
-    record = ""
-    pf = 0.0
-    pa = 0.0
+    cands: list = []
+
+    def _fmt(w, l, t):
+        return f"{w}-{l}" + (f"-{t}" if t else "")
 
     standing = _standing_dict(ctx.get("standings_map") or {}, roster_id)
     if standing:
@@ -106,13 +130,21 @@ def _record_pf_pa_for_roster(ctx: dict, roster_id: str, roster: dict | None = No
             or standing.get("Record")
             or ""
         )
+        w = _safe_int(standing.get("wins"))
+        l = _safe_int(standing.get("losses"))
+        t = _safe_int(standing.get("ties"))
         if not record and (standing.get("wins") is not None or standing.get("losses") is not None):
-            w = _safe_int(standing.get("wins"))
-            l = _safe_int(standing.get("losses"))
-            t = _safe_int(standing.get("ties"))
-            record = f"{w}-{l}" + (f"-{t}" if t else "")
+            record = _fmt(w, l, t)
+        games = (w + l + t) or _parse_record_games(record)
         pf = _safe_float(standing.get("PF") if standing.get("PF") is not None else standing.get("pf"))
         pa = _safe_float(standing.get("PA") if standing.get("PA") is not None else standing.get("pa"))
+        # Key presence counts too: a genuine 0-0 record (season not
+        # started) is still a record, not an absence of one.
+        if record or games or pf or pa or standing.get("wins") is not None \
+                or standing.get("losses") is not None:
+            cands.append({"record": str(record or ""), "pf": float(pf or 0.0),
+                          "pa": float(pa or 0.0), "games": int(games),
+                          "source": "standings_map"})
 
     owner = _roster_map_owner(ctx.get("roster_map") or {}, roster_id)
     ts = ctx.get("team_stats")
@@ -121,17 +153,17 @@ def _record_pf_pa_for_roster(ctx: dict, roster_id: str, roster: dict | None = No
             row = ts[ts["owner"] == owner]
             if not row.empty:
                 r0 = row.iloc[0]
-                if not record:
-                    record = str(r0.get("Record") or "")
-                    if not record:
-                        w = int(r0.get("Wins", 0) or 0)
-                        l = int(r0.get("Losses", 0) or 0)
-                        t = int(r0.get("Ties", 0) or 0) if "Ties" in ts.columns else 0
-                        record = f"{w}-{l}" + (f"-{t}" if t else "")
-                if not pf:
-                    pf = _safe_float(r0.get("PF"))
-                if not pa:
-                    pa = _safe_float(r0.get("PA"))
+                w = int(r0.get("Wins", 0) or 0)
+                l = int(r0.get("Losses", 0) or 0)
+                t = int(r0.get("Ties", 0) or 0) if "Ties" in ts.columns else 0
+                record = str(r0.get("Record") or "") or _fmt(w, l, t)
+                games = (w + l + t) or _parse_record_games(record)
+                pf = _safe_float(r0.get("PF"))
+                pa = _safe_float(r0.get("PA"))
+                if record or games or pf or pa:
+                    cands.append({"record": str(record or ""), "pf": float(pf or 0.0),
+                                  "pa": float(pa or 0.0), "games": int(games),
+                                  "source": "team_stats"})
     except Exception:
         pass
 
@@ -141,22 +173,103 @@ def _record_pf_pa_for_roster(ctx: dict, roster_id: str, roster: dict | None = No
             None,
         ) or {}
     settings = roster.get("settings") or {}
-    if not record:
-        wins = _safe_int(settings.get("wins"))
-        losses = _safe_int(settings.get("losses"))
-        ties = _safe_int(settings.get("ties"))
-        record = f"{wins}-{losses}" + (f"-{ties}" if ties else "")
-    if not pf:
+    if settings:
+        w = _safe_int(settings.get("wins"))
+        l = _safe_int(settings.get("losses"))
+        t = _safe_int(settings.get("ties"))
         pf = (
             _safe_float(settings.get("fpts"))
             + _safe_float(settings.get("fpts_decimal")) / 100.0
         )
-    if not pa:
         pa = (
             _safe_float(settings.get("fpts_against"))
             + _safe_float(settings.get("fpts_against_decimal")) / 100.0
         )
-    return str(record or ""), float(pf or 0.0), float(pa or 0.0)
+        if w or l or t or pf or pa or "wins" in settings or "losses" in settings:
+            cands.append({"record": _fmt(w, l, t), "pf": float(pf or 0.0),
+                          "pa": float(pa or 0.0), "games": int(w + l + t),
+                          "source": "settings"})
+    return cands
+
+
+def _freshest_record(ctx: dict, roster_id: str, roster: dict | None = None) -> dict:
+    """The freshest whole-record candidate for a roster (see
+    ``_record_candidates``). Ties on games keep the historical source
+    preference (standings_map, then team_stats, then settings). PF/PA
+    are filled from the freshest candidate that carries them ONLY when
+    the winning snapshot carries none at all: a missing PF is a fill,
+    a different PF is a different snapshot and is never blended in."""
+    best = {"record": "", "pf": 0.0, "pa": 0.0, "games": 0, "source": ""}
+    cands = _record_candidates(ctx, roster_id, roster)
+    for cand in cands:
+        # Most games wins; at equal games (including a genuine 0-0
+        # before the season starts) the first candidate in source
+        # preference order stands, so a real 0-0 record is served
+        # instead of an empty string.
+        if cand["games"] > best["games"] or not best["source"]:
+            best = dict(cand)
+    if best["games"]:
+        for field in ("pf", "pa"):
+            if not best[field]:
+                fill, fill_games = 0.0, -1
+                for cand in cands:
+                    if cand[field] and cand["games"] >= fill_games:
+                        fill, fill_games = cand[field], cand["games"]
+                best[field] = fill
+    return best
+
+
+def record_data_week(ctx: dict) -> int:
+    """The freshest record week a ctx can prove: the max games played
+    over every roster's freshest candidate. 0 when the ctx carries no
+    record data at all."""
+    week = 0
+    for r in (ctx or {}).get("rosters") or []:
+        rid = str(r.get("roster_id") or "")
+        if not rid:
+            continue
+        games = _freshest_record(ctx, rid, r)["games"]
+        if games > week:
+            week = games
+    return week
+
+
+def record_stamp(ctx: dict, roster_id=None, roster: dict | None = None) -> str | None:
+    """ "through Week N" when the record a surface would serve lags
+    the league's current week, else None.
+
+    A record is current when its games played reach the week before
+    the current (upcoming) week. Anything older must be stamped, per
+    the cache-read-path honesty rule: never paint a stale snapshot as
+    current. ``roster_id`` scopes the check to one roster; without it
+    the league-wide freshest week is used.
+    """
+    try:
+        current_week = int((ctx or {}).get("current_week") or (ctx or {}).get("week") or 0)
+    except (TypeError, ValueError):
+        current_week = 0
+    if current_week < 2:
+        return None
+    if roster_id is not None:
+        games = _freshest_record(ctx, str(roster_id), roster)["games"]
+    else:
+        games = record_data_week(ctx)
+    if games and games < current_week - 1:
+        return f"through Week {games}"
+    return None
+
+
+def _record_pf_pa_for_roster(ctx: dict, roster_id: str, roster: dict | None = None) -> tuple[str, float, float]:
+    """Best-effort (record, PF, PA) for a roster.
+
+    Fresher-source-wins (iteration 5): the whole record comes from the
+    single snapshot with the most games played among the standings_map
+    entry, the team_stats row, and the roster's own settings, so a
+    rebuilt ctx's fresh settings beat another surface's stale
+    standings_map instead of blending with it field by field.
+    """
+    best = _freshest_record(ctx, roster_id, roster)
+    return str(best["record"] or ""), float(best["pf"] or 0.0), float(best["pa"] or 0.0)
 
 
 def share_card_header_fields(
@@ -204,15 +317,30 @@ def portfolio_record_and_rank(lctx, rid, viewer_roster):
     settings = (viewer_roster or {}).get("settings") or {}
 
     if isinstance(std_raw, dict):
-        wins = int(std_raw.get("wins") or settings.get("wins") or 0)
-        losses = int(std_raw.get("losses") or settings.get("losses") or 0)
-        ties = int(std_raw.get("ties") or settings.get("ties") or 0)
-        pf = float(std_raw.get("pf") or std_raw.get("PF") or 0)
-        if not pf:
-            pf = (
-                float(settings.get("fpts") or 0)
-                + float(settings.get("fpts_decimal") or 0) / 100.0
-            )
+        # Whole-source choice (iteration 5): the per-field ``or``
+        # fallback used to blend a stale standings_map entry's wins
+        # with the fresher settings' losses, so Portfolio showed 5-6
+        # while the league was 7-6. The snapshot with more games
+        # played supplies every field; the other only fills a PF the
+        # winner does not carry at all.
+        _std_games = (int(std_raw.get("wins") or 0) + int(std_raw.get("losses") or 0)
+                      + int(std_raw.get("ties") or 0))
+        _set_games = (int(settings.get("wins") or 0) + int(settings.get("losses") or 0)
+                      + int(settings.get("ties") or 0))
+        _set_pf = (
+            float(settings.get("fpts") or 0)
+            + float(settings.get("fpts_decimal") or 0) / 100.0
+        )
+        if _set_games > _std_games:
+            wins = int(settings.get("wins") or 0)
+            losses = int(settings.get("losses") or 0)
+            ties = int(settings.get("ties") or 0)
+            pf = _set_pf or float(std_raw.get("pf") or std_raw.get("PF") or 0)
+        else:
+            wins = int(std_raw.get("wins") or 0)
+            losses = int(std_raw.get("losses") or 0)
+            ties = int(std_raw.get("ties") or 0)
+            pf = float(std_raw.get("pf") or std_raw.get("PF") or 0) or _set_pf
     else:
         record, pf, _pa = _record_pf_pa_for_roster(lctx, str(rid), viewer_roster)
         parts = str(record or "").replace("–", "-").split("-")
@@ -2115,8 +2243,17 @@ def build_trade_suggestions_context(
             _ev = _tp_evaluate(partner_roster, target, package)
         except Exception:
             return True, package  # fail soft: never block on a bug here
-        if _ev["viable"] and _ev["headline_ok"]:
+        if _ev["viable"] and _ev["headline_ok"] \
+                and _ev.get("give_caliber_ok", True):
             return True, package
+        # Give-side caliber (check 3b) is not repairable and must be
+        # consulted here exactly as gate_package consults it
+        # (iteration 5): this gate used to check only viable +
+        # headline_ok, so a Kyren Williams + DJ Moore package for
+        # Matthew Golden passed on this surface while the shared gate
+        # dropped the same shape everywhere else.
+        if not _ev.get("give_caliber_ok", True):
+            return False, package
         _tpos = str(target.get("position") or "").upper()
         if set(_ev["shortfalls"].keys()) != {_tpos}:
             return False, package
@@ -2144,7 +2281,8 @@ def build_trade_suggestions_context(
             _ev2 = _tp_evaluate(partner_roster, target, _repaired)
         except Exception:
             return False, package
-        if not (_ev2["viable"] and _ev2["headline_ok"]):
+        if not (_ev2["viable"] and _ev2["headline_ok"]
+                and _ev2.get("give_caliber_ok", True)):
             return False, package
         _give = sum(_safe_float(p.get("value")) for p in _repaired)
         _get = _safe_float(target.get("value"))

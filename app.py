@@ -15791,6 +15791,46 @@ def _render_next_steps_queue(
         for _c in _brief.get("claims") or []:
             if isinstance(_c, dict) and _c.get("action"):
                 _claim_by_action.setdefault(str(_c["action"]), _c)
+    # Front Office open items feed the all-set gate (iteration 5):
+    # the dashboard card rendered "all set for Week 14" while the
+    # same league's Front Office brief carried two open items,
+    # because this queue's collectors never saw them. When nothing
+    # else collected, consult the Front Office report's moves before
+    # declaring all-set: open items become queue actions, and the
+    # all-set card can only render when the Front Office is quiet
+    # too. Fail-soft: any failure leaves the queue exactly as before.
+    if not actions:
+        try:
+            from dashboard_services.ai.front_office_report import (
+                build_front_office_data as _ns_fo_data)
+            _fo = _ns_fo_data(ctx, viewer_roster_id) or {}
+            _fo_moves = list(_fo.get("top_moves") or [])
+            _fo_board = _fo.get("decision_board") or {}
+            if isinstance(_fo_board, dict):
+                _fo_moves += list(_fo_board.get("moves") or [])
+            _seen_fo = set()
+            for _m in _fo_moves:
+                if not isinstance(_m, dict):
+                    continue
+                _line = str(_m.get("line") or "").strip()
+                if not _line or _line in _seen_fo:
+                    continue
+                _seen_fo.add(_line)
+                actions.append({
+                    "source": "front_office",
+                    "kind": str(_m.get("kind") or "move"),
+                    "tag": str(_m.get("type") or "Front Office"),
+                    "action": _line,
+                    "why": str(_m.get("why") or ""),
+                    "after": str(_m.get("after") or ""),
+                    "score": 50.0,
+                    "due_now": False,
+                    "dismissible": True,
+                })
+                if len(actions) >= 3:
+                    break
+        except Exception:
+            logger.debug("next-steps FO fallback failed", exc_info=True)
     if not actions:
         return f"""
         <section class="os-card os-action-card ns-card" data-action-card="nextsteps">
@@ -19841,6 +19881,23 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
         _swap_outs,
         _name_by_pid, _pos_by_pid, _score_by_pid,
     )
+    # Advise must not contradict the Lab on the same page (iteration
+    # 5): seating and badges here run on the unified start score,
+    # while the Lab's optimal lineup runs on raw projections, so
+    # Advise could tell the user to swap in a player the Lab rates
+    # LOWER on projections (the live case: Advise swapped in Seattle
+    # and Flowers while the Lab started Washington and Higgins).
+    # Swaps are gated through the Lab's projection comparison for
+    # this week; the gate only removes proven contradictions.
+    try:
+        from utils.role_state import _week_projections as _lab_week_proj
+        from utils.lineups import (
+            filter_swaps_by_lab_projections as _gate_lab_swaps)
+        _lab_proj = _lab_week_proj(ctx, int(current_week or 0)) or {}
+        if _lab_proj:
+            _swaps = _gate_lab_swaps(_swaps, _lab_proj)
+    except Exception:
+        pass
     lineup_advice = {
         "has_current": bool(_current_skill),
         "optimal_pts": _optimal_pts,
@@ -45137,6 +45194,39 @@ def api_trade_targets():
                         projections=_tp_projections_t or None,
                         value_bars=_bars_t):
                     _kept_t.append(_cand_t)
+                    continue
+                # Swap shape (iteration 5): surplus_ok judges the
+                # partner's room WITHOUT a return, so a QB target whose
+                # room is exactly at the floor (Caleb Williams at
+                # Goodfellas: Maye out, rookies unproven) was filtered
+                # out before any package could form, even though the
+                # legal shape sends a startable QB back. The exception
+                # is narrow: the viewer must hold enough startable
+                # players at the position to fill his OWN seats after
+                # the swap (his count, minus the one he sends, plus
+                # the startable target coming back, still meets the
+                # requirement), and the target himself must be
+                # startable. A viewer whose only QB is his starter
+                # cannot return one, and the target stays filtered.
+                # The package gate still judges the actual return.
+                if _viewer_startable_t >= max(_req_t, 1):
+                    try:
+                        _cand_info = {
+                            "player_id": str(_cand_t.get("player_id")
+                                             or _cand_t.get("id") or ""),
+                            "id": str(_cand_t.get("player_id")
+                                      or _cand_t.get("id") or ""),
+                            "name": _cand_t.get("name") or "",
+                            "position": _pos_t,
+                            "value": float(_cand_t.get("value") or 0),
+                        }
+                        if _tpc_t.startable_players(
+                                [_cand_info], _pos_t,
+                                _tp_role_states_t or None,
+                                _tp_projections_t or None, _bars_t):
+                            _kept_t.append(_cand_t)
+                    except Exception:
+                        pass
             all_collected[_pos_t] = _kept_t
     except Exception:
         pass
@@ -45245,6 +45335,37 @@ def api_archetype_suggestions():
             for s in results.get("suggestions") or []:
                 if isinstance(s, dict) and not s.get("why_line") and not s.get("sim_pending"):
                     s["why_line"] = why_line_for_suggestion(s)
+        except Exception:
+            pass
+        # Keeper legality, surfaced (iteration 5): the gates suppress
+        # keeper-illegal packages, but the flow itself never said
+        # keepers were locked, so a user building around one (or
+        # wondering why a name never appears) got silence. The payload
+        # now names the viewer's designated keepers and every locked
+        # player league-wide, so the UI can badge them in pickers and
+        # explain absences. Enforcement state only: an empty map
+        # (enforcement off / dynasty) surfaces as no locks.
+        try:
+            from utils.league_rules import keeper_locked_by_roster as _klbr_sugg
+            _locked_map_sugg = _klbr_sugg(ctx) or {}
+            if _locked_map_sugg:
+                _pidx_sugg = ctx.get("players_index") or ctx.get("players") or {}
+
+                def _lock_name(_pid):
+                    _meta = _pidx_sugg.get(str(_pid)) or {}
+                    return str(_meta.get("name") or _meta.get("full_name")
+                               or _pid)
+
+                results["keeper_locks"] = {
+                    "viewer": [
+                        {"player_id": str(p), "name": _lock_name(p)}
+                        for p in (_locked_map_sugg.get(str(viewer_roster_id)) or ())
+                    ],
+                    "by_roster": {
+                        str(rid): [str(p) for p in (ids or ())]
+                        for rid, ids in _locked_map_sugg.items()
+                    },
+                }
         except Exception:
             pass
         return jsonify(results)

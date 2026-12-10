@@ -183,11 +183,19 @@ def build_league_summary(account_id, membership, context_loader):
     sections["core"] = {"status": "ready"}
 
     try:
-        from dashboard_services.ai.context_builders import portfolio_record_and_rank
+        from dashboard_services.ai.context_builders import (
+            portfolio_record_and_rank,
+            record_stamp as _record_stamp,
+        )
         wins, losses, ties, pf, rank = portfolio_record_and_rank(ctx, rid, roster)
         result.update(wins=wins, losses=losses, ties=ties, pf=round(pf, 1), rank=rank,
                       total_teams=int(ctx.get("total_rosters") or len(rosters) or 0),
                       record=f"{wins}-{losses}" + (f"-{ties}" if ties else ""))
+        # Freshness (iteration 5): the summary is persistently cached,
+        # so a record built from an older snapshot must carry its
+        # as-of week in the payload rather than presenting as current.
+        result["record_week"] = int(wins or 0) + int(losses or 0) + int(ties or 0)
+        result["record_stamp"] = _record_stamp(ctx, rid, roster)
         sections["record"] = {"status": "ready"}
     except Exception as exc:
         sections["record"] = {"status": "unavailable", "failure_category": classify_failure(exc)}

@@ -526,15 +526,32 @@ def build_lineup_lab_payload(
         if opp_starters:
             opp_missing = False
         try:
-            users = ctx.get("users") or []
             rosters_by_id = {str(r.get("roster_id")): r for r in rosters}
             oroster = rosters_by_id.get(str(opponent_roster_id)) or {}
-            owner_id = oroster.get("owner_id")
-            user = next((u for u in users if str(u.get("user_id")) == str(owner_id)), None)
-            if user:
-                opp_name = str(user.get("display_name") or user.get("username") or opp_name)
-            elif oroster.get("metadata", {}).get("team_name"):
-                opp_name = str(oroster["metadata"]["team_name"])
+            # The opponent's TEAM name wins over the owner's account
+            # name (iteration 5). Fleaflicker rosters carry the real
+            # team name at metadata.team_name (the provider fills it
+            # from FetchLeagueStandings) while owner_id is the team id
+            # itself, so resolving through ctx users surfaced the
+            # owner's account handle ("FREEDOMRIDER") instead of the
+            # team he fields ("Chargers Bolt up"). A roster outside
+            # this league's ctx never resolves here at all: the caller
+            # only passes roster ids drawn from this league's
+            # scoreboard, and a missing roster leaves the default
+            # "Opponent" + opp_missing handling to say so.
+            team_name = str(
+                oroster.get("team_name")
+                or (oroster.get("metadata") or {}).get("team_name")
+                or ""
+            ).strip()
+            if team_name:
+                opp_name = team_name
+            else:
+                users = ctx.get("users") or []
+                owner_id = oroster.get("owner_id")
+                user = next((u for u in users if str(u.get("user_id")) == str(owner_id)), None)
+                if user:
+                    opp_name = str(user.get("display_name") or user.get("username") or opp_name)
         except Exception:
             pass
 

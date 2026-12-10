@@ -765,7 +765,20 @@ def api_waiver_candidates():
         from utils.utils import load_week_projection, load_week_schedule
         _nfl_wk = get_nfl_state() or {}
         _proj_season = int(_nfl_wk.get("season") or season)
-        _cur_week = int(_nfl_wk.get("week") or _nfl_wk.get("display_week") or 1)
+        # Anchor on the LEAGUE's week, not the NFL state week
+        # (iteration 5). The NFL week flips on Tuesday while a
+        # Fleaflicker league's matchup week can lag it, so anchoring
+        # here on the NFL week loaded the NEXT week's projections and
+        # schedule as "this week": Spencer Rattler's card read 17.7
+        # vs NYJ (his following week's line) while the league's week
+        # had him at Carolina for 14.73, and the lineup evaluation
+        # judged him on the wrong week's map. Every other consumer in
+        # this route (role signals, the Lab) already keys off the
+        # ctx week; the NFL state is only the fallback for a ctx that
+        # carries no week.
+        _cur_week = int(ctx.get("current_week") or ctx.get("week")
+                        or _nfl_wk.get("week")
+                        or _nfl_wk.get("display_week") or 1)
         _horizon = int(round(float(WEIGHTS.injury_horizon_weeks))) + 2
         for _w in range(_cur_week, _cur_week + _horizon):
             _wp = load_week_projection(_proj_season, _w) or {}
@@ -780,6 +793,19 @@ def api_waiver_candidates():
             _future_week_teams_wv.append(_teams)
     except Exception:
         logger.debug("suppressed exception", exc_info=True)
+
+    # Opponent tags for the target week (iteration 5): from the same
+    # schedule source the Lineup Lab uses, keyed to the LEAGUE's week
+    # above. A candidate's tag is computed here, never inherited from
+    # a model row or a bundle built for another week: the live card
+    # read "17.7 proj vs NYJ" for a Saints QB whose league-week game
+    # was at Carolina. A team with no game this week maps to no
+    # opponent, and the card shows none rather than a wrong one.
+    try:
+        _opp_map_wv = _week_opponent_map(_proj_season, _cur_week)
+    except Exception:
+        logger.debug("[waiver-candidates] opponent map failed", exc_info=True)
+        _opp_map_wv = {}
 
     # Depth analysis is needed both to score vacancies and to know which injured
     # players need a healthy-role season PPG. Precompute once; resolving season
@@ -1659,11 +1685,17 @@ def api_waiver_candidates():
             _market_opp = _mi_opp(c.get("market_projection"), c.get("ros_ppg"),
                                   _market_signal.get("confidence"),
                                   c.get("rostered_pct") or 0) if _market_signal else None
+            _opp_wv = _opp_map_wv.get(str(c.get("team") or "").upper())
             result.append({
                 "player_id": c["player_id"],
                 "name": c["name"],
                 "position": c["position"],
                 "team": c["team"],
+                # Target-week opponent from the schedule map above;
+                # None (and an empty label) when the team has no game
+                # this week, never a stale or borrowed opponent.
+                "opponent": _opp_wv[0] if _opp_wv else None,
+                "matchup": _opp_wv[1] if _opp_wv else "",
                 "value": c["value"],
                 "age": c["age"],
                 "pos_rank_label": c["pos_rank_label"],
@@ -1845,6 +1877,27 @@ def _kdef_roster_position(pid, players_index):
     except Exception:
         pass
     return pos
+
+
+def _week_opponent_map(season, week):
+    """{TEAM: (opponent, "vs OPP" / "@ OPP")} for one week, from the
+    same schedule source the Lineup Lab uses (iteration 5). A team
+    with no game that week is simply absent from the map, so callers
+    render no opponent rather than a wrong one. Never raises."""
+    out = {}
+    try:
+        from utils.utils import load_week_schedule
+        for g in (load_week_schedule(season, week) or []):
+            if not isinstance(g, dict):
+                continue
+            home = str(g.get("home") or "").upper()
+            away = str(g.get("away") or "").upper()
+            if home and away:
+                out[home] = (away, f"vs {away}")
+                out[away] = (home, f"@ {home}")
+    except Exception:
+        return {}
+    return out
 
 
 def _forward_ppg_map(season, raw_scoring, entries):

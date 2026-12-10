@@ -440,10 +440,28 @@ def build_dashboard_body(ctx: dict, defer_injury: bool = False) -> str:
                 if int(_vrow.get("Ties", 0) or 0):
                     _rec += f"-{int(_vrow['Ties'])}"
                 _standing = _dash_ord(int(_vrow['Rank']))
-            _hero_cards.append(("Your record", _rec, _standing))
+            # Freshness stamp (iteration 5): the hero's team_stats
+            # snapshot can lag the league's current week when this
+            # surface's ctx was built from an older cache than the
+            # league page's. A lagging record is stamped with its
+            # as-of week instead of presenting as current (the live
+            # case showed 5-6 / PF 1,366 next to a 7-6 Front Office).
+            try:
+                _games_played = (
+                    int(_vrow.get("Wins", 0) or 0)
+                    + int(_vrow.get("Losses", 0) or 0)
+                    + int(_vrow.get("Ties", 0) or 0)
+                )
+            except (TypeError, ValueError):
+                _games_played = 0
+            _rec_stamp = ""
+            if _games_played and int(current_week or 0) >= 2 \
+                    and _games_played < int(current_week) - 1:
+                _rec_stamp = f" · through Week {_games_played}"
+            _hero_cards.append(("Your record", _rec, _standing + _rec_stamp))
             _pf = _hs.sort_values("PF", ascending=False).reset_index(drop=True)
             _pf_rank = int(_pf.index[_pf["owner"].astype(str) == _vname][0]) + 1
-            _hero_cards.append(("Points for", f"{float(_vrow['PF']):.0f}", _dash_ord(_pf_rank)))
+            _hero_cards.append(("Points for", f"{float(_vrow['PF']):.0f}", _dash_ord(_pf_rank) + _rec_stamp))
             _streak = str(_vrow.get("Streak") or "").strip()
             # Win probability for the viewer's matchup. The matchup slide
             # above already computed the number its win bar renders and

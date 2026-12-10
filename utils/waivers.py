@@ -2655,6 +2655,7 @@ def rank_team_waiver_suggestions(candidates, *, owned_ids=None, roster_pids=None
         horizon_gain = None
         drop_pid = None
         replaces_pid = None
+        ev_starts = False
         weekly = _selector_weekly_maps(pid, {**raw, **cand}, roster_pids,
                                        positions_by_pid, weekly_maps,
                                        forward_pts_by_pid)
@@ -2670,8 +2671,20 @@ def rank_team_waiver_suggestions(candidates, *, owned_ids=None, roster_pids=None
                     droppable_pids=list(roster_pids),
                     speculative_upside=spec)
                 outcome = ev.outcome
+                ev_starts = bool(getattr(ev, "starts_now", False))
                 if outcome == "hold":
-                    continue
+                    # A QB spot-starter admitted on projection (the
+                    # iteration 4 path) who does NOT crack this week's
+                    # lineup is not a hold to hide: he is the insurance
+                    # add the room's hole calls for (iteration 5, the
+                    # Rattler case). He surfaces as a stash with
+                    # insurance language below, never as a starter.
+                    if _qb_spot:
+                        outcome = "stash"
+                        lineup_gain = 0.0
+                        horizon_gain = round(float(ev.horizon_gain), 2)
+                    else:
+                        continue
                 if outcome in ("add", "add_drop"):
                     lineup_gain = round(float(ev.week_gain), 2)
                     horizon_gain = round(float(ev.horizon_gain), 2)
@@ -2755,15 +2768,30 @@ def rank_team_waiver_suggestions(candidates, *, owned_ids=None, roster_pids=None
             if not _stash_ok:
                 continue
         adds_count = raw.get("adds_count", raw.get("trending_adds", raw.get("adds_48h")))
+        # Starter language must be earned by the lineup math
+        # (iteration 5): the iteration 4 spot-starter admission judged
+        # the candidate against a league-wide QB bar, so a QB whose
+        # projection cleared the bar but trailed BOTH of the viewer's
+        # actual starters (Rattler 14.73 behind McCarthy and Milton)
+        # was still pitched as "projects as a starter this week /
+        # starts over J.J. McCarthy". The claim now reads the week-0
+        # evaluation the Lab's projection comparison produces: he is
+        # a starter here only when that evaluation actually starts
+        # him; otherwise he is insurance, and the language says so.
+        _qb_spot_starts = bool(_qb_spot and ev_starts)
+        _role_reason = (
+            (_sr or {}).get("reason") if _sr
+            else ("Projects as a starter this week while your QB "
+                  "room has a hole" if _qb_spot_starts
+                  else ("Insurance at QB: depth behind your current "
+                        "starters while the room is thin"
+                        if _qb_spot else None)))
         _why = suggestion_why({
             "position": pos, "outcome": outcome,
             "lineup_gain": lineup_gain, "starter_gap": gap,
             "replaces_pid": replaces_pid, "drop_pid": drop_pid,
             "starting_role": _sr is not None or _qb_spot,
-            "role_reason": (
-                (_sr or {}).get("reason") if _sr
-                else ("Projects as a starter this week while your QB "
-                      "room has a hole" if _qb_spot else None)),
+            "role_reason": _role_reason,
         })
         guidance = claim_guidance_for(
             score, adds_count=adds_count, competing_holes=competing_holes,
@@ -2796,18 +2824,21 @@ def rank_team_waiver_suggestions(candidates, *, owned_ids=None, roster_pids=None
             # Starting-role override (spec §2.3): present only for
             # candidates admitted/judged by the projection gate. The
             # QB spot-starter admission (iteration 4) stamps its own
-            # kind so renderers can tell the two apart.
-            "starting_role": _sr is not None or _qb_spot,
+            # kind so renderers can tell the two apart. Iteration 5:
+            # the spot-starter stamp is "projected_starter" only when
+            # the week-0 lineup evaluation actually starts him; a
+            # spot QB who trails the viewer's starters carries the
+            # insurance stamp instead.
+            "starting_role": _sr is not None or _qb_spot_starts,
             "signal_kind": (
                 (_sr or {}).get("signal_kind") if _sr
-                else ("projected_starter" if _qb_spot else None)),
+                else ("projected_starter" if _qb_spot_starts
+                      else ("qb_insurance" if _qb_spot else None))),
             "role_state": (
                 (_sr or {}).get("state") if _sr
-                else ("starter" if _qb_spot else None)),
-            "role_reason": (
-                (_sr or {}).get("reason") if _sr
-                else ("Projects as a starter this week while your QB "
-                      "room has a hole" if _qb_spot else None)),
+                else ("starter" if _qb_spot_starts
+                      else ("insurance" if _qb_spot else None))),
+            "role_reason": _role_reason,
         })
     _order = {"add": 0, "add_drop": 0, "cannot_evaluate": 1, None: 1, "stash": 2}
 

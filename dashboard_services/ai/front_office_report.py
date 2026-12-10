@@ -1355,6 +1355,59 @@ def _rebuild_age_block(age, rebuilding: bool) -> bool:
         return False
 
 
+def _add_starts_this_week(ctx: dict, roster: dict, add_id: str,
+                          add_pos: str):
+    """Whether a waiver add actually cracks the viewer's starting
+    lineup THIS week, judged on the same projection comparison the
+    Lineup Lab uses (iteration 5): the role-state week projection map
+    for the league's current week, run through the shared optimal-
+    lineup solver. The decision board used to call every paired add
+    "startable this week" off a model-value threshold, so Spencer
+    Rattler (14.73) was pitched as starting over J.J. McCarthy (16.46)
+    and Joe Milton (17.21) while the site's own Lab started both.
+
+    Returns True/False when a projection comparison exists. Returns
+    None when the league carries no projection map at all for the
+    week (no Lab comparison exists to contradict or confirm), and
+    the caller keeps its legacy value-threshold language there; a
+    candidate the map cannot rate is False, never a claim.
+    """
+    try:
+        add_id = str(add_id or "")
+        if not add_id:
+            return False
+        from utils.role_state import _week_projections as _rs_week_proj
+        week = int(ctx.get("current_week") or ctx.get("week") or 0)
+        projections = _rs_week_proj(ctx, week) or {}
+        if not projections:
+            return None
+        cand_pts = projections.get(add_id)
+        if cand_pts is None or float(cand_pts) <= 0:
+            return False
+        from utils.waivers import optimal_starters_and_points
+        players_index = ctx.get("players_index") or ctx.get("players") or {}
+        roster_pids = [str(p) for p in (roster.get("players") or [])
+                       if str(p) not in ("", "0")]
+        if not roster_pids:
+            return False
+
+        def _pos_of(pid):
+            meta = players_index.get(str(pid)) or {}
+            return str(meta.get("pos") or meta.get("position") or "").upper()
+
+        positions = {pid: _pos_of(pid) for pid in roster_pids}
+        positions[add_id] = str(add_pos or "").upper()
+        pts_map = {pid: float(projections.get(pid) or 0.0)
+                   for pid in roster_pids}
+        pts_map[add_id] = float(cand_pts)
+        _starters, _pts = optimal_starters_and_points(
+            pts_map, positions, ctx.get("roster_positions") or [],
+            roster_pids + [add_id])
+        return add_id in set(_starters or set())
+    except Exception:
+        return False
+
+
 def _build_decision_moves(*, trade_targets: list[dict],
                           potential_targets: list[dict],
                           drop_add_pairs: list[dict],
@@ -1457,11 +1510,32 @@ def _build_decision_moves(*, trade_targets: list[dict],
             "position": p_drop.get("position"), "value": p_drop.get("value"),
         }
         pos = str(add.get("position") or "").upper()
-        why_bits = [
-            f"{add.get('name')} beats {drop.get('name')} on value "
-            f"({safe_float(add.get('value')):g} vs {safe_float(drop.get('value')):g}) "
-            "and is startable this week."
-        ]
+        # Starter language is earned by the projection comparison,
+        # not by a value threshold (iteration 5): an add who trails
+        # the current starters at his position is insurance, and the
+        # board says so instead of claiming he starts. Only when the
+        # league carries no projection map at all does the legacy
+        # value threshold speak (there is no Lab comparison to
+        # contradict it there).
+        _starts = _add_starts_this_week(
+            ctx, roster, str(add.get("id") or ""), pos)
+        if _starts is None:
+            starts_now = safe_float(add.get("value")) >= STARTER_THRESHOLD.get(pos, 350)
+        else:
+            starts_now = _starts
+        if starts_now:
+            why_bits = [
+                f"{add.get('name')} beats {drop.get('name')} on value "
+                f"({safe_float(add.get('value')):g} vs {safe_float(drop.get('value')):g}) "
+                "and projects to start this week."
+            ]
+        else:
+            why_bits = [
+                f"{add.get('name')} beats {drop.get('name')} on value "
+                f"({safe_float(add.get('value')):g} vs {safe_float(drop.get('value')):g}). "
+                f"He is insurance at {pos} this week: your current "
+                "starters still project ahead of him."
+            ]
         if worst and pos == worst.get("pos"):
             why_bits.append(
                 f"Your {pos} room ranks {worst['rank']} of {worst['of']}, your worst room."
@@ -1472,14 +1546,13 @@ def _build_decision_moves(*, trade_targets: list[dict],
             1 for r in roster_rows or []
             if str(r.get("position") or "").upper() == pos and r.get("role") == "Starter"
         )
-        clears = safe_float(add.get("value")) >= STARTER_THRESHOLD.get(pos, 350)
-        after_n = before + (1 if clears else 0)
-        if clears and before:
+        after_n = before + (1 if starts_now else 0)
+        if starts_now and before:
             after = f"{after_n} startable {pos}s, up from {before}."
-        elif clears:
+        elif starts_now:
             after = f"{add.get('name')} gives you a startable {pos}."
         else:
-            after = f"{add.get('name')} joins your {pos} room as depth."
+            after = f"{add.get('name')} joins your {pos} room as insurance and depth."
         if ir_move:
             after += (
                 f" No drop needed with Move {len(moves)} done. "
@@ -2589,9 +2662,21 @@ def build_front_office_data(ctx: dict, viewer_roster_id: str, *,
         holes=hole_positions,
         direction=team_ctx.get("direction"),
     )
+    # Freshness stamp (iteration 5): when the record snapshot lags
+    # the league's current week, the header chips say so instead of
+    # presenting the stale record as current. Imported lazily: the
+    # FO test harnesses stub context_builders with a fixed name set,
+    # and a missing stamp must degrade to no stamp, never a crash.
+    try:
+        from dashboard_services.ai.context_builders import (
+            record_stamp as _record_stamp)
+        _stamp = _record_stamp(ctx, viewer_roster_id, roster)
+    except Exception:
+        _stamp = None
     data = {
         "team_name": team_ctx.get("team_name"),
         "record": team_ctx.get("record"),
+        "record_stamp": _stamp,
         "season": team_ctx.get("season"),
         "week": team_ctx.get("week"),
         "season_phase": team_ctx.get("season_phase"),
@@ -3825,7 +3910,8 @@ def render_front_office_report_html(data: dict, ai: dict) -> str:
     posture_html = f"<p class='for-posture'>{posture}</p>" if posture else ""
     top_move_html = _top_moves_html(data, ai)
     stamp = _verdict_stamp(verdict)
-    chips_html = _hero_chips_html(week, rec, pct, data.get("trade_deadline"))
+    chips_html = _hero_chips_html(week, rec, pct, data.get("trade_deadline"),
+                                  record_stamp=data.get("record_stamp"))
 
     # Decisions-first layout (v3, approved 2026-10-23): when the board
     # has moves, it leads the modal and carries its own evidence; the
@@ -3909,7 +3995,7 @@ def render_front_office_report_html(data: dict, ai: dict) -> str:
     """
 
 
-def _hero_chips_html(week, rec, pct, trade_deadline=None) -> str:
+def _hero_chips_html(week, rec, pct, trade_deadline=None, record_stamp=None) -> str:
     """Small stat pills under the team name: week, record, playoff odds,
     trade deadline countdown."""
     chips = []
@@ -3917,6 +4003,9 @@ def _hero_chips_html(week, rec, pct, trade_deadline=None) -> str:
         chips.append(f"<span class='for-chip'>Week {html.escape(str(week))}</span>")
     if rec:
         chips.append(f"<span class='for-chip'>{html.escape(str(rec))}</span>")
+    if record_stamp:
+        chips.append(
+            f"<span class='for-chip'>Record {html.escape(str(record_stamp))}</span>")
     if pct is not None:
         try:
             float(pct)

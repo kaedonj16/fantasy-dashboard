@@ -129,7 +129,12 @@ def test_fleaflicker_opponent_falls_back_to_roster_starters(
     opp = data["opponent"]
     assert opp["missing"] is False
     assert opp["roster_id"] == 202
-    assert opp["name"] == "Rival Manager"
+    # The roster's team name wins over the owner's account name
+    # (iteration 5): on Fleaflicker the owner handle is an account
+    # username ("FREEDOMRIDER"), not the team, and the Lab header
+    # showed it as a phantom opponent. The display name is only the
+    # fallback for a roster carrying no team name.
+    assert opp["name"] == "Flea Rivals"
     # The opponent's set lineup (from get_rosters) seeds the sim, not zeros.
     assert opp["mean"] > 0
 
