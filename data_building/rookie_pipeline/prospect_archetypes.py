@@ -62,12 +62,41 @@ Design rules:
 - Label only: the archetype is derived FROM the grading inputs and must
   never feed back into the grade.
 
+2026-12-10 audit fixes (R1-R7; audit at
+~/workspace/prospect-runs/archetype_audit_2026-12-10.md):
+- R1: a defined role that actually fits bars the project label -
+  when any role archetype's fit reaches 60, Developmental is capped
+  at 60 (the position-specific dev gates below are narrower cases
+  of the same idea and still apply on top).
+- R2: the label VOCABULARY and specs were re-audited per position
+  for descriptors that misdescribe (a usage bucket or depth-chart
+  role worn as a profile, a catch-all default, a name promising a
+  trait its spec does not measure). The architecture is unchanged -
+  fit scoring, one winning label, the runner-up pairing, gates.
+  Per-position changes are documented at the rule tables below.
+- R4: a TE starter-volume season is 25+ receptions (the old 40 was
+  a receiver's bar applied to a position that rarely reaches it,
+  which had capped every TE at Medium confidence).
+- R5: the Distributor accuracy gate is a bar below 64% completions,
+  not just a cap: a sub-64% passer cannot PRIMARY as Distributor
+  (he can still pair behind the fit that replaces him); 64-68%
+  keeps the 68 cap.
+- R7: an omitted label carries "omission_reason" so a data gap
+  (notably "no_basis_season": season rows exist but none carries a
+  games_played, so no per-game rate exists) never reads as a rule
+  decision.
+
 Returns {"archetype": label or None, "archetype_receipt": one line naming
 the driving inputs, "archetype_confidence": "High"|"Medium"|"Low"|None,
-"basis_season": year or None, "fits": {label: fit}}.
+"basis_season": year or None, "fits": {label: fit},
+"fits_capped": [labels whose printed fit is a gate cap, not a
+measurement], "omission_reason": why the label is None, or None}.
 """
 
+import logging
 from typing import Any, Dict, List, Optional, Tuple
+
+log = logging.getLogger(__name__)
 
 Band = List[Tuple[float, float]]
 
@@ -157,14 +186,19 @@ BANDS: Dict[str, Band] = {
               (252, 100)],
     "rb_dom_inv": [(0.15, 100), (0.20, 82), (0.25, 65), (0.30, 48),
                    (0.35, 30), (0.42, 10)],
-    "rb_total_mid": [(60, 30), (85, 80), (100, 100), (110, 92), (120, 70),
-                     (140, 40), (165, 18)],
-    "rb_rec_mid": [(4, 25), (10, 45), (14, 75), (19, 95), (24, 80), (30, 50),
-                   (36, 25)],
-    "rb_dom_mid": [(0.14, 30), (0.20, 62), (0.24, 88), (0.28, 95),
-                   (0.32, 62), (0.38, 30)],
-    "rb_ypc_mid": [(4.2, 25), (4.7, 60), (5.1, 88), (5.5, 100), (5.9, 78),
-                   (6.4, 50), (7.0, 28)],
+    # R2 flattened mid bands (2026-12-10): peaks cut by roughly a
+    # quarter and the fall past the peak steepened, so the Committee
+    # fit tops out in the mid-70s for a perfectly middling profile
+    # and prices above-average production well below the feature
+    # labels competing for the same back.
+    "rb_total_mid": [(60, 30), (85, 64), (100, 72), (110, 64), (120, 50),
+                     (140, 28), (165, 14)],
+    "rb_rec_mid": [(4, 25), (10, 45), (14, 64), (19, 74), (24, 58), (30, 40),
+                   (36, 20)],
+    "rb_dom_mid": [(0.14, 30), (0.20, 54), (0.24, 76), (0.28, 70),
+                   (0.32, 42), (0.38, 16)],
+    "rb_ypc_mid": [(4.2, 25), (4.7, 52), (5.1, 72), (5.5, 74), (5.9, 55),
+                   (6.4, 36), (7.0, 20)],
     # WR
     "wr_dom": [(0.08, 8), (0.15, 30), (0.22, 52), (0.28, 70), (0.34, 86),
                (0.42, 100)],
@@ -233,9 +267,15 @@ ARCHETYPE_RULES: Dict[str, List[Dict[str, Any]]] = {
             ("ypa", 0.20, "qb_ypa_short"), ("pass_pg", 0.15, "qb_pass_pg"),
             ("rush_pg", 0.10, "qb_rush_low")]},
         {"label": "Pocket Passer", "gate": None, "inputs": [
-            ("pass_pg", 0.22, "qb_pass_pg"), ("cmp", 0.18, "qb_cmp"),
-            ("ypa", 0.18, "qb_ypa"), ("td_int", 0.14, "qb_td_int"),
-            ("rush_pg", 0.12, "qb_rush_low"), ("wt", 0.08, "qb_wt")]},
+            # R2 (2026-12-10 audit F8): de-overlapped from
+            # Distributor - the pair shared cmp/td_int/pass_pg/
+            # low-rush, so the two labels were one read printed
+            # twice. Pocket Passer is now pocket PRODUCTION
+            # (volume, efficiency, downfield depth); Distributor
+            # keeps the accuracy/short-game identity alone.
+            ("pass_pg", 0.22, "qb_pass_pg"), ("ypa", 0.22, "qb_ypa"),
+            ("yds_cmp", 0.18, "qb_yds_cmp"), ("td_int", 0.14, "qb_td_int"),
+            ("cmp", 0.12, "qb_cmp"), ("rush_pg", 0.12, "qb_rush_low")]},
         {"label": "Developmental", "gate": "qb_dev_dual_threat", "inputs": [
             ("polish_inv", 0.30, None), ("pass_pg", 0.20, "qb_pass_low"),
             ("forty", 0.20, "forty"), ("wt", 0.15, "qb_wt"),
@@ -254,11 +294,24 @@ ARCHETYPE_RULES: Dict[str, List[Dict[str, Any]]] = {
             ("ypc", 0.18, "rb_ypc"), ("wt", 0.20, "rb_wt"),
             ("rec_share_inv", 0.18, None), ("td_rate", 0.16, "rb_td_rate"),
             ("rush_pg", 0.16, "rb_rush_pg"), ("dom", 0.12, "rb_dom")]},
-        {"label": "Home-Run Threat", "gate": None, "inputs": [
-            ("ypc", 0.28, "rb_ypc"), ("forty", 0.26, "forty"),
-            ("total_pg", 0.16, "rb_total_pg"), ("dom", 0.18, "rb_dom_inv"),
-            ("rec_pg", 0.12, "rb_rec_pg")]},
-        {"label": "Committee Back", "gate": None, "inputs": [
+        {"label": "Slasher", "gate": "slasher_evidence", "inputs": [
+            # R2 (2026-12-10 audit F2): replaces "Home-Run Threat",
+            # whose inverse-dominator input said a back carrying a
+            # third of his offense could not be the explosive read -
+            # the descriptor contradicted its own spec. A slasher is
+            # efficiency at size: per-carry pop, the frame it runs
+            # behind, feature share, and rushing volume.
+            ("dom", 0.16, "rb_dom"), ("ypc", 0.24, "rb_ypc"),
+            ("wt", 0.30, "rb_wt"), ("forty", 0.14, "forty"),
+            ("rush_pg", 0.16, "rb_rush_pg")]},
+        {"label": "Committee Back", "gate": "committee_feature", "inputs": [
+            # R2: the mid bands are flattened (see BANDS) - the
+            # peaked form paid near-maximum fits to above-average
+            # production and made this usage bucket the RB default
+            # (57-60% of the live classes). Committee now prices
+            # genuinely middling production, and the
+            # committee_feature gate bars it outright for backs
+            # with a feature marker.
             ("total_pg", 0.30, "rb_total_mid"), ("rec_share", 0.20, "rb_rec_mid"),
             ("dom", 0.20, "rb_dom_mid"), ("ypc", 0.15, "rb_ypc_mid")]},
     ],
@@ -279,7 +332,12 @@ ARCHETYPE_RULES: Dict[str, List[Dict[str, Any]]] = {
             ("ypr", 0.26, "wr_ypr_low"), ("rec_pg", 0.24, "wr_rec_pg"),
             ("dom", 0.20, "wr_dom"), ("ms", 0.18, "wr_ms"),
             ("td_rate_inv", 0.12, None)]},
-        {"label": "Slot", "gate": None, "inputs": [
+        {"label": "Chain Mover", "gate": None, "inputs": [
+            # R2 (2026-12-10): renamed from "Slot" - an alignment,
+            # not a profile. The spec never measured alignment; it
+            # measures short-area volume (catch rate per game at a
+            # low yards-per-catch on a real share), which is a
+            # chain-moving game. Spec unchanged.
             ("rec_pg", 0.26, "wr_rec_pg"), ("ypr", 0.26, "wr_ypr_low"),
             ("forty", 0.18, "forty"), ("ms", 0.16, "wr_ms"),
             ("wt", 0.14, "wr_wt_inv")]},
@@ -305,9 +363,17 @@ ARCHETYPE_RULES: Dict[str, List[Dict[str, Any]]] = {
             ("td_rate", 0.30, "te_td_rate"), ("td_pg", 0.20, "te_td_pg"),
             ("rec_pg_inv", 0.18, None), ("wt", 0.16, "te_wt"),
             ("ms", 0.16, "te_ms")]},
-        {"label": "Blocking TE", "gate": None, "inputs": [
-            ("rec_pg_inv", 0.34, None), ("ms_inv", 0.22, None),
-            ("wt", 0.22, "te_wt")]},
+        {"label": "Blocking TE", "gate": "blocking_frame", "inputs": [
+            # R2 (2026-12-10): the old spec paid near-maximum fits
+            # for the ABSENCE of receiving (inverse volume at .56
+            # combined weight), making this the TE catch-all -
+            # 49% of the 2026 class after R1. Size is now the
+            # largest input, and the blocking_frame gate caps the
+            # fit when the inline frame itself is not there
+            # (under 245 lb or unmeasured): no catches alone does
+            # not make a blocking tight end.
+            ("rec_pg_inv", 0.28, None), ("ms_inv", 0.20, None),
+            ("wt", 0.30, "te_wt")]},
         {"label": "Developmental", "gate": "dev_te", "inputs": [
             ("raw_prod_inv", 0.30, None), ("tools", 0.22, None),
             ("age", 0.18, "age"),
@@ -588,10 +654,17 @@ def _fit(spec: Dict, feats: Dict) -> Tuple[Optional[float], List]:
     return num / den, contribs
 
 
-def _apply_gates(fits: Dict[str, Optional[float]], feats: Dict) -> None:
+def _apply_gates(fits: Dict[str, Optional[float]],
+                 feats: Dict) -> set:
+    """Apply every gate cap; return the labels whose fit a cap
+    actually reduced (R6: a printed fit that is a cap, not a
+    measurement, must be markable as capped downstream)."""
+    capped = set()
+
     def cap(label: str, ceiling: float) -> None:
-        if fits.get(label) is not None:
-            fits[label] = min(fits[label], ceiling)
+        if fits.get(label) is not None and fits[label] > ceiling:
+            fits[label] = ceiling
+            capped.add(label)
 
     cmp_ = feats.get("cmp")
     if cmp_ is not None and cmp_ >= 73.0:
@@ -622,6 +695,48 @@ def _apply_gates(fits: Dict[str, Optional[float]], feats: Dict) -> None:
         cap("Developmental", 60.0)  # demonstrated WR producer, not a project
     if rec_pg is not None and rec_pg >= 35.0 and ms is not None and ms >= 0.10:
         cap("Developmental", 60.0)  # TE with a defined receiving role
+    # R2 gates (2026-12-10): each encodes a label's definition, the
+    # same idiom as the caps above.
+    if wt is None and feats.get("forty") is None:
+        # A slasher read claims size-speed explosiveness; with
+        # neither size nor speed measured it cannot headline.
+        cap("Slasher", 70.0)
+    total_pg = feats.get("total_pg")
+    if (dom is not None and dom >= 0.30) or (
+            total_pg is not None and total_pg >= 125.0):
+        # A back carrying 30%+ of his offense, or producing at a
+        # feature rate, is not a committee back by definition.
+        cap("Committee Back", 50.0)
+    if wt is None or wt < 245.0:
+        # A blocking tight end is an inline frame first; a light or
+        # unmeasured frame cannot carry the label on missing
+        # receiving volume alone.
+        cap("Blocking TE", 55.0)
+    if rec_pg is not None and rec_pg >= 30.0:
+        # (TE rec_pg is receiving yards per game.) A tight end
+        # producing 30+ receiving yards a game has a demonstrated
+        # receiving role whatever his frame - he is not a blocking
+        # specialist. This is the Raridon case: 40 yds/g at a
+        # run-heavy school read as "Blocking" off a low team share.
+        cap("Blocking TE", 55.0)
+    ypr = feats.get("ypr")
+    if ypr is not None and ypr < 14.0:
+        # A deep threat who does not gain yards downfield is not
+        # one: sub-14 yards per catch is an underneath profile,
+        # however the TD rate spiked.
+        cap("Deep Threat", 60.0)
+    # R1 (2026-12-10 audit F1/F7): the general form of the two caps
+    # above. When any defined role's fit reaches 60, a demonstrated
+    # role exists, so the project label cannot price above it. Read
+    # AFTER the other gates: a role fit the gates themselves cut
+    # below 60 does not trigger the cap. Positions without a
+    # Developmental label (RB) are untouched - cap() no-ops on a
+    # missing fit.
+    role_fits = [v for k, v in fits.items()
+                 if k != "Developmental" and v is not None]
+    if role_fits and max(role_fits) >= 60.0:
+        cap("Developmental", 60.0)
+    return capped
 
 
 def _starter_volume_seasons(pos: str, seasons: List[Dict]) -> int:
@@ -632,6 +747,17 @@ def _starter_volume_seasons(pos: str, seasons: List[Dict]) -> int:
         elif pos == "RB":
             ok = ((_num(s.get("rush_attempts")) or 0)
                   + (_num(s.get("receptions")) or 0)) >= 120
+        elif pos == "TE":
+            # R4 (2026-12-10 audit F4): a TE starter-volume season
+            # is 25+ receptions OR a 10+ game season. The shared 40
+            # was a receiver's bar and had capped every TE at
+            # Medium; a catches-only bar at ANY number still misses
+            # the position's blocking half - the audit's own named
+            # cases (Arkin, Kacmarek, Bredeson) play 11-15 games a
+            # year and max out at 5-22 catches, so their starter
+            # role is demonstrated in games, not receptions.
+            ok = ((_num(s.get("receptions")) or 0) >= 25
+                  or (_num(s.get("games_played")) or 0) >= 10)
         else:
             ok = (_num(s.get("receptions")) or 0) >= 40
         n += 1 if ok else 0
@@ -654,14 +780,22 @@ def classify_archetype(
     Returns label None (omitted) when the data cannot support one.
     """
     empty = {"archetype": None, "archetype_receipt": None,
-             "archetype_confidence": None, "basis_season": None, "fits": {}}
+             "archetype_confidence": None, "basis_season": None,
+             "fits": {}, "fits_capped": [], "omission_reason": None}
     pos = (position or "").upper()
     rules = ARCHETYPE_RULES.get(pos)
     if not rules or not seasons:
-        return dict(empty)
+        return {**empty, "omission_reason": "no_seasons"}
     basis, growth = _pick_basis(pos, seasons)
     if basis is None:
-        return dict(empty)
+        # R7 (2026-12-10 audit §2): season rows exist but none
+        # carries a games_played, so no per-game rate - and no
+        # basis - exists. A data gap, reported distinctly so it
+        # never reads as a rule omission.
+        log.info("archetype omitted: no basis season for %s "
+                 "(%d season rows, none with games_played)",
+                 pos, len(seasons))
+        return {**empty, "omission_reason": "no_basis_season"}
     basis_gp = _num(basis.get("games_played"))
     feats = _features(pos, basis, seasons, profile or {}, growth)
 
@@ -671,24 +805,43 @@ def classify_archetype(
         fit, c = _fit(spec, feats)
         fits[spec["label"]] = fit
         contribs[spec["label"]] = c
-    _apply_gates(fits, feats)
+    capped = _apply_gates(fits, feats) or set()
 
     ranked = sorted(((k, v) for k, v in fits.items() if v is not None),
                     key=lambda kv: -kv[1])
     out_fits = {k: (round(v, 1) if v is not None else None)
                 for k, v in fits.items()}
+    out_capped = sorted(capped)
     if not ranked:
-        return {**empty, "basis_season": basis.get("season"), "fits": out_fits}
+        return {**empty, "basis_season": basis.get("season"),
+                "fits": out_fits, "fits_capped": out_capped,
+                "omission_reason": "no_fits"}
+    # R5 (2026-12-10 audit F5): below 64% completions Distributor
+    # is barred from the primary - the accuracy gate stops being a
+    # cap the label can win through. It stays in the ranking, so it
+    # can still pair behind the fit that replaces it.
+    cmp_ = feats.get("cmp")
+    if (cmp_ is not None and cmp_ < 64.0 and len(ranked) > 1
+            and ranked[0][0] == "Distributor"):
+        ranked = ranked[1:] + ranked[:1]
     top_label, top_fit = ranked[0]
     second_label, second_fit = ranked[1] if len(ranked) > 1 else (None, None)
 
     presence_keys = PRESENCE_FEATURES[pos]
     presence = (sum(1 for k in presence_keys if feats.get(k) is not None)
                 / len(presence_keys))
-    if presence < 0.50 or (basis_gp is not None and basis_gp < 5) or top_fit < 40.0:
+    if presence < 0.50 or (basis_gp is not None and basis_gp < 5) \
+            or top_fit < 40.0:
+        if presence < 0.50:
+            reason = "low_presence"
+        elif basis_gp is not None and basis_gp < 5:
+            reason = "short_basis"
+        else:
+            reason = "weak_fit"
         return {"archetype": None, "archetype_receipt": None,
                 "archetype_confidence": None,
-                "basis_season": basis.get("season"), "fits": out_fits}
+                "basis_season": basis.get("season"), "fits": out_fits,
+                "fits_capped": out_capped, "omission_reason": reason}
 
     margin = (top_fit - second_fit) if second_fit is not None else top_fit
     has_pair = (second_fit is not None and second_fit >= 55.0
@@ -736,13 +889,13 @@ def classify_archetype(
     else:
         confidence = "Medium"
 
-    label = f"{top_label} · {second_label}" if has_pair else top_label
-
     # Receipt: the winning fit's top contributing inputs, plus the
     # honesty clause the winning conditions require (spec 2.6 and 12).
     labels = RECEIPT_LABELS.get(pos, {})
     parts = []
-    for feature, _w, _s in sorted(win_contribs, key=lambda c: -(c[1] * c[2]))[:3]:
+    label = f"{top_label} · {second_label}" if has_pair else top_label
+    for feature, _w, _s in sorted(
+            win_contribs, key=lambda c: -(c[1] * c[2]))[:3]:
         fn = labels.get(feature)
         if fn is not None:
             parts.append(fn(feats))
@@ -759,4 +912,6 @@ def classify_archetype(
         "archetype_confidence": confidence,
         "basis_season": basis.get("season"),
         "fits": out_fits,
+        "fits_capped": out_capped,
+        "omission_reason": None,
     }

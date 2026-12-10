@@ -460,7 +460,10 @@ class TestArchetypeAnchorsV2:
         ]
         r = classify_archetype(
             "QB", seasons, profile={"projected_pick": 1, "age": 23.3})
-        assert r["archetype"] == "Pocket Passer"
+        # Archetype audit fixes (PR #3549, R2): Pocket Passer was
+        # de-overlapped from Distributor, so Distributor (82.6) now sits
+        # inside the pair window of Pocket Passer (88.3) and prints.
+        assert r["archetype"] == "Pocket Passer · Distributor"
         assert r["archetype_confidence"] == "High"
         # 76.3% completions trip the precision gate: capped at 62.
         assert r["fits"]["Gunslinger"] <= 62.0
@@ -505,7 +508,10 @@ class TestArchetypeAnchorsV2:
         assert not r["archetype"].startswith("Pass-Catching")
         # 163 rush yds/g makes receiving a trait, not the role (gate: 72).
         assert r["fits"]["Pass-Catching Back"] <= 72.0
-        assert r["archetype"].startswith("Workhorse")
+        # Archetype audit fixes (PR #3549, R2): the new Slasher spec
+        # prices efficiency at size, so 6.5 ypc at 240 lbs makes Slasher
+        # the primary (91.5) with Workhorse (91.0) as the pair.
+        assert r["archetype"].startswith("Slasher")
 
 
 class TestSeedCapitalMap:

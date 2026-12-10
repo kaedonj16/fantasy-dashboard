@@ -297,11 +297,13 @@ class TestPanelPins:
 
     def test_contradictory_wr_not_high(self):
         # Elite share (dom/ms subscores ~97) against poor efficiency
-        # and volume: the reads split Possession 77.1 / Slot 72.0 /
-        # Alpha X 69.2, and presence is 7/10 - corroboration alone
-        # cannot grant High without completeness.
+        # and volume: the reads split Possession 77.1 / Chain Mover
+        # 72.0 / Alpha X 69.2, and presence is 7/10 - corroboration
+        # alone cannot grant High without completeness. (The second
+        # label was "Slot" until the 2026-12-10 R2 rename: the spec
+        # measures short-area volume, not alignment.)
         r = _classify("WR", CONTRADICTORY_WR_SEASONS, {"age": 21.6}, None)
-        assert r["archetype"] == "Possession · Slot"
+        assert r["archetype"] == "Possession · Chain Mover"
         assert r["archetype_confidence"] == "Medium"
 
 
