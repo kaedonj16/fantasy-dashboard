@@ -1440,6 +1440,25 @@ for _warm in (
 del _warm
 
 
+# Raw source URLs for the two big first-party bundles: templates always
+# reference the boot-minified files, but the unminified /static/app.js and
+# /static/dashboard.css stay publicly reachable (crawlers, hotlinks, stale
+# bookmarks) at roughly 3x the transfer size. Serve the minified content
+# at the raw URLs too -- it is the same code, minified at boot above.
+# These explicit routes win over the /static/<path:filename> rule
+# (Werkzeug sorts non-static rules first), and fall back to the source
+# file automatically whenever minification declined at boot, because
+# _APP_JS_FILE / _CSS_FILE then name the source file itself.
+@app.route("/static/app.js")
+def _static_app_js_source_url():
+    return app.send_static_file(_APP_JS_FILE)
+
+
+@app.route("/static/dashboard.css")
+def _static_dashboard_css_source_url():
+    return app.send_static_file(_CSS_FILE)
+
+
 def _load_critical_css() -> str:
     """Critical above-the-fold CSS for the signed-in dashboard homepage.
 
@@ -1623,6 +1642,58 @@ def _analytics_pageview(response):
     return response
 
 
+_LOGIN_MARKER_COOKIE = "br_logged_in"
+
+
+def _sync_login_marker_cookie(response):
+    """Keep the ``br_logged_in`` marker cookie in step with the session.
+
+    The marker carries no identity -- just "1" -- and exists so the
+    Cloudflare cache rule can tell signed-in traffic (never edge-cache
+    its HTML) from guest traffic (edge-cacheable) without reading the
+    session cookie. Set on any non-static response while the request is
+    authenticated and the marker is absent; expired on the first
+    unauthenticated response that still carries it (e.g. after logout).
+    Attributes mirror the session cookie's, and the max-age matches the
+    permanent session lifetime so the marker never lapses mid-session.
+    Never raises: a marker failure must not break the response.
+    """
+    try:
+        if _session_signed_in():
+            if request.cookies.get(_LOGIN_MARKER_COOKIE) != "1":
+                _lifetime = app.config.get("PERMANENT_SESSION_LIFETIME")
+                _max_age = (
+                    int(_lifetime.total_seconds())
+                    if _lifetime is not None
+                    else 30 * 24 * 60 * 60
+                )
+                response.set_cookie(
+                    _LOGIN_MARKER_COOKIE,
+                    "1",
+                    max_age=_max_age,
+                    path="/",
+                    httponly=bool(app.config.get("SESSION_COOKIE_HTTPONLY", True)),
+                    samesite=app.config.get("SESSION_COOKIE_SAMESITE") or "Lax",
+                    secure=bool(app.config.get("SESSION_COOKIE_SECURE")),
+                    domain=app.config.get("SESSION_COOKIE_DOMAIN"),
+                )
+        elif request.cookies.get(_LOGIN_MARKER_COOKIE):
+            response.set_cookie(
+                _LOGIN_MARKER_COOKIE,
+                "",
+                max_age=0,
+                expires=0,
+                path="/",
+                httponly=bool(app.config.get("SESSION_COOKIE_HTTPONLY", True)),
+                samesite=app.config.get("SESSION_COOKIE_SAMESITE") or "Lax",
+                secure=bool(app.config.get("SESSION_COOKIE_SECURE")),
+                domain=app.config.get("SESSION_COOKIE_DOMAIN"),
+            )
+    except Exception:
+        logger.debug("[login-marker] sync failed", exc_info=True)
+    return response
+
+
 @app.after_request
 def _add_cache_headers(response):
     path = request.path
@@ -1635,7 +1706,8 @@ def _add_cache_headers(response):
             response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         else:
             response.headers["Cache-Control"] = "public, max-age=604800"
-    return response
+        return response
+    return _sync_login_marker_cookie(response)
 
 
 # ── Content-Security-Policy & security headers ──────────────────────────────

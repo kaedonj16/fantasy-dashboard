@@ -5257,7 +5257,13 @@ def api_matchup_league_scores():
         -((x["left"]["score"] or 0) + ((x["right"] or {}).get("score") or 0)),
     ))
 
-    return jsonify({"matchups": out, "week": week, "count": len(out)})
+    # Polled while games are live: content-hash ETag so a poll whose
+    # scores have not moved revalidates as a 304 with no body.
+    from utils.etag_response import etag_json_response
+
+    return etag_json_response(
+        {"matchups": out, "week": week, "count": len(out)}, prefix="ls"
+    )
 
 
 def _moment_fantasy_pts(stat, scoring):
@@ -5612,7 +5618,11 @@ def api_scorezone_moments():
                 maybe_fallback_collect(season, week)
         except Exception:
             logger.debug("[scorezone-moments] stale check failed", exc_info=True)
-    return jsonify({
+    # Polled by the moments watch loop: content-hash ETag so a poll with
+    # no new moments revalidates as a 304 with no body.
+    from utils.etag_response import etag_json_response
+
+    return etag_json_response({
         "plays": moments,
         "td_count": td_count,
         "teams": {
@@ -5622,7 +5632,7 @@ def api_scorezone_moments():
         "status": status_label,
         "live": status_label == "in",
         "store_stale": store_stale,
-    })
+    }, prefix="szm")
 
 
 @user_pages_bp.route("/watchlist")

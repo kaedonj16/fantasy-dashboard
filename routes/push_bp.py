@@ -491,12 +491,16 @@ def _inbox_account_key():
 @push_bp.route("/api/notifications")
 @limiter.limit("60 per minute")
 def api_notifications_list():
+    # Polled by the notification bell: content-hash ETag so an unchanged
+    # inbox revalidates as a 304 instead of re-sending the items list.
+    from utils.etag_response import etag_json_response
+
     acct = _inbox_account_key()
     if not acct:
-        return jsonify({"items": [], "unread": 0})
+        return etag_json_response({"items": [], "unread": 0}, prefix="notif")
     from utils.push_notifications import list_user_notifications
     items, unread = list_user_notifications(acct)
-    return jsonify({"items": items, "unread": unread})
+    return etag_json_response({"items": items, "unread": unread}, prefix="notif")
 
 
 @push_bp.route("/api/notifications/read", methods=["POST"])
