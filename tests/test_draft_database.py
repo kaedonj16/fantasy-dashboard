@@ -127,6 +127,7 @@ def _app(monkeypatch, conn, session_vals=None):
         "p3": {"name": "Player Three", "pos": "QB", "team": "BUF"},
     })
     ddb._COUNT_CACHE.clear()
+    ddb._BOARD_CACHE.clear()
     client = app.test_client()
     if session_vals is not None:
         with client.session_transaction() as s:
@@ -432,7 +433,11 @@ def test_adp_table_fits_phone_without_horizontal_scroll():
     assert ".ddb-adp-scroll { overflow-x: hidden; }" in src
     assert ".ddb-adp-table { table-layout: fixed; }" in src
     assert ".ddb-adp-opt { display: none; }" in src
-    assert ".ddb-adp-player { overflow: hidden; text-overflow: ellipsis; }" in src
+    # Player names wrap whole on phones (Kaedon's override of the old
+    # ellipsis pin): the player cell leaves the nowrap row, and no
+    # ellipsis truncation survives anywhere on the page.
+    assert ".ddb-adp-table td.ddb-adp-player { white-space: normal; overflow: visible; }" in src
+    assert "text-overflow: ellipsis" not in src
     # The third column is spelled out, never a clipped "AVG".
     assert '<th class="ddb-adp-opt">Avg round</th>' in ddb._PAGE_JS
     # High/Low columns exist and stay visible on phones (not in the
@@ -576,5 +581,287 @@ def test_page_js_escapes_survive_python_string():
     # an unescaped quote that kills the whole page script (the board
     # headshot onerror shipped exactly that bug, so the page's JS never
     # ran at all). The runtime string must carry the backslash.
-    assert "display=\\'none\\'" in ddb._PAGE_JS
+    # (The onerror instance is gone with the Style B text-only board;
+    # the grade-note sentence is the same escaping pattern.)
+    assert "pick\\'s finish" in ddb._PAGE_JS
     assert "Couldn\\'t load drafts" in ddb._PAGE_JS
+
+
+# ── Performance grade model (unified letter + verdict) ─────────────────────
+
+from utils.draft_recap import performance_grade  # noqa: E402
+
+_TIER_LETTERS = {"Steal": {"A+", "A"}, "Hit": {"B"}, "As drafted": {"C"},
+                 "Reach": {"D"}, "Bust": {"F"}}
+
+
+def test_performance_grade_anchor_minus_three_is_as_drafted():
+    # Kaedon's anchor: three spots early is NOT a Reach.
+    g = performance_grade(10, 13, 40, "WR")
+    assert g["verdict"] == "As drafted"
+    assert g["letter"] == "C"
+    # Same guard at a scarce position with a shallow pool.
+    g = performance_grade(4, 7, 14, "TE")
+    assert g["verdict"] == "As drafted"
+
+
+def test_performance_grade_anchor_elite_finish_floors_to_steal():
+    # Kaedon's anchor (the JSN case): taken as the 8th WR (pick 1.07)
+    # and finished WR1 / a top overall scorer. The raw delta is only
+    # +7, which the old bands shrugged at; the elite floor makes it a
+    # Steal with a top letter.
+    g = performance_grade(8, 1, 40, "WR", overall_finish_rank=2, pick_no=7)
+    assert g["verdict"] == "Steal"
+    assert g["letter"] in ("A", "A+")
+    # Top-6 finish floors at Hit when the pick cost more than that.
+    g = performance_grade(15, 5, 40, "WR", pick_no=30)
+    assert g["verdict"] in ("Hit", "Steal")
+
+
+def test_performance_grade_letter_verdict_coherence_sweep():
+    # For every reachable combination, the letter must be the letter OF
+    # the verdict's tier -- the pair can never contradict.
+    for pos in ("QB", "RB", "WR", "TE"):
+        for pool in (10, 16, 24, 40, 60):
+            for draft_rank in range(1, pool + 1, 3):
+                for finish_rank in range(1, pool + 1, 3):
+                    for sf in (False, True):
+                        g = performance_grade(
+                            draft_rank, finish_rank, pool, pos,
+                            is_superflex=sf,
+                            overall_finish_rank=finish_rank,
+                            pick_no=draft_rank * 2)
+                        assert g["letter"] in _TIER_LETTERS[g["verdict"]], (
+                            pos, pool, draft_rank, finish_rank, sf, g)
+
+
+def test_grade_summary_performance_pairs_are_coherent():
+    # Eight WRs; the sixth one drafted finishes first. Every per-pick
+    # pair in the persisted summary must agree.
+    picks = [
+        {"player_id": "w%d" % i, "pick_no": pn, "round": 1,
+         "roster_id": "1", "team": "T1"}
+        for i, pn in enumerate([5, 12, 24, 36, 48, 60, 72, 84], start=1)
+    ]
+    pos = {"w%d" % i: "WR" for i in range(1, 9)}
+    adp = {"w%d" % i: float(pn + 1) for i, pn in
+           enumerate([5, 12, 24, 36, 48, 60, 72, 84], start=1)}
+    ppg = {"w1": 15.0, "w2": 12.0, "w3": 11.0, "w4": 10.0, "w5": 9.0,
+           "w6": 22.0, "w7": 8.0, "w8": 7.0}
+    s = build_grade_summary(picks, adp, pos, num_teams=10,
+                            draft_type="redraft", ppg_by_player=ppg)
+    for pid, entry in s["per_pick"].items():
+        if entry["verdict"]:
+            assert entry["grade"] in _TIER_LETTERS[entry["verdict"]], (pid, entry)
+    # w6 was drafted sixth of the eight and finished first: a steal.
+    assert s["per_pick"]["w6"]["verdict"] == "Steal"
+    assert s["per_pick"]["w6"]["grade"] in ("A", "A+")
+    assert s["performance"]["biggest_steal"]["player_id"] == "w6"
+
+
+# ── Board cache + legacy coherence guard ───────────────────────────────────
+
+def test_board_second_open_uses_cache(monkeypatch):
+    conn = _FakeConn([_draft()], picks=_PICKS)
+    client = _app(monkeypatch, conn)
+    first = client.get("/api/draft-database/d1/board").get_json()
+    n_queries = len(conn.queries)
+    second = client.get("/api/draft-database/d1/board").get_json()
+    assert len(conn.queries) == n_queries  # cache hit: no new queries
+    assert first == second
+
+
+def test_board_cache_never_leaks_you_markers(monkeypatch):
+    # The cached payload is viewer-independent: a signed-in viewer's
+    # open populates it, and a guest hitting the same cache must not
+    # inherit the YOU markers.
+    conn = _FakeConn([_draft()], picks=_PICKS)
+    app = Flask(__name__)
+    app.secret_key = "test"
+    app.register_blueprint(ddb.draft_db_bp)
+    import dashboard_services.db as dbmod
+    monkeypatch.setattr(dbmod, "get_conn", lambda: conn)
+    monkeypatch.setattr(ddb, "_players_map", lambda: {
+        "p1": {"name": "Player One", "pos": "WR", "team": "KC", "espnID": "111"},
+        "p2": {"name": "Player Two", "pos": "RB", "team": "SF", "espnID": "222"},
+        "p3": {"name": "Player Three", "pos": "QB", "team": "BUF"},
+    })
+    ddb._BOARD_CACHE.clear()
+    viewer = app.test_client()
+    with viewer.session_transaction() as s:
+        s["viewer_user_id"] = "user-me"
+    data = viewer.get("/api/draft-database/d1/board").get_json()
+    assert data["viewer_in_draft"] is True
+    guest = app.test_client()  # same app + cache, no session cookie
+    data2 = guest.get("/api/draft-database/d1/board").get_json()
+    assert data2["viewer_in_draft"] is False
+    assert all(not t["is_you"] for t in data2["teams"])
+    cells = [c for row in data2["rounds"] for c in row["cells"] if c]
+    assert all(not c["is_you"] for c in cells)
+
+
+def test_board_coherence_guard_fixes_legacy_pairs(monkeypatch):
+    summary = {"per_pick": {
+        "p1": {"grade": "A+", "verdict": "Bust", "adp_diff": 5.0,
+               "delta_pick": -20},
+        "p2": {"grade": "A", "verdict": "Steal", "adp_diff": -1.0,
+               "delta_pick": 12},
+        "p3": {"grade": "B", "verdict": None, "adp_diff": 2.0,
+               "delta_pick": None},
+    }}
+    conn = _FakeConn([_draft(grade_summary=summary)], picks=_PICKS)
+    client = _app(monkeypatch, conn)
+    data = client.get("/api/draft-database/d1/board").get_json()
+    cells = {c["player_id"]: c for row in data["rounds"]
+             for c in row["cells"] if c}
+    # The contradicting legacy pair is rewritten to the verdict's tier.
+    assert cells["p1"]["grade"] == "F"
+    assert cells["p1"]["verdict"] == "Bust"
+    # A coherent pair and an at-draft-only letter pass through untouched.
+    assert cells["p2"]["grade"] == "A"
+    assert cells["p3"]["grade"] == "B"
+    assert cells["p3"]["verdict"] is None
+
+
+# ── Metadata line ───────────────────────────────────────────────────────────
+
+def test_meta_line_dedupes_redraft_and_orders_facts():
+    from datetime import datetime as _dt
+    line = ddb._meta_line({
+        "season": 2026, "draft_started_at": _dt(2026, 9, 4),
+        "num_teams": 10, "is_superflex": False, "league_format": "redraft",
+        "draft_type": "redraft", "scoring_type": "std", "rounds": 15})
+    assert line == "2026 · Sep 4, 2026 · 10-team · 1QB · Redraft · Standard · 15 rounds"
+
+
+def test_meta_line_drops_date_that_contradicts_season():
+    from datetime import datetime as _dt
+    line = ddb._meta_line({
+        "season": 2026, "draft_started_at": _dt(2027, 9, 4),
+        "num_teams": 10, "is_superflex": False, "league_format": "redraft",
+        "draft_type": "redraft", "scoring_type": "std", "rounds": 15})
+    assert "2027" not in line
+    assert line.startswith("2026 · 10-team")
+
+
+def test_list_api_items_carry_meta(monkeypatch):
+    conn = _FakeConn([_draft(league_format="redraft", draft_type="redraft")])
+    client = _app(monkeypatch, conn)
+    item = client.get("/api/draft-database").get_json()["drafts"][0]
+    assert item["meta"].count("Redraft") == 1
+
+
+# ── Crawler roster names ────────────────────────────────────────────────────
+
+def test_roster_names_prefers_roster_metadata_team_name():
+    from data_building.trade_intel.draft_adp_crawler import _roster_names
+    users = [{"user_id": "u1", "display_name": "Some Dude",
+              "username": "kzilch0", "metadata": {}}]
+    rosters = [{"roster_id": 3, "owner_id": "u1",
+                "metadata": {"team_name": "Real Team Name"}}]
+    assert _roster_names(users, rosters) == {"3": "Real Team Name"}
+    # Without a roster team name the user label is the fallback.
+    rosters[0]["metadata"] = {}
+    assert _roster_names(users, rosters) == {"3": "Some Dude"}
+
+
+# ── Page: search removal, chrome, icons, pagination, board ─────────────────
+
+def test_page_has_no_search_input():
+    src = open("routes/draft_db_bp.py").read()
+    assert 'id="ddbSearch"' not in src
+    assert "ddb-search" not in src
+    assert "state.q" not in ddb._PAGE_JS
+    # The list endpoint keeps its q param; only the UI went away.
+    assert '"q": (args.get("q") or "").strip()' in src
+
+
+def test_page_board_hides_list_chrome():
+    src = open("routes/draft_db_bp.py").read()
+    assert 'id="ddbChrome"' in src
+    assert "document.getElementById('ddbChrome').style.display = 'none';" in ddb._PAGE_JS
+    assert "document.getElementById('ddbChrome').style.display = '';" in ddb._PAGE_JS
+
+
+def test_page_icons_do_not_rely_on_fa_glyphs():
+    src = open("routes/draft_db_bp.py").read()
+    # fa-sliders has no mapping anywhere in the site's icon system and
+    # fa-xmark only has the PNG-swap mapping that fails on iOS; the
+    # filters button uses the chrome's inline-SVG style and the sheet
+    # close a text multiplication sign (the OTP modal's pattern).
+    assert "fa-sliders" not in src
+    assert "fa-xmark" not in src
+    assert 'class="ddb-panel-close-x"' in src
+    assert "&times;" in src
+    assert 'stroke="currentColor"' in src  # inline SVG sliders icon
+
+
+def test_page_pagination_is_styled_and_stacks():
+    src = open("routes/draft_db_bp.py").read()
+    assert ".ti-pagination { display: flex;" in src
+    assert ".ti-page-number.active" in src
+    # Phone: the count line and the controls stack instead of colliding.
+    assert ".ti-pagination { flex-direction: column; align-items: stretch; }" in src
+
+
+def test_page_no_ellipsis_truncation_on_cards():
+    src = open("routes/draft_db_bp.py").read()
+    for sel in (".ddb-card-title {", ".ddb-card-meta {", ".ddb-sum-v {"):
+        block = src[src.index(sel):src.index("}", src.index(sel))]
+        assert "text-overflow: ellipsis" not in block, sel
+        assert "overflow-wrap: anywhere" in block, sel
+
+
+def test_page_board_uses_redesigned_cells_and_prefetch():
+    assert "ddb-bcell" in ddb._PAGE_JS
+    assert "ddb-board-scroll" in ddb._PAGE_JS
+    assert ".ddb-bcell-pick" in open("routes/draft_db_bp.py").read()
+    assert "prefetchBoard" in ddb._PAGE_JS
+    assert "requestIdleCallback" in ddb._PAGE_JS
+
+
+def test_page_board_cells_are_style_b_dense_table():
+    import re
+
+    src = open("routes/draft_db_bp.py").read()
+    # Style B (Kaedon's pick from the board-styles mock): text-only
+    # dense table. No headshots in board cells, no per-position cell
+    # tint, no color stripe down the cell edge: white cells, hairline
+    # borders, a faint wash on even rounds, color only in the position
+    # chip, the verdict word and the grade pill.
+    assert "ddb-bcell-stripe" not in src
+    assert "ddb-bcell-ph" not in src
+    assert "ddb-bcell-init" not in src
+    assert "background: var(--card); min-height: 84px;" in src
+    assert ".ddb-bcell-alt" in src
+    assert 'class="ddb-bcell-pos" style="--pos:' in src
+    # The position chip carries the canonical POS_COLORS from
+    # utils/draft_recap.py (the page JS mirrors them).
+    assert "WR: '#f97316'" in ddb._PAGE_JS
+    assert "TE: '#a855f7'" in ddb._PAGE_JS
+    # Geometry: 86px phone columns on a 28px rail; desktop widens
+    # modestly to 128px on a 36px rail but stays table-like.
+    assert "const colW = phone ? 86 : 128;" in ddb._PAGE_JS
+    assert "const railW = phone ? 28 : 36;" in ddb._PAGE_JS
+    col = int(re.search(r"const colW = phone \? (\d+) : \d+;",
+                        ddb._PAGE_JS).group(1))
+    rail = int(re.search(r"const railW = phone \? (\d+) : \d+;",
+                         ddb._PAGE_JS).group(1))
+    # Rail + four full team columns fit a 390px phone (the phone CSS
+    # bleeds the grid toward the card edge to buy the width back).
+    assert rail + 4 * col <= 390
+    assert "margin-left: -18px; margin-right: -18px;" in src
+
+
+def test_page_toolbar_is_one_clean_card():
+    src = open("routes/draft_db_bp.py").read()
+    # Tabs live inside the toolbar card, above the Filters/Sort row.
+    assert (src.index('class="ddb-toolbar"') < src.index('class="ddb-tabs"')
+            < src.index('class="ddb-toolbar-row"'))
+    # No stacked small-caps label over the Sort select (the Filters
+    # button carries no label either); the select keeps an aria-label.
+    assert 'for="ddbSort"' not in src
+    assert '<select id="ddbSort" class="ddb-select" aria-label="Sort">' in src
+    # Compact card padding, controls vertically centered in one row.
+    assert "border-radius: 14px; padding: 12px;" in src
+    assert ".ddb-toolbar-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }" in src

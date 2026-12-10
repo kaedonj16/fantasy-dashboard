@@ -12,6 +12,10 @@ app.py produces (see ``_draft_recap_payload``):
 
 Verdict bands (on the primary delta, positional ranks):
     Steal >= +8, Hit >= +3, As drafted -2..+2, Reach -7..-3, Bust <= -8.
+
+The Draft Database corpus grades with ``performance_grade`` below (a
+percentile-edge model with elite-finish floors); ``verdict_for`` remains
+the live league recap's banding on its own delta basis.
 """
 from __future__ import annotations
 
@@ -127,6 +131,108 @@ def verdict_for(delta: Optional[int]):
     if delta >= -7:
         return ("Reach", VERDICT_COLORS["Reach"])
     return ("Bust", VERDICT_COLORS["Bust"])
+
+
+# ── Performance grade model (Draft Database corpus) ─────────────────────────
+#
+# One score per pick, from which BOTH the letter and the verdict derive,
+# so the pair can never contradict. The score is the pick's positional
+# finish versus its positional cost, expressed as a share of the graded
+# pool at the position (a percentile edge), which keeps early picks --
+# whose raw rank delta can barely go up -- on the same scale as late
+# picks. The edge is weighted by positional scarcity (an elite TE/RB
+# return is harder to replace than the same rank gap at WR), then banded
+# with raw-delta guards so small misses can never be labelled harshly,
+# and elite finishes floor the grade up regardless of the raw delta.
+
+#: Verdict tiers, best to worst. Letter and verdict are two renderings of
+#: the same tier; A+ is the top slice of the Steal tier.
+TIER_ORDER = ("Steal", "Hit", "As drafted", "Reach", "Bust")
+TIER_LETTER = {"Steal": "A", "Hit": "B", "As drafted": "C",
+               "Reach": "D", "Bust": "F"}
+
+#: Scarcity weight on the percentile edge, by position. In Superflex
+#: leagues QB scarcity rises to SF_QB_SCARCITY.
+POS_SCARCITY = {"QB": 1.05, "RB": 1.10, "WR": 1.00, "TE": 1.20}
+SF_QB_SCARCITY = 1.25
+
+_EDGE_STEAL = 0.34     # percentile edge at/above which a pick is a Steal
+_EDGE_HIT = 0.14       # ... a Hit
+_EDGE_REACH = -0.14    # ... still As drafted down to here
+_EDGE_BUST = -0.34     # ... a Reach down to here, Bust below
+_EDGE_A_PLUS = 0.55    # Steal-tier edge that earns the A+
+
+
+def _tier_at_least(tier: str, floor: str) -> str:
+    """The better of ``tier`` and ``floor`` (floors only ever lift)."""
+    return tier if TIER_ORDER.index(tier) <= TIER_ORDER.index(floor) else floor
+
+
+def performance_grade(draft_rank, finish_rank, pool_size, pos,
+                      *, is_superflex: bool = False,
+                      overall_finish_rank=None, pick_no=None) -> dict:
+    """Grade one pick on what it returned versus what it cost.
+
+    draft_rank / finish_rank: the player's positional ranks (1 = first
+    taken / best finish) among the graded pool at his position in this
+    draft; pool_size is that pool's size. overall_finish_rank is his
+    PPG rank among every graded player in the draft (any position) and
+    pick_no his overall pick number; both feed the elite-finish floors.
+
+    Returns {"letter", "verdict", "score", "delta"} where score is the
+    scarcity-weighted percentile edge (positive = beat his cost) and
+    delta is the raw positional rank delta (draft - finish)."""
+    draft_rank = int(draft_rank)
+    finish_rank = int(finish_rank)
+    pool = max(int(pool_size or 0), 8)  # damp tiny-pool percentile swings
+    delta = draft_rank - finish_rank
+    scarcity = POS_SCARCITY.get(str(pos or "").upper(), 1.0)
+    if is_superflex and str(pos or "").upper() == "QB":
+        scarcity = SF_QB_SCARCITY
+    edge = (delta / pool) * scarcity
+
+    if edge >= _EDGE_STEAL:
+        tier = "Steal"
+    elif edge >= _EDGE_HIT:
+        tier = "Hit"
+    elif edge >= _EDGE_REACH:
+        tier = "As drafted"
+    elif edge >= _EDGE_BUST:
+        tier = "Reach"
+    else:
+        tier = "Bust"
+    # Raw-delta guards: the harsh labels need a real miss behind them,
+    # however the percentiles land. Three spots early is never a Reach;
+    # a Bust needs a collapse of 8+ positional ranks, not just a bad
+    # percentile in a shallow pool.
+    if delta >= -3:
+        tier = _tier_at_least(tier, "As drafted")
+    elif delta >= -7 and tier == "Bust":
+        tier = "Reach"
+
+    # Elite-finish floors: returning an elite season lifts the grade no
+    # matter how small the raw rank gap looks (the JSN case: the #1 WR
+    # finish taken as the 8th WR can only gain +7 raw ranks, which the
+    # old delta bands read as a shrug). A floor only applies when the
+    # finish actually beat the cost.
+    if finish_rank <= 3 and draft_rank > 3:
+        tier = _tier_at_least(tier, "Steal")
+    if (overall_finish_rank is not None and overall_finish_rank <= 3
+            and pick_no is not None and pick_no > 3):
+        tier = _tier_at_least(tier, "Steal")
+    if finish_rank <= 6 and draft_rank > 6:
+        tier = _tier_at_least(tier, "Hit")
+    if (overall_finish_rank is not None and overall_finish_rank <= 8
+            and pick_no is not None and pick_no > 8):
+        tier = _tier_at_least(tier, "Hit")
+    if finish_rank <= 12 and draft_rank > 12:
+        tier = _tier_at_least(tier, "As drafted")
+
+    letter = TIER_LETTER[tier]
+    if tier == "Steal" and edge >= _EDGE_A_PLUS:
+        letter = "A+"
+    return {"letter": letter, "verdict": tier,
+            "score": round(edge, 3), "delta": delta}
 
 
 def rank_values(values_by_key: Dict[str, float]) -> Dict[str, int]:

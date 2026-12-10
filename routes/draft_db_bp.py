@@ -21,6 +21,7 @@ Everyone else gets zero YOU markers and no "your" language.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import logging
@@ -37,6 +38,14 @@ draft_db_bp = Blueprint("draft_db", __name__)
 # change when the crawl ingests, so a 1h TTL is safe).
 _COUNT_CACHE: dict = {}
 _COUNT_TTL = 3600
+
+# Built board payloads, cached per draft for a few minutes: a completed
+# draft's board is immutable between regrades, and rebuilding one costs
+# two queries plus a few hundred dict builds on every open. The cache
+# stores the viewer-independent payload; YOU markers are applied to a
+# copy per request (see api_draft_database_board).
+_BOARD_CACHE: dict = {}
+_BOARD_TTL = 600
 
 # ADP view: the aggregation itself lives in dashboard_services.
 # adp_service (fetch_crawler_adp_segment / fetch_crawler_adp_live_
@@ -175,6 +184,66 @@ def _cached_count(conn, f: dict, match_ids: list | None) -> int:
         for k in list(_COUNT_CACHE)[:50]:
             del _COUNT_CACHE[k]
     return total
+
+
+_SCORE_LABELS = {"ppr": "PPR", "half": "Half PPR", "std": "Standard"}
+
+
+def _meta_line(r: dict) -> str:
+    """The one-line card/board metadata, each fact exactly once, in
+    canonical order: season · date · teams · format · league type ·
+    draft type · scoring · rounds.
+
+    Two data traps are handled here rather than in the client: the
+    draft type duplicates the league type for redraft leagues (both
+    render "Redraft"), so the draft type is dropped when they match;
+    and some stored drafts carry a draft_started_at in a different
+    year than their season (e.g. a 2026 draft stamped Sep 2027 -- a
+    Sleeper draft scheduled far ahead or a bad source row), so a date
+    that contradicts the season is omitted instead of printed."""
+    parts: list[str] = []
+    season = r.get("season")
+    if season:
+        parts.append(str(season))
+    started = r.get("draft_started_at")
+    if started is not None and hasattr(started, "year"):
+        if not season or int(started.year) == int(season):
+            parts.append(f"{started:%b} {started.day}, {started.year}")
+    if r.get("num_teams"):
+        parts.append(f"{r['num_teams']}-team")
+    parts.append("SF" if r.get("is_superflex") else "1QB")
+    league_format = (r.get("league_format") or "").strip()
+    draft_type = (r.get("draft_type") or "").strip()
+    if league_format:
+        parts.append(league_format.capitalize())
+    if draft_type and draft_type.lower() != league_format.lower():
+        parts.append(draft_type.capitalize())
+    score = _SCORE_LABELS.get(str(r.get("scoring_type") or "").lower())
+    if score:
+        parts.append(score)
+    if r.get("rounds"):
+        parts.append(f"{r['rounds']} rounds")
+    return " · ".join(parts)
+
+
+# Letter -> verdict tier and back, for the board's coherence guard.
+# Summaries persisted before the unified performance model paired an
+# at-draft letter with a performance verdict from a different delta, so
+# boards showed pairs like "Grade A+ · Bust". The guard rewrites only
+# the letter, only when the pair disagrees, to the canonical letter of
+# the verdict's tier; freshly graded summaries are coherent by
+# construction and pass through untouched.
+_TIER_BY_LETTER = {"A+": "Steal", "A": "Steal", "B": "Hit",
+                   "C": "As drafted", "D": "Reach", "F": "Bust"}
+_CANON_LETTER = {"Steal": "A", "Hit": "B", "As drafted": "C",
+                 "Reach": "D", "Bust": "F"}
+
+
+def _coherent_grade(grade, verdict):
+    if (grade in _TIER_BY_LETTER and verdict in _CANON_LETTER
+            and _TIER_BY_LETTER[grade] != verdict):
+        return _CANON_LETTER[verdict]
+    return grade
 
 
 def _as_json(value):
@@ -327,6 +396,7 @@ def api_draft_database():
                 "total_picks": r["total_picks"],
                 "draft_started_at": started.isoformat()
                     if hasattr(started, "isoformat") else None,
+                "meta": _meta_line(r),
                 "best_draft": head["best_draft"],
                 "best_draft_family": head["best_draft_family"],
                 "biggest_steal": _enrich_pick(head["biggest_steal"], players_map),
@@ -369,103 +439,144 @@ def api_draft_database_count():
 
 # ── Board API ───────────────────────────────────────────────────────────────
 
+def _build_board(draft_id: str):
+    """(core_payload, roster_owners) for one draft, or None when the
+    draft does not exist. The core payload carries no viewer state:
+    every is_you flag is False and viewer_in_draft is False; the
+    endpoint stamps the requesting viewer's markers onto a copy.
+
+    Board shape: teams are columns in slot order, rounds are rows,
+    snake rounds reverse. Per-cell grades come from the persisted
+    grade summary; when a performance verdict exists the letter is the
+    performance letter from the same score (summaries graded before
+    that unification are passed through _coherent_grade so an old
+    at-draft letter can never sit next to a contradicting verdict)."""
+    from dashboard_services.db import get_conn
+    with get_conn() as conn:
+        d = conn.execute(
+            "SELECT * FROM draft_adp_drafts WHERE draft_id = %s",
+            (draft_id,),
+        ).fetchone()
+        if not d:
+            return None
+        picks = conn.execute(
+            "SELECT player_id, pick_no, round, pick_in_round, roster_id "
+            "FROM draft_adp_picks WHERE draft_id = %s ORDER BY pick_no",
+            (draft_id,),
+        ).fetchall()
+    players_map = _players_map()
+    summary = _as_json(d.get("grade_summary")) or {}
+    per_pick = summary.get("per_pick") or {}
+    roster_names = _as_json(d.get("roster_names")) or {}
+    slot_map = _as_json(d.get("slot_to_roster_id")) or {}
+    owners = _as_json(d.get("roster_owners")) or {}
+
+    # Column order: persisted slot -> roster map first; any roster
+    # that drafted but has no slot entry appends in roster order.
+    columns: list[str] = []
+    if isinstance(slot_map, dict):
+        for slot in sorted(slot_map, key=lambda k: int(k) if str(k).isdigit() else 0):
+            rid = str(slot_map[slot])
+            if rid not in columns:
+                columns.append(rid)
+    for p in picks:
+        rid = str(p.get("roster_id") or "")
+        if rid and rid not in columns:
+            columns.append(rid)
+    teams = [{
+        "slot": i + 1,
+        "roster_id": rid,
+        "name": (roster_names.get(rid) or f"Team {i + 1}"),
+        "is_you": False,
+    } for i, rid in enumerate(columns)]
+
+    order_type = (d.get("draft_order_type") or "").lower()
+    rounds_map: dict[int, dict[str, dict]] = {}
+    for p in picks:
+        rid = str(p.get("roster_id") or "")
+        rnd = int(p.get("round") or 0)
+        if not rnd or rid not in columns:
+            continue
+        info = _player_out(p["player_id"], players_map)
+        grades = per_pick.get(str(p["player_id"])) or {}
+        rounds_map.setdefault(rnd, {})[rid] = {
+            "pick_no": p["pick_no"],
+            "round": rnd,
+            "pick_in_round": p.get("pick_in_round"),
+            "roster_id": rid,
+            **info,
+            "grade": _coherent_grade(grades.get("grade"),
+                                      grades.get("verdict")),
+            "adp_diff": grades.get("adp_diff"),
+            "verdict": grades.get("verdict"),
+            "is_you": False,
+        }
+    rounds = []
+    for rnd in sorted(rounds_map):
+        row_cells = [rounds_map[rnd].get(rid) for rid in columns]
+        if order_type == "snake" and rnd % 2 == 0:
+            row_cells = list(reversed(row_cells))
+        rounds.append({"round": rnd, "cells": row_cells})
+
+    started = d.get("draft_started_at")
+    core = {
+        "draft": {
+            "draft_id": d["draft_id"],
+            "league_id": d["league_id"],
+            "league_name": d.get("league_name") or f"League {d['league_id']}",
+            "league_name_known": bool(d.get("league_name")),
+            "season": d["season"],
+            "draft_type": d["draft_type"],
+            "league_format": d.get("league_format"),
+            "scoring_type": d.get("scoring_type"),
+            "is_superflex": bool(d["is_superflex"]),
+            "num_teams": d["num_teams"],
+            "rounds": d["rounds"],
+            "total_picks": d["total_picks"],
+            "draft_order_type": d.get("draft_order_type"),
+            "draft_started_at": started.isoformat()
+                if hasattr(started, "isoformat") else None,
+            "meta": _meta_line(d),
+            "performance_note": summary.get("performance_note"),
+        },
+        "teams": teams,
+        "rounds": rounds,
+        "viewer_in_draft": False,
+    }
+    return core, owners
+
+
 @draft_db_bp.route("/api/draft-database/<draft_id>/board")
 def api_draft_database_board(draft_id: str):
-    """Full board for one draft, in R1 cell order: teams are columns in
-    slot order, rounds are rows, snake rounds reverse. Per-cell grades
-    come from the persisted grade summary (at-draft letter plus the
-    performance verdict when that family exists)."""
+    """Full board for one draft. The built payload is cached per draft
+    (see _BOARD_CACHE); the requesting viewer's YOU markers are stamped
+    onto a copy, so a cached board never leaks another viewer's markers
+    and a viewer in the draft still gets theirs on a cache hit."""
     try:
-        from dashboard_services.db import get_conn
-        with get_conn() as conn:
-            d = conn.execute(
-                "SELECT * FROM draft_adp_drafts WHERE draft_id = %s",
-                (draft_id,),
-            ).fetchone()
-            if not d:
+        now = time.time()
+        hit = _BOARD_CACHE.get(draft_id)
+        if hit and (now - hit[0]) < _BOARD_TTL:
+            core, owners = hit[1], hit[2]
+        else:
+            built = _build_board(draft_id)
+            if built is None:
                 return jsonify({"error": "Draft not found"}), 404
-            picks = conn.execute(
-                "SELECT player_id, pick_no, round, pick_in_round, roster_id "
-                "FROM draft_adp_picks WHERE draft_id = %s ORDER BY pick_no",
-                (draft_id,),
-            ).fetchall()
-        players_map = _players_map()
-        summary = _as_json(d.get("grade_summary")) or {}
-        per_pick = summary.get("per_pick") or {}
-        roster_names = _as_json(d.get("roster_names")) or {}
-        slot_map = _as_json(d.get("slot_to_roster_id")) or {}
-
-        # Column order: persisted slot -> roster map first; any roster
-        # that drafted but has no slot entry appends in roster order.
-        columns: list[str] = []
-        if isinstance(slot_map, dict):
-            for slot in sorted(slot_map, key=lambda k: int(k) if str(k).isdigit() else 0):
-                rid = str(slot_map[slot])
-                if rid not in columns:
-                    columns.append(rid)
-        for p in picks:
-            rid = str(p.get("roster_id") or "")
-            if rid and rid not in columns:
-                columns.append(rid)
-        mine = viewer_roster_ids(d)
-        teams = [{
-            "slot": i + 1,
-            "roster_id": rid,
-            "name": (roster_names.get(rid) or f"Team {i + 1}"),
-            "is_you": rid in mine,
-        } for i, rid in enumerate(columns)]
-
-        order_type = (d.get("draft_order_type") or "").lower()
-        rounds_map: dict[int, dict[str, dict]] = {}
-        for p in picks:
-            rid = str(p.get("roster_id") or "")
-            rnd = int(p.get("round") or 0)
-            if not rnd or rid not in columns:
-                continue
-            info = _player_out(p["player_id"], players_map)
-            grades = per_pick.get(str(p["player_id"])) or {}
-            rounds_map.setdefault(rnd, {})[rid] = {
-                "pick_no": p["pick_no"],
-                "round": rnd,
-                "pick_in_round": p.get("pick_in_round"),
-                "roster_id": rid,
-                **info,
-                "grade": grades.get("grade"),
-                "adp_diff": grades.get("adp_diff"),
-                "verdict": grades.get("verdict"),
-                "is_you": rid in mine,
-            }
-        rounds = []
-        for rnd in sorted(rounds_map):
-            row_cells = [rounds_map[rnd].get(rid) for rid in columns]
-            if order_type == "snake" and rnd % 2 == 0:
-                row_cells = list(reversed(row_cells))
-            rounds.append({"round": rnd, "cells": row_cells})
-
-        started = d.get("draft_started_at")
-        return jsonify({
-            "draft": {
-                "draft_id": d["draft_id"],
-                "league_id": d["league_id"],
-                "league_name": d.get("league_name") or f"League {d['league_id']}",
-                "league_name_known": bool(d.get("league_name")),
-                "season": d["season"],
-                "draft_type": d["draft_type"],
-                "league_format": d.get("league_format"),
-                "scoring_type": d.get("scoring_type"),
-                "is_superflex": bool(d["is_superflex"]),
-                "num_teams": d["num_teams"],
-                "rounds": d["rounds"],
-                "total_picks": d["total_picks"],
-                "draft_order_type": d.get("draft_order_type"),
-                "draft_started_at": started.isoformat()
-                    if hasattr(started, "isoformat") else None,
-                "performance_note": summary.get("performance_note"),
-            },
-            "teams": teams,
-            "rounds": rounds,
-            "viewer_in_draft": bool(mine),
-        })
+            core, owners = built
+            _BOARD_CACHE[draft_id] = (now, core, owners)
+            if len(_BOARD_CACHE) > 200:
+                for k in list(_BOARD_CACHE)[:50]:
+                    del _BOARD_CACHE[k]
+        payload = copy.deepcopy(core)
+        mine = viewer_roster_ids({"roster_owners": owners})
+        if mine:
+            for t in payload["teams"]:
+                t["is_you"] = t["roster_id"] in mine
+            for row in payload["rounds"]:
+                for c in row["cells"]:
+                    if c:
+                        c["is_you"] = c["roster_id"] in mine
+            payload["viewer_in_draft"] = True
+        return jsonify(payload)
     except Exception:
         logger.exception("[draft-database] board error")
         return jsonify({"error": "Internal error"}), 500
@@ -582,22 +693,28 @@ _PAGE_CSS = """
       .ddb-page-header h2 { margin: 0 0 4px; font-size: 22px; }
       .ddb-page-sub { font-size: 13px; color: var(--text-muted); }
       .ddb-page-body { padding-top: 20px; }
-      .ddb-tabs { display: flex; gap: 3px; background: var(--bg-alt); border: 1px solid var(--border); border-radius: 10px; padding: 3px; margin-bottom: 14px; width: fit-content; max-width: 100%; }
+      .ddb-tabs { display: flex; gap: 3px; background: var(--bg-alt); border: 1px solid var(--border); border-radius: 10px; padding: 3px; margin-bottom: 12px; width: fit-content; max-width: 100%; }
       .ddb-tab { font: inherit; font-size: 12px; font-weight: 700; color: var(--text-muted); background: transparent; border: none; border-radius: 7px; padding: 6px 12px; cursor: pointer; white-space: nowrap; }
       .ddb-tab:hover { color: var(--text); }
       .ddb-tab.active { background: var(--accent); color: #fff; }
-      .ddb-toolbar { display: block; margin-bottom: 16px; background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px; box-shadow: 0 1px 3px rgba(18,45,75,.05); }
-      .ddb-toolbar-row { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
-      .ddb-search-wrap { flex: 1; min-width: 150px; display: flex; flex-direction: column; gap: 6px; }
-      .ddb-side-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--text-muted); line-height: 15px; }
-      .ddb-search-outer { border: 1px solid var(--border); border-radius: 8px; background: var(--card); }
-      .ddb-search-outer:focus-within { border-color: var(--accent, #3b82f6); }
-      .ddb-search { width: 100%; height: 38px; padding: 0 12px; border: none !important; background: transparent; color: var(--text); font-size: 15px; outline: none; box-sizing: border-box; border-radius: 8px; appearance: none; }
+      .ddb-toolbar { display: block; margin-bottom: 16px; background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 12px; box-shadow: 0 1px 3px rgba(18,45,75,.05); }
+      .ddb-toolbar-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+      /* Desktop: the whole toolbar collapses into one tidy row —
+         tabs left, Filters and Sort right; chips and the filter
+         panel drop to their own full-width rows when they appear. */
+      @media(min-width: 900px) {
+        .ddb-toolbar { display: flex; flex-wrap: wrap; align-items: center; column-gap: 16px; }
+        .ddb-toolbar .ddb-tabs { margin-bottom: 0; }
+        .ddb-toolbar-row { flex: 1 1 auto; }
+        .ddb-active-chips, .ddb-filter-panel { flex-basis: 100%; }
+      }
       .ddb-filters-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 38px; padding: 0 14px; font: inherit; font-size: 13.5px; font-weight: 700; line-height: 1; white-space: nowrap; color: var(--text); background: var(--card); border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }
+      .ddb-filters-btn svg { flex: none; }
+      .ddb-panel-close-x { font-size: 21px; line-height: 1; font-weight: 400; margin-top: -2px; }
       .ddb-filters-btn:hover { border-color: var(--accent); }
       .ddb-filters-btn[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
       .ddb-filters-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 19px; height: 19px; padding: 0 5px; border-radius: var(--radius-pill); background: var(--accent); color: #fff; font-size: 11px; font-weight: 800; line-height: 1; }
-      .ddb-sort-group { display: flex; flex-direction: column; gap: 6px; margin-left: auto; }
+      .ddb-sort-group { display: flex; align-items: center; margin-left: auto; }
       .ddb-active-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
       .ddb-active-chip { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 4px 0 10px; font-size: 12.5px; font-weight: 700; color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); border-radius: var(--radius-pill); }
       .ddb-active-chip button { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0; font: inherit; font-size: 11px; line-height: 1; color: inherit; background: transparent; border: none; border-radius: var(--radius-pill); cursor: pointer; }
@@ -631,7 +748,6 @@ _PAGE_CSS = """
       .ddb-fgroup-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--text-muted); }
       .ddb-chip-row { display: flex; gap: 6px; flex-wrap: wrap; }
       .ddb-select { height: 38px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); color: var(--text); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
-      .ddb-sort-group .ddb-select { height: 38px; }
       .ddb-skel { border: 1px solid var(--border); border-radius: 14px; background: var(--card); padding: 14px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 1px 3px rgba(18,45,75,.05); }
       .ddb-skel-line { height: 13px; border-radius: 6px; background: linear-gradient(90deg, var(--bg-alt) 25%, color-mix(in srgb, var(--border) 50%, var(--bg-alt)) 50%, var(--bg-alt) 75%); background-size: 200% 100%; animation: ddb-shimmer 1.3s linear infinite; }
       .ddb-skel-line.w40 { width: 40%; }
@@ -649,14 +765,14 @@ _PAGE_CSS = """
       @media(max-width: 600px) { .ddb-list { grid-template-columns: 1fr; } }
       .ddb-card { border: 1px solid var(--border); border-radius: 14px; background: var(--card); overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 1px 3px rgba(18,45,75,.05); }
       .ddb-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px 0; }
-      .ddb-card-title { font-size: 15.5px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .ddb-card-title { font-size: 15.5px; font-weight: 800; line-height: 1.3; overflow-wrap: anywhere; }
       .ddb-plat { font-size: 10.5px; font-weight: 800; color: var(--text-muted); border: 1px solid var(--border); border-radius: var(--radius-pill); padding: 2px 8px; background: var(--bg-alt); white-space: nowrap; }
-      .ddb-card-meta { font-size: 12px; color: var(--text-muted); padding: 2px 14px 8px; border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .ddb-card-meta { font-size: 12px; color: var(--text-muted); padding: 2px 14px 8px; border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent); line-height: 1.45; overflow-wrap: anywhere; }
       .ddb-summary { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0; padding: 6px 0 8px; }
       .ddb-sum-item { padding: 8px 14px 9px; min-width: 0; }
       .ddb-sum-item + .ddb-sum-item { border-left: 1px solid var(--border); }
       .ddb-sum-k { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--text-muted); margin-bottom: 3px; }
-      .ddb-sum-v { font-size: 14px; font-weight: 800; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .ddb-sum-v { font-size: 14px; font-weight: 800; line-height: 1.25; overflow-wrap: anywhere; }
       .ddb-sum-sub { display: flex; align-items: center; gap: 6px; margin-top: 4px; min-height: 19px; font-size: 11.5px; color: var(--text-muted); font-weight: 600; line-height: 1; }
       .ddb-grade { display: inline-block; font-weight: 800; color: var(--gc, #64748b); background: color-mix(in srgb, var(--gc, #64748b) 10%, transparent); border: 1px solid color-mix(in srgb, var(--gc, #64748b) 35%, transparent); border-radius: var(--radius-pill); padding: 0 7px; font-size: 12.5px; line-height: 19px; white-space: nowrap; }
       .ddb-card-note { margin: 0 14px 10px; font-size: 11.5px; color: var(--text-muted); background: var(--bg-alt); border-radius: 8px; padding: 7px 10px; }
@@ -667,8 +783,80 @@ _PAGE_CSS = """
       .ddb-back { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 14px; font: inherit; font-size: 13px; font-weight: 700; line-height: 1; color: var(--text-muted); background: transparent; border: 1px solid var(--border); border-radius: var(--radius-pill); cursor: pointer; margin-bottom: 12px; }
       .ddb-back:hover { border-color: var(--accent); color: var(--text); }
       .ddb-board-head { padding: 4px 0 14px; }
-      .ddb-board-head h3 { margin: 0 0 4px; font-size: 20px; font-weight: 800; }
+      .ddb-board-head h3 { margin: 0 0 4px; font-size: 20px; font-weight: 800; overflow-wrap: anywhere; }
       .ddb-board-note { font-size: 12px; color: var(--text-muted); margin-top: 8px; }
+      .ddb-board-meta { font-size: 12.5px; color: var(--text-muted); line-height: 1.45; overflow-wrap: anywhere; }
+      /* ── Board: Style B "dense table" (page-scoped; the shared dr-*
+         board styles in dashboard.css belong to the draft room and are
+         not touched). Kaedon's pick from the board-styles mock,
+         2026-12-09 ──
+         Text-only cells: no headshots, no per-position cell tints, no
+         color stripes. White cells on a hairline grid with a faint
+         wash on even rounds, a sticky round rail on the left and a
+         sticky team-header row on top, so the board reads like the
+         site's standings tables. Pick numbers lead the cell's own
+         text flow (never absolutely positioned), so a column sliding
+         under the rail can never strand a half-clipped number at the
+         edge the way the old top-right labels did. Color is rationed
+         to the position chip (canonical POS_COLORS), the verdict word
+         and the grade pill. Phone columns are 86px on a 28px rail and
+         the grid bleeds toward the card edge (below), so four full
+         teams fit across a 390px phone. */
+      .ddb-board-scroll { overflow: auto; min-width: 0; max-height: min(74vh, 680px); border: 1px solid var(--border); border-radius: 12px; background: var(--card); box-shadow: 0 1px 3px rgba(18,45,75,.05); overscroll-behavior: contain; }
+      .ddb-board { display: grid; gap: 0; min-width: max-content; }
+      .ddb-bhead { position: sticky; top: 0; z-index: 6; background: var(--card); border-bottom: 2px solid var(--border); padding: 7px 4px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-width: 0; }
+      .ddb-bhead-name { font-size: 11px; font-weight: 700; color: var(--text); text-align: center; line-height: 1.25; overflow-wrap: anywhere; }
+      .ddb-bhead-you .ddb-bhead-name { color: var(--info); }
+      .ddb-youpill { display: inline-block; font-size: 9px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; background: var(--info); color: #fff; border-radius: 5px; padding: 2px 7px; line-height: 1.3; }
+      .ddb-brail { position: sticky; left: 0; z-index: 5; background: var(--bg-alt); border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); box-shadow: 2px 0 4px -2px rgba(18,45,75,.18); display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 800; color: var(--text-muted); }
+      .ddb-bcorner { z-index: 7; border-bottom: 2px solid var(--border); }
+      .ddb-bcell { position: relative; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); background: var(--card); min-height: 84px; min-width: 0; }
+      .ddb-bcell-alt { background: color-mix(in srgb, var(--bg-alt) 55%, var(--card)); }
+      .ddb-bcell-mine { box-shadow: inset 0 0 0 2px var(--info); }
+      .ddb-bcell-main { padding: 7px 8px 8px; height: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+      .ddb-bcell-pick { font-size: 11px; font-weight: 700; color: var(--text-muted); font-variant-numeric: tabular-nums; letter-spacing: .02em; line-height: 1.2; white-space: nowrap; }
+      .ddb-bcell-name { font-size: 12.5px; font-weight: 700; color: var(--text); line-height: 1.2; overflow-wrap: anywhere; }
+      .ddb-bcell-meta { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--text-muted); font-weight: 600; white-space: nowrap; }
+      .ddb-bcell-pos { font-size: 9.5px; font-weight: 800; letter-spacing: .04em; color: color-mix(in srgb, var(--pos, #64748b) 70%, #122d4b); background: color-mix(in srgb, var(--pos, #64748b) 14%, var(--card)); border-radius: 4px; padding: 1px 5px; line-height: 1.35; }
+      .ddb-bcell-bottom { margin-top: auto; padding-top: 3px; display: flex; align-items: center; gap: 6px; }
+      .ddb-bcell-grade { flex: none; display: inline-flex; align-items: center; justify-content: center; height: 19px; padding: 0 6px; border-radius: var(--radius-pill); font-size: 11.5px; font-weight: 800; line-height: 1; color: var(--gc, #64748b); background: color-mix(in srgb, var(--gc, #64748b) 10%, transparent); border: 1px solid color-mix(in srgb, var(--gc, #64748b) 35%, transparent); }
+      .ddb-bcell-verdict { font-size: 10.5px; font-weight: 800; letter-spacing: .02em; white-space: nowrap; }
+      /* Phone board: 86px columns on a 28px rail, dense 78px-min
+         cells. The grid bleeds 18px toward each card edge (the card
+         sits 25px inside the viewport: 12px page-root padding + 1px
+         border + 12px card padding), widening the board viewport
+         from ~340px to ~376px so the rail plus four full 86px teams
+         (372px) fit across a 390px phone. Names still wrap whole,
+         never ellipsis-truncated. */
+      @media(max-width: 640px) {
+        .ddb-board-scroll { margin-left: -18px; margin-right: -18px; border-left: none; border-right: none; border-radius: 0; }
+        .ddb-bcell { min-height: 78px; }
+        .ddb-bcell-main { padding: 7px 7px 8px; }
+        .ddb-bcell-name { font-size: 12px; }
+        .ddb-bcell-meta { font-size: 10.5px; gap: 4px; }
+        .ddb-bcell-pos { font-size: 8.5px; padding: 1px 4px; }
+        .ddb-bcell-grade { height: 17px; padding: 0 5px; font-size: 10.5px; }
+        .ddb-brail { font-size: 10.5px; }
+      }
+      /* ── Pagination (the ti-* classes are styled only by the Trade
+         Database page's own stylesheet, so this page carries its own;
+         stacked on phones so the count line never collides with the
+         page pills) ── */
+      .ti-pagination { display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; margin: 18px 0 4px; padding-top: 14px; border-top: 1px solid var(--border); }
+      .ti-pagination-info { font-size: 13px; color: var(--text-muted); font-weight: 600; }
+      .ti-pagination-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+      .ti-pagination-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 36px; padding: 0 14px; font: inherit; font-size: 13px; font-weight: 700; line-height: 1; color: var(--text); background: var(--card); border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }
+      .ti-pagination-btn:hover:not(:disabled) { border-color: var(--accent); }
+      .ti-pagination-btn:disabled { opacity: .45; cursor: not-allowed; }
+      .ti-page-numbers { display: flex; gap: 5px; flex-wrap: wrap; }
+      .ti-page-number { display: inline-flex; align-items: center; justify-content: center; min-width: 36px; height: 36px; padding: 0 8px; font: inherit; font-size: 13px; font-weight: 700; line-height: 1; color: var(--text); background: var(--card); border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }
+      .ti-page-number:hover { border-color: var(--accent); }
+      .ti-page-number.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+      @media(max-width: 640px) {
+        .ti-pagination { flex-direction: column; align-items: stretch; }
+        .ti-pagination-info { text-align: center; }
+        .ti-pagination-controls { justify-content: center; }
+      }
       .ddb-adp-basis { font-size: 13px; color: var(--text); background: var(--bg-alt); border: 1px solid var(--border); border-radius: 8px; padding: 9px 12px; margin-bottom: 12px; }
       .ddb-sort-group[hidden] { display: none; }
       .ddb-adp-scroll { overflow-x: hidden; }
@@ -685,7 +873,8 @@ _PAGE_CSS = """
         .ddb-adp-table th:nth-child(2), .ddb-adp-table td:nth-child(2) { width: 48px; }
         .ddb-adp-table th:nth-child(4), .ddb-adp-table td:nth-child(4) { width: 44px; }
         .ddb-adp-table th:nth-child(5), .ddb-adp-table td:nth-child(5) { width: 44px; }
-        .ddb-adp-player { overflow: hidden; text-overflow: ellipsis; }
+        .ddb-adp-table td.ddb-adp-player { white-space: normal; overflow: visible; }
+        .ddb-adp-player .ddb-adp-big { line-height: 1.3; }
         .ddb-adp-opt { display: none; }
         .ddb-adp-tm { font-size: 11px; }
       }
@@ -694,7 +883,7 @@ _PAGE_CSS = """
       @media (pointer: coarse) {
         .ddb-tab { min-height: 44px; }
         .ddb-board-btn, .ddb-back { min-height: 44px; }
-        .ddb-search { min-height: 44px; }
+        .ti-pagination-btn, .ti-page-number { min-height: 44px; min-width: 44px; }
         .ddb-filters-btn, .ddb-panel-clear, .ddb-panel-apply, .ddb-retry-btn { min-height: 44px; }
         .ddb-select { min-height: 44px; }
         .ddb-panel-close { min-width: 44px; min-height: 44px; }
@@ -709,7 +898,7 @@ _PAGE_JS = """
       let currentPage = 1;
       let paginationData = null;
       let abortCtl = null;
-      const state = { q: '', season: DDB_SEASON, draft_type: 'all', format: 'all',
+      const state = { season: DDB_SEASON, draft_type: 'all', format: 'all',
                       league_type: 'all', num_teams: '', sort: 'recent' };
       const listEl = document.getElementById('ddbList');
       const statusEl = document.getElementById('ddbStatus');
@@ -729,7 +918,6 @@ _PAGE_JS = """
       }
       function params(page0) {
         const p = new URLSearchParams({ page: page0, limit: 20, sort: state.sort });
-        if (state.q) p.set('q', state.q);
         if (state.season) p.set('season', state.season);
         if (state.draft_type !== 'all') p.set('draft_type', state.draft_type);
         if (state.format !== 'all') p.set('format', state.format);
@@ -801,16 +989,17 @@ _PAGE_JS = """
       function renderCards(drafts) {
         listEl.innerHTML = '';
         drafts.forEach(d => {
-          const meta = [
+          // The API sends the canonical meta line (deduped, with the
+          // date dropped when it contradicts the season); the local
+          // build is only a fallback for older cached responses.
+          const meta = d.meta || [
             d.season,
-            d.draft_started_at ? new Date(d.draft_started_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : '',
             d.num_teams ? d.num_teams + '-team' : '',
             d.is_superflex ? 'SF' : '1QB',
             d.league_format ? cap(d.league_format) : '',
-            d.draft_type ? cap(d.draft_type) : '',
+            (d.draft_type && String(d.draft_type).toLowerCase() !== String(d.league_format || '').toLowerCase()) ? cap(d.draft_type) : '',
             scoreLabel(d.scoring_type),
             d.rounds ? d.rounds + ' rounds' : '',
-            d.total_picks ? d.total_picks + ' picks' : '',
           ].filter(Boolean).join(' · ');
           const bd = d.best_draft;
           const bestCell = bd
@@ -830,7 +1019,16 @@ _PAGE_JS = """
           listEl.appendChild(card);
         });
         listEl.querySelectorAll('[data-board]').forEach(btn => {
-          btn.addEventListener('click', () => openBoard(btn.getAttribute('data-board')));
+          const id = btn.getAttribute('data-board');
+          btn.addEventListener('click', () => openBoard(id));
+          btn.addEventListener('pointerdown', () => prefetchBoard(id));
+        });
+        // Warm the first few boards during idle time so the common
+        // tap (one of the top drafts) renders without a network wait.
+        drafts.slice(0, 4).forEach(d => {
+          const run = () => prefetchBoard(d.draft_id);
+          if ('requestIdleCallback' in window) requestIdleCallback(run, { timeout: 2500 });
+          else setTimeout(run, 700);
         });
       }
 
@@ -860,24 +1058,37 @@ _PAGE_JS = """
       }
 
       // ── Board ──
-      const POS_COLORS = { QB: '#3b82f6', RB: '#22c55e', WR: '#f59e0b', TE: '#8b5cf6', K: '#c92c68', DEF: '#475569' };
+      // Canonical position colors (utils/draft_recap.py POS_COLORS);
+      // K/DEF take the neutral slate. Used only for the position chip —
+      // Style B cells themselves carry no position tint.
+      const POS_COLORS = { QB: '#3b82f6', RB: '#22c55e', WR: '#f97316', TE: '#a855f7', K: '#64748b', DEF: '#64748b' };
       const VERDICT_COLORS = { Steal: '#16a34a', Hit: '#22c55e', 'As drafted': '#64748b', Reach: '#f59e0b', Bust: '#dc2626', Injured: '#64748b', 'No stats': '#94a3b8' };
-      function initials(name) {
-        const parts = String(name || '').trim().split(/\\s+/).filter(Boolean);
-        if (!parts.length) return '?';
-        return (parts[0].charAt(0) + (parts.length > 1 ? parts[parts.length - 1].charAt(0) : '')).toUpperCase();
+      // Board payloads are prefetched (idle time for the top cards,
+      // pointerdown for any card) so opening a draft usually renders
+      // from an in-flight or finished fetch instead of a cold one.
+      const boardFetches = new Map();
+      function prefetchBoard(draftId) {
+        if (!draftId || boardFetches.has(draftId)) return;
+        const p = fetch('/api/draft-database/' + encodeURIComponent(draftId) + '/board')
+          .then(r => r.json());
+        p.catch(() => {});
+        boardFetches.set(draftId, p);
       }
       function openBoard(draftId) {
         view = 'board';
         boardDraftId = draftId;
+        // List-only chrome (tabs, filters, sort) leaves with the list.
+        document.getElementById('ddbChrome').style.display = 'none';
         document.getElementById('ddbListView').style.display = 'none';
         document.getElementById('ddbAdpView').style.display = 'none';
         const bv = document.getElementById('ddbBoardView');
         bv.style.display = '';
-        bv.innerHTML = '<button class="ddb-back" id="ddbBackBtn">Back to drafts</button><div class="ddb-status">Loading board...</div>';
+        let skel = '<button class="ddb-back" id="ddbBackBtn">Back to drafts</button><div class="ddb-skel" aria-hidden="true"><div class="ddb-skel-line w40"></div>';
+        for (let i = 0; i < 5; i++) skel += '<div class="ddb-skel-line"></div>';
+        bv.innerHTML = skel + '</div>';
         document.getElementById('ddbBackBtn').addEventListener('click', showList);
-        return fetch('/api/draft-database/' + encodeURIComponent(draftId) + '/board')
-          .then(r => r.json())
+        prefetchBoard(draftId);
+        return boardFetches.get(draftId)
           .then(data => { if (data.error) throw new Error(data.error); renderBoard(data); })
           .catch(() => { bv.innerHTML = '<button class="ddb-back" id="ddbBackBtn">Back to drafts</button><div class="ddb-empty">This board could not be loaded.</div>'; document.getElementById('ddbBackBtn').addEventListener('click', showList); });
       }
@@ -885,46 +1096,45 @@ _PAGE_JS = """
         const bv = document.getElementById('ddbBoardView');
         const d = data.draft;
         const cols = data.teams.length;
+        const phone = window.matchMedia('(max-width: 640px)').matches;
+        const colW = phone ? 86 : 128;
+        const railW = phone ? 28 : 36;
         let html = '<button class="ddb-back" id="ddbBackBtn">Back to drafts</button>' +
           '<div class="ddb-board-head"><h3>' + esc(d.league_name) + '</h3>' +
-          '<div class="ddb-card-meta" style="padding:0;border:none;">' + esc([d.season, d.num_teams ? d.num_teams + '-team' : '', d.is_superflex ? 'SF' : '1QB', d.league_format ? cap(d.league_format) : '', d.draft_type ? cap(d.draft_type) : '', scoreLabel(d.scoring_type)].filter(Boolean).join(' · ')) + '</div></div>';
-        html += '<div class="dr-board-scroll"><div class="dr-board" style="grid-template-columns:44px repeat(' + cols + ', minmax(168px, 1fr));">';
-        html += '<div class="dr-colhead dr-rowhead dr-corner"></div>';
+          '<div class="ddb-board-meta">' + esc(d.meta || '') + '</div></div>';
+        html += '<div class="ddb-board-scroll"><div class="ddb-board" style="grid-template-columns:' + railW + 'px repeat(' + cols + ', ' + colW + 'px);">';
+        html += '<div class="ddb-bhead ddb-brail ddb-bcorner"></div>';
         data.teams.forEach(t => {
-          html += '<div class="dr-colhead' + (t.is_you ? ' dr-colhead-you' : '') + '">' + (t.is_you ? '<span class="dr-youpill">You</span> ' : '') + esc(t.name) + '</div>';
+          html += '<div class="ddb-bhead' + (t.is_you ? ' ddb-bhead-you' : '') + '"><span class="ddb-bhead-name">' + esc(t.name) + '</span>' + (t.is_you ? '<span class="ddb-youpill">You</span>' : '') + '</div>';
         });
         data.rounds.forEach(row => {
-          html += '<div class="dr-rowhead">R' + row.round + '</div>';
+          const alt = row.round % 2 === 0 ? ' ddb-bcell-alt' : '';
+          html += '<div class="ddb-brail">R' + row.round + '</div>';
           row.cells.forEach(c => {
-            if (!c) { html += '<div class="dr-cell"></div>'; return; }
+            if (!c) { html += '<div class="ddb-bcell ddb-bcell-empty' + alt + '"></div>'; return; }
             const pos = String(c.position || '').toUpperCase();
-            const col = POS_COLORS[pos] || '#94a3b8';
-            const photo = c.headshot
-              ? '<span class="dr-ph"><img loading="lazy" alt="" src="' + esc(c.headshot) + '" onerror="this.parentElement.style.display=\\'none\\'"></span>'
-              : '<span class="dr-ph-init" style="--pos:' + col + '">' + esc(initials(c.name)) + '</span>';
-            let chip = '';
-            if (c.grade || c.verdict) {
-              chip = '<div class="dr-cell-chip">' +
-                (c.grade ? '<span class="dr-cell-grade">Grade ' + esc(c.grade) + '</span>' : '') +
-                (c.verdict ? '<span class="dr-cell-verdict" style="color:' + (VERDICT_COLORS[c.verdict] || '#64748b') + '">' + esc(c.verdict) + '</span>' : '') +
-                '</div>';
-            }
-            html += '<div class="dr-cell dr-cell-filled' + (c.is_you ? ' dr-cell-mine' : '') + '" style="--pos:' + col + '">' +
-              '<span class="stripe"></span>' + photo +
-              '<span class="dr-cell-pick">' + (c.pick_in_round ? row.round + '.' + String(c.pick_in_round).padStart(2, '0') : (c.pick_no || '')) + '</span>' +
-              '<div class="dr-cell-body"><div class="dr-cell-name">' + esc(c.name) + '</div>' +
-              '<div class="dr-cell-meta"><span class="dr-posbadge">' + esc(pos || '?') + '</span><span>' + esc(c.team || '') + '</span></div>' +
-              chip + '</div></div>';
+            const col = POS_COLORS[pos] || '#64748b';
+            const pickLabel = c.pick_in_round ? row.round + '.' + String(c.pick_in_round).padStart(2, '0') : (c.pick_no || '');
+            html += '<div class="ddb-bcell' + alt + (c.is_you ? ' ddb-bcell-mine' : '') + '">' +
+              '<div class="ddb-bcell-main"><span class="ddb-bcell-pick">' + esc(pickLabel) + '</span>' +
+              '<div class="ddb-bcell-name">' + esc(c.name) + '</div>' +
+              '<div class="ddb-bcell-meta"><span class="ddb-bcell-pos" style="--pos:' + col + '">' + esc(pos || '?') + '</span><span>' + esc(c.team || '') + '</span></div>' +
+              ((c.grade || c.verdict) ? '<div class="ddb-bcell-bottom">' +
+                (c.grade ? '<span class="ddb-bcell-grade" style="--gc:' + gradeColor(c.grade) + '">' + esc(c.grade) + '</span>' : '') +
+                (c.verdict ? '<span class="ddb-bcell-verdict" style="color:' + (VERDICT_COLORS[c.verdict] || '#64748b') + '">' + esc(c.verdict) + '</span>' : '') +
+                '</div>' : '') +
+              '</div></div>';
           });
         });
         html += '</div></div>';
         if (d.performance_note) html += '<div class="ddb-board-note">' + esc(d.performance_note) + '</div>';
-        html += '<div class="ddb-board-note">Grades are the at-draft letter for each pick; verdicts appear when season performance grades exist.</div>';
+        html += '<div class="ddb-board-note">Grades rate what each pick returned for its cost once the season is played: the letter and the verdict come from the same score, a pick\\'s finish at his position versus where he was drafted at it. Before performance grades exist, the letter is the at-draft grade against market ADP.</div>';
         bv.innerHTML = html;
         document.getElementById('ddbBackBtn').addEventListener('click', showList);
       }
       function showList() {
         view = 'drafts';
+        document.getElementById('ddbChrome').style.display = '';
         document.getElementById('ddbBoardView').style.display = 'none';
         document.getElementById('ddbAdpView').style.display = 'none';
         document.getElementById('ddbListView').style.display = '';
@@ -981,7 +1191,7 @@ _PAGE_JS = """
       document.querySelectorAll('.ddb-tab').forEach(b => b.addEventListener('click', () => setTab(b.dataset.view)));
 
       // ── Filter panel ──
-      // Search and sort stay live in the toolbar; every other filter is
+      // Sort stays live in the toolbar; every other filter is
       // staged inside the panel and only reaches `state` on Show drafts
       // (or Clear all), so a half-edited sheet never reloads the list.
       const DEFAULT_FILTERS = { season: DDB_SEASON, draft_type: 'all', format: 'all',
@@ -1032,7 +1242,7 @@ _PAGE_JS = """
         act.forEach(([key, label]) => {
           const chip = document.createElement('span');
           chip.className = 'ddb-active-chip';
-          chip.innerHTML = esc(label) + '<button type="button" aria-label="Remove filter"><i class="fa-solid fa-xmark"></i></button>';
+          chip.innerHTML = esc(label) + '<button type="button" aria-label="Remove filter"><span aria-hidden="true">&times;</span></button>';
           chip.querySelector('button').addEventListener('click', () => {
             state[key] = DEFAULT_FILTERS[key];
             staged[key] = DEFAULT_FILTERS[key];
@@ -1083,16 +1293,11 @@ _PAGE_JS = """
         state.sort = this.value;
         loadPage(1);
       });
-      let deb = null;
-      document.getElementById('ddbSearch').addEventListener('input', function() {
-        clearTimeout(deb);
-        deb = setTimeout(() => { state.q = this.value.trim(); if (view !== 'board') loadPage(1); }, 300);
-      });
       window.ddbLoadPage = loadPage;
 
       // Targeted refresh: reload whichever view is on screen through
       // its own loader (list page, ADP, or the open draft board).
-      // Filters, search and page live in the closure the loaders
+      // Filters and page live in the closure the loaders
       // read, so all of them are preserved.
       window.brPageRefresh = function() {
         // The loaders render their own error states and resolve, so
@@ -1149,25 +1354,19 @@ def page_draft_database(platform: str, season: int, league_id: str):
         </div>
       </div>
       <div class="card-body ddb-page-body">
-        <div class="ddb-tabs">
-          <button class="ddb-tab active" data-view="drafts">Drafts</button>
-          <button class="ddb-tab" data-view="adp">ADP</button>
-        </div>
+        <div id="ddbChrome">
         <div class="ddb-toolbar">
+          <div class="ddb-tabs">
+            <button class="ddb-tab active" data-view="drafts">Drafts</button>
+            <button class="ddb-tab" data-view="adp">ADP</button>
+          </div>
           <div class="ddb-toolbar-row">
-            <div class="ddb-search-wrap">
-              <div class="ddb-side-label">Search</div>
-              <div class="ddb-search-outer">
-                <input id="ddbSearch" type="text" placeholder="Search player or league…" class="ddb-search" autocomplete="off">
-              </div>
-            </div>
             <button id="ddbFiltersBtn" class="ddb-filters-btn" aria-expanded="false" aria-controls="ddbFilterPanel">
-              <i class="fa-solid fa-sliders"></i> Filters
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" y1="2" y2="6" x2="14"/><line x1="8" y1="10" y2="14" x2="8"/><line x1="16" y1="18" y2="22" x2="16"/></svg> Filters
               <span id="ddbFiltersBadge" class="ddb-filters-badge" hidden></span>
             </button>
             <div class="ddb-sort-group" id="ddbSortGroup">
-              <label class="ddb-fgroup-label" for="ddbSort">Sort</label>
-              <select id="ddbSort" class="ddb-select">
+              <select id="ddbSort" class="ddb-select" aria-label="Sort">
                 <option value="recent">Most recent</option>
                 <option value="most_picks">Most picks</option>
                 <option value="best_grade">Best grade</option>
@@ -1178,7 +1377,7 @@ def page_draft_database(platform: str, season: int, league_id: str):
           <div id="ddbFilterPanel" class="ddb-filter-panel" hidden>
             <div class="ddb-panel-head">
               <span class="ddb-panel-title">Filters</span>
-              <button id="ddbPanelClose" class="ddb-panel-close" aria-label="Close filters"><i class="fa-solid fa-xmark"></i></button>
+              <button id="ddbPanelClose" class="ddb-panel-close" aria-label="Close filters"><span class="ddb-panel-close-x" aria-hidden="true">&times;</span></button>
             </div>
             <div class="ddb-panel-groups">
               <div class="ddb-fgroup">
@@ -1229,6 +1428,7 @@ def page_draft_database(platform: str, season: int, league_id: str):
             </div>
           </div>
         </div>
+        </div>
         <div id="ddbSheetBackdrop" class="ddb-sheet-backdrop" hidden></div>
 
         <div id="ddbListView">
@@ -1238,9 +1438,9 @@ def page_draft_database(platform: str, season: int, league_id: str):
           <div id="ddbPagination" class="ti-pagination" style="display:none;">
             <div class="ti-pagination-info"><span id="ddbPaginationText"></span></div>
             <div class="ti-pagination-controls">
-              <button id="ddbPrevBtn" class="ti-pagination-btn" onclick="ddbLoadPage('prev')"><i class="fa-solid fa-chevron-left"></i> Previous</button>
+              <button id="ddbPrevBtn" class="ti-pagination-btn" onclick="ddbLoadPage('prev')">&#8249; Previous</button>
               <div id="ddbPageNumbers" class="ti-page-numbers"></div>
-              <button id="ddbNextBtn" class="ti-pagination-btn" onclick="ddbLoadPage('next')">Next <i class="fa-solid fa-chevron-right"></i></button>
+              <button id="ddbNextBtn" class="ti-pagination-btn" onclick="ddbLoadPage('next')">Next &#8250;</button>
             </div>
           </div>
         </div>
