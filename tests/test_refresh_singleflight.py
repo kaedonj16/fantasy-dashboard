@@ -185,7 +185,10 @@ def test_league_builds_are_concurrency_capped_process_wide():
     # The public helper is a thin wrapper (Wave 1 rules overlay); the
     # build behavior guarded here lives in the impl it delegates to.
     helper = src.split("def _get_league_ctx_from_cache_impl(")[1].split("\ndef ")[0]
-    assert "_LEAGUE_BUILD_SEM.acquire(timeout=10)" in helper
-    guarded = helper.split("_LEAGUE_BUILD_SEM.acquire(timeout=10)")[1][:1200]
+    # Bounded acquire stays (10s best-effort); forced revalidations
+    # (explicit refresh) wait 45s so background contention cannot
+    # stale-serve a user-asked rebuild (Batch C, 2026-12-10).
+    assert "_LEAGUE_BUILD_SEM.acquire(timeout=45 if _forced_build else 10)" in helper
+    guarded = helper.split("_LEAGUE_BUILD_SEM.acquire(timeout=45 if _forced_build else 10)")[1][:1200]
     assert "build_league_context(" in guarded
     assert "_LEAGUE_BUILD_SEM.release()" in guarded

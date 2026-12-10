@@ -79,11 +79,13 @@ def test_waivers_hook_reinvokes_wvload_without_fetching():
     assert "wvLoad();" in block
     # No parallel loader: the hook itself never fetches.
     assert "fetch(" not in block
-    # Settle: the candidates skeleton + the request seq, capped just past
-    # the loader's own 25 s failsafe.
+    # Settle (Batch E): the candidates load's verified outcome record
+    # (wvCandidateLoad) + the request seq, capped just past the
+    # loader's own 50 s failsafe; a recorded failure rejects.
     assert "wvCandidateRequestSeq" in block
-    assert "querySelector('.skeleton')" in block
-    assert "26000" in block
+    assert "wvCandidateLoad" in block
+    assert "52000" in block
+    assert "reject(new Error('waiver candidates load failed'))" in block
 
 
 def test_waivers_hook_detach_guard_and_scroll_restore():

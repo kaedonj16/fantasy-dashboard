@@ -46,10 +46,12 @@ def _client_as_viewer(league_id):
 def test_refresh_league_kicks_one_warm_and_reports_building(seeded_league, monkeypatch):
     league_id, key = seeded_league
     kicks = []
-    monkeypatch.setattr(
-        appmod, "_warm_league_ctx_async",
-        lambda p, l, s, revalidate=False: kicks.append((p, l, s, revalidate)),
-    )
+
+    def _fake_warm(p, l, s, revalidate=False):
+        kicks.append((p, l, s, revalidate))
+        return True  # a build is in flight
+
+    monkeypatch.setattr(appmod, "_warm_league_ctx_async", _fake_warm)
     client = _client_as_viewer(league_id)
     res = client.post(
         "/api/refresh-league",
@@ -66,6 +68,28 @@ def test_refresh_league_kicks_one_warm_and_reports_building(seeded_league, monke
     entry = appmod.DASHBOARD_CACHE[key]
     assert entry["force_refresh"] is True
     assert entry["ts"] < time.time() - 900
+
+
+def test_refresh_league_reports_not_building_when_warm_kick_dropped(
+    seeded_league, monkeypatch
+):
+    """Honest building (Batch B): a dropped kick (aggregate heavy slots
+    full) must report building=False, so the client skips the freshness
+    probe instead of polling a dead timestamp for its whole budget."""
+    league_id, _key = seeded_league
+    monkeypatch.setattr(
+        appmod, "_warm_league_ctx_async",
+        lambda p, l, s, revalidate=False: False,
+    )
+    client = _client_as_viewer(league_id)
+    res = client.post(
+        "/api/refresh-league",
+        json={"platform": "sleeper", "season": 2026, "league_id": league_id},
+    )
+    assert res.status_code == 200
+    body = res.get_json()
+    assert body["ok"] is True
+    assert body["building"] is False
 
 
 def test_league_freshness_probe_is_cache_only(seeded_league, monkeypatch):

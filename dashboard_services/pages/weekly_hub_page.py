@@ -623,6 +623,15 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
   var controller = null;
   var requestSeq = 0;
 
+  // Verified-fresh settle record for the pull-to-refresh hook: the
+  // change handler writes it when a load's fetch actually lands --
+  // ok:true only after the fresh payload has rendered, ok:false from
+  // failWeekChange. The hook below settles on THIS, never on the
+  // selector's disabled flag flipping back (which also flips on
+  // failure, so inferring success from it reported failed loads as
+  // refreshed).
+  window.__hubWeekLoad = window.__hubWeekLoad || {{ seq: 0, ok: false, at: 0 }};
+
   // Last week whose content rendered successfully. The selector is only
   // "committed" to a new week once its fetch succeeds; on failure we roll
   // the selector back so it can never disagree with the visible content.
@@ -630,6 +639,7 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
 
   function failWeekChange(w, mySeq) {{
     if (mySeq !== requestSeq) return;
+    window.__hubWeekLoad = {{ seq: mySeq, ok: false, at: Date.now() }};
     if (lastGoodWeek && sel.value !== lastGoodWeek) {{
       sel.value = lastGoodWeek;
     }}
@@ -739,6 +749,7 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
         }}
 
         lastGoodWeek = w;
+        window.__hubWeekLoad = {{ seq: mySeq, ok: true, at: Date.now() }};
       }})
       .catch(function(err) {{
         if (err && err.name === 'AbortError' && !weekTimedOut) return;
@@ -756,9 +767,10 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
   // There is no parallel loader here: the hook re-invokes the EXISTING
   // week-change handler above with the currently selected week (same
   // /api/weekly-week fetch, same render, same failover), then waits for
-  // that load to settle. The change handler flips sel.disabled on in
-  // showLoading() and back off in hideLoading() (its fetch .finally), so
-  // disabled is the settle signal. Week/league selection is untouched and
+  // that load to settle. Settle is the handler's verified outcome
+  // record (__hubWeekLoad): success only when the fresh payload
+  // rendered, and the hook rejects on a recorded failure so the core
+  // refresh falls through instead of claiming success. Week/league selection is untouched and
   // the scroll position is restored when the refresh completes. A
   // soft-nav-detached selector drops the registration instead of
   // refreshing a dead page.
@@ -799,21 +811,31 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
     var y = Math.max(window.scrollY || window.pageYOffset || 0,
       (document.documentElement && document.documentElement.scrollTop) || 0,
       (document.body && document.body.scrollTop) || 0);
-    return new Promise(function(resolve) {{
+    return new Promise(function(resolve, reject) {{
       var started = Date.now();
+      function restoreScroll() {{
+        try {{ window.scrollTo(0, y); }} catch (e) {{}}
+        if (document.documentElement) document.documentElement.scrollTop = y;
+        if (document.body) document.body.scrollTop = y;
+      }}
       try {{ sel.dispatchEvent(new Event('change')); }}
-      catch (e) {{ resolve(); return; }}
+      catch (e) {{ reject(new Error('weekly hub refresh dispatch failed')); return; }}
       var iv = setInterval(function() {{
         var elapsed = Date.now() - started;
-        // Settle = the handler's loading state has ended. The elapsed
-        // floor keeps a no-op dispatch (nothing was loading) from
-        // resolving before showLoading() has had its synchronous say,
-        // and the cap mirrors the handler's own 25 s fetch timeout.
-        if ((elapsed > 200 && !sel.disabled) || elapsed > 30000) {{
+        // Settle = the change handler recorded a VERIFIED outcome
+        // for a load that started with this dispatch (__hubWeekLoad,
+        // written only by the fetch's success render or by
+        // failWeekChange). Success resolves; a recorded failure
+        // REJECTS so the core refresh falls through to the document
+        // path instead of reporting a refresh that never landed --
+        // the old settle (sel.disabled flipping back) fired on
+        // failure too, so failed loads read as successes. The cap
+        // mirrors the handler's own 25 s fetch timeout, with margin.
+        var rec = window.__hubWeekLoad;
+        if (rec && rec.at >= started) {{
           clearInterval(iv);
-          try {{ window.scrollTo(0, y); }} catch (e) {{}}
-          if (document.documentElement) document.documentElement.scrollTop = y;
-          if (document.body) document.body.scrollTop = y;
+          restoreScroll();
+          if (!rec.ok) {{ reject(new Error('weekly hub load failed')); return; }}
           // The week payload does not cover the Scout / Lineup tabs:
           // refill them from /api/weekly-tab as part of the same
           // refresh (the lazy-tab refill on generic bodies, the baked
@@ -822,6 +844,12 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
           if (window.__hubRefillLazyTabs) window.__hubRefillLazyTabs();
           else if (window.__hubRefillBakedTabs) window.__hubRefillBakedTabs();
           resolve();
+          return;
+        }}
+        if (elapsed > 30000) {{
+          clearInterval(iv);
+          restoreScroll();
+          reject(new Error('weekly hub load timed out'));
         }}
       }}, 100);
     }});

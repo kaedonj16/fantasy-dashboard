@@ -232,6 +232,29 @@ function viewerStateOf(text) {
   return m ? m[1] : null;
 }
 
+// The league snapshot build time stamped on #page-root at render
+// (data-cache-ts, ms). Two shells of the same URL can be compared by
+// it: a response whose ts is OLDER than the shell already cached is a
+// stale-serve (the server's busy-degrade path answers with the
+// previous build while a rebuild runs), and caching it would make
+// tomorrow's launch paint data older than what this launch already
+// had. Returns 0 when the document carries no usable stamp.
+function pageCacheTsOf(text) {
+  if (!text) return 0;
+  const m = /id="page-root"[^>]*?data-cache-ts="(\d+)"/.exec(text)
+    || /data-cache-ts="(\d+)"[^>]*?id="page-root"/.exec(text);
+  return m ? parseInt(m[1], 10) || 0 : 0;
+}
+
+async function responseCacheTs(response) {
+  if (!response) return 0;
+  try {
+    return pageCacheTsOf(await response.clone().text());
+  } catch (_) {
+    return 0;
+  }
+}
+
 // The league picker served on "/" is a snapshot of one account state: it
 // is rendered only while NO opening league resolves, so the moment a
 // default league is set the document is wrong (it shows no default and
@@ -273,17 +296,30 @@ function notifyNavFresh(request, networkFetch, cachedResponse) {
     // "link your team" to a signed-in manager). app.js treats that one case
     // as swap-worthy even without an explicit user refresh.
     let viewerChanged = false;
+    let dataChanged = false;
     if (cachedClone) {
       try {
         const pair = await Promise.all([cachedClone.text(), response.clone().text()]);
         const before = viewerStateOf(pair[0]);
         const after = viewerStateOf(pair[1]);
         viewerChanged = !!(before && after && before !== after);
+        // dataChanged: both shells carry a build stamp and they
+        // differ -- the painted shell's DATA is stale, not just its
+        // identity. app.js may swap for this even after the user has
+        // started interacting, as long as they have not edited
+        // anything (the interaction stand-down exists to protect
+        // view/edit state, and a pure data change destroys neither
+        // when no form is dirty and no field is focused).
+        const beforeTs = pageCacheTsOf(pair[0]);
+        const afterTs = pageCacheTsOf(pair[1]);
+        // Strictly newer only: a stale-serve landing late (older
+        // stamp) must never swap the painted shell BACKWARD.
+        dataChanged = !!(beforeTs && afterTs && afterTs > beforeTs);
       } catch (_) {}
     }
     clients.matchAll({ type: 'window' }).then(wcs => {
       wcs.forEach(wc => {
-        if (wc.url === request.url) wc.postMessage({ type: 'nav-fresh', url: request.url, viewerChanged: viewerChanged });
+        if (wc.url === request.url) wc.postMessage({ type: 'nav-fresh', url: request.url, viewerChanged: viewerChanged, dataChanged: dataChanged });
       });
     });
   });
@@ -369,10 +405,26 @@ async function handleNavigate(request) {
   const networkFetch = fetch(request).then(async response => {
     const clean = await unredirect(response);
     if (clean && clean.ok) {
+      // Never let a stale-served response overwrite a NEWER cached
+      // shell: the busy-degrade path returns the previous build
+      // (older data-cache-ts) while a rebuild runs, and caching it
+      // made the next launch paint older data than this one had.
+      // The response is still returned to the navigation -- only
+      // the cache write is skipped. When either side has no stamp
+      // the write proceeds as before.
+      let skipPut = false;
+      if (cached) {
+        const pair = await Promise.all([
+          responseCacheTs(cached), responseCacheTs(clean),
+        ]);
+        skipPut = !!(pair[0] && pair[1] && pair[1] < pair[0]);
+      }
       // Picker documents are returned to the navigation but never
       // written into the page cache (see pickerHeader above).
       if (!pickerHeader(clean)) {
-        try { cache.put(request, clean.clone()); } catch (_) {}
+        if (!skipPut) {
+          try { cache.put(request, clean.clone()); } catch (_) {}
+        }
       }
       return clean;
     }

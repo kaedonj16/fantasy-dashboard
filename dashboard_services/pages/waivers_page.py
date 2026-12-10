@@ -823,6 +823,12 @@ var wvShowFaab = false;  // FAAB hidden by default; the toggle opts it in
 var wvFaabPreferenceSet = false;
 var wvCandidateRequestSeq = 0;
 var wvCandidateController = null;
+// Verified-fresh settle record for the pull-to-refresh hook: written
+// by wvLoadCandidates only when a load's payload actually renders
+// (ok:true) or lands in the error state (ok:false). The hook settles
+// on this record instead of "the skeleton is gone", which also
+// happens when the error state replaces the skeleton.
+var wvCandidateLoad = {{ seq: 0, ok: false, at: 0 }};
 var wvTrendingData = [];
 var wvBigGamesData = [];
 var wvStartSitData = {{}};
@@ -2342,7 +2348,10 @@ function wvLoadCandidates() {{
   const candFailsafe = setTimeout(() => {{
     if (requestSeq !== wvCandidateRequestSeq) return;
     const list = document.getElementById('wvWaiverList');
-    if (list && list.querySelector('.skeleton')) window.brErrorState('wvWaiverList', 'Unable to load waiver data.', wvLoadCandidates);
+    if (list && list.querySelector('.skeleton')) {{
+      wvCandidateLoad = {{ seq: requestSeq, ok: false, at: Date.now() }};
+      window.brErrorState('wvWaiverList', 'Unable to load waiver data.', wvLoadCandidates);
+    }}
   }}, 50000);
   fetch(`/api/waiver-candidates?platform=${{WV_PLATFORM}}&league_id=${{WV_LEAGUE_ID}}&season=${{WV_SEASON}}${{_wvRid}}${{_h}}${{_pos}}`,
         wvCandidateController ? {{ signal: wvCandidateController.signal }} : {{}})
@@ -2352,6 +2361,7 @@ function wvLoadCandidates() {{
       clearTimeout(candFailsafe);
       if (requestSeq !== wvCandidateRequestSeq || requestedHorizon !== wvHorizon || requestedPos !== wvCurrentPos || requestedContext !== `${{WV_PLATFORM}}:${{WV_SEASON}}:${{WV_LEAGUE_ID}}`) return;
       if (!ok || d.error) {{
+        wvCandidateLoad = {{ seq: requestSeq, ok: false, at: Date.now() }};
         window.brErrorState('wvWaiverList', (d && d.error) || 'Unable to load waiver data.', wvLoadCandidates);
         return;
       }}
@@ -2377,6 +2387,7 @@ function wvLoadCandidates() {{
         if (cb) cb.checked = true;
       }}
       wvRenderWaivers();
+      wvCandidateLoad = {{ seq: requestSeq, ok: true, at: Date.now() }};
     }})
     .catch(err => {{
       clearTimeout(candTimer);
@@ -2385,6 +2396,7 @@ function wvLoadCandidates() {{
       // A superseding load aborts this one: stay quiet. A timeout abort is
       // a real failure for this request: fall into the retry state.
       if (err && err.name === 'AbortError' && !candTimedOut) return;
+      wvCandidateLoad = {{ seq: requestSeq, ok: false, at: Date.now() }};
       window.brErrorState('wvWaiverList', 'Unable to load waiver data.', wvLoadCandidates);
     }});
 }}
@@ -2607,9 +2619,10 @@ function wvLoad() {{
 // main load (candidates with the current position/horizon filters kept,
 // big games, trending adds, and Start/Sit when its tab is visible).
 // wvLoad's sections return no promises, so settle is polled off the main
-// section: wvLoadCandidates replaces #wvWaiverList's skeleton when it
-// renders or errors, and its own failsafe forces the error state by 25 s;
-// the cap below mirrors that failsafe. Scroll is restored on settle, and
+// section's verified outcome record (wvCandidateLoad): success only when
+// wvLoadCandidates' payload actually rendered; its error paths and its
+// own 50 s failsafe record a failure the hook rejects on, so the core
+// refresh falls through instead of claiming success. Scroll is restored on settle, and
 // a soft-nav-detached list drops the registration instead of refreshing
 // a dead page.
 window.brPageRefresh = function() {{
@@ -2621,24 +2634,45 @@ window.brPageRefresh = function() {{
   var y = Math.max(window.scrollY || window.pageYOffset || 0,
     (document.documentElement && document.documentElement.scrollTop) || 0,
     (document.body && document.body.scrollTop) || 0);
+  var started = Date.now();
   wvLoad();
   var seq = wvCandidateRequestSeq;
-  return new Promise(function(resolve) {{
-    var started = Date.now();
+  return new Promise(function(resolve, reject) {{
+    function restoreScroll() {{
+      try {{ window.scrollTo(0, y); }} catch (e) {{}}
+      if (document.documentElement) document.documentElement.scrollTop = y;
+      if (document.body) document.body.scrollTop = y;
+    }}
     var iv = setInterval(function() {{
       var elapsed = Date.now() - started;
-      var el = document.getElementById('wvWaiverList');
-      var settled = !el || !el.querySelector('.skeleton');
-      // The elapsed floor keeps a same-tick read from resolving before
-      // the skeleton wvLoadCandidates puts up synchronously has landed.
-      // A changed seq means a newer load superseded this one; its render
-      // is the fresher settle.
-      if ((elapsed > 250 && settled) || wvCandidateRequestSeq !== seq || elapsed > 26000) {{
+      // Settle = wvLoadCandidates recorded a VERIFIED outcome for
+      // this load (wvCandidateLoad, written only by the success
+      // render or the error paths). The old signal -- "the skeleton
+      // is gone" -- also fires when the ERROR state replaces the
+      // skeleton, and the 26 s cap resolved unconditionally, so
+      // failed and hung loads both read as successful refreshes.
+      // Now success resolves, a recorded failure rejects (so the
+      // core refresh falls through to the document path), and the
+      // cap rejects too. A changed seq means a newer load superseded
+      // this one: keep waiting for ITS record instead of settling on
+      // a load that never landed.
+      var rec = wvCandidateLoad;
+      if (rec && rec.seq >= seq && rec.at >= started) {{
         clearInterval(iv);
-        try {{ window.scrollTo(0, y); }} catch (e) {{}}
-        if (document.documentElement) document.documentElement.scrollTop = y;
-        if (document.body) document.body.scrollTop = y;
-        resolve();
+        restoreScroll();
+        if (rec.ok) resolve();
+        else reject(new Error('waiver candidates load failed'));
+        return;
+      }}
+      // The cap sits just past the candidates failsafe (50 s; the
+      // fetch's own timeout is 45 s and a cold pipeline build has
+      // measured 12-28 s), so a legitimately slow first load is not
+      // cut off -- it either records an outcome or the failsafe
+      // records the failure first.
+      if (elapsed > 52000) {{
+        clearInterval(iv);
+        restoreScroll();
+        reject(new Error('waiver candidates load timed out'));
       }}
     }}, 100);
   }});

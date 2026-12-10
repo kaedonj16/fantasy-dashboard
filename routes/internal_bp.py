@@ -70,6 +70,10 @@ def _league_cache_ts_ms(*a, **k):
     from app import _league_cache_ts_ms as _fn
     return _fn(*a, **k)
 
+def _league_freshness_snapshot(*a, **k):
+    from app import _league_freshness_snapshot as _fn
+    return _fn(*a, **k)
+
 def get_league_ctx_from_cache(*a, **k):
     from app import get_league_ctx_from_cache as _fn
     return _fn(*a, **k)
@@ -302,8 +306,18 @@ def api_refresh_league():
     # client's probe/document loop remains as the fallback.
     building = False
     try:
-        _warm_league_ctx_async(platform, league_id, season, revalidate=True)
-        building = True
+        # Honest building: the warm now reports whether a build is
+        # actually in flight (kicked here or already running). It used
+        # to report True whenever the call merely didn't raise, even
+        # when the kick was dropped because the aggregate heavy slots
+        # were full -- the client then polled the freshness probe for
+        # a build that did not exist until its budget ran out. With
+        # building=False the client skips the probe and goes straight
+        # to its document path, whose fetch can win the build locks
+        # itself.
+        building = bool(
+            _warm_league_ctx_async(platform, league_id, season, revalidate=True)
+        )
     except Exception:
         logger.debug("[refresh-league] warm kick failed", exc_info=True)
     return jsonify({"ok": True, "building": building})
@@ -321,8 +335,10 @@ def api_league_freshness():
     kicked warm rebuilds, and fetches the full document exactly once
     when cache_ts passes the timestamp it started from, instead of
     re-fetching (and re-rendering) the whole document on every retry.
-    ``building`` is True while a force_refresh marker is still pending
-    on this worker's entry. Same authorization as /api/refresh-league.
+    ``building`` is True while a refresh is still unsatisfied on ANY
+    worker (local force_refresh marker, or the shared bust marker is
+    newer than the last completed build in the shared generation
+    marker). Same authorization as /api/refresh-league.
     """
     platform = (request.args.get("platform") or "sleeper").strip().lower()
     league_id = (request.args.get("league_id") or "").strip()
@@ -344,18 +360,25 @@ def api_league_freshness():
     ):
         return jsonify({"error": "forbidden"}), 403
 
-    ts_ms = 0
+    # Cross-worker truth, not just this worker's entry: the snapshot
+    # takes the newest of this worker's cache ts and the shared
+    # single-flight generation marker's last-successful-build time
+    # (written by every worker), and derives ``building`` from the
+    # local force_refresh marker OR a shared bust newer than the last
+    # completed build. A recycled/sibling worker therefore answers the
+    # same ts a build anywhere produced, instead of ts=0 while the
+    # build it is waiting on lands elsewhere.
+    snap = {"ts_ms": 0, "building": False, "generation": 0}
     try:
-        ts_ms = int(_league_cache_ts_ms(platform, season, league_id) or 0)
+        snap = _league_freshness_snapshot(platform, season, league_id) or snap
     except Exception:
-        logger.debug("[league-freshness] ts read failed", exc_info=True)
-    building = False
-    try:
-        entry = _dashboard_cache().get(_cache_key(platform, season, league_id)) or {}
-        building = bool(entry.get("force_refresh"))
-    except Exception:
-        logger.debug("[league-freshness] entry read failed", exc_info=True)
-    return jsonify({"ok": True, "cache_ts": ts_ms, "building": building})
+        logger.debug("[league-freshness] snapshot read failed", exc_info=True)
+    return jsonify({
+        "ok": True,
+        "cache_ts": int(snap.get("ts_ms") or 0),
+        "building": bool(snap.get("building")),
+        "generation": int(snap.get("generation") or 0),
+    })
 
 
 @internal_bp.route("/api/flush-value-cache", methods=["POST"])
