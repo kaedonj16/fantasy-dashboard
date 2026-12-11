@@ -1007,6 +1007,11 @@ def build_start_score_bundles(season: int = None, week: int = None) -> dict:
             ut = usage_trends.get(pid) or {}
             cond = (game_conditions.get(team) or {}) if not on_bye else {}
             implied_total = cond.get("implied_total")
+            # DEF Vegas factor needs the OPPONENT implied total (inverted);
+            # every other position uses its own. Missing opponent/game
+            # stays None so the DEF factor is neutral, never faked.
+            opp_cond = (game_conditions.get(opponent) or {}) if (opponent and not on_bye) else {}
+            opp_implied_total = opp_cond.get("implied_total")
             wx = cond.get("weather") or {}
             weather_kind = wx.get("kind") if isinstance(wx, dict) else None
             # The tag label already carries the specifics ("22 mph wind");
@@ -1128,6 +1133,7 @@ def build_start_score_bundles(season: int = None, week: int = None) -> dict:
                         round(float(_inp["snap_trend"]), 4)
                         if _inp.get("snap_trend") is not None else None),
                     "implied_total": implied_total,
+                    "opp_implied_total": opp_implied_total,
                     "low_total_team": team in low_total_teams,
                     "weather_kind": weather_kind,
                     "weather_label": weather_label,

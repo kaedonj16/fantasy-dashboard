@@ -4350,6 +4350,7 @@ def start_score_pool_scores(season, week, scoring_settings=None) -> dict:
                                        or bundle.get("injury_status")),
                         played_games=bundle.get("played_games"),
                         implied_total=bundle.get("implied_total"),
+                        opp_implied_total=bundle.get("opp_implied_total"),
                         bust_rate=bundle.get("bust_rate"),
                         weather_kind=bundle.get("weather_kind"),
                         position=pos,
@@ -4682,6 +4683,7 @@ def build_start_sit_pool_export(season, week):
                 injury_status=_eff_status,
                 played_games=b.get("played_games"),
                 implied_total=b.get("implied_total"),
+                opp_implied_total=b.get("opp_implied_total"),
                 bust_rate=b.get("bust_rate"),
                 weather_kind=b.get("weather_kind"),
                 position=pos,
@@ -18424,7 +18426,9 @@ def api_streaming_options():
     for row in defense + kicker:
         row["adds_48h"] = _adds_by_id.get(str(row.get("player_id")))
 
-    return jsonify({"defense": defense, "kicker": kicker, "in_season": True})
+    return jsonify({"defense": defense, "kicker": kicker, "in_season": True,
+                    "early_grab": bool(res.get("early_grab")),
+                    "target_week": res.get("target_week")})
 
 def _sleeper_stats_week_num(path: str) -> int:
     """Numeric week from ``sleeper_stats_s{season}_w{week}.json`` (not lexical)."""
@@ -19711,8 +19715,10 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
         # without this the row build below reads it unbound whenever every
         # rostered player has a bundle.
         _wx_ss = None
+        _opp_imp_ss = None
         if _bun is not None:
             _imp_ss = _bun.get("implied_total") if not on_bye else None
+            _opp_imp_ss = _bun.get("opp_implied_total") if not on_bye else None
             _wx_kind = _bun.get("weather_kind") if not on_bye else None
             # Bundles carry the weather tag label ("22 mph wind") so the row
             # can show specifics without a live weather lookup.
@@ -19721,6 +19727,8 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
                 _wx_ss = {"label": _wx_label, "kind": _wx_kind}
         else:
             _imp_ss = (game_conditions.get(team) or {}).get("implied_total") if not on_bye else None
+            _opp_imp_ss = (((game_conditions.get(opponent) or game_conditions.get(_norm_sched_team(opponent)) or {}).get("implied_total"))
+                           if (opponent and not on_bye) else None)
             _wx_ss = (game_conditions.get(team) or {}).get("weather") if not on_bye else None
             _wx_kind = (_wx_ss or {}).get("kind") if isinstance(_wx_ss, dict) else None
 
@@ -19850,6 +19858,7 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
             usage_season_avg=_ut_ss.get("season_avg"),
             injury_status=injury_status,
             implied_total=_imp_ss,
+            opp_implied_total=_opp_imp_ss,
             bust_rate=_bust,
             weather_kind=_wx_kind,
             position=pos,
@@ -36424,6 +36433,7 @@ def api_player_details(player_id: str):
                 _ss_inj = (injury or {}).get("status") if injury else None
                 _ss_pos = str(player_meta.get("pos") or "").upper()
                 _ss_imp = None
+                _ss_opp_imp = None
                 _ss_wx_kind = None
                 _ss_wx = None
                 _ss_opp = ""
@@ -36451,6 +36461,7 @@ def api_player_details(player_id: str):
                             _ss_cond = _ss_all_conds.get(_ss_team) or {}
                             _ss_low_total_teams = bottom_teams_by_implied_total(_ss_all_conds)
                             _ss_imp = _ss_cond.get("implied_total")
+                            _ss_opp_imp = (_ss_all_conds.get(_ss_opp) or {}).get("implied_total") if _ss_opp else None
                             _ss_wx = _ss_cond.get("weather") or {}
                             if isinstance(_ss_wx, dict):
                                 _ss_wx_kind = _ss_wx.get("kind")
@@ -36564,6 +36575,7 @@ def api_player_details(player_id: str):
                         usage_season_avg=_ss_usa,
                         injury_status=_ss_inj,
                         implied_total=_ss_imp,
+                        opp_implied_total=_ss_opp_imp,
                         bust_rate=_ss_bust,
                         weather_kind=_ss_wx_kind,
                         position=_ss_pos,

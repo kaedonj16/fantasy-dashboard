@@ -16,6 +16,12 @@ CHANGELOG = [
     },
     {
         "date": "2026-12-10",
+        "tag": "feature",
+        "text": "Waivers now grab a week early: in the week before your playoffs start, the D/ST and kicker streamers are ranked for the first playoff week and labeled as early grabs, so you can add them before the rush.",
+        "link": "/waivers"
+    },
+    {
+        "date": "2026-12-10",
         "tag": "update",
         "text": "Every BR Fantasy email got a redesign: a cleaner layout that matches the site, a working button in Autopilot emails that takes you straight to your Autopilot page, and billing emails that show the amount and retry date when a payment fails.",
         "link": "/pricing"

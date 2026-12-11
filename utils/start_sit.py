@@ -367,7 +367,8 @@ def _lerp_clamped(x: float, x0: float, x1: float, y0: float, y1: float) -> float
     return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
 
 
-def _vegas_mult(implied_total: float, position: Optional[str]) -> float:
+def _vegas_mult(implied_total: float, position: Optional[str],
+                opp_implied_total: Optional[float] = None) -> float:
     """Position-aware Vegas nudge from implied team total.
 
     Piecewise-linear: ramps from the low-total haircut up to neutral over
@@ -375,8 +376,29 @@ def _vegas_mult(implied_total: float, position: Optional[str]) -> float:
     step function jumped ~8% between 17.0 and 17.1 implied total, so a
     0.1-point Vegas line move could flip a start/sit call; now the nudge is
     continuous in the total.
+
+    DEF is the exception: a defense is helped by a LOW *opponent* implied
+    total, not by its own team's total. For DEF the nudge is computed from
+    ``opp_implied_total`` and inverted (low opponent total -> boost up to
+    1.04, high opponent total -> haircut down to 0.94, same ramp points).
+    When no opponent total is supplied for a DEF, the factor is neutral:
+    the defense's own total must never be used as a stand-in, because a
+    high-scoring own team says nothing about the offense it faces.
+    Kickers are unchanged: a high own-team total is good for a K.
     """
     pos = (position or "").upper().strip()
+    if pos in ("DEF", "DST", "D/ST"):
+        if opp_implied_total is None:
+            return 1.0
+        try:
+            opp = float(opp_implied_total)
+        except (TypeError, ValueError):
+            return 1.0
+        if opp < 20.0:
+            return _lerp_clamped(opp, 17.0, 20.0, 1.04, 1.0)
+        if opp > 24.0:
+            return _lerp_clamped(opp, 24.0, 27.0, 1.0, 0.94)
+        return 1.0
     pass_catcher = pos in ("QB", "WR", "TE")
     if pass_catcher:
         low, high = 0.92, 1.05
@@ -807,6 +829,7 @@ def compute_start_score(
     usage_season_avg: Optional[float] = None,
     injury_status: Optional[str] = None,
     implied_total: Optional[float] = None,
+    opp_implied_total: Optional[float] = None,
     bust_rate: Optional[float] = None,
     weather_kind: Optional[str] = None,
     position: Optional[str] = None,
@@ -1016,7 +1039,13 @@ def compute_start_score(
         avail = 1.0
         demotion = "questionable"
 
-    if implied_total is not None:
+    if pos in ("DEF", "DST", "D/ST"):
+        # DEF Vegas uses the OPPONENT implied total, inverted (see
+        # _vegas_mult); the player's own implied_total is never used.
+        if opp_implied_total is not None:
+            vegas = _vegas_mult(implied_total, position,
+                                opp_implied_total=opp_implied_total)
+    elif implied_total is not None:
         try:
             imp = float(implied_total)
         except (TypeError, ValueError):

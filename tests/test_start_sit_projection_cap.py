@@ -264,7 +264,8 @@ def _fake_compute_start_score(
     proj_pts, *, on_bye=False, recent_ppg=0.0, season_ppg=0.0,
     last4_ppg=None, def_rank=None, def_total=32, usage_delta=None,
     usage_season_avg=None, injury_status=None, played_games=None,
-    implied_total=None, bust_rate=None, weather_kind=None, position=None,
+    implied_total=None, opp_implied_total=None, bust_rate=None,
+    weather_kind=None, position=None,
     oline_index=None, expected_team_plays=None, league_average_plays=None,
     role_confidence=None, snap_trend=None, low_total_team=False,
 ):
