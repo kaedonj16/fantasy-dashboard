@@ -2689,8 +2689,7 @@
         + cmpDot + '</div><div class="meta">' + meta + "</div></div>";
       a.bands.forEach(function (b, i) {
         if (b.mean === null || b.mean === undefined) {
-          html += '<div class="cs-cell empty" title="Ranks '
-            + BAND_LABELS[i] + ' — no prospects in this segment">–</div>';
+          html += '<div class="cs-cell empty">–</div>';
         } else {
           var cs = colStats[i];
           var t = cs.max > cs.min ? (b.mean - cs.min) / (cs.max - cs.min) : 0.5;
@@ -2700,10 +2699,7 @@
             || (state.cls === cls && state.band === i) ? " on" : "";
           html += '<div class="cs-cell' + on + '" data-cls="' + cls
             + '" data-band="' + i + '" style="background:' + bg + ";color:"
-            + fg + '" title="Ranks ' + BAND_LABELS[i] + " · mean grade "
-            + b.mean.toFixed(1) + " · " + b.n + " prospects · #"
-            + colRank(vd, cls, i) + " of " + cs.n
-            + ' classes in this band">' + b.mean.toFixed(1) + "</div>";
+            + fg + '">' + b.mean.toFixed(1) + "</div>";
         }
       });
       row.innerHTML = html;
@@ -2795,8 +2791,7 @@
       PM_POS.forEach(function (pos) {
         var cell = pm[cls][pos];
         if (cell.mean === null || cell.mean === undefined) {
-          html += '<div class="cs-cell empty" title="' + cls + " " + pos
-            + ' — no graded prospects at this position">–</div>';
+          html += '<div class="cs-cell empty">–</div>';
           return;
         }
         var cs = colStats[pos];
@@ -2808,10 +2803,7 @@
           && state.pop.pos === pos) ? " on" : "";
         html += '<div class="cs-cell' + on + '" data-pcls="' + cls
           + '" data-ppos="' + pos + '" style="background:' + bg
-          + ";color:" + fg + '" title="' + cls + " " + pos
-          + " · top-12 mean grade " + cell.mean.toFixed(1) + " · #"
-          + pmColRank(pm, cls, pos) + " of " + cs.n + " classes at "
-          + pos + '">' + cell.mean.toFixed(1) + "</div>";
+          + ";color:" + fg + '">' + cell.mean.toFixed(1) + "</div>";
       });
       row.innerHTML = html;
       row.querySelectorAll(".cs-cell[data-ppos]").forEach(function (cellEl) {
@@ -2883,8 +2875,9 @@
         right = '<span class="pl-vl">' + Number(m[2]).toFixed(1)
           + "</span>";
       }
-      return '<div class="pl-row"><span class="pl-nm">' + esc(m[0])
-        + '</span><span class="pl-right">' + right
+      return '<div class="pl-row"><span class="pl-nm"><span class="pl-name">'
+        + esc(m[0]) + "</span></span>"
+        + '<span class="pl-right">' + right
         + "</span></div>";
     }).join("") + "</div>";
     popEl.innerHTML = html;
@@ -3253,8 +3246,9 @@
         right = '<span class="pl-vl">' + Number(m[2]).toFixed(1)
           + "</span>";
       }
-      return '<div class="pl-row"><span class="pl-nm">' + esc(m[0])
-        + posTag + '</span><span class="pl-right">' + right
+      return '<div class="pl-row"><span class="pl-nm"><span class="pl-name">'
+        + esc(m[0]) + "</span>" + posTag
+        + '</span><span class="pl-right">' + right
         + "</span></div>";
     }).join("") + "</div>";
     html += '<div class="pop-act"><button type="button" id="csPopShape">'

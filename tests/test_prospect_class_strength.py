@@ -646,3 +646,43 @@ def test_sortable_columns_wiring():
             and "cursor: pointer" in css)
     assert ".cs-caret" in css
     assert "border-radius: 999px" not in css
+
+
+def test_pop_list_rows_never_truncate_the_position_tag():
+    # Regression: "Jaxon Smith-Njigba · WR" rendered as
+    # "Jaxon Smith-Njigba · …" — the name + position shared one
+    # truncating span, so the ellipsis ate the position, and the
+    # ADP/value side could squeeze the name side.
+    js = _repo_file("static", "prospects.js")
+    # Both pop lists wrap the name in its own truncating element,
+    # with the position tag as a sibling outside it.
+    assert js.count('<span class="pl-name">') == 2
+    css = _repo_file("static", "dashboard.css")
+    # Only the name truncates; the position tag and the right side
+    # never shrink, and the name side can actually shrink (min-width 0).
+    assert (".cs-pop .pl-name { overflow: hidden; "
+            "text-overflow: ellipsis;") in css
+    assert ".cs-pop .pl-pos { flex: 0 0 auto;" in css
+    assert "flex: 0 0 auto; }" in css.split(".cs-pop .pl-right")[1][:80]
+    assert ".cs-pop .pl-nm { display: inline-flex;" in css
+    assert "min-width: 0;" in css.split(".cs-pop .pl-nm")[1][:160]
+
+
+def test_cells_carry_no_native_title_tooltip():
+    # The popover replaced the hover tooltips (unreachable on a
+    # phone), but the cells kept their title attributes, so on
+    # desktop a native tooltip floats over the open popover and
+    # duplicates it. No cs-cell markup may carry a title.
+    js = _repo_file("static", "prospects.js")
+    assert "cs-cell empty\" title=" not in js
+    assert 'cs-cell empty" title=' not in js
+    assert "classes in this band\">" not in js
+    assert '· #"\n' not in js
+    # Every rendered cs-cell opening tag is title-free: the two cell
+    # templates (data-cls / data-ppos) close straight after style.
+    assert 'data-cls="' in js and 'data-ppos="' in js
+    for marker in ('data-cls="', 'data-ppos="'):
+        seg = js[js.index(marker):js.index(marker) + 220]
+        assert "title=" not in seg
+    assert "no prospects in this segment\">" not in js
+    assert "no graded prospects at this position" not in js
