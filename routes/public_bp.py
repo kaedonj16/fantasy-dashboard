@@ -13,6 +13,8 @@ from typing import Optional
 
 from flask import Blueprint, Response, send_file, request
 
+from extensions import limiter
+
 from routes.guides_content import (
     GUIDE_AUTHOR_NAME,
     GUIDE_AUTHOR_URL,
@@ -1296,7 +1298,7 @@ _GUIDE_STYLE = """
    blue, then the headline section and the case inside the card. The
    full-lines table takes a navy header in the same language, and a
    poll strip in the graphic's dark navy closes the article: its
-   "WHO YOU GOT?" tagline is the series' own sky. */
+   "WHO YOU TAKING?" tagline is the series' own sky. */
 .do-card{border:1px solid var(--border);border-radius:12px;
   overflow:hidden;margin:14px 0 18px;background:var(--card);}
 .do-card .guide-photo{border-radius:0;margin:0;}
@@ -1349,6 +1351,41 @@ _GUIDE_STYLE = """
 .poll-side.right{text-align:right;}
 .poll-vs-badge{flex:none;font-size:11px;font-weight:800;color:#fff;
   background:#122d4b;border-radius:var(--radius-sm);padding:3px 7px;}
+/* Guide poll voting UI: injected hidden next to the static poll strip
+   (Outlook) / versus blocks (Tate) and revealed by the poll script,
+   which hides the static fallback. Same visual language as the
+   blocks it replaces: dark navy + sky for the strip, the light card
+   treatment for versus polls. Results show percentages only. */
+.guide-article-page [hidden]{display:none!important;}
+.guide-poll-ui{margin-top:12px;}
+.gp-q{font-size:15px;font-weight:800;letter-spacing:.04em;
+  text-transform:uppercase;}
+.gp-strip .gp-q{color:#38bdf8;}
+.gp-vs .gp-q{color:var(--text);font-size:13.5px;}
+.gp-opts{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;}
+.gp-opt{flex:1 1 auto;font:inherit;font-size:14px;font-weight:700;
+  padding:9px 13px;border-radius:var(--radius-sm);cursor:pointer;
+  text-align:center;}
+.gp-strip .gp-opt{background:rgba(255,255,255,.08);color:#fff;
+  border:1px solid rgba(205,228,252,.35);}
+.gp-strip .gp-opt:hover{border-color:#38bdf8;}
+.gp-vs .gp-opt{background:var(--card-soft);color:var(--text);
+  border:1px solid var(--border);}
+.gp-vs .gp-opt:hover{border-color:#122d4b;}
+.gp-opt:disabled{opacity:.55;cursor:default;}
+.gp-row{margin-top:9px;}
+.gp-row-top{display:flex;justify-content:space-between;gap:10px;
+  font-size:13.5px;font-weight:600;}
+.gp-strip .gp-row-top{color:#fff;}
+.gp-vs .gp-row-top{color:var(--text);}
+.gp-row-pct{font-variant-numeric:tabular-nums;font-weight:800;}
+.gp-bar{height:6px;border-radius:3px;margin-top:4px;overflow:hidden;}
+.gp-strip .gp-bar{background:rgba(255,255,255,.16);}
+.gp-vs .gp-bar{background:#e2e8f0;}
+.gp-fill{height:100%;border-radius:3px;}
+.gp-strip .gp-fill{background:#38bdf8;}
+.gp-vs .gp-fill{background:#122d4b;}
+.gp-pick .gp-row-label{font-weight:800;}
 /* One photo template for every article photo, featured and
    per-player alike: bodies use class="guide-photo" and never inline
    photo styles, so radius, margins and width stay uniform across
@@ -1516,6 +1553,142 @@ def guides_index(platform: Optional[str] = None, season: Optional[int] = None,
     )
 
 
+# ── Guide poll voting ────────────────────────────────────────────────────────
+# The script below drives the hidden .guide-poll-ui containers that
+# routes.guide_polls.inject_poll_ui places next to the static poll
+# blocks. It is emitted only on guide pages that carry polls. Vanilla
+# JS, no dependencies: reveal the UI, hide the static fallback, fetch
+# results, vote on tap, then render percentages only.
+
+_GUIDE_POLL_SCRIPT = """
+<script>
+(function () {
+  var boxes = document.querySelectorAll('[data-guide-poll]');
+  if (!boxes.length) return;
+  boxes.forEach(function (box) {
+    var id = box.getAttribute('data-guide-poll');
+    var opts = box.querySelector('.gp-opts');
+    var res = box.querySelector('.gp-results');
+    var host = box.closest('.do-poll,.poll-vs');
+    box.hidden = false;
+    if (host) {
+      var sels = host.classList.contains('do-poll')
+        ? '.do-poll-q,.do-poll-names' : '.poll-vs-sides';
+      host.querySelectorAll(sels).forEach(function (el) { el.hidden = true; });
+    }
+    function render(data) {
+      if (!data || !data.voted) return false;
+      opts.hidden = true;
+      res.hidden = false;
+      res.innerHTML = '';
+      (data.options || []).forEach(function (o) {
+        var pct = (data.percentages && data.percentages[o.key]) || 0;
+        var row = document.createElement('div');
+        row.className = 'gp-row' + (data.your_pick === o.key ? ' gp-pick' : '');
+        var top = document.createElement('div');
+        top.className = 'gp-row-top';
+        var lab = document.createElement('span');
+        lab.className = 'gp-row-label';
+        lab.textContent = o.label + (data.your_pick === o.key ? ' \\u00b7 Your pick' : '');
+        var pc = document.createElement('span');
+        pc.className = 'gp-row-pct';
+        pc.textContent = pct + '%';
+        top.appendChild(lab);
+        top.appendChild(pc);
+        var bar = document.createElement('div');
+        bar.className = 'gp-bar';
+        var fill = document.createElement('div');
+        fill.className = 'gp-fill';
+        fill.style.width = pct + '%';
+        bar.appendChild(fill);
+        row.appendChild(top);
+        row.appendChild(bar);
+        res.appendChild(row);
+      });
+      return true;
+    }
+    function setBusy(busy) {
+      opts.querySelectorAll('button').forEach(function (b) { b.disabled = busy; });
+    }
+    fetch('/api/guide-polls/' + encodeURIComponent(id) + '/results',
+      { credentials: 'same-origin' })
+      .then(function (r) { return r.json(); })
+      .then(render)
+      .catch(function () {});
+    opts.querySelectorAll('button[data-option]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        setBusy(true);
+        fetch('/api/guide-polls/' + encodeURIComponent(id) + '/vote', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ option: btn.getAttribute('data-option') })
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (d) { if (!render(d)) setBusy(false); })
+          .catch(function () { setBusy(false); });
+      });
+    });
+  });
+})();
+</script>
+"""
+
+
+@public_bp.route("/api/guide-polls/<poll_id>/results", methods=["GET"])
+@limiter.limit("60 per minute")
+def guide_poll_results(poll_id: str):
+    """Current results for one guide poll: percentages only, plus the
+    caller's own pick when their browser has voted. No counts."""
+    from flask import jsonify
+    from routes.guide_polls import (
+        VOTER_COOKIE, get_poll, results_payload,
+    )
+    poll = get_poll(poll_id)
+    if poll is None:
+        return jsonify({"ok": False, "error": "unknown_poll"}), 404
+    payload = results_payload(poll, request.cookies.get(VOTER_COOKIE))
+    return jsonify({"ok": True, **payload})
+
+
+@public_bp.route("/api/guide-polls/<poll_id>/vote", methods=["POST"])
+@limiter.limit("30 per minute")
+def guide_poll_vote(poll_id: str):
+    """Cast one vote. The poll registry is the only source of valid
+    polls/options; a first vote sets the voter cookie, and the storage
+    layer dedupes on (poll, token), so a repeat vote just returns the
+    current results. The cookie dedupe is the core abuse control, with
+    the rate limit above as a backstop."""
+    from flask import jsonify
+    from routes.guide_polls import (
+        VOTER_COOKIE, VOTER_COOKIE_MAX_AGE, get_poll, new_voter_token,
+        option_keys, cast_vote, results_payload,
+    )
+    poll = get_poll(poll_id)
+    if poll is None:
+        return jsonify({"ok": False, "error": "unknown_poll"}), 404
+    body = request.get_json(silent=True) or {}
+    option = body.get("option") or request.form.get("option") or ""
+    if option not in option_keys(poll):
+        return jsonify({"ok": False, "error": "unknown_option"}), 400
+    token = request.cookies.get(VOTER_COOKIE)
+    fresh_token = not token
+    if fresh_token:
+        token = new_voter_token()
+    try:
+        cast_vote(poll_id, option, token)
+    except RuntimeError:
+        return jsonify({"ok": False, "error": "storage_unavailable"}), 503
+    resp = jsonify({"ok": True, **results_payload(poll, token)})
+    if fresh_token:
+        resp.set_cookie(
+            VOTER_COOKIE, token, max_age=VOTER_COOKIE_MAX_AGE,
+            httponly=True, samesite="Lax", path="/",
+            secure=request.is_secure,
+        )
+    return resp
+
+
 @public_bp.route("/guides/<slug>")
 @public_bp.route("/<platform>/<int:season>/<league_id>/guides/<slug>")
 def guide_page(slug: str, platform: Optional[str] = None, season: Optional[int] = None,
@@ -1556,6 +1729,13 @@ def guide_page(slug: str, platform: Optional[str] = None, season: Optional[int] 
     category = g.get("category") or "Guides"
     minutes = guide_read_minutes(g.get("body") or "")
     body_html, sections = guide_body_with_section_ids(g.get("body") or "")
+
+    # Reader polls (Dynasty Outlook strips, Tate versus blocks): inject
+    # the hidden voting UI next to each static poll block. Guides
+    # without polls render exactly as before, script included.
+    from routes.guide_polls import GUIDE_POLLS, inject_poll_ui
+    body_html = inject_poll_ui(slug, body_html)
+    poll_script = _GUIDE_POLL_SCRIPT if slug in GUIDE_POLLS else ""
 
     from html import escape as _escape
 
@@ -1642,6 +1822,7 @@ def guide_page(slug: str, platform: Optional[str] = None, season: Optional[int] 
               {body_html}
             </div>
             {nav_html}
+            {poll_script}
             {jsonld}
           </div>
         </div>

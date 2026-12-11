@@ -11,6 +11,12 @@ CHANGELOG = [
     {
         "date": "2026-12-10",
         "tag": "feature",
+        "text": "Guides polls are live: in the Dynasty Outlook and Carnell Tate trade-poll guides you can now cast your own vote and see how other readers split. One vote per reader, results shown as percentages.",
+        "link": "/guides/carnell-tate-trade-polls"
+    },
+    {
+        "date": "2026-12-10",
+        "tag": "feature",
         "text": "Next Steps now runs a playoff checklist in the run-up to the playoffs: it names the available defense that pairs with yours when yours has a weak playoff matchup, and calls out decoration to cut (a second kicker, a backup QB in 1QB, a second TE behind an elite TE) with the add the freed spot is for. On Waivers, kickers settle on one pick ranked by total Weeks 15-17 projection.",
         "link": "/waivers"
     },

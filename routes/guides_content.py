@@ -3387,7 +3387,7 @@ GUIDES = {
               and the rest of the series.
             </p>
                         <div class=\"do-poll\">
-              <div class=\"do-poll-q\">Who you got?</div>
+              <div class=\"do-poll-q\">Who you taking?</div>
               <div class=\"do-poll-names\">Parker Washington &middot; Luther Burden III &middot; Matthew Golden</div>
               <div class=\"do-poll-note\">The thread closed with a 24-hour poll in the same who-you-got format the series still uses.</div>
             </div>
@@ -3515,7 +3515,7 @@ GUIDES = {
               discussion, evidence, no verdict.
             </p>
                         <div class=\"do-poll\">
-              <div class=\"do-poll-q\">Who you got?</div>
+              <div class=\"do-poll-q\">Who you taking?</div>
               <div class=\"do-poll-names\">Chris Olave &middot; Zay Flowers &middot; Tetairoa McMillan</div>
               <div class=\"do-poll-note\">The poll asked who you got. The cards just showed the work.</div>
             </div>
@@ -3645,7 +3645,7 @@ GUIDES = {
               <a href=\"/guides/reading-advanced-metrics\">reading advanced metrics</a>.
             </p>
                         <div class=\"do-poll\">
-              <div class=\"do-poll-q\">Who you got?</div>
+              <div class=\"do-poll-q\">Who you taking?</div>
               <div class=\"do-poll-names\">Ja'Marr Chase &middot; Amon-Ra St. Brown &middot; CeeDee Lamb</div>
               <div class=\"do-poll-note\">The thread ran poll-first, the series format since November 20.</div>
             </div>
@@ -3773,7 +3773,7 @@ GUIDES = {
               in <a href=\"/guides/usage-over-box-score\">usage over box score</a>.
             </p>
                         <div class=\"do-poll\">
-              <div class=\"do-poll-q\">Who you got?</div>
+              <div class=\"do-poll-q\">Who you taking?</div>
               <div class=\"do-poll-names\">Luther Burden III &middot; Carnell Tate &middot; Matthew Golden</div>
               <div class=\"do-poll-note\">The thread ran poll-first on X. The series does not pick; it lets the poll argue.</div>
             </div>

@@ -397,7 +397,7 @@ def test_dynasty_outlook_articles_use_the_card_component():
                 assert f'{pts} PTS/G &middot; {exp} EXP/G' in body, (slug, name)
         # The poll strip closes the article in the graphic's framing.
         assert '<div class="do-poll">' in body, slug
-        assert '<div class="do-poll-q">Who you got?</div>' in body, slug
+        assert '<div class="do-poll-q">Who you taking?</div>' in body, slug
 
 
 def test_outlook_namebar_wraps_instead_of_clipping_numbers(offline_client):
