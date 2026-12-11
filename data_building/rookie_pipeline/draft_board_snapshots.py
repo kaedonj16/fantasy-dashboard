@@ -39,6 +39,22 @@ source):
   may not pass; when that happens the fetch raises BoardLayoutError
   naming the challenge and the source simply reports failed for the
   week (fail-soft, like a layout change) until it lets us through.
+- cbs: CBS Sports' prospect rankings (Mike Renner's board), top 200
+  in one static table. Per row: rank, school, position and position
+  rank, measurables. The table interleaves per-player analysis rows;
+  the parser keys on the rows carrying a PlayerName span.
+- tankathon: Tankathon's big board, ~165 ranked rows in mock-row
+  blocks inside the page's #big-board container. The same container's
+  tail lists future-class watch rows whose pick cell holds the class
+  year instead of a rank; the parser stops at the first row that
+  breaks the 1..N rank sequence.
+- thebigboard: TheBigBoard.gg's consensus board, ~320 deep in one
+  static table. Per row: board rank AND the average pick across the
+  mocks the site tracks, with the mock count; the average lands in
+  mock_adp, which implied_pick prefers over the raw rank.
+- walter: Walter Football's big board, top 100, one line per player
+  ("Name, POS, School") under an explicit rank marker. Its URL
+  embeds the draft year (YEAR_TEMPLATES below).
 
 Not included: NFL Mock Draft Database. Its pages sit behind a
 Cloudflare bot challenge; it offers a paid API (see its robots.txt,
@@ -65,6 +81,21 @@ SOURCES: Dict[str, str] = {
         "industry-consensus-big-board",
     "pfn_board":
         "https://www.profootballnetwork.com/nfl-draft-hq/big-board",
+    "cbs":
+        "https://www.cbssports.com/nfl/draft/prospect-rankings/",
+    "tankathon":
+        "https://www.tankathon.com/nfl/big-board",
+    "thebigboard":
+        "https://www.thebigboard.gg/board",
+}
+# Single-page boards whose URL embeds the draft year: templates
+# with {year} (the upcoming draft's year) and no pagination. The
+# board's own page title still decides the stored draft_year, so a
+# board the site has not published yet 404s (fail-soft for the week)
+# rather than snapshotting under the wrong year.
+YEAR_TEMPLATES: Dict[str, str] = {
+    "walter":
+        "https://walterfootball.com/nfldraftbigboard{year}.php",
 }
 # Paginated boards: URL templates with {year} (the upcoming draft's
 # year) and {page} (1-based). A run walks pages until one contributes
@@ -80,7 +111,9 @@ PAGE_TEMPLATES: Dict[str, str] = {
 }
 MAX_PAGES = {"drafttek": 8, "nfldraftbuzz": 75}
 MIN_ROWS = {"sticktothemodel": 300, "pfn_consensus": 50,
-            "pfn_board": 200, "drafttek": 300, "nfldraftbuzz": 250}
+            "pfn_board": 200, "drafttek": 300, "nfldraftbuzz": 250,
+            "cbs": 150, "tankathon": 150, "thebigboard": 250,
+            "walter": 80}
 PAUSE_SECONDS = 15
 PAGE_PAUSE_SECONDS = 2
 USER_AGENT = "Mozilla/5.0 (compatible; board-snapshot/1.0)"
@@ -589,12 +622,223 @@ def parse_nfldraftbuzz(html: str) -> Dict[str, Any]:
     return {"draft_year": year, "rows": rows}
 
 
+def parse_cbs(html: str) -> Dict[str, Any]:
+    """CBS Sports prospect rankings: one table whose player rows
+    carry a span.PlayerName and a td.cell-rank, interleaved with
+    per-player analysis rows the parser skips. The td.cell-stats
+    cells run Year | Pos | Pos Rk | HT, with the weight in the cell
+    after them. The title names the year after "Rankings", not
+    before "NFL Draft", so the year has its own pattern."""
+    from bs4 import BeautifulSoup
+    soup = BeautifulSoup(html, "html.parser")
+    year = _draft_year(soup)
+    if not year and soup.title:
+        m = re.search(r"Rankings\s+(20\d\d)", soup.title.get_text())
+        year = int(m.group(1)) if m else None
+    rows: List[Dict[str, Any]] = []
+    for tr in soup.find_all("tr"):
+        name_el = tr.select_one("span.PlayerName")
+        rank_el = tr.select_one("td.cell-rank")
+        if name_el is None or rank_el is None:
+            continue
+        rank = _num(rank_el.get_text(strip=True))
+        if rank is None:
+            continue
+        name = name_el.get_text(" ", strip=True)
+        school_el = tr.select_one("td.cell-school")
+        stats = tr.select("td.cell-stats")
+        pos = stats[1].get_text(strip=True) if len(stats) > 1 else ""
+        tds = tr.find_all("td")
+        rows.append({
+            "player_key": player_key(name),
+            "player_name": name,
+            "position": _norm_pos(pos),
+            "school": school_el.get_text(" ", strip=True)
+            if school_el else None,
+            "board_rank": int(rank),
+            "proj_round": None,
+            "avg_rank": None,
+            "mock_adp": None,
+            "n_sources": None,
+            "extra": {
+                "class": stats[0].get_text(strip=True)
+                if stats else None,
+                "pos_rank": _num(stats[2].get_text(strip=True))
+                if len(stats) > 2 else None,
+                "ht": stats[3].get_text(strip=True)
+                if len(stats) > 3 else None,
+                "wt_lb": _num(tds[7].get_text(strip=True))
+                if len(tds) > 7 else None,
+            },
+        })
+    return {"draft_year": year, "rows": rows}
+
+
+def parse_tankathon(html: str) -> Dict[str, Any]:
+    """Tankathon big board: mock-row blocks inside #big-board,
+    numbered 1..N by the pick-number cell. The container's tail
+    switches to future-class watch lists whose pick cell holds the
+    class year (2028, 2029) instead of a rank, so parsing stops at
+    the first row that breaks the rank sequence; a board that comes
+    back short trips the MIN_ROWS floor like any layout change."""
+    from bs4 import BeautifulSoup
+    soup = BeautifulSoup(html, "html.parser")
+    rows: List[Dict[str, Any]] = []
+    board = soup.select_one("#big-board")
+    if board is None:
+        return {"draft_year": _draft_year(soup), "rows": rows}
+    for div in board.select("div.mock-row"):
+        pick_el = div.select_one("div.mock-row-pick-number")
+        name_el = div.select_one("div.mock-row-name")
+        if pick_el is None or name_el is None:
+            break
+        rank = _num(pick_el.get_text(strip=True))
+        if rank is None or int(rank) != len(rows) + 1:
+            break
+        name = name_el.get_text(" ", strip=True)
+        pos, school = "", None
+        sp = div.select_one("div.mock-row-school-position")
+        if sp is not None:
+            parts = [p.strip()
+                     for p in sp.get_text(strip=True).split("|")]
+            if parts:
+                pos = parts[0]
+            if len(parts) > 1 and parts[1]:
+                school = parts[1]
+        if not pos:
+            pos = div.get("data-pos", "")
+        if not school:
+            img = div.select_one("div.mock-row-logo img")
+            school = (img.get("alt") or None) if img is not None else None
+        ht = wt = None
+        hw = div.select_one("div.mock-row-measurements div.height-weight")
+        if hw is not None:
+            vals = hw.find_all("div", recursive=False)
+            if vals:
+                ht = vals[0].get_text(" ", strip=True) or None
+            if len(vals) > 1:
+                tokens = vals[1].get_text(" ", strip=True).split()
+                wt = _num(tokens[0]) if tokens else None
+        rows.append({
+            "player_key": player_key(name),
+            "player_name": name,
+            "position": _norm_pos(pos),
+            "school": school,
+            "board_rank": int(rank),
+            "proj_round": None,
+            "avg_rank": None,
+            "mock_adp": None,
+            "n_sources": None,
+            "extra": {"ht": ht, "wt_lb": wt},
+        })
+    return {"draft_year": _draft_year(soup), "rows": rows}
+
+
+def parse_thebigboard(html: str) -> Dict[str, Any]:
+    """TheBigBoard.gg consensus board: one static table with Rank |
+    Player | Pos | School | Mock avg pick | Mocks columns. The mock
+    average is the site's headline number and lands in mock_adp
+    (implied_pick prefers it); the mock count rides in n_sources.
+    The title leads with the year ("2027 NFL Big Board"), so the
+    year pattern differs from _draft_year's."""
+    from bs4 import BeautifulSoup
+    soup = BeautifulSoup(html, "html.parser")
+    year = _draft_year(soup)
+    if not year and soup.title:
+        m = re.search(r"(20\d\d)\s+NFL", soup.title.get_text())
+        year = int(m.group(1)) if m else None
+    table = None
+    for t in soup.find_all("table"):
+        heads = [th.get_text(" ", strip=True) for th in t.find_all("th")]
+        if "Mock avg pick" in heads and "Rank" in heads:
+            table = t
+            break
+    if table is None:
+        return {"draft_year": year, "rows": []}
+    heads = [th.get_text(" ", strip=True) for th in table.find_all("th")]
+
+    def col(label: str) -> Optional[int]:
+        return heads.index(label) if label in heads else None
+
+    i_rank, i_name, i_pos = col("Rank"), col("Player"), col("Pos")
+    i_school, i_avg, i_mocks = (col("School"), col("Mock avg pick"),
+                                col("Mocks"))
+    if None in (i_rank, i_name, i_pos, i_avg):
+        return {"draft_year": year, "rows": []}
+    rows: List[Dict[str, Any]] = []
+    for tr in table.find_all("tr"):
+        tds = tr.find_all("td")
+        if len(tds) <= max(i_rank, i_name, i_pos, i_avg):
+            continue
+        m = re.search(r"\d+", tds[i_rank].get_text(strip=True))
+        a = tds[i_name].find("a")
+        name = (a.get_text(" ", strip=True) if a is not None
+                else tds[i_name].get_text(" ", strip=True))
+        if not m or not name:
+            continue
+        mocks = _num(tds[i_mocks].get_text(strip=True)) \
+            if i_mocks is not None and i_mocks < len(tds) else None
+        rows.append({
+            "player_key": player_key(name),
+            "player_name": name,
+            "position": _norm_pos(tds[i_pos].get_text(strip=True)),
+            "school": tds[i_school].get_text(" ", strip=True) or None
+            if i_school is not None and i_school < len(tds) else None,
+            "board_rank": int(m.group(0)),
+            "proj_round": None,
+            "avg_rank": None,
+            "mock_adp": _num(tds[i_avg].get_text(strip=True)),
+            "n_sources": int(mocks) if mocks else None,
+            "extra": {"mocks": int(mocks) if mocks else None},
+        })
+    return {"draft_year": year, "rows": rows}
+
+
+def parse_walter(html: str) -> Dict[str, Any]:
+    """Walter Football big board: one div.divPlayerRanking per
+    player (plus a few section-header divs that carry no rank and
+    are skipped). The first cell is the explicit "N." rank marker;
+    the second cell's bold line reads "Name, POS, School." """
+    from bs4 import BeautifulSoup
+    soup = BeautifulSoup(html, "html.parser")
+    rows: List[Dict[str, Any]] = []
+    for div in soup.select("div.divPlayerRanking"):
+        cells = div.select("div.cellDiv")
+        if len(cells) < 2:
+            continue
+        m = re.match(r"\s*(\d+)\s*\.", cells[0].get_text())
+        b = cells[1].find("b")
+        if not m or b is None:
+            continue
+        text = re.sub(r"\s+", " ", b.get_text()).strip().rstrip(".")
+        parts = [p.strip() for p in text.split(",")]
+        if len(parts) < 3 or not parts[0]:
+            continue
+        rows.append({
+            "player_key": player_key(parts[0]),
+            "player_name": parts[0],
+            "position": _norm_pos(parts[1]),
+            "school": ", ".join(parts[2:]) or None,
+            "board_rank": int(m.group(1)),
+            "proj_round": None,
+            "avg_rank": None,
+            "mock_adp": None,
+            "n_sources": None,
+            "extra": {},
+        })
+    return {"draft_year": _draft_year(soup), "rows": rows}
+
+
 PARSERS: Dict[str, Callable[[str], Dict[str, Any]]] = {
     "sticktothemodel": parse_sticktothemodel,
     "pfn_consensus": parse_pfn_consensus,
     "pfn_board": parse_pfn_board,
     "drafttek": parse_drafttek,
     "nfldraftbuzz": parse_nfldraftbuzz,
+    "cbs": parse_cbs,
+    "tankathon": parse_tankathon,
+    "thebigboard": parse_thebigboard,
+    "walter": parse_walter,
 }
 
 
@@ -662,6 +906,9 @@ def snapshot_source(source: str, html: Optional[str] = None,
         pages = [PARSERS[source](html)]
     elif source in PAGE_TEMPLATES:
         pages = _fetch_board_pages(source, fetch, pause)
+    elif source in YEAR_TEMPLATES:
+        url = YEAR_TEMPLATES[source].format(year=_upcoming_draft_year())
+        pages = [PARSERS[source](fetch(url))]
     else:
         pages = [PARSERS[source](fetch(SOURCES[source]))]
     rows = [r for p in pages for r in p["rows"]]
@@ -727,7 +974,8 @@ def run_board_snapshots(sources: Optional[List[str]] = None,
     others; the summary lists failures and the caller decides whether
     that fails the step (the cron step does)."""
     out: Dict[str, Any] = {"ok": {}, "failed": {}}
-    names = sources or list(SOURCES) + list(PAGE_TEMPLATES)
+    names = sources or (list(SOURCES) + list(PAGE_TEMPLATES)
+                        + list(YEAR_TEMPLATES))
     for i, src in enumerate(names):
         if i and pause:
             time.sleep(pause)
