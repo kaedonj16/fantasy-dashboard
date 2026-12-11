@@ -342,13 +342,72 @@ class TestAgeEnrichment:
         monkeypatch.setattr(ing, "CFBD_KEY", "test-key")
         monkeypatch.setattr(ing, "_cfbd_get", lambda *a, **k: rows)
 
-    def test_empty_age_filled_from_roster_year(self, roster_env):
+    def test_roster_year_alone_fills_no_age(self, roster_env):
+        # The roster `year` field (3 = JR on this fixture row) must NOT
+        # become an age: it reads 1 for proven seniors often enough that
+        # the 2026-12-11 repair had to correct 37 stored ages it had
+        # understated. With no recruiting row and no stat seasons there
+        # is no class-standing evidence, so the age stays empty (the
+        # measurements still fill).
         p = {"name": "Charlie Becker", "age": None,
              "height_inches": None, "weight_lbs": None}
         out = ing._enrich_bio_from_cfbd_roster([p], 2027)
-        assert out[0]["age"] == ing._estimate_age("JR", 2027)
-        assert out[0]["_age_estimated"] is True
+        assert out[0]["age"] is None
+        assert not out[0].get("_age_estimated")
         assert out[0]["height_inches"] == 74
+
+    def test_age_from_counting_stat_seasons_roster_year_one(self, monkeypatch):
+        # Harris-shaped: the roster row claims year 1 (FR, 19.5) but the
+        # prospect carries four straight counting-stat seasons
+        # (2023-2026) - a true senior. The seasons win.
+        def fake_get(path, params=None, retries=2):
+            if path == "/roster":
+                return [{"firstName": "Jackson", "lastName": "Harris",
+                         "height": 75, "weight": 195, "year": 1,
+                         "team": "LSU", "position": "WR"}]
+            return []
+        monkeypatch.setattr(ing, "CFBD_KEY", "test-key")
+        monkeypatch.setattr(ing, "_cfbd_get", fake_get)
+        p = {"name": "Jackson Harris", "age": None, "school": "LSU",
+             "height_inches": None, "weight_lbs": None,
+             "seasons": [{"season": y, "receptions": 20, "targets": 30}
+                         for y in (2023, 2024, 2025, 2026)]}
+        out = ing._enrich_bio_from_cfbd_roster([p], 2027)
+        assert out[0]["age"] == ing._estimate_age("SR", 2027)
+        assert out[0]["_age_estimated"] is True
+        assert out[0]["_experience"] == "SR"
+
+    def test_age_from_recruiting_class_year(self, roster_env, monkeypatch):
+        # No stat seasons on the prospect; the recruiting class year
+        # (2023 for the 2027 draft = senior standing) carries the
+        # estimate, not the roster row's year 3.
+        monkeypatch.setattr(ing, "fetch_cfbd_recruiting", lambda draft_year: [
+            {"name": "Charlie Becker",
+             "name_lower": ing.normalize_name("Charlie Becker"),
+             "recruit_year": 2023, "committed_to": "Indiana",
+             "committed_school": "Indiana"}])
+        p = {"name": "Charlie Becker", "age": None, "school": "Indiana",
+             "height_inches": None, "weight_lbs": None}
+        out = ing._enrich_bio_from_cfbd_roster([p], 2027)
+        assert out[0]["age"] == ing._estimate_age("SR", 2027)
+        assert out[0]["_experience"] == "SR"
+
+    def test_recruiting_namesake_gate_uses_school_match(self, roster_env, monkeypatch):
+        # Two distinct recruit years under one name: only the row whose
+        # committed school the prospect attended may set his standing.
+        monkeypatch.setattr(ing, "fetch_cfbd_recruiting", lambda draft_year: [
+            {"name": "Charlie Becker",
+             "name_lower": ing.normalize_name("Charlie Becker"),
+             "recruit_year": 2025, "committed_to": "Ohio State",
+             "committed_school": "Ohio State"},
+            {"name": "Charlie Becker",
+             "name_lower": ing.normalize_name("Charlie Becker"),
+             "recruit_year": 2023, "committed_to": "Indiana",
+             "committed_school": "Indiana"}])
+        p = {"name": "Charlie Becker", "age": None, "school": "Indiana",
+             "height_inches": None, "weight_lbs": None}
+        out = ing._enrich_bio_from_cfbd_roster([p], 2027)
+        assert out[0]["age"] == ing._estimate_age("SR", 2027)
 
     def test_dob_row_fills_exact_age(self, roster_env):
         p = {"name": "Exact Age", "age": None,
