@@ -2116,17 +2116,23 @@ def _api_waiver_candidates_kdef(position, platform, league_id, season, ctx):
                 # needs no drop at all, whatever any pairing suggested.
                 drop = None
 
+            _early = bool(stream.get("early_grab"))
+            _tweek = stream.get("target_week")
             if position == "DEF":
                 imp = r.get("opp_implied")
                 imp_txt = (f"{imp:.0f} opp implied"
                            if imp is not None else "implied total unavailable")
                 signal = f"Weak opposing offense · {imp_txt}"
+                if _early:
+                    signal = f"Week {_tweek} early grab · " + signal
                 sched_txt = f"{r.get('matchup') or ''} · {imp_txt}".strip(" ·")
             else:
                 imp = r.get("own_implied")
                 imp_txt = (f"{imp:.0f} implied total"
                            if imp is not None else "implied total unavailable")
                 signal = f"Strong offense · {imp_txt}"
+                if _early:
+                    signal = f"Week {_tweek} early grab · " + signal
                 sched_txt = f"{r.get('matchup') or ''} · {imp_txt}".strip(" ·")
                 # Playoff settle-it (2026-12-10): the shared streaming
                 # ranker already re-ranked these rows by summed playoff
@@ -2207,6 +2213,8 @@ def _api_waiver_candidates_kdef(position, platform, league_id, season, ctx):
                 "playoff_proj_total": r.get("playoff_proj_total"),
                 "playoff_weeks": r.get("playoff_weeks"),
                 "settle_pick": bool(r.get("settle_pick")),
+                "target_week": r.get("target_week"),
+                "early_grab": bool(r.get("early_grab")),
             })
         except Exception:
             logger.exception("[waiver-candidates] K/DEF row failed for %s",
@@ -2218,6 +2226,8 @@ def _api_waiver_candidates_kdef(position, platform, league_id, season, ctx):
                     "personalized": personalized,
                     "position": position,
                     "in_season": in_season,
+                    "early_grab": bool(stream.get("early_grab")),
+                    "target_week": stream.get("target_week"),
                     "league_uses_k": kd_flags["k"],
                     "league_uses_def": kd_flags["def"]})
 

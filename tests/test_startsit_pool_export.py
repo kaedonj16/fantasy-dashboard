@@ -76,6 +76,7 @@ def _fake_compute_start_score(
     injury_status=None,
     played_games=None,
     implied_total=None,
+    opp_implied_total=None,
     bust_rate=None,
     weather_kind=None,
     position=None,
