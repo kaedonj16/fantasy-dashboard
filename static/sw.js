@@ -432,6 +432,22 @@ async function handleNavigate(request) {
     return null;
   }).catch(() => null);
 
+  // Guide documents (/guides, /guides/<slug>) are static content: they
+  // change only on deploy, and a reader mid-article must never watch the
+  // page refresh itself. With a cached copy, paint it immediately and
+  // let the fetch already in flight update the cache silently for the
+  // next visit -- no race, no nav-fresh nudge, no reload. (League-scoped
+  // guide URLs live under a platform segment, so this prefix check only
+  // matches the public documents.)
+  let guideNav = false;
+  try {
+    const gp = new URL(request.url).pathname;
+    guideNav = gp === '/guides' || gp.startsWith('/guides/');
+  } catch (_) {}
+  if (guideNav && cached) {
+    return cached;
+  }
+
   // ALWAYS race the network against a timeout -- even with an empty cache.
   // The previous "await network forever when uncached" path is what left PWA
   // cold launches stuck on a blank white screen when the origin was slow,

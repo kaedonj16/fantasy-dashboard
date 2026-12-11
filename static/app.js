@@ -1635,7 +1635,14 @@ window.brHaptic = function (pattern) {
   }
 
   function onVersionMismatch(serverVersion) {
-    if (withinLoadWindow() && tryAutoApply(serverVersion)) return;
+    // Guide articles are static reading pages: never auto-reload one out
+    // from under the reader because a deploy landed mid-read. The tap
+    // prompt still offers the update, like any mid-session page.
+    var onGuidePage = false;
+    try {
+      onGuidePage = !!document.querySelector('.page-shell[data-page="guides"]');
+    } catch (_) {}
+    if (!onGuidePage && withinLoadWindow() && tryAutoApply(serverVersion)) return;
     showPrompt(serverVersion);
   }
 
