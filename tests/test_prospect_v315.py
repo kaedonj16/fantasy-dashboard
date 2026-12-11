@@ -65,7 +65,7 @@ def _prospect(name, pos, school, seasons):
 
 class TestVersion:
     def test_model_version_is_315(self):
-        assert pm.MODEL_VERSION == "3.27"
+        assert pm.MODEL_VERSION == "3.28"
 
 
 class TestCoh55:
@@ -273,11 +273,27 @@ class TestFrameAcceptance:
         # 91.84 -> 89.26 (91.48 / 89.58), Allen 45.73 ->
         # 45.55 (45.27 / 45.99). The COH55 cap deltas this
         # test was written for are unchanged underneath.
-        for k, want in [("Davis Webb|2017", 69.71),
-                        ("Nick Fitzgerald|2019", 60.86),
+        # 3.28 re-pin (2026-12-11, ablation-verified
+        # against the shipped code): Webb 69.71 -> 67.72
+        # and Fitzgerald 60.86 -> 59.65 on the production
+        # x efficiency interaction alone (efficiency 23.92
+        # / 34.8; the declare credit does not bind on
+        # either file); Nix 93.89 unchanged (neither
+        # mechanism binds: efficiency 94.33, five counting
+        # seasons); Mac Jones 91.84-lineage pin 89.26 ->
+        # 88.91 - the declare credit binds on his age leg
+        # (+3.00, 74.77 -> 77.77) but the composed grade
+        # moves -0.35 through the blend's peak/trim on his
+        # leg set, and the interaction does not bind
+        # (efficiency 92.86); Allen 45.55 -> 46.16 with
+        # both binding (declare +0.72, interaction -0.11).
+        # The COH55 cap deltas this test was written for
+        # are unchanged underneath.
+        for k, want in [("Davis Webb|2017", 67.72),
+                        ("Nick Fitzgerald|2019", 59.65),
                         ("Bo Nix|2024", 93.89),
-                        ("Mac Jones|2021", 89.26),
-                        ("Josh Allen|2018", 45.55)]:
+                        ("Mac Jones|2021", 88.91),
+                        ("Josh Allen|2018", 46.16)]:
             assert self.grades[k] == pytest.approx(want, abs=0.01), k
 
     def test_cand1_te_cohort(self):

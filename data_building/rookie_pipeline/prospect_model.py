@@ -355,7 +355,7 @@ from typing import Any, Dict, List, Optional
 
 
 # Grading-model version. Bump on ANY change to scoring logic or weights.
-MODEL_VERSION = "3.27"
+MODEL_VERSION = "3.28"
 
 
 def active_season_year_for_run(today=None) -> Optional[int]:
@@ -5167,6 +5167,23 @@ def _blend_grade(priced, pos=None, allow_peak=True, trim_block=(),
     with 2+ unpriced legs, the peak share is docked by the
     missing-weight fraction before the blend. Direct callers that
     pass no census get the undocked blend, exactly as before."""
+    # v3.28 (accuracy Round 1): QB production x efficiency
+    # interaction. A QB production print is priced down when the
+    # efficiency leg underneath it is weak (< 60): production
+    # *= 1 - 0.15 * (60 - efficiency) / 60, applied to the priced
+    # production value before the blend. Volume compiled against
+    # soft efficiency is the frame's named QB overgrade shape
+    # (Tune / Ehlinger cohort); efficient producers are untouched
+    # by construction. Split-class gate (tune EARLY -> judge LATE
+    # and reverse): worst deltas (+.0050, +.0003, -7.2) EARLY and
+    # (+.0012, +.0015, 0.0) LATE - every cell improved or held.
+    if pos == "QB":
+        _priced_d = {n: v for n, w, v in priced}
+        _prod_v, _eff_v = _priced_d.get("production"), _priced_d.get("efficiency")
+        if _prod_v is not None and _eff_v is not None and _eff_v < 60.0:
+            _prod_adj = _prod_v * (1.0 - 0.15 * (60.0 - _eff_v) / 60.0)
+            priced = [(n, w, (_prod_adj if n == "production" else v))
+                      for n, w, v in priced]
     if not priced:
         return 0.0
     total_w = sum(w for _, w, _ in priced)
@@ -5946,6 +5963,24 @@ def score_prospect(
     )
 
     age_score           = calc_age_score(age, dy, pos)
+    # v3.28 (accuracy Round 1): early-declare credit at QB. The age
+    # leg prices how old he is; it never priced that he left with
+    # eligibility remaining, and the two are not the same signal
+    # (partial Spearman of the declare flag vs outcome given the
+    # age leg: +.13 EARLY / +.07 LATE at QB). A QB whose file holds
+    # 1-3 counting-stat seasons - the derivation the gate lab ran,
+    # the stored early_declare flag being unpopulated on this
+    # basis - earns +3.0 on the age leg. QB only: the same bonus
+    # failed the split gate at RB (EARLY Poor +2.9), WR (EARLY
+    # Pearson/Spearman dips) and TE (EARLY Poor +4.1). Split-class
+    # gate at +3: worst deltas (+.0054, +.0050, 0.0) EARLY and
+    # (+.0062, +.0094, 0.0) LATE; the dose curve (+2/+3/+4/+6)
+    # and a -0.5yr age-refinement form pass both directions too.
+    if pos == "QB" and age is not None and age_score is not None:
+        _counting_seasons = [s for s in seasons
+                             if season_has_counting_stats(s)]
+        if 0 < len(_counting_seasons) <= 3:
+            age_score = _clip(age_score + 3.0)
     # v3.8 (TE fix, post-gate): breakout reads the UNGATED season
     # list. The role gate excuses pre-role seasons as level evidence,
     # but breakout's trajectory component is growth FROM the first

@@ -70,7 +70,7 @@ def _fake_score(pid, grade, prod=None, eff=None):
 # ── version ─────────────────────────────────────────────────────
 
 def test_model_version_is_326():
-    assert pm.MODEL_VERSION == "3.27"
+    assert pm.MODEL_VERSION == "3.28"
 
 
 # ── the split-room shape, end to end ────────────────────────────

@@ -76,7 +76,7 @@ class TestVersion:
     # MODEL_VERSION; 3.22's own pin was swept the same way on the
     # 3.22 branch).
     def test_model_version_is_322(self):
-        assert pm.MODEL_VERSION == "3.27"
+        assert pm.MODEL_VERSION == "3.28"
 
 
 class TestCanonicalWeights:
