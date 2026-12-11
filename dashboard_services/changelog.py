@@ -16,6 +16,12 @@ CHANGELOG = [
     },
     {
         "date": "2026-12-10",
+        "tag": "feature",
+        "text": "New in Guides: a fantasy playoff checklist, streaming defenses and kickers, the Panic Meter method, and usage over box score, plus the weekly editions collected as articles. The ROS rankings and trade calculator pages also gained help sections below the board on how to use them.",
+        "link": "/guides"
+    },
+    {
+        "date": "2026-12-10",
         "tag": "update",
         "text": "Every BR Fantasy email got a redesign: a cleaner layout that matches the site, a working button in Autopilot emails that takes you straight to your Autopilot page, and billing emails that show the amount and retry date when a payment fails.",
         "link": "/pricing"
