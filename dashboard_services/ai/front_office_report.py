@@ -315,6 +315,100 @@ def _trade_targets(ctx: dict, viewer_roster_id: str, scoring_type: str) -> list[
         _locked = {str(pid) for pid in _klids(ctx)}
     except Exception:
         _locked = set()
+    # Partner viability (audit 2026-12-11): priced deals get the same
+    # trade_partner_checks.evaluate_package pass potential targets
+    # already get. A package the partner cannot survive (he cannot
+    # field his required starters afterwards) is dropped here, the
+    # same treatment vetoed potential targets get in their builder.
+    # The check only fires when both rosters resolve to real player
+    # rows from the value lookup; with no rows there is nothing to
+    # judge, so the deal stands (the builders' partner_vetoed gate
+    # covers hand-built targets in tests).
+    _value_lookup = {}
+    try:
+        _value_lookup = build_model_value_lookup(
+            ctx.get("model_value_table") or [],
+            is_sf=_ctx_is_sf(ctx),
+            scoring_type=scoring_type,
+        )
+    except Exception:
+        _value_lookup = {}
+    _players_index = ctx.get("players_index") or {}
+    _players_map = ctx.get("players_map") or {}
+
+    def _ordered_for(roster: dict) -> list[dict]:
+        out = []
+        for pid in (roster or {}).get("players") or []:
+            spid = str(pid)
+            mv = _value_lookup.get(spid) or {}
+            meta = _players_index.get(spid) or _players_map.get(spid) or {}
+            pos = str(meta.get("position") or meta.get("pos")
+                      or mv.get("position") or "").upper()
+            if pos not in ("QB", "RB", "WR", "TE"):
+                continue
+            value = round(safe_float(
+                mv.get("value") or mv.get("model_value")
+                or mv.get("trade_value")), 1)
+            if value <= 0:
+                continue
+            out.append({
+                "id": spid,
+                "name": _safe_str(meta.get("full_name") or meta.get("name")
+                                  or mv.get("name") or spid),
+                "position": pos, "value": value,
+                "age": meta.get("age") if meta.get("age") not in (None, "")
+                else mv.get("age"),
+            })
+        return out
+
+    _rosters_by_id = {
+        str(r.get("roster_id") or ""): r for r in ctx.get("rosters") or []}
+    _viewer_roster = _roster_lookup(ctx, viewer_roster_id) or {}
+    _viewer_players = _ordered_for(_viewer_roster)
+
+    def _partner_vetoed(partner_roster: dict, send_raw: list,
+                        receive_raw: list) -> bool:
+        partner_players = _ordered_for(partner_roster)
+        if not partner_players or not _viewer_players:
+            return False
+
+        def _norm(rows):
+            return [{
+                "id": str(g.get("id") or ""),
+                "name": _safe_str(g.get("name") or ""),
+                "position": _safe_str(g.get("position") or ""),
+                "value": safe_float(g.get("value")),
+            } for g in rows or []]
+
+        try:
+            from dashboard_services.trade_partner_checks import (
+                evaluate_package as _evaluate_package,
+                slot_requirements as _slot_requirements,
+            )
+
+            reqs = _slot_requirements(
+                roster_positions=ctx.get("roster_positions") or [],
+                is_sf=bool(_ctx_is_sf(ctx)))
+            try:
+                from dashboard_services.keeper_core import (
+                    is_keeper_format as _is_kf,
+                )
+
+                dyn_or_kp = bool(_is_kf(ctx)) or bool(ctx.get("is_dynasty"))
+            except Exception:
+                dyn_or_kp = False
+            ev = _evaluate_package(
+                partner_players=partner_players,
+                viewer_players=_viewer_players,
+                send=_norm(send_raw), receive=_norm(receive_raw),
+                requirements=reqs, ctx=ctx,
+                is_dynasty_or_keeper=dyn_or_kp)
+            return not ev.get("viable")
+        except Exception:
+            logger.debug("[front-office] priced-deal partner check failed",
+                         exc_info=True)
+            return False
+
     targets = []
     for p in partners:
         gets = (p.get("targets_they_have") or [])[:2]
@@ -323,6 +417,9 @@ def _trade_targets(ctx: dict, viewer_roster_id: str, scoring_type: str) -> list[
             continue
         if _locked and any(str(g.get("id")) in _locked
                            for g in gets + gives):
+            continue
+        _partner_roster = _rosters_by_id.get(str(p.get("roster_id") or "")) or {}
+        if _partner_vetoed(_partner_roster, gives, gets):
             continue
         get_ids = ",".join(str(g.get("id")) for g in gets if g.get("id"))
         give_ids = ",".join(str(g.get("id")) for g in gives if g.get("id"))
@@ -354,7 +451,9 @@ def _trade_targets(ctx: dict, viewer_roster_id: str, scoring_type: str) -> list[
         elif value_give > value_get:
             why_they_say_yes = "They win the value math."
         else:
-            why_they_say_yes = "Straight value swap at a spot they can use."
+            # No evidenced motive on their side: say exactly that
+            # instead of inventing one (audit 2026-12-11).
+            why_they_say_yes = "No clear need match on their side."
         base = {
             "partner": _safe_str(p.get("team_name") or ""),
             "partner_record": partner_record,
@@ -400,10 +499,36 @@ def _trade_targets(ctx: dict, viewer_roster_id: str, scoring_type: str) -> list[
         alt_gets = (alt.get("gets") or [])[:2]
         alt_gives = (alt.get("gives") or [])[:3]
         if alt_gets and alt_gives:
+            # Same legality + viability gates as the main deal: the
+            # keeper-lock test covers the ALT's players, the partner
+            # check prices the ALT package, and the why line is
+            # computed from the ALT's gives, not the main deal's.
+            if _locked and any(str(g.get("id")) in _locked
+                               for g in alt_gets + alt_gives):
+                alt_gets = []
+            elif _partner_vetoed(_partner_roster, alt_gives, alt_gets):
+                alt_gets = []
+        if alt_gets and alt_gives:
             a_get_ids = ",".join(str(g.get("id")) for g in alt_gets if g.get("id"))
             a_give_ids = ",".join(str(g.get("id")) for g in alt_gives if g.get("id"))
+            alt_overlap = [
+                pos for pos in
+                (str(g.get("position") or "").upper() for g in alt_gives)
+                if pos in partner_needs
+            ]
+            alt_get_value = sum(safe_float(g.get("value")) for g in alt_gets)
+            alt_give_value = sum(safe_float(g.get("value")) for g in alt_gives)
+            if alt_overlap:
+                alt_why = (
+                    f"Fills their {'/'.join(dict.fromkeys(alt_overlap))} need."
+                )
+            elif alt_give_value > alt_get_value:
+                alt_why = "They win the value math."
+            else:
+                alt_why = "No clear need match on their side."
             targets.append({
                 **base,
+                "why_they_say_yes": alt_why,
                 "gets": [
                     {
                         "id": str(g.get("id")),
@@ -485,6 +610,74 @@ def _acceptance_label(rate) -> str:
     if r >= 40:
         return "Possible"
     return "Long shot"
+
+
+# ── Headline eligibility gates (audit 2026-12-11) ───────────────────────────
+# A priced deal can render as a Trade targets card while still being a
+# bad headline: the partner is a long shot to accept, the "fix" is at a
+# position that is already a strength, the QB room is already covered,
+# the headline get cannot play, or the partner cannot field starters
+# after the deal. These helpers are the single eligibility test both
+# board builders (Top Moves and the decision board) apply before a
+# deal may headline; section cards are unaffected except where a gate
+# is applied at build time in _trade_targets itself (partner veto,
+# keeper locks).
+
+def _is_long_shot(t: dict) -> bool:
+    """Acceptance below the Possible band (<40, the 'Long shot' label)."""
+    if str(t.get("acceptance_label") or "") == "Long shot":
+        return True
+    try:
+        rate = float(t.get("acceptance_rate"))
+    except (TypeError, ValueError):
+        return False
+    return 0 < rate < 40
+
+
+def _fixable_worst(grades: list[dict], holes: list[str] | None = None):
+    """The worst positional grade, but only when it is actually weak:
+    ranked in the bottom half of the league, or a true starter hole.
+    A room ranked 3 of 10 is a strength, so nothing 'fixes' it and no
+    selection bonus attaches to it."""
+    if not grades:
+        return None
+    worst = max(grades, key=lambda g: g["rank"])
+    pos = str(worst.get("pos") or "").upper()
+    hole_set = {str(h or "").upper() for h in (holes or [])}
+    if pos in hole_set:
+        return worst
+    try:
+        rank, of = int(worst.get("rank") or 0), int(worst.get("of") or 0)
+    except (TypeError, ValueError):
+        return None
+    if of > 0 and rank * 2 >= of:
+        return worst
+    return None
+
+
+def _trade_headline_block(t: dict, *, qb: dict | None = None,
+                          holes: list[str] | None = None) -> str:
+    """Why a priced deal may not headline ('' when it may). Checks, in
+    order: partner viability veto, acceptance floor, the headline
+    get's availability, and QB coverage."""
+    if t.get("partner_vetoed"):
+        return "partner cannot field starters after this deal"
+    if _is_long_shot(t):
+        return "long shot to be accepted"
+    gets = t.get("gets") or []
+    if not gets:
+        return "no headline get"
+    for g in gets:
+        canon = _inj_canonical(str(g.get("injury") or ""))
+        if canon in _SERIOUS_DESIGNATIONS or canon == "QUESTIONABLE":
+            return f"headline get is {canon}"
+    headline = gets[0]
+    if str(headline.get("position") or "").upper() == "QB":
+        hole_set = {str(h or "").upper() for h in (holes or [])}
+        if (qb and qb.get("covered") and not qb.get("add_allowed")
+                and "QB" not in hole_set):
+            return "QB room already covered"
+    return ""
 
 
 def _starter_bar(pos: str) -> float:
@@ -1569,7 +1762,8 @@ def _build_top_moves(*, trade_targets: list[dict], drop_add_pairs: list[dict],
                      direction: str | None = None,
                      potential_targets: list[dict] | None = None,
                      extra_moves: list[dict] | None = None,
-                     lineup_issues: list[dict] | None = None) -> list[dict]:
+                     lineup_issues: list[dict] | None = None,
+                     trade_deadline_passed: bool = False) -> list[dict]:
     """The report's Top Moves, computed and ranked in code. The model
     never chooses these; it only narrates around them. Every candidate
     has already passed the hard gates (QB coverage, injury, drop pairing)
@@ -1612,13 +1806,21 @@ def _build_top_moves(*, trade_targets: list[dict], drop_add_pairs: list[dict],
         })
     worst = max(grades, key=lambda g: g["rank"]) if grades else None
     worst_pos = str((worst or {}).get("pos") or "").upper()
+    # Strength floor (audit 2026-12-11): the "fixes your room" claim
+    # and the worst-room bonus exist only when the worst room is
+    # actually weak (bottom half of the league, or a starter hole).
+    fix_worst = _fixable_worst(grades, holes)
+    fix_pos = str((fix_worst or {}).get("pos") or "").upper()
     rebuilding = str(direction or "").strip().lower() in _REBUILD_DIRECTIONS
     eligible_trades = []
-    for cand_t in trade_targets or []:
-        cand_get = (cand_t.get("gets") or [{}])[0]
-        if _rebuild_age_block(cand_get.get("age"), rebuilding):
-            continue
-        eligible_trades.append(cand_t)
+    if not trade_deadline_passed:
+        for cand_t in trade_targets or []:
+            cand_get = (cand_t.get("gets") or [{}])[0]
+            if _rebuild_age_block(cand_get.get("age"), rebuilding):
+                continue
+            if _trade_headline_block(cand_t, qb=qb, holes=holes):
+                continue
+            eligible_trades.append(cand_t)
     top_trade = None
     if worst_pos:
         top_trade = next(
@@ -1629,9 +1831,9 @@ def _build_top_moves(*, trade_targets: list[dict], drop_add_pairs: list[dict],
     if top_trade is None and eligible_trades:
         top_trade = eligible_trades[0]
     trade_at_worst = bool(
-        top_trade and worst_pos
+        top_trade and fix_pos
         and str((top_trade.get("gets") or [{}])[0].get("position") or "").upper()
-        == worst_pos)
+        == fix_pos)
     if top_trade:
         t = top_trade
         get = (t.get("gets") or [{}])[0]
@@ -1639,9 +1841,9 @@ def _build_top_moves(*, trade_targets: list[dict], drop_add_pairs: list[dict],
             str(g.get("name") or "") for g in (t.get("gives") or [])
         )
         why_bits = []
-        if worst and str(get.get("position") or "").upper() == worst.get("pos"):
+        if trade_at_worst and fix_worst:
             why_bits.append(
-                f"Fixes your {worst['pos']} room, ranked {worst['rank']} of {worst['of']}."
+                f"Fixes your {fix_worst['pos']} room, ranked {fix_worst['rank']} of {fix_worst['of']}."
             )
         if t.get("why_they_say_yes"):
             why_bits.append(str(t["why_they_say_yes"]))
@@ -1661,32 +1863,47 @@ def _build_top_moves(*, trade_targets: list[dict], drop_add_pairs: list[dict],
             "why": (f"You give {give_names}. " if give_names else "") + " ".join(why_bits),
             "_score": score,
         })
-    if worst_pos and not trade_at_worst:
-        # No priced package addresses the worst room, but a legal
+    if fix_pos and not trade_at_worst and not trade_deadline_passed:
+        # No priced package addresses the weakest room, but a legal
         # build-around target there still leads the board: the need
         # is the brief's headline, not an honorable mention under an
         # RB depth move. Potential targets are pre-gated (keeper
-        # legality + partner viability run in their builder).
+        # legality + partner viability run in their builder). The
+        # claim only exists when the room is genuinely weak (the
+        # strength floor above), and the score is attainability-based:
+        # a Realistic target takes the same +25 worst-room bonus a
+        # priced worst-room trade gets, so the build-around name for
+        # the weakest room still leads depth moves elsewhere (the
+        # iteration-4 design); a Reach target gets no bonus and lands
+        # in the low 80s, so an unpriced Reach name can never outrank
+        # a priced eligible deal (which scores at least 90).
         pot = next(
             (p for p in (potential_targets or [])
-             if str(p.get("position") or "").upper() == worst_pos
-             and not _rebuild_age_block(p.get("age"), rebuilding)),
+             if str(p.get("position") or "").upper() == fix_pos
+             and not _rebuild_age_block(p.get("age"), rebuilding)
+             and not (fix_pos == "QB" and qb and qb.get("covered")
+                      and not qb.get("add_allowed"))),
             None)
-        if pot is not None and worst:
+        if pot is not None and fix_worst:
             why_bits = [
-                f"Fixes your {worst_pos} room, ranked {worst['rank']} "
-                f"of {worst['of']}."
+                f"Fixes your {fix_pos} room, ranked {fix_worst['rank']} "
+                f"of {fix_worst['of']}."
             ]
             if pot.get("partner"):
                 why_bits.append(f"He is on {pot['partner']}.")
             if str(pot.get("attainability") or "") == "Reach":
                 why_bits.append(
                     "His owner has no surplus there, so expect to pay up.")
+            _gap = safe_float(pot.get("gap_pct"))
+            if str(pot.get("attainability") or "") == "Reach":
+                _pot_score = 78.0 + min(5.0, _gap / 20.0)
+            else:
+                _pot_score = 88.0 + min(10.0, _gap / 10.0) + 25.0
             moves.append({
                 "type": "Trade",
-                "line": f"Trade for {pot.get('name')} ({worst_pos})",
+                "line": f"Trade for {pot.get('name')} ({fix_pos})",
                 "why": " ".join(why_bits),
-                "_score": 110.0,
+                "_score": _pot_score,
             })
     top_pair = None
     for cand_p in drop_add_pairs or []:
@@ -1894,7 +2111,9 @@ def _build_decision_moves(*, trade_targets: list[dict],
                           roster_rows: list[dict], ctx: dict,
                           grades: list[dict], holes: list[str],
                           direction: str | None = None,
-                          lineup_issues: list[dict] | None = None) -> list[dict]:
+                          lineup_issues: list[dict] | None = None,
+                          qb: dict | None = None,
+                          trade_deadline_passed: bool = False) -> list[dict]:
     """The modal's decision board (v3, approved 2026-10-23): moves in
     deadline sequence, not score order, because some moves unlock the
     next one. IR first (frees the spot), then the waiver add that uses
@@ -1905,6 +2124,9 @@ def _build_decision_moves(*, trade_targets: list[dict],
     describing the post-move state from data the report already has."""
     moves: list[dict] = []
     worst = max(grades, key=lambda g: g["rank"]) if grades else None
+    # Strength floor (audit 2026-12-11): "fixes your room" language
+    # only for a genuinely weak room (bottom half, or a starter hole).
+    fix_worst = _fixable_worst(grades, holes)
     rebuilding = str(direction or "").strip().lower() in _REBUILD_DIRECTIONS
 
     # 1. IR move: a seriously-hurt player not already on reserve, when
@@ -2113,18 +2335,25 @@ def _build_decision_moves(*, trade_targets: list[dict],
     # 3. Trade move: the top priced deal, or the top potential target
     # when the engine priced nothing. When rebuilding, deals whose
     # headline get is a 30+ veteran are skipped for the next deal
-    # that fits the timeline.
+    # that fits the timeline. Headline gates (audit 2026-12-11): a
+    # Long shot, a partner-vetoed deal, a deal whose headline get
+    # cannot play, or a QB deal into a covered QB room is skipped
+    # for the next eligible deal, as headline and as Plan B alike;
+    # after the trade deadline there is no trade move at all.
     trade_idx = None
     plan_b_idx = None
-    for i, cand_t in enumerate(trade_targets or []):
-        cand_get = (cand_t.get("gets") or [{}])[0]
-        if _rebuild_age_block(cand_get.get("age"), rebuilding):
-            continue
-        if trade_idx is None:
-            trade_idx = i
-        else:
-            plan_b_idx = i
-            break
+    if not trade_deadline_passed:
+        for i, cand_t in enumerate(trade_targets or []):
+            cand_get = (cand_t.get("gets") or [{}])[0]
+            if _rebuild_age_block(cand_get.get("age"), rebuilding):
+                continue
+            if _trade_headline_block(cand_t, qb=qb, holes=holes):
+                continue
+            if trade_idx is None:
+                trade_idx = i
+            else:
+                plan_b_idx = i
+                break
     if trade_idx is not None:
         t = trade_targets[trade_idx]
         get = (t.get("gets") or [{}])[0]
@@ -2134,9 +2363,9 @@ def _build_decision_moves(*, trade_targets: list[dict],
         why_bits = []
         if t.get("fairness_label") and t.get("acceptance_label"):
             why_bits.append(f"{t['fairness_label']}. {t['acceptance_label']}.")
-        if worst and str(get.get("position") or "").upper() == worst.get("pos"):
+        if fix_worst and str(get.get("position") or "").upper() == fix_worst.get("pos"):
             why_bits.append(
-                f"Fixes your {worst['pos']} room, ranked {worst['rank']} of {worst['of']}."
+                f"Fixes your {fix_worst['pos']} room, ranked {fix_worst['rank']} of {fix_worst['of']}."
             )
         if t.get("why_they_say_yes"):
             why_bits.append(str(t["why_they_say_yes"]))
@@ -2153,7 +2382,7 @@ def _build_decision_moves(*, trade_targets: list[dict],
             "target_index": trade_idx,
             "plan_b_index": plan_b_idx,
         })
-    elif potential_targets:
+    elif potential_targets and not trade_deadline_passed:
         pot_idx = [
             i for i, cand_p in enumerate(potential_targets)
             if not _rebuild_age_block(cand_p.get("age"), rebuilding)
@@ -2408,6 +2637,40 @@ def _trade_deadline_info(ctx: dict) -> dict | None:
             "weeks_remaining": weeks,
         }
     return None
+
+
+def _trade_deadline_passed(ctx: dict) -> bool:
+    """True only when a deadline is actually set AND already passed.
+
+    _trade_deadline_info returns None for both 'passed' and 'no
+    deadline set', so the gate needs its own read of the same
+    settings (audit 2026-12-11): no deadline on file is never a
+    passed deadline."""
+    settings: dict = {}
+    try:
+        settings.update(ctx.get("league_settings") or {})
+        settings.update((ctx.get("league") or {}).get("settings") or {})
+    except Exception:
+        return False
+    try:
+        current_week = int(ctx.get("current_week") or ctx.get("week") or 0)
+    except (TypeError, ValueError):
+        return False
+    try:
+        deadline = int(settings.get("trade_deadline") or 0)
+    except (TypeError, ValueError):
+        deadline = 0
+    if 0 < deadline < 30:
+        return current_week > deadline
+    try:
+        deadline_ts = int(settings.get("trade_deadline_ts") or 0)
+    except (TypeError, ValueError):
+        deadline_ts = 0
+    if deadline_ts > 0:
+        import time as _time
+
+        return deadline_ts - _time.time() < 0
+    return False
 
 
 def _urgent_needs(ctx: dict, roster: dict, roster_rows: list[dict],
@@ -2932,7 +3195,22 @@ def _apply_urgency(trade_targets: list[dict], waiver_targets: list[dict],
         if hit:
             t["urgent"] = True
             t["urgent_reason"] = urgent_by_pos[hit]
-    trade_targets.sort(key=lambda t: (0 if t.get("urgent") else 1))
+    # Urgency promotes only eligible deals (audit 2026-12-11): a
+    # Long shot stays in list order no matter how urgent its
+    # position is, so the board builders never inherit it at index 0
+    # on a bye/injury/questionable trigger alone. (Inlined: this
+    # function is exec'd standalone by the improvements test harness.)
+    def _long_shot(t: dict) -> bool:
+        if str(t.get("acceptance_label") or "") == "Long shot":
+            return True
+        try:
+            rate = float(t.get("acceptance_rate"))
+        except (TypeError, ValueError):
+            return False
+        return 0 < rate < 40
+
+    trade_targets.sort(
+        key=lambda t: (0 if (t.get("urgent") and not _long_shot(t)) else 1))
     for w in waiver_targets:
         pos = str(w.get("position") or "").upper()
         if pos in urgent_by_pos:
@@ -3551,6 +3829,13 @@ def build_front_office_data(ctx: dict, viewer_roster_id: str, *,
     week = team_ctx.get("week")
     trade_targets = _trade_targets(ctx, viewer_roster_id, scoring_type)
     qb_ctx = _qb_context(ctx, roster, roster_rows)
+    # Deadline gate (audit 2026-12-11): once the league's trade
+    # deadline has passed there are no trade suggestions at all —
+    # no board move, no Top Move, no section cards, no Analyze
+    # links. The render swaps the section for a deadline note.
+    _deadline_passed = _trade_deadline_passed(ctx)
+    if _deadline_passed:
+        trade_targets = []
     hole_positions = _hole_positions(ctx, roster_rows)
     waiver_targets = _waiver_targets(ctx, viewer_roster_id, model_value_lookup,
                                      scoring_type, weakest,
@@ -3593,7 +3878,7 @@ def build_front_office_data(ctx: dict, viewer_roster_id: str, *,
     # Potential targets backstop: when no fair package exists, still name
     # the players worth pursuing at the need positions so the full report
     # always carries a trade targets section.
-    if trade_targets:
+    if trade_targets or _deadline_passed:
         potential_targets: list[dict] = []
     else:
         need_positions = [u.get("position") for u in urgent_needs] + list(weakest)
@@ -3679,6 +3964,7 @@ def build_front_office_data(ctx: dict, viewer_roster_id: str, *,
         potential_targets=potential_targets,
         extra_moves=_checklist["moves"],
         lineup_issues=lineup_issues,
+        trade_deadline_passed=_deadline_passed,
     )
     decision_moves = _build_decision_moves(
         trade_targets=trade_targets,
@@ -3694,6 +3980,8 @@ def build_front_office_data(ctx: dict, viewer_roster_id: str, *,
         holes=hole_positions,
         direction=team_ctx.get("direction"),
         lineup_issues=lineup_issues,
+        qb=qb_ctx,
+        trade_deadline_passed=_deadline_passed,
     )
     # Freshness stamp (iteration 5): when the record snapshot lags
     # the league's current week, the header chips say so instead of
@@ -3745,6 +4033,7 @@ def build_front_office_data(ctx: dict, viewer_roster_id: str, *,
         "opponent_injuries": opponent_injuries,
         "playoff_path": _build_playoff_path(odds_ctx, viewer_roster_id),
         "trade_deadline": _trade_deadline_info(ctx),
+        "trade_deadline_passed": _deadline_passed,
         "draft_grade": team_ctx.get("draft_grade"),
     }
     if scoring_type != "redraft":
@@ -4180,8 +4469,11 @@ def render_front_office_card_html(data: dict, ai: dict) -> str:
             pass
     grades = data.get("grades") or []
     if grades:
-        worst = max(grades, key=lambda g: g["rank"])
-        keys.append(("Weakest room", f"{worst['pos']} ranks {worst['rank']} of {worst['of']}"))
+        # Same strength floor as the builders: a top-half room is
+        # never labelled the weakest room on the card either.
+        worst = _fixable_worst(grades)
+        if worst:
+            keys.append(("Weakest room", f"{worst['pos']} ranks {worst['rank']} of {worst['of']}"))
     lw = data.get("last_week") or {}
     if lw.get("result") and lw.get("pf") is not None:
         opp = f" vs {html.escape(lw['opponent'])}" if lw.get("opponent") else ""
@@ -4984,9 +5276,16 @@ def render_front_office_report_html(data: dict, ai: dict) -> str:
 
     grades_html = _grades_html(data.get("grades") or [])
     changes_html = _changes_html(data)
-    targets_html = _trade_targets_html(data.get("trade_targets") or [], ai.get("trade_notes") or {})
-    if not targets_html:
-        targets_html = _potential_trade_targets_html(data.get("potential_trade_targets") or [])
+    if data.get("trade_deadline_passed"):
+        targets_html = (
+            "<div class='for-sec'><div class='for-sec-title'>Trade targets</div>"
+            "<div class='for-muted'>The trade deadline has passed in this league, "
+            "so no trades are suggested.</div></div>"
+        )
+    else:
+        targets_html = _trade_targets_html(data.get("trade_targets") or [], ai.get("trade_notes") or {})
+        if not targets_html:
+            targets_html = _potential_trade_targets_html(data.get("potential_trade_targets") or [])
     waivers_html = _waivers_cuts_html(data, ai)
     roster_html = _roster_table_html(data.get("roster_rows") or [])
     injury_html = _injury_section_html(data.get("injury_rows") or [])

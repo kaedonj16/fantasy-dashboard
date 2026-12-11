@@ -483,10 +483,13 @@ def test_locked_players_never_appear_in_swap_advice():
 def _fo_top_moves():
     return _load(
         "dashboard_services/ai/front_office_report.py",
-        ("_rebuild_age_block", "_build_top_moves"),
+        ("_rebuild_age_block", "_is_long_shot", "_fixable_worst",
+         "_trade_headline_block", "_build_top_moves"),
         {"safe_float": lambda v: float(v or 0),
          "_REBUILD_DIRECTIONS": ("rebuild", "retool"),
          "_REBUILD_AGE_CAP": 30.0,
+         "_SERIOUS_DESIGNATIONS": (
+             "IR", "PUP", "NFI", "SUSP", "SUS", "OUT", "DOUBTFUL", "NA"),
          "_coverage_hole_weeks": lambda cov, pid: [],
          "_inj_canonical": lambda s: str(s or "").strip().upper()})
 
