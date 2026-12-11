@@ -1621,22 +1621,38 @@ def _analytics_pageview(response):
             )
             if _ref_host:
                 _pageview_props = {"ref_host": _ref_host}
+            # Guest-public responses (render_page's strict anonymous
+            # gate: "public, max-age=120, ...") are stored by the
+            # Cloudflare edge cache and served to every visitor, so
+            # they must not carry Set-Cookie headers -- Cloudflare
+            # refuses to store a response that sets one. For those,
+            # resolve the anon id WITHOUT persisting it (no session
+            # mirror, no cookie stamp): the pageview is still logged,
+            # and the visitor's persistent anon identity is established
+            # on their first non-cacheable response instead.
+            _guest_public = (
+                response.headers.get("Cache-Control") or ""
+            ).startswith("public, max-age=120")
             _analytics.track_event(
                 _analytics.EVENT_PAGEVIEW,
                 account_id=_analytics.account_id_from_session(),
-                session_id=_analytics.ensure_anon_session_id(),
+                session_id=_analytics.ensure_anon_session_id(
+                    persist=not _guest_public
+                ),
                 path=request.path,
                 props=_pageview_props,
             )
             # Persist the anon id in its own long-lived cookie so a
             # signed-out visitor keeps one identity across browser
             # restarts; only on logged pageviews (this branch), never
-            # on API/static/admin responses.
-            _analytics.stamp_anon_cookie(
-                response,
-                secure=bool(app.config.get("SESSION_COOKIE_SECURE")),
-                domain=app.config.get("SESSION_COOKIE_DOMAIN"),
-            )
+            # on API/static/admin responses -- and never on a
+            # guest-public response (see above).
+            if not _guest_public:
+                _analytics.stamp_anon_cookie(
+                    response,
+                    secure=bool(app.config.get("SESSION_COOKIE_SECURE")),
+                    domain=app.config.get("SESSION_COOKIE_DOMAIN"),
+                )
     except Exception:
         logger.debug("[analytics] pageview hook failed", exc_info=True)
     return response

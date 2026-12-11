@@ -241,7 +241,7 @@ def _valid_anon_sid(value: Any) -> Optional[str]:
     return None
 
 
-def ensure_anon_session_id() -> Optional[str]:
+def ensure_anon_session_id(persist: bool = True) -> Optional[str]:
     """Stable per-browser id for signed-out guests.
 
     Resolution order: the persistent ``_analytics_sid`` cookie wins;
@@ -250,6 +250,13 @@ def ensure_anon_session_id() -> Optional[str]:
     :func:`stamp_anon_cookie`, so a visitor active at the switch keeps
     one identity); otherwise a fresh uuid is minted. The resolved value
     is mirrored into the session, where it has always lived.
+
+    With ``persist=False`` the id is resolved the same way but NOT
+    mirrored into the session. The pageview hook uses that for
+    guest-public (edge-cacheable) responses: writing the session there
+    would put a ``session`` Set-Cookie on a response a shared cache
+    must store cookie-free, and Cloudflare refuses to store any
+    response that sets a cookie.
     """
     try:
         from flask import request, session
@@ -259,7 +266,7 @@ def ensure_anon_session_id() -> Optional[str]:
             sid = session.get("_analytics_sid")
         if not sid:
             sid = uuid.uuid4().hex
-        if session.get("_analytics_sid") != sid:
+        if persist and session.get("_analytics_sid") != sid:
             session["_analytics_sid"] = sid
         return sid
     except Exception:
