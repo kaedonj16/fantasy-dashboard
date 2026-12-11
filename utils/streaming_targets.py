@@ -11,9 +11,10 @@ from utils.waivers import (  # noqa: F401,F403
     stream_score,
     streaming_targets,
     _streaming_targets,
+    _playoff_week_start,
 )
 
-__all__ = ['logger', '_STREAM_SCORE_FLOOR', '_STREAM_SCORE_CAP', '_STREAM_SCORE_NODATA', 'stream_score', 'streaming_targets', '_streaming_targets']
+__all__ = ['logger', '_STREAM_SCORE_FLOOR', '_STREAM_SCORE_CAP', '_STREAM_SCORE_NODATA', 'stream_score', 'streaming_targets', '_streaming_targets', '_playoff_week_start']
 
 
 # --- monkeypatch propagation (see utils/_shim.py) ---

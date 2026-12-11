@@ -4282,6 +4282,31 @@ def stream_score(implied, *, lower_is_better: bool) -> float:
     return round(max(_STREAM_SCORE_FLOOR - 10.0, min(_STREAM_SCORE_CAP, s)), 1)
 
 
+def _playoff_week_start(ctx) -> int:
+    """First playoff week for a league ctx, following the site's existing
+    convention: league settings ``playoff_week_start`` (either spelling),
+    defaulting to 15 when the league carries none (the same ``or 15``
+    default used across app.py / the assistant evidence pack)."""
+    ctx = ctx or {}
+    candidates = [ctx.get("playoff_week_start"), ctx.get("playoff_start_week")]
+    for key in ("settings", "league_settings", "league"):
+        sub = ctx.get(key)
+        if isinstance(sub, dict):
+            candidates += [sub.get("playoff_week_start"),
+                           sub.get("playoff_start_week")]
+            inner = sub.get("settings")
+            if isinstance(inner, dict):
+                candidates.append(inner.get("playoff_week_start"))
+    for raw in candidates:
+        try:
+            val = int(raw)
+        except (TypeError, ValueError):
+            continue
+        if 2 <= val <= 18:
+            return val
+    return 15
+
+
 def streaming_targets(ctx, season, current_week=None, players_index=None, limit=8):
     """Ranked free-agent defenses and kickers for the current week.
 
@@ -4291,6 +4316,14 @@ def streaming_targets(ctx, season, current_week=None, players_index=None, limit=
     "in_season": bool, "uses_def": bool, "uses_k": bool}``. Defense rows carry
     ``opp_implied``; kicker rows carry ``own_implied``; every row carries
     ``stream_score``.
+
+    Grab-a-week-early: in the week immediately before the playoffs start
+    (``playoff_week_start - 1``, Week 14 for a Week-15 start), the ranking
+    evaluates the FIRST PLAYOFF WEEK instead of the current week, so the
+    DEF/K adds are the ones worth grabbing before the playoff rush. That
+    mode is labelled on the result (``early_grab=True``, ``target_week``)
+    and on every row (``target_week`` / ``early_grab``); all other weeks
+    evaluate the current week exactly as before.
     """
     try:
         return _streaming_targets(ctx, season, current_week, players_index, limit)
@@ -4308,13 +4341,21 @@ def _streaming_targets(ctx, season, current_week, players_index, limit):
         return {"defense": [], "kicker": [], "in_season": False,
                 "uses_def": False, "uses_k": False}
 
+    # Grab-a-week-early (see streaming_targets docstring): the week before
+    # the playoffs, evaluate the first playoff week instead.
+    playoff_start = _playoff_week_start(ctx)
+    early_grab = current_week == playoff_start - 1
+    target_week = playoff_start if early_grab else current_week
+
     # League's started positions gate which streamers are relevant at all.
     rpos = [str(s).upper() for s in (ctx.get("roster_positions") or [])]
     uses_def = any(s in ("DEF", "DST", "D/ST") for s in rpos)
     uses_k = "K" in rpos
     if not (uses_def or uses_k):
         return {"defense": [], "kicker": [], "in_season": True,
-                "uses_def": False, "uses_k": False}
+                "uses_def": False, "uses_k": False,
+                "early_grab": early_grab, "target_week": target_week,
+                "current_week": current_week}
 
     # ── Schedule → opponent map + games for the Vegas lookup ──────────────────
     opponent_map: dict = {}
@@ -4322,7 +4363,7 @@ def _streaming_targets(ctx, season, current_week, players_index, limit):
     teams: set = set()
     try:
         from utils.data_cache import load_week_sched
-        for g in (load_week_sched(season, current_week) or []):
+        for g in (load_week_sched(season, target_week) or []):
             home = str(g.get("home") or "").upper()
             away = str(g.get("away") or "").upper()
             if home and away:
@@ -4335,12 +4376,14 @@ def _streaming_targets(ctx, season, current_week, players_index, limit):
         logger.debug("suppressed exception", exc_info=True)
     if not teams:
         return {"defense": [], "kicker": [], "in_season": True,
-                "uses_def": uses_def, "uses_k": uses_k}
+                "uses_def": uses_def, "uses_k": uses_k,
+                "early_grab": early_grab, "target_week": target_week,
+                "current_week": current_week}
 
     conditions: dict = {}
     try:
         from utils.start_sit import build_week_conditions
-        conditions = build_week_conditions(season, current_week, week_games) or {}
+        conditions = build_week_conditions(season, target_week, week_games) or {}
     except Exception:
         logger.debug("suppressed exception", exc_info=True)
 
@@ -4379,6 +4422,7 @@ def _streaming_targets(ctx, season, current_week, players_index, limit):
                 "player_id": t, "name": f"{t} D/ST", "position": "DEF", "team": t,
                 "opponent": opp, "matchup": label, "opp_implied": opp_imp,
                 "stream_score": stream_score(opp_imp, lower_is_better=True),
+                "target_week": target_week, "early_grab": early_grab,
             })
         rows.sort(key=lambda d: (d["opp_implied"] is None,
                                  d["opp_implied"] if d["opp_implied"] is not None else 99.0))
@@ -4408,6 +4452,7 @@ def _streaming_targets(ctx, season, current_week, players_index, limit):
                 "player_id": pid, "name": name, "position": "K", "team": t,
                 "opponent": opp, "matchup": label, "own_implied": imp,
                 "stream_score": stream_score(imp, lower_is_better=False),
+                "target_week": target_week, "early_grab": early_grab,
             })
             if len(kicker) >= limit:
                 break
@@ -4455,4 +4500,6 @@ def _streaming_targets(ctx, season, current_week, players_index, limit):
                          exc_info=True)
 
     return {"defense": defense, "kicker": kicker, "in_season": True,
-            "uses_def": uses_def, "uses_k": uses_k}
+            "uses_def": uses_def, "uses_k": uses_k,
+            "early_grab": early_grab, "target_week": target_week,
+            "current_week": current_week}
