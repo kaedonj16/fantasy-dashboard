@@ -19866,6 +19866,32 @@ h2.static-section-title:first-child {
     font-size: 12px;
 }
 
+/* Summary variant of the shared tooltip card, used by the Recent Form
+   header stats cluster: navy panel, title plus rows, one hairline
+   separator row. Width sits in the approved phone range and the
+   positioner's viewport clamp keeps it inside the card at 360px. */
+.br-tip--summary {
+    width: 244px;
+    max-width: min(244px, calc(100vw - 16px));
+    background: #122d4b;
+    color: #fff;
+    border-color: #122d4b;
+}
+.br-tip--summary .br-tip-card-head {
+    color: #9fc6ea;
+    letter-spacing: 0.07em;
+}
+.br-tip--summary .br-tip-card-row {
+    border-top: none;
+    padding: 4px 0;
+}
+.br-tip--summary .br-tip-card-row span { color: #c7d7e8; }
+.br-tip--summary .br-tip-card-row b { color: #fff; }
+.br-tip-card-sep {
+    border-top: 1px solid rgba(255, 255, 255, 0.16);
+    margin: 6px 0;
+}
+
 html.br-tips-js [data-tooltip]:not(.pm-adp-dot):hover::after,
 html.br-tips-js [data-tooltip]:not(.pm-adp-dot):focus-visible::after {
     content: none;
@@ -26691,6 +26717,20 @@ a.pm-avail-row:hover { background: var(--card); }
 
 .pm-recent[hidden] { display: none; }
 .pm-recent-cap { font-size: 11px; color: var(--text-muted); }
+/* Recent Form header stats cluster (replaces the old right-side
+   caption): one hover / tap / focus target, dotted underline hint. */
+.pm-recent-stats { display: flex; align-items: center; gap: 14px; cursor: help; border-bottom: 1px dotted var(--text-muted); padding-bottom: 2px; }
+.pm-recent-stat { display: inline-flex; align-items: baseline; gap: 5px; white-space: nowrap; }
+.pm-recent-stat > span { font-size: 10px; font-weight: 800; letter-spacing: 0.06em; color: var(--text-muted); text-transform: uppercase; }
+.pm-recent-stat b { font-size: 14px; font-weight: 800; color: var(--text); font-variant-numeric: tabular-nums; }
+.pm-recent-stat b.pm-recent-stat-best { color: #059669; }
+.pm-recent-stat-div { width: 1px; height: 14px; background: var(--border); align-self: center; }
+@media (max-width: 768px) {
+  .pm-recent-stats { gap: 8px; }
+  .pm-recent-stat { gap: 4px; }
+  .pm-recent-stat > span { font-size: 9px; }
+  .pm-recent-stat b { font-size: 12px; }
+}
 .pm-recent-bars { display: flex; align-items: flex-end; gap: 10px; padding: 2px 2px 0; }
 .pm-recent-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .pm-recent-val { font-size: 12px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }

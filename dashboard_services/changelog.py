@@ -11,6 +11,12 @@ CHANGELOG = [
     {
         "date": "2026-12-11",
         "tag": "update",
+        "text": "Recent Form in player modals now puts the last 5 average, high and low right in the card header. Hover or tap those stats for the total, the median, and the week and opponent of the high and low games.",
+        "link": "/players"
+    },
+    {
+        "date": "2026-12-11",
+        "tag": "update",
         "text": "The Draft Room board has the new split-column look: each team gets its own navy-headed column, player photos fill the left side of every pick cell, and a labelled strip at the bottom of the cell shows the pick score and value, or the pick's flag.",
         "link": "/draft"
     },
