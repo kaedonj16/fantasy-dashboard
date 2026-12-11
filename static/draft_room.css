@@ -862,6 +862,20 @@
   /* Board cells only: the position reads as plain coloured text beside the
      team, in the site position colour the builder stamps inline. */
   .dr-cell-pos { font-weight: 800; }
+  /* Forward pick-asset cells (hybrid grammar): no photo rail, the pick
+     label IS the content. The label block is the .dr-cell-body of its
+     .dr-cell-top row, inset from the cell's left edge instead of sitting
+     beside a rail; the strip below keeps the shared flag/pair grammar. */
+  .dr-cell-pick { padding-left: 10px; }
+  .dr-cell-pick-name { font-size: 13.5px; font-weight: 700; color: var(--text); line-height: 1.2;
+    overflow-wrap: break-word; }
+  .dr-cell-pick-sub { font-size: 11px; color: var(--text-muted); margin-top: 3px; }
+  .dr-cell-pick-imp { font-size: 10px; color: var(--text-muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* Pick glyph avatar (pool rows / My Team / report card): the shared .dr-hs
+     disc with a "1st" label instead of initials or a photo. */
+  .dr-hs-pick { background: color-mix(in srgb, #0ea5e9 16%, var(--card)); --ring: #0ea5e9;
+    display: inline-flex; align-items: center; justify-content: center; }
+  .dr-hs-pick-tx { font-size: 11px; font-weight: 800; color: #0ea5e9; letter-spacing: 0.02em; }
   .dr-posbadge { font-size: 11px; font-weight: 700; color: #fff; border-radius: 3px; padding: 1px 4px; }
   /* Board cells only: the badge is tinted by the cell's position colour
      (--pos) instead of a solid fill, matching the room mock. Pool/roster

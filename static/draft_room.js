@@ -286,7 +286,7 @@ if (typeof window !== 'undefined') {
     return !!cfg.isAuction;
   }
   // Match the site-wide position palette (see .nav-search-pos-* in dashboard.css).
-  var POS_COLOR = { QB:'#3b82f6', RB:'#22c55e', WR:'#f59e0b', TE:'#8b5cf6', K:'#c92c68', DEF:'#475569', FLEX:'#14b8a6', SF:'#a78bfa', BN:'#64748b', IR:'#94a3b8', TAXI:'#64748b', IDP:'#0f766e' };
+  var POS_COLOR = { QB:'#3b82f6', RB:'#22c55e', WR:'#f59e0b', TE:'#8b5cf6', K:'#c92c68', DEF:'#475569', FLEX:'#14b8a6', SF:'#a78bfa', BN:'#64748b', IR:'#94a3b8', TAXI:'#64748b', IDP:'#0f766e', PICK:'#0ea5e9' };
   var posColor = function(p){ return POS_COLOR[(p||'').toUpperCase()] || '#94a3b8'; };
   // Same combiner transform the player modal uses (_hiResHeadshot in app.js):
   // upgrade an ESPN headshot URL to a higher-resolution crop at the requested
@@ -636,6 +636,136 @@ if (typeof window !== 'undefined') {
     return pickDir(r, order) ? posInRound : (teams - posInRound + 1);
   }
   window.draftPickOrder = { pickDir: pickDir, pickNum: pickNum, slotOnClock: slotOnClock };
+
+  // ── Forward (next-season) startup era ─────────────────────────────────────
+  // state.era === 'forward' (Startup Dynasty only; readSetup forces 'current'
+  // for every other type) prices the pool from the forward ADP chain the
+  // server resolves for ?season=<forward>&era=forward (see forward_adp in the
+  // payload) and adds ONE draftable asset: the forward season's 1st-round
+  // rookie pick. Slots are assigned IN ORDER as the asset is drafted -- the
+  // first taken is the 1.01, then 1.02, up to 1.<teams> -- for the user and
+  // CPUs alike; there is no slot choice. The slot is derived from the order
+  // of pick-asset records on the board (DraftBoardCore.renumberPickAssets
+  // rewrites id/name/pickSlot after every commit/undo/restore), so undoing
+  // one renumbers the later ones up with no gaps. Holding 1.0X also implies
+  // that owner's 2.0X / 3.0X / 4.0X in the linear rookie draft; those are a
+  // display note, never separate draftable assets. Named incoming rookies
+  // stay out of the pool -- the picks represent them.
+  var PICK_ASSET_ID = 'pick_asset_next_1st';
+  function forwardSeason(){ return (cfg && cfg.forwardSeason) ? Number(cfg.forwardSeason) : null; }
+  function isForwardEra(){
+    return !!(state && state.type === 'startup' && state.era === 'forward' && forwardSeason());
+  }
+  function isPickAssetPlayer(p){ return !!(p && p.pickAsset); }
+  function isPickAssetRec(rec){
+    return !!(rec && (rec.pickAsset || String(rec.position || '').toUpperCase() === 'PICK'));
+  }
+  function pickAssetClaimedCount(){
+    if (!state || !state.picks) return 0;
+    return Object.keys(state.picks).filter(function(k){ return isPickAssetRec(state.picks[k]); }).length;
+  }
+  function nextPickAssetSlot(){
+    if (!state) return null;
+    var n = pickAssetClaimedCount();
+    return n < (state.teams || 0) ? n + 1 : null;
+  }
+  // Bundle value (rounds 1-4 at the slot) for the NEXT unclaimed slot, from
+  // the server-embedded pick value table; null when the table has no data.
+  function pickAssetBundleValue(slot, sf){
+    var tbl = (cfg && cfg.forwardPickValues) || {};
+    var ax = tbl[sf ? 'sf' : '1qb'] || tbl['1qb'] || tbl['sf'] || {};
+    var v = ax[String(slot)];
+    return (v != null && isFinite(Number(v)) && Number(v) > 0) ? Number(v) : null;
+  }
+  function makePickAssetPlayer(){
+    return {
+      id: PICK_ASSET_ID, name: (forwardSeason() || '') + ' 1st Round Pick',
+      position: 'PICK', team: '', pickAsset: true,
+      value: null, sf_value: null, avg_pick: null, sf_avg_pick: null
+    };
+  }
+  // (Re)price the generic asset for the next unclaimed slot and keep it in
+  // the pool exactly while a slot remains. Its value is the next slot's
+  // rounds 1-4 bundle from the pick value table; its ADP is value-implied
+  // (where that value would be drafted in this pool), per QB axis. Called
+  // after pool load, every commit and every undo.
+  function refreshPickAsset(){
+    if (!isForwardEra()) return;
+    var asset = playersById[PICK_ASSET_ID] || null;
+    var slot = nextPickAssetSlot();
+    if (slot == null){
+      if (asset){
+        players = players.filter(function(p){ return String(p.id) !== PICK_ASSET_ID; });
+        delete playersById[PICK_ASSET_ID];
+      }
+      return;
+    }
+    if (!asset){
+      asset = makePickAssetPlayer();
+      players.push(asset);
+      playersById[PICK_ASSET_ID] = asset;
+    }
+    var poolVals = { '1qb': [], 'sf': [] };
+    players.forEach(function(p){
+      if (String(p.id) === PICK_ASSET_ID) return;
+      poolVals['1qb'].push(p.value != null ? Number(p.value) : null);
+      poolVals['sf'].push(p.sf_value != null ? Number(p.sf_value) : (p.value != null ? Number(p.value) : null));
+    });
+    var Core = window.DraftBoardCore;
+    var v1 = pickAssetBundleValue(slot, false), vS = pickAssetBundleValue(slot, true);
+    asset.value = v1; asset.sf_value = vS;
+    asset.avg_pick = (Core && Core.pickAssetAdpForValue) ? Core.pickAssetAdpForValue(v1, poolVals['1qb']) : null;
+    asset.sf_avg_pick = (Core && Core.pickAssetAdpForValue) ? Core.pickAssetAdpForValue(vS, poolVals['sf']) : null;
+    asset.nextSlot = slot;
+  }
+  // Rewrite pick-asset records to their derived in-order slots (id / name /
+  // pickSlot). Runs after every commit, undo and pool load so the board can
+  // never show a gap or a stale slot after an undo. Records are also
+  // re-priced to their (possibly shifted) slot: val from the pick value
+  // table bundle, adp re-derived from the pool's values, and the memoized
+  // grade score dropped so chips recompute from the new slot.
+  function renumberPickAssets(){
+    if (!state || !state.picks || !forwardSeason()) return;
+    if (!Object.keys(state.picks).some(function(k){ return isPickAssetRec(state.picks[k]); })) return;
+    var Core = window.DraftBoardCore;
+    var _slotsBefore = {};
+    Object.keys(state.picks).forEach(function(k){
+      var r0 = state.picks[k];
+      if (isPickAssetRec(r0)) _slotsBefore[k] = r0.pickSlot;
+    });
+    if (Core && Core.renumberPickAssets) Core.renumberPickAssets(state.picks, forwardSeason());
+    // Only records whose slot actually shifted lose their stored scores --
+    // the record just committed keeps the score computed at its pick.
+    Object.keys(state.picks).forEach(function(k){
+      var r1 = state.picks[k];
+      if (isPickAssetRec(r1) && _slotsBefore[k] != null && r1.pickSlot !== _slotsBefore[k]){
+        r1.ps = null; r1.gps = null;
+      }
+    });
+    if (!players || !players.length) return;
+    var poolVals = { '1qb': [], 'sf': [] };
+    players.forEach(function(p){
+      if (String(p.id) === PICK_ASSET_ID) return;
+      poolVals['1qb'].push(p.value != null ? Number(p.value) : null);
+      poolVals['sf'].push(p.sf_value != null ? Number(p.sf_value) : (p.value != null ? Number(p.value) : null));
+    });
+    Object.keys(state.picks).forEach(function(k){
+      var rec = state.picks[k];
+      if (!isPickAssetRec(rec) || rec.pickSlot == null) return;
+      var v = pickAssetBundleValue(rec.pickSlot, !!state.sf);
+      if (v != null){
+        rec.val = Math.round(v);
+        rec.adp = (Core && Core.pickAssetAdpForValue)
+          ? Core.pickAssetAdpForValue(v, poolVals[state.sf ? 'sf' : '1qb']) : rec.adp;
+      }
+    });
+  }
+  function pickAssetImpliedText(rec){
+    var Core = window.DraftBoardCore;
+    if (!Core || !Core.pickAssetImpliedText || !rec || rec.pickSlot == null) return '';
+    var season = parseInt(String(rec.id || '').split('_')[0], 10) || forwardSeason();
+    return Core.pickAssetImpliedText(season, rec.pickSlot, 4);
+  }
 
   // ── Pick ownership ─────────────────────────────────────────────────────────
   // The user can own any set of picks (multiple firsts via trades, etc.).
@@ -1337,6 +1467,11 @@ if (typeof window !== 'undefined') {
     // weights) with a keeper flag driving the extra behavior. Giving it its own
     // type would silently fall through to startup weights when grading.
     var rawType = document.getElementById('drType').value;
+    // Era: 'forward' (next-season startup) exists only for Startup Dynasty;
+    // every other draft type is forced back to the current season so a stale
+    // forward selection can never leak into a rookie/redraft/keeper draft.
+    var eraEl = document.getElementById('drEra');
+    var era = (rawType === 'startup' && eraEl && eraEl.value === 'forward') ? 'forward' : 'current';
     var keeper = rawType === 'keeper';
     var rd = keeper || rawType === 'redraft';
     var kcEl = document.getElementById('drKeeperCount');
@@ -1352,6 +1487,7 @@ if (typeof window !== 'undefined') {
       : Math.min(teams, Math.max(1, parseInt(slotRaw, 10) || 1));
     return {
       type:   keeper ? 'redraft' : rawType,
+      era:    era,
       keeper: keeper,
       keeperCount:  keeper ? Math.max(0, Math.min(10, parseInt(kcEl && kcEl.value, 10) || 0)) : 0,
       keeperSource: keeper ? ((ksEl && ksEl.value) || 'assistant') : null,
@@ -1554,6 +1690,8 @@ if (typeof window !== 'undefined') {
     if (!(state && state.teams)) return;
     var tEl = document.getElementById('drType');
     if (tEl) tEl.value = state.keeper ? 'keeper' : (state.type || tEl.value);
+    var eraEl2 = document.getElementById('drEra');
+    if (eraEl2) eraEl2.value = (state.type === 'startup' && state.era === 'forward') ? 'forward' : 'current';
     var sfEl = document.getElementById('drSf'); if (sfEl && state.sf != null) sfEl.value = state.sf ? '1' : '0';
     var teamsEl = document.getElementById('drTeams'), wt = String(state.teams);
     if (teamsEl){
@@ -1849,6 +1987,14 @@ if (typeof window !== 'undefined') {
     if (state && state.mode === 'live' && state.isComplete && state.season){
       params.push('season=' + encodeURIComponent(state.season));
     }
+    // Forward era: ask the server for the NEXT season's startup pricing. The
+    // era=forward flag routes it to the forward source chain (live drafts
+    // first) instead of the historical Sleeper-only overlay a past season
+    // gets; the response's forward_adp names the source actually used.
+    if (isForwardEra()){
+      params.push('season=' + encodeURIComponent(forwardSeason()));
+      params.push('era=forward');
+    }
     // Explicit ADP source (from the source selector). "auto" keeps the server
     // default; any real source (incl. consensus) overlays via the resolver.
     // Carry league context so Yahoo/consensus can resolve a league token.
@@ -1900,6 +2046,11 @@ if (typeof window !== 'undefined') {
         }
         tierThresholds = (!Array.isArray(resp) && resp.tier_thresholds) ? resp.tier_thresholds : {};
         adpSources = (!Array.isArray(resp) && resp.adp_sources) ? resp.adp_sources : {};
+        // Forward era provenance: persist which source actually priced the
+        // pool so a reload (and the ADP-source label) never overclaims.
+        if (!Array.isArray(resp) && resp.forward_adp && state){
+          state.forwardAdp = resp.forward_adp;
+        }
         historicalAvailable = !Array.isArray(resp) && resp.historical_available === true;
         if (!Array.isArray(resp) && resp.adp_source_options) adpSourceOptions = resp.adp_source_options;
         // Refine the setup CPU-source options with the payload's season-gated
@@ -1921,6 +2072,11 @@ if (typeof window !== 'undefined') {
         }
         playersById = {};
         players.forEach(function(p){ playersById[String(p.id)] = p; });
+        // Forward era: inject the generic forward 1st-round pick asset (the
+        // pool filter above drops any PICK rows; this synthetic asset is the
+        // only one, added deliberately). refreshPickAsset prices it for the
+        // next unclaimed slot and removes it once every slot is claimed.
+        if (isForwardEra()) refreshPickAsset();
         loadCustomBoardOverrides();
         _posRankSig = '';
         // Live mode: re-apply picks now that values are available; else rebuild
@@ -1930,6 +2086,10 @@ if (typeof window !== 'undefined') {
         } else {
           drafted = {};
           Object.keys(state.picks).forEach(function(k){ var pp = state.picks[k]; if (pp) drafted[String(pp.id)] = true; });
+          // Restored board: re-derive pick-asset slots in draft order (an
+          // undo in a prior session may have left a gap in stored records).
+          renumberPickAssets();
+          if (isForwardEra()) refreshPickAsset();
         }
         applyKeepers();   // no-op unless league keepers are enabled
         // Keeper draft: spend each keeper's cost-round pick before play starts.
@@ -2797,6 +2957,17 @@ if (typeof window !== 'undefined') {
     cands.forEach(function(c){
       var p = c.p, w = c.w, a = c.a, pv = c.pv;
       var pos = (p.position||'').toUpperCase();
+      if (pos === 'PICK'){
+        // Forward pick asset: fills NO roster slot and is exempt from every
+        // cap / need / strategy rule below. Its decision score is market
+        // timing only -- strongest exactly at its value-implied ADP, fading
+        // a point per pick away -- so it enters the decision band when its
+        // slot arrives (and the slot it receives is simply the next one in
+        // order, assigned at commit). The Gaussian ADP weight stands.
+        c.ds = Math.max(5, 100 - Math.abs(pn - a));
+        c.w = w;
+        return;
+      }
       var t = targets[pos] || 0, have = counts[pos] || 0;
       var rosterLimit = window.DraftBoardCore && DraftBoardCore.positionRosterLimit
         ? DraftBoardCore.positionRosterLimit(pos, _rs, { draftType:state.type, tep:scoringCfg().tep })
@@ -4327,6 +4498,24 @@ if (typeof window !== 'undefined') {
   // omitted, pickScore scores for the viewer's own team exactly as before.
   function pickScore(p, maxVal, counts, opts){
     var pos = (p.position || '').toUpperCase();
+    // Forward pick asset: graded VALUE ONLY by the kernel's PICK branch.
+    // Inputs are exactly the asset's bundle value (its assigned slot's pick
+    // value table value) and its value-implied ADP -- no vor / tier / age /
+    // need / ppg terms exist for a future pick. Checked before the team
+    // test, since the asset legitimately has no team.
+    if (pos === 'PICK'){
+      var _pnA = (opts && opts.pickNo) || state.current;
+      var _scA = scoringCfg();
+      return BRPickScore.computePickScore({
+        pos: 'PICK', value: valOf(p), vor: null, tier: null, age: null,
+        rankChange7d: null, avgPick: adpOf(p), pickNo: _pnA, maxVal: maxVal,
+        draftType: state.type, isSf: state.sf, needRaw: 0, qbCount: 0,
+        totalPicks: (state.teams || 12) * (state.rounds || 16),
+        numTeams: state.teams || 12, ppgNorm: null,
+        ppr: _scA.ppr, tep: _scA.tep, passTd: _scA.passTd, isTierCliff: false,
+        starterSlots: null,
+      });
+    }
     // Free agents have no current team and no real draft value for any format.
     var teamVal = (p.team || '').trim().toUpperCase();
     if (!teamVal || teamVal === 'FA') return 2;
@@ -4689,6 +4878,26 @@ if (typeof window !== 'undefined') {
     }
     // Compare button state
     var onCmp = compareIds.indexOf(String(p.id)) >= 0;
+    if (isPickAssetPlayer(p)){
+      // Forward pick asset row: a pick glyph instead of a headshot, and the
+      // next slot in order (plus its implied later picks) as the meta line.
+      var _ns = p.nextSlot;
+      var _impTxt = _ns != null ? pickAssetImpliedText({ id: (forwardSeason() || '') + '_1_' + (_ns < 10 ? '0' + _ns : String(_ns)), pickSlot: _ns }) : '';
+      return '<div class="dr-ba-row dr-ba-row-pick" data-id="' + esc(String(p.id)) + '">'
+        + '<span class="dr-hs dr-hs-lg dr-hs-pick"><span class="dr-hs-pick-tx">1st</span></span>'
+        + '<div class="dr-ba-body"><div class="dr-ba-name">' + esc(p.name) + '</div>'
+        + '<div class="dr-ba-meta"><span class="dr-posbadge" style="background:' + posColor('PICK') + '">PICK</span>'
+        + (_ns != null ? 'Next slot: ' + (forwardSeason() || '') + ' 1.' + (_ns < 10 ? '0' + _ns : String(_ns)) : '')
+        + (_impTxt ? ' &middot; also ' + esc(_impTxt) : '') + '</div>'
+        + reasonLine + waitLine + availLine + '</div>'
+        + '<div class="dr-ba-right-col"><div class="dr-ba-metrics">'
+        + '<div class="dr-ba-right"><div class="dr-ba-val">' + Math.round(valOf(p)) + '</div><div class="dr-ba-sub">' + sub + '</div></div>'
+        + psChip + auctionGuide
+        + '</div><div class="dr-ba-actions">'
+        + '<button class="dr-star' + (isQueued(p.id) ? ' on' : '') + '" data-star="' + esc(String(p.id)) + '" title="Queue" aria-label="Queue">' + (isQueued(p.id) ? '★' : '☆') + '</button>'
+        + (state && state.mode !== 'live' && (isYourTurn() || !sim) && (!sim || simStarted) ? '<button class="dr-ba-draft" data-draft="' + esc(String(p.id)) + '" title="Draft now">Draft</button>' : '')
+        + '</div></div></div>';
+    }
     return '<div class="dr-ba-row' + availClass + (opts.top3 ? ' dr-top3' : '')
       + (opts.tierBand ? ' dr-tier-band' : '') + '" data-id="' + esc(String(p.id)) + '">'
       + drHsHtml(p, 'dr-hs-lg')
@@ -5379,9 +5588,24 @@ if (typeof window !== 'undefined') {
       var full = playersById[String(m.p.id)];
       var kept = isKeeperPick(m.p);
       var ps = null;
+      if (isPickAssetRec(m.p)){
+        // Forward pick asset: grade from the record (stored bundle val +
+        // value-implied adp) via the same synth the board chip path uses.
+        // Its ps + val feed the Value component only (BRTeamGrade's PICK
+        // branch); pos 'PICK' never touches countsSoFar/qualSoFar below
+        // (fixed QB/RB/WR/TE keys) or the lineup/construction math.
+        full = { id: m.p.id, name: m.p.name, position: 'PICK', team: '',
+          value: m.p.val, sf_value: m.p.val, avg_pick: m.p.adp,
+          sf_avg_pick: m.p.adp, pickAsset: true };
+        if (players.length > 0 && _gmaxVal > 0){
+          ps = pickScore(full, _gmaxVal, countsSoFar, {
+            grading: true, pickNo: m.pn, qualByPos: qualSoFar
+          });
+        }
+      }
       // Keepers still count for starter strength / construction, but their
       // pick-score is N/A -- a late cost-round keep must not inflate Value.
-      if (!kept && players.length > 0 && _gmaxVal > 0 && full){
+      if (!kept && ps == null && players.length > 0 && _gmaxVal > 0 && full && !isPickAssetRec(m.p)){
         ps = pickScore(full, _gmaxVal, countsSoFar, {
           grading: true, pickNo: m.pn, qualByPos: qualSoFar
         });
@@ -5789,11 +6013,28 @@ if (typeof window !== 'undefined') {
     // strongest scorer fills each slot - a high-proj QB takes SF over a weaker flex.
     var _olN = optimalLineup(mine, lineupSlots());
     _olN.starters.forEach(function(s){ html += slotRow(s.slot, s.p); });
-    var bench = _olN.bench;
+    // Pick assets fill no roster slot: they leave the bench list and get
+    // their own section below, with the implied later-round picks noted.
+    var bench = _olN.bench.filter(function(p){ return !isPickAssetRec(p); });
     html += '<div class="dr-roster-div">Bench</div>';
     if (bench.length){ bench.forEach(function(p){ html += slotRow('BN', p); }); }
     else { html += slotRow('BN', null); }
     html += '</div>';
+    var _myAssets = mine.filter(function(p){ return isPickAssetRec(p); })
+      .sort(function(a, b){ return (a.pickSlot || 0) - (b.pickSlot || 0); });
+    if (_myAssets.length){
+      html += '<div class="dr-roster-div">' + (forwardSeason() || '') + ' rookie picks</div>';
+      _myAssets.forEach(function(rec){
+        var _imp = pickAssetImpliedText(rec);
+        html += '<div class="dr-rslot dr-rslot-pick">'
+          + '<span class="dr-rslot-pos" style="background:' + posColor('PICK') + '">PICK</span>'
+          + '<span class="dr-hs dr-hs-sm dr-hs-pick"><span class="dr-hs-pick-tx">1st</span></span>'
+          + '<div class="dr-rslot-body"><div class="dr-rslot-name">' + esc(rec.name) + '</div>'
+          + '<div class="dr-rslot-meta">Rookie pick' + (_imp ? ' &middot; also ' + esc(_imp) : '') + '</div></div>'
+          + '<div class="dr-rslot-val">' + (rec.val != null ? Math.round(rec.val) : '') + '</div>'
+          + '</div>';
+      });
+    }
     // Needs strip: open starter slots by position, from the lineup above.
     var _needBits = [];
     ['QB','RB','WR','TE','FLEX','SF'].forEach(function(sl){
@@ -7536,6 +7777,21 @@ if (typeof window !== 'undefined') {
     // grade. The kernel carries no timing terms, so this equals the board's
     // Pick Score for the same inputs; memoized separately from the live pl.ps.
     if (pl.gps != null) return pl.gps;
+    if (isPickAssetRec(pl)){
+      // Forward pick asset: no pool record exists under its exact slot id,
+      // so replay the value-only grade from the record itself (its stored
+      // bundle val + value-implied adp) -- the same score commitPick stored,
+      // never null and never the no-team 2.
+      if (!players.length) return null;
+      var _amv = 0; players.forEach(function(q){ var v = valOf(q); if (v > _amv) _amv = v; });
+      if (_amv <= 0) return null;
+      var _synth = { id: pl.id, name: pl.name, position: 'PICK', team: '',
+        value: pl.val, sf_value: pl.val, avg_pick: pl.adp, sf_avg_pick: pl.adp,
+        pickAsset: true };
+      var _aps = pickScore(_synth, _amv, { QB:0, RB:0, WR:0, TE:0 }, { grading: true, pickNo: pn });
+      pl.gps = _aps;
+      return _aps;
+    }
     var full = playersById[String(pl.id)];
     if (!full || !players.length) return null;
     var maxVal = 0; players.forEach(function(q){ var v = valOf(q); if (v > maxVal) maxVal = v; });
@@ -7640,7 +7896,24 @@ if (typeof window !== 'undefined') {
       _strip = _pair;
       _stripPair = !!_pair;
     }
-    var h = '<div class="dr-cell-top">' + drBoardHsHtml(pl)
+    var h = '';
+    if (String(pl.position || '').toUpperCase() === 'PICK'){
+      // Forward pick asset in the hybrid grammar: no headshot rail and no
+      // initials -- the pick label IS the content. The label block takes
+      // the .dr-cell-top row without the .dr-ph rail, the pick-number band
+      // stays top-right, and the bottom strip keeps the usual priority
+      // (flags win the slot, else the labelled Pick score / Value pair).
+      var _imp = pickAssetImpliedText(pl);
+      h = '<div class="dr-cell-top"><div class="dr-cell-body dr-cell-pick">'
+        + '<div class="dr-cell-pick-name">' + esc(pl.name) + '</div>'
+        + '<div class="dr-cell-pick-sub">Rookie pick</div>'
+        + (_imp ? '<div class="dr-cell-pick-imp">also ' + esc(_imp) + '</div>' : '')
+        + '</div>'
+        + '<span class="dr-cell-num">' + roundPickStr(pn) + '</span></div>';
+      if (_strip) h += '<div class="dr-cell-strip' + (_stripPair ? ' dr-cell-strip-pair' : '') + '">' + _strip + '</div>';
+      return h;
+    }
+    h = '<div class="dr-cell-top">' + drBoardHsHtml(pl)
       + '<div class="dr-cell-body"><div class="dr-cell-name">' + esc(pl.name) + '</div>'
       + '<div class="dr-cell-meta"><span class="dr-cell-pos" style="color:' + posColor(pl.position) + '">' + esc(pl.position) + '</span> ' + esc(pl.team || '') + '</div></div>'
       + '<span class="dr-cell-num">' + roundPickStr(pn) + '</span></div>';
@@ -8078,6 +8351,19 @@ if (typeof window !== 'undefined') {
       var pickStr = _pn ? (function(){ var _rd = Math.ceil(_pn/state.teams); var _pp = _pn - (_rd-1)*state.teams; return 'Pick ' + _rd + '.' + (_pp < 10 ? '0'+_pp : String(_pp)); })() : '';
       var _rowps = relPS(p, _pn);
       var psStr = (_rowps != null) ? '<span class="dr-sum-ps" style="color:' + psColor(_rowps) + '">' + _rowps + '</span>' : '';
+      if (isPickAssetRec(p)){
+        // Forward pick asset in the report card: pick glyph, no headshot, and
+        // the implied later-round picks ride the meta line.
+        var _simp = pickAssetImpliedText(p);
+        return '<div class="dr-sum-row">'
+          + '<span class="dr-sum-slot-badge" style="background:' + posColor('PICK') + '">PICK</span>'
+          + '<span class="dr-hs dr-hs-pick"><span class="dr-hs-pick-tx">1st</span></span>'
+          + '<div class="dr-sum-body"><div class="dr-sum-name">' + esc(p.name) + '</div>'
+          + '<div class="dr-sum-meta">Rookie pick' + (pickStr ? ' &middot; ' + pickStr : '')
+          + (_simp ? ' &middot; also ' + esc(_simp) : '') + '</div>'
+          + (p.reason ? '<div class="dr-sum-reason">' + esc(p.reason) + '</div>' : '')
+          + '</div></div>';
+      }
       return '<div class="dr-sum-row">'
         + '<span class="dr-sum-slot-badge" style="background:' + slotColor(slot) + '">' + slot + '</span>'
         + playerImgTag(p, 'dr-sum-hs')
@@ -9466,8 +9752,23 @@ if (typeof window !== 'undefined') {
     try { psRel = psDisplay(ps); } catch (e){ psRel = null; }
     var reason = '';
     try { reason = pickReason(p, myPosCounts(), { rank: recRankOf(p) }); } catch (e){ reason = ''; }
+    var _isAsset = isPickAssetPlayer(p);
     state.picks[pn] = { id: p.id, name: p.name, position: p.position, team: p.team, val: Math.round(valOf(p)), ps: ps, psRel: psRel, reason: reason };
-    drafted[String(p.id)] = true;
+    if (_isAsset){
+      // Pick asset: the record takes the NEXT slot in order (renumbered from
+      // the board's draft order, so user and CPU picks follow the same rule).
+      // The generic asset itself is never marked drafted -- it stays in the
+      // pool until every slot is claimed (refreshPickAsset retires it then).
+      // The asset's value-implied ADP is stored on the record so the board
+      // chip / storedPickScore path replays the exact score committed here.
+      state.picks[pn].pickAsset = true;
+      state.picks[pn].adp = adpOf(p);
+      renumberPickAssets();
+      drafted[String(state.picks[pn].id)] = true;   // the exact slot id, e.g. 2027_1_01
+      refreshPickAsset();
+    } else {
+      drafted[String(p.id)] = true;
+    }
     invalidateKeeperAdpCache();
     // Drop the just-drafted player from the queue so it stays a live target list
     // (and auto-draft never re-considers a taken player).
@@ -9509,6 +9810,12 @@ if (typeof window !== 'undefined') {
     state.current--;
     var p = state.picks[state.current];
     if (p) { delete drafted[String(p.id)]; delete state.picks[state.current]; invalidateKeeperAdpCache(); }
+    if (p && isPickAssetRec(p)){
+      // The freed slot returns to the pool: later pick-asset records renumber
+      // up (no gaps) and the generic asset is re-priced / restored.
+      renumberPickAssets();
+      refreshPickAsset();
+    }
     paintCell(state.current);
     // The pick before the undone one is the last pick again: re-flag it
     // (its flag was repainted away when the undone pick was made).

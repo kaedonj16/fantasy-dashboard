@@ -63,7 +63,7 @@
          select's option values ── */
   var SEG_ORIG = {
     dtype: 'drType', qb: 'drSf', order: 'drOrder', ppr: 'drPpr',
-    tep: 'drTep', ptd: 'drPassTd', ksrc: 'drKeeperSource'
+    tep: 'drTep', ptd: 'drPassTd', ksrc: 'drKeeperSource', era: 'drEra'
   };
   function syncSeg(group){
     var seg = document.querySelector('[data-wz-seg="' + group + '"]');
@@ -79,6 +79,19 @@
     var box = $('wzKeeperBox');
     if (box) box.hidden = (($('drType') || {}).value !== 'keeper');
   }
+  // Era (current vs next season) only exists for Startup Dynasty; the field
+  // hides for every other draft type and draft_room.js forces 'current'
+  // there. Button labels carry the real season years from __draftCfg.
+  function updateEraBox(){
+    var box = $('wzEraBox');
+    if (box) box.hidden = (($('drType') || {}).value !== 'startup');
+    var cfg = window.__draftCfg || {};
+    Array.prototype.forEach.call(document.querySelectorAll('[data-era-label]'), function(el){
+      var kind = el.getAttribute('data-era-label');
+      if (kind === 'current' && cfg.currentSeason) el.textContent = cfg.currentSeason + ' season';
+      if (kind === 'forward' && cfg.forwardSeason) el.textContent = cfg.forwardSeason + ' season';
+    });
+  }
   Object.keys(SEG_ORIG).forEach(function(group){
     var seg = document.querySelector('[data-wz-seg="' + group + '"]');
     if (!seg) return;
@@ -87,7 +100,7 @@
       if (!b || b.classList.contains('on')) return;
       setOrig(SEG_ORIG[group], b.getAttribute('data-val'));
       syncSeg(group);
-      if (group === 'dtype') updateKeeperBox();
+      if (group === 'dtype'){ updateKeeperBox(); updateEraBox(); }
       if (group === 'order') buildSlots();   // pick-order changes the slot note
       if (group === 'qb') syncRoster();      // SF toggle reseeds the roster
       markCustom();
@@ -708,6 +721,7 @@
   function fullSync(){
     syncAllSegs();
     updateKeeperBox();
+    updateEraBox();
     syncAllSteppers();
     buildSlots();
     syncRoster();

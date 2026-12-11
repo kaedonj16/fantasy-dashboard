@@ -279,9 +279,17 @@ def dr_weighted_pick_score(
         if x.get("ps") is None or str(x.get("pos") or "").upper() in {"K", "DEF", "DST", "D/ST"}:
             continue
         rnd = max(1, math.ceil((x.get("pn") or 1) / max(int(num_teams or 1), 1)))
-        role = _role(x)
+        # Forward pick asset (pos PICK): counts toward the VALUE component
+        # ONLY, on its own explicit branch -- primary role weight with full
+        # utility, because a future 1st's whole market value is realizable
+        # (draft the rookie or trade the pick), unlike a bench body. It is
+        # never a starter (dr_optimal_lineup cannot select PICK), never
+        # enters bench_by_pos, and adds nothing to Construction's position
+        # counts. Keep identical to static/draft_grade_team.js.
+        is_asset = str(x.get("pos") or "").upper() == "PICK"
+        role = "primary" if is_asset else _role(x)
         role_w = 1.0 if role == "starter" else 0.55 if role == "primary" else 0.18
-        utility = 1.0 if role == "starter" else _bench_utility(x)
+        utility = 1.0 if (is_asset or role == "starter") else _bench_utility(x)
         wt = (1.0 / ((1 + (rnd - 1) / 5) ** 0.85)) * role_w * (0.55 + 0.45 * utility)
         w_sum += float(x["ps"]) * wt
         w_tot += wt
@@ -487,6 +495,10 @@ def dr_team_grade_score(
     starter_pts = math.floor(clamp01((strength_ratio - 0.80) / 0.40) * starter_weight + 0.5)
 
     # 3) Construction: coverage + functional cover + efficient bench use.
+    # Forward pick assets (pos PICK) are excluded here BY DESIGN, not by
+    # accident of the position keys: they hold no lineup slot, cover no
+    # position, and are not bench bodies -- their score and value already
+    # counted toward the Value component above via dr_weighted_pick_score.
     counts = {"QB": 0, "RB": 0, "WR": 0, "TE": 0}
     for p in picks:
         pos = str(p.get("pos") or "").upper()
@@ -836,9 +848,23 @@ def compute_pick_score(*, pos, value, vor, tier, age, rank_change_7d,
         w["adp"] *= adp_factor
         for key in ("vor", "value", "tier", "need", "ppg"):
             w[key] += freed * w[key] / base
-    s = (w["vor"] * vor_norm + w["value"] * value_norm + w["adp"] * adp_val
-         + w["tier"] * tier_score + w["need"] * need + w["youth"] * youth
-         + w["mom"] * mom + w.get("ppg", 0.0) * ppg_n)
+    if pos == "PICK":
+        # Forward pick asset (a future 1st-round rookie pick drafted in a
+        # startup): VALUE ONLY. The asset has no position, tier, age, need or
+        # production, so its score is the draft type's value + ADP weights
+        # renormalized over just those two terms -- the same value-vs-slot
+        # expectation logic players get (taking a valuable slot early reads
+        # as a reach via adp_val, letting it fall reads as a steal). The
+        # shared depth normalization and display relabel below still apply.
+        # The implied later-round picks at the same slot are NOT scored or
+        # valued separately: the slot's bundle value is already `value`.
+        # Keep identical to static/pick_score.js.
+        _pw = (w["value"] + w["adp"]) or 1
+        s = (w["value"] * value_norm + w["adp"] * adp_val) / _pw
+    else:
+        s = (w["vor"] * vor_norm + w["value"] * value_norm + w["adp"] * adp_val
+             + w["tier"] * tier_score + w["need"] * need + w["youth"] * youth
+             + w["mom"] * mom + w.get("ppg", 0.0) * ppg_n)
 
     # QB overfill (1QB only): a second QB only carries real opportunity cost in
     # the early rounds. By the late rounds a backup QB is a normal pick, so the

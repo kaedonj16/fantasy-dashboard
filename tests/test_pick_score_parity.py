@@ -76,6 +76,20 @@ def _build_cases():
             "starterSlots": rng.choice([None, 1, 2, 3]),
         }
         cases.append(c)
+    # Forward pick-asset cases: pos PICK is graded VALUE ONLY (value + ADP
+    # terms renormalized) in both mirrors. Value-appropriate vs reach slots
+    # and a missing-ADP case pin the branch, including that the no-team
+    # early return (score 2) never fires for an asset.
+    for val, adp, pn in [(9000, 3.0, 5), (9000, 3.0, 60), (4500, 40.0, 12),
+                         (1200, 150.0, 170), (9000, None, 30), (5308, 8.0, 97)]:
+        cases.append({
+            "pos": "PICK", "value": val, "vor": None, "tier": None,
+            "age": None, "rankChange7d": None, "avgPick": adp, "pickNo": pn,
+            "maxVal": 10000, "draftType": "startup", "isSf": True,
+            "needRaw": 0.0, "qbCount": 0, "totalPicks": 192, "numTeams": 12,
+            "ppgNorm": None, "ppr": 1.0, "tep": 0.0, "passTd": 4.0,
+            "isTierCliff": False, "starterSlots": None,
+        })
     return cases
 
 

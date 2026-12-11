@@ -32477,6 +32477,46 @@ _ADP_MODE_AXES = (
 )
 
 
+def _attach_forward_startup_adp(players, target_season, current_season):
+    """Overlay NEXT-season startup ADP onto player copies (forward Draft Room).
+
+    Prices both dynasty axes from adp_service.forward_startup_adp and replaces
+    adp_by_source with just the winning forward source (plus a 'consensus'
+    alias of the same map -- the draft room's universal fallback key), so no
+    current-season ADP column can leak into a forward board. Returns
+    (adp_sources, forward_meta); forward_meta names the ACTUAL source used.
+    """
+    from dashboard_services.adp_service import forward_startup_adp
+
+    maps = {}
+    label = ""
+    source_key = ""
+    for is_sf, field in ((False, "avg_pick"), (True, "sf_avg_pick")):
+        _m, _sk, _lb = forward_startup_adp(int(target_season), is_sf, int(current_season))
+        maps[field] = _m or {}
+        if _m:
+            source_key = _sk
+            label = _lb
+    used = bool(maps["avg_pick"] or maps["sf_avg_pick"])
+    for _p in players:
+        _pid = str(_p.get("id") or "")
+        _entry = {}
+        for _field, _m in maps.items():
+            _v = _m.get(_pid)
+            _p[_field] = _v if _v is not None else None
+            if _v is not None:
+                _entry[_field] = _v
+        _p["adp_by_source"] = (
+            {source_key: dict(_entry), "consensus": dict(_entry)}
+            if used and _entry else {}
+        )
+    adp_sources = {"startup": (label if used else "none"),
+                   "rookie": "none", "redraft": "none"}
+    meta = {"season": int(target_season), "source": source_key,
+            "label": label, "available": used}
+    return adp_sources, meta
+
+
 def _attach_adp_from_source(players, adp_season, source, league_id=None, token=None):
     """Overlay every ADP field from a single chosen source via the resolver.
 
@@ -34496,6 +34536,21 @@ def api_league_players():
 
     if _want_season != _cur_season:
         _players = [dict(_p) for _p in (payload.get("players") or [])]
+        if _want_season > _cur_season and (request.args.get("era") or "") == "forward":
+            # Forward-facing startup (Draft Room 2027 era): price the pool from
+            # the forward source chain, never the future season's (nonexistent)
+            # Sleeper projections feed the historical branch below would use.
+            _adp_sources, _fwd = _attach_forward_startup_adp(_players, _want_season, _cur_season)
+            payload = dict(payload)
+            payload["players"] = _players
+            payload["adp_sources"] = _adp_sources
+            payload["adp_season"] = _want_season
+            payload["forward_adp"] = _fwd
+            if _fwd.get("available"):
+                payload["adp_source_options"] = dict(payload.get("adp_source_options") or {})
+                payload["adp_source_options"]["startup"] = [
+                    {"value": _fwd["source"], "label": _fwd["label"]}]
+            return _finish(payload, board_cacheable=False)
         _adp_sources = _attach_adp_to_players(_players, _want_season, clear_first=True, sleeper_only=True)
         payload = dict(payload)
         payload["players"] = _players
@@ -34602,6 +34657,20 @@ def api_league_players():
 
     if _want_season != _cur_season:
         _players = [dict(_p) for _p in (payload.get("players") or [])]
+        if _want_season > _cur_season and (request.args.get("era") or "") == "forward":
+            # Forward-facing startup (Draft Room 2027 era): see the twin branch
+            # in the other league-players route.
+            _adp_sources, _fwd = _attach_forward_startup_adp(_players, _want_season, _cur_season)
+            payload = dict(payload)
+            payload["players"] = _players
+            payload["adp_sources"] = _adp_sources
+            payload["adp_season"] = _want_season
+            payload["forward_adp"] = _fwd
+            if _fwd.get("available"):
+                payload["adp_source_options"] = dict(payload.get("adp_source_options") or {})
+                payload["adp_source_options"]["startup"] = [
+                    {"value": _fwd["source"], "label": _fwd["label"]}]
+            return _league_players_response(payload)
         _adp_sources = _attach_adp_to_players(_players, _want_season, clear_first=True, sleeper_only=True)
         payload = dict(payload)
         payload["players"] = _players

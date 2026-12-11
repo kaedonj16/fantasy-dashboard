@@ -1267,6 +1267,70 @@ def _crawler_live_adp_source(season: int, is_sf: bool, scoring_type: str) -> Dic
     return fetch_crawler_adp_live(int(season), is_sf, scoring_type)
 
 
+# ── Forward (next-season) startup ADP ────────────────────────────────────────
+# A forward-facing startup draft (drafting in December for NEXT season) cannot
+# use the current season's ADP snapshot: those drafts already happened and
+# their market is stale. What actually prices a forward startup, in order:
+#   1. BR Fantasy Live: startup drafts observed in the last BRFANTASY_LIVE_DAYS
+#      for the target season, then for the current season (a December startup
+#      in a current-season league IS a forward startup in substance; the
+#      crawler tags it with the league's season, not the target's).
+#   2. Sleeper's dynasty ADP fields, which are a current market (they are not
+#      season-locked the way Sleeper's redraft projections ADP is), read via
+#      the CURRENT season's Sleeper feed -- the future season's feed does not
+#      exist yet.
+#   3. Season-long BR Fantasy crawl for the target season (which itself falls
+#      back to the latest season with data when the target has none).
+# A Live window only leads when it prices enough of the pool to run a board
+# (FORWARD_LIVE_MIN_PLAYERS); a thin window is kept as a last resort so the
+# caller can still label real data rather than nothing. The returned label is
+# the source that ACTUALLY produced the map -- callers must surface it, never
+# a generic "Live" claim. Empty map + empty label means no forward data at
+# all; callers fall back to value order and say so.
+FORWARD_LIVE_MIN_PLAYERS = 120
+
+
+def forward_startup_adp(season: int, is_sf: bool, current_season: int):
+    """(adp_map, source_key, label) pricing a NEXT-season dynasty startup.
+
+    ``season`` is the target (future) season, ``current_season`` the season
+    in progress. See the block comment above for the source order and why
+    each step is honest. Never raises; degrades to ({}, "", "").
+    """
+    try:
+        season_i = int(season)
+        current_i = int(current_season)
+    except (TypeError, ValueError):
+        return {}, "", ""
+    thin_live: Dict[str, float] = {}
+    for s in dict.fromkeys((season_i, current_i)):
+        try:
+            live = fetch_crawler_adp_live(s, bool(is_sf), "dynasty") or {}
+        except Exception:
+            live = {}
+        if len(live) >= FORWARD_LIVE_MIN_PLAYERS:
+            return live, "brfantasy_live", "BR Fantasy Live (14d)"
+        if len(live) > len(thin_live):
+            thin_live = live
+    try:
+        sleeper = _sleeper_adp_source(current_i, bool(is_sf), "dynasty") or {}
+    except Exception:
+        sleeper = {}
+    if len(sleeper) >= FORWARD_LIVE_MIN_PLAYERS:
+        return sleeper, "sleeper", "Sleeper dynasty ADP (current)"
+    try:
+        crawl = fetch_crawler_adp(season_i, bool(is_sf), "dynasty") or {}
+    except Exception:
+        crawl = {}
+    if crawl:
+        return crawl, "brfantasy", "BR Fantasy season ADP (latest crawled startups)"
+    if thin_live:
+        return thin_live, "brfantasy_live", "BR Fantasy Live (14d)"
+    if sleeper:
+        return sleeper, "sleeper", "Sleeper dynasty ADP (current)"
+    return {}, "", ""
+
+
 def fetch_yahoo_adp(league_id, token, season: int, is_sf: bool) -> Dict[str, float]:
     """canonical id -> Yahoo average draft pick for a league.
 
