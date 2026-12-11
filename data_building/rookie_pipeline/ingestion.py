@@ -2943,7 +2943,7 @@ def _attach_unknown_position_rows(
       2. the rows' CFBD team equals that prospect's school or a
          documented transfer school (transfer_history);
       3. the season year is inside the fetched college window
-         (draft_year-4 .. draft_year-1 - structural to this fetch,
+         (draft_year-5 .. draft_year-1 - structural to this fetch,
          re-checked here);
       4. the prospect's known position is a skill position
          (QB/RB/WR/TE).
@@ -2962,7 +2962,7 @@ def _attach_unknown_position_rows(
 
     attached = refused = 0
     for yr in years:
-        if yr < draft_year - 4 or yr > draft_year - 1:
+        if yr < draft_year - 5 or yr > draft_year - 1:
             continue
         for key, rows in (unknown_by_name.get(yr) or {}).items():
             # A player-year can carry rows from two teams (a mid-year
@@ -2988,6 +2988,83 @@ def _attach_unknown_position_rows(
     return attached, refused
 
 
+def _filter_rows_to_attended_schools(
+    by_name: Dict[int, Dict[str, List]],
+    prospects: List[Dict],
+    years: List[int],
+) -> Tuple[int, int]:
+    """
+    School-attendance guard on the name index (the Joseph Williams
+    rule, 2026-12-11). fetch_cfbd_college_stats keys every season by
+    canonical NAME only, so when two different players share a name,
+    _build_cfbd_season folds both men's rows into one season line:
+    the 2027 intake graded the Holy Cross RB Joseph Williams on a
+    file whose rushing was his and whose receiving belonged to the
+    Colorado WR of the same name (Tulsa / Colorado lines under an
+    RB profile, talent 90.06 for a player whose own lines price at
+    66.00). The unknown-position attach above has always gated on
+    school; the main index never did.
+
+    For every name key that matches a prospect in this run, rows
+    whose CFBD team is not one of that prospect's documented schools
+    (his listed school plus his full transfer_history, via
+    _prospect_school_keys - the pipeline's own school normalization)
+    are removed from the index BEFORE depth ranks, team-game counts
+    and season building consume it, and each rejection is logged by
+    name. Transfers keep every attended school eligible; the
+    CFBD_NAME_MAPPINGS alias pairs are unaffected (they resolve in
+    the canonical key space, and attendance is judged on the
+    prospect's own school record - the Southern Miss Michael Thomas
+    keeps his Southern Miss rows and loses the Ohio State ones).
+
+    Names with no prospect in the run are untouched (the index also
+    serves players nobody is grading), and a matched prospect with
+    no documented school at all keeps his rows - there is nothing to
+    verify against, and an unverifiable file beats a deleted one.
+    Returns (rows_kept, rows_rejected).
+    """
+    by_key: Dict[str, List[Dict]] = {}
+    for p in prospects or []:
+        name = p.get("name")
+        if name:
+            by_key.setdefault(canonical_prospect_key(name), []).append(p)
+
+    kept = rejected = 0
+    for yr in years:
+        index = by_name.get(yr) or {}
+        for key, rows in list(index.items()):
+            matches = by_key.get(key)
+            if not matches:
+                continue
+            attended: Set[str] = set()
+            for p in matches:
+                attended |= _prospect_school_keys(p)
+            if not attended:
+                continue
+            surviving = []
+            rejected_teams: Dict[str, int] = {}
+            for r in rows:
+                tk = _team_key(r.get("team"))
+                if tk and tk in attended:
+                    surviving.append(r)
+                else:
+                    rejected += 1
+                    rejected_teams[r.get("team") or "?"] = (
+                        rejected_teams.get(r.get("team") or "?", 0) + 1)
+            kept += len(surviving)
+            if rejected_teams:
+                display = matches[0].get("name") or key
+                for team, n in sorted(rejected_teams.items()):
+                    print(f"[cfbd] identity guard: rejected {n} row(s) "
+                          f"for '{display}' {yr} at '{team}' (not an "
+                          f"attended school)")
+            if surviving:
+                index[key] = surviving
+            else:
+                del index[key]
+    return kept, rejected
+
+
 def fetch_cfbd_college_stats(
     draft_year: int,
     fetch_games_played: bool = False,
@@ -2998,7 +3075,7 @@ def fetch_cfbd_college_stats(
     prospects: Optional[List[Dict]] = None,
 ) -> Dict[str, List[Dict]]:
     """
-    Fetch college stats from CFBD for the 3 seasons before `draft_year`.
+    Fetch college stats from CFBD for the 5 seasons before `draft_year`.
     Returns {canonical_prospect_key: [season_dict, ...]} sorted
     oldest→newest; look seasons up with canonical_prospect_key(name).
     Requires CFBD_API_KEY env var; returns {} silently if not set.
@@ -3019,11 +3096,14 @@ def fetch_cfbd_college_stats(
             play-by-play targets sweep at the end of this fetch.
             Default None = unbounded (historical behavior).
         prospects: The run's prospect dicts (name / school / position,
-            transfer_history when known). Used ONLY to gate the attach
+            transfer_history when known). Used to gate the attach
             of unknown-position ("?") CFBD rows under the identity
-            standard in _attach_unknown_position_rows. Default None:
-            unknown-position rows are counted and left unattached -
-            without prospect context there is nothing to verify them
+            standard in _attach_unknown_position_rows, and to run the
+            school-attendance guard (_filter_rows_to_attended_schools)
+            that keeps a same-name namesake's rows out of a prospect's
+            seasons. Default None: unknown-position rows are counted
+            and left unattached, and the attendance guard does not
+            run - without prospect context there is nothing to verify
             against, and an empty file beats a wrong-player attach.
     """
 
@@ -3031,7 +3111,17 @@ def fetch_cfbd_college_stats(
         print("[cfbd] No CFBD_API_KEY set - skipping college stats")
         return {}
 
-    all_years = [draft_year - 1, draft_year - 2, draft_year - 3, draft_year - 4]
+    # Lookback window: the five seasons before the draft year. It was
+    # four through the 2026-12-11 intake; the provenance audit that
+    # day found eight of the 43 discovery additions missing their
+    # earliest stored season because it sat at draft_year-5 (the
+    # 2022 seasons of Chalk / Bowick / Freeman / Gant / Warren /
+    # Messer / Singleton-era lines), so the window widened by the
+    # one year. Careers longer than five seasons (Cornelious Brown,
+    # 2019-2026) still start mid-career - no fixed window covers an
+    # eight-year career, and each added year costs a full payload
+    # fetch per class until coverage completes.
+    all_years = [draft_year - i for i in range(1, 6)]
     # Incremental fetch: past seasons are fetched until EVERY player in
     # the run has them stored (per-player gate), then skipped.  Old data
     # doesn't change, so don't waste API calls re-fetching covered years.
@@ -3140,6 +3230,18 @@ def fetch_cfbd_college_stats(
             else:
                 print(f"[cfbd] {unknown_rows} unknown-position rows left "
                       f"unattached (no prospect context to verify against)")
+
+        # School-attendance guard (2026-12-11): with the run's
+        # prospects in hand, a name-shared namesake's rows are removed
+        # from the index before anything downstream (depth ranks,
+        # team-game counts, season building) can fold them into the
+        # wrong player's seasons. See _filter_rows_to_attended_schools.
+        if prospects:
+            n_kept, n_rejected = _filter_rows_to_attended_schools(
+                by_name, prospects, years)
+            if n_rejected:
+                print(f"[cfbd] Identity guard: kept {n_kept} row(s), "
+                      f"rejected {n_rejected} namesake row(s)")
 
         # Compute depth chart ranks before building season summaries
         print("[cfbd] Computing depth chart ranks")
