@@ -10,6 +10,12 @@ leave it out.
 CHANGELOG = [
     {
         "date": "2026-12-10",
+        "tag": "feature",
+        "text": "Next Steps now runs a playoff checklist in the run-up to the playoffs: it names the available defense that pairs with yours when yours has a weak playoff matchup, and calls out decoration to cut (a second kicker, a backup QB in 1QB, a second TE behind an elite TE) with the add the freed spot is for. On Waivers, kickers settle on one pick ranked by total Weeks 15-17 projection.",
+        "link": "/waivers"
+    },
+    {
+        "date": "2026-12-10",
         "tag": "update",
         "text": "Every BR Fantasy email got a redesign: a cleaner layout that matches the site, a working button in Autopilot emails that takes you straight to your Autopilot page, and billing emails that show the amount and retry date when a payment fails.",
         "link": "/pricing"

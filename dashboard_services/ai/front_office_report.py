@@ -1145,7 +1145,8 @@ def _build_top_moves(*, trade_targets: list[dict], drop_add_pairs: list[dict],
                      ctx: dict, grades: list[dict], holes: list[str],
                      qb_needy_count: int,
                      direction: str | None = None,
-                     potential_targets: list[dict] | None = None) -> list[dict]:
+                     potential_targets: list[dict] | None = None,
+                     extra_moves: list[dict] | None = None) -> list[dict]:
     """The report's Top Moves, computed and ranked in code. The model
     never chooses these; it only narrates around them. Every candidate
     has already passed the hard gates (QB coverage, injury, drop pairing)
@@ -1312,6 +1313,17 @@ def _build_top_moves(*, trade_targets: list[dict], drop_add_pairs: list[dict],
             "why": " ".join(why_bits),
             "_score": 70.0,
         })
+    # Pre-scored moves computed elsewhere (the playoff-window checklist
+    # in _playoff_checklist_items) join the same ranking and the same
+    # top-3 cut as every other candidate; they get no special placement.
+    for _em in extra_moves or []:
+        if isinstance(_em, dict) and _em.get("line"):
+            moves.append({
+                "type": _em.get("type") or "Roster",
+                "line": _em["line"],
+                "why": _em.get("why") or "",
+                "_score": safe_float(_em.get("_score")) or 50.0,
+            })
     rp = [str(p or "").upper() for p in (ctx.get("roster_positions") or [])]
     if "IR" in rp:
         reserve_ids = {str(pid) for pid in (roster or {}).get("reserve") or []}
@@ -2516,6 +2528,239 @@ def _build_playoff_path(ctx: dict, viewer_roster_id: str) -> dict | None:
         return None
 
 
+def _playoff_checklist_items(ctx: dict, roster: dict,
+                             roster_rows: list[dict],
+                             model_value_lookup: dict | None = None,
+                             *, current_week=None, season=None) -> dict:
+    """Playoff-window checklist for the report (Kaedon's 2026-12-09 thread).
+
+    The report cannot call app.py's _next_steps_playoff_checklist_actions
+    (app.py imports this package, so that import would be circular), so
+    this runs the same shared logic in utils/playoff_checklist directly,
+    over the report's own roster rows, exactly as the app.py helper does.
+    Gating is identical: utils.playoff_checklist.playoff_window decides,
+    active only from playoff_week_start - 2 through the last playoff
+    week and only for weeks still left. Outside the window this returns
+    empty and the report's data is unchanged.
+
+    Returns {"items", "moves", "cut_rows"}: items are the citable
+    findings ({kind, line, why, drop_name, add_name}), moves are the
+    same findings pre-scored for _build_top_moves, and cut_rows are the
+    roster rows of the decoration drops, for cut_candidates.
+    """
+    empty = {"items": [], "moves": [], "cut_rows": []}
+    try:
+        from utils.playoff_checklist import (
+            decoration_cuts, def_pair_check, playoff_window,
+            summed_window_points)
+
+        league = ctx.get("league") or {}
+        settings = league.get("settings") or {}
+        league_settings = ctx.get("league_settings") or {}
+        pws = (league_settings.get("playoff_week_start")
+               or settings.get("playoff_week_start"))
+        try:
+            cw = int(current_week or ctx.get("current_week") or 0)
+        except (TypeError, ValueError):
+            cw = 0
+        win = playoff_window(cw, pws)
+        if not win["active"] or not win["weeks_left"]:
+            return empty
+        weeks = win["weeks_left"]
+        try:
+            season_i = int(season or ctx.get("current_season")
+                           or ctx.get("season") or 0)
+        except (TypeError, ValueError):
+            season_i = 0
+        if not season_i:
+            return empty
+
+        rows_by_id = {str(r.get("id")): r for r in roster_rows or []
+                      if isinstance(r, dict) and r.get("id") is not None}
+        players_index = ctx.get("players_index") or {}
+        players_map = ctx.get("players_map") or {}
+        try:
+            from utils.utils import NFL_TEAMS as _NFL_TEAMS
+        except Exception:
+            _NFL_TEAMS = []
+
+        def _meta(pid):
+            return players_index.get(pid) or players_map.get(pid) or {}
+
+        def _pos(pid):
+            row = rows_by_id.get(str(pid)) or {}
+            pos = str(row.get("position") or _meta(pid).get("pos")
+                      or _meta(pid).get("position") or "").upper()
+            if pos in ("K", "DEF", "QB", "TE"):
+                return pos
+            if str(pid).upper() in set(_NFL_TEAMS):
+                return "DEF"
+            return pos
+
+        def _name(pid):
+            if _pos(pid) == "DEF":
+                return f"{str(pid).upper()} D/ST"
+            row = rows_by_id.get(str(pid)) or {}
+            return (str(row.get("name") or _meta(pid).get("name")
+                        or _meta(pid).get("full_name") or pid).strip()
+                    or str(pid))
+
+        _res = {str(p) for p in (roster.get("reserve") or [])}
+        _tax = {str(p) for p in (roster.get("taxi") or [])}
+        active = [str(p) for p in (roster.get("players") or [])
+                  if str(p) not in _res and str(p) not in _tax]
+        if not active:
+            return empty
+        positions = {pid: _pos(pid) for pid in active}
+
+        from utils.data_cache import load_week_projection
+        from utils.projections import weekly_projection_points
+        raw_scoring = ctx.get("raw_scoring_settings") or {}
+        weekly_def_pts: dict = {}
+        weekly_k_pts: dict = {}
+        k_pids = [p for p in active if positions.get(p) == "K"]
+        for w in weeks:
+            wm = load_week_projection(season_i, w) or {}
+            weekly_def_pts[w] = {
+                t: weekly_projection_points(wm, t, raw_scoring, "DEF")
+                for t in _NFL_TEAMS}
+            weekly_k_pts[w] = {
+                p: weekly_projection_points(wm, p, raw_scoring, "K")
+                for p in k_pids}
+
+        rosters = ctx.get("rosters") or []
+        rostered_all = {str(p) for r in rosters
+                        for p in (r.get("players") or [])}
+        avail_defs = [t for t in _NFL_TEAMS if t not in rostered_all]
+        roster_defs = [p for p in active if positions.get(p) == "DEF"]
+        pair = (def_pair_check(roster_defs, avail_defs, weekly_def_pts,
+                               weeks)
+                if roster_defs else None)
+
+        values: dict = {}
+        for pid, row in rows_by_id.items():
+            try:
+                v = float(row.get("value"))
+            except (TypeError, ValueError):
+                continue
+            if v:
+                values[pid] = v
+        for pid, mv in (model_value_lookup or {}).items():
+            if not isinstance(mv, dict):
+                continue
+            for _k in ("value", "model_value", "trade_value"):
+                try:
+                    v = float(mv.get(_k))
+                except (TypeError, ValueError):
+                    continue
+                if v:
+                    values[str(pid)] = v
+                    break
+        te_values = []
+        for row in ctx.get("model_value_table") or []:
+            if not isinstance(row, dict) or row.get("id") is None:
+                continue
+            try:
+                v = float(row.get("value"))
+            except (TypeError, ValueError):
+                continue
+            if str(row.get("position") or row.get("pos")
+                   or "").upper() == "TE":
+                te_values.append((v, str(row["id"])))
+        elite_te = {pid for _v, pid in sorted(te_values, reverse=True)[:3]}
+
+        k_totals = summed_window_points(weekly_k_pts, k_pids, weeks)
+        forward = {p: t for p, t in k_totals.items() if t is not None}
+
+        wk_span = (f"Weeks {weeks[0]}-{weeks[-1]}" if len(weeks) > 1
+                   else f"Week {weeks[0]}")
+        if pair:
+            purpose = (f"the freed spot is for {_name(pair['add_pid'])}, "
+                       f"the D/ST pair add covering Week {pair['weak_week']}")
+        else:
+            purpose = ("the freed spot is for a playoff D/ST pair add "
+                       "or a handcuff stash")
+        cuts = decoration_cuts(
+            roster_pids=active, positions=positions,
+            roster_positions=ctx.get("roster_positions"),
+            values=values, forward_pts=forward,
+            injury_status={p: str((rows_by_id.get(p) or {}).get("injury")
+                                   or _meta(p).get("injury_status") or "")
+                           for p in active},
+            elite_te_pids=elite_te, purpose=purpose)
+
+        def _pts_txt(v):
+            return f"{v:.1f}" if v is not None else "no"
+
+        items: list[dict] = []
+        moves: list[dict] = []
+        cut_rows: list[dict] = []
+        if pair:
+            add_name = _name(pair["add_pid"])
+            weak = pair["weak_week"]
+            roster_names = " and ".join(_name(p)
+                                        for p in pair["roster_pids"])
+            if pair["kind"] == "def_pair_redundant":
+                _line = f"Add {add_name} for Week {weak}"
+                _why = (f"Both of your defenses ({roster_names}) have a "
+                        f"weak Week {weak} projection "
+                        f"({_pts_txt(pair['roster_week_pts'])} pts at "
+                        f"best). {add_name} projects "
+                        f"{_pts_txt(pair['add_week_pts'])} that week; "
+                        f"{_name(pair['drop_pid'])} is the redundant body "
+                        f"it replaces.")
+            else:
+                _line = f"Add {add_name} to pair with {roster_names}"
+                _why = (f"{roster_names} projects "
+                        f"{_pts_txt(pair['roster_week_pts'])} pts in "
+                        f"Week {weak}, a bottom-third playoff matchup. "
+                        f"{add_name} projects "
+                        f"{_pts_txt(pair['add_week_pts'])} that week, and "
+                        f"the pair covers {wk_span}.")
+            items.append({
+                "kind": pair["kind"], "line": _line, "why": _why,
+                "drop_name": (_name(pair["drop_pid"])
+                              if pair.get("drop_pid") else None),
+                "add_name": add_name,
+            })
+            moves.append({"type": "Waiver", "line": _line, "why": _why,
+                          "_score": 88.0})
+            if pair.get("drop_pid") and pair["drop_pid"] in rows_by_id:
+                cut_rows.append(rows_by_id[pair["drop_pid"]])
+
+        _cut_reason = {
+            "cut_second_kicker": (
+                "Second kicker on the roster: settle on one kicker "
+                f"for {wk_span} and stop streaming the spot"),
+            "cut_backup_qb": (
+                "Backup QB in a 1QB league: no byes remain in the "
+                f"playoff weeks, so your starter covers {wk_span}"),
+            "cut_second_te": (
+                "Second TE behind an elite TE who starts every "
+                "playoff week"),
+        }
+        for cut in cuts[:2]:
+            drop_pid = cut["drop_pid"]
+            reason = _cut_reason.get(cut["kind"], "Playoff decoration")
+            if cut["kind"] == "cut_second_te" and cut.get("keep_pids"):
+                reason = (f"Second TE behind {_name(cut['keep_pids'][0])}, "
+                          f"an elite TE who starts every playoff week")
+            _line = f"Cut {_name(drop_pid)} ({positions.get(drop_pid) or ''})"
+            _why = f"{reason}; {cut['purpose']}."
+            items.append({
+                "kind": cut["kind"], "line": _line, "why": _why,
+                "drop_name": _name(drop_pid), "add_name": None,
+            })
+            moves.append({"type": "Roster", "line": _line, "why": _why,
+                          "_score": 72.0})
+            if drop_pid in rows_by_id:
+                cut_rows.append(rows_by_id[drop_pid])
+        return {"items": items, "moves": moves, "cut_rows": cut_rows}
+    except Exception:
+        logger.debug("front office playoff checklist failed", exc_info=True)
+        return empty
+
+
 def build_front_office_data(ctx: dict, viewer_roster_id: str, *,
                             model_value_lookup: dict | None = None,
                             roster_rows: list | None = None,
@@ -2565,6 +2810,20 @@ def build_front_office_data(ctx: dict, viewer_roster_id: str, *,
                                      direction=team_ctx.get("direction"),
                                      playoff_pct=team_ctx.get("playoff_pct"))
     cut_candidates = _cut_candidates(roster_rows)
+    # Playoff-window checklist (PR #3554): the D/ST pair add and the
+    # decoration cuts, from the same utils.playoff_checklist logic the
+    # Next Steps queue reads. Empty outside the playoff window, so the
+    # report is unchanged the rest of the season. The decoration drops
+    # join cut_candidates (so drop/add pairing can use the freed spot)
+    # and the findings join Top Moves via extra_moves below.
+    _checklist = _playoff_checklist_items(
+        ctx, roster, roster_rows, model_value_lookup,
+        current_week=week, season=team_ctx.get("season"))
+    _cut_ids = {str(c.get("id")) for c in cut_candidates}
+    for _row in _checklist["cut_rows"]:
+        if str(_row.get("id")) not in _cut_ids:
+            cut_candidates.append(_row)
+            _cut_ids.add(str(_row.get("id")))
     urgent_needs = _urgent_needs(ctx, roster, roster_rows, week)
     _apply_urgency(trade_targets, waiver_targets, urgent_needs)
     # Potential targets backstop: when no fair package exists, still name
@@ -2647,6 +2906,7 @@ def build_front_office_data(ctx: dict, viewer_roster_id: str, *,
         qb_needy_count=_qb_needy_team_count(ctx, viewer_roster_id, model_value_lookup),
         direction=team_ctx.get("direction"),
         potential_targets=potential_targets,
+        extra_moves=_checklist["moves"],
     )
     decision_moves = _build_decision_moves(
         trade_targets=trade_targets,
@@ -2700,6 +2960,7 @@ def build_front_office_data(ctx: dict, viewer_roster_id: str, *,
         "potential_trade_targets": potential_targets,
         "waiver_targets": waiver_targets,
         "cut_candidates": cut_candidates,
+        "playoff_checklist": _checklist["items"],
         "drop_add_pairs": drop_add_pairs,
         "top_moves": top_moves,
         "decision_moves": decision_moves,

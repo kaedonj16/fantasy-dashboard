@@ -4412,5 +4412,47 @@ def _streaming_targets(ctx, season, current_week, players_index, limit):
             if len(kicker) >= limit:
                 break
 
+    # Playoff-window kicker settle-it (Kaedon, 2026-12-09): inside the
+    # playoff window, rank free-agent kickers by their SUMMED remaining
+    # playoff-week projection (weeks >= current week) instead of this
+    # week's implied total alone — pick one kicker for the run and stop
+    # streaming. Totals are stamped on the rows so surfaces can label
+    # the pick. Degrades to the implied-total order when the projection
+    # feed carries nothing for any candidate (no invented numbers).
+    if kicker:
+        try:
+            from utils.playoff_checklist import (
+                playoff_window, summed_window_points)
+            _settings = ctx.get("league_settings") or (
+                (ctx.get("league") or {}).get("settings") or {})
+            _win = playoff_window(current_week,
+                                  _settings.get("playoff_week_start"))
+            if _win["active"] and _win["weeks_left"]:
+                from utils.data_cache import load_week_projection
+                from utils.projections import weekly_projection_points
+                _raw = ctx.get("raw_scoring_settings") or {}
+                _wk_pts = {}
+                for _w in _win["weeks_left"]:
+                    _wm = load_week_projection(season, _w) or {}
+                    _wk_pts[_w] = {
+                        r["player_id"]: weekly_projection_points(
+                            _wm, r["player_id"], _raw, "K")
+                        for r in kicker}
+                _totals = summed_window_points(
+                    _wk_pts, [r["player_id"] for r in kicker],
+                    _win["weeks_left"])
+                if any(v is not None for v in _totals.values()):
+                    for r in kicker:
+                        r["playoff_proj_total"] = _totals.get(r["player_id"])
+                        r["playoff_weeks"] = list(_win["weeks_left"])
+                    kicker.sort(key=lambda r: (
+                        r["playoff_proj_total"] is None,
+                        -(r["playoff_proj_total"] or 0.0)))
+                    if kicker[0]["playoff_proj_total"] is not None:
+                        kicker[0]["settle_pick"] = True
+        except Exception:
+            logger.debug("playoff kicker settle ranking failed",
+                         exc_info=True)
+
     return {"defense": defense, "kicker": kicker, "in_season": True,
             "uses_def": uses_def, "uses_k": uses_k}

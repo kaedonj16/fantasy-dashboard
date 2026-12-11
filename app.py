@@ -15298,6 +15298,220 @@ def _next_steps_roster_actions(ctx: dict, viewer_roster_id) -> list:
     return actions
 
 
+def _next_steps_playoff_checklist_actions(ctx, viewer_roster_id,
+                                          model_value_table=None) -> list:
+    """Playoff-window checklist actions (Kaedon's 2026-12-09 thread).
+
+    Inside the playoff window (the league's playoff_week_start plus the
+    site's two-week run-up), two roster checks ride the Next steps queue
+    via the shared utils.playoff_checklist logic: D/ST pair coverage
+    across the playoff weeks from the real per-week Sleeper projections,
+    and decoration cuts (second kicker, backup QB in 1QB, second TE
+    behind an elite TE) that always name what the freed spot is for.
+    Outside the window this returns nothing and the queue is unchanged.
+    """
+    actions = []
+    if not viewer_roster_id:
+        return actions
+    try:
+        from utils.playoff_checklist import (
+            decoration_cuts, def_pair_check, playoff_window,
+            summed_window_points)
+
+        league = ctx.get("league") or {}
+        settings = league.get("settings") or {}
+        league_settings = ctx.get("league_settings") or {}
+        pws = (league_settings.get("playoff_week_start")
+               or settings.get("playoff_week_start"))
+        current_week = int(ctx.get("current_week") or 0)
+        win = playoff_window(current_week, pws)
+        if not win["active"] or not win["weeks_left"]:
+            return actions
+        weeks = win["weeks_left"]
+
+        rosters = ctx.get("rosters") or []
+        roster = next(
+            (r for r in rosters
+             if str(r.get("roster_id")) == str(viewer_roster_id)), None)
+        if not roster:
+            return actions
+        season = int(ctx.get("current_season") or ctx.get("season") or 0)
+        if not season:
+            return actions
+
+        players_index = ctx.get("players_index") or {}
+        players_map = ctx.get("players_map") or {}
+        try:
+            full_players = get_players_global() or {}
+        except Exception:
+            full_players = {}
+        try:
+            from utils.utils import NFL_TEAMS as _NFL_TEAMS
+        except Exception:
+            _NFL_TEAMS = []
+
+        def _meta(pid):
+            return (players_index.get(pid) or players_map.get(pid)
+                    or full_players.get(pid) or {})
+
+        def _pos(pid):
+            pos = str(_meta(pid).get("pos") or _meta(pid).get("position")
+                      or "").upper()
+            if pos in ("K", "DEF", "QB", "TE"):
+                return pos
+            if str(pid).upper() in set(_NFL_TEAMS):
+                return "DEF"
+            return pos
+
+        def _name(pid):
+            if _pos(pid) == "DEF":
+                return f"{str(pid).upper()} D/ST"
+            return (str(_meta(pid).get("name")
+                        or _meta(pid).get("full_name") or pid).strip()
+                    or str(pid))
+
+        _res = {str(p) for p in (roster.get("reserve") or [])}
+        _tax = {str(p) for p in (roster.get("taxi") or [])}
+        active = [str(p) for p in (roster.get("players") or [])
+                  if str(p) not in _res and str(p) not in _tax]
+        if not active:
+            return actions
+        positions = {pid: _pos(pid) for pid in active}
+
+        # Per-week D/ST + K projections for the playoff weeks that are
+        # still ahead, scored under this league's settings. This is the
+        # same Sleeper weekly-projection feed the ROS boards use.
+        from utils.data_cache import load_week_projection
+        from utils.projections import weekly_projection_points
+        raw_scoring = ctx.get("raw_scoring_settings") or {}
+        weekly_def_pts: dict = {}
+        weekly_k_pts: dict = {}
+        k_pids = [p for p in active if positions.get(p) == "K"]
+        for w in weeks:
+            wm = load_week_projection(season, w) or {}
+            weekly_def_pts[w] = {
+                t: weekly_projection_points(wm, t, raw_scoring, "DEF")
+                for t in _NFL_TEAMS}
+            weekly_k_pts[w] = {
+                p: weekly_projection_points(wm, p, raw_scoring, "K")
+                for p in k_pids}
+
+        rostered_all = {str(p) for r in rosters
+                        for p in (r.get("players") or [])}
+        avail_defs = [t for t in _NFL_TEAMS if t not in rostered_all]
+        roster_defs = [p for p in active if positions.get(p) == "DEF"]
+        pair = (def_pair_check(roster_defs, avail_defs, weekly_def_pts,
+                               weeks)
+                if roster_defs else None)
+
+        # Model values (the site's own table) order the cuts and define
+        # an elite TE: top 3 of the TE value table, never a name list.
+        values: dict = {}
+        te_values = []
+        for row in model_value_table or []:
+            if not isinstance(row, dict) or row.get("id") is None:
+                continue
+            try:
+                v = float(row.get("value"))
+            except (TypeError, ValueError):
+                continue
+            pid = str(row["id"])
+            values[pid] = v
+            if str(row.get("position") or row.get("pos")
+                   or "").upper() == "TE":
+                te_values.append((v, pid))
+        elite_te = {pid for _v, pid in
+                    sorted(te_values, reverse=True)[:3]}
+
+        k_totals = summed_window_points(weekly_k_pts, k_pids, weeks)
+        forward = {p: t for p, t in k_totals.items() if t is not None}
+
+        wk_span = (f"Weeks {weeks[0]}-{weeks[-1]}" if len(weeks) > 1
+                   else f"Week {weeks[0]}")
+        if pair:
+            purpose = (f"the freed spot is for {_name(pair['add_pid'])}, "
+                       f"the D/ST pair add covering Week {pair['weak_week']}")
+        else:
+            purpose = ("the freed spot is for a playoff D/ST pair add "
+                       "or a handcuff stash")
+        cuts = decoration_cuts(
+            roster_pids=active, positions=positions,
+            roster_positions=ctx.get("roster_positions"),
+            values=values, forward_pts=forward,
+            injury_status={p: str((_meta(p).get("injury_status") or ""))
+                           for p in active},
+            elite_te_pids=elite_te, purpose=purpose)
+
+        platform = ctx.get("platform", "sleeper")
+        league_id = ctx.get("league_id", "")
+        _wv_url = f"/{platform}/{season}/{league_id}/waivers"
+
+        def _pts_txt(v):
+            return f"{v:.1f}" if v is not None else "no"
+
+        if pair:
+            add_name = _name(pair["add_pid"])
+            weak = pair["weak_week"]
+            roster_names = " and ".join(_name(p)
+                                        for p in pair["roster_pids"])
+            if pair["kind"] == "def_pair_redundant":
+                _action = f"Add {add_name} for Week {weak}"
+                _why = (f"Both of your defenses ({roster_names}) have a "
+                        f"weak Week {weak} projection "
+                        f"({_pts_txt(pair['roster_week_pts'])} pts at best). "
+                        f"{add_name} projects "
+                        f"{_pts_txt(pair['add_week_pts'])} that week; "
+                        f"{_name(pair['drop_pid'])} is the redundant body "
+                        f"it replaces.")
+            else:
+                _action = f"Add {add_name} to pair with {roster_names}"
+                _why = (f"{roster_names} projects "
+                        f"{_pts_txt(pair['roster_week_pts'])} pts in "
+                        f"Week {weak}, a bottom-third playoff matchup. "
+                        f"{add_name} projects "
+                        f"{_pts_txt(pair['add_week_pts'])} that week, and "
+                        f"the pair covers {wk_span}.")
+            actions.append({
+                "priority": "high", "tag": "Playoffs | D/ST",
+                "kind": "roster", "action": _action, "why": _why,
+                "impact": None, "cta_label": "See waivers",
+                "cta_url": _wv_url, "score": 68,
+                "player_ids": [pair["add_pid"]],
+                "player_id": pair["add_pid"],
+            })
+
+        _cut_reason = {
+            "cut_second_kicker": (
+                "Second kicker on the roster: settle on one kicker "
+                f"for {wk_span} and stop streaming the spot"),
+            "cut_backup_qb": (
+                "Backup QB in a 1QB league: no byes remain in the "
+                f"playoff weeks, so your starter covers {wk_span}"),
+            "cut_second_te": (
+                "Second TE behind an elite TE who starts every "
+                "playoff week"),
+        }
+        for cut in cuts[:2]:
+            drop_pid = cut["drop_pid"]
+            reason = _cut_reason.get(cut["kind"], "Playoff decoration")
+            if cut["kind"] == "cut_second_te" and cut.get("keep_pids"):
+                reason = (f"Second TE behind {_name(cut['keep_pids'][0])}, "
+                          f"an elite TE who starts every playoff week")
+            actions.append({
+                "priority": "med", "tag": "Playoffs | Roster",
+                "kind": "roster",
+                "action": (f"Cut {_name(drop_pid)} "
+                           f"({positions.get(drop_pid) or ''})"),
+                "why": f"{reason}; {cut['purpose']}.",
+                "impact": None, "cta_label": "See waivers",
+                "cta_url": _wv_url, "score": 58,
+                "player_ids": [drop_pid], "player_id": drop_pid,
+            })
+    except Exception:
+        logger.debug("next-steps playoff checklist failed", exc_info=True)
+    return actions
+
+
 def _next_steps_bench_check_actions(ctx: dict, viewer_roster_id, last_final_week) -> list:
     """Bench-check action for the Next steps queue.
 
@@ -15756,6 +15970,8 @@ def _render_next_steps_queue(
     actions.extend(_next_steps_waiver_actions(ctx, viewer_roster_id, model_value_table or []))
     actions.extend(_next_steps_trade_actions(ctx, viewer_roster_id))
     actions.extend(_next_steps_roster_actions(ctx, viewer_roster_id))
+    actions.extend(_next_steps_playoff_checklist_actions(
+        ctx, viewer_roster_id, model_value_table or []))
     actions.extend(_next_steps_bench_check_actions(ctx, viewer_roster_id, last_final_week))
     # Attention states (questionable starters, early-window locks,
     # open bench spots) break the all-set render below: the all-set

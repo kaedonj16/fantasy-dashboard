@@ -2128,6 +2128,23 @@ def _api_waiver_candidates_kdef(position, platform, league_id, season, ctx):
                            if imp is not None else "implied total unavailable")
                 signal = f"Strong offense · {imp_txt}"
                 sched_txt = f"{r.get('matchup') or ''} · {imp_txt}".strip(" ·")
+                # Playoff settle-it (2026-12-10): the shared streaming
+                # ranker already re-ranked these rows by summed playoff
+                # projection and stamped the totals; the label says so
+                # instead of dressing the pick up as a one-week stream.
+                _po_total = r.get("playoff_proj_total")
+                if _po_total is not None:
+                    _wks = r.get("playoff_weeks") or []
+                    _wk_txt = (f"Weeks {_wks[0]}-{_wks[-1]}"
+                               if len(_wks) > 1 else
+                               (f"Week {_wks[0]}" if _wks else "Playoffs"))
+                    if r.get("settle_pick"):
+                        signal = (f"Settle-it pick · {_po_total:.1f} pts "
+                                  f"{_wk_txt}")
+                    else:
+                        signal = f"{_po_total:.1f} pts {_wk_txt}"
+                    sched_txt = (f"{r.get('matchup') or ''} · "
+                                 f"{_po_total:.1f} pts {_wk_txt}").strip(" ·")
 
             _faab = _faab_recommendation(
                 score, budget_total=fx["total"], budget_remaining=faab_remaining,
@@ -2187,6 +2204,9 @@ def _api_waiver_candidates_kdef(position, platform, league_id, season, ctx):
                 "big_game": None,
                 "opp_implied": r.get("opp_implied"),
                 "own_implied": r.get("own_implied"),
+                "playoff_proj_total": r.get("playoff_proj_total"),
+                "playoff_weeks": r.get("playoff_weeks"),
+                "settle_pick": bool(r.get("settle_pick")),
             })
         except Exception:
             logger.exception("[waiver-candidates] K/DEF row failed for %s",

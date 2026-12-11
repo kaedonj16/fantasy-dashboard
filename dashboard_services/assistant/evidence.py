@@ -391,6 +391,7 @@ def next_steps_actions(ctx, roster_id, model_rows):
     from app import (
         _next_steps_bench_check_actions,
         _next_steps_lineup_actions,
+        _next_steps_playoff_checklist_actions,
         _next_steps_roster_actions,
         _next_steps_trade_actions,
         _next_steps_waiver_actions,
@@ -400,6 +401,11 @@ def next_steps_actions(ctx, roster_id, model_rows):
     actions.extend(_next_steps_waiver_actions(ctx, roster_id, model_rows or []) or [])
     actions.extend(_next_steps_trade_actions(ctx, roster_id) or [])
     actions.extend(_next_steps_roster_actions(ctx, roster_id) or [])
+    # Playoff checklist (PR #3554): the builder is itself gated by
+    # utils.playoff_checklist.playoff_window, so outside the playoff
+    # window this contributes nothing and the pack is unchanged.
+    actions.extend(_next_steps_playoff_checklist_actions(
+        ctx, roster_id, model_rows or []) or [])
     actions.extend(_next_steps_bench_check_actions(
         ctx, roster_id, (ctx or {}).get("last_final_week")) or [])
     actions.sort(key=lambda a: -(a.get("score") or 0))
