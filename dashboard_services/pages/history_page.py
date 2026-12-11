@@ -3406,6 +3406,9 @@ _TIMO_HEAD_BY_KIND = {
     "scoreboard": "Scoreboard", "coaching": "Coaching Report",
     "standings": "Standings", "playoffs": "Playoff Picture",
     "gotw": "Game of the Week", "ohmy": "Oh My", "recap": None,
+    "msplayoff": "Playoff Position", "msrecord": "Combined Record",
+    "mstitle": "Title Favorite", "msforget": "One to Forget",
+    "mschamp": "Championship", "msverdict": "The Verdict",
 }
 _TIMO_BACKDROP = {"champion": "CHAMPS", "mvp": "MVP"}
 
@@ -3964,16 +3967,142 @@ def _wrapped_timo_body(s, *, scope="league", weekly=False, season="",
                           "label": "Points for"})
         body = (kick + huge(title or label, "tw-huge-sm")
                 + boxes_grid(boxes) + translate(sub))
+    elif kind == "mschamp":
+        # Championship card preview (My Season): the champion treatment
+        # with dashed TBD slots where the final score and runner up will
+        # land. No invented scores, ever: the slots stay TBD until a real
+        # title is won.
+        _body_cls = " tw-body-mschamp"
+        body = (kick
+                + "<svg class='tw-champ-crown' viewBox='0 0 24 24' "
+                  "aria-hidden='true'><path d='M5 16 3 6l5.5 4L12 4l3.5 6"
+                  "L21 6l-2 10H5Z M5 18h14v2H5Z'/></svg>"
+                + huge(big or "Champion", "tw-huge-word")
+                + pill("PREVIEW · CHAMPIONSHIP CARD")
+                + translate(sub)
+                + boxes_grid(s.get("boxes")))
     elif s.get("num"):
         body = (kick
                 + f"<div class='tw-num'>{E(big)}{E(str(s.get('suffix') or ''))}</div>"
                 + (f"<div class='tw-sig-name'>{E(label)}</div>" if label else "")
-                + translate(sub))
+                + translate(sub)
+                + (f"<p class='tw-footnote'>{E(str(s['footnote']))}</p>"
+                   if s.get("footnote") else ""))
     elif big and not title:
-        body = kick + huge(big, "tw-huge-word") + translate(sub)
+        body = (kick + huge(big, "tw-huge-word") + translate(sub)
+                + (f"<p class='tw-footnote'>{E(str(s['footnote']))}</p>"
+                   if s.get("footnote") else ""))
     if body is None:
         return None
     return f"<div class='tw-body{_body_cls}'>{body}</div>"
+
+
+def _ms_play_svg(dense: bool = False) -> str:
+    """The My Season background play: one chalk pass play, QB to WR.
+
+    The SAME svg rides every slide of the deck and all copies start their
+    20s cycle at inject time; production Wrapped crossfades slides rather
+    than swiping them, so the copies stay in phase and the play reads as
+    one fixed layer in the stage that never moves with the page change.
+    Formation: five offensive linemen on the line, the QB in shotgun
+    behind them (he takes a three step drop and plants), the primary WR
+    split wide left. Routes draw in order, endpoint dots only, no
+    arrowheads. The ball leaves the planted QB on an arc with ballistics
+    pacing (fast out, hang, soft arrival), a subtle spiral (radius
+    pulse), one catch pulse, then the WR carries a few steps upfield.
+    Ink is currentColor: the slide theme sets it (light chalk on dark
+    grounds, dark chalk on cream / pink / lime, dark on gold). Dense
+    list slides get the dim variant so the play never fights the rows.
+    No yard lines, no particles."""
+    def _x(cx, cy, r=9):
+        return (f"<line x1='{cx - r}' y1='{cy - r}' x2='{cx + r}' y2='{cy + r}'/>"
+                f"<line x1='{cx - r}' y1='{cy + r}' x2='{cx + r}' y2='{cy - r}'/>")
+
+    def _mark(inner, delay, cls="ms-m"):
+        return (f"<g class='{cls}' style='--d:{delay}s' fill='none' "
+                f"stroke='currentColor' stroke-width='3.5' "
+                f"stroke-linecap='round'>{inner}</g>")
+
+    marks = []
+    # Five offensive linemen on the line of scrimmage (y=640).
+    for _i, _cx in enumerate((155, 185, 215, 245, 275)):
+        marks.append(_mark(f"<circle cx='{_cx}' cy='640' r='8'/>",
+                           f"{0.5 + 0.3 * _i:.1f}"))
+    # Tight end and slot receiver.
+    marks.append(_mark("<circle cx='300' cy='640' r='7.5'/>", "1.9"))
+    marks.append(_mark("<circle cx='352' cy='652' r='7.5'/>", "2.1"))
+    # Primary WR split wide left (an X, ringed by its delay slot).
+    marks.append(_mark(_x(62, 640, 10), "2.3"))
+    # Two defenders above the line.
+    marks.append(_mark(_x(120, 598, 8), "2.6"))
+    marks.append(_mark(_x(308, 594, 8), "2.9"))
+
+    def _route(path, delay, width=5, primary=False):
+        return (f"<path class='ms-route{' ms-route-primary' if primary else ''}' "
+                f"d='{path}' pathLength='100' fill='none' stroke='currentColor' "
+                f"stroke-width='{width}' stroke-linecap='round' "
+                f"style='--d:{delay}s'/>")
+
+    def _dot(cx, cy, delay):
+        return (f"<circle class='ms-dot' cx='{cx}' cy='{cy}' r='5.5' "
+                f"fill='currentColor' style='--d:{delay}s'/>")
+
+    routes = (
+        _route("M352,644 L352,520 Q352,492 326,484 L238,458", "3.4")
+        + _dot(238, 458, "6.0")
+        + _route("M300,632 L296,545 Q294,520 268,510 L196,494", "6.2")
+        + _dot(196, 494, "8.8")
+        + _route("M62,632 L62,452 Q62,424 92,415 L216,388", "9.0",
+                 width=6, primary=True)
+        + _dot(216, 388, "11.6")
+    )
+    qb = (
+        "<g class='ms-qb' fill='none' stroke='currentColor' stroke-width='3.5'>"
+        "<circle cx='215' cy='678' r='9.5'/>"
+        "<circle cx='215' cy='678' r='3' fill='currentColor' stroke='none'/>"
+        "<circle class='ms-held' cx='229' cy='688' r='4' fill='currentColor' "
+        "stroke='none'/>"
+        "</g>"
+    )
+    ball = (
+        "<circle class='ms-ball' r='6' fill='currentColor' opacity='0'>"
+        "<animateMotion dur='20s' repeatCount='indefinite' calcMode='linear' "
+        "path='M215,690 Q345,455 216,388' "
+        "keyPoints='0;0;0.3;0.52;0.72;0.85;0.85' "
+        "keyTimes='0;0.61;0.665;0.7;0.735;0.76;1'/>"
+        "<animate attributeName='opacity' dur='20s' repeatCount='indefinite' "
+        "values='0;0;0.5;0.5;0;0' keyTimes='0;0.605;0.615;0.755;0.765;1'/>"
+        "<animate attributeName='r' dur='20s' repeatCount='indefinite' "
+        "values='6;6;7.5;6.2;7.5;6;6' "
+        "keyTimes='0;0.61;0.64;0.67;0.7;0.735;1'/>"
+        "</circle>"
+        "<circle class='ms-pulse' cx='216' cy='388' r='6' fill='none' "
+        "stroke='currentColor' stroke-width='3' opacity='0'>"
+        "<animate attributeName='r' dur='20s' repeatCount='indefinite' "
+        "values='6;6;30;30' keyTimes='0;0.735;0.8;1'/>"
+        "<animate attributeName='opacity' dur='20s' repeatCount='indefinite' "
+        "values='0;0;0.5;0;0' keyTimes='0;0.73;0.74;0.8;1'/>"
+        "</circle>"
+        "<circle class='ms-yac' r='5.5' fill='currentColor' opacity='0'>"
+        "<animateMotion dur='20s' repeatCount='indefinite' calcMode='linear' "
+        "path='M216,388 L192,338' keyPoints='0;0;1;1' "
+        "keyTimes='0;0.76;0.88;1'/>"
+        "<animate attributeName='opacity' dur='20s' repeatCount='indefinite' "
+        "values='0;0;0.55;0.55;0;0' "
+        "keyTimes='0;0.758;0.765;0.92;0.97;1'/>"
+        "</circle>"
+        "<circle class='ms-ball-static' cx='216' cy='388' r='6' "
+        "fill='currentColor' opacity='0.5'/>"
+    )
+    cls = "ms-play ms-play-dim" if dense else "ms-play"
+    return (
+        f"<div class='{cls}' aria-hidden='true'>"
+        "<svg viewBox='0 0 430 800' preserveAspectRatio='xMidYMid slice'>"
+        "<line class='ms-los' x1='20' y1='640' x2='410' y2='640' "
+        "stroke='currentColor' stroke-width='3'/>"
+        + "".join(marks) + routes + qb + ball
+        + "</svg></div>"
+    )
 
 
 def _wrapped_overlay_markup(slides: list, share_data: dict | None = None,
@@ -4701,9 +4830,13 @@ def _wrapped_overlay_markup(slides: list, share_data: dict | None = None,
         _bgw = (f" data-bgword='{_esc(str(s['bgword']))}'"
                 if s.get("bgword") else "")
         _theme = _timo_theme(kind, ns == "weekly-wrapped", scope, _si)
+        if s.get("theme"):
+            # A slide may pin its own ground (My Season rotates grounds
+            # by position, and several of its slides share one kind).
+            _theme = str(s["theme"])
         _acc = _TIMO_THEME_ACC.get(_theme, "#38bdf8")
         _light = " wrapped-timo-light" if _theme in _TIMO_LIGHT_THEMES else ""
-        _head = _TIMO_HEAD_BY_KIND.get(kind)
+        _head = str(s["head"]) if s.get("head") else _TIMO_HEAD_BY_KIND.get(kind)
         if kind in ("cover", "intro", "recap"):
             _head = (f"Weekly Wrapped" if ns == "weekly-wrapped"
                      else f"Wrapped \u00b7 {season_txt}".strip())
@@ -4730,17 +4863,24 @@ def _wrapped_overlay_markup(slides: list, share_data: dict | None = None,
             _foot = ""
         _density_cls = (f" tw-density-{int(s.get('density') or 0)}"
                         if kind == "playoffs" and s.get("density") else "")
+        _play = ""
+        if ns == "myseason":
+            # One shared chalk play per slide, identical in every slide
+            # and started at the same instant, so the crossfade deck
+            # reads as one fixed layer that never moves with the page.
+            _play = _ms_play_svg(dense=kind in ("standings", "performers"))
         slide_html.append(
             f"<section class='wrapped-slide wrapped-timo timo-t-{_theme}{_light}"
             f"{' wrapped-mvp' if s.get('mvp') else ''}{' wrapped-compact' if s.get('compact') else ''}{_density_cls}'"
             f" style='--tacc:{_acc}'"
-            f" data-kind='{kind}' data-head='{_esc(_head or '', quote=True)}'{_bgw}>{body}{_foot}</section>"
+            f" data-kind='{kind}' data-head='{_esc(_head or '', quote=True)}'{_bgw}>{_play}{body}{_foot}</section>"
         )
 
     share_json = json.dumps(share_data or {}).replace("</", "<\\/")
     _pro_cta_attr = ' data-pro-cta="1"' if show_pro_cta else ""
     _wk_cls = " wrapped-overlay-wk" if ns == "weekly-wrapped" else ""
     _sn_cls = " wrapped-overlay-season" if ns == "wrapped" else ""
+    _ms_cls = " wrapped-overlay-myseason" if ns == "myseason" else ""
     # Monospace deck header (the Timo system's tiny header line): site on
     # the left, the deck's subject on the right (league, or the named
     # team for a Personal deck).
@@ -4775,7 +4915,7 @@ def _wrapped_overlay_markup(slides: list, share_data: dict | None = None,
             "</div>"
         )
     return f"""
-    <div class="wrapped-overlay{_wk_cls}{_sn_cls}" id="{ns}Overlay" hidden aria-hidden="true"{_pro_cta_attr} data-scope="{_esc(str(scope), quote=True)}" data-team="{_esc(str(team), quote=True)}">
+    <div class="wrapped-overlay{_wk_cls}{_sn_cls}{_ms_cls}" id="{ns}Overlay" hidden aria-hidden="true"{_pro_cta_attr} data-scope="{_esc(str(scope), quote=True)}" data-team="{_esc(str(team), quote=True)}">
       <link rel="preconnect" href="https://fonts.googleapis.com">
       <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
       <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=Archivo:wght@400;500;600;700;800;900&family=IBM+Plex+Mono:wght@500;600;700&display=swap">
@@ -4902,6 +5042,35 @@ def render_history_wrapped_overlay(history_ctx: dict, selected_history_season,
     return _wrapped_overlay_markup(slides, share_data, season=selected_history_season,
                                    show_pro_cta=show_pro_cta,
                                    scope=_scope, team=_team_out, teams=teams)
+
+
+# ── My Season Wrapped (cross-league portfolio deck) ─────────────────────────
+
+def render_my_season_wrapped_overlay(agg: dict, season,
+                                     display_name: str = "") -> str:
+    """Build the My Season Wrapped overlay from the portfolio aggregate
+    (dashboard_services.my_season). Reuses the shared Wrapped overlay
+    renderer under the ``myseason`` namespace; '' when the user has
+    fewer than 2 loaded leagues (the gate lives in the aggregate)."""
+    from dashboard_services.my_season import (
+        build_my_season_slides,
+        my_season_share_data,
+    )
+    slides = build_my_season_slides(agg, season, display_name)
+    if len(slides) < 3:
+        return ""
+    share_data = my_season_share_data(agg, season, display_name)
+    return _wrapped_overlay_markup(
+        slides, share_data, season=season, ns="myseason", scope="portfolio",
+        footer_label="MY SEASON")
+
+
+def my_season_launcher_html() -> str:
+    """The My Season Wrapped launch button + mount + bootstrap for the
+    Portfolio page. The overlay is lazy-fetched from /api/my-season/wrapped
+    on first click, like every other Wrapped deck."""
+    return _wrapped_launcher_html("/api/my-season/wrapped", ns="myseason",
+                                  label="My Season Wrapped")
 
 
 # ── Weekly Wrapped ────────────────────────────────────────────────────────────

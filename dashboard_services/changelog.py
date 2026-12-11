@@ -9,6 +9,12 @@ leave it out.
 
 CHANGELOG = [
     {
+        "date": "2026-12-11",
+        "tag": "feature",
+        "text": "My Season Wrapped is coming: one story deck for your whole season across every connected league, with your combined record, title odds ladder, biggest steal and bust, and the players you roster everywhere. It opens on My Leagues once Week 17 ends.",
+        "link": "/portfolio"
+    },
+    {
         "date": "2026-12-10",
         "tag": "feature",
         "text": "Guides polls are live: in the Dynasty Outlook and Carnell Tate trade-poll guides you can now cast your own vote and see how other readers split. One vote per reader, results shown as percentages.",
