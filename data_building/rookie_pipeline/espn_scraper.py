@@ -548,6 +548,133 @@ _ESPN_HEADSHOT_URL = "https://a.espncdn.com/i/headshots/college-football/players
 _ESPN_TEAMS_URL = "https://site.api.espn.com/apis/site/v2/sports/football/college-football/teams"
 _ESPN_ROSTER_URL = "https://site.api.espn.com/apis/site/v2/sports/football/college-football/teams/{id}/roster"
 
+# The teams endpoint paginates: a bare call returns one 50-team page of
+# 763 and the payload reports no total, so completeness can only be
+# proven against the requested limit — ask for a large page up front,
+# and if a response ever fills that page exactly it may be truncated,
+# so double the limit and refetch. A partial map is never complete.
+_ESPN_TEAMS_LIMIT_START = 1000
+_ESPN_TEAMS_LIMIT_MAX = 8000
+
+
+def _norm_team_name(t: str) -> str:
+    """Normalize a team/school name for matching (shared by the roster
+    matchers; was a per-function _norm_team copy). Also folds a trailing
+    " St" (ESPN short names: "Florida St", "Ohio St") into " state" so
+    those schools exact-match their full stored names."""
+    t = (t or "").lower().strip()
+    t = t.replace(" st.", " state").replace(" st ", " state ")
+    if t.endswith(" st"):
+        t = t[:-3] + " state"
+    t = t.replace(".", "")
+    return t
+
+
+def _espn_teams_entries(limit: int) -> List[Dict]:
+    """One teams-endpoint call at the given limit; returns team dicts
+    from whichever response shape the endpoint used."""
+    resp = _get(f"{_ESPN_TEAMS_URL}?limit={limit}", headers=_JSON_HEADERS)
+    if not resp:
+        return []
+    try:
+        data = resp.json()
+    except Exception:
+        return []
+    entries: List[Dict] = []
+    try:
+        for sport in data.get("sports", []) or []:
+            for league in sport.get("leagues", []) or []:
+                for entry in league.get("teams", []) or []:
+                    team = entry.get("team") if isinstance(entry, dict) else None
+                    entries.append(team if isinstance(team, dict) else entry)
+    except Exception:
+        entries = []
+    if not entries:
+        # Flat shape (the old fallback's shape), same call's payload.
+        for t in data.get("teams", []) or []:
+            if isinstance(t, dict):
+                entries.append(t)
+    return entries
+
+
+def _fetch_espn_team_id_map() -> Dict[str, str]:
+    """{normalized team name -> ESPN team id} over the FULL teams list.
+
+    Built once from the complete list (see _ESPN_TEAMS_LIMIT_START):
+    the previous builder took the endpoint's default 50-team page and
+    its ?limit=200 fallback only fired on a completely empty map, so a
+    partial map suppressed it forever and most schools could never
+    resolve (74 of 89 schools in the 2027 class, 2026-12-11)."""
+    limit = _ESPN_TEAMS_LIMIT_START
+    teams: List[Dict] = []
+    while True:
+        teams = _espn_teams_entries(limit)
+        if len(teams) < limit or limit >= _ESPN_TEAMS_LIMIT_MAX:
+            break
+        limit *= 2
+    team_id_map: Dict[str, str] = {}
+    for team in teams:
+        tid = str(team.get("id", "") or "")
+        if not tid:
+            continue
+        for key in ("displayName", "shortDisplayName", "name", "school"):
+            n = (team.get(key) or "").lower()
+            if n:
+                team_id_map[n] = tid
+    return {_norm_team_name(k): v for k, v in team_id_map.items()}
+
+
+_ESPN_ROSTER_LIMIT_START = 1000
+_ESPN_ROSTER_LIMIT_MAX = 8000
+
+
+def _espn_roster_data(tid: str) -> Optional[Dict]:
+    """Full roster payload for one team. The roster endpoint paginates
+    exactly like the teams endpoint (default page = 100 athletes;
+    Texas carries 111, Clemson 121), so the same completeness rule
+    applies: request a large page up front, and if the athlete groups'
+    items fill it exactly it may be truncated — double and refetch.
+    The 100-man page once hid Ryan Wingo and Bryant Wesco, both on
+    their rosters with headshots, past the cut."""
+    limit = _ESPN_ROSTER_LIMIT_START
+    while True:
+        resp = _get(f"{_ESPN_ROSTER_URL.format(id=tid)}?limit={limit}",
+                    headers=_JSON_HEADERS)
+        if not resp:
+            return None
+        try:
+            data = resp.json()
+        except Exception:
+            return None
+        count = sum(len(g.get("items", []) or [])
+                    for g in data.get("athletes", []) or [])
+        if count < limit or limit >= _ESPN_ROSTER_LIMIT_MAX:
+            return data
+        limit *= 2
+
+
+def _resolve_espn_team_id(norm_team_map: Dict[str, str],
+                          school: str) -> Optional[str]:
+    """Resolve a stored school string to an ESPN team id.
+
+    Exact normalized match first. Last resort: the full stored school
+    string appearing as a word-boundary substring of exactly ONE
+    team's name ("florida state" inside "florida state seminoles").
+    Anything looser is how "florida state" once resolved to Florida
+    and "iowa" to Iowa State; when in doubt there is no match — an
+    honest miss beats searching the wrong roster."""
+    norm = _norm_team_name(school)
+    if not norm:
+        return None
+    tid = norm_team_map.get(norm)
+    if tid:
+        return tid
+    pat = re.compile(r"(?<!\w)" + re.escape(norm) + r"(?!\w)")
+    hits = {tid for name, tid in norm_team_map.items() if pat.search(name)}
+    if len(hits) == 1:
+        return hits.pop()
+    return None
+
 
 def fetch_espn_headshots_via_roster(
     prospects_meta: List[Dict[str, Any]],
@@ -572,49 +699,8 @@ def fetch_espn_headshots_via_roster(
     if not by_team:
         return result
 
-    # Get ESPN team ID map
-    team_id_map: Dict[str, str] = {}
-    try:
-        resp = _get(_ESPN_TEAMS_URL, headers=_JSON_HEADERS)
-        if resp:
-            data = resp.json()
-            for league in data.get("sports", [{}])[0].get("leagues", [{}])[0].get("teams", []):
-                team = league.get("team", {})
-                name = (team.get("displayName") or "").lower()
-                short = (team.get("shortDisplayName") or "").lower()
-                tid = str(team.get("id", ""))
-                if tid:
-                    if name:
-                        team_id_map[name] = tid
-                    if short:
-                        team_id_map[short] = tid
-    except Exception:
-        pass
-
-    if not team_id_map:
-        # Fallback: try the flat teams list
-        try:
-            resp = _get(_ESPN_TEAMS_URL + "?limit=200", headers=_JSON_HEADERS)
-            if resp:
-                data = resp.json()
-                # Try different response shapes
-                teams = data.get("teams", []) or []
-                for t in teams:
-                    tid = str(t.get("id", ""))
-                    for key in ("displayName", "shortDisplayName", "name", "school"):
-                        n = (t.get(key) or "").lower()
-                        if n and tid:
-                            team_id_map[n] = tid
-        except Exception:
-            pass
-
-    def _norm_team(t):
-        """Normalize team name for matching."""
-        t = t.lower().strip()
-        # Handle common abbreviations
-        t = t.replace(" st.", " state").replace(" st ", " state ")
-        t = t.replace(".", "")
-        return t
+    # Get the ESPN team ID map (full teams list; see _fetch_espn_team_id_map)
+    norm_team_map = _fetch_espn_team_id_map()
 
     def _norm_player(p):
         """Normalize player name with the pipeline's canonical key
@@ -634,27 +720,16 @@ def fetch_espn_headshots_via_roster(
                     p = p[:-len(suffix)].strip()
             return p
 
-    # Build normalized team map
-    norm_team_map = {_norm_team(k): v for k, v in team_id_map.items()}
-
     for team_lower, prospects in by_team.items():
-        norm_team = _norm_team(team_lower)
-        tid = norm_team_map.get(norm_team)
-        if not tid:
-            # Try partial match
-            for espn_name, eid in norm_team_map.items():
-                if norm_team in espn_name or espn_name in norm_team:
-                    tid = eid
-                    break
+        tid = _resolve_espn_team_id(norm_team_map, team_lower)
         if not tid:
             print(f"[headshots] no ESPN team ID for '{team_lower}'")
             continue
 
         try:
-            resp = _get(_ESPN_ROSTER_URL.format(id=tid), headers=_JSON_HEADERS)
-            if not resp:
+            data = _espn_roster_data(tid)
+            if not data:
                 continue
-            data = resp.json()
             # Build name -> headshot map from roster (normalized names)
             roster_map: Dict[str, str] = {}
             for group in data.get("athletes", []):
@@ -701,29 +776,9 @@ def fetch_espn_experience_via_roster(
     if not by_team:
         return result
 
-    team_id_map: Dict[str, str] = {}
-    try:
-        resp = _get(_ESPN_TEAMS_URL, headers=_JSON_HEADERS)
-        if resp:
-            data = resp.json()
-            for league in data.get("sports", [{}])[0].get("leagues", [{}])[0].get("teams", []):
-                team = league.get("team", {})
-                name = (team.get("displayName") or "").lower()
-                short = (team.get("shortDisplayName") or "").lower()
-                tid = str(team.get("id", ""))
-                if tid:
-                    if name:
-                        team_id_map[name] = tid
-                    if short:
-                        team_id_map[short] = tid
-    except Exception:
-        pass
-
-    def _norm_team(t):
-        t = t.lower().strip()
-        t = t.replace(" st.", " state").replace(" st ", " state ")
-        t = t.replace(".", "")
-        return t
+    # Same full-list team map + exact-first resolver as the headshot
+    # matcher (shared helpers; this copy carried the same two bugs).
+    norm_team_map = _fetch_espn_team_id_map()
 
     def _norm_player(p):
         p = p.lower().strip()
@@ -732,23 +787,14 @@ def fetch_espn_experience_via_roster(
                 p = p[:-len(suffix)].strip()
         return p
 
-    norm_team_map = {_norm_team(k): v for k, v in team_id_map.items()}
-
     for team_lower, prospects in by_team.items():
-        norm_team = _norm_team(team_lower)
-        tid = norm_team_map.get(norm_team)
-        if not tid:
-            for espn_name, eid in norm_team_map.items():
-                if norm_team in espn_name or espn_name in norm_team:
-                    tid = eid
-                    break
+        tid = _resolve_espn_team_id(norm_team_map, team_lower)
         if not tid:
             continue
         try:
-            resp = _get(_ESPN_ROSTER_URL.format(id=tid), headers=_JSON_HEADERS)
-            if not resp:
+            data = _espn_roster_data(tid)
+            if not data:
                 continue
-            data = resp.json()
             roster_map: Dict[str, str] = {}
             for group in data.get("athletes", []):
                 for player in group.get("items", []):
