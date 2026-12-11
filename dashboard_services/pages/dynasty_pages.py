@@ -1363,6 +1363,84 @@ def _ros_analysis_html(pos_filter: str | None) -> str:
     )
 
 
+def _ros_how_to_use_html() -> str:
+    """Below-the-table ROS explainer + FAQ (AdSense content depth, 2026-12-10).
+
+    Server-rendered in the initial HTML and placed UNDER the table on
+    purpose: the board stays the first thing on the page (Kaedon,
+    2026-11-20), and the guidance lives where a reader lands after
+    scanning the ranks. Copy states the standing ROS rules: per-game
+    ordering leads, games left / bye is information only, trade by the
+    per-game gap not the rank gap, sub-0.5 pts/game is a tier, and role
+    (snaps and targets over three weeks) moves a player before one big
+    yardage game does.
+    """
+    return """
+  <div class="static-section" style="max-width:860px;margin:28px auto 0;text-align:left;">
+    <h2 class="static-section-title">How to use these ROS rankings</h2>
+    <p>
+      These rankings are ordered by each player's rest-of-season projection
+      <strong>per game</strong>, and the per-game number leads the order. A player
+      is not dropped below a lesser per-game player because his bye is still
+      ahead of him or because he has fewer games left: expected games and the
+      bye are information shown on the board, never an ordering input. Two
+      players can be ten ranks apart and nearly tied per game, or two ranks
+      apart and a full tier apart. The rank is the order of the list. The
+      per-game gap is the size of the difference.
+    </p>
+    <p>
+      That gap is what to trade on. When you price a rest-of-season deal, compare
+      the per-game difference between the players, not the distance between
+      their ranks, and treat any two players within about half a point per game
+      as the same tier: inside a tier, decide on schedule, health, and role
+      trend instead of pretending the higher rank is the better player. A
+      half-point weekly edge across a whole playoff run is real but small; a
+      two-point edge is a different starter.
+    </p>
+    <p>
+      Role moves a player here before the box score does. Snaps and targets
+      rising over three weeks will lift a player up this board ahead of a rival
+      whose one huge yardage game changed nothing about his job, because the
+      huge game is an outcome and the role is the thing that repeats. The
+      reverse holds too: a starter whose usage is quietly shrinking slides
+      before his points do. If you are choosing between two names on this page,
+      the one whose last three weeks of usage point up is usually the one the
+      board is about to agree with.
+    </p>
+    <h2 class="static-section-title">ROS rankings FAQ</h2>
+    <p>
+      <strong>Why is a player with fewer games left ranked above one with more?</strong><br>
+      Because the order is per game. Games left change a player's total, not his
+      weekly value to your lineup, and the board ranks the weekly value. Use
+      the Exp. Games column when you need the total picture, for example when
+      a playoff bye week makes one player's missing week free.
+    </p>
+    <p>
+      <strong>How close is close enough to call it a tie?</strong><br>
+      Within about half a point per game, treat the players as one tier. At
+      that distance the schedule, the injury report, and the role trend are
+      bigger than the projection gap, and they are the tiebreakers the board
+      itself would use next.
+    </p>
+    <p>
+      <strong>Should I trade the higher-ranked player for the lower one plus a piece?</strong><br>
+      Only if the per-game gap says the piece covers the difference. Rank gaps
+      flatter deals: five ranks at the top of the board can be worth less than
+      two ranks in the middle of it. Price the gap per game, multiply by the
+      weeks you will actually start him, and ask whether the extra piece beats
+      that number.
+    </p>
+    <p>
+      <strong>A player's team is on bye this week. Does that change his rank?</strong><br>
+      No. The bye is already public information, every manager faces the same
+      calendar, and a one-week absence does not change what he is worth in the
+      weeks he plays. It changes whether you can start him this week, which is
+      a lineup question, not a ranking one.
+    </p>
+  </div>
+"""
+
+
 def _fmt_ros_games(games) -> str:
     """Expected games as displayed: whole numbers bare, otherwise one
     decimal (the stamped ros_games are the expected games the totals are
@@ -1638,6 +1716,7 @@ def build_ros_rankings_body(ros_payload: dict, value_table: list[dict],
       </tbody>
     </table>
   </div>
+  {_ros_how_to_use_html()}
   <div class="static-section" style="max-width:860px;margin:24px auto 0;text-align:center;">
     <p style="font-size:14px;color:var(--text-muted);">These are the same rankings as the Rest of Season mode on the live board, with Stretch and Playoff windows:</p>
     <a href="/players" style="display:inline-block;padding:12px 28px;border-radius:8px;background:var(--accent);color:#fff;font-size:15px;font-weight:700;text-decoration:none;">Open the live Player Rankings</a>

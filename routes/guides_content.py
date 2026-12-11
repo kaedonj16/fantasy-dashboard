@@ -2479,6 +2479,1609 @@ GUIDES = {
             </div>
         """,
     },
+    "fantasy-playoff-checklist": {
+        "title": "The Fantasy Playoff Checklist: Four Fixes Before Week 15",
+        "summary": "The playoff version of roster management: set two defenses as a pair, "
+                   "settle one kicker for Weeks 15 to 17, stash the right handcuffs, and "
+                   "cut the decoration that is taking up bench space.",
+        "published": "2026-12-10",
+        "updated": "2026-12-10",
+        "category": "Weekly Decisions",
+        "body": """
+            <p>
+              The regular season rewards flexibility. The playoffs punish it. Across three
+              weeks there is no time to recover from an empty lineup slot, a defense walking
+              into a buzzsaw, or a kicker grabbed on Sunday morning because yours was on a
+              bye. Managers who win Weeks 15 to 17 usually decided how those weeks would
+              look before Week 15 started. This checklist is the four fixes to make now,
+              and it is the playoff counterpart to our regular-season guide to
+              <a href="/guides/streaming-defenses-and-kickers">streaming defenses and kickers</a>.
+              The rules are different in December, and in one case they are the exact
+              opposite.
+            </p>
+            <h2 class="static-section-title">Fix one: set two defenses, as a pair</h2>
+            <p>
+              In the regular season you roster one defense and stream it. In the playoffs
+              you roster two, and you pick them as a pair. The question is not which defense
+              is best in Week 15. The question is whether your two defenses, together,
+              cover Weeks 15, 16 and 17 with no week where both are stuck in a bad spot.
+              A second defense is insurance only when it covers a week your first defense
+              is weak. Two defenses with the same soft week and the same hard week are not
+              a pair. They are one defense taking up two bench spots.
+            </p>
+            <p>
+              Work it week by week. Write down the opponent each defense faces in Weeks
+              15, 16 and 17. Mark the week where your starter has the matchup you do not
+              trust. The second defense exists for that week. If neither gives you a
+              comfortable start in one of those weeks, the pair is not finished, and the
+              wire is where you finish it. Do this in Week 14, not Week 16: the defense
+              you want in Week 16 will be rostered by the manager who thought of it first.
+            </p>
+            <p>
+              A worked example from our own playoff prep this season: New Orleans and
+              Washington. Neither is a defense you brag about in August. Together they
+              were the pair: their schedules interlocked across the three playoff weeks,
+              and both were actually gettable, lightly rostered in most leagues while
+              bigger names with worse playoff schedules were already owned. That is the
+              shape to copy. Gettable beats famous. Coverage beats reputation.
+            </p>
+            <h2 class="static-section-title">Fix two: settle one kicker for all three weeks</h2>
+            <p>
+              Streaming kickers expires now. For the playoffs, pick one kicker on the sum
+              of his Weeks 15 to 17 projection and stop. The three-week window is the
+              whole point: a kicker with one great matchup and two bad ones is a worse
+              playoff kicker than a steady one with three playable weeks, because there
+              is no Week 18 in which to make the points back. You are not choosing the
+              best kicker for Sunday. You are choosing the best kicker for the
+              tournament.
+            </p>
+            <p>
+              When we ran the three-week sums for this season's playoff window, the board
+              looked like this: Matt Gay at 26.7 projected points across Weeks 15 to 17,
+              Chase McLaughlin at 26.4, and Justin Tucker at 25.1. The names at the top of
+              a three-week board are not always the names at the top of a one-week board,
+              and several of them were available in most leagues when the board was built.
+              The work is ten minutes: sum the three
+              weeks, check the domes and the late-season weather spots, check that none
+              of the three weeks is a bye or a backup-quarterback collapse waiting to
+              happen, and make the add once.
+            </p>
+            <p>
+              Then leave it alone. Every waiver move spent re-streaming a kicker is a move
+              not spent on a defense pair or a handcuff, and every Sunday-morning swap is
+              a chance to start the wrong one.
+            </p>
+            <h2 class="static-section-title">Fix three: stash the right handcuffs</h2>
+            <p>
+              A playoff bench is insurance with a three-week term, not a museum for players
+              you liked in October. The highest-value insurance in fantasy football is the
+              handcuff running back: the backup who becomes a league-winning starter the
+              moment the man ahead of him misses time. In Week 15, an injury to a
+              workhorse back makes his backup the most valuable free agent of the season,
+              and he will not be free. He will be on the roster of the manager who
+              stashed him in Week 14.
+            </p>
+            <p>
+              Prioritize clearly. First, your own starters' backups, because that is the
+              injury that actually ruins your lineup. Second, the backups to fragile or
+              heavily worked starters on other rosters, the backs one snap away from
+              twenty touches. What you are buying is not the backup's current production,
+              which is usually nothing. You are buying the role he inherits, and roles
+              are what score points in December. Our
+              <a href="/guides/usage-over-box-score">usage over box score</a> guide makes
+              the same argument from the other side.
+            </p>
+            <h2 class="static-section-title">Fix four: cut the decoration</h2>
+            <p>
+              The first three fixes need bench spots, and most benches are full. So the
+              fourth fix funds the other three: cut the decoration. Decoration is any
+              player you are rostering for comfort rather than for a week you can name.
+              The usual suspects: a backup quarterback in a 1QB league. A second tight end
+              parked behind an elite tight end you are never benching. A second kicker,
+              always. A receiver you would never actually flex, held because dropping him
+              feels like admitting the draft pick missed.
+            </p>
+            <p>
+              The test for every bench spot is one question: name the playoff week and
+              the circumstance in which this player starts for you. If you cannot name
+              one, he is decoration, and the spot is worth more as a second defense or a
+              handcuff. A bench full of players who need two injuries to matter is not
+              depth. It is clutter with good names.
+            </p>
+            <h2 class="static-section-title">What would change this plan</h2>
+            <p>
+              Two things. First, a first-round bye: if you do not play Week 15, your
+              window is two weeks, and the pair and the kicker should be chosen on Weeks
+              16 and 17 alone. Second, an injury to one of your core starters changes
+              the handcuff math overnight: the backup to your own remaining workhorse
+              becomes the top stash, and a decoration cut you were postponing becomes
+              urgent. Otherwise the checklist is finished: set the
+              pair, settle the kicker, stash the handcuffs, cut the decoration. The
+              <a href="/guides/waiver-wire-and-faab">waiver wire and FAAB guide</a> covers
+              how to price the adds if your league charges for them.
+            </p>
+            <div class="highlight-box">
+              Bottom line: in the playoffs you do not stream, you settle. Two defenses
+              picked as a pair, one kicker picked for three weeks, handcuffs stashed
+              before they are famous, and no bench spot spent on a player you cannot
+              name a start for.
+            </div>
+        """,
+    },
+
+    "streaming-defenses-and-kickers": {
+        "title": "Streaming Defenses and Kickers: The Regular-Season Playbook",
+        "summary": "Draft them last, roster one of each, and stream the matchup every "
+                   "week: defenses by the opponent's implied total, kickers by their "
+                   "own team's, and never real FAAB on either.",
+        "published": "2026-12-10",
+        "updated": "2026-12-10",
+        "category": "Weekly Decisions",
+        "body": """
+            <p>
+              Defenses and kickers are the two positions where the gap between the best
+              and the freely available is smallest, and where the weekly matchup moves
+              the projection more than the name does. That makes them streamable, and
+              streaming them well is a manufactured edge: no trades, no FAAB war, just
+              a weekly decision made on the right signal. This is the regular-season
+              playbook. When the playoffs arrive the rules flip, and our
+              <a href="/guides/fantasy-playoff-checklist">playoff checklist</a> takes
+              over: two defenses as a pair, one kicker settled for three weeks. Do not
+              confuse the two games.
+            </p>
+            <h2 class="static-section-title">Draft them last, or do not draft them at all</h2>
+            <p>
+              Every pick you spend on a defense or a kicker before the final rounds is a
+              pick you did not spend on a running back or receiver who might become a
+              starter. The math is not close. A defense drafted in the ninth round does
+              not outscore a defense streamed competently by anything like the value of
+              the bench player you passed on. The last two rounds of the draft exist
+              for these positions. If your league
+              lets you skip one and pick him up before Week 1, even better: one more
+              bench spot spent on a player with upside.
+            </p>
+            <p>
+              The same logic caps what they are worth all season. A defense or kicker
+              carries almost no trade value, should never be the reason a trade is made,
+              and should be the first name off your roster when a bench spot is needed
+              for a skill player with a real path. Treat both as weekly rentals and
+              every later decision gets simpler.
+            </p>
+            <h2 class="static-section-title">Roster one of each</h2>
+            <p>
+              In the regular season, a second defense or a second kicker is a bench spot
+              paying rent to nobody. A bye week tempts managers into holding two, and
+              the correct answer is almost always to drop the one on bye and stream his
+              replacement. The exception
+              proves the rule in December only: the playoff checklist rosters two
+              defenses on purpose, as a pair, for a three-week window. Outside December,
+              one of each is the whole strategy, and the freed spots belong to
+              handcuffs and stashes.
+            </p>
+            <h2 class="static-section-title">Stream the defense by the opponent, not the defense</h2>
+            <p>
+              The single most useful number for a streaming defense is the opponent's
+              implied team total: the points the market expects the other team to score.
+              Low opponent total, good defense start. A defense scores by stopping
+              scoring, so you want the offense least likely to score. Chasing the
+              defense that scored twenty last week is
+              chasing sacks and turnovers, the two least predictable events in the box
+              score, usually against an offense that will not cooperate twice.
+            </p>
+            <p>
+              Work a week ahead when you can: the best streaming defense for next week
+              is cheapest this week, before his matchup is the headline. Check the
+              opponent's quarterback situation before the logo: a backup quarterback
+              behind a healthy line is a better target than a star behind a hurt one.
+              What you are avoiding matters as much as what you are chasing: never
+              stream into an offense with a high implied total just because the defense
+              is a name brand.
+            </p>
+            <h2 class="static-section-title">Stream the kicker by his own team, the dome, and the wind</h2>
+            <p>
+              Kickers are the mirror image. A kicker scores when his own team moves the
+              ball and stalls, so you want a high implied total for his team, an offense
+              good enough to reach field goal range and mortal enough to settle there.
+              Dome kickers remove the weather variable entirely. Outdoors, wind is the
+              factor that actually matters for kickers, more than cold or a famous leg:
+              strong wind moves field goal attempts and shortens the range a coach will
+              trust. Our
+              <a href="/guides/usage-over-box-score">usage over box score</a> guide makes
+              the general version of this point: weather counts where it hits the
+              position, and for kickers it hits hardest of all.
+            </p>
+            <p>
+              Last week's points are not the signal for either position. A kicker's
+              fifteen-point week is three long attempts his offense happened to give
+              him, not a new talent level, and a defense's twenty is two takeaways that
+              will not schedule a return visit. Adding last week's top scorer on
+              Tuesday means the matchup check got skipped. The position resets every
+              week. Let it.
+            </p>
+            <h2 class="static-section-title">Spend nothing to do it</h2>
+            <p>
+              Streamers should cost zero FAAB and never a high waiver claim. The whole
+              edge of streaming is that the supply is endless: most defenses and kickers
+              are unrostered, and the gap between your first choice and your fourth is
+              a point or two in a bad week.
+              Burning FAAB or a priority claim to win a streamer is paying starter
+              prices for a rental. Put in a zero-dollar bid, take whoever clears, and
+              keep your budget for the running back whose role just changed, the add
+              that actually swings a season. The
+              <a href="/guides/waiver-wire-and-faab">waiver wire and FAAB guide</a>
+              covers how to size those real bids.
+            </p>
+            <h2 class="static-section-title">What would change this</h2>
+            <p>
+              Almost nothing inside the regular season, which is the point: the playbook
+              is a habit, not a take. A defense dominant enough to be matchup-proof for
+              a month can be held through a soft stretch, and a kicker in a dome on the
+              league's best offense can sit in the slot for weeks. Those are holds, not
+              drafts or trades, and when their schedules turn they go back in the pool.
+              And when Week 15 arrives, close this playbook and open the playoff
+              checklist. Streaming is how you get to the tournament. Settling is how
+              you win it.
+            </p>
+            <div class="highlight-box">
+              Bottom line: draft defense and kicker last, roster one of each, stream the
+              defense against the lowest opponent total and the kicker behind the
+              highest team total in a dome when you can, and spend zero FAAB doing it.
+              Last week's points are weather, not climate.
+            </div>
+        """,
+    },
+
+    "panic-meter-when-to-worry": {
+        "title": "Panic Meter: When to Actually Worry About a Player",
+        "summary": "One bad week is weather. The Panic Meter scores concern on trend, "
+                   "role, and context: what earns a high score, what caps it, and why "
+                   "the evidence is always the last three weeks, not the last game.",
+        "published": "2026-12-10",
+        "updated": "2026-12-10",
+        "category": "Weekly Decisions",
+        "body": """
+            <p>
+              Every Monday, fantasy football produces a fresh list of disasters: the
+              first-round pick who scored four points, the breakout who vanished, the
+              quarterback who threw for 170 yards against a defense everyone else
+              torched. The instinct is to treat each one as news. Most of them are
+              weather. The Panic Meter exists to separate the two, with a stubborn rule
+              set: a score from 0 to 10, high bands that are hard to reach, evidence
+              that is always a trend, and a hard cap on what one bad game can do. This
+              guide is the method behind the weekly board, with a full worked edition in
+              <a href="/guides/panic-meter-week-9">Panic Meter: Week 9</a>.
+            </p>
+            <h2 class="static-section-title">The bands, and what they mean</h2>
+            <p>
+              The scale runs in five bands. Relax, 1 to 2, is a player whose role never
+              moved and whose bad week was finishing variance. Monitor, 3 to 4, is a
+              real trend forming inside an intact job: worth watching, worth a hedge on
+              the bench, not worth a move. Worry, 5 to 6, is where the evidence starts
+              costing you points on purpose: the role or the offense around the player
+              has genuinely worsened, and starting him is now a decision rather than a
+              default. Panic, 7 to 8, means the job itself is going or gone: a split
+              that has confirmed, a replacement who has taken the work, a timeline that
+              stretches for weeks. Full Panic, 9 to 10, is reserved for the season
+              breaking: the role, the offense, and the timeline all pointing the wrong
+              way at once. A meter where everything is a nine is not a meter.
+            </p>
+            <h2 class="static-section-title">The persistence gate: three weeks or a structural change</h2>
+            <p>
+              A player cannot reach the Panic band on one game. To score a 7 or higher,
+              he needs either a negative trend across three or more weeks, or a
+              structural change: a role loss that has held for two-plus weeks, a
+              benching, or an injury with a real timeline attached. One bad week caps
+              the score no matter how ugly the box score looks, because one bad week is
+              what variance is. Running backs get stuffed by great run defenses,
+              receivers lose games to wind, tight ends vanish in blowouts their team
+              wins. None of that is a trend, and a meter that panics at it teaches
+              managers to sell low on schedule.
+            </p>
+            <p>
+              The gate cuts the other way too. When a trend does clear three weeks, the
+              meter does not grade on a curve. A lead back whose carries have halved
+              three weeks running, in games his team was trying to win, has a structural
+              problem whether or not any single week was catastrophic. The score is
+              built from the direction and duration of the slide, and from whether the
+              cause is still standing. The evidence lines under every score cite the
+              trend, never just the latest game.
+            </p>
+            <h2 class="static-section-title">Audit the circumstances before the player</h2>
+            <p>
+              Before any score is set, the week gets audited for circumstances. Weather:
+              a wind game suppresses passing and kicking, and a receiver's two-target
+              day in forty-mile-an-hour wind is a weather report, not a role report.
+              Game script: a back on a team down three scores did not lose his job, he
+              lost his game state, and the carries return in a normal week. Volume: if
+              the targets and touches held and only the finishing failed, the process
+              was fine and the score stays low. Circumstances first, because they
+              explain most bad weeks completely. The player second, for the weeks they
+              do not. Our
+              <a href="/guides/usage-over-box-score">usage over box score</a> guide goes
+              deeper on the same habit.
+            </p>
+            <h2 class="static-section-title">The top-five protection rule</h2>
+            <p>
+              A player producing at a top-five level at his position cannot land in the
+              Panic band on a slide alone. Elite producers have the longest leashes in
+              the sport because their roles are the most secure and their bad weeks are
+              the most likely to be pure variance. If a top-five player's role
+              genuinely breaks, that is structural, and the gate lets the score rise on
+              the structure, not the points. The burden of proof is reversed for the
+              best players in the league: the meter assumes the role survives until
+              the usage says otherwise, over multiple weeks.
+            </p>
+            <h2 class="static-section-title">How to use a score once you have one</h2>
+            <p>
+              A Panic Meter score is not a start or sit instruction, and not a trade
+              instruction. It is a triage. Relax means start him and stop thinking
+              about it, and if another manager is panicking, it can mean buy. Monitor
+              means hold, watch the next two weeks of usage, and make sure your bench
+              has an answer if the trend confirms. Worry means the start is a real
+              weekly decision now: check the matchup, the context, and your alternative
+              before you lock him in out of habit. Panic means act: bench him for a
+              live alternative, or sell him to the manager who is still reading last
+              month's rankings, before the role finishes going. The worst use of the
+              meter is the most common one: seeing a 6 and dropping the player outright.
+              A score tells you how hard to look. It does not look for you.
+            </p>
+            <h2 class="static-section-title">What would change a score</h2>
+            <p>
+              Usage, in either direction, faster than points. A Worry-band back whose
+              carries and snaps snap back for two weeks comes down the board even if
+              the points lag, because the job is the asset. A Monitor-band receiver
+              whose target share cracks for a third straight week goes up even if he
+              salvaged one of those weeks with a touchdown, because the touchdown is
+              hiding the trend the meter is built to catch. Injury news changes scores
+              only when it carries a timeline; a questionable tag is a Sunday-morning
+              check, not a panic input. A coaching or quarterback change is structural
+              the moment it is announced, because it rewrites every role downstream.
+              The meter moves when the job moves. Everything else is scoring noise.
+            </p>
+            <div class="highlight-box">
+              Bottom line: panic is a conclusion, and it has to be earned. Three weeks
+              of trend or a structural change, circumstances audited first, elite
+              players innocent until the usage proves otherwise. One bad week is
+              weather, and you do not sell your roster over weather.
+            </div>
+        """,
+    },
+
+    "usage-over-box-score": {
+        "title": "Usage Over Box Score: Why Snaps and Targets Predict Points",
+        "summary": "Yards can be luck. Snaps are a job. How to read usage, role, and "
+                   "form to make start and sit calls before the points show up, and "
+                   "where weather and injuries actually fit.",
+        "published": "2026-12-10",
+        "updated": "2026-12-10",
+        "category": "Weekly Decisions",
+        "body": """
+            <p>
+              The box score is the loudest liar in fantasy football. It will tell you a
+              receiver is a star because he turned three targets into 110 yards and a
+              touchdown, and that his teammate is finished because nine targets became
+              forty quiet yards. A month later the first player is unstartable and the
+              second is a top-twenty receiver, and the box score acts surprised. Snaps,
+              targets, and carries are a coaching staff telling you, in public, who
+              their players are. This guide is how we read them.
+            </p>
+            <h2 class="static-section-title">Snaps are a job, yards are an outcome</h2>
+            <p>
+              A snap share is an employment record. When a running back plays seventy
+              percent of his team's snaps, the staff is saying he is the offense's
+              answer at the position: first down, passing downs, and usually the goal
+              line too. When that share slides to forty over three weeks, the answer
+              changed, whether or not anyone announced it. Yards per carry swing
+              wildly on blocking, game script, and one broken tackle. A back can
+              average 2.9 yards a carry behind a collapsing line and be exactly as
+              talented as he was in September. Manage by yards and you bench good
+              players in bad situations and chase bad players in good ones. Manage by
+              the job. The job is what repeats.
+            </p>
+            <p>
+              Targets work the same way for receivers and tight ends. A target is a
+              quarterback and a play caller choosing a player, on purpose. Target
+              share, the slice of the team's throws a player
+              earns, is the cleanest measure of that trust. A receiver on nine targets
+              a game with bad efficiency is a buy, because efficiency regresses and
+              trust compounds. A receiver scoring on two targets a game is a sell,
+              because touchdowns on no volume are a loan, and the loan comes due.
+            </p>
+            <h2 class="static-section-title">The three drivers of a start or sit call</h2>
+            <p>
+              Every start and sit decision we make runs on three inputs, in this order.
+              Form: what the player has actually produced recently, read over three or
+              four weeks, never one. Role: what his usage says his job is now, which is
+              related to form but not the same thing, since a player can hold a huge
+              role through a quiet month. Matchup: what the opponent does to his
+              position, which adjusts the call at the margins. The order matters
+              because managers instinctively run it backwards, starting with the
+              matchup logo and ending with the player. Matchup is the weakest of the
+              three signals. Role is the strongest. When form and role agree, the call
+              is easy. When they fight, when the points are bad and the role is great,
+              or the points are great and the role is shrinking, believe the role and
+              treat the fight itself as the information.
+            </p>
+            <h2 class="static-section-title">Usage reprices a player before the points do</h2>
+            <p>
+              The most valuable pattern in fantasy football is a role that has already
+              changed and a box score that has not caught up. A receiver whose targets
+              have climbed for three straight weeks while his yardage lags is about to
+              have the week everyone calls a breakout, and the time to acquire or start
+              him is before it. The mirror
+              image is just as tradable: a starter whose snaps are quietly bleeding to
+              a teammate while the points hold up on touchdowns is a sell at full
+              price, weeks before the collapse. Our values and our
+              <a href="/guides/buy-low-sell-high">buy-low and sell-high</a> process move
+              on sustained usage changes and shrug at single scoring spikes. A
+              three-game spike in yards is less informative than a three-game spike in
+              snaps and targets. Yards can be luck. Snaps are a job.
+            </p>
+            <h2 class="static-section-title">Read the trend like a skeptic</h2>
+            <p>
+              Usage can lie too, if you read it carelessly. A backup's snap spike in a
+              blowout is garbage time, not a promotion. A receiver's target surge in a
+              game his team trailed by thirty is a script artifact. A starter's quiet
+              usage week in a game his team won by running out the clock is a game
+              state, not a demotion. The checks are quick: was the game competitive,
+              was the role there in the first half as well as the fourth quarter, and
+              did the usage survive the following week against a normal opponent. One
+              week of usage is a hint. Two is a signal. Three is a fact you should be
+              managing by. That is the same persistence standard the Panic Meter uses.
+            </p>
+            <h2 class="static-section-title">Injuries and weather: the two checks before kickoff</h2>
+            <p>
+              Two things change on Sunday morning, and both override the above. First,
+              injury status: check it fresh, every time. A questionable
+              tag changes the lean or, at minimum, attaches a check-the-inactives
+              condition to it, and a player returning from a multi-week absence often
+              returns to a managed role. A start
+              or sit call made on Thursday's usage data and never re-checked against
+              Sunday's inactives is half a call. Second, weather: it only counts where
+              it actually hits the position. Wind is the big one, and it hits kickers
+              and deep passing hardest, because it moves field goal range and
+              downfield accuracy. Rain and cold move far less than the pregame
+              graphics suggest, and dome games remove the question entirely.
+              Do not bench a target-earner over a forecast. Do check a kicker or a
+              deep-ball receiver in real wind.
+            </p>
+            <h2 class="static-section-title">What would change the read</h2>
+            <p>
+              A role is a fact until the staff revises it, and the revisions announce
+              themselves in the same data: a teammate's return from injury that
+              re-splits a backfield, a quarterback change that re-aims the target tree,
+              a trade that imports a starter into a room. When any of those land, throw
+              out the trend lines built under the old structure and start counting
+              again. What never changes the read is a single box score. The managers
+              who win these arguments are not the ones with the best opinions about
+              players. They are the ones who keep reading the employment records
+              while everyone else reads the highlights.
+            </p>
+            <div class="highlight-box">
+              Bottom line: manage by the job, not the outcome. Snaps and targets over
+              three weeks tell you what a player is; one week of yards tells you what
+              happened. Check injuries and inactives before kickoff, respect wind
+              where it actually bites, and let usage reprice your players before the
+              box score does it for everyone.
+            </div>
+        """,
+    },
+
+    "panic-meter-week-9": {
+        "title": "Panic Meter: Week 9",
+        "summary": "The Week 9 board, first published November 9, 2026: two role flips "
+                   "confirm at the top, a Detroit cluster boards together, and the "
+                   "league's most secure role anchors the Relax end.",
+        "published": "2026-11-09",
+        "updated": "2026-11-09",
+        "category": "Weekly Decisions",
+        "body": """
+            <p>
+              This is the Week 9 edition of the Panic Meter, first published on
+              November 9, 2026, covering the Week 9 Thursday and Sunday games. The
+              method is the one in our
+              <a href="/guides/panic-meter-when-to-worry">Panic Meter guide</a>: a score
+              needs a trend of three or more weeks or a structural change, circumstances
+              are audited before the player, and the evidence under every score cites
+              the trend, not just the latest game. Week 9 produced the board's clearest
+              top of the season: two running back rooms that flipped in Week 7 and
+              confirmed the flip in Week 9, the pattern the persistence gate is built
+              to catch.
+            </p>
+            <img class="guide-photo" src="/static/images/guides/panic-jeanty.jpg" alt="Ashton Jeanty in a Raiders uniform during a game">
+            <h2 class="static-section-title">The Week 9 board</h2>
+            <div class="guide-board">
+              <div class="pm-row pm-panic">
+                <div class="pm-head">
+                  <div class="pm-id"><span class="pm-name">Ashton Jeanty</span> <span class="pm-pos">RB, LV</span></div>
+                  <div class="pm-score"><div class="pm-num">8</div><div class="pm-band">Panic</div></div>
+                </div>
+                <div class="pm-meter" aria-hidden="true"><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg"></span><span class="pm-seg"></span></div>
+                <p class="pm-line">6 carries, split even with Washington. The lead role is gone.</p>
+              </div>
+              <div class="pm-row pm-panic">
+                <div class="pm-head">
+                  <div class="pm-id"><span class="pm-name">J.K. Dobbins</span> <span class="pm-pos">RB, DEN</span></div>
+                  <div class="pm-score"><div class="pm-num">8</div><div class="pm-band">Panic</div></div>
+                </div>
+                <div class="pm-meter" aria-hidden="true"><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg"></span><span class="pm-seg"></span></div>
+                <p class="pm-line">4 carries to Coleman's 17. The flip stuck for a second week.</p>
+              </div>
+              <div class="pm-row pm-panic">
+                <div class="pm-head">
+                  <div class="pm-id"><span class="pm-name">Tucker Kraft</span> <span class="pm-pos">TE, GB</span></div>
+                  <div class="pm-score"><div class="pm-num">7</div><div class="pm-band">Panic</div></div>
+                </div>
+                <div class="pm-meter" aria-hidden="true"><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg"></span><span class="pm-seg"></span><span class="pm-seg"></span></div>
+                <p class="pm-line">3 targets in a 45-point game. Golden and Watson took 18.</p>
+              </div>
+              <div class="pm-row pm-worry">
+                <div class="pm-head">
+                  <div class="pm-id"><span class="pm-name">D'Andre Swift</span> <span class="pm-pos">RB, CHI</span></div>
+                  <div class="pm-score"><div class="pm-num">6</div><div class="pm-band">Worry</div></div>
+                </div>
+                <div class="pm-meter" aria-hidden="true"><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg"></span><span class="pm-seg"></span><span class="pm-seg"></span><span class="pm-seg"></span></div>
+                <p class="pm-line">3.1 points after 27.9 last week. No catches on one target.</p>
+              </div>
+              <div class="pm-row pm-worry">
+                <div class="pm-head">
+                  <div class="pm-id"><span class="pm-name">Zay Flowers</span> <span class="pm-pos">WR, BAL</span></div>
+                  <div class="pm-score"><div class="pm-num">6</div><div class="pm-band">Worry</div></div>
+                </div>
+                <div class="pm-meter" aria-hidden="true"><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg"></span><span class="pm-seg"></span><span class="pm-seg"></span><span class="pm-seg"></span></div>
+                <p class="pm-line">3 catches for 6 yards. Lamar is on IR, Brissett takes over.</p>
+              </div>
+              <div class="pm-row pm-worry">
+                <div class="pm-head">
+                  <div class="pm-id"><span class="pm-name">Jared Goff</span> <span class="pm-pos">QB, DET</span></div>
+                  <div class="pm-score"><div class="pm-num">6</div><div class="pm-band">Worry</div></div>
+                </div>
+                <div class="pm-meter" aria-hidden="true"><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg"></span><span class="pm-seg"></span><span class="pm-seg"></span><span class="pm-seg"></span></div>
+                <p class="pm-line">170 yards, no touchdowns, against a soft Miami defense.</p>
+              </div>
+              <div class="pm-row pm-worry">
+                <div class="pm-head">
+                  <div class="pm-id"><span class="pm-name">Derrick Henry</span> <span class="pm-pos">RB, BAL</span></div>
+                  <div class="pm-score"><div class="pm-num">5</div><div class="pm-band">Worry</div></div>
+                </div>
+                <div class="pm-meter" aria-hidden="true"><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg"></span><span class="pm-seg"></span><span class="pm-seg"></span><span class="pm-seg"></span><span class="pm-seg"></span></div>
+                <p class="pm-line">17 carries for 57 yards. His third dud in four weeks.</p>
+              </div>
+              <div class="pm-row pm-worry">
+                <div class="pm-head">
+                  <div class="pm-id"><span class="pm-name">Jameson Williams</span> <span class="pm-pos">WR, DET</span></div>
+                  <div class="pm-score"><div class="pm-num">5</div><div class="pm-band">Worry</div></div>
+                </div>
+                <div class="pm-meter" aria-hidden="true"><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg"></span><span class="pm-seg"></span><span class="pm-seg"></span><span class="pm-seg"></span><span class="pm-seg"></span></div>
+                <p class="pm-line">2 targets while St. Brown took 10. His share is 8 percent.</p>
+              </div>
+              <div class="pm-row pm-worry">
+                <div class="pm-head">
+                  <div class="pm-id"><span class="pm-name">Sam LaPorta</span> <span class="pm-pos">TE, DET</span></div>
+                  <div class="pm-score"><div class="pm-num">5</div><div class="pm-band">Worry</div></div>
+                </div>
+                <div class="pm-meter" aria-hidden="true"><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg"></span><span class="pm-seg"></span><span class="pm-seg"></span><span class="pm-seg"></span><span class="pm-seg"></span></div>
+                <p class="pm-line">Under 7.5 points three straight weeks. Targets capped at 5.</p>
+              </div>
+              <div class="pm-row pm-worry">
+                <div class="pm-head">
+                  <div class="pm-id"><span class="pm-name">Quinshon Judkins</span> <span class="pm-pos">RB, CLE</span></div>
+                  <div class="pm-score"><div class="pm-num">5</div><div class="pm-band">Worry</div></div>
+                </div>
+                <div class="pm-meter" aria-hidden="true"><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg"></span><span class="pm-seg"></span><span class="pm-seg"></span><span class="pm-seg"></span><span class="pm-seg"></span></div>
+                <p class="pm-line">15 carries for 43 yards against the softest run defense in the league.</p>
+              </div>
+              <div class="pm-row pm-monitor">
+                <div class="pm-head">
+                  <div class="pm-id"><span class="pm-name">Kyren Williams</span> <span class="pm-pos">RB, LAR</span></div>
+                  <div class="pm-score"><div class="pm-num">4</div><div class="pm-band">Monitor</div></div>
+                </div>
+                <div class="pm-meter" aria-hidden="true"><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg"></span><span class="pm-seg"></span><span class="pm-seg"></span><span class="pm-seg"></span><span class="pm-seg"></span><span class="pm-seg"></span></div>
+                <p class="pm-line">9.1 points. Corum took 11 carries again. The split is settling.</p>
+              </div>
+              <div class="pm-row pm-relax">
+                <div class="pm-head">
+                  <div class="pm-id"><span class="pm-name">Jaxon Smith-Njigba</span> <span class="pm-pos">WR, SEA</span></div>
+                  <div class="pm-score"><div class="pm-num">2</div><div class="pm-band">Relax</div></div>
+                </div>
+                <div class="pm-meter" aria-hidden="true"><span class="pm-seg on"></span><span class="pm-seg on"></span><span class="pm-seg"></span><span class="pm-seg"></span><span class="pm-seg"></span><span class="pm-seg"></span><span class="pm-seg"></span><span class="pm-seg"></span><span class="pm-seg"></span><span class="pm-seg"></span></div>
+                <p class="pm-line">10 targets in a 17-point game. The role is untouched.</p>
+              </div>
+            </div>
+            <p>
+              Two names were kept off the board on purpose, and the reasons are part of
+              the method. Jaylen Waddle was excluded on the injury rule after a
+              concussion exit in the first half: a player who leaves a game hurt does
+              not get a panic framing for the game he left. Lamar Jackson is on injured
+              reserve with a thumb injury and a reported six-to-nine-week timeline, so
+              his context is carried on the cards of the Baltimore players he leaves
+              behind rather than as a score of his own.
+            </p>
+            <h2 class="static-section-title">Ashton Jeanty, 8: the split confirmed</h2>
+            <p>
+              Jeanty carried 6 times for 25 yards at San Francisco, caught 5 of 7 targets
+              for minus 5 yards, and scored 7.0 PPR points in a 38 to 17 loss. The other
+              half of the sentence is Mike Washington Jr., who also took 6 carries: Las
+              Vegas ran 15 times total, and the rookie who was drafted as a workhorse
+              got the same rushing workload as his backup. This was his second straight
+              week on the meter after scoring a 9 in Week 8, and the carry trend is the
+              whole case: 23, 21, 19, 15, 10, 10, 8, 2, 6 across the season. The
+              two-carry game was not a blip. It was the new split announcing itself.
+              There was no matchup rescue either: San Francisco had allowed 23.4 points
+              per game to running backs through Week 8, a mid-soft spot, and his
+              expected fantasy points for the week still sat at 13.4. The looks that
+              remained went for 20 total yards. When the carries, the efficiency, and
+              the context all point the same way for a month, the gate calls it what it
+              is: Panic.
+            </p>
+            <h2 class="static-section-title">J.K. Dobbins, 8: the room flipped and stayed flipped</h2>
+            <p>
+              Dobbins took 4 carries for 18 yards and one catch for 4 yards, 3.2 points,
+              at Carolina. Jonah Coleman took 17 carries plus 4 targets, scored 18.8,
+              and carried in every quarter. Like Jeanty, Dobbins was a holdover, a 6 in
+              Week 8, and like Jeanty the trend line is the argument: his carries over
+              his last five games ran 18, 17, 6, 7, 4. The room flipped in Week 7 and
+              Week 9 was the confirmation, in a game Denver won 26 to 21 while running
+              27 times, which removes the game-script defense entirely. The matchup
+              offered no excuse either: Carolina had allowed 26.0 points per game to
+              running backs through Week 8, the third-softest run spot in the league.
+              His expected points collapsed from a 9.4 per-game rate through Week 8 to
+              4.3 in Week 9. The opportunity itself left, and a running back without
+              opportunity is a bench player with a famous name.
+            </p>
+            <img class="guide-photo" src="/static/images/guides/panic-kraft.jpg" alt="Tucker Kraft in a Packers uniform during a game">
+            <h2 class="static-section-title">Tucker Kraft, 7: invisible in a 45-point game</h2>
+            <p>
+              Kraft's line is the strangest on the board: 3 targets, 1 catch for 1 yard,
+              1.9 points, in a game Green Bay won 45 to 27 with Jordan Love throwing for
+              372 yards and 3 touchdowns. The Packers put 27 targets into that game and
+              18 of them went to Matthew Golden (10 targets, 32.4 points) and Christian
+              Watson (8 targets, 30.1). Kraft had been the steadiest target at the
+              position: 6, 3, 8, 7, 5, 8, 6, 6 targets over the first eight weeks at
+              11.1 points per game. New England's defense, which had allowed 11.9 points
+              per game to tight ends, offers some context, but a TE1's share does not
+              halve in a 45-point game on matchup alone. His expected points fell to 6.4
+              against a 10.8 per-game rate through Week 8. A tight end's value is his
+              share of a passing offense, and for one week, in the offense's best game
+              of the year, the share went somewhere else. That is a Panic-band week with
+              a clear path down: one normal target week restores the order.
+            </p>
+            <h2 class="static-section-title">The Worry band: Swift, Flowers, and Goff</h2>
+            <p>
+              D'Andre Swift (6) scored 3.1 points a week after 27 carries and 27.9:
+              12 carries for 31 yards, one target, no catches, in a 27 to 24 win over
+              Tampa Bay. What held the score at a 6 instead of the Panic band is that
+              the role did not flip: he still led Chicago's room with 12 of 22 team rush
+              attempts and carried in all four quarters. Tampa Bay had allowed 16.9
+              points per game to backs, the third-toughest run spot in the league. The
+              opportunity halved and the finishing vanished, but the job is his, and the
+              meter prices jobs.
+            </p>
+            <img class="guide-photo" src="/static/images/guides/panic-flowers.jpg" alt="Zay Flowers in a Ravens uniform during a game">
+            <p>
+              Zay Flowers (6) caught 3 of 6 targets for 6 yards on Thursday night in a
+              33 to 10 loss to Jacksonville. His share held at 38 percent of Baltimore's
+              16 team targets, so the role is intact. The offense around it is not.
+              Lamar Jackson is on injured reserve for a reported six to nine weeks,
+              Tyler Huntley is out for the year, rookie Joe Fagnano started Thursday
+              (18 attempts, 60 yards, 2 interceptions), and Jacoby Brissett, acquired by
+              trade, was expected to start the rest of the way. It was Flowers' second
+              straight week on the meter, Baltimore's fourth straight loss, and the
+              panic here is honestly a quarterback panic with a wide receiver's name on
+              it. Jacksonville had allowed 37.1 points per game to receivers, a soft
+              spot that never got a chance to matter.
+            </p>
+            <p>
+              Jared Goff (6) threw 25 times for 170 yards, no touchdowns and an
+              interception, 6.3 points, in a 19 to 9 loss at Miami: the worst week of
+              the season for a quarterback running at 20.4 points per game through Week
+              8. His Week 8 dud had an excuse, the league's toughest quarterback defense
+              in Minnesota. Miami, which had allowed 20.6 points per game to
+              quarterbacks, the eighth-softest spot, offered none. He dragged the whole
+              offense with him: Detroit scored 19, Jameson Williams saw 2 targets, and
+              Sam LaPorta stayed under 7.5 points for a third straight week. Three of
+              his weapons are on this board with him, which is the tell that this is an
+              offense-level event, not three separate player problems.
+            </p>
+            <img class="guide-photo" src="/static/images/guides/panic-henry.jpg" alt="Derrick Henry in a Ravens uniform during a game">
+            <h2 class="static-section-title">The 5s: Henry, Jameson Williams, LaPorta, and Judkins</h2>
+            <p>
+              Derrick Henry (5) carried 17 times for 57 yards with no targets, 5.6
+              points, on Thursday night, while Justice Hill turned 9 carries and 3
+              targets into 18.2. The four-week shape is the case: 21.0, 5.0, 5.9, 14.0
+              and now 5.6, three games under 6 in four weeks for a back drafted as an
+              RB1 who had averaged 17.1 per game through Week 8. Context held the score
+              at a 5: Jacksonville was the toughest run spot in the league at 16.3
+              points per game allowed, and Baltimore played the night with a rookie
+              undrafted quarterback, so boxes were loaded. The forward worry is real
+              even so: with Jackson out six to nine weeks, the stacked boxes are the
+              rest-of-season picture, not a one-night one.
+            </p>
+            <img class="guide-photo" src="/static/images/guides/panic-jameson.jpg" alt="Jameson Williams in a Lions uniform during a game">
+            <p>
+              Jameson Williams (5) saw 2 targets, 8 percent of Detroit's 25, while
+              Amon-Ra St. Brown took 10, a week after Williams' own lines of 9 targets
+              (26.1 points) and 6 targets (17.0). Boom-bust is his baseline, which caps
+              the score: a two-target game is inside his distribution. Sam LaPorta (5)
+              made it three straight weeks under 7.5 points (2.8, 6.5, 7.2) with target
+              lines of 2, 5 and 5 against the 8, 7, 13 and 5 of his first four full
+              games, and he did it against Miami, the third-softest tight end spot in
+              the league at 19.2 points per game allowed. The soft spot produced 7.2.
+            </p>
+            <img class="guide-photo" src="/static/images/guides/panic-judkins.jpg" alt="Quinshon Judkins in a Browns uniform during a game">
+            <p>
+              Quinshon Judkins (5) carried 15 times for 43 yards, 5.5 points, at New
+              Orleans, the softest run spot in the league at 29.9 points per game
+              allowed to backs through Week 8, and the spot produced 2.9 yards per
+              carry. His share cracked with it: 15 of Cleveland's 34 rush attempts
+              (44 percent) after 11 of 15 (73 percent) in Week 8, while Dylan Sampson
+              took 8 carries plus 6 targets and outscored him. His Week 8 dud had a
+              role excuse. This one has neither, and his expected points of 12.1 against
+              5.5 actual say the opportunity was flex-level and the return was a bench
+              line.
+            </p>
+            <img class="guide-photo" src="/static/images/guides/panic-kyren.jpg" alt="Kyren Williams in a Rams uniform during a game">
+            <h2 class="static-section-title">Kyren Williams, 4: a split that is settling, slowly</h2>
+            <p>
+              Kyren Williams scored 9.1 points at Washington on 15 carries for 45 yards
+              while Blake Corum took 11 carries for 58 and outscored him at 11.8. The
+              split is three weeks old, not one: Corum's carries run 17, 11, 11 over
+              Weeks 7 to 9 after 5, 5 and 9 over Weeks 3 to 6, and Kyren's share of the
+              Rams' 29 rush attempts was 52 percent, a committee number for a back
+              drafted as a bellcow. What holds this at a 4, Monitor rather than Worry,
+              is that the lead role is still his and the opportunity still prices like
+              it: 16.9 expected points in Week 9 against a 17.5 per-game season rate.
+              Sunday was production lagging inside a shrinking but intact job. The card
+              says the quiet part out loud: if Corum's share holds near 40 percent for
+              another week, this score goes up, not down.
+            </p>
+            <img class="guide-photo" src="/static/images/guides/panic-jsn.jpg" alt="Jaxon Smith-Njigba in a Seahawks uniform during a game">
+            <h2 class="static-section-title">Jaxon Smith-Njigba, 2: the Relax anchor</h2>
+            <p>
+              Every board needs its control case, and Week 9's was the best receiver in
+              fantasy football having his worst week of the season: 10 targets, 7
+              catches for 51 yards, 12.1 points, in a 17 to 3 win over Arizona. His
+              first eight weeks ran 26.2, 42.5, 35.4, 12.6, 22.8, 25.4, 31.3, 23.8, and
+              the quiet week still came on double-digit targets. His expected points
+              were 16.2 against a 20.2 per-game rate, on a league-best 27.5 actual
+              points per game through Week 8. The gap was finishing, in a game Seattle
+              won by running 33 times. Production lagging on elite, secure volume is
+              the buy-low shape this meter exists to separate from panic, and he is the
+              proof the cap still holds: a top-five player does not climb this board on
+              one week of anything.
+            </p>
+            <h2 class="static-section-title">What would change these reads</h2>
+            <p>
+              The board is a snapshot with conditions attached. Jeanty and Dobbins come
+              down only when the carry split reverses for two straight weeks, not when
+              one of them scores a touchdown on six touches. Kraft's 7 falls the first
+              week his targets return to the six-to-eight range in a normal game.
+              Flowers and Henry are hostage reads: both reprice the day Baltimore's
+              quarterback situation resolves, and not before. Kyren's 4 is the board's
+              most honest coin flip, one more Corum week from a 6. And the Detroit
+              cluster resolves together or not at all: if Goff's offense produces one
+              normal week, three scores fall at once. The scores are not opinions
+              about players. They are statements about roles, with the evidence
+              attached, and they move when the roles do. For the rules themselves, see
+              <a href="/guides/usage-over-box-score">usage over box score</a>.
+            </p>
+            <div class="highlight-box">
+              Bottom line, Week 9: the top of the board was not about points at all.
+              Two backfields flipped in Week 7 and confirmed it in Week 9, and the
+              meter's job was to say so in the week it confirmed, while the league's
+              most secure role sat at a 2 with his worst game of the year.
+            </div>
+        """,
+    },
+
+    "dynasty-outlook-washington-burden-golden": {
+        "title": "Dynasty Outlook: Parker Washington vs Luther Burden III vs Matthew Golden",
+        "summary": "The first Dynasty Outlook trio, from October 22, 2026: three young "
+                   "receivers priced within a breath of each other, separated by target "
+                   "quality, efficiency paradoxes, and touchdown debt. Discussion only.",
+        "published": "2026-10-22",
+        "updated": "2026-10-22",
+        "category": "Guides",
+        "body": """
+            <p>
+              This article collects the first Dynasty Outlook thread, published on
+              October 22, 2026, through Week 6 of the 2026 season. The format is the one
+              every later edition kept: three players at one position whose production
+              sits close enough that the interesting question is not who scored more, but
+              what the scoring is made of. Each player gets a headline and the analytical
+              bullets from his card: expected points, target quality, efficiency, and
+              touchdown debt. There is no verdict in a Dynasty Outlook, no pick and no
+              ranking. The thread printed the evidence, and the closing poll asked
+              readers the same question the cards ask: who you got?
+            </p>
+            <div class=\"do-card\">
+            <img class=\"guide-photo\" src=\"/static/images/guides/outlook-washington.jpg\" alt=\"Parker Washington in a Jaguars uniform during a game\">
+            <div class=\"do-namebar\"><span class=\"do-name\">Parker Washington</span><span class=\"do-nums\">15.3 PTS/G &middot; 14.18 EXP/G</span></div>
+            <div class=\"do-body\">
+            <h2 class=\"static-section-title\">Parker Washington: the volume case</h2>
+            <p>
+              Washington's line through Week 6 was 15.3 points per game on 14.18 expected,
+              with a 25.7 percent target share in Jacksonville's offense. The shape of
+              the case is a receiver whose role grew into the team's top usage spot over
+              the first six weeks, and whose production and opportunity are nearly in
+              balance: he is scoring roughly what his targets say he should, with a
+              small surplus rather than a debt in either direction. That balance is its
+              own kind of argument. A player scoring at expectation on a rising share
+              does not need regression to help or hurt him; he needs the share to hold.
+              The tension on his card was never efficiency. It was whether a role built
+              over six weeks, in a room whose target tree was still rearranging itself,
+              is a foundation or a window. The card also carried his room context
+              honestly: the usage had grown while a teammate's role shrank, and roles
+              taken that way can be given back the same way.
+            </p>
+                        </div>
+            </div><div class=\"do-card\">
+            <img class=\"guide-photo\" src=\"/static/images/guides/outlook-burden-1022.jpg\" alt=\"Luther Burden III in a Bears uniform during a game\">
+            <div class=\"do-namebar\"><span class=\"do-name\">Luther Burden III</span><span class=\"do-nums\">12.2 PTS/G &middot; 13.83 EXP/G</span></div>
+            <div class=\"do-body\">
+            <h2 class=\"static-section-title\">Luther Burden III: the efficiency paradox</h2>
+            <p>
+              Burden's line was 12.2 points per game on 13.83 expected, with a 22.1
+              percent target share, the lowest production of the three and an expected
+              points line much closer to Washington's than the scoring suggests. The
+              paradox on his card was a 1.00 RACR: his actual receiving production
+              matched his air yards almost exactly, the profile of a receiver converting
+              his opportunities at full value, paired with touchdowns owed, scoring debt
+              the expected-touchdown math said should come back to him. The counterweight
+              was role stability. His usage had swung hard week to week, from a featured
+              week to a quiet one, in a healthy Chicago room with several mouths in it.
+              So the Burden question was never talent. The per-target and per-air-yard
+              numbers were the cleanest kind of good. The question was whether a role
+              that volatile can hold the share long enough for the owed touchdowns and
+              the efficiency to cash, or whether the swings themselves are the profile.
+            </p>
+                        </div>
+            </div><div class=\"do-card\">
+            <img class=\"guide-photo\" src=\"/static/images/guides/outlook-golden-1022.jpg\" alt=\"Matthew Golden in a Packers uniform during a game\">
+            <div class=\"do-namebar\"><span class=\"do-name\">Matthew Golden</span><span class=\"do-nums\">16.8 PTS/G &middot; 17.14 EXP/G</span></div>
+            <div class=\"do-body\">
+            <h2 class=\"static-section-title\">Matthew Golden: production at expectation, with a room caveat</h2>
+            <p>
+              Golden's line was the biggest of the three: 16.8 points per game on 17.14
+              expected, a 25.8 percent target share, at age 23. He was producing at
+              essentially exactly his opportunity, which cuts both ways in a discussion
+              like this. There is no touchdown debt inflating the line and no debt owed
+              back to him either; what you see is what the role currently pays. The card
+              made a point of noting the production had been earned with Christian Watson
+              healthy and playing, not in a thinned room, which matters for how much of
+              the share to project forward. The caveat printed on his card was Jayden
+              Reed's eventual return from injured reserve, the one identifiable event
+              that could re-deal Green Bay's targets. Until that event arrived, the
+              Golden case was the simple one: the largest role of the three, producing
+              at its expected rate, in an offense that spreads the ball by design.
+            </p>
+            <h2 class=\"static-section-title\">The tensions the thread was really about            </div>
+            </div></h2>
+            <p>
+              Put the three lines next to each other and the discussion writes itself.
+              Washington and Golden held nearly identical target shares (25.7 and 25.8
+              percent) with different shapes underneath: Washington scoring a touch
+              above expectation, Golden scoring at it. Burden held the efficiency trump
+              cards, the 1.00 RACR and the owed touchdowns, on the smallest and least
+              stable role. Age separated them by almost nothing, 24, 22 and 23, so this
+              was never an age argument. It was a stability argument: do you weight the
+              player whose production is already banked on a full share, or the player
+              whose per-opportunity numbers say his production has not caught up to his
+              play? Every Dynasty Outlook since has been some version of that same
+              question, which is why this set opened the series.
+            </p>
+            <h2 class=\"static-section-title\">The full lines, side by side</h2><div class=\"guide-table-scroll\"><table class=\"guide-table do-table\"><tr><th class=\"col-main\">Player</th><th class=\"num\">Pts/g</th><th class=\"num\">Expected/g</th><th class=\"col-text\">The rest of the line</th></tr><tr><td class=\"col-main\">Parker Washington</td><td class=\"num\">15.3</td><td class=\"num\">14.18</td><td class=\"col-text\">25.7% target share</td></tr><tr><td class=\"col-main\">Luther Burden III</td><td class=\"num\">12.2</td><td class=\"num\">13.83</td><td class=\"col-text\">22.1% target share, 1.00 RACR, touchdowns owed</td></tr><tr><td class=\"col-main\">Matthew Golden</td><td class=\"num\">16.8</td><td class=\"num\">17.14</td><td class=\"col-text\">25.8% target share</td></tr></table></div><p>The table is the discussion in one view: where the two point columns disagree is where the thread lived.</p>
+            <h2 class=\"static-section-title\">What would change the read</h2>
+            <p>
+              For Washington, the share holding through the second half, against a full
+              room, would settle the foundation question; a slide back toward a shared
+              role would reopen it. For Burden, two or three consecutive weeks of stable
+              featured usage would do more for his case than any single spike game,
+              because the volatility is the case against him. For Golden, Reed's return
+              was the dated event: how Green Bay's targets re-dealt in the first two
+              weeks after it would say more than any projection. The thread closed with
+              a 24-hour poll in the same who-you-got format the series still uses. The
+              numbers above are the Week 6 snapshot the cards were built on, and they
+              are kept here as they ran. Later editions are collected in
+              <a href=\"/guides/dynasty-outlook-olave-flowers-mcmillan\">Dynasty Outlook: Olave, Flowers and McMillan</a>
+              and the rest of the series.
+            </p>
+                        <div class=\"do-poll\">
+              <div class=\"do-poll-q\">Who you got?</div>
+              <div class=\"do-poll-names\">Parker Washington &middot; Luther Burden III &middot; Matthew Golden</div>
+              <div class=\"do-poll-note\">The thread closed with a 24-hour poll in the same who-you-got format the series still uses.</div>
+            </div>
+            <div class=\"highlight-box\">
+              Bottom line: three receivers, three different arguments. Washington's was
+              volume already earned, Burden's was efficiency waiting on a stable role,
+              and Golden's was the biggest role producing exactly at expectation, with
+              a teammate's return circled on the calendar.
+            </div>
+        """,
+    },
+    "dynasty-outlook-olave-flowers-mcmillan": {
+        "title": "Dynasty Outlook: Chris Olave vs Zay Flowers vs Tetairoa McMillan",
+        "summary": "The November 17, 2026 Dynasty Outlook: Olave's volume and touchdown "
+                   "debt, Flowers scoring ahead of his opportunity, and McMillan doing "
+                   "it at 23. Through Week 10, discussion only.",
+        "published": "2026-11-17",
+        "updated": "2026-11-17",
+        "category": "Guides",
+        "body": """
+            <p>
+              This edition of Dynasty Outlook ran on November 17, 2026, through Week 10.
+              Three wide receivers within two points per game of each other (17.7, 15.9
+              and 15.6 on the site payload; 16.38, 15.43 and 14.56 in the metrics
+              window), at ages 26.3, 26.1 and 23.6. The set was built to be argued about:
+              one player's production rests on league-level volume with touchdowns owed,
+              one is scoring ahead of the opportunity he is given, and one is doing
+              nearly all of it at 23 years old. As always in this series, there is no
+              verdict. The evidence is the post.
+            </p>
+            <div class=\"do-card\">
+            <img class=\"guide-photo\" src=\"/static/images/guides/outlook-olave.jpg\" alt=\"Chris Olave in a Saints uniform during a game\">
+            <div class=\"do-namebar\"><span class=\"do-name\">Chris Olave</span><span class=\"do-nums\">16.38 PTS/G &middot; 17.57 EXP/G</span></div>
+            <div class=\"do-body\">
+            <h2 class=\"static-section-title\">Chris Olave: real volume, unpaid touchdowns</h2>
+            <p>
+              Olave's card read: 16.38 points per game on 17.57 expected, the volume
+              real at 9.7 targets per game and a 26.5 percent share, and the touchdowns
+              not: 2 scored against 3.77 expected. His per-target quality was the set's
+              strongest, a plus 0.34 EPA per target and a 59.8 percent success rate, the
+              profile of a receiver winning his routes and moving chains when the ball
+              came. The counterweight was printed on the same card: his targets had
+              fallen from 12.0 per game early to 8.7 per game late, and his points had
+              followed them down, 23.5 early to 11.5 late. So the Olave discussion was
+              two facts pulling opposite directions. The opportunity quality and the
+              touchdown debt said the production had room to grow back. The trend in the
+              volume itself said the role was shrinking while everyone watched. His
+              RACR of 0.68 added a third note: his quarterbacks' air yards were not all
+              arriving as completions, a target-quality tax he does not control.
+            </p>
+                        </div>
+            </div><div class=\"do-card\">
+            <img class=\"guide-photo\" src=\"/static/images/guides/panic-flowers.jpg\" alt=\"Zay Flowers in a Ravens uniform during a game\">
+            <div class=\"do-namebar\"><span class=\"do-name\">Zay Flowers</span><span class=\"do-nums\">15.43 PTS/G &middot; 13.42 EXP/G</span></div>
+            <div class=\"do-body\">
+            <h2 class=\"static-section-title\">Zay Flowers: scoring ahead of the volume</h2>
+            <p>
+              Flowers' card read: 15.43 points per game against 13.42 expected, with 3
+              touchdowns scored on 1.86 expected, which is to say his scoring was running
+              ahead of his opportunity. What he does with the ball was the set's best:
+              7.3 yards after the catch per catch and plus 2.69 YAC above expectation,
+              both clear of the other two, on a short 7.3-yard average depth of target.
+              He is a manufactured-touch and run-after-catch receiver, and the numbers
+              say the manufacturing works. The tension on his card was the late split:
+              22.4 points per game early, 5.6 late, a collapse that tracked Baltimore's
+              quarterback room falling apart around him rather than his own role, which
+              held at a 24.7 percent target share and 7.9 targets per game. His EPA per
+              target, plus 0.17, and 52.1 percent success rate trailed Olave's
+              per-target quality. The Flowers question was whether you price the player
+              (elite after the catch, role intact) or the situation (an offense whose
+              ceiling had been lowered by injury at quarterback, with his red-zone work
+              at 0.67 targets per game the thinnest of the three).
+            </p>
+                        </div>
+            </div><div class=\"do-card\">
+            <img class=\"guide-photo\" src=\"/static/images/guides/outlook-mcmillan.jpg\" alt=\"Tetairoa McMillan in a Panthers uniform during a game\">
+            <div class=\"do-namebar\"><span class=\"do-name\">Tetairoa McMillan</span><span class=\"do-nums\">14.56 PTS/G &middot; 15.78 EXP/G</span></div>
+            <div class=\"do-body\">
+            <h2 class=\"static-section-title\">Tetairoa McMillan: the touchdown debt of the three, at 23</h2>
+            <p>
+              McMillan's card read: 14.56 points per game on 15.78 expected at age 23,
+              with 3 touchdowns against 4.82 expected, the touchdown debt of the three.
+              His quarterbacks posted a 101.3 rating when targeting him and he led the
+              set in red-zone targets at 1.00 per game, on a 25.0 percent share and 8.7
+              targets per game. His efficiency sat between the other two, plus 0.28 EPA
+              per target and a 58.2 percent success rate, with a 0.76 RACR. And his trend
+              pointed the other way from Olave's: 9.8 points per game early, 11.3 late,
+              with targets ticking up from 7.7 to 8.0 per game. The McMillan discussion
+              was the age and trajectory one. He was producing within two points of two
+              26-year-olds while being owed the most touchdowns of the set and while
+              his role was still growing. The counter-argument was also on the card:
+              his per-catch explosiveness (3.3 YAC per catch) was modest, and a
+              debt-driven case asks you to wait for touchdowns in an offense that had
+              not produced many for anyone.
+            </p>
+            <h2 class=\"static-section-title\">The tensions the thread was really about            </div>
+            </div></h2>
+            <p>
+              The set reduces to a question about which kind of gap you trust. Olave's
+              gap was volume shrinking in real time, with the best target quality of the
+              three and touchdowns owed on top. Flowers' gap was between the player and
+              his situation, elite YAC numbers inside an offense in trouble. McMillan's
+              gap was between present production and expected production, the largest
+              touchdown debt, at the youngest age, on the only rising trend. Expected
+              points framed all three: 17.57, 13.42 and 15.78, a different order than
+              the actual points, which is the entire reason the series prints both.
+              Production tells you what happened. Expected production, target quality,
+              and the trend tell you what is straining to happen next.
+            </p>
+            <h2 class=\"static-section-title\">The full lines, side by side</h2><div class=\"guide-table-scroll\"><table class=\"guide-table do-table\"><tr><th class=\"col-main\">Player</th><th class=\"num\">Pts/g</th><th class=\"num\">Expected/g</th><th class=\"col-text\">The rest of the line</th></tr><tr><td class=\"col-main\">Chris Olave</td><td class=\"num\">16.38</td><td class=\"num\">17.57</td><td class=\"col-text\">9.7 targets/g, 26.5% share, +0.34 EPA/target, 59.8% success, 0.68 RACR, 2.9 YAC per catch, 0.89 red-zone targets/g, 2 TD vs 3.77 expected</td></tr><tr><td class=\"col-main\">Zay Flowers</td><td class=\"num\">15.43</td><td class=\"num\">13.42</td><td class=\"col-text\">7.9 targets/g, 24.7% share, +0.17 EPA/target, 52.1% success, 1.31 RACR, 7.3 YAC per catch, 0.67 red-zone targets/g, 3 TD vs 1.86 expected</td></tr><tr><td class=\"col-main\">Tetairoa McMillan</td><td class=\"num\">14.56</td><td class=\"num\">15.78</td><td class=\"col-text\">8.7 targets/g, 25.0% share, +0.28 EPA/target, 58.2% success, 0.76 RACR, 3.3 YAC per catch, 1.00 red-zone targets/g, 3 TD vs 4.82 expected</td></tr></table></div><p>The table is the discussion in one view: where the two point columns disagree is where the thread lived.</p>
+            <h2 class=\"static-section-title\">What would change the read</h2>
+            <p>
+              For Olave, the target trend was the whole watch: two more weeks at the
+              lower rate would turn a dip into a new role, while a return to double
+              digits would make the late split a blip. For Flowers, the quarterback
+              situation in Baltimore was the variable; his own usage never moved, so
+              his case re-rated with his offense's health. For McMillan, the owed
+              touchdowns were the test: debt that keeps growing without cashing becomes
+              a profile (a receiver whose offense stalls in the red zone) rather than a
+              promise. The thread closed with the series' 24-hour who-you-got poll. The
+              next edition is
+              <a href=\"/guides/dynasty-outlook-chase-st-brown-lamb\">Dynasty Outlook: Chase, St. Brown and Lamb</a>,
+              and the format rules for the whole series are the ones in the
+              <a href=\"/guides/dynasty-outlook-washington-burden-golden\">first edition</a>:
+              discussion, evidence, no verdict.
+            </p>
+                        <div class=\"do-poll\">
+              <div class=\"do-poll-q\">Who you got?</div>
+              <div class=\"do-poll-names\">Chris Olave &middot; Zay Flowers &middot; Tetairoa McMillan</div>
+              <div class=\"do-poll-note\">The poll asked who you got. The cards just showed the work.</div>
+            </div>
+            <div class=\"highlight-box\">
+              Bottom line: Olave brought the volume and the target quality, Flowers
+              brought the after-catch numbers inside a broken situation, and McMillan
+              brought the age, the red-zone role, and the biggest pile of unpaid
+              touchdowns. The poll asked who you got. The cards just showed the work.
+            </div>
+        """,
+    },
+
+    "dynasty-outlook-chase-st-brown-lamb": {
+        "title": "Dynasty Outlook: Ja'Marr Chase vs Amon-Ra St. Brown vs CeeDee Lamb",
+        "summary": "The November 24, 2026 Dynasty Outlook: three star receivers with "
+                   "three different production engines, efficiency, share, and pure "
+                   "workload, through Week 11. Discussion only.",
+        "published": "2026-11-24",
+        "updated": "2026-11-24",
+        "category": "Guides",
+        "body": """
+            <p>
+              This edition ran on November 24, 2026, through Week 11, and it was the
+              heavyweight set of the series: Ja'Marr Chase, Amon-Ra St. Brown and CeeDee
+              Lamb, ages 26.7, 27.0 and 27.6, all within a year of each other, with
+              production of 21.5, 20.4 and 22.0 points per game on the site payload. When
+              the names are this big, the discussion is not about whether they are good.
+              It is about what each player's production is made of, and which ingredient
+              you trust to survive. The thread ran poll-first, the series format since
+              November 20.
+            </p>
+            <div class=\"do-card\">
+            <img class=\"guide-photo\" src=\"/static/images/guides/outlook-chase.jpg\" alt=\"Ja'Marr Chase in a Bengals uniform during a game\">
+            <div class=\"do-namebar\"><span class=\"do-name\">Ja'Marr Chase</span><span class=\"do-nums\">20.19 PTS/G &middot; 16.91 EXP/G</span></div>
+            <div class=\"do-body\">
+            <h2 class=\"static-section-title\">Ja'Marr Chase: efficiency with a rising late split</h2>
+            <p>
+              Chase's card read: 20.19 points per game on 16.91 expected, with 7
+              touchdowns against 5.44 expected, and the late split rising, 61.7 yards per
+              game early to 139.0 late. His plus 0.47 EPA per target and 3.13 yards of
+              separation were the set's strongest per-target marks, with plus 1.65 YAC
+              above expectation on top. Read together, that is a receiver winning at
+              every stage of the play: getting open, producing after the catch, and
+              scoring ahead of his touchdown expectation. The context printed with the
+              set mattered too: his data window came mostly without his starting
+              quarterback and with his running mate healthy, so the production was not
+              an injury artifact in either direction, and he returned from a one-game
+              suspension in Week 13 with the quarterback back. The tension on the Chase
+              card was the expected points themselves: at 16.91, his opportunity line
+              was the lowest of the three, which means his production carried the
+              largest efficiency surplus of the set, and efficiency surpluses are the
+              thing skeptics always ask to see twice.
+            </p>
+                        </div>
+            </div><div class=\"do-card\">
+            <img class=\"guide-photo\" src=\"/static/images/guides/outlook-stbrown.jpg\" alt=\"Amon-Ra St. Brown in a Lions uniform during a game\">
+            <div class=\"do-namebar\"><span class=\"do-name\">Amon-Ra St. Brown</span><span class=\"do-nums\">19.81 PTS/G &middot; 18.06 EXP/G</span></div>
+            <div class=\"do-body\">
+            <h2 class=\"static-section-title\">Amon-Ra St. Brown: the share and the red zone</h2>
+            <p>
+              St. Brown's card read: 19.81 points per game on 18.06 expected, a 29.5
+              percent target share and 1.90 red-zone targets per game, with a 1.02 RACR
+              that led the three and 8 touchdowns against 6.16 expected. His is the
+              possession engine: the highest share of the set, near-total conversion of
+              his air yards, and a red-zone role that keeps his touchdown floor sturdy.
+              One correction is worth keeping, because it shows the series' standard:
+              an early draft of his card claimed he led the set in red-zone work, and
+              the numbers said otherwise, Lamb at 1.91 per game against his 1.90, so
+              the claim came out. The tension on his card was
+              the trend: targets dipped from 11.7 per game early to 7.0 per game late,
+              and the points followed, 25.3 down to 19.0. A share that large does not
+              usually shrink quietly, so the discussion on his card was whether the dip
+              was a month of game scripts or the first sign of Detroit's target tree
+              genuinely re-dealing.
+            </p>
+                        </div>
+            </div><div class=\"do-card\">
+            <img class=\"guide-photo\" src=\"/static/images/guides/outlook-lamb.jpg\" alt=\"CeeDee Lamb in a Cowboys uniform during a game\">
+            <div class=\"do-namebar\"><span class=\"do-name\">CeeDee Lamb</span><span class=\"do-nums\">22.93 PTS/G &middot; 22.99 EXP/G</span></div>
+            <div class=\"do-body\">
+            <h2 class=\"static-section-title\">CeeDee Lamb: the workload engine</h2>
+            <p>
+              Lamb's card read: 22.93 points per game on 22.99 expected, the volume
+              leading the three at 12.1 targets and 100.7 yards per game, and the
+              scoring sitting right at expectation, 9 touchdowns against 8.91 expected.
+              His plus 0.25 EPA per target trailed the three, and the card said what
+              that means plainly: the points are workload, not per-target efficiency.
+              Whether that is a criticism depends on your theory of what lasts. Workload
+              this size is a coaching staff's revealed preference, renewed weekly, and
+              production that matches expectation almost exactly is the easiest kind to
+              project. The counter-argument was printed too: a player producing at
+              expectation has no debt coming back to lift him, and if the volume ever
+              normalizes toward the league's other WR1s, there is no efficiency cushion
+              underneath. His was the highest expected-points line of the three by a
+              wide margin (22.99 against 18.06 and 16.91), and in a series built on the
+              gap between points and expected points, Lamb's gap was zero, which made
+              him the control case: this is what a fully priced superstar looks like.
+            </p>
+            <h2 class=\"static-section-title\">The tensions the thread was really about            </div>
+            </div></h2>
+            <p>
+              Three engines, three failure modes to imagine. Chase's production leaned
+              on per-target brilliance (plus 0.47 EPA per target, the separation
+              number) on the set's smallest opportunity base. St. Brown's leaned on
+              share and red-zone equity, with a target trend pointing down for the first
+              time. Lamb's leaned on the largest workload in the set producing exactly
+              what it should. Age gave nobody an edge. The series does not answer which
+              engine you should prefer, because the honest answer is that it depends on
+              what you think repeats: separation and efficiency, target share, or raw
+              designed volume. The cards put the three answers side by side with the
+              numbers attached, and the poll collected the league's answer.
+            </p>
+            <h2 class=\"static-section-title\">The full lines, side by side</h2><div class=\"guide-table-scroll\"><table class=\"guide-table do-table\"><tr><th class=\"col-main\">Player</th><th class=\"num\">Pts/g</th><th class=\"num\">Expected/g</th><th class=\"col-text\">The rest of the line</th></tr><tr><td class=\"col-main\">Ja'Marr Chase</td><td class=\"num\">20.19</td><td class=\"num\">16.91</td><td class=\"col-text\">+0.47 EPA/target, 3.13 yards of separation, +1.65 YAC above expectation, 7 TD vs 5.44 expected</td></tr><tr><td class=\"col-main\">Amon-Ra St. Brown</td><td class=\"num\">19.81</td><td class=\"num\">18.06</td><td class=\"col-text\">29.5% target share, 1.02 RACR, 1.90 red-zone targets/g, 8 TD vs 6.16 expected</td></tr><tr><td class=\"col-main\">CeeDee Lamb</td><td class=\"num\">22.93</td><td class=\"num\">22.99</td><td class=\"col-text\">12.1 targets/g, 100.7 yards/g, +0.25 EPA/target, 1.91 red-zone targets/g, 9 TD vs 8.91 expected</td></tr></table></div><p>The table is the discussion in one view: where the two point columns disagree is where the thread lived.</p>
+            <h2 class=\"static-section-title\">What would change the read</h2>
+            <p>
+              For Chase, the opportunity base was the watch: if his expected points rose
+              toward the other two with the quarterback back, the efficiency surplus
+              would meet a bigger role. For St. Brown, the target trend was the whole
+              story: a return to double-digit targets would close the discussion, and
+              another month at seven would reopen it louder. For Lamb, nothing needed to
+              change, which was itself the point of his card: his read only moves if
+              the workload does. The edition ran on X as a poll-first thread and on
+              Facebook as a photo set, and it is collected here with the Week 11
+              numbers as they ran. The series continues in
+              <a href=\"/guides/dynasty-outlook-burden-tate-golden\">Dynasty Outlook: Burden, Tate and Golden</a>,
+              and the method behind the expected-points lines is the one in
+              <a href=\"/guides/reading-advanced-metrics\">reading advanced metrics</a>.
+            </p>
+                        <div class=\"do-poll\">
+              <div class=\"do-poll-q\">Who you got?</div>
+              <div class=\"do-poll-names\">Ja'Marr Chase &middot; Amon-Ra St. Brown &middot; CeeDee Lamb</div>
+              <div class=\"do-poll-note\">The thread ran poll-first, the series format since November 20.</div>
+            </div>
+            <div class=\"highlight-box\">
+              Bottom line: Chase won his targets, St. Brown owned his share and the red
+              zone, and Lamb simply got more of everything and converted it at exactly
+              the expected rate. Three superstars, three engines, and a poll that had
+              to pick a favorite anyway.
+            </div>
+        """,
+    },
+    "dynasty-outlook-burden-tate-golden": {
+        "title": "Dynasty Outlook: Luther Burden III vs Carnell Tate vs Matthew Golden",
+        "summary": "The December 1, 2026 Dynasty Outlook: the young receivers set, a "
+                   "YAC engine cooling off, a per-target riser, and the set's biggest "
+                   "role carrying scoring debt. Through Week 12, discussion only.",
+        "published": "2026-12-01",
+        "updated": "2026-12-01",
+        "category": "Guides",
+        "body": """
+            <p>
+              This edition ran on December 1, 2026, through Week 12: Luther Burden III
+              (age 22.9), Carnell Tate (21.8) and Matthew Golden (23.3), the young set of
+              the series, with production of 13.4, 12.6 and 16.3 points per game on the
+              site payload. Two of the three, Burden and Golden, had opened the series
+              back in October in the
+              <a href=\"/guides/dynasty-outlook-washington-burden-golden\">first Dynasty Outlook</a>,
+              and six weeks later the same players made a new discussion, because their
+              numbers had moved in opposite directions. A dynasty outlook is a snapshot
+              with a date on it. This is the December 1 snapshot.
+            </p>
+            <div class=\"do-card\">
+            <img class=\"guide-photo\" src=\"/static/images/guides/outlook-burden-1201.jpg\" alt=\"Luther Burden III in a Bears uniform during a game\">
+            <div class=\"do-namebar\"><span class=\"do-name\">Luther Burden III</span><span class=\"do-nums\">13.37 PTS/G &middot; 12.61 EXP/G</span></div>
+            <div class=\"do-body\">
+            <h2 class=\"static-section-title\">Luther Burden III: the YAC engine, cooling</h2>
+            <p>
+              Burden's card read: 13.37 points per game sits above 12.61 expected, with
+              4 touchdowns against 3.33 expected, and the YAC engine doing work his 6.9
+              targets per game do not explain: plus 2.20 yards after the catch above
+              expectation, 6.8 yards after the catch per catch. His 1.14 RACR led the
+              three, the same efficiency signature his October card carried, a receiver
+              converting air yards at better than face value and then adding yards the
+              throw never promised. The cooling was printed on the same card: his late
+              split had eased from 11.8 points per game early to 10.5 late, so the
+              discussion was a familiar one for him. The per-opportunity talent lines
+              (RACR, YAC above expectation) stayed elite-looking while the size of the
+              opportunity stayed modest and, lately, slightly shrinking. In October the
+              question was whether the role would stabilize. In December the role was
+              stable-ish and the question had narrowed: stable at what size?
+            </p>
+                        </div>
+            </div><div class=\"do-card\">
+            <img class=\"guide-photo\" src=\"/static/images/guides/outlook-tate.jpg\" alt=\"Carnell Tate in a Titans uniform during a game\">
+            <div class=\"do-namebar\"><span class=\"do-name\">Carnell Tate</span><span class=\"do-nums\">12.58 PTS/G &middot; 12.13 EXP/G</span></div>
+            <div class=\"do-body\">
+            <h2 class=\"static-section-title\">Carnell Tate: the per-target riser</h2>
+            <p>
+              Tate's card read: 12.58 points per game on 12.13 expected, with the set's
+              best per-target line: plus 0.25 EPA per target, a 55.4 percent success
+              rate and a 108.0 quarterback rating when targeted. His red-zone work was
+              the thinnest of the three at 0.44 targets per game, with 2 touchdowns
+              against 2.04 expected, so his scoring carried no debt in either direction.
+              What moved his card was the late split: 41.0 yards per game early jumping
+              to 89.3 late, a production line that had more than doubled while the
+              per-target quality stayed on top of the set. The Tate discussion was the
+              trajectory one. A 21-year-old whose targets are the most efficient in the
+              set and whose yardage is climbing steeply is the profile the series
+              exists to argue about, because the counter-argument is sample size: the
+              late split is a handful of weeks, and red-zone equity that small caps the
+              touchdown ceiling until the role grows into it.
+            </p>
+                        </div>
+            </div><div class=\"do-card\">
+            <img class=\"guide-photo\" src=\"/static/images/guides/outlook-golden-1201.jpg\" alt=\"Matthew Golden in a Packers uniform during a game\">
+            <div class=\"do-namebar\"><span class=\"do-name\">Matthew Golden</span><span class=\"do-nums\">16.44 PTS/G &middot; 17.49 EXP/G</span></div>
+            <div class=\"do-body\">
+            <h2 class=\"static-section-title\">Matthew Golden: the biggest role, still carrying debt</h2>
+            <p>
+              Golden's card read: 16.44 points per game trails 17.49 expected, and 5
+              touchdowns against 6.55 expected leaves scoring debt even as his 9.6
+              targets and 81.1 yards per game led the three. The deep role came with its
+              costs printed alongside: a 14.42 average depth of target with a 55.7
+              percent catch rate and a 0.60 RACR, both trailing the three. That is the
+              deep-threat bargain in numbers: the targets are worth more each and
+              convert less often, and the air yards arrive as production at sixty cents
+              on the dollar. Against his October card, the shape had changed in an
+              interesting way. Then, he produced almost exactly at expectation on the
+              set's biggest share. By December the role had grown further and the
+              production had slipped just under it, leaving the largest expected-points
+              line of the three (17.49) with a gap still to close. The caveat from
+              October, a teammate's return re-dealing the targets, had played out
+              without costing him the role, which is itself evidence, of the quieter
+              kind.
+            </p>
+            <h2 class=\"static-section-title\">The tensions the thread was really about            </div>
+            </div></h2>
+            <p>
+              The set arranged itself around one axis: role size against per-target
+              quality. Golden held the role (9.6 targets a game, 81.1 yards a game, the
+              top expected line) with the set's weakest conversion numbers. Tate held
+              the quality (best EPA per target, best success rate, best rating when
+              targeted) on the set's smallest scoring base, with the steepest late
+              climb. Burden sat between them in age and argument, the YAC-and-RACR
+              profile on a mid-size role that had lately cooled. None of the three
+              carried real touchdown debt except Golden, and his was the modest kind
+              (5 against 6.55 expected) that a single two-score week erases. The series
+              does not pick. It prints the axis and lets the poll argue about which end
+              of it wins.
+            </p>
+            <h2 class=\"static-section-title\">The full lines, side by side</h2><div class=\"guide-table-scroll\"><table class=\"guide-table do-table\"><tr><th class=\"col-main\">Player</th><th class=\"num\">Pts/g</th><th class=\"num\">Expected/g</th><th class=\"col-text\">The rest of the line</th></tr><tr><td class=\"col-main\">Luther Burden III</td><td class=\"num\">13.37</td><td class=\"num\">12.61</td><td class=\"col-text\">6.9 targets/g, 1.14 RACR, +2.20 YAC above expectation, 4 TD vs 3.33 expected</td></tr><tr><td class=\"col-main\">Carnell Tate</td><td class=\"num\">12.58</td><td class=\"num\">12.13</td><td class=\"col-text\">+0.25 EPA/target, 55.4% success, 108.0 rating when targeted, 0.44 red-zone targets/g, 2 TD vs 2.04 expected</td></tr><tr><td class=\"col-main\">Matthew Golden</td><td class=\"num\">16.44</td><td class=\"num\">17.49</td><td class=\"col-text\">9.6 targets/g, 81.1 yards/g, 14.42 aDOT, 55.7% catch rate, 0.60 RACR, 5 TD vs 6.55 expected</td></tr></table></div><p>The table is the discussion in one view: where the two point columns disagree is where the thread lived.</p>
+            <h2 class=\"static-section-title\">What would change the read</h2>
+            <p>
+              For Burden, target growth was the tell: his per-catch numbers had done
+              their part for two editions running, and only volume could change his
+              tier of discussion. For Tate, the red-zone line was the one to watch: a
+              rising role usually reaches the red zone last, and if his 0.44 per game
+              climbed, the touchdown ceiling on his card would move with it. For Golden,
+              the catch rate was the hinge: the same deep role at a few points higher
+              conversion turns his RACR argument from a caveat into a footnote, while
+              another month under expectation would make the debt the story. The thread
+              ran poll-first on X and as a photo set on Facebook, and the numbers above
+              are the through-Week-12 lines as they ran. The series' method, printing
+              points next to expected points and letting the gap argue, is the same one
+              in <a href=\"/guides/usage-over-box-score\">usage over box score</a>.
+            </p>
+                        <div class=\"do-poll\">
+              <div class=\"do-poll-q\">Who you got?</div>
+              <div class=\"do-poll-names\">Luther Burden III &middot; Carnell Tate &middot; Matthew Golden</div>
+              <div class=\"do-poll-note\">The thread ran poll-first on X. The series does not pick; it lets the poll argue.</div>
+            </div>
+            <div class=\"highlight-box\">
+              Bottom line: Golden brought the role, Tate brought the per-target quality
+              and the climb, and Burden brought the after-catch engine on a role still
+              deciding its size. The youngest set of the series, and the one where the
+              next six weeks had the most to say.
+            </div>
+        """,
+    },
+
+    "trade-windows-week-7": {
+        "title": "Trade Windows: Week 7",
+        "summary": "The Week 7 Trade Windows board, from October 27, 2026: the buys, "
+                   "the sells, the holds, and the trap, each graded on production "
+                   "against opportunity against price.",
+        "published": "2026-10-27",
+        "updated": "2026-10-27",
+        "category": "Weekly Decisions",
+        "body": """
+            <p>
+              Trade Windows is the series that prices the gap between what a player is
+              scoring and what his opportunity says he should score, because that gap is
+              where trades are won. A buy window opens when production trails
+              opportunity and the market price has followed the production down. A sell
+              window opens when production runs ahead of the role that produced it. A
+              hold is a player whose three lines, production, opportunity and price,
+              agree with each other. This article collects the Week 7 board, published
+              October 27, 2026, with the numbers as they ran. The framework behind it is
+              the same one in our
+              <a href=\"/guides/buy-low-sell-high\">buy-low and sell-high guide</a>, applied
+              player by player.
+            </p>
+            <img class=\"guide-photo\" src=\"/static/images/guides/windows-mwilson.jpg\" alt=\"Michael Wilson in a Cardinals uniform during a game\">
+            <div class=\"tw-group tw-trap\"><span class=\"tw-tick\"></span><span class=\"tw-group-label\">The trap</span><span class=\"tw-verdict\">Trap</span></div>
+            <h2 class=\"static-section-title\">The trap: Michael Wilson</h2>
+            <p>
+              The biggest gap on the board belonged to Michael Wilson: 11.7 points per
+              game scored against 18.1 expected, a 6.4-point hole that in most weeks
+              would headline the buy section. The board called him the trap instead,
+              and the reason is the lesson of the whole series. His target share had
+              still fallen 8.6 points. A buy window needs the opportunity line rising
+              or at least holding while the production lags. Wilson's opportunity was
+              shrinking underneath the gap, which means the expected points themselves
+              were built on a role he was in the process of losing. A gap that big is
+              not automatically an opportunity. Sometimes it is the market correctly
+              pricing a role change before the expected-points model finishes admitting
+              it. The board printed the trap at the top of the post, above the buys,
+              because it is the mistake the series most wants to save you from: buying
+              the discount without checking whether the job still exists.
+            </p>
+            <img class=\"guide-photo\" src=\"/static/images/guides/outlook-lamb.jpg\" alt=\"CeeDee Lamb in a Cowboys uniform during a game\">
+            <div class=\"tw-group tw-buy\"><span class=\"tw-tick\"></span><span class=\"tw-group-label\">Buy before the window</span><span class=\"tw-verdict\">Buy</span></div>
+            <h2 class=\"static-section-title\">The buys: Lamb, Kincaid, and Meyers</h2>
+            <p>
+              CeeDee Lamb was the unusual buy, a star whose window was about timing
+              rather than price. His scoring sat exactly at his expected level, 22.2
+              points per game against 22.1 expected, so there was no discount to buy.
+              What there was: a role that had just expanded, 46 percent of Dallas's
+              targets in Week 7, ahead of a softer slate of defenses. The board's line
+              was that Lamb was at his level, not on sale, and the buy case was buying
+              the slate and the expanded role before the production line moved to match
+              them. Not every window is a discount. Some are a schedule and a target
+              share arriving at the same time.
+            </p>
+            <p>
+              Dalton Kincaid and Jakobi Meyers were the classic shape: role spikes with
+              touchdown debt. Both had seen their roles jump, and both had scored zero
+              touchdowns on real expected volume, Kincaid 0 on 1.3 expected touchdowns,
+              Meyers 0 on 1.5. Touchdown debt on a growing role is the cleanest buy
+              signal the series tracks, because it needs no projection heroics: the
+              player keeps his new job, the touchdowns arrive at anything like the
+              expected rate, and the production line closes the gap on its own. The
+              risk is the mirror of the Wilson trap, which is why the role trend is
+              printed with the debt. Debt on a shrinking role is not debt. It is a
+              farewell.
+            </p>
+            <img class=\"guide-photo\" src=\"/static/images/guides/windows-watson.jpg\" alt=\"Christian Watson in a Packers uniform during a game\">
+            <div class=\"tw-group tw-sell\"><span class=\"tw-tick\"></span><span class=\"tw-group-label\">Sell before the window</span><span class=\"tw-verdict\">Sell</span></div>
+            <h2 class=\"static-section-title\">The sells: Watson and Stevenson</h2>
+            <p>
+              Christian Watson was the sell, and his case was the arithmetic of excess:
+              6 touchdowns scored on 3.5 expected, while his target share fell from 25.8
+              percent to 21.6 percent. The scoring was ahead of the role, which is the
+              precise definition of a sell window: the market prices the points, the
+              points were produced by touchdown variance, and the role underneath them
+              was quietly getting smaller. Selling that shape does not require the
+              player to become bad. It only requires his production to return to what
+              his opportunity pays, which for Watson meant giving back the two and a
+              half touchdowns he was borrowing.
+            </p>
+            <img class=\"guide-photo\" src=\"/static/images/guides/windows-stevenson.jpg\" alt=\"Rhamondre Stevenson in a Patriots uniform during a game\">
+            <p>
+              Rhamondre Stevenson joined Watson on the sell side, on the same shape:
+              opportunity and production pointing in opposite directions, the price
+              still reflecting the points while the role that produced them is what is
+              actually for sale. The discipline is symmetric: the three-series check
+              that keeps you from buying a trap keeps you from holding a sell because
+              his last month looked fine.
+            </p>
+            <img class=\"guide-photo\" src=\"/static/images/guides/windows-nabers.jpg\" alt=\"Malik Nabers in a Giants uniform during a game\">
+            <div class=\"tw-group tw-hold\"><span class=\"tw-tick\"></span><span class=\"tw-group-label\">Hold through it</span><span class=\"tw-verdict\">Hold</span></div>
+            <h2 class=\"static-section-title\">The holds: Nabers, Cook, Henry, and Burden</h2>
+            <p>
+              Holds are the board's least glamorous and most useful section, because
+              most good players, most weeks, are holds, and the costliest trade mistake
+              is churning a player whose lines agree. Malik Nabers was a hold on a board
+              where the companion usage data had him finally getting the ball, targets
+              rising from 6.3 to 14.7 per game: when opportunity is expanding that fast,
+              you do not sell the production that has not caught up, and you do not need
+              to buy what you already own. James Cook was a hold because the level was
+              earned: his rush share had climbed from 64 percent to 72 percent, so his
+              production rested on a growing job rather than a hot streak. Hunter Henry
+              held his spot on the same logic, a tight end whose role supported his
+              price. And Luther Burden III was a hold, not a sell, a distinction the
+              board took care to print: 10.4 yards per target in a part-time role is a
+              player whose efficiency argues for patience while the role decides what
+              it is, not a sell-high, because there was no inflated production line to
+              sell. Selling an efficient part-time player is how managers donate the
+              breakout to the rest of the league.
+            </p>
+            <h2 class=\"static-section-title\">What would change these windows</h2>
+            <p>
+              Windows are dated by design. Week 7's conditions: Wilson's trap closed
+              the week his target share stabilized; a gap that big
+              on a holding role becomes the buy of the season. Kincaid's and Meyers'
+              windows closed when the touchdowns arrived, because the debt was the
+              discount. Watson's sell window closed when his production fell back to
+              his opportunity line, as sell windows do, either by the points dropping
+              or the role recovering. The method is the durable part, and it is the
+              same three questions every week: what is he scoring, what should the role
+              pay, and which of the two is the price following? When the price follows
+              the wrong line, there is a window. The
+              <a href=\"/guides/evaluating-a-trade\">trade evaluation guide</a> walks
+              through pricing the deal once you have found one.
+            </p>
+            <div class=\"highlight-box\">
+              Bottom line, Week 7: buy the role that grew before its touchdowns arrive,
+              sell the touchdowns that arrived before the role shrank, hold the players
+              whose three lines agree, and never buy a gap whose job is disappearing.
+              The biggest discount on the board was the trap. It usually is.
+            </div>
+        """,
+    },
+    "carnell-tate-trade-polls": {
+        "title": "Player vs Player: The Carnell Tate Trade Polls",
+        "summary": "Eight real trade packages from the trade database, all priced "
+                   "against Carnell Tate, put to a vote on December 9, 2026. The "
+                   "packages, the tensions inside each one, and no verdict from us.",
+        "published": "2026-12-09",
+        "updated": "2026-12-09",
+        "category": "Trade Case Studies",
+        "body": """
+            <p>
+              On December 9, 2026, we ran a thread of eight polls, twenty-four hours
+              each, built from a simple observation: real trades involving Carnell Tate
+              kept appearing in the trade database, and every one of them asked the same
+              question in a different shape. What is a young receiver with Tate's profile
+              actually worth when the other side is a star, a package, or a pile of
+              picks? The packages below are the real trades the polls were built from,
+              in the order they ran, with one exception noted where it belongs. As in
+              our <a href=\"/guides/dynasty-outlook-burden-tate-golden\">Dynasty Outlook</a>
+              series, this article prints the evidence and the tensions. It does not
+              print a verdict. The polls were the verdict, and they belonged to the
+              readers.
+            </p>
+            <img class=\"guide-photo\" src=\"/static/images/guides/outlook-tate.jpg\" alt=\"Carnell Tate in a Titans uniform during a game\">
+            <h2 class=\"static-section-title\">The Tate profile every package is pricing</h2>
+            <p>
+              Every poll in the thread is a referendum on the same player, so start with
+              what that player is. Tate's rookie production was efficiency-driven, not
+              volume-driven: 7.4 targets per game and only 3 touchdowns, with the
+              scoring built on big plays rather than a target hog's diet. A week before
+              the polls, his Dynasty Outlook card had him at 12.58 points per game on
+              12.13 expected, with the set's best per-target line: plus 0.25 EPA per
+              target, a 55.4 percent success rate, a 108.0 rating when targeted, and a
+              late split that had jumped from 41.0 yards per game early to 89.3 late.
+              That profile is exactly the kind markets argue about. The per-target
+              numbers say star. The volume says the star has not been fed like one yet.
+              Every package below is those two sentences wearing a price tag.
+            </p>
+            <img class=\"guide-photo\" src=\"/static/images/guides/tate-wilson.jpg\" alt=\"Garrett Wilson in a Jets uniform during a game\">
+            <h2 class=\"static-section-title\">Polls one and two: the star test and the neighbor test</h2>
+            <div class=\"poll-vs\">
+              <div class=\"poll-vs-head\">Poll one &middot; the star test</div>
+              <div class=\"poll-vs-sides\"><div class=\"poll-side\">Carnell Tate</div><span class=\"poll-vs-badge\">VS</span><div class=\"poll-side right\">Garrett Wilson + a 2028 first-round pick</div></div>
+            </div>
+            <div class=\"poll-vs\">
+              <div class=\"poll-vs-head\">Poll two &middot; the neighbor test</div>
+              <div class=\"poll-vs-sides\"><div class=\"poll-side\">Carnell Tate</div><span class=\"poll-vs-badge\">VS</span><div class=\"poll-side right\">Matthew Golden</div></div>
+            </div>
+            <p>
+              The thread opened with the biggest swing: Tate against Garrett Wilson plus
+              a 2028 first-round pick. That package prices Tate not as a promising young
+              receiver but as a franchise piece, because Wilson plus a first is what
+              proven WR1s cost. Voting for the Tate side was voting that the efficiency
+              profile and the age curve close the entire gap to an established star,
+              plus the pick. Voting against it required no Tate skepticism at all, just
+              arithmetic. The second poll was the opposite shape: Tate against Matthew
+              Golden, straight up. Golden was the one pairing in the thread that was not
+              a completed trade from the database; he was included because he was the
+              receiver priced right next to Tate, the neighbor test. Neighbor polls are
+              the purest in the format: no picks, no packages, just two profiles at the
+              same price, and your answer reveals which shape of production you trust,
+              Golden's volume-led line (the biggest role in their shared Dynasty Outlook
+              set, producing near expectation) against Tate's efficiency-led one.
+            </p>
+            <img class=\"guide-photo\" src=\"/static/images/guides/tate-egbuka.jpg\" alt=\"Emeka Egbuka in a Buccaneers uniform during a game\">
+            <h2 class=\"static-section-title\">Polls three and four: the package tests</h2>
+            <div class=\"poll-vs\">
+              <div class=\"poll-vs-head\">Poll three &middot; the package tests</div>
+              <div class=\"poll-vs-sides\"><div class=\"poll-side\">Carnell Tate + a 2027 third</div><span class=\"poll-vs-badge\">VS</span><div class=\"poll-side right\">Emeka Egbuka + a 2027 first</div></div>
+            </div>
+            <div class=\"poll-vs\">
+              <div class=\"poll-vs-head\">Poll four &middot; the package tests</div>
+              <div class=\"poll-vs-sides\"><div class=\"poll-side\">Carnell Tate + Chuba Hubbard</div><span class=\"poll-vs-badge\">VS</span><div class=\"poll-side right\">Justin Jefferson + Isaiah Likely</div></div>
+            </div>
+            <p>
+              Poll three paired Tate plus a 2027 third against Emeka Egbuka plus a 2027
+              first. This is the classic young-receiver swap with a pick doing the
+              talking: the two receivers are close enough in profile that the first-round
+              pick becomes the argument, and the question is whether Tate's per-target
+              edge over a peer is worth a first. Poll four went bigger: Tate plus Chuba
+              Hubbard against Justin Jefferson plus Isaiah Likely. Two starters against
+              a superstar and a tight end. Package polls like this one test the oldest
+              dynasty tension there is, depth against ceiling, with real names attached:
+              the Tate side starts two players every week, the Jefferson side starts
+              the best player in the deal and a dart at the thinnest position. There is
+              no calculator answer to that question, which is precisely why it was a
+              poll and not a post with a verdict. Our
+              <a href=\"/guides/evaluating-a-trade\">trade evaluation guide</a> covers how
+              to price the two shapes against each other in your own league.
+            </p>
+            <img class=\"guide-photo\" src=\"/static/images/guides/tate-jefferson.jpg\" alt=\"Justin Jefferson in a Vikings uniform during a game\">
+            <h2 class=\"static-section-title\">Polls five and six: the other superstar, and the picks</h2>
+            <div class=\"poll-vs\">
+              <div class=\"poll-vs-head\">Poll five &middot; the other superstar</div>
+              <div class=\"poll-vs-sides\"><div class=\"poll-side\">Carnell Tate + DeVonta Smith</div><span class=\"poll-vs-badge\">VS</span><div class=\"poll-side right\">Puka Nacua</div></div>
+            </div>
+            <div class=\"poll-vs\">
+              <div class=\"poll-vs-head\">Poll six &middot; the picks</div>
+              <div class=\"poll-vs-sides\"><div class=\"poll-side\">Carnell Tate + a 2028 second</div><span class=\"poll-vs-badge\">VS</span><div class=\"poll-side right\">2028 and 2029 first-round picks</div></div>
+            </div>
+            <p>
+              Poll five ran Tate plus DeVonta Smith against Puka Nacua. Smith is the
+              interesting half of that package: a proven high-end receiver as the
+              second piece means the Tate side is not a lottery ticket, it is a
+              starting lineup, and the poll asks whether two strong starters out-weigh
+              one top-of-the-position star. Poll six stripped the players out entirely:
+              Tate plus a 2028 second against two first-round picks, 2028 and 2029. That
+              is the purest market question in the thread, a young receiver's present
+              value against the two most liquid assets in dynasty, and it doubles as a
+              rebuild-versus-contend referendum. A contender prices Tate's next three
+              seasons. A rebuilder prices the picks' optionality. Both are right, for
+              different rosters, which is why the same package can be a win on both
+              sides and why the series prints packages instead of grades.
+            </p>
+            <img class=\"guide-photo\" src=\"/static/images/guides/outlook-golden-1022.jpg\" alt=\"Matthew Golden in a Packers uniform during a game\">
+            <h2 class=\"static-section-title\">Polls seven and eight: the prospect test and the rematch</h2>
+            <div class=\"poll-vs\">
+              <div class=\"poll-vs-head\">Poll seven &middot; the prospect test</div>
+              <div class=\"poll-vs-sides\"><div class=\"poll-side\">Carnell Tate</div><span class=\"poll-vs-badge\">VS</span><div class=\"poll-side right\">Jeremiyah Love</div></div>
+            </div>
+            <div class=\"poll-vs\">
+              <div class=\"poll-vs-head\">Poll eight &middot; the rematch</div>
+              <div class=\"poll-vs-sides\"><div class=\"poll-side\">Carnell Tate + a 2028 third</div><span class=\"poll-vs-badge\">VS</span><div class=\"poll-side right\">Luther Burden III</div></div>
+            </div>
+            <p>
+              Poll seven was Tate against Jeremiyah Love, a receiver against a running
+              back prospect, the cross-position version of the argument: Tate's
+              efficiency profile against the scarcest profile in the rookie market.
+              Poll eight closed the thread where the month began: Tate plus a 2028
+              third against Luther Burden III. Burden and Tate had shared a Dynasty
+              Outlook set eight days earlier, with Burden's card built on yards after
+              the catch (plus 2.20 above expectation, a set-leading 1.14 RACR) and
+              Tate's on per-target quality (plus 0.25 EPA per target, a 108.0 rating
+              when targeted). The poll was that article turned into a question: the YAC
+              engine or the route winner, with a third-round pick balancing the scales.
+              Closing a thread with the rematch is the format at its best, because the
+              voters had just read both cards.
+            </p>
+            <h2 class=\"static-section-title\">What the thread was really measuring</h2>
+            <p>
+              Eight polls, one player, and the thread adds up to a market survey of a
+              single question: how much of Tate's price is the efficiency, and how much
+              is the volume that has not arrived yet? The packages were chosen to attack
+              that question from every side: against a star plus a pick, against his
+              pricing neighbor, against a peer plus a first, against superstars with
+              depth attached, against pure picks, against a prospect at another
+              position, and against the receiver his own Outlook set paired him with.
+              Answering all eight located your own price for the profile, and the
+              profile is the repeatable part: the next young receiver who produces on
+              efficiency before volume will get the same eight questions from this
+              market, and the answers will split the same way, between the managers
+              who pay for what a player is per target and the managers who wait to pay
+              until the targets arrive. The
+              <a href=\"/guides/dynasty-trade-value\">trade value guide</a> explains why
+              both camps can be rational at the same price.
+            </p>
+            <div class=\"highlight-box\">
+              Bottom line: the Tate polls were never really about one receiver. They
+              were a price check on a profile, efficiency before volume, run eight
+              different ways against real packages from real trades. The market argued
+              for twenty-four hours per poll. That argument is the content.
+            </div>
+        """,
+    },
 }
 
 GUIDE_ORDER = [
@@ -2497,6 +4100,17 @@ GUIDE_ORDER = [
     "adp-vs-trade-value",
     "positional-aging-curves",
     "using-the-trade-calculator",
+    "fantasy-playoff-checklist",
+    "streaming-defenses-and-kickers",
+    "panic-meter-when-to-worry",
+    "usage-over-box-score",
+    "panic-meter-week-9",
+    "dynasty-outlook-washington-burden-golden",
+    "dynasty-outlook-olave-flowers-mcmillan",
+    "dynasty-outlook-chase-st-brown-lamb",
+    "dynasty-outlook-burden-tate-golden",
+    "trade-windows-week-7",
+    "carnell-tate-trade-polls",
 ]
 
 
@@ -2548,7 +4162,7 @@ def guide_body_with_section_ids(body: str) -> tuple:
     """(body_html, sections) with an id stamped on every h2 section.
 
     The stored body copy is untouched; ids are added at render time only
-    so the article header's section-jump pills have targets.
+    so the article header's chapter list has targets.
     """
     sections = guide_sections(body)
     if not sections:

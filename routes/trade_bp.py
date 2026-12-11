@@ -144,6 +144,47 @@ _TRADE_CALCULATOR_SEO_CONTENT = """
           </div>
         </div>
 
+        <!-- How to read a result -->
+        <div style="border-top:1px solid var(--border);padding-top:22px;margin-bottom:22px;">
+          <h2 style="font-size:15px;font-weight:700;margin:0 0 14px;display:flex;align-items:center;gap:8px;">
+            <i class="fa-solid fa-compass" style="color:var(--text-muted);font-size:13px;"></i>
+            How to Read a Calculator Result
+          </h2>
+          <p style="font-size:13px;color:var(--text-muted);margin:0 0 10px;line-height:1.6;">
+            A player's value here is a <strong>market price</strong>: what the trade market
+            currently pays for him, built from real completed trades. It is not a verdict on
+            the player, not a projection of his points, and not a promise that the deal in
+            front of you is a good one. Prices tell you what a trade costs. They cannot tell
+            you whether your roster should pay it.
+          </p>
+          <p style="font-size:13px;color:var(--text-muted);margin:0 0 10px;line-height:1.6;">
+            That is why <strong>a fair trade can still be the wrong trade</strong>. A deal can
+            balance to the point and still move your team backwards: it can leave you with
+            three startable receivers and no second running back, or hand your playoff
+            opponent the exact piece he was missing. Read the verdict as the price check,
+            then make the roster decision yourself: who starts, who sits, and what hole
+            opens up behind the players you sent away.
+          </p>
+          <p style="font-size:13px;color:var(--text-muted);margin:0 0 10px;line-height:1.6;">
+            Consolidation is the clearest case. Trading two good players for one star
+            usually <strong>loses raw value on paper</strong>, because the star's price
+            rarely equals the pair's combined price, and it <strong>wins starting
+            lineups</strong>, because only one of the two could start for you anyway while
+            the star upgrades a slot every single week. The calculator shows you the paper
+            loss honestly. Whether the lineup win is worth it depends on your bench: a
+            team with real depth can pay it, a thin team is selling its insurance.
+          </p>
+          <p style="font-size:13px;color:var(--text-muted);margin:0;line-height:1.6;">
+            When the prices land close, let your <strong>timeline</strong> break the tie. A
+            contender should take the side that scores more this season, even at a small
+            paper loss. A rebuilder should take the youth and the picks, even at a small
+            paper loss the other way. The full method is in our guides:
+            <a href="/guides/evaluating-a-trade">how to evaluate a dynasty trade</a>,
+            <a href="/guides/dynasty-trade-value">how dynasty trade value works</a>, and
+            <a href="/guides/using-the-trade-calculator">how to use this calculator</a>.
+          </p>
+        </div>
+
         <!-- FAQ accordion -->
         <div style="border-top:1px solid var(--border);padding-top:22px;">
           <h2 style="font-size:15px;font-weight:700;margin:0 0 14px;display:flex;align-items:center;gap:8px;">

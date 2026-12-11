@@ -17,8 +17,8 @@ CHANGELOG = [
     {
         "date": "2026-12-10",
         "tag": "feature",
-        "text": "Waivers now grab a week early: in the week before your playoffs start, the D/ST and kicker streamers are ranked for the first playoff week and labeled as early grabs, so you can add them before the rush.",
-        "link": "/waivers"
+        "text": "New in Guides: a fantasy playoff checklist, streaming defenses and kickers, the Panic Meter method, and usage over box score, plus the weekly editions collected as articles. The ROS rankings and trade calculator pages also gained help sections below the board on how to use them.",
+        "link": "/guides"
     },
     {
         "date": "2026-12-10",

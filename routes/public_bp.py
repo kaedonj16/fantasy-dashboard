@@ -1195,7 +1195,7 @@ def _guide_chip(category: str, full: bool = False) -> str:
 
 
 # Scoped styles for the guides index + article header (category chips,
-# grouped card grid, section-jump pills). Kept with the routes that render
+# grouped card grid, numbered chapter list). Kept with the routes that render
 # them so the guides template carries no dashboard.css dependency.
 _GUIDE_STYLE = """
 <style>
@@ -1221,10 +1221,178 @@ _GUIDE_STYLE = """
 .guide-article-head{border-bottom:1px solid var(--border);
   padding-bottom:18px;margin-bottom:6px;}
 .guide-dates{font-size:12.5px;color:var(--text-subtle);font-weight:600;}
-.guide-toc{display:flex;gap:6px;flex-wrap:wrap;margin-top:14px;}
-.guide-toc a{font-size:12.5px;font-weight:700;color:var(--accent);
-  text-decoration:none;border:1px solid var(--border);border-radius:999px;
-  padding:5px 11px;background:var(--card-soft);}
+/* Article head top row: the category chip is one unbreakable label
+   (flex:none + nowrap, so it never wraps mid-word and grows taller
+   than the dates), and the dates keep their right alignment beside it.
+   On narrow phones the dates drop to a tidy line of their own under
+   the chip instead of squeezing it. */
+.guide-article-head .guide-card-top{flex-wrap:wrap;row-gap:6px;}
+.guide-article-head .guide-chip{flex:none;white-space:nowrap;}
+.guide-article-head .guide-dates{margin-left:auto;}
+@media(max-width:560px){
+  .guide-article-head .guide-dates{flex:1 1 100%;margin-left:0;}}
+/* One shared table style for guide articles. Bodies opt in with
+   class="guide-table" inside a .guide-table-scroll wrapper: cells get
+   even padding and hairline dividers, headers sit on one baseline,
+   numeric columns (.num) right-align in tabular figures, and the wide
+   columns carry min widths (.col-main / .col-text) so on a phone the
+   wrapper scrolls sideways instead of crushing the text column. */
+.guide-table-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch;
+  margin:2px 0 14px;}
+.guide-table{border-collapse:collapse;width:100%;font-size:14px;}
+.guide-table th{font-size:12.5px;font-weight:700;text-align:left;
+  vertical-align:bottom;color:var(--text-muted);white-space:nowrap;
+  padding:8px 10px;border-bottom:1px solid var(--border);}
+.guide-table td{padding:8px 10px;vertical-align:top;text-align:left;
+  border-bottom:1px solid var(--border);}
+.guide-table .num{text-align:right;white-space:nowrap;
+  font-variant-numeric:tabular-nums;}
+.guide-table .col-main{min-width:168px;}
+.guide-table .col-text{min-width:230px;}
+.guide-table .col-keep{white-space:nowrap;}
+/* Panic Meter board: the article form of the graphic's board, one
+   shared component (never per-row inline styles). Each player is a
+   full-width row that fits a phone with no sideways scrolling: name
+   and score on the first line, the graphic's ten-segment meter on
+   the second, the evidence line under it, hairline between players.
+   Tier colors are the graphic's own palette: the band word carries
+   the full tier color, filled segments carry that color softened
+   28% toward white (the graphic's fill treatment), unfilled
+   segments are #e2e8f0, and score numerals stay navy #122d4b. */
+.guide-board{margin:2px 0 14px;}
+.guide-board .pm-row{padding:12px 2px 14px;
+  border-bottom:1px solid var(--border);}
+.guide-board .pm-row:first-child{padding-top:2px;}
+.guide-board .pm-head{display:flex;align-items:flex-start;gap:12px;}
+.guide-board .pm-id{flex:1;min-width:0;}
+.guide-board .pm-name{font-size:15px;font-weight:700;color:var(--text);
+  line-height:1.3;}
+.guide-board .pm-pos{font-size:12.5px;font-weight:600;
+  color:var(--text-subtle);white-space:nowrap;}
+.guide-board .pm-score{flex:none;text-align:right;}
+.guide-board .pm-num{font-size:24px;font-weight:800;line-height:1;
+  color:#122d4b;font-variant-numeric:tabular-nums;}
+.guide-board .pm-band{font-size:11px;font-weight:800;letter-spacing:.06em;
+  text-transform:uppercase;margin-top:3px;white-space:nowrap;}
+.guide-board .pm-meter{display:flex;gap:3px;margin:9px 0 8px;}
+.guide-board .pm-seg{flex:1;height:8px;border-radius:2px;
+  background:#e2e8f0;}
+.guide-board .pm-line{font-size:14px;line-height:1.5;color:var(--text);
+  margin:0;}
+.guide-board .pm-relax .pm-band{color:#16a34a;}
+.guide-board .pm-relax .pm-seg.on{background:#57bd7d;}
+.guide-board .pm-monitor .pm-band{color:#65a30d;}
+.guide-board .pm-monitor .pm-seg.on{background:#90bd51;}
+.guide-board .pm-worry .pm-band{color:#d97706;}
+.guide-board .pm-worry .pm-seg.on{background:#e49d4c;}
+.guide-board .pm-panic .pm-band{color:#ea580c;}
+.guide-board .pm-panic .pm-seg.on{background:#f08750;}
+.guide-board .pm-fullpanic .pm-band{color:#dc2626;}
+.guide-board .pm-fullpanic .pm-seg.on{background:#e66363;}
+/* Dynasty Outlook player cards: the article form of the Outlook
+   card. Photo on top, a navy name bar under it carrying the name in
+   white and the player's full-line numbers (the same Pts/g and
+   Expected/g the article's own table prints) in the graphic's light
+   blue, then the headline section and the case inside the card. The
+   full-lines table takes a navy header in the same language, and a
+   poll strip in the graphic's dark navy closes the article: its
+   "WHO YOU GOT?" tagline is the series' own sky. */
+.do-card{border:1px solid var(--border);border-radius:12px;
+  overflow:hidden;margin:14px 0 18px;background:var(--card);}
+.do-card .guide-photo{border-radius:0;margin:0;}
+.do-namebar{display:flex;align-items:baseline;gap:6px 10px;
+  flex-wrap:wrap;background:#122d4b;padding:10px 14px;}
+.do-name{color:#fff;font-size:16px;font-weight:800;line-height:1.25;}
+.do-nums{margin-left:auto;flex:none;color:#cde4fc;font-size:12.5px;
+  font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums;}
+.do-body{padding:2px 14px 6px;}
+.do-body .static-section-title{margin-top:12px;}
+.guide-table.do-table th{background:#122d4b;color:#fff;}
+.do-poll{background:#0d2137;border-radius:12px;padding:14px 16px;
+  margin:16px 0;}
+.do-poll-q{color:#38bdf8;font-size:15px;font-weight:800;
+  letter-spacing:.04em;text-transform:uppercase;}
+.do-poll-names{color:#fff;font-size:15px;font-weight:700;margin-top:2px;}
+.do-poll-note{color:#cde4fc;font-size:12.5px;line-height:1.45;
+  margin-top:4px;}
+/* Trade Windows verdict groups: the board's group header and verdict
+   label, in the graphic's own verdict colors (BUY green #16a34a,
+   SELL rose #e11d48, HOLD slate #64748b, from the series builder).
+   A colored tick and caps group title on the left, the filled
+   verdict label on the right, directly over each group section. */
+.tw-group{display:flex;align-items:center;gap:10px;margin:20px 0 0;}
+.tw-tick{flex:none;width:4px;height:20px;border-radius:2px;}
+.tw-group-label{font-size:12px;font-weight:800;letter-spacing:.07em;
+  text-transform:uppercase;color:var(--text);}
+.tw-verdict{margin-left:auto;flex:none;font-size:11px;font-weight:800;
+  letter-spacing:.06em;text-transform:uppercase;color:#fff;
+  padding:3px 8px;border-radius:var(--radius-sm);}
+.tw-buy .tw-tick{background:#16a34a;}
+.tw-buy .tw-verdict{background:#16a34a;}
+.tw-sell .tw-tick{background:#e11d48;}
+.tw-sell .tw-verdict{background:#e11d48;}
+.tw-hold .tw-tick{background:#64748b;}
+.tw-hold .tw-verdict{background:#64748b;}
+.tw-trap .tw-tick{background:#122d4b;}
+.tw-trap .tw-verdict{background:#122d4b;}
+/* Poll matchup blocks (Tate trade polls): each poll's two packages
+   as a versus pairing, the way the thread presented them. Shared
+   block, navy VS badge, no verdict and no results: the polls were
+   the verdict and they belonged to the readers. */
+.poll-vs{border:1px solid var(--border);border-radius:12px;
+  background:var(--card);padding:12px 14px;margin:10px 0;}
+.poll-vs-head{font-size:11px;font-weight:800;letter-spacing:.07em;
+  text-transform:uppercase;color:var(--text-subtle);margin-bottom:8px;}
+.poll-vs-sides{display:flex;align-items:center;gap:10px;}
+.poll-side{flex:1;font-size:14.5px;font-weight:700;line-height:1.35;
+  color:var(--text);}
+.poll-side.right{text-align:right;}
+.poll-vs-badge{flex:none;font-size:11px;font-weight:800;color:#fff;
+  background:#122d4b;border-radius:var(--radius-sm);padding:3px 7px;}
+/* One photo template for every article photo, featured and
+   per-player alike: bodies use class="guide-photo" and never inline
+   photo styles, so radius, margins and width stay uniform across
+   guides. Block display kills the inline-image baseline gap so photo
+   spacing matches the section rhythm. */
+.guide-article-page .guide-photo{display:block;width:100%;height:auto;
+  border-radius:12px;margin:6px 0 14px;}
+.guide-toc{margin-top:16px;border-top:1px solid var(--border);}
+.guide-toc-label{font-size:11px;font-weight:800;letter-spacing:.08em;
+  text-transform:uppercase;color:var(--text-subtle);padding:10px 2px 2px;}
+.guide-toc-row{display:flex;align-items:center;gap:10px;padding:9px 8px;
+  text-decoration:none;border-bottom:1px solid var(--border);
+  border-radius:var(--radius-sm);}
+.guide-toc-row:hover{background:var(--card-soft);}
+.guide-toc-num{font-size:12px;font-weight:700;color:var(--text-subtle);
+  font-variant-numeric:tabular-nums;min-width:20px;}
+.guide-toc-title{flex:1;font-size:14px;font-weight:600;color:var(--text);}
+.guide-toc-arrow{font-size:13px;font-weight:700;color:var(--spinner);}
+/* Prev/next footer: one hairline frame only (no card border/background
+   on top of it). Each link is its own flex row segment: the arrow is a
+   fixed flex item so it can never wrap onto a line of its own, and the
+   next link keeps margin-left:auto in the stylesheet (not inline), so
+   when it wraps under the previous link on a phone it stays
+   right-aligned instead of falling back to the left edge. */
+.guide-prevnext{display:flex;flex-wrap:wrap;gap:10px 20px;
+  border-top:1px solid var(--border);padding-top:14px;margin-top:24px;}
+.guide-pn-link{display:flex;align-items:flex-start;gap:6px;
+  text-decoration:none;min-width:0;max-width:100%;}
+.guide-pn-prev{flex:1 1 auto;}
+.guide-pn-next{flex:0 1 auto;margin-left:auto;text-align:right;}
+.guide-pn-arrow{flex:none;font-weight:700;}
+.guide-pn-title{flex:0 1 auto;min-width:0;font-weight:600;}
+/* Chapter jumps smooth-scroll only on guide article pages: the rule keys
+   off the article wrapper, so the rest of the app keeps instant jumps.
+   The reduced-motion block in dashboard.css still wins via !important. */
+html:has(.guide-article-page){scroll-behavior:smooth;}
+.guide-article-page .static-section-title{scroll-margin-top:72px;}
+@media(min-width:1025px){
+  .guide-article-page .static-section-title{scroll-margin-top:108px;}}
+.guide-article-page .static-section-title:target{
+  animation:guide-sec-flash 1.2s ease-out;}
+@keyframes guide-sec-flash{
+  0%{background-color:rgba(56,189,248,.16);}
+  100%{background-color:transparent;}}
 .guide-catnav{position:sticky;top:8px;z-index:6;display:flex;gap:6px;
   flex-wrap:wrap;padding:8px 0;background:var(--bg);}
 .guide-catnav a{font-size:12.5px;font-weight:700;color:var(--accent);
@@ -1364,16 +1532,23 @@ def guide_page(slug: str, platform: Optional[str] = None, season: Optional[int] 
     nav_links = []
     if idx > 0:
         prev_slug = _GUIDE_ORDER[idx - 1]
-        nav_links.append(f'<a href="{base}/guides/{prev_slug}">&larr; {GUIDES[prev_slug]["title"]}</a>')
+        nav_links.append(
+            f'<a class="guide-pn-link guide-pn-prev" href="{base}/guides/{prev_slug}">'
+            f'<span class="guide-pn-arrow" aria-hidden="true">&larr;</span>'
+            f'<span class="guide-pn-title">{GUIDES[prev_slug]["title"]}</span></a>'
+        )
     if 0 <= idx < len(_GUIDE_ORDER) - 1:
         next_slug = _GUIDE_ORDER[idx + 1]
-        nav_links.append(f'<a href="{base}/guides/{next_slug}" style="margin-left:auto;">{GUIDES[next_slug]["title"]} &rarr;</a>')
+        nav_links.append(
+            f'<a class="guide-pn-link guide-pn-next" href="{base}/guides/{next_slug}">'
+            f'<span class="guide-pn-title">{GUIDES[next_slug]["title"]}</span>'
+            f'<span class="guide-pn-arrow" aria-hidden="true">&rarr;</span></a>'
+        )
     nav_html = ""
     if nav_links:
         nav_html = (
-            '<div class="static-section" style="display:flex;gap:12px;flex-wrap:wrap;'
-            'border-top:1px solid var(--border);padding-top:14px;">'
-            + "".join(nav_links) + "</div>"
+            '<nav class="guide-prevnext" aria-label="More guides">'
+            + "".join(nav_links) + "</nav>"
         )
 
     published = g.get("published") or ""
@@ -1386,11 +1561,18 @@ def guide_page(slug: str, platform: Optional[str] = None, season: Optional[int] 
 
     toc_html = ""
     if sections:
-        pills = "".join(
-            f'<a href="#guide-sec-{anchor}">{_escape(title)}</a>'
-            for anchor, title in sections
+        rows = "".join(
+            f'<a class="guide-toc-row" href="#guide-sec-{anchor}">'
+            f'<span class="guide-toc-num">{i:02d}</span>'
+            f'<span class="guide-toc-title">{_escape(title)}</span>'
+            f'<span class="guide-toc-arrow" aria-hidden="true">&darr;</span></a>'
+            for i, (anchor, title) in enumerate(sections, start=1)
         )
-        toc_html = f'<div class="guide-toc">{pills}</div>'
+        toc_html = (
+            '<nav class="guide-toc" aria-label="In this guide">'
+            '<div class="guide-toc-label">In this guide</div>'
+            f"{rows}</nav>"
+        )
     dates_line = (
         f"Published {_guide_date_long(published)}"
         f" &middot; Updated {_guide_date_long(updated)}"
@@ -1450,7 +1632,7 @@ def guide_page(slug: str, platform: Optional[str] = None, season: Optional[int] 
 
     body = f"""
         {_GUIDE_STYLE}
-        <div class="static-page">
+        <div class="static-page guide-article-page">
           <div class="static-card-page">
             <p style="margin:0 0 6px;font-size:13px;">
               <a href="{base}/guides">&larr; All guides</a>

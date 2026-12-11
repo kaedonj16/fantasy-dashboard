@@ -42,6 +42,17 @@ EXPECTED_GUIDE_META = {
     "adp-vs-trade-value": ("Market Movement", "2026-10-02", "2026-10-02"),
     "positional-aging-curves": ("Inside the Model", "2026-10-02", "2026-10-02"),
     "using-the-trade-calculator": ("Guides", "2026-10-02", "2026-10-02"),
+    "fantasy-playoff-checklist": ("Weekly Decisions", "2026-12-10", "2026-12-10"),
+    "streaming-defenses-and-kickers": ("Weekly Decisions", "2026-12-10", "2026-12-10"),
+    "panic-meter-when-to-worry": ("Weekly Decisions", "2026-12-10", "2026-12-10"),
+    "usage-over-box-score": ("Weekly Decisions", "2026-12-10", "2026-12-10"),
+    "panic-meter-week-9": ("Weekly Decisions", "2026-11-09", "2026-11-09"),
+    "dynasty-outlook-washington-burden-golden": ("Guides", "2026-10-22", "2026-10-22"),
+    "dynasty-outlook-olave-flowers-mcmillan": ("Guides", "2026-11-17", "2026-11-17"),
+    "dynasty-outlook-chase-st-brown-lamb": ("Guides", "2026-11-24", "2026-11-24"),
+    "dynasty-outlook-burden-tate-golden": ("Guides", "2026-12-01", "2026-12-01"),
+    "trade-windows-week-7": ("Weekly Decisions", "2026-10-27", "2026-10-27"),
+    "carnell-tate-trade-polls": ("Trade Case Studies", "2026-12-09", "2026-12-09"),
 }
 
 
@@ -53,7 +64,7 @@ def test_guides_are_long_form_with_sections():
         guide_read_minutes,
     )
 
-    assert len(GUIDE_ORDER) == 15
+    assert len(GUIDE_ORDER) == 26
     assert set(GUIDE_ORDER) == set(GUIDES) == set(EXPECTED_GUIDE_META)
     for slug in GUIDE_ORDER:
         category, published, updated = EXPECTED_GUIDE_META[slug]
