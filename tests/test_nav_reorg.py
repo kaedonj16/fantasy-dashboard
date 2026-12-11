@@ -212,6 +212,56 @@ def test_inseason_dock_unchanged(nav_env):
     assert labels == ["Home", "Matchups", "Trades", "Teams", "More"]
 
 
+def test_desktop_draft_database_lives_in_draft_dropdown(nav_env):
+    html = _league_nav(nav_env)
+    draft_labels = [label for _kind, label in _menu_tokens(html, "draftNavMenu")]
+    assert draft_labels == [
+        "Draft Room", "Cheat Sheet", "Keeper Assistant",
+        "Draft History", "Draft Database",
+    ]
+    trade_labels = [label for _kind, label in _menu_tokens(html, "tradesNavMenu")]
+    assert trade_labels == ["Trade Calculator", "Trade Hub", "Trade Database"]
+
+
+def test_sheet_draft_database_lives_in_draft_panel(nav_env):
+    html = _league_sheet(nav_env)
+    draft_labels = [label for _kind, label in _panel_tokens(html, "draft")]
+    assert draft_labels[-1] == "Draft Database"
+    trade_labels = [label for _kind, label in _panel_tokens(html, "trades")]
+    assert "Draft Database" not in trade_labels
+
+
+def test_draft_database_page_lights_draft_pill_in_league_nav(nav_env):
+    html = _league_nav(nav_env, active="draft-database")
+    assert "class='nav-pill active' id='draftNavBtn'" in html
+    assert "class='nav-pill active' id='tradesNavBtn'" not in html
+
+
+def test_guest_desktop_draft_database_lives_in_draft_dropdown(nav_env):
+    app = nav_env
+    with app.app.test_request_context("/"):
+        html = app.build_nav(None, "home", "sleeper", 2026)
+    draft_labels = [label for _kind, label in _menu_tokens(html, "draftNavMenu")]
+    assert draft_labels == [
+        "Draft Room", "Cheat Sheet", "Draft History", "Draft Database",
+    ]
+    trade_labels = [label for _kind, label in _menu_tokens(html, "tradesNavMenu")]
+    assert "Draft Database" not in trade_labels
+
+
+def test_guest_sheet_draft_database_lives_in_draft_panel(nav_env):
+    app = nav_env
+    with app.app.test_request_context("/draft-database"):
+        html = app._mobile_nav_guest("draft-database")
+    draft_labels = [label for _kind, label in _panel_tokens(html, "draft")]
+    assert draft_labels[-1] == "Draft Database"
+    trade_labels = [label for _kind, label in _panel_tokens(html, "trades")]
+    assert "Draft Database" not in trade_labels
+    # The guest dock's Draft tab lights up on the Draft Database page.
+    assert re.search(
+        r"class='br-tabbar-item active'[^>]*href='/draft'", html)
+
+
 def test_group_header_styles_exist():
     from pathlib import Path
     css = (Path(__file__).resolve().parents[1] / "static" / "dashboard.css").read_text(encoding="utf-8")
