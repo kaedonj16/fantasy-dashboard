@@ -5644,7 +5644,6 @@ def _mobile_nav(active: str, league_id, platform, season) -> str:
     trade_rows = [
         _sl("trade", "Trade Calculator"), _sl("trade-suggestions", "Trade Hub", pro=True),
         _sl("trade-database", "Trade Database"),
-        _sl("draft-database", "Draft Database"),
     ]
     trades_html = _sec("Trades", trade_rows)
 
@@ -5658,6 +5657,7 @@ def _mobile_nav(active: str, league_id, platform, season) -> str:
     if show_keeper_tool:  # keeper-capable leagues only
         _draft_rows.append(_sl("keeper", "Keeper Assistant"))
     _draft_rows.append(_sl("draft-history", "Draft History"))
+    _draft_rows.append(_sl("draft-database", "Draft Database"))
     draft_html = _sec("Draft", _draft_rows)
 
     stats_html = _sec("Stats", [
@@ -5697,11 +5697,11 @@ def _mobile_nav(active: str, league_id, platform, season) -> str:
     ])
 
     category_keys = {
-        "Trades": {"trade", "trade-suggestions", "trade-database", "draft-database"},
+        "Trades": {"trade", "trade-suggestions", "trade-database"},
         "Weekly": {"weekly", "recap", "scout", "optimal", "waivers", "lineup-lab", "schedule", "scorezone", "autopilot"},
         "League": {"standings", "teams", "activity", "league_health"},
         "Players": {"players", "compare", "top-movers", "advanced-metrics", "breakouts", "prospects"},
-        "Draft": {"draft", "draft-cheat-sheet", "keeper", "draft-history", "draft-recap"},
+        "Draft": {"draft", "draft-cheat-sheet", "keeper", "draft-history", "draft-recap", "draft-database"},
         "Stats": {"awards", "graphs", "history", "nfl-teams"},
     }
     # Category rows are two-line: the section's representative icon, the
@@ -5852,7 +5852,7 @@ _GUEST_ACTIVE_PARENT = {
     "players": "players", "compare": "players", "top-movers": "players",
     "advanced-metrics": "players", "nfl-teams": "players", "breakouts": "players", "prospects": "players",
     "draft": "draft", "draft-history": "draft", "draft-cheat-sheet": "draft",
-    "draft-recap": "draft",
+    "draft-recap": "draft", "draft-database": "draft",
     "guides": "home", "glossary": "home", "faq": "home", "about": "home",
 }
 
@@ -5941,7 +5941,6 @@ def _mobile_nav_guest(active: str) -> str:
         _gl("/trade", "Trade Calculator", "trade"),
         _gl("/trade?tab=suggestions", "Trade Hub", "trade-suggestions", pro=True),
         _gl("/trade-database", "Trade Database", "trade-database"),
-        _gl("/draft-database", "Draft Database", "draft-database"),
     ])
     players_html = _sec("Players", [
         _gl("/players", "Player Rankings", "players"),
@@ -5956,6 +5955,7 @@ def _mobile_nav_guest(active: str) -> str:
         _gl("/draft", "Draft Room", "draft"),
         _gl("/draft/cheat-sheet", "Cheat Sheet", "draft-cheat-sheet"),
         _gl("/draft/history", "Draft History", "draft-history"),
+        _gl("/draft-database", "Draft Database", "draft-database"),
     ])
     learn_html = _sec("Learn", [
         _gl("/guides", "Strategy Guides", "guides"),
@@ -5976,9 +5976,9 @@ def _mobile_nav_guest(active: str) -> str:
     ])
 
     guest_groups = {
-        "Trades": {"trade", "trade-suggestions", "trade-database", "draft-database"},
+        "Trades": {"trade", "trade-suggestions", "trade-database"},
         "Players": {"players", "compare", "top-movers", "advanced-metrics", "nfl-teams", "breakouts", "prospects"},
-        "Draft": {"draft", "draft-cheat-sheet", "draft-history", "draft-recap"},
+        "Draft": {"draft", "draft-cheat-sheet", "draft-history", "draft-recap", "draft-database"},
         "Learn": {"guides", "glossary", "faq", "about", "contact"},
     }
     # Same two-line category rows as the league sheet: representative icon,
@@ -6597,8 +6597,7 @@ def build_nav(league_id: Optional[str], active: str, platform: str, season: int)
                 ("Trade Calculator", "/trade", "trade"),
                 ("Trade Hub <span class='nav-pro-badge'>PRO</span>", "/trade?tab=suggestions", "trade-suggestions"),
                 ("Trade Database", "/trade-database", "trade-database"),
-                ("Draft Database", "/draft-database", "draft-database"),
-            ], ["trade", "trade-suggestions", "trade-database", "draft-database"], "tradesNavDropdown"),
+            ], ["trade", "trade-suggestions", "trade-database"], "tradesNavDropdown"),
             simple_dropdown("Players", [
                 ("Player Rankings", "/players", "players"),
                 ("Compare Players", "/compare", "compare"),
@@ -6613,7 +6612,8 @@ def build_nav(league_id: Optional[str], active: str, platform: str, season: int)
                 ("Draft Room", "/draft", "draft"),
                 ("Cheat Sheet", "/draft/cheat-sheet", "draft-cheat-sheet"),
                 ("Draft History", "/draft/history", "draft-history"),
-            ], ["draft", "draft-cheat-sheet", "draft-history"], "draftNavDropdown"),
+                ("Draft Database", "/draft-database", "draft-database"),
+            ], ["draft", "draft-cheat-sheet", "draft-history", "draft-database"], "draftNavDropdown"),
             simple_dropdown("Learn", [
                 ("Strategy Guides", "/guides", "guides"),
                 ("Glossary", "/glossary", "glossary"),
@@ -6824,8 +6824,7 @@ def build_nav(league_id: Optional[str], active: str, platform: str, season: int)
         ("Trade Hub <span class='nav-pro-badge'>PRO</span>", "trade.page_trade", "trade-suggestions", False,
          "?tab=suggestions"),
         ("Trade Database", "trade.page_trade_database", "trade-database", False),
-        ("Draft Database", "draft_db.page_draft_database", "draft-database", False),
-    ], ["trade", "trade-suggestions", "trade-database", "draft-database"], "tradesNavDropdown"))
+    ], ["trade", "trade-suggestions", "trade-database"], "tradesNavDropdown"))
     # Weekly dropdown is available as soon as the draft is done
     draft_ended = has_draft_ended(league_id, platform, season)
     if draft_ended or not offseason_mode:
@@ -6926,8 +6925,9 @@ def build_nav(league_id: Optional[str], active: str, platform: str, season: int)
     if _nav_show_keeper(platform, league_id, season):
         _draft_items.append(("Keeper Assistant", "tool_pages.page_keeper", "keeper", False))
     _draft_items.append(("Draft History", "tool_pages.page_draft_history", "draft-history", False))
+    _draft_items.append(("Draft Database", "draft_db.page_draft_database", "draft-database", False))
     nav_pills.append(nav_pill_dropdown("Draft", _draft_items,
-                                       ["draft", "draft-cheat-sheet", "draft-history", "keeper"], "draftNavDropdown"))
+                                       ["draft", "draft-cheat-sheet", "draft-history", "keeper", "draft-database"], "draftNavDropdown"))
     nav_pills.append(nav_pill_dropdown("Stats", [
         ("Awards", "page_awards", "awards", False),
         ("Graphs", "league_pages.page_graphs", "graphs", False),
