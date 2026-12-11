@@ -17,6 +17,7 @@ Design rules (from the product review):
 
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 import logging
@@ -809,58 +810,260 @@ def _potential_trade_targets(ctx: dict, viewer_roster_id: str,
     return out
 
 
+def _fo_faab_context(ctx: dict, roster: dict | None) -> dict:
+    """The league's real FAAB context, detected exactly as the Waivers
+    page detects it (routes/waiver_bp._waiver_faab_context): Sleeper
+    FAAB needs waiver_type 2 AND a positive waiver_budget (rolling
+    priority leagues report the same type code), ESPN uses an explicit
+    acquisition budget. Returns the selector inputs: waiver_type plus
+    budget_total / budget_remaining, the remaining figure net of the
+    viewer's roster-settings spend. When FAAB cannot be confirmed the
+    type is "priority" and no budget is claimed, so guidance stays
+    claim-based instead of inventing dollars."""
+    settings: dict = {}
+    for src in (ctx.get("league_settings"),
+                (ctx.get("league") or {}).get("settings"),
+                ctx.get("settings")):
+        if isinstance(src, dict) and src:
+            settings = src
+            break
+
+    def _int(key):
+        try:
+            return int(settings.get(key) or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    total = _int("waiver_budget") or _int("acquisition_budget") or None
+    enabled = bool(total) and (
+        _int("waiver_type") == 2 or _int("acquisition_budget") > 0)
+    remaining = None
+    if enabled and total:
+        rsettings = (roster or {}).get("settings") or {}
+        try:
+            used = int(rsettings.get("waiver_budget_used")
+                       or rsettings.get("acquisitionBudgetSpent") or 0)
+        except (TypeError, ValueError):
+            used = 0
+        remaining = max(0, int(total) - used)
+    return {
+        "waiver_type": "faab" if enabled else "priority",
+        "budget_total": int(total) if enabled and total else None,
+        "budget_remaining": remaining,
+    }
+
+
 def _waiver_targets(ctx: dict, viewer_roster_id: str, model_value_lookup: dict,
-                   scoring_type: str, weakest: list[str],
-                   qb_add_allowed: bool = True,
-                   hole_positions: list[str] | None = None,
-                   direction: str | None = None,
-                   playoff_pct=None) -> list[dict]:
-    """Best free agents, gated by the existing waiver quality bar.
+                    scoring_type: str, weakest: list[str],
+                    qb_add_allowed: bool = True,
+                    hole_positions: list[str] | None = None,
+                    direction: str | None = None,
+                    playoff_pct=None) -> list[dict]:
+    """Best free agents, from the shared waiver selector.
 
-    Two rework gates on top of the quality bar:
-    - QB adds are suppressed entirely when the roster already covers the
-      position (see _qb_context): in a 1QB league with a healthy QB on
-      the roster, no wire QB is ever a suggestion.
-    - The starter_gap stretch inside the quality bar now means a TRUE
-      lineup hole (fewer healthy startable players than dedicated
-      slots), not merely a weak positional grade. A weak grade alone no
-      longer waives the 1QB streamer bar or the startable-rank ceilings.
+    Alignment (2026-12-10): this used to re-implement the selector's
+    gates in report shape and never called
+    ``utils.waivers.rank_team_waiver_suggestions``, so Front Office
+    could pitch an add the Waivers page / Next Steps rejected (no
+    lineup-gain judgement, no calendar need, no role/breakout inputs,
+    a stale rostered set) and miss the add those surfaces led with.
+    Now the report builds the same caller inputs Next Steps builds
+    (app.py's _next_steps_waiver_claims, rebuilt here from the
+    utils-level helpers because dashboard_services cannot import
+    app.py): transactions-delta freshness, rookie-draft gate,
+    breakout scores, per-week opportunity inputs and calendar need,
+    per-position drop bars, starting-role signals, and the league's
+    real FAAB budget. The selector decides; this function only maps
+    its results into the report's presentation shape, so the why-line
+    carries the selector's lineup-gain classification.
 
-    Waiver v2 (item 6): the gate ORDER here matches the shared selector
-    ``utils.waivers.rank_team_waiver_suggestions`` (availability/injury,
-    then this quality bar, then the x1.05 drop bar in
-    ``_waiver_bar_filter``, then hurt exclusion). Front Office keeps its
-    own gate implementation because its inputs are report-shaped
-    (roster_rows, model_value_lookup, QB context), but scoring, horizon
-    choice and claim guidance all come from the shared helpers in
-    utils.waivers, so the surfaces cannot drift on ranking or economics.
-    Candidates are re-scored with horizon weights chosen from the team's
-    direction / playoff odds (item 3) instead of weakest-then-value only.
+    QB adds stay suppressed at the pool level when the roster already
+    covers the position (see _qb_context), the report's stricter
+    coverage gate; the selector's own QB coverage rule also applies.
     """
     try:
-        from utils.cross_league_actions import waiver_add_clears_quality_bar
+        from utils.digest import (
+            _calendar_need_from_availability,
+            _waiver_need_context,
+            waiver_add_clears_quality_bar,
+            waiver_drop_bar_value,
+        )
+        from utils.waivers import (
+            WEIGHTS as _WAIVER_WEIGHTS,
+            rank_team_waiver_suggestions,
+            selector_opportunity_inputs,
+        )
     except Exception:
-        logger.debug("[front-office] waiver bar import failed", exc_info=True)
+        logger.debug("[front-office] waiver selector import failed",
+                     exc_info=True)
+        return []
+    roster = _roster_lookup(ctx, viewer_roster_id)
+    if roster is None:
         return []
     is_redraft = scoring_type == "redraft"
     is_sf = bool(_ctx_is_sf(ctx))
     n_teams = len(ctx.get("rosters") or []) or 12
-    holes = set(hole_positions or [])
+    holes = list(hole_positions or [])
+    roster_positions = list(ctx.get("roster_positions") or [])
+    players_index = ctx.get("players_index") or {}
+    players_map = ctx.get("players_map") or {}
+    players_full = ctx.get("players") or {}
+    roster_pids = [str(p) for p in (roster.get("players") or [])]
+    if not roster_pids:
+        return []
+
+    # Player facts (position / team / injury) from every index the ctx
+    # carries, table rows last so a value row never overwrites a real
+    # position with a blank.
+    pidx: dict[str, dict] = {}
+    for src in (players_index, players_map, players_full):
+        for pid, meta in (src or {}).items():
+            if not isinstance(meta, dict):
+                continue
+            entry = pidx.setdefault(str(pid), {})
+            pos = str(meta.get("position") or meta.get("pos") or "").upper()
+            if pos and not entry.get("position"):
+                entry["position"] = pos
+            team = str(meta.get("team") or "").upper()
+            if team and not entry.get("team"):
+                entry["team"] = team
+            status = str(meta.get("injury_status") or meta.get("status") or "")
+            if status and not entry.get("injury_status"):
+                entry["injury_status"] = status
+            name = meta.get("full_name") or meta.get("name")
+            if name and not entry.get("full_name"):
+                entry["full_name"] = str(name)
+    tbl = ctx.get("model_value_table") or []
+    value_by_pid: dict[str, float] = {}
+    for pid, row in (model_value_lookup or {}).items():
+        if isinstance(row, dict):
+            value_by_pid[str(pid)] = safe_float(
+                row.get("value") or row.get("model_value")
+                or row.get("trade_value"))
+    for row in tbl:
+        if not isinstance(row, dict):
+            continue
+        pid = str(row.get("id") or row.get("player_id") or "")
+        if not pid:
+            continue
+        if pid not in value_by_pid:
+            value_by_pid[pid] = safe_float(
+                row.get("value") or row.get("model_value")
+                or row.get("trade_value"))
+        entry = pidx.setdefault(pid, {})
+        pos = str(row.get("position") or row.get("pos") or "").upper()
+        if pos and not entry.get("position"):
+            entry["position"] = pos
+        team = str(row.get("team") or "").upper()
+        if team and not entry.get("team"):
+            entry["team"] = team
+    positions_by_pid = {pid: m["position"] for pid, m in pidx.items()
+                        if m.get("position")}
+    teams_by_pid = {pid: m["team"] for pid, m in pidx.items() if m.get("team")}
+    injured_by_pid = {pid: m["injury_status"] for pid, m in pidx.items()
+                      if m.get("injury_status")}
+
     rostered: set[str] = set()
     for r in ctx.get("rosters") or []:
         rostered.update(str(pid) for pid in (r.get("players") or []))
-    tbl = ctx.get("model_value_table") or []
-    cands = []
+
+    season = ctx.get("current_season") or ctx.get("season")
+    try:
+        week = int(ctx.get("current_week") or ctx.get("week") or 0)
+    except (TypeError, ValueError):
+        week = 0
+    try:
+        season_i = int(season or 0)
+    except (TypeError, ValueError):
+        season_i = 0
+
+    # Transactions delta (shared with Next Steps / waiver candidates
+    # via utils.waiver_freshness): net provider transactions newer than
+    # the ctx build into the rostered set, fail-soft.
+    dropped: dict = {}
+    try:
+        from utils.waiver_freshness import (
+            apply_delta_to_rostered,
+            dropped_within,
+            get_transactions_delta,
+        )
+        delta = get_transactions_delta(
+            ctx.get("platform") or "sleeper", ctx.get("league_id") or "",
+            season_i, ctx) or {}
+        rostered = apply_delta_to_rostered(rostered, delta)
+        dropped = dropped_within(delta, hours=48.0) or {}
+    except Exception:
+        logger.debug("[front-office] waiver delta skipped", exc_info=True)
+        dropped = {}
+
+    # Role states, resolved fail-soft exactly as Next Steps resolves
+    # them: ctx-carried states first, then the waiver_role module.
+    role_states: dict = {}
+    try:
+        from utils.waiver_role import resolve_role_states
+        role_states = resolve_role_states(ctx, week or None) or {}
+    except Exception:
+        logger.debug("[front-office] waiver role states skipped",
+                     exc_info=True)
+        role_states = {}
+
+    # Rookie-class eligibility, identical to Next Steps: this year's
+    # rookies join the pool only once a classmate is rostered (the
+    # rookie draft has happened). Gated on a sane DATABASE_URL like
+    # the breakout lookup below; without a DB the gate stays off, the
+    # same end state Next Steps reaches when its query fails.
+    rookie_sids: set[str] = set()
+    try:
+        import os as _os
+        _db_url = _os.getenv("DATABASE_URL", "").strip()
+        if _db_url and not any(t in _db_url
+                               for t in ("USER", "PASSWORD", "HOST")):
+            from data_building.rookie_pipeline.pipeline import (
+                get_active_rookie_class,
+            )
+            from dashboard_services.db import get_conn as _fo_get_conn
+            _ry = get_active_rookie_class()
+            with _fo_get_conn() as _wc:
+                _rr = _wc.execute(
+                    "SELECT sleeper_id FROM rookie_prospects "
+                    "WHERE draft_class_year = %s AND sleeper_id IS NOT NULL",
+                    (_ry,),
+                ).fetchall()
+            rookie_sids = {str(r["sleeper_id"]) for r in _rr
+                           if r["sleeper_id"]}
+    except Exception:
+        logger.debug("[front-office] rookie gate skipped", exc_info=True)
+        rookie_sids = set()
+    rookie_draft_done = bool(
+        rookie_sids and any(sid in rostered for sid in rookie_sids))
+
+    # Candidate pool: unrostered league-wide, on an NFL team, skill
+    # positions. Below-floor players enter tentatively only via a
+    # fresh drop or a role state; the starting-role verdict below
+    # keeps or drops them, as in Next Steps.
+    min_value = float(getattr(_WAIVER_WEIGHTS, "min_value", 25.0) or 25.0)
+    pool: list[dict] = []
     for row in tbl:
-        pid = str(row.get("id") or "")
+        if not isinstance(row, dict):
+            continue
+        pid = str(row.get("id") or row.get("player_id") or "")
         if not pid or pid in rostered:
             continue
-        pos = str(row.get("position") or "").upper()
+        pos = str(row.get("position") or row.get("pos")
+                  or positions_by_pid.get(pid) or "").upper()
         if pos not in ("QB", "RB", "WR", "TE"):
             continue
         if pos == "QB" and not qb_add_allowed:
             continue
-        val = safe_float(row.get("value") or row.get("model_value") or row.get("trade_value"))
+        team = str(row.get("team") or teams_by_pid.get(pid) or "").strip()
+        if team.upper() in ("", "FA", "FREE AGENT", "N/A"):
+            continue
+        if pid in rookie_sids and not rookie_draft_done:
+            continue
+        val = value_by_pid.get(pid, 0.0)
+        bypass = pid in dropped or pid in role_states
+        if val < min_value and not bypass:
+            continue
         try:
             pos_rank = row.get("pos_rank")
             pos_rank = int(pos_rank) if pos_rank not in (None, "") else None
@@ -870,111 +1073,316 @@ def _waiver_targets(ctx: dict, viewer_roster_id: str, model_value_lookup: dict,
             age = float(row.get("age") or 0.0)
         except (TypeError, ValueError):
             age = 0.0
-        gap = 1.0 if pos in holes else 0.0
-        try:
-            ok = waiver_add_clears_quality_bar(
-                pos=pos, pos_rank=pos_rank, value=val,
-                is_redraft=is_redraft, is_sf=is_sf, n_teams=n_teams,
-                age=age, starter_gap=gap,
-            )
-        except Exception:
-            continue
-        if not ok:
-            continue
         cand = {
-            "id": pid,
-            "name": _safe_str(row.get("name")),
+            "player_id": pid,
+            "name": _safe_str(row.get("name") or row.get("full_name")
+                              or (pidx.get(pid) or {}).get("full_name") or pid),
             "position": pos,
-            "team": _safe_str(row.get("team") or "FA"),
-            "age": row.get("age"),
-            "value": round(val, 1),
+            "team": team,
+            "value": val,
+            "age": age,
+            "pos_rank": pos_rank,
             "pos_rank_label": _safe_str(row.get("pos_rank_label") or ""),
+            "rank_change_7d": row.get("rank_change_7d"),
+            "injury_status": injured_by_pid.get(pid, ""),
+            "dropped_at": dropped.get(pid),
+            "dropped_bypass": pid in dropped,
+            "admission_tentative": bypass,
         }
-        # Rich opportunity fields ride along when the model table has them
-        # (item 5), so the shared scorer sees the same inputs as the
-        # Waivers page instead of value alone.
         for _k in ("ros_ppg", "own_proj_ppg", "trend_windows", "usage_stat",
                    "usage_delta", "injured_ahead", "vacated", "healthy_ahead",
                    "schedule_ease_rank", "schedule_total", "waiver_surprise",
-                   "adds_count", "trending_adds", "adds_48h"):
+                   "adds_count", "trending_adds", "adds_48h",
+                   "playoff_schedule_ease_rank", "playoff_ease_rank",
+                   "playoff_schedule_total"):
             if row.get(_k) is not None:
                 cand[_k] = row[_k]
-        # Shared why-line (2026-12-08): this surface has no lineup-gain
-        # evaluation, so the why is the gate fact itself — a true hole,
-        # the weakest room, or plain best available.
-        if gap:
-            cand["why"] = f"Fills your {pos} hole"
-        elif pos in (weakest or []):
-            cand["why"] = f"Targets your weakest room at {pos}"
-        else:
-            cand["why"] = "Best available free agent"
-        cands.append(cand)
-    # Horizon-weighted re-score (items 3, 4, 6): weakest rooms keep a small
-    # need bump inside the shared score, then claim guidance is attached.
-    weak_set = set(weakest)
+        pool.append(cand)
+    if not pool:
+        return []
+    pool.sort(key=lambda c: -(c.get("value") or 0.0))
+
+    # Breakout scores aligned with the Breakout Engine page, the
+    # selector's speculative-upside input (same DATABASE_URL guard as
+    # Next Steps).
+    waiver_breakout: dict = {}
     try:
-        from utils.waivers import (
-            choose_suggestion_horizon as _choose_horizon,
-            claim_guidance_for as _claim_guidance_for,
-            faab_recommendation as _faab_rec,
-            horizon_weights as _horizon_weights,
-            waiver_pickup_score as _pickup_score,
-        )
-        _horizon = _choose_horizon(
-            {"is_redraft": is_redraft, "is_dynasty": not is_redraft},
-            direction=direction, playoff_pct=playoff_pct)
-        _weights = _horizon_weights(_horizon, dynasty=not is_redraft)
-        _holes_n = len(holes)
-        for cand in cands:
-            _score_c = {
-                "player_id": cand["id"], "value": cand["value"],
-                "age": safe_float(cand.get("age")), "position": cand["position"],
-                "need_mult": 1.15 if cand["position"] in weak_set else 1.0,
-            }
-            for _k in ("ros_ppg", "own_proj_ppg", "trend_windows", "usage_stat",
-                       "usage_delta", "injured_ahead", "vacated", "healthy_ahead",
-                       "schedule_ease_rank", "schedule_total", "waiver_surprise"):
-                if cand.get(_k) is not None:
-                    _score_c[_k] = cand[_k]
-            try:
-                cand["score"] = round(float(_pickup_score(_score_c, {}, w=_weights)), 2)
-            except Exception:
-                cand["score"] = cand["value"]
-            cand["horizon"] = _horizon
-            _adds = cand.get("adds_count", cand.get("trending_adds", cand.get("adds_48h")))
-            _g = _claim_guidance_for(cand["score"], adds_count=_adds,
-                                     competing_holes=_holes_n)
-            cand["claim_guidance"] = _g["label"]
-            cand["faab"] = _faab_rec(cand["score"], need_mult=_score_c["need_mult"])
-        cands.sort(key=lambda c: (0 if c["position"] in weak_set else 1,
-                                  -float(c.get("score") or 0), -c["value"]))
+        import os as _os
+        _db_url = _os.getenv("DATABASE_URL", "").strip()
+        if _db_url and not any(t in _db_url
+                               for t in ("USER", "PASSWORD", "HOST")):
+            from dashboard_services.breakout_api import (
+                aligned_breakout_scores,
+            )
+            waiver_breakout = aligned_breakout_scores(
+                [c["player_id"] for c in pool[:100]],
+                season_i or None) or {}
     except Exception:
-        logger.debug("[front-office] waiver horizon scoring skipped", exc_info=True)
-        cands.sort(key=lambda c: (0 if c["position"] in weak_set else 1, -c["value"]))
-    if len(cands) <= 4:
-        return cands
-    # Hole reservation (2026-12-08): the [:4] cut ran before
-    # _apply_urgency ever saw the list, so a candidate filling an
-    # urgent hole (bye/injury) ranked 5th+ was already gone and could
-    # never be bubbled back. Reserve the top candidate at each hole
-    # position inside the four, keeping the sorted order for display.
-    keep = []
-    for pos in sorted(holes):
-        pick = next((c for c in cands if c["position"] == pos), None)
-        if pick is not None:
-            keep.append(pick)
-    for c in cands:
-        if len(keep) >= 4:
-            break
-        if c not in keep:
-            keep.append(c)
-    keep.sort(key=lambda c: cands.index(c))
-    return keep[:4]
+        logger.debug("[front-office] breakout scores skipped", exc_info=True)
+        waiver_breakout = {}
+
+    # Bound the evaluated pool like Next Steps: top values, the best
+    # few at each position (a pure value cut can exclude every TE),
+    # plus any strong breakout or tentative admission.
+    eval_pool = pool[:48]
+    eval_ids = {c["player_id"] for c in eval_pool}
+    per_pos: dict[str, int] = {}
+    for c in eval_pool:
+        per_pos[c["position"]] = per_pos.get(c["position"], 0) + 1
+    for c in pool[48:]:
+        if per_pos.get(c["position"], 0) < 6 and c["player_id"] not in eval_ids:
+            eval_pool.append(c)
+            eval_ids.add(c["player_id"])
+            per_pos[c["position"]] = per_pos.get(c["position"], 0) + 1
+    for c in pool[48:]:
+        try:
+            _bs = float((waiver_breakout or {}).get(c["player_id"]) or 0.0)
+        except (TypeError, ValueError):
+            _bs = 0.0
+        if (_bs >= 50.0 or c.get("admission_tentative")) \
+                and c["player_id"] not in eval_ids:
+            eval_pool.append(c)
+            eval_ids.add(c["player_id"])
+
+    drop_bars = waiver_drop_bar_value(
+        roster_pids, value_by_pid, injured_by_pid, pidx)
+    try:
+        need_mults, starter_gaps = _waiver_need_context(
+            roster_pids, roster_positions, pidx)
+    except Exception:
+        need_mults, starter_gaps = {}, {}
+
+    # Opportunity inputs: real per-week projections + calendar need,
+    # from the one shared construction every selector caller uses.
+    weekly_maps = None
+    forward_pts: dict = {}
+    calendar_need = None
+    opp: dict = {}
+    if season_i and week:
+        opp = selector_opportunity_inputs(
+            season=season_i, week=week,
+            roster_pids=roster_pids,
+            candidate_pids=[c["player_id"] for c in eval_pool],
+            positions_by_pid=positions_by_pid,
+            players_index=players_index,
+            raw_scoring_settings=ctx.get("raw_scoring_settings") or {},
+        )
+        weekly_maps = opp.get("weekly_maps")
+        forward_pts = opp.get("forward_pts_by_pid") or {}
+        for c in eval_pool:
+            _wp = (opp.get("weekly_pts_by_pid") or {}).get(c["player_id"])
+            if _wp:
+                c["weekly_pts"] = list(_wp)
+                _vals = [v for v in _wp if v is not None]
+                if _vals:
+                    c["ros_ppg"] = round(sum(_vals) / len(_vals), 2)
+        if opp.get("weekly_availability"):
+            calendar_need = _calendar_need_from_availability(
+                opp["weekly_availability"], roster_positions)
+
+    # Starting-role verdict: one mechanism for both admission paths,
+    # judged on current-week projections only (as in Next Steps).
+    signals: dict = {}
+    if eval_pool and season_i and week:
+        try:
+            from utils.waiver_role import build_starting_role_signals
+            _wk = opp.get("weekly_pts_by_pid") or {}
+            _proj: dict[str, float] = {}
+            for _pid, _series in _wk.items():
+                if isinstance(_series, (list, tuple)) and _series \
+                        and _series[0] is not None:
+                    _proj[str(_pid)] = float(_series[0])
+            if _proj:
+                signals = build_starting_role_signals(
+                    candidate_pids=[c["player_id"] for c in eval_pool],
+                    positions_by_pid=positions_by_pid,
+                    proj_by_pid=_proj,
+                    roster_pids=roster_pids,
+                    roster_positions=roster_positions,
+                    role_states=role_states,
+                    dropped_ids=set(dropped.keys()),
+                    viewer_roster=roster,
+                    teams_by_pid=teams_by_pid,
+                ) or {}
+        except Exception:
+            logger.debug("[front-office] starting-role check failed",
+                         exc_info=True)
+            signals = {}
+    if any(c.get("admission_tentative") for c in eval_pool):
+        keep_bypass = set(signals.keys())
+        eval_pool = [c for c in eval_pool
+                     if not c.get("admission_tentative")
+                     or c["player_id"] in keep_bypass]
+
+    faab_ctx = _fo_faab_context(ctx, roster)
+    try:
+        results = rank_team_waiver_suggestions(
+            eval_pool,
+            owned_ids=rostered,
+            roster_pids=roster_pids,
+            roster_positions=roster_positions,
+            positions_by_pid=positions_by_pid,
+            roster_values_by_pid=value_by_pid,
+            injured_by_pid=injured_by_pid,
+            teams_by_pid=teams_by_pid,
+            drop_bars=drop_bars,
+            starter_gaps=starter_gaps,
+            need_mults=need_mults,
+            calendar_need=calendar_need,
+            is_redraft=is_redraft,
+            is_sf=is_sf,
+            n_teams=n_teams,
+            breakout_by_pid=waiver_breakout,
+            quality_bar_fn=waiver_add_clears_quality_bar,
+            direction=direction,
+            playoff_pct=playoff_pct,
+            weekly_maps=weekly_maps,
+            forward_pts_by_pid=forward_pts or None,
+            waiver_type=faab_ctx["waiver_type"],
+            budget_total=faab_ctx["budget_total"],
+            budget_remaining=faab_ctx["budget_remaining"],
+            competing_holes=len(holes),
+            limit=4,
+            require_team=True,
+            hard_exclude_serious=True,
+            starting_role_by_pid=signals or None,
+        )
+    except Exception:
+        logger.debug("[front-office] waiver selector failed", exc_info=True)
+        return []
+
+    cand_by_pid = {c["player_id"]: c for c in eval_pool}
+    targets: list[dict] = []
+    for res in results or []:
+        pid = str(res.get("player_id") or res.get("id") or "")
+        cand = cand_by_pid.get(pid) or {}
+        pos = str(res.get("position") or cand.get("position") or "").upper()
+        why = str(res.get("why") or "").strip()
+        if not why:
+            if float(res.get("starter_gap") or 0) > 0 or pos in holes:
+                why = f"Fills your {pos} hole"
+            elif pos in (weakest or []):
+                why = f"Targets your weakest room at {pos}"
+            else:
+                why = "Best available free agent"
+        target = {
+            "id": pid,
+            "name": _safe_str(res.get("name") or cand.get("name")),
+            "position": pos,
+            "team": _safe_str(res.get("team") or cand.get("team") or "FA"),
+            "age": res.get("age", cand.get("age")),
+            "value": round(safe_float(res.get("value")), 1),
+            "pos_rank_label": _safe_str(
+                res.get("pos_rank_label") or cand.get("pos_rank_label") or ""),
+            "why": why,
+            "score": res.get("score"),
+            "horizon": res.get("horizon"),
+            "claim_guidance": res.get("claim_guidance"),
+            "faab": res.get("faab"),
+            "outcome": res.get("outcome"),
+            "lineup_gain": res.get("lineup_gain"),
+            "lineup_gain_4wk": res.get("lineup_gain_4wk"),
+            "drop_pid": res.get("drop_pid"),
+            "replaces_pid": res.get("replaces_pid"),
+            "starter_gap": res.get("starter_gap"),
+            "starting_role": bool(res.get("starting_role")),
+        }
+        for _k in ("adds_count", "trending_adds", "adds_48h"):
+            if cand.get(_k) is not None:
+                target[_k] = cand[_k]
+        targets.append(target)
+    return targets
 
 
-def _cut_candidates(roster_rows: list[dict]) -> list[dict]:
-    skill = [r for r in roster_rows if r["position"] in ("QB", "RB", "WR", "TE")]
-    return skill[-3:][::-1] if skill else []
+def _streaming_waiver_targets(ctx: dict, roster: dict,
+                              roster_rows: list[dict]) -> list[dict]:
+    """K/DEF waiver targets from the shared streaming path.
+
+    The skill-position selector never sees K/DEF; the Waivers page
+    serves them from utils.waivers.streaming_targets, the same entry
+    point used here. A streaming target is added only when the league
+    starts the position and the viewer rosters nobody at it (the top
+    streaming need), and it is marked no_drop_pair: the K/DEF drop
+    logic lives on the Waivers path (projection-ordered drop pool),
+    not in the report's value-based pairing."""
+    try:
+        from utils.waivers import streaming_targets
+    except Exception:
+        return []
+    roster_positions = [str(s or "").upper()
+                        for s in (ctx.get("roster_positions") or [])]
+    players_index = ctx.get("players_index") or {}
+    rostered_pos: set[str] = set()
+    for pid in (roster or {}).get("players") or []:
+        meta = players_index.get(str(pid)) or {}
+        pos = str(meta.get("position") or meta.get("pos") or "").upper()
+        if pos:
+            rostered_pos.add("DEF" if pos in ("DST", "D/ST") else pos)
+    for r in roster_rows or []:
+        pos = str(r.get("position") or "").upper()
+        if pos:
+            rostered_pos.add("DEF" if pos in ("DST", "D/ST") else pos)
+    season = ctx.get("current_season") or ctx.get("season")
+    try:
+        season_i = int(season or 0)
+        week_i = int(ctx.get("current_week") or ctx.get("week") or 0)
+    except (TypeError, ValueError):
+        return []
+    if not season_i or not week_i:
+        return []
+    stream = streaming_targets(ctx, season_i, week_i,
+                               players_index=players_index, limit=3) or {}
+    out: list[dict] = []
+    for pos, key in (("DEF", "defense"), ("K", "kicker")):
+        uses = stream.get("uses_def") if pos == "DEF" else stream.get("uses_k")
+        if not uses or pos in rostered_pos:
+            continue
+        rows = stream.get(key) or []
+        if not rows:
+            continue
+        top = rows[0]
+        label = "defense" if pos == "DEF" else "kicker"
+        matchup = str(top.get("matchup") or "")
+        why = f"Fills your {pos} hole: top streaming {label} this week"
+        if matchup:
+            why += f" ({matchup})"
+        out.append({
+            "id": str(top.get("player_id") or ""),
+            "name": _safe_str(top.get("name")),
+            "position": pos,
+            "team": _safe_str(top.get("team") or ""),
+            "age": None,
+            "value": 0.0,
+            "pos_rank_label": "",
+            "why": why,
+            "score": top.get("stream_score"),
+            "horizon": None,
+            "claim_guidance": "",
+            "faab": {},
+            "outcome": "add",
+            "streaming": True,
+            "no_drop_pair": True,
+        })
+    return out
+
+
+def _cut_candidates(roster_rows: list[dict],
+                    protected_ids=None) -> list[dict]:
+    """Standalone cut candidates: the value tail of the skill roster.
+
+    Protected ids never appear: designated keepers (the shared
+    league_rules lock the trade paths already honor) and players on
+    the roster's reserve list, who are stashes with their own move
+    (the IR slot), not drops. When a waiver add carries the shared
+    selector's named drop, _drop_add_pairs uses that drop instead of
+    this list (see there)."""
+    protected = {str(pid) for pid in (protected_ids or ())}
+    skill = [r for r in roster_rows
+             if r["position"] in ("QB", "RB", "WR", "TE")]
+    tail = skill[-3:][::-1] if skill else []
+    # Protection applies to the tail itself: a protected player is
+    # simply not a cut, never a reason to promote a star into the list.
+    return [r for r in tail if str(r.get("id")) not in protected]
 
 
 # ── Top Moves: deterministic candidates + hard gates ────────────────────────
@@ -1102,7 +1510,11 @@ def _waiver_bar_filter(waiver_targets: list[dict], roster_rows: list[dict],
     hole_set = set(holes or [])
     out = []
     for w in waiver_targets or []:
-        if w.get("stash_only"):
+        if w.get("stash_only") or w.get("outcome") == "stash":
+            # A selector-judged stash is a hold, not a lineup add: the
+            # shared selector already tied it to this roster (hole,
+            # room deficit, handcuff, or weakest-starter value), so
+            # the value drop bar does not re-judge it here.
             out.append(w)
             continue
         pos = str(w.get("position") or "").upper()
@@ -1146,7 +1558,8 @@ def _build_top_moves(*, trade_targets: list[dict], drop_add_pairs: list[dict],
                      qb_needy_count: int,
                      direction: str | None = None,
                      potential_targets: list[dict] | None = None,
-                     extra_moves: list[dict] | None = None) -> list[dict]:
+                     extra_moves: list[dict] | None = None,
+                     lineup_issues: list[dict] | None = None) -> list[dict]:
     """The report's Top Moves, computed and ranked in code. The model
     never chooses these; it only narrates around them. Every candidate
     has already passed the hard gates (QB coverage, injury, drop pairing)
@@ -1161,6 +1574,32 @@ def _build_top_moves(*, trade_targets: list[dict], drop_add_pairs: list[dict],
     last of 12 and the legal Caleb/Love build-around targets sat in
     the potential list the board never read."""
     moves: list[dict] = []
+    if lineup_issues:
+        # The shared lineup engine's worst problem leads or joins the
+        # lead: an empty slot / hurt starter is the same first move
+        # Next Steps surfaces for this roster, so the report cannot
+        # headline a depth trade over a lineup hole. Scores sit above
+        # the trade band (90-115) for empty/injury, at its top for a
+        # bye, so a genuinely room-fixing trade can still outrank a
+        # bye flag but never an empty slot.
+        first_issue = lineup_issues[0]
+        _kind = str(first_issue.get("kind") or "")
+        _score = {"empty": 135.0, "injury": 130.0, "bye": 112.0}.get(
+            _kind, 115.0)
+        _detail = str(first_issue.get("detail") or "")
+        if _kind == "empty":
+            _line = "Fix your empty starting slot"
+        elif _detail:
+            _line = _detail
+        else:
+            _line = "Fix your starting lineup"
+        moves.append({
+            "type": "Lineup",
+            "line": _line,
+            "why": "Your starting lineup has a problem this week. "
+                   "Fix it before any optional move.",
+            "_score": _score,
+        })
     worst = max(grades, key=lambda g: g["rank"]) if grades else None
     worst_pos = str((worst or {}).get("pos") or "").upper()
     rebuilding = str(direction or "").strip().lower() in _REBUILD_DIRECTIONS
@@ -1428,7 +1867,8 @@ def _build_decision_moves(*, trade_targets: list[dict],
                           injury_rows: list[dict], roster: dict,
                           roster_rows: list[dict], ctx: dict,
                           grades: list[dict], holes: list[str],
-                          direction: str | None = None) -> list[dict]:
+                          direction: str | None = None,
+                          lineup_issues: list[dict] | None = None) -> list[dict]:
     """The modal's decision board (v3, approved 2026-10-23): moves in
     deadline sequence, not score order, because some moves unlock the
     next one. IR first (frees the spot), then the waiver add that uses
@@ -1733,6 +2173,29 @@ def _build_decision_moves(*, trade_targets: list[dict],
             })
             break
 
+    # 5. Lineup move from the shared engine, when the injury-based
+    # section above produced none: an empty slot or a bye starter is
+    # a lineup problem too, and Next Steps already flags it, so the
+    # board carries it instead of reading all-clear.
+    if lineup_issues and not any(m.get("kind") == "lineup" for m in moves):
+        first_issue = lineup_issues[0]
+        _kind = str(first_issue.get("kind") or "")
+        _detail = str(first_issue.get("detail") or "")
+        if _kind == "empty":
+            _line = "Fill your empty starting slot"
+        elif _detail:
+            _line = _detail
+        else:
+            _line = "Fix your starting lineup"
+        moves.append({
+            "kind": "lineup", "type": "Lineup", "timing": "Before Sunday",
+            "line": _line,
+            "why": _detail or "Your starting lineup has a problem this week.",
+            "after": "No zero in the lineup." if _kind != "bye" else "",
+            "dep": None,
+            "injury_id": str(first_issue.get("player_id") or ""),
+        })
+
     # Dependency tags name the actual board positions, so they are only
     # assigned once the sequence is final.
     for i, m in enumerate(moves, start=1):
@@ -1923,6 +2386,119 @@ def _urgent_needs(ctx: dict, roster: dict, roster_rows: list[dict],
         if entry:
             urgent.append(entry)
     return urgent
+
+
+def _lineup_issues(ctx: dict, roster: dict, roster_rows: list[dict],
+                   week) -> list[dict]:
+    """Lineup problems from the shared engine, in the engine's order.
+
+    Alignment (2026-12-10): the report used to run only its own
+    injury/bye scan (_urgent_needs), so it could headline a waiver or
+    trade move while Next Steps headlined an empty slot or a hurt
+    starter for the same roster. Next Steps' lineup actions are built
+    on utils.lineup_issues.find_lineup_issues; the report now runs
+    that same function over its own starters (the utils-level engine
+    directly, never app.py's builders) and carries its verdicts, in
+    its severity order (empty slots, then injuries, then byes), into
+    urgent needs and top moves."""
+    try:
+        from utils.lineup_issues import find_lineup_issues
+    except Exception:
+        return []
+    starters = [str(pid) for pid in (roster or {}).get("starters") or []]
+    if not starters:
+        return []
+    rows_by_id = {str(r.get("id")): r for r in (roster_rows or [])}
+    players_index = ctx.get("players_index") or {}
+    players_map = ctx.get("players_map") or {}
+    players_full = ctx.get("players") or {}
+    player_info: dict[str, dict] = {}
+    for pid in starters:
+        row = rows_by_id.get(pid) or {}
+        meta = players_index.get(pid) or players_map.get(pid) or {}
+        full = players_full.get(pid) or {}
+        player_info[pid] = {
+            "name": row.get("name") or meta.get("full_name")
+                    or meta.get("name") or full.get("full_name") or "",
+            "team": row.get("team") or meta.get("team")
+                    or full.get("team") or "",
+            "injury_status": full.get("injury_status")
+                             or full.get("status")
+                             or row.get("injury") or "",
+        }
+    season = ctx.get("current_season") or ctx.get("season")
+    try:
+        season_i = int(season or 0)
+        week_i = int(week or ctx.get("current_week") or 0)
+    except (TypeError, ValueError):
+        season_i, week_i = 0, 0
+    teams_playing: set[str] = set()
+    if season_i and week_i:
+        try:
+            from utils.data_cache import load_week_schedule
+            for g in (load_week_schedule(season_i, week_i) or []):
+                if isinstance(g, dict):
+                    for side in ("home", "away"):
+                        t = str(g.get(side) or "").upper()
+                        if t:
+                            teams_playing.add(t)
+        except Exception:
+            teams_playing = set()
+    try:
+        issues = find_lineup_issues(
+            starters, player_info, teams_playing or None)
+    except Exception:
+        logger.debug("[front-office] lineup issues failed", exc_info=True)
+        return []
+    slot_positions = [
+        str(s or "").upper() for s in (ctx.get("roster_positions") or [])
+        if str(s or "").upper() not in ("BN", "BENCH", "IR", "TAXI", "RESERVE")
+    ]
+    severity = {"empty": 0, "injury": 1, "bye": 2}
+    # Empty slots arrive in starter order; their positions come from
+    # the starter list itself, not the issue's index in the output.
+    empty_positions = [
+        slot_positions[i] for i, pid in enumerate(starters)
+        if pid in ("0", "") and i < len(slot_positions)
+    ]
+    out: list[dict] = []
+    for issue in issues or []:
+        kind = str(issue.get("kind") or "")
+        pid = str(issue.get("pid") or "")
+        row = rows_by_id.get(pid) or {}
+        pos = str(row.get("position") or "").upper()
+        if kind == "empty":
+            pos = empty_positions.pop(0) if empty_positions else pos
+            pid = ""
+        out.append({
+            "position": pos,
+            "player": issue.get("name") or row.get("name") or "",
+            "player_id": pid,
+            "reason": "lineup",
+            "kind": kind,
+            "severity": severity.get(kind, 3),
+            "detail": str(issue.get("detail") or ""),
+        })
+    return out
+
+
+def _merge_lineup_issues(urgent_needs: list[dict],
+                         lineup_issues: list[dict]) -> list[dict]:
+    """Lineup-engine verdicts first (the engine's severity order),
+    then the report's own urgency entries, deduped: an urgent entry
+    naming a player the engine already flagged is the same problem
+    (a hurt or bye starter), so it is not listed twice. Bench injury
+    entries (the IR move) have no engine counterpart and survive."""
+    if not lineup_issues:
+        return urgent_needs
+    flagged = {str(e.get("player") or "") for e in lineup_issues
+               if e.get("player")}
+    merged = list(lineup_issues)
+    for u in urgent_needs or []:
+        if str(u.get("player") or "") in flagged:
+            continue
+        merged.append(u)
+    return merged
 
 
 # ── Injury helpers ──────────────────────────────────────────────────────────
@@ -2279,25 +2855,40 @@ def _annotate_waiver_alternatives(trade_targets: list[dict],
 
 
 def _drop_add_pairs(cut_candidates: list[dict],
-                    waiver_targets: list[dict]) -> list[dict]:
-    """Pair each waiver add with its cleanest drop: same-position cut first,
-    else the cheapest remaining cut. This is the actual move, not two lists."""
+                    waiver_targets: list[dict],
+                    roster_rows: list[dict] | None = None) -> list[dict]:
+    """Pair each waiver add with its drop. This is the actual move,
+    not two lists.
+
+    When the shared selector named the drop for this add (its
+    lineup-gain evaluation chose drop_pid and value-confirmed the
+    claim against that exact player), that drop wins: the report
+    never substitutes its value-tail cut for the selector's judged
+    drop. Adds without a selector drop fall back to the cleanest
+    cut candidate: same-position first, else the cheapest remaining."""
     pairs: list[dict] = []
     used: set[str] = set()
+    rows_by_id = {str(r.get("id")): r for r in (roster_rows or [])}
     for w in waiver_targets or []:
-        cands = [c for c in cut_candidates if str(c.get("id")) not in used]
-        if not cands:
-            break
-        same_pos = [
-            c for c in cands
-            if str(c.get("position") or "").upper()
-            == str(w.get("position") or "").upper()
-        ]
-        pool = same_pos or cands
-        drop = min(pool, key=lambda c: safe_float(c.get("value")))
+        drop = None
+        drop_pid = str(w.get("drop_pid") or "")
+        if drop_pid and drop_pid not in used and drop_pid in rows_by_id:
+            drop = rows_by_id[drop_pid]
+        if drop is None:
+            cands = [c for c in cut_candidates if str(c.get("id")) not in used]
+            if not cands:
+                break
+            same_pos = [
+                c for c in cands
+                if str(c.get("position") or "").upper()
+                == str(w.get("position") or "").upper()
+            ]
+            pool = same_pos or cands
+            drop = min(pool, key=lambda c: safe_float(c.get("value")))
         used.add(str(drop.get("id")))
         pairs.append({
             "drop": {
+                "id": str(drop.get("id") or ""),
                 "name": _safe_str(drop.get("name")),
                 "position": _safe_str(drop.get("position")),
                 "value": drop.get("value"),
@@ -2809,7 +3400,15 @@ def build_front_office_data(ctx: dict, viewer_roster_id: str, *,
                                      hole_positions=hole_positions,
                                      direction=team_ctx.get("direction"),
                                      playoff_pct=team_ctx.get("playoff_pct"))
-    cut_candidates = _cut_candidates(roster_rows)
+    _protected_cuts: set[str] = {
+        str(pid) for pid in (roster.get("reserve") or [])}
+    try:
+        from utils.league_rules import keeper_locked_ids as _klids
+        _protected_cuts.update(_klids(ctx, [str(viewer_roster_id)]))
+    except Exception:
+        logger.debug("[front-office] keeper locks for cuts skipped",
+                     exc_info=True)
+    cut_candidates = _cut_candidates(roster_rows, _protected_cuts)
     # Playoff-window checklist (PR #3554): the D/ST pair add and the
     # decoration cuts, from the same utils.playoff_checklist logic the
     # Next Steps queue reads. Empty outside the playoff window, so the
@@ -2825,6 +3424,8 @@ def build_front_office_data(ctx: dict, viewer_roster_id: str, *,
             cut_candidates.append(_row)
             _cut_ids.add(str(_row.get("id")))
     urgent_needs = _urgent_needs(ctx, roster, roster_rows, week)
+    lineup_issues = _lineup_issues(ctx, roster, roster_rows, week)
+    urgent_needs = _merge_lineup_issues(urgent_needs, lineup_issues)
     _apply_urgency(trade_targets, waiver_targets, urgent_needs)
     # Potential targets backstop: when no fair package exists, still name
     # the players worth pursuing at the need positions so the full report
@@ -2888,12 +3489,18 @@ def build_front_office_data(ctx: dict, viewer_roster_id: str, *,
     for t in trade_targets:
         t.pop("waiver_alternative", None)
     waiver_targets = _waiver_bar_filter(waiver_targets, roster_rows, hole_positions)
+    # K/DEF from the shared streaming path, only at a true hole (the
+    # league starts the position and the viewer rosters nobody there).
+    waiver_targets = waiver_targets + _streaming_waiver_targets(
+        ctx, roster, roster_rows)
     _annotate_waiver_alternatives(trade_targets, waiver_targets)
     opponent_injuries = _opponent_injuries(ctx, this_week)
     # IR stashes (dynasty) are holds, not adds: they never pair with a
     # drop and never become a Top Move.
-    pair_targets = [w for w in waiver_targets if not w.get("stash_only")]
-    drop_add_pairs = _drop_add_pairs(cut_candidates, pair_targets)
+    pair_targets = [w for w in waiver_targets
+                    if not w.get("stash_only") and not w.get("no_drop_pair")]
+    drop_add_pairs = _drop_add_pairs(cut_candidates, pair_targets,
+                                     roster_rows=roster_rows)
     top_moves = _build_top_moves(
         trade_targets=trade_targets,
         drop_add_pairs=drop_add_pairs,
@@ -2907,6 +3514,7 @@ def build_front_office_data(ctx: dict, viewer_roster_id: str, *,
         direction=team_ctx.get("direction"),
         potential_targets=potential_targets,
         extra_moves=_checklist["moves"],
+        lineup_issues=lineup_issues,
     )
     decision_moves = _build_decision_moves(
         trade_targets=trade_targets,
@@ -2921,6 +3529,7 @@ def build_front_office_data(ctx: dict, viewer_roster_id: str, *,
         grades=grades,
         holes=hole_positions,
         direction=team_ctx.get("direction"),
+        lineup_issues=lineup_issues,
     )
     # Freshness stamp (iteration 5): when the record snapshot lags
     # the league's current week, the header chips say so instead of
@@ -2967,6 +3576,7 @@ def build_front_office_data(ctx: dict, viewer_roster_id: str, *,
         "qb_note": _qb_note(qb_ctx),
         "qb_context": qb_ctx,
         "urgent_needs": urgent_needs,
+        "lineup_issues": lineup_issues,
         "injury_rows": injury_rows,
         "opponent_injuries": opponent_injuries,
         "playoff_path": _build_playoff_path(odds_ctx, viewer_roster_id),
@@ -2996,8 +3606,47 @@ def _fallback_ai(data: dict, reason: str = "") -> dict:
     }
 
 
+def _targets_fingerprint(ctx: dict, model_value_lookup: dict) -> str:
+    """Compact summary of the report's computed-target inputs.
+
+    The fingerprint used to cover only the viewer's record / grades /
+    top values / injuries, so a waiver-pool or trade-target change
+    alone (a new top free agent, a rival's roster move) served the
+    cached report while the Waivers page had already moved on. This
+    summary is computed from the probe's existing value lookup (no
+    rescan): the top of the unrostered pool plus every roster's top
+    values, hashed. Any change to either target surface busts the
+    cached report; an unchanged league hashes identically."""
+    rostered: set[str] = set()
+    for r in ctx.get("rosters") or []:
+        rostered.update(str(pid) for pid in (r.get("players") or []))
+    pool: list[tuple[float, str]] = []
+    for pid, row in (model_value_lookup or {}).items():
+        if not isinstance(row, dict) or str(pid) in rostered:
+            continue
+        pos = str(row.get("position") or "").upper()
+        if pos not in ("QB", "RB", "WR", "TE"):
+            continue
+        pool.append((safe_float(row.get("value")), str(pid)))
+    pool.sort(key=lambda t: (-t[0], t[1]))
+    parts = ["pool:" + ",".join(f"{pid}:{val:g}" for val, pid in pool[:6])]
+    for r in sorted(ctx.get("rosters") or [],
+                    key=lambda r: str(r.get("roster_id"))):
+        tops: list[tuple[float, str]] = []
+        for pid in (r.get("players") or []):
+            row = (model_value_lookup or {}).get(str(pid)) or {}
+            if isinstance(row, dict):
+                tops.append((safe_float(row.get("value")), str(pid)))
+        tops.sort(key=lambda t: (-t[0], t[1]))
+        parts.append(
+            f"r{r.get('roster_id')}:" + ",".join(
+                f"{pid}:{val:g}" for val, pid in tops[:3]))
+    return hashlib.sha256("|".join(parts).encode()).hexdigest()[:16]
+
+
 def _front_office_cache_key(ctx: dict, viewer_roster_id: str, *, week, season,
-                            record, grades, roster_rows) -> str:
+                            record, grades, roster_rows,
+                            targets_fingerprint: str = "") -> str:
     """The report fingerprint, unchanged: every field is an input the
     rendered report actually depends on, so a key match means the cached
     report is the report the full build would render inputs for."""
@@ -3015,6 +3664,9 @@ def _front_office_cache_key(ctx: dict, viewer_roster_id: str, *, week, season,
             f"{r['id']}:{_inj_canonical(r.get('injury') or '')}"
             for r in (roster_rows or []) if r.get("injury")
         ),
+        # Waiver-pool / trade-target inputs (see _targets_fingerprint):
+        # a targets-only change must not serve the stale cached report.
+        "targets": targets_fingerprint,
     }, CACHE_VERSION)
 
 
@@ -3044,7 +3696,8 @@ def _front_office_probe(ctx: dict, viewer_roster_id: str):
     cache_key = _front_office_cache_key(
         ctx, viewer_roster_id,
         week=ctx.get("current_week"), season=ctx.get("current_season"),
-        record=record, grades=grades, roster_rows=roster_rows)
+        record=record, grades=grades, roster_rows=roster_rows,
+        targets_fingerprint=_targets_fingerprint(ctx, lookup))
     precomputed = {"model_value_lookup": lookup,
                    "roster_rows": roster_rows, "grades": grades}
     return cache_key, precomputed
