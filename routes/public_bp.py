@@ -24,6 +24,7 @@ from routes.guides_content import (
     GUIDES,
     guide_body_with_section_ids,
     guide_read_minutes,
+    guide_tool_link,
 )
 
 public_bp = Blueprint("public", __name__)
@@ -1435,6 +1436,17 @@ html:has(.guide-article-page){scroll-behavior:smooth;}
 .guide-catnav a{font-size:12.5px;font-weight:700;color:var(--accent);
   text-decoration:none;border:1px solid var(--border);border-radius:999px;
   padding:5px 11px;background:var(--card-soft);}
+/* End-of-article CTA: one shared block on every guide article. The
+   guide's paired tool/board (GUIDE_TOOL_LINKS in guides_content) plus
+   the standing trial line, in the card grammar the index cards use. */
+.guide-cta{border:1px solid var(--border);border-radius:12px;
+  background:var(--card);padding:16px 18px;margin-top:24px;}
+.guide-cta-title{font-size:15px;font-weight:800;color:var(--text);
+  margin:0 0 4px;}
+.guide-cta-line{font-size:14px;color:var(--text-muted);line-height:1.55;
+  margin:0;}
+.guide-cta-line + .guide-cta-line{margin-top:6px;}
+.guide-cta-line a{font-weight:700;}
 .guide-cat-anchor{display:block;height:0;scroll-margin-top:72px;}
 </style>
 """
@@ -1728,6 +1740,22 @@ def guide_page(slug: str, platform: Optional[str] = None, season: Optional[int] 
     updated = g.get("updated") or published
     category = g.get("category") or "Guides"
     minutes = guide_read_minutes(g.get("body") or "")
+
+    # Shared end-of-article CTA: the guide's paired live tool/board
+    # (guide metadata, one pairing per guide) plus the trial line, so
+    # a reader who lands from search has a next step into the product.
+    _tool_href, _tool_label = guide_tool_link(slug)
+    cta_html = f"""
+            <div class="guide-cta">
+              <p class="guide-cta-title">Put this to work</p>
+              <p class="guide-cta-line">
+                See the live <a href="{base}{_tool_href}">{_tool_label}</a>.
+              </p>
+              <p class="guide-cta-line">
+                <a href="/pro-trial/start">Try PRO free for 7 days</a>, no card required.
+              </p>
+            </div>
+    """
     body_html, sections = guide_body_with_section_ids(g.get("body") or "")
 
     # Reader polls (Dynasty Outlook strips, Tate versus blocks): inject
@@ -1821,6 +1849,7 @@ def guide_page(slug: str, platform: Optional[str] = None, season: Optional[int] 
             <div class="static-section">
               {body_html}
             </div>
+            {cta_html}
             {nav_html}
             {poll_script}
             {jsonld}

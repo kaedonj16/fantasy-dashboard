@@ -81,7 +81,7 @@ _TRADE_CALCULATOR_SEO_CONTENT = """
               <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#3b82f6;margin-bottom:6px;">Redraft</div>
               <p style="font-size:13px;color:var(--text-muted);margin:0;line-height:1.6;">
                 Only this season matters. Proven veterans and high-floor producers carry the most value.
-                Age is a strength, not a liability.
+                Age is not the discount it is in dynasty: a veteran is priced on what he produces now.
               </p>
             </div>
             <div style="border:1px solid var(--border);border-radius:10px;padding:14px 16px;">

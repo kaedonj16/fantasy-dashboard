@@ -4581,7 +4581,21 @@ def _multi_season_leaderboard(
 # this module; clear_daily_caches() drops them after a rebuild. Only
 # non-empty results are cached, so a transient empty state (mid-rebuild)
 # is not locked in for the day.
+#
+# The in-process memo alone left a cold-start hole: the first request to
+# hit a fresh worker (new deploy, worker recycle) paid the full
+# multi-second scan, and that visitor is disproportionately a new/search
+# arrival on /metrics. So a computed result is also persisted to the
+# shared app_state table (the store data_building.pipeline_markers uses
+# for cross-process state), stamped with the date it was computed for.
+# A cold worker reads that primary-key lookup instead of scanning; the
+# date stamp means a new day never serves yesterday's availability, and
+# clear_daily_caches() deletes the persisted rows so a rebuild is picked
+# up on the next cold read. Every persisted-layer failure falls back to
+# the scan, so the layer can only ever cost one cheap lookup.
 _AVAILABILITY_CACHE: Dict[str, Tuple[str, Any]] = {}
+
+_AVAILABILITY_STATE_PREFIX = "metrics_availability:"
 
 
 def _availability_cached(key: str):
@@ -4597,11 +4611,88 @@ def _availability_store(key: str, value) -> None:
     _AVAILABILITY_CACHE[key] = (_date.today().isoformat(), value)
 
 
+def _availability_persisted(key: str):
+    """Today's persisted availability value from app_state, or None.
+
+    Returns None for a missing row, a row stamped for another day, an
+    empty value, or any storage error (the caller then scans)."""
+    from datetime import date as _date
+    try:
+        with get_conn() as conn:
+            row = conn.execute(
+                "SELECT value FROM app_state WHERE key = %s",
+                (_AVAILABILITY_STATE_PREFIX + key,),
+            ).fetchone()
+        if not row:
+            return None
+        payload = _json.loads(row["value"])
+        if payload.get("date") != _date.today().isoformat():
+            return None
+        return payload.get("value") or None
+    except Exception:
+        logging.getLogger(__name__).debug(
+            "persisted availability read failed", exc_info=True)
+        return None
+
+
+def _availability_persist(key: str, value) -> None:
+    """Persist a computed availability value for today in app_state so
+    the next cold worker skips the scan. Best-effort: a failure here
+    only costs the next cold worker the scan the code always did."""
+    from datetime import date as _date
+    try:
+        payload = _json.dumps(
+            {"date": _date.today().isoformat(), "value": value})
+        insert = (
+            "INSERT INTO app_state (key, value) VALUES (%s, %s) "
+            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value")
+        params = (_AVAILABILITY_STATE_PREFIX + key, payload)
+        with get_conn() as conn:
+            try:
+                conn.execute(insert, params)
+            except TypeError:
+                # A conn that cannot bind params (test fakes) is not a
+                # storage failure worth retrying.
+                raise
+            except Exception:
+                # app_state may not exist yet on a fresh database:
+                # create it and retry the insert once.
+                conn.rollback()
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS app_state ("
+                    " key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+                conn.execute(insert, params)
+            conn.commit()
+    except Exception:
+        logging.getLogger(__name__).debug(
+            "persisted availability write failed", exc_info=True)
+
+
+def _availability_forget_persisted() -> None:
+    """Drop the persisted availability rows (rebuild invalidation, from
+    clear_daily_caches). The next cold read rescans and re-persists."""
+    try:
+        with get_conn() as conn:
+            conn.execute(
+                "DELETE FROM app_state WHERE key IN (%s, %s)",
+                (_AVAILABILITY_STATE_PREFIX + "seasons",
+                 _AVAILABILITY_STATE_PREFIX + "weeks_by_season"),
+            )
+            conn.commit()
+    except Exception:
+        logging.getLogger(__name__).debug(
+            "persisted availability delete failed", exc_info=True)
+
+
 def get_available_weeks_by_season() -> Dict[str, List[int]]:
     """Return populated NFL weeks by season across both weekly metric stores."""
     cached = _availability_cached("weeks_by_season")
     if cached is not None:
         return cached
+    persisted = _availability_persisted("weeks_by_season")
+    if persisted is not None:
+        _availability_store("weeks_by_season", persisted)
+        return persisted
     try:
         with get_conn() as conn:
             rows = conn.execute(
@@ -4616,6 +4707,7 @@ def get_available_weeks_by_season() -> Dict[str, List[int]]:
             out.setdefault(str(int(row["season"])), []).append(int(row["week"]))
         if out:
             _availability_store("weeks_by_season", out)
+            _availability_persist("weeks_by_season", out)
         return out
     except Exception:
         logging.getLogger(__name__).debug("available weekly seasons query failed", exc_info=True)
@@ -4630,6 +4722,10 @@ def get_available_seasons() -> List[int]:
     cached = _availability_cached("seasons")
     if cached is not None:
         return cached
+    persisted = _availability_persisted("seasons")
+    if persisted is not None:
+        _availability_store("seasons", persisted)
+        return persisted
     try:
         with get_conn() as conn:
             rows = conn.execute(
@@ -4642,6 +4738,7 @@ def get_available_seasons() -> List[int]:
             seasons = [int(r["season"]) for r in rows]
             if seasons:
                 _availability_store("seasons", seasons)
+                _availability_persist("seasons", seasons)
             return seasons
     except Exception:
         return []
@@ -4704,14 +4801,16 @@ _METRIC_LEADERBOARD_CACHE: Dict[tuple, List[Dict[str, Any]]] = {}
 
 def clear_daily_caches() -> None:
     """Drop all in-process daily caches (value table, position ranks, metric
-    leaderboards). Called after a cron rebuild so fresh values are served
-    immediately instead of waiting for the date-keyed entries to roll over."""
+    leaderboards) and the persisted availability rows. Called after a cron
+    rebuild so fresh values are served immediately instead of waiting for
+    the date-keyed entries to roll over."""
     _VALUE_TABLE_CACHE.clear()
     _POSITION_RANKS_CACHE.clear()
     _POSITION_BOUNDS_CACHE.clear()
     _METRIC_LEADERBOARD_CACHE.clear()
     _SITUATIONAL_LEADERBOARD_CACHE.clear()
     _AVAILABILITY_CACHE.clear()
+    _availability_forget_persisted()
 
 
 def _value_table(
