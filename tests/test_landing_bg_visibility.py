@@ -1,12 +1,11 @@
-"""Pins for the landing background graph's visibility contract.
+"""Pins for the landing background contract after the professionalism pass.
 
-The graph's lines and bars used to be invisible in their natural state
-(stroke-dashoffset: 100, scaleY(0)) and only an animation could reveal
-them, so any browser whose animation clock never advanced showed no
-graph at all. The drawn state is now the natural state; the keyframes
-carry the hidden start state and 'backwards' fill covers the delay, so
-the entrance is unchanged where animations run and the graph is static
-where they don't.
+The fixed full-page animated graph is gone (Kaedon, 2026-12-11): no
+.ld-bg layer, no draw/bar keyframes, no SMIL pulse in the markup, and no
+graph-paper grid on the body in light mode. The graph survives as ONE
+static signature: a faint sky line painted by .ld-hero-card::after,
+confined to the hero card's bottom edge. .home-page keeps its stacking
+context and page padding (bottom now the 26px section rhythm).
 """
 import re
 from pathlib import Path
@@ -14,47 +13,51 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 LITE = (ROOT / "static" / "landing_lite.css").read_text(encoding="utf-8")
 DASH = (ROOT / "static" / "dashboard.css").read_text(encoding="utf-8")
+APP_PY = (ROOT / "app.py").read_text(encoding="utf-8")
 
 
-def test_graph_layer_cannot_be_covered_by_body_background():
-    """html carries its own background color, so body's opaque white
-    background (carrying the grid pattern) does NOT propagate to the
-    canvas: it paints as a normal layer, ABOVE negative z-index
-    descendants of the root stacking context. An .ld-bg at z-index -1
-    under a non-stacking-context .home-page is therefore painted over
-    by the body background and never shows. .home-page must create its
-    own stacking context (z-index: 0) so the graph paints above every
-    ancestor background and below the page content."""
+def test_home_page_frame_kept_with_26px_bottom_padding():
     for css in (LITE, DASH):
         assert re.search(
             r"\.home-page \{ display: block; max-width: 1180px;"
-            r" padding: 28px 20px 72px; position: relative; z-index: 0; \}", css)
+            r" padding: 28px 20px 26px; position: relative; z-index: 0; \}", css)
 
 
-def test_graph_visible_without_animation_in_both_sheets():
+def test_no_fixed_animated_background_graph():
     for css in (LITE, DASH):
-        assert re.search(r"\.ld-line1 \{ stroke-dasharray: 100; stroke-dashoffset: 0;", css)
-        assert re.search(r"\.ld-line2 \{ stroke-dasharray: 100; stroke-dashoffset: 0;", css)
-        assert "@keyframes ldDraw { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }" in css
-        assert "@keyframes ldBar { from { transform: scaleY(0); } to { transform: scaleY(1); } }" in css
-        # No natural-state hiding may come back.
-        assert not re.search(r"\.ld-line[12] \{[^}]*stroke-dashoffset: 100;", css)
-        assert not re.search(r"\.ld-bar \{[^}]*transform: scaleY\(0\);", css)
-        assert "backwards" in css
+        assert ".ld-bg {" not in css
+        assert "@keyframes ldDraw" not in css
+        assert "@keyframes ldBar" not in css
+        assert ".ld-pulse" not in css
+    assert "_LANDING_BG_SVG" not in APP_PY
+    assert "animateMotion" not in APP_PY
+    assert "landing_bg_svg" not in APP_PY
 
 
-def test_bold_graph_treatment_and_publisher_card():
-    """The approved bold treatment lives on the graph's own CSS classes:
-    thicker, stronger lines, a deeper area fill, and the layer framed
-    inside the viewport below the nav (full width) so the line cannot
-    run off the top of the screen. The Strategy & resources section
-    sits on a card."""
+def test_no_graph_paper_body_grid():
     for css in (LITE, DASH):
-        assert (".ld-bg { position: fixed; top: 84px; left: 0; width: 100%;"
-                " height: calc(100vh - 84px);") in css
-        assert re.search(r"\.ld-line1 \{[^}]*stroke-width: 4\.25; opacity: \.55;", css)
-        assert re.search(r"\.ld-line2 \{[^}]*stroke-width: 2\.75; opacity: \.30;", css)
-        assert "#ldAfill stop:first-child { stop-opacity: .17; }" in css
+        assert "background-size: 56px 56px" not in css
+        assert not re.search(
+            r"body:has\(\.home-page\) \{\s*background-image: linear-gradient\(#eef2f6",
+            css)
+
+
+def test_hero_static_graph_signature():
+    """The one creative signature: a static sky graph line confined to
+    the hero card, faded at its left edge, with the card's content
+    layered above it. No animation may ride on it."""
+    for css in (LITE, DASH):
+        assert ".ld-hero-card::after" in css
+        after = css[css.index(".ld-hero-card::after"):]
+        after = after[:after.index("}")]
+        assert "stroke='%230284c7'" in after
+        assert "mask-image: linear-gradient(to right, transparent, #000 32%)" in after
+        assert "animation" not in after
+        assert ".ld-hero-card > * { position: relative; z-index: 1; }" in css
+
+
+def test_publisher_card_unchanged():
+    for css in (LITE, DASH):
         inner = re.search(r"\.home-publisher-inner \{([^}]*)\}", css)
         assert inner and "background: var(--card);" in inner.group(1)
         assert inner and "border: 1px solid var(--border);" in inner.group(1)

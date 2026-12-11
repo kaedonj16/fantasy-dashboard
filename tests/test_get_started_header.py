@@ -4,7 +4,8 @@ The guest card is titled "Load your league." (the approved mock's
 heading). The old top-of-card account block (lead + trust line + Google
 pill above the connect flow) is gone: sign-in now lives in one quiet
 "Returning?" row at the bottom of connect Page 1, under the trust line,
-with the same real Google button at auto width beside the text.
+with the same real Google button in it (stacked full-width on phones,
+a natural-width footer row on desktop, since the professionalism pass).
 """
 import re
 from pathlib import Path
@@ -42,14 +43,23 @@ def test_returning_row_sits_at_bottom_of_connect_page1():
 
 
 def test_returning_row_composition_rules_in_both_sheets():
+    """Professionalism pass (2026-12-11): the row stacks by default (text,
+    then a full-width one-line Google button) and becomes a real card
+    footer row on desktop, pinned to the stretched card's bottom. The
+    old 118px flex pin squeezed the label into three lines and is gone."""
     for css in (LITE, DASH):
         start = css.index(".smart-returning {")
         block = css[start:css.index("}", start)]
         assert "display: flex" in block
-        assert "justify-content: space-between" in block
+        assert "flex-direction: column" in block
         assert "border-top: 1px solid rgba(255,255,255,.12)" in block
-        # The pill is auto width beside the text, not a full-width button.
-        assert ".smart-returning .google-continue-btn { flex: 0 1 auto; width: auto; }" in css
+        assert (".smart-returning .google-continue-btn { flex: 0 0 auto;"
+                " width: 100%; min-height: 44px;") in css
+        assert ".smart-returning .google-continue-btn { flex: 0 0 118px" not in css
+        assert ("#connectPage1 .smart-returning { margin-top: auto;"
+                " flex-direction: row; align-items: center; }") in css
+        assert ("#connectPage1 .smart-returning .google-continue-btn"
+                " { width: auto; padding: 10px 16px; }") in css
 
 
 def test_connect_card_is_the_dark_home_card_in_every_theme():
@@ -59,9 +69,9 @@ def test_connect_card_is_the_dark_home_card_in_every_theme():
     surface) is gone: .home-card carries the dark surface in every
     theme and Page 2's grid sits directly on it with no surface."""
     for css in (LITE, DASH):
-        assert "background: #0d1626;" in css
+        assert "background: #122d4b;" in css
         assert ('.home-page .home-card { padding: 18px 20px 16px;'
-                ' border-radius: var(--radius); }') in css
+                ' border-radius: 12px; }') in css
         assert ('.home-card .ld-connect-grid { background: transparent;'
                 ' border: none;') in css
         assert ('html:not([data-theme="dark"]) .home-card { background: var(--card);'

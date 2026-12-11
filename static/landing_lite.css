@@ -2447,37 +2447,21 @@ input[type="search"] {
 }
 
 .home-card {
-    /* "Chrome edge" onboarding card -- matches the Season Hub hero: near-black
-       field with a soft sky glow and a brand->sky hairline on the top edge
-       (::before). Kept inline here because guests are served landing_lite.css
-       without dashboard.css. */
+    /* The connect card is the page's one dark moment: flat brand navy,
+       no radial glow, no gradient hairline (professionalism pass,
+       2026-12-11). Kept inline here because guests are served
+       landing_lite.css without dashboard.css. */
     position: relative;
-    background: #0d1626;
-    background:
-        radial-gradient(ellipse 90% 70% at 100% 0%, rgba(56, 189, 248, 0.12), transparent 55%),
-        linear-gradient(180deg, #0d1626 0%, #070e1d 100%);
+    background: #122d4b;
     padding: 22px 24px 20px;
-    border-radius: 18px;
-    border: 1px solid rgba(125, 211, 252, 0.12);
-    box-shadow: 0 18px 40px rgba(15, 23, 42, 0.45);
+    border-radius: 12px;
+    border: 1px solid #122d4b;
+    box-shadow: none;
     box-sizing: border-box;
     width: 100%;
     min-width: 0;
     max-width: 380px;
     color: #e5e7eb;
-}
-
-/* Brand-blue -> sky hairline on the card's top edge, inset from the rounded
-   corners (the card has no overflow:hidden so it can show control popovers). */
-.home-card::before {
-    content: "";
-    position: absolute;
-    top: 0;
-    left: 16px;
-    right: 16px;
-    height: 2px;
-    background: linear-gradient(90deg, transparent, #3b82f6 30%, #38bdf8 70%, transparent);
-    pointer-events: none;
 }
 
 /* Demoted sign-in: a quiet link instead of a full Google button competing with
@@ -3586,7 +3570,7 @@ input[type="search"] {
     padding: 8px 14px;
     border: 0;
     border-radius: 9px;
-    background: var(--pro-gradient);
+    background: #122d4b;
     color: #fff;
     font-size: var(--fs-sm);
     font-weight: 800;
@@ -3624,8 +3608,8 @@ input[type="search"] {
 .home-pro-inner {
     background: var(--card);
     border: 1px solid var(--border);
-    border-top: 3px solid #2563eb;
-    border-radius: 16px;
+    border-top: 1px solid var(--border);
+    border-radius: 12px;
     padding: 26px 24px 22px;
     box-shadow: var(--shadow-sm);
 }
@@ -3641,7 +3625,7 @@ input[type="search"] {
     font-weight: 800;
     letter-spacing: 0.08em;
     text-transform: uppercase;
-    color: #2563eb;
+    color: #0284c7;
     margin-bottom: 8px;
 }
 
@@ -3675,7 +3659,7 @@ input[type="search"] {
     padding: 14px 14px 13px;
     border: 1px solid var(--border);
     border-radius: 12px;
-    background: var(--card-soft, var(--card));
+    background: var(--card);
 }
 
 .home-pro-benefit-icon {
@@ -3684,9 +3668,9 @@ input[type="search"] {
     justify-content: center;
     width: 32px;
     height: 32px;
-    border-radius: 9px;
-    background: color-mix(in srgb, #2563eb 12%, transparent);
-    color: #2563eb;
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, #0284c7 12%, transparent);
+    color: #0284c7;
     font-size: 14px;
 }
 
@@ -3715,7 +3699,7 @@ input[type="search"] {
     padding: 12px 18px;
     border: 0;
     border-radius: 10px;
-    background: var(--pro-gradient);
+    background: #122d4b;
     color: #fff;
     font-size: var(--fs-body);
     font-weight: 800;
@@ -3910,99 +3894,6 @@ input[type="search"] {
     }
 }
 
-.home-ticker-band {
-    display: flex;
-    align-items: center;
-    background: #122d4b;
-    color: #fff;
-    overflow: clip;
-    width: 100vw;
-    margin-left: calc(50% - 50vw);
-}
-
-.home-ticker-tag {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    background: #0b2036;
-    padding: 9px 16px;
-    font-size: var(--fs-micro);
-    font-weight: 800;
-    letter-spacing: .08em;
-    color: #7dd3fc;
-    white-space: nowrap;
-    z-index: 2;
-}
-
-.home-ticker-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: #4ade80;
-    animation: homeTickPulse 1.4s infinite;
-}
-
-@keyframes homeTickPulse {
-    0% {
-        box-shadow: 0 0 0 0 rgba(74, 222, 128, .7);
-    }
-    70% {
-        box-shadow: 0 0 0 7px rgba(74, 222, 128, 0);
-    }
-    100% {
-        box-shadow: 0 0 0 0 rgba(74, 222, 128, 0);
-    }
-}
-
-.home-ticker-wrap {
-    flex: 1;
-    overflow: clip;
-    min-width: 0;
-}
-
-.home-ticker-track {
-    display: inline-flex;
-    gap: 28px;
-    padding: 9px 22px;
-    white-space: nowrap;
-    font-size: var(--fs-sm);
-    font-weight: 700;
-    color: #e6edf6;
-    animation: homeTickScroll 40s linear infinite;
-    /* Force a compositing layer: iOS Safari can otherwise leave a percentage
-       transform animation un-advanced (a frozen marquee) until an unrelated
-       repaint. Harmless elsewhere and keeps the scroll smooth. */
-    will-change: transform;
-}
-
-.home-ticker-track .mv {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-}
-
-.home-ticker-track .up {
-    color: #4ade80;
-}
-
-.home-ticker-track .dn {
-    color: #fb7185;
-}
-
-@keyframes homeTickScroll {
-    from {
-        transform: translateX(0);
-    }
-    to {
-        transform: translateX(-50%);
-    }
-}
-
-@media (prefers-reduced-motion: reduce) {
-.home-ticker-track {
-        animation: none;
-    }
-}
 
 .row {
     margin-bottom: 12px;
@@ -4107,15 +3998,6 @@ input[type="search"] {
         width: 18px;
         height: 18px;
         font-size: 9px;
-    }
-.home-ticker-tag {
-        padding: 8px 10px;
-        font-size: 10px;
-    }
-.home-ticker-track {
-        font-size: 12px;
-        gap: 20px;
-        padding: 8px 14px;
     }
 .home-feature-grid {
         grid-template-columns: 1fr;
@@ -4723,41 +4605,26 @@ input[type="search"] {
    This block is maintained identically in dashboard.css and
    landing_lite.css (guests on / load the lite sheet only).
    ========================================================================== */
-html:not([data-theme="dark"]) body:has(.home-page) {
-    background-image: linear-gradient(#eef2f6 1px, transparent 1px), linear-gradient(90deg, #eef2f6 1px, transparent 1px);
-    background-size: 56px 56px;
-}
-.home-page { display: block; max-width: 1180px; padding: 28px 20px 72px; position: relative; z-index: 0; }
-.ld-bg { position: fixed; top: 84px; left: 0; width: 100%; height: calc(100vh - 84px); z-index: -1; pointer-events: none; }
-.ld-line1 { stroke-dasharray: 100; stroke-dashoffset: 0; stroke-width: 4.25; opacity: .55; animation: ldDraw 2.1s ease-out .05s backwards; }
-.ld-line2 { stroke-dasharray: 100; stroke-dashoffset: 0; stroke-width: 2.75; opacity: .30; animation: ldDraw 2.4s ease-out .35s backwards; }
-#ldAfill stop:first-child { stop-opacity: .17; }
-@keyframes ldDraw { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
-.ld-bar { transform-box: fill-box; transform-origin: bottom; animation: ldBar .8s cubic-bezier(.2,.7,.3,1) backwards; }
-@keyframes ldBar { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+.home-page { display: block; max-width: 1180px; padding: 28px 20px 26px; position: relative; z-index: 0; }
 
 /* hero */
 .home-hero.ld-hero { grid-template-columns: 1.02fr .98fr; gap: 22px; align-items: stretch; max-width: none; margin: 0; padding: 0; }
-.ld-hero-card { background: var(--card); border: 1px solid var(--border); border-radius: 20px; padding: 30px 32px; display: flex; flex-direction: column; gap: 15px; box-shadow: 0 16px 40px rgba(2,6,23,.07); }
-.ld-hero-title { font-size: clamp(40px, 4.4vw, 56px); font-weight: 800; letter-spacing: -.03em; line-height: 1.04; color: var(--text); margin: 0; }
+.ld-hero-card { position: relative; overflow: hidden; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 30px 32px 34px; display: flex; flex-direction: column; gap: 15px; box-shadow: none; }
+.ld-hero-card::after { content: ""; position: absolute; right: 0; bottom: 0; width: 58%; height: 96px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 600 140' preserveAspectRatio='none'%3E%3Cpath d='M0,96 L75,88 L150,92 L225,74 L300,78 L375,54 L450,40 L525,26 L600,18 L600,140 L0,140 Z' fill='%2338bdf8' fill-opacity='0.05'/%3E%3Cpath d='M0,96 L75,88 L150,92 L225,74 L300,78 L375,54 L450,40 L525,26 L600,18' fill='none' stroke='%230284c7' stroke-opacity='0.30' stroke-width='2'/%3E%3C/svg%3E") no-repeat right bottom / 100% 100%; pointer-events: none; -webkit-mask-image: linear-gradient(to right, transparent, #000 32%); mask-image: linear-gradient(to right, transparent, #000 32%); }
+.ld-hero-card > * { position: relative; z-index: 1; }
+.ld-hero-title { text-align: left; font-size: clamp(40px, 4.4vw, 56px); font-weight: 800; letter-spacing: -.03em; line-height: 1.04; color: var(--text); margin: 0; }
 .ld-accent { color: #0284c7; }
 .ld-hero-ctas { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 2px; }
 .ld-btn { display: inline-flex; align-items: center; justify-content: center; background: #122d4b; color: #fff; font-weight: 800; font-size: 15px; padding: 13px 22px; border-radius: 8px; border: 0; cursor: pointer; text-decoration: none; white-space: nowrap; font-family: inherit; transition: transform .18s ease, box-shadow .18s ease; }
 .ld-btn:hover { transform: translateY(-1px); box-shadow: 0 8px 18px rgba(18,45,75,.16); }
-.ld-btn-royal { background: #2563eb; }
+.ld-btn-royal { background: #122d4b; }
 .ld-btn-sky { background: #0284c7; }
-:root[data-theme="dark"] .ld-btn-navy { background: #2563eb; }
+:root[data-theme="dark"] .ld-btn-navy { background: #0369a1; }
 .ld-hero-note { font-size: 13px; color: var(--text-muted); margin: 0; }
 .ld-hero-note strong { color: #16a34a; }
 .ld-board-wrap { min-width: 0; display: flex; }
 .ld-board-wrap .hp-mb { flex: 1; display: flex; flex-direction: column; justify-content: center; }
-.ld-board-wrap .mb-row { opacity: 0; animation: ldRow .45s ease forwards; }
-.ld-board-wrap .mb-row:nth-child(4) { animation-delay: .5s; }
-.ld-board-wrap .mb-row:nth-child(5) { animation-delay: .62s; }
-.ld-board-wrap .mb-row:nth-child(6) { animation-delay: .74s; }
-.ld-board-wrap .mb-row:nth-child(7) { animation-delay: .86s; }
-.ld-board-wrap .mb-row:nth-child(8) { animation-delay: .98s; }
-@keyframes ldRow { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.ld-board-wrap .mb-row { opacity: 1; }
 /* Board header strip (desktop only; the board markup carries it at every
    width but phones keep the compact borderless board). On desktop the
    board stretches to the hero card's height: top-align it and let the
@@ -4765,8 +4632,8 @@ html:not([data-theme="dark"]) body:has(.home-page) {
    board in dead space. */
 .hp-mb-strip { display: none; }
 .hp-mb-strip-t { font-size: 11px; font-weight: 800; letter-spacing: .8px; text-transform: uppercase; color: var(--text-muted); }
-.hp-mb-strip-wk { font-size: 11px; font-weight: 800; color: #2563eb; background: #eef4fb; border: 1px solid #dbe7f5; padding: 3px 8px; border-radius: 8px; }
-html[data-theme="dark"] .hp-mb-strip-wk { background: rgba(37, 99, 235, .18); border-color: rgba(37, 99, 235, .35); color: #7dd3fc; }
+.hp-mb-strip-wk { font-size: 11px; font-weight: 800; color: #0369a1; background: #eef4fb; border: 1px solid #dbe7f5; padding: 3px 8px; border-radius: 8px; }
+html[data-theme="dark"] .hp-mb-strip-wk { background: rgba(2, 132, 199, .18); border-color: rgba(2, 132, 199, .35); color: #7dd3fc; }
 @media (min-width: 1025px) {
     .ld-board-wrap .hp-mb { justify-content: flex-start; }
     .hp-mb-strip { display: flex; align-items: center; justify-content: space-between; padding: 14px 14px 0; }
@@ -4776,9 +4643,9 @@ html[data-theme="dark"] .hp-mb-strip-wk { background: rgba(37, 99, 235, .18); bo
 }
 
 /* sections + cards */
-.ld-sec { margin-top: 22px; }
-.ld-card { background: var(--card); border: 1px solid var(--border); border-radius: 20px; padding: 26px 28px; box-shadow: 0 16px 40px rgba(2,6,23,.07); }
-.ld-sec-h { font-size: clamp(23px, 3vw, 31px); font-weight: 800; letter-spacing: -.02em; color: var(--text); margin: 0 0 6px; }
+.ld-sec { margin-top: 26px; }
+.ld-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 26px 28px; box-shadow: none; }
+.ld-sec-h { font-size: 21px; font-weight: 800; letter-spacing: -.02em; color: var(--text); margin: 0 0 6px; }
 .ld-js .ld-rv { opacity: 0; transform: translateY(16px); transition: opacity .6s ease, transform .6s ease; }
 .ld-js .ld-rv.in { opacity: 1; transform: none; }
 
@@ -4810,7 +4677,7 @@ html[data-theme="dark"] .hp-mb-strip-wk { background: rgba(37, 99, 235, .18); bo
 .ld-demo-verdict.lose { background: rgba(239,68,68,.07); border: 1px solid rgba(239,68,68,.32); }
 .ld-demo-foot { display: flex; align-items: center; gap: 14px; margin-top: 14px; flex-wrap: wrap; }
 .ld-mini-btn { background: #122d4b; color: #fff; border: 0; font: inherit; font-weight: 700; font-size: 13px; padding: 9px 16px; border-radius: 8px; cursor: pointer; }
-:root[data-theme="dark"] .ld-mini-btn { background: #2563eb; }
+:root[data-theme="dark"] .ld-mini-btn { background: #0369a1; }
 .ld-demo-note { font-size: 12px; color: var(--text-muted); line-height: 1.5; flex: 1; min-width: 220px; }
 
 /* quote */
@@ -4821,8 +4688,8 @@ html[data-theme="dark"] .hp-mb-strip-wk { background: rgba(37, 99, 235, .18); bo
 .ld-quote figcaption strong { color: #fff; }
 
 /* PRO card */
-.ld-pro { display: grid; grid-template-columns: 1.5fr .85fr; background: var(--card); border: 1px solid var(--border); border-radius: 20px; overflow: hidden; position: relative; margin-top: 22px; box-shadow: 0 16px 40px rgba(2,6,23,.07); }
-.ld-pro::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 3px; background: linear-gradient(90deg, #3b82f6, #38bdf8); }
+.ld-pro { display: grid; grid-template-columns: 1.5fr .85fr; background: var(--card); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; position: relative; margin-top: 26px; box-shadow: none; }
+.ld-pro::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 1px; background: var(--border); }
 .ld-pro-main { padding: 28px; }
 .ld-pro-kicker { font-size: 11px; font-weight: 800; letter-spacing: .12em; color: #ca8a04; }
 .ld-pro .home-pro-title { margin: 8px 0 18px; }
@@ -4835,18 +4702,18 @@ html[data-theme="dark"] .hp-mb-strip-wk { background: rgba(37, 99, 235, .18); bo
 .ld-pro-price { font-size: 44px; font-weight: 800; letter-spacing: -.03em; color: var(--text); line-height: 1; }
 .ld-pro-side p { margin: 0; font-size: 13px; color: var(--text-muted); }
 .ld-pro-side .home-pro-cta-note { font-size: 12px; color: var(--text-muted); line-height: 1.5; }
-.ld-pro-pricing-link { font-size: 13px; font-weight: 700; color: var(--brand-blue, #2563eb); text-decoration: none; }
+.ld-pro-pricing-link { font-size: 13px; font-weight: 700; color: #0284c7; text-decoration: none; }
 .ld-pro-pricing-link:hover { text-decoration: underline; }
 
 /* free tools */
-.ld-free { margin-top: 22px; padding: 0; background: none; }
+.ld-free { margin-top: 26px; padding: 0; background: none; }
 .ld-free-grid { display: grid; grid-template-columns: 1fr 1fr; column-gap: 34px; }
 .ld-free-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 15px 2px; border-top: 1px solid var(--border); text-decoration: none; }
 .ld-free-row strong { font-size: 16.5px; font-weight: 800; color: var(--text); }
 .ld-arrow { font-size: 18px; font-weight: 800; }
 
 /* FAQ as a card */
-.faq { background: var(--card); border: 1px solid var(--border); border-radius: 20px; padding: 28px; margin-top: 22px; box-shadow: 0 16px 40px rgba(2,6,23,.07); }
+.faq { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 28px; margin-top: 26px; box-shadow: none; }
 
 /* connect: the approved mock's card - one white card, three divided
    columns, per-column step headers with subtitles, footers pinned to
@@ -4873,8 +4740,8 @@ html[data-theme="dark"] .hp-mb-strip-wk { background: rgba(37, 99, 235, .18); bo
 html[data-theme="dark"] .home-card .url-paste-error { color: #fecaca; }
 .plat-name { display: block; font-weight: 800; font-size: 15px; }
 .plat-desc { display: block; font-size: 12px; font-weight: 500; opacity: .72; margin-top: 2px; line-height: 1.35; }
-.ld-connect-grid { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); background: var(--card); border: 1px solid var(--border); border-radius: 18px; box-shadow: 0 14px 30px rgba(18,45,75,.08); overflow: hidden; }
-.ld-connect-grid::before { content: ""; position: absolute; top: 0; left: 16px; right: 16px; height: 2px; background: linear-gradient(90deg, transparent, #3b82f6 30%, #38bdf8 70%, transparent); z-index: 2; }
+.ld-connect-grid { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); background: var(--card); border: 1px solid var(--border); border-radius: 12px; box-shadow: none; overflow: hidden; }
+.ld-connect-grid::before { content: ""; position: absolute; top: 0; left: 16px; right: 16px; height: 1px; background: var(--border); z-index: 2; }
 .ld-connect-col { display: flex; flex-direction: column; min-width: 0; padding: 24px 22px 20px; }
 .ld-col-flow, .ld-col-finish { border-left: 1px solid rgba(255,255,255,.12); }
 .ld-col-head { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; text-align: left; gap: 9px; font-size: 13px; font-weight: 800; color: #94a3b8; margin: 0 0 8px; }
@@ -4911,9 +4778,6 @@ html[data-theme="dark"] .home-card .url-paste-error { color: #fecaca; }
     .ld-sec-title { margin-top: 22px; }
 }
 @media (prefers-reduced-motion: reduce) {
-    .ld-line1, .ld-line2 { animation: none; stroke-dashoffset: 0; }
-    .ld-bar { animation: none; transform: scaleY(1); }
-    .ld-pulse { display: none; }
     .ld-board-wrap .mb-row { animation: none; opacity: 1; }
     .ld-btn { transition: none; }
     .ld-js .ld-rv { opacity: 1; transform: none; transition: none; }
@@ -4940,37 +4804,37 @@ html:has(.home-page) { scroll-behavior: smooth; }
    gallery and connect card share one row on desktop (connect sticky in
    the right rail, its 3-column flow stacked to one column there); on
    mobile the signed-in row flips so leagues/connect come first. */
-.ld-eyebrow { font-size: 12px; font-weight: 800; letter-spacing: 1.6px; color: var(--brand-blue, #3b82f6); margin: 0; }
+.ld-eyebrow { font-size: 12px; font-weight: 800; letter-spacing: 1.6px; color: #0284c7; margin: 0; }
 .home-hero.ld-hero { grid-template-columns: 1fr; }
 /* Guest proof strip: one live stat under the hero (trades analyzed),
    guests only, rendered only when the live count is available. */
-.ld-proof-strip { margin-top: 22px; background: var(--card); border: 1px solid var(--border); border-radius: 20px; box-shadow: 0 16px 40px rgba(2,6,23,.07); padding: 14px 20px; }
+.ld-proof-strip { margin-top: 18px; background: transparent; border: 0; border-top: 1px solid var(--border); border-radius: 0; box-shadow: none; padding: 14px 0 0; }
 .ld-proof-strip .ld-strip { border-top: 0; padding: 0; gap: 12px; }
 .ld-proof-value { font-size: 26px; letter-spacing: -.02em; color: var(--text); }
 .ld-proof-label { font-size: 14px; font-weight: 600; color: var(--text-muted); }
-.ld-main-row { display: flex; flex-direction: column; gap: 22px; margin-top: 22px; }
+.ld-main-row { display: flex; flex-direction: column; gap: 26px; margin-top: 26px; }
 .ld-main-row .home-hero-right { margin-top: 0; min-width: 0; }
 .ld-main-row.is-signed { display: flex; flex-direction: column; }
 .ld-main-row.is-signed .home-hero-right { order: -1; position: static; }
-.ld-gallery { background: var(--card); border: 1px solid var(--border); border-radius: 20px; padding: 26px 28px; box-shadow: 0 16px 40px rgba(2,6,23,.07); min-width: 0; }
+.ld-gallery { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 26px 28px; box-shadow: none; min-width: 0; }
 .ld-gal-sub { font-size: 14px; color: var(--text-muted); margin: 0 0 14px; }
-.ld-gal-caption { margin: 12px 2px 0; font-size: 14px; font-weight: 700; color: var(--text); text-align: center; }
+.ld-gal-caption { margin: 12px 0 0; font-size: 14px; font-weight: 700; color: var(--text); text-align: left; }
 .ld-gal-caption span { color: var(--text-muted); font-weight: 600; }
 .ld-gal-tabs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-top: 10px; }
 .ld-gal-tab { border: 1px solid var(--border); background: var(--card); border-radius: 12px; font-family: inherit; cursor: pointer; padding: 8px 2px 7px; min-height: 52px; color: var(--text-muted); }
-.ld-gal-tab-ic { display: block; height: 20px; margin-bottom: 4px; color: var(--brand-blue, #3b82f6); }
+.ld-gal-tab-ic { display: block; height: 20px; margin-bottom: 4px; color: #0284c7; }
 .ld-gal-tab-ic svg { display: block; margin: 0 auto; }
 .ld-gal-tab-lb { display: block; font-size: 11px; font-weight: 800; letter-spacing: .01em; line-height: 1.15; }
 .ld-gal-tab.active { background: var(--text); border-color: var(--text); color: #fff; }
 .ld-gal-tab.active .ld-gal-tab-ic { color: #7dd3fc; }
-.ld-get-ic { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; flex: 0 0 auto; border-radius: 12px; background: var(--bg-alt, #f1f5f9); color: var(--brand-blue, #3b82f6); }
+.ld-get-ic { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; flex: 0 0 auto; border-radius: 12px; background: var(--bg-alt, #f1f5f9); color: #0284c7; }
 .ld-quote-head { margin-bottom: 12px; }
 /* Paged smart connect (Page 1) */
 .connect-page1 { padding: 0; }
 .smart-sub { font-size: 14px; line-height: 1.5; color: rgba(255,255,255,.72); margin: 0 0 12px; }
 .smart-row { display: flex; flex-direction: column; gap: 10px; }
-.smart-row input[type="text"] { width: 100%; box-sizing: border-box; font: inherit; font-size: 14.5px; padding: 12px 14px; border-radius: 12px; }
-#smartFindBtn { flex: 0 0 auto; width: auto; background: #2563eb; border: 1px solid #2563eb; color: #fff; border-radius: 12px; font-weight: 700; font-size: 15px; padding: 12px 18px; cursor: pointer; font-family: inherit; white-space: nowrap; min-height: 48px; box-shadow: 0 2px 8px rgba(0,0,0,.28); }
+.smart-row input[type="text"] { width: 100%; box-sizing: border-box; font: inherit; font-size: 14.5px; padding: 12px 14px; border-radius: 12px; height: 50px; }
+#smartFindBtn { flex: 0 0 auto; width: 100%; background: #0369a1; border: 1px solid #0369a1; color: #fff; border-radius: 12px; font-weight: 700; font-size: 15px; padding: 12px 18px; cursor: pointer; font-family: inherit; white-space: nowrap; height: 50px; min-height: 50px; box-shadow: none; }
 .smart-detect { display: inline-flex; align-items: center; gap: 7px; margin: 9px 0 0; font-size: 12px; font-weight: 800; color: #bbf7d0; background: rgba(22,163,74,.18); border: 1px solid rgba(74,222,128,.45); border-radius: var(--radius); padding: 5px 11px; }
 .smart-detect[hidden] { display: none; }
 .smart-detect-from { font-weight: 600; color: rgba(187,247,208,.75); }
@@ -4980,35 +4844,31 @@ html:has(.home-page) { scroll-behavior: smooth; }
 .smart-plat { margin-top: 12px; }
 .smart-plat-label { display: block; font-size: 12px; color: rgba(255,255,255,.55); margin-bottom: 6px; }
 .smart-plat-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.smart-plat-chips .smart-plat-chip { flex: 0 1 auto; width: auto; border: 1px solid rgba(255,255,255,.15); background: rgba(255,255,255,.08); color: #9ca3af; border-radius: 12px; font: inherit; font-size: 13px; font-weight: 600; padding: 6px 11px; min-height: 36px; cursor: pointer; }
+.smart-plat-chips .smart-plat-chip { flex: 0 1 auto; width: auto; border: 1px solid rgba(255,255,255,.15); background: rgba(255,255,255,.08); color: #d7dee8; border-radius: 12px; font: inherit; font-size: 13px; font-weight: 600; padding: 6px 11px; min-height: 36px; cursor: pointer; }
 .smart-plat-chips .smart-plat-chip:hover { background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.25); color: #d1d5db; }
-.smart-plat-chip.active { background: rgba(59,130,246,.2); border-color: rgba(59,130,246,.5); color: #60a5fa; }
+.smart-plat-chip.active { background: rgba(2,132,199,.25); border-color: rgba(56,189,248,.5); color: #e0f2fe; }
 .smart-trust { margin: 10px 0 0; font-size: 12px; color: rgba(255,255,255,.55); text-align: center; }
-.smart-returning { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; padding-top: 11px; border-top: 1px solid rgba(255,255,255,.12); font-size: 13px; color: rgba(255,255,255,.72); }
-.smart-returning .google-continue-btn { flex: 0 1 auto; width: auto; }
-.smart-returning .google-continue-btn { min-height: 40px; padding: 7px 12px; }
-.smart-returning .google-button-title { font-size: 13px !important; }
-.smart-returning .google-continue-btn { flex: 0 0 118px; }
+.smart-returning { display: flex; flex-direction: column; align-items: stretch; gap: 10px; margin-top: 12px; padding-top: 11px; border-top: 1px solid rgba(255,255,255,.12); font-size: 13px; color: rgba(255,255,255,.72); }
+.smart-returning .google-continue-btn { flex: 0 0 auto; width: 100%; min-height: 44px; padding: 7px 12px; white-space: nowrap; }
+.smart-returning .google-button-title { font-size: 13px !important; white-space: nowrap; flex-wrap: nowrap; }
 .connect-page2-head { display: flex; align-items: center; justify-content: space-between; padding: 0; margin-bottom: 10px; }
 .connect-step-label { font-size: 12px; font-weight: 700; letter-spacing: .04em; color: rgba(255,255,255,.5); }
 /* The connect card is the dark .home-card in every theme (the reimagine
    mock's shell): the title sits inside it, and Page 2's columns sit
    directly on the card with no surface of their own. */
-.home-page .home-card { padding: 18px 20px 16px; border-radius: var(--radius); }
+.home-page .home-card { padding: 18px 20px 16px; border-radius: 12px; }
 .home-page .home-card .home-card-title { font-size: 17px; font-weight: 700; margin: 0 0 6px; text-align: left; }
 #homeCardTitle { scroll-margin-top: 84px; }
-.ld-main-row .home-hero-right { align-self: start; }
 .home-card .ld-connect-grid { background: transparent; border: none; border-radius: 0; box-shadow: none; overflow: visible; }
 .home-card .ld-connect-grid::before { display: none; }
 .home-card .ld-connect-col { padding: 20px 2px 4px; }
 .home-card .home-connect-back { color: #7dd3fc; }
 .home-card .home-connect-back:hover { color: #fff; }
 .home-card .url-paste-error { color: #fecaca; }
-@media (min-width: 1025px) { .smart-row #smartFindBtn { flex: 0 0 148px; } }
 
 /* Final CTA + indie sign-off (ld- names: the retired .final-cta/.indie
    section classes stay retired) */
-.ld-final-cta { margin-top: 22px; background: linear-gradient(135deg, #122d4b, #2563eb); border-radius: 20px; padding: 34px 28px; text-align: center; box-shadow: 0 16px 40px rgba(2,6,23,.14); }
+.ld-final-cta { margin-top: 26px; background: #122d4b; border-radius: 12px; padding: 34px 28px; text-align: center; box-shadow: none; }
 .ld-final-cta h2 { font-size: clamp(23px, 3vw, 31px); font-weight: 800; letter-spacing: -.02em; color: #fff; margin: 0 0 8px; }
 .ld-final-cta p { font-size: 14.5px; color: #b8c9dd; margin: 0 0 18px; }
 .ld-final-cta .ld-final-cta-btn { display: inline-block; background: #fff; color: #122d4b; font-weight: 800; font-size: 15px; padding: 12px 24px; border-radius: 12px; text-decoration: none; }
@@ -5019,7 +4879,7 @@ html:has(.home-page) { scroll-behavior: smooth; }
 .ld-sticky-connect { position: fixed; left: 12px; right: 12px; bottom: calc(76px + env(safe-area-inset-bottom, 0px)); z-index: 60; display: none; }
 .ld-sticky-connect[hidden] { display: none !important; }
 .ld-sticky-connect-btn { display: block; text-align: center; background: #122d4b; color: #fff; font-weight: 800; font-size: 15px; padding: 14px 18px; border-radius: 12px; text-decoration: none; box-shadow: 0 12px 28px rgba(18,45,75,.35); }
-:root[data-theme="dark"] .ld-sticky-connect-btn { background: #2563eb; }
+:root[data-theme="dark"] .ld-sticky-connect-btn { background: #0369a1; }
 @media (max-width: 1024px) { .ld-sticky-connect { display: block; } .ld-sticky-connect[hidden] { display: none !important; } }
 /* ── Home reimagine: full-page parity pass ──
    The sections around the connect card take the approved mock's grammar:
@@ -5032,7 +4892,7 @@ html:has(.home-page) { scroll-behavior: smooth; }
    its two-column body (the site-wide phone stack for strategy cards
    does not apply inside the gallery panel). */
 .home-page .ld-gallery { background: transparent; border: 0; border-radius: 0; padding: 0; box-shadow: none; }
-.home-page .ld-gallery .ld-sec-h { font-size: 20px; margin: 0 0 4px; letter-spacing: -0.01em; }
+.home-page .ld-gallery .ld-sec-h { font-size: 21px; margin: 0 0 4px; letter-spacing: -0.01em; }
 .home-page .ld-gal-sub { font-size: 14px; margin: 0 0 12px; }
 .home-page .ld-gal-caption { margin-top: 10px; }
 .home-page .ld-gal-panel .otc-rt-body { grid-template-columns: 1fr 1px 1fr; }
@@ -5043,7 +4903,7 @@ html:has(.home-page) { scroll-behavior: smooth; }
 }
 /* What you get: rows are their own cards, bare site icons. */
 .ld-get-sec .ld-card { background: transparent; border: 0; border-radius: 0; padding: 0; box-shadow: none; }
-.ld-get-sec .ld-sec-h { font-size: 17px; margin: 0 0 10px; }
+.ld-get-sec .ld-sec-h { font-size: 21px; margin: 0 0 10px; }
 .ld-get-sec .ld-strip { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 13px 14px; margin-bottom: 8px; gap: 12px; align-items: flex-start; }
 .ld-get-sec .ld-get-ic { background: transparent; width: 20px; height: 20px; border-radius: 0; margin-top: 1px; }
 .ld-get-sec .ld-strip-main strong { font-size: 15px; }
@@ -5055,37 +4915,37 @@ html:has(.home-page) { scroll-behavior: smooth; }
 }
 /* Testimonials: classic light section, slim in the home flow. */
 .home-testimonials { padding: 48px 20px; background: var(--bg-soft, #f8fafc); }
-.home-testimonials-inner { max-width: 1080px; margin: 0 auto; }
-.home-testimonials-title { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; text-align: center; margin: 0 0 24px; }
+.home-testimonials-inner { max-width: none; margin: 0; }
+.home-testimonials-title { font-size: 21px; font-weight: 800; letter-spacing: -0.02em; text-align: left; margin: 0 0 24px; }
 .home-testimonials-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
 .home-testimonial { margin: 0; padding: 20px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); }
 .home-testimonial blockquote { margin: 0 0 12px; font-size: 16px; font-weight: 700; line-height: 1.4; letter-spacing: -0.1px; }
 .home-testimonial figcaption { font-size: 13px; color: var(--text-muted); }
 .home-testimonial figcaption strong { font-weight: 700; margin-right: 6px; color: var(--text); }
-.home-page .home-testimonials { padding: 0; background: transparent; margin-top: 24px; }
+.home-page .home-testimonials { padding: 0; background: transparent; margin-top: 26px; }
 .home-page .home-testimonials-title { margin-bottom: 12px; }
 .home-page .home-testimonials-grid { grid-template-columns: 1fr; }
 @media (min-width: 1025px) {
-  .home-page .home-testimonials-grid { max-width: 560px; margin: 0 auto; }
+  .home-page .home-testimonials-grid { max-width: 560px; margin: 0; }
 }
 /* PRO: classic layout rhythm plus the plans fine print. */
-.home-page .home-pro { margin-top: 24px; }
+.home-page .home-pro { margin-top: 26px; }
 .home-page .home-pro-title { font-size: 28px; }
 .home-pro-plans-line { margin: 12px 0 0; font-size: 13px; color: var(--text-muted); }
 /* FAQ: no card shell, two slim answers. */
-.home-page .faq { background: transparent; border: 0; border-radius: 0; padding: 0; box-shadow: none; margin: 24px 0 0; max-width: none; }
-.home-page .faq h2 { font-size: 17px; text-align: left; margin: 0 0 10px; }
+.home-page .faq { background: transparent; border: 0; border-radius: 0; padding: 0; box-shadow: none; margin: 26px 0 0; max-width: none; }
+.home-page .faq h2 { font-size: 21px; text-align: left; margin: 0 0 10px; }
 .home-page .faq-item { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); margin: 0 0 8px; padding: 0; }
 .home-page .faq-item summary { font-size: 15px; font-weight: 700; padding: 13px 14px; min-height: 48px; display: flex; align-items: center; list-style: none; cursor: pointer; }
 .home-page .faq-item summary::-webkit-details-marker { display: none; }
 .home-page .faq-item p { margin: 0; padding: 0 14px 14px; font-size: 14px; line-height: 1.55; color: var(--text-muted); }
 /* Final CTA: light card with the blue top rule. */
-.home-page .ld-final-cta { margin-top: 24px; background: var(--card); border: 1px solid var(--border); border-top: 3px solid #2563eb; border-radius: var(--radius); padding: 20px 22px; box-shadow: var(--shadow-sm); }
+.home-page .ld-final-cta { margin-top: 26px; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px 22px; box-shadow: none; }
 .home-page .ld-final-cta h2 { margin: 0 0 6px; font-size: 21px; letter-spacing: -0.015em; color: var(--text); }
 .home-page .ld-final-cta p { margin: 0 0 14px; font-size: 14px; line-height: 1.5; color: var(--text-muted); }
-.home-page .ld-final-cta-btn { background: var(--pro-gradient); color: #fff; padding: 12px 22px; font-size: 15px; border-radius: var(--radius); }
+.home-page .ld-final-cta-btn { background: #122d4b; color: #fff; padding: 12px 22px; font-size: 15px; border-radius: 12px; }
 /* Indie sign-off. */
-.home-page .ld-indie { margin-top: 24px; padding: 0 10px; }
+.home-page .ld-indie { margin-top: 26px; padding: 0 10px; }
 .home-page .ld-indie p { font-size: 15px; }
 .home-page .ld-indie p span { display: block; margin-top: 4px; font-size: 13px; font-weight: 600; color: var(--text-muted); }
 /* Signed-in quick actions under the leagues card. */
@@ -5093,14 +4953,34 @@ html:has(.home-page) { scroll-behavior: smooth; }
 .ld-quick[hidden] { display: none !important; }
 .ld-quick-btn { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); font-size: 13px; font-weight: 800; color: var(--text); padding: 10px 6px; min-height: 48px; box-shadow: var(--shadow-sm); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; text-decoration: none; }
 @media (min-width: 1025px) {
-  .ld-main-row { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); align-items: start; }
-  .ld-main-row .home-hero-right { position: sticky; top: 84px; }
+  .ld-main-row { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); align-items: stretch; }
+  .ld-main-row .home-hero-right { display: flex; align-self: stretch; }
+  .ld-main-row .home-hero-right .home-card { flex: 1; display: flex; flex-direction: column; }
+  #connectLeagueFlow:not([hidden]) { flex: 1; display: flex; flex-direction: column; }
+  #connectPage1:not([hidden]) { flex: 1; display: flex; flex-direction: column; }
+  #connectPage1 .smart-returning { margin-top: auto; flex-direction: row; align-items: center; }
+  #connectPage1 .smart-returning > span { flex: 1 1 auto; min-width: 0; }
+  #connectPage1 .smart-returning .google-continue-btn { width: auto; padding: 10px 16px; }
   .ld-main-row .ld-connect-grid { grid-template-columns: 1fr; }
   .ld-main-row .ld-col-flow, .ld-main-row .ld-col-finish { border-left: none; border-top: 1px solid rgba(255,255,255,.12); }
-  .smart-row { flex-direction: row; }
-  .smart-row input[type="text"] { flex: 1; min-width: 0; }
 }
 @media (max-width: 640px) { .ld-gallery { padding: 20px 16px; } }
+
+/* Professionalism pass (2026-12-11): light-mode contrast + hairlines.
+   Sky #0284c7 on white measures 4.10:1, under AA for small text, so small
+   sky text on light grounds deepens to sky-700 #0369a1 (5.93:1); #0284c7
+   stays for large text, icons and markers. Card hairlines on white
+   strengthen from #e8eef4 (1.17:1 against the page) to #d5dfe9 so the
+   cards stay findable now the heavy shadows are gone. */
+html:not([data-theme="dark"]) .ld-eyebrow,
+html:not([data-theme="dark"]) .home-pro-eyebrow,
+html:not([data-theme="dark"]) .ld-pro-pricing-link,
+html:not([data-theme="dark"]) .home-pro-plans-line a { color: #0369a1; }
+html:not([data-theme="dark"]) .ld-hero-card,
+html:not([data-theme="dark"]) .home-pro-inner,
+html:not([data-theme="dark"]) .home-pro-benefits li,
+html:not([data-theme="dark"]) .home-page .ld-final-cta,
+html:not([data-theme="dark"]) .ld-get-sec .ld-strip { border-color: #d5dfe9; }
 
 /* Home preview card rules (extracted verbatim for the guest sheet) */
 .wv-cx-group-head { padding: 6px 4px 10px; }

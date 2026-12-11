@@ -25515,7 +25515,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const chips = Array.from(document.querySelectorAll(".smart-plat-chip"));
   const LABELS = { sleeper: "Sleeper", espn: "ESPN", yahoo: "Yahoo", mfl: "MFL", fleaflicker: "Fleaflicker" };
   const HINTS = {
-    sleeper: "Paste your Sleeper league link, or type your Sleeper username",
+    sleeper: "League link or Sleeper username",
     espn: "Paste your ESPN league link, or type the league ID",
     yahoo: "Paste your Yahoo league link, or type the league ID",
     mfl: "Paste your MFL league link, or type the league ID",

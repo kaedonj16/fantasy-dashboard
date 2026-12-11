@@ -136,7 +136,7 @@ def test_seo_lite_css_hides_guest_nav_chrome():
 def test_guest_homepage_uses_landing_lite_css(offline_client, monkeypatch):
     """Guest `/` serves landing_lite.css (seo_lite + home extract), not full dashboard.
 
-    R14.3 forbade swapping home onto seo_lite alone (unstyled hero/ticker).
+    R14.3 forbade swapping home onto seo_lite alone (unstyled hero).
     Option A ships landing_lite.css for guests; signed-in home keeps dashboard.
     """
     import re
@@ -161,7 +161,7 @@ def test_guest_homepage_uses_landing_lite_css(offline_client, monkeypatch):
         encoding="utf-8"
     )
     # Smoke: key home selectors must exist in the lite pack.
-    for cls in (".home-hero", ".home-card", ".home-ticker-band", ".home-feature-row",
+    for cls in (".home-hero", ".home-card", ".home-feature-row",
                 ".google-continue-btn", ".platform-btn", ".home-pro"):
         assert cls in landing, f"landing_lite.css missing {cls}"
     home_rules = len([ln for ln in landing.splitlines() if ln.startswith(".home-")])

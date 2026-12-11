@@ -125,7 +125,7 @@ def test_guest_home_css_present():
     # The landing block must exist in BOTH sheets: signed-in visitors get
     # dashboard.css, guests on / get landing_lite.css only.
     for selector in (".ld-hero {", ".ld-card {", ".ld-quote {", ".ld-pro {",
-                     ".ld-free-row {", ".ld-bg {", ".faq {"):
+                     ".ld-free-row {", ".ld-hero-card::after {", ".faq {"):
         assert selector in DASH_CSS, selector
         assert selector in LITE_CSS, selector
     # The lite sheet also mirrors the board component rules.
