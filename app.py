@@ -2432,19 +2432,19 @@ FORM_BODY = """
 <div class="hp-rz">
           <div class="rz-game-strip"><div class="rz-game-strip-scroll" role="group" aria-label="NFL games">
             <button type="button" class="rz-game-pill is-live is-selected" aria-pressed="true" aria-label="KC 24 at BUF 27, Q4 2:14">
-              <span class="rz-gp-team away"><span class="rz-gp-logo rz-gp-logo-txt">KC</span><span class="rz-gp-abv">KC</span><span class="rz-gp-score">24</span></span>
+              <span class="rz-gp-team away"><span class="rz-gp-logo rz-gp-logo-txt">KC</span><span class="rz-gp-score">24</span></span>
               <span class="rz-gp-status">Q4 2:14</span>
-              <span class="rz-gp-team home"><span class="rz-gp-logo rz-gp-logo-txt">BUF</span><span class="rz-gp-abv">BUF</span><span class="rz-gp-score">27</span></span>
+              <span class="rz-gp-team home"><span class="rz-gp-logo rz-gp-logo-txt">BUF</span><span class="rz-gp-score">27</span></span>
             </button>
             <button type="button" class="rz-game-pill is-live" aria-pressed="false" aria-label="DET 17 at GB 14, Q3 5:41">
-              <span class="rz-gp-team away"><span class="rz-gp-logo rz-gp-logo-txt">DET</span><span class="rz-gp-abv">DET</span><span class="rz-gp-score">17</span></span>
+              <span class="rz-gp-team away"><span class="rz-gp-logo rz-gp-logo-txt">DET</span><span class="rz-gp-score">17</span></span>
               <span class="rz-gp-status">Q3 5:41</span>
-              <span class="rz-gp-team home"><span class="rz-gp-logo rz-gp-logo-txt">GB</span><span class="rz-gp-abv">GB</span><span class="rz-gp-score">14</span></span>
+              <span class="rz-gp-team home"><span class="rz-gp-logo rz-gp-logo-txt">GB</span><span class="rz-gp-score">14</span></span>
             </button>
             <button type="button" class="rz-game-pill is-final" aria-pressed="false" aria-label="PHI 31 at DAL 24, FINAL">
-              <span class="rz-gp-team away"><span class="rz-gp-logo rz-gp-logo-txt">PHI</span><span class="rz-gp-abv">PHI</span><span class="rz-gp-score">31</span></span>
+              <span class="rz-gp-team away"><span class="rz-gp-logo rz-gp-logo-txt">PHI</span><span class="rz-gp-score">31</span></span>
               <span class="rz-gp-status">FINAL</span>
-              <span class="rz-gp-team home"><span class="rz-gp-logo rz-gp-logo-txt">DAL</span><span class="rz-gp-abv">DAL</span><span class="rz-gp-score">24</span></span>
+              <span class="rz-gp-team home"><span class="rz-gp-logo rz-gp-logo-txt">DAL</span><span class="rz-gp-score">24</span></span>
             </button>
           </div></div>
           <div class="rz-player-row">

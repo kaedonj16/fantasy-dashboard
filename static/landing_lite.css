@@ -3660,6 +3660,7 @@ input[type="search"] {
     border: 1px solid var(--border);
     border-radius: 12px;
     background: var(--card);
+    box-shadow: 0 1px 3px rgba(18, 45, 75, 0.07);
 }
 
 .home-pro-benefit-icon {
@@ -3671,8 +3672,30 @@ input[type="search"] {
     border-radius: var(--radius-sm);
     background: color-mix(in srgb, #0284c7 12%, transparent);
     color: #0284c7;
-    font-size: 14px;
+    font-size: 15px;
 }
+
+/* Per-tool chip tints, keyed to each icon's own color in icons.css
+   (slate scale, green chart, orange fire, gold trophy, navy bars/clipboard,
+   sky newspaper, green chart-search). The uniform 12% sky tint washed
+   them all out to the same pastel. */
+.home-pro-benefits li:nth-child(1) .home-pro-benefit-icon { background: rgba(71, 107, 138, 0.18); }
+.home-pro-benefits li:nth-child(2) .home-pro-benefit-icon { background: rgba(34, 197, 94, 0.18); }
+.home-pro-benefits li:nth-child(3) .home-pro-benefit-icon { background: rgba(234, 88, 12, 0.16); }
+.home-pro-benefits li:nth-child(4) .home-pro-benefit-icon { background: rgba(234, 179, 8, 0.22); }
+.home-pro-benefits li:nth-child(5) .home-pro-benefit-icon { background: rgba(18, 45, 75, 0.12); }
+.home-pro-benefits li:nth-child(6) .home-pro-benefit-icon { background: rgba(2, 132, 199, 0.16); }
+.home-pro-benefits li:nth-child(7) .home-pro-benefit-icon { background: rgba(18, 45, 75, 0.12); }
+.home-pro-benefits li:nth-child(8) .home-pro-benefit-icon { background: rgba(34, 197, 94, 0.18); }
+
+/* Dark: tiles lift one step off the PRO inner (both were --card #0f172a,
+   so the tiles vanished into the section). */
+[data-theme="dark"] .home-pro-benefits li { background: var(--accent-soft); }
+/* The slate/navy tool icons (scale, bars, clipboard) are baked near-black
+   in icons.css; on the dark chip tint they vanish, so their chips lighten. */
+[data-theme="dark"] .home-pro-benefits li:nth-child(1) .home-pro-benefit-icon,
+[data-theme="dark"] .home-pro-benefits li:nth-child(5) .home-pro-benefit-icon,
+[data-theme="dark"] .home-pro-benefits li:nth-child(7) .home-pro-benefit-icon { background: rgba(148, 163, 184, 0.28); }
 
 .home-pro-benefits strong {
     font-size: 14px;
@@ -4901,11 +4924,12 @@ html:has(.home-page) { scroll-behavior: smooth; }
 @media (min-width: 1025px) {
   .home-page .ld-main-row { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
 }
-/* What you get: rows are their own cards, bare site icons. */
+/* What you get: rows are their own cards, tinted site-icon chips. */
 .ld-get-sec .ld-card { background: transparent; border: 0; border-radius: 0; padding: 0; box-shadow: none; }
 .ld-get-sec .ld-sec-h { font-size: 21px; margin: 0 0 10px; }
-.ld-get-sec .ld-strip { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 13px 14px; margin-bottom: 8px; gap: 12px; align-items: flex-start; }
-.ld-get-sec .ld-get-ic { background: transparent; width: 20px; height: 20px; border-radius: 0; margin-top: 1px; }
+.ld-get-sec .ld-strip { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 13px 14px; margin-bottom: 8px; gap: 12px; align-items: flex-start; box-shadow: 0 1px 3px rgba(18, 45, 75, 0.07); }
+.ld-get-sec .ld-get-ic { background: rgba(2, 132, 199, .14); width: 34px; height: 34px; border-radius: var(--radius-sm); margin-top: 0; color: #0369a1; }
+[data-theme="dark"] .ld-get-sec .ld-get-ic { background: rgba(56, 189, 248, .14); color: #38bdf8; }
 .ld-get-sec .ld-strip-main strong { font-size: 15px; }
 .ld-get-sec .ld-strip-main span { font-size: 13px; line-height: 1.45; }
 @media (min-width: 1025px) {
@@ -4918,7 +4942,7 @@ html:has(.home-page) { scroll-behavior: smooth; }
 .home-testimonials-inner { max-width: none; margin: 0; }
 .home-testimonials-title { font-size: 21px; font-weight: 800; letter-spacing: -0.02em; text-align: left; margin: 0 0 24px; }
 .home-testimonials-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
-.home-testimonial { margin: 0; padding: 20px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); }
+.home-testimonial { margin: 0; padding: 20px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 1px 3px rgba(18, 45, 75, 0.07); }
 .home-testimonial blockquote { margin: 0 0 12px; font-size: 16px; font-weight: 700; line-height: 1.4; letter-spacing: -0.1px; }
 .home-testimonial figcaption { font-size: 13px; color: var(--text-muted); }
 .home-testimonial figcaption strong { font-weight: 700; margin-right: 6px; color: var(--text); }
@@ -4982,6 +5006,19 @@ html:not([data-theme="dark"]) .home-pro-benefits li,
 html:not([data-theme="dark"]) .home-page .ld-final-cta,
 html:not([data-theme="dark"]) .ld-get-sec .ld-strip { border-color: #d5dfe9; }
 
+/* Color-depth correction (2026-12-11, Kaedon screenshots of the shipped
+   pass: "everything looks so flat"): the gallery panel, testimonial,
+   start/sit + trade gallery cards and the proof row kept the weak
+   #e8eef4 hairline and vanished on white; they join the #d5dfe9 list.
+   The PRO inner gets a light tint wash so its white tiles sit on
+   something instead of floating on the page's white. */
+html:not([data-theme="dark"]) .hp-rz,
+html:not([data-theme="dark"]) .home-testimonial,
+html:not([data-theme="dark"]) .wv-cx-card,
+html:not([data-theme="dark"]) .otc-real-trade-card,
+html:not([data-theme="dark"]) .ld-proof-strip { border-color: #d5dfe9; }
+html:not([data-theme="dark"]) .home-pro-inner { background: #f2f7fb; }
+
 /* Home preview card rules (extracted verbatim for the guest sheet) */
 .wv-cx-group-head { padding: 6px 4px 10px; }
 .wv-cx-group-title { font-size: 18px; font-weight: 800; letter-spacing: -0.2px; color: var(--text); }
@@ -5008,25 +5045,32 @@ html:not([data-theme="dark"]) .ld-get-sec .ld-strip { border-color: #d5dfe9; }
 .wv-cx-benchline::before, .wv-cx-benchline::after { content: ""; flex: 1; border-top: 1.5px dashed var(--border); }
 .wv-cx-row-wrap + .wv-cx-benchline { border-top: 1px solid var(--grid); padding-top: 10px; }
 .wv-cx-benchline + .wv-cx-row-wrap { border-top: none; }
-.hp-rz { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; box-shadow: 0 18px 44px rgba(2, 6, 23, 0.16); --rz-card: var(--card); --rz-text: var(--text); --rz-muted: var(--text-muted); --rz-border: var(--border); --rz-red: #dc2626; }
+.hp-rz { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; box-shadow: 0 4px 14px rgba(18, 45, 75, 0.08); --rz-card: var(--card); --rz-text: var(--text); --rz-muted: var(--text-muted); --rz-border: var(--border); --rz-red: #dc2626; }
 .rz-game-strip { margin: 0 0 6px; }
 .rz-game-strip-scroll { display: flex; gap: 8px; overflow-x: auto; padding: 12px 12px 6px; scrollbar-width: none; }
 .rz-game-strip-scroll::-webkit-scrollbar { display: none; }
 .rz-game-pill { flex: 0 0 auto; min-width: 108px; max-width: 150px; min-height: 46px; display: flex; flex-direction: column; align-items: stretch; justify-content: center; gap: 2px; padding: 7px 10px; background: var(--rz-card); border: 1px solid var(--rz-border); border-radius: var(--radius); cursor: pointer; font: inherit; color: var(--rz-text); text-align: left; }
 .rz-game-pill.is-selected { border-color: var(--rz-red); background: var(--rz-red-soft); box-shadow: 0 0 0 1px var(--rz-red); }
+/* The generic ScoreZone selected-pill rules paint the abv/score white
+   (they sit on the real page's navy selected fill). The homepage pill's
+   selected fill is a light red tint, so white text washed out on it;
+   pin the homepage pill's selected text back to full-strength rz-text.
+   The dark generic rules are more specific and still win in dark. */
+.hp-rz .rz-game-pill.is-selected .rz-gp-score { color: var(--rz-text); }
+.hp-rz .rz-game-pill.is-selected .rz-gp-logo-txt { color: var(--rz-text); opacity: 1; }
 .rz-gp-team { display: flex; align-items: center; gap: 5px; min-width: 0; }
-.rz-gp-logo-txt { font-size: 11px; font-weight: 800; color: var(--rz-muted); }
+.hp-rz .rz-gp-logo-txt { font-size: 11px; font-weight: 800; color: var(--rz-text); }
 .rz-gp-abv { font-size: 11px; font-weight: 800; letter-spacing: .02em; color: var(--rz-text); }
 .rz-gp-score { margin-left: auto; font-size: 13px; font-weight: 900; color: var(--rz-text); font-variant-numeric: tabular-nums; }
 .rz-gp-status { text-align: center; font-size: 11px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; color: var(--rz-muted); line-height: 1; padding: 1px 0; }
-.rz-game-pill.is-live .rz-gp-status { color: #16a34a; }
+.rz-game-pill.is-live .rz-gp-status { color: #166534; }
 .rz-game-pill.is-final .rz-gp-abv, .rz-game-pill.is-final .rz-gp-score { color: var(--rz-muted); }
 .rz-player-row { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border-bottom: 1px solid var(--rz-border); }
 .rz-player-row:last-child { border-bottom: none; }
 .rz-pos-badge { font-size: 11px; font-weight: 800; letter-spacing: .04em; padding: 3px 6px; border-radius: var(--radius-sm); min-width: 28px; text-align: center; flex-shrink: 0; }
-.rz-pos-QB { background: rgba(59, 130, 246, .14); color: #3b82f6; }
-.rz-pos-RB { background: rgba(34, 197, 94, .14); color: #16a34a; }
-.rz-pos-WR { background: rgba(245, 158, 11, .16); color: #d97706; }
+.hp-rz .rz-pos-QB { background: rgba(59, 130, 246, .18); color: #1d4ed8; }
+.hp-rz .rz-pos-RB { background: rgba(34, 197, 94, .16); color: #166534; }
+.hp-rz .rz-pos-WR { background: rgba(245, 158, 11, .18); color: #92400e; }
 .rz-player-info { flex: 1; min-width: 0; }
 .rz-player-name { font-size: 13px; font-weight: 700; color: var(--rz-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 2px; }
 .rz-player-meta { font-size: 11px; color: var(--rz-muted); display: flex; align-items: center; gap: 5px; }

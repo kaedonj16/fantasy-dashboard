@@ -130,6 +130,65 @@ def test_light_mode_sky_text_and_hairlines():
         assert "border-color: #d5dfe9" in css
 
 
+def test_sample_pills_render_each_abbreviation_once():
+    # The real ScoreZone pill (scorezone.js _gamePillTeamRow) is chip +
+    # score only: "name appears exactly once". The hand-written sample
+    # carried BOTH the logo-txt chip and an abv span, so every team
+    # rendered twice ("KC KC").
+    assert "rz-gp-abv" not in _form_body()
+
+
+def test_selected_sample_pill_text_is_full_strength_on_its_tint():
+    # The generic ScoreZone selected rules paint pill text white for the
+    # real page's navy selected fill. The homepage pill's selected fill
+    # is a light red tint, so the white leaked in and washed the sample
+    # out (Kaedon screenshot, 2026-12-11). The hp-rz pins restore
+    # full-strength text on the tint, in both sheets.
+    for css in SHEETS:
+        assert (".hp-rz .rz-game-pill.is-selected .rz-gp-score"
+                " { color: var(--rz-text); }") in css
+        assert (".hp-rz .rz-game-pill.is-selected .rz-gp-logo-txt"
+                " { color: var(--rz-text); opacity: 1; }") in css
+        assert (".hp-rz .rz-gp-logo-txt { font-size: 11px; font-weight: 800;"
+                " color: var(--rz-text); }") in css
+
+
+def test_live_status_and_position_badges_meet_contrast():
+    # Measured on white / on the selected tint: #16a34a status was
+    # 3.30:1 / 2.82:1, badge texts 2.81-3.15:1. The deepened values
+    # measure 4.51:1 or better while staying in the same color families.
+    for css in SHEETS:
+        assert "rz-game-pill.is-live .rz-gp-status { color: #166534; }" in css
+        assert (".hp-rz .rz-pos-QB { background: rgba(59, 130, 246, .18);"
+                " color: #1d4ed8; }") in css
+        assert (".hp-rz .rz-pos-RB { background: rgba(34, 197, 94, .16);"
+                " color: #166534; }") in css
+        assert (".hp-rz .rz-pos-WR { background: rgba(245, 158, 11, .18);"
+                " color: #92400e; }") in css
+
+
+def test_pro_and_get_cards_have_depth_again():
+    # The shipped pass flattened PRO + What-you-get to white-on-white:
+    # uniform 12% pastel icon chips, shadowless tiles on a white inner.
+    # Depth returns quietly: a tint wash under the PRO tiles, a soft
+    # hue-tinted shadow on the shared card treatment, per-tool chip
+    # tints keyed to each icon's own color, dark tiles lifted a step.
+    for css in SHEETS:
+        assert ('html:not([data-theme="dark"]) .home-pro-inner'
+                ' { background: #f2f7fb; }') in css
+        assert "box-shadow: 0 1px 3px rgba(18, 45, 75, 0.07);" in css
+        assert ('[data-theme="dark"] .home-pro-benefits li'
+                ' { background: var(--accent-soft); }') in css
+        assert (".home-pro-benefits li:nth-child(3) .home-pro-benefit-icon"
+                " { background: rgba(234, 88, 12, 0.16); }") in css
+        assert (".home-pro-benefits li:nth-child(4) .home-pro-benefit-icon"
+                " { background: rgba(234, 179, 8, 0.22); }") in css
+        get_ic = css[css.index(".ld-get-sec .ld-get-ic {"):]
+        get_ic = get_ic[:get_ic.index("}")]
+        assert "width: 34px" in get_ic
+        assert "color: #0369a1" in get_ic
+
+
 def test_changelog_announces_the_pass():
     from pin_helpers import changelog_entry
 
