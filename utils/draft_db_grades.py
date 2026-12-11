@@ -35,7 +35,7 @@ as the live endpoints define them:
 Summary shape (JSON, stored on draft_adp_drafts.grade_summary):
 
     {
-      "version": 1,
+      "version": GRADE_SUMMARY_VERSION,
       "at_draft": {
         "family": "at_draft",
         "adp_source": "draft_adp segment aggregate",
@@ -76,6 +76,17 @@ CORE_POSITIONS = ("QB", "RB", "WR", "TE")
 _GRADE_VAL = {"A+": 5, "A": 4, "B": 3, "C": 2, "D": 1, "F": 0, "N/A": 2}
 
 ROOKIE_PERF_NOTE = "Performance grades land after Week 18."
+
+#: Summary schema/model version. Version 1 summaries were graded by the
+#: pre-rethink model (the recap's raw-delta verdict bands paired with
+#: at-draft letters); version 2 is the unified performance model in
+#: utils/draft_recap.py (``performance_grade``: return vs cost in
+#: positional context, elite-finish floors, one score behind both the
+#: letter and the verdict). Readers that serve grades off the persisted
+#: summary (the Draft Database board) treat any other version as stale
+#: and rebuild it with ``rebuild_summary_from_persisted`` rather than
+#: serving the old model's verdicts.
+GRADE_SUMMARY_VERSION = 2
 
 
 def pick_grade(adp_diff: Optional[float], bpa_gap: Optional[int],
@@ -314,7 +325,7 @@ def build_grade_summary(picks: List[dict], adp_map: Dict[str, float],
         performance_note = ROOKIE_PERF_NOTE
 
     return {
-        "version": 1,
+        "version": GRADE_SUMMARY_VERSION,
         "at_draft": at_draft,
         "performance": performance,
         "performance_note": performance_note,
@@ -346,3 +357,43 @@ def headline_superlatives(summary: Optional[dict]) -> dict:
         "best_draft": ad.get("best_draft"),
         "best_draft_family": "at_draft" if ad.get("best_draft") else None,
     }
+
+
+def rebuild_summary_from_persisted(summary: Optional[dict],
+                                   picks: List[dict],
+                                   positions: Dict[str, str],
+                                   ppg_by_player: Optional[Dict[str, float]],
+                                   *, is_superflex: bool = False,
+                                   num_teams: int = 12,
+                                   draft_type: str = "") -> Optional[dict]:
+    """Rebuild a stale (pre-``GRADE_SUMMARY_VERSION``) summary with the
+    current shared grader, for readers serving a persisted summary.
+
+    The segment ADP map the original build used is recovered from the
+    summary itself: each graded pick stored ``adp_diff = pick_no -
+    avg_pick``, so ``avg_pick = pick_no - adp_diff``. Picks the old
+    summary never graded stay ungraded. Returns the rebuilt summary, or
+    None when there is nothing to rebuild from (no summary, or it is
+    already current), so the caller keeps the persisted one."""
+    if not summary or summary.get("version") == GRADE_SUMMARY_VERSION:
+        return None
+    per_pick = summary.get("per_pick") or {}
+    if not per_pick:
+        return None
+    adp_map: Dict[str, float] = {}
+    for p in picks:
+        pid = str(p.get("player_id") or "")
+        entry = per_pick.get(pid) or {}
+        diff = entry.get("adp_diff")
+        if diff is None or p.get("pick_no") is None:
+            continue
+        try:
+            adp_map[pid] = float(p["pick_no"]) - float(diff)
+        except (TypeError, ValueError):
+            continue
+    if not adp_map:
+        return None
+    return build_grade_summary(
+        picks, adp_map, positions,
+        is_superflex=bool(is_superflex), num_teams=int(num_teams or 12),
+        draft_type=str(draft_type or ""), ppg_by_player=ppg_by_player)

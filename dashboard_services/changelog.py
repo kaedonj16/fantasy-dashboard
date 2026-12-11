@@ -11,6 +11,12 @@ CHANGELOG = [
     {
         "date": "2026-12-11",
         "tag": "update",
+        "text": "Draft Database boards got a cleaner, denser layout and their pick grades were corrected: boards graded before the current grading model now show the current grades, so an elite season taken in the first round reads as the steal it was.",
+        "link": "/draft-database"
+    },
+    {
+        "date": "2026-12-11",
+        "tag": "update",
         "text": "The guest homepage got a calmer, cleaner look: the animated background and live-values ticker are gone, the colors and spacing are unified, and the connect card's buttons finally fit on one line.",
         "link": "/"
     },
