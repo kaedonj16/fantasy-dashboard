@@ -60,6 +60,11 @@
   }
   .dr-setup-cta { margin-top: 20px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .dr-setup-edit-cta { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border); }
+  /* In the wizard card every section insets 22px from the card edges, but the
+     edit footer had no side/bottom padding at all -- Reset Draft and Apply
+     Settings sat flush against (and clipped by) the card edges. Match the
+     card's 22px inset on all sides. */
+  .dr-setup-card.wz .dr-setup-edit-cta { margin-top: 0; padding: 16px 22px 22px; }
   .dr-setup-edit-cta .dr-btn { display: inline-flex; align-items: center; gap: 7px; }
   .dr-setup-edit-spacer { flex: 1; min-width: 8px; }
   /* Author display:flex rules beat the UA [hidden] stylesheet; force collapse. */
@@ -405,7 +410,7 @@
   .dr-cmdbar {
     position: sticky; top: 89px; z-index: 50;
     display: flex; align-items: center; gap: 14px;
-    height: 58px; padding: 0 14px;
+    min-height: 58px; padding: 8px 14px;
     background: var(--card); border: 1px solid var(--border); border-bottom: none;
     border-radius: 14px 14px 0 0;
     box-shadow: var(--shadow-sm, 0 2px 8px rgba(15, 23, 42, 0.05));
@@ -435,7 +440,7 @@
     font-variant-numeric: tabular-nums; }
   .dr-pick-timer.urgent { color: var(--loss); }
   /* You-are-on-the-clock state: pulsing banner swaps in for the on-clock cluster */
-  .dr-cb-youclock { display: none; align-items: center; gap: 10px; padding: 7px 14px; border-radius: 10px;
+  .dr-cb-youclock { display: none; align-items: center; gap: 10px; padding: 8px 14px; border-radius: 10px; flex: none;
     background: color-mix(in srgb, var(--warning) 12%, transparent);
     border: 1px solid color-mix(in srgb, var(--warning) 55%, transparent);
     font-weight: 800; font-size: 13px; color: var(--warning); letter-spacing: .02em; white-space: nowrap;
@@ -845,13 +850,13 @@
   .dr-colhead { position: sticky; top: 0; z-index: 6; background: var(--card);
     font-size: 11px; font-weight: 700; color: var(--text-muted); text-align: center; padding: 8px 4px;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; border-bottom: 2px solid var(--border); }
-  .dr-colhead-you { color: var(--accent,#38bdf8); display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 5px 4px; }
+  .dr-colhead-you { color: var(--accent,#38bdf8); display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 6px; }
   .dr-colhead-name { font-size: 10px; font-weight: 700; color: var(--text-muted); }
   /* Your seat's column header: a clear YOU pill (plus a star when you only
      hold traded-in picks in the column). */
   .dr-youpill { display: inline-block; font-size: 10px; font-weight: 800; letter-spacing: .1em;
     text-transform: uppercase; background: var(--accent,#38bdf8); color: #fff;
-    border-radius: 6px; padding: 3px 10px; }
+    border-radius: 6px; padding: 5px 14px; line-height: 1.3; }
   /* Round-label column sticks to the left so "R11" stays visible while you
      scroll the board horizontally through team columns. With the grid gap at
      0 and a hairline under every label, the labels read as one strip. */
@@ -870,6 +875,22 @@
     position: sticky; top: 199px; align-self: start; max-height: calc(100vh - 211px);
     overflow-y: auto; scrollbar-width: thin; }
   .dr-rail .dr-panel { flex: none; }
+  /* Collapsible assistant rail: collapse it and the board takes the freed
+     300px (the grid drops its third track and the board's 1fr grows). */
+  .dr-rail-bar { display: flex; align-items: center; justify-content: space-between; padding: 0 2px; }
+  .dr-rail-bar-lbl { font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--text-muted); }
+  .dr-rail-collapse { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center;
+    border: 1px solid var(--border); background: var(--card); color: var(--text-muted); border-radius: 8px;
+    font-size: 17px; line-height: 1; cursor: pointer; padding: 0 0 2px; }
+  .dr-rail-collapse:hover { color: var(--accent,#38bdf8); border-color: var(--accent,#38bdf8); }
+  .dr-main.dr-rail-collapsed .dr-cols { grid-template-columns: minmax(0,1fr) minmax(300px,400px); }
+  .dr-main.dr-rail-collapsed .dr-rail { display: none; }
+  .dr-rail-open { position: fixed; right: 0; top: 50%; transform: translateY(-50%); z-index: 60;
+    writing-mode: vertical-rl; padding: 12px 7px; border: 1px solid var(--border); border-right: none;
+    border-radius: 10px 0 0 10px; background: var(--card); color: var(--text-muted);
+    font-size: 12px; font-weight: 700; cursor: pointer; box-shadow: var(--shadow-sm, 0 2px 8px rgba(15,23,42,.05)); }
+  .dr-rail-open:hover { color: var(--accent,#38bdf8); border-color: var(--accent,#38bdf8); }
+  .dr-rail-open[hidden] { display: none; }
   .dr-queue-list .dr-ba-row { cursor: pointer; }
   .dr-feed { max-height: 260px; overflow-y: auto; }
   .dr-myteam { padding: 2px 0 0; }
@@ -1210,6 +1231,7 @@
   /* Phase 2: board spans full width on top at <=1100px; pool + rail sit beneath. */
   @media (max-width: 1100px) {
     .dr-cols { grid-template-columns: minmax(0,1fr) 300px; }
+    .dr-main.dr-rail-collapsed .dr-cols { grid-template-columns: minmax(0,1fr); }
     .dr-board-panel { grid-column: 1 / -1; }
     .dr-board-scroll { max-height: 320px; }
     .dr-pool-panel, .dr-rail { position: static; max-height: none; }
@@ -1219,7 +1241,7 @@
   }
   @media (max-width: 900px) {
     .dr-cols { grid-template-columns: 1fr; padding-bottom: 52vh; }
-    .dr-cmdbar { top: 0; height: 52px; }
+    .dr-cmdbar { top: 0; min-height: 52px; padding: 6px 10px; }
     .dr-progressline { top: 52px; }
     /* The pool panel becomes a draggable bottom sheet */
     .dr-side {
@@ -1274,7 +1296,7 @@
       text-align: center;
     }
     /* Command bar: compress to one scrollable row */
-    .dr-cmdbar { gap: 8px; padding: 0 10px; }
+    .dr-cmdbar { gap: 8px; padding: 6px 10px; }
     .dr-cb-name { font-size: 13px; }
     #drYourNext { display: none; }
     .dr-cb-onclock { padding-left: 8px; gap: 8px; }

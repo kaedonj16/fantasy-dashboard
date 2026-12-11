@@ -32556,8 +32556,26 @@ def _fill_displayed_consensus(players) -> bool:
     (Gibbs 1.0 + 2.0 → 1.5), not the raw-ADP blend from resolve_market_adp.
 
     BR Fantasy Live is excluded from the blend (see _CONSENSUS_EXCLUDED_COLUMNS)."""
-    from dashboard_services.adp_service import displayed_source_consensus
+    from dashboard_services.adp_service import displayed_source_consensus, adp_map_is_degenerate
     fields = [field for _st, _sf, field in _ADP_COLUMN_AXES]
+    # A source column that is one constant for the whole board (ESPN's
+    # off-season averageDraftPosition placeholder, 170.0 for every player)
+    # is not ADP data: drop that source for that axis before averaging, or
+    # the constant drags every consensus value toward it (Gibbs read 35.1
+    # instead of ~2 and the Draft Room CPU sim starved at pick 1.01).
+    _degenerate = set()
+    for field in fields:
+        _by_src = {}
+        for _p in players:
+            for src, row in (_p.get("adp_by_source") or {}).items():
+                if src in _CONSENSUS_EXCLUDED_COLUMNS:
+                    continue
+                v = (row or {}).get(field)
+                if v is not None:
+                    _by_src.setdefault(src, {})[str(_p.get("id"))] = v
+        for src, _m in _by_src.items():
+            if adp_map_is_degenerate(_m):
+                _degenerate.add((src, field))
     any_cons = False
     for _p in players:
         dest = _p.setdefault("adp_by_source", {})
@@ -32567,7 +32585,7 @@ def _fill_displayed_consensus(players) -> bool:
             per_src = {
                 src: (row or {}).get(field)
                 for src, row in dest.items()
-                if src not in _CONSENSUS_EXCLUDED_COLUMNS
+                if src not in _CONSENSUS_EXCLUDED_COLUMNS and (src, field) not in _degenerate
             }
             v = displayed_source_consensus(per_src)
             cons[field] = v
