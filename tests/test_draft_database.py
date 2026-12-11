@@ -581,8 +581,9 @@ def test_page_js_escapes_survive_python_string():
     # an unescaped quote that kills the whole page script (the board
     # headshot onerror shipped exactly that bug, so the page's JS never
     # ran at all). The runtime string must carry the backslash.
-    # (The onerror instance is gone with the Style B text-only board;
-    # the grade-note sentence is the same escaping pattern.)
+    # (The board headshot onerror is back with the Photo Ledger
+    # cells, but it is quote-free (this.remove()); the grade-note
+    # sentence is the same escaping pattern.)
     assert "pick\\'s finish" in ddb._PAGE_JS
     assert "Couldn\\'t load drafts" in ddb._PAGE_JS
 
@@ -820,36 +821,45 @@ def test_page_board_uses_redesigned_cells_and_prefetch():
     assert "requestIdleCallback" in ddb._PAGE_JS
 
 
-def test_page_board_cells_are_style_b_dense_table():
-    import re
-
+def test_page_board_cells_are_hybrid_photo_ledger():
     src = open("routes/draft_db_bp.py").read()
-    # Style B (Kaedon's pick from the board-styles mock): text-only
-    # dense table. No headshots in board cells, no per-position cell
-    # tint, no color stripe down the cell edge: white cells, hairline
-    # borders, a faint wash on even rounds, color only in the position
-    # chip, the verdict word and the grade pill.
-    assert "ddb-bcell-stripe" not in src
-    assert "ddb-bcell-ph" not in src
-    assert "ddb-bcell-init" not in src
-    assert "background: var(--card); min-height: 84px;" in src
-    assert ".ddb-bcell-alt" in src
+    # Photo Ledger columns (Kaedon's approved hybrid look,
+    # 2026-12-11): each team is its own column card under a navy
+    # header, columns separated top to bottom, and every cell runs
+    # ONE shared template: a headshot rail filling the cell's full
+    # height at its left edge, the name block centered beside it,
+    # and the grade as a colored strip at the cell's bottom.
+    assert ".ddb-col { flex: none; width: 168px;" in src
+    assert ".ddb-colh {" in src and "background: #122d4b;" in src
+    assert ".ddb-bcell { position: relative; height: 96px;" in src
+    assert ".ddb-bcell-photo { position: relative; flex: none; width: 64px;" in src
+    assert (".ddb-bcell-photo img { position: absolute; inset: 0; "
+            "width: 100%; height: 100%; object-fit: cover; "
+            "object-position: center top; }") in src
+    assert ".ddb-bcell-strip {" in src
+    assert "border-top: 2px solid var(--gc, #64748b);" in src
     assert 'class="ddb-bcell-pos" style="--pos:' in src
-    # The position chip carries the canonical POS_COLORS from
+    # No initials anywhere: no initials layer in the template, and a
+    # headshot that fails to load removes itself, leaving the rail
+    # clean and blank.
+    assert "ddb-bcell-init" not in src
+    assert "ddb-bcell-stripe" not in src
+    assert 'onerror="this.remove()"' in ddb._PAGE_JS
+    # The position word carries the canonical POS_COLORS from
     # utils/draft_recap.py (the page JS mirrors them).
     assert "WR: '#f97316'" in ddb._PAGE_JS
     assert "TE: '#a855f7'" in ddb._PAGE_JS
-    # Geometry: 86px phone columns on a 28px rail; desktop widens
-    # modestly to 128px on a 36px rail but stays table-like.
-    assert "const colW = phone ? 86 : 128;" in ddb._PAGE_JS
-    assert "const railW = phone ? 28 : 36;" in ddb._PAGE_JS
-    col = int(re.search(r"const colW = phone \? (\d+) : \d+;",
-                        ddb._PAGE_JS).group(1))
-    rail = int(re.search(r"const railW = phone \? (\d+) : \d+;",
-                         ddb._PAGE_JS).group(1))
-    # Rail + four full team columns fit a 390px phone (the phone CSS
-    # bleeds the grid toward the card edge to buy the width back).
-    assert rail + 4 * col <= 390
+    # Geometry from the approved mock: 168px desktop columns on a
+    # 26px rail with 4px gaps; phones get 108px columns on a 20px
+    # rail, 3px gaps, 36px photo rails and taller 108px cells, and
+    # the board still bleeds toward the card edge.
+    assert ".ddb-cols { display: flex; gap: 4px;" in src
+    assert ".ddb-cols { gap: 3px; }" in src
+    assert ".ddb-railcol { flex: none; width: 26px;" in src
+    assert ".ddb-railcol { width: 20px; }" in src
+    assert ".ddb-col { width: 108px; }" in src
+    assert ".ddb-bcell-photo { width: 36px; }" in src
+    assert ".ddb-bcell { height: 108px; }" in src
     assert "margin-left: -18px; margin-right: -18px;" in src
 
 
@@ -865,3 +875,141 @@ def test_page_toolbar_is_one_clean_card():
     # Compact card padding, controls vertically centered in one row.
     assert "border-radius: 14px; padding: 12px;" in src
     assert ".ddb-toolbar-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }" in src
+
+
+# ── Stale-summary refresh (board serves the current grading model) ──────
+
+from utils.draft_db_grades import (  # noqa: E402
+    GRADE_SUMMARY_VERSION, rebuild_summary_from_persisted)
+from utils.draft_recap import verdict_for  # noqa: E402
+
+
+def _eight_wr_fixture():
+    picks = [
+        {"player_id": "w%d" % i, "pick_no": pn, "round": i,
+         "roster_id": "1" if i % 2 else "2", "team": "T"}
+        for i, pn in enumerate([5, 12, 24, 36, 48, 60, 72, 84], start=1)
+    ]
+    pos = {"w%d" % i: "WR" for i in range(1, 9)}
+    ppg = {"w1": 15.0, "w2": 12.0, "w3": 11.0, "w4": 10.0, "w5": 9.0,
+           "w6": 22.0, "w7": 8.0, "w8": 7.0}
+    return picks, pos, ppg
+
+
+def _stale_summary(picks, ppg):
+    """A version-1 summary the way the pre-rethink model persisted it:
+    verdicts from the raw-delta bands (verdict_for), at-draft letters
+    passed through the board's coherence guard."""
+    from utils.draft_recap import rank_values
+    finish = rank_values(ppg)
+    per_pick = {}
+    for i, p in enumerate(picks, start=1):
+        delta = i - finish[p["player_id"]]
+        label, _ = verdict_for(delta)
+        letter = {"Steal": "A", "Hit": "B", "As drafted": "C",
+                  "Reach": "D", "Bust": "F"}[label]
+        per_pick[p["player_id"]] = {
+            "grade": letter, "adp_diff": 1.0, "verdict": label,
+            "delta_pick": delta, "score": None}
+    return {"version": 1, "at_draft": {"family": "at_draft"},
+            "performance": {"family": "performance", "graded_picks": 8},
+            "performance_note": None, "per_pick": per_pick}
+
+
+def test_rebuild_summary_from_persisted_regrades_with_current_model():
+    picks, pos, ppg = _eight_wr_fixture()
+    stale = _stale_summary(picks, ppg)
+    # w6 was drafted 6th of 8 WRs and finished 1st: the old bands call
+    # a +5 delta a Hit; the current model calls it a Steal.
+    assert stale["per_pick"]["w6"]["verdict"] == "Hit"
+    rebuilt = rebuild_summary_from_persisted(
+        stale, picks, pos, ppg, num_teams=10, draft_type="redraft")
+    assert rebuilt is not None
+    assert rebuilt["version"] == GRADE_SUMMARY_VERSION
+    assert rebuilt["per_pick"]["w6"]["verdict"] == "Steal"
+    assert rebuilt["per_pick"]["w6"]["grade"] in ("A", "A+")
+    # A current summary is not rebuilt.
+    assert rebuild_summary_from_persisted(
+        rebuilt, picks, pos, ppg, num_teams=10,
+        draft_type="redraft") is None
+
+
+def test_performance_grade_jsn_anchor_wr3_pick7_overall3_is_steal():
+    # The Any Given Sunday anchor, at the shared model's own inputs:
+    # JSN was the 3rd WR taken (pick 1.07), finished WR2, and was the
+    # #3 overall scorer by PPG (#2 on total points). The raw positional
+    # delta is only +1, which the old bands read as "As drafted"; the
+    # elite-finish floor (overall top-3 taken after pick 3) makes it a
+    # Steal.
+    g = performance_grade(3, 2, 40, "WR", overall_finish_rank=3,
+                          pick_no=7)
+    assert g["verdict"] == "Steal"
+    assert g["letter"] in ("A", "A+")
+
+
+class _PpgConn(_FakeConn):
+    """Fake conn that also serves season-PPG rows."""
+
+    def __init__(self, drafts, picks=None, ppg_rows=None):
+        super().__init__(drafts, picks=picks)
+        self.ppg_rows = ppg_rows or []
+
+    def execute(self, query, params=()):
+        if "FROM player_weekly_metrics" in " ".join(query.split()):
+            self.queries.append((query, list(params or ())))
+            return _Cursor(self.ppg_rows)
+        return super().execute(query, params)
+
+
+def test_board_regrades_stale_summary_with_shared_model(monkeypatch):
+    picks, pos, ppg = _eight_wr_fixture()
+    stale = _stale_summary(picks, ppg)
+    board_picks = [
+        {"player_id": p["player_id"], "pick_no": p["pick_no"],
+         "round": p["round"], "pick_in_round": 1,
+         "roster_id": p["roster_id"]}
+        for p in picks
+    ]
+    conn = _PpgConn(
+        [_draft(grade_summary=stale, draft_type="redraft",
+                league_format="redraft", is_superflex=False)],
+        picks=board_picks,
+        ppg_rows=[{"player_id": pid, "ppg": v} for pid, v in ppg.items()])
+    client = _app(monkeypatch, conn)
+    monkeypatch.setattr(ddb, "_players_map", lambda: {
+        "w%d" % i: {"name": "Wide %d" % i, "pos": "WR", "team": "KC"}
+        for i in range(1, 9)})
+    data = client.get("/api/draft-database/d1/board").get_json()
+    cells = {c["player_id"]: c for row in data["rounds"]
+             for c in row["cells"] if c}
+    # The board no longer serves the stale Hit for the 6th-drafted WR
+    # who finished first: the shared model grades him a Steal.
+    assert cells["w6"]["verdict"] == "Steal"
+    assert cells["w6"]["grade"] in ("A", "A+")
+    # And the WR drafted first who finished second is not punished
+    # (in this 8-man pool he is also a top-3 overall scorer, so the
+    # elite-finish floors may lift him; he can never grade down).
+    assert cells["w1"]["verdict"] in ("As drafted", "Hit", "Steal")
+
+
+def test_page_board_cells_use_hybrid_template():
+    src = open("routes/draft_db_bp.py").read()
+    # One shared cell template: the name block reserves two lines
+    # and sits vertically centered beside the photo rail, so
+    # one-line names land at the same offsets as two-line names,
+    # and the grade strip anchors the cell's bottom in normal
+    # flow, never stranded by margin-top: auto and never a pill
+    # row floating mid-cell over a pocket of dead white space.
+    assert "min-height: 32px" in src
+    assert ".ddb-bcell-id { flex: 1; min-width: 0; align-self: center;" in src
+    assert "margin-top: auto; padding-top: 3px" not in src
+    assert ".ddb-bcell-bottom" not in src
+    # Names wrap by word, never ellipsis-truncated mid-word.
+    assert ".ddb-bcell-name { font-size: 13.5px;" in src
+    assert "overflow-wrap: break-word" in src
+    # Scroll cue: edge shadows that appear only while columns sit
+    # off that side, plus the sideways-scroll hint in the board
+    # markup.
+    assert "background-attachment: local, local, scroll, scroll" in src
+    assert ".ddb-board-hint" in src
+    assert "Scroll sideways for all" in ddb._PAGE_JS
