@@ -6040,22 +6040,24 @@ def backfill_cfbd_targets(draft_year: int) -> Dict[str, int]:
     return {"updated": updated, "teams": total_teams}
 
 
-_ROSTER_YEAR_TO_EXPERIENCE = {1: "FR", 2: "SO", 3: "JR", 4: "SR", 5: "SR"}
-
-
 def _age_from_roster_row(row: Dict[str, Any], draft_year: int) -> Tuple[Optional[float], bool]:
     """
-    (age at the draft, is_estimate) from a CFBD /roster row; age is None
-    when the row carries nothing usable.
+    (exact age at the draft, is_estimate) from a CFBD /roster row; age is
+    None when the row carries no date of birth.
 
     The roster payload as used in this codebase (see the fixtures in
     tests/test_prospect_data_sources.py) carries height, weight,
     position and academic `year` - it does NOT carry a date of birth.
     If a DOB field is ever present it wins (exact age at the April 25
-    draft reference date, the ESPN convention); otherwise the existing
-    experience-estimate channel is driven by the roster's academic year
-    and the result is flagged as an estimate, so a stored exact age can
-    still override it downstream.
+    draft reference date, the ESPN convention).
+
+    The academic `year` field is NEVER converted into an age here: in
+    the 2026 roster payload it is wrong on roughly two-thirds of rows
+    and reads 1 for proven seniors (Jackson Harris carried four straight
+    counting-stat seasons, 2023-2026, and a roster year of 1; the
+    2026-12-11 data repair corrected 37 stored ages the old derivation
+    had understated). Estimated ages come from class-standing evidence
+    instead - see _class_standing_experience.
     """
     dob_raw = row.get("dateOfBirth") or row.get("date_of_birth") or row.get("dob")
     if dob_raw:
@@ -6068,19 +6070,94 @@ def _age_from_roster_row(row: Dict[str, Any], draft_year: int) -> Tuple[Optional
                 return age, False
         except Exception:
             pass
-    experience = _ROSTER_YEAR_TO_EXPERIENCE.get(_safe_int(row.get("year")))
-    if experience:
-        return _estimate_age(experience, draft_year), True
     return None, False
+
+
+def _experience_for_standing(standing: Optional[int]) -> Optional[str]:
+    if standing is None:
+        return None
+    if standing >= 4:
+        return "SR"
+    if standing == 3:
+        return "JR"
+    if standing == 2:
+        return "SO"
+    if standing == 1:
+        return "FR"
+    return None
+
+
+def _class_standing_experience(
+    prospect: Dict[str, Any],
+    draft_year: int,
+    recruits_by_name: Dict[str, List[Dict[str, Any]]],
+) -> Optional[str]:
+    """
+    Class-standing experience (FR/SO/JR/SR) from evidence the data
+    supports - the same derivation the 2026-12-11 age repair applied to
+    the stored ages this enrichment used to write. Two independent
+    proofs, combined by taking the larger standing (each is a floor on
+    how long the player has been in college):
+
+    * Recruiting class year (recruits_by_name is fetch_cfbd_recruiting
+      output indexed by normalized name): standing is
+      draft_year - recruit_year. When a name carries more than one
+      distinct recruit year (namesakes), only a row whose committed
+      school sits in the prospect's attended-school set counts.
+    * The prospect's own counting-stat seasons: standing is
+      (draft_year - 1) - first_season + 1, the class progression the
+      discovery eligibility gate uses.
+
+    The CFBD roster `year` field is never consulted: it reads 1 for
+    true seniors often enough that an age built on it is a guess
+    dressed as data. Returns None when neither proof exists.
+    """
+    standings: List[int] = []
+    rows = recruits_by_name.get(normalize_name(prospect.get("name") or "")) or []
+    years = {r.get("recruit_year") for r in rows if r.get("recruit_year")}
+    recruit_year = None
+    if len(years) == 1:
+        recruit_year = years.pop()
+    elif len(years) > 1:
+        keys = _prospect_school_keys(prospect)
+        matched = {
+            r.get("recruit_year")
+            for r in rows
+            if r.get("recruit_year")
+            and _team_key(r.get("committed_to") or r.get("committed_school") or "") in keys
+        }
+        if len(matched) == 1:
+            recruit_year = matched.pop()
+    if recruit_year:
+        standings.append(draft_year - int(recruit_year))
+    counting = [
+        s.get("season")
+        for s in prospect.get("seasons") or []
+        if isinstance(s, dict)
+        and s.get("season")
+        and ((s.get("pass_attempts") or 0) + (s.get("rush_attempts") or 0)
+             + (s.get("receptions") or 0) + (s.get("targets") or 0)) > 0
+    ]
+    if counting:
+        standings.append((draft_year - 1) - int(min(counting)) + 1)
+    if not standings:
+        return None
+    return _experience_for_standing(max(standings))
 
 
 def _enrich_bio_from_cfbd_roster(prospects: List[Dict[str, Any]], draft_year: int) -> List[Dict[str, Any]]:
     """
     Free replacement for Sportradar bio measurements: fill missing
-    height_inches/weight_lbs (and age, via _age_from_roster_row) from the
-    CFBD roster endpoint (no extra key).  Matches by canonical player
-    name; only fills fields that are currently empty - a present age is
-    never overwritten.
+    height_inches/weight_lbs (and age) from the CFBD roster endpoint
+    (no extra key).  Matches by canonical player name; only fills fields
+    that are currently empty - a present age is never overwritten.
+
+    Age fills: an exact DOB on the roster row wins; otherwise the age is
+    estimated from class-standing evidence (recruiting class year, else
+    the prospect's own counting-stat seasons - see
+    _class_standing_experience) and flagged _age_estimated so a stored
+    exact age can still override it downstream. The roster's academic
+    `year` field is never used for age: it reads 1 for proven seniors.
     """
     if not CFBD_KEY or not prospects:
         return prospects
@@ -6097,6 +6174,7 @@ def _enrich_bio_from_cfbd_roster(prospects: List[Dict[str, Any]], draft_year: in
             by_name[name] = row
     filled = 0
     ages_filled = 0
+    needs_estimate: List[Dict[str, Any]] = []
     for p in prospects:
         row = by_name.get(normalize_name(p.get("name") or ""))
         if not row:
@@ -6110,15 +6188,36 @@ def _enrich_bio_from_cfbd_roster(prospects: List[Dict[str, Any]], draft_year: in
             if w and not p.get("weight_lbs"):
                 p["weight_lbs"] = w
         if not p.get("age"):
-            age, is_estimate = _age_from_roster_row(row, draft_year)
+            age, _is_estimate = _age_from_roster_row(row, draft_year)
             if age is not None:
                 p["age"] = age
                 ages_filled += 1
-                if is_estimate:
-                    p["_age_estimated"] = True
-                    experience = _ROSTER_YEAR_TO_EXPERIENCE.get(_safe_int(row.get("year")))
-                    if experience and not p.get("_experience"):
-                        p["_experience"] = experience
+            else:
+                needs_estimate.append(p)
+    if needs_estimate:
+        # One recruiting pull for the whole batch, only when an estimate
+        # is actually needed; fail-soft (an empty map just leaves the
+        # stat-season proof to carry the derivation on its own).
+        recruits_by_name: Dict[str, List[Dict[str, Any]]] = {}
+        try:
+            for r in fetch_cfbd_recruiting(draft_year):
+                key = r.get("name_lower") or normalize_name(r.get("name") or "")
+                if key:
+                    recruits_by_name.setdefault(key, []).append(r)
+        except Exception as exc:
+            print(f"[cfbd] recruiting lookup for age estimates failed - "
+                  f"{type(exc).__name__}: {exc}")
+        for p in needs_estimate:
+            experience = _class_standing_experience(p, draft_year, recruits_by_name)
+            if not experience:
+                continue
+            age = _estimate_age(experience, draft_year)
+            if age is not None:
+                p["age"] = age
+                ages_filled += 1
+                p["_age_estimated"] = True
+                if not p.get("_experience"):
+                    p["_experience"] = experience
     print(f"[cfbd] roster bio filled measurements for {filled} prospects ({season_year} rosters)")
     if ages_filled:
         print(f"[cfbd] roster bio filled ages for {ages_filled} prospects ({season_year} rosters)")
