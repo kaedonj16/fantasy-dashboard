@@ -196,6 +196,63 @@ def test_hurt_starter_makes_backup_real_coverage():
     assert "cut_backup_qb" not in kinds
 
 
+# ── Dynasty + bye coverage guards (Kaedon, 2026-12-11) ─────────────────
+# The screenshot case: Week 14, elite TE on bye that week, and a dynasty
+# league whose QB3 was flagged as a redraft-style cut.
+
+COVERAGE = [14, 15, 16, 17]
+
+
+def test_dynasty_suppresses_qb_and_te_cuts_but_not_kicker():
+    kinds = {c["kind"] for c in _cuts(is_dynasty=True)}
+    assert "cut_backup_qb" not in kinds
+    assert "cut_second_te" not in kinds
+    assert "cut_second_kicker" in kinds
+
+
+def test_elite_te_bye_in_coverage_week_suppresses_te_cut():
+    kinds = {c["kind"] for c in _cuts(
+        bye_weeks={"te1": 14}, coverage_weeks=COVERAGE)}
+    assert "cut_second_te" not in kinds
+    # The QB starter covers every week, so his cut still fires.
+    assert "cut_backup_qb" in kinds
+
+
+def test_starter_qb_bye_in_coverage_week_suppresses_qb_cut():
+    kinds = {c["kind"] for c in _cuts(
+        bye_weeks={"qb1": 14}, coverage_weeks=COVERAGE)}
+    assert "cut_backup_qb" not in kinds
+
+
+def test_bye_before_coverage_window_does_not_suppress():
+    kinds = {c["kind"] for c in _cuts(
+        bye_weeks={"te1": 9, "qb1": 9}, coverage_weeks=COVERAGE)}
+    assert "cut_second_te" in kinds
+    assert "cut_backup_qb" in kinds
+
+
+def test_bye_signature_in_projections_suppresses_te_cut():
+    weekly = {14: {"te1": None, "te2": 6.0},
+              15: {"te1": 12.0, "te2": 6.0},
+              16: {"te1": 12.0, "te2": 6.0},
+              17: {"te1": 12.0, "te2": 6.0}}
+    kinds = {c["kind"] for c in _cuts(
+        weekly_pts=weekly, coverage_weeks=COVERAGE)}
+    assert "cut_second_te" not in kinds
+
+
+def test_no_projection_anywhere_is_no_data_not_a_bye():
+    weekly = {w: {"te1": None, "te2": None} for w in COVERAGE}
+    kinds = {c["kind"] for c in _cuts(
+        weekly_pts=weekly, coverage_weeks=COVERAGE)}
+    assert "cut_second_te" in kinds
+
+
+def test_elite_te_serious_injury_suppresses_te_cut():
+    kinds = {c["kind"] for c in _cuts(injury_status={"te1": "IR"})}
+    assert "cut_second_te" not in kinds
+
+
 def test_second_te_without_elite_not_flagged():
     kinds = {c["kind"] for c in _cuts(elite_te_pids=set())}
     assert "cut_second_te" not in kinds

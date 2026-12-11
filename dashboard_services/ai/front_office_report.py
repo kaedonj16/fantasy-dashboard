@@ -3263,6 +3263,36 @@ def _playoff_checklist_items(ctx: dict, roster: dict,
         k_totals = summed_window_points(weekly_k_pts, k_pids, weeks)
         forward = {p: t for p, t in k_totals.items() if t is not None}
 
+        # Coverage for the decoration cuts, mirroring the Next Steps
+        # caller in app.py: every week still to be played (current
+        # week through the last playoff week), the roster rows' own
+        # bye weeks, and per-week QB/TE projections for the feed's
+        # bye signature. Dynasty leagues never get the QB/TE cuts.
+        coverage_weeks = (list(range(cw, weeks[-1] + 1))
+                          if cw and cw < weeks[-1] else list(weeks))
+        qb_te_pids = [p for p in active
+                      if positions.get(p) in ("QB", "TE")]
+        weekly_qb_te_pts: dict = {}
+        for w in coverage_weeks:
+            wm = load_week_projection(season_i, w) or {}
+            weekly_qb_te_pts[w] = {
+                p: weekly_projection_points(wm, p, raw_scoring,
+                                            positions[p])
+                for p in qb_te_pids}
+        qt_totals = summed_window_points(weekly_qb_te_pts, qb_te_pids,
+                                         weeks)
+        forward.update({p: t for p, t in qt_totals.items()
+                        if t is not None})
+        bye_weeks_map: dict = {}
+        for p in active:
+            _bw = (rows_by_id.get(p) or {}).get("bye_week")
+            if _bw in (None, ""):
+                _bw = _meta(p).get("bye_week") or _meta(p).get("byeWeek")
+            try:
+                bye_weeks_map[p] = int(_bw) if _bw else None
+            except (TypeError, ValueError):
+                bye_weeks_map[p] = None
+
         wk_span = (f"Weeks {weeks[0]}-{weeks[-1]}" if len(weeks) > 1
                    else f"Week {weeks[0]}")
         if pair:
@@ -3278,7 +3308,10 @@ def _playoff_checklist_items(ctx: dict, roster: dict,
             injury_status={p: str((rows_by_id.get(p) or {}).get("injury")
                                    or _meta(p).get("injury_status") or "")
                            for p in active},
-            elite_te_pids=elite_te, purpose=purpose)
+            elite_te_pids=elite_te, purpose=purpose,
+            is_dynasty=(ctx_scoring_type(ctx) == "dynasty"),
+            bye_weeks=bye_weeks_map, coverage_weeks=coverage_weeks,
+            weekly_pts=weekly_qb_te_pts)
 
         def _pts_txt(v):
             return f"{v:.1f}" if v is not None else "no"
