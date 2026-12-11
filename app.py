@@ -2273,13 +2273,6 @@ def _landing_demo_json() -> str:
         return '{"value_pairs": [], "start_sit_pairs": [], "week_label": "This week"}'
 
 
-_LANDING_BG_SVG = """<svg class="ld-bg" viewBox="0 0 1000 1000" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs><linearGradient id="ldAfill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3b82f6" stop-opacity=".07"/><stop offset="1" stop-color="#3b82f6" stop-opacity="0"/></linearGradient></defs><path d="M0,535 L62,551 L124,547 L186,563 L248,556 L310,544 L372,514 L434,473 L496,480 L558,485 L620,438 L682,386 L744,342 L806,303 L868,325 L930,287 L992,316 L1000,1000 L0,1000 Z" fill="url(#ldAfill)"/><rect class="ld-bar" style="animation-delay:0.90s" x="36" y="752" width="30" height="128" rx="5" fill="#122d4b" opacity=".08"/><rect class="ld-bar" style="animation-delay:0.97s" x="104" y="656" width="30" height="224" rx="5" fill="#122d4b" opacity=".08"/><rect class="ld-bar" style="animation-delay:1.04s" x="172" y="733" width="30" height="147" rx="5" fill="#122d4b" opacity=".08"/><rect class="ld-bar" style="animation-delay:1.11s" x="240" y="792" width="30" height="88" rx="5" fill="#122d4b" opacity=".08"/><rect class="ld-bar" style="animation-delay:1.18s" x="308" y="745" width="30" height="135" rx="5" fill="#122d4b" opacity=".08"/><rect class="ld-bar" style="animation-delay:1.25s" x="376" y="709" width="30" height="171" rx="5" fill="#16a34a" opacity=".20"/><rect class="ld-bar" style="animation-delay:1.32s" x="444" y="780" width="30" height="100" rx="5" fill="#122d4b" opacity=".08"/><rect class="ld-bar" style="animation-delay:1.39s" x="512" y="704" width="30" height="176" rx="5" fill="#122d4b" opacity=".08"/><rect class="ld-bar" style="animation-delay:1.46s" x="580" y="820" width="30" height="60" rx="5" fill="#122d4b" opacity=".08"/><rect class="ld-bar" style="animation-delay:1.53s" x="648" y="753" width="30" height="127" rx="5" fill="#122d4b" opacity=".08"/><rect class="ld-bar" style="animation-delay:1.60s" x="716" y="692" width="30" height="188" rx="5" fill="#0284c7" opacity=".18"/><rect class="ld-bar" style="animation-delay:1.67s" x="784" y="775" width="30" height="105" rx="5" fill="#122d4b" opacity=".08"/><rect class="ld-bar" style="animation-delay:1.74s" x="852" y="691" width="30" height="189" rx="5" fill="#122d4b" opacity=".08"/><rect class="ld-bar" style="animation-delay:1.81s" x="920" y="793" width="30" height="87" rx="5" fill="#122d4b" opacity=".08"/><path class="ld-line2" d="M0,706 L62,734 L124,694 L186,695 L248,695 L310,723 L372,734 L434,753 L496,737 L558,759 L620,712 L682,751 L744,795 L806,761 L868,800 L930,820 L992,868" pathLength="100" fill="none" stroke="#14b8a6" stroke-width="1.8" opacity=".13"/><circle cx="992" cy="868" r="3.5" fill="#64748b" opacity=".6"/><path class="ld-line1" d="M0,535 L62,551 L124,547 L186,563 L248,556 L310,544 L372,514 L434,473 L496,480 L558,485 L620,438 L682,386 L744,342 L806,303 L868,325 L930,287 L992,316" pathLength="100" fill="none" stroke="#3b82f6" stroke-width="2.2" opacity=".18"/><circle cx="662" cy="124" r="2" fill="#8b5cf6" opacity="0.04"/><circle cx="236" cy="152" r="3" fill="#3b82f6" opacity="0.07"/><circle cx="766" cy="923" r="3" fill="#3b82f6" opacity="0.07"/><circle cx="440" cy="42" r="2" fill="#3b82f6" opacity="0.04"/><circle cx="246" cy="527" r="3" fill="#38bdf8" opacity="0.07"/><circle cx="211" cy="743" r="3" fill="#c92c68" opacity="0.05"/><circle cx="233" cy="469" r="3" fill="#8b5cf6" opacity="0.04"/><circle cx="785" cy="835" r="2" fill="#ef4444" opacity="0.05"/><circle cx="292" cy="169" r="2" fill="#4f46e5" opacity="0.04"/><circle cx="102" cy="399" r="2" fill="#4f46e5" opacity="0.05"/><circle cx="626" cy="280" r="2" fill="#14b8a6" opacity="0.07"/><circle cx="135" cy="954" r="2" fill="#3b82f6" opacity="0.07"/><circle cx="308" cy="859" r="3" fill="#4f46e5" opacity="0.07"/><circle cx="204" cy="731" r="2" fill="#38bdf8" opacity="0.07"/><circle cx="241" cy="801" r="2" fill="#3b82f6" opacity="0.04"/><circle cx="895" cy="113" r="2" fill="#8b5cf6" opacity="0.05"/><circle cx="658" cy="864" r="2" fill="#22c55e" opacity="0.05"/><circle cx="371" cy="224" r="3" fill="#8b5cf6" opacity="0.07"/><circle cx="967" cy="709" r="3" fill="#3b82f6" opacity="0.07"/><circle cx="658" cy="185" r="3" fill="#f59e0b" opacity="0.04"/><circle cx="481" cy="398" r="2" fill="#c92c68" opacity="0.04"/><circle cx="709" cy="342" r="2" fill="#f59e0b" opacity="0.04"/><circle cx="832" cy="333" r="2" fill="#8b5cf6" opacity="0.04"/><circle cx="224" cy="945" r="3" fill="#4f46e5" opacity="0.04"/><circle cx="679" cy="521" r="2" fill="#14b8a6" opacity="0.04"/><circle cx="279" cy="152" r="2" fill="#c92c68" opacity="0.07"/><circle cx="930" cy="287" r="4.5" fill="#16a34a" opacity=".85"/><circle class="ld-pulse" r="4.5" fill="#0284c7" opacity=".6"><animateMotion begin="1s" dur="11s" repeatCount="indefinite" path="M0,535 L62,551 L124,547 L186,563 L248,556 L310,544 L372,514 L434,473 L496,480 L558,485 L620,438 L682,386 L744,342 L806,303 L868,325 L930,287 L992,316"/></circle></svg>"""
-
-
-def _landing_bg_svg() -> str:
-    return _LANDING_BG_SVG
-
-
 def _hero_trade_count_label():
     """Rounded trade total for the guest hero proof line.
 
@@ -2304,16 +2297,8 @@ def _hero_trade_count_label():
     return f"{floored:,}+"
 
 
-HOME_TICKER_HTML = """
-<div class="home-ticker-band" id="homeTicker" aria-hidden="true">
-  <span class="home-ticker-tag"><span class="home-ticker-dot"></span>LIVE VALUES</span>
-  <div class="home-ticker-wrap"><div class="home-ticker-track" id="homeTickerTrack"></div></div>
-</div>
-"""
-
 FORM_BODY = """
 <div class="home-page">
-{{ landing_bg_svg | safe }}
   <section class="home-hero ld-hero">
     <div class="ld-hero-card">
       <p class="ld-eyebrow">BR FANTASY</p>
@@ -2557,7 +2542,7 @@ FORM_BODY = """
         <div id="connectPage1" class="connect-page connect-page1">
           <p class="smart-sub">Paste a link or type a username. We find your league for you.</p>
           <div class="smart-row">
-            <input type="text" id="smartLeagueInput" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Paste your league link, or type your Sleeper username" aria-label="League link or Sleeper username">
+            <input type="text" id="smartLeagueInput" inputmode="url" autocomplete="off" spellcheck="false" placeholder="League link or Sleeper username" aria-label="League link or Sleeper username">
             <button type="button" id="smartFindBtn">Find my league</button>
           </div>
           <p class="smart-detect" id="smartDetect" hidden><span class="smart-detect-dot" aria-hidden="true"></span><span id="smartDetectText"></span></p>
@@ -8276,12 +8261,6 @@ def render_page(
         nav_html = (build_nav(_nav_lid, active, _nav_platform, _nav_season)
                     if _league_chrome
                     else build_nav(None, active, _nav_platform, _nav_season))
-
-        # The landing-page ticker belongs to the site chrome rather than the page
-        # content so it sits flush immediately beneath the top navigation.
-        if active == "home":
-            _nav_end = nav_html.find("</nav>") + len("</nav>")
-            nav_html = nav_html[:_nav_end] + HOME_TICKER_HTML + nav_html[_nav_end:]
 
         # Inject the "Link a league" modal once per page (hidden until opened).
         # Available to logged-out visitors too, so they can select a league and then
@@ -28238,8 +28217,7 @@ def index():
                 yahoo_enabled=_yahoo_ui_enabled(),
                 espn_otp_enabled=_espn_otp_ui_enabled(),
                 landing_demo_json=_landing_demo_json(),
-                landing_bg_svg=_landing_bg_svg(),
-                hero_trade_count=_hero_trade_count_label(),
+                                hero_trade_count=_hero_trade_count_label(),
             )
             return render_page("BR Fantasy Dashboard", None, "home", body_html, lite_js=True)
 
@@ -28269,8 +28247,7 @@ def index():
                         yahoo_enabled=_yahoo_ui_enabled(),
                         espn_otp_enabled=_espn_otp_ui_enabled(),
                         landing_demo_json=_landing_demo_json(),
-                        landing_bg_svg=_landing_bg_svg(),
-                        hero_trade_count=_hero_trade_count_label(),
+                                                hero_trade_count=_hero_trade_count_label(),
                     )
                     return render_page("BR Fantasy Dashboard", None, "home", body_html, lite_js=True)
 
@@ -28421,8 +28398,7 @@ def index():
         yahoo_enabled=_yahoo_ui_enabled(),
         espn_otp_enabled=_espn_otp_ui_enabled(),
         landing_demo_json=_landing_demo_json(),
-        landing_bg_svg=_landing_bg_svg(),
-        hero_trade_count=_hero_trade_count_label(),
+                hero_trade_count=_hero_trade_count_label(),
     )
     return render_page(
         "BR Fantasy - Free Fantasy Football Trade Calculator & Dynasty Tools",

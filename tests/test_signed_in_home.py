@@ -74,7 +74,7 @@ def test_home_copy_touched_by_state_machine_has_no_em_dash():
 def test_lite_css_swap_uses_landing_lite_for_guest_home():
     """Guest home uses landing_lite.css; seo_lite stays free of home-* rules.
 
-    Homepage layout (hero, onboarding card, feature grid, ticker) is not in
+    Homepage layout (hero, onboarding card, feature grid) is not in
     seo_lite.css — guests get landing_lite.css instead. Signed-in home keeps
     full dashboard.css via the non-lite branch.
     """
@@ -88,7 +88,7 @@ def test_lite_css_swap_uses_landing_lite_for_guest_home():
     landing = (ROOT / "static" / "landing_lite.css").read_text(encoding="utf-8")
     assert ".home-hero" in landing
     assert ".home-card" in landing
-    assert ".home-ticker-band" in landing
+    assert ".home-ticker-band" not in landing
     assert ".home-pro" in landing
     home_rules = len([ln for ln in landing.splitlines() if ln.startswith(".home-")])
     assert home_rules >= 100

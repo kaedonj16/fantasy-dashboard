@@ -494,11 +494,13 @@ def test_signed_out_public_settings_offer_sign_in_without_changing_signed_in_men
     assert "<span class='settings-menu-label'>Sign In</span>" not in signed_in
 
 
-def test_home_ticker_immediately_follows_top_nav(offline_client):
+def test_home_has_no_ticker_band(offline_client):
+    """The LIVE VALUES ticker band was removed from the guest home in
+    the professionalism pass (2026-12-11): nothing sits between the
+    top nav and the hero."""
     html = _html(offline_client, "/")
-    nav_end = html.index("</nav>") + len("</nav>")
-    ticker_start = html.index('<div class="home-ticker-band"', nav_end)
-    assert html[nav_end:ticker_start].strip() == ""
+    assert "home-ticker-band" not in html
+    assert "homeTicker" not in html
 
 
 def test_account_overlays_dismiss_more_sheet_before_opening():

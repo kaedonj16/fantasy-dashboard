@@ -10,6 +10,12 @@ leave it out.
 CHANGELOG = [
     {
         "date": "2026-12-11",
+        "tag": "update",
+        "text": "The guest homepage got a calmer, cleaner look: the animated background and live-values ticker are gone, the colors and spacing are unified, and the connect card's buttons finally fit on one line.",
+        "link": "/"
+    },
+    {
+        "date": "2026-12-11",
         "tag": "feature",
         "text": "My Season Wrapped is coming: one story deck for your whole season across every connected league, with your combined record, title odds ladder, biggest steal and bust, and the players you roster everywhere. It opens on My Leagues once Week 17 ends.",
         "link": "/portfolio"

@@ -282,7 +282,12 @@ def test_proof_strip_css_in_both_sheets_without_pill_radius():
         assert ".ld-proof-label {" in css
     proof_css = DASH_CSS[DASH_CSS.index(".ld-proof-strip {"):DASH_CSS.index(".ld-proof-label {")]
     assert "border-radius: 999px" not in proof_css
-    assert "margin-top: 22px" in proof_css
+    # Professionalism pass (2026-12-11): the proof is a quiet hairline
+    # row under the hero, not a second card.
+    assert "margin-top: 18px" in proof_css
+    assert "background: transparent" in proof_css
+    assert "border-top: 1px solid var(--border)" in proof_css
+    assert "box-shadow: none" in proof_css
 
 
 def _render_form_body(hero_trade_count, signed_in=False):

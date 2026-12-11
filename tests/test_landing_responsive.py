@@ -104,17 +104,16 @@ def test_home_card_state_regions_hide_when_hidden(sheet):
 
 
 # The hero board stretches to the text card's height on desktop; centered
-# in that height it was mostly dead space. Pin the top-aligned fill, the
-# header strip, and the shifted row-animation delays (the strip is the
-# board's new first child, so the first row is now :nth-child(4)).
+# in that height it was mostly dead space. Pin the top-aligned fill and
+# the header strip. The staggered row fade-in delays are gone since the
+# professionalism pass (2026-12-11): rows are simply visible.
 BOARD_DESKTOP_RULES = [
     ".hp-mb-strip { display: none; }",
     ".ld-board-wrap .hp-mb { justify-content: flex-start; }",
     ".hp-mb-strip { display: flex; align-items: center; justify-content: space-between; padding: 14px 14px 0; }",
     ".hp-mb .mb-row { flex: 1 1 0; }",
     ".hp-mb-score { font-size: 36px; }",
-    ".ld-board-wrap .mb-row:nth-child(4) { animation-delay: .5s; }",
-    ".ld-board-wrap .mb-row:nth-child(8) { animation-delay: .98s; }",
+    ".ld-board-wrap .mb-row { opacity: 1; }",
 ]
 
 
