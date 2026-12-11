@@ -15428,6 +15428,45 @@ def _next_steps_playoff_checklist_actions(ctx, viewer_roster_id,
         k_totals = summed_window_points(weekly_k_pts, k_pids, weeks)
         forward = {p: t for p, t in k_totals.items() if t is not None}
 
+        # Coverage for the decoration cuts: every week still to be
+        # played, from the current week through the last playoff week.
+        # The playoff weeks alone miss a run-up bye (Week 14 in a
+        # standard league), where the "backup" QB/TE is that week's
+        # starter. Bye weeks come from the schedule-derived team bye
+        # map (player metadata first when it carries one), and the
+        # per-week QB/TE projections give the feed's bye signature.
+        coverage_weeks = (list(range(current_week, weeks[-1] + 1))
+                          if current_week and current_week < weeks[-1]
+                          else list(weeks))
+        qb_te_pids = [p for p in active
+                      if positions.get(p) in ("QB", "TE")]
+        weekly_qb_te_pts: dict = {}
+        for w in coverage_weeks:
+            wm = load_week_projection(season, w) or {}
+            weekly_qb_te_pts[w] = {
+                p: weekly_projection_points(wm, p, raw_scoring,
+                                            positions[p])
+                for p in qb_te_pids}
+        qt_totals = summed_window_points(weekly_qb_te_pts, qb_te_pids,
+                                         weeks)
+        forward.update({p: t for p, t in qt_totals.items()
+                        if t is not None})
+        try:
+            _team_byes = _team_bye_map(season)
+        except Exception:
+            _team_byes = {}
+        bye_weeks_map: dict = {}
+        for p in active:
+            _m = _meta(p)
+            _bw = _m.get("bye_week") or _m.get("byeWeek")
+            if _bw in (None, "") and _team_byes:
+                _tm = str(_m.get("team") or "").upper().strip()
+                _bw = _team_byes.get(_norm_sched_team(_tm)) if _tm else None
+            try:
+                bye_weeks_map[p] = int(_bw) if _bw else None
+            except (TypeError, ValueError):
+                bye_weeks_map[p] = None
+
         wk_span = (f"Weeks {weeks[0]}-{weeks[-1]}" if len(weeks) > 1
                    else f"Week {weeks[0]}")
         if pair:
@@ -15442,7 +15481,10 @@ def _next_steps_playoff_checklist_actions(ctx, viewer_roster_id,
             values=values, forward_pts=forward,
             injury_status={p: str((_meta(p).get("injury_status") or ""))
                            for p in active},
-            elite_te_pids=elite_te, purpose=purpose)
+            elite_te_pids=elite_te, purpose=purpose,
+            is_dynasty=not _league_is_redraft(ctx),
+            bye_weeks=bye_weeks_map, coverage_weeks=coverage_weeks,
+            weekly_pts=weekly_qb_te_pts)
 
         platform = ctx.get("platform", "sleeper")
         league_id = ctx.get("league_id", "")

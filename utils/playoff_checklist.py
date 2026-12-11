@@ -246,7 +246,9 @@ def summed_window_points(weekly_pts: Dict[int, Dict[str, Optional[float]]],
     return out
 
 
-_SERIOUS_QB_STATUSES = {"IR", "O", "OUT", "D", "DOUBTFUL", "SUS", "PUP"}
+_SERIOUS_STATUSES = {"IR", "O", "OUT", "D", "DOUBTFUL", "SUS", "PUP"}
+# Back-compat alias (the set gates every keeper, not just QBs).
+_SERIOUS_QB_STATUSES = _SERIOUS_STATUSES
 
 
 def decoration_cuts(*, roster_pids: Iterable[str],
@@ -256,7 +258,11 @@ def decoration_cuts(*, roster_pids: Iterable[str],
                     forward_pts: Optional[Dict[str, float]] = None,
                     injury_status: Optional[Dict[str, str]] = None,
                     elite_te_pids: Optional[Iterable[str]] = None,
-                    purpose: str = "") -> List[dict]:
+                    purpose: str = "",
+                    is_dynasty: bool = False,
+                    bye_weeks: Optional[Dict[str, Optional[int]]] = None,
+                    coverage_weeks: Optional[Iterable[int]] = None,
+                    weekly_pts: Optional[Dict[int, Dict[str, Optional[float]]]] = None) -> List[dict]:
     """Playoff-window decoration on a roster, weakest body first per kind.
 
     Flags (each finding names the drop and carries ``purpose`` — the
@@ -272,14 +278,60 @@ def decoration_cuts(*, roster_pids: Iterable[str],
       * ``cut_second_te``: a second TE behind an elite TE, where
         ``elite_te_pids`` is derived by the caller from the site's own
         model values (top of the TE value table), never a name list.
+
+    Dynasty guard (Kaedon, 2026-12-11): in a dynasty league the QB and
+    TE cuts never fire. A QB3 or a second TE there is a multi-year
+    asset, not a redraft streamer body, and trading one for a one-week
+    D/ST pair or handcuff stash is bad advice. The kicker cut still
+    fires — kickers carry no dynasty value.
+
+    Coverage guard (Kaedon, 2026-12-11): a QB/TE cut never fires when
+    the keeper cannot cover a week the team still has to field a
+    lineup for. ``coverage_weeks`` is every remaining week from the
+    current week through the last playoff week (callers pass it; the
+    playoff weeks alone are NOT enough — the checklist is already
+    active in the run-up, when a Week 14 bye can leave the "backup"
+    as that week's starter). A keeper is unavailable in a week when
+    his bye falls there (``bye_weeks``), or when ``weekly_pts`` gives
+    him no projection in a week a same-position peer does have one
+    (the feed's bye signature), or when every keeper at the position
+    carries a serious injury status.
     """
     if not purpose:
         return []
     values = values or {}
     forward_pts = forward_pts or {}
     injury_status = injury_status or {}
+    bye_weeks = bye_weeks or {}
+    weekly_pts = weekly_pts or {}
+    coverage = [int(w) for w in (coverage_weeks or [])]
     elite = {str(p) for p in (elite_te_pids or [])}
     roster = [str(p) for p in (roster_pids or [])]
+
+    def _unavailable(pid, week, peers):
+        try:
+            bw = bye_weeks.get(pid)
+            if bw is not None and int(bw) == int(week):
+                return True
+        except (TypeError, ValueError):
+            pass
+        pts_map = weekly_pts.get(week) or {}
+        if pid in pts_map and pts_map.get(pid) is None:
+            # No projection in a week a same-position peer has one is
+            # the feed's bye/out signature; both missing is no data.
+            return any(pts_map.get(p) is not None for p in peers)
+        return False
+
+    def _coverage_needed(keepers, peers):
+        """True when the backup is real coverage in a remaining week."""
+        if not keepers:
+            return False
+        if all(str(injury_status.get(k) or "").strip().upper()
+               in _SERIOUS_STATUSES for k in keepers):
+            return True
+        return any(
+            all(_unavailable(k, w, peers) for k in keepers)
+            for w in coverage)
 
     def pos(pid):
         return str((positions or {}).get(pid) or "").upper()
@@ -310,13 +362,14 @@ def decoration_cuts(*, roster_pids: Iterable[str],
     except Exception:
         qb_slots, is_sf = 1, False
     qbs = [p for p in roster if pos(p) == "QB"]
-    if len(qbs) >= 2 and not is_sf and qb_slots <= 1:
+    if (len(qbs) >= 2 and not is_sf and qb_slots <= 1
+            and not is_dynasty):
         starter = max(qbs, key=lambda p: (
             forward_pts.get(p) if forward_pts.get(p) is not None else -1e18,
             values.get(p) if values.get(p) is not None else -1e18))
-        status = str(injury_status.get(starter) or "").strip().upper()
-        if status not in _SERIOUS_QB_STATUSES:
-            drop = min((p for p in qbs if p != starter), key=rank_key)
+        peers = [p for p in qbs if p != starter]
+        if not _coverage_needed([starter], peers):
+            drop = min(peers, key=rank_key)
             findings.append({
                 "kind": "cut_backup_qb", "drop_pid": drop,
                 "keep_pids": [starter], "purpose": purpose,
@@ -324,10 +377,11 @@ def decoration_cuts(*, roster_pids: Iterable[str],
 
     tes = [p for p in roster if pos(p) == "TE"]
     elite_rostered = [p for p in tes if p in elite]
-    if elite_rostered and len(tes) >= 2:
+    if elite_rostered and len(tes) >= 2 and not is_dynasty:
         drop = min((p for p in tes if p not in elite), key=rank_key,
                    default=None)
-        if drop is not None:
+        if drop is not None and not _coverage_needed(
+                elite_rostered, [drop]):
             findings.append({
                 "kind": "cut_second_te", "drop_pid": drop,
                 "keep_pids": list(elite_rostered), "purpose": purpose,
