@@ -547,22 +547,18 @@
       : [];
     var conf = (d && d.archetype_confidence) || r.archetype_confidence || '';
     var lit = conf === 'High' ? 3 : conf === 'Medium' ? 2 : conf === 'Low' ? 1 : 0;
-    var fits = (d && d.archetype_fits) || [];
     var html = '<div class="rc-arch-main">' +
+      '<div class="rc-arch-head">' +
       '<div class="rc-arch-label">Projected Role</div>' +
       '<div class="rc-arch-row"><h3 class="rc-arch-title' + (chip ? '' : ' rc-arch-title-solo') + '">' + rkEsc(title) + '</h3>' +
       (chip ? '<span class="rc-arch-tag">' + rkEsc(chip) + '</span>' : '') + '</div>' +
       '</div>' +
       (chips.length
-        ? '<p class="rc-arch-ev" aria-label="Archetype evidence">' + chips.map(function(c) {
+        ? '<p class="rc-arch-ev rc-arch-stats" aria-label="Archetype evidence">' + chips.map(function(c) {
             return rkEsc(c).replace(/(\d[\d.,]*%?)/, '<b>$1</b>');
           }).join('<span class="rc-ev-sep" aria-hidden="true">·</span>') + '</p>'
         : '') +
-      (fits.length
-        ? '<p class="rc-arch-ev rc-arch-fits" aria-label="Archetype fits">' + fits.map(function(f) {
-            return rkEsc(f.label) + ' <b>' + (+f.fit).toFixed(1) + '</b>' + (f.capped ? ' (capped)' : '');
-          }).join('<span class="rc-ev-sep" aria-hidden="true">·</span>') + '</p>'
-        : '');
+      '</div>';
     host.innerHTML = html;
     host.style.display = '';
     // Data completeness lives in the Grade Breakdown section: a
@@ -2008,6 +2004,7 @@
             (vitals.length
               ? '<div class="rc-vitals">' + vitals.join(' &nbsp;|&nbsp; ') + '</div>'
               : '') +
+            '<div class="rc-hero-note" id="rkRcHeroNote" style="display:none"></div>' +
           '</div>' +
         '</div>' +
       '</div>' +
