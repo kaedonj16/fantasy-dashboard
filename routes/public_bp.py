@@ -6,8 +6,10 @@ Also handles the league-context variants: /<platform>/<season>/<league_id>/...
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
+import re
 from pathlib import Path
 from typing import Optional
 
@@ -1452,6 +1454,89 @@ html:has(.guide-article-page){scroll-behavior:smooth;}
 """
 
 
+# ── Guide page caching + photo attributes ────────────────────────────────────
+# Guide HTML is static between deploys, but it used to ride the generic
+# guest-page cache policy (120s, no ETag): every repeat visit re-downloaded
+# the full ~140 KB document and re-parsed it, and the service worker's
+# navigation race could then paint a cached shell and reload the page under
+# the reader. The anonymous guide responses get a content-hash ETag with
+# conditional-request support and deploy-scale lifetimes instead. The gate
+# is the header render_page already set: only a response it deemed publicly
+# cacheable (fully anonymous, no league chrome, no soft-nav payload) is
+# upgraded, so signed-in and league-scoped variants keep their no-store.
+
+def _cacheable_guide_response(resp):
+    try:
+        cc = resp.headers.get("Cache-Control", "")
+    except AttributeError:
+        return resp
+    if not cc.startswith("public"):
+        return resp
+    resp.set_etag(hashlib.sha256(resp.get_data()).hexdigest())
+    resp.headers["Cache-Control"] = (
+        "public, max-age=3600, stale-while-revalidate=86400"
+    )
+    resp.headers["CDN-Cache-Control"] = (
+        "public, max-age=86400, stale-while-revalidate=604800"
+    )
+    return resp.make_conditional(request)
+
+
+_GUIDE_PHOTO_RE = re.compile(
+    r'<img class="guide-photo" src="(/static/images/guides/[^"]+)"'
+)
+_GUIDE_PHOTO_DIMS: dict = {}
+
+
+def _guide_photo_dims(src: str):
+    """(width, height) of a guide photo on disk, read once and cached.
+
+    Returns None when the file is missing/unreadable so the caller just
+    skips the dimension attributes instead of failing the page.
+    """
+    if src in _GUIDE_PHOTO_DIMS:
+        return _GUIDE_PHOTO_DIMS[src]
+    dims = None
+    try:
+        from PIL import Image
+
+        path = Path(__file__).resolve().parents[1] / src.lstrip("/")
+        with Image.open(path) as im:
+            dims = im.size
+    except Exception:
+        dims = None
+    _GUIDE_PHOTO_DIMS[src] = dims
+    return dims
+
+
+def _guide_photo_attrs(body_html: str) -> str:
+    """Give article photos their loading behaviour at render time.
+
+    The featured (first) photo is the LCP candidate: eager + high fetch
+    priority. Every later photo is below the fold: lazy + async decode so
+    it stops competing with the article text on load. All of them carry
+    their real width/height so the browser reserves the box and the page
+    does not shift as each photo lands.
+    """
+    seen = 0
+
+    def _sub(m: "re.Match") -> str:
+        nonlocal seen
+        seen += 1
+        src = m.group(1)
+        attrs = ""
+        dims = _guide_photo_dims(src)
+        if dims:
+            attrs += f' width="{dims[0]}" height="{dims[1]}"'
+        if seen == 1:
+            attrs += ' fetchpriority="high"'
+        else:
+            attrs += ' loading="lazy" decoding="async"'
+        return f'<img class="guide-photo" src="{src}"{attrs}'
+
+    return _GUIDE_PHOTO_RE.sub(_sub, body_html)
+
+
 @public_bp.route("/guides")
 @public_bp.route("/<platform>/<int:season>/<league_id>/guides")
 def guides_index(platform: Optional[str] = None, season: Optional[int] = None,
@@ -1558,11 +1643,11 @@ def guides_index(platform: Optional[str] = None, season: Optional[int] = None,
           </div>
         </div>
     """
-    return _render(
+    return _cacheable_guide_response(_render(
         "Dynasty Fantasy Football Guides", league_id or None, "guides", body, platform, season,
         description="Free original dynasty fantasy football guides covering trade value, "
                     "Superflex, advanced metrics, rebuilds, startups, and the waiver wire.",
-    )
+    ))
 
 
 # ── Guide poll voting ────────────────────────────────────────────────────────
@@ -1763,6 +1848,7 @@ def guide_page(slug: str, platform: Optional[str] = None, season: Optional[int] 
     # without polls render exactly as before, script included.
     from routes.guide_polls import GUIDE_POLLS, inject_poll_ui
     body_html = inject_poll_ui(slug, body_html)
+    body_html = _guide_photo_attrs(body_html)
     poll_script = _GUIDE_POLL_SCRIPT if slug in GUIDE_POLLS else ""
 
     from html import escape as _escape
@@ -1856,10 +1942,10 @@ def guide_page(slug: str, platform: Optional[str] = None, season: Optional[int] 
           </div>
         </div>
     """
-    return _render(
+    return _cacheable_guide_response(_render(
         f"{g['title']} | BR Fantasy", league_id or None, "guides", body,
         platform, season, description=g.get("summary") or "",
-    )
+    ))
 
 
 # ── Glossary ─────────────────────────────────────────────────────────────────
