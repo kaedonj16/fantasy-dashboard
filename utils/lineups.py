@@ -708,6 +708,46 @@ def pair_start_sit_swaps(
     return swaps
 
 
+def filter_swaps_by_lab_projections(swaps, lab_proj):
+    """Drop Advise swaps the Lineup Lab's projection comparison rates
+    as a downgrade (iteration 5).
+
+    Advise seats and badges on the unified start score while the Lab
+    optimizes on raw projections, so the two modes on the same page
+    could disagree: Advise swapped in Seattle and Flowers while the
+    Lab started Washington and Higgins. A swap survives only when
+    the Lab map does not rate it negative: proj(in) >= proj(out),
+    with the swap row's own score as the fallback for a player the
+    map does not carry. A swap that cannot be compared on the map is
+    kept (the filter removes proven contradictions only), and an
+    empty map leaves the list untouched.
+    """
+    if not swaps or not lab_proj:
+        return list(swaps or [])
+
+    def _pts(entry):
+        pid = str((entry or {}).get("player_id") or "")
+        value = lab_proj.get(pid)
+        if value is None:
+            value = (entry or {}).get("proj")
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
+
+    kept = []
+    for swap in swaps:
+        out = swap.get("sit") or {}
+        if not out:
+            kept.append(swap)
+            continue
+        p_in = _pts(swap.get("start") or {})
+        p_out = _pts(out)
+        if p_in is None or p_out is None or p_in >= p_out:
+            kept.append(swap)
+    return kept
+
+
 def summarize_issues(issues: List[dict], max_names: int = 3) -> str:
     """One-sentence summary for pushes and compact UI.
 

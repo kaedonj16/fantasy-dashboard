@@ -144,7 +144,11 @@ def test_yahoo_opponent_resolves_through_provider_stack(yahoo_mocks):
     opp = data["opponent"]
     assert opp["missing"] is False
     assert opp["roster_id"] == 4
-    assert opp["name"] == "Rival Manager"
+    # The roster's team name wins over the owner's display name
+    # (iteration 5): the Lab header names the team, and on
+    # Fleaflicker the owner record is an account handle that read
+    # as a phantom opponent. Display name is the fallback only.
+    assert opp["name"] == "Yahoo Rivals"
     from data_building.injury_rates import expected_injury_loss_per_week
     adj = (expected_injury_loss_per_week(20.0, "QB")
            + expected_injury_loss_per_week(15.0, "RB"))

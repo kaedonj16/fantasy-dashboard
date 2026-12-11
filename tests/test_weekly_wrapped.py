@@ -401,21 +401,28 @@ def test_weekly_gotw_preview_markup():
 def test_weekly_playoff_watch_pool_from_scenario_levers():
     """The GOTW third-card pool rides the Playoff Picture slide's own
     scenario run: with two weeks left the enumerator is exact, so
-    Delta (6-5) clinches with a Week 12 win and Epsilon (5-6) is out
-    with a Week 12 loss -- both against each other."""
+    Gamma (7-4) and Delta (6-5) each clinch with a Week 12 win and
+    Epsilon (5-6) is out with a Week 12 loss. Gamma leads the pool:
+    under the strict clinch rule (iteration 5) Gamma is alive with a
+    win-and-in lever, not already clinched on its PF cushion."""
     from dashboard_services.pages import history_page as H
 
     slide = H._weekly_wrapped_playoff_slide(_playoff_ctx(_SETTLED), 11)
     watch = slide["watch"]
     assert [(w["lead"], w["subject"]) for w in watch] == [
-        ("Clinch watch", "Delta"), ("Elimination watch", "Epsilon")]
+        ("Clinch watch", "Gamma"), ("Clinch watch", "Delta"),
+        ("Elimination watch", "Epsilon"), ("Spoiler alert", "Zeta")]
     assert watch[0]["text"] == (
-        "Delta locks up a playoff spot with a win in Week 12 "
-        "over Epsilon.")
+        "Gamma locks up a playoff spot with a win in Week 12 "
+        "over Zeta.")
     assert watch[0]["tone"] == "green"
     assert watch[1]["text"] == (
+        "Delta locks up a playoff spot with a win in Week 12 "
+        "over Epsilon.")
+    assert watch[1]["tone"] == "green"
+    assert watch[2]["text"] == (
         "Epsilon is eliminated with a loss in Week 12 to Delta.")
-    assert watch[1]["tone"] == "red"
+    assert watch[2]["tone"] == "red"
 
 
 def test_weekly_gotw_form_and_third_stakes_card():
@@ -449,13 +456,20 @@ def test_weekly_gotw_form_and_third_stakes_card():
         {"team": "Alpha", "avg": 130.0, "n": 3, "streak": "L1"},
         {"team": "Beta", "avg": 120.0, "n": 3, "streak": "L3"}]
     assert gotw["watch"]["lead"] == "Clinch watch"
-    assert gotw["watch"]["subject"] == "Delta"
+    # Gamma heads the watch pool under the strict clinch rule
+    # (iteration 5): alive with a win-and-in lever, not clinched.
+    assert gotw["watch"]["subject"] == "Gamma"
     assert "series" not in gotw
 
 
 def test_weekly_gotw_watch_skips_gotw_subjects():
-    """When every watch candidate is about one of the two GOTW teams,
-    no third card is added."""
+    """Watch candidates about one of the two GOTW teams are skipped:
+    with Delta vs Epsilon as the GOTW, their clinch/elimination
+    candidates are passed over and the third card lands on the next
+    candidate (Gamma's clinch watch). Under the strict clinch rule
+    (iteration 5) the pool also carries Gamma and Zeta, so a card
+    survives here; the old fixture had Gamma already clinched on a
+    PF cushion and the pool held only the two GOTW subjects."""
     from unittest import mock
     from dashboard_services.pages import history_page as H
 
@@ -475,7 +489,8 @@ def test_weekly_gotw_watch_skips_gotw_subjects():
         slides = H._build_weekly_wrapped_slides(ctx, "Test League", 2026, 11)
 
     gotw = {s["kind"]: s for s in slides}["gotw"]
-    assert "watch" not in gotw
+    assert gotw["watch"]["lead"] == "Clinch watch"
+    assert gotw["watch"]["subject"] == "Gamma"
 
 
 def _series_ctx():
@@ -929,9 +944,13 @@ def _playoff_ctx(records):
     }
 
 
-# Alpha 10-1 / Beta 8-3 / Gamma 7-4 are mathematically in with two weeks
-# left; Zeta 4-7 / Eta 3-8 / Theta 1-10 cannot catch the 6-5 floor of the
-# last team they would need to pass, so they are out. Delta/Epsilon alive.
+# Alpha 10-1 / Beta 8-3 are mathematically in with two weeks left.
+# Gamma 7-4 is NOT: Epsilon (5-6) can tie Gamma on wins over the last
+# two weeks and pass on points for, and a PF cushion held constant is
+# not a clinch (iteration 5 strict rule), so Gamma is alive with a
+# win-and-in lever. Zeta 4-7 / Eta 3-8 / Theta 1-10 cannot catch the
+# 6-5 floor of the last team they would need to pass, so they are
+# out. Delta/Epsilon alive.
 _SETTLED = {"Alpha": (10, 1430.0), "Beta": (8, 1320.0), "Gamma": (7, 1265.0),
             "Delta": (6, 1210.0), "Epsilon": (5, 1155.0), "Zeta": (4, 1100.0),
             "Eta": (3, 1045.0), "Theta": (1, 935.0)}
@@ -945,22 +964,25 @@ def test_weekly_playoff_slide_lists_clinched_and_eliminated():
     assert slide["kind"] == "playoffs"
     assert slide["eyebrow"] == "PLAYOFF PICTURE"
     secs = {s["title"]: s["rows"] for s in slide["sections"]}
-    assert [r["n"] for r in secs["CLINCHED"]] == ["Alpha", "Beta", "Gamma"]
+    # Gamma is alive, not clinched (iteration 5 strict rule: Epsilon
+    # can tie on wins and pass on PF, so the cushion alone never
+    # clinches). Only Alpha and Beta are mathematically in.
+    assert [r["n"] for r in secs["CLINCHED"]] == ["Alpha", "Beta"]
     # Rows carry the record plus the mock's points-for note.
     assert secs["CLINCHED"][0] == {"k": "#1", "n": "Alpha", "v": "10-1",
                                    "mgr": "", "vnote": "1,430.0 PF",
                                    "seed": 1, "pf": "1,430.0"}
     assert [r["n"] for r in secs["ELIMINATED"]] == ["Zeta", "Eta", "Theta"]
-    assert slide["clinched"] == ["Alpha", "Beta", "Gamma"]
+    assert slide["clinched"] == ["Alpha", "Beta"]
     assert slide["eliminated"] == ["Zeta", "Eta", "Theta"]
-    assert slide["sub"] == "3 clinched · 3 eliminated through Week 11"
+    assert slide["sub"] == "2 clinched · 3 eliminated through Week 11"
     # Section heads carry their team counts; the counts strip and the
     # lede ride along for the renderer (the mock's picture furniture).
     assert {s["title"]: s["note"] for s in slide["sections"]} == {
-        "CLINCHED": "3 teams", "ELIMINATED": "3 teams"}
+        "CLINCHED": "2 teams", "ELIMINATED": "3 teams"}
     assert slide["counts"] == [
         {"num": 0, "label": "BYE LOCKED", "tone": "gold"},
-        {"num": 3, "label": "CLINCHED", "tone": "green"},
+        {"num": 2, "label": "CLINCHED", "tone": "green"},
         {"num": 3, "label": "ELIMINATED", "tone": "red"}]
     assert slide["lede"] == "Test League · 4 make it"
 
@@ -1137,11 +1159,11 @@ def test_weekly_playoff_slide_manager_names_and_alive():
                                    "mgr": "Manager Beta",
                                    "vnote": "1,320.0 PF",
                                    "seed": 2, "pf": "1,320.0"}
-    # No user record for Gamma: the manager slot stays empty.
-    assert secs["CLINCHED"][2] == {"k": "#3", "n": "Gamma", "v": "7-4",
-                                   "mgr": "", "vnote": "1,265.0 PF",
-                                   "seed": 3, "pf": "1,265.0"}
-    assert slide["alive"] == ["Delta", "Epsilon"]
+    # Gamma is alive under the strict clinch rule (iteration 5), so
+    # the settled section holds only Alpha and Beta, and Gamma leads
+    # the alive list instead.
+    assert [r["n"] for r in secs["CLINCHED"]] == ["Alpha", "Beta"]
+    assert slide["alive"] == ["Gamma", "Delta", "Epsilon"]
     assert slide["bgword"] == "PLAYOFFS"
 
 

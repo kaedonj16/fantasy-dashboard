@@ -1337,6 +1337,7 @@ def _select_packages(
     need_positions: Optional[set] = None, stacked_positions: Optional[set] = None,
     tier_thresholds: Optional[List[float]] = None, stretch: bool = False,
     current_season: int = 0,
+    target_pos: str = "",
 ) -> List[List[Dict]]:
     """Return up to max_pkgs distinct send packages whose *depth-adjusted* value
     lands in the acquire band for this target (see _acquire_band).
@@ -1533,6 +1534,60 @@ def _select_packages(
                 out.append(p)
         return out
 
+    def _qb_back_packages(existing: List[List[Dict]]) -> List[List[Dict]]:
+        """QB-back construction (iteration 5): for a QB target, the
+        legal shape is often a QB going back (Watson + McCarthy for
+        Caleb Williams). Value-band construction never builds it: the
+        QB-back piece is a positional necessity whose price pushes the
+        package past the acquire band, and the shared gate's repair
+        can only spend a SPARE QB, which a two-QB Superflex starter
+        set does not have. So the shape is built deliberately here:
+        the viewer's QB2-or-lower paired with the best-fitting non-QB
+        piece (or the QB alone when he prices the target himself),
+        bounded by the gate's own caliber band (0.80 to 1.40 of the
+        target) instead of the acquire band, and left for the gate to
+        judge. At most one such shape per target, appended after the
+        value-band packages so it never displaces them.
+        """
+        if str(target_pos or "").upper() != "QB" or target_val <= 0:
+            return []
+        qbs = sorted(
+            (p for p in player_pool if p.get("position") == "QB"),
+            key=lambda a: -float(a.get("value") or 0),
+        )
+        if len(qbs) < 2:
+            return []
+        seen = {frozenset(a.get("player_id") or a.get("name") for a in p)
+                for p in existing}
+        for qb in qbs[1:]:  # the viewer's QB1 never goes back in this shape
+            shapes: List[List[Dict]] = []
+            raw_qb = float(qb.get("value") or 0)
+            if 0.80 * target_val <= raw_qb <= 1.40 * target_val \
+                    and _tier_ok(qb) and _pieces_respectable(qb):
+                shapes.append([qb])
+            best_pair, best_pair_d = None, float("inf")
+            for c in player_pool:
+                if c is qb or c.get("position") == "QB":
+                    continue
+                raw = raw_qb + float(c.get("value") or 0)
+                if not (0.80 * target_val <= raw <= 1.40 * target_val):
+                    continue
+                if not _tier_ok(qb, c) or not _pieces_respectable(qb, c):
+                    continue
+                if archetype == "consolidate" and not _upgrade_ok(qb, c):
+                    continue
+                d = abs(raw - target_val)
+                if d < best_pair_d:
+                    best_pair_d, best_pair = d, [qb, c]
+            if best_pair:
+                shapes.append(best_pair)
+            for shape in shapes:
+                key = frozenset(
+                    a.get("player_id") or a.get("name") for a in shape)
+                if key and key not in seen:
+                    return [shape]
+        return []
+
     _players = [s for s in sends
                 if not s.get("is_pick") and s.get("position") != "PICK"]
     # Keep the combinatorial search stocked with the best-scored fillers, but
@@ -1609,7 +1664,8 @@ def _select_packages(
             if fallback2:
                 results_c.append(fallback2)
 
-        return _dedup(_drop_underpays(results_c))[:max_pkgs]
+        _base_c = _dedup(_drop_underpays(results_c))[:max_pkgs]
+        return _base_c + _qb_back_packages(_base_c)
 
     results: List[List[Dict]] = []
 
@@ -1685,7 +1741,8 @@ def _select_packages(
         if fallback:
             results.append(fallback)
 
-    return _dedup(_drop_underpays(results))[:max_pkgs]
+    _base = _dedup(_drop_underpays(results))[:max_pkgs]
+    return _base + _qb_back_packages(_base)
 
 
 # ── Pick send candidates ──────────────────────────────────────────────────────
@@ -3084,6 +3141,23 @@ def _get_archetype_suggestions_impl(
         log.debug("[archetype] pick slot map skipped: %s", exc)
     playoff_spots = max(4, round(num_teams * 0.4))
 
+    # Format truth comes from the league itself, never only from the
+    # caller's toggle (iteration 5). The Trade Hub's league_type is a
+    # client-side switch defaulting to "1qb"; served that way for a
+    # Superflex league, every layer downstream mispriced the format:
+    # QB values deflated to 1QB, the shared gate's requirements
+    # carried a one-QB floor, and the Superflex QB2 protections never
+    # engaged, so Kyren Williams headlined five of seven suggestions
+    # and no Caleb Williams package could form. When the ctx's own
+    # roster positions say Superflex, the format IS Superflex
+    # regardless of the requested spelling.
+    try:
+        from utils.lineup_slots import is_superflex_lineup as _is_sf_lineup
+        if _is_sf_lineup(ctx.get("roster_positions") or []):
+            league_type = "sf"
+    except Exception:
+        pass
+
     # ── Build values_by_id ────────────────────────────────────────────────────
     # ``value`` is the column packages are matched on. In redraft it must be
     # current-season production, not dynasty -- otherwise a high-dynasty rookie
@@ -3998,6 +4072,7 @@ def _get_archetype_suggestions_impl(
             need_positions=_pm.get("need"), stacked_positions=_pm.get("stacked"),
             tier_thresholds=tier_thresholds, stretch=bool(t.get("is_stretch")),
             current_season=season,
+            target_pos=str(t.get("position") or ""),
         )
 
     # Partner rosters for the acceptance lineup gate (see

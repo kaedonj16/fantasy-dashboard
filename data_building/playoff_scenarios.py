@@ -19,10 +19,15 @@ results and classifies each team against the playoff cutoff:
 
 Seeding matches the simulator: order by (wins, points-for), top N make it, the
 top ``n_byes`` earn first-round byes. Points-for is the standard Sleeper
-tiebreaker; since future points aren't known we hold current points-for as the
-tiebreak order. Clinches almost always turn on the *wins* column, not that
-proxy, so a guarantee is real in practice; the one caveat is a berth decided
-purely by a points-for tie, which we treat as ordered by today's points-for.
+tiebreaker. Seed ranges still order by today's points-for, but the CLINCH
+verdict never does (iteration 5): future points-for is variable, so a rival
+who can merely TIE a team's final win total can still pass it on the
+tiebreak. A team is only "clinched" when no rival can catch it on wins in
+any remaining branch AND no rival can tie it out of the field either; a
+99.9% sim line with a live tie branch is win-and-in, not a clinch. (The
+live 92916 case: 7-6 with a week left and a ~240 PF cushion read
+"Clinched" because the enumerator held PF fixed; the cushion made the
+sim honest, not the label.)
 
 Enumeration is 2**G in the number of remaining games G, so it is only exact for
 the end-of-season window (``G <= MAX_ENUM_GAMES``). Earlier than that, callers
@@ -164,6 +169,16 @@ def compute_scenarios(
     # Single pass over the 2**g scenarios, accumulating per-team facts.
     ever_in = [False] * m
     ever_out = [False] * m
+    # Strict clinch facts (iteration 5): a rival level on final wins
+    # counts as ahead, because the points-for tiebreak is future and
+    # variable. Tracked alongside the PF-key facts; only the clinch /
+    # bye verdicts (and the win-and-in lever) read them. Division
+    # seeding keeps the PF key (winners are seeded by record within a
+    # structure the strict count cannot express flatly).
+    ever_strict_out = [False] * m
+    ever_strict_out_bye = [False] * m
+    nxt_win_strict_out = [False] * m
+    worst_strict_fail_w = [-1] * m   # max own-wins in a strictly-out scenario
     best_seed = [m + 1] * m
     worst_seed = [0] * m
     worst_fail_w = [-1] * m          # max own-wins seen in a scenario where team is OUT
@@ -184,8 +199,18 @@ def compute_scenarios(
                 added[b] += 1
         key = [base_key[i] + added[i] for i in range(m)]
         seeds, in_flags = _playoff_in_and_seed(key, divs if use_div else None, playoff_teams)
+        fwins = [base[i] + added[i] for i in range(m)]
 
         for i in range(m):
+            if not use_div:
+                strict_ahead = sum(
+                    1 for j in range(m) if j != i and fwins[j] >= fwins[i])
+                if strict_ahead >= playoff_teams:
+                    ever_strict_out[i] = True
+                    if added[i] > worst_strict_fail_w[i]:
+                        worst_strict_fail_w[i] = added[i]
+                if n_byes > 0 and strict_ahead >= n_byes:
+                    ever_strict_out_bye[i] = True
             seed = seeds[i]
             is_in = in_flags[i]
             rank = seed - 1
@@ -212,6 +237,8 @@ def compute_scenarios(
                     nxt_win_seen[i] = True
                     if not is_in:
                         nxt_win_out[i] = True
+                    if not use_div and strict_ahead >= playoff_teams:
+                        nxt_win_strict_out[i] = True
                 else:
                     nxt_lose_seen[i] = True
                     if is_in:
@@ -219,7 +246,10 @@ def compute_scenarios(
 
     for i, t in enumerate(teams):
         rid = int(t["roster_id"])
-        clinched = not ever_out[i]
+        # Strict clinch (iteration 5): in on the PF key in every branch
+        # is not enough; a branch where a rival merely ties the team's
+        # win total can still flip the berth on future points-for.
+        clinched = not ever_out[i] and (use_div or not ever_strict_out[i])
         eliminated = not ever_in[i]
         g_i = len(own_games[i])
 
@@ -236,7 +266,8 @@ def compute_scenarios(
         }
 
         if clinched:
-            got_bye = n_byes > 0 and not ever_out_bye[i]
+            got_bye = n_byes > 0 and not ever_out_bye[i] \
+                and (use_div or not ever_strict_out_bye[i])
             entry["status"] = "clinched_bye" if got_bye else "clinched"
         elif eliminated:
             entry["status"] = "eliminated"
@@ -244,7 +275,8 @@ def compute_scenarios(
             entry["status"] = "alive"
 
         if entry["status"] == "alive" and next_game_idx[i] is not None:
-            entry["clinch_if_win_next"] = nxt_win_seen[i] and not nxt_win_out[i]
+            entry["clinch_if_win_next"] = nxt_win_seen[i] and not nxt_win_out[i] \
+                and (use_div or not nxt_win_strict_out[i])
             entry["out_if_lose_next"] = nxt_lose_seen[i] and not nxt_lose_in[i]
 
         if entry["status"] == "alive":
@@ -252,12 +284,16 @@ def compute_scenarios(
             # out even when winning all its games (worst_fail_w == g_i), no number
             # of its own wins is enough -> it needs help (None). Otherwise the
             # smallest safe threshold is one past the worst losing-scenario.
-            if worst_fail_w[i] >= g_i:
+            # The strict tie count feeds the same number (iteration 5): a
+            # win total that only survives on today's PF does not clinch.
+            _wfw = worst_fail_w[i] if use_div else max(
+                worst_fail_w[i], worst_strict_fail_w[i])
+            if _wfw >= g_i:
                 entry["wins_to_clinch"] = None
                 entry["controls_destiny"] = False
                 entry["needs_help"] = True
             else:
-                entry["wins_to_clinch"] = worst_fail_w[i] + 1
+                entry["wins_to_clinch"] = _wfw + 1
                 entry["controls_destiny"] = True
 
         result["teams"][rid] = entry
@@ -320,8 +356,11 @@ def _bounds_classify(teams, own_games, playoff_teams, n_byes, next_game_fn,
     another's loss) but the bounds treat every rival as independently able to hit
     its ceiling, the "threats" are over-counted for clinch/control and the
     "guaranteed ahead" are under-counted for elimination. So a verdict here is
-    never wrong, only sometimes deferred to a later week. Ties are broken by
-    current points-for, matching the exact enumerator. No per-game levers (magic
+    never wrong, only sometimes deferred to a later week. Tiebreaks follow the
+    strict rule (iteration 5): a rival who can merely tie a team's win total
+    counts as a threat against a clinch (future points-for can flip the tie),
+    and counts as guaranteed-ahead for elimination only with strictly more
+    wins, never on today's points-for. No per-game levers (magic
     number, "win and you're in") - those need the exact path.
     """
     m = len(teams)
@@ -351,23 +390,22 @@ def _bounds_classify(teams, own_games, playoff_teams, n_byes, next_game_fn,
             clinched = in_worst[i]
             controls = in_even[i]
         else:
-            # Rivals guaranteed to finish above i even if i wins out (i at its ceiling).
+            # Rivals guaranteed to finish above i even if i wins out (i at its
+            # ceiling): strictly more wins at their floor than i's ceiling.
+            # A floor level with i's ceiling is NOT a guarantee (iteration
+            # 5): the points-for tiebreak between them is still to be played.
             guaranteed_above = sum(
-                1 for j in range(m) if j != i and (
-                    base[j] > ceil[i] or (base[j] == ceil[i] and pf[j] > pf[i])
-                )
+                1 for j in range(m) if j != i and base[j] > ceil[i]
             )
-            # Rivals that could still finish above i if i loses out (i at its floor).
+            # Rivals that could still finish above i if i loses out (i at its
+            # floor): a ceiling that merely ties i's floor is enough, the
+            # tiebreak can flip either way.
             threats_floor = sum(
-                1 for j in range(m) if j != i and (
-                    ceil[j] > base[i] or (ceil[j] == base[i] and pf[j] > pf[i])
-                )
+                1 for j in range(m) if j != i and ceil[j] >= base[i]
             )
             # Rivals that could finish above i even when i wins out.
             threats_ceiling = sum(
-                1 for j in range(m) if j != i and (
-                    ceil[j] > ceil[i] or (ceil[j] == ceil[i] and pf[j] > pf[i])
-                )
+                1 for j in range(m) if j != i and ceil[j] >= ceil[i]
             )
             eliminated = guaranteed_above >= playoff_teams
             clinched = threats_floor < playoff_teams
