@@ -11,6 +11,12 @@ CHANGELOG = [
     {
         "date": "2026-12-11",
         "tag": "update",
+        "text": "The Draft Room board has the new split-column look: each team gets its own navy-headed column, player photos fill the left side of every pick cell, and a labelled strip at the bottom of the cell shows the pick score and value, or the pick's flag.",
+        "link": "/draft"
+    },
+    {
+        "date": "2026-12-11",
+        "tag": "update",
         "text": "Draft Database boards got a cleaner, denser layout and their pick grades were corrected: boards graded before the current grading model now show the current grades, so an elite season taken in the first round reads as the steal it was.",
         "link": "/draft-database"
     },
