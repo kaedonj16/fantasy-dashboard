@@ -199,6 +199,70 @@ class TestDedupeCanonicalMerge:
              "seasons": [], "athleticism": {}}
         assert len(pl._deduplicate_prospects([a, b])) == 2
 
+    def test_namesakes_with_disjoint_schools_stay_separate(self):
+        # Williams-shaped: one name, two men. The Holy Cross back and
+        # the Colorado receiver (ex-Tulsa) share no documented school,
+        # so dedupe must keep two profiles with distinct player_ids -
+        # the split the 2026-12-11 identity repair did by hand.
+        holy_cross = {"player_id": "ROOKIE_2027_JOSEPH_WILLIAMS",
+                      "name": "Joseph Williams", "position": "RB",
+                      "school": "Holy Cross", "source": "seed_2027",
+                      "seasons": [_season(2026, team="Holy Cross")],
+                      "athleticism": {}}
+        colorado = {"player_id": "ROOKIE_2027_JOSEPH_WILLIAMS",
+                    "name": "Joseph Williams", "position": "WR",
+                    "school": "Colorado", "transfer_history": ["Tulsa"],
+                    "source": "cfbd_discovery",
+                    "seasons": [_season(2026, team="Colorado")],
+                    "athleticism": {}}
+        out = pl._deduplicate_prospects([holy_cross, colorado])
+        assert len(out) == 2
+        by_school = {p["school"]: p for p in out}
+        assert set(by_school) == {"Holy Cross", "Colorado"}
+        ids = {p["player_id"] for p in out}
+        assert len(ids) == 2
+        # The canonical (seeded) profile keeps the plain id; the split
+        # namesake gets the school-suffixed id.
+        assert by_school["Holy Cross"]["player_id"] == "ROOKIE_2027_JOSEPH_WILLIAMS"
+        assert by_school["Colorado"]["player_id"] == (
+            "ROOKIE_2027_JOSEPH_WILLIAMS_" + ing._slug("Colorado"))
+        # No season cross-contamination.
+        assert [s["team"] for s in by_school["Holy Cross"]["seasons"]] == ["Holy Cross"]
+        assert [s["team"] for s in by_school["Colorado"]["seasons"]] == ["Colorado"]
+
+    def test_transfer_history_overlap_still_merges(self):
+        # One man, two records: the SMU record's transfer history names
+        # Texas, the other record IS the Texas record - overlapping
+        # histories dedupe as before.
+        smu = {"player_id": "ROOKIE_2025_MOOCHIE_DIXON",
+               "name": "Moochie Dixon", "position": "WR",
+               "school": "SMU", "transfer_history": "Texas",
+               "source": "seed_2025", "projected_pick": None,
+               "seasons": [_season(2024, team="SMU")], "athleticism": {}}
+        texas = {"player_id": "ROOKIE_2025_MOOCHIE_DIXON",
+                 "name": "Moochie Dixon", "position": "WR",
+                 "school": "Texas", "source": "cfbd_discovery",
+                 "seasons": [_season(2021, team="Texas")], "athleticism": {}}
+        out = pl._deduplicate_prospects([smu, texas])
+        assert len(out) == 1
+        assert out[0]["player_id"] == "ROOKIE_2025_MOOCHIE_DIXON"
+        assert sorted(s["season"] for s in out[0]["seasons"]) == [2021, 2024]
+
+    def test_namesakes_without_school_context_merge_as_before(self):
+        # No school data on either record: nothing proves two people,
+        # so the old merge behavior stands.
+        a = {"player_id": "ROOKIE_2027_JOSEPH_WILLIAMS",
+             "name": "Joseph Williams", "position": "RB",
+             "source": "seed_2027", "seasons": [_season(2026)],
+             "athleticism": {}}
+        b = {"player_id": "ROOKIE_2027_JOSEPH_WILLIAMS",
+             "name": "Joseph Williams", "position": "RB",
+             "source": "cfbd_discovery", "age": 21.5,
+             "seasons": [], "athleticism": {}}
+        out = pl._deduplicate_prospects([a, b])
+        assert len(out) == 1
+        assert out[0]["age"] == 21.5
+
 
 # ─────────────────────────────────────────────────────────────────────────
 # 1d. Single-player fetch matches on normalized names (CJ Carr)
