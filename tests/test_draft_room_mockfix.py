@@ -81,4 +81,6 @@ def test_opts_panel_escapes_clipped_ancestors_at_every_width():
 
 def test_you_pill_on_board_has_real_padding():
     assert "border-radius: 6px; padding: 5px 14px; line-height: 1.3; }" in CSS
-    assert "align-items: center; gap: 4px; padding: 8px 6px; }" in CSS
+    # The hybrid navy header (PR #3581) left-aligns the pill over the seat
+    # name; the roomier gap/padding from the fix batch carries over.
+    assert "align-items: flex-start; gap: 4px; padding: 8px 6px; }" in CSS

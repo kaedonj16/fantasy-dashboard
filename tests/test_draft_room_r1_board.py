@@ -1,9 +1,13 @@
-"""R1 board guards for the Draft Room (approved 2026-11-06).
+"""Hybrid board guards for the Draft Room (approved 2026-12-11).
 
-The board is a flush hairline grid of 68px R1 cells: a 3px position stripe,
-a 54px headshot flush at the cell bottom in a reserved 50px photo zone, and
-all text strictly right of the zone. Live states (on the clock, your picks,
-last pick, keepers, traded picks) keep their marks in the new grammar.
+The board uses the approved Photo Ledger look shared with the Draft
+Database board: team columns split under navy header cards with tight
+gutters, the headshot as a full-height left rail in every filled cell,
+the name wrapping by word beside it, and the pick's labelled Pick score /
+Value pair (or its flag) in a strip anchored to the cell bottom. No
+initials anywhere on board cells.
+Live states (on the clock, your picks, last pick, keepers, traded picks)
+keep their marks in the new grammar.
 """
 
 import re
@@ -16,8 +20,7 @@ REPO = Path(__file__).resolve().parents[1]
 
 
 def _body():
-    # The .dr-* rules live in the versioned static/draft_room.css since
-    # Batch 2 (they were an inline <style> in the body before); read the
+    # The .dr-* rules live in the versioned static/draft_room.css; read the
     # built body and the stylesheet together, as the browser does.
     css = (REPO / "static" / "draft_room.css").read_text(encoding="utf-8")
     return build_draft_room_body(None, None, None, is_guest=True) + css
@@ -33,43 +36,67 @@ def _cell_inner(source):
     )[0]
 
 
-def test_board_grid_is_flush_with_connected_round_strip():
+def _board_section(body):
+    return body.split("Hybrid board (approved 2026-12-11", 1)[1].split(
+        "/* Best Available panel", 1
+    )[0]
+
+
+def test_board_columns_split_with_tight_gutters_and_navy_headers():
     body = _body()
     source = _source()
 
-    # No gaps or per-cell cards: hairlines are shared borders.
-    assert ".dr-board { display: grid; gap: 0; min-width: max-content; padding: 0; }" in body
-    assert "border-right: 1px solid var(--border); border-bottom: 1px solid var(--border);" in body
-    assert "border-radius: 0; padding: 0; height: 68px; min-height: 68px;" in body
-    # Round labels carry a hairline each, so the sticky column is one strip.
+    # Columns separated top to bottom: 4px gutters on desktop, 3px on
+    # phones, hairlines inside a column, board padding framing the strips.
+    assert ".dr-board { display: grid; column-gap: 4px; row-gap: 0; min-width: max-content; padding: 10px;" in body
+    assert "column-gap: 3px; padding: 6px;" in body
+    assert "border-left: 1px solid #c9d8e8; border-right: 1px solid #c9d8e8;" in body
+    # Navy header card per team column.
+    assert ".dr-colhead { position: sticky; top: 0; z-index: 6; background: #122d4b;" in body
+    assert "border-radius: 8px 8px 0 0;" in body.split(".dr-colhead {", 1)[1].split("}", 1)[0]
+    # Round labels still stick to the left as their own light rail column.
     assert ".dr-rowhead { position: sticky; left: 0; z-index: 5;" in body
-    # Columns widen to the R1 minimum; the strip column is 34px.
-    assert "'34px repeat(' + teams + ', minmax(168px, 1fr))'" in source
-    assert "minmax(108px, 1fr)" not in source
+    # Columns keep the wide minimum on desktop and step down on phones;
+    # the rail column is 34px / 26px to match.
+    assert "minmax(' + (_phoneBoard ? 108 : 168) + 'px, 1fr)" in source
+    assert "(_phoneBoard ? '26px' : '34px')" in source
     # The corner reads Rd like the mock strip head.
     assert '<div class="dr-colhead dr-rowhead dr-corner">Rd</div>' in source
 
 
-def test_r1_cell_geometry_stripe_photo_zone_and_text_column():
+def test_hybrid_cell_geometry_rail_name_and_bottom_strip():
     body = _body()
 
-    assert ".dr-cell .stripe { position: absolute; left: 0; top: 0; bottom: 0; width: 3px; z-index: 3; }" in body
-    # Photo zone: 50px wide, photo 54px tall flush to the cell bottom.
-    assert ".dr-ph { position: absolute; left: 3px; bottom: 0; width: 50px; height: 54px;" in body
-    assert ".dr-ph img { display: block; width: 50px; height: 54px; object-fit: cover; object-position: bottom;" in body
-    # Text lives strictly right of the zone and the name wraps to two lines.
-    assert ".dr-cell-body { margin-left: 58px;" in body
+    # Cell height hugs the hybrid content; the cell is a flex column so the
+    # strip anchors to its bottom.
+    assert "height: 96px; min-height: 96px;" in body
+    assert "display: flex; flex-direction: column; position: relative; overflow: hidden;" in body
+    # Headshot rail: full height, fills the left edge, cover, top-anchored.
+    assert ".dr-ph { position: relative; width: 64px; align-self: stretch;" in body
+    assert ".dr-ph img { position: absolute; inset: 0; display: block; width: 100%; height: 100%;" in body
+    assert "object-fit: cover; object-position: center top;" in body
+    # Phone rail narrows like the mock.
+    assert ".dr-ph { width: 36px; }" in body
+    # Name block is vertically centered beside the rail and wraps by word:
+    # no truncation, no mid-word breaks, no clamp.
+    assert ".dr-cell-body { flex: 1; min-width: 0; align-self: center; padding: 14px 8px 4px 0;" in body
     name_rule = body.split(".dr-cell-name {", 1)[1].split("}", 1)[0]
-    assert "font-size: 12.5px" in name_rule
-    assert "max-height: 31px" in name_rule
-    assert "overflow-wrap: anywhere" in name_rule
+    assert "font-size: 13.5px" in name_rule
+    assert "overflow-wrap: break-word" in name_rule
+    assert "anywhere" not in name_rule
+    assert "max-height" not in name_rule
     assert "white-space: nowrap" not in name_rule
-    # Position badge inside cells is tinted from the cell's --pos, not solid.
-    assert ".dr-cell .dr-posbadge {" in body
-    assert "color-mix(in srgb, var(--pos, #64748b) 13%, var(--card))" in body
+    # Bottom strip anchored to the cell bottom, tinted from the cell --pos.
+    assert ".dr-cell-strip { flex: none; display: flex; align-items: center; min-height: 21px;" in body
+    assert "border-top: 1px solid var(--border);" in body.split(".dr-cell-strip {", 1)[1].split("}", 1)[0]
+    # Position reads as plain coloured text in the meta line, not a badge.
+    assert ".dr-cell-pos { font-weight: 800; }" in body
+    # No pill radius is introduced by the board rules.
+    board = _board_section(body)
+    assert "999px" not in board
 
 
-def test_board_headshot_resolution_and_fallback():
+def test_board_headshot_resolution_and_no_initials():
     source = _source()
 
     assert "function drBoardHsHtml(pl){" in source
@@ -83,44 +110,77 @@ def test_board_headshot_resolution_and_fallback():
     assert "'https://a.espncdn.com/i/headshots/nfl/players/full/' + eid + '.png'" in helper
     # Existing builder remains the next fallback (Sleeper CDN / team logo).
     assert "playerImgUrl(full.id != null ? full : pl)" in helper
-    # Graceful fallback: the initials disc is in the zone, the img hides it
-    # on load and removes itself on error; DEF renders the disc alone.
-    assert 'class="dr-hs dr-ph-hs' in helper
+    # No initials anywhere on board cells: no initials markup in the helper
+    # or the cell builder, and a missing headshot returns the blank rail.
+    assert "dr-hs" not in helper
+    assert "ini" not in helper
+    assert "return '<div class=\"dr-ph\"></div>';" in helper
     assert "onerror=\"this.remove()\"" in helper
     assert "pos !== 'DEF'" in helper
-    # Board cells use the R1 helper, not the old circular headshot.
     inner = _cell_inner(source)
     assert "drBoardHsHtml(pl)" in inner
+    assert "dr-hs" not in inner
     assert "drHsHtml(pl, '')" not in inner
 
 
-def test_filled_cell_corners_and_top_right_slot_priority():
+def test_filled_cell_pick_band_and_bottom_strip_priority():
     source = _source()
     inner = _cell_inner(source)
 
-    # Stripe element carries the position colour; pick number stays top-left.
-    assert '<span class="stripe" style="background:\' + posColor(pl.position) + \'"></span>' in inner
-    assert '<span class="dr-cell-num">\' + pn + \'</span>' in inner
-    # One top-right occupant: Last pick flag, then KEEP, then the traded-away
-    # owner, then a traded-in YOU, and only then the display value.
-    filled = inner.split("var h = ", 1)[1]
+    # Pick number in its own small band at the top-right, as round.pick.
+    assert '<span class="dr-cell-num">\' + roundPickStr(pn) + \'</span>' in inner
+    body = _body()
+    num_rule = body.split(".dr-cell-num {", 1)[1].split("}", 1)[0]
+    assert "top: 0; right: 0" in num_rule
+    assert "border-bottom-left-radius: 6px" in num_rule
+    # One bottom-strip occupant: Last pick flag, then KEEP, then the
+    # traded-away owner, then a traded-in YOU, and only then the pair.
+    filled = inner.split("var _strip = '';", 1)[1]
     order = [
         filled.index("dr-cell-lastflag"),
         filled.index("dr-cell-keepflag"),
         filled.index("dr-cell-owner"),
         filled.index("dr-cell-mineflag"),
-        filled.index("dr-cell-val"),
+        filled.index("dr-cell-pairside"),
     ]
     assert order == sorted(order)
     assert '<span class="dr-cell-lastflag">Last pick</span>' in inner
     assert "pn === justPick" in inner
-    # The badge no longer hardcodes a solid inline background in cells.
-    assert '<span class="dr-posbadge">\' + esc(pl.position) + \'</span>' in inner
+    assert "'<div class=\"dr-cell-strip' + (_stripPair ? ' dr-cell-strip-pair' : '') + '\">' + _strip + '</div>'" in inner
+    # Meta: position as coloured plain text beside the team.
+    assert '<span class="dr-cell-pos" style="color:\' + posColor(pl.position) + \'">' in inner
 
-    body = _body()
     assert ".dr-cell-lastflag {" in body
-    assert ".dr-cell-val { position: absolute; top: 3px; right: 6px;" in body
-    assert ".dr-cell-num { position: absolute; top: 3px; left: 6px;" in body
+    assert ".dr-cell-strip {" in body
+
+
+def test_strip_pair_is_labelled_pick_score_and_value():
+    source = _source()
+    inner = _cell_inner(source)
+
+    # The pair (approved cell treatment): Pick score on the left in its
+    # psColor band, Value on the right, each number with its label in the
+    # markup, so neither ever renders as a bare number.
+    assert '<span class="dr-cell-pairlab">Pick score</span>' in inner
+    assert '<span class="dr-cell-psnum" style="color:\' + psColor(_cvps) + \'">' in inner
+    assert "var _cvps = relPS(pl, pn);" in inner
+    assert '<span class="dr-cell-pairlab">Value</span>' in inner
+    assert '<span class="dr-cell-valnum">\' + Math.round(pl.val) + \'</span>' in inner
+    # The pair only fills the strip when no flag claimed it.
+    assert "if (!_strip){" in inner
+    assert "_stripPair = !!_pair;" in inner
+    # The old Value / Pick Score toggle is gone: the strip always carries
+    # both numbers, so nothing switches the cell's number any more.
+    assert "_cellShowPs" not in source
+    assert "drCellToggle" not in source
+    body = _body()
+    assert "drCellToggle" not in body
+    assert ".dr-cell-strip-pair { justify-content: space-between; }" in body
+    assert ".dr-cell-pairlab {" in body
+    assert ".dr-cell-psnum {" in body
+    assert ".dr-cell-valnum {" in body
+    # On phones the pair wraps inside the strip, labels intact.
+    assert ".dr-cell-strip-pair { flex-wrap: wrap; row-gap: 1px; }" in body
 
 
 def test_empty_and_on_the_clock_cells():
@@ -168,5 +228,3 @@ def test_you_marker_only_on_viewer_column_and_owned_picks():
     assert ".dr-colhead-name {" in body
     assert ".dr-cell-mine { box-shadow: inset 3px 0 0 var(--accent,#38bdf8);" in body
     assert ".dr-cell-claimed { box-shadow: inset 3px 0 0 var(--warning); }" in body
-
-

@@ -538,12 +538,6 @@ _DRAFT_ROOM_HTML = r"""
           <span class="dr-count" id="drBoardCount"></span>
           <span class="dr-panel-kicker" id="drBoardKicker"></span>
           <span class="dr-panel-sp"></span>
-          <div class="dr-board-toolbar">
-            <div class="dr-cell-toggle" id="drCellToggle" title="Toggle between dynasty value and pick score">
-              <span class="dr-ct-opt is-active" data-mode="val">Value</span>
-              <span class="dr-ct-opt" data-mode="ps">Pick Score</span>
-            </div>
-          </div>
         </div>
         <div class="dr-board-scroll"><div class="dr-board" id="drBoard"></div></div>
       </section>

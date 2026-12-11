@@ -612,7 +612,6 @@ if (typeof window !== 'undefined') {
   var _summaryShown = false; // auto-open summary only once per draft
   var compareIds = [];     // 0-2 player IDs staged for comparison
   var _chipsCollapsed = false; // best-at-pos strip collapsed state
-  var _cellShowPs = false; // board cell corner: false=dynasty value, true=pick score
   var _timerInterval = null;   // pick countdown setInterval handle
   var _timerPickStart = null;  // Date.now() when current pick slot opened
   var _timerPickNo = null;     // which pick number the timer is counting for
@@ -7575,23 +7574,18 @@ if (typeof window !== 'undefined') {
     var pk = pn - (rd - 1) * teams;
     return rd + '.' + (pk < 10 ? '0' + pk : String(pk));
   }
-  // R1 board headshot: the ESPN cutout anchored flush to the cell bottom in
-  // the reserved 50px photo zone (.dr-ph). Pick objects carry only
+  // Hybrid board headshot: the ESPN cutout as a full-height left rail
+  // (.dr-ph) filling the cell's left edge. Pick objects carry only
   // id/name/position/team, so resolve the full pool record via playersById:
   // its espnHeadshot is the canonical
   // https://a.espncdn.com/i/headshots/nfl/players/full/{espn_id}.png URL
   // (built from espnID when only the id is present); the existing
-  // playerImgUrl builder is the next fallback. The initials disc sits in the
-  // same zone behind the photo: onload hides it, onerror removes the img and
-  // reveals it, and DEF picks (no headshot) render the disc alone -- never a
-  // broken img, never a circle/ring around a loaded photo.
+  // playerImgUrl builder is the next fallback. NO initials on board cells:
+  // a missing headshot (and every DEF pick) leaves the rail clean and
+  // blank, and a failed img removes itself back to that blank rail.
   function drBoardHsHtml(pl){
     var full = playersById[String(pl.id)] || {};
     var pos = String(pl.position || full.position || '').toUpperCase();
-    var name = String(pl.name || full.name || '');
-    var ini = name.replace(/[^A-Za-z.' -]/g, '').trim().split(/\s+/)
-      .map(function(w){ return w.charAt(0); }).join('').slice(0, 2).toUpperCase() || '?';
-    var team = String(pl.team || full.team || '').toUpperCase();
     var url = '';
     if (pos !== 'DEF' && pos !== 'DST' && pos !== 'D/ST'){
       var hs = pl.espnHeadshot || full.espnHeadshot || '';
@@ -7600,13 +7594,10 @@ if (typeof window !== 'undefined') {
       if (hs) url = hs;
       else url = playerImgUrl(full.id != null ? full : pl);
     }
-    var fb = '<span class="dr-hs dr-ph-hs' + (team ? ' t-' + team : '')
-      + '" style="--ring:' + posColor(pos) + '"><span class="dr-hs-ini" aria-hidden="true">'
-      + esc(ini) + '</span></span>';
-    if (!url) return '<div class="dr-ph">' + fb + '</div>';
-    return '<div class="dr-ph">' + fb
+    if (!url) return '<div class="dr-ph"></div>';
+    return '<div class="dr-ph">'
       + '<img class="dr-ph-img" loading="lazy" decoding="async" src="' + esc(url) + '" alt="" '
-      + 'onload="this.previousElementSibling.style.display=\'none\'" onerror="this.remove()"></div>';
+      + 'onerror="this.remove()"></div>';
   }
   function cellInner(pn){
     var pl = state.picks[pn];
@@ -7623,37 +7614,44 @@ if (typeof window !== 'undefined') {
       else if (isMyPick(pn) || _eown) eh += '<span class="dr-cell-rp">' + roundPickStr(pn) + '<small class="dr-cell-rp-ov">' + pn + '</small></span>';
       return eh;
     }
-    var h = '<span class="stripe" style="background:' + posColor(pl.position) + '"></span>';
-    h += '<span class="dr-cell-num">' + pn + '</span>';
-    // Top-right slot (room-mock grammar): one occupant only. The Last pick
-    // flag replaces the display value on the just-picked cell; KEEP and the
-    // traded-away owner label take the same slot; a traded-in pick keeps its
-    // YOU flag; otherwise the display value / pick score sits there.
     var _own = tradedOwnerLabel(pn);
-    var _slotTaken = false;
-    if (pn === justPick){ h += '<span class="dr-cell-lastflag">Last pick</span>'; _slotTaken = true; }
-    else if (pl.keeper){ h += '<span class="dr-cell-keepflag">KEEP</span>'; _slotTaken = true; }
-    else if (_own){ h += '<span class="dr-cell-owner">' + esc(_own) + '</span>'; _slotTaken = true; }
+    // Bottom strip slot (hybrid grammar): one occupant only, in this
+    // priority. The Last pick flag replaces the labelled pair on the
+    // just-picked cell; KEEP and the traded-away owner label take the same
+    // slot; a traded-in pick keeps its YOU flag; otherwise the strip
+    // carries the labelled pair, Pick score (the pool-relative relPS, in
+    // its psColor band) on the left and the player's Value on the right.
+    // Both numbers always render with their labels, so the strip replaced
+    // the old Value / Pick Score toggle outright. The strip anchors to
+    // the cell bottom.
+    var _strip = '';
+    if (pn === justPick){ _strip = '<span class="dr-cell-lastflag">Last pick</span>'; }
+    else if (pl.keeper){ _strip = '<span class="dr-cell-keepflag">KEEP</span>'; }
+    else if (_own){ _strip = '<span class="dr-cell-owner">' + esc(_own) + '</span>'; }
     else if (isMyPick(pn) && state.slot && slotOnClock(pn, state.teams, state.order) !== state.slot){
-      h += '<span class="dr-cell-mineflag">YOU</span>'; _slotTaken = true;
+      _strip = '<span class="dr-cell-mineflag">YOU</span>';
     }
-    if (!_slotTaken){
-      if (_cellShowPs) {
-        var _cvps = relPS(pl, pn);
-        if (_cvps != null) h += '<span class="dr-cell-val" style="color:' + psColor(_cvps) + '">' + _cvps + '</span>';
-      } else {
-        if (pl.val != null) h += '<span class="dr-cell-val">' + Math.round(pl.val) + '</span>';
-      }
+    var _stripPair = false;
+    if (!_strip){
+      var _pair = '';
+      var _cvps = relPS(pl, pn);
+      if (_cvps != null) _pair += '<span class="dr-cell-pairside"><span class="dr-cell-pairlab">Pick score</span><span class="dr-cell-psnum" style="color:' + psColor(_cvps) + '">' + _cvps + '</span></span>';
+      if (pl.val != null) _pair += '<span class="dr-cell-pairside"><span class="dr-cell-pairlab">Value</span><span class="dr-cell-valnum">' + Math.round(pl.val) + '</span></span>';
+      _strip = _pair;
+      _stripPair = !!_pair;
     }
-    h += drBoardHsHtml(pl);
-    h += '<div class="dr-cell-body"><div class="dr-cell-name">' + esc(pl.name) + '</div>'
-      + '<div class="dr-cell-meta"><span class="dr-posbadge">' + esc(pl.position) + '</span> ' + esc(pl.team || '') + '</div></div>';
+    var h = '<div class="dr-cell-top">' + drBoardHsHtml(pl)
+      + '<div class="dr-cell-body"><div class="dr-cell-name">' + esc(pl.name) + '</div>'
+      + '<div class="dr-cell-meta"><span class="dr-cell-pos" style="color:' + posColor(pl.position) + '">' + esc(pl.position) + '</span> ' + esc(pl.team || '') + '</div></div>'
+      + '<span class="dr-cell-num">' + roundPickStr(pn) + '</span></div>';
+    if (_strip) h += '<div class="dr-cell-strip' + (_stripPair ? ' dr-cell-strip-pair' : '') + '">' + _strip + '</div>';
     return h;
   }
   function buildBoard(){
     var board = document.getElementById('drBoard');
     var teams = state.teams, rounds = state.rounds;
-    board.style.gridTemplateColumns = '34px repeat(' + teams + ', minmax(168px, 1fr))';
+    var _phoneBoard = !!(window.innerWidth && window.innerWidth <= 640);
+    board.style.gridTemplateColumns = (_phoneBoard ? '26px' : '34px') + ' repeat(' + teams + ', minmax(' + (_phoneBoard ? 108 : 168) + 'px, 1fr))';
     var html = '<div class="dr-colhead dr-rowhead dr-corner">Rd</div>';
     for (var s = 1; s <= teams; s++){
       // Highlight columns by actual ownership: a column you fully own gets a
@@ -9870,14 +9868,6 @@ if (typeof window !== 'undefined') {
       }
     });
   }
-  document.getElementById('drCellToggle').addEventListener('click', function(e){
-    var opt = e.target.closest('.dr-ct-opt'); if (!opt) return;
-    var mode = opt.getAttribute('data-mode');
-    _cellShowPs = (mode === 'ps');
-    this.querySelectorAll('.dr-ct-opt').forEach(function(o){ o.classList.toggle('is-active', o.getAttribute('data-mode') === mode); });
-    // Repaint all filled cells so the corner stat updates immediately.
-    if (state) Object.keys(state.picks).forEach(function(k){ if (state.picks[k]) paintCell(parseInt(k, 10)); });
-  });
   document.getElementById('drUndo').addEventListener('click', undo);
   document.getElementById('drReset').addEventListener('click', resetDraft);
   document.getElementById('drEdit').addEventListener('click', openEditSetup);
