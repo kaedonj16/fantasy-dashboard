@@ -22,6 +22,7 @@ import html
 import json
 import logging
 import math
+import re
 from urllib.parse import quote_plus
 
 from dashboard_services.ai.cache import (
@@ -442,7 +443,13 @@ def _trade_targets(ctx: dict, viewer_roster_id: str, scoring_type: str) -> list[
 
 
 def _fairness_label(fairness, value_get=None, value_give=None) -> str:
-    """Plain-language fairness for the card pill: 'Fair deal, within 5%'."""
+    """Plain-language fairness for the card pill: 'Fair deal, within 5%'.
+
+    Honesty rules (audit 2026-12-11): below the trade engine's fair
+    band (FAIR_BAND_MIN = 0.80 in trade_partner_checks) a deal is not
+    called fair at all, and when the viewer gains value the label
+    says so — the old neutral wording hid exactly the direction that
+    makes the partner refuse."""
     try:
         f = float(fairness)
     except (TypeError, ValueError):
@@ -450,16 +457,19 @@ def _fairness_label(fairness, value_get=None, value_give=None) -> str:
     if f <= 0:
         return ""
     off = max(0, int(round((1.0 - f) * 100)))
-    if off <= 2:
-        return "Fair deal, even"
-    label = f"Fair deal, within {off}%"
+    if f < 0.80:
+        return f"Lopsided deal, {off}% off even"
     try:
         get_v, give_v = float(value_get or 0), float(value_give or 0)
     except (TypeError, ValueError):
         get_v = give_v = 0.0
     if give_v > get_v > 0:
-        label = f"Fair deal, you add about {off}%"
-    return label
+        return f"Fair deal, you add about {off}%"
+    if get_v > give_v > 0:
+        return f"Fair deal, you gain about {off}%"
+    if off <= 2:
+        return "Fair deal, even"
+    return f"Fair deal, within {off}%"
 
 
 def _acceptance_label(rate) -> str:
@@ -1683,18 +1693,34 @@ def _build_top_moves(*, trade_targets: list[dict], drop_add_pairs: list[dict],
         cand_add = cand_p.get("add") or {}
         if _rebuild_age_block(cand_add.get("age"), rebuilding):
             continue
+        # Headline eligibility (audit 2026-12-11): a pair earns the
+        # headline with a value win over its drop or as a true hole
+        # fill, never with neither.
+        cand_drop = cand_p.get("drop") or {}
+        if not (safe_float(cand_add.get("value")) > safe_float(cand_drop.get("value"))
+                or str(cand_add.get("position") or "").upper() in (holes or [])):
+            continue
         top_pair = cand_p
         break
     if top_pair:
         p = top_pair
         drop, add = p.get("drop") or {}, p.get("add") or {}
         delta = safe_float(add.get("value")) - safe_float(drop.get("value"))
-        why_bits = [
-            f"{add.get('name')} beats {drop.get('name')} on value "
-            f"({safe_float(add.get('value')):g} vs {safe_float(drop.get('value')):g})."
-        ]
-        if str(add.get("position") or "").upper() in holes:
-            why_bits.append(f"Fills your {add.get('position')} hole.")
+        if delta > 0:
+            why_bits = [
+                f"{add.get('name')} beats {drop.get('name')} on value "
+                f"({safe_float(add.get('value')):g} vs {safe_float(drop.get('value')):g})."
+            ]
+            if str(add.get("position") or "").upper() in holes:
+                why_bits.append(f"Fills your {add.get('position')} hole.")
+        else:
+            # Hole fill without a value win: say exactly that, never
+            # a value-win claim the numbers contradict.
+            why_bits = [
+                f"{add.get('name')} fills your {add.get('position')} hole: "
+                f"you cannot field your {add.get('position')} starters with "
+                "healthy, starter-caliber players."
+            ]
         moves.append({
             "type": "Waiver",
             "line": f"Drop {drop.get('name')}, add {add.get('name')}",
@@ -1930,9 +1956,18 @@ def _build_decision_moves(*, trade_targets: list[dict],
              if str(w.get("name")) == str(cand_add.get("name"))),
             {},
         )
+        if cand_full.get("outcome") == "stash":
+            continue
         if _rebuild_age_block(
             cand_full.get("age", cand_add.get("age")), rebuilding,
         ):
+            continue
+        # Headline eligibility (audit 2026-12-11): a pair headlines
+        # with a value win over its drop or as a true hole fill,
+        # never with neither.
+        cand_drop = cand.get("drop") or {}
+        if not (safe_float(cand_add.get("value")) > safe_float(cand_drop.get("value"))
+                or str(cand_add.get("position") or "").upper() in (holes or [])):
             continue
         pair = cand
         break
@@ -1975,24 +2010,35 @@ def _build_decision_moves(*, trade_targets: list[dict],
             starts_now = safe_float(add.get("value")) >= STARTER_THRESHOLD.get(pos, 350)
         else:
             starts_now = _starts
+        # Value-win claim only when the numbers carry it (audit
+        # 2026-12-11): a hole fill whose add is worth less than the
+        # drop is pitched as a hole fill, never as a value win.
+        _value_win = safe_float(add.get("value")) > safe_float(drop.get("value"))
+        if _value_win:
+            _claim = (
+                f"{add.get('name')} beats {drop.get('name')} on value "
+                f"({safe_float(add.get('value')):g} vs {safe_float(drop.get('value')):g})"
+            )
+        else:
+            _claim = (
+                f"{add.get('name')} fills your {pos} hole (you cannot field "
+                f"your {pos} starters with healthy, starter-caliber players)"
+            )
         if starts_now:
             why_bits = [
-                f"{add.get('name')} beats {drop.get('name')} on value "
-                f"({safe_float(add.get('value')):g} vs {safe_float(drop.get('value')):g}) "
-                "and projects to start this week."
+                f"{_claim} and projects to start this week."
+                if _value_win else f"{_claim} He projects to start this week."
             ]
         else:
             why_bits = [
-                f"{add.get('name')} beats {drop.get('name')} on value "
-                f"({safe_float(add.get('value')):g} vs {safe_float(drop.get('value')):g}). "
-                f"He is insurance at {pos} this week: your current "
+                f"{_claim}. He is insurance at {pos} this week: your current "
                 "starters still project ahead of him."
             ]
         if worst and pos == worst.get("pos"):
             why_bits.append(
                 f"Your {pos} room ranks {worst['rank']} of {worst['of']}, your worst room."
             )
-        elif pos in (holes or []):
+        elif pos in (holes or []) and _value_win:
             why_bits.append(f"Fills your {pos} hole.")
         before = sum(
             1 for r in roster_rows or []
@@ -2019,13 +2065,20 @@ def _build_decision_moves(*, trade_targets: list[dict],
             "add": add, "drop": drop,
         })
     elif waiver_targets:
+        # Fallback gates (audit 2026-12-11): stash outcomes are holds,
+        # never immediate adds, on this path too; and a no_drop_pair
+        # target (streaming K/DEF) becomes an add-only move — the
+        # streaming builder deliberately never names a skill-player
+        # drop for it, so the board must not invent one either.
         w = next(
             (cand_w for cand_w in waiver_targets
              if not cand_w.get("stash_only")
+             and cand_w.get("outcome") != "stash"
              and not _rebuild_age_block(cand_w.get("age"), rebuilding)),
             None,
         )
-        drop = (cut_candidates or [{}])[0]
+        _no_drop_pair = bool(w and w.get("no_drop_pair"))
+        drop = {} if _no_drop_pair else (cut_candidates or [{}])[0]
         if w is not None:
             moves.append({
             "kind": "waiver", "type": "Waiver", "timing": "Before waivers",
@@ -2036,6 +2089,9 @@ def _build_decision_moves(*, trade_targets: list[dict],
                 + "."
             ),
             "after": (
+                "No drop is named for a streaming add: the drop is "
+                "decided on the Waivers path."
+                if _no_drop_pair else
                 f"You drop {drop.get('name')}." if drop.get("name") else ""
             ),
             "dep": None,
@@ -2249,6 +2305,66 @@ def _ai_top_move_ok(top_move: str, data: dict) -> bool:
         if w.get("stash_only") and str(w.get("name") or "").lower() in low and "add" in low:
             return False
     return True
+
+
+_GM_CUT_VERBS = ("cut", "cuts", "cutting", "drop", "drops", "dropping",
+                 "release", "releases", "waive", "waives")
+_GM_CUT_SUPERLATIVE = re.compile(
+    r"\b(cleanest|best|easiest|obvious)\s+(cuts?|drops?)\b", re.IGNORECASE)
+
+
+def _validate_gm_alert(alert, data: dict) -> str:
+    """Deterministic validation of the model's GM alert (audit
+    2026-12-11). The alert is free text rendered as the board's
+    ALERT strip, and the model used to upgrade the payload's cut
+    candidates into an unqualified 'cleanest cuts' superlative.
+    Rules, per sentence:
+
+    - A sentence asserting a cut/drop superlative (cleanest/best/
+      easiest/obvious cut) is dropped: the deterministic data
+      carries no such ranking.
+    - A sentence recommending a cut/drop of a NAMED player is kept
+      only when that player is in this report's approved cut list
+      (cut_candidates, which already includes the playoff
+      checklist's cut rows, plus the checklist items' drop names).
+    - Everything else (injury, deadline, and other payload-fact
+      sentences) is kept as written.
+
+    Returns the surviving sentences joined, possibly ''."""
+    text = str(alert or "").strip()
+    if not text:
+        return ""
+    approved: set[str] = set()
+    for c in data.get("cut_candidates") or []:
+        name = str(c.get("name") or "").strip().lower()
+        if name:
+            approved.add(name)
+    for item in data.get("playoff_checklist") or []:
+        name = str(item.get("drop_name") or "").strip().lower()
+        if name:
+            approved.add(name)
+    roster_names: set[str] = set()
+    for r in data.get("roster_rows") or []:
+        name = str(r.get("name") or "").strip().lower()
+        if name:
+            roster_names.add(name)
+    roster_names |= approved
+    sentences = [s.strip() for s in
+                 re.split(r"(?<=[.!?])\s+", text) if s.strip()]
+    kept: list[str] = []
+    for sentence in sentences:
+        if _GM_CUT_SUPERLATIVE.search(sentence):
+            continue
+        low = sentence.lower()
+        named = [n for n in roster_names if n and n in low]
+        has_cut_verb = any(
+            re.search(rf"\b{v}\b", low) for v in _GM_CUT_VERBS)
+        if named and has_cut_verb:
+            if all(n in approved for n in named):
+                kept.append(sentence)
+            continue
+        kept.append(sentence)
+    return " ".join(kept).strip()
 
 
 def _trade_deadline_info(ctx: dict) -> dict | None:
@@ -2856,7 +2972,8 @@ def _annotate_waiver_alternatives(trade_targets: list[dict],
 
 def _drop_add_pairs(cut_candidates: list[dict],
                     waiver_targets: list[dict],
-                    roster_rows: list[dict] | None = None) -> list[dict]:
+                    roster_rows: list[dict] | None = None,
+                    protected_ids: set | None = None) -> list[dict]:
     """Pair each waiver add with its drop. This is the actual move,
     not two lists.
 
@@ -2865,14 +2982,22 @@ def _drop_add_pairs(cut_candidates: list[dict],
     claim against that exact player), that drop wins: the report
     never substitutes its value-tail cut for the selector's judged
     drop. Adds without a selector drop fall back to the cleanest
-    cut candidate: same-position first, else the cheapest remaining."""
+    cut candidate: same-position first, else the cheapest remaining.
+
+    Protected players (designated keepers + the reserve list, the
+    set the build computes for _cut_candidates) are never a drop on
+    ANY path (audit 2026-12-11): a selector drop_pid naming one is
+    rejected and the pair falls back to the cut candidates, which
+    are already protection-filtered."""
+    protected = {str(pid) for pid in (protected_ids or set())}
     pairs: list[dict] = []
     used: set[str] = set()
     rows_by_id = {str(r.get("id")): r for r in (roster_rows or [])}
     for w in waiver_targets or []:
         drop = None
         drop_pid = str(w.get("drop_pid") or "")
-        if drop_pid and drop_pid not in used and drop_pid in rows_by_id:
+        if (drop_pid and drop_pid not in used and drop_pid in rows_by_id
+                and drop_pid not in protected):
             drop = rows_by_id[drop_pid]
         if drop is None:
             cands = [c for c in cut_candidates if str(c.get("id")) not in used]
@@ -3420,6 +3545,11 @@ def build_front_office_data(ctx: dict, viewer_roster_id: str, *,
         current_week=week, season=team_ctx.get("season"))
     _cut_ids = {str(c.get("id")) for c in cut_candidates}
     for _row in _checklist["cut_rows"]:
+        # Same protection as every other cut path (audit 2026-12-11):
+        # a checklist row naming a designated keeper or a reserve-list
+        # player never joins the pairing pool.
+        if str(_row.get("id")) in _protected_cuts:
+            continue
         if str(_row.get("id")) not in _cut_ids:
             cut_candidates.append(_row)
             _cut_ids.add(str(_row.get("id")))
@@ -3500,7 +3630,8 @@ def build_front_office_data(ctx: dict, viewer_roster_id: str, *,
     pair_targets = [w for w in waiver_targets
                     if not w.get("stash_only") and not w.get("no_drop_pair")]
     drop_add_pairs = _drop_add_pairs(cut_candidates, pair_targets,
-                                     roster_rows=roster_rows)
+                                     roster_rows=roster_rows,
+                                     protected_ids=_protected_cuts)
     top_moves = _build_top_moves(
         trade_targets=trade_targets,
         drop_add_pairs=drop_add_pairs,
@@ -4467,6 +4598,22 @@ def _watch_text(data: dict) -> str:
             return str(row.get("id")) in starter_ids
         return row.get("role") == "Starter"
 
+    try:
+        _week = int(data.get("week") or 0)
+    except (TypeError, ValueError):
+        _week = 0
+
+    def _on_bye(row: dict) -> bool:
+        # A fill-in on bye this week is not a fill-in (audit
+        # 2026-12-11): the old line named him anyway and said no
+        # move was needed, leaving a zero in the lineup.
+        if not _week:
+            return False
+        try:
+            return int(row.get("bye_week") or 0) == _week
+        except (TypeError, ValueError):
+            return False
+
     for r in data.get("injury_rows") or []:
         if _inj_canonical(str(r.get("injury") or "")) != "QUESTIONABLE":
             continue
@@ -4480,14 +4627,19 @@ def _watch_text(data: dict) -> str:
             and not _is_starter(b)
             and not _is_serious_designation(b.get("injury"))
             and _inj_canonical(str(b.get("injury") or "")) != "QUESTIONABLE"
+            and not _on_bye(b)
         ]
-        fill_txt = ""
         if fills:
             fill = max(fills, key=lambda b: safe_float(b.get("value")))
-            fill_txt = f" Your {fill.get('name')} is the fill-in if he sits."
+            return (
+                f"<strong>{html.escape(str(r.get('name') or ''))} ({pos}) questionable.</strong> "
+                f"No {pos} move unless he is ruled out. "
+                f"Your {fill.get('name')} is the fill-in if he sits."
+            )
         return (
             f"<strong>{html.escape(str(r.get('name') or ''))} ({pos}) questionable.</strong> "
-            f"No {pos} move unless he is ruled out.{fill_txt}"
+            f"No healthy {pos} fill-in is available on your bench, so a "
+            f"{pos} move IS needed if he is ruled out."
         )
     return ""
 
@@ -4513,7 +4665,7 @@ def _hold_watch_html(data: dict, ai: dict) -> str:
             "<div class='for-holdrow'>"
             f"<span class='for-holdtag'>Watch</span><span>{watch}</span></div>"
         )
-    gm_alert = str(ai.get("gm_alert") or "")
+    gm_alert = _validate_gm_alert(ai.get("gm_alert"), data)
     if gm_alert:
         rows.append(
             "<div class='for-holdrow'>"
@@ -4791,7 +4943,7 @@ def render_front_office_report_html(data: dict, ai: dict) -> str:
     verdict = ai.get("verdict")
     headline = html.escape(str(ai.get("headline") or ""))
     posture = html.escape(str(ai.get("posture") or ""))
-    gm_alert = html.escape(str(ai.get("gm_alert") or ""))
+    gm_alert = html.escape(_validate_gm_alert(ai.get("gm_alert"), data))
     team = html.escape(str(data.get("team_name") or "Front Office Report"))
     week = data.get("week")
     rec = data.get("record")
