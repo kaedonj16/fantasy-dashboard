@@ -296,8 +296,10 @@ def test_matchup_strip_two_rows_keep_names_readable():
     # Follow-up fix: the one-line strip ellipsized team names to a
     # character or two ("hoodiekj1" -> "h..."). The strip is now two
     # rows (one per team): the name flexes across the row, the score
-    # sits right, and the status rides the second row. No dot
-    # separators compete for the line anymore.
+    # sits right. Status used to ride the second row after team B's
+    # score, where it read as part of that team's line; it now rides
+    # a corner pill on the card's top-right border instead (see
+    # test_scorezone_strip_live_arrows.py for the pill pins).
     hero = SCOREZONE_JS.split("function _renderHeroCards()", 1)[1].split(
         "function _renderLeaguesSummary", 1
     )[0]
@@ -305,8 +307,10 @@ def test_matchup_strip_two_rows_keep_names_readable():
     item = item[: item.index("if (_scope === 'user')")]
     assert item.count('class="rz-mcs-row"') == 2
     assert 'class="rz-mcs-main"' in item
-    # Team A row precedes team B row; status is on the second row.
-    assert item.index("_esc(nameA)") < item.index("_esc(nameB)") < item.index("rz-mcs-status")
+    # Team A row precedes team B row; the status is NOT in either row.
+    assert item.index("_esc(nameA)") < item.index("_esc(nameB)")
+    assert "rz-mcs-status" not in item
+    assert "rz-mcs-pill" in item
     main_css = DASHBOARD_CSS.split(".rz-mcs-main {", 1)[1].split("}", 1)[0]
     assert "flex-direction: column" in main_css
     row_css = DASHBOARD_CSS.split(".rz-mcs-row {", 1)[1].split("}", 1)[0]
@@ -315,9 +319,8 @@ def test_matchup_strip_two_rows_keep_names_readable():
     assert "flex: 1 1 auto" in name_css and "white-space: nowrap" in name_css
     score_css = DASHBOARD_CSS.split(".rz-mcs-score {", 1)[1].split("}", 1)[0]
     assert "flex: 0 0 auto" in score_css  # scores never shrink or wrap
-    # The old '·' separators around the status are gone.
-    assert ".rz-mcs-status::before" not in DASHBOARD_CSS
-    assert ".rz-mcs-status::after" not in DASHBOARD_CSS
+    # The old in-row status class is gone entirely (no dead CSS).
+    assert ".rz-mcs-status" not in DASHBOARD_CSS
 
 
 # ── Behavioral matrix via Node (task §22 G-M) ────────────────────────────────

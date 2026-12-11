@@ -4755,11 +4755,20 @@
         var aLead = ptsA >= ptsB;
         // Two compact rows (one per team: name flexes, score right) so
         // team names stay fully readable at phone widths; the one-line
-        // form ellipsized names to a character or two. Status rides the
-        // second row after the score.
+        // form ellipsized names to a character or two. Status rides a
+        // corner pill on the card's top-right border, NOT the second
+        // row, where it read as part of team B's score line. The
+        // unknown state ('–') gets no pill.
+        var pillCls = ms.state === 'live' ? ' is-live'
+          : ms.state === 'final' ? ' is-final'
+          : ms.state === 'toplay' ? ' is-toplay' : '';
+        var pill = pillCls
+          ? '<span class="rz-mcs-pill' + pillCls + '"><span class="rz-mcs-pill-dot"></span>' + stripStatus(ms) + '</span>'
+          : '';
         return '<div class="rz-mc-strip' + (selected ? ' selected' : '') + (ms.state === 'live' ? ' is-live' : '') + (isViewer ? ' viewer-matchup' : '') + '" data-heromid="' + id + '"'
           + ' role="button" tabindex="0" aria-pressed="' + (selected ? 'true' : 'false') + '"'
           + ' aria-label="' + _esc(_matchupAria(nameA, ptsA, nameB, ptsB, ms)) + '">'
+          + pill
           + '<div class="rz-mcs-main">'
           + '<div class="rz-mcs-row">'
           + (leagueName ? '<span class="rz-mcs-league">' + _esc(leagueName) + '</span>' : '')
@@ -4769,7 +4778,6 @@
           + '<div class="rz-mcs-row">'
           + '<span class="rz-mcs-name">' + _esc(nameB) + '</span>'
           + '<span class="rz-mcs-score' + (!aLead ? ' lead' : '') + '" data-score-rid="' + ridB + '">' + _fmt(ptsB) + '</span>'
-          + '<span class="rz-mcs-status">' + stripStatus(ms) + '</span>'
           + '</div>'
           + '</div>'
           + '<span class="rz-mcs-chev">' + _DIR_ICONS.chev + '</span>'
@@ -6399,8 +6407,14 @@
     if (!row) return;
 
     function scrollByDir(dir) {
-      var amt = Math.max(row.clientWidth * 0.8, 160);
-      row.scrollBy({ left: dir * amt, behavior: 'smooth' });
+      // One click = exactly one card (first card's width + the row gap),
+      // so the strip lands card-aligned under scroll-snap instead of
+      // mid-card. Smoothness comes from the row's CSS scroll-behavior
+      // alone -- passing behavior:'smooth' here as well stacks two
+      // smooth-scroll drivers on the same scroll.
+      var card = row.querySelector('.rz-mc-strip, .rz-mc-hero');
+      var amt = card ? card.offsetWidth + 10 : Math.max(row.clientWidth * 0.8, 160);
+      row.scrollBy({ left: dir * amt });
     }
     scroller.querySelectorAll('[data-hero-arrow]').forEach(function(btn) {
       btn.addEventListener('click', function() { scrollByDir(parseInt(btn.dataset.heroArrow, 10)); });

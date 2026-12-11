@@ -42987,10 +42987,12 @@ button:disabled {
 .rz-hero-cards-row {
     display: flex;
     gap: 10px;
-    /* Left padding is 0 -- the 14px gutter now comes from .rz-hero-cards, so the
-       first card's edge aligns with the cards below. Extra right padding keeps
-       the last card clear of the overlaid next-arrow (§17). */
-    padding: 14px 40px 6px 0;
+    /* Symmetric 40px gutters at desktop widths: the 30px prev/next circles
+       (left:4px / right:4px on the scroller) sit IN the gutters, never over
+       card content -- the old left:0 padding let the right arrow cover the
+       peeking card's names. The phone media query below restores the old
+       padding (arrows hidden there, swipe only). */
+    padding: 14px 40px 6px 40px;
     overflow-x: auto;
     scroll-behavior: smooth;
     scrollbar-width: none;
@@ -43039,6 +43041,20 @@ button:disabled {
 
 .rz-hero-arrow.rz-arrow-off {
     display: none;
+}
+
+/* Phone: the strip is swipeable, so the arrows only occlude cards. Hide
+   them outright (edge fades still hint at more cards) and restore the
+   pre-gutter row padding: first card flush left again, 40px right peek
+   padding as before. */
+@media (max-width: 768px) {
+    .rz-hero-arrow {
+        display: none;
+    }
+
+    .rz-hero-cards-row {
+        padding: 14px 40px 6px 0;
+    }
 }
 
 /* Edge fades hint that more matchups exist beyond the visible strip. */
@@ -43154,8 +43170,9 @@ button:disabled {
    Tap expands the full cards above. Same carousel row as .rz-mc-hero. */
 .rz-mc-strip {
     flex: 0 0 auto;
+    position: relative;
     /* Wider than the 62vw hero cards: at 62vw the second row (name +
-       score + status) still ellipsized a 16-char name at 360px. This
+       score) still ellipsized a 16-char name at 360px. This
        width leaves a ~52px carousel peek of the next strip at phone
        widths and caps at the cards' 300px. */
     width: calc(100vw - 90px);
@@ -43173,7 +43190,10 @@ button:disabled {
     cursor: pointer;
     user-select: none;
     scroll-snap-align: start;
-    overflow: hidden;
+    /* Visible, not hidden: the corner status pill straddles the top
+       border. The name/league ellipsis lives on the inner spans (their
+       own overflow + min-width chain), so nothing else needs the clip. */
+    overflow: visible;
     color: var(--rz-text);
 }
 .rz-mc-strip:focus-visible {
@@ -43226,13 +43246,42 @@ button:disabled {
     font-weight: 900;
     font-variant-numeric: tabular-nums;
 }
-.rz-mcs-status {
-    flex: 0 0 auto;
+/* Corner pill: the matchup status sits on the card's top-right border
+   instead of trailing team B's score in row 2, where it read as part of
+   that team's line. The strip is overflow:visible and the cards row
+   gives it 14px of top padding, so the -8px top offset straddles the
+   border while staying inside that padding (the scroller never clips
+   it). Radius is 99px, the near-pill shape this stylesheet allows. */
+.rz-mcs-pill {
+    position: absolute;
+    top: -8px;
+    right: 10px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 7px;
+    border-radius: 99px;
+    border: 1px solid var(--rz-border);
+    background: color-mix(in srgb, var(--rz-muted) 10%, var(--rz-card));
     font-size: 11px;
     font-weight: 700;
+    line-height: 1.35;
     color: var(--rz-muted);
+    white-space: nowrap;
+    pointer-events: none;
 }
-.rz-mc-strip.is-live .rz-mcs-status { color: var(--rz-live); }
+.rz-mcs-pill-dot {
+    flex: 0 0 auto;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: currentColor;
+}
+.rz-mcs-pill.is-live {
+    color: var(--rz-live);
+    border-color: color-mix(in srgb, var(--rz-live) 55%, var(--rz-card));
+    background: color-mix(in srgb, var(--rz-live) 14%, var(--rz-card));
+}
 .rz-mcs-chev {
     margin-left: auto;
     display: inline-flex;
