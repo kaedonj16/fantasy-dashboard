@@ -132,8 +132,15 @@
     picks.forEach(function (x) {
       if (x.ps == null || ['K', 'DEF', 'DST', 'D/ST'].indexOf(String(x.pos || '').toUpperCase()) >= 0) return;
       var r = Math.max(1, Math.ceil((x.pn || 1) / Math.max(numTeams, 1)));
-      var role = roleOf(x), rw = role === 'starter' ? 1 : role === 'primary' ? 0.55 : 0.18;
-      var util = role === 'starter' ? 1 : benchUtility(x);
+      // Forward pick asset (pos PICK): counts toward the VALUE component
+      // ONLY, on its own explicit branch -- primary role weight with full
+      // utility, because a future 1st's whole market value is realizable
+      // (draft the rookie or trade the pick), unlike a bench body. It is
+      // never a starter (optimalLineupIds cannot select PICK), never enters
+      // benchByPos, and adds nothing to Construction's position counts.
+      var isAsset = String(x.pos || '').toUpperCase() === 'PICK';
+      var role = isAsset ? 'primary' : roleOf(x), rw = role === 'starter' ? 1 : role === 'primary' ? 0.55 : 0.18;
+      var util = isAsset ? 1 : (role === 'starter' ? 1 : benchUtility(x));
       var wt = (1 / Math.pow(1 + (r - 1) / 5, 0.85)) * rw * (0.55 + 0.45 * util);
       wSum += (+x.ps) * wt; wTot += wt;
     });
@@ -286,6 +293,10 @@
     var starterPts = rnd(clamp01((strengthRatio - 0.80) / 0.40) * starterWeight);
 
     // 3) Construction: coverage + functional cover + efficient bench use.
+    // Forward pick assets (pos PICK) are excluded here BY DESIGN, not by
+    // accident of the position keys: they hold no lineup slot, cover no
+    // position, and are not bench bodies -- their score and value already
+    // counted toward the Value component above via weightedPickScore.
     var counts = { QB: 0, RB: 0, WR: 0, TE: 0 };
     picks.forEach(function (p) {
       var pos = String(p.pos || '').toUpperCase();

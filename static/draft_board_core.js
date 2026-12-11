@@ -186,6 +186,95 @@
         };
     }
 
+    // ── Forward-startup rookie pick assets ──────────────────────────────────
+    // In a forward (next-season) startup, the incoming class is represented by
+    // ONE generic draftable asset: the next season's 1st-round pick. Slots are
+    // assigned IN ORDER as the asset is drafted -- the first one taken is the
+    // 1.01, the second the 1.02, up to 1.<teams>. The slot is therefore always
+    // DERIVED from the order of pick-asset records on the board (sorted by
+    // pick number), never stored as a choice: undoing any pick-asset pick
+    // renumbers the later ones up with no gaps. Claiming slot X also implies
+    // that owner's later picks at the same slot in a linear rookie draft
+    // (2.0X, 3.0X, 4.0X) -- surfaced as a note, never separate assets.
+    var PICK_ASSET_GENERIC_ID = 'pick_asset_next_1st';
+
+    function isPickAssetRecord(rec) {
+        return !!(rec && (rec.pickAsset || String(rec.position || '').toUpperCase() === 'PICK'));
+    }
+
+    function pickAssetExactId(season, slot) {
+        return String(season) + '_1_' + (slot < 10 ? '0' + slot : String(slot));
+    }
+
+    function pickAssetLabel(season, slot) {
+        return String(season) + ' 1.' + (slot < 10 ? '0' + slot : String(slot));
+    }
+
+    // Pick-asset records on the board, in the order they were drafted.
+    function pickAssetPlays(picks) {
+        return Object.keys(picks || {})
+            .map(function (k) { return { pn: parseInt(k, 10), rec: picks[k] }; })
+            .filter(function (x) { return isFinite(x.pn) && isPickAssetRecord(x.rec); })
+            .sort(function (a, b) { return a.pn - b.pn; });
+    }
+
+    // slot (1-based) for the pick-asset record at pick number pn, or null.
+    function pickAssetSlotForPn(picks, pn) {
+        var plays = pickAssetPlays(picks);
+        for (var i = 0; i < plays.length; i++) {
+            if (plays[i].pn === Number(pn)) return i + 1;
+        }
+        return null;
+    }
+
+    // The slot the NEXT drafted pick asset will receive, or null when every
+    // slot (1..teams) is already claimed.
+    function nextPickAssetSlot(picks, teams) {
+        var n = pickAssetPlays(picks).length;
+        return n < (Number(teams) || 0) ? n + 1 : null;
+    }
+
+    // Later-round picks implied by holding slot X in a linear rookie draft.
+    function pickAssetImplied(season, slot, rounds) {
+        var out = [];
+        var n = rounds || 4;
+        for (var r = 2; r <= n; r++) {
+            out.push({ round: r, slot: slot, label: String(season) + ' ' + r + '.' + (slot < 10 ? '0' + slot : String(slot)) });
+        }
+        return out;
+    }
+
+    function pickAssetImpliedText(season, slot, rounds) {
+        return pickAssetImplied(season, slot, rounds).map(function (x) { return x.label; }).join(' · ');
+    }
+
+    // Rewrite pick-asset records so id/name/pickSlot match their derived
+    // in-order slot. Mutates and returns the picks map; safe on every commit,
+    // undo and restore, which is what keeps the no-gap invariant true.
+    function renumberPickAssets(picks, season) {
+        pickAssetPlays(picks).forEach(function (x, i) {
+            var slot = i + 1;
+            x.rec.id = pickAssetExactId(season, slot);
+            x.rec.name = pickAssetLabel(season, slot);
+            x.rec.pickSlot = slot;
+            x.rec.pickAsset = true;
+            x.rec.position = 'PICK';
+        });
+        return picks;
+    }
+
+    // Value-implied ADP: where an asset with this value would be drafted in a
+    // pool whose player values are poolValues (any order) -- 1 + the number of
+    // players worth strictly more. Null when the asset has no value.
+    function pickAssetAdpForValue(assetValue, poolValues) {
+        if (assetValue == null || !isFinite(Number(assetValue))) return null;
+        var v = Number(assetValue), n = 0;
+        (poolValues || []).forEach(function (x) {
+            if (x != null && isFinite(Number(x)) && Number(x) > v) n++;
+        });
+        return n + 1;
+    }
+
     // Effective starters {QB,RB,WR,TE} from a roster_positions array.
     function startersFor(rosterPositions, sf) {
         return PS().starterCounts(rosterCounts(rosterPositions, sf));
@@ -1494,6 +1583,12 @@
         rosterCounts: rosterCounts, startersFor: startersFor,
         redraftVal: redraftVal, dynVal: dynVal, valOf: valOf, adpOf: adpOf,
         adpField: adpField, sourceAdpOf: sourceAdpOf, consensusAdpOf: consensusAdpOf, resolveAdp: resolveAdp,
+        PICK_ASSET_GENERIC_ID: PICK_ASSET_GENERIC_ID, isPickAssetRecord: isPickAssetRecord,
+        pickAssetExactId: pickAssetExactId, pickAssetLabel: pickAssetLabel,
+        pickAssetPlays: pickAssetPlays, pickAssetSlotForPn: pickAssetSlotForPn,
+        nextPickAssetSlot: nextPickAssetSlot, pickAssetImplied: pickAssetImplied,
+        pickAssetImpliedText: pickAssetImpliedText, renumberPickAssets: renumberPickAssets,
+        pickAssetAdpForValue: pickAssetAdpForValue,
         computeReplacement: computeReplacement, ppgOf: ppgOf,
         pickProjVariant: pickProjVariant, scoringProjPpg: scoringProjPpg, scoringProjPts: scoringProjPts,
         computePpgScale: computePpgScale, ppgNorm: ppgNorm,

@@ -100,6 +100,52 @@ def build_draft_room_body(
         "chromeExtensionStoreUrl": (os.environ.get("CHROME_EXTENSION_URL") or "").strip(),
         "chromeExtensionZipUrl": "/static/extension/br-fantasy-espn-connector.zip",
     }
+    # Forward-facing startup (next-season era): the season in progress, the
+    # forward season, and the pick-value-table bundle for each forward
+    # 1st-round slot. Claiming a forward 1st at slot X also implies that
+    # owner's 2.0X / 3.0X / 4.0X in the linear rookie draft, so the slot's
+    # value is the SUM of rounds 1-4 at that slot from the shared pick value
+    # table (dashboard_services.picks + utils.draft.pick_value_from_table),
+    # per QB axis. Empty when the table has no forward data -- the room then
+    # keeps the asset draftable but unpriced rather than inventing a value.
+    try:
+        from datetime import date as _date
+
+        _cur_season = None
+        try:
+            from dashboard_services.api import get_nfl_state as _gns
+            _cur_season = int((_gns() or {}).get("season") or 0) or None
+        except Exception:
+            _cur_season = None
+        if not _cur_season:
+            _cur_season = int(season) if season else _date.today().year
+        _fwd_season = _cur_season + 1
+        cfg["currentSeason"] = _cur_season
+        cfg["forwardSeason"] = _fwd_season
+        _fwd_values = {}
+        try:
+            from dashboard_services.picks import load_pick_value_table as _lpvt
+            from utils.draft import pick_value_from_table as _pvft
+
+            for _ax, _is_sf in (("1qb", False), ("sf", True)):
+                _tbl = _lpvt(is_sf=_is_sf) or {}
+                _slots = {}
+                for _slot in range(1, 17):
+                    _bundle = sum(
+                        _pvft(_tbl, _fwd_season, _r, _slot, num_teams=12)
+                        for _r in (1, 2, 3, 4)
+                    )
+                    if _bundle > 0:
+                        _slots[str(_slot)] = round(_bundle, 1)
+                if _slots:
+                    _fwd_values[_ax] = _slots
+        except Exception:
+            _fwd_values = {}
+        cfg["forwardPickValues"] = _fwd_values
+    except Exception:
+        cfg["currentSeason"] = None
+        cfg["forwardSeason"] = None
+        cfg["forwardPickValues"] = {}
     cfg_json = json.dumps(cfg)
     # cfg is a plain inline script so it runs during parse, before the deferred
     # external draft_room.js reads window.__draftCfg. The page is a full document
@@ -232,6 +278,14 @@ _DRAFT_ROOM_HTML = r"""
           <div class="wz-segrow">
             <div class="wz-seg" data-wz-seg="dtype" role="group" aria-labelledby="wzLblDtype"><button type="button" data-val="startup">Startup Dynasty</button><button type="button" data-val="rookie">Rookie Dynasty</button><button type="button" data-val="redraft">Redraft</button><button type="button" data-val="keeper" id="wzSegKeeper">Keeper</button></div>
           </div>
+        </div>
+
+        <div class="wz-field" id="wzEraBox" hidden>
+          <label id="wzLblEra">Draft for</label>
+          <div class="wz-segrow">
+            <div class="wz-seg" data-wz-seg="era" role="group" aria-labelledby="wzLblEra"><button type="button" data-val="current"><span data-era-label="current">This season</span></button><button type="button" data-val="forward"><span data-era-label="forward">Next season</span></button></div>
+          </div>
+          <p class="wz-fhint">Next season prices the pool from live ADP and makes the <span data-era-label="forward">next</span> 1st-round rookie pick draftable. Slots are assigned in order: the first one taken is the 1.01, then 1.02, and so on.</p>
         </div>
 
         <div class="wz-keeper-box" id="wzKeeperBox" hidden>
@@ -377,6 +431,12 @@ _DRAFT_ROOM_HTML = r"""
           <option value="rookie">Rookie (Dynasty)</option>
           <option value="redraft">Redraft</option>
           <option value="keeper">Keeper</option>
+        </select>
+        <!-- Era: current season (default everywhere) vs forward (next-season
+             startup only; draft_room.js forces 'current' for other types). -->
+        <select id="drEra" tabindex="-1">
+          <option value="current" selected>Current season</option>
+          <option value="forward">Next season</option>
         </select>
         <!-- Keeper-only options; shown when Draft Type is Keeper. A keeper
              draft is a redraft where each kept player costs that team the pick

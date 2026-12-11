@@ -109,9 +109,24 @@
       w.adp *= adpFactor;
       ['vor','value','tier','need','ppg'].forEach(function(k){ w[k] += freed * w[k] / base; });
     }
-    var s = w.vor * vorNorm + w.value * valueNorm + w.adp * adpVal
-          + w.tier * tierScore + w.need * need + w.youth * youth
-          + w.mom * mom + (w.ppg || 0) * ppgN;
+    var s;
+    if (pos === 'PICK') {
+      // Forward pick asset (a future 1st-round rookie pick drafted in a
+      // startup): VALUE ONLY. The asset has no position, tier, age, need or
+      // production, so its score is the draft type's value + ADP weights
+      // renormalized over just those two terms -- the same value-vs-slot
+      // expectation logic players get (taking a valuable slot early reads
+      // as a reach via adpVal, letting it fall reads as a steal). The shared
+      // depth normalization and display relabel below still apply. The
+      // implied later-round picks at the same slot are NOT scored or valued
+      // separately: the slot's bundle value is already the input `value`.
+      var _pw = (w.value + w.adp) || 1;
+      s = (w.value * valueNorm + w.adp * adpVal) / _pw;
+    } else {
+      s = w.vor * vorNorm + w.value * valueNorm + w.adp * adpVal
+        + w.tier * tierScore + w.need * need + w.youth * youth
+        + w.mom * mom + (w.ppg || 0) * ppgN;
+    }
 
     if (!o.isSf && pos === 'QB') {
       var teams = o.numTeams ? +o.numTeams : 12;
