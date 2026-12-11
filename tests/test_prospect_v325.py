@@ -83,7 +83,7 @@ def _rb(pid, name, seasons, age=21.5, **kw):
 # ── version ─────────────────────────────────────────────────────
 
 def test_model_version_is_325():
-    assert pm.MODEL_VERSION == "3.27"
+    assert pm.MODEL_VERSION == "3.28"
 
 
 # ── U: frozen quantile anchors ──────────────────────────────────

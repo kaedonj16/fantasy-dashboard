@@ -201,7 +201,15 @@ class TestEndToEnd:
         # career rushing read 20.33 at 14.0% attempt
         # weight; see test_prospect_v323); the step-A
         # delta this test pins is recomputed below.
-        assert new["prospect_score"] == pytest.approx(57.20,
+        # 3.28 re-pin: 57.20 -> 57.47 - both 3.28 QB
+        # mechanisms bind on his file (ablation-verified
+        # 2026-12-11 against the shipped code): the
+        # early-declare credit (3 counting seasons; age
+        # leg 73.85 -> 76.85) is worth +0.77 and the
+        # production x efficiency interaction (efficiency
+        # 48.9) -0.49; the step-A delta this test pins is
+        # recomputed below, not assumed.
+        assert new["prospect_score"] == pytest.approx(57.47,
                                                       abs=0.05)
         monkeypatch.setattr(
             pm, "BLEND_CFG",
@@ -223,7 +231,13 @@ class TestEndToEnd:
         # docked in both arms, the step-A delta this test
         # isolates compresses to -0.14 (57.20 vs 57.34),
         # recomputed here, not assumed.
-        assert old["prospect_score"] == pytest.approx(57.34,
+        # 3.28 re-pin: the un-excluded arm moves with
+        # both 3.28 mechanisms (57.34 -> 57.61;
+        # declare-only 58.10, interaction-only 56.85);
+        # the step-A delta this test isolates is
+        # unchanged at -0.14 (57.47 vs 57.61),
+        # recomputed here, not assumed.
+        assert old["prospect_score"] == pytest.approx(57.61,
                                                       abs=0.05)
 
     def test_smith_fixture_moves_only_a_whisker(self):
@@ -253,7 +267,7 @@ class TestEndToEnd:
 
 class TestVersion:
     def test_model_version_is_311(self):
-        assert pm.MODEL_VERSION == "3.27"
+        assert pm.MODEL_VERSION == "3.28"
 
     def test_shipped_revision_cfgs(self):
         # The 3.11 revision (Kaedon's three calibration flags):

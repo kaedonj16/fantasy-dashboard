@@ -61,7 +61,7 @@ def _season(year, team, att=0, yds=0, rec=0, rec_yds=0, tgts=None,
 # ── version ─────────────────────────────────────────────────────
 
 def test_model_version_is_327():
-    assert pm.MODEL_VERSION == "3.27"
+    assert pm.MODEL_VERSION == "3.28"
 
 
 # ── stature: the tax function ───────────────────────────────────
