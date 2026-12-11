@@ -20,7 +20,7 @@ from __future__ import annotations
 import logging
 import os
 from datetime import date, timedelta
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 from data_building.rookie_pipeline.mock_draft_consensus import _slug
 
 
@@ -2096,6 +2096,87 @@ def _merge_discovered_prospects(
         return prospects
 
 
+def _canonical_priority(p: Dict[str, Any]):
+    """Canonical-record priority for duplicate merging: draft capital
+    first, then a seeded record, then the most complete record."""
+    has_capital = 1 if p.get("projected_pick") else 0
+    is_seed = 1 if str(p.get("source") or "").startswith("seed") else 0
+    completeness = sum(
+        1 for value in p.values()
+        if value is not None and value != "" and value != [])
+    return (has_capital, is_seed, completeness)
+
+
+def _school_history_clusters(
+    group: List[Dict[str, Any]],
+) -> List[List[Dict[str, Any]]]:
+    """
+    Cluster one canonical-name group by documented school history.
+
+    Two records belong to the same cluster when their documented school
+    histories overlap - directly, or through a bridging record (a
+    transfer whose history touches both). The histories are
+    ingestion._prospect_school_keys: the listed school plus any school
+    named in transfer_history, the same attendance sets the Stage 2
+    school-attendance guard uses to attach stat lines. A record with
+    no documented school history cannot be told apart from anyone, so
+    it joins the first cluster - the pre-guard merge behavior.
+    """
+    from .ingestion import _prospect_school_keys
+
+    clusters: List[List[Dict[str, Any]]] = []
+    cluster_keys: List[Set[str]] = []
+    for record in group:
+        keys = _prospect_school_keys(record)
+        if not keys:
+            if clusters:
+                clusters[0].append(record)
+            else:
+                clusters.append([record])
+                cluster_keys.append(set())
+            continue
+        hits = [i for i, ks in enumerate(cluster_keys) if ks & keys]
+        if not hits:
+            clusters.append([record])
+            cluster_keys.append(set(keys))
+            continue
+        target = hits[0]
+        clusters[target].append(record)
+        cluster_keys[target] |= keys
+        # A record bridging two clusters proves they are one person:
+        # fold the bridged clusters into the first hit.
+        for i in reversed(hits[1:]):
+            clusters[target].extend(clusters.pop(i))
+            cluster_keys[target] |= cluster_keys.pop(i)
+    return clusters
+
+
+def _namesake_player_id(record: Dict[str, Any], taken: Set[str]) -> str:
+    """
+    School-suffixed player_id for a namesake split out of a duplicate
+    group (the identity-repair convention: the Holy Cross running back
+    keeps ROOKIE_2027_JOSEPH_WILLIAMS, the Colorado receiver is
+    ROOKIE_2027_JOSEPH_WILLIAMS_COLORADO). The suffix comes from the
+    record's listed school, else its most recent season's team.
+    """
+    from .ingestion import _slug
+
+    base = record.get("player_id") or ""
+    school = record.get("school") or record.get("college") or ""
+    if not school:
+        seasons = [s for s in record.get("seasons") or []
+                   if isinstance(s, dict) and s.get("team")]
+        if seasons:
+            school = max(seasons, key=lambda s: s.get("season") or 0)["team"]
+    suffix = _slug(school) if school else "ALT"
+    candidate = f"{base}_{suffix}" if base else suffix
+    n = 2
+    while candidate in taken:
+        candidate = f"{base}_{suffix}_{n}" if base else f"{suffix}_{n}"
+        n += 1
+    return candidate
+
+
 def _deduplicate_prospects(prospects: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """
     Remove duplicate prospects that have name variations.
@@ -2105,6 +2186,16 @@ def _deduplicate_prospects(prospects: List[Dict[str, Any]]) -> List[Dict[str, An
     "Ryan Coleman-Williams" row instead of grading as a second player.
     The merge keeps the canonical record (seed data / draft capital wins)
     and fills its gaps, including seasons, from the duplicates.
+
+    Namesake guard: when one name group holds records whose documented
+    school histories are DISJOINT, they are different people (the two
+    Joseph Williamses and two Jaxon Potters the 2026-12-11 identity
+    repair had to un-merge by hand) and must not dedupe into one
+    profile. Such a group is clustered by school history
+    (_school_history_clusters), each cluster merges internally as
+    before, and every non-primary cluster keeps its own identity under
+    a school-suffixed player_id. Groups whose histories overlap - and
+    records with no school context at all - merge exactly as before.
     """
     from .ingestion import canonical_prospect_key
 
@@ -2115,21 +2206,41 @@ def _deduplicate_prospects(prospects: List[Dict[str, Any]]) -> List[Dict[str, An
         if not norm_name:
             continue
         groups.setdefault(norm_name, []).append(prospect)
-    
+
     # Find duplicates and merge them
     deduped = []
     duplicates_found = 0
-    
+    taken_ids = {p.get("player_id") for p in prospects if p.get("player_id")}
+
     for norm_name, group in groups.items():
         if len(group) == 1:
             # No duplicate, keep as-is
             deduped.append(group[0])
-        else:
+            continue
+        clusters = _school_history_clusters(group)
+        if len(clusters) == 1:
             # Found duplicates, merge them
             duplicates_found += len(group) - 1
             merged = _merge_duplicate_prospects(group)
             deduped.append(merged)
-    
+            continue
+        # Namesakes with disjoint school histories: distinct prospects.
+        duplicates_found += sum(len(c) - 1 for c in clusters)
+        merged_records = [
+            _merge_duplicate_prospects(cluster) if len(cluster) > 1 else cluster[0]
+            for cluster in clusters
+        ]
+        primary = max(range(len(merged_records)),
+                      key=lambda i: _canonical_priority(merged_records[i]))
+        for i, record in enumerate(merged_records):
+            if i != primary:
+                record = dict(record)
+                record["player_id"] = _namesake_player_id(record, taken_ids)
+                taken_ids.add(record["player_id"])
+            deduped.append(record)
+        print(f"[pipeline] Namesake split: {group[0].get('name')} kept as "
+              f"{len(clusters)} distinct prospects (disjoint school histories)")
+
     return deduped
 
 
@@ -2146,19 +2257,7 @@ def _merge_duplicate_prospects(duplicates: List[Dict[str, Any]]) -> Dict[str, An
     if not duplicates:
         return {}
 
-    def completeness_score(p: Dict[str, Any]) -> int:
-        score = 0
-        for key, value in p.items():
-            if value is not None and value != "" and value != []:
-                score += 1
-        return score
-
-    def canonical_priority(p: Dict[str, Any]):
-        has_capital = 1 if p.get("projected_pick") else 0
-        is_seed = 1 if str(p.get("source") or "").startswith("seed") else 0
-        return (has_capital, is_seed, completeness_score(p))
-
-    sorted_duplicates = sorted(duplicates, key=canonical_priority, reverse=True)
+    sorted_duplicates = sorted(duplicates, key=_canonical_priority, reverse=True)
     merged = dict(sorted_duplicates[0])  # Start with the canonical record
     
     # Fill in missing fields from other records
