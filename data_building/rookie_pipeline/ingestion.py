@@ -2883,6 +2883,17 @@ def _filter_years_needing_fetch(
 _SKILL_POSITIONS = {"QB", "RB", "WR", "TE"}
 
 
+# School spellings that differ across sources for the SAME school,
+# keyed by their _team_key form: nflverse lists the full formal
+# name where CFBD files the short form. Exact-key matches only -
+# "mississippi" is the University of Mississippi (Ole Miss);
+# "mississippi state" is a different school and a different key.
+_SCHOOL_KEY_ALIASES = {
+    "southern mississippi": "southern miss",
+    "mississippi": "ole miss",
+}
+
+
 def _team_key(team) -> str:
     """Comparison key for school/team names across sources (CFBD team
     vs Sportradar team_name vs nflverse college): case, punctuation
@@ -2897,7 +2908,8 @@ def _team_key(team) -> str:
     for suf in (" university", " college"):
         if s.endswith(suf):
             s = s[:-len(suf)]
-    return s.strip()
+    s = s.strip()
+    return _SCHOOL_KEY_ALIASES.get(s, s)
 
 
 def _prospect_school_keys(prospect: Dict) -> Set[str]:
@@ -3065,6 +3077,297 @@ def _filter_rows_to_attended_schools(
     return kept, rejected
 
 
+# ─────────────────────────────────────────────────────────────────────
+# Alias name-form attach (the Round 4 rules, R1-R7 + token subset)
+#
+# CFBD files a slice of players under a name form no listing uses -
+# a legal first name ("Cameron Ward"), a middle-name form ("Devin
+# Lewis Fuller"), a misspelling ("Jhurell Pressley"), a nickname
+# ("P.J. Walker" for Phillip Walker). Their rows sit in the index
+# under the payload spelling while the prospect looks himself up
+# under the listing spelling, so his seasons die at the name join
+# and he grades on an empty file. The December 2026 Round 4 fold-in
+# attached 134 such seasons by hand under fixed adjudication rules;
+# this pass teaches the fetch the same rules so a re-derivation
+# (the reference-population build above all) reproduces them.
+#
+# The rules classify the relation between the prospect's canonical
+# key and the payload key (both already passed through
+# normalize_name, so punctuation, suffixes and spaced initials are
+# folded before classification):
+#   R1  first and last tokens equal, the middle differs (a middle
+#       name carried or dropped, one half of a hyphenated surname
+#       carried or dropped: "Jacory Merritt" for Jacory
+#       Croskey-Merritt, "Jalen Cropper" for Jalen Moreno-Cropper)
+#   R2  first-token prefix, either direction, min length 3
+#       (Cam/Cameron, Josh/Joshua, Ced/Cedrick)
+#   R3  edit distance 1 on the full name or the first token
+#       (Jhurrell/Jhurell, Manasseh/Manassah)
+#   R4  the prospect's first token is a suffix of the payload's
+#       (Bisi/Olabisi, Dre/Andre)
+#   R5  a standard diminutive pair (Mike/Michael, Nate/Nathan)
+#   SUBSET  the payload's token set is a strict subset of the
+#       prospect's under the same first token (the surname-part
+#       drop: "Marcus Rosemy" for Marcus Rosemy-Jacksaint,
+#       "Keandre Lambert" for KeAndre Lambert-Smith)
+#   R7  no name relation at all: a nickname or initials form,
+#       admitted only when exactly one payload name carries the
+#       prospect's last token at the school, the rows' filed
+#       position agrees with the prospect's, and no other prospect
+#       claims the rows (P.J. Walker, Donnel Pumphrey for DJ
+#       Pumphrey, Asim Rose for A.J. Rose, Alton Howard for Pig
+#       Howard, Davontavean Martin for Tay Martin)
+#
+# Every attach is gated the way the adjudication gated it - a
+# wrong-player attach is worse than an empty file:
+#   * school: rows move per (year, team) group, and only groups at
+#     one of the prospect's documented schools (listed school plus
+#     transfer_history, via _prospect_school_keys) move at all. A
+#     prospect with no documented school gets no alias attach -
+#     there is nothing to verify against.
+#   * no stacking: a group never lands on a (year, team) the
+#     prospect's own key already covers; alias rows fill gaps, they
+#     never fold onto existing rows.
+#   * competing claimants: a (payload, year, team) group claimed by
+#     two prospects in the run goes to neither.
+#   * cross-owner: when the payload key is itself another prospect's
+#     exact key, only groups at schools that owner does not attend
+#     may be claimed (the two Thomases: "Michael Thomas" the payload
+#     key belongs to the Ohio State prospect, but its Southern Miss
+#     groups belong to Mike Thomas, and the school rule is what
+#     tells them apart).
+# The pass runs BEFORE the school-attendance guard: the guard would
+# delete the Southern Miss groups from the Ohio State prospect's key
+# before an alias claim could rescue them.
+# ─────────────────────────────────────────────────────────────────────
+
+_CFBD_DIMINUTIVES = {
+    ("mike", "michael"), ("michael", "mike"), ("nate", "nathan"),
+    ("nathan", "nate"), ("jeff", "jeffery"), ("jeffery", "jeff"),
+    ("jeff", "jeffrey"), ("jeffrey", "jeff"), ("will", "william"),
+    ("bill", "william"), ("bob", "robert"), ("rob", "robert"),
+    ("chris", "christopher"), ("matt", "matthew"), ("dan", "daniel"),
+    ("joe", "joseph"), ("tom", "thomas"), ("jim", "james"),
+    ("ben", "benjamin"), ("sam", "samuel"), ("nick", "nicholas"),
+    ("zach", "zachary"), ("jake", "jacob"), ("steve", "steven"),
+    ("dave", "david"), ("alex", "alexander"), ("tony", "anthony"),
+    ("tim", "timothy"), ("greg", "gregory"), ("jon", "jonathan"),
+    ("jonathan", "jon"), ("ed", "edward"), ("ted", "edward"),
+    ("ron", "ronald"), ("don", "donald"), ("ken", "kenneth"),
+    ("larry", "lawrence"), ("ray", "raymond"), ("fred", "frederick"),
+}
+
+
+def _edit_distance_one(a: str, b: str) -> bool:
+    """True when a and b differ by exactly one insertion, deletion
+    or substitution (the Round 4 R3 test)."""
+    if a == b:
+        return False
+    la, lb = len(a), len(b)
+    if abs(la - lb) > 1:
+        return False
+    if la == lb:
+        return sum(1 for x, y in zip(a, b) if x != y) == 1
+    if la > lb:
+        a, b = b, a
+        la, lb = lb, la
+    i = j = diff = 0
+    while i < la and j < lb:
+        if a[i] == b[j]:
+            i += 1
+            j += 1
+        else:
+            diff += 1
+            j += 1
+        if diff > 1:
+            return False
+    return True
+
+
+def _cfbd_alias_rule(census_key: str, payload_key: str) -> Optional[str]:
+    """
+    Classify the name-form relation between a prospect's canonical
+    key and a payload canonical key under the Round 4 rules (see the
+    block comment above). Returns the rule name, or None when no
+    R1-R5/subset relation holds (the caller then decides whether the
+    pair is an R7 candidate). Exact equality is not an alias.
+    """
+    if not census_key or not payload_key or census_key == payload_key:
+        return None
+    ct, pt = census_key.split(), payload_key.split()
+    if not ct or not pt:
+        return None
+    if ct[-1] == pt[-1]:
+        cf, pf = ct[0], pt[0]
+        if cf == pf:
+            return "R1-middle"
+        if ((cf.startswith(pf) or pf.startswith(cf))
+                and min(len(cf), len(pf)) >= 3):
+            return "R2-prefix"
+        if (_edit_distance_one(census_key, payload_key)
+                or _edit_distance_one(cf, pf)):
+            return "R3-edit1"
+        if len(pf) > len(cf) and pf.endswith(cf):
+            return "R4-suffix"
+        if (cf, pf) in _CFBD_DIMINUTIVES:
+            return "R5-diminutive"
+    if (pt[0] == ct[0] and len(pt) >= 2
+            and set(pt) < set(ct)):
+        return "SUBSET-surname-part"
+    return None
+
+
+def _attach_alias_name_rows(
+    by_name: Dict[int, Dict[str, List]],
+    prospects: List[Dict],
+    years: List[int],
+) -> Tuple[int, int, Dict[str, str]]:
+    """
+    Move CFBD rows filed under an alias name form into the owning
+    prospect's canonical key, under the Round 4 adjudication rules
+    and gates (see the block comment above). Mutates by_name.
+    Returns (groups_attached, groups_refused, alias_map) where
+    alias_map is {payload_key: prospect_key} for every payload key
+    at least one group moved from - the caller uses it to fold the
+    games-played side map, which is keyed by the same name forms.
+    """
+    entries: List[Dict] = []
+    owner_schools: Dict[str, Set[str]] = {}
+    for p in prospects or []:
+        name = p.get("name")
+        if not name:
+            continue
+        key = canonical_prospect_key(name)
+        schools = _prospect_school_keys(p)
+        pos = (p.get("position") or "").upper()
+        if pos == "FB":
+            pos = "RB"
+        entries.append({"key": key, "name": name, "pos": pos,
+                        "schools": schools})
+        owner_schools.setdefault(key, set()).update(schools)
+    if not entries:
+        return 0, 0, {}
+
+    # R7 uniqueness evidence: for each last token, the payload keys
+    # carrying it and the team keys their rows cover, across the
+    # whole window - a nickname form is admissible only when it is
+    # the ONLY name with that surname at the claimed school.
+    last_token_keys: Dict[str, Set[str]] = {}
+    last_token_teams: Dict[str, Dict[str, Set[str]]] = {}
+    for yr in years:
+        for key, rows in (by_name.get(yr) or {}).items():
+            toks = key.split()
+            if not toks:
+                continue
+            last_token_keys.setdefault(toks[-1], set()).add(key)
+            teams = last_token_teams.setdefault(toks[-1], {})
+            for r in rows:
+                tk = _team_key(r.get("team"))
+                if tk:
+                    teams.setdefault(key, set()).add(tk)
+
+    # Collect claims first; conflicts are resolved before any row
+    # moves, so a refused claim leaves the index untouched.
+    claims: Dict[Tuple[str, int, str], List[Dict]] = {}
+    for yr in years:
+        index = by_name.get(yr) or {}
+        if not index:
+            continue
+        by_first: Dict[str, List[str]] = {}
+        by_last: Dict[str, List[str]] = {}
+        for key in index:
+            toks = key.split()
+            if not toks:
+                continue
+            by_first.setdefault(toks[0], []).append(key)
+            by_last.setdefault(toks[-1], []).append(key)
+        for e in entries:
+            if not e["schools"]:
+                continue
+            toks = e["key"].split()
+            if not toks:
+                continue
+            candidates = (set(by_last.get(toks[-1], ()))
+                          | set(by_first.get(toks[0], ())))
+            for pk in sorted(candidates):
+                if pk == e["key"]:
+                    continue
+                rule = _cfbd_alias_rule(e["key"], pk)
+                if rule is None:
+                    if pk.split()[-1] != toks[-1]:
+                        continue
+                    rule = "R7-unique-nickname"
+                groups: Dict[str, List] = {}
+                for r in index.get(pk, []):
+                    groups.setdefault(_team_key(r.get("team")),
+                                      []).append(r)
+                for tk, grows in sorted(groups.items()):
+                    if tk not in e["schools"]:
+                        continue
+                    if rule == "R7-unique-nickname":
+                        rivals = {
+                            k for k in last_token_keys.get(toks[-1], ())
+                            if tk in last_token_teams.get(
+                                toks[-1], {}).get(k, set())}
+                        if rivals != {pk}:
+                            continue
+                        positions = {(r.get("position") or "").upper()
+                                     for r in grows}
+                        if positions != {e["pos"]}:
+                            continue
+                    claims.setdefault((pk, yr, tk), []).append(
+                        {"entry": e, "rule": rule, "rows": grows})
+
+    attached = refused = 0
+    alias_map: Dict[str, str] = {}
+    for (pk, yr, tk), claimants in sorted(claims.items()):
+        claimants_by_key = {c["entry"]["key"]: c for c in claimants}
+        if len(claimants_by_key) != 1:
+            refused += 1
+            display = claimants[0]["entry"]["name"]
+            print(f"[cfbd] alias attach: refused '{pk}' {yr} at "
+                  f"'{tk}' - claimed by {len(claimants_by_key)} "
+                  f"prospects (e.g. '{display}')")
+            continue
+        claim = claimants[0]
+        e = claim["entry"]
+        if pk in owner_schools and pk != e["key"]:
+            # The payload key is another prospect's exact key: only
+            # groups at schools that owner does not attend may move.
+            if not owner_schools[pk] or tk in owner_schools[pk]:
+                refused += 1
+                print(f"[cfbd] alias attach: refused '{pk}' {yr} at "
+                      f"'{tk}' for '{e['name']}' - the key belongs "
+                      f"to another prospect in the run")
+                continue
+        index = by_name.get(yr) or {}
+        existing_teams = {_team_key(r.get("team"))
+                          for r in index.get(e["key"], [])}
+        if tk in existing_teams:
+            refused += 1
+            print(f"[cfbd] alias attach: refused '{pk}' {yr} at "
+                  f"'{tk}' for '{e['name']}' - his own key already "
+                  f"covers that team-season (no stacking)")
+            continue
+        rows = index.get(pk, [])
+        moving = [r for r in rows if _team_key(r.get("team")) == tk]
+        if not moving:
+            continue
+        index[e["key"]] = index.get(e["key"], []) + moving
+        remaining = [r for r in rows if _team_key(r.get("team")) != tk]
+        if remaining:
+            index[pk] = remaining
+        else:
+            del index[pk]
+        alias_map[pk] = e["key"]
+        attached += 1
+        team_display = moving[0].get("team") or tk
+        print(f"[cfbd] alias attach: '{moving[0].get('player')}' "
+              f"{yr} at '{team_display}' -> prospect '{e['name']}' "
+              f"({claim['rule']})")
+    return attached, refused, alias_map
+
+
 def fetch_cfbd_college_stats(
     draft_year: int,
     fetch_games_played: bool = False,
@@ -3098,13 +3401,17 @@ def fetch_cfbd_college_stats(
         prospects: The run's prospect dicts (name / school / position,
             transfer_history when known). Used to gate the attach
             of unknown-position ("?") CFBD rows under the identity
-            standard in _attach_unknown_position_rows, and to run the
-            school-attendance guard (_filter_rows_to_attended_schools)
-            that keeps a same-name namesake's rows out of a prospect's
-            seasons. Default None: unknown-position rows are counted
-            and left unattached, and the attendance guard does not
-            run - without prospect context there is nothing to verify
-            against, and an empty file beats a wrong-player attach.
+            standard in _attach_unknown_position_rows, to run the
+            alias name-form attach (_attach_alias_name_rows) that
+            rescues seasons CFBD filed under a legal / middle-name /
+            nickname form, and to run the school-attendance guard
+            (_filter_rows_to_attended_schools) that keeps a same-name
+            namesake's rows out of a prospect's seasons. Default
+            None: unknown-position rows are counted and left
+            unattached, the alias attach and the attendance guard do
+            not run - without prospect context there is nothing to
+            verify against, and an empty file beats a wrong-player
+            attach.
     """
 
     if not CFBD_KEY:
@@ -3231,6 +3538,23 @@ def fetch_cfbd_college_stats(
                 print(f"[cfbd] {unknown_rows} unknown-position rows left "
                       f"unattached (no prospect context to verify against)")
 
+        # Alias name-form attach (the Round 4 rules): rows filed
+        # under a legal / middle-name / nickname form move into the
+        # owning prospect's key, gated on school, position (R7),
+        # claimant uniqueness and the no-stacking rule. Runs BEFORE
+        # the attendance guard below on purpose: the guard would
+        # delete a cross-owned key's unattended-school groups (the
+        # Southern Miss rows under "Michael Thomas") before an alias
+        # claim could rescue them. See _attach_alias_name_rows.
+        alias_map: Dict[str, str] = {}
+        if prospects:
+            n_att, n_ref, alias_map = _attach_alias_name_rows(
+                by_name, prospects, years)
+            if n_att or n_ref:
+                print(f"[cfbd] Alias name-form attach: {n_att} "
+                      f"player-year-team group(s) attached under "
+                      f"the Round 4 rules, {n_ref} refused")
+
         # School-attendance guard (2026-12-11): with the run's
         # prospects in hand, a name-shared namesake's rows are removed
         # from the index before anything downstream (depth ranks,
@@ -3267,6 +3591,28 @@ def fetch_cfbd_college_stats(
         # before joining.
         gp_by_key = _rekey_by_canonical(games_played_map)
         ppa_by_key = _rekey_by_canonical(ppa_map)
+
+        # Games played for alias-attached players arrives under the
+        # payload name form (the box payloads file "Cameron Ward",
+        # not "Cam Ward"): fold it into the prospect's key, his own
+        # entries winning. Skipped when the payload key is itself
+        # another prospect's exact key - two men's games share that
+        # box name and cannot be separated (the two Thomases), so
+        # those seasons honestly carry no GP rather than a merged
+        # count. (The PPA map needs no such fold: the model never
+        # reads the cfbd_*_ppa season fields.)
+        if alias_map:
+            run_keys = {canonical_prospect_key(p.get("name") or "")
+                        for p in prospects or [] if p.get("name")}
+            for payload_key, prospect_key in alias_map.items():
+                if payload_key in run_keys:
+                    continue
+                extra = gp_by_key.get(payload_key)
+                if not extra:
+                    continue
+                merged = dict(extra)
+                merged.update(gp_by_key.get(prospect_key) or {})
+                gp_by_key[prospect_key] = merged
 
         # Team games per (year, team) from the GP map: the denominator
         # for the fragment coverage gate below. Only available when
