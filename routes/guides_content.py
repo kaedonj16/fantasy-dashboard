@@ -4114,6 +4114,49 @@ GUIDE_ORDER = [
 ]
 
 
+# End-of-article CTA pairing: the one live tool or board each guide
+# points its readers at, rendered by the shared article template in
+# routes/public_bp.py. Defined once here, with the guide metadata, so
+# no template hardcodes a per-article link. A guide missing from the
+# map falls back to the trade calculator.
+GUIDE_TOOL_LINKS = {
+    "dynasty-trade-value": ("/dynasty-trade-value-chart", "dynasty trade value chart"),
+    "superflex-vs-1qb": ("/dynasty-trade-value-chart", "dynasty trade value chart"),
+    "reading-advanced-metrics": ("/metrics", "advanced metrics board"),
+    "rookie-draft-strategy": ("/prospects", "prospect rankings"),
+    "buy-low-sell-high": ("/trade", "trade calculator"),
+    "evaluating-a-trade": ("/trade", "trade calculator"),
+    "two-for-one-consolidation-trade-case": ("/trade", "trade calculator"),
+    "dynasty-rebuild-strategy": ("/rankings/dynasty", "dynasty rankings"),
+    "contending-in-dynasty": ("/rankings/dynasty", "dynasty rankings"),
+    "te-premium-leagues": ("/rankings/dynasty", "dynasty rankings"),
+    "startup-draft-guide": ("/rankings/dynasty", "dynasty rankings"),
+    "waiver-wire-and-faab": ("/rankings/rest-of-season", "rest-of-season rankings"),
+    "adp-vs-trade-value": ("/dynasty-trade-value-chart", "dynasty trade value chart"),
+    "positional-aging-curves": ("/rankings/dynasty", "dynasty rankings"),
+    "using-the-trade-calculator": ("/trade", "trade calculator"),
+    "fantasy-playoff-checklist": ("/rankings/rest-of-season", "rest-of-season rankings"),
+    "streaming-defenses-and-kickers": ("/rankings/rest-of-season", "rest-of-season rankings"),
+    "panic-meter-when-to-worry": ("/rankings/rest-of-season", "rest-of-season rankings"),
+    "usage-over-box-score": ("/metrics", "advanced metrics board"),
+    "panic-meter-week-9": ("/rankings/rest-of-season", "rest-of-season rankings"),
+    "dynasty-outlook-washington-burden-golden": ("/dynasty-trade-value-chart", "dynasty trade value chart"),
+    "dynasty-outlook-olave-flowers-mcmillan": ("/dynasty-trade-value-chart", "dynasty trade value chart"),
+    "dynasty-outlook-chase-st-brown-lamb": ("/dynasty-trade-value-chart", "dynasty trade value chart"),
+    "dynasty-outlook-burden-tate-golden": ("/dynasty-trade-value-chart", "dynasty trade value chart"),
+    "trade-windows-week-7": ("/trade", "trade calculator"),
+    "carnell-tate-trade-polls": ("/trade", "trade calculator"),
+}
+
+_DEFAULT_GUIDE_TOOL = ("/trade", "trade calculator")
+
+
+def guide_tool_link(slug: str) -> tuple:
+    """(href, label) of the live tool/board a guide's closing CTA
+    points at; the trade calculator is the default pairing."""
+    return GUIDE_TOOL_LINKS.get(slug, _DEFAULT_GUIDE_TOOL)
+
+
 # ── Read time + section helpers ─────────────────────────────────────────────
 # Pure functions over a guide's body HTML, shared by the index cards, the
 # article header, and the tests so every surface agrees on the numbers.
