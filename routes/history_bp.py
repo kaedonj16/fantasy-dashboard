@@ -237,6 +237,67 @@ def api_history_wrapped(platform: str, season: int, league_id: str):
         return _api_err("Request failed", e)
 
 
+@history_bp.route("/api/my-season/wrapped")
+def api_my_season_wrapped():
+    """Build the My Season Wrapped overlay: the signed-in user's season
+    across ALL their connected leagues. Lazy-loaded from the Portfolio
+    page launcher. {"html": ""} when the user is not signed in to an
+    account, when NFL Week 17 has not ended yet (the deck's global
+    gate), or when the user has fewer than 2 loadable leagues."""
+    from app import _api_err, get_league_ctx_from_cache
+    from flask import session as _session
+
+    try:
+        account_id = _session.get("account_id")
+        if not account_id:
+            return jsonify({"html": ""})
+
+        from dashboard_services.my_season import (
+            aggregate_portfolio,
+            collect_my_season_leagues,
+            my_season_available,
+            my_season_unlocked,
+        )
+        from dashboard_services.pages.history_page import (
+            render_my_season_wrapped_overlay,
+        )
+
+        nfl_state = {}
+        try:
+            from app import get_nfl_state
+            nfl_state = get_nfl_state() or {}
+        except Exception:
+            nfl_state = {}
+        season = api_int("season", 0)
+        if not season:
+            season = int(nfl_state.get("season") or 0)
+        if not season:
+            from datetime import datetime
+            season = datetime.now().year
+        if not my_season_unlocked(season, nfl_state):
+            return jsonify({"html": ""})
+
+        leagues = collect_my_season_leagues(
+            account_id, season, get_league_ctx_from_cache)
+        agg = aggregate_portfolio(leagues)
+        if not my_season_available(agg):
+            return jsonify({"html": ""})
+
+        display_name = (
+            _session.get("account_first_name")
+            or _session.get("account_email")
+            or _session.get("viewer_username") or "")
+        html = render_my_season_wrapped_overlay(agg, season,
+                                                str(display_name))
+        return jsonify({"html": html})
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception("[api_my_season_wrapped] Error")
+        return _api_err("Request failed", e)
+
+
 @history_bp.route("/api/history/<platform>/<int:season>/<league_id>/standings")
 def api_history_standings(platform: str, season: int, league_id: str):
     """Get regular season standings."""

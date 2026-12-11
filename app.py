@@ -50847,8 +50847,31 @@ def build_portfolio_body(
                     + "<div class='pf-ins-head'><h2>Portfolio insights</h2></div>"
                     + pos_card + nfl_html + bye_html + holdings_html
                     + "</div>" + acc_script + "</section>")
+    # My Season Wrapped entry: only for users with 2+ leagues (a single
+    # league already has its own Season Wrapped; a cross-league deck for
+    # one league would be pointless), and only once NFL Week 17 has
+    # ended (my_season_unlocked: a season retrospective stays hidden
+    # while the season is still being played). Lazy: the button fetches
+    # the deck from /api/my-season/wrapped on first click.
+    _ms_launcher = ""
+    if num_leagues >= 2:
+        try:
+            from dashboard_services.my_season import (
+                my_season_unlocked as _ms_unlocked,
+            )
+            if _ms_unlocked(season, get_nfl_state()):
+                from dashboard_services.pages.history_page import (
+                    my_season_launcher_html as _ms_launcher_html,
+                )
+                _ms_launcher = (
+                    "<div style='margin-bottom:14px;'>"
+                    + _ms_launcher_html() + "</div>")
+        except Exception:
+            _ms_launcher = ""
     return (css + '<div style="max-width:1040px;margin:0 auto;">'
-            + top_strip + moves_card + league_card + insights + '</div>')
+            + _ms_launcher
+            + top_strip + moves_card + league_card
+            + insights + '</div>')
 
 
 # build_scout_body / _week_proj_points live in dashboard_services/pages/scout_page.py

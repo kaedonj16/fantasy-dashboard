@@ -64994,6 +64994,131 @@ html.br-scroll-locked {
     z-index: 0;
 }
 
+/* ── My Season Wrapped (cross-league deck) ──────────────────────────────
+   Grounds are FLAT solids in this deck (the approved mock's rule: no
+   gradient, mesh, or sheen), using the production palette's own hues. */
+.wrapped-overlay.wrapped-overlay-myseason .wrapped-stage .wrapped-slide.timo-t-navy { background: #122d4b; }
+.wrapped-overlay.wrapped-overlay-myseason .wrapped-stage .wrapped-slide.timo-t-pink { background: #f6a8c1; }
+.wrapped-overlay.wrapped-overlay-myseason .wrapped-stage .wrapped-slide.timo-t-cream { background: #f6efe1; }
+.wrapped-overlay.wrapped-overlay-myseason .wrapped-stage .wrapped-slide.timo-t-royal { background: #2440d8; }
+.wrapped-overlay.wrapped-overlay-myseason .wrapped-stage .wrapped-slide.timo-t-lime { background: #c8f04b; }
+.wrapped-overlay.wrapped-overlay-myseason .wrapped-stage .wrapped-slide.timo-t-black { background: #101014; }
+.wrapped-overlay.wrapped-overlay-myseason .wrapped-stage .wrapped-slide.timo-t-orange { background: #f6502e; }
+.wrapped-overlay.wrapped-overlay-myseason .wrapped-stage .wrapped-slide.timo-t-gold { background: #e9b949; }
+.wrapped-overlay.wrapped-overlay-myseason .wrapped-stage .wrapped-slide.timo-t-sky { background: #38bdf8; }
+
+/* The shared chalk play: identical svg on every slide, all copies on
+   the same 20s cycle from inject time, so the crossfade reads as one
+   fixed layer. Ink is currentColor from the slide theme. */
+.ms-play {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    color: #ffffff;
+}
+.wrapped-timo-light .ms-play { color: #122d4b; }
+.ms-play-dim { opacity: .55; }
+.ms-play svg { width: 100%; height: 100%; display: block; }
+.ms-los { opacity: 0; animation: msLos 20s linear infinite; }
+.ms-m {
+    opacity: 0;
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: msMark 20s linear infinite;
+    animation-delay: var(--d, 0s);
+    animation-fill-mode: backwards;
+}
+.ms-route {
+    opacity: .35;
+    stroke-dasharray: 100;
+    stroke-dashoffset: 100;
+    animation: msRoute 20s linear infinite;
+    animation-delay: var(--d, 0s);
+    animation-fill-mode: backwards;
+}
+.ms-dot {
+    opacity: 0;
+    animation: msDot 20s linear infinite;
+    animation-delay: var(--d, 0s);
+    animation-fill-mode: backwards;
+}
+.ms-qb {
+    opacity: 0;
+    animation: msQb 20s linear infinite;
+    animation-delay: .3s;
+    animation-fill-mode: backwards;
+}
+.ms-held { animation: msHeld 20s linear infinite; }
+.ms-ball-static { display: none; }
+@keyframes msLos {
+    0% { opacity: 0; }
+    4% { opacity: .22; }
+    88% { opacity: .22; }
+    95%, 100% { opacity: 0; }
+}
+@keyframes msMark {
+    0% { opacity: 0; transform: scale(.4); }
+    4% { opacity: .3; transform: scale(1.1); }
+    7% { transform: scale(1); }
+    88% { opacity: .3; }
+    95%, 100% { opacity: 0; }
+}
+@keyframes msRoute {
+    0% { stroke-dashoffset: 100; }
+    13% { stroke-dashoffset: 0; }
+    88% { opacity: .35; }
+    95%, 100% { opacity: 0; }
+}
+@keyframes msDot {
+    0% { opacity: 0; }
+    3% { opacity: .4; }
+    88% { opacity: .4; }
+    95%, 100% { opacity: 0; }
+}
+@keyframes msQb {
+    0% { opacity: 0; transform: translateY(0); }
+    3% { opacity: .32; }
+    38% { transform: translateY(0); }
+    44% { transform: translateY(6px); }
+    50% { transform: translateY(12px); }
+    56% { transform: translateY(19px); }
+    88% { opacity: .32; transform: translateY(19px); }
+    95%, 100% { opacity: 0; transform: translateY(19px); }
+}
+@keyframes msHeld {
+    0%, 60% { opacity: .5; }
+    62%, 100% { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .ms-play line, .ms-play circle, .ms-play path, .ms-play g {
+        animation: none !important;
+    }
+    .ms-los { opacity: .22; }
+    .ms-m { opacity: .3; transform: none; }
+    .ms-route { stroke-dashoffset: 0; opacity: .35; }
+    .ms-dot { opacity: .4; }
+    .ms-qb { opacity: .32; transform: none; }
+    .ms-held, .ms-ball, .ms-pulse, .ms-yac { display: none; }
+    .ms-ball-static { display: block; }
+}
+
+.tw-footnote {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: clamp(9.5px, 2.5cqw, 11.5px);
+    font-weight: 600;
+    letter-spacing: .08em;
+    opacity: .65;
+    margin-top: 3.2cqw;
+}
+.tw-champ-crown {
+    width: 13cqw;
+    height: 13cqw;
+    fill: #122d4b;
+    margin-bottom: 2.4cqw;
+}
+.tw-body-mschamp .tw-tg { border-style: dashed; }
+
 .tw-head, .tw-foot {
     position: relative;
     z-index: 2;
