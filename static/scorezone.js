@@ -31,6 +31,8 @@
   var _demoT    = parseFloat(_state.demo_t || 150);
   var _scope    = _state.scope || 'league';
   var _filters  = { nfl: 'all', rostered: 'all', pos: 'all', stat: 'all' };
+  var _nflTouched = false; // true once the viewer manually taps a game pill (incl. 'all'); auto single-live default never overrides it
+  var _fbMountGid = null; // game id whose field board last rendered as a mount; a changed selection re-mounts (backload animation)
   var _filterOpen  = false;
   var _myTeamOnly  = false;
   var _bigPlaysOnly = false; // TD or >=4 fantasy pts
@@ -349,6 +351,7 @@
     // typeof-guard: always defined in production, but _setState is also
     // exercised standalone by node harnesses that extract it in isolation.
     if (typeof _applyGameLink === 'function') _applyGameLink();
+    if (typeof _applySingleLiveDefault === 'function') _applySingleLiveDefault();
   }
 
   // Deep link from the matchup drive bar (and any future surface):
@@ -444,6 +447,43 @@
       if (String((info[pids[j]] || {}).game_code || '') === '1') return true;
     }
     return false;
+  }
+
+  // Primetime default: when exactly ONE NFL game is live (or at halftime),
+  // there is only one game to watch, so land on it instead of 'all' -- the
+  // 'all' view has no field board (_renderNflBoard returns '' for 'all').
+  // Fires only while the viewer is still on 'all' and has never manually
+  // tapped a game pill in this scope (_nflTouched); a manual pick (incl.
+  // tapping 'all') wins for the rest of the scope. Idempotent: a no-op when
+  // the sole live game is already selected, and it never bounces a selection
+  // back to 'all' when that game goes final. Skipped while a scope load or
+  // a progressive My Leagues stream is still in flight, so a partial slate
+  // (which may only momentarily show one live game) cannot lock a pick in.
+  function _soleLiveGameId() {
+    var liveIds = [];
+    var opts = _nflMatchupOptions();
+    for (var i = 0; i < opts.length; i++) {
+      var o = opts[i];
+      var g = (_state.games || {})[o.id]
+        || (typeof _nflGameInfoUncached === 'function' ? _nflGameInfoUncached(o.id) : null)
+        || o;
+      var norm = _normGameStatus(g);
+      if (norm === 'live' || norm === 'halftime') liveIds.push(o.id);
+    }
+    return liveIds.length === 1 ? liveIds[0] : null;
+  }
+
+  function _applySingleLiveDefault() {
+    if (_nflTouched) return false;
+    if (typeof _loadingScope !== 'undefined' && _loadingScope) return false;
+    if (typeof _streaming !== 'undefined' && _streaming) return false;
+    if (_filters.nfl !== 'all') return false;
+    var soleLiveId = _soleLiveGameId();
+    if (!soleLiveId) return false;
+    if (_filters.nfl === soleLiveId) return false;
+    _filters.nfl = soleLiveId;
+    _feedPage = 0;
+    return true;
   }
 
   function _matchupIsLive(matchups) {
@@ -4286,7 +4326,14 @@
       // The shared app.js renderer owns the board markup on the real page, so
       // the button must attach here too. Without this the button only existed
       // in the scorezone.js fallback below, which never runs when app.js loaded.
-      return window._rzRenderGameBoard(g, { id: 'rz-nfl-board', fieldBoard: true, fbLive: _animationMode === 'live', pbpPlays: (_state.pbp_by_game || {})[_filters.nfl] || [], fbMeta: _fbPinMeta }) + _dirBoardFootHtml(g) + _boxScoreButtonHtml() + _stickyBarHtml(g);
+      // First render of this game selection is a mount: the board may
+      // backload-animate its latest play once (app.js gates that on a
+      // missing drive-signature baseline, so later bulk renders of the
+      // same selection stay static even though fbBackload stays true
+      // until the selection changes).
+      var fbMount = _fbMountGid !== _filters.nfl;
+      if (fbMount) _fbMountGid = _filters.nfl;
+      return window._rzRenderGameBoard(g, { id: 'rz-nfl-board', fbBackload: fbMount, fieldBoard: true, fbLive: _animationMode === 'live', pbpPlays: (_state.pbp_by_game || {})[_filters.nfl] || [], fbMeta: _fbPinMeta }) + _dirBoardFootHtml(g) + _boxScoreButtonHtml() + _stickyBarHtml(g);
     }
     var norm = _normGameStatus(g);
     var live = norm === 'live';
@@ -6300,6 +6347,7 @@
         var next = btn.dataset.nflGid || 'all';
         if (_filters.nfl === next) return; // re-tapping the selection is a no-op
         _filters.nfl = next;
+        _nflTouched = true;
         if (_dir.on) {
           _dir.manualGid = next;
           _dir.pending = null;
@@ -6514,6 +6562,7 @@
   function _partialUpdate() {
     if (_boxSheetIsOpen()) { _boxDeferredPatch = true; return; }
     _resetGameCache();
+    _applySingleLiveDefault();
     // Update timer text
     var timerEl = document.getElementById('rz-timer');
     if (timerEl) { timerEl.textContent = _fmtTimer(_countdown); timerEl.classList.remove('rz-timer-refreshing'); }
@@ -6742,6 +6791,7 @@
   function _render() {
     if (_boxSheetIsOpen()) { _boxDeferredPatch = true; _boxDeferredRender = true; return; }
     _resetGameCache();
+    _applySingleLiveDefault();
     var TABS = _tabsFor();
     if (!TABS.some(function(t) { return t.key === _activeTab; })) _activeTab = 'plays';
 
@@ -6936,6 +6986,8 @@
         _animationMode = 'bulk';
         _animationNewIds = new Set();
         _filters = { nfl: 'all', rostered: 'all', pos: 'all', stat: 'all' };
+        _nflTouched = false; // new scope gets a fresh single-live default decision
+        _fbMountGid = null; // the board remounts under the new scope
         _shownFeedIds = new Set(_shownFeedIdsByScope[_scope] || []);
         _filterOpen = false;
         _myTeamOnly = false;

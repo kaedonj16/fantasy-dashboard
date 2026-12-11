@@ -38379,13 +38379,21 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
 
   // ── TD celebration and turnover callout ----------------------------------
   var tdSvg = '', tdPill = '';
-  if (drive && drive.td) {
-    var tdArrival = !!(fbAnim && fbAnim.type === 'td');
+  // Backload mount of a just-ended TD drive (no current drive left to
+  // replay): the flash + pill fire once for that mount, in the scoring
+  // team's colour, on the end zone it attacked. Without the mount flag
+  // an ended TD drive keeps its plain outcome chip only, as before.
+  var tdEndedMount = !!(!drive && ended && ended.td && extra.tdBackload);
+  if ((drive && drive.td) || tdEndedMount) {
+    var tdArrival = !!(fbAnim && fbAnim.type === 'td') || tdEndedMount;
+    var tdColor = tdEndedMount ? teamEff(ended.team) : tcEff;
+    var tdInk = tdEndedMount ? (lum(tdColor) >= 66 ? '#122d4b' : '#ffffff') : pillInk;
+    var tdSide = tdEndedMount ? ended.side : fp.side;
     if (tdArrival) {
-      tdSvg = '<polygon class="rz-fb-tdflash" points="' + ezPoly(fp.side !== 'away') + '" style="fill:' + tcEff + '"/>';
+      tdSvg = '<polygon class="rz-fb-tdflash" points="' + ezPoly(tdSide !== 'away') + '" style="fill:' + tdColor + '"/>';
     }
     if (tdArrival || reduced) {
-      tdPill = '<span class="rz-fb-td" style="background:' + tcEff + ';color:' + pillInk + '">TOUCHDOWN</span>';
+      tdPill = '<span class="rz-fb-td" style="background:' + tdColor + ';color:' + tdInk + '">TOUCHDOWN</span>';
     }
   }
   var toHtml = (latestCurrent && latest.turnover)
@@ -38644,13 +38652,17 @@ window._rzRenderGameBoard = function(game, options) {
   // the registry holds the last field-board drive signature per game, and
   // an animation is emitted only when the same drive grew by exactly one
   // play with every earlier spot unchanged. Bulk loads, backfills, revised
-  // plays and first renders just move the baseline. Callers that never
+  // plays and first renders just move the baseline -- except a first
+  // render the ScoreZone page flags as a mount (fbBackload), which
+  // replays the latest play once (see below). Callers that never
   // pass fbLive (the modal) never touch the registry and stay static.
   var fbAnim=null;
+  var fbTdEnded=false;
   if(fbOn&&options.fbLive!==undefined){
     var fbReg=window._rzFbSig||(window._rzFbSig={});
     var fbKey=String(game.game_id||game.id||(away+'@'+home));
     var fbPrev=fbReg[fbKey]||null;
+    var fbHadBase=fbKey in fbReg;
     if(fbDrive){
       var fbSig={firstSeq:fbDrive.firstSeq,lastSeq:fbDrive.lastSeq,count:fbDrive.count,
         points:fbDrive.points,startAbs:fbDrive.startAbs,poss:poss,td:!!fbDrive.td,down:String(game.down||'')};
@@ -38667,8 +38679,32 @@ window._rzRenderGameBoard = function(game, options) {
         // game (not a first render) and the new drive has exactly one play.
         fbAnim={type:fbSig.td?'td':'play',fromAbs:fbDrive.startAbs,fd:false};
       }
+      if(!fbAnim&&options.fbBackload&&!fbHadBase&&(live||status==='halftime')){
+        // Backload (2026-12-10): this render is the board's first mount
+        // for the game (page load, or the viewer just selected it) and
+        // the registry holds no baseline yet, so the latest play never
+        // got its arrival animation -- the TD had usually already
+        // happened. Replay the drive's last segment once, from the
+        // previous spot (or the snap spot on a one-play drive); a TD
+        // drive replays as a TD. The baseline seeded just below makes
+        // every later render follow the normal live-arrival rules, and
+        // a mid-session bulk refresh (baseline present) never synthesizes.
+        var fbPts=fbDrive.points||[];
+        fbAnim={type:fbSig.td?'td':'play',
+          fromAbs:fbPts.length>1?fbPts[fbPts.length-2]:fbDrive.startAbs,fd:false};
+      }
       fbReg[fbKey]=fbSig;
-    } else fbReg[fbKey]=null;
+    } else {
+      // Just-ended TD drive on a backload mount: no current drive to
+      // replay, so flag the field board to fire its TD flash + pill for
+      // this mount only. Stale TDs (older drives) never reach here --
+      // fbEnded is by construction the LAST drive.
+      if(options.fbBackload&&!fbHadBase&&(live||status==='halftime')
+        &&fbEnded&&fbEnded.td&&(!fbEnded.outcome||fbEnded.outcome.type==='td')){
+        fbTdEnded=true;
+      }
+      fbReg[fbKey]=null;
+    }
     // Event arrivals (penalty flag, turnover, sack, incompletion): keyed on
     // the latest play's seq, so they fire once when that play lands and
     // never on a repeat render or a first render.
@@ -38714,7 +38750,7 @@ window._rzRenderGameBoard = function(game, options) {
   }
   var field='';
   if(fp&&options.fieldBoard){
-    field=window._rzFieldBoardHtml(game,fp,fbDrive,colors,fbAnim,{latest:fbLatest,meta:options.fbMeta,
+    field=window._rzFieldBoardHtml(game,fp,fbDrive,colors,fbAnim,{latest:fbLatest,meta:options.fbMeta,tdBackload:fbTdEnded,
       groups:window._rzPlayGroups(options.pbpPlays),ended:fbEnded,key:String(game.game_id||game.id||(away+'@'+home))});
   } else if(fp){
     var tc=colors[poss]||'#334155', atkR=fp.side==='away';
