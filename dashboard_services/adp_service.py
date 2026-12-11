@@ -89,8 +89,37 @@ def load_adp_snapshot(source: str, axis: str, season: int) -> dict:
     return {}
 
 
+def adp_map_is_degenerate(adp) -> bool:
+    """True when a source map carries no ranking information: many players
+    all pinned to the exact same ADP value.
+
+    ESPN's public feed does this outside draft season -- verified live
+    2026-12-11: ``averageDraftPosition`` returned 170.0 for every one of the
+    333 mapped players while its PPR rank stayed real (1, 2, 3, ...). A
+    constant map is a placeholder, not ADP: blending it into Consensus
+    dragged the No. 1 player to ~35 (170 averaged in) and starved the Draft
+    Room CPU sim, whose Gaussian weights around ADP ~35+ at pick 1.01
+    collapsed the whole board ("No legal players remain"). Small maps are
+    never judged degenerate -- a handful of ties is normal ADP data."""
+    vals: List[float] = []
+    for v in (adp or {}).values():
+        try:
+            fv = float(v)
+        except (TypeError, ValueError):
+            continue
+        if fv > 0:
+            vals.append(fv)
+    if len(vals) < 20:
+        return False
+    return (max(vals) - min(vals)) <= 0.001
+
+
 def snapshot_adp_map(source: str, axis: str, season: int) -> Dict[str, float]:
-    """Just the {canonical_id: overall_adp} map from a persisted snapshot."""
+    """Just the {canonical_id: overall_adp} map from a persisted snapshot.
+
+    A degenerate snapshot (every player at one constant value -- see
+    ``adp_map_is_degenerate``) reads as no data, so the source drops out of
+    its own column and out of Consensus until the feed returns real ADP."""
     adp = (load_adp_snapshot(source, axis, season) or {}).get("adp") or {}
     out: Dict[str, float] = {}
     for pid, v in adp.items():
@@ -100,6 +129,10 @@ def snapshot_adp_map(source: str, axis: str, season: int) -> Dict[str, float]:
             continue
         if fv > 0:
             out[str(pid)] = fv
+    if adp_map_is_degenerate(out):
+        logger.warning("adp_service: %s/%s/%s snapshot is degenerate "
+                       "(constant ADP); treating as no data", source, axis, season)
+        return {}
     return out
 
 
@@ -1345,6 +1378,10 @@ def consensus_adp(source_maps, source_names=None) -> Dict[str, float]:
         names = list(source_names)
         present = [(n, m) for n, m in zip(names, maps) if m]
         drop_unconfirmed = True
+    # A degenerate source (constant ADP for the whole board -- ESPN's
+    # off-season 170.0 placeholder) carries no ranking signal; blending it
+    # in shifts every player's consensus by a phantom constant.
+    present = [(n, m) for n, m in present if not adp_map_is_degenerate(m)]
     if not present:
         return {}
     if len(present) == 1:

@@ -2766,6 +2766,13 @@ if (typeof window !== 'undefined') {
           w = 1.0 / (1.0 + 0.12 * diff);          // inverse-linear ramp up to cap
         }
       }
+      // Underflow guard: when a bad ADP feed pushes every player's ADP far
+      // past the current pick (e.g. a constant placeholder ADP), the Gaussian
+      // collapses to exactly 0 board-wide and the CPU had no candidate at
+      // all. A tiny floor keeps every uncapped player selectable by the
+      // decision-score band below; the roster-cap guards later in the loop
+      // still zero out the players they mean to exclude.
+      if (!(w > 0)) w = 1e-12;
       // CPU-perspective pick score (same value+need model the app shows). Null for
       // K/DEF, which have no pick score and are handled by the late-round boost.
       var pv = pickScore(p, _maxVal, counts, cpuCtx);
@@ -3203,20 +3210,26 @@ if (typeof window !== 'undefined') {
   // legal player instead of silently stopping the timer with picks unfinished.
   function _fallbackLegalPick(pool, counts){
     var rs = (state && state.roster) || defaultRoster();
-    var legal = (pool || []).filter(function(p){
+    var all = (pool || []).slice();
+    var legal = all.filter(function(p){
       var pos = String(p.position || '').toUpperCase();
       var limit = window.DraftBoardCore && DraftBoardCore.positionRosterLimit
         ? DraftBoardCore.positionRosterLimit(pos, rs, { draftType:state.type, tep:scoringCfg().tep })
         : Infinity;
       return (counts[pos] || 0) < limit;
     });
-    legal.sort(function(a,b){
+    // Second tier: while picks remain and the pool is non-empty, the draft
+    // must never die with "No legal players remain". If every remaining
+    // player sits at a position cap (or a bad ADP feed collapsed the legal
+    // filter), take the best player left anyway -- a slightly over-cap
+    // roster beats a dead mock at pick 1.01.
+    var ranked = (legal.length ? legal : all).sort(function(a,b){
       var av = valOf(a), bv = valOf(b);
       if (bv !== av) return bv - av;
       var aa = adpOf(a), ba = adpOf(b);
       return (aa == null ? 99999 : aa) - (ba == null ? 99999 : ba);
     });
-    return legal[0] || null;
+    return ranked[0] || null;
   }
   function _doAutoPick(){
     if (!sim || simPaused || !simStarted) return;
@@ -9461,7 +9474,13 @@ if (typeof window !== 'undefined') {
     // Drop the just-drafted player from the queue so it stays a live target list
     // (and auto-draft never re-considers a taken player).
     if (state.queue){ var _qi = state.queue.indexOf(String(p.id)); if (_qi >= 0) state.queue.splice(_qi, 1); }
+    // The board paints incrementally, so the PREVIOUS last-pick cell keeps
+    // its baked-in "Last pick" flag until something repaints it -- which is
+    // why every filled cell ended up flagged. Repaint it under the new
+    // justPick before painting the new cell.
+    var _prevJust = justPick;
     justPick = pn;
+    if (_prevJust && _prevJust !== pn && state.picks[_prevJust]) paintCell(_prevJust);
     state.current++;
     if (window.brHaptic) window.brHaptic(14);   // tactile confirm on a pick
     skipFilledPicks();    // step over picks already spent on keepers
@@ -9493,6 +9512,13 @@ if (typeof window !== 'undefined') {
     var p = state.picks[state.current];
     if (p) { delete drafted[String(p.id)]; delete state.picks[state.current]; invalidateKeeperAdpCache(); }
     paintCell(state.current);
+    // The pick before the undone one is the last pick again: re-flag it
+    // (its flag was repainted away when the undone pick was made).
+    justPick = null;
+    for (var _upn = state.current - 1; _upn >= 1; _upn--){
+      if (state.picks[_upn]){ justPick = _upn; break; }
+    }
+    if (justPick) paintCell(justPick);
     refreshCurrent();
     if (wasDone && !sim){ sim = true; simStarted = true; _summaryShown = false; syncSimControls(); }
     render();
@@ -9897,20 +9923,19 @@ if (typeof window !== 'undefined') {
     function isOpen(){ return btn.getAttribute('aria-expanded') === 'true'; }
 
     function position(){
-      if (!mq.matches){
-        // Desktop: CSS-anchored dropdown below the gear (in the header).
-        panel.style.position = ''; panel.style.top = ''; panel.style.bottom = '';
-        panel.style.left = ''; panel.style.right = '';
-        return;
-      }
-      // Mobile: fixed popover so it escapes the sheet (transformed + overflow:hidden).
-      // Opens UPWARD when the gear sits in the lower half of the screen (sheet at the
-      // mid snap), DOWNWARD when it's in the upper half (sheet at the top snap).
+      // Fixed popover anchored to the gear at every width, so the panel
+      // escapes any clipped ancestor. Desktop used to rely on a CSS-anchored
+      // dropdown inside the command bar, but the bar's overflow-x:auto makes
+      // its vertical overflow clip too, so the opened panel was hidden
+      // inside the bar's scroll area (and the JS's old desktop home,
+      // .dr-status-right, no longer exists in the page).
+      // Mobile opens UPWARD when the gear sits in the lower half of the
+      // screen (sheet at the mid snap), DOWNWARD otherwise.
       var r = btn.getBoundingClientRect();
       panel.style.position = 'fixed';
       panel.style.left = 'auto';
       panel.style.right = Math.max(8, window.innerWidth - r.right) + 'px';
-      if (r.top > window.innerHeight * 0.5){
+      if (mq.matches && r.top > window.innerHeight * 0.5){
         panel.style.bottom = (window.innerHeight - r.top + 6) + 'px';
         panel.style.top = 'auto';
       } else {
@@ -9923,7 +9948,7 @@ if (typeof window !== 'undefined') {
       close();
     }
     function open(){
-      if (mq.matches && panel.parentNode !== document.body) document.body.appendChild(panel);
+      if (panel.parentNode !== document.body) document.body.appendChild(panel);
       panel.style.display = 'flex';
       position();
       btn.setAttribute('aria-expanded', 'true');
@@ -10468,6 +10493,27 @@ if (typeof window !== 'undefined') {
       tip.style.top = y + 'px';
       tip.style.visibility = '';
     });
+  })();
+
+  // ── Collapsible assistant rail ──────────────────────────────────────────────
+  // Collapse the Queue / My Team rail and the draft board grows into the
+  // freed space (CSS drops the grid's third track). Persisted per browser.
+  (function initRailCollapse(){
+    var main = document.getElementById('drMain');
+    var collapseBtn = document.getElementById('drRailCollapse');
+    var openBtn = document.getElementById('drRailOpen');
+    if (!main || !collapseBtn || !openBtn) return;
+    var KEY = 'brDrRailCollapsed';
+    function apply(collapsed){
+      main.classList.toggle('dr-rail-collapsed', !!collapsed);
+      openBtn.hidden = !collapsed;
+      try { localStorage.setItem(KEY, collapsed ? '1' : '0'); } catch(e){}
+    }
+    var start = false;
+    try { start = localStorage.getItem(KEY) === '1'; } catch(e){}
+    if (start) apply(true);
+    collapseBtn.addEventListener('click', function(){ apply(true); });
+    openBtn.addEventListener('click', function(){ apply(false); });
   })();
 
   // ── Mobile bottom-sheet drag behavior ───────────────────────────────────────

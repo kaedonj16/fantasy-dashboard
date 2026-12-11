@@ -604,6 +604,10 @@ _DRAFT_ROOM_HTML = r"""
       </section>
       <!-- Assistant rail: Queue / My Team / Team Needs / League Activity -->
       <aside class="dr-rail" id="drRail" aria-label="Assistant rail">
+        <div class="dr-rail-bar">
+          <span class="dr-rail-bar-lbl">Assistant</span>
+          <button type="button" class="dr-rail-collapse" id="drRailCollapse" aria-label="Collapse queue and team panel" title="Collapse this panel so the draft board gets the space">&#8250;&#8250;</button>
+        </div>
         <section class="dr-panel" aria-label="Queue">
           <div class="dr-panel-head"><h2>Queue</h2><span class="dr-count" id="drQueueCount"></span></div>
           <div class="dr-queue-list" id="drQueueList"></div>
@@ -622,6 +626,7 @@ _DRAFT_ROOM_HTML = r"""
         </section>
       </aside>
     </div>
+    <button type="button" class="dr-rail-open" id="drRailOpen" hidden>&#8249;&#8249;&nbsp; Queue / My Team</button>
   </div>
 
   <!-- Player preview / draft confirm -->

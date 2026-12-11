@@ -28,6 +28,35 @@ def test_snapshot_write_read_roundtrip():
     assert snap["meta"]["scope"] == "global" and snap["extra"]["a"]["min_pick"] == 1
 
 
+def test_degenerate_constant_snapshot_reads_as_no_data():
+    # ESPN's off-season feed pins every player to averageDraftPosition 170.0
+    # (verified live 2026-12-11). A constant board-wide map is a placeholder,
+    # not ADP: it must read as no data so the source drops out of its own
+    # column and out of Consensus.
+    payload = {"adp": {f"p{i}": 170.0 for i in range(50)}}
+    assert A.write_adp_snapshot("espn", "redraft", 2026, payload) is True
+    assert A.snapshot_adp_map("espn", "redraft", 2026) == {}
+    # A real map with the same size is untouched.
+    real = {"adp": {f"p{i}": float(i + 1) for i in range(50)}}
+    assert A.write_adp_snapshot("yahoo", "redraft", 2026, real) is True
+    assert len(A.snapshot_adp_map("yahoo", "redraft", 2026)) == 50
+
+
+def test_degenerate_map_flag_thresholds():
+    assert A.adp_map_is_degenerate({f"p{i}": 170.0 for i in range(20)}) is True
+    # Small maps are never judged degenerate -- a handful of ties is normal.
+    assert A.adp_map_is_degenerate({"a": 5.0, "b": 5.0}) is False
+    assert A.adp_map_is_degenerate({f"p{i}": float(i + 1) for i in range(30)}) is False
+    assert A.adp_map_is_degenerate({}) is False
+
+
+def test_consensus_skips_degenerate_source():
+    good = {f"p{i}": float(i + 1) for i in range(30)}
+    bad = {f"p{i}": 170.0 for i in range(30)}
+    out = A.consensus_adp([good, bad], source_names=["sleeper", "espn"])
+    assert out == good
+
+
 def test_snapshot_empty_does_not_clobber_last_good():
     A.write_adp_snapshot("mfl", "redraft", 2026, {"adp": {"a": 5.0}})
     # An empty fetch (outage / empty response) must retain the last good data.
