@@ -6125,6 +6125,89 @@ def _enrich_bio_from_cfbd_roster(prospects: List[Dict[str, Any]], draft_year: in
     return prospects
 
 
+# ─────────────────────────────────────────────────────────────────────
+# Always-on breakout discovery
+#
+# The scan runs on EVERY pipeline run (pipeline Stage 1a merges its
+# results into whatever intake Sportradar / the seed produced), not
+# only when Sportradar returns nothing: a productive player the
+# Sportradar selection missed used to be invisible forever (Austin
+# Simmons; Jackson Harris, WR LSU 2026: 57/871/9 and zero prospect
+# rows, found 2026-12-11).
+#
+# Cache-first: every payload is read through the persistent CFBD
+# store first (the pass arms the store for its own reads, the same
+# save/restore the Stage 0 seeds use). Live fetches are budgeted
+# (DISCOVERY_LIVE_CALL_BUDGET, env ROOKIE_DISCOVERY_CALL_BUDGET): a
+# payload that is not stored and would exceed the budget is skipped
+# and logged as a gap, so a cold cache degrades the pass instead of
+# burning the CFBD quota. In the steady state every payload is a
+# store hit and the pass costs zero live calls.
+#
+# Eligibility (draft-eligible = at least three years out of high
+# school) has two independent proofs, either suffices:
+#   * the CFBD roster class year is 3+ (JR/SR/GR), or
+#   * the player has a recorded stat line in a season at least two
+#     years before the scan season (he was producing in college
+#     three seasons ago counting the current one).
+# The roster year alone is NOT trusted: in the 2026 roster payload
+# it reads 1 for proven seniors who changed schools (Jackson
+# Harris, Reed Harris, Drew Mestemaker, Nick Marsh — and even for
+# Jadan Baugh, who never transferred), so a transfers-blind gate
+# built on it rejects exactly the players discovery exists to catch.
+# The stat-line proof reads the combined season-stats payloads for
+# the two prior seasons — the same payloads Stage 0 seeds and
+# Stage 2 grades from.
+# ─────────────────────────────────────────────────────────────────────
+
+DISCOVERY_SCAN_TOP_N = 50     # per-category yardage leaders scanned (was 30)
+DISCOVERY_LIVE_CALL_BUDGET = 6  # max live CFBD fetches per discovery pass
+
+
+def _discovery_call_budget() -> int:
+    raw = (os.environ.get("ROOKIE_DISCOVERY_CALL_BUDGET") or "").strip()
+    if raw:
+        try:
+            return max(0, int(raw))
+        except ValueError:
+            print(f"[discovery] ROOKIE_DISCOVERY_CALL_BUDGET={raw!r} is not "
+              "an integer - using the default")
+    return DISCOVERY_LIVE_CALL_BUDGET
+
+
+def _discovery_payload(path: str, params: Dict[str, Any],
+                       state: Dict[str, Any]):
+    """One payload for the discovery pass, cache-first.
+
+    Store hit -> the stored response, zero live calls. Store miss ->
+    one live fetch while the pass budget lasts (the fetch writes
+    through the store, so the payload is never bought twice). Store
+    miss with the budget spent -> None, and the payload's store key
+    is recorded in state["gaps"] so the run log shows exactly what
+    the pass could not see.
+    """
+    if _persist_store_enabled():
+        stored = _persist_lookup(_cfbd_store_key(path, params))
+        if stored is not _STORE_MISS:
+            state["store_hits"] += 1
+            return stored
+    if state["live"] >= state["budget"]:
+        key = _cfbd_store_key(path, params)
+        if key not in state["gaps"]:
+            state["gaps"].append(key)
+        return None
+    state["live"] += 1
+    try:
+        data = _cfbd_get(path, params, retries=2)
+    except CfbdBudgetExhausted:
+        data = None
+    if data is None:
+        key = _cfbd_store_key(path, params)
+        if key not in state["gaps"]:
+            state["gaps"].append(key)
+    return data
+
+
 def discover_breakout_prospects(
     draft_year: int,
     existing_names: Set[str],
@@ -6132,24 +6215,78 @@ def discover_breakout_prospects(
 ) -> List[Dict[str, Any]]:
     """
     Free auto-discovery: scan CFB stat leaders for draft-eligible players
-    missing from the prospect universe. Catches breakout players the curated
-    seed didn't include. Eligibility via roster class year (JR/SR/GR only).
+    missing from the prospect universe. Catches breakout players the
+    curated sources didn't include. Runs on every pipeline run (see the
+    section header above for the cache and eligibility design).
+
+    max_new caps the additions PER CATEGORY (it was a single global cap
+    until 2026-12-11, which let the passing scan starve the receiving
+    scan — the category Jackson Harris was missed in).
     """
     if not CFBD_KEY:
         return []
     season_year = draft_year - 1
-    existing = {n.lower().strip() for n in existing_names if n}
+    existing = {canonical_prospect_key(n) for n in existing_names if n}
+    existing.discard("")
 
+    # Arm the persistent store for this pass's reads (same save/restore
+    # as the Stage 0 cache seeds). Without DATABASE_URL the store stays
+    # off and the pass reads live within its budget, as before.
+    prev_flag = os.environ.get("CFBD_PERSIST_STORE")
+    forced = bool(os.environ.get("DATABASE_URL")) and prev_flag != "1"
+    if forced:
+        os.environ["CFBD_PERSIST_STORE"] = "1"
     try:
-        roster = _cfbd_get("/roster", {"year": season_year}, retries=2) or []
-    except Exception as exc:
-        print(f"[discovery] roster fetch failed - {type(exc).__name__}: {exc}")
-        return []
-    eligible: Set[str] = set()
+        return _discovery_scan(draft_year, season_year, existing, max_new)
+    finally:
+        if forced:
+            if prev_flag is None:
+                os.environ.pop("CFBD_PERSIST_STORE", None)
+            else:
+                os.environ["CFBD_PERSIST_STORE"] = prev_flag
+
+
+def _discovery_scan(
+    draft_year: int,
+    season_year: int,
+    existing: Set[str],
+    max_new: int,
+) -> List[Dict[str, Any]]:
+    state: Dict[str, Any] = {
+        "budget": _discovery_call_budget(),
+        "live": 0,
+        "store_hits": 0,
+        "gaps": [],
+    }
+
+    roster = _discovery_payload("/roster", {"year": season_year}, state) or []
+    roster_year: Dict[str, int] = {}
     for row in roster:
         name = f"{row.get('firstName') or ''} {row.get('lastName') or ''}".strip().lower()
-        if name and (_safe_int(row.get("year")) or 0) >= 3:  # 3=JR, 4=SR, 5=GR
-            eligible.add(name)
+        if name:
+            yr = _safe_int(row.get("year")) or 0
+            if yr > roster_year.get(name, 0):
+                roster_year[name] = yr
+
+    # Stat-line eligibility proof: any recorded stat in a season at
+    # least two years before the scan season. Read the nearer season
+    # first — it is the one that proves most players.
+    prior_keys: Set[str] = set()
+    for prior_year in (season_year - 2, season_year - 3):
+        payload = _discovery_payload(
+            "/stats/player/season",
+            {"year": prior_year, "seasonType": "both"},
+            state,
+        )
+        for row in payload or []:
+            key = canonical_prospect_key(row.get("player") or "")
+            if key:
+                prior_keys.add(key)
+
+    def _eligible(name: str) -> bool:
+        if roster_year.get(name.lower(), 0) >= 3:  # 3=JR, 4=SR, 5=GR
+            return True
+        return canonical_prospect_key(name) in prior_keys
 
     discovered: List[Dict[str, Any]] = []
     seen_new: Set[str] = set()
@@ -6158,30 +6295,28 @@ def discover_breakout_prospects(
         ("rushing", {"RB"}),
         ("receiving", {"WR", "TE"}),
     ]:
-        if len(discovered) >= max_new:
-            break
-        try:
-            data = _cfbd_get(
-                "/stats/player/season",
-                {"year": season_year, "seasonType": "both", "category": category},
-                retries=2,
-            ) or []
-        except Exception as exc:
-            print(f"[discovery] {category} leaders failed - {type(exc).__name__}: {exc}")
-            continue
+        data = _discovery_payload(
+            "/stats/player/season",
+            {"year": season_year, "seasonType": "both", "category": category},
+            state,
+        ) or []
         leaders = [
             r for r in data
             if r.get("statType") == "YDS" and (r.get("position") or "").upper() in positions
         ]
         leaders.sort(key=lambda r: float(r.get("stat") or 0), reverse=True)
-        for r in leaders[:30]:
-            if len(discovered) >= max_new:
+        added_in_category = 0
+        for r in leaders[:DISCOVERY_SCAN_TOP_N]:
+            if added_in_category >= max_new:
                 break
             name = (r.get("player") or "").strip()
-            key = name.lower()
-            if not name or key in existing or key in seen_new or key not in eligible:
+            if not name:
+                continue
+            key = canonical_prospect_key(name)
+            if key in existing or key in seen_new or not _eligible(name):
                 continue
             seen_new.add(key)
+            added_in_category += 1
             discovered.append({
                 "player_id": f"ROOKIE_{draft_year}_{_slug(name)}",
                 "name": name,
@@ -6197,7 +6332,12 @@ def discover_breakout_prospects(
                 "athleticism": {},
                 "source": "cfbd_discovery",
             })
-    print(f"[discovery] found {len(discovered)} new draft-eligible stat leaders for {draft_year}")
+    print(f"[discovery] found {len(discovered)} new draft-eligible stat leaders "
+          f"for {draft_year} ({state['store_hits']} store hits, "
+          f"{state['live']} live CFBD calls, budget {state['budget']})")
+    if state["gaps"]:
+        print(f"[discovery] payloads unavailable within the live-call budget "
+              f"(pass ran cache-only for these): {state['gaps']}")
     return discovered
 
 

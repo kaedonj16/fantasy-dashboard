@@ -2046,6 +2046,56 @@ def _norm_name(name: str) -> str:
     return n
 
 
+def _merge_discovered_prospects(
+    prospects: List[Dict[str, Any]],
+    draft_year: int,
+) -> List[Dict[str, Any]]:
+    """
+    Stage 1a: merge the always-on CFBD discovery results into the intake.
+
+    Additive only, by construction: a discovered player is appended
+    only when his canonical_prospect_key matches NO prospect already
+    in the intake, so a name variant of an existing player (the
+    comps-dedupe lesson: "K.C. Concepcion" vs "KC Concepcion") folds
+    away instead of minting a duplicate profile, and every existing
+    record passes through untouched — Sportradar-selected players
+    keep their existing intake path exactly as it was. Running the
+    merge twice over the same inputs adds nobody the second time:
+    the first run's additions are part of the intake the second run
+    checks against. Every addition is logged by name. Fail-soft: any
+    error returns the intake unchanged.
+    """
+    try:
+        from .ingestion import (
+            canonical_prospect_key,
+            discover_breakout_prospects,
+            _enrich_bio_from_cfbd_roster,
+        )
+
+        existing = {canonical_prospect_key(p.get("name", "")) for p in prospects}
+        existing.discard("")
+        found = discover_breakout_prospects(
+            draft_year, {p.get("name", "") for p in prospects})
+        new = [
+            p for p in found
+            if canonical_prospect_key(p.get("name", "")) not in existing
+        ]
+        if not new:
+            print("[pipeline] Discovery merge: no new prospects")
+            return prospects
+        new = _enrich_bio_from_cfbd_roster(new, draft_year)
+        for p in new:
+            print(f"[pipeline] Discovery added prospect: {p.get('name')} "
+                  f"({p.get('position')}, {p.get('school')})")
+        print(f"[pipeline] Discovery merge: +{len(new)} new prospects "
+              f"({len(prospects)} -> {len(prospects) + len(new)})")
+        return prospects + new
+    except Exception as exc:
+        print(f"[pipeline] Discovery merge failed (non-fatal): "
+              f"{type(exc).__name__}: {exc}")
+        return prospects
+
+
 def _deduplicate_prospects(prospects: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """
     Remove duplicate prospects that have name variations.
@@ -2652,11 +2702,8 @@ def run_rookie_pipeline_staged(
         sr_prospects = []
     if not sr_prospects:
         try:
-            from .ingestion import get_seed_prospects, _enrich_bio_from_cfbd_roster, discover_breakout_prospects
+            from .ingestion import get_seed_prospects, _enrich_bio_from_cfbd_roster
             sr_prospects = _enrich_bio_from_cfbd_roster(get_seed_prospects(draft_year), draft_year)
-            found = discover_breakout_prospects(draft_year, {p.get("name", "") for p in sr_prospects})
-            if found:
-                sr_prospects = sr_prospects + _enrich_bio_from_cfbd_roster(found, draft_year)
             print(f"[pipeline] Loaded {len(sr_prospects)} prospects from bundled seed data")
         except Exception as exc:
             print(f"[pipeline] Failed to load seed prospects: {exc}")
@@ -2699,6 +2746,15 @@ def run_rookie_pipeline_staged(
             get_conn,
             position_weights_override=position_weights_override,
         )
+
+    # STAGE 1a (fail-soft): always-on CFBD discovery merge. Discovery
+    # used to run only inside the seed fallback above, so whenever
+    # Sportradar returned a list — every normal run — a productive
+    # player its selection missed was invisible forever (Jackson
+    # Harris, WR LSU 2026: 57/871/9, zero prospect rows). It now runs
+    # against every intake; the merge is additive only (see
+    # _merge_discovered_prospects).
+    sr_prospects = _merge_discovered_prospects(sr_prospects, draft_year)
 
     print(f"[pipeline] Loaded {len(sr_prospects)} prospects")
 
