@@ -10,6 +10,12 @@ leave it out.
 CHANGELOG = [
     {
         "date": "2026-12-11",
+        "tag": "feature",
+        "text": "Prospect rankings now show real dynasty value and rookie ADP: once a prospect has a market price, the board leads with value, and the prospect card shows his value and ADP in both Superflex and 1QB.",
+        "link": "/prospects"
+    },
+    {
+        "date": "2026-12-11",
         "tag": "update",
         "text": "The Draft Room board has the new split-column look: each team gets its own navy-headed column, player photos fill the left side of every pick cell, and a labelled strip at the bottom of the cell shows the pick score and value, or the pick's flag.",
         "link": "/draft"

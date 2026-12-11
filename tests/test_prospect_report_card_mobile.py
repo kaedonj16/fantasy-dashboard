@@ -75,13 +75,15 @@ class TestMobileStructure:
         assert "rc-inseason-pill" not in html
 
     def test_class_standing_is_a_rail_sibling(self):
-        # The standing panel reorders independently of the comparables
-        # on phones, so it sits beside the comps section in the rail,
-        # not inside it.
+        # The rail panels reorder independently of the comparables
+        # on phones, so they sit beside the comps section in the
+        # rail, not inside it. Rail order (2026-12-11): the Market
+        # panel first, Class Standing below it, comps last.
         html = _html()
-        comps_close = html.index('id="rkRcComps"')
+        market = html.index('id="rkRcMarket"')
         standing = html.index('id="rkRcStanding"')
-        assert comps_close < standing
+        comps = html.index('id="rkRcComps"')
+        assert market < standing < comps
 
     def test_phone_section_order_classes(self):
         html = _html()

@@ -1,0 +1,327 @@
+"""Tests for surfacing dynasty VALUE and rookie ADP on the prospect
+rankings board and in the prospect modal (2026-12-11).
+
+The rules under test:
+
+- A row carries value / sf_value only when it passes the has-value
+  test (the Class Strength test): draft_confirmed AND a stored
+  sleeper_id AND that id present, with value > 0, in the live value
+  map. The stored rookie_value grade translation is NEVER a value.
+- Default board order: has-value players first by SF value desc,
+  everyone else by stored overall_rank.
+- The detail payload carries the same four facts for the modal.
+- The list diet keeps the market fields (they are board content).
+- The two modal renderers (rk* in prospects.js, rcf* in app.js)
+  stay byte-consistent modulo the prefix.
+"""
+
+import pytest
+
+pytest.importorskip("pandas")  # noqa: F401  (keeps CI shard conventions)
+pytest.importorskip("flask")
+
+import copy
+import os
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from dashboard_services import rookie_api as ra
+from dashboard_services.pages import rookies_page as rp
+
+_ROOT = Path(__file__).parent.parent
+
+
+def _client():
+    from flask import Flask
+    app = Flask(__name__)
+    app.register_blueprint(ra.rookie_bp)
+    return app.test_client()
+
+
+_MV = [
+    {"id": "900001", "value": 402, "sf_value": 486},
+    {"id": "900003", "value": 300, "sf_value": 350},
+    {"id": "900004", "value": 0, "sf_value": 275},
+]
+
+
+def _patch_value_sources(monkeypatch):
+    import utils.utils as uu
+    import dashboard_services.player_value_history as pvh
+    monkeypatch.setattr(uu, "load_model_value_table",
+                        lambda: copy.deepcopy(_MV))
+    monkeypatch.setattr(pvh, "load_current_values_from_db", lambda: [])
+
+
+def _row(pid, name, rank, **kw):
+    d = {
+        "player_id": pid, "name": name, "position": "WR",
+        "school": "State U", "overall_rank": rank, "position_rank": rank,
+        "prospect_score": 90.0 - rank, "tier": 2,
+        "percentiles": {"production": 50, "efficiency": 50,
+                        "breakout": 50},
+    }
+    d.update(kw)
+    return d
+
+
+class TestMarketFacts:
+    def test_confirmed_and_priced(self):
+        mv = {"s1": {"value": 402, "sf_value": 486}}
+        d = {"sleeper_id": "s1", "draft_confirmed": True}
+        assert ra._market_facts(d, mv) == (True, 402, 486)
+
+    def test_unconfirmed_gets_nothing(self):
+        mv = {"s1": {"value": 402, "sf_value": 486}}
+        d = {"sleeper_id": "s1", "draft_confirmed": False}
+        assert ra._market_facts(d, mv) == (False, None, None)
+
+    def test_no_sleeper_link_gets_nothing(self):
+        mv = {"s1": {"value": 402, "sf_value": 486}}
+        d = {"sleeper_id": None, "draft_confirmed": True}
+        assert ra._market_facts(d, mv) == (False, None, None)
+
+    def test_not_in_value_map_gets_nothing(self):
+        d = {"sleeper_id": "ghost", "draft_confirmed": True}
+        assert ra._market_facts(d, {}) == (False, None, None)
+
+    def test_zero_value_is_not_a_value(self):
+        mv = {"s1": {"value": 0, "sf_value": 0}}
+        d = {"sleeper_id": "s1", "draft_confirmed": True}
+        assert ra._market_facts(d, mv) == (False, None, None)
+
+    def test_sf_only_still_has_value(self):
+        mv = {"s1": {"value": 0, "sf_value": 275}}
+        d = {"sleeper_id": "s1", "draft_confirmed": True}
+        assert ra._market_facts(d, mv) == (True, None, 275)
+
+    def test_override_flag_wins_over_row(self):
+        mv = {"s1": {"value": 402, "sf_value": 486}}
+        d = {"sleeper_id": "s1", "draft_confirmed": False}
+        assert ra._market_facts(d, mv, draft_confirmed=True) == (
+            True, 402, 486)
+        d2 = {"sleeper_id": "s1", "draft_confirmed": True}
+        assert ra._market_facts(d2, mv, draft_confirmed=False) == (
+            False, None, None)
+
+
+class TestDefaultOrder:
+    def test_basis_is_sf_value(self):
+        # The ordering basis is SF value; flipping this constant to
+        # "value" is the one-line 1QB switch.
+        assert ra._BOARD_ORDER_VALUE_FIELD == "sf_value"
+
+    def test_mixed_board_order(self):
+        rows = [
+            {"name": "best-grade", "has_value": False,
+             "overall_rank": 1, "rookie_value": 9999},
+            {"name": "priced-low", "has_value": True, "sf_value": 300,
+             "overall_rank": 9},
+            {"name": "mid-grade", "has_value": False,
+             "overall_rank": 2},
+            {"name": "priced-high", "has_value": True, "sf_value": 800,
+             "overall_rank": 7},
+        ]
+        ordered = sorted(rows, key=ra._board_default_sort_key)
+        # Has-value first by SF value desc (the translation-only
+        # 9999 rookie_value does NOT promote best-grade), then the
+        # rest in grade order.
+        assert [r["name"] for r in ordered] == [
+            "priced-high", "priced-low", "best-grade", "mid-grade"]
+
+
+class TestSlimKeepsMarketFields:
+    def test_market_fields_survive(self):
+        rows = [{"name": "A", "value": None, "sf_value": None,
+                 "has_value": False, "avg_pick": 14.5,
+                 "sf_avg_pick": 9.2,
+                 "percentiles": {"production": 1, "efficiency": 2,
+                                 "breakout": 3}}]
+        slimmed, _ = ra._slim_list_rows(copy.deepcopy(rows))
+        d = slimmed[0]
+        for f in ("value", "sf_value", "has_value", "avg_pick",
+                  "sf_avg_pick"):
+            assert f in d
+
+
+class TestRankingsEndpointMarket:
+    def _patch_board(self, monkeypatch):
+        rows = [
+            _row("T3", "Unconfirmed", 2, sleeper_id="900003",
+                 draft_confirmed=False, rookie_value=333,
+                 rookie_sf_value=444),
+            _row("T1", "Priced", 3, sleeper_id="900001",
+                 draft_confirmed=True, rookie_value=111,
+                 rookie_sf_value=222),
+            _row("T2", "Unpriced", 1, sleeper_id="900002",
+                 draft_confirmed=True, rookie_value=222,
+                 rookie_sf_value=333),
+        ]
+        monkeypatch.setattr(ra, "_get_rankings",
+                            lambda yr: copy.deepcopy(rows))
+        monkeypatch.setattr(ra, "_attach_rank_deltas",
+                            lambda result, year: None)
+        monkeypatch.setattr(ra, "_attach_board_enrichment",
+                            lambda result: None)
+        monkeypatch.setattr(ra, "_attach_featured",
+                            lambda result, year=None: None)
+        _patch_value_sources(monkeypatch)
+
+    def test_gating_and_default_order(self, monkeypatch):
+        self._patch_board(monkeypatch)
+        resp = _client().get("/api/prospects/rankings?year=2026")
+        assert resp.status_code == 200
+        rows = resp.get_json()["rankings"]
+        # Priced leads despite the worst grade rank; the rest follow
+        # in grade order.
+        assert [r["name"] for r in rows] == [
+            "Priced", "Unpriced", "Unconfirmed"]
+        by_name = {r["name"]: r for r in rows}
+        priced = by_name["Priced"]
+        assert priced["has_value"] is True
+        assert priced["value"] == 402
+        assert priced["sf_value"] == 486
+        for name in ("Unpriced", "Unconfirmed"):
+            r = by_name[name]
+            assert r["has_value"] is False
+            assert r["value"] is None
+            assert r["sf_value"] is None
+        # The grade translation stays internal (display_value) and
+        # is never the row's value: Unpriced has no market entry, so
+        # its display_value IS the translation — and value is null.
+        unpriced = by_name["Unpriced"]
+        assert unpriced["display_value"] == unpriced["rookie_value"]
+
+
+class TestDetailMarket:
+    def _patch_detail(self, monkeypatch, confirmed):
+        row = _row("T1", "Priced", 3, sleeper_id="900001",
+                   draft_confirmed=confirmed, rookie_value=111)
+        monkeypatch.setattr(ra, "_get_rankings", lambda yr: [row])
+        monkeypatch.setattr(ra, "_get_prospect_detail",
+                            lambda pid, r: {})
+        monkeypatch.setattr(ra, "_live_draft_confirmed",
+                            lambda pid: confirmed)
+        monkeypatch.setattr(ra, "_attach_profile_bridge",
+                            lambda payload, draft_confirmed: None)
+        _patch_value_sources(monkeypatch)
+
+    def test_detail_carries_market_facts(self, monkeypatch):
+        self._patch_detail(monkeypatch, True)
+        resp = _client().get("/api/prospects/player/T1?year=2026")
+        assert resp.status_code == 200
+        d = resp.get_json()
+        assert d["has_value"] is True
+        assert d["value"] == 402
+        assert d["sf_value"] == 486
+
+    def test_detail_unconfirmed_carries_nulls(self, monkeypatch):
+        self._patch_detail(monkeypatch, False)
+        resp = _client().get("/api/prospects/player/T1?year=2026")
+        assert resp.status_code == 200
+        d = resp.get_json()
+        assert d["has_value"] is False
+        assert d["value"] is None
+        assert d["sf_value"] is None
+
+
+class TestSsrPairCells:
+    def test_pick_str(self):
+        assert rp._rk_pick_str(1.2) == "1.01"
+        assert rp._rk_pick_str(14.5) == "2.03"
+        assert rp._rk_pick_str(25) == "3.01"
+        assert rp._rk_pick_str(None) is None
+        assert rp._rk_pick_str(0) is None
+
+    def test_value_pair_renders_numbers(self):
+        html = rp._rk_value_pair_cell(
+            {"has_value": True, "sf_value": 486, "value": 402})
+        assert ">486<" in html and ">402<" in html
+        assert "pr-val" in html
+
+    def test_value_pair_dashes_without_value(self):
+        html = rp._rk_value_pair_cell(
+            {"has_value": False, "sf_value": 486, "value": 402,
+             "rookie_value": 9999})
+        assert html.count("&ndash;") == 2
+        assert "486" not in html and "9999" not in html
+
+    def test_adp_pair(self):
+        html = rp._rk_adp_pair_cell(
+            {"sf_avg_pick": 14.5, "avg_pick": 32.8})
+        assert "2.03" in html and "3.09" in html
+        empty = rp._rk_adp_pair_cell({})
+        assert empty.count("&ndash;") == 2
+
+
+def _fn_body(src, name):
+    i = src.index(f"function {name}")
+    j = src.index("{", i)
+    depth = 0
+    for k in range(j, len(src)):
+        if src[k] == "{":
+            depth += 1
+        elif src[k] == "}":
+            depth -= 1
+            if depth == 0:
+                return src[i:k + 1]
+    raise AssertionError(f"unbalanced braces in {name}")
+
+
+class TestClientSources:
+    @classmethod
+    def setup_class(cls):
+        cls.prospects = (_ROOT / "static" / "prospects.js").read_text()
+        cls.app = (_ROOT / "static" / "app.js").read_text()
+        cls.page = (_ROOT / "dashboard_services" / "pages"
+                    / "rookies_page.py").read_text()
+        cls.css = (_ROOT / "static" / "dashboard.css").read_text()
+
+    def test_board_sort_keys_present(self):
+        for key in ("val_sf", "val_1qb", "adp_sf", "adp_1qb", "grade"):
+            assert f"{key}:" in self.prospects
+            assert f'value="{key}"' in self.page
+
+    def test_board_header_columns(self):
+        assert 'id="rkValHeader"' in self.page
+        assert 'id="rkAdpHeader"' in self.page
+        assert "92px 92px" in self.page
+
+    def test_board_pair_renderers_gate_on_has_value(self):
+        assert "function rkPairCell" in self.prospects
+        assert "if (!r.has_value) return rkPairCell(null, null" \
+            in self.prospects
+
+    def test_modal_market_parity(self):
+        rk = _fn_body(self.prospects, "rkRcRenderMarket")
+        rcf = _fn_body(self.app, "rcfRcRenderMarket")
+        # Prefix swap on identifier starts only (a blind replace
+        # would corrupt words like "Market").
+        assert re.sub(r"\brk(?=[A-Z])", "rcf", rk) == rcf
+
+    def test_modal_skeleton_order(self):
+        for src, p in ((self.prospects, "rk"), (self.app, "rcf")):
+            mkt = src.index(f'id="{p}RcMarket"')
+            std = src.index(f'id="{p}RcStanding"')
+            comps = src.index(f'id="{p}RcComps"')
+            assert mkt < std < comps
+
+    def test_market_css_before_icons_marker(self):
+        assert ".rc-mkt-grid" in self.css
+        assert ".rc-mkt-val" in self.css
+        assert self.css.index(".rc-mkt-grid") < \
+            self.css.index("MERGED: icons.css")
+        assert "border-radius: 999px" not in self.css
+
+
+class TestChangelog:
+    def test_feature_entry_present(self):
+        from tests.pin_helpers import changelog_entry
+        e = changelog_entry("dynasty value and rookie ADP")
+        assert e["date"] == "2026-12-11"
+        assert e["link"] == "/prospects"
+        assert "value" in e["text"].lower()
+        assert "ADP" in e["text"]
