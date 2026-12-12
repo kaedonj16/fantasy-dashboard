@@ -888,19 +888,22 @@
   /* Team headers: one navy card per team column, matching its column's
      side borders so the column reads as one split strip. The round rail
      and corner keep the light ground treatment (.dr-rowhead below).
-     Padding carries the roomier values from the draft-room fix batch. */
+     Slimmed: tight padding, no reserved two-line height, the header is a
+     30px single-line bar hugging the team name (26px on phones). */
   .dr-colhead { position: sticky; top: 0; z-index: 6; background: #122d4b;
-    font-size: 12px; font-weight: 800; color: #fff; text-align: left; padding: 8px;
-    white-space: normal; overflow-wrap: break-word; min-width: 0; min-height: 46px;
+    font-size: 12px; font-weight: 800; color: #fff; text-align: left; padding: 5px 8px;
+    line-height: 1.2; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+    white-space: normal; overflow-wrap: break-word; min-width: 0; min-height: 30px;
     border-left: 1px solid #122d4b; border-right: 1px solid #122d4b;
     border-radius: 8px 8px 0 0; }
-  .dr-colhead-you { color: #fff; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 8px 6px; }
+  .dr-colhead-you { color: #fff; display: flex; flex-direction: row; align-items: center; gap: 6px; padding: 5px 8px; }
   .dr-colhead-name { font-size: 10px; font-weight: 700; color: #bcd7f5; }
   /* Your seat's column header: a clear YOU pill (plus a star when you only
-     hold traded-in picks in the column). */
-  .dr-youpill { display: inline-block; font-size: 10px; font-weight: 800; letter-spacing: .1em;
+     hold traded-in picks in the column). The pill is sized to fit inside
+     the slim one-line header, beside the seat name on the same line. */
+  .dr-youpill { display: inline-block; font-size: 9px; font-weight: 800; letter-spacing: .1em;
     text-transform: uppercase; background: var(--accent,#38bdf8); color: #fff;
-    border-radius: 6px; padding: 5px 14px; line-height: 1.3; }
+    border-radius: 6px; padding: 2px 8px; line-height: 1.25; flex: none; }
   /* Round-label column sticks to the left so "R11" stays visible while you
      scroll the board horizontally through team columns. With the grid gap at
      0 and a hairline under every label, the labels read as one strip. */
@@ -928,12 +931,28 @@
   .dr-rail-collapse:hover { color: var(--accent,#38bdf8); border-color: var(--accent,#38bdf8); }
   .dr-main.dr-rail-collapsed .dr-cols { grid-template-columns: minmax(0,1fr) minmax(300px,400px); }
   .dr-main.dr-rail-collapsed .dr-rail { display: none; }
+  /* Animated collapse/expand: the rail script drives the motion as one
+     360ms JS tween on the site's drawer easing, writing the grid tracks
+     and column-gap in px each frame, so there is deliberately no CSS
+     transition on the grid here (Chromium's grid-template-columns
+     transitions interpolate from the live fr template and bulge the
+     pool track mid-flight). The gap runs 12px to 6px as the rail track
+     leaves, so no panel snaps the final gap width when the end state
+     lands. */
+  .dr-cols.dr-anim .dr-rail { overflow: hidden; }
   .dr-rail-open { position: fixed; right: 0; top: 50%; transform: translateY(-50%); z-index: 60;
     writing-mode: vertical-rl; padding: 12px 7px; border: 1px solid var(--border); border-right: none;
     border-radius: 10px 0 0 10px; background: var(--card); color: var(--text-muted);
-    font-size: 12px; font-weight: 700; cursor: pointer; box-shadow: var(--shadow-sm, 0 2px 8px rgba(15,23,42,.05)); }
+    font-size: 12px; font-weight: 700; cursor: pointer; box-shadow: var(--shadow-sm, 0 2px 8px rgba(15,23,42,.05));
+    transition: opacity .18s cubic-bezier(.32,.72,0,1), transform .18s cubic-bezier(.32,.72,0,1); }
   .dr-rail-open:hover { color: var(--accent,#38bdf8); border-color: var(--accent,#38bdf8); }
   .dr-rail-open[hidden] { display: none; }
+  .dr-rail-open.dr-open-pre { opacity: 0; transform: translateY(-50%) translateX(12px); transition: none; }
+  .dr-rail-open.dr-open-out { opacity: 0; transform: translateY(-50%) translateX(12px);
+    transition: opacity .14s cubic-bezier(.32,.72,0,1), transform .14s cubic-bezier(.32,.72,0,1); }
+  @media (prefers-reduced-motion: reduce) {
+    .dr-cols.dr-anim, .dr-rail-open, #drRail, #drRail > * { transition: none !important; }
+  }
   .dr-queue-list .dr-ba-row { cursor: pointer; }
   .dr-feed { max-height: 260px; overflow-y: auto; }
   .dr-myteam { padding: 2px 0 0; }
@@ -1367,6 +1386,7 @@
      with the name size stepped down so two-word names still wrap by word. */
   @media (max-width: 640px) {
     .dr-board { column-gap: 3px; padding: 6px; }
+    .dr-colhead { min-height: 26px; }
     .dr-cell { height: 104px; min-height: 104px; }
     .dr-ph { width: 36px; }
     .dr-cell-top { gap: 5px; }

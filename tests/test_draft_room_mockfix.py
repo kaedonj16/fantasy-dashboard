@@ -80,7 +80,61 @@ def test_opts_panel_escapes_clipped_ancestors_at_every_width():
 # ── 6. YOU pill on the board ─────────────────────────────────────────────────
 
 def test_you_pill_on_board_has_real_padding():
-    assert "border-radius: 6px; padding: 5px 14px; line-height: 1.3; }" in CSS
-    # The hybrid navy header (PR #3581) left-aligns the pill over the seat
-    # name; the roomier gap/padding from the fix batch carries over.
-    assert "align-items: flex-start; gap: 4px; padding: 8px 6px; }" in CSS
+    # Slimmed with the one-line header: the pill is sized to fit inside the
+    # 30px bar, beside the seat name on the same line.
+    assert "border-radius: 6px; padding: 2px 8px; line-height: 1.25; flex: none; }" in CSS
+    assert "flex-direction: row; align-items: center; gap: 6px; padding: 5px 8px; }" in CSS
+
+
+# ── 7. Animated rail collapse/expand + slim board headers ────────────────────
+
+def test_rail_animation_is_one_js_tween_on_the_drawer_easing():
+    # One 360ms script tween writes the grid tracks in px each frame; a CSS
+    # transition on grid-template-columns would interpolate from the live
+    # fr template and bulge the pool track mid-flight.
+    assert "var DUR = 360;" in JS
+    assert "function ease(x){" in JS
+    assert "var x1 = .32, y1 = .72, x2 = 0, y2 = 1" in JS
+    assert "cols.style.gridTemplateColumns = px(w);" in JS
+    assert "requestAnimationFrame(step)" in JS
+    assert ".dr-cols.dr-anim .dr-rail { overflow: hidden; }" in CSS
+    # No CSS transition drives the grid itself.
+    assert "transition: grid-template-columns" not in CSS
+
+
+def test_rail_animation_gap_runs_with_the_tracks():
+    # The column-gap animates 12px to 6px alongside the tracks so the pool
+    # panel never snaps the final gap width when the end state lands.
+    assert "cols.style.columnGap = lerp(from.gap, to.gap, e) + 'px';" in JS
+    assert "collapsed: { tracks: collapsedKids, gap: 6 }" in JS
+    assert "expanded: { tracks: expanded, gap: 12 }" in JS
+
+
+def test_rail_animation_content_leads_and_tab_crossfades():
+    # Rail content leads the container out on a collapse and arrives last
+    # on an expand; the reopen tab crossfades on the same clock.
+    assert "tMs / 200" in JS
+    assert "(tMs - 110) / 250" in JS
+    assert "(tMs - 180) / 180" in JS
+    assert "tMs / 140" in JS
+
+
+def test_rail_animation_reverses_mid_flight_and_reduced_motion_is_instant():
+    # A click mid-flight reverses from the on-screen values; reduced motion
+    # (or a stacked layout) keeps the instant switch.
+    assert "if (animating) animateTo(!targetCollapsed);" in JS
+    assert "prefers-reduced-motion: reduce" in JS
+    assert "if (reducedMotion() || !sideBySide() || !GEO) {" in JS
+    assert "@media (prefers-reduced-motion: reduce) {" in CSS
+    # Persisted state still loads instantly: the class is applied at init
+    # with no tween.
+    assert "if (start) applyInstant(true);" in JS
+
+
+def test_slim_board_column_headers():
+    colhead = CSS.split(".dr-colhead {", 1)[1].split("}", 1)[0]
+    assert "min-height: 30px;" in colhead
+    assert "padding: 5px 8px;" in colhead
+    assert "line-height: 1.2;" in colhead
+    # Phones step the bar down to 26px.
+    assert ".dr-colhead { min-height: 26px; }" in CSS

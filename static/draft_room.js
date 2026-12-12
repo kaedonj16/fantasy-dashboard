@@ -10795,22 +10795,225 @@ if (typeof window !== 'undefined') {
   // ── Collapsible assistant rail ──────────────────────────────────────────────
   // Collapse the Queue / My Team rail and the draft board grows into the
   // freed space (CSS drops the grid's third track). Persisted per browser.
+  // The motion is driven by one script tween (360ms, the site's drawer
+  // easing cubic-bezier(.32,.72,0,1) evaluated in JS) that writes the grid
+  // tracks, the column-gap, and every layer's opacity/transform from a
+  // single eased clock each frame. CSS transitions on grid-template-columns
+  // are not used for the grid: Chromium interpolates them from the live fr
+  // template (the pool track bulges mid-flight as the fr tracks re-resolve
+  // against the vacating rail). The tween makes both directions follow the
+  // same px path. Choreography on that one clock: the rail's content leads
+  // the container out (gone in the first 200ms, before the narrowing track
+  // can squeeze it) and arrives last on the way back (110ms in, landed at
+  // the end); the reopen tab crossfades against the rail's final 180ms
+  // instead of starting after them; the column-gap runs 12px to 6px as the
+  // rail track leaves, so the pool panel no longer snaps the final gap
+  // width when the end state lands. A click mid-flight reverses the tween
+  // from the values on screen. End-state geometry is measured lazily on
+  // the first animated toggle (the room starts hidden, so nothing can be
+  // measured at init) with instant class flips while no motion is running;
+  // the class only changes for real when a motion lands, and a persisted
+  // collapsed state loads instantly with no animation.
+  // prefers-reduced-motion (or a stacked layout under the 1100px board
+  // breakpoint, where the grid is no longer three side-by-side tracks)
+  // keeps the instant switch.
   (function initRailCollapse(){
     var main = document.getElementById('drMain');
     var collapseBtn = document.getElementById('drRailCollapse');
     var openBtn = document.getElementById('drRailOpen');
     if (!main || !collapseBtn || !openBtn) return;
+    var cols = main.querySelector('.dr-cols');
+    var rail = document.getElementById('drRail');
     var KEY = 'brDrRailCollapsed';
-    function apply(collapsed){
+    var DUR = 360;
+    var settledCollapsed = false; // the state the layout rests in
+    var targetCollapsed = false;  // the state the current motion heads to
+    var animating = false;
+    var gen = 0;
+    var rafId = null;
+    function store(collapsed){ try { localStorage.setItem(KEY, collapsed ? '1' : '0'); } catch(e){} }
+    function applyInstant(collapsed){
       main.classList.toggle('dr-rail-collapsed', !!collapsed);
       openBtn.hidden = !collapsed;
-      try { localStorage.setItem(KEY, collapsed ? '1' : '0'); } catch(e){}
+      store(collapsed);
+    }
+    function reducedMotion(){
+      return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    }
+    function sideBySide(){
+      if (!cols || !rail) return false;
+      // The three-track layout lives above the 1100px breakpoint; below it
+      // the board spans the full width and the rail sits underneath, so
+      // there is no rail track to animate. (Track count cannot be the
+      // check: the collapsed resting state itself has only two tracks.)
+      return window.matchMedia('(min-width: 1101px)').matches && cols.clientWidth > 0;
+    }
+    function kidWidths(){
+      return Array.prototype.map.call(cols.children, function(k){ return k.getBoundingClientRect().width; });
+    }
+    function railKids(){ return Array.prototype.slice.call(rail.children); }
+    function px(ws){ return ws.map(function(w){ return Math.max(0, Math.round(w * 100) / 100) + 'px'; }).join(' '); }
+    // cubic-bezier(.32,.72,0,1), the site's drawer easing, evaluated in JS.
+    function ease(x){
+      if (x <= 0) return 0;
+      if (x >= 1) return 1;
+      var x1 = .32, y1 = .72, x2 = 0, y2 = 1, t = x, i, err;
+      for (i = 0; i < 5; i++) {
+        err = (3*(1-t)*(1-t)*t*x1 + 3*(1-t)*t*t*x2 + t*t*t) - x;
+        if (Math.abs(err) < 1e-4) break;
+        t -= err / (3*(1-t)*(1-t)*x1 + 6*(1-t)*t*(x2-x1) + 3*t*t*(1-x2));
+      }
+      return 3*(1-t)*(1-t)*t*y1 + 3*(1-t)*t*t*y2 + t*t*t;
+    }
+    function lerp(a, b, e){ return a + (b - a) * e; }
+    function txOf(el, fallback){
+      var tr = getComputedStyle(el).transform;
+      if (!tr || tr === 'none') return fallback || 0;
+      try { return new DOMMatrixReadOnly(tr).e; } catch(e){ return fallback || 0; }
+    }
+    // End-state geometry, measured with instant class flips while no motion
+    // is running. The animated template always carries three tracks, so its
+    // two gaps must total what the resting state has: gapEach is 12px per
+    // gap expanded (two gaps), 6px per gap collapsed (two animated gaps
+    // standing in for the resting state's single 12px gap).
+    var GEO = null;
+    function measureGeo(){
+      if (!sideBySide()) { GEO = null; return; }
+      var was = main.classList.contains('dr-rail-collapsed');
+      main.classList.remove('dr-rail-collapsed');
+      var expanded = kidWidths();
+      main.classList.add('dr-rail-collapsed');
+      var collapsedKids = kidWidths();
+      main.classList.toggle('dr-rail-collapsed', was);
+      GEO = {
+        expanded: { tracks: expanded, gap: 12 },
+        collapsed: { tracks: collapsedKids, gap: 6 }
+      };
+    }
+    window.addEventListener('resize', function(){ if (!animating) GEO = null; });
+    function clearAnimStyles(){
+      if (!cols || !rail) return;
+      cols.classList.remove('dr-anim');
+      cols.style.gridTemplateColumns = '';
+      cols.style.columnGap = '';
+      rail.style.transition = '';
+      rail.style.opacity = '';
+      rail.style.transform = '';
+      railKids().forEach(function(k){
+        k.style.transition = '';
+        k.style.opacity = '';
+        k.style.transform = '';
+      });
+      openBtn.style.transition = '';
+      openBtn.style.opacity = '';
+      openBtn.style.transform = '';
+      openBtn.classList.remove('dr-open-pre');
+      openBtn.classList.remove('dr-open-out');
+    }
+    function stopTween(){
+      gen++;
+      if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+    }
+    function animateTo(collapsed){
+      if (animating && collapsed === targetCollapsed) return;
+      if (!animating && collapsed === settledCollapsed) return;
+      if (!animating && !GEO) measureGeo();
+      if (reducedMotion() || !sideBySide() || !GEO) {
+        stopTween();
+        animating = false;
+        clearAnimStyles();
+        applyInstant(collapsed);
+        settledCollapsed = collapsed;
+        targetCollapsed = collapsed;
+        return;
+      }
+      var inFlight = animating;
+      stopTween();
+      var myGen = gen;
+      // Start values: the frame exactly as rendered (mid-flight values
+      // included, so a reversal starts from where the motion actually is).
+      var kids = railKids();
+      var from = {
+        tracks: kidWidths(),
+        gap: inFlight ? parseFloat(getComputedStyle(cols).columnGap) : GEO[settledCollapsed ? 'collapsed' : 'expanded'].gap,
+        railOp: inFlight ? parseFloat(getComputedStyle(rail).opacity) : (settledCollapsed ? 0 : 1),
+        railTx: inFlight ? txOf(rail, 0) : (settledCollapsed ? 14 : 0),
+        kidOp: inFlight ? parseFloat(getComputedStyle(kids[0]).opacity) : (settledCollapsed ? 0 : 1),
+        kidTx: inFlight ? txOf(kids[0], 0) : (settledCollapsed ? 10 : 0),
+        tabOp: openBtn.hidden ? 0 : parseFloat(getComputedStyle(openBtn).opacity),
+        tabTx: openBtn.hidden ? 12 : txOf(openBtn, 0)
+      };
+      var targetState = GEO[collapsed ? 'collapsed' : 'expanded'];
+      var to = {
+        tracks: targetState.tracks.slice(),
+        gap: targetState.gap,
+        railOp: collapsed ? 0 : 1,
+        railTx: collapsed ? 14 : 0,
+        kidOp: collapsed ? 0 : 1,
+        kidTx: collapsed ? 10 : 0,
+        tabOp: collapsed ? 1 : 0,
+        tabTx: collapsed ? 0 : 12
+      };
+      targetCollapsed = collapsed;
+      animating = true;
+      // For an expand, the collapsed class comes off before the first frame
+      // is written: with the inline template holding the tracks, the rail
+      // gains a 0px box instead of the grid snapping to its expanded
+      // template for a frame.
+      if (!collapsed) main.classList.remove('dr-rail-collapsed');
+      cols.classList.add('dr-anim');
+      openBtn.style.transition = 'none';
+      if (collapsed && openBtn.hidden) openBtn.hidden = false;
+      function applyFrame(e, tMs){
+        var i, w = [];
+        for (i = 0; i < 3; i++) w.push(lerp(from.tracks[i], to.tracks[i], e));
+        cols.style.gridTemplateColumns = px(w);
+        cols.style.columnGap = lerp(from.gap, to.gap, e) + 'px';
+        rail.style.opacity = lerp(from.railOp, to.railOp, e);
+        rail.style.transform = 'translateX(' + lerp(from.railTx, to.railTx, e) + 'px)';
+        // Content choreography: leads out over the first 200ms on a
+        // collapse; on an expand it starts 110ms in and lands at the end.
+        var kidE = collapsed ? ease(Math.min(1, tMs / 200)) : ease(Math.max(0, Math.min(1, (tMs - 110) / 250)));
+        var kidOp = lerp(from.kidOp, to.kidOp, kidE);
+        var kidTx = lerp(from.kidTx, to.kidTx, kidE);
+        kids.forEach(function(k){
+          k.style.opacity = kidOp;
+          k.style.transform = 'translateX(' + kidTx + 'px)';
+        });
+        // Tab choreography: crossfades against the rail's final 180ms on a
+        // collapse; out over the first 140ms on an expand.
+        var tabE = collapsed ? ease(Math.max(0, Math.min(1, (tMs - 180) / 180))) : ease(Math.min(1, tMs / 140));
+        openBtn.style.opacity = lerp(from.tabOp, to.tabOp, tabE);
+        openBtn.style.transform = 'translateY(-50%) translateX(' + lerp(from.tabTx, to.tabTx, tabE) + 'px)';
+      }
+      applyFrame(0, 0);
+      var t0 = performance.now();
+      function step(now){
+        if (myGen !== gen) return;
+        var tMs = Math.min(DUR, now - t0);
+        applyFrame(ease(tMs / DUR), tMs);
+        if (tMs < DUR) { rafId = requestAnimationFrame(step); return; }
+        rafId = null;
+        clearAnimStyles();
+        applyInstant(collapsed);
+        settledCollapsed = collapsed;
+        animating = false;
+      }
+      rafId = requestAnimationFrame(step);
+    }
+    function request(collapsed){
+      // A second click while the motion is in flight reverses it, from
+      // whichever control the user can still reach.
+      if (animating) animateTo(!targetCollapsed);
+      else animateTo(collapsed);
     }
     var start = false;
     try { start = localStorage.getItem(KEY) === '1'; } catch(e){}
-    if (start) apply(true);
-    collapseBtn.addEventListener('click', function(){ apply(true); });
-    openBtn.addEventListener('click', function(){ apply(false); });
+    settledCollapsed = start;
+    targetCollapsed = start;
+    if (start) applyInstant(true);
+    collapseBtn.addEventListener('click', function(){ request(true); });
+    openBtn.addEventListener('click', function(){ request(false); });
   })();
 
   // ── Mobile bottom-sheet drag behavior ───────────────────────────────────────
