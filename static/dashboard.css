@@ -26777,11 +26777,11 @@ a.pm-avail-row:hover { background: var(--card); }
 .pm-ov-rail { display: flex; flex-direction: column; }
 .pm-ov-recent .pm-section-divider:first-child { display: none; }
 /* Overview rail panels (declutter spec): ONE quiet treatment for every
-   rail section -- Playoff, Role, Availability, In this league, Recent
-   News. Row surface, hairline border, shared padding; the sections'
+   rail section -- Profile, Playoff, Role, Availability, In this league,
+   Recent News. Row surface, hairline border, shared padding; the sections'
    own top dividers drop inside the box and nested fills come out. */
 .pm-ov-rail .pm-playoff-card, .pm-ov-rail .pm-ov-role, .pm-ov-rail .pm-avail,
-.pm-ov-rail .pm-inleague, .pm-ov-rail .pm-news-section {
+.pm-ov-rail .pm-inleague, .pm-ov-rail .pm-news-section, .pm-ov-rail .pm-ov-profile {
   background: var(--row); border: 1px solid var(--border); border-radius: var(--radius);
   padding: 12px 14px; margin-bottom: 10px;
 }
@@ -26795,9 +26795,13 @@ a.pm-avail-row:hover { background: var(--card); }
 .pm-ov-kv b { font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; text-align: right; }
 .pm-ov-role .pm-section-header + .pm-ov-kv,
 .pm-pair-usage .pm-section-header + .pm-ov-kv { border-top: none; }
+.pm-ov-profile .pm-ov-kv:first-child { border-top: none; }
+/* Profile label names carry a [data-tooltip] definition (shared bubble
+   engine); the dotted underline is the quiet affordance. */
+.pm-ov-profile .pm-prof-name[data-tooltip] { text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
 @media (max-width: 768px) {
   /* Phone: one column, mock order (hero sits above the columns):
-     Recent Form, Value History, Playoff, Role, ADP, In this league,
+     Recent Form, Value History, Profile, Playoff, Role, ADP, In this league,
      Availability, News. Availability needs an explicit order like every
      other section: with none it defaulted to 0 and landed first, right
      under the hero. align-items must reset to stretch here: the desktop
@@ -26807,6 +26811,10 @@ a.pm-avail-row:hover { background: var(--card); }
   .pm-ov-main, .pm-ov-rail { display: contents; }
   .pm-ov-recent { order: 1; }
   .pm-ov-value { order: 2; }
+  /* Profile ties Playoff at 3: the tie breaks by document order and
+     the Profile panel sits before the Playoff card in the rail, so it
+     renders first without renumbering the pinned sequence below. */
+  .pm-ov-profile { order: 3; }
   .pm-ov-playoff { order: 3; }
   .pm-ov-role { order: 4; }
   .pm-ov-adp { order: 5; }

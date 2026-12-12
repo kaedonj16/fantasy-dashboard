@@ -1631,13 +1631,71 @@ function openPlayerModal(playerId, playerName, opts) {
           </div>
         ` : '';
 
+      // Value Profile rows (Overview rail, first panel): label/value
+      // rows in the shared pm-ov-kv grammar. The Profile row's value is
+      // the descriptor names only, profile then trait, middot-joined,
+      // from the player-details payload (reason strings stay in the
+      // payload, undisplayed). A Profile (SF) row is added only when
+      // the Superflex names differ from the 1QB names. Players with no
+      // profile render no panel. Each name is a shared [data-tooltip]
+      // trigger (the modal's Recent Form / ADP-dot grammar: tabindex +
+      // data-tooltip + aria-label) carrying the static one-line
+      // definition of that label, so the terms explain themselves on
+      // tap/hover/focus without rendering anything new by default.
+      const _VP_DEFS = {
+        'Cornerstone': 'Top dynasty value at his position, held there for months; the most entrenched price in the pool.',
+        'Prime Core': 'A top-tier price at his position that has held steady, with prime-age years still ahead of it.',
+        'On the Rise': 'His price has climbed over the last 90 days, with production and role trends backing the move.',
+        'Next Wave': 'A young player\'s price carried by draft pedigree and situation, ahead of any real production.',
+        'Win-Now Vet': 'Top production right now, priced below younger players producing the same.',
+        'Fading Star': 'Was priced among the elite at his position; the price has fallen hard, and the production underneath it fell too.',
+        'Fading Asset': 'A starter-level price in steady decline, with production sliding alongside it.',
+        'Rising Mid': 'A mid-tier price that is climbing with some backing, just not enough yet for the top riser tier.',
+        'Bridge': 'Starter-level production right now at a price that treats him as a short-term fill-in, not a long-term asset.',
+        'Steady Piece': 'A mid-tier price that barely moves, backed by usable flex-level production.',
+        'Stash': 'A young player\'s price held up by draft pedigree and situation while he waits for a real role.',
+        'Core Priced': 'A top-tier price at his position without the track record the certified elite tiers require.',
+        'Roster Depth': 'A mid-tier price with no clear rise or fall behind it, holding a real roster spot at a real price.',
+        'Roster Fringe': 'The bottom of the rosterable pool: a low price that still holds a roster spot.',
+        'Cliff Edge': 'Stacked risk under the price: age, declining play, a shrinking role, or repeated missed time.',
+        'Backed Pop': 'A sharp price jump that production and role trends actually support.',
+        'Hollow Pop': 'A sharp price jump with little production or role evidence underneath it.',
+        'Injury Dip': 'The price fell during a documented injury absence while his healthy play held up.',
+        'Uninsulated': 'A real price resting on thin team commitment: late draft capital and a part-time role.',
+        'TD-Priced': 'The price pays for touchdown-heavy scoring that his underlying play does not support.',
+        'Priced Behind': 'The price lags his expected production, and it has not caught up yet.',
+        'Roster Trap': 'A flat mid-tier price that barely moves, so the roster spot earns nothing.',
+        'Whipsaw': 'One of the most volatile prices at his position, swinging hard in both directions.'
+      };
+      const _vpProfile = (function() {
+        const _all = data.value_profiles || {};
+        const _one = _all['1qb'], _sf = _all['sf'];
+        const _has = (e) => !!(e && (e.primary || e.trait));
+        if (!_has(_one) && !_has(_sf)) return '';
+        const _name = (n) => {
+          const _def = _VP_DEFS[n];
+          if (!_def) return `<span class="pm-prof-name">${_pmEsc(n)}</span>`;
+          return `<span class="pm-prof-name" tabindex="0" data-tooltip="${_pmEsc(_def)}" aria-label="${_pmEsc(n + '. ' + _def)}">${_pmEsc(n)}</span>`;
+        };
+        const _row = (label, e) => {
+          const _names = [e.primary, e.trait].filter(Boolean).map(_name).join(' · ');
+          return `<div class="pm-ov-kv"><span>${label}</span><b>${_names}</b></div>`;
+        };
+        let _rows = _has(_one) ? _row('Profile', _one) : '';
+        const _sfDiffers = _has(_sf) && (!_one
+          || _sf.primary !== _one.primary || _sf.trait !== _one.trait);
+        if (_sfDiffers) _rows += _row('Profile (SF)', _sf);
+        if (!_rows) return '';
+        return `<div class="pm-ov-profile">${_rows}</div>`;
+      })();
+
       // Two-column Overview body (mock layout): start/sit strip, scoring
       // toggles and the hero row stay full width above the columns. Main
       // column: Recent Form, Value History, ADP. Right rail:
-      // Playoff Schedule, Role, In this league, Availability, Recent News.
+      // Profile, Playoff Schedule, Role, In this league, Availability, Recent News.
       // Every section keeps its existing id and render path; the lazy
       // loaders find them by id. On phone the columns flatten (CSS order)
-      // to: hero, Recent Form, Value History, Playoff, Role, ADP,
+      // to: hero, Recent Form, Value History, Profile, Playoff, Role, ADP,
       // In this league, Availability, Recent News.
       let overviewHTML = `
         <div id="pmStartSitStrip" class="pm-ss-strip" hidden></div>
@@ -1663,6 +1721,7 @@ function openPlayerModal(playerId, playerName, opts) {
             ${adpRow}
           </div>
           <div class="pm-ov-rail">
+            ${_vpProfile}
             ${playoffCard}
             <div id="pmOvRole" class="pm-ov-role" hidden></div>
             <div id="pmInLeague" class="pm-inleague pm-ov-inleague" hidden></div>

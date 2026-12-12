@@ -33876,6 +33876,24 @@ def _build_league_players_payload_uncached(kdef: bool = False) -> dict:
     except Exception:
         _adp_source_options = {}
 
+    # Value profiles (descriptive dynasty labels from the daily compute):
+    # compact per-format fields the rankings board renders as quiet text
+    # next to the player name. Fail-open: no profiles, no fields.
+    try:
+        from dashboard_services.value_profiles import get_value_profiles as _get_value_profiles
+        _vp_by_player = _get_value_profiles()
+        for _row in model_value_table:
+            _vp = _vp_by_player.get(str(_row.get("id") or "")) or {}
+            for _fmt, _key in (("1qb", "vp_1qb"), ("sf", "vp_sf")):
+                _entry = _vp.get(_fmt)
+                _row[_key] = (
+                    {"p": _entry.get("primary"), "t": _entry.get("trait")}
+                    if _entry and (_entry.get("primary") or _entry.get("trait"))
+                    else None
+                )
+    except Exception as _e_vp:
+        logger.info("[api/league-players] value profile attach skipped: %s", _e_vp)
+
     return {
         "players": model_value_table,
         "tier_thresholds": _tier_thresholds_all,
@@ -36973,9 +36991,20 @@ def api_player_details(player_id: str):
                 on_breakout_board = False
                 breakout_call = None
 
+        # Value profiles (descriptive dynasty labels, full form with the
+        # reason strings) for the modal header area. Fail-open: a player
+        # with no stored profile gets nulls for both formats.
+        try:
+            from dashboard_services.value_profiles import get_value_profiles as _get_vp_pd
+            _value_profiles = _get_vp_pd().get(str(player_id)) or {"1qb": None, "sf": None}
+        except Exception:
+            logger.debug("[api_player_details] value profiles skipped", exc_info=True)
+            _value_profiles = {"1qb": None, "sf": None}
+
         response = {
             "player_id": player_id,
             "name": player_meta.get("name", "Unknown"),
+            "value_profiles": _value_profiles,
             "value_trend": value_trend,
             "is_rookie": is_rookie,
             "on_breakout_board": on_breakout_board,

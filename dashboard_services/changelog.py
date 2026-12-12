@@ -9,6 +9,12 @@ leave it out.
 
 CHANGELOG = [
     {
+        "date": "2026-12-12",
+        "tag": "feature",
+        "text": "Value Profiles are live in player modals: a player can carry a plain-language profile and trait (like Cornerstone, Win-Now Vet, or Cliff Edge), so you can see at a glance who a player is for, contenders and rebuilders alike.",
+        "link": "/players"
+    },
+    {
         "date": "2026-12-11",
         "tag": "feature",
         "text": "Prospect rankings now show real dynasty value and rookie ADP: once a prospect has a market price, the board leads with value, and the prospect card shows his value and ADP in both Superflex and 1QB.",
