@@ -56,3 +56,22 @@ def test_unified_score_wiring_intact(body):
     assert "an easier matchup" not in body
     # signed gains never render "+-5.0"
     assert "(g > 0 ? '+' : '') + g.toFixed(1)" in body
+
+
+def test_pos_pills_stay_on_one_row_on_mobile(body):
+    # Kaedon 2026-12-11: D/ST wrapped onto its own row under K on phones.
+    # The mobile block pins the pill row to nowrap with equal flex shares,
+    # and a hidden pill (league without K/D/ST) takes no share.
+    assert ".wv-filter-row .wv-pos-pills { flex-wrap: nowrap; width: 100%; }" in body
+    assert ".wv-pos-pills .wv-pos-btn { flex: 1 1 0; min-width: 0;" in body
+    assert ".wv-pos-pills .wv-pos-btn[hidden] { display: none; }" in body
+
+
+def test_guest_search_input_padding_outranks_global_input_rule(body):
+    # dashboard.css's global input[type="text"] padding (specificity 0,1,1)
+    # beat the lone .wv-guest-input class, so the magnifier icon rendered
+    # on top of the "Compare a player" placeholder. The page rule now uses
+    # a higher-specificity selector that keeps the 38px icon gutter.
+    assert ".wv-guest-search input.wv-guest-input" in body
+    assert "padding: 12px 12px 12px 38px" in body
+    assert "\n.wv-guest-input {" not in body
