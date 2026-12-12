@@ -123,6 +123,16 @@ def test_overview_hero_no_truncation_on_phones():
     assert "letter-spacing: 0.01em;" in CSS
     assert ".pm-hero-row .pm-hero-sub {" in CSS
     assert "font-size: 8px;\n        letter-spacing: -0.03em;" in CSS
+    # Games-prefix fix (2026-12-12, live Meyers modal): even at 8px the
+    # games-prefixed sub "11G · POS 48 · OVR 138" ellipsized the OVR
+    # rank on phones, and Kaedon rejected a two-line wrap. The games
+    # count now rides beside the value as .pm-hero-games and the PPG /
+    # Total subs are ranks-only, the same shape as the value cards, so
+    # every sub fits its cell on one line.
+    assert "gamesLabel" not in JS
+    assert 'class="pm-hero-games" id="pmHeroPpgGames"' in JS
+    assert 'class="pm-hero-games" id="pmHeroTotalGames"' in JS
+    assert ".pm-hero-games {" in CSS
 
 
 def test_overview_vh_summary_is_one_compact_cluster():
