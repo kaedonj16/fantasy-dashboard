@@ -1190,18 +1190,22 @@ function openPlayerModal(playerId, playerName, opts) {
       const totalPtsRank = data.stats?.total_pts_rank;
       const totalPtsOvrRank = data.stats?.total_pts_ovr_rank;
       const seasonLabel  = ` · ${ppgSeason || season}`;
-      const gamesLabel = data.stats?.ppg_games != null ? `${data.stats.ppg_games}G · ` : '';
+      // Games played rides beside the value (.pm-hero-games), not in the
+      // sub: a games-prefixed sub ("11G · POS 48 · OVR 138") overflowed
+      // its phone cell and ellipsized the OVR rank. Subs are ranks-only,
+      // the same shape as the value cards' subs.
+      const gamesTag = data.stats?.ppg_games != null ? `${data.stats.ppg_games}G` : '';
       // Scoring cards are permanent: absence of an appearance/data is not zero,
       // and we never silently replace the selected season with last season.
       const ppgCard = `<div class="pm-hero-stat">
             <div class="pm-hero-label">PPG${seasonLabel}</div>
-            <div class="pm-hero-val" id="pmHeroPpgVal">${ppgVal != null ? Number(ppgVal).toFixed(1) : 'N/A'}</div>
-            <div class="pm-hero-sub" id="pmHeroPpgSub">${gamesLabel}${ppgRank ? `POS ${ppgRank} · OVR ${ppgOvrRank ?? '–'}` : 'rank N/A'}</div>
+            <div class="pm-hero-val"><span id="pmHeroPpgVal">${ppgVal != null ? Number(ppgVal).toFixed(1) : 'N/A'}</span><span class="pm-hero-games" id="pmHeroPpgGames">${gamesTag}</span></div>
+            <div class="pm-hero-sub" id="pmHeroPpgSub">${ppgRank ? `POS ${ppgRank} · OVR ${ppgOvrRank ?? '–'}` : 'rank N/A'}</div>
           </div>`;
       const totalCard = `<div class="pm-hero-stat">
             <div class="pm-hero-label">Total${seasonLabel}</div>
-            <div class="pm-hero-val" id="pmHeroTotalVal">${totalPts != null ? fmtPts(totalPts) : 'N/A'}</div>
-            <div class="pm-hero-sub" id="pmHeroTotalSub">${gamesLabel}${totalPtsRank ? `POS ${totalPtsRank} · OVR ${totalPtsOvrRank ?? '–'}` : 'rank N/A'}</div>
+            <div class="pm-hero-val"><span id="pmHeroTotalVal">${totalPts != null ? fmtPts(totalPts) : 'N/A'}</span><span class="pm-hero-games" id="pmHeroTotalGames">${gamesTag}</span></div>
+            <div class="pm-hero-sub" id="pmHeroTotalSub">${totalPtsRank ? `POS ${totalPtsRank} · OVR ${totalPtsOvrRank ?? '–'}` : 'rank N/A'}</div>
           </div>`;
 
       // ── Prospect Profile tab ─────────────────────────────────────────────────
@@ -2137,19 +2141,23 @@ function openPlayerModal(playerId, playerName, opts) {
 
         // Hero scoring correction (the player's own completed weeks).
         if (dfd.stats) {
-          var _gl2 = dfd.stats.ppg_games != null ? (dfd.stats.ppg_games + 'G · ') : '';
+          var _gl2 = dfd.stats.ppg_games != null ? (dfd.stats.ppg_games + 'G') : '';
           var _pv = document.getElementById('pmHeroPpgVal');
           var _psub = document.getElementById('pmHeroPpgSub');
+          var _pg = document.getElementById('pmHeroPpgGames');
           var _tv2 = document.getElementById('pmHeroTotalVal');
           var _tsub = document.getElementById('pmHeroTotalSub');
+          var _tg = document.getElementById('pmHeroTotalGames');
           if (_pv) _pv.textContent = dfd.stats.ppg != null ? Number(dfd.stats.ppg).toFixed(1) : 'N/A';
-          if (_psub) _psub.textContent = _gl2 + (dfd.stats.ppg_rank
+          if (_pg) _pg.textContent = _gl2;
+          if (_psub) _psub.textContent = dfd.stats.ppg_rank
             ? ('POS ' + dfd.stats.ppg_rank + ' · OVR ' + (dfd.stats.ppg_ovr_rank != null ? dfd.stats.ppg_ovr_rank : '–'))
-            : 'rank N/A');
+            : 'rank N/A';
           if (_tv2) _tv2.textContent = dfd.stats.total_pts != null ? fmtPts(dfd.stats.total_pts) : 'N/A';
-          if (_tsub) _tsub.textContent = _gl2 + (dfd.stats.total_pts_rank
+          if (_tg) _tg.textContent = _gl2;
+          if (_tsub) _tsub.textContent = dfd.stats.total_pts_rank
             ? ('POS ' + dfd.stats.total_pts_rank + ' · OVR ' + (dfd.stats.total_pts_ovr_rank != null ? dfd.stats.total_pts_ovr_rank : '–'))
-            : 'rank N/A');
+            : 'rank N/A';
           if (pmTabBar) {
             pmTabBar.dataset.pmPpg = dfd.stats.ppg != null ? String(dfd.stats.ppg) : '';
             pmTabBar.dataset.pmPpgRank = dfd.stats.ppg_rank != null ? String(dfd.stats.ppg_rank) : '';

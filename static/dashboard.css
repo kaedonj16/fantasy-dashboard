@@ -25656,6 +25656,19 @@ td.t-g, td.t-o, td.t-r { font-weight: 700; }
     margin-top: 3px;
 }
 
+/* Games played rides beside the PPG / Total value, not in the sub:
+   the sub stays ranks-only so it fits its phone cell on one line. */
+.pm-hero-games {
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--text-muted);
+    margin-left: 4px;
+}
+
+.pm-hero-games:empty {
+    display: none;
+}
+
 /* Sleeper ADP: two format cards (Dynasty / Redraft), each with 1QB + SF. */
 .pm-adp-block {
     margin-top: 8px;
@@ -26116,11 +26129,20 @@ td.t-g, td.t-o, td.t-r { font-weight: 700; }
     }
 
     .pm-hero-row .pm-hero-sub {
-        /* 8px + tight tracking is measured, not guessed: it is what
-           lets the longest sub the strip emits ("7G · POS 1 · OVR 12")
-           fit its cell at a 360px viewport with no ellipsis. */
+        /* One line, measured in Archivo: the scoring subs carry ranks
+           only ("POS 48 · OVR 138", worst case "POS 128 · OVR 384"),
+           because the games count moved up beside the value (see
+           .pm-hero-games). The old games-prefixed line ("11G · POS 48
+           · OVR 138", Meyers 2026-12-12) overflowed its cell at this
+           size and lost the OVR rank to an ellipsis; ranks-only fits
+           a 360px viewport with headroom. */
         font-size: 8px;
         letter-spacing: -0.03em;
+    }
+
+    .pm-hero-row .pm-hero-games {
+        font-size: 8.5px;
+        margin-left: 3px;
     }
 
     .pm-hero-row .pm-hero-stat {
