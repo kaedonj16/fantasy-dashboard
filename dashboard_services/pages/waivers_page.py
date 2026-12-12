@@ -35,6 +35,11 @@ def build_waivers_body(platform: str, season: int, league_id: str, ctx: dict) ->
   .wv-layout { grid-template-columns: 1fr !important; }
   .wv-section { display: none; }
   .wv-section.wv-tab-active { display: block; }
+  /* Position pills stay on ONE row on phones: nowrap + equal flex shares
+     stop D/ST wrapping onto its own row when K and D/ST are both shown. */
+  .wv-filter-row .wv-pos-pills { flex-wrap: nowrap; width: 100%; }
+  .wv-pos-pills .wv-pos-btn { flex: 1 1 0; min-width: 0; padding-left: 4px; padding-right: 4px; }
+  .wv-pos-pills .wv-pos-btn[hidden] { display: none; }
 }
 /* Lineup Lab (Start/Sit tab) */
 .wv-ss-mode { display: inline-flex; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; margin: 0 0 12px; background: var(--card); }
@@ -43,7 +48,10 @@ def build_waivers_body(platform: str, season: int, league_id: str, ctx: dict) ->
 .wv-guest-bar { margin: 0 0 12px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; }
 .wv-guest-search { position: relative; }
 .wv-guest-ic { position: absolute; left: 13px; top: 24px; transform: translateY(-50%); color: var(--text-subtle); font-size: 14px; pointer-events: none; }
-.wv-guest-input { width: 100%; box-sizing: border-box; height: 48px; padding: 12px 12px 12px 38px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); color: var(--text); font-size: 14px; }
+/* Selector must outrank dashboard.css's global input[type="text"] rule
+   (0,1,1 beats a lone class), or its 10px padding wins and the search
+   icon sits on top of the placeholder text. */
+.wv-guest-search input.wv-guest-input { width: 100%; box-sizing: border-box; height: 48px; padding: 12px 12px 12px 38px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); color: var(--text); font-size: 14px; }
 .wv-guest-help { font-size: 12px; color: var(--text-muted); margin-top: 8px; }
 .wv-guest-results { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 40; background: var(--card); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 10px 28px rgba(0,0,0,.18); overflow: hidden; }
 .wv-guest-result { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 12px; border: none; background: none; color: var(--text); font-size: 13px; text-align: left; cursor: pointer; }
