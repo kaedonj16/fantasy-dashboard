@@ -35905,6 +35905,17 @@ table.mid-table {
 .rc-gm-line { margin-top: 4px; font-size: 13.5px; line-height: 1.4; color: var(--text-muted); font-weight: 500; font-variant-numeric: tabular-nums; }
 .rc-gm-line b { color: var(--text); font-weight: 800; font-size: 15px; }
 .rc-gm-arrow { color: var(--text-subtle); }
+/* Market panel: first panel in the rail, 2x2 stat cells in the
+   grade-meta cell grammar (label over value, hairline splits).
+   As the rail's first child it drops the panel's top margin. */
+.rc-rail > .rc-panel:first-child { margin-top: 0; }
+.rc-mkt-grid { display: grid; grid-template-columns: 1fr 1fr; }
+.rc-mkt-grid .rc-gm-stat { padding: 10px 0 11px; min-width: 0; }
+.rc-mkt-grid .rc-gm-stat:nth-child(odd) { padding-right: 18px; }
+.rc-mkt-grid .rc-gm-stat:nth-child(even) { border-left: 1px solid var(--border); padding-left: 18px; }
+.rc-mkt-grid .rc-gm-stat:nth-child(n+3) { border-top: 1px solid var(--border); }
+.rc-mkt-val { margin-top: 3px; font-size: 21px; font-weight: 800; line-height: 1.15; color: var(--text); font-variant-numeric: tabular-nums; }
+.rc-mkt-val.dash { color: var(--text-muted); font-weight: 400; }
 /* Season-table Prod column: plain text marker, no pill chrome. */
 .rc-priced { font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--text-muted); }
 .rc-sg-row .rc-priced { font-size: 9px; letter-spacing: .02em; }

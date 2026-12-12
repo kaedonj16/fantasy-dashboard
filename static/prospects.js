@@ -13,7 +13,13 @@
   var rkSortKey = 'rank';  // active sort key (mirrors the #rkSort dropdown)
   var rkSortDir = 'asc';   // 'asc' | 'desc' -- flipped by clicking a column header
   // Default direction when a sort key is first chosen.
-  var RK_SORT_DIRS = { rank: 'asc', prod: 'desc', eff: 'desc', brk: 'desc', name: 'asc' };
+  var RK_SORT_DIRS = { rank: 'asc', prod: 'desc', eff: 'desc', brk: 'desc', name: 'asc',
+    val_sf: 'desc', val_1qb: 'desc', adp_sf: 'asc', adp_1qb: 'asc', grade: 'desc' };
+  // Market sort keys: the row field each orders by. Value sorts are
+  // gated on the server's has_value flag (a real dynasty value, not
+  // the grade translation); ADP sorts read the avg_pick fields.
+  var RK_MARKET_FIELDS = { val_sf: 'sf_value', val_1qb: 'value',
+    adp_sf: 'sf_avg_pick', adp_1qb: 'avg_pick' };
 
   // Watchlist (localStorage-backed) with the shared undo toast.
   var rkWatch = {};
@@ -88,12 +94,61 @@
     return '<span class="pr-grade">' + s.toFixed(1) + '</span>';
   }
 
+  function rkNumOrNull(v) {
+    if (v == null || v === '') return null;
+    var n = parseFloat(v);
+    return isNaN(n) ? null : n;
+  }
+
+  // An average pick as a draft position (14.5 -> '2.03'): round and
+  // slot on a 12-team board. Null for an absent/invalid pick.
+  function rkMktPickStr(p) {
+    var n = rkNumOrNull(p);
+    if (n === null || n <= 0) return null;
+    var rnd = Math.floor((n - 1) / 12) + 1;
+    var slot = Math.round(n - (rnd - 1) * 12);
+    if (slot > 12) { rnd += 1; slot -= 12; }
+    if (slot < 1) slot = 1;
+    return rnd + '.' + (slot < 10 ? '0' : '') + slot;
+  }
+
+  // One stacked SF-over-1QB pair cell (the board's Value and ADP
+  // columns). A missing fact is a muted dash in its line so the
+  // column rhythm holds.
+  function rkPairCell(sfTxt, qbTxt, extraCls) {
+    function row(fmt, txt) {
+      return '<span class="rk-pair-row"><span class="rk-pair-fmt">' + fmt +
+        '</span><span class="rk-pair-num' + (txt === null ? ' dash' : '') + '">' +
+        (txt === null ? '&ndash;' : rkEsc(txt)) + '</span></span>';
+    }
+    return '<span class="rk-pair ' + extraCls + '">' +
+      row('SF', sfTxt) + row('1QB', qbTxt) + '</span>';
+  }
+
+  // The Value pair: real dynasty values only — a row without the
+  // server's has_value flag renders dashes, never the grade
+  // translation or display_value.
+  function rkValuePairCell(r) {
+    if (!r.has_value) return rkPairCell(null, null, 'pr-val');
+    var sf = rkNumOrNull(r.sf_value), qb = rkNumOrNull(r.value);
+    return rkPairCell(
+      sf === null ? null : String(Math.round(sf)),
+      qb === null ? null : String(Math.round(qb)), 'pr-val');
+  }
+
+  // The ADP pair from the row's avg_pick (1QB) / sf_avg_pick.
+  function rkAdpPairCell(r) {
+    return rkPairCell(rkMktPickStr(r.sf_avg_pick),
+                      rkMktPickStr(r.avg_pick), 'pr-adp');
+  }
+
   // One board row (native pr-grid grammar): rank + movement triangles,
   // name with the site-wide position badge (the matchups page chip)
   // over a "WR1 · Ohio State" meta line, percentile stats as plain
-  // numbers, numeric grade. No band chip and no In-Season chip on the
-  // row: the tier divider lines carry the band, and the season state
-  // shows once in the filter tags.
+  // numbers, the Value and ADP pair columns, numeric grade. No band
+  // chip and no In-Season chip on the row: the tier divider lines
+  // carry the band, and the season state shows once in the filter
+  // tags.
   function rkBoardRow(r) {
     var pid = r.player_id || '';
     var pos = (r.position || '').toUpperCase();
@@ -125,9 +180,11 @@
         '</span>' +
         (metaTxt ? '<span class="rk-meta">' + metaTxt + '</span>' : '') +
       '</span>' +
-      rkStatCell(r, RK_PCT_BOARD[0], '') +
+      rkStatCell(r, RK_PCT_BOARD[0], 'pr-prod') +
       rkStatCell(r, RK_PCT_BOARD[1], 'pr-eff') +
       rkStatCell(r, RK_PCT_BOARD[2], 'pr-brk') +
+      rkValuePairCell(r) +
+      rkAdpPairCell(r) +
       rkGradeCell(r) +
     '</div>';
   }
@@ -183,6 +240,14 @@
     }
     var sortBy = rkSortKey;
     var rkDirMult = rkSortDir === 'asc' ? 1 : -1;
+    function rkGradeOrder(a, b) {
+      var ar = a.overall_rank > 0 ? +a.overall_rank : null;
+      var br = b.overall_rank > 0 ? +b.overall_rank : null;
+      if (ar === null && br === null) return 0;
+      if (ar === null) return 1;
+      if (br === null) return -1;
+      return ar - br;
+    }
     players.sort(function(a, b) {
       if (sortBy === 'prod' || sortBy === 'eff' || sortBy === 'brk') {
         var ck = sortBy === 'prod' ? 'production' : (sortBy === 'eff' ? 'efficiency' : 'breakout');
@@ -195,12 +260,35 @@
       if (sortBy === 'name') {
         return String(a.name || '').localeCompare(String(b.name || '')) * rkDirMult;
       }
-      var ar = a.overall_rank > 0 ? +a.overall_rank : null;
-      var br = b.overall_rank > 0 ? +b.overall_rank : null;
-      if (ar === null && br === null) return 0;
-      if (ar === null) return 1;
-      if (br === null) return -1;
-      return (ar - br) * rkDirMult;
+      if (sortBy === 'grade') {
+        var ag = rkNumOrNull(a.prospect_score), bg = rkNumOrNull(b.prospect_score);
+        if (ag === null && bg === null) return rkGradeOrder(a, b);
+        if (ag === null) return 1;   // missing grades always last
+        if (bg === null) return -1;
+        return (ag - bg) * rkDirMult || rkGradeOrder(a, b);
+      }
+      if (RK_MARKET_FIELDS[sortBy]) {
+        // Market sorts: players carrying the fact first, in the
+        // key's order; everyone else below in grade order (the
+        // tail never flips with direction).
+        var field = RK_MARKET_FIELDS[sortBy];
+        var isVal = sortBy === 'val_sf' || sortBy === 'val_1qb';
+        var ma = isVal && !a.has_value ? null : rkNumOrNull(a[field]);
+        var mb = isVal && !b.has_value ? null : rkNumOrNull(b[field]);
+        if (ma !== null && !(ma > 0)) ma = null;
+        if (mb !== null && !(mb > 0)) mb = null;
+        if (ma === null && mb === null) return rkGradeOrder(a, b);
+        if (ma === null) return 1;
+        if (mb === null) return -1;
+        return (ma - mb) * rkDirMult || rkGradeOrder(a, b);
+      }
+      // 'rank', the default view: the server's payload order IS the
+      // board order (value first, then grade — the ruling), so the
+      // client preserves it instead of re-sorting by overall_rank.
+      var ai = a._srv != null ? a._srv : null;
+      var bi = b._srv != null ? b._srv : null;
+      if (ai !== null && bi !== null) return (ai - bi) * rkDirMult;
+      return rkGradeOrder(a, b) * rkDirMult;
     });
     return players;
   }
@@ -260,7 +348,8 @@
     }
 
     // Band dividers only make sense on the default board order: all
-    // positions, no search, sorted by overall rank ascending.
+    // positions, no search, the default (rank) view in its natural
+    // direction. Market sorts never print them.
     var showDividers = rkPosFilters.size === 0 && !rkSearch &&
                        rkSortKey === 'rank' && rkSortDir === 'asc';
     var byPid = {};
@@ -641,6 +730,42 @@
     }
     if (!rows && !note) { host.style.display = 'none'; host.innerHTML = ''; return; }
     host.innerHTML = '<h3 class="rc-panel-h">Class Standing</h3>' + rows + note;
+    host.style.display = '';
+  }
+
+  // Market panel (rail, first panel, above Class Standing): the
+  // player's real dynasty values and rookie ADP in both formats,
+  // as 2x2 stat cells. Renders only when the player carries a real
+  // value (the server's has_value flag) or a real ADP; a missing
+  // individual fact is a dash cell, and a player with neither gets
+  // no panel at all. The grade translation is never shown here.
+  function rkRcRenderMarket(r, d) {
+    var host = document.getElementById('rkRcMarket');
+    if (!host) return;
+    var src = (d && (d.has_value != null || d.avg_pick != null ||
+                     d.sf_avg_pick != null)) ? d : r;
+    var hasVal = !!(src && src.has_value);
+    var sfV = hasVal ? rkNumOrNull(src.sf_value) : null;
+    var qbV = hasVal ? rkNumOrNull(src.value) : null;
+    var sfA = rkNumOrNull(src && src.sf_avg_pick);
+    var qbA = rkNumOrNull(src && src.avg_pick);
+    if (!hasVal && sfA === null && qbA === null) {
+      host.style.display = 'none';
+      host.innerHTML = '';
+      return;
+    }
+    function cell(label, txt) {
+      return '<div class="rc-gm-stat"><div class="rc-gm-label">' + label +
+        '</div><div class="rc-mkt-val' + (txt === null ? ' dash' : '') + '">' +
+        (txt === null ? '&ndash;' : txt) + '</div></div>';
+    }
+    host.innerHTML = '<h3 class="rc-panel-h">Market</h3>' +
+      '<div class="rc-mkt-grid">' +
+      cell('SF Value', sfV === null ? null : String(Math.round(sfV))) +
+      cell('1QB Value', qbV === null ? null : String(Math.round(qbV))) +
+      cell('SF ADP', sfA === null ? null : rkMktPickStr(sfA)) +
+      cell('1QB ADP', qbA === null ? null : rkMktPickStr(qbA)) +
+      '</div>';
     host.style.display = '';
   }
 
@@ -2026,12 +2151,13 @@
       '<div class="rc-profile-row" id="rkRcProfileLink" style="display:none"></div>' +
       '<div class="rc-body">' +
         '<aside class="rc-rail">' +
+          '<div class="rc-panel" id="rkRcMarket" style="display:none"></div>' +
+          '<div class="rc-panel" id="rkRcStanding" style="display:none"></div>' +
           '<section class="rc-section rc-comps-section">' +
             '<div class="rc-sec-head rc-comps-head"><h3>Comparable Players</h3></div>' +
             '<p class="rc-subline rc-comps-sub">Historical comps from the BR Fantasy database</p>' +
             '<div id="rkRcComps">' + rkLoadingHtml() + '</div>' +
           '</section>' +
-          '<div class="rc-panel" id="rkRcStanding" style="display:none"></div>' +
         '</aside>' +
         '<div class="rc-main">' +
           '<section class="rc-section rc-sec-grade" id="rkRcGradeSection" style="display:none">' +
@@ -2099,6 +2225,7 @@
     // ranks, so the class-standing panel waits for the detail payload
     // (which carries class ranks) instead of mislabeling them.
     if (rkViewSel !== 'all') rkRcRenderStanding(r);
+    rkRcRenderMarket(r, {});
     rkRcRenderGrade(r, {});
     rkRcRenderNotes(r, {});
     // Archive rows carry no seasons, advanced metrics, or comps: the
@@ -2157,6 +2284,7 @@
     rkRcFillHeroNote(r, d);
     rkRcRenderArch(r, d);
     rkRcRenderCohort(r, d);
+    rkRcRenderMarket(r, d);
     rkRcRenderGradeMeta(r, d);
     rkRcRenderGrade(r, d);
     rkRcRenderNotes(r, d);
@@ -2304,6 +2432,8 @@
         if (col === 'prod') return 'prod';
         if (col === 'eff') return 'eff';
         if (col === 'brk') return 'brk';
+        if (col === 'val_sf') return 'val_sf';
+        if (col === 'adp_sf') return 'adp_sf';
         return rkSortKey;
       }
       document.addEventListener('click', function(e) {
@@ -2379,6 +2509,10 @@
     var rkErrEl = document.getElementById('rkError');
     if (rkErrEl) rkErrEl.style.display = 'none';
     rkAllPlayers = data.rankings || [];
+    // The payload order is the board's default order (the server
+    // sorts value-first, then grade); stamp it so the default
+    // 'rank' view can preserve it through filtering.
+    rkAllPlayers.forEach(function(r, i) { r._srv = i; });
     rkPercentilePool = data.percentile_pool || '';
     rkLoaded = true;
     rkPipelinePaused = !!data.paused;

@@ -10,6 +10,12 @@ leave it out.
 CHANGELOG = [
     {
         "date": "2026-12-11",
+        "tag": "feature",
+        "text": "Prospect rankings now show real dynasty value and rookie ADP: once a prospect has a market price, the board leads with value, and the prospect card shows his value and ADP in both Superflex and 1QB.",
+        "link": "/prospects"
+    },
+    {
+        "date": "2026-12-11",
         "tag": "update",
         "text": "Recent Form in player modals now puts the last 5 average, high and low right in the card header. Hover or tap those stats for the total, the median, and the week and opponent of the high and low games.",
         "link": "/players"

@@ -228,7 +228,10 @@ class TestServeWiring:
     def test_live_detail_attaches_behind_the_draft_gate(self):
         src = _read("dashboard_services/rookie_api.py")
         assert "_attach_profile_bridge(" in src
-        assert "draft_confirmed=_live_draft_confirmed(player_id)" in src
+        # The stored flag is resolved once and the same resolution
+        # gates both the market facts and the profile bridge.
+        assert "_dc = _live_draft_confirmed(player_id)" in src
+        assert "draft_confirmed=_dc" in src
 
     def test_archive_detail_attaches_as_drafted(self):
         src = _read("dashboard_services/rookie_api.py")

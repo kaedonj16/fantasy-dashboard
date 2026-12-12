@@ -26913,6 +26913,24 @@ var rcfDraftYear = null;
     return isNaN(n) ? null : n;
   }
 
+  function rcfNumOrNull(v) {
+    if (v == null || v === '') return null;
+    var n = parseFloat(v);
+    return isNaN(n) ? null : n;
+  }
+
+  // An average pick as a draft position (14.5 -> '2.03'): round and
+  // slot on a 12-team board. Null for an absent/invalid pick.
+  function rcfMktPickStr(p) {
+    var n = rcfNumOrNull(p);
+    if (n === null || n <= 0) return null;
+    var rnd = Math.floor((n - 1) / 12) + 1;
+    var slot = Math.round(n - (rnd - 1) * 12);
+    if (slot > 12) { rnd += 1; slot -= 12; }
+    if (slot < 1) slot = 1;
+    return rnd + '.' + (slot < 10 ? '0' : '') + slot;
+  }
+
   function rcfRcFillContext(r, d) {
     var g = document.getElementById('rcfRcGrade');
     if (g) {
@@ -27059,6 +27077,42 @@ var rcfDraftYear = null;
     }
     if (!rows && !note) { host.style.display = 'none'; host.innerHTML = ''; return; }
     host.innerHTML = '<h3 class="rc-panel-h">Class Standing</h3>' + rows + note;
+    host.style.display = '';
+  }
+
+  // Market panel (rail, first panel, above Class Standing): the
+  // player's real dynasty values and rookie ADP in both formats,
+  // as 2x2 stat cells. Renders only when the player carries a real
+  // value (the server's has_value flag) or a real ADP; a missing
+  // individual fact is a dash cell, and a player with neither gets
+  // no panel at all. The grade translation is never shown here.
+  function rcfRcRenderMarket(r, d) {
+    var host = document.getElementById('rcfRcMarket');
+    if (!host) return;
+    var src = (d && (d.has_value != null || d.avg_pick != null ||
+                     d.sf_avg_pick != null)) ? d : r;
+    var hasVal = !!(src && src.has_value);
+    var sfV = hasVal ? rcfNumOrNull(src.sf_value) : null;
+    var qbV = hasVal ? rcfNumOrNull(src.value) : null;
+    var sfA = rcfNumOrNull(src && src.sf_avg_pick);
+    var qbA = rcfNumOrNull(src && src.avg_pick);
+    if (!hasVal && sfA === null && qbA === null) {
+      host.style.display = 'none';
+      host.innerHTML = '';
+      return;
+    }
+    function cell(label, txt) {
+      return '<div class="rc-gm-stat"><div class="rc-gm-label">' + label +
+        '</div><div class="rc-mkt-val' + (txt === null ? ' dash' : '') + '">' +
+        (txt === null ? '&ndash;' : txt) + '</div></div>';
+    }
+    host.innerHTML = '<h3 class="rc-panel-h">Market</h3>' +
+      '<div class="rc-mkt-grid">' +
+      cell('SF Value', sfV === null ? null : String(Math.round(sfV))) +
+      cell('1QB Value', qbV === null ? null : String(Math.round(qbV))) +
+      cell('SF ADP', sfA === null ? null : rcfMktPickStr(sfA)) +
+      cell('1QB ADP', qbA === null ? null : rcfMktPickStr(qbA)) +
+      '</div>';
     host.style.display = '';
   }
 
@@ -27940,6 +27994,7 @@ var rcfDraftYear = null;
     rcfRcFillHeroNote(r, d);
     rcfRcRenderArch(r, d);
     rcfRcRenderCohort(r, d);
+    rcfRcRenderMarket(r, d);
     rcfRcRenderGradeMeta(r, d);
     rcfRcRenderGrade(r, d);
     rcfRcRenderNotes(r, d);
@@ -28167,12 +28222,13 @@ var rcfDraftYear = null;
       '<div class="rc-profile-row" id="rcfRcProfileLink" style="display:none"></div>' +
       '<div class="rc-body">' +
         '<aside class="rc-rail">' +
+          '<div class="rc-panel" id="rcfRcMarket" style="display:none"></div>' +
+          '<div class="rc-panel" id="rcfRcStanding" style="display:none"></div>' +
           '<section class="rc-section rc-comps-section">' +
             '<div class="rc-sec-head rc-comps-head"><h3>Comparable Players</h3></div>' +
             '<p class="rc-subline rc-comps-sub">Historical comps from the BR Fantasy database</p>' +
             '<div id="rcfRcComps">' + rcfLoadingHtml() + '</div>' +
           '</section>' +
-          '<div class="rc-panel" id="rcfRcStanding" style="display:none"></div>' +
         '</aside>' +
         '<div class="rc-main">' +
           '<section class="rc-section rc-sec-grade" id="rcfRcGradeSection" style="display:none">' +
@@ -28241,6 +28297,7 @@ var rcfDraftYear = null;
     // ranks, so the class-standing panel waits for the detail payload
     // (which carries class ranks) instead of mislabeling them.
     if (!r.archive) rcfRcRenderStanding(r);
+    rcfRcRenderMarket(r, {});
     rcfRcRenderGrade(r, {});
     rcfRcRenderNotes(r, {});
     // Archive rows carry no seasons, advanced metrics, or comps: the

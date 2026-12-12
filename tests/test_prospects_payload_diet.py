@@ -48,7 +48,7 @@ def _client():
 
 
 _DROPPED = ("key_reasons", "trajectory", "archetype_receipt",
-            "tier_label", "value")
+            "tier_label")
 
 
 class TestSlimListRows:
@@ -94,11 +94,14 @@ class TestSlimListRows:
                   "rookie_sf_value_14"):
             assert k not in love
 
-    def test_display_value_kept_when_value_absent(self):
+    def test_value_field_survives_slimming(self):
+        # The gated market value is board content now (the Value
+        # column renders from it), so the slim pass keeps the field;
+        # gating itself happens in the endpoint (see
+        # TestRankingsEndpointDiet.test_ungated_rows_carry_null_value).
         slimmed, _ = ra._slim_list_rows(copy.deepcopy(_real_rows()))
-        bredeson = next(d for d in slimmed if d["name"] == "Max Bredeson")
-        assert "value" not in bredeson
-        assert bredeson["display_value"] is not None
+        love = next(d for d in slimmed if d["name"] == "Jeremiyah Love")
+        assert "value" in love
 
     def test_input_rows_not_mutated(self):
         rows = _real_rows()
@@ -155,6 +158,23 @@ class TestRankingsEndpointDiet:
             assert f not in row
         assert set(row["percentiles"]) == {
             "production", "efficiency", "breakout"}
+
+    def test_ungated_rows_carry_null_value(self, monkeypatch):
+        # The fixture rows carry no draft_confirmed flag, so none of
+        # them passes the has-value test: the endpoint must null the
+        # market values (never the grade translation) while
+        # display_value keeps its legacy fallback for internal use.
+        self._patch_live(monkeypatch)
+        resp = _client().get("/api/prospects/rankings?year=2026")
+        assert resp.status_code == 200
+        rows = resp.get_json()["rankings"]
+        assert rows
+        for row in rows:
+            assert row["has_value"] is False
+            assert row["value"] is None
+            assert row["sf_value"] is None
+        bredeson = next(d for d in rows if d["name"] == "Max Bredeson")
+        assert bredeson["display_value"] is not None
 
     def test_if_none_match_returns_304(self, monkeypatch):
         self._patch_live(monkeypatch)

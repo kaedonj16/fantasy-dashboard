@@ -104,7 +104,7 @@ def test_ssr_row_markup_matches_client_shape(ssr_rows):
     assert '<span class="pos-badge WR">WR</span>' in row
     assert "WR1 &middot; Fixture State" in row
     # Percentiles print as plain numbers; a missing one is a muted dash.
-    assert '<span class="rk-pct ">90</span>' in row
+    assert '<span class="rk-pct pr-prod">90</span>' in row
     assert '<span class="rk-pct pr-eff">80</span>' in row
     assert "rk-pct-dash" in row
     # No score renders the muted dash grade cell, never a placeholder.

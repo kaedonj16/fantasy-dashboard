@@ -3802,6 +3802,134 @@ def _attach_featured(result, draft_year=None) -> None:
             d.setdefault("featured", True)
 
 
+# ── Market facts: real dynasty value + rookie ADP ─────────────────────
+# A prospect carries a dynasty VALUE only once the market prices him:
+# the has-value test is the Class Strength test verbatim (see
+# _cs_live_class_players) — draft_confirmed AND a stored sleeper_id
+# AND that id present, with value > 0, in the live main-pool value
+# map. The stored rookie_value columns are a grade-only translation
+# and are NEVER presented as a value anywhere in this feature; they
+# remain an internal ordering key (display_value) only. Rookie ADP
+# comes from the adp_service snapshot store (the dated
+# league_adp_rookie_{sf,1qb}_{year} cache files), the same source the
+# board overlay has always read — not the Trade Intel series.
+
+# Default board order (Kaedon ruling 2026-12-05): players with a real
+# value lead the board, ordered by value; everyone else follows in
+# grade order (stored overall_rank), grade carried alongside. The
+# ordering basis format is SF — flip this one constant to "value"
+# for a 1QB basis.
+_BOARD_ORDER_VALUE_FIELD = "sf_value"
+
+
+def _market_facts(d, mv_map, draft_confirmed=None):
+    """(has_value, value, sf_value) for one row under the has-value
+    test. Each format's value is carried independently (a player can
+    hold an SF price without a 1QB one); both are None when the test
+    fails. `draft_confirmed` overrides the row's own flag for the
+    detail path, which resolves the stored flag directly."""
+    v1 = vsf = None
+    sid = str(d.get("sleeper_id") or "") or None
+    confirmed = (d.get("draft_confirmed") if draft_confirmed is None
+                 else draft_confirmed)
+    if confirmed and sid:
+        mv = mv_map.get(sid) or {}
+        cand1 = _safe_float(mv.get("value"))
+        candsf = _safe_float(mv.get("sf_value"))
+        if cand1 is not None and cand1 > 0:
+            v1 = cand1
+        if candsf is not None and candsf > 0:
+            vsf = candsf
+    return (v1 is not None or vsf is not None), v1, vsf
+
+
+def _attach_market_rows(rows, mv_map=None, draft_confirmed=None):
+    """Stamp has_value / value / sf_value on row copies in place:
+    the gated market facts above, nulls for everyone else."""
+    if mv_map is None:
+        mv_map = _cs_mv_map()
+    for d in rows:
+        has_value, v1, vsf = _market_facts(d, mv_map, draft_confirmed)
+        d["has_value"] = has_value
+        d["value"] = v1
+        d["sf_value"] = vsf
+
+
+def _board_default_sort_key(d):
+    """The default board order: has-value players first, by the
+    basis value descending; the rest by stored overall_rank."""
+    hv = bool(d.get("has_value"))
+    basis = _safe_float(d.get(_BOARD_ORDER_VALUE_FIELD)) or 0.0
+    rank = _safe_float(d.get("overall_rank"))
+    return (0 if hv else 1,
+            -basis if hv else 0.0,
+            rank if rank is not None else float("inf"))
+
+
+def _attach_rookie_adp(result, year) -> None:
+    """Overlay dynasty rookie ADP (avg_pick = 1QB, sf_avg_pick = SF)
+    from the dated snapshot cache files, matched by sleeper_id with
+    a normalized-name fallback for unlinked prospects. Fail-soft:
+    any error leaves the rows without ADP fields."""
+    try:
+        import glob as _glob, json as _adpj
+        from utils.paths import DATA_DIR as _DATA_DIR
+
+        def _load_adp_file(is_sf: bool) -> dict:
+            suffix = "sf" if is_sf else "1qb"
+            plain = _DATA_DIR / f"league_adp_rookie_{suffix}_{year}.json"
+            if plain.exists():
+                return _adpj.loads(plain.read_text())
+            dated = sorted(_glob.glob(str(_DATA_DIR / f"league_adp_rookie_{suffix}_{year}_*.json")))
+            if dated:
+                return _adpj.loads(open(dated[-1]).read())
+            return {}
+
+        def _extract(raw: dict) -> dict[str, float]:
+            out: dict[str, float] = {}
+            for pid, entry in raw.items():
+                if isinstance(entry, dict):
+                    v = entry.get("avg_pick")
+                else:
+                    v = float(entry) if entry else None
+                if v:
+                    out[str(pid)] = float(v)
+            return out
+
+        sf_map  = _extract(_load_adp_file(True))
+        qb1_map = _extract(_load_adp_file(False))
+
+        # Name-based fallback using players_index for prospects missing sleeper_id
+        _sid_to_norm: dict[str, str] = {}
+        try:
+            from utils.paths import CACHE_DIR as _CD
+            _pi_path = _CD / "players_index.json"
+            if _pi_path.exists():
+                _pi = _adpj.loads(_pi_path.read_text())
+                for _sid, _pdata in _pi.items():
+                    _pn = _pdata.get("name", "")
+                    if _pn:
+                        _sid_to_norm[str(_sid)] = _normalize_player_name(_pn)
+        except Exception:
+            logging.getLogger(__name__).debug("suppressed exception", exc_info=True)
+
+        sf_by_name:  dict[str, float] = {_sid_to_norm[s]: v for s, v in sf_map.items()  if s in _sid_to_norm}
+        qb1_by_name: dict[str, float] = {_sid_to_norm[s]: v for s, v in qb1_map.items() if s in _sid_to_norm}
+
+        for d in result:
+            sid = str(d.get("sleeper_id") or "")
+            if sid:
+                if sid in sf_map:  d["sf_avg_pick"] = sf_map[sid]
+                if sid in qb1_map: d["avg_pick"]    = qb1_map[sid]
+            else:
+                pname = _normalize_player_name(d.get("name") or "")
+                if pname:
+                    if pname in sf_by_name:  d["sf_avg_pick"] = sf_by_name[pname]
+                    if pname in qb1_by_name: d["avg_pick"]    = qb1_by_name[pname]
+    except Exception:
+        logging.getLogger(__name__).debug("suppressed exception", exc_info=True)
+
+
 def get_board_rows(draft_year: int) -> list[dict[str, Any]]:
     """Board rows for the server-rendered /prospects shell.
 
@@ -3809,9 +3937,11 @@ def get_board_rows(draft_year: int) -> list[dict[str, Any]]:
     with the same board enrichment attached (rank deltas, component
     percentiles, band tag, in-season flag), so a server-rendered row
     prints the identical grade and percentiles the API returns for that
-    player. The endpoint's value/ADP/trajectory overlays are not board
-    row content and are not attached here. Enrichment runs on per-row
-    copies, never on the cached rankings rows. Fail-soft: [] on error.
+    player. The market facts (has-value gating + rookie ADP) are
+    attached too, so the shell's rows print the same value/ADP pairs
+    the client board renders; the trajectory overlay stays endpoint
+    material. Enrichment runs on per-row copies, never on the cached
+    rankings rows. Fail-soft: [] on error.
     """
     try:
         rows = [_row_to_dict(r) for r in _get_rankings(draft_year)]
@@ -3821,6 +3951,8 @@ def get_board_rows(draft_year: int) -> list[dict[str, Any]]:
     _attach_rank_deltas(rows, draft_year)
     _attach_board_enrichment(rows)
     _attach_featured(rows, draft_year)
+    _attach_market_rows(rows)
+    _attach_rookie_adp(rows, draft_year)
     return rows
 
 
@@ -4501,10 +4633,12 @@ def _combined_board_rows():
 #   archetype_receipt  detail supplies it (row + detail bundle)
 #   tier_label         a stale stored label the UI never renders
 #                      (the band chip prints tag.label)
-#   value              duplicate of display_value, the value the
-#                      endpoint itself selects for the request's
-#                      league settings (display_value also covers
-#                      rows whose calibrated value is absent)
+# The market fields ride the list on purpose: has_value plus the
+# gated value / sf_value (null unless the player passes the
+# has-value test — see _market_facts) and avg_pick / sf_avg_pick
+# are board row content now (the Value and ADP columns), and the
+# client renders them only from these fields, never from
+# display_value or the rookie_value translation.
 # Percentiles slim to the three board keys; the full panel (+
 # competition / athleticism) is computed by the detail endpoint.
 # Rookie value size variants (_8/_12/_14) drop only where they equal
@@ -4515,7 +4649,6 @@ def _combined_board_rows():
 # ?year=all board keeps per-row draft_class_year, which varies).
 _LIST_DROP_FIELDS = (
     "key_reasons", "trajectory", "archetype_receipt", "tier_label",
-    "value",
 )
 _LIST_PCT_KEYS = ("production", "efficiency", "breakout")
 _LIST_HOIST_FIELDS = ("model_version", "calculated_at", "draft_class_year")
@@ -4713,6 +4846,25 @@ def rankings():
                                       or d.get("rookie_value" if league_size == 10 else f"rookie_value_{league_size}")
                                       or d.get("rookie_value"))
 
+            # Market gating: the row carries value/sf_value only when
+            # the player passes the has-value test (see _market_facts);
+            # otherwise both are null. display_value above keeps its
+            # legacy computation as an internal ordering key — the
+            # grade translation it can fall back to is never a
+            # displayed value. When the test passes, the calibrated
+            # numbers the overlay selected stand; the test's own
+            # base-field reads fill any format it left unset.
+            has_value, base_val, base_sf = _market_facts(d, mv_map)
+            d["has_value"] = has_value
+            if has_value:
+                if not d.get("value"):
+                    d["value"] = base_val
+                if not d.get("sf_value"):
+                    d["sf_value"] = base_sf
+            else:
+                d["value"] = None
+                d["sf_value"] = None
+
             # Draft capital label
             d["draft_capital_label"] = format_draft_capital(
                 d.get("projected_round"),
@@ -4740,72 +4892,9 @@ def rankings():
         # rows the client filters (display only; see _attach_featured).
         _attach_featured(result, year)
 
-        # Overlay dynasty rookie ADP - read directly from dated cache files,
-        # no DB connection required. Falls back to adp_service chain if files absent.
-        try:
-            import glob as _glob, json as _adpj
-            from utils.paths import DATA_DIR as _DATA_DIR
-
-            def _load_adp_file(is_sf: bool) -> dict:
-                suffix = "sf" if is_sf else "1qb"
-                plain = _DATA_DIR / f"league_adp_rookie_{suffix}_{year}.json"
-                if plain.exists():
-                    return _adpj.loads(plain.read_text())
-                dated = sorted(_glob.glob(str(_DATA_DIR / f"league_adp_rookie_{suffix}_{year}_*.json")))
-                if dated:
-                    return _adpj.loads(open(dated[-1]).read())
-                return {}
-
-            def _extract(raw: dict) -> dict[str, float]:
-                out: dict[str, float] = {}
-                for pid, entry in raw.items():
-                    if isinstance(entry, dict):
-                        v = entry.get("avg_pick")
-                    else:
-                        v = float(entry) if entry else None
-                    if v:
-                        out[str(pid)] = float(v)
-                return out
-
-            sf_map  = _extract(_load_adp_file(True))
-            qb1_map = _extract(_load_adp_file(False))
-
-            # Name-based fallback using players_index for prospects missing sleeper_id
-            def _norm(n: str) -> str:
-                import re as _r
-                n = n.lower()
-                n = _r.sub(r"['\.\-]", "", n)
-                n = _r.sub(r"\b(jr|sr|ii|iii|iv)\b", "", n)
-                return _r.sub(r"\s+", " ", n).strip()
-
-            _sid_to_norm: dict[str, str] = {}
-            try:
-                from utils.paths import CACHE_DIR as _CD
-                _pi_path = _CD / "players_index.json"
-                if _pi_path.exists():
-                    _pi = _adpj.loads(_pi_path.read_text())
-                    for _sid, _pdata in _pi.items():
-                        _pn = _pdata.get("name", "")
-                        if _pn:
-                            _sid_to_norm[str(_sid)] = _norm(_pn)
-            except Exception:
-                logging.getLogger(__name__).debug("suppressed exception", exc_info=True)
-
-            sf_by_name:  dict[str, float] = {_sid_to_norm[s]: v for s, v in sf_map.items()  if s in _sid_to_norm}
-            qb1_by_name: dict[str, float] = {_sid_to_norm[s]: v for s, v in qb1_map.items() if s in _sid_to_norm}
-
-            for d in result:
-                sid = str(d.get("sleeper_id") or "")
-                if sid:
-                    if sid in sf_map:  d["sf_avg_pick"] = sf_map[sid]
-                    if sid in qb1_map: d["avg_pick"]    = qb1_map[sid]
-                else:
-                    pname = _norm(d.get("name") or "")
-                    if pname:
-                        if pname in sf_by_name:  d["sf_avg_pick"] = sf_by_name[pname]
-                        if pname in qb1_by_name: d["avg_pick"]    = qb1_by_name[pname]
-        except Exception:
-            logging.getLogger(__name__).debug("suppressed exception", exc_info=True)
+        # Overlay dynasty rookie ADP from the snapshot cache files
+        # (see _attach_rookie_adp for the source and matching rules).
+        _attach_rookie_adp(result, year)
 
 
         # Per-game production trajectory (last 3 seasons) for the dense table trend column.
@@ -4861,8 +4950,10 @@ def rankings():
         except Exception:
             logging.getLogger(__name__).debug("trajectory overlay skipped", exc_info=True)
 
-        # Sort: tier ascending, then display_value descending within each tier
-        result.sort(key=lambda x: (x.get("tier") or 99, -(x.get("display_value") or 0)))
+        # Default board order (Kaedon ruling 2026-12-05): has-value
+        # players first by value, everyone else by grade — see
+        # _board_default_sort_key.
+        result.sort(key=_board_default_sort_key)
 
         paused = (os.environ.get("ROOKIE_PIPELINE_PAUSED") or "0").strip().lower() in (
             "1", "true", "yes", "on",
@@ -4939,12 +5030,19 @@ def player_detail(player_id: str):
             log.error("[rookie_api] /player detail failed for %s: %s", player_id, exc, exc_info=True)
             player_data["_detail_error"] = str(exc)
 
+        # Market facts for the modal's Market panel: the same
+        # has-value gating and the same ADP snapshot source as the
+        # board, resolved against the stored draft_confirmed flag.
+        _dc = _live_draft_confirmed(player_id)
+        _attach_market_rows([player_data], draft_confirmed=_dc)
+        _attach_rookie_adp([player_data], year)
+
         # Profile bridge: the stored sleeper_id may be a name-only
         # auto-link to an NFL namesake, so a live prospect lights
         # the bridge only once his own draft is confirmed.
         _attach_profile_bridge(
             player_data,
-            draft_confirmed=_live_draft_confirmed(player_id))
+            draft_confirmed=_dc)
 
         return jsonify(player_data)
     except Exception as exc:
