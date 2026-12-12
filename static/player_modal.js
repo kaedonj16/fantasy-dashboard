@@ -2846,6 +2846,82 @@ function _pmRecentGameCard(g, oppText, recentAvg) {
     footer: isFinite(avg) ? 'Recent avg ' + avg.toFixed(1) : ''
   };
 }
+function _pmRecentOppText(g) {
+  // Opponent for one game, from the game-log payload ("@LV" away, "LV"
+  // home), in the modal schedule convention: "@ LV" away, "vs LV" home.
+  // Empty when the payload has no opponent for the game.
+  const _raw = String((g && g.opponent) || '').trim();
+  if (!_raw || _raw === 'BYE') return '';
+  return _raw.charAt(0) === '@' ? '@ ' + _raw.slice(1) : 'vs ' + _raw;
+}
+
+function _pmRecentSummary(games) {
+  // Summary stats over exactly the games the Recent Form bars render
+  // (the caller's last-5 slice of real games). Nothing is fetched or
+  // invented here: every number derives from those games' fantasy_pts,
+  // and the high and low keep their week and opponent. First game wins
+  // a tie, matching the bars' first-max green treatment.
+  const list = Array.isArray(games) ? games : [];
+  if (!list.length) return null;
+  const pts = list.map(g => Number(g.fantasy_pts) || 0);
+  const total = pts.reduce((sum, v) => sum + v, 0);
+  const sorted = pts.slice().sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  const median = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  let high = list[0], low = list[0];
+  list.forEach(g => {
+    if ((Number(g.fantasy_pts) || 0) > (Number(high.fantasy_pts) || 0)) high = g;
+    if ((Number(g.fantasy_pts) || 0) < (Number(low.fantasy_pts) || 0)) low = g;
+  });
+  const _game = g => ({
+    pts: Number(g.fantasy_pts) || 0,
+    week: g.week != null ? g.week : '',
+    opp: _pmRecentOppText(g)
+  });
+  return {
+    count: list.length,
+    avg: total / list.length,
+    total: total,
+    median: median,
+    high: _game(high),
+    low: _game(low)
+  };
+}
+
+function _pmRecentSummaryGameLabel(kind, game) {
+  // "High, W13 vs JAX" / "Low, W11 vs NO": comma joins, no em dashes.
+  return kind + ', W' + game.week + (game.opp ? ' ' + game.opp : '');
+}
+
+function _pmRecentSummaryTip(summary) {
+  // Plain-text form of the header stats summary, used as the cluster's
+  // aria-label and no-JS tooltip fallback.
+  if (!summary) return '';
+  return 'Last ' + summary.count + ' games: '
+    + 'Total ' + summary.total.toFixed(1) + ' pts, '
+    + 'Median ' + summary.median.toFixed(1) + ' pts, '
+    + _pmRecentSummaryGameLabel('High', summary.high) + ': ' + summary.high.pts.toFixed(1) + ' pts, '
+    + _pmRecentSummaryGameLabel('Low', summary.low) + ': ' + summary.low.pts.toFixed(1) + ' pts';
+}
+
+function _pmRecentSummaryCard(summary) {
+  // Data consumed by the shared tooltip positioner's card renderer
+  // (summary variant): a title, Total and Median rows, a separator,
+  // then the High and Low rows with week and opponent. Nothing else.
+  if (!summary) return null;
+  return {
+    header: 'LAST ' + summary.count + ' GAMES',
+    summary: true,
+    rows: [
+      ['Total', summary.total.toFixed(1) + ' pts'],
+      ['Median', summary.median.toFixed(1) + ' pts'],
+      ['__sep__'],
+      [_pmRecentSummaryGameLabel('High', summary.high), summary.high.pts.toFixed(1) + ' pts'],
+      [_pmRecentSummaryGameLabel('Low', summary.low), summary.low.pts.toFixed(1) + ' pts']
+    ]
+  };
+}
+
 function _pmLoadRecentForm(playerId, season, pos) {
   // Recent Form bars on the Overview: the player's last 5 real games of the
   // current season, oldest to newest. Bars only (no trend line, per spec).
@@ -2908,13 +2984,11 @@ function _pmLoadRecentForm(playerId, season, pos) {
         const h = max > 0 ? Math.max(6, Math.round(pts / max * 100)) : 6;
         const _best = max > 0 && pts === max && !_bestUsed;
         if (_best) _bestUsed = true;
-        // Opponent per game, from the game-log payload ("@LV" away, "LV"
-        // home), rendered in the modal schedule convention: "@ LV" away,
-        // "vs LV" home. The span stays (empty) when the payload has no
-        // opponent for a game, so every column keeps the same structure.
-        const _oppRaw = String(g.opponent || '').trim();
-        const _opp = !_oppRaw || _oppRaw === 'BYE' ? ''
-          : _oppRaw.charAt(0) === '@' ? '@ ' + _oppRaw.slice(1) : 'vs ' + _oppRaw;
+        // Opponent per game, shared with the header summary so the bars
+        // and the summary can never disagree. The span stays (empty)
+        // when the payload has no opponent for a game, so every column
+        // keeps the same structure.
+        const _opp = _pmRecentOppText(g);
         const _tip = _pmEsc(_pmRecentGameTip(g, _opp));
         const _card = _pmEsc(JSON.stringify(_pmRecentGameCard(g, _opp, _recentAvg)));
         return '<div class="pm-recent-col" tabindex="0" data-tooltip="' + _tip + '" data-tooltip-card="' + _card + '" aria-label="' + _tip + '">'
@@ -2924,9 +2998,23 @@ function _pmLoadRecentForm(playerId, season, pos) {
           + `<span class="pm-recent-opp">${_pmEsc(_opp)}</span>`
           + '</div>';
       }).join('');
+      // Header stats cluster: replaces the old right-side caption.
+      // One hover / tap / focus target for the whole cluster, carrying
+      // the summary card payload for the shared tooltip positioner; the
+      // bars keep their own per-game tooltips below.
+      const _summary = _pmRecentSummary(shown);
+      const _sumTip = _pmEsc(_pmRecentSummaryTip(_summary));
+      const _sumCard = _pmEsc(JSON.stringify(_pmRecentSummaryCard(_summary)));
+      const _statsHtml = '<div class="pm-recent-stats" tabindex="0" data-tooltip="' + _sumTip + '" data-tooltip-card="' + _sumCard + '" aria-label="' + _sumTip + '">'
+        + '<span class="pm-recent-stat"><span>L' + _summary.count + ' avg</span><b>' + _summary.avg.toFixed(1) + '</b></span>'
+        + '<span class="pm-recent-stat-div"></span>'
+        + '<span class="pm-recent-stat"><span>High</span><b class="pm-recent-stat-best">' + _summary.high.pts.toFixed(1) + '</b></span>'
+        + '<span class="pm-recent-stat-div"></span>'
+        + '<span class="pm-recent-stat"><span>Low</span><b>' + _summary.low.pts.toFixed(1) + '</b></span>'
+        + '</div>';
       el.innerHTML = '<hr class="pm-section-divider">'
         + '<div class="pm-section-header"><span class="pm-section-label">Recent form</span>'
-        + '<span class="pm-recent-cap">Fantasy points</span></div>'
+        + _statsHtml + '</div>'
         + `<div class="pm-recent-bars">${cols}</div>`;
       el.hidden = false;
       _barsRendered = true;

@@ -51,11 +51,16 @@ def test_skeleton_shown_up_front_and_rehidden_without_data():
 
 def test_opponent_label_rendered_per_bar():
     body = _loader_body()
+    # The loader delegates to the shared _pmRecentOppText helper (the
+    # header stats summary uses the same helper, so bars and summary
+    # can never disagree on a game's opponent label).
+    assert "const _opp = _pmRecentOppText(g);" in body
+    helper = JS[JS.index("function _pmRecentOppText"):JS.index("function _pmRecentSummary")]
     # Payload shape: "@LV" away, "LV" home, "BYE"/"" carry no label text.
-    assert "const _oppRaw = String(g.opponent || '').trim();" in body
-    assert "_oppRaw === 'BYE' ? ''" in body
-    assert "'@ ' + _oppRaw.slice(1)" in body
-    assert "'vs ' + _oppRaw" in body
+    assert "const _raw = String((g && g.opponent) || '').trim();" in helper
+    assert "_raw === 'BYE') return '';" in helper
+    assert "'@ ' + _raw.slice(1)" in helper
+    assert "'vs ' + _raw" in helper
     # Label sits under the week label in every column, escaped.
     assert '<span class="pm-recent-opp">${_pmEsc(_opp)}</span>' in body
     assert body.index('class="pm-recent-wk"') < body.index('class="pm-recent-opp"')

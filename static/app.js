@@ -24086,8 +24086,29 @@ if (document.readyState === 'loading') {
     if (!raw) return false;
     var card;
     try { card = JSON.parse(raw); } catch (e) { return false; }
-    if (!card || card.header == null || card.points == null ||
-        !Array.isArray(card.rows)) return false;
+    if (!card || card.header == null || !Array.isArray(card.rows)) return false;
+    if (card.summary === true) {
+      // Summary variant (Recent Form header stats): title plus label /
+      // value rows only, no hero points. A ['__sep__'] row renders the
+      // hairline separator. Same singleton, same positioning as the
+      // game card; only the payload shape and modifier class differ.
+      t.className = 'br-tip br-tip--card br-tip--summary';
+      t.textContent = '';
+      _appendText(t, 'div', 'br-tip-card-head', card.header);
+      var srows = _appendText(t, 'div', 'br-tip-card-rows', '');
+      card.rows.forEach(function (row) {
+        if (Array.isArray(row) && row[0] === '__sep__') {
+          _appendText(srows, 'div', 'br-tip-card-sep', '');
+          return;
+        }
+        if (!Array.isArray(row) || row.length !== 2) return;
+        var sline = _appendText(srows, 'div', 'br-tip-card-row', '');
+        _appendText(sline, 'span', '', row[0]);
+        _appendText(sline, 'b', '', row[1]);
+      });
+      return true;
+    }
+    if (card.points == null) return false;
     t.className = 'br-tip br-tip--card';
     t.textContent = '';
     _appendText(t, 'div', 'br-tip-card-head', card.header);
