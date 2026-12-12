@@ -1,0 +1,362 @@
+"""Value profiles (descriptive, ported from prototype v2.5).
+
+The classification tests run the production classify/classify_trait
+against serialized post-composites feature dicts captured from the
+real 264-player pool the prototype validated on, and assert the
+prototype's v2.5 verdicts: Kelce and Kittle are Win-Now Vets, Chase
+Brown is a Fading Star with Cliff Edge, Drake Maye earns no Cliff
+Edge, the Cornerstone set is exactly the prototype's eleven, the
+expanded primary taxonomy (Fading Asset / Rising Mid / Bridge /
+Steady Piece / Stash / Core Priced / Roster Depth / Roster Fringe)
+lands on its panel cases, the displayed traits are the value-side
+forms only (TD-Priced, Priced Behind, Whipsaw, Backed Pop, Hollow
+Pop, Injury Dip, Uninsulated — the production forms stay in
+prod_traits), and Set-and-Forget is computed but never the displayed
+trait. Kaedon's v2.5 rule: every valued player is classified in a
+primary (Roster Fringe is the structural catch-all); None is only
+for players with no value, who are outside the pool.
+"""
+import json
+import os
+
+import pytest
+
+from dashboard_services import value_profiles as vp
+
+FIXTURE = os.path.join(os.path.dirname(__file__), "fixtures",
+                       "value_profiles", "features_fixture.json")
+
+CORNERSTONES = ["Jahmyr Gibbs", "Bijan Robinson", "Jaxon Smith-Njigba",
+                "Ja'Marr Chase", "Amon-Ra St. Brown", "Puka Nacua",
+                "CeeDee Lamb", "Brock Bowers", "Trey McBride",
+                "Josh Allen", "Joe Burrow"]
+
+
+def _decode_feat(enc):
+    f = dict(enc)
+    tm = {}
+    for key, val in (enc.get("tm") or {}).items():
+        parts = key.split("|")
+        if len(parts) == 3:
+            tm[(parts[0], int(parts[1]), "pct")] = val
+        else:
+            tm[(parts[0], int(parts[1]))] = val
+    f["tm"] = tm
+    f["hfam_pct"] = {(k.split("|")[0], int(k.split("|")[1])): v
+                     for k, v in (enc.get("hfam_pct") or {}).items()}
+    for key in ("fam_h", "fam_raw"):
+        f[key] = {int(s): {m: (tuple(t) if isinstance(t, list) else t)
+                           for m, t in inner.items()}
+                  for s, inner in (enc.get(key) or {}).items()}
+    f["eff_seasons"] = {int(s): v for s, v in (enc.get("eff_seasons") or {}).items()}
+    return f
+
+
+@pytest.fixture(scope="module")
+def fixture():
+    with open(FIXTURE) as fh:
+        raw = json.load(fh)
+    return {name: (_decode_feat(row["feat"]), row) for name, row in raw.items()}
+
+
+def _verdict(fixture, name):
+    feat, _row = fixture[name]
+    primary, _reasons = vp.classify(feat)
+    trait, _why, also = vp.classify_trait(feat, primary)
+    return primary, trait, also
+
+
+def test_kelce_is_win_now_vet(fixture):
+    primary, _trait, _also = _verdict(fixture, "Travis Kelce")
+    assert primary == "Win-Now Vet"
+
+
+def test_kittle_is_win_now_vet(fixture):
+    # v2.2 conversion: the displayed trait is the value-side form
+    # TD-Priced; the production form TD-Propped is computed and kept
+    # in prod_traits only.
+    feat, _row = fixture["George Kittle"]
+    primary, trait, _also = _verdict(fixture, "George Kittle")
+    assert primary == "Win-Now Vet"
+    assert trait == "TD-Priced"
+    assert "TD-Propped" in (feat.get("_prod_traits") or [])
+
+
+def test_chase_brown_is_fading_star_with_cliff_edge(fixture):
+    primary, trait, _also = _verdict(fixture, "Chase Brown")
+    assert primary == "Fading Star"
+    assert trait == "Cliff Edge"
+
+
+def test_maye_has_no_cliff_edge(fixture):
+    _primary, trait, also = _verdict(fixture, "Drake Maye")
+    assert trait == "TD-Priced"
+    assert "Cliff Edge" not in also
+
+
+def test_cornerstone_set_is_stable(fixture):
+    got = {name for name in CORNERSTONES
+           if _verdict(fixture, name)[0] == "Cornerstone"}
+    assert got == set(CORNERSTONES)
+
+
+def test_mccaffrey_is_core_priced_with_cliff_edge(fixture):
+    # v2.5: McCaffrey's price sits in the core band (89th percentile)
+    # without Cornerstone/Prime Core certification — Core Priced names
+    # the price; Cliff Edge still carries the risk read.
+    primary, trait, _also = _verdict(fixture, "Christian McCaffrey")
+    assert primary == "Core Priced"
+    assert trait == "Cliff Edge"
+
+
+def test_core_priced_tier(fixture):
+    # Core-band price, certification missing on a named leg: the tier
+    # names the price and nothing else.
+    assert _verdict(fixture, "Malik Nabers")[0] == "Core Priced"
+    assert _verdict(fixture, "Ashton Jeanty")[0] == "Core Priced"
+    assert _verdict(fixture, "Drake Maye")[0] == "Core Priced"
+
+
+def test_roster_depth_tier(fixture):
+    # Mid-band price with no certifiable trajectory (Steady Piece is
+    # the certified-flat subset of the band and runs earlier).
+    assert _verdict(fixture, "A.J. Brown")[0] == "Roster Depth"
+    assert _verdict(fixture, "Travis Etienne Jr.")[0] == "Roster Depth"
+
+
+def test_roster_fringe_is_the_catch_all(fixture):
+    # v2.5 dropped the v2.4 pop/games guards: a valued player no tier
+    # above claims lands in Fringe even with zero current-season
+    # evidence (Hill) or a season lost to injury (Conner).
+    primary, trait, _also = _verdict(fixture, "Tyreek Hill")
+    assert primary == "Roster Fringe"
+    primary, trait, _also = _verdict(fixture, "James Conner")
+    assert primary == "Roster Fringe"
+    assert trait == "Cliff Edge"
+
+
+def test_every_valued_fixture_player_has_a_primary(fixture):
+    # Kaedon's rule: the fixture pool is value > 0 by construction, so
+    # no valued player may come back unclassified; traits stay earned.
+    for name in fixture:
+        primary, _trait, _also = _verdict(fixture, name)
+        assert primary is not None, name
+
+
+def test_fixture_expectations_match_prototype(fixture):
+    for name, (_feat, row) in fixture.items():
+        primary, trait, also = _verdict(fixture, name)
+        assert primary == row["expect_primary"], name
+        assert trait == row["expect_trait"], name
+        assert sorted(also) == sorted(row["expect_also"]), name
+
+
+def test_set_and_forget_is_never_the_displayed_trait(fixture):
+    for name in fixture:
+        _primary, trait, also = _verdict(fixture, name)
+        assert trait != "Set-and-Forget", name
+        if "Set-and-Forget" in also:
+            # it stays in the data as an earned trait / flag only
+            assert trait in (None, "Cliff Edge", "Backed Pop", "Hollow Pop",
+                             "Injury Dip", "Uninsulated", "TD-Priced",
+                             "Priced Behind", "Roster Trap", "Whipsaw")
+
+
+def test_production_traits_are_never_displayed(fixture):
+    # Market-value scope ruling: Wildcard / Due for More / TD-Propped
+    # are production facts, computed into prod_traits only; the
+    # displayed trait is always a value-side form (or Cliff Edge /
+    # Roster Trap, which are price-and-role facts).
+    for name in fixture:
+        _primary, trait, _also = _verdict(fixture, name)
+        assert trait not in ("Wildcard", "Due for More", "TD-Propped"), name
+
+
+def test_skattebo_earns_uninsulated(fixture):
+    # The named insulation case: pick 105, sub-featured healthy snap
+    # share, volatile role — a real price on thin commitment.
+    primary, trait, also = _verdict(fixture, "Cam Skattebo")
+    assert primary == "Steady Piece"
+    assert trait == "Uninsulated"
+    assert "Uninsulated" in also
+
+
+def test_kyren_is_not_uninsulated(fixture):
+    # Control: a day-3 pick (164) whose featured role insulates him —
+    # draft capital alone never earns the trait.
+    primary, trait, also = _verdict(fixture, "Kyren Williams")
+    assert primary == "Steady Piece"
+    assert trait is None
+    assert "Uninsulated" not in also
+
+
+def test_aj_brown_earns_injury_dip(fixture):
+    # The pool's one certified crash: -52% in 90d inside a documented
+    # spell, no healthy-sample deterioration. His mid-band price with
+    # no certifiable trajectory is Roster Depth (v2.5).
+    primary, trait, _also = _verdict(fixture, "A.J. Brown")
+    assert primary == "Roster Depth"
+    assert trait == "Injury Dip"
+
+
+def test_ollie_gordon_hollow_pop_not_priced_behind(fixture):
+    # Production form earned (Due for More in prod_traits) but the
+    # price already ran +321%/90d, so the value-side form is NOT
+    # earned; the unsupported pop is Hollow.
+    feat, _row = fixture["Ollie Gordon II"]
+    primary, trait, also = _verdict(fixture, "Ollie Gordon II")
+    assert primary == "Next Wave"
+    assert trait == "Hollow Pop"
+    assert "Priced Behind" not in also
+    assert "Due for More" in (feat.get("_prod_traits") or [])
+
+
+def test_converted_traits_display_value_side_forms(fixture):
+    _p, trait, _a = _verdict(fixture, "Michael Wilson")
+    assert trait == "Priced Behind"
+    _p, trait, _a = _verdict(fixture, "J.J. McCarthy")
+    assert trait == "Whipsaw"
+
+
+def test_expanded_primary_tiers(fixture):
+    assert _verdict(fixture, "Jaylen Waddle")[0] == "Fading Asset"
+    assert _verdict(fixture, "Chuba Hubbard")[0] == "Rising Mid"
+    assert _verdict(fixture, "Jared Goff")[0] == "Bridge"
+    assert _verdict(fixture, "Jaxson Dart")[0] == "Stash"
+    assert _verdict(fixture, "Alvin Kamara")[0] == "Roster Fringe"
+    assert _verdict(fixture, "Cam Skattebo")[0] == "Steady Piece"
+
+
+def test_qb_fading_stars_via_production_rank_path(fixture):
+    # v2.4: a QB's snap share does not fall when his play does, so the
+    # Fading Star role leg reads through production rank for QBs.
+    assert _verdict(fixture, "Justin Herbert")[0] == "Fading Star"
+    assert _verdict(fixture, "Jalen Hurts")[0] == "Fading Star"
+
+
+def test_trait_precedence_order():
+    assert vp is not None  # precedence lives in classify_trait; the
+    # fixture verdicts above pin it (Brown: Cliff Edge over every
+    # other earned trait; Hubbard: Backed Pop over Set-and-Forget;
+    # Skattebo: Uninsulated over Roster Trap).
+
+
+def test_profiles_loader_fails_open(monkeypatch):
+    import dashboard_services.db as db
+
+    def _boom():
+        raise RuntimeError("no db in test env")
+
+    monkeypatch.setattr(db, "get_conn", _boom)
+    vp._PROFILES_CACHE["data"] = None
+    vp._PROFILES_CACHE["ts"] = 0.0
+    assert vp.get_value_profiles() == {}
+
+
+def test_changelog_entry_present():
+    from tests.pin_helpers import changelog_entry
+    entry = changelog_entry("Value Profiles", tag="feature")
+    assert entry is not None
+
+
+def test_display_hooks_present():
+    root = os.path.join(os.path.dirname(__file__), "..")
+    # Rankings board: Kaedon ruled the profile label off the rows
+    # entirely (the league-players vp_1qb/vp_sf payload fields stay
+    # for future surfaces; the board just no longer renders them).
+    with open(os.path.join(root, "static", "rankings.js")) as fh:
+        rankings_js = fh.read()
+    assert "pr-vp-label" not in rankings_js
+    assert "vp_1qb" not in rankings_js and "vp_sf" not in rankings_js
+    with open(os.path.join(root, "dashboard_services", "pages", "players_page.py")) as fh:
+        page = fh.read()
+    assert ".pr-vp-label" not in page
+    # Player modal: Kaedon's final placement call (variant D from the
+    # mock, modified) -- the profile renders as label/value body rows
+    # in the Overview rail (shared pm-ov-kv grammar), profile and trait
+    # joined on the SAME line, plus a Profile (SF) row only when the
+    # Superflex names differ. No under-hero block remains. Descriptor
+    # names only: the reason strings stay in the payload but are never
+    # rendered, and no why-text hook remains.
+    with open(os.path.join(root, "static", "player_modal.js")) as fh:
+        modal_js = fh.read()
+    assert "value_profiles" in modal_js
+    assert "pm-ov-profile" in modal_js and "pm-ov-kv" in modal_js
+    assert "Profile (SF)" in modal_js and "_sfDiffers" in modal_js
+    assert "pm-vp" not in modal_js
+    assert "primary_why" not in modal_js and "trait_why" not in modal_js
+    with open(os.path.join(root, "static", "dashboard.css")) as fh:
+        css = fh.read()
+    assert ".pm-vp" not in css
+    assert ".pm-ov-profile" in css
+    # standing style rule: no pill radius anywhere in the modal CSS hook
+    assert "999px" not in css.split(".pm-ov-profile .pm-ov-kv:first-child")[1].split("}")[0]
+
+
+# Every label the classifier can display: the 14 primaries classify()
+# can return and the 9 traits in classify_trait's displayed precedence.
+# Set-and-Forget is earned but never displayed, so it is excluded.
+VP_PRIMARY_LABELS = {"Cornerstone", "Prime Core", "On the Rise",
+                     "Next Wave", "Win-Now Vet", "Fading Star",
+                     "Fading Asset", "Rising Mid", "Bridge",
+                     "Steady Piece", "Stash", "Core Priced",
+                     "Roster Depth", "Roster Fringe"}
+VP_TRAIT_LABELS = {"Cliff Edge", "Backed Pop", "Hollow Pop",
+                   "Injury Dip", "Uninsulated", "TD-Priced",
+                   "Priced Behind", "Roster Trap", "Whipsaw"}
+
+
+def _vp_defs(modal_js):
+    import re
+    block = modal_js.split("const _VP_DEFS = {", 1)[1].split("};", 1)[0]
+    pairs = re.findall(r"'((?:[^'\\]|\\.)*)':\s*'((?:[^'\\]|\\.)*)'", block)
+    return {k.replace("\\'", "'"): v.replace("\\'", "'") for k, v in pairs}
+
+
+def test_profile_tooltip_definitions_cover_every_displayable_label(fixture):
+    root = os.path.join(os.path.dirname(__file__), "..")
+    with open(os.path.join(root, "static", "player_modal.js")) as fh:
+        modal_js = fh.read()
+    defs = _vp_defs(modal_js)
+    # One static definition per displayable label, no more, no fewer.
+    assert set(defs) == VP_PRIMARY_LABELS | VP_TRAIT_LABELS
+    assert "Set-and-Forget" not in defs
+    # Every label the production classifier actually displays on the
+    # fixture pool has a definition (the tooltip can never come up
+    # empty for a rendered name).
+    for _name, (_feat, row) in fixture.items():
+        for label in (row["expect_primary"], row["expect_trait"]):
+            if label:
+                assert label in defs, label
+    for label, text in defs.items():
+        # One short descriptive sentence: market-value framing, no
+        # em dashes, no prediction language.
+        assert text and len(text) <= 160, label
+        assert text.endswith("."), label
+        assert "—" not in text, label
+        assert " will " not in (" " + text.lower() + " "), label
+
+
+def test_profile_tooltip_wiring_uses_shared_bubble():
+    root = os.path.join(os.path.dirname(__file__), "..")
+    with open(os.path.join(root, "static", "player_modal.js")) as fh:
+        modal_js = fh.read()
+    # Names render as shared [data-tooltip] triggers (the modal's
+    # Recent Form / ADP-dot grammar), fed ONLY by the static _VP_DEFS
+    # map keyed on the label name: the per-player reason strings are
+    # never what the tooltip shows.
+    assert "_VP_DEFS[n]" in modal_js
+    assert "pm-prof-name" in modal_js
+    assert 'data-tooltip="${_pmEsc(_def)}"' in modal_js
+    assert 'tabindex="0"' in modal_js
+    vp_block = modal_js.split("const _VP_DEFS", 1)[1].split("})();", 1)[0]
+    assert "_why" not in vp_block and ".reason" not in vp_block
+    # The SF row goes through the same row builder, so it carries the
+    # same tooltip behavior by construction.
+    assert "_row('Profile (SF)', _sf)" in modal_js
+    with open(os.path.join(root, "static", "dashboard.css")) as fh:
+        css = fh.read()
+    # Quiet affordance on the tappable names; the bubble itself is the
+    # shared .br-tip engine in app.js, not a one-off style here.
+    assert ".pm-prof-name[data-tooltip]" in css
+    assert ".pm-vp" not in css

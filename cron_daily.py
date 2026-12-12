@@ -72,6 +72,7 @@ CRON_STEPS = (
     "rebuild_historical_warehouse",
     "rebuild_historical_profiles",
     "record_calibrated_history_snapshot",
+    "build_value_profiles",
     "push_digest_flush",
     "churn_reduction_scan",
 )
@@ -1642,6 +1643,21 @@ from data_building.build_daily_value_table import record_calibrated_history_snap
 n = record_calibrated_history_snapshot()
 print(f"[cron] Calibrated history snapshot: {n} players")
 """, "record_calibrated_history_snapshot")
+
+    # ------------------------------------------------------------------ #
+    # Step 10b: Value profiles                                           #
+    # Descriptive dynasty profiles (primary + trait per player, both    #
+    # formats), computed from the history snapshot recorded above and   #
+    # stored in player_value_profiles for the rankings board and the    #
+    # player modal. Runs before the cache flush so fresh profiles are   #
+    # in place when the value cache repopulates.                         #
+    # ------------------------------------------------------------------ #
+    _run_step("""
+from dotenv import load_dotenv; load_dotenv()
+from data_building.build_value_profiles import run_value_profiles
+counts = run_value_profiles()
+print(f"[cron] Value profiles: {counts}")
+""", "build_value_profiles")
 
     # ------------------------------------------------------------------ #
     # Step 11: Flush in-memory value cache                               #
