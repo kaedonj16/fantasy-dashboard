@@ -40615,6 +40615,13 @@ window.__brSzLiveCache = (function () {
     gsCloseSheet();
     var backdrop = document.createElement('div');
     backdrop.className = 'rz-bs-backdrop';
+    // The game sheet's scrim takes the site's modal treatment (the
+    // player modal's slate tint + blur), not the rz-bs pattern's flat
+    // pure-black scrim: over the empty page area past the end of the
+    // hub the black scrim crushed to solid black, a harsh block no
+    // other modal on the site produces. ScoreZone's own box-score
+    // sheet keeps the rz-bs scrim; only this backdrop gets the class.
+    backdrop.classList.add('gs-backdrop');
     var sheet = document.createElement('div');
     sheet.className = 'rz-bs-sheet gs-sheet';
     sheet.setAttribute('role', 'dialog');
