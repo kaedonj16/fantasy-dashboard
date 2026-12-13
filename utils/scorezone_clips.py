@@ -29,7 +29,16 @@ Pipeline (runs inside the scorezone-store poll, see ``poll_once``):
    Candidates are tiered: highlight plays (TD / turnover / big gain) are
    considered first, and an ordinary play is consulted only when no
    highlight play fits the caption, so the wider wanted list can never
-   change a highlight match.
+   change a highlight match. Two guards keep a touchdown clip from
+   landing on a neighbouring non-TD play (DET vs TEN, 2026-12-13: St.
+   Brown's 16-yard catch 18 game-clock seconds before his 3-yard TD
+   claimed the second official account's copy of the TD clip): a
+   caption carrying a touchdown-only signal can only ever be claimed
+   by a TD play, and a highlight play that is already clipped -- in an
+   earlier pass (passed in as a blocker) or earlier in this same pass
+   -- still blocks a tweet that fits it from downgrading to an
+   ordinary play, because @NFL and the team account routinely post
+   the same TD video as two different tweets.
 4. Store: ``redzone_play_clips`` via utils.scorezone_store; the feed and
    moments payloads stamp the clip onto the play at read time.
 
@@ -271,6 +280,53 @@ def has_play_signal(text: str) -> bool:
     text = str(text or "")
     return bool(
         _PLAY_SIGNAL_RE.search(text) or _NAME_TO_NAME_RE.search(text))
+
+
+# The touchdown-only subset of the play signals above: phrases that
+# describe a play ENDING in a touchdown, as opposed to signals any big
+# or ordinary play can carry (a yardage line, "huge gain", "connects
+# with", "finds X for...", name-to-name, an interception, a fumble).
+# A caption carrying one of these can only be a TD play's clip, so no
+# non-TD play -- ordinary, big gain or turnover -- may claim it. This
+# is the guard that stops the second official account's copy of a TD
+# clip from landing on the same receiver's routine catch seconds
+# earlier (DET vs TEN, 2026-12-13). "Jump ball" is deliberately NOT
+# here: it describes the catch, not the score, and ordinary jump-ball
+# catches exist. Bare "six" IS here: inside this gate stack it has
+# only ever appeared in TD captions ("STROUD. NICO. SIX."), and a
+# yardage line writes its number as digits, never the word.
+_TD_SIGNAL_RE = re.compile(
+    r"touchdowns?\b"
+    r"|\btd\b"
+    r"|end ?zone"
+    r"|for (6|six)\b"
+    r"|adds six\b"
+    r"|six more\b"
+    r"|\bsix\b"
+    r"|on the board\b"
+    r"|extends the lead\b"
+    r"|pick[ -]?six\b"
+    r"|scoop and score\b"
+    r"|house call\b"
+    r"|to the house\b"
+    r"|paydirt\b"
+    r"|walks? it in\b"
+    r"|takes it in\b"
+    r"|(runs?|rushes|dives) it in\b"
+    r"|in for the score\b"
+    r"|\bscored\b|\bscores\b|\bscore\b",
+    re.IGNORECASE,
+)
+
+
+def has_td_signal(text: str) -> bool:
+    """True when a caption describes a touchdown specifically.
+
+    Such a caption can only belong to a TD play: match_tweets refuses
+    to let any non-TD play claim it, however well the surname and
+    window fit.
+    """
+    return bool(_TD_SIGNAL_RE.search(str(text or "")))
 
 
 # ---------------------------------------------------------------------------
@@ -531,17 +587,38 @@ def build_wanted_td_plays(
 # Matching gate (pure)
 # ---------------------------------------------------------------------------
 
-def match_tweets(tweets: list[dict], wanted: list[dict]) -> list[dict]:
+def match_tweets(
+    tweets: list[dict],
+    wanted: list[dict],
+    blockers: list[dict] | None = None,
+) -> list[dict]:
     """Match tweets to wanted plays under the precision gate.
 
     tweets: [{id, text, created_at (ISO str or epoch), author}] where author
     is the X username. Returns clip dicts for utils.scorezone_store.
+
+    blockers: wanted-shaped entries for highlight plays that already
+    have a qualifying clip (from an earlier pass). They can never be
+    claimed, but a tweet that fits one under the usual gates (official
+    account, window, surname tier) is a duplicate of that play's clip
+    -- the other official account's copy of the same video -- so it is
+    skipped outright instead of downgrading to a nearby ordinary play.
+    A wanted entry flagged ``"blocker": True`` is treated the same way.
+    Claimable highlights are still resolved first: a blocker never
+    suppresses a tweet the exactly-one highlight logic claims.
     """
     from utils.scorezone import _iso_to_epoch
 
     by_game: dict[str, list[dict]] = {}
+    blocker_plays: list[dict] = list(blockers or [])
     for w in wanted or []:
-        by_game.setdefault(w["game_id"], []).append(w)
+        if w.get("blocker"):
+            blocker_plays.append(w)
+        else:
+            by_game.setdefault(w["game_id"], []).append(w)
+    blockers_by_game: dict[str, list[dict]] = {}
+    for w in blocker_plays:
+        blockers_by_game.setdefault(w["game_id"], []).append(w)
 
     def _ts(tweet) -> float:
         v = tweet.get("created_at")
@@ -550,6 +627,11 @@ def match_tweets(tweets: list[dict], wanted: list[dict]) -> list[dict]:
         return float(_iso_to_epoch(str(v or "")) or 0)
 
     matched_play_ids: set = set()
+    # Highlight plays claimed earlier in THIS call, keyed like the
+    # blockers: a later duplicate tweet that still fits one of them is
+    # that play's clip arriving from the other official account, and
+    # must be skipped rather than downgrade to an ordinary play.
+    matched_highlights: dict = {}
     out: list[dict] = []
     for tweet in sorted(tweets or [], key=_ts):
         text = str(tweet.get("text") or "")
@@ -582,12 +664,39 @@ def match_tweets(tweets: list[dict], wanted: list[dict]) -> list[dict]:
         if not ts:
             continue
         caption_tokens = _caption_tokens(text)
+        td_signal = has_td_signal(text)
         scorer_hits = []
         passer_hits = []
         first_hits = []
         play_scorer_hits = []
         play_passer_hits = []
         play_first_hits = []
+        blocker_hit = False
+
+        def _fits(w) -> bool:
+            """Surname-tier fit under the account + window gates."""
+            if author.lower() not in {a.lower() for a in w["accounts"]}:
+                return False
+            if not (w["wallclock"] <= ts <= w["wallclock"] + _WINDOW_S):
+                return False
+            return (
+                _any_surname_in_tokens(w["scorer_surnames"], caption_tokens)
+                or _any_surname_in_tokens(
+                    w.get("passer_surnames") or (), caption_tokens)
+                or _any_surname_in_tokens(
+                    w.get("scorer_first_names") or (), caption_tokens)
+            )
+
+        # Already-clipped highlights (earlier pass) and highlights
+        # claimed earlier in this call: a fit means this tweet is a
+        # duplicate of that play's clip, never another play's.
+        for plays in blockers_by_game.values():
+            if any(_fits(w) for w in plays):
+                blocker_hit = True
+                break
+        if not blocker_hit and any(
+                _fits(w) for w in matched_highlights.values()):
+            blocker_hit = True
         for plays in by_game.values():
             for w in plays:
                 if w["play_id"] in matched_play_ids:
@@ -595,6 +704,16 @@ def match_tweets(tweets: list[dict], wanted: list[dict]) -> list[dict]:
                 if author.lower() not in {a.lower() for a in w["accounts"]}:
                     continue
                 if not (w["wallclock"] <= ts <= w["wallclock"] + _WINDOW_S):
+                    continue
+                if td_signal and w.get("kind") != "td":
+                    # A touchdown caption can only be a TD play's
+                    # clip. A non-TD play that fits it (the same
+                    # receiver's big gain, turnover or routine catch
+                    # inside the window) is exactly the play the clip
+                    # must NOT land on; recording the fit as a blocker
+                    # hit also keeps the tweet from downgrading past
+                    # the highlight tier to an ordinary play.
+                    blocker_hit = True
                     continue
                 # Highlight kinds (td / turnover / big_gain) form the
                 # first tier; ordinary plays (kind="play") are collected
@@ -625,6 +744,12 @@ def match_tweets(tweets: list[dict], wanted: list[dict]) -> list[dict]:
         # is the last resort, consulted only when no surname fits
         # anywhere, under the same exactly-one rule.
         candidates = scorer_hits or passer_hits or first_hits
+        if not candidates and blocker_hit:
+            # The tweet fits a highlight play that already has its
+            # clip (or, on a TD caption, a non-TD highlight it can
+            # never belong to): it is that highlight's duplicate, so
+            # no ordinary play may claim it either.
+            continue
         if not candidates:
             # No highlight play fits: an ordinary play may claim the
             # clip under the identical exactly-one rule.
@@ -653,6 +778,8 @@ def match_tweets(tweets: list[dict], wanted: list[dict]) -> list[dict]:
             # scorer stays the scorer, not the passer.
             scorer = w["scorers"][0]
         matched_play_ids.add(w["play_id"])
+        if w.get("kind") != "play":
+            matched_highlights[(w["game_id"], w["play_id"])] = w
         tweet_id = str(tweet.get("id") or "")
         out.append({
             "game_id": w["game_id"],
@@ -1135,17 +1262,25 @@ def run_clip_backfill(
                                              int(season))
             )
             existing = get_play_clips(int(season), [gid])
-            wanted = [
-                w for w in build_wanted_plays(
-                    gid, rows or [], pid_to_name,
-                    def_pids=def_pids, away=away, home=home,
-                )
-                if not (
+            wanted = []
+            blockers = []
+            for w in build_wanted_plays(
+                gid, rows or [], pid_to_name,
+                def_pids=def_pids, away=away, home=home,
+            ):
+                if (
                     (gid, w["play_id"]) in existing
                     and video_url_qualifies(
                         existing[(gid, w["play_id"])].get("video_url"))
-                )
-            ]
+                ):
+                    # Already clipped: not claimable, but a highlight
+                    # still blocks duplicate copies of its clip (the
+                    # other official account's post) from downgrading
+                    # to a neighbouring ordinary play.
+                    if w.get("kind") != "play":
+                        blockers.append(w)
+                    continue
+                wanted.append(w)
             gstats["wanted"] = len(wanted)
             if wanted:
                 start = min(w["wallclock"] for w in wanted) - _BACKFILL_PAD_S
@@ -1161,7 +1296,7 @@ def run_clip_backfill(
                             "[scorezone-clips] backfill fetch failed "
                             "game=%s account=%s: %s", gid, account, exc)
                 gstats["tweets"] = len(tweets)
-                matches = match_tweets(tweets, wanted)
+                matches = match_tweets(tweets, wanted, blockers=blockers)
                 gstats["matched"] = len(matches)
                 if not dry_run:
                     for clip in matches:
@@ -1262,6 +1397,7 @@ def maybe_run_clip_pass(
         rows_by_game = get_plays(int(season), gids)
         existing = get_play_clips(int(season), gids)
         wanted: list[dict] = []
+        blockers: list[dict] = []
         pending: dict = {}
         wallclocks: dict = {}
         for gid in gids:
@@ -1276,6 +1412,12 @@ def maybe_run_clip_pass(
                 wallclocks[(gid, w["play_id"])] = w["wallclock"]
                 prev = existing.get((gid, w["play_id"]))
                 if prev and video_url_qualifies(prev.get("video_url")):
+                    # Already clipped: not claimable, but a highlight
+                    # still blocks duplicate copies of its clip (the
+                    # other official account's post) from downgrading
+                    # to a neighbouring ordinary play.
+                    if w.get("kind") != "play":
+                        blockers.append(w)
                     continue
                 if w["wallclock"] - 120 <= ts_now <= (
                     w["wallclock"] + _WINDOW_S + _FETCH_GRACE_S
@@ -1372,7 +1514,7 @@ def maybe_run_clip_pass(
                 for w in eligible:
                     rescan_state[f'{w["game_id"]}:{w["play_id"]}'] = ts_now
             state["rescan"] = rescan_state
-        matches = match_tweets(tweets, wanted)
+        matches = match_tweets(tweets, wanted, blockers=blockers)
         matched = 0
         for clip in matches:
             if upsert_play_clip(int(season), clip["game_id"], clip["play_id"], clip):

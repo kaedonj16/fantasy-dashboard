@@ -552,6 +552,141 @@ def test_highlight_match_not_blocked_by_ordinary_play_same_player():
     assert [m["play_id"] for m in matches] == ["t1"]
 
 
+# ---------------------------------------------------------------------------
+# Duplicate TD clips: the second account's copy must not downgrade
+# (DET vs TEN, 2026-12-13: St. Brown's 16-yard catch seconds before
+# his 3-yard TD claimed the @Lions copy of the TD clip @NFL's post
+# had already claimed for the TD)
+# ---------------------------------------------------------------------------
+
+_DET_NAMES = {"goff": "Jared Goff", "amon": "Amon-Ra St. Brown",
+              "gibbs": "Jahmyr Gibbs"}
+_DET_GAME = "20261213_TEN@DET"
+
+
+def _det_rows():
+    return [
+        # 16-yard catch on 3rd & 14, down to the TEN 3: ordinary play.
+        _nrow("p16", "goff", {"pass_yds": 16}, "2026-12-13T18:53:00Z"),
+        _nrow("p16", "amon", {"rec_yds": 16}, "2026-12-13T18:53:00Z"),
+        # 3-yard TD on the next snap, ~40 real seconds later.
+        _row("td3", "goff", {"pass_td": 1, "pass_yds": 3},
+             "2026-12-13T18:53:40Z"),
+        _row("td3", "amon", {"rec_td": 1, "rec_yds": 3},
+             "2026-12-13T18:53:40Z"),
+    ]
+
+
+def _det_wanted():
+    return clips.build_wanted_plays(
+        _DET_GAME, _det_rows(), _DET_NAMES, away="TEN", home="DET")
+
+
+def test_td_signal_subset_excludes_ordinary_signals():
+    assert clips.has_td_signal("Goff finds St. Brown for the touchdown!")
+    assert clips.has_td_signal("AMON-RA ST. BROWN. TOUCHDOWN.")
+    assert clips.has_td_signal("St. Brown takes it in for the score")
+    assert clips.has_td_signal("St. Brown adds six more to the board")
+    # Ordinary / big-gain signals are NOT TD signals.
+    assert not clips.has_td_signal("Goff finds St. Brown for 16 yards")
+    assert not clips.has_td_signal("A huge gain for St. Brown")
+    assert not clips.has_td_signal("Goff connects with St. Brown")
+    assert not clips.has_td_signal("St. Brown hauls in the jump ball")
+
+
+def test_duplicate_td_tweets_two_accounts_only_td_gets_clip():
+    wanted = _det_wanted()
+    assert {w["play_id"]: w["kind"] for w in wanted} == {
+        "p16": "play", "td3": "td"}
+    nfl = _tweet("dup1", "Jared Goff finds Amon-Ra St. Brown for the "
+                         "touchdown!", "2026-12-13T18:55:40Z",
+                 author="NFL")
+    lions = _tweet("dup2", "AMON-RA ST. BROWN. TOUCHDOWN.",
+                   "2026-12-13T18:57:40Z", author="Lions")
+    matches = clips.match_tweets([nfl, lions], wanted)
+    # Exactly one clip, on the TD, from whichever account posted first;
+    # the second account's copy of the same TD video is stored nowhere.
+    assert [(m["play_id"], m["tweet_id"]) for m in matches] == [
+        ("td3", "dup1")]
+    # Input order does not matter (the matcher sorts by timestamp):
+    # the earlier post claims the TD, the later duplicate is skipped.
+    matches = clips.match_tweets([lions, nfl], wanted)
+    assert [(m["play_id"], m["tweet_id"]) for m in matches] == [
+        ("td3", "dup1")]
+
+
+def test_td_caption_never_claimed_by_ordinary_play_alone():
+    # The TD-signal guard on its own (no blocker involved): with only
+    # the 16-yard catch wanted, a TD caption fits its scorer and window
+    # exactly, and still must not land on it.
+    wanted = [w for w in _det_wanted() if w["play_id"] == "p16"]
+    tweet = _tweet("dup3", "Jared Goff finds Amon-Ra St. Brown for the "
+                           "touchdown!", "2026-12-13T18:55:40Z")
+    assert clips.match_tweets([tweet], wanted) == []
+
+
+def test_td_caption_never_claimed_by_big_gain():
+    # Same guard, highlight tier: a 47-yard Chase catch is a big gain,
+    # not a TD, so a TD caption naming him cannot be its clip.
+    rows = [
+        _nrow("g1", "burrow", {"pass_yds": 47}, "2026-11-08T15:00:00Z"),
+        _nrow("g1", "chase", {"rec_yds": 47}, "2026-11-08T15:00:00Z"),
+    ]
+    wanted = clips.build_wanted_plays(
+        "20261108_CIN@ATL", rows, _NAMES_EXT, away="CIN", home="ATL")
+    assert wanted[0]["kind"] == "big_gain"
+    tweet = _tweet("bgtd", "Burrow finds Chase for the touchdown!",
+                   "2026-11-08T15:01:00Z")
+    assert clips.match_tweets([tweet], wanted) == []
+
+
+def test_clipped_td_blocker_stops_duplicate_cross_pass():
+    # Cross-pass shape: the TD was clipped in an earlier pass, so it is
+    # no longer wanted; it arrives as a blocker. The other account's
+    # duplicate TD tweet must not fall through to the 16-yard catch.
+    wanted_all = _det_wanted()
+    ordinary = [w for w in wanted_all if w["play_id"] == "p16"]
+    td = [w for w in wanted_all if w["play_id"] == "td3"]
+    dup = _tweet("dup4", "AMON-RA ST. BROWN. TOUCHDOWN.",
+                 "2026-12-13T18:57:40Z", author="Lions")
+    assert clips.match_tweets([dup], ordinary, blockers=td) == []
+    # The flagged-entry form behaves identically.
+    flagged = ordinary + [dict(td[0], blocker=True)]
+    assert clips.match_tweets([dup], flagged) == []
+
+
+def test_blocker_does_not_suppress_a_different_highlight():
+    # A clipped St. Brown TD must not suppress a tweet that genuinely
+    # belongs to another claimable highlight in the same game.
+    rows = _det_rows() + [
+        _row("td9", "gibbs", {"rush_td": 1, "rush_yds": 9},
+             "2026-12-13T18:54:10Z"),
+    ]
+    wanted_all = clips.build_wanted_plays(
+        _DET_GAME, rows, _DET_NAMES, away="TEN", home="DET")
+    blockers = [w for w in wanted_all if w["play_id"] == "td3"]
+    claimable = [w for w in wanted_all if w["play_id"] == "td9"]
+    tweet = _tweet("oth1", "Jahmyr Gibbs takes it in for the touchdown!",
+                   "2026-12-13T18:55:00Z", author="Lions")
+    matches = clips.match_tweets([tweet], claimable, blockers=blockers)
+    assert [(m["play_id"], m["tweet_id"]) for m in matches] == [
+        ("td9", "oth1")]
+
+
+def test_genuine_ordinary_clip_still_matches():
+    # The guard did not kill legitimate ordinary matches: a yardage
+    # caption for the 16-yard catch itself (no TD signal) still claims
+    # the ordinary play.
+    wanted = [w for w in _det_wanted() if w["play_id"] == "p16"]
+    tweet = _tweet("op16", "Goff finds St. Brown for 16 yards on "
+                           "third down.", "2026-12-13T18:54:30Z")
+    assert not clips.has_td_signal(tweet["text"])
+    matches = clips.match_tweets([tweet], wanted)
+    assert [(m["play_id"], m["tweet_id"]) for m in matches] == [
+        ("p16", "op16")]
+    assert matches[0]["scorer"] == "Amon-Ra St. Brown"
+
+
 def test_two_ordinary_plays_same_player_stay_ambiguous():
     # The exactly-one rule is unchanged for ordinary plays: two routine
     # Higgins catches inside one window, a caption naming him fits both,
