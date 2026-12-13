@@ -243,6 +243,25 @@ def _prospects_ssr():
         total = len(rows)
         visible = [r for r in rows if r.get("featured") is not False]
         featured_total = len(visible)
+        # Market-column gates for the first paint, mirroring the
+        # client's rkBoardHasValue / rkBoardHasAdp over the full
+        # class (not just the featured top rows): a class with no
+        # real value or no ADP anywhere starts with that column
+        # already hidden instead of flashing a column of dashes.
+        def _num(v):
+            try:
+                f = float(v) if v not in (None, "") else float("nan")
+            except (TypeError, ValueError):
+                return None
+            return None if f != f else f
+        _ssr_cache["mkt"] = (
+            any(r.get("has_value") and
+                (_num(r.get("sf_value")) is not None or
+                 _num(r.get("value")) is not None) for r in rows),
+            any(_rk_pick_str(r.get("sf_avg_pick")) is not None or
+                _rk_pick_str(r.get("avg_pick")) is not None
+                for r in rows),
+        )
 
         def _rank_key(r):
             v = r.get("overall_rank")
@@ -286,6 +305,13 @@ def _inject_ssr_rows(body: str) -> str:
     rows_html, shown, featured_total, total = _prospects_ssr()
     if not rows_html:
         return body
+    has_val, has_adp = _ssr_cache.get("mkt", (True, True))
+    if not has_val or not has_adp:
+        extra = ("" if has_val else " rk-no-value") + \
+                ("" if has_adp else " rk-no-adp")
+        body = body.replace(
+            '<div class="card central" id="prospectsCard">',
+            f'<div class="card central{extra}" id="prospectsCard">', 1)
     if featured_total < total:
         count_line = (f"Showing {shown} of {featured_total} featured "
                       f"prospects · {total} total")
@@ -430,12 +456,12 @@ def build_prospects_body(is_admin: bool = False) -> str:
          is in flight, and never together with rendered rows (the JS
          clears the board in the same pass that shows it). -->
     <div id="rkLoading" class="sk-list" style="margin-top:4px;">
-      <div class="pr-grid-row rk-sk-row" aria-hidden="true"><span class="pr-rank"><span class="skeleton rk-sk-bar" style="width:24px"></span></span><span class="rk-player"><span class="skeleton rk-sk-bar rk-sk-name" style="width:44%"></span><span class="skeleton rk-sk-bar rk-sk-meta" style="width:29%"></span></span><span class="rk-pct"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pct pr-eff"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pct pr-brk"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pair"><span class="skeleton rk-sk-bar" style="width:32px"></span><span class="skeleton rk-sk-bar" style="width:32px"></span></span><span class="rk-pair"><span class="skeleton rk-sk-bar" style="width:32px"></span><span class="skeleton rk-sk-bar" style="width:32px"></span></span><span class="pr-grade"><span class="skeleton rk-sk-bar" style="width:28px"></span></span></div>
-      <div class="pr-grid-row rk-sk-row" aria-hidden="true"><span class="pr-rank"><span class="skeleton rk-sk-bar" style="width:24px"></span></span><span class="rk-player"><span class="skeleton rk-sk-bar rk-sk-name" style="width:37%"></span><span class="skeleton rk-sk-bar rk-sk-meta" style="width:25%"></span></span><span class="rk-pct"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pct pr-eff"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pct pr-brk"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pair"><span class="skeleton rk-sk-bar" style="width:32px"></span><span class="skeleton rk-sk-bar" style="width:32px"></span></span><span class="rk-pair"><span class="skeleton rk-sk-bar" style="width:32px"></span><span class="skeleton rk-sk-bar" style="width:32px"></span></span><span class="pr-grade"><span class="skeleton rk-sk-bar" style="width:28px"></span></span></div>
-      <div class="pr-grid-row rk-sk-row" aria-hidden="true"><span class="pr-rank"><span class="skeleton rk-sk-bar" style="width:24px"></span></span><span class="rk-player"><span class="skeleton rk-sk-bar rk-sk-name" style="width:51%"></span><span class="skeleton rk-sk-bar rk-sk-meta" style="width:33%"></span></span><span class="rk-pct"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pct pr-eff"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pct pr-brk"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pair"><span class="skeleton rk-sk-bar" style="width:32px"></span><span class="skeleton rk-sk-bar" style="width:32px"></span></span><span class="rk-pair"><span class="skeleton rk-sk-bar" style="width:32px"></span><span class="skeleton rk-sk-bar" style="width:32px"></span></span><span class="pr-grade"><span class="skeleton rk-sk-bar" style="width:28px"></span></span></div>
-      <div class="pr-grid-row rk-sk-row" aria-hidden="true"><span class="pr-rank"><span class="skeleton rk-sk-bar" style="width:24px"></span></span><span class="rk-player"><span class="skeleton rk-sk-bar rk-sk-name" style="width:41%"></span><span class="skeleton rk-sk-bar rk-sk-meta" style="width:24%"></span></span><span class="rk-pct"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pct pr-eff"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pct pr-brk"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pair"><span class="skeleton rk-sk-bar" style="width:32px"></span><span class="skeleton rk-sk-bar" style="width:32px"></span></span><span class="rk-pair"><span class="skeleton rk-sk-bar" style="width:32px"></span><span class="skeleton rk-sk-bar" style="width:32px"></span></span><span class="pr-grade"><span class="skeleton rk-sk-bar" style="width:28px"></span></span></div>
-      <div class="pr-grid-row rk-sk-row" aria-hidden="true"><span class="pr-rank"><span class="skeleton rk-sk-bar" style="width:24px"></span></span><span class="rk-player"><span class="skeleton rk-sk-bar rk-sk-name" style="width:47%"></span><span class="skeleton rk-sk-bar rk-sk-meta" style="width:30%"></span></span><span class="rk-pct"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pct pr-eff"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pct pr-brk"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pair"><span class="skeleton rk-sk-bar" style="width:32px"></span><span class="skeleton rk-sk-bar" style="width:32px"></span></span><span class="rk-pair"><span class="skeleton rk-sk-bar" style="width:32px"></span><span class="skeleton rk-sk-bar" style="width:32px"></span></span><span class="pr-grade"><span class="skeleton rk-sk-bar" style="width:28px"></span></span></div>
-      <div class="pr-grid-row rk-sk-row" aria-hidden="true"><span class="pr-rank"><span class="skeleton rk-sk-bar" style="width:24px"></span></span><span class="rk-player"><span class="skeleton rk-sk-bar rk-sk-name" style="width:39%"></span><span class="skeleton rk-sk-bar rk-sk-meta" style="width:27%"></span></span><span class="rk-pct"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pct pr-eff"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pct pr-brk"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pair"><span class="skeleton rk-sk-bar" style="width:32px"></span><span class="skeleton rk-sk-bar" style="width:32px"></span></span><span class="rk-pair"><span class="skeleton rk-sk-bar" style="width:32px"></span><span class="skeleton rk-sk-bar" style="width:32px"></span></span><span class="pr-grade"><span class="skeleton rk-sk-bar" style="width:28px"></span></span></div>
+      <div class="pr-grid-row rk-sk-row" aria-hidden="true"><span class="pr-rank"><span class="skeleton rk-sk-bar" style="width:24px"></span></span><span class="rk-player"><span class="skeleton rk-sk-bar rk-sk-name" style="width:44%"></span><span class="skeleton rk-sk-bar rk-sk-meta" style="width:29%"></span></span><span class="rk-pct"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pct pr-eff"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pct pr-brk"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pair pr-val"><span class="skeleton rk-sk-bar" style="width:32px"></span><span class="skeleton rk-sk-bar" style="width:32px"></span></span><span class="rk-pair pr-adp"><span class="skeleton rk-sk-bar" style="width:32px"></span><span class="skeleton rk-sk-bar" style="width:32px"></span></span><span class="pr-grade"><span class="skeleton rk-sk-bar" style="width:28px"></span></span></div>
+      <div class="pr-grid-row rk-sk-row" aria-hidden="true"><span class="pr-rank"><span class="skeleton rk-sk-bar" style="width:24px"></span></span><span class="rk-player"><span class="skeleton rk-sk-bar rk-sk-name" style="width:37%"></span><span class="skeleton rk-sk-bar rk-sk-meta" style="width:25%"></span></span><span class="rk-pct"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pct pr-eff"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pct pr-brk"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pair pr-val"><span class="skeleton rk-sk-bar" style="width:32px"></span><span class="skeleton rk-sk-bar" style="width:32px"></span></span><span class="rk-pair pr-adp"><span class="skeleton rk-sk-bar" style="width:32px"></span><span class="skeleton rk-sk-bar" style="width:32px"></span></span><span class="pr-grade"><span class="skeleton rk-sk-bar" style="width:28px"></span></span></div>
+      <div class="pr-grid-row rk-sk-row" aria-hidden="true"><span class="pr-rank"><span class="skeleton rk-sk-bar" style="width:24px"></span></span><span class="rk-player"><span class="skeleton rk-sk-bar rk-sk-name" style="width:51%"></span><span class="skeleton rk-sk-bar rk-sk-meta" style="width:33%"></span></span><span class="rk-pct"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pct pr-eff"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pct pr-brk"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pair pr-val"><span class="skeleton rk-sk-bar" style="width:32px"></span><span class="skeleton rk-sk-bar" style="width:32px"></span></span><span class="rk-pair pr-adp"><span class="skeleton rk-sk-bar" style="width:32px"></span><span class="skeleton rk-sk-bar" style="width:32px"></span></span><span class="pr-grade"><span class="skeleton rk-sk-bar" style="width:28px"></span></span></div>
+      <div class="pr-grid-row rk-sk-row" aria-hidden="true"><span class="pr-rank"><span class="skeleton rk-sk-bar" style="width:24px"></span></span><span class="rk-player"><span class="skeleton rk-sk-bar rk-sk-name" style="width:41%"></span><span class="skeleton rk-sk-bar rk-sk-meta" style="width:24%"></span></span><span class="rk-pct"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pct pr-eff"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pct pr-brk"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pair pr-val"><span class="skeleton rk-sk-bar" style="width:32px"></span><span class="skeleton rk-sk-bar" style="width:32px"></span></span><span class="rk-pair pr-adp"><span class="skeleton rk-sk-bar" style="width:32px"></span><span class="skeleton rk-sk-bar" style="width:32px"></span></span><span class="pr-grade"><span class="skeleton rk-sk-bar" style="width:28px"></span></span></div>
+      <div class="pr-grid-row rk-sk-row" aria-hidden="true"><span class="pr-rank"><span class="skeleton rk-sk-bar" style="width:24px"></span></span><span class="rk-player"><span class="skeleton rk-sk-bar rk-sk-name" style="width:47%"></span><span class="skeleton rk-sk-bar rk-sk-meta" style="width:30%"></span></span><span class="rk-pct"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pct pr-eff"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pct pr-brk"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pair pr-val"><span class="skeleton rk-sk-bar" style="width:32px"></span><span class="skeleton rk-sk-bar" style="width:32px"></span></span><span class="rk-pair pr-adp"><span class="skeleton rk-sk-bar" style="width:32px"></span><span class="skeleton rk-sk-bar" style="width:32px"></span></span><span class="pr-grade"><span class="skeleton rk-sk-bar" style="width:28px"></span></span></div>
+      <div class="pr-grid-row rk-sk-row" aria-hidden="true"><span class="pr-rank"><span class="skeleton rk-sk-bar" style="width:24px"></span></span><span class="rk-player"><span class="skeleton rk-sk-bar rk-sk-name" style="width:39%"></span><span class="skeleton rk-sk-bar rk-sk-meta" style="width:27%"></span></span><span class="rk-pct"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pct pr-eff"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pct pr-brk"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pair pr-val"><span class="skeleton rk-sk-bar" style="width:32px"></span><span class="skeleton rk-sk-bar" style="width:32px"></span></span><span class="rk-pair pr-adp"><span class="skeleton rk-sk-bar" style="width:32px"></span><span class="skeleton rk-sk-bar" style="width:32px"></span></span><span class="pr-grade"><span class="skeleton rk-sk-bar" style="width:28px"></span></span></div>
     </div>
 
     <!-- Load error: shown only when a fetch failed and no board is
@@ -675,6 +701,37 @@ def build_prospects_body(is_admin: bool = False) -> str:
     .pr-prod, #rkProdHeader { display: none !important; }
     .pr-adp, #rkAdpHeader { display: none !important; }
     .pr-wl-star { font-size: 11px; margin-left: 4px; }
+  }
+
+  /* Market columns with no data anywhere in the loaded class hide
+     entirely (rk-no-value / rk-no-adp on the card, set by the client
+     render and by SSR for the first paint): header cell, row cells
+     and skeleton pairs go, and the grid loses the pair track so
+     Grade closes up against the remaining columns. Each column
+     gates on its own data. At phone width ADP is already hidden and
+     Value is the only pair track, so only the no-value rule applies
+     there. */
+  #prospectsCard.rk-no-value #rkValHeader, #prospectsCard.rk-no-value .pr-val,
+  #prospectsCard.rk-no-adp #rkAdpHeader, #prospectsCard.rk-no-adp .pr-adp { display: none !important; }
+  #prospectsCard.rk-no-value .pr-grid-row, #prospectsCard.rk-no-adp .pr-grid-row { grid-template-columns: 76px minmax(0,1fr) 64px 64px 64px 92px 72px; }
+  #prospectsCard.rk-no-value.rk-no-adp .pr-grid-row { grid-template-columns: 76px minmax(0,1fr) 64px 64px 64px 72px; }
+  @media (max-width: 1100px) {
+    #prospectsCard.rk-no-value .pr-grid-row, #prospectsCard.rk-no-adp .pr-grid-row { grid-template-columns: 72px minmax(0,1fr) 60px 60px 60px 88px 68px; }
+    #prospectsCard.rk-no-value.rk-no-adp .pr-grid-row { grid-template-columns: 72px minmax(0,1fr) 60px 60px 60px 68px; }
+  }
+  @media (max-width: 768px) {
+    #prospectsCard.rk-no-value .pr-grid-row, #prospectsCard.rk-no-adp .pr-grid-row { grid-template-columns: 72px minmax(0,1fr) 54px 54px 84px 46px !important; }
+    #prospectsCard.rk-no-value.rk-no-adp .pr-grid-row { grid-template-columns: 72px minmax(0,1fr) 54px 54px 46px !important; }
+  }
+  @media (max-width: 600px) {
+    #prospectsCard.rk-no-value .pr-grid-row, #prospectsCard.rk-no-adp .pr-grid-row { grid-template-columns: 64px minmax(0,1fr) 50px 50px 80px 56px !important; }
+    #prospectsCard.rk-no-value.rk-no-adp .pr-grid-row { grid-template-columns: 64px minmax(0,1fr) 50px 50px 56px !important; }
+  }
+  @media (max-width: 480px) {
+    /* ADP is already off at this width, so a no-ADP class alone
+       keeps the phone template; only a missing Value track drops. */
+    #prospectsCard.rk-no-adp .pr-grid-row { grid-template-columns: 66px minmax(0,1fr) 70px 60px !important; }
+    #prospectsCard.rk-no-value .pr-grid-row { grid-template-columns: 66px minmax(0,1fr) 60px !important; }
   }
 
   /* Prospect report-card modal styles (and the .tag-chip family

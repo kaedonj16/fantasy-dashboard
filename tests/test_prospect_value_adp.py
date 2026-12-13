@@ -317,6 +317,65 @@ class TestClientSources:
         assert "border-radius: 999px" not in self.css
 
 
+class TestMarketColumnHiding:
+    """A class with no data for a market column hides the column
+    (2026-12-12): the client gates on the full loaded board, SSR
+    applies the same classes for the first paint, the page CSS drops
+    the grid track, and the modal rail sticks while the main column
+    scrolls."""
+
+    @classmethod
+    def setup_class(cls):
+        cls.prospects = (_ROOT / "static" / "prospects.js").read_text()
+        cls.page = (_ROOT / "dashboard_services" / "pages"
+                    / "rookies_page.py").read_text()
+        cls.css = (_ROOT / "static" / "dashboard.css").read_text()
+
+    def test_client_gates(self):
+        assert "function rkBoardHasValue" in self.prospects
+        assert "function rkBoardHasAdp" in self.prospects
+        assert "function rkSyncMarketColumns" in self.prospects
+        assert "rkSyncMarketColumns();" in self.prospects
+        assert "classList.toggle('rk-no-value', !hasVal)" in self.prospects
+        assert "classList.toggle('rk-no-adp', !hasAdp)" in self.prospects
+
+    def test_page_css_drops_tracks(self):
+        assert "#prospectsCard.rk-no-value #rkValHeader" in self.page
+        assert "#prospectsCard.rk-no-adp #rkAdpHeader" in self.page
+        assert "#prospectsCard.rk-no-value.rk-no-adp .pr-grid-row" \
+            in self.page
+        # Skeleton pairs carry the column classes so they hide too.
+        assert 'class="rk-pair pr-val"' in self.page
+        assert 'class="rk-pair pr-adp"' in self.page
+
+    def test_ssr_applies_classes(self, monkeypatch):
+        body = ('<div class="card central" id="prospectsCard">'
+                '<div id="rkTableHeader" class="pr-grid-row" '
+                'style="display:none"></div>'
+                '<div id="rkCount" style="display:none;"></div>'
+                '<div id="rkLoading" class="sk-list" '
+                'style="margin-top:4px;"></div>'
+                '<div id="rkList"></div></div>')
+        monkeypatch.setattr(rp, "_prospects_ssr",
+                            lambda: ("<div>row</div>", 1, 1, 1))
+        monkeypatch.setitem(rp._ssr_cache, "mkt", (False, False))
+        out = rp._inject_ssr_rows(body)
+        assert 'class="card central rk-no-value rk-no-adp"' in out
+        monkeypatch.setitem(rp._ssr_cache, "mkt", (True, False))
+        out = rp._inject_ssr_rows(body)
+        card_tag = out.split('id="prospectsCard"')[0]
+        assert "rk-no-adp" in card_tag
+        assert "rk-no-value" not in card_tag
+
+    def test_rail_sticky_css(self):
+        i = self.css.index(".rc-rail { position: sticky")
+        block = self.css[max(0, i - 200):self.css.index("}", i)]
+        assert "@media (min-width: 1025px)" in block
+        assert "top: 44px" in block
+        assert "max-height: calc(90vh - 44px)" in block
+        assert "overflow-y: auto" in block
+
+
 class TestChangelog:
     def test_feature_entry_present(self):
         from tests.pin_helpers import changelog_entry
