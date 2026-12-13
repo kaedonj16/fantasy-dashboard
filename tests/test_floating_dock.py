@@ -20,7 +20,9 @@ APP_JS = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
 def test_dock_floats_with_side_margins():
     assert "left: max(16px, env(safe-area-inset-left))" in CSS
     assert "right: max(16px, env(safe-area-inset-right))" in CSS
-    assert "bottom: calc(env(safe-area-inset-bottom) + 12px)" in CSS
+    assert "bottom: var(--dock-bottom)" in CSS
+    # 20px off the bottom on notch phones, 6px floor without a bottom inset.
+    assert "--dock-bottom: max(6px, calc(env(safe-area-inset-bottom) - 14px))" in CSS
 
 
 def test_dock_is_a_rounded_pill_with_shadow():
@@ -30,7 +32,7 @@ def test_dock_is_a_rounded_pill_with_shadow():
 
 
 def test_dock_reserve_space_accounts_for_float_gap():
-    assert "--dock-safe-bottom: calc(64px + env(safe-area-inset-bottom) + 14px)" in CSS
+    assert "--dock-safe-bottom: calc(64px + var(--dock-bottom) + 2px)" in CSS
 
 
 def test_dock_proportions():
