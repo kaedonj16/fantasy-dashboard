@@ -328,6 +328,42 @@ console.log(JSON.stringify(o));
 
 
 @needs_node
+def test_td_pass_with_blank_end_spot_reaches_the_goal_line():
+    """ESPN omits the end spot on scoring plays, so a TD row's stored
+    end_yard_line is blank (HOU@WAS 2026-12-13: Stroud -> Hutchinson from
+    the WAS 6). The drive builder used to chain that blank to the lagging
+    scoreboard spot -- the snap spot itself -- so the TD segment drew
+    from the 6 to the 6, the pin never moved and the drive net read 81
+    instead of 87. A real TD stat now ends the play on the goal line it
+    attacked, live and in the finished-drive read."""
+    out = _run("""
+function drv(game, plays) { var fp = window._rzFieldPosition(game); return window._rzDeriveDrive(game, fp, plays); }
+var o = {};
+var tdDrive = [R(1, 1, 'NE', 'LAC 12', 'LAC 6', '7611', 'Rhamondre Stevenson', {carries: 1, rush_yds: 6}),
+  R(2, 2, 'NE', 'LAC 6', '', '11564', 'Drake Maye', {pass_att: 1, pass_yds: 6, pass_td: 1},
+    'D.Maye pass short right to S.Diggs for 6 yards, TOUCHDOWN.'),
+  R(2, 2, 'NE', 'LAC 6', '', '2449', 'Stefon Diggs', {rec: 1, rec_yds: 6, targets: 1, rec_td: 1},
+    'D.Maye pass short right to S.Diggs for 6 yards, TOUCHDOWN.')];
+// Scoreboard still on the pre-play spot (LAC 6, 0-0) as the TD lands.
+o.live = drv(G('NE', 'LAC 6', 3, '5'), tdDrive);
+// After the score the possession flips; the finished drive must still
+// read as a TD drive ending in the end zone.
+var fpAfter = window._rzFieldPosition(G('LAC', 'NE 35', 1, '10'));
+o.ended = window._rzLastDriveEnd(G('LAC', 'NE 35', 1, '10'), fpAfter, tdDrive);
+console.log(JSON.stringify(o));
+""")
+    live = out["live"]
+    assert live["td"] is True
+    assert live["points"] == [94, 100]
+    assert live["net"] == 12
+    assert live["pending"] is False
+    ended = out["ended"]
+    assert ended["td"] is True
+    assert ended["points"][-1] == 100
+    assert ended["outcome"]["type"] == "td"
+
+
+@needs_node
 def test_feed_lag_pending_expires_and_never_sticks():
     """Pending used to clear only when play-by-play caught up, so a play
     the feed never delivers (an omitted punt/kickoff, a stalled feed) left

@@ -2979,6 +2979,27 @@ def extract_espn_pbp_plays(
             distance = _s(start.get("distance") if isinstance(start, dict) else "")
             yard_line = _s(start.get("possessionText") if isinstance(start, dict) else "")
             end_yard_line = _s(end.get("possessionText") if isinstance(end, dict) else "")
+            if not end_yard_line and drive_team and isinstance(end, dict):
+                # ESPN omits end.possessionText on scoring plays (verified
+                # live, event 401873113: the Stroud -> Hutchinson TD carried
+                # end yardLine 0 / yardsToEndzone 0 and no possessionText).
+                # A blank end spot makes the field board fall back to the
+                # lagging scoreboard spot, so the TD segment drew from its
+                # own snap spot to itself and never crossed the goal line.
+                # yardsToEndzone == 0 pins the ball on the attacked goal
+                # line: the defending team's 0.
+                try:
+                    _yte = int(end.get("yardsToEndzone"))
+                    _eyl = int(end.get("yardLine"))
+                except (TypeError, ValueError):
+                    _yte, _eyl = None, None
+                if _yte == 0 and _eyl == 0:
+                    for _gt in (_away_team, _home_team):
+                        if _gt and not _kick_same_team(
+                            _espn_norm_team(_gt), drive_team
+                        ):
+                            end_yard_line = f"{_espn_norm_team(_gt)} 0"
+                            break
             provider_seq = play.get("sequenceNumber")
             if provider_seq is None:
                 provider_seq = play.get("id")
