@@ -330,11 +330,13 @@ console.log(JSON.stringify(o));
 
 
 @needs_node
-def test_kickoff_and_punt_also_clear_the_drive_line():
-    """Same rule for the other kicks (Kaedon, 2026-12-13: "same with a
-    kickoff"): while a kickoff or punt is the latest play on a still-
-    current drive, only the kick arc shows -- no trail, pin or tag
-    from the drive it ended."""
+def test_kickoff_clears_drive_line_but_punt_keeps_it():
+    """Kickoff (Kaedon, 2026-12-13: "same with a kickoff"): while a
+    kickoff is the latest play on a still-current drive, only the
+    kick arc shows -- no trail, pin or tag from the drive before it.
+    A punt is the drive's own last play, like a field goal, so its
+    drive line STAYS and the punt arc aligns with it ("a punt should
+    have the drive line too", NYG@SEA 2026-12-13)."""
     out = _run("""
 var o = {};
 var base = ne.concat([R(3, 3, 'NE', 'LAC 29', 'LAC 29', '11564', 'Drake Maye', {pass_att: 1}, 'D.Maye pass incomplete.', {down: 3, distance: 4})]);
@@ -346,10 +348,12 @@ console.log(JSON.stringify(o));
 """)
     assert "rz-fb2-kick is-kickoff" in out["ko"]
     assert "rz-fb2-kick is-punt" in out["punt"]
-    for key in ("ko", "punt"):
-        for stale in ("rz-fb2-line", "rz-fb-dot", "rz-fb-pin", "rz-fb-ball",
-                      "rz-fb-tag", "rz-fb-hit"):
-            assert stale not in out[key], (key, stale)
+    for stale in ("rz-fb2-line", "rz-fb-dot", "rz-fb-pin", "rz-fb-ball",
+                  "rz-fb-tag", "rz-fb-hit"):
+        assert stale not in out["ko"], stale
+    # Punt: drive line, dots and pin stay, with the arc over them.
+    for kept in ("rz-fb2-line", "rz-fb-dot", "rz-fb-pin", "rz-fb-tag"):
+        assert kept in out["punt"], kept
 
 
 @needs_node

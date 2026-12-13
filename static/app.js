@@ -38440,16 +38440,18 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
     && drive.points && drive.points.length
     && Math.abs(drive.points[drive.points.length - 1] - fp.spot) > 1.5);
   if (pinTrail) ballSpot = drive.points[drive.points.length - 1];
-  // The latest play IS a kickoff or punt on this drive: the kick is
-  // the current event, so the drive's play line, dots, ball, pin and
+  // The latest play IS a kickoff on this drive: the kick is the
+  // current event, so the drive's play line, dots, ball, pin and
   // tag -- all still describing the last scrimmage play -- come off
   // the board; only the kick's own arc shows (LAC@LV 2026-12-13: the
   // kickoff after Gay's field goal still rendered over the FG drive's
-  // trail with its "incomplete" tag). A field goal is different: it is
-  // the drive's own last play, so the drive presentation STAYS and the
-  // kick arc aligns with it (see the FG block below).
+  // trail with its "incomplete" tag). A field goal or a punt is
+  // different: each is the drive's own last play, so the drive
+  // presentation STAYS and the kick arc aligns with it, starting at
+  // the drive's end (see the FG block below; NYG@SEA 2026-12-13 for
+  // the punt).
   var kickLive = !!(latestCurrent && latest && drive
-    && (latest.kind === 'kickoff' || latest.kind === 'punt'));
+    && latest.kind === 'kickoff');
   var fgLive = !!(latestCurrent && latest && latest.kind === 'fg' && drive);
   var ballX = X(ballSpot);
   var grow = !!(fbAnim && fbAnim.type !== 'event');
