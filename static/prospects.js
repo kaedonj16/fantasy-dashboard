@@ -142,6 +142,53 @@
                       rkMktPickStr(r.avg_pick), 'pr-adp');
   }
 
+  // Column-level market gates for the whole loaded board: a class
+  // with no real values anywhere (a future class, like 2027 today)
+  // hides the Value column outright instead of printing a column of
+  // dashes, and the same for ADP. Each column gates on its own data,
+  // so a class with ADP but no values shows ADP only.
+  function rkBoardHasValue() {
+    return rkAllPlayers.some(function(r) {
+      return !!r.has_value &&
+        (rkNumOrNull(r.sf_value) !== null || rkNumOrNull(r.value) !== null);
+    });
+  }
+  function rkBoardHasAdp() {
+    return rkAllPlayers.some(function(r) {
+      return rkMktPickStr(r.sf_avg_pick) !== null ||
+             rkMktPickStr(r.avg_pick) !== null;
+    });
+  }
+  // Toggle the board's no-data classes (the page CSS hides the
+  // header/row cells and drops the grid track) and prune the sort
+  // dropdown to match: a hidden column is not a sort option, and a
+  // sort key whose column just hid falls back to Rank.
+  function rkSyncMarketColumns() {
+    var hasVal = rkBoardHasValue(), hasAdp = rkBoardHasAdp();
+    var card = document.getElementById('prospectsCard');
+    if (card) {
+      card.classList.toggle('rk-no-value', !hasVal);
+      card.classList.toggle('rk-no-adp', !hasAdp);
+    }
+    var sel = document.getElementById('rkSort');
+    if (sel) {
+      Array.prototype.forEach.call(sel.options, function(o) {
+        var hide = (RK_MARKET_FIELDS[o.value] &&
+                    ((o.value.indexOf('val') === 0 && !hasVal) ||
+                     (o.value.indexOf('adp') === 0 && !hasAdp)));
+        o.hidden = !!hide;
+        o.disabled = !!hide;
+      });
+    }
+    if (RK_MARKET_FIELDS[rkSortKey] &&
+        ((rkSortKey.indexOf('val') === 0 && !hasVal) ||
+         (rkSortKey.indexOf('adp') === 0 && !hasAdp))) {
+      rkSortKey = 'rank';
+      rkSortDir = RK_SORT_DIRS.rank || 'asc';
+      if (sel) sel.value = 'rank';
+    }
+  }
+
   // One board row (native pr-grid grammar): rank + movement triangles,
   // name with the site-wide position badge (the matchups page chip)
   // over a "WR1 · Ohio State" meta line, percentile stats as plain
@@ -316,6 +363,7 @@
     var countEl = document.getElementById('rkCount');
     var headEl = document.getElementById('rkTableHeader');
     if (!listEl) return;
+    rkSyncMarketColumns();
     var list = rkVisiblePlayers();
 
     if (!list.length) {

@@ -35691,6 +35691,16 @@ table.mid-table {
 /* Body grid: rail + main */
 .rc-body { display: grid; grid-template-columns: 300px 1fr; }
 .rc-rail { border-right: 1px solid var(--border); padding: 20px 18px 22px 20px; min-width: 0; }
+/* Desktop: the rail sticks while the main column scrolls the modal,
+   so Class Standing and the comparables stay in reach on long
+   reports. A rail taller than the modal gets its own scroll instead
+   of dragging the whole card with it. The sticky top clears the
+   44px mini header that slides over the modal top on scroll. The
+   phone layout (max-width: 1024px) dissolves the rail entirely, so
+   none of this applies there. */
+@media (min-width: 1025px) {
+  .rc-rail { position: sticky; top: 44px; align-self: start; max-height: calc(90vh - 44px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+}
 /* The Class Standing panel is a sibling of the comps section (it
    reorders separately on phones); its own top margin carries the
    gap the section margin used to add. */
