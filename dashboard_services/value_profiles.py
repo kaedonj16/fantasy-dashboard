@@ -33,7 +33,17 @@ Logic ported faithfully from the validated prototype
 stores the site's own API endpoints read):
 
   - Current values / age / team: player_values via
-    load_current_values_from_db() (the /api/league-players pool source).
+    load_current_values_from_db() (the /api/league-players pool source)
+    for the 1QB pool, plus a direct player_values read for the
+    Superflex pool: the loader's WHERE clause filters on value_1qb > 0,
+    so a player valued only in Superflex never reaches it. Pools are
+    built PER FORMAT (v2.5.1, Kaedon ruling): a player enters a
+    format's pool iff his current value in that format is > 0, and each
+    format's run uses that format's current values and history series
+    throughout. SF current value = COALESCE(calibrated_value_sf,
+    value_sf) — the same chain the value-history endpoint scales to —
+    never the loader's sf_value, whose final fallback to the 1QB column
+    would invent an SF price for a player the SF model never valued.
   - Value history: player_value_history via
     data_building.player_value_history.get_player_value_history
     (the /api/player-value-history source), per format (value_1qb /
@@ -2301,36 +2311,157 @@ def _production_injury_data(pool, seasons):
     return load_injury_data(report_rows, roster_rows, game_rows, xw, seasons)
 
 
+def _sf_current_values():
+    """Superflex current values for the full valued population:
+    {player_id: {"value_sf": float, "position", "team", "age"}}.
+
+    The current-values loader filters on value_1qb > 0 (its WHERE
+    clause), so a player valued only in Superflex never reaches it;
+    the SF pool needs its own read of player_values. The SF value is
+    COALESCE(calibrated_value_sf, value_sf) — the chain the
+    value-history endpoint scales its SF series to — with NO fallback
+    to the 1QB column: a missing SF value is a gap, not a price at the
+    1QB level (the history endpoint's documented stance). A stored
+    calibrated 0 therefore excludes a player even when his raw model
+    SF value is positive, exactly as the loader's calibrated value
+    gates the 1QB pool. Fails open to {} (the SF pool then simply
+    mirrors what the loader population carries)."""
+    from dashboard_services.db import get_conn
+
+    out = {}
+    try:
+        with get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT player_id AS id,
+                           COALESCE(calibrated_value_sf, value_sf) AS value_sf,
+                           position, age, team
+                    FROM player_values
+                    WHERE COALESCE(calibrated_value_sf, value_sf) > 0
+                      AND (position IS NULL OR position != 'PICK')
+                    """
+                )
+                rows = cur.fetchall()
+    except Exception:
+        return out
+    for row in rows:
+        row = dict(row)
+        pid = str(row.get("id") or "")
+        val = fnum(row.get("value_sf"))
+        if pid and val is not None and val > 0:
+            out[pid] = {"value_sf": val, "position": row.get("position"),
+                        "team": row.get("team"), "age": row.get("age")}
+    return out
+
+
 def build_production_inputs():
     """Everything run_pool needs, from production stores. Returns
-    (pool, payload_by_id, raw, inj_data, seasons). Pool = the current
-    calibrated-values table (dynasty headline value > 0, QB/RB/WR/TE),
-    exactly the population the league-players dynasty payload serves."""
+    (pools, payloads, raw, inj_data, seasons) with pools / payloads
+    keyed by format ("1qb" / "sf").
+
+    Pools are built PER FORMAT (Kaedon ruling): a player enters a
+    format's pool iff his current value in that format is > 0 — the
+    1QB pool from the calibrated-values loader (exactly the population
+    the league-players dynasty payload serves), the SF pool from
+    _sf_current_values(), which also reaches players valued only in
+    Superflex. Each pool row's "value" is that format's current value,
+    so a format's percentiles, changes and stored rows are computed
+    from its own value series end to end. The production-rank payload
+    is likewise per format: the SF payload population includes the
+    SF-only players. raw / inj_data are format-independent and are
+    built once over the union of both pools."""
     from dashboard_services.player_value_history import load_current_values_from_db
 
     CUR = _current_season()
     seasons = (CUR - 1, CUR)
     current = load_current_values_from_db() or []
-    pool = []
+    sf_map = _sf_current_values()
+
+    # One identity record per valued player, carrying both formats'
+    # current values; the format pools are views over these records.
+    base = {}
     for row in current:
         pos = row.get("position")
-        val = row.get("value")
-        if pos not in POSITIONS or val is None or val <= 0:
+        pid = str(row.get("id") or "")
+        if pos not in POSITIONS or not pid:
             continue
-        pool.append({
-            "id": str(row.get("id") or ""), "name": row.get("name"), "position": pos,
-            "team": row.get("team"), "age": row.get("age"), "value": val,
-            # The prototype's pool rows were league-players payload rows
-            # and therefore carried the payload PPG fields its feature
-            # builder reads directly off the pool row.
-            "ppg": None, "ppg_games": None,
-        })
-    payload_by_id = _production_payload(current)
-    for row in pool:
-        entry = payload_by_id.get(row["id"]) or {}
-        row["ppg"] = entry.get("ppg")
-        row["ppg_games"] = entry.get("ppg_games")
-    raw = _production_raw(pool, seasons)
+        base[pid] = {
+            "id": pid, "name": row.get("name"), "position": pos,
+            "team": row.get("team"), "age": row.get("age"),
+            "value_1qb": fnum(row.get("value")),
+            "value_sf": (sf_map.get(pid) or {}).get("value_sf"),
+        }
+    # Superflex-only players: valued in SF, absent from the
+    # 1QB-filtered loader output. Identity fields mirror the loader's
+    # own resolution (players index for name / team / age).
+    extra_ids = [pid for pid in sf_map if pid not in base]
+    if extra_ids:
+        try:
+            from utils.utils import load_players_index
+            players_index = load_players_index() or {}
+        except Exception:
+            players_index = {}
+        for pid in extra_ids:
+            info = sf_map[pid]
+            pos = info.get("position")
+            if pos not in POSITIONS:
+                continue
+            pdata = players_index.get(pid) or {}
+            age = info.get("age")
+            if not age and pdata.get("bDay"):
+                try:
+                    from dashboard_services.service import age_from_bday
+                    age = age_from_bday(pdata["bDay"])
+                except Exception:
+                    age = None
+            base[pid] = {
+                "id": pid, "name": pdata.get("name"), "position": pos,
+                "team": info.get("team") or pdata.get("team"), "age": age,
+                "value_1qb": None, "value_sf": info.get("value_sf"),
+            }
+
+    def _pool(fmt_key):
+        pool = []
+        for rec in base.values():
+            val = rec[fmt_key]
+            if val is None or val <= 0:
+                continue
+            pool.append({
+                "id": rec["id"], "name": rec["name"], "position": rec["position"],
+                "team": rec["team"], "age": rec["age"], "value": val,
+                # The prototype's pool rows were league-players payload
+                # rows and therefore carried the payload PPG fields its
+                # feature builder reads directly off the pool row; they
+                # are backfilled from the format's payload below.
+                "ppg": None, "ppg_games": None,
+            })
+        return pool
+
+    pools = {"1qb": _pool("value_1qb"), "sf": _pool("value_sf")}
+    union, seen = [], set()
+    for pool in pools.values():
+        for row in pool:
+            if row["id"] not in seen:
+                seen.add(row["id"])
+                union.append(row)
+
+    payloads = {"1qb": _production_payload(current)}
+    if extra_ids:
+        sf_population = list(current) + [
+            {"id": pid, "position": base[pid]["position"]}
+            for pid in extra_ids if pid in base]
+        payloads["sf"] = _production_payload(sf_population)
+    else:
+        payloads["sf"] = payloads["1qb"]
+    for fmt, pool in pools.items():
+        payload = payloads[fmt]
+        for row in pool:
+            entry = payload.get(row["id"]) or {}
+            row["ppg"] = entry.get("ppg")
+            row["ppg_games"] = entry.get("ppg_games")
+
+    raw = _production_raw(union, seasons)
     # Draft capital for the Next Wave signal: the site's stored draft
     # history (same source the prototype's payload carried).
     try:
@@ -2341,24 +2472,26 @@ def build_production_inputs():
         picks_path = _os.path.join(PLAYER_HISTORY_DIR, "nfl_draft_picks.json")
         with open(picks_path, encoding="utf-8") as fh:
             picks = (_json.load(fh) or {}).get("picks") or {}
-        for p in pool:
-            pick = picks.get(str(p["id"]))
-            if pick is not None:
-                p.setdefault("historical", {}) \
-                    .setdefault("trend_feats", {})["nfl_draft_pick"] = pick
+        for pool in pools.values():
+            for p in pool:
+                pick = picks.get(str(p["id"]))
+                if pick is not None:
+                    p.setdefault("historical", {}) \
+                        .setdefault("trend_feats", {})["nfl_draft_pick"] = pick
     except Exception:
         pass
-    inj_data = _production_injury_data(pool, seasons)
-    return pool, payload_by_id, raw, inj_data, seasons
+    inj_data = _production_injury_data(union, seasons)
+    return pools, payloads, raw, inj_data, seasons
 
 
 def compute_value_profiles(store=True):
-    """Full compute for both formats. Returns {format: results}."""
-    pool, payload_by_id, raw, inj_data, seasons = build_production_inputs()
+    """Full compute for both formats, each on its own pool and its own
+    payload population. Returns {format: results}."""
+    pools, payloads, raw, inj_data, seasons = build_production_inputs()
     out = {}
     for fmt, key in (("1qb", "value_1qb"), ("sf", "value_sf")):
-        results, coverage, latest = run_pool(pool, payload_by_id, raw, inj_data,
-                                             value_key=key)
+        results, coverage, latest = run_pool(pools[fmt], payloads[fmt], raw,
+                                             inj_data, value_key=key)
         out[fmt] = results
     if store:
         store_value_profiles(out)
