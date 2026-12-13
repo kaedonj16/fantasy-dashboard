@@ -38423,6 +38423,22 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
   // TD). Anchor both on the drive's goal-line end instead.
   var ballSpot = (drive && drive.td && drive.points && drive.points.length)
     ? drive.points[drive.points.length - 1] : fp.spot;
+  // Feed disagreement, player credited: the trail's dots sit on each
+  // play's own reported end spot while the ball and pin anchor on the
+  // scoreboard spot, so when the two feeds disagree by more than the
+  // 1.5-yard lag tolerance the credited player's headshot lands yards
+  // away from his own play's end dot (HOU@WAS 2026-12-13: Stroud pin at
+  // the WAS 43, his scramble's dot at the WAS 40). While the lag phase
+  // is active there is no player pin (team pin, dashed stretch to the
+  // scoreboard ball), but once the board renders the play normally --
+  // including after the pending expiry -- anchor the ball, pin and line
+  // of scrimmage on the drive's last play end instead, so the whole
+  // cluster sits on the trail's end. The trail itself never moves: a
+  // newer play's movement is still never credited to the last play.
+  var pinTrail = !!(drive && !drive.td && !lagging && latestOwn && latest && latest.actor
+    && drive.points && drive.points.length
+    && Math.abs(drive.points[drive.points.length - 1] - fp.spot) > 1.5);
+  if (pinTrail) ballSpot = drive.points[drive.points.length - 1];
   var ballX = X(ballSpot);
   var grow = !!(fbAnim && fbAnim.type !== 'event');
   var groupsBySeq = {};
@@ -38595,7 +38611,7 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
 
   // ── Field lines ----------------------------------------------------------
   var fdSvg = (fp.ltg != null) ? lineAt(fp.ltg + 10, 'rz-fb-fd' + ((fbAnim && fbAnim.fd) ? ' rz-fb-fd-pulse' : '')) : '';
-  var losSvg = lineAt(fp.spot + 10, 'rz-fb-los');
+  var losSvg = lineAt((pinTrail ? ballSpot : fp.spot) + 10, 'rz-fb-los');
 
   // ── Incompletion: faded throw from the line of scrimmage, INC marker ----
   // The throw can belong to the finished drive too: a 4th-down
@@ -38606,7 +38622,7 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
   var incSvg = '', incHtml = '';
   var incOk = false, incFromAbs = null, incDir = dir;
   if (lastInc && latestOwn && !lagging && latest && latest.kind === 'inc' && latest.seq === drive.lastSeq) {
-    incOk = true; incFromAbs = fp.spot;
+    incOk = true; incFromAbs = pinTrail ? ballSpot : fp.spot;
   } else if (!lagging && ended && ended.outcome && ended.outcome.type === 'downs'
       && ended.incs && ended.incs[ended.incs.length - 1]
       && latest && latest.kind === 'inc' && latest.seq === ended.lastSeq

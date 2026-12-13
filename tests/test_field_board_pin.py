@@ -510,6 +510,77 @@ console.log(JSON.stringify(o));
 
 
 @needs_node
+def test_credited_pin_anchors_on_the_trail_end_when_feeds_disagree():
+    """The trail's dots sit on each play's own reported end spot while the
+    ball and pin anchored on the scoreboard spot, so when the feeds
+    disagree the credited player's headshot landed yards away from his
+    own play's end dot (HOU@WAS 2026-12-13: Stroud's scramble recorded
+    WAS 43 -> WAS 40 in play-by-play while the scoreboard still sat at
+    the 43; his pin and the WAS 43 flag stayed at the snap). Once the
+    board renders the play normally (here: after the pending expiry) the
+    ball, pin, line of scrimmage and flag all anchor on the drive's last
+    play end, so the cluster sits on the trail's end dot. While the lag
+    phase is active nothing changes, and a following penalty (no player
+    credited) keeps the cluster on the scoreboard spot."""
+    out = _run("""
+function boardK(game, plays, meta, key) {
+  var fp = window._rzFieldPosition(game);
+  var d = window._rzDeriveDrive(game, fp, plays);
+  return window._rzFieldBoardHtml(game, fp, d, colors, null,
+    {latest: window._rzLatestPlay(game, plays), meta: meta, groups: window._rzPlayGroups(plays),
+     ended: d ? null : window._rzLastDriveEnd(game, fp, plays), key: key});
+}
+function anchors(html) {
+  var ball = /rz-fb-ball" style="left:([0-9.]+)%/.exec(html);
+  var pin = /rz-fb-pin[^"]*" style="left:([0-9.]+)%/.exec(html);
+  var flag = /rz-fb-flag">([^<]+)</.exec(html);
+  var dots = [...html.matchAll(/rz-fb-dot[^"]*" cx="([0-9.]+)"/g)].map(function(m) { return parseFloat(m[1]); });
+  var los = /rz-fb-los" x1="([0-9.]+)"/.exec(html);
+  return {ball: ball && ball[1], pin: pin && pin[1], flag: flag && flag[1],
+    endPct: String(Math.round(dots[dots.length - 1] / window._rzFbGeom.W * 10000) / 100),
+    losX: los && los[1], sync: html.indexOf('Updating play') >= 0,
+    player: html.indexOf('is-player') >= 0};
+}
+var o = {};
+var meta = function(row) { return {pid: row.pid, name: row.name}; };
+var fakeNow = 0;
+window._rzFbNow = function() { return fakeNow; };
+// Jordan-style run LAC 47 -> 43, then the QB scramble LAC 43 -> 40. The
+// scoreboard still shows the scramble's snap spot, LAC 43.
+var plays = [R(1, 1, 'NE', 'LAC 47', 'LAC 43', '7611', 'Rhamondre Stevenson', {carries: 1, rush_yds: 4}),
+  R(2, 2, 'NE', 'LAC 43', 'LAC 40', '11564', 'Drake Maye', {carries: 1, rush_yds: 3},
+    'D.Maye scrambles up the middle to LAC 40 for 3 yards.')];
+var gStale = G('NE', 'LAC 43', 2, '6');
+o.first = anchors(boardK(gStale, plays, meta, 'ka'));
+fakeNow = 46000;
+o.expired = anchors(boardK(gStale, plays, meta, 'ka'));
+// Synced control: the scoreboard at the scramble's true end.
+o.synced = anchors(boardK(G('NE', 'LAC 40', 3, '3'), plays, meta, 'kb'));
+// A false start after the scramble moves the real spot back to the 45;
+// the latest play credits nobody, so the cluster stays on the
+// scoreboard spot even though the trail still ends at the 40.
+var penPlays = plays.concat([R(3, 3, '', 'LAC 40', 'LAC 45', '', '', {},
+  'PENALTY on NE-E.Brown, False Start, 5 yards, enforced at LAC 40 - No Play.',
+  {play_state: 'NO_PLAY'})]);
+o.pen = anchors(boardK(G('NE', 'LAC 45', 2, '11'), penPlays, meta, 'kc'));
+console.log(JSON.stringify(o));
+""")
+    # First sight of the mismatch: the lag treatment is unchanged.
+    assert out["first"]["sync"] is True and out["first"]["player"] is False
+    # After expiry the credited cluster sits on the trail's end dot, at
+    # exactly the spot a synced board at LAC 40 renders, LOS included.
+    e, s = out["expired"], out["synced"]
+    assert e["sync"] is False and e["player"] is True
+    assert e["flag"] == "LAC 40"
+    assert e["ball"] == e["pin"] == e["endPct"] == s["ball"]
+    assert e["losX"] == s["losX"]
+    # Penalty after the play: no player credited, no trail anchor.
+    p = out["pen"]
+    assert p["player"] is False and p["flag"] == "LAC 45"
+    assert p["ball"] != p["endPct"]
+
+
+@needs_node
 def test_feed_lag_pending_expires_and_never_sticks():
     """Pending used to clear only when play-by-play caught up, so a play
     the feed never delivers (an omitted punt/kickoff, a stalled feed) left
