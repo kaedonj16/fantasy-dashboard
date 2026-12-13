@@ -39,6 +39,13 @@
   var _heroMid    = null;
   var _heroTouched = false; // true once the viewer explicitly picks/clears the hero matchup
   var _heroExpanded = false; // matchup hero shows full cards (default: one-line score strip)
+  // Strip arrow-scroll targets, one per horizontal strip (hero matchups,
+  // NFL games). An arrow click records its destination here so a live poll
+  // that replaces the strip node mid-animation restores the TARGET, not
+  // the scrollLeft captured when the refresh started. Cleared once the
+  // strip reaches the target, expires, or the viewer scrolls manually.
+  var _heroStripScroll = { targetLeft: null, at: 0 };
+  var _gameStripScroll = { targetLeft: null, at: 0 };
   var _settingsOpen = false; // compact-header Settings popover visibility
   var _seenPlayIds = new Set(); // live / demo play ids already in the feed
   var _seenContributions = new Set(); // contribution keys (play + pid) for deduping
@@ -4500,8 +4507,12 @@
         + '</button>';
     }).join('');
     return '<div class="rz-game-strip">'
-      + '<div class="rz-game-strip-scroll" role="group" aria-label="NFL games">'
-      + pills + '</div></div>';
+      + '<div class="rz-game-scroller">'
+      +   '<button type="button" class="rz-game-arrow left rz-arrow-off" data-game-arrow="-1" aria-label="Scroll to earlier games" hidden>&#8249;</button>'
+      +   '<div class="rz-game-strip-scroll" role="group" aria-label="NFL games">'
+      +   pills + '</div>'
+      +   '<button type="button" class="rz-game-arrow right rz-arrow-off" data-game-arrow="1" aria-label="Scroll to more games" hidden>&#8250;</button>'
+      + '</div></div>';
   }
 
   function _renderFilterChips() {
@@ -6367,6 +6378,12 @@
         _render();
       });
     });
+    // Prev/next arrows share the hero strip's scroll mechanism.
+    var gScroller = root.querySelector('.rz-game-scroller');
+    if (gScroller) {
+      _wireStripScroll(gScroller, gScroller.querySelector('.rz-game-strip-scroll'),
+        'game-arrow', '.rz-game-pill', _gameStripScroll, false);
+    }
     if (scrollToSelected) {
       var sel = root.querySelector('.rz-game-pill.is-selected:not(.rz-game-pill-all)');
       if (sel && sel.scrollIntoView) {
@@ -6391,6 +6408,18 @@
         // (and selects that matchup); tapping the selected full card
         // collapses back to the strip.
         if (el.classList.contains('rz-mc-strip')) {
+          // Tapping the already-selected strip card clears the selection
+          // (the same clear the filter chip's data-clear-hero handler
+          // performs); tapping any other strip card selects + expands it.
+          if (_heroMid === mid) {
+            _heroMid = null;
+            _heroExpanded = false;
+            _heroTouched = true;
+            _savePrefs();
+            _feedPage = 0;
+            _render();
+            return;
+          }
           _heroExpanded = true;
           _heroMid = mid;
           _heroTouched = true;
@@ -6427,19 +6456,40 @@
     });
   }
 
-  // Toggle the hero-strip arrows + edge fades based on current scroll position.
-  // Re-queries the live DOM each call so it is safe to bind to window resize
-  // once (the strip node is replaced on every render).
-  function _updateHeroArrows() {
-    var scroller = root.querySelector('.rz-hero-scroller');
-    if (!scroller) return;
-    var row = scroller.querySelector('.rz-hero-cards-row');
-    if (!row) return;
+  // ── Shared strip scrolling (hero matchup strip + NFL game strip) ──────
+  // One mechanism for every horizontal strip: prev/next arrows that hide
+  // at the ends, edge fades, and clicks that scroll to an explicit target.
+  // The target is the destination item's snapped position (its offsetLeft
+  // minus the row's left gutter padding, clamped to the scrollable range),
+  // applied with scrollTo: a relative scrollBy under scroll-snap proximity
+  // could snap straight back to the item the viewer was already on, which
+  // is why the arrows felt dead. Smoothness comes from the row's CSS
+  // scroll-behavior alone. Each click also records its target in the
+  // strip's scroll state, so a live poll that replaces the strip node
+  // mid-animation restores the target instead of rolling the click back;
+  // the state clears when the target is reached, when it expires, or when
+  // the viewer scrolls manually (wheel / touch).
+  var _STRIP_TARGET_TTL_MS = 10000;
+
+  function _stripTargetLive(state) {
+    return !!state && state.targetLeft != null
+      && (Date.now() - state.at) < _STRIP_TARGET_TTL_MS;
+  }
+
+  // The scrollLeft a poll refresh should restore for a replaced strip:
+  // the recorded arrow target while one is in flight, else the position
+  // the strip had when the refresh started.
+  function _stripRestoreLeft(state, prevScrollLeft) {
+    return _stripTargetLive(state) ? state.targetLeft : prevScrollLeft;
+  }
+
+  function _updateStripArrows(scroller, row, arrowAttr) {
+    if (!scroller || !row) return;
     var maxScroll = row.scrollWidth - row.clientWidth;
     var overflow = maxScroll > 4;
     var x = row.scrollLeft;
-    var leftBtn = scroller.querySelector('[data-hero-arrow="-1"]');
-    var rightBtn = scroller.querySelector('[data-hero-arrow="1"]');
+    var leftBtn = scroller.querySelector('[data-' + arrowAttr + '="-1"]');
+    var rightBtn = scroller.querySelector('[data-' + arrowAttr + '="1"]');
     var leftOff = !overflow || x <= 3;
     var rightOff = !overflow || x >= maxScroll - 3;
     if (leftBtn) { leftBtn.hidden = leftOff; leftBtn.classList.toggle('rz-arrow-off', leftOff); }
@@ -6448,39 +6498,79 @@
     scroller.classList.toggle('rz-fade-right', overflow && x < maxScroll - 2);
   }
 
+  function _stripTargetFor(row, itemSelector, dir) {
+    var items = row.querySelectorAll(itemSelector);
+    if (!items.length) return null;
+    var maxScroll = Math.max(0, row.scrollWidth - row.clientWidth);
+    var gutter = parseFloat(window.getComputedStyle(row).paddingLeft) || 0;
+    var x = row.scrollLeft;
+    var target = null;
+    items.forEach(function(item) {
+      var pos = Math.min(Math.max(item.offsetLeft - gutter, 0), maxScroll);
+      if (dir > 0 && pos > x + 3 && (target === null || pos < target)) target = pos;
+      if (dir < 0 && pos < x - 3 && (target === null || pos > target)) target = pos;
+    });
+    if (target === null) target = dir > 0 ? maxScroll : 0;
+    return target;
+  }
+
+  function _wireStripScroll(scroller, row, arrowAttr, itemSelector, state, withWheel) {
+    if (!scroller || !row) return;
+    function update() { _updateStripArrows(scroller, row, arrowAttr); }
+    scroller.querySelectorAll('[data-' + arrowAttr + ']').forEach(function(btn) {
+      btn.addEventListener('click', function() {
+        var dir = parseInt(btn.getAttribute('data-' + arrowAttr), 10);
+        var target = _stripTargetFor(row, itemSelector, dir);
+        if (target === null) return;
+        state.targetLeft = target;
+        state.at = Date.now();
+        row.scrollTo({ left: target });
+      });
+    });
+    if (withWheel) {
+      // Vertical mouse-wheel to horizontal scroll (desktop mice have no
+      // h-scroll). A manual scroll supersedes any recorded arrow target.
+      row.addEventListener('wheel', function(e) {
+        if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return; // let native h-scroll pass
+        var maxScroll = row.scrollWidth - row.clientWidth;
+        if (maxScroll <= 4) return;
+        if ((e.deltaY < 0 && row.scrollLeft <= 0) || (e.deltaY > 0 && row.scrollLeft >= maxScroll)) return;
+        e.preventDefault();
+        state.targetLeft = null;
+        row.scrollLeft += e.deltaY;
+        update();
+      }, { passive: false });
+    }
+    row.addEventListener('touchstart', function() { state.targetLeft = null; }, { passive: true });
+    row.addEventListener('scroll', function() {
+      if (state.targetLeft != null && Math.abs(row.scrollLeft - state.targetLeft) <= 3) {
+        state.targetLeft = null; // target reached
+      }
+      update();
+    }, { passive: true });
+    update();
+  }
+
+  // Toggle the hero-strip arrows + edge fades based on current scroll position.
+  // Re-queries the live DOM each call so it is safe to bind to window resize
+  // once (the strip node is replaced on every render).
+  function _updateHeroArrows() {
+    var scroller = root.querySelector('.rz-hero-scroller');
+    if (!scroller) return;
+    _updateStripArrows(scroller, scroller.querySelector('.rz-hero-cards-row'), 'hero-arrow');
+  }
+
+  function _updateGameArrows() {
+    var scroller = root.querySelector('.rz-game-scroller');
+    if (!scroller) return;
+    _updateStripArrows(scroller, scroller.querySelector('.rz-game-strip-scroll'), 'game-arrow');
+  }
+
   function _wireHeroScroll() {
     var scroller = root.querySelector('.rz-hero-scroller');
     if (!scroller) return;
-    var row = scroller.querySelector('.rz-hero-cards-row');
-    if (!row) return;
-
-    function scrollByDir(dir) {
-      // One click = exactly one card (first card's width + the row gap),
-      // so the strip lands card-aligned under scroll-snap instead of
-      // mid-card. Smoothness comes from the row's CSS scroll-behavior
-      // alone -- passing behavior:'smooth' here as well stacks two
-      // smooth-scroll drivers on the same scroll.
-      var card = row.querySelector('.rz-mc-strip, .rz-mc-hero');
-      var amt = card ? card.offsetWidth + 10 : Math.max(row.clientWidth * 0.8, 160);
-      row.scrollBy({ left: dir * amt });
-    }
-    scroller.querySelectorAll('[data-hero-arrow]').forEach(function(btn) {
-      btn.addEventListener('click', function() { scrollByDir(parseInt(btn.dataset.heroArrow, 10)); });
-    });
-
-    // Vertical mouse-wheel → horizontal scroll (desktop mice have no h-scroll).
-    row.addEventListener('wheel', function(e) {
-      if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return; // let native h-scroll pass
-      var maxScroll = row.scrollWidth - row.clientWidth;
-      if (maxScroll <= 4) return;
-      if ((e.deltaY < 0 && row.scrollLeft <= 0) || (e.deltaY > 0 && row.scrollLeft >= maxScroll)) return;
-      e.preventDefault();
-      row.scrollLeft += e.deltaY;
-      _updateHeroArrows();
-    }, { passive: false });
-
-    row.addEventListener('scroll', _updateHeroArrows, { passive: true });
-    _updateHeroArrows();
+    _wireStripScroll(scroller, scroller.querySelector('.rz-hero-cards-row'),
+      'hero-arrow', '.rz-mc-strip, .rz-mc-hero', _heroStripScroll, true);
   }
 
   function _renderScopeToggle(row) {
@@ -6615,7 +6705,8 @@
         heroWrap.parentNode.replaceChild(newHero, heroWrap);
         heroChanged = true;
         var newRow = newHero.querySelector && newHero.querySelector('.rz-hero-cards-row');
-        if (newRow && prevScrollLeft) newRow.scrollLeft = prevScrollLeft;
+        var heroRestore = _stripRestoreLeft(_heroStripScroll, prevScrollLeft);
+        if (newRow && heroRestore) newRow.scrollLeft = heroRestore;
       }
     }
     if (heroChanged) { _wireHeroCards(); _wireHeroScroll(); }
@@ -6667,7 +6758,8 @@
       if (newStrip && stripEl.outerHTML !== newStrip.outerHTML) {
         stripEl.parentNode.replaceChild(newStrip, stripEl);
         var newScrollEl = newStrip.querySelector && newStrip.querySelector('.rz-game-strip-scroll');
-        if (newScrollEl && prevScroll) newScrollEl.scrollLeft = prevScroll;
+        var gameRestore = _stripRestoreLeft(_gameStripScroll, prevScroll);
+        if (newScrollEl && gameRestore) newScrollEl.scrollLeft = gameRestore;
         _wireGameStrip(false);
       } else if (!newStrip) {
         stripEl.remove();
@@ -8230,4 +8322,5 @@
   // both the sticky bar's pin line and its observer margin: rebind.
   window.addEventListener('resize', _bindStickyBar);
   window.addEventListener('resize', _updateHeroArrows);
+  window.addEventListener('resize', _updateGameArrows);
 })();

@@ -5,7 +5,12 @@ in row 2 read as part of that team's line, and the carousel arrows sat on
 top of the peeking card's names and scrolled to mid-card positions. The
 status now rides a pill on the card's top-right corner (the placement he
 picked from the mock), and the arrows sit in gutters and scroll exactly
-one card. Source-assertion style, matching test_scorezone_game_strip.py.
+one card. Follow-up (2026-12-13): the arrows still felt dead in live
+games, so both this strip and the NFL game strip now share one scroll
+helper that scrolls to an explicit target and preserves that target
+across poll refreshes, the game strip gained the same arrows, and
+tapping the selected strip card now clears the selection. Source-
+assertion style, matching test_scorezone_game_strip.py.
 """
 
 from pathlib import Path
@@ -85,17 +90,105 @@ def test_arrows_sit_in_gutters_on_desktop_and_hide_on_phone():
     assert "padding: 14px 40px 6px 0" in after_off
 
 
-def test_arrow_click_scrolls_exactly_one_card_with_one_smooth_driver():
-    seg = SCOREZONE_JS.split("function scrollByDir", 1)[1].split(
-        "querySelectorAll('[data-hero-arrow]')", 1
+def test_arrow_click_scrolls_to_an_explicit_target_with_one_smooth_driver():
+    # The destination is the next item's snapped position (its offsetLeft
+    # minus the row's left gutter padding, clamped to the scroll range),
+    # applied with scrollTo. The old relative scrollBy could snap straight
+    # back to the card the viewer was already on.
+    target = SCOREZONE_JS.split("function _stripTargetFor", 1)[1].split(
+        "function _wireStripScroll", 1
     )[0]
-    # One card = first card's width + the 10px row gap, card-aligned
-    # under scroll-snap; the old 0.8x-viewport amount is only a fallback.
-    assert "card.offsetWidth + 10" in seg
-    assert "row.scrollBy({ left: dir * amt })" in seg
-    # Smoothness is owned by the row's CSS scroll-behavior alone; the one
-    # scrollBy call carries no behavior option of its own.
-    assert seg.count("scrollBy") == 1
-    assert "scrollBy({ left: dir * amt, " not in seg
+    assert "item.offsetLeft - gutter" in target
+    assert "Math.min(Math.max(item.offsetLeft - gutter, 0), maxScroll)" in target
+    assert "pos > x + 3" in target and "pos < x - 3" in target
+    wire = SCOREZONE_JS.split("function _wireStripScroll", 1)[1].split(
+        "function _updateHeroArrows", 1
+    )[0]
+    assert "row.scrollTo({ left: target })" in wire
+    assert "scrollBy" not in wire
+    # Smoothness is owned by the row's CSS scroll-behavior alone; the
+    # scrollTo call carries no behavior option of its own.
+    assert "scrollTo({ left: target, " not in wire
     row = _css_block(".rz-hero-cards-row {")
     assert "scroll-behavior: smooth" in row
+
+
+def test_both_strips_share_the_one_scroll_helper():
+    hero = SCOREZONE_JS.split("function _wireHeroScroll()", 1)[1].split(
+        "function _renderScopeToggle", 1
+    )[0]
+    assert "_wireStripScroll(" in hero
+    assert "'hero-arrow'" in hero and "_heroStripScroll" in hero
+    game = SCOREZONE_JS.split("function _wireGameStrip(", 1)[1].split(
+        "function _wireHeroCards", 1
+    )[0]
+    assert "_wireStripScroll(" in game
+    assert "'game-arrow'" in game and "_gameStripScroll" in game
+    assert "'.rz-game-pill'" in game
+    # One shared arrow rule in the stylesheet, not per-strip variants.
+    assert ".rz-hero-arrow,\n.rz-game-arrow {" in DASHBOARD_CSS
+    assert ".rz-hero-arrow.rz-arrow-off,\n.rz-game-arrow.rz-arrow-off" in DASHBOARD_CSS
+
+
+def test_poll_refresh_restores_the_arrow_target_not_the_stale_position():
+    # While an arrow scroll is in flight, _partialUpdate restores the
+    # recorded target for BOTH strips instead of the scrollLeft captured
+    # when the refresh started (which rolled clicks back).
+    assert "_stripRestoreLeft(_heroStripScroll, prevScrollLeft)" in SCOREZONE_JS
+    assert "_stripRestoreLeft(_gameStripScroll, prevScroll)" in SCOREZONE_JS
+    restore = SCOREZONE_JS.split("function _stripRestoreLeft", 1)[1].split(
+        "function _updateStripArrows", 1
+    )[0]
+    assert "_stripTargetLive(state) ? state.targetLeft : prevScrollLeft" in restore
+    # The target clears once reached, and manual wheel/touch clears it too.
+    wire = SCOREZONE_JS.split("function _wireStripScroll", 1)[1].split(
+        "function _updateHeroArrows", 1
+    )[0]
+    assert "state.targetLeft = target" in wire
+    assert "Math.abs(row.scrollLeft - state.targetLeft) <= 3" in wire
+    assert "state.targetLeft = null" in wire
+    assert "'touchstart'" in wire
+
+
+# ── Game strip arrows: same scroller, gutters, phone rule ───────────────────
+def test_game_strip_renders_both_arrows_in_a_scroller():
+    strip = SCOREZONE_JS.split("function _renderGameStrip()", 1)[1].split(
+        "function _renderFilterChips", 1
+    )[0]
+    assert "rz-game-scroller" in strip
+    assert 'class="rz-game-arrow left rz-arrow-off" data-game-arrow="-1"' in strip
+    assert 'class="rz-game-arrow right rz-arrow-off" data-game-arrow="1"' in strip
+    assert "hidden" in strip
+    # Arrows wrap the scroll row, left before it and right after it.
+    assert strip.index('data-game-arrow="-1"') < strip.index("rz-game-strip-scroll")
+    assert strip.index('data-game-arrow="1"') > strip.index("rz-game-strip-scroll")
+
+
+def test_game_strip_arrows_sit_in_gutters_and_hide_on_phone():
+    scroll = _css_block(".rz-game-strip-scroll {")
+    assert "padding: 3px 40px 7px" in scroll
+    assert "scroll-padding-inline: 40px" in scroll
+    assert "scroll-behavior: smooth" in scroll
+    after = DASHBOARD_CSS.split(".rz-game-strip-scroll::-webkit-scrollbar", 1)[1][:600]
+    assert "@media (max-width: 768px)" in after
+    assert ".rz-game-arrow" in after and "display: none" in after
+    assert "padding: 3px var(--rz-content-gutter) 7px" in after
+
+
+# ── Selected strip card: tapping it again clears the selection ──────────────
+def test_selected_strip_card_tap_clears_the_selection():
+    wire = SCOREZONE_JS.split("function _wireHeroCards()", 1)[1].split(
+        "var _STRIP_TARGET_TTL_MS", 1
+    )[0]
+    # The toggle condition matches the rendered selected state (_heroMid
+    # is what stripItem renders as selected) and sits in the strip branch,
+    # before the select + expand path.
+    assert "if (_heroMid === mid)" in wire
+    clear = wire.split("if (_heroMid === mid)", 1)[1].split("return;", 1)[0]
+    assert "_heroMid = null" in clear
+    assert "_heroExpanded = false" in clear
+    # The clear mirrors the data-clear-hero chip handler exactly.
+    assert "_heroTouched = true" in clear
+    assert "_savePrefs()" in clear
+    assert "_feedPage = 0" in clear
+    assert wire.index("if (_heroMid === mid)") < wire.index("_heroExpanded = true;")
