@@ -38396,8 +38396,12 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
     return '<span class="rz-fb-own is-' + m.own + '">' + (m.pts > 0 ? '+' : '−') + Math.abs(m.pts).toFixed(1)
       + (m.own === 'mine' ? ' YOU' : ' OPP') + '</span>';
   };
-  var headshot = function(pid, pos) {
-    return (pid && typeof window.brPlayerThumbUrl === 'function') ? window.brPlayerThumbUrl({ id: pid, position: pos }) : '';
+  var headshot = function(pid, pos, espnHeadshot) {
+    // With the canonical ESPN photo (stamped on the ScoreZone payload's
+    // player_info and handed through fbMeta), brPlayerThumbUrl returns
+    // the player modal's hi-res combiner URL at 160px, cquality=100.
+    // Without it, it falls back to Sleeper's low-res thumb, as before.
+    return (pid && typeof window.brPlayerThumbUrl === 'function') ? window.brPlayerThumbUrl({ id: pid, position: pos, espnHeadshot: espnHeadshot || '' }) : '';
   };
 
   // ── The current drive: one continuous line --------------------------------
@@ -38586,7 +38590,7 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
     var m = meta(latest.actor.row);
     var whoName = String(m.name || latest.actor.name || '');
     who = { pid: String(m.pid || latest.actor.pid || ''), name: whoName, short: window._rzShortName(whoName),
-      pos: String(m.pos || ''), meta: m, team: latest.actor.team || poss };
+      pos: String(m.pos || ''), espnHeadshot: String(m.espnHeadshot || ''), meta: m, team: latest.actor.team || poss };
   }
   var pillInk = lum(tcEff) >= 66 ? '#122d4b' : '#ffffff';
   var headX = clampN(ballX, 22, 336);
@@ -38596,7 +38600,7 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
     + (flight === 'fly' ? ';--rz-fb-lift:-' + cqw(lastLift) + 'cqw' : '');
   var pinHead;
   if (who) {
-    var src = headshot(who.pid, who.pos);
+    var src = headshot(who.pid, who.pos, who.espnHeadshot);
     pinHead = '<span class="rz-fb-pin-head is-player' + (src ? '' : ' is-noimg') + '">'
       + '<span class="rz-fb-pin-init">' + esc(window._rzInitials(who.name) || who.team) + '</span>'
       + (src ? '<img class="rz-fb-pin-img" src="' + esc(src) + '" alt="" decoding="async"'
