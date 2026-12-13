@@ -507,11 +507,17 @@ def build_features(pool, raw, payload_by_id, inj_data, *, value_key="value_1qb")
         tr_counts = trd.get("counts") or {}
 
         def tmet(metric, season):
-            v = tr_series.get((metric, season))
+            # fnum at the boundary, like every other input family in
+            # this builder: production trend values come from numeric
+            # columns, which psycopg returns as Decimal, and Decimal
+            # arithmetic against float constants raises TypeError
+            # downstream (the 2026-12-13 build crash in
+            # classify_trait's TD-Propped share).
+            v = fnum(tr_series.get((metric, season)))
             if v is None:
                 return None, None
-            r_ = tr_ranks.get((metric, season))
-            c_ = tr_counts.get((metric, season))
+            r_ = fnum(tr_ranks.get((metric, season)))
+            c_ = fnum(tr_counts.get((metric, season)))
             return v, (100.0 * (1 - (r_ - 1) / c_) if r_ and c_ else None)
         tm = {}
         for metric in TREND_METRICS:
