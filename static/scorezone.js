@@ -3216,8 +3216,8 @@
           return;
         }
       }
-      if (rz) reason = nm + ' in the red zone';
-      else if (onField) reason = pi.pos === 'DEF' ? nm + ' on defense' : nm + ' has the ball';
+      if (rz) reason = sit.poss + ' in the red zone';
+      else if (onField) reason = pi.pos === 'DEF' ? nm + ' on defense' : sit.poss + ' has the ball';
       else if (role === 'opp') reason = nm + ' plays against you';
       else reason = nm + ', ' + _dirMarginLabel(ctx ? ctx.margin : 0);
       keep(role, {
@@ -3282,8 +3282,8 @@
         : false;
       var score = 300 * (onField ? 1.5 : 1) * (onField && sit.rz && pi.pos !== 'DEF' ? 1.6 : 1);
       var nm = _shortName(pi.name || pid);
-      var reason = onField && sit.rz && pi.pos !== 'DEF' ? nm + ' in the red zone'
-        : onField ? (pi.pos === 'DEF' ? nm + ' on defense' : nm + ' has the ball')
+      var reason = onField && sit.rz && pi.pos !== 'DEF' ? sit.poss + ' in the red zone'
+        : onField ? (pi.pos === 'DEF' ? nm + ' on defense' : sit.poss + ' has the ball')
         : nm + ' in this game';
       if (!best || score > best.score) best = { score: score, reason: reason, tag: nm, pid: pid, tier: 'starter' };
     });
