@@ -56565,21 +56565,23 @@ a, button, [role="button"], [role="tab"], summary, label,
    border box: it needs the explicit wider width as well. */
 .m-combo .mb-cell-r .mb-game { margin-left: -43px; max-width: none; width: calc(100% + 43px); }
 
-/* The live dot's pulse ring (.live-dot::after, scale 2.6 on an 8px dot)
-   reaches ~6.4px past the dot on every side, and .mb-game's
-   overflow:hidden sliced it flat on the left and bottom. Live game lines
-   carry their own headroom INSIDE the clipping box: the padding grows
-   the box, the matching negative margins keep the layout -- and the
-   dot's position -- exactly where it was. (On the right cell the
-   headroom is the padding alone: its box already extends 43px left, and
-   shifting its margin would unpin the right edge from the bar's.) */
-.m-combo .mb-game:has(.live-dot) {
-    padding-block: 5px;
-    margin-block: -5px;
-    padding-left: 8px;
-    margin-left: -8px;
+/* Live game line: the pulse stays inside the line (Kaedon's screenshot,
+   2026-12-13, C. Tate). The shared .live-dot::after ring scales to 2.6x
+   the 8px dot (~21px, ~6.4px past the dot on every side); in this
+   compact 9px line that paints a pale disc over the team line above and
+   the drive row below. The old fix gave live lines their own headroom
+   (padding grown, matching negative margins), which kept the ring
+   unclipped but left live rows sitting off the line every other game
+   line shares. Live rows now keep the exact box of any other game
+   line, and the ring in a game line caps at 1.5x (12px, 2px past the
+   dot): it fits the line's own height, so nothing bleeds onto the
+   neighbouring rows and nothing is offset. Other live dots keep the
+   full-size ring. */
+.mb-game .live-dot::after { animation: brPulseRingMb 1.6s ease-out infinite; }
+@keyframes brPulseRingMb {
+    0% { transform: scale(1); opacity: .5; }
+    100% { transform: scale(1.5); opacity: 0; }
 }
-.m-combo .mb-cell-r .mb-game:has(.live-dot) { margin-left: -43px; }
 
 /* ---- Matchup Moments strip (client-injected into .mb-moments) ------------ */
 .mb-moments { margin: 10px 12px 4px; }

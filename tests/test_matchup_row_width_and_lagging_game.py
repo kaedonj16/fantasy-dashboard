@@ -50,15 +50,19 @@ def test_text_and_bar_share_one_width_per_side():
     assert ".mb-stat-row { min-width: 0; padding: 0 9px; margin-top: -3px; }" in CSS
 
 
-def test_live_dot_pulse_gets_headroom_inside_the_clip_box():
-    assert ".m-combo .mb-game:has(.live-dot) {" in CSS
-    assert "padding-block: 5px;" in CSS
-    assert "margin-block: -5px;" in CSS
-    assert "padding-left: 8px;" in CSS
-    assert "margin-left: -8px;" in CSS
-    # Right cell: headroom is padding-only; its margin stays at the -43px
-    # extension so the right edge stays pinned to the bar's right edge.
-    assert ".m-combo .mb-cell-r .mb-game:has(.live-dot) { margin-left: -43px; }" in CSS
+def test_live_dot_pulse_stays_inside_the_game_line():
+    # Kaedon's 2026-12-13 screenshot (C. Tate): the shared ring (2.6x on
+    # an 8px dot) bled a pale disc over the team line above and the
+    # drive row below, and the old headroom hack (padding + negative
+    # margins on live lines only) left live rows off the line the other
+    # game lines share. The game line's ring now caps at 1.5x and live
+    # rows keep the normal game-line box: no :has offset rules remain.
+    assert ".mb-game .live-dot::after { animation: brPulseRingMb 1.6s ease-out infinite; }" in CSS
+    assert "@keyframes brPulseRingMb" in CSS
+    assert "transform: scale(1.5); opacity: 0;" in CSS
+    assert ":has(.live-dot)" not in CSS
+    # The shared full-size ring is untouched for every other live dot.
+    assert "transform: scale(2.6);" in CSS
 
 
 def test_service_worker_bumped():
