@@ -1089,3 +1089,46 @@ def test_espn_scoring_play_keeps_mention_rows_when_parser_credits_nobody():
     murphy = [p for p in plays if p["pid"] == "10004"]
     assert len(murphy) == 1
     assert murphy[0]["is_td"] is True
+
+
+def test_espn_td_play_without_end_spot_gets_goal_line_end():
+    # Verified live shape (event 401873113, HOU@WAS 2026-12-13): ESPN's
+    # end object on a scoring play carries yardLine 0 / yardsToEndzone 0
+    # and NO possessionText. The extractor used to store a blank
+    # end_yard_line, and the field board chained that to the lagging
+    # scoreboard spot, so the TD pass never animated into the end zone.
+    payload = {"gamepackageJSON": {"drives": {"current": {
+        "team": {"abbreviation": "WSH"},
+        "plays": [
+            {
+                "id": "td1", "sequenceNumber": "29800",
+                "text": ("(Shotgun) J.Daniels pass short right to T.McLaurin "
+                         "for 6 yards, TOUCHDOWN."),
+                "scoringPlay": True, "statYardage": 6,
+                "type": {"text": "Passing Touchdown"},
+                "period": {"number": 1}, "clock": {"displayValue": "12:14"},
+                "start": {"down": 3, "distance": 5, "possessionText": "HOU 6"},
+                "end": {"down": -1, "distance": 10, "yardLine": 0,
+                        "yardsToEndzone": 0, "team": {"id": "28"}},
+            },
+            {
+                "id": "p2", "sequenceNumber": "29900",
+                "text": "J.Daniels pass short left to T.McLaurin to HOU 1 for 5 yards.",
+                "type": {"text": "Pass Reception"},
+                "period": {"number": 1}, "clock": {"displayValue": "11:00"},
+                "start": {"down": 1, "distance": 10, "possessionText": "HOU 6"},
+                "end": {"down": 2, "distance": 5, "yardLine": 1,
+                        "yardsToEndzone": 1, "team": {"id": "28"}},
+            },
+        ],
+    }}}}
+    plays = extract_espn_pbp_plays(
+        payload, "20261213_HOU@WAS",
+        name_to_pid={"jayden daniels": "1", "terry mclaurin": "2"},
+    )
+    td_rows = [p for p in plays if p["play_id"] == "td1"]
+    assert td_rows and all(p["end_yard_line"] == "HOU 0" for p in td_rows)
+    assert any(p["is_td"] for p in td_rows)
+    # Tackled at the 1: no goal-line synthesis, the blank stays blank.
+    p2_rows = [p for p in plays if p["play_id"] == "p2"]
+    assert p2_rows and all(p["end_yard_line"] == "" for p in p2_rows)

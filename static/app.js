@@ -37943,10 +37943,20 @@ window._rzDeriveDrive = function(game, fp, plays) {
       if (others.length === 1) team = others[0];
     }
     if (!team) return;
+    var candEndAbs = window._rzSpotAbs(head.end_yard_line, away, home);
+    // A scoring play's stored end spot is unreliable: ESPN omits the end
+    // spot on TDs, so end_yard_line arrives blank and the chain below
+    // would fall back to the (lagging) scoreboard spot -- the TD segment
+    // then drew from its own snap spot to itself and never crossed the
+    // goal line (HOU@WAS 2026-12-13, Stroud to Hutchinson). A real
+    // offensive TD stat ends the play on the goal line it attacked.
+    if (tdScore > 0 && (team === away || team === home)) {
+      candEndAbs = team === away ? 100 : 0;
+    }
     candidates.push({
       team: team, seq: g.seq,
       snapAbs: window._rzSpotAbs(head.yard_line, away, home),
-      endAbs: window._rzSpotAbs(head.end_yard_line, away, home),
+      endAbs: candEndAbs,
       carries: carries, rushYds: rushYds, passAtt: passAtt, passYds: passYds,
       tdScore: tdScore, sacked: sacked,
       cmp: g.rows.some(function(r) { return num((r.stat_line || {}).rec) > 0; }),
@@ -38048,7 +38058,10 @@ window._rzDeriveDrive = function(game, fp, plays) {
     td: !!(last.tdScore > 0 || (dir === 1 ? last.endAbs >= 100 : last.endAbs <= 0)),
     startAbs: startAbs,
     startLabel: window._rzSpotLabel(startAbs, away, home),
-    net: Math.round((fp.spot - startAbs) * dir),
+    // On a TD the scoreboard spot still sits at the snap (or has already
+    // flipped to the kickoff), so the drive's net comes from the TD
+    // play's own goal-line end instead of fp.spot.
+    net: Math.round((((last.tdScore > 0) ? last.endAbs : fp.spot) - startAbs) * dir),
     chip: chipText
   };
 };
