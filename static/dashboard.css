@@ -280,17 +280,22 @@
     --z-progress: 999999; /* #page-load-bar (top progress bar) */
 
     /* Space the fixed mobile bottom dock (.br-mnav / .br-tabbar, 64px +
-       safe-area + the float gap) owns. 0 on desktop where there is no dock; the phone value is
+       its bottom offset) owns. 0 on desktop where there is no dock; the phone value is
        set in the media query below. Any bottom-fixed element that must clear the
        dock should anchor to calc(var(--dock-safe-bottom) + <gap>) instead of
-       re-deriving the 56px+safe-area math, so the next one can't forget it. */
+       re-deriving the dock math, so the next one can't forget it. */
+    --dock-bottom: 0px;
     --dock-safe-bottom: 0px;
 }
 
 @media (max-width: 768px) {
     :root {
-        /* 64px bar + 12px float gap (+2px breathing room) + safe-area. */
-        --dock-safe-bottom: calc(64px + env(safe-area-inset-bottom) + 14px);
+        /* The dock sits 20px off the screen bottom on notch phones
+           (34px safe-area inset - 14px), with a 6px floor on phones with
+           no bottom inset, instead of floating a full safe-area + 12px up. */
+        --dock-bottom: max(6px, calc(env(safe-area-inset-bottom) - 14px));
+        /* 64px bar + its bottom offset + 2px breathing room. */
+        --dock-safe-bottom: calc(64px + var(--dock-bottom) + 2px);
     }
 }
 
@@ -53749,7 +53754,7 @@ a, button, [role="button"], [role="tab"], summary, label,
            fallback for engines without color-mix / backdrop-filter. */
         left: max(16px, env(safe-area-inset-left));
         right: max(16px, env(safe-area-inset-right));
-        bottom: calc(env(safe-area-inset-bottom) + 12px);
+        bottom: var(--dock-bottom);
         z-index: var(--z-chrome);
         background: var(--bg);
         background: color-mix(in srgb, var(--bg) 92%, transparent);

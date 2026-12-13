@@ -34,7 +34,7 @@ def test_dock_b_bar():
     start = CSS.index(".br-tabbar {\n        display: flex;")
     bar = CSS[start:CSS.index("}", start)]
     assert "left: max(16px, env(safe-area-inset-left))" in bar
-    assert "bottom: calc(env(safe-area-inset-bottom) + 12px)" in bar
+    assert "bottom: var(--dock-bottom)" in bar
     assert "border-radius: 20px" in bar
     assert "color-mix(in srgb, var(--bg) 92%, transparent)" in bar
     assert "backdrop-filter: blur(14px) saturate(1.5)" in bar
