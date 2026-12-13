@@ -6503,7 +6503,10 @@
   // One mechanism for every horizontal strip: prev/next arrows that hide
   // at the ends, edge fades, and clicks that scroll to an explicit target.
   // The target is the destination item's snapped position (its offsetLeft
-  // minus the row's left gutter padding, clamped to the scrollable range),
+  // minus the row's left gutter padding, clamped to the scrollable range):
+  // both rows set scroll-padding-inline to that same gutter, so the
+  // computed target IS the item's scroll-snap position and the strip
+  // comes to rest exactly on it.
   // applied with scrollTo: a relative scrollBy under scroll-snap proximity
   // could snap straight back to the item the viewer was already on, which
   // is why the arrows felt dead. Smoothness comes from the row's CSS
@@ -6524,6 +6527,20 @@
   // the strip had when the refresh started.
   function _stripRestoreLeft(state, prevScrollLeft) {
     return _stripTargetLive(state) ? state.targetLeft : prevScrollLeft;
+  }
+
+  // Apply a poll-restore position instantly. Both rows carry CSS
+  // scroll-behavior:smooth, which would otherwise animate the restore
+  // from 0 on the fresh node (a strip visibly re-scrolling on every
+  // poll, and a later refresh able to capture the restore mid-flight).
+  // An instant restore lands exactly on the recorded snap position, so
+  // the scroll listener clears the target on arrival instead of en route.
+  function _setStripScrollLeft(row, left) {
+    if (!row) return;
+    var prev = row.style.scrollBehavior;
+    row.style.scrollBehavior = 'auto';
+    row.scrollLeft = left;
+    row.style.scrollBehavior = prev;
   }
 
   function _updateStripArrows(scroller, row, arrowAttr) {
@@ -6749,7 +6766,7 @@
         heroChanged = true;
         var newRow = newHero.querySelector && newHero.querySelector('.rz-hero-cards-row');
         var heroRestore = _stripRestoreLeft(_heroStripScroll, prevScrollLeft);
-        if (newRow && heroRestore) newRow.scrollLeft = heroRestore;
+        if (newRow && heroRestore) _setStripScrollLeft(newRow, heroRestore);
       }
     }
     if (heroChanged) { _wireHeroCards(); _wireHeroScroll(); }
@@ -6797,7 +6814,7 @@
         stripEl.parentNode.replaceChild(newStrip, stripEl);
         var newScrollEl = newStrip.querySelector && newStrip.querySelector('.rz-game-strip-scroll');
         var gameRestore = _stripRestoreLeft(_gameStripScroll, prevScroll);
-        if (newScrollEl && gameRestore) newScrollEl.scrollLeft = gameRestore;
+        if (newScrollEl && gameRestore) _setStripScrollLeft(newScrollEl, gameRestore);
         _wireGameStrip(false);
       } else if (!newStrip) {
         stripEl.remove();
