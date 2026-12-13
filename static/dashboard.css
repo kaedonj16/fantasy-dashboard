@@ -58677,20 +58677,29 @@ table.rz-bs-table thead th:not(:first-child) {
 .tsc-status {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     font-size: 12.5px;
     color: var(--text-muted);
     margin-top: 3px;
 }
-/* Team value label line: quiet sky label names under the team name,
-   trait after a middot. The names are buttons (36px tap target via
-   negative margins) that open the shared label popover. */
-.tsc-tl-line {
-    display: flex;
+/* Team value label, in line at the head of the .tsc-status tag row:
+   quiet sky label names, trait after a middot, then a divider before
+   the row's own dot + window word + shape tag. The names are buttons
+   (36px tap target via negative margins) that open the shared label
+   popover. */
+.tsc-tl-group {
+    display: inline-flex;
     align-items: center;
     flex-wrap: nowrap;
     min-width: 0;
-    margin-top: 1px;
     line-height: 1.3;
+}
+.tsc-tl-div {
+    width: 1px;
+    height: 14px;
+    background: var(--border);
+    margin: 0 9px 0 7px;
+    flex: none;
 }
 .tsc-tl-name {
     appearance: none;
@@ -58762,18 +58771,6 @@ table.rz-bs-table thead th:not(:first-child) {
     border-radius: 50%;
     margin-right: 6px;
     flex: none;
-}
-.tsc-shape {
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 0.3px;
-    padding: 2px 7px;
-    margin-left: 7px;
-    border-radius: var(--radius-sm);
-    color: var(--text);
-    background: rgba(148, 163, 184, 0.16);
-    border: 1px solid var(--border);
-    white-space: nowrap;
 }
 .tsc-grade {
     margin-left: auto;

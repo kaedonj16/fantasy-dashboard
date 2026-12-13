@@ -194,7 +194,7 @@ def _read(rel):
 def test_display_hooks_present():
     page = _read("dashboard_services/pages/teams_page.py")
     assert "compute_team_labels" in page
-    assert "tsc-tl-line" in page and "tsc-tl-name" in page
+    assert "tsc-tl-group" in page and "tsc-tl-name" in page
     assert "teamsLabelData" in page and "teamLabelPop" in page
     # The legend section is built from the shared definition map.
     assert "_team_label_legend_html" in page
@@ -206,7 +206,95 @@ def test_display_hooks_present():
     assert "tsc-tl-name" in js
 
     css = _read("static/dashboard.css")
-    assert ".tsc-tl-line" in css and ".tsc-tl-name" in css
+    assert ".tsc-tl-group" in css and ".tsc-tl-name" in css
     assert ".tsc-tl-pop" in css
     # No pill radius anywhere near the new rules (standing ban).
     assert "border-radius: 999px" not in css
+
+
+def test_label_renders_in_line_with_the_tag_row():
+    """The label sits INSIDE the card's .tsc-status tag row (first in
+    the row, ahead of the dot + window word), never as its own line
+    above it (Kaedon, 2026-12-13)."""
+    page = _read("dashboard_services/pages/teams_page.py")
+    assert "tsc-tl-line" not in page
+    # The label group is interpolated at the head of the status row,
+    # immediately before the window dot span.
+    assert "{_tl_inline}<span class='tsc-dot'" in page
+    css = _read("static/dashboard.css")
+    assert ".tsc-tl-line" not in css
+    assert ".tsc-tl-group" in css and ".tsc-tl-div" in css
+
+
+def test_shape_pills_no_longer_render_on_team_cards():
+    """The old roster-shape pills (TOP-HEAVY / DEEP / PICK-LOADED /
+    CLIFF RISK) are gone from the team cards: the label system carries
+    those concepts now (Kaedon, 2026-12-13). The dot + window word
+    stays in the tag row; the grade's roster_shape computation itself
+    is untouched (other surfaces still consume it)."""
+    page = _read("dashboard_services/pages/teams_page.py")
+    assert "_shape_tag" not in page
+    assert "tsc-shape" not in page
+    # The tag row still renders the window word after the dot.
+    assert "{_status_label}" in page
+    css = _read("static/dashboard.css")
+    assert ".tsc-shape" not in css
+
+
+def _with_total(team, total):
+    t = dict(team)
+    t["total_value"] = total
+    return t
+
+
+def test_coverage_guard_fails_closed_league_wide():
+    """The 2026-12-13 production state: the player profile table was
+    empty, so every rostered player was unprofiled (players=[]) while
+    pick value still flowed. The old code labeled the league anyway
+    (Middle Pack / pick-driven Rebuilder); the guard returns nothing."""
+    teams = []
+    for rid in range(1, 5):
+        teams.append({
+            "roster_id": rid, "name": f"T{rid}", "wins": rid, "pf": 1000.0 * rid,
+            "roster_count": 20, "players": [], "total_value": 5000.0,
+            "picks": [{"season": 2027, "round": 1, "original_roster_id": rid}],
+        })
+    out = compute_team_labels(
+        teams, league_kind="dynasty",
+        roster_positions=["QB", "RB", "WR", "TE", "FLEX"],
+        pick_values={"2027_1_early": 800.0, "2027_1_mid": 700.0,
+                     "2027_1_late": 600.0})
+    assert out == {}
+
+
+def test_coverage_guard_omits_only_the_thin_team():
+    """League coverage healthy, one roster mostly unprofiled: that
+    team alone gets no label; the rest label normally."""
+    rp = ["QB", "RB", "WR", "TE", "FLEX"]
+    strong = [_player(800, "Cornerstone", age=28.0),
+              _player(200, "Win-Now Vet", age=30.0)]
+    teams = []
+    for rid in (1, 2, 3):
+        teams.append({"roster_id": rid, "name": f"T{rid}", "wins": 9,
+                      "pf": 2000.0, "roster_count": 2, "picks": [],
+                      "players": list(strong), "total_value": 1000.0})
+    teams.append({"roster_id": 4, "name": "Thin", "wins": 9, "pf": 2000.0,
+                  "roster_count": 2, "picks": [],
+                  "players": [_player(100, "Cornerstone", age=28.0)],
+                  "total_value": 1000.0})  # coverage 0.10 < floor
+    out = compute_team_labels(teams, league_kind="dynasty", roster_positions=rp)
+    assert 4 not in out
+    assert {1, 2, 3} <= set(out)
+
+
+def test_coverage_guard_full_coverage_labels_normally():
+    """total_value equal to the profiled value (the healthy state)
+    changes nothing: the young/declining subject still labels."""
+    rp = ["QB", "RB", "WR", "TE", "FLEX"]
+    teams = [_with_total(_young_declining(1, 1000.0), 1000.0),
+             _with_total(_filler("F1", 2, 2000.0), 1000.0),
+             _with_total(_filler("F2", 3, 2100.0), 1000.0),
+             _with_total(_filler("F3", 4, 2200.0), 1000.0)]
+    out = compute_team_labels(teams, league_kind="dynasty", roster_positions=rp)
+    assert out[1]["primary"] == "Rebuilder"
+    assert out[1]["measures"]["coverage"] == 1.0
