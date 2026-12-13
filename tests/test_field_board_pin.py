@@ -229,6 +229,7 @@ console.log(JSON.stringify(o));
     assert f["outcome"]["type"] == "fg" and f["outcome"]["good"] is True and f["outcome"]["dist"] == 47
     # Hold spot: 7 yards behind the line of scrimmage (NE attacks up-field).
     assert f["outcome"]["holdAbs"] == 64
+    assert f["outcome"]["losAbs"] == 71
     fb = out["fgBoard"]
     assert "rz-fb2-kick is-fg is-good" in fb and ">GOOD · 47 YDS<" in fb
     assert "Field goal, 3 pts." in fb and "rz-fb-outcome" not in fb
@@ -311,6 +312,44 @@ console.log(JSON.stringify(o));
     assert "rz-fb2-kick is-fg is-good" in out["good"] and ">GOOD · 47 YDS<" in out["good"]
     assert "LIVE DRIVE" in out["good"]  # still the current-drive state
     assert "rz-fb2-kick is-fg is-miss" in out["miss"] and ">NO GOOD · 47 YDS<" in out["miss"]
+    # A field goal is the drive's own last play: the drive line, pin
+    # and tag STAY, and the arc starts at the line of scrimmage --
+    # exactly on the trail's last dot -- not from the hold spot 7
+    # yards back and not placed by the kick's listed distance
+    # (Kaedon, 2026-12-13).
+    assert "rz-fb2-line" in out["good"] and "rz-fb-pin" in out["good"]
+    dots = re.findall(r'class="rz-fb-dot[^"]*" cx="([\d.]+)"', out["good"])
+    arc = re.search(r'rz-fb2-kick is-fg is-good" pathLength="1" d="M([\d.]+) ', out["good"])
+    assert dots and arc and arc.group(1) == dots[-1]
+    # The pin updates to the FG too: it is the kicker's player pin,
+    # and the tag chip calls the kick, not the drive's last play.
+    assert 'rz-fb-pin is-player' in out["good"] and "Slye" in out["good"]
+    # The chip names the play type only; GOOD / NO GOOD reads once,
+    # on the tag at the post.
+    assert 'rz-fb-chip">FG<' in out["good"] and 'rz-fb-chip">FG<' in out["miss"]
+
+
+@needs_node
+def test_kickoff_and_punt_also_clear_the_drive_line():
+    """Same rule for the other kicks (Kaedon, 2026-12-13: "same with a
+    kickoff"): while a kickoff or punt is the latest play on a still-
+    current drive, only the kick arc shows -- no trail, pin or tag
+    from the drive it ended."""
+    out = _run("""
+var o = {};
+var base = ne.concat([R(3, 3, 'NE', 'LAC 29', 'LAC 29', '11564', 'Drake Maye', {pass_att: 1}, 'D.Maye pass incomplete.', {down: 3, distance: 4})]);
+var ko = base.concat([R(4, 4, 'NE', 'NE 35', 'LAC 6', '', '', {}, 'M.Gay kicks 59 yards from NE 35 to LAC 6, out of bounds.', {play_kind: 'kickoff', kick: {from_label: 'NE 35'}})]);
+var punt = base.concat([R(4, 4, 'NE', 'LAC 29', 'LAC 10', '', '', {}, 'B.Baringer punts 19 yards to LAC 10, fair catch.', {play_kind: 'punt', kick: {from_label: 'LAC 29'}})]);
+o.ko = board(G('NE', 'LAC 29', 4, '10'), ko);
+o.punt = board(G('NE', 'LAC 29', 4, '4'), punt);
+console.log(JSON.stringify(o));
+""")
+    assert "rz-fb2-kick is-kickoff" in out["ko"]
+    assert "rz-fb2-kick is-punt" in out["punt"]
+    for key in ("ko", "punt"):
+        for stale in ("rz-fb2-line", "rz-fb-dot", "rz-fb-pin", "rz-fb-ball",
+                      "rz-fb-tag", "rz-fb-hit"):
+            assert stale not in out[key], (key, stale)
 
 
 @needs_node
