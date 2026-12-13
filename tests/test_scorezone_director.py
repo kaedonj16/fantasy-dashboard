@@ -33,6 +33,18 @@ def test_director_harness_passes():
     assert "scorezone_director_harness: PASS" in result.stdout
 
 
+def test_director_possession_reasons_name_team_not_player():
+    # Possession is a team situation: the reason must read "BUF has the
+    # ball" / "BUF in the red zone" (sit.poss as subject), never claim
+    # the player himself has the ball. Both scorers carry the fix; the
+    # DEF branch (the defense unit itself) is unchanged.
+    assert RZ.count("sit.poss + ' has the ball'") == 2
+    assert RZ.count("sit.poss + ' in the red zone'") == 2
+    assert "nm + ' has the ball'" not in RZ
+    assert "nm + ' in the red zone'" not in RZ
+    assert RZ.count("nm + ' on defense'") == 2
+
+
 def test_director_control_card_mounts_and_modes_labelled():
     assert "_dirControlHtml()" in RZ
     # The only visible text on the control card is the title and mode labels.

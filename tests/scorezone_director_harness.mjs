@@ -144,6 +144,14 @@ const sBall = D._dirScoreLineup('g1', sitBall, ctxClose, {}, false).score;
 const sRz   = D._dirScoreLineup('g1', sitRz, ctxClose, {}, false).score;
 assert.ok(sBall > sClose && sRz > sBall, 'possession and red zone multiply');
 assert.match(D._dirScoreLineup('g1', sitRz, ctxClose, {}, false).reason, /red zone/);
+// Possession reasons name the TEAM, not the player: the data only says
+// his team has the ball (or is in the red zone), not that he does.
+const ballReason = D._dirScoreLineup('g1', sitBall, ctxClose, {}, false).reason;
+assert.equal(ballReason, 'BUF has the ball', 'has-ball reason names the possession team');
+assert.ok(!/Allen has the ball/.test(ballReason), 'has-ball reason never names the player');
+const rzReason = D._dirScoreLineup('g1', sitRz, ctxClose, {}, false).reason;
+assert.equal(rzReason, 'BUF in the red zone', 'red-zone reason names the possession team');
+assert.ok(!/Allen in the red zone/.test(rzReason), 'red-zone reason never names the player');
 
 // ── Clutch Time: fantasy clutch outranks a close NFL finish ────────────────
 lineupState();
@@ -166,7 +174,12 @@ assert.equal(D._dirScoreLineup('g1', sitQ4,
 lineupState();
 D.setWatchlist(['myBench']);
 const fol = D._dirScoreFollow('g1', sitBall);
-assert.ok(fol && /Bench Guy|B\. Guy/.test(fol.reason), 'watchlist player scores his game');
+assert.ok(fol && fol.tag === 'B. Guy', 'watchlist player scores his game');
+// Follow reasons follow the same rule: the team has the ball, not the player.
+assert.equal(fol.reason, 'BUF has the ball', 'follow has-ball reason names the team');
+assert.ok(!/Guy has the ball/.test(fol.reason), 'follow has-ball reason never names the player');
+const folRz = D._dirScoreFollow('g1', sitRz);
+assert.equal(folRz.reason, 'BUF in the red zone', 'follow red-zone reason names the team');
 D.setWatchlist(['nobody']);
 assert.equal(D._dirScoreFollow('g1', sitBall), null, 'unwatched game scores null');
 D.setWatchlist(null);
@@ -365,8 +378,8 @@ assert.equal(sharedEntry.hasMine, true);
 assert.equal(sharedEntry.hasOpp, true);
 assert.equal(sharedEntry.tag, 'D. London',
   'shared game pill is labeled with my player, not the opponent\'s');
-assert.match(sharedEntry.reason, /^D\. London/,
-  'shared game reason names my player');
+assert.equal(sharedEntry.reason, 'ATL has the ball',
+  'shared game reason names the possession team, not the player');
 assert.equal(sharedEntry.score, 300,
   'shared game is scored by my player (200 x 1.5), not the opponent\'s 450');
 // Fallback order with no my-starter game live: opponent starters next,
