@@ -17,6 +17,7 @@ from collections import defaultdict
 from datetime import datetime
 from typing import Dict, List, Optional, Union
 
+from dashboard_services.team_labels import TEAM_LABEL_DEFINITIONS
 from utils.pick_slots import pick_label as _pk_pick_label
 from utils.pick_slots import pick_value_from_table as _pk_pick_value_from_table
 
@@ -279,6 +280,109 @@ def build_teams_body(ctx: dict) -> str:
             "name": display_name,
             "avatar": avatar,
         }
+
+    # ----------------- Team value labels -----------------
+    # Composition labels (Contender, Rebuilder, ...) aggregated from the
+    # player value profiles over each roster: one primary plus at most
+    # one displayed trait per team, computed once per page build from
+    # the dynasty value lookup (a redraft/keeper league's cards grade on
+    # this-season values, but the labels always read dynasty assets,
+    # exactly as prototyped). Fails open: no labels, page unchanged.
+    # Gates live in dashboard_services/team_labels.py.
+    _team_labels: Dict[int, Dict] = {}
+    _tl_payload: Dict[str, Dict] = {}
+    try:
+        from dashboard_services.team_labels import compute_team_labels
+        from dashboard_services.value_profiles import get_value_profiles
+        from utils.league import classify_league_roster_format as _classify_fmt
+
+        _tl_fmt = _classify_fmt(
+            league=ctx.get("league") or {},
+            settings=ctx.get("league_settings")
+            or (ctx.get("league") or {}).get("settings"),
+            roster_positions=ctx.get("roster_positions"),
+            scoring_settings=ctx.get("scoring_settings"),
+            platform=platform,
+        )
+        _tl_kind = str(_tl_fmt.get("type") or "dynasty")
+        _tl_format = "sf" if _tl_fmt.get("qb_format") == "sf" else "1qb"
+        _tl_by_id = by_id if not _is_redraft else league_format_value_lookup(
+            ctx, force_scoring_type="dynasty")
+        _tl_profiles = get_value_profiles() or {}
+        _tl_pick_values: Dict[str, float] = {}
+        for _pk_id, _pk_row in _tl_by_id.items():
+            if str(_pk_row.get("position") or "").upper() == "PICK":
+                try:
+                    _tl_pick_values[str(_pk_id)] = float(_pk_row.get("value") or 0)
+                except Exception:
+                    pass
+        _tl_inputs = []
+        for _r in rosters:
+            _rid = _r.get("roster_id")
+            if _rid is None:
+                continue
+            _rsettings = _r.get("settings") or {}
+            _tl_players = []
+            for _pid in (_r.get("players") or []):
+                _prow = _tl_by_id.get(str(_pid))
+                if not _prow:
+                    continue
+                try:
+                    _pval = float(_prow.get("value") or 0)
+                except Exception:
+                    _pval = 0.0
+                if _pval <= 0:
+                    continue
+                _entry = (_tl_profiles.get(str(_pid)) or {}).get(_tl_format)
+                if not _entry or not _entry.get("primary"):
+                    continue
+                _page = _prow.get("age")
+                if _page is None:
+                    _page = name_to_age.get(
+                        str(_prow.get("search_name") or "").strip().lower())
+                _tl_players.append({
+                    "value": _pval,
+                    "position": str(
+                        _prow.get("position") or _prow.get("pos") or "").upper(),
+                    "age": _page,
+                    "primary": _entry.get("primary"),
+                    "trait": _entry.get("trait"),
+                })
+            _tl_picks = []
+            if _tl_kind == "dynasty":
+                for _pk in (picks_by_roster.get(str(_rid)) or []):
+                    try:
+                        _tl_picks.append({
+                            "season": int(_pk.get("season") or 0),
+                            "round": int(_pk.get("round") or 0),
+                            "original_roster_id": int(_pk.get("original_owner")),
+                        })
+                    except Exception:
+                        continue
+            _tl_inputs.append({
+                "roster_id": int(_rid),
+                "wins": _safe_int(_rsettings.get("wins"), 0),
+                "pf": float(_rsettings.get("fpts") or 0)
+                + float(_rsettings.get("fpts_decimal") or 0) / 100.0,
+                "roster_count": len(_r.get("players") or []),
+                "players": _tl_players,
+                "picks": _tl_picks,
+            })
+        _team_labels = compute_team_labels(
+            _tl_inputs, league_kind=_tl_kind,
+            roster_positions=ctx.get("roster_positions") or [],
+            pick_values=_tl_pick_values,
+        ) or {}
+        for _rid, _lab in _team_labels.items():
+            _tl_payload[str(_rid)] = {
+                "primary": _lab.get("primary"),
+                "trait": _lab.get("trait"),
+                "stats": _lab.get("stats") or [],
+            }
+    except Exception:
+        logger.debug("teams: team labels skipped", exc_info=True)
+        _team_labels = {}
+        _tl_payload = {}
 
     # ----------------- Compute per-team draft capital value -----------------
     pick_by_key: Dict[str, float] = load_pick_value_table() or {}
@@ -821,6 +925,25 @@ def build_teams_body(ctx: dict) -> str:
                     f"<span class='tsc-avatar-wrap tsc-avatar-mono'>{html.escape(_initials)}</span>"
                 )
             _you_pill = "<span class='tsc-you'>YOU</span>" if _is_viewer else ""
+            # Team value label line (dynasty composition label under the
+            # team name; hidden on the This Season pass of a dynasty
+            # league, where the cards grade on redraft values).
+            _tl_line = ""
+            if not is_redraft_m or not _has_mode_toggle:
+                _tl = _team_labels.get(rid) or {}
+                if _tl.get("primary"):
+                    _tl_line = (
+                        "<div class='tsc-tl-line'>"
+                        f"<button type='button' class='tsc-tl-name' data-tl-rid='{rid}' "
+                        f"aria-haspopup='dialog' aria-expanded='false'>{html.escape(str(_tl['primary']))}</button>"
+                    )
+                    if _tl.get("trait"):
+                        _tl_line += (
+                            "<span class='tsc-tl-sep' aria-hidden='true'>&middot;</span>"
+                            f"<button type='button' class='tsc-tl-name is-trait' data-tl-rid='{rid}' "
+                            f"aria-haspopup='dialog' aria-expanded='false'>{html.escape(str(_tl['trait']))}</button>"
+                        )
+                    _tl_line += "</div>"
             _status_label = html.escape(_win_window) if _win_window else "Unranked"
             _shape_tag = (
                 f" <span class='tsc-shape'>{html.escape(_shape)}</span>" if _shape else ""
@@ -851,6 +974,7 @@ def build_teams_body(ctx: dict) -> str:
                 f"    {_avatar_html}"
                 "    <div class='tsc-idtext'>"
                 f"      <div class='tsc-namerow'><span class='tsc-name'>{html.escape(str(name))}</span>{_you_pill}</div>"
+                f"      {_tl_line}"
                 f"      <div class='tsc-status'><span class='tsc-dot' style='background:{_win_color};'></span>{_status_label}{_shape_tag}</div>"
                 "    </div>"
                 f"    {_grade_chip}"
@@ -898,6 +1022,11 @@ def build_teams_body(ctx: dict) -> str:
         _redraft_cards_html = _no_teams_html
     # Drawer data for teams.js: per-team header + positional detail.
     _drawer_json = json.dumps(_drawer_data).replace("</", "<\\/")
+    # Team label popover payload: per-team label + composition stats,
+    # plus the shared definition map (same source as the legend).
+    _tl_json = json.dumps({
+        "defs": TEAM_LABEL_DEFINITIONS, "teams": _tl_payload,
+    }).replace("</", "<\\/")
     _drawer_json_redraft = (
         json.dumps(_drawer_data_redraft).replace("</", "<\\/")
         if _has_mode_toggle else ""
@@ -939,6 +1068,26 @@ def build_teams_body(ctx: dict) -> str:
     _teams_foot_scripts = f"""
     <script>window.__teamsCfg = {_teams_cfg_json};</script>
     <script src="/static/{_TEAMS_JS_FILE}?v={_TEAMS_JS_V}" defer></script>
+    """
+
+    # ---------- Team label legend section ----------
+    # Rows for the shared window legend, built from the one definition
+    # map the label popover also reads (dashboard_services.team_labels),
+    # so the legend and the popover can never drift apart.
+    def _tl_legend_rows(names, dot):
+        return "".join(
+            f'<div class="wl-row"><span class="wl-dot" style="background:{dot};"></span>'
+            f'<strong class="wl-label">{html.escape(nm)}</strong>'
+            f'<span class="wl-desc">{html.escape(TEAM_LABEL_DEFINITIONS[nm])}</span></div>'
+            for nm in names
+        )
+
+    _team_label_legend_html = f"""
+              <div class="wl-section-label" style="margin-top:10px;">Team Labels</div>
+              <div class="wl-grade-note" style="margin-top:0;">What a roster's dynasty value is built from, shown under the team name on each card. Tap a label for the numbers behind it.</div>
+              {_tl_legend_rows(["Contender", "Win-Now Window", "Deep Roster", "Top-Heavy", "Aging Core", "Fading Core", "Rebuilder", "Young Core", "Middle Pack"], "#38bdf8")}
+              <div class="wl-section-label" style="border-bottom:none; padding-bottom:0;">Traits</div>
+              {_tl_legend_rows(["Cliff Risk", "Hollow Value", "Dead Weight", "Loaded Bench"], "#a8c8e8")}
     """
 
     # ---------- Window legend ----------
@@ -994,6 +1143,7 @@ def build_teams_body(ctx: dict) -> str:
               <div class="wl-row"><span class="wl-grade grade-d">D</span><strong class="wl-label">D</strong><span class="wl-desc">{_grade_d_desc}</span></div>
               <div class="wl-grade-note">{_grade_note}</div>
               {_window_section}
+              {_team_label_legend_html}
               <div class="wl-section-label" style="margin-top:10px;">Roster Shapes</div>
               <div class="wl-grade-note" style="margin-top:0;">How a roster's value is built, shown as a tag beside the window on the team card. Descriptive, not part of the grade.</div>
               <div class="wl-row"><span class="wl-shape">DEEP</span><span class="wl-desc">Value spread across rooms, no single point of failure</span></div>
@@ -1090,6 +1240,8 @@ def build_teams_body(ctx: dict) -> str:
       <div class="td-body" id="teamDrawerBody"></div>
     </aside>
     <script id="teamsDrawerData" type="application/json">{_drawer_json}</script>
+    <script id="teamsLabelData" type="application/json">{_tl_json}</script>
+    <div class="tsc-tl-pop" id="teamLabelPop" role="dialog" aria-hidden="true"></div>
     {_redraft_drawer_script}
     {_teams_foot_scripts}
 

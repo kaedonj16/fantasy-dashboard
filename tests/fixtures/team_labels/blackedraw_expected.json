@@ -1,0 +1,65 @@
+{
+ "Pittsburgh Pilots": {
+  "primary": "Contender",
+  "traits": [],
+  "trait": null
+ },
+ "Caleb\u2019s Casting Couch": {
+  "primary": "Contender",
+  "traits": [
+   "Loaded Bench"
+  ],
+  "trait": "Loaded Bench"
+ },
+ "Nunky Figgas ": {
+  "primary": "Deep Roster",
+  "traits": [
+   "Loaded Bench"
+  ],
+  "trait": "Loaded Bench"
+ },
+ "I love Riley": {
+  "primary": "Contender",
+  "traits": [
+   "Loaded Bench"
+  ],
+  "trait": "Loaded Bench"
+ },
+ "Make Kamaraca Great Again": {
+  "primary": "Win-Now Window",
+  "traits": [],
+  "trait": null
+ },
+ "Trustfund QBs": {
+  "primary": "Deep Roster",
+  "traits": [
+   "Cliff Risk"
+  ],
+  "trait": "Cliff Risk"
+ },
+ "Veiny Oilers": {
+  "primary": "Rebuilder",
+  "traits": [],
+  "trait": null
+ },
+ "Never (Jamar) Chase a Ho!": {
+  "primary": "Top-Heavy",
+  "traits": [
+   "Cliff Risk"
+  ],
+  "trait": "Cliff Risk"
+ },
+ "Hit the (Sa)Quon": {
+  "primary": "Aging Core",
+  "traits": [
+   "Cliff Risk",
+   "Hollow Value"
+  ],
+  "trait": "Cliff Risk"
+ },
+ "Jeremiah pls save us": {
+  "primary": "Rebuilder",
+  "traits": [],
+  "trait": null
+ }
+}
