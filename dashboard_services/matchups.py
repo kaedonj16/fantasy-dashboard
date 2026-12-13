@@ -2525,7 +2525,7 @@ def simulate_matchup_line(
 
 
 def render_matchup_line_html(line: Optional[dict], left: dict, right: dict) -> str:
-    """The slim line under a carousel slide's team names.
+    """The slim line centred between the team names on a slide's team row.
 
     One muted line, favorite's full name and the values in bold:
     ``Caleb's Casting Couch -31.5 · ML -556/+556 · O/U 258.0``. A 0.0
@@ -4380,15 +4380,17 @@ def render_matchup_slide(
         moments_mount = "<div class=\"mb-moments\" hidden></div>"
 
     # ESPN-style badge row: GOTW on the left, DIVISIONAL on the far right,
-    # and the head-to-head lines (this-season + the client-filled all-time
-    # rivalry line) in the centre slot, on the same row (Kaedon's call --
-    # they used to sit under the team names at the bottom of the head).
+    # nothing else. The head-to-head lines live in the score row's centre
+    # stack (Kaedon, 2026-12-13: compressed, between the two scores, right
+    # above the win bar), so this row is badges only and stays slim. The
+    # empty centre slot keeps the 1fr / auto / 1fr grid's right badge at
+    # the far edge.
     espn_badges_html = ""
-    if gotw_badge_html or div_badge_html or h2h_html:
+    if gotw_badge_html or div_badge_html:
         espn_badges_html = (
             f"<div class='m-espn-badges'>"
             f"<div class='m-espn-badges-l'>{gotw_badge_html}</div>"
-            f"<div class='m-espn-badges-c'>{h2h_html}</div>"
+            f"<div class='m-espn-badges-c'></div>"
             f"<div class='m-espn-badges-r'>{div_badge_html}</div>"
             f"</div>"
         )
@@ -4402,16 +4404,6 @@ def render_matchup_slide(
     # Compact (dashboard) slides render head-only and skip the container.
     dots_html = "" if compact else '<div class="m-dots" aria-hidden="true"></div>'
 
-    # Second home for the H2H lines: the Weekly Hub's phone layout hides
-    # the badge-row centre slot and shows this copy as one small muted
-    # line under the team records instead (it stays display:none at
-    # every other width/surface). The rivalry node is duplicated, not
-    # moved, so desktop markup is untouched; the client hydrates both
-    # copies from its per-pair label cache, so no extra fetch fires.
-    h2h_under_html = ""
-    if h2h_html:
-        h2h_under_html = f"<div class='m-h2h-under'>{h2h_html}</div>"
-
     return f"""
     <div class="{slide_cls}"{win_attr}{moments_attrs}>
       <div class="m-head m-head-espn">
@@ -4419,16 +4411,16 @@ def render_matchup_slide(
         <div class="m-espn-score-row">
           {_espn_avatar(m['left'])}
           {_espn_score_block(m['left'], 'left')}
+          <div class="m-espn-h2h">{h2h_html}</div>
           {_espn_score_block(m['right'], 'right')}
           {_espn_avatar(m['right'])}
         </div>
         {win_bar_html}
         <div class="m-espn-teams">
           {_espn_team_info(m['left'], 'left')}
+          {line_html}
           {_espn_team_info(m['right'], 'right')}
         </div>
-        {h2h_under_html}
-        {line_html}
       </div>
       {dots_html}
       {rzm_hub_html}

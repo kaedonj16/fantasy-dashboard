@@ -99,4 +99,4 @@ def test_score_row_avatar_tracks_are_fixed_width():
     css = open("static/dashboard.css", encoding="utf-8").read()
     rule = re.search(r"\.m-espn-score-row \{([^}]*)\}", css)
     assert rule, "score row rule missing"
-    assert "grid-template-columns: 52px 1fr 1fr 52px" in rule.group(1)
+    assert "grid-template-columns: 52px 1fr auto 1fr 52px" in rule.group(1)
