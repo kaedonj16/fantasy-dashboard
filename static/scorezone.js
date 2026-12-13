@@ -3632,19 +3632,34 @@
     gear: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.51 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9c.23.6.86 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/></svg>'
   };
 
+  // My Team / Big Plays quick toggles: rendered in the control row beside
+  // Settings (not inside the popover) so they are one tap away. Same ids
+  // and classes the filter chip bar used, so the existing click wiring in
+  // _render() binds them unchanged.
+  function _quickToggleBtnsHtml() {
+    var myTeamBtn = _myRids.size
+      ? '<button type="button" class="rz-myteam-btn' + (_myTeamOnly ? ' active' : '') + '" id="rz-myteam-btn" aria-pressed="' + (_myTeamOnly ? 'true' : 'false') + '">My Team</button>'
+      : '';
+    var bigBtn = '<button type="button" class="rz-bigplays-btn' + (_bigPlaysOnly ? ' active' : '') + '" id="rz-bigplays-btn" aria-pressed="' + (_bigPlaysOnly ? 'true' : 'false') + '">Big Plays</button>';
+    return myTeamBtn + bigBtn;
+  }
+
   // Compact header: the Director card is gone. The control row carries
-  // only the Director label + master toggle and the Settings button;
-  // every other header control (view tabs, filters, scope, Director
-  // settings, appearance) lives in the Settings popover. Scope also has
-  // a slim standalone row above the matchup strip; both render from
-  // _scope and stay in sync through _render().
+  // the Director label + master toggle on the left and, on the right, the
+  // My Team / Big Plays quick toggles beside the Settings button; the
+  // remaining header controls (view tabs, the Filter panel, scope,
+  // Director settings, appearance) live in the Settings popover. Scope
+  // also has a slim standalone row above the matchup strip; both render
+  // from _scope and stay in sync through _render().
   function _dirControlHtml() {
     return '<div class="rz-ctrl-wrap">'
       + '<div class="rz-ctrl-row">'
       + '<div class="rz-ctrl-dir"><span class="rz-dir-title">Director</span>'
       + '<button type="button" class="rz-dir-switch' + (_dir.on ? ' is-on' : '') + '" id="rz-dir-toggle" role="switch" aria-checked="' + (_dir.on ? 'true' : 'false') + '" aria-label="Director"><span class="rz-dir-knob"></span></button>'
       + '</div>'
+      + '<div class="rz-ctrl-actions">' + _quickToggleBtnsHtml()
       + '<button type="button" class="rz-settings-btn" id="rz-settings-btn" aria-haspopup="true" aria-expanded="' + (_settingsOpen ? 'true' : 'false') + '">' + _DIR_ICONS.gear + '<span>Settings</span></button>'
+      + '</div>'
       + '</div>'
       + (_settingsOpen ? _settingsPopoverHtml() : '')
       + '</div>';
@@ -4519,8 +4534,9 @@
     var activeCount = ['rostered','pos','stat'].filter(function(k) { return _filters[k] !== 'all'; }).length;
     var chips = '';
     if (_heroMid) chips += '<span class="rz-active-chip rz-hero-chip" data-clear-hero="1">&#9654; ' + _heroLabel() + ' ×</span>';
-    if (_myTeamOnly) chips += '<span class="rz-active-chip" data-clear-myteam="1">My Team ×</span>';
-    if (_bigPlaysOnly) chips += '<span class="rz-active-chip" data-clear-big="1">Big Plays ×</span>';
+    // No My Team / Big Plays chips: both are toggle buttons in this same
+    // bar, so a selected state already shows on the button itself. A
+    // duplicate clear-pill below would be redundant.
     if (_filters.rostered === 'rostered') chips += '<span class="rz-active-chip" data-clear="rostered">Rostered ×</span>';
     if (_filters.pos  !== 'all') chips += '<span class="rz-active-chip" data-clear="pos">'  + _filters.pos  + ' ×</span>';
     if (_filters.stat !== 'all') {
@@ -4545,16 +4561,12 @@
         + fpRow('Type', 'stat', sOpts)
         + '</div>';
     }
-    var myTeamBtn = _myRids.size
-      ? '<button class="rz-myteam-btn' + (_myTeamOnly ? ' active' : '') + '" id="rz-myteam-btn">My Team</button>'
-      : '';
-    var bigBtn = '<button class="rz-bigplays-btn' + (_bigPlaysOnly ? ' active' : '') + '" id="rz-bigplays-btn">Big Plays</button>';
+    // My Team / Big Plays are NOT here anymore: they live in the control
+    // row beside Settings (_quickToggleBtnsHtml) for one-tap toggling.
     // Compact header: no Alerts history button in the filter row (Kaedon
     // removed it with the old chip row); the history panel markup still
     // exists for any other opener.
     return '<div class="rz-chip-bar">'
-      + myTeamBtn
-      + bigBtn
       + '<button class="rz-filter-toggle' + (_filterOpen ? ' open' : '') + '" id="rz-filter-btn">'
       + (activeCount ? '⊞ Filter (' + activeCount + ')' : '⊞ Filter') + '</button>'
       + '<span class="br-chip-pop" style="display:contents">' + chips + '</span>'
@@ -6722,15 +6734,10 @@
       var newChips = tempDiv2.firstChild;
       if (newChips && chipBar.outerHTML !== newChips.outerHTML) { chipBar.parentNode.replaceChild(newChips, chipBar); chipsChanged = true; }
       if (chipsChanged) {
-      // Re-wire chip clear handlers
-      var myTeamToggle2 = root.querySelector('#rz-myteam-btn');
-      if (myTeamToggle2) {
-        myTeamToggle2.addEventListener('click', function() { _myTeamOnly = !_myTeamOnly; _savePrefs(); _feedPage = 0; _render(); });
-      }
-      var bigToggle2 = root.querySelector('#rz-bigplays-btn');
-      if (bigToggle2) {
-        bigToggle2.addEventListener('click', function() { _bigPlaysOnly = !_bigPlaysOnly; _savePrefs(); _feedPage = 0; _render(); });
-      }
+      // Re-wire chip clear handlers. The My Team / Big Plays toggles are
+      // NOT re-wired here: they live in the control row (never replaced by
+      // this sync) and keep the single listener _render() bound; binding
+      // them again here would double-toggle on one tap.
       root.querySelectorAll('[data-clear]').forEach(function(btn) {
         btn.addEventListener('click', function() { _filters[btn.dataset.clear] = 'all'; _feedPage = 0; _render(); });
       });
@@ -7166,12 +7173,8 @@
     root.querySelectorAll('[data-clear-hero]').forEach(function(el) {
       el.addEventListener('click', function() { _heroMid = null; _heroTouched = true; _savePrefs(); _feedPage = 0; _render(); });
     });
-    root.querySelectorAll('[data-clear-myteam]').forEach(function(el) {
-      el.addEventListener('click', function() { _myTeamOnly = false; _savePrefs(); _feedPage = 0; _render(); });
-    root.querySelectorAll('[data-clear-big]').forEach(function(el) {
-      el.addEventListener('click', function() { _bigPlaysOnly = false; _savePrefs(); _feedPage = 0; _render(); });
-    });
-    });
+    // No data-clear-myteam / data-clear-big wiring: those chips no longer
+    // render. My Team / Big Plays clear by tapping their toggle buttons.
     var exitDemo = root.querySelector('#rz-demo-exit');
     if (exitDemo) exitDemo.addEventListener('click', function() { window.location.href = window.location.pathname; });
     var loadRetry = root.querySelector('#rz-load-retry');

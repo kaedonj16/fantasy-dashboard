@@ -93,6 +93,32 @@ def test_director_bar_has_title_row_and_two_row_structure():
         assert frag in title, frag
 
 
+def test_quick_toggles_live_beside_settings_not_in_popover():
+    # My Team / Big Plays moved out of the Settings popover into the
+    # control row, beside the Settings button, for one-tap toggling.
+    helper = RZ[RZ.index("function _quickToggleBtnsHtml()"):]
+    helper = helper[: helper.index("function _dirControlHtml()")]
+    assert 'id="rz-myteam-btn"' in helper
+    assert 'id="rz-bigplays-btn"' in helper
+    fn = RZ[RZ.index("function _dirControlHtml()"):]
+    fn = fn[: fn.index("function _dirWireControls")]
+    row = fn[fn.index('class="rz-ctrl-row"'): fn.index("_settingsPopoverHtml()")]
+    assert "rz-ctrl-actions" in row
+    assert "_quickToggleBtnsHtml()" in row
+    assert 'id="rz-settings-btn"' in row
+    # The popover's filter chip bar no longer carries the toggles.
+    chips = RZ[RZ.index("function _renderFilterChips()"):]
+    chips = chips[: chips.index("function _posHtml")]
+    assert "rz-myteam-btn" not in chips
+    assert "rz-bigplays-btn" not in chips
+    assert 'id="rz-filter-btn"' in chips
+    # The sync path must not re-bind the control-row toggles (double toggle).
+    assert "myTeamToggle2" not in RZ
+    assert "bigToggle2" not in RZ
+    actions = _css_rule(".rz-ctrl-actions")
+    assert "display: flex" in actions
+
+
 def test_director_bar_matches_sibling_card_gutter():
     # The control row shares the page's 14px side gutter with the scope
     # toggle and matchup strip instead of running edge-to-edge.
