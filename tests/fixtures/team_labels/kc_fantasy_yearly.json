@@ -1,0 +1,952 @@
+{
+ "league_kind": "redraft",
+ "roster_positions": [
+  "QB",
+  "RB",
+  "RB",
+  "WR",
+  "WR",
+  "TE",
+  "FLEX",
+  "FLEX",
+  "SUPER_FLEX",
+  "K",
+  "DEF",
+  "BN",
+  "BN",
+  "BN",
+  "BN",
+  "BN",
+  "BN"
+ ],
+ "pick_values": {},
+ "teams": [
+  {
+   "roster_id": 1,
+   "name": "Vinnieszn",
+   "wins": 1,
+   "pf": 1703.9,
+   "roster_count": 17,
+   "players": [
+    {
+     "value": 217.36,
+     "position": "WR",
+     "age": 26.8,
+     "primary": "Steady Piece",
+     "trait": "Priced Behind"
+    },
+    {
+     "value": 371.4,
+     "position": "QB",
+     "age": 25.0,
+     "primary": "Prime Core",
+     "trait": null
+    },
+    {
+     "value": 304.06,
+     "position": "WR",
+     "age": 25.0,
+     "primary": "Core Priced",
+     "trait": null
+    },
+    {
+     "value": 301.01,
+     "position": "RB",
+     "age": 23.1,
+     "primary": "Steady Piece",
+     "trait": null
+    },
+    {
+     "value": 446.7,
+     "position": "WR",
+     "age": 23.0,
+     "primary": "Core Priced",
+     "trait": null
+    },
+    {
+     "value": 201.72,
+     "position": "RB",
+     "age": 24.5,
+     "primary": "Bridge",
+     "trait": null
+    },
+    {
+     "value": 404.16,
+     "position": "RB",
+     "age": 23.3,
+     "primary": "Rising Mid",
+     "trait": "Backed Pop"
+    },
+    {
+     "value": 155.43,
+     "position": "WR",
+     "age": 33.0,
+     "primary": "Bridge",
+     "trait": "Whipsaw"
+    },
+    {
+     "value": 529.74,
+     "position": "QB",
+     "age": 30.5,
+     "primary": "Cornerstone",
+     "trait": null
+    },
+    {
+     "value": 92.38,
+     "position": "TE",
+     "age": 31.2,
+     "primary": "Fading Asset",
+     "trait": null
+    },
+    {
+     "value": 292.08,
+     "position": "QB",
+     "age": 27.1,
+     "primary": "Prime Core",
+     "trait": null
+    },
+    {
+     "value": 370.5,
+     "position": "WR",
+     "age": 28.0,
+     "primary": "Core Priced",
+     "trait": null
+    },
+    {
+     "value": 174.82,
+     "position": "TE",
+     "age": 26.1,
+     "primary": "Fading Star",
+     "trait": null
+    },
+    {
+     "value": 471.06,
+     "position": "WR",
+     "age": 24.7,
+     "primary": "On the Rise",
+     "trait": "Backed Pop"
+    }
+   ],
+   "picks": []
+  },
+  {
+   "roster_id": 2,
+   "name": "JiggyJay30",
+   "wins": 6,
+   "pf": 1962.06,
+   "roster_count": 17,
+   "players": [
+    {
+     "value": 179.29,
+     "position": "TE",
+     "age": 27.1,
+     "primary": "Steady Piece",
+     "trait": null
+    },
+    {
+     "value": 165.38,
+     "position": "QB",
+     "age": 26.7,
+     "primary": "Fading Asset",
+     "trait": null
+    },
+    {
+     "value": 307.0,
+     "position": "RB",
+     "age": 26.0,
+     "primary": "On the Rise",
+     "trait": "Backed Pop"
+    },
+    {
+     "value": 721.41,
+     "position": "WR",
+     "age": 23.3,
+     "primary": "Core Priced",
+     "trait": null
+    },
+    {
+     "value": 131.37,
+     "position": "RB",
+     "age": 22.2,
+     "primary": "Roster Depth",
+     "trait": null
+    },
+    {
+     "value": 375.93,
+     "position": "TE",
+     "age": 22.6,
+     "primary": "Core Priced",
+     "trait": null
+    },
+    {
+     "value": 288.73,
+     "position": "WR",
+     "age": 22.2,
+     "primary": "On the Rise",
+     "trait": null
+    },
+    {
+     "value": 212.38,
+     "position": "WR",
+     "age": 22.4,
+     "primary": "On the Rise",
+     "trait": "Backed Pop"
+    },
+    {
+     "value": 99.29,
+     "position": "TE",
+     "age": 32.0,
+     "primary": "Fading Asset",
+     "trait": "Cliff Edge"
+    },
+    {
+     "value": 120.61,
+     "position": "QB",
+     "age": 31.6,
+     "primary": "Fading Asset",
+     "trait": "Priced Behind"
+    },
+    {
+     "value": 145.78,
+     "position": "RB",
+     "age": 26.6,
+     "primary": "Steady Piece",
+     "trait": "Roster Trap"
+    },
+    {
+     "value": 647.81,
+     "position": "RB",
+     "age": 27.2,
+     "primary": "Prime Core",
+     "trait": null
+    },
+    {
+     "value": 652.68,
+     "position": "RB",
+     "age": 26.1,
+     "primary": "Prime Core",
+     "trait": null
+    },
+    {
+     "value": 181.22,
+     "position": "QB",
+     "age": 25.3,
+     "primary": "Bridge",
+     "trait": "Hollow Pop"
+    },
+    {
+     "value": 1072.77,
+     "position": "WR",
+     "age": 24.8,
+     "primary": "Cornerstone",
+     "trait": null
+    }
+   ],
+   "picks": []
+  },
+  {
+   "roster_id": 3,
+   "name": "roundsd34",
+   "wins": 7,
+   "pf": 2105.99,
+   "roster_count": 19,
+   "players": [
+    {
+     "value": 177.87,
+     "position": "RB",
+     "age": 25.8,
+     "primary": "Steady Piece",
+     "trait": null
+    },
+    {
+     "value": 159.9,
+     "position": "WR",
+     "age": 24.0,
+     "primary": "On the Rise",
+     "trait": "Backed Pop"
+    },
+    {
+     "value": 218.47,
+     "position": "QB",
+     "age": 23.1,
+     "primary": "Stash",
+     "trait": "Hollow Pop"
+    },
+    {
+     "value": 150.76,
+     "position": "TE",
+     "age": 37.1,
+     "primary": "Win-Now Vet",
+     "trait": "Backed Pop"
+    },
+    {
+     "value": 212.79,
+     "position": "WR",
+     "age": 33.9,
+     "primary": "Win-Now Vet",
+     "trait": null
+    },
+    {
+     "value": 128.42,
+     "position": "RB",
+     "age": 32.0,
+     "primary": "Roster Fringe",
+     "trait": null
+    },
+    {
+     "value": 280.0,
+     "position": "QB",
+     "age": 29.9,
+     "primary": "Core Priced",
+     "trait": null
+    },
+    {
+     "value": 242.94,
+     "position": "WR",
+     "age": 29.6,
+     "primary": "Steady Piece",
+     "trait": null
+    },
+    {
+     "value": 679.68,
+     "position": "WR",
+     "age": 27.4,
+     "primary": "Prime Core",
+     "trait": null
+    },
+    {
+     "value": 399.99,
+     "position": "RB",
+     "age": 26.6,
+     "primary": "Rising Mid",
+     "trait": null
+    },
+    {
+     "value": 566.28,
+     "position": "TE",
+     "age": 27.0,
+     "primary": "Cornerstone",
+     "trait": null
+    },
+    {
+     "value": 294.21,
+     "position": "WR",
+     "age": 25.7,
+     "primary": "Steady Piece",
+     "trait": "TD-Priced"
+    },
+    {
+     "value": 335.53,
+     "position": "RB",
+     "age": 26.2,
+     "primary": "Steady Piece",
+     "trait": null
+    },
+    {
+     "value": 423.95,
+     "position": "WR",
+     "age": 27.5,
+     "primary": "Rising Mid",
+     "trait": "Backed Pop"
+    },
+    {
+     "value": 252.79,
+     "position": "QB",
+     "age": 25.1,
+     "primary": "Prime Core",
+     "trait": null
+    },
+    {
+     "value": 484.76,
+     "position": "WR",
+     "age": 26.2,
+     "primary": "Prime Core",
+     "trait": null
+    }
+   ],
+   "picks": []
+  },
+  {
+   "roster_id": 4,
+   "name": " Purdy Big Brock",
+   "wins": 8,
+   "pf": 2247.92,
+   "roster_count": 18,
+   "players": [
+    {
+     "value": 280.4,
+     "position": "QB",
+     "age": 25.9,
+     "primary": "Core Priced",
+     "trait": null
+    },
+    {
+     "value": 646.89,
+     "position": "TE",
+     "age": 23.9,
+     "primary": "Cornerstone",
+     "trait": null
+    },
+    {
+     "value": 187.2,
+     "position": "RB",
+     "age": 22.9,
+     "primary": "Next Wave",
+     "trait": "Hollow Pop"
+    },
+    {
+     "value": 412.18,
+     "position": "RB",
+     "age": 23.7,
+     "primary": "Core Priced",
+     "trait": "Cliff Edge"
+    },
+    {
+     "value": 594.91,
+     "position": "RB",
+     "age": 23.0,
+     "primary": "Core Priced",
+     "trait": null
+    },
+    {
+     "value": 331.97,
+     "position": "WR",
+     "age": 22.3,
+     "primary": "Stash",
+     "trait": null
+    },
+    {
+     "value": 258.47,
+     "position": "WR",
+     "age": 22.5,
+     "primary": "Steady Piece",
+     "trait": null
+    },
+    {
+     "value": 547.2,
+     "position": "RB",
+     "age": 30.5,
+     "primary": "Core Priced",
+     "trait": "Cliff Edge"
+    },
+    {
+     "value": 103.86,
+     "position": "QB",
+     "age": 38.8,
+     "primary": "Fading Asset",
+     "trait": "Cliff Edge"
+    },
+    {
+     "value": 254.62,
+     "position": "TE",
+     "age": 33.1,
+     "primary": "Win-Now Vet",
+     "trait": "TD-Priced"
+    },
+    {
+     "value": 435.32,
+     "position": "WR",
+     "age": 27.8,
+     "primary": "Rising Mid",
+     "trait": null
+    },
+    {
+     "value": 445.78,
+     "position": "WR",
+     "age": 26.3,
+     "primary": "Core Priced",
+     "trait": "Cliff Edge"
+    },
+    {
+     "value": 345.27,
+     "position": "QB",
+     "age": 26.9,
+     "primary": "Core Priced",
+     "trait": "Hollow Pop"
+    },
+    {
+     "value": 253.7,
+     "position": "RB",
+     "age": 28.1,
+     "primary": "Bridge",
+     "trait": null
+    },
+    {
+     "value": 348.52,
+     "position": "RB",
+     "age": 26.7,
+     "primary": "Fading Star",
+     "trait": "Cliff Edge"
+    },
+    {
+     "value": 777.25,
+     "position": "WR",
+     "age": 25.5,
+     "primary": "Cornerstone",
+     "trait": null
+    }
+   ],
+   "picks": []
+  },
+  {
+   "roster_id": 5,
+   "name": "Rubber Buckys",
+   "wins": 5,
+   "pf": 1595.82,
+   "roster_count": 19,
+   "players": [
+    {
+     "value": 302.23,
+     "position": "WR",
+     "age": 26.6,
+     "primary": "Fading Star",
+     "trait": "Cliff Edge"
+    },
+    {
+     "value": 292.48,
+     "position": "RB",
+     "age": 24.8,
+     "primary": "Steady Piece",
+     "trait": "Uninsulated"
+    },
+    {
+     "value": 126.8,
+     "position": "TE",
+     "age": 23.7,
+     "primary": "Stash",
+     "trait": null
+    },
+    {
+     "value": 201.32,
+     "position": "WR",
+     "age": 33.3,
+     "primary": "Win-Now Vet",
+     "trait": "Cliff Edge"
+    },
+    {
+     "value": 293.29,
+     "position": "RB",
+     "age": 32.9,
+     "primary": "Win-Now Vet",
+     "trait": "Cliff Edge"
+    },
+    {
+     "value": 163.35,
+     "position": "TE",
+     "age": 29.4,
+     "primary": "Rising Mid",
+     "trait": "Backed Pop"
+    },
+    {
+     "value": 176.65,
+     "position": "WR",
+     "age": 28.9,
+     "primary": "Fading Asset",
+     "trait": "Priced Behind"
+    },
+    {
+     "value": 227.2,
+     "position": "RB",
+     "age": 29.6,
+     "primary": "Win-Now Vet",
+     "trait": null
+    },
+    {
+     "value": 412.89,
+     "position": "QB",
+     "age": 30.0,
+     "primary": "Cornerstone",
+     "trait": null
+    },
+    {
+     "value": 234.92,
+     "position": "RB",
+     "age": 27.8,
+     "primary": "Roster Depth",
+     "trait": null
+    },
+    {
+     "value": 1019.58,
+     "position": "WR",
+     "age": 26.7,
+     "primary": "Cornerstone",
+     "trait": null
+    },
+    {
+     "value": 222.33,
+     "position": "RB",
+     "age": 28.7,
+     "primary": "Rising Mid",
+     "trait": null
+    },
+    {
+     "value": 569.94,
+     "position": "WR",
+     "age": 25.3,
+     "primary": "Core Priced",
+     "trait": null
+    },
+    {
+     "value": 141.01,
+     "position": "WR",
+     "age": 26.8,
+     "primary": "Roster Depth",
+     "trait": null
+    },
+    {
+     "value": 497.05,
+     "position": "WR",
+     "age": 26.4,
+     "primary": "Core Priced",
+     "trait": null
+    },
+    {
+     "value": 239.39,
+     "position": "TE",
+     "age": 26.1,
+     "primary": "Fading Star",
+     "trait": null
+    },
+    {
+     "value": 43.32,
+     "position": "QB",
+     "age": 43.0,
+     "primary": "Roster Fringe",
+     "trait": null
+    }
+   ],
+   "picks": []
+  },
+  {
+   "roster_id": 6,
+   "name": "jmoneybags91",
+   "wins": 8,
+   "pf": 2049.32,
+   "roster_count": 17,
+   "players": [
+    {
+     "value": 267.41,
+     "position": "TE",
+     "age": 25.9,
+     "primary": "Core Priced",
+     "trait": null
+    },
+    {
+     "value": 348.32,
+     "position": "WR",
+     "age": 24.5,
+     "primary": "Steady Piece",
+     "trait": null
+    },
+    {
+     "value": 224.97,
+     "position": "WR",
+     "age": 25.1,
+     "primary": "Rising Mid",
+     "trait": "Backed Pop"
+    },
+    {
+     "value": 184.97,
+     "position": "QB",
+     "age": 24.5,
+     "primary": "Roster Depth",
+     "trait": null
+    },
+    {
+     "value": 296.34,
+     "position": "QB",
+     "age": 31.2,
+     "primary": "Prime Core",
+     "trait": null
+    },
+    {
+     "value": 284.77,
+     "position": "RB",
+     "age": 29.8,
+     "primary": "Fading Star",
+     "trait": "Cliff Edge"
+    },
+    {
+     "value": 138.88,
+     "position": "WR",
+     "age": 30.9,
+     "primary": "Bridge",
+     "trait": "Cliff Edge"
+    },
+    {
+     "value": 145.28,
+     "position": "WR",
+     "age": 30.0,
+     "primary": "Roster Depth",
+     "trait": null
+    },
+    {
+     "value": 348.22,
+     "position": "RB",
+     "age": 27.9,
+     "primary": "Roster Depth",
+     "trait": "Cliff Edge"
+    },
+    {
+     "value": 467.91,
+     "position": "WR",
+     "age": 27.7,
+     "primary": "Core Priced",
+     "trait": "TD-Priced"
+    },
+    {
+     "value": 391.67,
+     "position": "RB",
+     "age": 27.5,
+     "primary": "Rising Mid",
+     "trait": "Backed Pop"
+    },
+    {
+     "value": 126.9,
+     "position": "RB",
+     "age": 27.5,
+     "primary": "Roster Fringe",
+     "trait": "Whipsaw"
+    },
+    {
+     "value": 1073.69,
+     "position": "RB",
+     "age": 24.8,
+     "primary": "Cornerstone",
+     "trait": null
+    },
+    {
+     "value": 263.85,
+     "position": "RB",
+     "age": 25.9,
+     "primary": "Stash",
+     "trait": null
+    }
+   ],
+   "picks": []
+  },
+  {
+   "roster_id": 7,
+   "name": "UncleBrax",
+   "wins": 7,
+   "pf": 2043.06,
+   "roster_count": 19,
+   "players": [
+    {
+     "value": 148.93,
+     "position": "RB",
+     "age": 25.9,
+     "primary": "On the Rise",
+     "trait": null
+    },
+    {
+     "value": 470.86,
+     "position": "WR",
+     "age": 23.3,
+     "primary": "Rising Mid",
+     "trait": "Backed Pop"
+    },
+    {
+     "value": 340.5,
+     "position": "WR",
+     "age": 24.1,
+     "primary": "Core Priced",
+     "trait": null
+    },
+    {
+     "value": 295.53,
+     "position": "TE",
+     "age": 24.5,
+     "primary": "Core Priced",
+     "trait": null
+    },
+    {
+     "value": 210.66,
+     "position": "RB",
+     "age": 24.1,
+     "primary": "Stash",
+     "trait": "Cliff Edge"
+    },
+    {
+     "value": 194.11,
+     "position": "QB",
+     "age": 32.1,
+     "primary": "Bridge",
+     "trait": null
+    },
+    {
+     "value": 231.37,
+     "position": "QB",
+     "age": 33.3,
+     "primary": "Win-Now Vet",
+     "trait": null
+    },
+    {
+     "value": 280.81,
+     "position": "RB",
+     "age": 28.8,
+     "primary": "Roster Depth",
+     "trait": null
+    },
+    {
+     "value": 253.9,
+     "position": "WR",
+     "age": 29.4,
+     "primary": "Roster Depth",
+     "trait": "Injury Dip"
+    },
+    {
+     "value": 260.4,
+     "position": "QB",
+     "age": 28.1,
+     "primary": "Prime Core",
+     "trait": "Backed Pop"
+    },
+    {
+     "value": 549.3,
+     "position": "RB",
+     "age": 27.8,
+     "primary": "Core Priced",
+     "trait": "Cliff Edge"
+    },
+    {
+     "value": 781.71,
+     "position": "WR",
+     "age": 27.1,
+     "primary": "Cornerstone",
+     "trait": null
+    },
+    {
+     "value": 313.19,
+     "position": "TE",
+     "age": 26.6,
+     "primary": "Prime Core",
+     "trait": "Backed Pop"
+    },
+    {
+     "value": 483.65,
+     "position": "WR",
+     "age": 25.7,
+     "primary": "Core Priced",
+     "trait": null
+    },
+    {
+     "value": 438.57,
+     "position": "RB",
+     "age": 25.5,
+     "primary": "Core Priced",
+     "trait": null
+    }
+   ],
+   "picks": []
+  },
+  {
+   "roster_id": 8,
+   "name": "Bussy Beater",
+   "wins": 10,
+   "pf": 2222.06,
+   "roster_count": 18,
+   "players": [
+    {
+     "value": 551.77,
+     "position": "RB",
+     "age": 24.3,
+     "primary": "Prime Core",
+     "trait": null
+    },
+    {
+     "value": 421.31,
+     "position": "RB",
+     "age": 23.8,
+     "primary": "Rising Mid",
+     "trait": null
+    },
+    {
+     "value": 312.18,
+     "position": "TE",
+     "age": 22.3,
+     "primary": "Prime Core",
+     "trait": null
+    },
+    {
+     "value": 94.52,
+     "position": "QB",
+     "age": 24.8,
+     "primary": "Roster Fringe",
+     "trait": "Whipsaw"
+    },
+    {
+     "value": 509.94,
+     "position": "WR",
+     "age": 23.6,
+     "primary": "Core Priced",
+     "trait": null
+    },
+    {
+     "value": 171.06,
+     "position": "RB",
+     "age": 25.6,
+     "primary": "Steady Piece",
+     "trait": null
+    },
+    {
+     "value": 143.04,
+     "position": "QB",
+     "age": 27.2,
+     "primary": "Steady Piece",
+     "trait": "Priced Behind"
+    },
+    {
+     "value": 230.35,
+     "position": "WR",
+     "age": 22.9,
+     "primary": "Roster Depth",
+     "trait": null
+    },
+    {
+     "value": 482.43,
+     "position": "WR",
+     "age": 21.8,
+     "primary": "Core Priced",
+     "trait": null
+    },
+    {
+     "value": 253.9,
+     "position": "RB",
+     "age": 23.1,
+     "primary": "On the Rise",
+     "trait": "Uninsulated"
+    },
+    {
+     "value": 111.67,
+     "position": "QB",
+     "age": 29.5,
+     "primary": "Roster Depth",
+     "trait": null
+    },
+    {
+     "value": 741.41,
+     "position": "WR",
+     "age": 27.6,
+     "primary": "Cornerstone",
+     "trait": null
+    },
+    {
+     "value": 240.91,
+     "position": "WR",
+     "age": 28.0,
+     "primary": "Fading Asset",
+     "trait": "Cliff Edge"
+    },
+    {
+     "value": 1151.35,
+     "position": "RB",
+     "age": 24.7,
+     "primary": "Cornerstone",
+     "trait": null
+    }
+   ],
+   "picks": []
+  }
+ ]
+}

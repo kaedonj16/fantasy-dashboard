@@ -11,6 +11,12 @@ CHANGELOG = [
     {
         "date": "2026-12-12",
         "tag": "feature",
+        "text": "Teams pages now carry a value label for every team (like Contender, Rebuilder, or Aging Core, with a trait when one is earned), built from what the roster's dynasty value actually sits in. Tap a label to see the numbers behind it, and the full set is explained in the page legend.",
+        "link": "/teams"
+    },
+    {
+        "date": "2026-12-12",
+        "tag": "feature",
         "text": "Value Profiles are live in player modals: a player can carry a plain-language profile and trait (like Cornerstone, Win-Now Vet, or Cliff Edge), so you can see at a glance who a player is for, contenders and rebuilders alike.",
         "link": "/players"
     },

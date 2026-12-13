@@ -58681,6 +58681,80 @@ table.rz-bs-table thead th:not(:first-child) {
     color: var(--text-muted);
     margin-top: 3px;
 }
+/* Team value label line: quiet sky label names under the team name,
+   trait after a middot. The names are buttons (36px tap target via
+   negative margins) that open the shared label popover. */
+.tsc-tl-line {
+    display: flex;
+    align-items: center;
+    flex-wrap: nowrap;
+    min-width: 0;
+    margin-top: 1px;
+    line-height: 1.3;
+}
+.tsc-tl-name {
+    appearance: none;
+    border: none;
+    background: none;
+    cursor: pointer;
+    text-align: left;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    color: #38bdf8;
+    padding: 9px 3px;
+    margin: -9px -1px;
+    min-height: 36px;
+    text-decoration: underline dotted rgba(56, 189, 248, 0.65);
+    text-underline-offset: 3px;
+    text-decoration-thickness: 1px;
+    white-space: nowrap;
+}
+.tsc-tl-name.is-trait { color: #a8c8e8; }
+.tsc-tl-name:hover, .tsc-tl-name:focus-visible { color: #7dd3fc; outline: none; }
+.tsc-tl-sep {
+    color: var(--text-subtle);
+    font-size: 13px;
+    padding: 0 5px;
+    flex: none;
+}
+/* Team label popover: one shared fixed panel (the .br-tip--card
+   surface treatment), positioned by teams.js under the tapped label. */
+.tsc-tl-pop {
+    position: fixed;
+    display: none;
+    width: 264px;
+    max-width: calc(100vw - 16px);
+    background: var(--card);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    font-size: 13px;
+    line-height: 1.45;
+    z-index: var(--z-tooltip);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+}
+.tsc-tl-pop.on { display: block; }
+.tsc-tl-pop-name {
+    font-weight: 800;
+    font-size: 12.5px;
+    color: #38bdf8;
+}
+.tsc-tl-pop-name.is-trait { color: #a8c8e8; margin-top: 8px; }
+.tsc-tl-pop-def { color: var(--text); margin-top: 1px; }
+.tsc-tl-pop-stat {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    margin-top: 7px;
+    padding-top: 7px;
+    border-top: 1px solid var(--border);
+    font-size: 12.5px;
+}
+.tsc-tl-pop-stat span { color: var(--text-muted); }
+.tsc-tl-pop-stat b { color: var(--text); font-weight: 700; white-space: nowrap; }
 .tsc-dot {
     display: inline-block;
     width: 8px;

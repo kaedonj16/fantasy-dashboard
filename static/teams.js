@@ -544,6 +544,89 @@
         });
     }
 
+    // ── Team label popover ──
+    // Tapping a team label on a card opens one shared fixed popover:
+    // the label's definition, the trait's definition when a trait is
+    // shown, and the composition numbers that earned the label (from
+    // the server-rendered teamsLabelData payload). Capture-phase
+    // handling so a label tap never falls through to the card's
+    // drawer-open click.
+    var _tlDataCache = null;
+    var _tlBtn = null;
+    function _tlPayload() {
+        if (_tlDataCache) return _tlDataCache;
+        var el = document.getElementById('teamsLabelData');
+        try {
+            _tlDataCache = el ? (JSON.parse(el.textContent || '{}') || {}) : {};
+        } catch (e) {
+            _tlDataCache = {};
+        }
+        return _tlDataCache;
+    }
+    function closeTeamLabelPop() {
+        var pop = document.getElementById('teamLabelPop');
+        if (pop) {
+            pop.classList.remove('on');
+            pop.setAttribute('aria-hidden', 'true');
+        }
+        if (_tlBtn) _tlBtn.setAttribute('aria-expanded', 'false');
+        _tlBtn = null;
+    }
+    function openTeamLabelPop(btn) {
+        var data = _tlPayload();
+        var team = (data.teams || {})[btn.getAttribute('data-tl-rid') || ''];
+        var pop = document.getElementById('teamLabelPop');
+        if (!team || !team.primary || !pop) return;
+        if (_tlBtn === btn && pop.classList.contains('on')) {
+            closeTeamLabelPop();
+            return;
+        }
+        closeTeamLabelPop();
+        var defs = data.defs || {};
+        var h = '<div class="tsc-tl-pop-name">' + _tdEsc(team.primary) + '</div>'
+            + '<div class="tsc-tl-pop-def">' + _tdEsc(defs[team.primary] || '') + '</div>';
+        if (team.trait) {
+            h += '<div class="tsc-tl-pop-name is-trait">' + _tdEsc(team.trait) + '</div>'
+                + '<div class="tsc-tl-pop-def">' + _tdEsc(defs[team.trait] || '') + '</div>';
+        }
+        (team.stats || []).forEach(function (s) {
+            h += '<div class="tsc-tl-pop-stat"><span>' + _tdEsc(s.label) + '</span><b>' + _tdEsc(s.value) + '</b></div>';
+        });
+        pop.innerHTML = h;
+        pop.classList.add('on');
+        pop.setAttribute('aria-hidden', 'false');
+        btn.setAttribute('aria-expanded', 'true');
+        _tlBtn = btn;
+        // Anchor under the tapped label, clamped to the viewport and
+        // flipped above it when the card sits low on screen.
+        var r = btn.getBoundingClientRect();
+        var pw = pop.offsetWidth;
+        var ph = pop.offsetHeight;
+        var left = Math.max(8, Math.min(r.left, window.innerWidth - pw - 8));
+        var top = r.bottom + 6;
+        if (top + ph > window.innerHeight - 8) top = Math.max(8, r.top - ph - 6);
+        pop.style.left = left + 'px';
+        pop.style.top = top + 'px';
+    }
+    function wireTeamLabels() {
+        document.addEventListener('click', function (e) {
+            var btn = e.target && e.target.closest ? e.target.closest('.tsc-tl-name') : null;
+            if (btn) {
+                e.stopPropagation();
+                openTeamLabelPop(btn);
+                return;
+            }
+            if (_tlBtn && !(e.target.closest && e.target.closest('#teamLabelPop'))) {
+                closeTeamLabelPop();
+            }
+        }, true);
+        document.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape' || e.key === 'Esc') closeTeamLabelPop();
+        });
+        window.addEventListener('resize', closeTeamLabelPop);
+        window.addEventListener('scroll', closeTeamLabelPop, true);
+    }
+
     function _tdAvatar(t) {
         if (t.avatar) {
             return '<span class="td-ava"><img src="' + _tdEsc(t.avatar) + '" alt="" loading="lazy" decoding="async" onerror="this.style.visibility=\'hidden\'"></span>';
@@ -937,11 +1020,13 @@
         document.addEventListener('DOMContentLoaded', function () {
             wirePageTabs();
             wireTeamDrawer();
+            wireTeamLabels();
             _activateTabFromHash();
         });
     } else {
         wirePageTabs();
         wireTeamDrawer();
+        wireTeamLabels();
         _activateTabFromHash();
     }
 })();
