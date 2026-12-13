@@ -39816,12 +39816,15 @@ window.__brSzLiveCache = (function () {
     return s;
   }
   function gsDownDist(ev) {
-    var d = ev.down, dist = ev.distance;
-    if (!d && !dist) return '';
-    var ord = ({ '1': '1st', '2': '2nd', '3': '3rd', '4': '4th' })[String(d)] || (d ? (d + 'th') : '');
-    if (ord && dist) return ord + ' & ' + dist;
-    if (ord) return ord + ' down';
-    return dist ? ('& ' + dist) : '';
+    // Mirror of scorezone.js _downDist: only a real scrimmage down
+    // (1-4) renders. No-down plays (kickoffs arrive with down 0) get no
+    // situation text instead of a literal "0th & 0".
+    var d = parseInt(ev.down, 10);
+    if (!(d >= 1 && d <= 4)) return '';
+    var ord = ({ 1: '1st', 2: '2nd', 3: '3rd', 4: '4th' })[d];
+    var dist = ev.distance;
+    if (dist != null && String(dist) !== '') return ord + ' & ' + dist;
+    return ord + ' down';
   }
   // Red zone = the ball is inside the opponent's 20 (ScoreZone's rule).
   // Normalize both sides (_rzNormalizeTeam): the feed's yard line spells
@@ -39846,7 +39849,11 @@ window.__brSzLiveCache = (function () {
   // no MY TEAM / OPP tag, no running total, no cumulative line, no clip row.
   function gsEventHtml(ev, game) {
     var posKey = (ev.pos || 'x').toLowerCase().replace(/[^a-z]/g, '');
-    var initials = (ev.name || '?').trim().split(/\s+/).map(function (w) { return w[0] || ''; }).join('').slice(0, 2).toUpperCase();
+    // A purely numeric headline is a raw player ID, never a name (the
+    // ScoreZone feed's "11320" special-teams card); fall back to a sane
+    // label rather than rendering the ID.
+    var headName = (ev.name && !/^\d+$/.test(String(ev.name).trim())) ? ev.name : 'Unknown player';
+    var initials = headName.trim().split(/\s+/).map(function (w) { return w[0] || ''; }).join('').slice(0, 2).toUpperCase();
     var avInner;
     if (String(ev.pos || '').toUpperCase() === 'DEF' && ev.nflTeam && window.brTeamBadge) {
       avInner = window.brTeamBadge(ev.nflTeam, 'xs');
@@ -39879,7 +39886,7 @@ window.__brSzLiveCache = (function () {
     return '<div class="rz-event ' + esc(ev.kind) + (isBig ? ' is-big' : '') + ' rz-event-old" data-pid="' + esc(ev.pid) + '">'
       + '<div class="rz-event-avatar rz-av-' + esc(posKey) + '" data-init="' + esc(initials) + '">' + avInner + '</div>'
       + '<div class="rz-event-body">' + situationHtml
-      + '<div class="rz-event-main"><span class="rz-event-name">' + esc(ev.name) + '</span></div>'
+      + '<div class="rz-event-main"><span class="rz-event-name">' + esc(headName) + '</span></div>'
       + '<div class="rz-event-desc">' + esc(ev.desc) + ydChip + '</div></div>'
       + '<div class="rz-event-delta ' + deltaCls + '">'
       + ((scoreStr || clockStr) ? '<div class="rz-event-delta-game">'

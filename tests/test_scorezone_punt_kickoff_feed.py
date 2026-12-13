@@ -295,6 +295,129 @@ console.log(JSON.stringify({hasPuntArc: html.indexOf('rz-fb2-kick is-punt') >= 0
     assert out["hasPuntArc"] is True
 
 
+@needs_node
+def test_special_kick_unresolved_returner_never_headlines_numeric_id():
+    # The WAS @ HOU screenshot (Q2 5:02): a big-return kickoff card
+    # headlined "11320" -- Nikko Remigio's Sleeper ID -- with "0th & 0"
+    # above it. The returner resolved server-side (returner_name is the
+    # full name) but is absent from the client's player_info, so _name()
+    # fell back to the pid itself and the kick's down "0" / distance "0"
+    # rendered literally.
+    out = _run_feed(r"""
+const GID = '20261213_HOU@WAS';
+const data = {
+  pbp_by_game: { [GID]: [{
+    play_id: 'k9', seq: 52, team: 'WAS', quarter: 'Q2', clock: '5:02',
+    down: '0', distance: '0', yard_line: 'WAS 35', end_yard_line: 'HOU 35',
+    play_text: 'D.Stevens kicks 66 yards from WAS 35 to HST -1. N.Remigio to HST 35 for 36 yards (V.Jefferson).',
+    stat_line: {}, is_td: false, play_kind: 'kickoff',
+    kick: { kind: 'kickoff', special: 'big_return', return_yards: 36,
+      returner_pid: '11320', returner_name: 'Nikko Remigio',
+      kick_team: 'WAS', recv_team: 'HOU', headline_team: 'HOU',
+      touchback: false, fair_catch: false, downed: false,
+      out_of_bounds: false, from_label: 'WAS 35' }
+  }]},
+  player_info: {},
+  games: { [GID]: { game_time_epoch: 1760000000 } },
+  scoring: {}
+};
+_state.player_info = {};  // the returner is in NO viewable player_info
+const tags = { pidToRoster: {}, my: new Set(), opp: new Set() };
+const scFor = function() { return {}; };
+const evs = _eventsFromPbp(data, tags, scFor);
+const ev = evs[0] || {};
+const html = _eventHtml(ev, false);
+// Fallback variants, direct synthetic-event calls with the same pid:
+// only the booth abbreviation known, and nothing known at all.
+const play = { seq: 53, quarter: 'Q2', clock: '5:02', down: '0', distance: '0',
+  yard_line: 'WAS 35', end_yard_line: 'HOU 35', play_text: 'kick' };
+const abbrevEv = _kickSyntheticEvent('kx1', play,
+  { kind: 'kickoff', special: 'big_return', returner_pid: '11320',
+    returner_name: 'N.Remigio', recv_team: 'HOU', headline_team: 'HOU' },
+  GID, data, tags, scFor);
+const bareEv = _kickSyntheticEvent('kx2', play,
+  { kind: 'kickoff', special: 'big_return', returner_pid: '11320',
+    returner_name: '', recv_team: 'HOU', headline_team: 'HOU' },
+  GID, data, tags, scFor);
+// Render-layer guard: even an event whose name IS the raw pid must not
+// render it (return-TD headline path included).
+const guardHtml = _eventHtml({
+  pid: '11320', name: '11320', pos: '', nflTeam: 'HOU', kind: 'special',
+  specialTeams: 'return_td',
+  kick: { returner_pid: '11320', returner_name: 'N.Remigio' },
+  pts: 0, totalPts: 0, desc: 'kick', statLine: {}, cume: null,
+  gameQuarter: 'Q2', gameClock: '5:02', down: '0', distance: '0',
+  yardLine: '', penalty: null, contributions: [], clipTweetId: ''
+}, false);
+console.log(JSON.stringify({
+  name: ev.name, htmlNamesReturner: html.indexOf('Nikko Remigio') >= 0,
+  htmlHasNumericHeadline: html.indexOf('>11320<') >= 0,
+  htmlHas0th: html.indexOf('0th') >= 0,
+  abbrevName: abbrevEv.name, bareName: bareEv.name,
+  guardNamesAbbrev: guardHtml.indexOf('N.Remigio') >= 0,
+  guardHasNumericHeadline: guardHtml.indexOf('>11320<') >= 0,
+  ddZero: _downDist({ down: '0', distance: '0' }),
+  ddAbsent: _downDist({ down: '', distance: '' }),
+  ddControl: _downDist({ down: '3', distance: '7' }),
+  ddPunt: _downDist({ down: '4', distance: '14' })
+}));
+""")
+    assert out["name"] == "Nikko Remigio"
+    assert out["htmlNamesReturner"] is True
+    assert out["htmlHasNumericHeadline"] is False
+    assert out["htmlHas0th"] is False
+    assert out["abbrevName"] == "N.Remigio"
+    assert out["bareName"] == "HOU DEF"
+    assert out["guardNamesAbbrev"] is True
+    assert out["guardHasNumericHeadline"] is False
+    assert out["ddZero"] == "" and out["ddAbsent"] == ""
+    assert out["ddControl"] == "3rd & 7"
+    assert out["ddPunt"] == "4th & 14"
+
+
+@needs_node
+def test_game_sheet_down_dist_suppresses_zero_down():
+    # app.js gsDownDist is the game sheet's copy of the same formatter:
+    # the same kickoff down "0" must suppress there too, with a normal
+    # down & distance as the control.
+    script = r"""
+import { readFileSync } from 'node:fs';
+const SRC = readFileSync(new URL('../static/app.js', import.meta.url), 'utf8');
+function extract(name) {
+  const marker = 'function ' + name + '(';
+  const start = SRC.indexOf(marker);
+  if (start < 0) throw new Error('function ' + name + ' not found');
+  let depth = 0;
+  for (let j = SRC.indexOf('{', start); j < SRC.length; j++) {
+    const c = SRC[j];
+    if (c === '{') depth++;
+    else if (c === '}') { depth--; if (depth === 0) return SRC.slice(start, j + 1); }
+  }
+  throw new Error('unbalanced braces extracting ' + name);
+}
+eval(extract('gsDownDist') + '\nglobalThis.gsDownDist = gsDownDist;');
+const { gsDownDist } = globalThis;
+console.log(JSON.stringify({
+  zero: gsDownDist({ down: '0', distance: '0' }),
+  absent: gsDownDist({ down: '', distance: '' }),
+  control: gsDownDist({ down: '3', distance: '7' })
+}));
+"""
+    path = ROOT / "tests" / "_pk_gs_harness_tmp.mjs"
+    path.write_text(script, encoding="utf-8")
+    try:
+        out = subprocess.check_output(
+            ["node", str(path)], text=True, cwd=str(ROOT / "tests")
+        )
+    finally:
+        path.unlink(missing_ok=True)
+    res = json.loads(out.strip().splitlines()[-1])
+    assert res["zero"] == "" and res["absent"] == ""
+    assert res["control"] == "3rd & 7"
+    # The game-sheet card renderer guards its headline the same way.
+    assert "esc(headName)" in APP_JS
+
+
 def test_board_dispatch_and_css_wiring():
     # The arrival dispatch animates kickoffs like punts, and the CSS
     # draws / animates the kickoff arc (with a reduced-motion override).
