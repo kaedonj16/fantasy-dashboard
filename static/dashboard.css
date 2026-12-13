@@ -36091,6 +36091,13 @@ table.mid-table {
   /* Season Lines: the strict phone grid replaces the table. */
   .rc-season-desktop { display: none; }
   .rc-season-grid { display: block; }
+  /* Season Lines grid fit: the header labels are the widest content
+     in the fixed tracks (YDS/CARRY overflows a value-sized track at
+     the base header type and runs into DOM), so at phone width the
+     header type tightens and the tracks breathe on an 8px gap; the
+     JS column plan carries the matching track widths. */
+  .rc-sg-row { column-gap: 8px; }
+  .rc-sg-h { font-size: 9.5px; letter-spacing: .02em; }
   /* Metric Breakdown: plain group headers over one-line rows
      (name, value, a slim bar and a compact percentile label);
      rows without a percentile collapse to name + value. */
