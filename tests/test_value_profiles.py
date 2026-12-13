@@ -1,9 +1,11 @@
-"""Value profiles (descriptive, ported from prototype v2.5).
+"""Value profiles (descriptive, ported from prototype v2.6).
 
 The classification tests run the production classify/classify_trait
 against serialized post-composites feature dicts captured from the
 real 264-player pool the prototype validated on, and assert the
-prototype's v2.5 verdicts: Kelce and Kittle are Win-Now Vets, Chase
+prototype's verdicts (v2.5, plus the v2.6 established-level waiver:
+Purdy's pop is Backed, not Hollow; Golden, the deteriorating-elite
+control, keeps his v2.5 diagnosis): Kelce and Kittle are Win-Now Vets, Chase
 Brown is a Fading Star with Cliff Edge, Drake Maye earns no Cliff
 Edge, the Cornerstone set is exactly the prototype's eleven, the
 expanded primary taxonomy (Fading Asset / Rising Mid / Bridge /
@@ -209,6 +211,39 @@ def test_ollie_gordon_hollow_pop_not_priced_behind(fixture):
     assert trait == "Hollow Pop"
     assert "Priced Behind" not in also
     assert "Due for More" in (feat.get("_prod_traits") or [])
+
+
+def test_purdy_backed_pop_via_established_level_waiver(fixture):
+    # v2.6: the backing count demands trend IMPROVEMENT, but Purdy is
+    # an entrenched elite whose level is already the support: healthy
+    # production 96th percentile, 96.5% healthy snap share, no
+    # measured decline, price +51%/90d not ahead of his production
+    # standing. The old level leg missed him because its role
+    # component is the season snap-share percentile (49th for a QB
+    # who missed one game). The established-level waiver reads him
+    # Backed; v2.5 read the same file Hollow.
+    primary, trait, also = _verdict(fixture, "Brock Purdy")
+    assert primary == "Core Priced"
+    assert trait == "Backed Pop"
+    assert "Backed Pop" in also
+    assert "Hollow Pop" not in also
+
+
+def test_golden_deteriorating_elite_is_not_waived(fixture):
+    # Control for the waiver's NON-DECLINE leg: Golden's healthy
+    # production also stands at the elite line (90th percentile) and
+    # his role is entrenched, but his healthy efficiency decay is
+    # -16, beyond the -10 decline line, so the waiver refuses him.
+    # His diagnosis is unchanged from v2.5: he is Backed through the
+    # older level leg (production >= 75th pct on a >= 60th-pct role),
+    # not through the waiver.
+    feat, _row = fixture["Matthew Golden"]
+    assert feat["prod_pct_h"] >= 90
+    assert feat["eff_decay_h"] <= -10
+    primary, trait, also = _verdict(fixture, "Matthew Golden")
+    assert primary == "Rising Mid"
+    assert trait == "Backed Pop"
+    assert "Hollow Pop" not in also
 
 
 def test_converted_traits_display_value_side_forms(fixture):

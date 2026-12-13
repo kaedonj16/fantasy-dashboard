@@ -29,7 +29,7 @@ removed), so decline measured during or around an injury does not read
 as structural decline.
 
 Logic ported faithfully from the validated prototype
-(~/workspace/value-profiles-v1, v2.5). Production data sources (the same
+(~/workspace/value-profiles-v1, v2.6). Production data sources (the same
 stores the site's own API endpoints read):
 
   - Current values / age / team: player_values via
@@ -1803,13 +1803,24 @@ def classify_trait(f, primary):
     #   SPIKE: Backed when the trend-backing formula (On the Rise's:
     #   xFP / WOPR / PPG trends >= +10%, snap trend >= +4 pts, count
     #   >= 2) or a LEVEL of real production (healthy PPG pct >= 75
-    #   AND role-quality pct >= 60) supports it, AND the price has
-    #   not already run past the support (value percentile no more
-    #   than 20 points above the better of expected-production and
-    #   healthy-PPG standing — a pop that outran its evidence is
-    #   unsupported by construction). Support must be AFFIRMATIVE:
-    #   no production data = no support. Backed = the move has a
-    #   floor; otherwise Hollow.
+    #   AND role-quality pct >= 60) or the ESTABLISHED-LEVEL WAIVER
+    #   (v2.6: healthy production >= 90th pct on an entrenched role —
+    #   healthy snap share at/above the featured line, role CV
+    #   <= 0.30, within-season share erosion < 8 pts — with NO
+    #   measured decline: efficiency decay > -10, PPG decay > -15)
+    #   supports it, AND the price has not already run past the
+    #   support (value percentile no more than 20 points above the
+    #   better of expected-production and healthy-PPG standing — a
+    #   pop that outran its evidence is unsupported by
+    #   construction). The waiver exists because the backing count
+    #   demands IMPROVEMENT: for an established elite there is
+    #   nothing to improve into, and flat trends are the shape of
+    #   entrenchment, not its absence (the crash side already reads
+    #   the mirror image: intact = absence of deterioration). A
+    #   genuinely deteriorating elite (production 90th pct but
+    #   efficiency decay beyond the decline line) is NOT waived.
+    #   Support must be AFFIRMATIVE: no production data = no
+    #   support. Backed = the move has a floor; otherwise Hollow.
     #   CRASH: certified circumstance (the value-history injury
     #   explanation: the move sits inside a documented spell, or the
     #   post-return continuation rule) AND no healthy-sample
@@ -1827,21 +1838,45 @@ def classify_trait(f, primary):
                      if t is not None and t >= 10) \
             + (1 if f.get("snap_tr") is not None and f["snap_tr"] >= 4 else 0)
         _level = (f.get("prod_pct_h") or 0) >= 75 and (f.get("roleq_pct") or 0) >= 60
+        _feat_line = {"QB": 90, "RB": 62, "WR": 78, "TE": 72}[pos]
+        _est_waiver = (
+            (f.get("prod_pct_h") or 0) >= 90
+            and f.get("snap_h") is not None and f["snap_h"] >= _feat_line
+            and (f.get("snap_cv_h") or 0) <= 0.30
+            and (f.get("snap_ws_drop") or 0) < 8
+            and (f.get("eff_decay_h") is None or f["eff_decay_h"] > -10)
+            and (f.get("ppg_decay_h") is None or f["ppg_decay_h"] > -15))
         _refs = [x for x in (f.get("xfp_pct"), f.get("prod_pct_h")) if x is not None]
         _price_ok = bool(_refs) and f.get("value_pct") is not None \
             and f["value_pct"] - max(_refs) <= 20
-        if (_tback >= 2 or _level) and _price_ok:
-            earned.append(("Backed Pop",
-                           f"value +{_chg:.0f}% in 90d, a sharp move at {pos} (pool p90 "
-                           f"{_hi:+.0f}%), with support: trend backing {_tback}/4, healthy "
-                           f"production at the {_ord(f['prod_pct_h']) if f.get('prod_pct_h') is not None else 'n/a'} "
-                           f"percentile, expected production at the "
-                           f"{_ord(f['xfp_pct']) if f.get('xfp_pct') is not None else 'n/a'} percentile, "
-                           f"and the price not yet past the support (value at the "
-                           f"{_ord(f['value_pct']) if f.get('value_pct') is not None else 'n/a'} percentile)"))
+        if (_tback >= 2 or _level or _est_waiver) and _price_ok:
+            if _est_waiver and _tback < 2 and not _level:
+                _cv_txt = (f", role CV {f['snap_cv_h']:.2f}"
+                           if f.get("snap_cv_h") is not None else "")
+                earned.append(("Backed Pop",
+                               f"value +{_chg:.0f}% in 90d, a sharp move at {pos} (pool p90 "
+                               f"{_hi:+.0f}%), backed by LEVEL, not movement: healthy "
+                               f"production at the {_ord(f['prod_pct_h']) if f.get('prod_pct_h') is not None else 'n/a'} "
+                               f"percentile on an entrenched role ({f['snap_h']:.0f}% healthy "
+                               f"snap share{_cv_txt}), with no measured decline (healthy "
+                               f"efficiency decay {_fmt_trend(f.get('eff_decay_h'))}%, healthy "
+                               f"PPG decay {_fmt_trend(f.get('ppg_decay_h'))}%) and the price "
+                               f"not ahead of that standing (value at the "
+                               f"{_ord(f['value_pct']) if f.get('value_pct') is not None else 'n/a'} "
+                               f"percentile): for an established elite, flat trends are the "
+                               f"shape of entrenchment"))
+            else:
+                earned.append(("Backed Pop",
+                               f"value +{_chg:.0f}% in 90d, a sharp move at {pos} (pool p90 "
+                               f"{_hi:+.0f}%), with support: trend backing {_tback}/4, healthy "
+                               f"production at the {_ord(f['prod_pct_h']) if f.get('prod_pct_h') is not None else 'n/a'} "
+                               f"percentile, expected production at the "
+                               f"{_ord(f['xfp_pct']) if f.get('xfp_pct') is not None else 'n/a'} percentile, "
+                               f"and the price not yet past the support (value at the "
+                               f"{_ord(f['value_pct']) if f.get('value_pct') is not None else 'n/a'} percentile)"))
         else:
             _why_not = []
-            if not (_tback >= 2 or _level):
+            if not (_tback >= 2 or _level or _est_waiver):
                 _why_not.append(f"trend backing only {_tback}/4 with healthy production at the "
                                 f"{_ord(f['prod_pct_h']) if f.get('prod_pct_h') is not None else 'n/a'} percentile")
             if not _price_ok:
