@@ -2979,6 +2979,7 @@ def extract_espn_pbp_plays(
             distance = _s(start.get("distance") if isinstance(start, dict) else "")
             yard_line = _s(start.get("possessionText") if isinstance(start, dict) else "")
             end_yard_line = _s(end.get("possessionText") if isinstance(end, dict) else "")
+            _end_synthesized = False
             if not end_yard_line and drive_team and isinstance(end, dict):
                 # ESPN omits end.possessionText on scoring plays (verified
                 # live, event 401873113: the Stroud -> Hutchinson TD carried
@@ -2999,6 +3000,7 @@ def extract_espn_pbp_plays(
                             _espn_norm_team(_gt), drive_team
                         ):
                             end_yard_line = f"{_espn_norm_team(_gt)} 0"
+                            _end_synthesized = True
                             break
             provider_seq = play.get("sequenceNumber")
             if provider_seq is None:
@@ -3249,6 +3251,33 @@ def extract_espn_pbp_plays(
                         "team": kick["recv_team"],
                         "stat_line": {"def_td": 1}, "is_td": True,
                     })
+            if _end_synthesized and is_td:
+                # A score by the NON-drive team ends at the DRIVE team's
+                # goal line, not the one it attacked: a punt return TD
+                # (the drive team punted), a pick-six, or a fumble
+                # returned by the defence. Flip the synthesized end spot
+                # so the field board flashes the right end zone.
+                _scorer_other = False
+                if (
+                    kick and kick.get("special") == "return_td"
+                    and kick.get("recv_team")
+                    and not _kick_same_team(kick["recv_team"], drive_team)
+                ):
+                    _scorer_other = True
+                elif "intercepted by" in _td_text.lower():
+                    _scorer_other = True
+                elif "fumble" in _td_text.lower():
+                    _fm2 = re.search(
+                        r"recovered by ([A-Z]{2,3})-", parse_text, re.IGNORECASE
+                    )
+                    if _fm2 and not _kick_same_team(
+                        _espn_norm_team(_fm2.group(1)), drive_team
+                    ):
+                        _scorer_other = True
+                if _scorer_other:
+                    base["end_yard_line"] = f"{drive_team} 0"
+                    for _r in play_rows:
+                        _r["end_yard_line"] = base["end_yard_line"]
             _apply_td_flag_guard(play_rows, drive_team)
             out.extend(play_rows)
             if kick:

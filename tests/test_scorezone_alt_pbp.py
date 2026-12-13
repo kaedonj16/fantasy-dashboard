@@ -1132,3 +1132,65 @@ def test_espn_td_play_without_end_spot_gets_goal_line_end():
     # Tackled at the 1: no goal-line synthesis, the blank stays blank.
     p2_rows = [p for p in plays if p["play_id"] == "p2"]
     assert p2_rows and all(p["end_yard_line"] == "" for p in p2_rows)
+
+
+def test_espn_non_drive_team_td_end_spot_flips_to_drive_goal_line():
+    # The goal-line synthesis assumes the DRIVE team scored. A score by
+    # the other team (pick-six, punt return TD) ends at the DRIVE
+    # team's goal line instead; a kickoff return TD (drive team is the
+    # receiving team) keeps the attacked goal line.
+    meta = {
+        "1": {"name": "Jayden Daniels", "team": "WAS", "position": "QB"},
+        "2": {"name": "Derius James", "team": "HOU", "position": "CB"},
+    }
+    pick_six = {"gamepackageJSON": {"drives": {"current": {
+        "team": {"abbreviation": "WSH"},
+        "plays": [{
+            "id": "ps1", "sequenceNumber": "500",
+            "text": ("J.Daniels pass deep left INTERCEPTED by D.James at "
+                     "HOU 40. D.James for 60 yards, TOUCHDOWN."),
+            "scoringPlay": True, "type": {"text": "Interception Return Touchdown"},
+            "period": {"number": 2}, "clock": {"displayValue": "3:00"},
+            "start": {"down": 1, "distance": 10, "possessionText": "WSH 45"},
+            "end": {"down": -1, "distance": 10, "yardLine": 0,
+                    "yardsToEndzone": 0, "team": {"id": "34"}},
+        }],
+    }}}}
+    rows = extract_espn_pbp_plays(
+        pick_six, "20261213_HOU@WAS",
+        name_to_pid={"jayden daniels": "1", "derius james": "2"},
+        player_meta_by_pid=meta,
+    )
+    assert rows and all(r["end_yard_line"] == "WAS 0" for r in rows)
+
+    punt_td = {"gamepackageJSON": {"drives": {"current": {
+        "team": {"abbreviation": "WSH"},
+        "plays": [{
+            "id": "pt1", "sequenceNumber": "600",
+            "text": ("T.Way punts 45 yards to HOU 20. R.Returner for "
+                     "80 yards, TOUCHDOWN."),
+            "scoringPlay": True, "type": {"text": "Punt Return Touchdown"},
+            "period": {"number": 3}, "clock": {"displayValue": "9:00"},
+            "start": {"down": 4, "distance": 5, "possessionText": "WSH 35"},
+            "end": {"down": -1, "distance": 10, "yardLine": 0,
+                    "yardsToEndzone": 0, "team": {"id": "34"}},
+        }],
+    }}}}
+    rows = extract_espn_pbp_plays(punt_td, "20261213_HOU@WAS")
+    assert rows and all(r["end_yard_line"] == "WAS 0" for r in rows)
+
+    kick_td = {"gamepackageJSON": {"drives": {"current": {
+        "team": {"abbreviation": "WSH"},
+        "plays": [{
+            "id": "kt1", "sequenceNumber": "700",
+            "text": ("D.Stevens kicks 65 yards from HOU 35 to WSH 0. "
+                     "R.Returner for 100 yards, TOUCHDOWN."),
+            "scoringPlay": True, "type": {"text": "Kickoff Return Touchdown"},
+            "period": {"number": 1}, "clock": {"displayValue": "15:00"},
+            "start": {"down": 0, "distance": 0},
+            "end": {"down": -1, "distance": 10, "yardLine": 0,
+                    "yardsToEndzone": 0, "team": {"id": "28"}},
+        }],
+    }}}}
+    rows = extract_espn_pbp_plays(kick_td, "20261213_HOU@WAS")
+    assert rows and all(r["end_yard_line"] == "HOU 0" for r in rows)

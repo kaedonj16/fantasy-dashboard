@@ -37874,9 +37874,17 @@ window._rzReadPlay = function(gr, away, home) {
   var depth = /\bdeep\b/i.test(text) ? 20 : (/\bshort\b/i.test(text) ? 6 : 11);
   var narrative = kind === 'other' && !actorRow
     && /timeout|two-minute|end of (the )?(quarter|half|game)|end quarter|quarter (begins|starts)/i.test(text);
+  // A score on the play itself, from real signals only: the rows' TD
+  // flag, a defensive TD stat, or the retained kick's TD flag. The
+  // drive machinery only ever flags OFFENSIVE scores, so return TDs
+  // and pick-sixes need this read for their celebration.
+  var td = rows.some(function(r) {
+    var sl = r.stat_line || {};
+    return !!(r.is_td || num(sl.def_td) > 0 || (r.kick && r.kick.is_td));
+  });
   return {
     seq: gr.seq, kind: kind, offense: offense, actor: actor, yards: yards,
-    penalty: pen, turnover: kind === 'int' || kind === 'fumble',
+    penalty: pen, turnover: kind === 'int' || kind === 'fumble', td: td,
     incDepth: depth, narrative: narrative, text: text
   };
 };
@@ -38273,7 +38281,15 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
   }
   var reduced = false;
   try { reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) {}
-  var ballX = X(fp.spot);
+  // TD drive: the scoreboard spot is the TD play's own snap spot (or the
+  // try / kickoff spot once the scoreboard moves on), never the end of
+  // the play, so anchoring the ball and pin on fp.spot left them sitting
+  // at the line of scrimmage while the trail already reached the end
+  // zone (DEN@NYJ 2026-12-13: Bryant pin at the NYJ 20 on his 20-yard
+  // TD). Anchor both on the drive's goal-line end instead.
+  var ballSpot = (drive && drive.td && drive.points && drive.points.length)
+    ? drive.points[drive.points.length - 1] : fp.spot;
+  var ballX = X(ballSpot);
   var grow = !!(fbAnim && fbAnim.type !== 'event');
   var groupsBySeq = {};
   (extra.groups || []).forEach(function(gr) { groupsBySeq[gr.seq] = gr; });
@@ -38407,16 +38423,65 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
     }
   }
 
+  // ── Live field goal: the latest play IS a field goal -------------------
+  // The finished-drive branch above draws the FG arc + GOOD tag only
+  // once possession has flipped and the drive reads as ended. In the
+  // window right after the kick, the scoreboard still shows the kicking
+  // team in possession at the spot (4th & Goal), so the board sits in
+  // its current-drive state, no .rz-fb2-kick.is-fg exists in the DOM,
+  // and the rz-fb-ev-fg arrival animation has nothing to animate
+  // (HOU@WAS 2026-12-13: Stevens' made 24-yarder rendered as the sack
+  // before it). Draw the same arc + tag here while the drive is current.
+  var fgSvg = '', fgHtml = '';
+  if (latestCurrent && latest && latest.kind === 'fg' && drive) {
+    var fGr = groupsBySeq[latest.seq];
+    var fHead = fGr && fGr.rows && fGr.rows[0];
+    if (fHead) {
+      var fText = String(fHead.play_text || '');
+      var fGood = /\bgood\b/i.test(fText) && !/no good|blocked|missed|wide (left|right)|is short/i.test(fText);
+      var fDm = fText.match(/(\d+)\s*-?\s*(?:yard|yd)/i);
+      var fLos = window._rzSpotAbs(fHead.yard_line, away, home);
+      var fSide = latest.offense === away ? 'away' : (latest.offense === home ? 'home' : fp.side);
+      var fDir = fSide === 'away' ? 1 : -1;
+      if (fLos != null) {
+        var fhx = X(fLos - fDir * 7), fRight = fSide === 'away';
+        var ftx = fRight ? 343.5 : 14.5, fty = fGood ? 64 : 58;
+        if (!fGood) ftx = fRight ? ftx + 6 : ftx - 6;
+        fgSvg = '<path class="rz-fb2-kick is-fg' + (fGood ? ' is-good' : ' is-miss') + '" pathLength="1" d="M' + fhx + ' ' + G.MY
+          + ' Q' + r1((fhx + ftx) / 2 + (fRight ? 10 : -10)) + ' -18 ' + ftx + ' ' + fty + '"/>';
+        fgHtml = '<span class="rz-fb-fg' + (fGood ? ' is-good' : ' is-miss') + '" style="' + (fRight ? 'right:6%' : 'left:6%') + '">'
+          + (fGood ? 'GOOD' : 'NO GOOD') + (fDm ? ' · ' + fDm[1] + ' YDS' : '') + '</span>';
+      }
+    }
+  }
+
   // ── Field lines ----------------------------------------------------------
   var fdSvg = (fp.ltg != null) ? lineAt(fp.ltg + 10, 'rz-fb-fd' + ((fbAnim && fbAnim.fd) ? ' rz-fb-fd-pulse' : '')) : '';
   var losSvg = lineAt(fp.spot + 10, 'rz-fb-los');
 
   // ── Incompletion: faded throw from the line of scrimmage, INC marker ----
+  // The throw can belong to the finished drive too: a 4th-down
+  // incompletion flips possession, so there is no current drive, and
+  // the marker used to never draw on exactly the incompletion that
+  // ended the drive. The ended read anchors it on that drive's last
+  // spot, thrown in that drive's direction.
   var incSvg = '', incHtml = '';
-  if (lastInc && latestOwn && !lagging && latest.kind === 'inc' && latest.seq === drive.lastSeq) {
-    var landAbs = clampN(fp.spot + dir * latest.incDepth, 4, 96);
+  var incOk = false, incFromAbs = null, incDir = dir;
+  if (lastInc && latestOwn && !lagging && latest && latest.kind === 'inc' && latest.seq === drive.lastSeq) {
+    incOk = true; incFromAbs = fp.spot;
+  } else if (!lagging && ended && ended.outcome && ended.outcome.type === 'downs'
+      && ended.incs && ended.incs[ended.incs.length - 1]
+      && latest && latest.kind === 'inc' && latest.seq === ended.lastSeq
+      && latest.offense === ended.team) {
+    incOk = true;
+    incFromAbs = ended.points[ended.points.length - 1];
+    incDir = ended.side === 'away' ? 1 : -1;
+  }
+  if (incOk) {
+    var landAbs = clampN(incFromAbs + incDir * latest.incDepth, 4, 96);
     var lx = X(landAbs), il = window._rzBumpLift(latest.incDepth) + 6;
-    incSvg = '<path class="rz-fb2-inc' + (flight === 'inc' ? ' is-new' : '') + '" pathLength="1" d="M' + ballX + ' ' + G.MY + ' Q' + r1((ballX + lx) / 2) + ' '
+    var incFromX = X(incFromAbs);
+    incSvg = '<path class="rz-fb2-inc' + (flight === 'inc' ? ' is-new' : '') + '" pathLength="1" d="M' + incFromX + ' ' + G.MY + ' Q' + r1((incFromX + lx) / 2) + ' '
       + r1(G.MY - 2 * il) + ' ' + lx + ' ' + G.MY + '"/>';
     incHtml = '<span class="rz-fb-inc" style="left:' + pX(lx) + '%;top:' + pY(G.MY) + '%">INC</span>';
   }
@@ -38453,7 +38518,8 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
     + ((fbAnim && fbAnim.fromAbs != null) ? ';--rz-fb-ball-from:' + pX(X(fbAnim.fromAbs)) + '%' : '') + '"></span>';
 
   // ── Label under the ball -------------------------------------------------
-  var flag = '<span class="rz-fb-flag">' + esc(fp.label) + '</span>';
+  var flag = '<span class="rz-fb-flag">' + esc(ballSpot !== fp.spot
+    ? window._rzSpotLabel(ballSpot, away, home) : fp.label) + '</span>';
   var chip = (drive && drive.chip && !lagging) ? '<span class="rz-fb-chip">' + esc(drive.chip) + '</span>' : '';
   var penHtml = '', tagInner;
   if (latestCurrent && latest.kind === 'penalty' && latest.penalty) {
@@ -38479,11 +38545,27 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
   // team's colour, on the end zone it attacked. Without the mount flag
   // an ended TD drive keeps its plain outcome chip only, as before.
   var tdEndedMount = !!(!drive && ended && ended.td && extra.tdBackload);
-  if ((drive && drive.td) || tdEndedMount) {
-    var tdArrival = !!(fbAnim && fbAnim.type === 'td') || tdEndedMount;
-    var tdColor = tdEndedMount ? teamEff(ended.team) : tcEff;
-    var tdInk = tdEndedMount ? (lum(tdColor) >= 66 ? '#122d4b' : '#ffffff') : pillInk;
-    var tdSide = tdEndedMount ? ended.side : fp.side;
+  // Non-offensive TD on the latest play (return TD, pick-six, fumble
+  // return): no drive ever flags it, so read the score off the play
+  // itself -- its end spot sits on a goal line, and the team that
+  // reached that goal line is the scorer (abs 100 is the away team's
+  // target, abs 0 the home team's). Until now these got the kick arc
+  // or the turnover callout and no celebration at all.
+  var spTd = null;
+  if (latestCurrent && latest && latest.td && !(drive && drive.td)) {
+    var spGr = groupsBySeq[latest.seq];
+    var spHead = spGr && spGr.rows && spGr.rows[0];
+    var spEnd = spHead ? window._rzSpotAbs(spHead.end_yard_line, away, home) : null;
+    if (spEnd != null && (spEnd >= 100 || spEnd <= 0)) {
+      spTd = spEnd >= 100 ? { side: 'away', team: away } : { side: 'home', team: home };
+    }
+  }
+  if ((drive && drive.td) || tdEndedMount || spTd) {
+    var tdArrival = !!(fbAnim && fbAnim.type === 'td') || tdEndedMount
+      || !!(spTd && ((fbAnim && fbAnim.type === 'event') || extra.spTdBackload));
+    var tdColor = spTd ? teamEff(spTd.team) : (tdEndedMount ? teamEff(ended.team) : tcEff);
+    var tdInk = (spTd || tdEndedMount) ? (lum(tdColor) >= 66 ? '#122d4b' : '#ffffff') : pillInk;
+    var tdSide = spTd ? spTd.side : (tdEndedMount ? ended.side : fp.side);
     if (tdArrival) {
       tdSvg = '<polygon class="rz-fb-tdflash" points="' + ezPoly(tdSide !== 'away') + '" style="fill:' + tdColor + '"/>';
     }
@@ -38549,7 +38631,7 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
       + (parts.length ? ' ' + esc(parts.join('. ')) + '.' : '') + esc(outTxt) + '</span></div>';
   }
 
-  var aria = 'Ball at ' + fp.label + ', ' + poss + ' ball' + (drive
+  var aria = 'Ball at ' + (ballSpot !== fp.spot ? window._rzSpotLabel(ballSpot, away, home) : fp.label) + ', ' + poss + ' ball' + (drive
     ? '. Drive: ' + drive.count + ' plays, ' + drive.net + ' yards, started ' + drive.startLabel : '')
     + (lagging ? '. Latest play updating' : '');
 
@@ -38585,7 +38667,7 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
     + '<text class="rz-fb-ezt" x="' + ezL[0] + '" y="' + ezL[1] + '" transform="rotate(-76 ' + ezL[0] + ' ' + ezL[1] + ')" style="fill:' + ezInk(away) + '">' + esc(away) + '</text>'
     + '<text class="rz-fb-ezt" x="' + ezR[0] + '" y="' + ezR[1] + '" transform="rotate(76 ' + ezR[0] + ' ' + ezR[1] + ')" style="fill:' + ezInk(home) + '">' + esc(home) + '</text>'
     + fdSvg + losSvg + post(false) + post(true)
-    + endSvg + hl + driveSvg + incSvg + kickSvg + dotsSvg
+    + endSvg + hl + driveSvg + incSvg + kickSvg + fgSvg + dotsSvg
     + '</svg>';
   var cls = 'rz-fb' + (fbAnim ? ' rz-fb-anim rz-fb-anim-' + fbAnim.type : '')
     + ((fbAnim && fbAnim.event) ? ' rz-fb-ev-' + fbAnim.event : '') + (flight === 'fly' ? ' rz-fb-fly' : '')
@@ -38593,7 +38675,7 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
   return '<div class="' + cls + '"' + (key ? ' data-fb-key="' + esc(key) + '"' : '') + '>' + lastLine
     + '<div class="rz-fb-stage">' + svg
     + '<div class="rz-fb-mark" style="--rz-fb-color:' + tcEff + '">'
-    + endHtml + penHtml + incHtml + ball + hits + pin + tag + tdPill + toHtml + pops
+    + endHtml + fgHtml + penHtml + incHtml + ball + hits + pin + tag + tdPill + toHtml + pops
     + '</div></div>'
     + driveRow + '</div>';
 };
@@ -38700,7 +38782,11 @@ window._rzLastDriveEnd = function(game, fp, plays) {
   }
   if (!out) {
     var lastRead = reads[L];
-    if (lastRead.kind === 'int') out = { type: 'int', label: 'INTERCEPTION', summary: 'Interception.' };
+    // A safety ends the drive with a score the other way; the free kick
+    // that follows reads as a kickoff and breaks the scan above, so
+    // without this the drive faded with no outcome at all.
+    if (/\bsafety\b/i.test(String(headL.play_text || ''))) out = { type: 'safety', label: 'SAFETY', summary: 'Safety.' };
+    else if (lastRead.kind === 'int') out = { type: 'int', label: 'INTERCEPTION', summary: 'Interception.' };
     else if (lastRead.kind === 'fumble') out = { type: 'fumble', label: 'FUMBLE', summary: 'Fumble lost.' };
     else if (d.td) out = { type: 'td', label: 'TOUCHDOWN', summary: 'Touchdown.' };
     else if (String(headL.down) === '4' && fp && fp.side !== side) out = { type: 'downs', label: 'DOWNS', summary: 'Turnover on downs.' };
@@ -38753,6 +38839,7 @@ window._rzRenderGameBoard = function(game, options) {
   // pass fbLive (the modal) never touch the registry and stay static.
   var fbAnim=null;
   var fbTdEnded=false;
+  var fbSpTdBackload=false;
   if(fbOn&&options.fbLive!==undefined){
     var fbReg=window._rzFbSig||(window._rzFbSig={});
     var fbKey=String(game.game_id||game.id||(away+'@'+home));
@@ -38800,6 +38887,13 @@ window._rzRenderGameBoard = function(game, options) {
       }
       fbReg[fbKey]=null;
     }
+    // Backload mount whose latest play is a non-offensive TD (return
+    // TD, pick-six): no drive replays it, so flag the mount for the
+    // field board's TD flash + pill, like a just-ended TD drive.
+    if(options.fbBackload&&!fbHadBase&&(live||status==='halftime')
+      &&fbLatest&&fbLatest.td&&!(fbDrive&&fbDrive.td)){
+      fbSpTdBackload=true;
+    }
     // Event arrivals (penalty flag, turnover, sack, incompletion): keyed on
     // the latest play's seq, so they fire once when that play lands and
     // never on a repeat render or a first render.
@@ -38811,7 +38905,8 @@ window._rzRenderGameBoard = function(game, options) {
       fbAnim.event=fbLatest.kind==='fumble'?'int':fbLatest.kind;
     }
     fbReg[fbLastKey]=fbCurLast;
-    fbTdPop=!!(fbAnim&&fbAnim.type==='td');
+    fbTdPop=!!((fbAnim&&fbAnim.type==='td')||fbSpTdBackload
+      ||(fbAnim&&fbAnim.type==='event'&&fbLatest&&fbLatest.td));
   }
   var sit='';
   if(live){
@@ -38845,7 +38940,7 @@ window._rzRenderGameBoard = function(game, options) {
   }
   var field='';
   if(fp&&options.fieldBoard){
-    field=window._rzFieldBoardHtml(game,fp,fbDrive,colors,fbAnim,{latest:fbLatest,meta:options.fbMeta,tdBackload:fbTdEnded,
+    field=window._rzFieldBoardHtml(game,fp,fbDrive,colors,fbAnim,{latest:fbLatest,meta:options.fbMeta,tdBackload:fbTdEnded,spTdBackload:fbSpTdBackload,
       groups:window._rzPlayGroups(options.pbpPlays),ended:fbEnded,key:String(game.game_id||game.id||(away+'@'+home))});
   } else if(fp){
     var tc=colors[poss]||'#334155', atkR=fp.side==='away';
