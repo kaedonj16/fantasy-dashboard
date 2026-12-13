@@ -16490,25 +16490,43 @@ def _render_weekly_highlights(
 ) -> str:
     """Render sidebar highlight cards for a given week.
 
-    Tries sources in order:
-      1. Finalized scores from df_weekly
-      2. Projected scores from df_weekly["proj"] (week not yet final)
-      3. Projected team totals from proj_by_roster + matchups_by_week
+    Score source depends on the week's state:
+      - Finalized week: actual scores from df_weekly.
+      - Week underway (any actual points on the board): the LIVE actual
+        scores, so the strip agrees with the matchup slides and the top
+        scorers on the same page. The projected totals in df_weekly["proj"]
+        must NOT be used here: they are computed without the live-game
+        fraction, so once games kick off they decay into a hybrid that is
+        neither the live score nor the projected final.
+      - Week not started (no points yet): projected totals from
+        df_weekly["proj"], falling back to proj_by_roster +
+        matchups_by_week. Before kickoff that hybrid equals the full
+        projection, and the cards are labelled as projections.
     """
     # ------------------------------------------------------------------
     # Build a flat list of rows: {owner, roster_id, matchup_id, use_score}
     # ------------------------------------------------------------------
     rows: list[dict] = []
-    is_projected = False
+    # "final": finalized week. "live": week underway, actuals so far.
+    # "proj": week not started, projected totals.
+    mode = "final"
 
     if not df_weekly.empty and "week" in df_weekly.columns:
         wdf = df_weekly[df_weekly["week"] == week].copy()
         if not wdf.empty:
-            if "finalized" in wdf.columns and not wdf["finalized"].any():
-                wdf["use_score"] = wdf.get("proj", pd.Series(dtype=float))
-                is_projected = True
-            else:
+            week_final = (
+                "finalized" in wdf.columns and bool(wdf["finalized"].any())
+            )
+            live_points = (
+                "points" in wdf.columns
+                and bool((wdf["points"].fillna(0) > 0).any())
+            )
+            if week_final or live_points:
                 wdf["use_score"] = wdf["points"]
+                mode = "final" if week_final else "live"
+            else:
+                wdf["use_score"] = wdf.get("proj", pd.Series(dtype=float))
+                mode = "proj"
             for _, row in wdf.iterrows():
                 score = row.get("use_score")
                 rows.append({
@@ -16520,7 +16538,7 @@ def _render_weekly_highlights(
 
     # Fall back to projected totals when no df_weekly data for this week
     if not rows and proj_by_roster and matchups_by_week:
-        is_projected = True
+        mode = "proj"
         for m in (matchups_by_week.get(week) or []):
             mid = m.get("matchup_id", 0)
             for side in ("left", "right"):
@@ -16608,13 +16626,24 @@ def _render_weekly_highlights(
             opp = summary["loser"] if won else summary["winner"]
             bar_html = _seg_bar(_score_share(team["use_score"], opp["use_score"]))
             if bar_html:
-                cap_text = (f"Beat {opp['owner']} {opp['use_score']:.1f}" if won
-                            else f"Lost to {opp['owner']} {opp['use_score']:.1f}")
+                # Caption wording follows the week's state: a live week is
+                # led/trailed, a pregame week is a projection, and only a
+                # finalized week was actually beaten/lost.
+                if mode == "live":
+                    cap_text = (f"Leading {opp['owner']} {opp['use_score']:.1f}" if won
+                                else f"Trailing {opp['owner']} {opp['use_score']:.1f}")
+                elif mode == "proj":
+                    cap_text = (f"Projected to beat {opp['owner']} {opp['use_score']:.1f}" if won
+                                else f"Projected to lose to {opp['owner']} {opp['use_score']:.1f}")
+                else:
+                    cap_text = (f"Beat {opp['owner']} {opp['use_score']:.1f}" if won
+                                else f"Lost to {opp['owner']} {opp['use_score']:.1f}")
                 cap_html = f'\n          <div class="whl-cap">{cap_text}</div>'
+        hero_proj = "<small>proj</small>" if mode == "proj" else ""
         return f"""
         <div class="{card_cls}"{card_attr}>
           {_seg_head(icon, title)}
-          <div class="whl-hero"{hero_attr}>{team['use_score']:.1f}</div>
+          <div class="whl-hero"{hero_attr}>{team['use_score']:.1f}{hero_proj}</div>
           {bar_html}
           <div class="whl-teams">{_team_row(team, show_score=False)}
           </div>{cap_html}
@@ -16622,10 +16651,11 @@ def _render_weekly_highlights(
 
     def _hl_matchup(seg: str, icon: str, title: str, win: dict, lose: dict, margin: float) -> str:
         bar_html = _seg_bar(_score_share(win["use_score"], lose["use_score"]))
+        margin_label = "pt margin · proj" if mode == "proj" else "pt margin"
         return f"""
         <div class="whl-card whl-seg whl-seg-{seg}">
           {_seg_head(icon, title)}
-          <div class="whl-hero">{margin:.1f}<small>pt margin</small></div>
+          <div class="whl-hero">{margin:.1f}<small>{margin_label}</small></div>
           {bar_html}
           <div class="whl-teams">{_team_row(win, show_score=True)}{_team_row(lose, show_score=True, loser=True)}
           </div>

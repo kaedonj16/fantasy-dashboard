@@ -26508,10 +26508,12 @@ td.t-g, td.t-o, td.t-r { font-weight: 700; }
 .m-rivalry b { color: var(--text); }
 
 /* ESPN-style matchup header: badge row, avatar-flanked scores, team info. */
-/* Badge row is a 1fr / auto / 1fr grid, not space-between flex: the H2H
-   centre slot sits at the true middle of the card no matter how wide the
-   GOTW and Divisional badges on either side are. */
-.m-espn-badges { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; margin-bottom: 12px; }
+/* Badge row is a 1fr / auto / 1fr grid, not space-between flex, so the
+   GOTW and Divisional badges sit at the far edges no matter how wide
+   either is. The row carries badges only (the H2H lines live in the
+   score row's centre stack), so its spacing stays small: a slim gap
+   above the scores, nothing more. */
+.m-espn-badges { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; margin-bottom: 6px; }
 .m-espn-badges-l, .m-espn-badges-r { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .m-espn-badges-l { justify-self: start; }
 .m-espn-badges-r { justify-self: end; }
@@ -26521,24 +26523,30 @@ td.t-g, td.t-o, td.t-r { font-weight: 700; }
    depend on whether a team's logo exists or loads. With auto tracks, a
    missing/hidden avatar collapses its track and the scores reflow into
    the middle of the row. */
-.m-espn-score-row { display: grid; grid-template-columns: 52px 1fr 1fr 52px; gap: 12px; align-items: center; margin-bottom: 12px; }
+.m-espn-score-row { display: grid; grid-template-columns: 52px 1fr auto 1fr 52px; gap: 12px; align-items: center; margin-bottom: 12px; }
+/* Centre stack between the two scores: the H2H lines (this season +
+   all-time), compressed together (Kaedon, 2026-12-13). Plain text, no
+   pill, tight leading so the two lines read as one small block sitting
+   right above the win bar. */
+.m-espn-h2h { display: flex; flex-direction: column; align-items: center; gap: 1px; min-width: 0; text-align: center; }
+.m-espn-h2h .m-h2h, .m-espn-h2h .m-rivalry { line-height: 1.3; }
 .m-espn-av { width: 52px; height: 52px; border-radius: 50%; object-fit: cover; background: var(--card-soft); flex-shrink: 0; }
 .m-espn-num { font-size: 32px; font-weight: 800; letter-spacing: -0.03em; line-height: 1; }
 .m-espn-num.m-proj-only { opacity: 0.55; }
 .m-espn-proj { font-size: 13px; color: var(--text-muted); margin-top: 4px; }
 .m-head-espn .m-win-bar { padding-left: 0; padding-right: 0; }
-.m-espn-teams { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 4px; }
+.m-espn-teams { display: grid; grid-template-columns: 1fr auto 1fr; gap: 12px; align-items: center; margin-bottom: 4px; }
 .m-espn-tname { font-size: 13px; font-weight: 800; line-height: 1.3; }
 .m-espn-team-r { text-align: right; }
 .m-espn-meta { font-size: 13px; color: var(--text-muted); margin-top: 2px; }
 .m-streak-w { color: #16a34a; font-weight: 700; }
 .m-streak-l { color: #dc2626; font-weight: 700; }
-.m-head-espn .m-rivalry { font-size: 12px; background: var(--card-soft); border-radius: 8px; padding: 6px 10px; margin-top: 0; }
+.m-head-espn .m-rivalry { font-size: 12px; background: none; border-radius: 0; padding: 0; margin-top: 0; }
 .m-head-espn .m-h2h { text-align: center; font-size: 12px; color: var(--text-muted); margin-top: 0; }
 /* The matchup line (spread / moneyline / total from the Lineup Lab sim):
-   one slim muted line under the team names, favorite's name and the
-   values in bold. Centred on the slide head at every width. */
-.m-line { margin: 7px 2px 0; padding: 0 2px; display: flex; align-items: center; justify-content: center; gap: 7px; font-size: 12.5px; color: var(--text-muted); flex-wrap: nowrap; white-space: nowrap; overflow: hidden; }
+   one slim muted line centred between the team names on their own row,
+   favorite's name and the values in bold. */
+.m-line { margin: 0; padding: 0 2px; display: flex; align-items: center; justify-content: center; gap: 7px; font-size: 12.5px; color: var(--text-muted); flex-wrap: nowrap; white-space: nowrap; overflow: hidden; }
 .m-line-v b { color: var(--text); font-weight: 800; }
 .m-line-dot { opacity: .6; }
 @media (max-width: 640px) {
@@ -62247,6 +62255,68 @@ html:not([data-theme="dark"]) .home-pro-inner { background: #f2f7fb; }
     display: none;
 }
 
+/* Desktop/tablet hub preview header: the same Sleeper-density compact
+   header the phone layout gets (its copy is phone-scoped inside the
+   max-768 block further down). Without it, wider hubs fall back to the
+   full ESPN Matchups header (52px avatars, 32px scores). The density
+   is all that changes here: avatars, scores and team names stay pinned
+   to the left and right edges at full column width, and the H2H centre
+   stack / centred game line fill the middle (Kaedon, 2026-12-13).
+   Scoped to .weekly-hub: the standalone Matchups page keeps its big
+   header. */
+@media (min-width: 769px) {
+    .weekly-hub .m-head {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        box-shadow: var(--shadow-sm);
+        padding: 8px 10px;
+        margin-bottom: 8px;
+    }
+    .weekly-hub .m-espn-badges {
+        margin-bottom: 6px;
+        gap: 6px;
+    }
+    .weekly-hub .m-espn-score-row {
+        grid-template-columns: 28px 1fr auto 1fr 28px;
+        gap: 8px;
+        margin-bottom: 6px;
+    }
+    .weekly-hub .m-espn-av {
+        width: 28px;
+        height: 28px;
+    }
+    .weekly-hub .m-espn-num { font-size: 24px; }
+    .weekly-hub .m-espn-proj {
+        font-size: 11.5px;
+        margin-top: 2px;
+    }
+    .weekly-hub .m-espn-wp { display: inline; }
+    .weekly-hub .m-win-bar {
+        padding: 0 2px 8px;
+        margin-bottom: 0;
+    }
+    .weekly-hub .m-head .m-win-bar .m-wp-pct { display: none; }
+    .weekly-hub .m-wp-track { height: 4px; }
+    .weekly-hub .m-espn-teams {
+        gap: 8px;
+        margin-bottom: 0;
+    }
+    .weekly-hub .m-espn-team { min-width: 0; }
+    .weekly-hub .m-espn-tname {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    .weekly-hub .m-espn-meta {
+        font-size: 11px;
+        margin-top: 1px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+}
+
 .week-leaders-band.wk-leaders-strip .week-side-panel.active {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -63172,9 +63242,6 @@ body.otc-sticky-on { padding-bottom: 72px; }
    ============================================================ */
 .m-dots { display: none; }
 .m-espn-wp { display: none; }
-/* Second home for the slide's H2H lines, shown only in the Weekly
-   Hub's phone layout (under the team records); hidden elsewhere. */
-.m-h2h-under { display: none; }
 
 @media (min-width: 1100px) {
     /* The League tab exists only in the mobile single-column layout;
@@ -63389,7 +63456,7 @@ body.otc-sticky-on { padding-bottom: 72px; }
         gap: 6px;
     }
     .weekly-hub .m-espn-score-row {
-        grid-template-columns: 28px 1fr 1fr 28px;
+        grid-template-columns: 28px 1fr auto 1fr 28px;
         gap: 8px;
         margin-bottom: 6px;
     }
@@ -63431,32 +63498,14 @@ body.otc-sticky-on { padding-bottom: 72px; }
         overflow: hidden;
         text-overflow: ellipsis;
     }
-    /* H2H lines leave the badge row at phone widths: the same markup
-       renders again in .m-h2h-under, one small muted line centred
-       under the two record lines (mock parity). The GOTW and
-       DIVISIONAL chips keep the top row to themselves. */
-    .weekly-hub .m-espn-badges-c { display: none; }
-    .weekly-hub .m-h2h-under {
-        display: block;
-        margin-top: 3px;
-        text-align: center;
+    /* H2H lines live in the score row's centre stack at every width
+       (they left the badge row 2026-12-13), compressed tighter here:
+       11px, snug leading, so the stack stays small between the two
+       phone-width scores. */
+    .weekly-hub .m-espn-h2h .m-h2h,
+    .weekly-hub .m-espn-h2h .m-rivalry {
         font-size: 11px;
-        line-height: 1.2;
-        color: var(--text-subtle);
-    }
-    .weekly-hub .m-h2h-under .m-h2h {
-        font-size: 11px;
-        color: inherit;
-    }
-    .weekly-hub .m-h2h-under .m-rivalry {
-        font-size: 11px;
-        color: inherit;
-        margin-top: 0;
-        padding: 0;
-    }
-    .weekly-hub .m-h2h-under .m-rivalry b {
-        color: inherit;
-        font-weight: 600;
+        line-height: 1.25;
     }
     .weekly-hub .m-gotw-why-mobile { margin-top: 2px; }
 

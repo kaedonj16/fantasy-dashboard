@@ -1,21 +1,17 @@
-"""Matchup H2H line placement (Kaedon's screenshot, 2026-10-19).
+"""Matchup head layout (Kaedon, 2026-12-13, superseding 2026-10-19).
 
 The head-to-head lines (this-season H2H + the client-filled all-time
-rivalry line) used to render under the team names at the bottom of the
-matchup head. Kaedon moved them to the top: centre slot of the badge
-row, on the same row as the GOTW and Divisional badges, always in the
-middle. The badge row is a 1fr / auto / 1fr grid so the centre is the
-true middle regardless of badge widths; on phones the centre slot is
-capped and wraps inside its pill so the badges never overlap it.
+rivalry line) sit compressed in the centre stack of the score row,
+between the two scores, right above the win bar. The badge row above
+them carries badges only (GOTW left, Divisional right) with slim
+spacing. The game line (spread / ML / O/U) is centred between the two
+team names on the team row, not on its own row under them.
 
-Verified in a Playwright replica of the head: centre-slot centre ==
-card centre at 874px, 390px and 360px, zero overlap, zero page overflow.
-
-Scoped exception (Kaedon, 2026-11-02): in the Weekly Hub's phone
-layout only, the centre slot is hidden and a duplicate of the same
-H2H block renders under the team records (.m-h2h-under, display:none
-everywhere else). The centre slot remains the canonical home at
-every other width and surface.
+History: the H2H lines began under the team names (pre-2026-10-19),
+moved to the badge row's centre slot (2026-10-19), with a duplicate
+under the records for the Weekly Hub phone layout (2026-11-02). The
+2026-12-13 layout replaces both: one copy, in the score row, at every
+width and surface.
 """
 import pathlib
 
@@ -26,31 +22,39 @@ MATCHUPS = (
 ).read_text(encoding="utf-8")
 
 
-def test_h2h_renders_in_the_badge_row_centre_slot():
-    assert "<div class='m-espn-badges-c'>{h2h_html}</div>" in MATCHUPS
-    # Two emission sites for the H2H block: the centre slot (canonical)
-    # and the .m-h2h-under duplicate the Weekly Hub's phone layout
-    # shows under the team records instead. No third copy may appear.
-    assert MATCHUPS.count("{h2h_html}") == 2
-    assert "<div class='m-h2h-under'>{h2h_html}</div>" in MATCHUPS
-    # The badge row now renders even when only the H2H lines exist
-    # (no GOTW, no divisional game), so the centre is always populated.
-    assert "if gotw_badge_html or div_badge_html or h2h_html:" in MATCHUPS
+def test_h2h_renders_once_in_the_score_row_centre_stack():
+    assert '<div class="m-espn-h2h">{h2h_html}</div>' in MATCHUPS
+    # One emission site only: the old badge-row centre slot and the
+    # .m-h2h-under duplicate are both gone.
+    assert MATCHUPS.count("{h2h_html}") == 1
+    assert "m-h2h-under" not in MATCHUPS
+    assert "m-h2h-under" not in CSS
 
 
-def test_badge_row_grid_keeps_the_centre_at_the_true_middle():
-    assert (
-        ".m-espn-badges { display: grid; "
-        "grid-template-columns: 1fr auto 1fr;"
-    ) in CSS
+def test_badge_row_is_badges_only():
+    assert "if gotw_badge_html or div_badge_html:" in MATCHUPS
+    assert "<div class='m-espn-badges-c'></div>" in MATCHUPS
+    assert ".m-espn-badges { display: grid; " \
+        "grid-template-columns: 1fr auto 1fr;" in CSS
     assert ".m-espn-badges-l { justify-self: start; }" in CSS
     assert ".m-espn-badges-r { justify-self: end; }" in CSS
-    assert ".m-espn-badges-c {" in CSS
-    # The old bottom-of-head spacing is gone now the lines live up top.
-    assert "margin-top: 8px; }" not in CSS.split(".m-head-espn .m-rivalry")[1].split("\n")[0]
+    # Slim spacing: the badge row's margin under it is 6px, not 12px.
+    assert "align-items: center; gap: 8px; margin-bottom: 6px; }" in CSS
 
 
-def test_phone_centre_slot_is_capped_and_badges_shrink():
-    assert ".m-espn-badges-c { max-width: 144px; }" in CSS
-    assert ".m-espn-badges .div-badge { font-size: 10px; padding: 2px 6px; }" in CSS
-    assert ".m-espn-badges .m-gotw-badge { font-size: 10px; padding: 3px 6px; }" in CSS
+def test_score_and_team_rows_have_centre_columns():
+    assert ("grid-template-columns: 52px 1fr auto 1fr 52px;" in CSS)
+    assert ".m-espn-teams { display: grid; " \
+        "grid-template-columns: 1fr auto 1fr;" in CSS
+    # The game line renders between the two team infos in source order.
+    left = MATCHUPS.index("_espn_team_info(m['left'], 'left')")
+    line = MATCHUPS.index("{line_html}", left)
+    right = MATCHUPS.index("_espn_team_info(m['right'], 'right')", left)
+    assert left < line < right
+
+
+def test_h2h_stack_is_compressed_plain_text():
+    assert ".m-espn-h2h { display: flex; flex-direction: column;" in CSS
+    # No pill behind the all-time line in the head any more.
+    assert ".m-head-espn .m-rivalry { font-size: 12px; " \
+        "background: none;" in CSS
