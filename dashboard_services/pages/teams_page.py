@@ -287,7 +287,11 @@ def build_teams_body(ctx: dict) -> str:
     # one displayed trait per team, computed once per page build from
     # the dynasty value lookup (a redraft/keeper league's cards grade on
     # this-season values, but the labels always read dynasty assets,
-    # exactly as prototyped). Fails open: no labels, page unchanged.
+    # exactly as prototyped). Fails open on error: no labels, page
+    # unchanged. Fails CLOSED on thin profile coverage: when too little
+    # of a league's rostered value carries a player profile, the
+    # compute returns no labels rather than wrong ones (see the
+    # coverage guard in dashboard_services/team_labels.py).
     # Gates live in dashboard_services/team_labels.py.
     _team_labels: Dict[int, Dict] = {}
     _tl_payload: Dict[str, Dict] = {}
@@ -323,6 +327,7 @@ def build_teams_body(ctx: dict) -> str:
                 continue
             _rsettings = _r.get("settings") or {}
             _tl_players = []
+            _tl_total_value = 0.0
             for _pid in (_r.get("players") or []):
                 _prow = _tl_by_id.get(str(_pid))
                 if not _prow:
@@ -333,6 +338,9 @@ def build_teams_body(ctx: dict) -> str:
                     _pval = 0.0
                 if _pval <= 0:
                     continue
+                # Coverage denominator: every valued rostered player,
+                # whether or not a profile row exists for him.
+                _tl_total_value += _pval
                 _entry = (_tl_profiles.get(str(_pid)) or {}).get(_tl_format)
                 if not _entry or not _entry.get("primary"):
                     continue
@@ -367,6 +375,7 @@ def build_teams_body(ctx: dict) -> str:
                 "roster_count": len(_r.get("players") or []),
                 "players": _tl_players,
                 "picks": _tl_picks,
+                "total_value": _tl_total_value,
             })
         _team_labels = compute_team_labels(
             _tl_inputs, league_kind=_tl_kind,
@@ -925,29 +934,38 @@ def build_teams_body(ctx: dict) -> str:
                     f"<span class='tsc-avatar-wrap tsc-avatar-mono'>{html.escape(_initials)}</span>"
                 )
             _you_pill = "<span class='tsc-you'>YOU</span>" if _is_viewer else ""
-            # Team value label line (dynasty composition label under the
-            # team name; hidden on the This Season pass of a dynasty
-            # league, where the cards grade on redraft values).
-            _tl_line = ""
+            # Team value label (dynasty composition label), rendered IN
+            # LINE at the head of the card's existing tag row (the
+            # .tsc-status row: dot + window word + shape tag), first in
+            # the row, one shared row template. Hidden on the This
+            # Season pass of a dynasty league, where the cards grade on
+            # redraft values.
+            _tl_inline = ""
             if not is_redraft_m or not _has_mode_toggle:
                 _tl = _team_labels.get(rid) or {}
                 if _tl.get("primary"):
-                    _tl_line = (
-                        "<div class='tsc-tl-line'>"
+                    _tl_inline = (
+                        "<span class='tsc-tl-group'>"
                         f"<button type='button' class='tsc-tl-name' data-tl-rid='{rid}' "
                         f"aria-haspopup='dialog' aria-expanded='false'>{html.escape(str(_tl['primary']))}</button>"
                     )
                     if _tl.get("trait"):
-                        _tl_line += (
+                        _tl_inline += (
                             "<span class='tsc-tl-sep' aria-hidden='true'>&middot;</span>"
                             f"<button type='button' class='tsc-tl-name is-trait' data-tl-rid='{rid}' "
                             f"aria-haspopup='dialog' aria-expanded='false'>{html.escape(str(_tl['trait']))}</button>"
                         )
-                    _tl_line += "</div>"
+                    _tl_inline += (
+                        "</span>"
+                        "<span class='tsc-tl-div' aria-hidden='true'></span>"
+                    )
             _status_label = html.escape(_win_window) if _win_window else "Unranked"
-            _shape_tag = (
-                f" <span class='tsc-shape'>{html.escape(_shape)}</span>" if _shape else ""
-            )
+            # The old roster-shape pills (TOP-HEAVY / DEEP / PICK-LOADED
+            # / CLIFF RISK from the grade's roster_shape) no longer
+            # render on the cards: the team label system carries those
+            # concepts now (Kaedon, 2026-12-13). The grade still
+            # computes roster_shape for other surfaces (portfolio
+            # board); only this card pill is gone.
 
             # Positional Index: diverging bar around the league average (z = 0).
             # Capped at +/-2 sigma, which fills a full half-track (Mock 4 style).
@@ -974,8 +992,7 @@ def build_teams_body(ctx: dict) -> str:
                 f"    {_avatar_html}"
                 "    <div class='tsc-idtext'>"
                 f"      <div class='tsc-namerow'><span class='tsc-name'>{html.escape(str(name))}</span>{_you_pill}</div>"
-                f"      {_tl_line}"
-                f"      <div class='tsc-status'><span class='tsc-dot' style='background:{_win_color};'></span>{_status_label}{_shape_tag}</div>"
+                f"      <div class='tsc-status'>{_tl_inline}<span class='tsc-dot' style='background:{_win_color};'></span>{_status_label}</div>"
                 "    </div>"
                 f"    {_grade_chip}"
                 "  </div>"

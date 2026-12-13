@@ -21,6 +21,16 @@ a stale snapshot). The page builder assembles the inputs from its ctx:
 rosters / standings, the league-format dynasty value lookup, the
 stored player profiles for the league's format, and draft-pick assets
 priced with the site's pick values.
+
+Coverage guard (fail closed): labels are only as good as the player
+profiles underneath them. Each team input may carry ``total_value``
+(the dynasty value of ALL its valued rostered players, profiled or
+not); the profiled share of that value is the team's coverage. When
+the league's coverage, or any single team's, falls below
+COVERAGE_FLOOR, no label is produced for it: a missing label is
+acceptable, a wrong one is not. (Shipped 2026-12-13 after the profile
+table sat empty in production and every gated share collapsed to
+zero, leaving the league reading Middle Pack / Rebuilder.)
 """
 from __future__ import annotations
 
@@ -61,6 +71,13 @@ _GROUPS = {
 }
 # Player traits that mark decline risk under a price (displayed trait only).
 _CLIFF_TRAITS = {"Cliff Edge", "Uninsulated"}
+
+# Minimum share of a team's (or league's) rostered dynasty value that
+# must carry a player profile before any label is computed from it.
+# Healthy operation sits far above this (the unprofiled tail is
+# kickers, defenses and deep stashes, a few percent of value); the
+# broken state that motivated the guard measured 0%.
+COVERAGE_FLOOR = 0.5
 
 _FLEX_SLOTS = {
     "FLEX": {"RB", "WR", "TE"},
@@ -229,6 +246,10 @@ def compute_team_labels(teams, *, league_kind="dynasty", roster_positions=None,
       DISPLAYED trait (or None); roster_count is the full roster size
       (matched + unvalued) for the Dead Weight spot count; picks are
       {season, round, original_roster_id} assets the team owns.
+      A team may also carry total_value: the dynasty value of ALL its
+      valued rostered players (profiled + unprofiled). It drives the
+      coverage guard; when absent, the profiled players' own value is
+      the denominator (coverage reads as full, the pre-guard behavior).
     league_kind: "dynasty" | "keeper" | "redraft" (the keeper variant
       applies only to "keeper").
     pick_values: {"<season>_<round>_<band>": value} site pick prices;
@@ -259,6 +280,26 @@ def compute_team_labels(teams, *, league_kind="dynasty", roster_positions=None,
         tt["_roster_positions"] = roster_positions
         measures[t["roster_id"]] = _team_measures(tt, pick_value)
 
+    # Coverage guard (fail closed): the profiled share of rostered
+    # value, per team and league-wide. Below the floor the composition
+    # shares are built on too little of the roster to mean anything,
+    # so the affected teams get NO label rather than a wrong one.
+    for t in teams:
+        m = measures[t["roster_id"]]
+        total = t.get("total_value")
+        if total is None:
+            total = m["roster_value"]
+        m["coverage"] = (m["roster_value"] / total) if total else 0.0
+        m["coverage_ok"] = bool(total) and m["coverage"] >= COVERAGE_FLOOR
+    _cov_num = sum(measures[t["roster_id"]]["roster_value"] for t in teams)
+    _cov_den = sum(
+        (t.get("total_value")
+         if t.get("total_value") is not None
+         else measures[t["roster_id"]]["roster_value"])
+        for t in teams)
+    if not _cov_den or (_cov_num / _cov_den) < COVERAGE_FLOOR:
+        return {}
+
     def pct_of(key, rid):
         return _pct([measures[r][key] for r in measures], measures[rid][key])
 
@@ -270,6 +311,8 @@ def compute_team_labels(teams, *, league_kind="dynasty", roster_positions=None,
     for t in teams:
         rid = t["roster_id"]
         m = measures[rid]
+        if not m["coverage_ok"]:
+            continue
         P = lambda key: pct_of(key, rid)  # noqa: E731
         pf_pct = P("pf")
         age_pct = P("wtd_age")
