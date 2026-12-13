@@ -241,6 +241,100 @@ def test_trait_precedence_order():
     # Skattebo: Uninsulated over Roster Trap).
 
 
+def _stub_production_inputs(monkeypatch):
+    """Isolate build_production_inputs from every production store.
+
+    Population: 1001 is valued in both formats, 1002 only in 1QB
+    (absent from the SF map), 1004 only in Superflex (absent from the
+    1QB-filtered loader output entirely).
+
+    The current-values loader is stubbed through sys.modules (scoped
+    by monkeypatch, auto-undone): the real module imports numpy at
+    load, which the lint/unit CI shard does not install, so importing
+    it here would fail there even though the loader is never called."""
+    import sys
+    import types
+
+    import utils.utils as utils_mod
+
+    current = [
+        {"id": "1001", "name": "Both Formats RB", "position": "RB",
+         "team": "DET", "age": 25.0, "value": 500.0},
+        {"id": "1002", "name": "One QB Only QB", "position": "QB",
+         "team": "BUF", "age": 28.0, "value": 300.0},
+        {"id": "1003", "name": "Pick Asset", "position": "PICK",
+         "team": None, "age": None, "value": 100.0},
+    ]
+    pvh_stub = types.ModuleType("dashboard_services.player_value_history")
+    pvh_stub.load_current_values_from_db = lambda: current
+    monkeypatch.setitem(sys.modules,
+                        "dashboard_services.player_value_history", pvh_stub)
+    monkeypatch.setattr(vp, "_sf_current_values", lambda: {
+        "1001": {"value_sf": 700.0, "position": "RB", "team": "DET", "age": 25.0},
+        "1004": {"value_sf": 900.0, "position": "QB", "team": "NYJ", "age": 24.0},
+    })
+    monkeypatch.setattr(utils_mod, "load_players_index", lambda: {
+        "1004": {"name": "SF Only QB", "team": "NYJ"},
+    })
+    monkeypatch.setattr(vp, "_current_season", lambda: 2026)
+    populations = {}
+
+    def _fake_payload(rows):
+        ids = [str(r.get("id")) for r in rows]
+        populations.setdefault("calls", []).append(ids)
+        return {pid: {"id": pid, "position": None, "ppg": 12.0, "ppg_games": 10}
+                for pid in ids}
+
+    monkeypatch.setattr(vp, "_production_payload", _fake_payload)
+    monkeypatch.setattr(vp, "_production_raw", lambda pool, seasons: {})
+    monkeypatch.setattr(vp, "_production_injury_data",
+                        lambda pool, seasons: {"seasons": seasons})
+    return populations
+
+
+def test_pools_are_built_per_format(monkeypatch):
+    # Kaedon's ruling: handle SF values too. A player enters a format's
+    # pool iff his value in THAT format is > 0, and each pool row
+    # carries that format's current value.
+    populations = _stub_production_inputs(monkeypatch)
+    pools, payloads, _raw, _inj, _seasons = vp.build_production_inputs()
+    qb = {r["id"]: r for r in pools["1qb"]}
+    sf = {r["id"]: r for r in pools["sf"]}
+    assert set(qb) == {"1001", "1002"}
+    assert set(sf) == {"1001", "1004"}
+    assert qb["1001"]["value"] == 500.0
+    assert sf["1001"]["value"] == 700.0
+    assert sf["1004"]["value"] == 900.0
+    # The SF-only player's identity resolves like the loader's does
+    # (players index), and his PPG backfills from the SF payload.
+    assert sf["1004"]["name"] == "SF Only QB"
+    assert sf["1004"]["ppg"] == 12.0
+    # The SF payload population includes the SF-only player; the 1QB
+    # payload population is the loader population, unchanged.
+    assert "1004" not in populations["calls"][0]
+    assert "1004" in populations["calls"][1]
+    assert "1004" in payloads["sf"] and "1004" not in payloads["1qb"]
+
+
+def test_compute_runs_each_format_on_its_own_pool(monkeypatch):
+    pools = {"1qb": [{"id": "1002"}], "sf": [{"id": "1004"}]}
+    payloads = {"1qb": {"1002": {}}, "sf": {"1004": {}}}
+    monkeypatch.setattr(vp, "build_production_inputs",
+                        lambda: (pools, payloads, {}, {"seasons": (2025, 2026)},
+                                 (2025, 2026)))
+    calls = []
+
+    def _fake_run_pool(pool, payload_by_id, raw, inj_data, *, value_key):
+        calls.append((pool, payload_by_id, value_key))
+        return [], {}, "2026-12-11"
+
+    monkeypatch.setattr(vp, "run_pool", _fake_run_pool)
+    out = vp.compute_value_profiles(store=False)
+    assert set(out) == {"1qb", "sf"}
+    assert calls[0] == (pools["1qb"], payloads["1qb"], "value_1qb")
+    assert calls[1] == (pools["sf"], payloads["sf"], "value_sf")
+
+
 def test_profiles_loader_fails_open(monkeypatch):
     import dashboard_services.db as db
 
