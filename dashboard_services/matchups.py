@@ -2725,13 +2725,13 @@ def format_player_stats(
         # whenever the feed reports it. Everything else is a tally, so a 0 means
         # it did not happen -- drop it rather than pad the line with empties.
         if any(k in combined for k in ("pts_allow", "points_allowed", "def_pts_allow", "dst_pa")):
-            parts.append(f"{int(pa)} pa")
-        if sack: parts.append(phrase(sack, "sack", "sacks"))
-        if ints: parts.append(phrase(ints, "int", "ints"))
+            parts.append(f"{int(pa)} PA")
+        if sack: parts.append(phrase(sack, "Sack", "Sacks"))
+        if ints: parts.append(phrase(ints, "INT", "INTs"))
         if fr: parts.append(phrase(fr, "fr", "fr"))
         if td: parts.append(phrase(td, "td", "tds"))
         if ff: parts.append(phrase(ff, "ff", "ff"))
-        if ya: parts.append(f"{int(ya)} ya")
+        if ya: parts.append(f"{int(ya)} YA")
 
         return ", ".join(parts)
 
@@ -2826,7 +2826,13 @@ def format_player_stats(
         else:
             return None
 
-        if not has_any_stats(combined):
+        # A reported points-allowed is a real line on its own (fmt_dst_line
+        # shows it even for a shutout); the all-zero tally gate must not
+        # suppress a pa-only defense whose feed reported nothing else.
+        if not has_any_stats(combined) and not any(
+            k in combined
+            for k in ("pts_allow", "points_allowed", "def_pts_allow", "dst_pa")
+        ):
             return None
 
         return fmt_dst_line(combined)
@@ -2966,6 +2972,15 @@ def _sleeper_skill_stat_line(season, w, pid, pos, name, team_code) -> Optional[s
     except Exception:
         return None
     row = week.get(str(pid))
+    if not isinstance(row, dict) and pos == "DEF":
+        # The Sleeper payload keys team defenses by team abbreviation, not by
+        # a player id -- Sleeper leagues use the abbreviation as the pid, but
+        # other platforms carry a numeric/None pid, so fall back to the team
+        # code (canonical and raw) before giving up on the line.
+        for key in (canon_team(team_code), team_code):
+            if key and isinstance(week.get(str(key)), dict):
+                row = week.get(str(key))
+                break
     if not isinstance(row, dict):
         return None
     mapped: Dict[str, Any] = {}
@@ -2988,8 +3003,15 @@ def _sleeper_skill_stat_line(season, w, pid, pos, name, team_code) -> Optional[s
     if not mapped:
         return None
     # Reuse the real formatter by handing it a one-player, one-team snapshot in
-    # the shape it already understands.
-    synthetic = {team_code: {pos: {normalize_name(name): mapped}}}
+    # the shape it already understands. A DEF line is the exception: the
+    # formatter's DEF branch sums the team's IDP bucket (its "team defense"
+    # slot), never a per-player DEF bucket -- a synthetic {DEF: {...}} entry
+    # always read back as no stats, so the Sleeper gap-fill could never
+    # produce a defense line and final DST rows fell to "Stats unavailable".
+    if pos == "DEF":
+        synthetic = {team_code: {"IDP": {"team defense": mapped}}}
+    else:
+        synthetic = {team_code: {pos: {normalize_name(name): mapped}}}
     return format_player_stats(synthetic, team_code, pos, name)
 
 
