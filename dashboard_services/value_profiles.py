@@ -2121,7 +2121,18 @@ def get_value_profiles():
                     """
                 )
                 rows = cur.fetchall()
-        for pid, fmt, primary, pwhy, trait, twhy, also, saf in rows:
+        for row in rows:
+            # get_conn() cursors use psycopg's dict_row factory: rows are
+            # dicts keyed by column name, never positional tuples.
+            row = dict(row)
+            pid = row.get("player_id")
+            fmt = row.get("format")
+            primary = row.get("primary_profile")
+            pwhy = row.get("primary_why")
+            trait = row.get("trait")
+            twhy = row.get("trait_why")
+            also = row.get("also_earned_traits")
+            saf = row.get("set_and_forget")
             if isinstance(also, str):
                 try:
                     also = _json.loads(also)

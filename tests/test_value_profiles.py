@@ -382,6 +382,94 @@ def test_profiles_loader_fails_open(monkeypatch):
     assert vp.get_value_profiles() == {}
 
 
+class _DictRowCursor:
+    """Fake cursor mirroring the real pool: dashboard_services.db builds
+    every connection with psycopg's dict_row factory, so fetchall()
+    returns a list of DICTS keyed by column name, never tuples. Fakes
+    must mirror that shape (AGENTS.md psycopg3 lesson)."""
+
+    def __init__(self, rows):
+        self._rows = rows
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, *args, **kwargs):
+        pass
+
+    def fetchall(self):
+        return list(self._rows)
+
+
+class _DictRowConn:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def cursor(self):
+        return _DictRowCursor(self._rows)
+
+    def commit(self):
+        pass
+
+
+def test_profiles_loader_reads_dict_rows(monkeypatch):
+    # Regression: get_value_profiles() once unpacked each row as a
+    # positional tuple. Against dict_row cursors that silently yielded
+    # the column NAMES as values, so every real player lookup missed
+    # and the live payloads served null profiles for the whole pool
+    # even though the table was fully populated. Feed dict rows through
+    # the real loader and assert the entries come back populated.
+    import dashboard_services.db as db
+
+    rows = [
+        {"player_id": "4242", "format": "1qb",
+         "primary_profile": "Cornerstone", "primary_why": "elite and young",
+         "trait": "Backed Pop", "trait_why": "pop with support",
+         # JSONB can arrive as a raw string on some paths: the loader's
+         # string-parse fallback must still apply.
+         "also_earned_traits": "[\"Whipsaw\"]", "set_and_forget": True},
+        {"player_id": "4242", "format": "sf",
+         "primary_profile": "Prime Core", "primary_why": "sf why",
+         "trait": None, "trait_why": None,
+         "also_earned_traits": [], "set_and_forget": False},
+        {"player_id": "7777", "format": "1qb",
+         "primary_profile": None, "primary_why": None,
+         "trait": None, "trait_why": None,
+         "also_earned_traits": [], "set_and_forget": False},
+    ]
+    monkeypatch.setattr(db, "get_conn", lambda: _DictRowConn(rows))
+    vp._PROFILES_CACHE["data"] = None
+    vp._PROFILES_CACHE["ts"] = 0.0
+    try:
+        out = vp.get_value_profiles()
+    finally:
+        vp._PROFILES_CACHE["data"] = None
+        vp._PROFILES_CACHE["ts"] = 0.0
+    assert set(out) == {"4242", "7777"}
+    one_qb = out["4242"]["1qb"]
+    assert one_qb["primary"] == "Cornerstone"
+    assert one_qb["primary_why"] == "elite and young"
+    assert one_qb["trait"] == "Backed Pop"
+    assert one_qb["trait_why"] == "pop with support"
+    assert one_qb["also_earned_traits"] == ["Whipsaw"]
+    assert one_qb["set_and_forget"] is True
+    sf = out["4242"]["sf"]
+    assert sf["primary"] == "Prime Core"
+    assert sf["trait"] is None
+    assert sf["set_and_forget"] is False
+    # A stored row with no labels at all still maps to a None entry.
+    assert out["7777"] == {"1qb": None, "sf": None}
+
+
 def test_changelog_entry_present():
     from tests.pin_helpers import changelog_entry
     entry = changelog_entry("Value Profiles", tag="feature")
