@@ -1241,12 +1241,16 @@
     return -1;
   }
   function _downDist(ev) {
-    var d = ev.down, dist = ev.distance;
-    if (!d && !dist) return '';
-    var ord = ({'1':'1st','2':'2nd','3':'3rd','4':'4th'})[String(d)] || (d ? (d + 'th') : '');
-    if (ord && dist) return ord + ' & ' + dist;
-    if (ord) return ord + ' down';
-    return dist ? ('& ' + dist) : '';
+    // Only a real scrimmage down (1-4) has a down & distance. Kickoffs
+    // and other no-down plays arrive with down 0 (ESPN start.down) or no
+    // down at all; rendering those literally produced "0th & 0" on
+    // special-teams cards, so they get no situation text at all.
+    var d = parseInt(ev.down, 10);
+    if (!(d >= 1 && d <= 4)) return '';
+    var ord = ({1:'1st', 2:'2nd', 3:'3rd', 4:'4th'})[d];
+    var dist = ev.distance;
+    if (dist != null && String(dist) !== '') return ord + ' & ' + dist;
+    return ord + ' down';
   }
   // Sleeper-style running stat line for this player *through this play*
   // (e.g. "2/3 CMP, 13 YD, 1 TD"). Built from the server's cumulative snapshot.
@@ -1973,10 +1977,21 @@
       });
     }
     var rid = headlinePid ? (tags.pidToRoster[headlinePid] || '') : '';
+    // Headline name: _name() falls back to the raw pid when the returner
+    // is missing from player_info (a returner on no viewable roster, e.g.
+    // a recently signed Texan), which headlined one card "11320". A
+    // numeric ID is never a name: prefer the server's resolved returner
+    // name (full name when it resolved him, else his booth abbreviation
+    // from the play text), then the unit label.
+    var rawName = headlinePid ? _name(headlinePid) : '';
+    var resolvedName = (rawName && rawName !== headlinePid
+      && !/^\d+$/.test(String(rawName).trim())) ? rawName : '';
+    var retName = (kick.returner_name && !/^\d+$/.test(String(kick.returner_name).trim()))
+      ? kick.returner_name : '';
     return Object.assign(base, {
       pid: headlinePid,
-      name: headlinePid ? _name(headlinePid)
-        : (kick.returner_name || (headlineTeam ? headlineTeam + ' DEF' : 'Special teams')),
+      name: resolvedName || retName
+        || (headlineTeam ? headlineTeam + ' DEF' : 'Special teams'),
       pos: headlinePid ? _pos(headlinePid) : '',
       nflTeam: headlinePid ? _team(headlinePid) : headlineTeam,
       rosterId: rid, owner: rid ? _ownerName(rid) : '',
@@ -5810,10 +5825,25 @@
     // On a return TD the card's points ride with the D/ST row (the
     // existing def_td handling), but the headline is the returner --
     // his name and photo carry the card.
-    var stHead = (ev.specialTeams === 'return_td' && ev.kick && ev.kick.returner_pid)
-      ? { pid: ev.kick.returner_pid, name: ev.kick.returner_name || _name(ev.kick.returner_pid) }
-      : null;
+    var stHead = null;
+    if (ev.specialTeams === 'return_td' && ev.kick && ev.kick.returner_pid) {
+      var stRaw = _name(ev.kick.returner_pid);
+      var stResolved = (stRaw && stRaw !== ev.kick.returner_pid
+        && !/^\d+$/.test(String(stRaw).trim())) ? stRaw : '';
+      var stRet = (ev.kick.returner_name && !/^\d+$/.test(String(ev.kick.returner_name).trim()))
+        ? ev.kick.returner_name : '';
+      stHead = { pid: ev.kick.returner_pid, name: stRet || stResolved || 'Special Teams' };
+    }
     var headName = stHead ? stHead.name : ev.name;
+    // Last-resort guard for every card in this rendering path: a purely
+    // numeric headline is a raw player ID that leaked through as a name
+    // (see _kickSyntheticEvent), never a display name.
+    if (!headName || /^\d+$/.test(String(headName).trim())) {
+      var kickRet = (ev.kick && ev.kick.returner_name
+        && !/^\d+$/.test(String(ev.kick.returner_name).trim()))
+        ? ev.kick.returner_name : '';
+      headName = kickRet || (ev.specialTeams ? 'Special Teams' : 'Unknown player');
+    }
     var stChip = ev.specialTeams
       ? '<span class="rz-event-stchip">SPECIAL TEAMS'
         + (ev.specialTeams === 'return_td' ? ' · TD'
