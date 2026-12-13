@@ -732,6 +732,16 @@ def build_prospects_body(is_admin: bool = False) -> str:
        keeps the phone template; only a missing Value track drops. */
     #prospectsCard.rk-no-adp .pr-grid-row { grid-template-columns: 66px minmax(0,1fr) 70px 60px !important; }
     #prospectsCard.rk-no-value .pr-grid-row { grid-template-columns: 66px minmax(0,1fr) 60px !important; }
+    /* Both columns gone (a future class like 2027): the combined
+       selector outranks the single-class rules above AND the
+       combined 600px rule, so it must carry the phone template
+       itself: rank | player | grade, grade on the far right.
+       Without it the 600px combined template (rank | player |
+       prod | eff | grade) kept its prod/eff tracks reserved even
+       though those cells are display:none at this width, leaving
+       grade stranded mid-row and the player track squeezed until
+       names truncated. */
+    #prospectsCard.rk-no-value.rk-no-adp .pr-grid-row { grid-template-columns: 66px minmax(0,1fr) 60px !important; }
   }
 
   /* Prospect report-card modal styles (and the .tag-chip family
