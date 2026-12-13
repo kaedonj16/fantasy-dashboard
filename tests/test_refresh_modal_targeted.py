@@ -245,6 +245,11 @@ window.brFetchWithTimeout = function(url, opts){
     if (expireMode === 'fail') return Promise.reject(new Error('network'));
     return Promise.resolve({ ok: true, status: 200 });
   }
+  if (url.indexOf('/api/league-freshness') === 0) {
+    // The hook path stamps the freshness ts from the probe; report the
+    // build the expire kicked as already landed.
+    return Promise.resolve({ ok: true, status: 200, text: function(){ return Promise.resolve(JSON.stringify({ ok: true, cache_ts: Date.now(), building: false })); } });
+  }
   return Promise.resolve({ ok: true, status: 200, text: function(){ return Promise.resolve('<html>fresh</html>'); } });
 };
 window.brSwapPageRoot = function(){ return false; };
@@ -277,8 +282,11 @@ function wait(ms){ return new Promise(function(resolve){ realSetTimeout(resolve,
   await wait(1100);
   if (overlay.style.display !== 'none') process.exit(11);
   // Phase 3: a failing on-open run lands the failure card while the
-  // entrance is still on it; hiding removes the class.
+  // entrance is still on it; hiding removes the class. (Phase 2's
+  // refresh stamped a fresh ts, so re-stale the snapshot first --
+  // a fresh snapshot is correctly not auto-revalidate eligible.)
   expireMode = 'fail';
+  root.dataset.cacheTs = String(Date.now() - 20 * 60000);
   await window.brMaybeAutoRevalidate();
   if (overlay.getAttribute('data-state') !== 'failure') process.exit(12);
   if (overlay.style.display !== 'flex') process.exit(13);
@@ -554,7 +562,7 @@ var window = globalThis;
 var location = { href: 'http://x/sleeper/2026/abc/standings', pathname: '/sleeper/2026/abc/standings', reload: function(){} };
 window.location = location;
 var navigator = { serviceWorker: null };
-var postCount = 0, getCount = 0;
+var postCount = 0, getCount = 0, probeCount = 0;
 var root = { dataset: { cacheTs: '1000' }, querySelectorAll: function(){ return []; } };
 var sheetTime = { textContent: '', classList: { toggle: function(){} } };
 var button = { disabled: false, _brWired: false, setAttribute: function(){}, removeAttribute: function(){}, addEventListener: function(){} };
@@ -572,6 +580,10 @@ var setInterval = function(){ return 0; };
 var realSetTimeout = globalThis.setTimeout;
 window.brFetchWithTimeout = function(url, opts){
   if (url === '/api/refresh-league') { postCount++; return Promise.resolve({ ok: true, status: 200 }); }
+  if (url.indexOf('/api/league-freshness') === 0) {
+    probeCount++;
+    return Promise.resolve({ ok: true, status: 200, text: function(){ return Promise.resolve(JSON.stringify({ ok: true, cache_ts: 2000, building: false })); } });
+  }
   getCount++;
   return Promise.resolve({ ok: true, status: 200, text: function(){ return Promise.resolve(''); } });
 };
@@ -583,6 +595,9 @@ function wait(ms){ return new Promise(function(resolve){ realSetTimeout(resolve,
   await window.brRefreshLeague();
   // League expired once, the page hook ran, and NO document was fetched.
   if (postCount !== 1 || hookCalls !== 1 || getCount !== 0) process.exit(2);
+  // The hook swaps nothing, so the run polls the freshness probe and
+  // stamps the new build ts onto #page-root -- the pill's only source.
+  if (probeCount !== 1 || root.dataset.cacheTs !== '2000') process.exit(7);
   if (window.brRefreshLeague._busy) process.exit(3);
   var overlay = elements['brRefreshOverlay'];
   if (!overlay || overlay.style.display !== 'flex') process.exit(4);

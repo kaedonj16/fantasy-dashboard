@@ -5908,6 +5908,112 @@ function showLoginGate(target, opts) {
     return { html: html, cacheTs: nextTs };
   }
 
+  // Shared freshness-probe helpers, used by the document fetch below
+  // and by the targeted-refresh (page-hook) paths in doRefresh /
+  // autoRevalidate. The probe is a bare cache read (no build, no
+  // render): GET /api/league-freshness answers {cache_ts, building}
+  // from the league cache timestamp, with building tri-state (an
+  // explicit false is the server's honest "no build in flight"; a
+  // missing field is unknown and must not be read as a dropped warm).
+  function refreshAbortableWait(ms, signal) {
+    return new Promise(function (resolve, reject) {
+      var timer = setTimeout(function () {
+        if (signal && typeof signal.removeEventListener === 'function') {
+          signal.removeEventListener('abort', onAbort);
+        }
+        resolve();
+      }, ms);
+      function onAbort() {
+        clearTimeout(timer);
+        var abortErr = new Error('refresh cancelled');
+        abortErr.name = 'AbortError';
+        reject(abortErr);
+      }
+      if (signal && typeof signal.addEventListener === 'function') {
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+    });
+  }
+
+  function probeLeagueFreshness(signal, target) {
+    var parts = [];
+    try {
+      parts = new URL(target || location.href, location.href).pathname.split('/').filter(Boolean);
+    } catch (e) {
+      parts = String(target || location.href).split('/').filter(Boolean);
+    }
+    if (parts.length < 3) return Promise.reject(new Error('freshness probe unavailable'));
+    var probeUrl = '/api/league-freshness?platform=' + encodeURIComponent(parts[0])
+      + '&season=' + encodeURIComponent(parts[1])
+      + '&league_id=' + encodeURIComponent(parts[2]);
+    var probeOpts = {
+      credentials: 'same-origin', signal: signal,
+      headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' }
+    };
+    var probeReq = typeof window.brFetchWithTimeout === 'function'
+      ? window.brFetchWithTimeout(probeUrl, probeOpts, 10000)
+      : fetch(probeUrl, probeOpts);
+    return probeReq.then(function (res) {
+      if (!res.ok) throw new Error('league-freshness ' + res.status);
+      return res.text();
+    }).then(function (text) {
+      var data = JSON.parse(text);
+      var ts = data ? parseInt(data.cache_ts != null ? data.cache_ts : data.cacheTs, 10) : NaN;
+      if (!isFinite(ts)) throw new Error('league-freshness bad payload');
+      return { ts: ts, building: (data && typeof data.building === 'boolean') ? data.building : null };
+    });
+  }
+
+  // Stamp a proven-fresh build timestamp onto the live page root --
+  // exactly what the swap paths do when they copy the fresh document's
+  // data-cache-ts (see brSwapPageRoot / brSwapChangedSections). The
+  // freshness pill and the More-sheet label read only this value, so a
+  // refresh path that swaps nothing must stamp it explicitly or the
+  // pill keeps showing the pre-refresh age forever.
+  function stampFreshTs(ts) {
+    ts = parseInt(ts, 10);
+    if (!isFinite(ts) || ts <= 0) return false;
+    var root = document.getElementById('page-root');
+    if (!root) return false;
+    if (ts <= cacheTs()) return false;
+    root.dataset.cacheTs = String(ts);
+    return true;
+  }
+
+  // Targeted-hook freshness wait: after a page's own loader succeeds,
+  // poll the probe (3s interval, ~30s budget, <=10 polls -- modest, so
+  // it fits comfortably inside the manual 90s watchdog on top of the
+  // time expire + the hook already spent) until the server build the
+  // expire kicked reports a timestamp newer than beforeTs. Resolves
+  // with that ts, or null when the probe errors, the budget runs out,
+  // the run is aborted, or the probe says nothing is building and the
+  // ts has not moved (no build is coming). Callers treat null as "the
+  // hook path did not prove fresh data" and fall through to the
+  // document path instead of settling as success.
+  var HOOK_PROBE_INTERVAL_MS = 3000;
+  var HOOK_PROBE_BUDGET_MS = 30000;
+  var HOOK_PROBE_MAX_POLLS = 10;
+  function waitForHookFreshTs(beforeTs, signal) {
+    var parts = window.location.pathname.split('/').filter(Boolean);
+    if (parts.length < 3) return Promise.resolve(null);
+    var startedAt = Date.now();
+    var polls = 0;
+    function poll() {
+      if (signal && signal.aborted) return Promise.resolve(null);
+      if (polls >= HOOK_PROBE_MAX_POLLS) return Promise.resolve(null);
+      if (polls > 0 && Date.now() - startedAt >= HOOK_PROBE_BUDGET_MS) return Promise.resolve(null);
+      polls++;
+      return probeLeagueFreshness(signal, location.href).then(function (probe) {
+        if (probe.ts && probe.ts > beforeTs) return probe.ts;
+        if (probe.building === false) return null;
+        if (polls >= HOOK_PROBE_MAX_POLLS) return null;
+        if (Date.now() - startedAt >= HOOK_PROBE_BUDGET_MS) return null;
+        return refreshAbortableWait(HOOK_PROBE_INTERVAL_MS, signal).then(poll, function () { return null; });
+      }, function () { return null; });
+    }
+    return poll();
+  }
+
   function fetchFreshDocument(beforeTs, signal, url) {
     return fetchFreshDocumentImpl(beforeTs, signal, url, null);
   }
@@ -5960,23 +6066,7 @@ function showLoginGate(target, opts) {
     // cancelled run never retries.
     var STALE_RETRY_DELAYS_MS = [1250, 2500, 4000, 6000, 8000];
     function abortableWait(ms) {
-      return new Promise(function (resolve, reject) {
-        var timer = setTimeout(function () {
-          if (signal && typeof signal.removeEventListener === 'function') {
-            signal.removeEventListener('abort', onAbort);
-          }
-          resolve();
-        }, ms);
-        function onAbort() {
-          clearTimeout(timer);
-          var abortErr = new Error('refresh cancelled');
-          abortErr.name = 'AbortError';
-          reject(abortErr);
-        }
-        if (signal && typeof signal.addEventListener === 'function') {
-          signal.addEventListener('abort', onAbort, { once: true });
-        }
-      });
+      return refreshAbortableWait(ms, signal);
     }
     // Freshness-probe wait (auto-revalidate only, opts.probeFreshness):
     // the document loop below spends a full page render on every stale
@@ -5997,35 +6087,7 @@ function showLoginGate(target, opts) {
     var probeEnabled = !!(opts && opts.probeFreshness);
     var probeAttempted = false;
     function probeFreshnessTs() {
-      var parts = [];
-      try {
-        parts = new URL(target, location.href).pathname.split('/').filter(Boolean);
-      } catch (e) {
-        parts = String(target).split('/').filter(Boolean);
-      }
-      if (parts.length < 3) return Promise.reject(new Error('freshness probe unavailable'));
-      var probeUrl = '/api/league-freshness?platform=' + encodeURIComponent(parts[0])
-        + '&season=' + encodeURIComponent(parts[1])
-        + '&league_id=' + encodeURIComponent(parts[2]);
-      var probeOpts = {
-        credentials: 'same-origin', signal: signal,
-        headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' }
-      };
-      var probeReq = typeof window.brFetchWithTimeout === 'function'
-        ? window.brFetchWithTimeout(probeUrl, probeOpts, 10000)
-        : fetch(probeUrl, probeOpts);
-      return probeReq.then(function (res) {
-        if (!res.ok) throw new Error('league-freshness ' + res.status);
-        return res.text();
-      }).then(function (text) {
-        var data = JSON.parse(text);
-        var ts = data ? parseInt(data.cache_ts != null ? data.cache_ts : data.cacheTs, 10) : NaN;
-        if (!isFinite(ts)) throw new Error('league-freshness bad payload');
-        // building is tri-state: an explicit false is the server's
-        // honest "no build in flight"; a MISSING field (older payload)
-        // is unknown and must not be read as a dropped warm.
-        return { ts: ts, building: (data && typeof data.building === 'boolean') ? data.building : null };
-      });
+      return probeLeagueFreshness(signal, target);
     }
     function waitForFreshViaProbe(staleErr) {
       var startedAt = Date.now();
@@ -6265,6 +6327,26 @@ function showLoginGate(target, opts) {
           if (runId !== doRefresh._run) throw new Error('refresh cancelled');
           await pageHook();
           if (runId !== doRefresh._run) return;
+          // The hook swapped nothing, so #page-root still carries the
+          // pre-refresh cache timestamp -- and the freshness pill /
+          // More-sheet label read ONLY that value. Settling success
+          // here left the pill at its old age (e.g. "18h") forever, no
+          // matter how often Refresh ran. Wait for the freshness probe
+          // to report the build the expire kicked, stamp that ts onto
+          // the page root, and only then settle success. If no newer
+          // ts arrives (probe error, budget spent, or no build in
+          // flight), do NOT settle from the hook path: throw into the
+          // fall-through below so the global document path runs,
+          // exactly like a hook failure (leagueExpired is already
+          // true, so expire is not repeated). Non-league pages have
+          // no league timestamp to prove (the probe is unavailable
+          // and the pill does not render), so they keep settling here.
+          var hookFreshTs = await waitForHookFreshTs(beforeTs, controller ? controller.signal : undefined);
+          if (runId !== doRefresh._run) return;
+          if (hookFreshTs) stampFreshTs(hookFreshTs);
+          if (!hookFreshTs && window.location.pathname.split('/').filter(Boolean).length >= 3) {
+            throw new Error('targeted refresh did not advance the freshness timestamp');
+          }
           updateLabels();
           var hookLabel = btn && btn.querySelector && btn.querySelector('span:not(.br-sheet-time)');
           if (hookLabel) hookLabel.textContent = 'Refresh Data';
@@ -6553,9 +6635,9 @@ function showLoginGate(target, opts) {
       // Cheap tier first, like doRefresh: a page that registers its own
       // targeted loader (brPageRefresh) already owns a verified
       // in-place load for exactly its data, and the expire above is the
-      // actual data refresh -- so run only that loader and settle,
-      // with no document fetch, no stale-timestamp check, and no full
-      // rebuild-and-render wait on the first load. If the targeted
+      // actual data refresh -- so run only that loader plus the cheap
+      // freshness-probe stamp (no document fetch and no full
+      // rebuild-and-render wait on the first load) and settle. If the targeted
       // load fails, fall through to the document path below rather
       // than failing the run (the same fall-through doRefresh uses).
       var autoPageHook = window.brPageRefresh;
@@ -6564,6 +6646,18 @@ function showLoginGate(target, opts) {
           await autoPageHook();
           if (runId !== doRefresh._run) return;
           if (location.href !== startHref) return;
+          // Same freshness-pill honesty as doRefresh's hook path: the
+          // hook swapped nothing, so stamp the probe-proven build ts
+          // onto the page root before settling -- and if no newer ts
+          // arrives, fall through to the document path below instead
+          // of settling success over the old timestamp. (Eligibility
+          // already gated this pass to league routes, so the probe is
+          // always available here.)
+          var autoHookFreshTs = await waitForHookFreshTs(beforeTs, controller ? controller.signal : undefined);
+          if (runId !== doRefresh._run) return;
+          if (location.href !== startHref) return;
+          if (!autoHookFreshTs) throw new Error('targeted refresh did not advance the freshness timestamp');
+          stampFreshTs(autoHookFreshTs);
           updateLabels();
           tapOutcome = 'success';
           return;

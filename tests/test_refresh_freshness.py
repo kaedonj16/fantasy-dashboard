@@ -1708,13 +1708,19 @@ window.brFetchWithTimeout = function(url, opts){
 def test_auto_uses_page_hook_tier_without_document_fetch_node():
     """Behavioral: when the page registers a brPageRefresh loader, the
     auto pass expires the league and runs only that loader -- no
-    document fetch and no probe calls at all."""
+    document fetch. The hook swaps nothing, so the pass then polls the
+    cheap freshness probe ONCE (the build already landed) and stamps
+    the new ts onto #page-root; without that stamp the freshness pill
+    would keep showing the pre-refresh age forever."""
     src = _freshness_iife()
     harness = _AUTO_HARNESS_HEAD + r"""
 window.brPageRefresh = function(){ hookCount++; return Promise.resolve(); };
 window.brFetchWithTimeout = function(url, opts){
   if (url === '/api/refresh-league') { postCount++; return Promise.resolve(response(true)); }
-  if (url.indexOf('/api/league-freshness') === 0) { probeCount++; return Promise.resolve(response(false)); }
+  if (url.indexOf('/api/league-freshness') === 0) {
+    probeCount++;
+    return Promise.resolve(response(true, JSON.stringify({ ok: true, cache_ts: freshTs, building: false })));
+  }
   getCount++;
   return Promise.resolve(response(true, '<main id="page-root" data-cache-ts="' + freshTs + '"></main>'));
 };
@@ -1724,9 +1730,180 @@ window.brFetchWithTimeout = function(url, opts){
   if (postCount !== 1) process.exit(2);
   if (hookCount !== 1) process.exit(3);
   if (getCount !== 0) process.exit(4);
-  if (probeCount !== 0) process.exit(5);
-  if (window.brRefreshLeague._busy) process.exit(6);
+  if (probeCount !== 1) process.exit(5);
+  if (root.dataset.cacheTs !== String(freshTs)) process.exit(6);
+  if (window.brRefreshLeague._busy) process.exit(7);
   process.exit(0);
-})().catch(function(e){ console.error(e); process.exit(7); });
+})().catch(function(e){ console.error(e); process.exit(8); });
+"""
+    _run_node(harness)
+
+
+# ── Hook-path freshness stamp (2026-12-13) ─────────────────────────────────
+# The targeted (brPageRefresh) paths in doRefresh / autoRevalidate used
+# to settle success WITHOUT any page-root swap, and #page-root's
+# data-cache-ts is the freshness pill's ONLY source -- so the pill kept
+# showing the pre-refresh age ("18h") forever on every hook page.
+
+_HOOK_HARNESS_HEAD = r"""
+var window = globalThis;
+var location = { href: 'http://x/sleeper/2026/abc/standings', pathname: '/sleeper/2026/abc/standings', reload: function(){} };
+window.location = location;
+var navigator = { serviceWorker: null };
+var postCount = 0, getCount = 0, probeCount = 0, hookCount = 0;
+var staleTs = Date.now() - 18 * 3600000;
+var freshTs = Date.now();
+var root = { dataset: { cacheTs: String(staleTs) }, querySelectorAll: function(){ return []; } };
+var sheetTime = { textContent: '', classList: { toggle: function(){} } };
+var timeEl = { textContent: '' };
+var chip = { querySelector: function(){ return timeEl; }, classList: { toggle: function(){} }, style: {} };
+var button = { disabled: false, _brWired: false, setAttribute: function(){}, removeAttribute: function(){}, addEventListener: function(){} };
+var elements = { 'page-root': root, 'brSheetRefreshTime': sheetTime, 'brSheetRefresh': button, 'cache-freshness': chip };
+var document = {
+  visibilityState: 'visible',
+  getElementById: function(id){ return elements[id] || null; },
+  querySelector: function(){ return null; },
+  addEventListener: function(){},
+  createElement: function(){ return { style: {}, setAttribute: function(){}, addEventListener: function(){}, appendChild: function(){}, classList: { toggle: function(){} }, querySelector: function(){ return null; } }; },
+  body: { appendChild: function(el){ elements[el.id] = el; } }
+};
+window.matchMedia = function(){ return { matches: true }; };
+var setInterval = function(){ return 0; };
+var DOMParser = function(){};
+DOMParser.prototype.parseFromString = function(html){
+  var m = /data-cache-ts=["'](\d+)/.exec(html);
+  return { getElementById: function(id){ return id === 'page-root' && m ? { dataset: { cacheTs: m[1] } } : null; } };
+};
+window.brSwapPageRoot = function(html){
+  var m = /data-cache-ts=["'](\d+)/.exec(html);
+  if (!m) return false;
+  root.dataset.cacheTs = m[1];
+  return true;
+};
+window.brPageRefresh = function(){ hookCount++; return Promise.resolve(); };
+function response(ok, body){ return { ok: ok, status: ok ? 200 : 500, text: function(){ return Promise.resolve(body || ''); } }; }
+"""
+
+
+def test_hook_path_stamp_helpers_and_call_sites_pinned():
+    src = _freshness_iife()
+    assert "function stampFreshTs(ts)" in src
+    assert "function waitForHookFreshTs(beforeTs, signal)" in src
+    assert "function probeLeagueFreshness(signal, target)" in src
+    # The document fetch's probe now delegates to the shared helper
+    # instead of carrying a divergent copy.
+    assert "return probeLeagueFreshness(signal, target);" in src
+    # Bounded hook wait: 3s interval, ~30s budget, <=10 polls (fits the
+    # manual 90s watchdog with room to spare).
+    assert "var HOOK_PROBE_INTERVAL_MS = 3000;" in src
+    assert "var HOOK_PROBE_BUDGET_MS = 30000;" in src
+    assert "var HOOK_PROBE_MAX_POLLS = 10;" in src
+    # Both hook paths wait + stamp; the manual one throws into the
+    # document fall-through when no newer ts arrives.
+    body = src[src.index("async function doRefresh()"):src.index("window.brRefreshLeague = doRefresh;")]
+    assert "await waitForHookFreshTs(beforeTs" in body
+    assert "stampFreshTs(hookFreshTs)" in body
+    assert "targeted refresh did not advance the freshness timestamp" in body
+    auto = _auto_block()
+    assert "await waitForHookFreshTs(beforeTs" in auto
+    assert "stampFreshTs(autoHookFreshTs)" in auto
+
+
+@pytest.mark.skipif(os.environ.get("SKIP_NODE") == "1", reason="node skipped")
+def test_manual_hook_refresh_stamps_fresh_ts_and_pill_advances_node():
+    """(a) Manual hook-path refresh: the probe reports the new build,
+    the run stamps #page-root and the pill label moves 18h -> now,
+    with NO document fetch."""
+    src = _freshness_iife()
+    harness = _HOOK_HARNESS_HEAD + r"""
+window.brFetchWithTimeout = function(url, opts){
+  if (url === '/api/refresh-league') { postCount++; return Promise.resolve(response(true)); }
+  if (url.indexOf('/api/league-freshness') === 0) {
+    probeCount++;
+    return Promise.resolve(response(true, JSON.stringify({ ok: true, cache_ts: freshTs, building: true })));
+  }
+  getCount++;
+  return Promise.resolve(response(true, '<main id="page-root" data-cache-ts="' + freshTs + '"></main>'));
+};
+""" + src + r"""
+(async function(){
+  window.brUpdateFreshness();
+  if (timeEl.textContent !== '18h') process.exit(2);
+  await window.brRefreshLeague();
+  if (postCount !== 1 || hookCount !== 1) process.exit(3);
+  if (probeCount !== 1) process.exit(4);
+  if (getCount !== 0) process.exit(5);
+  if (root.dataset.cacheTs !== String(freshTs)) process.exit(6);
+  if (timeEl.textContent !== 'now') process.exit(7);
+  if (window.brRefreshLeague._busy) process.exit(8);
+  process.exit(0);
+})().catch(function(e){ console.error(e); process.exit(9); });
+"""
+    _run_node(harness)
+
+
+@pytest.mark.skipif(os.environ.get("SKIP_NODE") == "1", reason="node skipped")
+def test_manual_hook_refresh_without_ts_movement_falls_through_node():
+    """(b) Manual hook-path refresh where the probe's ts never moves
+    (building:false -- no build is coming): the run must NOT settle as
+    a hook success; it falls through to the document path (expire NOT
+    repeated) and the fresh document is what advances the ts."""
+    src = _freshness_iife()
+    harness = _HOOK_HARNESS_HEAD + r"""
+window.brFetchWithTimeout = function(url, opts){
+  if (url === '/api/refresh-league') { postCount++; return Promise.resolve(response(true)); }
+  if (url.indexOf('/api/league-freshness') === 0) {
+    probeCount++;
+    return Promise.resolve(response(true, JSON.stringify({ ok: true, cache_ts: staleTs, building: false })));
+  }
+  getCount++;
+  return Promise.resolve(response(true, '<main id="page-root" data-cache-ts="' + freshTs + '"></main>'));
+};
+""" + src + r"""
+(async function(){
+  await window.brRefreshLeague();
+  if (postCount !== 1) process.exit(2);
+  if (hookCount !== 1) process.exit(3);
+  if (probeCount !== 1) process.exit(4);
+  if (getCount !== 1) process.exit(5);
+  if (root.dataset.cacheTs !== String(freshTs)) process.exit(6);
+  if (timeEl.textContent !== 'now') process.exit(7);
+  if (window.brRefreshLeague._busy) process.exit(8);
+  process.exit(0);
+})().catch(function(e){ console.error(e); process.exit(9); });
+"""
+    _run_node(harness)
+
+
+@pytest.mark.skipif(os.environ.get("SKIP_NODE") == "1", reason="node skipped")
+def test_auto_hook_refresh_stamps_fresh_ts_node():
+    """(c) autoRevalidate hook path stamps the ts the same way: the
+    probe reports the old build on the first poll (still building) and
+    the new build on the second; the pass stamps it and the sheet
+    label advances, with NO document fetch."""
+    src = _freshness_iife()
+    harness = _AUTO_HARNESS_HEAD + r"""
+window.brPageRefresh = function(){ hookCount++; return Promise.resolve(); };
+window.brFetchWithTimeout = function(url, opts){
+  if (url === '/api/refresh-league') { postCount++; return Promise.resolve(response(true)); }
+  if (url.indexOf('/api/league-freshness') === 0) {
+    probeCount++;
+    var ts = probeCount >= 2 ? freshTs : staleTs;
+    return Promise.resolve(response(true, JSON.stringify({ ok: true, cache_ts: ts, building: probeCount < 2 })));
+  }
+  getCount++;
+  return Promise.resolve(response(true, '<main id="page-root" data-cache-ts="' + freshTs + '"></main>'));
+};
+""" + src + r"""
+(async function(){
+  await window.brMaybeAutoRevalidate();
+  if (postCount !== 1 || hookCount !== 1) process.exit(2);
+  if (probeCount !== 2) process.exit(3);
+  if (getCount !== 0) process.exit(4);
+  if (root.dataset.cacheTs !== String(freshTs)) process.exit(5);
+  if (sheetTime.textContent !== 'Updated now') process.exit(6);
+  if (window.brRefreshLeague._busy) process.exit(7);
+  process.exit(0);
+})().catch(function(e){ console.error(e); process.exit(8); });
 """
     _run_node(harness)
