@@ -119,6 +119,18 @@ def test_quick_toggles_live_beside_settings_not_in_popover():
     assert "display: flex" in actions
 
 
+def test_control_row_fits_on_one_line():
+    # Director + My Team + Big Plays + Settings stay on ONE line at phone
+    # width: the row never wraps and the pills run compact.
+    row = _css_rule(".rz-ctrl-row")
+    assert "flex-wrap: nowrap" in row
+    toggles = _css_rule(".rz-ctrl-actions .rz-bigplays-btn")
+    assert "min-height: 32px" in toggles
+    assert "font-size: 11px" in toggles
+    settings = _css_rule(".rz-ctrl-actions .rz-settings-btn")
+    assert "min-height: 32px" in settings
+
+
 def test_director_bar_matches_sibling_card_gutter():
     # The control row shares the page's 14px side gutter with the scope
     # toggle and matchup strip instead of running edge-to-edge.

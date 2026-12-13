@@ -47157,9 +47157,8 @@ a.rz-demo-link:hover {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
-    row-gap: 6px;
-    flex-wrap: wrap;
+    gap: 7px;
+    flex-wrap: nowrap;
     min-height: 44px;
     box-sizing: border-box;
     min-width: 0;
@@ -47167,28 +47166,41 @@ a.rz-demo-link:hover {
 .rz-ctrl-dir {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 5px;
     flex: 0 0 auto;
     min-width: 0;
 }
 /* Right side of the control row: My Team / Big Plays quick toggles sit
-   beside Settings, sharing its pill shape and height. */
+   beside Settings, sharing its pill shape. All four controls fit on ONE
+   line at phone width, so the pills run compact (smaller text, tighter
+   padding, 32px tall) instead of wrapping under the Director toggle. */
 .rz-ctrl-actions {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 5px;
     flex: 0 1 auto;
     min-width: 0;
     margin-left: auto;
 }
 .rz-ctrl-actions .rz-myteam-btn,
 .rz-ctrl-actions .rz-bigplays-btn {
-    min-height: 36px;
-    padding: 6px 11px;
+    min-height: 32px;
+    padding: 4px 6px;
     border-radius: 99px;
     background: var(--rz-card);
+    font-size: 11px;
+}
+.rz-ctrl-actions .rz-settings-btn {
+    min-height: 32px;
+    padding: 4px 7px;
+    gap: 5px;
     font-size: 12px;
 }
+.rz-ctrl-actions .rz-settings-btn svg {
+    width: 14px;
+    height: 14px;
+}
+
 .rz-settings-btn {
     appearance: none;
     flex: 0 0 auto;
@@ -47332,6 +47344,17 @@ a.rz-demo-link:hover {
 }
 .rz-dir-switch.is-on { background: #122d4b; border-color: #122d4b; }
 .rz-dir-switch.is-on .rz-dir-knob { left: 20px; background: #38bdf8; }
+/* Narrow phones: tighten the control row once more so Director + My Team
+   + Big Plays + Settings still fit on the one line. */
+@media (max-width: 380px) {
+    .rz-ctrl-row { gap: 5px; }
+    .rz-ctrl-dir { gap: 4px; }
+    .rz-ctrl-dir .rz-dir-title { font-size: 10px; letter-spacing: .05em; }
+    .rz-ctrl-actions { gap: 4px; }
+    .rz-ctrl-actions .rz-myteam-btn,
+    .rz-ctrl-actions .rz-bigplays-btn { padding: 4px 5px; font-size: 10.5px; }
+    .rz-ctrl-actions .rz-settings-btn { padding: 4px 6px; font-size: 11.5px; }
+}
 .rz-dir-switch:focus-visible,
 .rz-dir-mode:focus-visible,
 .rz-dir-iconbtn:focus-visible,
