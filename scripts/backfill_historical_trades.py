@@ -55,6 +55,7 @@ def _historical_leagues(seasons: list[int], batch_size: int,
               AND (last_crawled_week IS NULL OR last_crawled_week < 18)
     """
     with get_conn() as conn:
+        conn.execute("SET LOCAL statement_timeout = '10min'")
         return conn.execute(
             f"""
             SELECT league_id, season, last_crawled_week, league_type

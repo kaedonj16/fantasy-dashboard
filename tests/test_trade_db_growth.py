@@ -215,6 +215,33 @@ def test_backfill_league_query_only_incomplete_prior_seasons():
     assert "last_crawled_week < 18" not in captured["query"]
 
 
+def test_backfill_league_query_sets_local_statement_timeout_first():
+    mod = _load_backfill()
+    captured = []
+
+    def fake_execute(query, params=None):
+        captured.append((query, params))
+        fake = MagicMock()
+        fake.fetchall.return_value = []
+        return fake
+
+    fake_conn = MagicMock()
+    fake_conn.__enter__.return_value = fake_conn
+    fake_conn.execute.side_effect = fake_execute
+
+    with patch("dashboard_services.db.get_conn", return_value=fake_conn):
+        mod._historical_leagues([2025, 2024], batch_size=100)
+    # The selection filters and sorts trade_intel_leagues (~396k rows)
+    # and intermittently outgrows the pooled 60s statement_timeout
+    # (production QueryCanceled 2026-12-13), so _historical_leagues must
+    # widen it with a SET LOCAL before the SELECT, mirroring
+    # _leagues_to_crawl. SET LOCAL dies with the transaction.
+    assert captured[0] == ("SET LOCAL statement_timeout = '10min'", None)
+    select_q, select_params = captured[1]
+    assert "FROM trade_intel_leagues" in select_q
+    assert select_params == ([2025, 2024], 100)
+
+
 def test_backfill_run_crawls_full_season_and_marks_week_18():
     mod = _load_backfill()
     rows = [_row("h1", season=2025, last_crawled_week=10),
