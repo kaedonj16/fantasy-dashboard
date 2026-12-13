@@ -348,6 +348,25 @@ class TestMarketColumnHiding:
         assert 'class="rk-pair pr-val"' in self.page
         assert 'class="rk-pair pr-adp"' in self.page
 
+    def test_phone_both_columns_gone_grade_far_right(self):
+        # At <=480px Prod/Eff/ADP cells are display:none, so a class
+        # with neither Value nor ADP has exactly three visible cells
+        # (rank | player | grade). The combined selector outranks the
+        # single-class 480px rules and the combined 600px rule, so the
+        # 480px block must carry its own combined rule with the
+        # 3-track template; otherwise the 600px 5-track template wins,
+        # grade sits mid-row, and the squeezed player track truncates
+        # names (Kaedon's 2027 screenshot, 2026-12-13).
+        import re
+        blocks = re.findall(
+            r"@media \(max-width: 480px\) \{(.*?)\n  \}", self.page,
+            re.S)
+        phone = [b for b in blocks if "rk-no-" in b]
+        assert phone, "no 480px market-column block found"
+        assert ("#prospectsCard.rk-no-value.rk-no-adp .pr-grid-row "
+                "{ grid-template-columns: 66px minmax(0,1fr) 60px "
+                "!important; }") in phone[-1]
+
     def test_ssr_applies_classes(self, monkeypatch):
         body = ('<div class="card central" id="prospectsCard">'
                 '<div id="rkTableHeader" class="pr-grid-row" '
