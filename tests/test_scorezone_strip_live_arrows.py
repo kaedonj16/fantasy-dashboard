@@ -9,8 +9,13 @@ one card. Follow-up (2026-12-13): the arrows still felt dead in live
 games, so both this strip and the NFL game strip now share one scroll
 helper that scrolls to an explicit target and preserves that target
 across poll refreshes, the game strip gained the same arrows, and
-tapping the selected strip card now clears the selection. Source-
-assertion style, matching test_scorezone_game_strip.py.
+tapping the selected strip card now clears the selection. Second
+follow-up (2026-12-13, reproduced in a Playwright harness with the real
+CSS/JS): the global button:active press dropped the arrows 16px out
+from under the click (clicks ate themselves), the hero row's missing
+scroll-padding misaligned every snap position by 40px, and poll
+restores animated smoothly from 0. All three are pinned below.
+Source-assertion style, matching test_scorezone_game_strip.py.
 """
 
 from pathlib import Path
@@ -173,6 +178,49 @@ def test_game_strip_arrows_sit_in_gutters_and_hide_on_phone():
     assert "@media (max-width: 768px)" in after
     assert ".rz-game-arrow" in after and "display: none" in after
     assert "padding: 3px var(--rz-content-gutter) 7px" in after
+
+
+# ── Follow-up (2026-12-13, measured): press drop + snap misalignment ───────
+def test_arrow_active_state_keeps_the_centering_transform():
+    # The global button:active press (translateY(1px), specificity 0,1,1)
+    # beat the arrows' single-class translateY(-50%): while pressed, an
+    # arrow dropped 16px (measured), out from under a click landing in
+    # its upper half, so the mouseup hit the card below and the click
+    # never fired. The grouped :active rule (0,2,0) keeps centering.
+    active = _css_block(".rz-hero-arrow:active,")
+    assert ".rz-game-arrow:active" in DASHBOARD_CSS.split(
+        ".rz-hero-arrow:active,", 1
+    )[1].split("{", 1)[0]
+    assert "transform: translateY(-50%)" in active
+
+
+def test_hero_row_scroll_padding_matches_its_gutter():
+    # _stripTargetFor computes targets as offsetLeft minus the left
+    # gutter; scroll-padding-inline equal to the gutter makes that the
+    # item's actual snap position. The hero row lacked it (the game row
+    # had it): measured snap positions sat 40px past every target, the
+    # row settled at scrollLeft 40 on load, and landed clicks rested at
+    # the snap point instead of the recorded target.
+    row = _css_block(".rz-hero-cards-row {")
+    assert "scroll-padding-inline: 40px" in row
+    # Phone padding is asymmetric (0 left / 40px right); its snap
+    # padding follows it.
+    after_off = DASHBOARD_CSS.split(".rz-hero-arrow.rz-arrow-off", 1)[1][:700]
+    assert "scroll-padding-inline: 0 40px" in after_off
+
+
+def test_poll_restore_is_applied_instantly_not_smooth_animated():
+    # Both rows carry CSS scroll-behavior:smooth, so a plain scrollLeft
+    # restore on the fresh node animated from 0 on every poll. The
+    # restore now goes through _setStripScrollLeft, which suspends
+    # smooth behavior for the assignment.
+    helper = SCOREZONE_JS.split("function _setStripScrollLeft", 1)[1].split(
+        "function _updateStripArrows", 1
+    )[0]
+    assert "row.style.scrollBehavior = 'auto'" in helper
+    assert "row.scrollLeft = left" in helper
+    assert "_setStripScrollLeft(newRow, heroRestore)" in SCOREZONE_JS
+    assert "_setStripScrollLeft(newScrollEl, gameRestore)" in SCOREZONE_JS
 
 
 # ── Selected strip card: tapping it again clears the selection ──────────────

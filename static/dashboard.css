@@ -43038,6 +43038,12 @@ button:disabled {
        peeking card's names. The phone media query below restores the old
        padding (arrows hidden there, swipe only). */
     padding: 14px 40px 6px 40px;
+    /* scroll-padding matches the gutters, so each card's snap position is
+       its offsetLeft minus the gutter -- exactly the target the shared
+       strip helper scrolls to. Without it the snap positions sat one
+       gutter (40px) past the targets, the row settled at scrollLeft 40
+       on load, and a landed click never matched its recorded target. */
+    scroll-padding-inline: 40px;
     overflow-x: auto;
     scroll-behavior: smooth;
     scrollbar-width: none;
@@ -43087,6 +43093,16 @@ button:disabled {
     border-color: var(--rz-muted);
 }
 
+/* The global button:active press (translateY(1px), specificity 0,1,1)
+   beats the single-class centering transform above, so while pressed an
+   arrow dropped 16px -- out from under a click landing in its upper
+   half, which ate the click entirely (the mouseup hit the card below).
+   Keep the centering transform while pressed; no press dip on arrows. */
+.rz-hero-arrow:active,
+.rz-game-arrow:active {
+    transform: translateY(-50%);
+}
+
 .rz-hero-arrow.rz-arrow-off,
 .rz-game-arrow.rz-arrow-off {
     display: none;
@@ -43103,6 +43119,7 @@ button:disabled {
 
     .rz-hero-cards-row {
         padding: 14px 40px 6px 0;
+        scroll-padding-inline: 0 40px;
     }
 }
 
