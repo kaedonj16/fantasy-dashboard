@@ -525,8 +525,8 @@ def test_matchup_shows_def_box_score_instead_of_unavailable(monkeypatch):
         teams={},
         team_game_lookup={"SF": finished},
     )
-    assert "17 pa" in html
-    assert "3 sacks" in html
+    assert "17 PA" in html
+    assert "3 Sacks" in html
     assert "Stats unavailable" not in html
     assert "m-cell-stats--unavailable" not in html
 
@@ -635,7 +635,7 @@ def test_matchup_overlays_missing_k_and_def_for_completed_week(monkeypatch):
     )
     assert "Stats unavailable" not in html
     assert "3/3 fg" in html
-    assert "3 sacks" in html
+    assert "3 Sacks" in html
 
 
 def test_matchup_fills_skill_gap_from_sleeper_feed(monkeypatch):
@@ -678,6 +678,124 @@ def test_matchup_fills_skill_gap_from_sleeper_feed(monkeypatch):
     assert "RUSH 11 68 yds" in html
     assert "0 INT" not in html
     assert "Stats unavailable" not in html
+
+
+# Sleeper's team-defense line for MIN @ NE (Final, W 10-9): the feed keys
+# defenses by team abbreviation and uses these keys directly.
+MIN_DEF_SLEEPER_ROW = {
+    "sack": 5, "int": 1, "fum_rec": 1, "def_td": 0, "ff": 0,
+    "pts_allow": 9, "yds_allow": 261,
+}
+
+
+def test_sleeper_gap_fill_builds_def_line(monkeypatch):
+    """The Sleeper gap-fill must produce a DEF line: the formatter's DEF
+    branch sums the IDP "team defense" slot, so handing it a synthetic
+    per-player DEF bucket always read back as no stats and the fill was
+    dead code for defenses."""
+    mmod = _matchups()
+    monkeypatch.setattr(
+        mmod, "load_sleeper_week_stats",
+        lambda *_a, **_k: {"MIN": dict(MIN_DEF_SLEEPER_ROW)},
+    )
+    line = mmod._sleeper_skill_stat_line(
+        "2026", 14, "MIN", "DEF", "Minnesota Vikings", "MIN",
+    )
+    assert line is not None
+    assert "9 PA" in line
+    assert "5 Sacks" in line
+    assert "1 INT" in line
+
+
+def test_sleeper_gap_fill_def_falls_back_to_team_code_key(monkeypatch):
+    """Non-Sleeper platforms carry a numeric DEF pid; the Sleeper payload
+    still keys the defense by team abbreviation, so the fill must look
+    there when the pid lookup misses."""
+    mmod = _matchups()
+    monkeypatch.setattr(
+        mmod, "load_sleeper_week_stats",
+        lambda *_a, **_k: {"MIN": dict(MIN_DEF_SLEEPER_ROW)},
+    )
+    line = mmod._sleeper_skill_stat_line(
+        "2026", 14, "999999", "DEF", "Minnesota Vikings", "MIN",
+    )
+    assert line is not None
+    assert "9 PA" in line
+
+
+def test_sleeper_gap_fill_def_points_allowed_only_line(monkeypatch):
+    """A pa-only defense line is real: points allowed shows even when no
+    sack/turnover tally backs it up."""
+    mmod = _matchups()
+    monkeypatch.setattr(
+        mmod, "load_sleeper_week_stats",
+        lambda *_a, **_k: {"MIN": {"pts_allow": 9}},
+    )
+    line = mmod._sleeper_skill_stat_line(
+        "2026", 14, "MIN", "DEF", "Minnesota Vikings", "MIN",
+    )
+    assert line == "9 PA"
+
+
+def test_matchup_fills_def_gap_from_sleeper_feed(monkeypatch):
+    """Kaedon's screenshot (2026-12-13): the Vikings D/ST showed 13.0 pts
+    and FINAL W 10-9 @ NE but "Stats unavailable" -- the league snapshot
+    had no MIN line and the Sleeper gap-fill could not build a DEF line.
+    The slide must render the feed's line instead of the marker."""
+    mmod = _matchups()
+    finished = {
+        "home": "NE", "away": "MIN",
+        "gameDate": "20261206", "gameTime": "1:00p",
+        "gameStatus": "Final", "gameStatusCode": "2",
+        "gameTime_epoch": "1796595600.0", "gameID": "20261206_MIN@NE",
+    }
+    monkeypatch.setattr(mmod, "load_teams_index", lambda: {})
+    monkeypatch.setattr(mmod, "build_offense_rankings", lambda *_a, **_k: {})
+    monkeypatch.setattr(mmod, "load_week_stats", lambda *_a, **_k: {})
+    monkeypatch.setattr(mmod, "load_week_schedule", lambda *_a, **_k: [])
+    monkeypatch.setattr(mmod, "build_team_schedule_lookup", lambda *_a, **_k: {})
+    monkeypatch.setattr(mmod, "_allow_live_game_indicators", lambda *_a, **_k: True)
+    monkeypatch.setattr(mmod, "get_nfl_scores_for_date", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        mmod, "load_sleeper_week_stats",
+        lambda *_a, **_k: {"MIN": dict(MIN_DEF_SLEEPER_ROW)},
+    )
+
+    m = {
+        "left": {
+            "name": "A", "roster_id": "1", "record": "0-0",
+            "username": "a", "avatar": "", "pts_total": 0.0,
+            "starters": [{
+                "pid": "4984", "name": "Justin Herbert", "pos": "QB",
+                "nfl": "LAC", "pts": 0.0,
+            }],
+        },
+        "right": {
+            "name": "B", "roster_id": "2", "record": "0-0",
+            "username": "b", "avatar": "", "pts_total": 13.0,
+            "starters": [{
+                "pid": "MIN", "name": "Minnesota Vikings", "pos": "DEF",
+                "nfl": "MIN", "pts": 13.0,
+            }],
+        },
+    }
+
+    html = mmod.render_matchup_slide(
+        "2026", m, w=14, proj_week=14,
+        status_by_pid={
+            "MIN": mmod.STATUS_FINAL,
+            "4984": mmod.STATUS_NOT_STARTED,
+        },
+        projections={},
+        players={},
+        teams={},
+        team_game_lookup={"MIN": finished, "NE": finished},
+    )
+    assert "9 PA" in html
+    assert "5 Sacks" in html
+    assert "261 YA" in html
+    assert "Stats unavailable" not in html
+    assert "m-cell-stats--unavailable" not in html
 
 
 def test_week_stats_builder_writes_empty_before_kickoff(monkeypatch, tmp_path):

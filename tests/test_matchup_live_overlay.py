@@ -403,9 +403,9 @@ def test_slide_renders_fresh_def_line_without_double_counting(monkeypatch):
         monkeypatch, m, matchup, overlay,
         status_by_pid={"DAL": m.STATUS_IN_PROGRESS}, snapshot=snapshot,
     )
-    assert "17 pa, 3 sacks, 1 int, 1 fr, 2 ff, 305 ya" in html
-    assert "40 pa" not in html
-    assert "4 sacks" not in html
+    assert "17 PA, 3 Sacks, 1 INT, 1 fr, 2 ff, 305 YA" in html
+    assert "40 PA" not in html
+    assert "4 Sacks" not in html
 
 
 def test_hub_auto_refresh_interval_is_20s():
