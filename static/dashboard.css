@@ -63651,6 +63651,19 @@ button.mb-fld-link {
     text-align: inherit;
 }
 .rz-bs-sheet.gs-sheet { max-width: 560px; }
+/* The game sheet's backdrop: the player modal's overlay treatment
+   (slate tint + blur, with its dark-theme counterpart), not the rz-bs
+   pattern's flat rgba(0, 0, 0, .6). The tint floors the dim at slate,
+   so the empty page area past the end of the hub reads as the same
+   wash as the content above it instead of a solid black block.
+   Scoped to this sheet's backdrop only: ScoreZone's own box-score
+   sheet keeps the rz-bs scrim. */
+.gs-backdrop {
+    background: rgba(15, 23, 42, .7);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+}
+[data-theme="dark"] .gs-backdrop { background: rgba(2, 6, 23, .88); }
 /* Swipe-down-to-dismiss (app.js gs-drag) owns the handle and the head
    strip at sheet widths: like the assistant sheet's grab/head they
    take touch-action: none so the drag is never read as a scroll or a
@@ -63671,6 +63684,14 @@ button.mb-fld-link {
         border-bottom: 1px solid var(--rz-border);
         border-radius: var(--radius);
         max-height: 86vh;
+        /* Clip the sheet's children to the modal radius: the base sheet
+           is a bottom sheet (square bottom corners, no clip), so without
+           this the opaque square .gs-foot painted straight over the
+           centred modal's rounded bottom corners, leaving them square
+           with a stepped fringe while the top corners rounded cleanly.
+           The body scrolls internally, so nothing the sheet shows is
+           lost to the clip. */
+        overflow: hidden;
     }
     .rz-bs-sheet.gs-sheet.open { transform: translate(-50%, -50%); }
 }

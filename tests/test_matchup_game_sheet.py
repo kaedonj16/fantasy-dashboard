@@ -370,3 +370,63 @@ def test_game_sheet_css_block():
     foot = re.search(r"\.gs-foot a \{(.*?)\}", block, flags=re.S)
     assert foot and "color: var(--brand-blue)" in foot.group(1)
     assert "border-radius: 999px" not in block
+
+
+def test_desktop_sheet_clips_children_to_its_radius():
+    # At >=760px the game sheet is a centred modal with a full radius,
+    # but the base sheet is a bottom sheet: square bottom corners and
+    # no clip. The opaque square .gs-foot therefore painted over the
+    # modal's rounded bottom corners (Kaedon's 2026-12-13 screenshot:
+    # top corners round, bottom corners square with a stepped fringe).
+    # The desktop rule must clip the sheet's children to its radius.
+    css = (ROOT / "static" / "dashboard.css").read_text(encoding="utf-8")
+    start = css.index("Matchups game sheet (drive-bar sheet")
+    end = css.index("MERGED: icons.css", start)
+    block = css[start:end]
+    desktop = re.search(
+        r"@media \(min-width: 760px\) \{\s*\.rz-bs-sheet\.gs-sheet \{(.*?)\}",
+        block, flags=re.S,
+    )
+    assert desktop, "desktop centred-modal rule for the game sheet missing"
+    assert "border-radius: var(--radius)" in desktop.group(1)
+    assert "overflow: hidden" in desktop.group(1)
+    # The clip is desktop-only: the phone bottom sheet stays attached
+    # to the screen bottom with square bottom corners, so the base
+    # sheet rule must not gain the clip either.
+    base = re.search(r"\.rz-bs-sheet \{(.*?)\}", css, flags=re.S)
+    assert base and "overflow: hidden" not in base.group(1)
+
+
+def test_game_sheet_backdrop_matches_player_modal_overlay():
+    # Kaedon (2026-12-13): the game sheet's flat pure-black rz-bs scrim
+    # crushed the empty page area past the end of the hub to solid
+    # black -- a block no other modal on the site produces. The sheet's
+    # backdrop takes the player modal's overlay treatment instead
+    # (slate tint + blur, same dark-theme counterpart), scoped to this
+    # sheet so ScoreZone's own box-score sheet keeps the rz-bs scrim.
+    seg = _sheet_segment()
+    assert "backdrop.classList.add('gs-backdrop')" in seg
+    css = (ROOT / "static" / "dashboard.css").read_text(encoding="utf-8")
+    start = css.index("Matchups game sheet (drive-bar sheet")
+    end = css.index("MERGED: icons.css", start)
+    block = css[start:end]
+    bd = re.search(r"\.gs-backdrop \{(.*?)\}", block, flags=re.S)
+    assert bd and "background: rgba(15, 23, 42, .7)" in bd.group(1)
+    assert bd and "backdrop-filter: blur(4px)" in bd.group(1)
+    dark = re.search(
+        r"\[data-theme=\"dark\"\] \.gs-backdrop \{(.*?)\}", block, flags=re.S
+    )
+    assert dark and "background: rgba(2, 6, 23, .88)" in dark.group(1)
+    # Parity with the player modal overlay itself: same values, so the
+    # two modals can never drift apart silently.
+    pm = re.search(r"\.player-modal-overlay \{(.*?)\}", css, flags=re.S)
+    assert pm and "background: rgba(15, 23, 42, 0.7)" in pm.group(1)
+    assert pm and "backdrop-filter: blur(4px)" in pm.group(1)
+    pmd = re.search(
+        r"\[data-theme=\"dark\"\] \.player-modal-overlay \{(.*?)\}",
+        css, flags=re.S,
+    )
+    assert pmd and "background: rgba(2, 6, 23, 0.88)" in pmd.group(1)
+    # The shared rz-bs scrim itself is untouched.
+    rz = re.search(r"\.rz-bs-backdrop \{(.*?)\}", css, flags=re.S)
+    assert rz and "background: rgba(0, 0, 0, .6)" in rz.group(1)
