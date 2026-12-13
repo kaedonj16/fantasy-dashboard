@@ -43010,9 +43010,15 @@ button:disabled {
     margin: 0 14px;
 }
 
-/* Positioning context for the overlaid prev/next arrows + edge fades. */
-.rz-hero-scroller {
+/* Positioning context for the overlaid prev/next arrows + edge fades.
+   One scroller treatment shared by the hero strip and the game strip. */
+.rz-hero-scroller,
+.rz-game-scroller {
     position: relative;
+    --rz-fade-bg: var(--rz-bg);
+}
+.rz-game-scroller {
+    --rz-fade-bg: var(--rz-card);
 }
 
 .rz-hero-cards-row {
@@ -43038,8 +43044,10 @@ button:disabled {
 }
 
 /* Prev/next arrows: a discoverable scroll affordance for mouse users, since
-   the strip's scrollbar is hidden. JS toggles .rz-arrow-off at the ends. */
-.rz-hero-arrow {
+   the strips' scrollbars are hidden. One shared rule for the hero and game
+   strip arrows. JS toggles .rz-arrow-off at the ends. */
+.rz-hero-arrow,
+.rz-game-arrow {
     position: absolute;
     top: 50%;
     transform: translateY(-50%);
@@ -43062,15 +43070,17 @@ button:disabled {
     transition: opacity .15s, background .15s, border-color .15s;
 }
 
-.rz-hero-arrow.left { left: 4px; }
-.rz-hero-arrow.right { right: 4px; }
+.rz-hero-arrow.left, .rz-game-arrow.left { left: 4px; }
+.rz-hero-arrow.right, .rz-game-arrow.right { right: 4px; }
 
-.rz-hero-arrow:hover {
+.rz-hero-arrow:hover,
+.rz-game-arrow:hover {
     background: var(--rz-hover);
     border-color: var(--rz-muted);
 }
 
-.rz-hero-arrow.rz-arrow-off {
+.rz-hero-arrow.rz-arrow-off,
+.rz-game-arrow.rz-arrow-off {
     display: none;
 }
 
@@ -43088,9 +43098,11 @@ button:disabled {
     }
 }
 
-/* Edge fades hint that more matchups exist beyond the visible strip. */
+/* Edge fades hint that more items exist beyond the visible strip. */
 .rz-hero-scroller::before,
-.rz-hero-scroller::after {
+.rz-hero-scroller::after,
+.rz-game-scroller::before,
+.rz-game-scroller::after {
     content: "";
     position: absolute;
     top: 0;
@@ -43102,18 +43114,22 @@ button:disabled {
     transition: opacity .15s;
 }
 
-.rz-hero-scroller::before {
+.rz-hero-scroller::before,
+.rz-game-scroller::before {
     left: 0;
-    background: linear-gradient(to right, var(--rz-bg), transparent);
+    background: linear-gradient(to right, var(--rz-fade-bg, var(--rz-bg)), transparent);
 }
 
-.rz-hero-scroller::after {
+.rz-hero-scroller::after,
+.rz-game-scroller::after {
     right: 0;
-    background: linear-gradient(to left, var(--rz-bg), transparent);
+    background: linear-gradient(to left, var(--rz-fade-bg, var(--rz-bg)), transparent);
 }
 
-.rz-hero-scroller.rz-fade-left::before { opacity: 1; }
-.rz-hero-scroller.rz-fade-right::after { opacity: 1; }
+.rz-hero-scroller.rz-fade-left::before,
+.rz-game-scroller.rz-fade-left::before { opacity: 1; }
+.rz-hero-scroller.rz-fade-right::after,
+.rz-game-scroller.rz-fade-right::after { opacity: 1; }
 
 /* Skeleton matchup cards shown while a scope's data loads. */
 .rz-mc-hero.rz-mc-skel {
@@ -46926,8 +46942,13 @@ a.rz-demo-link:hover {
     display: flex;
     gap: 8px;
     overflow-x: auto;
-    padding: 3px var(--rz-content-gutter) 7px;
-    scroll-padding-inline: var(--rz-content-gutter);
+    /* Symmetric 40px gutters at desktop widths, same as the hero strip:
+       the shared prev/next arrows sit in the gutters, never over the
+       first or last pill. The phone block below restores the content
+       gutter padding (arrows hidden there, swipe only). */
+    padding: 3px 40px 7px;
+    scroll-padding-inline: 40px;
+    scroll-behavior: smooth;
     scroll-snap-type: x proximity;
     overscroll-behavior-inline: contain;
     -webkit-overflow-scrolling: touch;
@@ -46935,6 +46956,19 @@ a.rz-demo-link:hover {
     -ms-overflow-style: none;
 }
 .rz-game-strip-scroll::-webkit-scrollbar { display: none; }
+
+/* Phone: the game strip is swipeable, so its arrows hide like the hero
+   strip's and the row padding returns to the shared content gutter. */
+@media (max-width: 768px) {
+    .rz-game-arrow {
+        display: none;
+    }
+
+    .rz-game-strip-scroll {
+        padding: 3px var(--rz-content-gutter) 7px;
+        scroll-padding-inline: var(--rz-content-gutter);
+    }
+}
 
 .rz-game-pill {
     flex: 0 0 auto;
@@ -57376,6 +57410,9 @@ body:has(.home-hero) { background: var(--bg); color: var(--text); font-family: -
 .hp-rz .rz-game-strip { margin: 0 0 6px; }
 .hp-rz .rz-game-strip-scroll { display: flex; gap: 8px; overflow-x: auto; padding: 12px 12px 6px; scrollbar-width: none; }
 .hp-rz .rz-game-strip-scroll::-webkit-scrollbar { display: none; }
+/* The compact homepage embed keeps its tight 12px padding, so the game
+   strip arrows (which need the 40px gutters) stay off there. */
+.hp-rz .rz-game-arrow { display: none; }
 .hp-rz .rz-game-pill { flex: 0 0 auto; min-width: 0; max-width: none; min-height: 0; display: flex; flex-direction: column; align-items: stretch; justify-content: center; gap: 4px; padding: 7px 10px; background: var(--rz-card); border: 1px solid var(--rz-border); border-radius: var(--radius); cursor: pointer; font: inherit; color: var(--rz-text); text-align: left; }
 .hp-rz .rz-game-pill.is-selected { border-color: var(--rz-red); background: var(--rz-red-soft); box-shadow: 0 0 0 1px var(--rz-red); }
 /* The generic ScoreZone selected-pill rules paint the abv/score white

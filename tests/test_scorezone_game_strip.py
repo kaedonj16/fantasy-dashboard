@@ -211,8 +211,12 @@ def test_strip_uses_shared_real_gutters_at_both_scroll_edges():
     page = DASHBOARD_CSS.split(".rz-page {", 1)[1].split("}", 1)[0]
     strip = DASHBOARD_CSS.split(".rz-game-strip-scroll {", 1)[1].split("}", 1)[0]
     assert "--rz-content-gutter: 14px" in page
-    assert "padding: 3px var(--rz-content-gutter) 7px" in strip
-    assert "scroll-padding-inline: var(--rz-content-gutter)" in strip
+    # Desktop edges carry the shared 40px arrow gutters (same as the hero
+    # strip) so the prev/next arrows never sit over the first/last pill;
+    # the phone block restores the content gutter (pinned in
+    # test_scorezone_strip_live_arrows.py).
+    assert "padding: 3px 40px 7px" in strip
+    assert "scroll-padding-inline: 40px" in strip
     assert "transform" not in strip and "margin-left" not in strip
     # The chip bar's base rule is the line-start one (scoped variants --
     # the main-card rule and the Settings popover's zero-padding override
@@ -240,15 +244,19 @@ def test_pregame_hides_scores_by_status_but_live_zero_scores_remain():
 
 
 def test_hero_arrows_use_scroll_tolerance_hidden_and_resize_recalculation():
-    arrows = SCOREZONE_JS.split("function _updateHeroArrows()", 1)[1].split(
-        "function _wireHeroScroll", 1
+    # The tolerance/hidden logic now lives in the shared strip helper both
+    # strips use; the hero wrapper still re-queries on resize.
+    arrows = SCOREZONE_JS.split("function _updateStripArrows(", 1)[1].split(
+        "function _stripTargetFor", 1
     )[0]
     assert "x <= 3" in arrows
     assert "x >= maxScroll - 3" in arrows
     assert "leftBtn.hidden = leftOff" in arrows
     assert "rightBtn.hidden = rightOff" in arrows
     assert "window.addEventListener('resize', _updateHeroArrows)" in SCOREZONE_JS
-    off = DASHBOARD_CSS.split(".rz-hero-arrow.rz-arrow-off {", 1)[1].split("}", 1)[0]
+    assert "window.addEventListener('resize', _updateGameArrows)" in SCOREZONE_JS
+    # The off rule is the one shared arrow rule (hero + game grouped).
+    off = DASHBOARD_CSS.split(".rz-game-arrow.rz-arrow-off {", 1)[1].split("}", 1)[0]
     assert "display: none" in off
 
 
