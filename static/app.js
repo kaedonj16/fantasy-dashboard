@@ -37997,6 +37997,7 @@ window._rzReadPlay = function(gr, away, home) {
   else if (kind === 'inc') actorRow = find(function(sl) { return num(sl.pass_att) > 0; });
   else if (kind === 'sack') actorRow = find(function(sl) { return num(sl.pass_att) > 0; })
     || find(function(sl, r) { return norm(r.team) === offense && !num(sl.sacks) && !num(sl.sack); });
+  else if (kind === 'fg') actorRow = find(function(sl) { return num(sl.fgm) > 0 || num(sl.fga) > 0; });
   var actor = null;
   if (actorRow && (actorRow.pid || actorRow.name)) {
     actor = { row: actorRow, pid: String(actorRow.pid || ''), name: String(actorRow.name || ''), team: norm(actorRow.team) };
@@ -38439,6 +38440,17 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
     && drive.points && drive.points.length
     && Math.abs(drive.points[drive.points.length - 1] - fp.spot) > 1.5);
   if (pinTrail) ballSpot = drive.points[drive.points.length - 1];
+  // The latest play IS a kickoff or punt on this drive: the kick is
+  // the current event, so the drive's play line, dots, ball, pin and
+  // tag -- all still describing the last scrimmage play -- come off
+  // the board; only the kick's own arc shows (LAC@LV 2026-12-13: the
+  // kickoff after Gay's field goal still rendered over the FG drive's
+  // trail with its "incomplete" tag). A field goal is different: it is
+  // the drive's own last play, so the drive presentation STAYS and the
+  // kick arc aligns with it (see the FG block below).
+  var kickLive = !!(latestCurrent && latest && drive
+    && (latest.kind === 'kickoff' || latest.kind === 'punt'));
+  var fgLive = !!(latestCurrent && latest && latest.kind === 'fg' && drive);
   var ballX = X(ballSpot);
   var grow = !!(fbAnim && fbAnim.type !== 'event');
   var groupsBySeq = {};
@@ -38462,7 +38474,7 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
 
   // ── The current drive: one continuous line --------------------------------
   var segs = [], dotsSvg = '', lastLift = 0, lastKind = null, lastInc = false;
-  if (drive) {
+  if (drive && !kickLive) {
     var pts = [drive.startAbs].concat(drive.points);
     var n = pts.length - 1;
     for (var k = 0; k < n; k++) {
@@ -38504,7 +38516,7 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
         + '<path class="rz-fb2-line is-new is-' + flight + '" pathLength="1" d="' + newD + '" stroke="url(#' + uid + '-dr)"/>';
     }
   }
-  if (lagging) {
+  if (lagging && !kickLive) {
     var lastX = X(drive.points[drive.points.length - 1]);
     driveSvg += '<path class="rz-fb-pend" d="M' + lastX + ' ' + G.MY + ' L' + ballX + ' ' + G.MY + '"/>';
   }
@@ -38532,7 +38544,9 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
       endSvg += '<path class="rz-fb2-kick is-punt" pathLength="1" d="M' + px1 + ' ' + G.MY + ' Q' + r1((px1 + px2) / 2) + ' 13 ' + px2 + ' ' + G.MY + '"/>';
     }
     if (o && o.type === 'fg' && o.holdAbs != null) {
-      var hx = X(o.holdAbs), right = ended.side === 'away';
+      // Start at the line of scrimmage like the live FG arc, not the
+      // hold spot, so the kick reads as the drive's last play.
+      var hx = X(o.losAbs != null ? o.losAbs : o.holdAbs), right = ended.side === 'away';
       var tx = right ? 343.5 : 14.5, ty = o.good ? 64 : 58;
       if (!o.good) tx = right ? tx + 6 : tx - 6;
       endSvg += '<path class="rz-fb2-kick is-fg' + (o.good ? ' is-good' : ' is-miss') + '" pathLength="1" d="M' + hx + ' ' + G.MY + ' Q' + r1((hx + tx) / 2 + (right ? 10 : -10)) + ' -18 ' + tx + ' ' + ty + '"/>'
@@ -38586,19 +38600,27 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
   // and the rz-fb-ev-fg arrival animation has nothing to animate
   // (HOU@WAS 2026-12-13: Stevens' made 24-yarder rendered as the sack
   // before it). Draw the same arc + tag here while the drive is current.
-  var fgSvg = '', fgHtml = '';
-  if (latestCurrent && latest && latest.kind === 'fg' && drive) {
+  var fgSvg = '', fgHtml = '', fgChip = '';
+  if (fgLive) {
     var fGr = groupsBySeq[latest.seq];
     var fHead = fGr && fGr.rows && fGr.rows[0];
     if (fHead) {
       var fText = String(fHead.play_text || '');
       var fGood = /\bgood\b/i.test(fText) && !/no good|blocked|missed|wide (left|right)|is short/i.test(fText);
+      // Just the play type: the result already reads once, on the
+      // GOOD / NO GOOD tag at the post -- saying it in the pin's chip
+      // too was one "good" too many (Kaedon, 2026-12-13).
+      fgChip = 'FG';
       var fDm = fText.match(/(\d+)\s*-?\s*(?:yard|yd)/i);
       var fLos = window._rzSpotAbs(fHead.yard_line, away, home);
       var fSide = latest.offense === away ? 'away' : (latest.offense === home ? 'home' : fp.side);
-      var fDir = fSide === 'away' ? 1 : -1;
       if (fLos != null) {
-        var fhx = X(fLos - fDir * 7), fRight = fSide === 'away';
+        // The arc starts AT the line of scrimmage, continuous with
+        // the drive trail's end -- not from the hold spot 7 yards
+        // back, and not placed by the kick's listed distance
+        // (Kaedon, 2026-12-13: "it should show the kick coming from
+        // the 16... based on where the line of scrimmage is").
+        var fhx = X(fLos), fRight = fSide === 'away';
         var ftx = fRight ? 343.5 : 14.5, fty = fGood ? 64 : 58;
         if (!fGood) ftx = fRight ? ftx + 6 : ftx - 6;
         fgSvg = '<path class="rz-fb2-kick is-fg' + (fGood ? ' is-good' : ' is-miss') + '" pathLength="1" d="M' + fhx + ' ' + G.MY
@@ -38666,15 +38688,19 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
   } else {
     pinHead = '<span class="rz-fb-pin-head" style="background:' + tcEff + ';color:' + pillInk + '">' + esc(poss) + '</span>';
   }
-  var pin = '<span class="rz-fb-pin' + (flight ? ' is-' + flight : '') + (who ? ' is-player' : '') + '" style="' + pinStyle + '">'
+  var pin = kickLive ? '' : '<span class="rz-fb-pin' + (flight ? ' is-' + flight : '') + (who ? ' is-player' : '') + '" style="' + pinStyle + '">'
     + '<span class="rz-fb-pin-fly">' + pinHead + '</span></span>';
-  var ball = '<span class="rz-fb-ball" style="left:' + pX(ballX) + '%;top:' + pY(G.MY) + '%'
+  var ball = kickLive ? '' : '<span class="rz-fb-ball" style="left:' + pX(ballX) + '%;top:' + pY(G.MY) + '%'
     + ((fbAnim && fbAnim.fromAbs != null) ? ';--rz-fb-ball-from:' + pX(X(fbAnim.fromAbs)) + '%' : '') + '"></span>';
 
   // ── Label under the ball -------------------------------------------------
   var flag = '<span class="rz-fb-flag">' + esc(ballSpot !== fp.spot
     ? window._rzSpotLabel(ballSpot, away, home) : fp.label) + '</span>';
   var chip = (drive && drive.chip && !lagging) ? '<span class="rz-fb-chip">' + esc(drive.chip) + '</span>' : '';
+  // On a field goal the pin is the kicker's (the play read now names
+  // him), so the tag's chip describes the kick, not the drive's last
+  // scrimmage play.
+  if (fgLive && fgChip) chip = '<span class="rz-fb-chip">' + fgChip + '</span>';
   var penHtml = '', tagInner;
   if (latestCurrent && latest.kind === 'penalty' && latest.penalty) {
     tagInner = '<span class="rz-fb-pen">' + esc(latest.penalty.foul)
@@ -38690,7 +38716,7 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
     tagInner = ((who && who.short) ? '<span class="rz-fb-who">' + esc(who.short) + '</span>' : '') + chip + flag
       + (who ? ownChip(who.meta) : '');
   }
-  var tag = '<span class="rz-fb-tag" style="' + anchor(ballX) + ';top:calc(' + pY(G.MY) + '% + 11px)">' + tagInner + '</span>';
+  var tag = kickLive ? '' : '<span class="rz-fb-tag" style="' + anchor(ballX) + ';top:calc(' + pY(G.MY) + '% + 11px)">' + tagInner + '</span>';
 
   // ── TD celebration and turnover callout ----------------------------------
   var tdSvg = '', tdPill = '';
@@ -38734,7 +38760,7 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
   var key = String(extra.key || '');
   var openSeq = (window._rzFbOpen && key && window._rzFbOpen[key] != null) ? String(window._rzFbOpen[key]) : null;
   var hits = '', pops = '', hl = '';
-  if (drive && drive.seqs) {
+  if (drive && drive.seqs && !kickLive) {
     var dn = { 1: '1st', 2: '2nd', 3: '3rd', 4: '4th' };
     drive.seqs.forEach(function(sq, i) {
       var gr = groupsBySeq[sq];
@@ -38929,7 +38955,7 @@ window._rzLastDriveEnd = function(game, fp, plays) {
       var los = window._rzSpotAbs(head.yard_line, away, home);
       out = { type: 'fg', good: good, dist: dm ? Number(dm[1]) : null,
         label: good ? 'FG GOOD' : 'FG NO GOOD', summary: good ? 'Field goal, 3 pts.' : 'Missed field goal.',
-        holdAbs: los != null ? los - dirO * 7 : null };
+        holdAbs: los != null ? los - dirO * 7 : null, losAbs: los };
     } else if (reads[k].kind === 'kickoff' || /kicks? off|kickoff/i.test(text)) {
       break;
     }
