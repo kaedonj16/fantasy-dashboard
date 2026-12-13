@@ -203,6 +203,83 @@ console.log(JSON.stringify(o));
 
 
 @needs_node
+def test_non_offensive_td_safety_and_downs_inc_fixes():
+    """Audit siblings of the FG-state bug (2026-12-13), all verified
+    missing on the pre-fix board: return TDs and pick-sixes got their
+    arc / callout but no TD celebration (the celebration only existed
+    for offensive drives); a drive ending in a safety got no outcome
+    at all; and the INC throw never drew on a 4th-down incompletion
+    because it required a current drive."""
+    out = _run("""
+var o = {};
+function html(game, plays, anim, extra) {
+  var fp = window._rzFieldPosition(game);
+  var d = window._rzDeriveDrive(game, fp, plays);
+  var ex = {latest: window._rzLatestPlay(game, plays), groups: window._rzPlayGroups(plays),
+    ended: d ? null : window._rzLastDriveEnd(game, fp, plays), key: 'k'};
+  Object.assign(ex, extra || {});
+  return window._rzFieldBoardHtml(game, fp, d, colors, anim, ex);
+}
+// Kickoff return TD: NE returns a LAC kickoff the length of the field.
+var kickTd = [R(1, 1, 'LAC', 'LAC 35', 'LAC 0', '', '', {}, 'K.Kicker kicks 65 yards from LAC 35 to NE 0. R.Returner for 100 yards, TOUCHDOWN.', {play_kind: 'kickoff', is_td: true, kick: {from_label: 'LAC 35', is_td: true}}),
+  R(1, 1, 'NE', 'LAC 35', 'LAC 0', '555', 'R.Returner', {}, 'K.Kicker kicks 65 yards from LAC 35 to NE 0. R.Returner for 100 yards, TOUCHDOWN.', {play_kind: 'kickoff', is_td: true, kick: {from_label: 'LAC 35', is_td: true}})];
+o.kickTdArrival = html(G('LAC', 'LAC 35', 1, '10'), kickTd, {type: 'event'});
+o.kickTdBackload = html(G('LAC', 'LAC 35', 1, '10'), kickTd, null, {spTdBackload: true});
+o.kickTdSettled = html(G('LAC', 'LAC 35', 1, '10'), kickTd, null);
+// Pick-six: Maye intercepted, James returns it to the NE goal line.
+var pickSix = [R(1, 1, 'NE', 'NE 40', 'NE 45', '7611', 'Rhamondre Stevenson', {carries: 1, rush_yds: 5}, 'R.Stevenson run.'),
+  R(2, 2, 'NE', 'NE 45', 'NE 0', '11564', 'Drake Maye', {pass_att: 1, int: 1}, 'D.Maye pass INTERCEPTED by D.James at LAC 40. D.James for 60 yards, TOUCHDOWN.', {is_td: true}),
+  R(2, 2, 'LAC', 'NE 45', 'NE 0', '99', 'Derwin James', {int: 1, def_td: 1}, 'D.Maye pass INTERCEPTED by D.James at LAC 40. D.James for 60 yards, TOUCHDOWN.', {is_td: true})];
+o.pickSixArrival = html(G('LAC', 'NE 35', 1, '10'), pickSix, {type: 'event'});
+// Safety: Maye sacked in his own end zone, then the free kick.
+var safety = [R(1, 1, 'NE', 'NE 30', 'NE 8', '7611', 'Rhamondre Stevenson', {carries: 1, rush_yds: 2}, 'R.Stevenson run.'),
+  R(2, 2, 'NE', 'NE 8', 'NE 0', '11564', 'Drake Maye', {}, 'D.Maye sacked at NE 0 for -8 yards, SAFETY.'),
+  R(2, 2, 'LAC', 'NE 8', 'NE 0', '98', 'K.Mack', {sacks: 1}, 'D.Maye sacked at NE 0 for -8 yards, SAFETY.'),
+  R(3, 3, 'NE', 'NE 20', 'LAC 40', '', '', {}, 'P.Punter kicks 60 yards from NE 20 to LAC 40.', {play_kind: 'kickoff'})];
+var fpS = window._rzFieldPosition(G('LAC', 'LAC 40', 1, '10'));
+o.safetyEnd = window._rzLastDriveEnd(G('LAC', 'LAC 40', 1, '10'), fpS, safety);
+o.safetyBoard = html(G('LAC', 'LAC 40', 1, '10'), safety, null);
+// 4th-down incompletion: the throw that ends the drive.
+var inc4 = [R(1, 1, 'NE', 'LAC 40', 'LAC 33', '2449', 'Stefon Diggs', {rec: 1, rec_yds: 7, targets: 1}, 'D.Maye pass to S.Diggs for 7 yards.'),
+  R(2, 2, 'NE', 'LAC 33', '', '11564', 'Drake Maye', {pass_att: 1}, 'D.Maye pass incomplete deep left to S.Diggs.', {down: 4, distance: 3})];
+o.incDowns = html(G('LAC', 'LAC 33', 1, '10'), inc4, null);
+console.log(JSON.stringify(o));
+""")
+    for key in ("kickTdArrival", "kickTdBackload"):
+        assert "rz-fb-tdflash" in out[key] and ">TOUCHDOWN<" in out[key], key
+    # Settled renders stay static, same as an offensive TD.
+    assert ">TOUCHDOWN<" not in out["kickTdSettled"]
+    assert "rz-fb-tdflash" in out["pickSixArrival"] and ">TOUCHDOWN<" in out["pickSixArrival"]
+    assert "INTERCEPTED" in out["pickSixArrival"]  # callout stays, the pill joins it
+    assert out["safetyEnd"]["outcome"]["type"] == "safety"
+    assert ">SAFETY</span>" in out["safetyBoard"] and "Safety." in out["safetyBoard"]
+    assert "rz-fb2-inc" in out["incDowns"] and 'class="rz-fb-inc"' in out["incDowns"]
+
+
+@needs_node
+def test_fg_arc_renders_while_drive_still_current():
+    """The finished-drive branch draws the FG arc + GOOD tag only after
+    possession flips. Right after the kick the scoreboard still shows
+    the kicking team in possession at the spot, the board is in its
+    current-drive state, and no .rz-fb2-kick.is-fg existed for the
+    rz-fb-ev-fg arrival animation to draw (HOU@WAS 2026-12-13: Stevens'
+    made 24-yarder rendered as the sack before it). The live board now
+    draws the same arc + tag while the drive is still current."""
+    out = _run("""
+var o = {};
+var base = ne.concat([R(3, 3, 'NE', 'LAC 29', 'LAC 29', '11564', 'Drake Maye', {pass_att: 1}, 'D.Maye pass incomplete.', {down: 3, distance: 4})]);
+var fgGood = base.concat([R(4, 4, 'NE', 'LAC 29', '', '777', 'J.Slye', {fgm: 1}, 'J.Slye 47 yard field goal is GOOD, Center-J.Cardona.', {down: 4, distance: 4})]);
+var fgMiss = base.concat([R(4, 4, 'NE', 'LAC 29', '', '777', 'J.Slye', {fgm: 0}, 'J.Slye 47 yard field goal is No Good, Wide Right.', {down: 4, distance: 4})]);
+o.good = board(G('NE', 'LAC 29', 4, '4'), fgGood);
+o.miss = board(G('NE', 'LAC 29', 4, '4'), fgMiss);
+console.log(JSON.stringify(o));
+""")
+    assert "rz-fb2-kick is-fg is-good" in out["good"] and ">GOOD · 47 YDS<" in out["good"]
+    assert "LIVE DRIVE" in out["good"]  # still the current-drive state
+    assert "rz-fb2-kick is-fg is-miss" in out["miss"] and ">NO GOOD · 47 YDS<" in out["miss"]
+
+
+@needs_node
 def test_tap_a_play_popovers():
     out = _run("""
 var o = {};
@@ -361,6 +438,41 @@ console.log(JSON.stringify(o));
     assert ended["td"] is True
     assert ended["points"][-1] == 100
     assert ended["outcome"]["type"] == "td"
+
+
+@needs_node
+def test_td_drive_pin_and_ball_anchor_in_the_end_zone():
+    """The trail reaching the goal line is not enough: the ball, the
+    player pin and the flag label anchored on the scoreboard spot, which
+    on a TD is still the play's own snap spot (DEN@NYJ 2026-12-13: the
+    trail crossed into the end zone but Bryant's pin and the NYJ 20 flag
+    stayed at the line of scrimmage). On a TD drive all three anchor on
+    the drive's goal-line end; a non-TD board keeps the scoreboard spot."""
+    out = _run("""
+var o = {};
+var meta = function(row) { return {pid: row.pid, name: row.name}; };
+var tdDrive = [R(1, 1, 'NE', 'LAC 12', 'LAC 6', '7611', 'Rhamondre Stevenson', {carries: 1, rush_yds: 6}),
+  R(2, 2, 'NE', 'LAC 6', '', '11564', 'Drake Maye', {pass_att: 1, pass_yds: 6, pass_td: 1},
+    'D.Maye pass short right to S.Diggs for 6 yards, TOUCHDOWN.'),
+  R(2, 2, 'NE', 'LAC 6', '', '2449', 'Stefon Diggs', {rec: 1, rec_yds: 6, targets: 1, rec_td: 1},
+    'D.Maye pass short right to S.Diggs for 6 yards, TOUCHDOWN.')];
+function anchors(html) {
+  var ball = /rz-fb-ball" style="left:([0-9.]+)%/.exec(html);
+  var pin = /rz-fb-pin[^"]*" style="left:([0-9.]+)%/.exec(html);
+  var flag = /rz-fb-flag">([^<]+)</.exec(html);
+  var dots = [...html.matchAll(/rz-fb-dot[^"]*" cx="([0-9.]+)"/g)].map(function(m) { return parseFloat(m[1]); });
+  return {ball: ball && ball[1], pin: pin && pin[1], flag: flag && flag[1],
+    goalPct: String(Math.round(dots[dots.length - 1] / window._rzFbGeom.W * 10000) / 100)};
+}
+o.td = anchors(board(G('NE', 'LAC 6', 3, '5'), tdDrive, meta));
+o.normal = anchors(board(G('NE', 'LAC 29', 1, '10'), ne, meta));
+console.log(JSON.stringify(o));
+""")
+    assert out["td"]["flag"] == "LAC 0"
+    assert out["td"]["ball"] == out["td"]["goalPct"]
+    assert out["td"]["pin"] == out["td"]["goalPct"]
+    assert out["normal"]["flag"] == "LAC 29"
+    assert float(out["normal"]["ball"]) < float(out["td"]["ball"])
 
 
 @needs_node

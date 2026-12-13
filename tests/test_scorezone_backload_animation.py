@@ -76,11 +76,12 @@ def test_backload_requires_no_prior_baseline_and_a_live_game():
     renderer = _board_renderer()
     # Baseline presence is captured BEFORE this render seeds it.
     assert "var fbHadBase=fbKey in fbReg;" in renderer
-    # Both syntheses (current drive, just-ended drive) share the gate:
-    # backload flag + no baseline + live/halftime.
+    # All three syntheses (current drive, just-ended drive, and the
+    # non-offensive TD mount flag) share the gate: backload flag + no
+    # baseline + live/halftime.
     assert renderer.count(
         "options.fbBackload&&!fbHadBase&&(live||status==='halftime')"
-    ) == 2
+    ) == 3
 
 
 def test_backload_replays_last_segment_from_previous_spot():

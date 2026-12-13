@@ -46666,7 +46666,7 @@ a.rz-demo-link:hover {
     background: var(--card-soft, var(--card)); border: 1px solid var(--border);
     color: var(--text-muted); font-size: 10px; font-weight: 900; letter-spacing: .08em; white-space: nowrap;
 }
-.rz-fb-outcome.is-td, .rz-fb-outcome.is-fg { color: var(--gold); }
+.rz-fb-outcome.is-td, .rz-fb-outcome.is-fg, .rz-fb-outcome.is-safety { color: var(--gold); }
 .rz-fb-outcome.is-int, .rz-fb-outcome.is-fumble, .rz-fb-outcome.is-downs { color: var(--loss); }
 /* Tap targets on the play dots and their popovers. */
 .rz-fb-hit {
