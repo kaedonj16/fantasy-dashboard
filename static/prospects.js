@@ -1546,26 +1546,26 @@
       return v != null ? (+v).toFixed(c.dp || 1) : '-';
     }
     var plan = [
-      { h: 'Season', w: 'minmax(60px,1fr)', cls: 'rc-sg-season',
+      { h: 'Season', w: 'minmax(44px,1fr)', cls: 'rc-sg-season',
         val: function(l) { return String(l.season); } },
       { h: 'GP', w: '22px',
         val: function(l) { return l.gp != null ? String(l.gp) : '-'; } }
     ];
     var tgtCol = colByLabel(new RegExp('^Tgt/G$'));
     if (tgtCol) {
-      plan.push({ h: 'Tgt/G', w: '37px',
+      plan.push({ h: 'Tgt/G', w: '32px',
         val: function(l) { return cellVal(l, tgtCol); } });
     }
     plan.push({ h: 'Yds/G', w: '42px', yds: true,
       val: function(l) { return l.rate != null ? (+l.rate).toFixed(1) : '-'; } });
     var yprCol = colByLabel(new RegExp('^Yds/(Rec|Carry)$'));
     if (yprCol) {
-      plan.push({ h: yprCol.label, w: '50px',
+      plan.push({ h: yprCol.label, w: '58px',
         val: function(l) { return cellVal(l, yprCol); } });
     }
     var showDom = lines.some(function(l) { return domBy[l.season] != null; });
     if (showDom) {
-      plan.push({ h: 'Dom', w: '30px',
+      plan.push({ h: 'Dom', w: '27px',
         val: function(l) {
           var v = domBy[l.season];
           return v != null ? Math.round(v * 100) + '%' : '-';
@@ -1573,7 +1573,7 @@
     }
     // Prod column: the priced season's production price with a
     // plain "Priced" text marker under it; muted dash elsewhere.
-    plan.push({ h: 'Prod', w: '34px', html: true,
+    plan.push({ h: 'Prod', w: '36px', html: true,
       val: function(l) {
         return (l.priced && l.prod_price != null)
           ? (+l.prod_price).toFixed(1) + '<br><span class="rc-priced">Priced</span>'
