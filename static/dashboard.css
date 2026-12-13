@@ -43872,9 +43872,9 @@ button:disabled {
 
 .rz-tab-btn.active {
     background: var(--rz-card);
-    /* v3 look: active tab is ink + a navy inset underline, not red text. */
+    /* Active tab is just the filled pill, like the site's other tabs: no bottom border / inset underline. */
     color: var(--rz-text);
-    box-shadow: var(--shadow-sm), inset 0 -2px 0 var(--accent);
+    box-shadow: var(--shadow-sm);
 }
 
 .rz-tab-btn:hover:not(.active) {
@@ -47136,6 +47136,8 @@ a.rz-demo-link:hover {
     align-items: center;
     justify-content: space-between;
     gap: 10px;
+    row-gap: 6px;
+    flex-wrap: wrap;
     min-height: 44px;
     box-sizing: border-box;
     min-width: 0;
@@ -47146,6 +47148,24 @@ a.rz-demo-link:hover {
     gap: 10px;
     flex: 0 0 auto;
     min-width: 0;
+}
+/* Right side of the control row: My Team / Big Plays quick toggles sit
+   beside Settings, sharing its pill shape and height. */
+.rz-ctrl-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 0 1 auto;
+    min-width: 0;
+    margin-left: auto;
+}
+.rz-ctrl-actions .rz-myteam-btn,
+.rz-ctrl-actions .rz-bigplays-btn {
+    min-height: 36px;
+    padding: 6px 11px;
+    border-radius: 99px;
+    background: var(--rz-card);
+    font-size: 12px;
 }
 .rz-settings-btn {
     appearance: none;

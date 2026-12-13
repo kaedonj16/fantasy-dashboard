@@ -213,8 +213,26 @@ def test_filter_polish_league_label_and_my_team_chip():
     assert "fpRow('Matchup', 'nfl'" not in src
     assert "fpRow('Players', 'rostered', rOpts)" in src
     assert "? 'League' : 'Team'" not in src
-    assert 'data-clear-myteam="1"' in src
+    # My Team / Big Plays are toggle buttons in the chip bar, so selecting
+    # one must NOT also render a duplicate clear chip for it.
+    assert 'data-clear-myteam="1"' not in src
+    assert 'data-clear-big="1"' not in src
+    assert "My Team ×" not in src
+    assert "Big Plays ×" not in src
+    # The toggle buttons themselves still render with their active state.
+    assert 'id="rz-myteam-btn"' in src
+    assert 'id="rz-bigplays-btn"' in src
+    # Panel filters (rostered / pos / stat) keep their clear chips.
+    assert 'data-clear="rostered"' in src
     assert "OPP · " in src
+
+
+def test_active_tab_has_no_bottom_border():
+    css = (_ROOT / "static" / "dashboard.css").read_text()
+    start = css.index(".rz-tab-btn.active {")
+    block = css[start:css.index("}", start)]
+    assert "inset 0 -2px" not in block
+    assert "border-bottom" not in block
 
 
 def test_nfl_filter_is_matchups_with_scoreboard():
