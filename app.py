@@ -21646,6 +21646,33 @@ def _rz_roster_team_names(rosters, users):
     return out
 
 
+def _rz_espn_headshot(pid, index=None):
+    """Canonical ESPN headshot URL for a ScoreZone player, or "".
+
+    ScoreZone's own player feed is the Sleeper index, which carries no
+    ESPN photo, so the client used to fall back to Sleeper's 350x254
+    paletted thumb for the field-board pin. Resolve from the players
+    index exactly like _stamp_espn_headshot: the stored espnHeadshot
+    wins, otherwise build the full URL from the index's espnID (most
+    entries carry an espnID but no stored URL string). Never guessed
+    from the Sleeper record, whose espn_id is usually empty.
+    """
+    if not pid:
+        return ""
+    try:
+        idx = index if index is not None else (load_players_index() or {})
+    except Exception:
+        return ""
+    meta = (idx or {}).get(str(pid)) or {}
+    url = str(meta.get("espnHeadshot") or "").strip()
+    if url:
+        return url
+    espn_id = str(meta.get("espnID") or "").strip()
+    if espn_id:
+        return f"https://a.espncdn.com/i/headshots/nfl/players/full/{espn_id}.png"
+    return ""
+
+
 def _scorezone_collect(platform, league_id, season, week):
     """Build the raw per-league ScoreZone pieces (no top-level wrapper)."""
     from dashboard_services.api import (
@@ -21745,6 +21772,13 @@ def _scorezone_collect(platform, league_id, season, week):
             if g and str(g.get("gameStatusCode") or "") in ("1", "2"):
                 team_game[team] = g  # stale scoreboard "pre" → ESPN's live/final
 
+    # Canonical ESPN headshots, resolved once per collect from the
+    # (mtime-cached) players index; see _rz_espn_headshot.
+    try:
+        _rz_pidx = load_players_index() or {}
+    except Exception:
+        _rz_pidx = {}
+
     player_info = {}
     for pid in all_pids:
         p = nfl_players.get(pid, {})
@@ -21757,6 +21791,7 @@ def _scorezone_collect(platform, league_id, season, week):
             "name": p.get("full_name") or p.get("last_name") or pid,
             "pos": p.get("position") or "?",
             "team": tm,
+            "espnHeadshot": _rz_espn_headshot(pid, _rz_pidx),
             "game_id": gd.get("gameID") or "",
             "game_status": gd.get("gameStatus") or "",
             "game_code": str(gd.get("gameStatusCode") or ""),
@@ -22037,6 +22072,7 @@ def _scorezone_collect(platform, league_id, season, week):
                 "name": p.get("full_name") or p.get("last_name") or pid,
                 "pos": p.get("position") or "?",
                 "team": tm,
+                "espnHeadshot": _rz_espn_headshot(pid, _rz_pidx),
                 "game_id": gd.get("gameID") or "",
                 "game_status": gd.get("gameStatus") or "",
                 "game_code": str(gd.get("gameStatusCode") or ""),
@@ -22511,6 +22547,7 @@ def _rz_director_watchlist_delta(player_info, games, season, week):
                 or gd.get("game_time_epoch")
             ),
             "injury_status": inj,
+            "espnHeadshot": _rz_espn_headshot(pid),
             "watchlist": True,
         }
         if not (entry["home"] or entry["away"]):

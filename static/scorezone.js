@@ -3040,7 +3040,8 @@
     var pid = _pidFromPlayName(row || {}, _state);
     if (!pid || pid === '0') return {};
     var nm = _name(pid);
-    var out = { pid: pid, name: nm !== pid ? nm : String((row && row.name) || ''), pos: _pos(pid) };
+    var out = { pid: pid, name: nm !== pid ? nm : String((row && row.name) || ''), pos: _pos(pid),
+      espnHeadshot: String(((_state.player_info || {})[pid] || {}).espnHeadshot || '') };
     var tags = _rosterTags(_state);
     var own = '', mm = null;
     (_state.matchups || []).forEach(function(m) {

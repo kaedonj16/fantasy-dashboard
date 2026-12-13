@@ -132,6 +132,40 @@ console.log(JSON.stringify(o));
 
 
 @needs_node
+def test_player_pin_prefers_espn_headshot_from_meta():
+    out = _run("""
+var o = {};
+var seen = [];
+window.brPlayerThumbUrl = function(p) {
+  seen.push(p.espnHeadshot || '');
+  return p.espnHeadshot ? 'https://a.espncdn.com/combiner/i?img=/i/headshots/nfl/players/full/123.png&w=160&scale=crop&cquality=100' : '/h/' + p.id + '.png';
+};
+var meta = function(row) { return {pid: row.pid, name: row.name,
+  espnHeadshot: row.pid === '2449' ? 'https://a.espncdn.com/i/headshots/nfl/players/full/123.png' : ''}; };
+var g = G('NE', 'LAC 29', 1, '10');
+o.withEspn = board(g, ne, meta);
+o.seen = seen;
+console.log(JSON.stringify(o));
+""")
+    # The pin img is the hi-res combiner URL (its & is HTML-escaped in
+    # the src attribute), and the thumb helper was actually handed the
+    # ESPN photo (not left to its Sleeper fallback).
+    assert "https://a.espncdn.com/combiner/i?img=/i/headshots/nfl/players/full/123.png&amp;w=160&amp;scale=crop&amp;cquality=100" in out["withEspn"]
+    assert "https://a.espncdn.com/i/headshots/nfl/players/full/123.png" in out["seen"]
+
+
+def test_espn_headshot_plumbed_through_payload_and_pin_meta():
+    app_py = (ROOT / "app.py").read_text(encoding="utf-8")
+    # Server: canonical resolver + both player_info builds in the collect.
+    assert "def _rz_espn_headshot(pid, index=None):" in app_py
+    collect = app_py[app_py.index("def _scorezone_collect("):app_py.index("def _scorezone_fetch(")]
+    assert collect.count('"espnHeadshot": _rz_espn_headshot(pid, _rz_pidx)') == 2
+    # Client: _fbPinMeta hands the payload's photo to the shared renderer.
+    meta_block = SCOREZONE_JS[SCOREZONE_JS.index("function _fbPinMeta"):SCOREZONE_JS.index("function _boxScoreButtonHtml")]
+    assert "espnHeadshot" in meta_block and "player_info" in meta_block
+
+
+@needs_node
 def test_markers_penalty_turnover_incompletion():
     out = _run("""
 var o = {};
