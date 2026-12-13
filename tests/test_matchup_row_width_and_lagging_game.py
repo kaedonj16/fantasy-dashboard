@@ -65,6 +65,21 @@ def test_live_dot_pulse_stays_inside_the_game_line():
     assert "transform: scale(2.6);" in CSS
 
 
+def test_game_line_shares_one_baseline():
+    # Kaedon's 2026-12-13 screenshot: "Q2 2:00" sat ~2px above
+    # "7-14 @ DET" on the same live game line. The clock unit was an
+    # inline-flex box centred on the live dot while the score was a
+    # bare text run on the line's own baseline, so the two halves were
+    # aligned by different boxes. The clock unit is now plain inline
+    # text (one line box, one baseline), the dot takes the old flex
+    # gap as a margin with no -1px lift, and the game line aligns any
+    # flex-row form of itself by baseline instead of box top.
+    assert ".mb-live { display: inline; white-space: nowrap; }" in CSS
+    assert ".mb-live { display: inline-flex" not in CSS
+    assert ".mb-game .live-dot { margin: 0 4px 0 0; position: relative; }" in CSS
+    assert ".mb-game { font-size: 11px; color: var(--text-muted); white-space: normal; overflow-wrap: anywhere; max-width: 100%; line-height: 1.3; align-items: baseline; }" in CSS
+
+
 def test_service_worker_bumped():
     from pin_helpers import assert_sw_cache_current
 
