@@ -23318,6 +23318,10 @@ document.addEventListener('DOMContentLoaded', function() {
  * bar is identical on every page, so we remember where the indicator last sat
  * (sessionStorage) and glide it from there to the new active pill on load; on
  * the very first visit it just appears under the active pill with no glide.
+ * The indicator is also re-synced whenever the pills' geometry changes after
+ * that first placement (see attachRO): a one-time measurement goes stale when
+ * the webfont swaps in or a pill's content changes, leaving the fill a few px
+ * off the pill it marks.
  */
 (function initNavIndicator() {
   var MQ = window.matchMedia('(min-width: 769px)');
@@ -23353,10 +23357,12 @@ document.addEventListener('DOMContentLoaded', function() {
   }
   var glideUntil = 0;    // timestamp through which a glide is animating
   var revealed = false;  // opacity is only shown once we've settled on a real spot
+  var lastRect = null;   // the rect the indicator was last placed at (re-sync guard)
   // Position/size only -- opacity is controlled separately by reveal(), so the
   // ResizeObserver can quietly re-snap the indicator while it's still hidden
   // during the cold-load settle without flashing it at a transient position.
   function place(ind, r, animate) {
+    lastRect = r;
     ind.style.transition = animate ? '' : 'none';
     ind.style.transform = 'translate(' + r.x + 'px, calc(-50% + ' + r.vy + 'px))';
     ind.style.width = r.w + 'px';
@@ -23412,6 +23418,9 @@ document.addEventListener('DOMContentLoaded', function() {
     if (!e || !e.ind) return;
     if (!e.active || !MQ.matches) { e.ind.style.opacity = '0'; return; }
     var to = rectOf(e.active, e.container);
+    // Already exactly on the active pill: nothing to do. This also keeps the
+    // observers below from feeding back on their own re-snaps.
+    if (revealed && eq(lastRect, to)) return;
     place(e.ind, to, false);
     try { sessionStorage.setItem('br_nav_ind', JSON.stringify(to)); } catch (_) {}
   }
@@ -23424,19 +23433,50 @@ document.addEventListener('DOMContentLoaded', function() {
     reveal(e.ind);
     place(e.ind, rectOf(e.active, e.container), true);
     try { sessionStorage.setItem('br_nav_ind', JSON.stringify(rectOf(e.active, e.container))); } catch (_) {}
+    // The glide target is measured in the same frame the soft nav swaps the
+    // active class, which can precede the new page's layout settling (fonts,
+    // scrollbar, sticky-bar height). Re-measure once the glide has finished
+    // and snap if the pill drifted in the meantime.
+    setTimeout(reposition, 380);
   };
 
-  // Attach a ResizeObserver EARLY (before the cold-load reflow) so any later
-  // settle of the nav's side columns -- which can transiently rewrap the pills --
-  // re-snaps the indicator. It fires on the row's own size changes, never on the
-  // indicator's transform, so it doesn't interrupt a warm-load glide; its initial
-  // synchronous callback is skipped so it doesn't stomp the first placement.
+  // Attach the re-sync watchers EARLY (before the cold-load reflow) so any later
+  // settle of the nav -- which can transiently rewrap the pills -- re-snaps the
+  // indicator. Watching only the container was not enough: a pill can move or
+  // change width while the container's own box stays the same size (the webfont
+  // swapping in widens the pill labels, a live dot or badge appears, a sibling
+  // pill changes), and with a right-aligned row that shifts the active pill
+  // sideways under a stale indicator. So watch every pill's size too, plus
+  // class/child mutations (active-state swaps, an inserted live pill), and
+  // re-measure when the fonts and the full load land. None of these fire on the
+  // indicator's own transform, and reposition() self-guards against glides and
+  // no-ops when the indicator is already exactly on the pill.
   function attachRO() {
     var c = document.querySelector('.top-nav .nav-pills-container');
-    if (!c || !window.ResizeObserver) return;
-    new ResizeObserver(function () { reposition(); }).observe(c);   // reposition self-guards against glides
+    if (!c) return;
+    if (window.ResizeObserver) {
+      var ro = new ResizeObserver(function () { reposition(); });   // reposition self-guards against glides
+      ro.observe(c);
+      c.querySelectorAll('.nav-pill').forEach(function (p) { ro.observe(p); });
+    }
+    if (window.MutationObserver) {
+      new MutationObserver(function () { reposition(); }).observe(c, {
+        childList: true, subtree: true, attributes: true, attributeFilter: ['class'],
+      });
+    }
   }
-  function boot() { attachRO(); setup(); }
+  function boot() {
+    attachRO();
+    setup();
+    // The webfont swap is the common drift: once the real face is in, the pill
+    // labels are their final width, so re-measure against them. Same for the
+    // window load event, which lands after late icons/images settle the bar.
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(function () { reposition(); });
+    }
+    if (document.readyState === 'complete') requestAnimationFrame(reposition);
+    else window.addEventListener('load', reposition);
+  }
   if (document.readyState !== 'loading') boot();
   else document.addEventListener('DOMContentLoaded', boot);
   var rt;
