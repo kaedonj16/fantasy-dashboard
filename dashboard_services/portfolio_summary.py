@@ -59,6 +59,37 @@ def _store_persistent(key, value):
         logger.debug("portfolio SWR write unavailable", exc_info=True)
 
 
+def invalidate_reconnect_required_summaries(account_id, platform="yahoo"):
+    """Drop cached ``reconnect_required`` summaries for an account's leagues.
+
+    build_league_summary persists the reconnect_required state (so readers
+    stop serving the last "ready" summary for a dead connection), but nothing
+    rebuilt it after a successful reconnect, and the league picker reads the
+    cache with no freshness check -- the league showed "needs reconnect"
+    indefinitely even though the connection was healthy again. Called from
+    the Yahoo OAuth callback once fresh tokens are saved. Fail-soft like the
+    other cache helpers: a cache failure must never break a reconnect.
+    Returns the number of rows deleted (0 when unavailable).
+    """
+    try:
+        from dashboard_services.accounts import init_accounts_tables
+        from dashboard_services.db import get_conn
+        init_accounts_tables()
+        with get_conn() as conn:
+            cur = conn.execute(
+                """DELETE FROM portfolio_summary_cache
+                   WHERE account_id=%s AND platform=%s
+                     AND summary->>'state' = 'reconnect_required'""",
+                (int(account_id), str(platform).lower()),
+            )
+            conn.commit()
+        return int(getattr(cur, "rowcount", 0) or 0)
+    except Exception:
+        logger.debug("portfolio reconnect-cache invalidation unavailable",
+                     exc_info=True)
+        return 0
+
+
 def _median(xs):
     s = sorted(xs)
     n = len(s)
