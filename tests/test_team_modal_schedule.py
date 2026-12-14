@@ -46,6 +46,41 @@ def test_tie_missing_projection_and_missing_score_are_not_invented():
     assert week["state"] == "unavailable" and week["result"] is None
 
 
+def test_shared_owner_id_does_not_collapse_opponent_names():
+    """Yahoo shape: every roster/user carries the caller's guid as owner_id /
+    user_id, so resolving team names by owner id collapses every opponent to
+    whichever user is built last (live: all 'Free win' in league 1307110).
+    Names must come from the roster / roster-matched user instead."""
+    names = {8: "Hash Marks Xhris", 1: "Sunday alex", 10: "Free win"}
+    settings = {8: (8, 5), 1: (8, 5), 10: (8, 5)}
+    rosters = [{"roster_id": rid, "owner_id": "caller-guid",
+                "metadata": {"team_name": name},
+                "settings": {"wins": settings[rid][0], "losses": settings[rid][1]}}
+               for rid, name in names.items()]
+    users = [{"user_id": "caller-guid", "roster_id": rid,
+              "display_name": name, "metadata": {"team_name": name}}
+             for rid, name in names.items()]
+    by_week = {
+        1: [{"roster_id": 8, "matchup_id": 1, "points": 81.5},
+            {"roster_id": 1, "matchup_id": 1, "points": 116.9}],
+        2: [{"roster_id": 8, "matchup_id": 2, "points": 0, "status": "scheduled"},
+            {"roster_id": 10, "matchup_id": 2, "points": 0, "status": "scheduled"}],
+    }
+    data = build_team_schedule(
+        platform="yahoo", league_id="1307110", season=2026, roster_id="8",
+        league={"settings": {"total_weeks": 2}},
+        rosters=rosters, users=users,
+        current_season=2026, current_week=2,
+        get_week=lambda week: by_week.get(week, []),
+    )
+    assert data["weeks"][0]["team"]["team_name"] == "Hash Marks Xhris"
+    assert data["weeks"][0]["opponent"]["team_name"] == "Sunday alex"
+    assert data["weeks"][1]["opponent"]["team_name"] == "Free win"
+    spotlight = data["context"]["spotlight"]
+    assert spotlight["team"]["team_name"] == "Hash Marks Xhris"
+    assert spotlight["opponent"]["team_name"] == "Free win"
+
+
 def test_frontend_has_no_mock_schedule_or_bye_conflicts_and_hides_details():
     js = (ROOT / "static/app.js").read_text()
     css = (ROOT / "static/dashboard.css").read_text()
