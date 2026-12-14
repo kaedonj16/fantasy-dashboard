@@ -821,16 +821,23 @@ def build_trade_intel_body(
         let _searching = false;
 
         let _allPlayers = null;
+        let _playersLoadFailed = false;
         let _searchTimer = null;
 
+        // _allPlayers stays null until a load SUCCEEDS: a failed pool load
+        // must render as "could not load" (and stay retryable on the next
+        // keystroke), never as an empty "No players found" search.
         async function ensurePlayers() {{
-          if (_allPlayers) return;
+          if (_allPlayers) return true;
           try {{
             const res = await fetch('/api/league-players', {{ cache: 'no-store' }});
+            if (!res.ok) throw new Error('league-players HTTP ' + res.status);
             const raw = await res.json();
             const data = Array.isArray(raw) ? raw : (raw.players || []);
             _allPlayers = data.filter(p => ['QB','RB','WR','TE'].includes(p.position));
-          }} catch(_) {{ _allPlayers = []; }}
+            _playersLoadFailed = false;
+            return true;
+          }} catch(_) {{ _playersLoadFailed = true; return false; }}
         }}
 
         const posColor = p => ({{ QB:'#3b82f6', RB:'#22c55e', WR:'#f59e0b', TE:'#8b5cf6' }}[p] || '#888');
@@ -882,7 +889,12 @@ def build_trade_intel_body(
           _searching = true;
           if (loading) loading.style.display = 'none';
           if (empty)   empty.style.display   = 'none';
-          await ensurePlayers();
+          const _loaded = await ensurePlayers();
+          if (!_loaded || _playersLoadFailed) {{
+            grid.style.display = '';
+            grid.innerHTML = '<div style="color:var(--text-muted);font-size:13px;padding:12px 0;">Player list could not load. Check your connection and try again.</div>';
+            return;
+          }}
           const matches = (typeof brRankPlayersByName === 'function')
             ? brRankPlayersByName(_allPlayers, q, p => (p.value || 0), 8)
             : _allPlayers.filter(p => (p.name||'').toLowerCase().includes(q)).sort((a,b) => (b.value||0) - (a.value||0)).slice(0, 8);

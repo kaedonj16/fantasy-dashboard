@@ -11,6 +11,7 @@ from __future__ import annotations
 # --- imports carried over from utils/utils.py ---
 import glob
 import json
+import logging as _logging
 import os
 import re
 import threading as _threading
@@ -35,6 +36,8 @@ from dashboard_services.api import (
     get_nfl_players, fetch_team_game_logs_html, fetch_espn_boxscore, get_matchups,
 )
 from dashboard_services.display_names import team_label_from_user, username_from_user
+
+_data_cache_logger = _logging.getLogger(__name__)
 
 
 # ======================================================================
@@ -107,16 +110,49 @@ def write_step_health(
     return data
 
 
+# Read-failure accounting: a failed read must never be indistinguishable
+# from a genuinely empty store. Callers that swallow a read error record
+# it here (and log at warning) so /api/health-style consumers and tests
+# can tell "nothing recorded yet" apart from "the store is broken".
+_READ_FAILURES: dict = {}
+
+
+def note_read_failure(source: str) -> int:
+    """Record one swallowed read failure for ``source``; return its count."""
+    _READ_FAILURES[str(source)] = _READ_FAILURES.get(str(source), 0) + 1
+    return _READ_FAILURES[str(source)]
+
+
+def read_failure_counts() -> dict:
+    """Snapshot of swallowed-read-failure counts by source."""
+    return dict(_READ_FAILURES)
+
+
+HEALTH_READ_ERROR_KEY = "_read_error"
+
+
 def read_health(cache_dir: Path | None = None) -> dict:
-    """Read the pipeline-health payload; {} when missing or unreadable."""
+    """Read the pipeline-health payload.
+
+    {} only when the file is genuinely missing (nothing recorded yet).
+    An existing but unreadable / corrupt / non-dict file returns
+    ``{HEALTH_READ_ERROR_KEY: "pipeline_health_unreadable"}`` instead, so
+    a broken health store never paints as a healthy empty one, and the
+    failure is counted via :func:`note_read_failure` + logged at warning.
+    """
     dest = health_path(cache_dir)
+    if not dest.exists():
+        return {}
     try:
-        if dest.exists():
-            data = json.loads(dest.read_text(encoding="utf-8")) or {}
-            return data if isinstance(data, dict) else {}
+        data = json.loads(dest.read_text(encoding="utf-8")) or {}
+        if isinstance(data, dict):
+            return data
+        raise ValueError("pipeline health payload is not a JSON object")
     except Exception:
-        pass
-    return {}
+        note_read_failure("pipeline_health")
+        _data_cache_logger.warning(
+            "[pipeline-health] health file unreadable: %s", dest, exc_info=True)
+        return {HEALTH_READ_ERROR_KEY: "pipeline_health_unreadable"}
 
 
 # ======================================================================

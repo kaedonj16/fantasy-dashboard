@@ -109,14 +109,12 @@ def api_health_pipeline():
     denied = _forbidden_unless_admin()
     if denied:
         return denied
+    from utils.data_cache import HEALTH_READ_ERROR_KEY, read_health
     from utils.paths import CACHE_DIR
-    dest = CACHE_DIR / "pipeline_health.json"
-    if not dest.exists():
-        return jsonify({})
-    try:
-        data = json.loads(dest.read_text(encoding="utf-8")) or {}
-    except Exception:
-        data = {}
-    if not isinstance(data, dict):
-        data = {}
+    data = read_health(CACHE_DIR)
+    if HEALTH_READ_ERROR_KEY in data:
+        # The health store itself is broken: say so (503 + error body)
+        # instead of painting it as a healthy empty payload.
+        return jsonify({"error": "pipeline_health_unreadable",
+                        "detail": data[HEALTH_READ_ERROR_KEY]}), 503
     return jsonify(data)
