@@ -422,13 +422,18 @@ def save_tokens(guid: str, access_token: str, refresh_token: str, expires_in: in
     except Exception:
         logger.debug("suppressed exception", exc_info=True)
     expires_at = datetime.now(timezone.utc) + timedelta(seconds=int(expires_in))
+    # A re-consent response can omit the refresh token; never let an empty
+    # one clobber the stored refresh token (the reconnect would work for
+    # ~1 hour, until the access token expired, then die again). Mirrors the
+    # fallback in get_valid_access_token.
     with get_conn() as conn:
         conn.execute("""
             INSERT INTO yahoo_oauth_tokens (guid, access_token, refresh_token, expires_at, updated_at)
             VALUES (%s, %s, %s, %s, NOW())
             ON CONFLICT (guid) DO UPDATE SET
                 access_token  = EXCLUDED.access_token,
-                refresh_token = EXCLUDED.refresh_token,
+                refresh_token = COALESCE(NULLIF(EXCLUDED.refresh_token, ''),
+                                         yahoo_oauth_tokens.refresh_token),
                 expires_at    = EXCLUDED.expires_at,
                 updated_at    = NOW()
         """, (guid, access_token, refresh_token, expires_at))

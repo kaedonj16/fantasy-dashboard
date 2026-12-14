@@ -923,15 +923,32 @@ def add_user_league(
             "AND league_id=%s AND season=%s",
             (account_id, platform, str(league_id), int(season or 0)),
         )
+        # Yahoo leagues historically attached with provider_connection_id
+        # NULL, which makes every connection-status reader default them to
+        # "connected" and hides a dead connection. Link the row to the
+        # account's Yahoo OAuth connection row when one exists (never
+        # create one here; NULL stays safe when there is none).
+        connection_id = None
+        if str(platform).strip().lower() == "yahoo":
+            row = conn.execute(
+                """SELECT id FROM fantasy_provider_connections
+                   WHERE account_id=%s AND provider='yahoo' AND connection_method='oauth'
+                   ORDER BY id LIMIT 1""",
+                (int(account_id),),
+            ).fetchone()
+            if row:
+                connection_id = int(row["id"] if isinstance(row, dict) else row[0])
         conn.execute(
             """
-            INSERT INTO user_leagues (account_id, platform, league_id, season, team_id, name)
-            VALUES (%s, %s, %s, %s, %s, %s)
+            INSERT INTO user_leagues (account_id, platform, league_id, season, team_id, name, provider_connection_id)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (account_id, platform, league_id, season) DO UPDATE
                 SET team_id = COALESCE(EXCLUDED.team_id, user_leagues.team_id),
-                    name    = COALESCE(EXCLUDED.name,    user_leagues.name)
+                    name    = COALESCE(EXCLUDED.name,    user_leagues.name),
+                    provider_connection_id = COALESCE(EXCLUDED.provider_connection_id,
+                                                      user_leagues.provider_connection_id)
             """,
-            (account_id, platform, str(league_id), season, team_id, name),
+            (account_id, platform, str(league_id), season, team_id, name, connection_id),
         )
         conn.commit()
 

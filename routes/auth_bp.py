@@ -782,6 +782,34 @@ def _yahoo_configured() -> bool:
     )
 
 
+def _clear_yahoo_reconnect_state(account_id) -> None:
+    """Clear the Yahoo reauth state for an account after a successful OAuth.
+
+    save_tokens already tries to clear reauth_required by guid, but the
+    callback usually runs under a synthetic ytok_ guid (Yahoo omits the real
+    guid), which resolves to no account identity -- the clear silently
+    no-ops and the reconnect prompt stays stuck on forever. The session's
+    account_id is authoritative here, so clear by account explicitly, and
+    drop the persisted reconnect_required portfolio summaries the picker
+    would otherwise keep serving. Fail-soft: neither failure may break the
+    OAuth flow itself.
+    """
+    if not account_id:
+        return
+    try:
+        from dashboard_services.accounts import clear_yahoo_reauth_required
+        clear_yahoo_reauth_required(account_id=int(account_id))
+    except Exception:
+        logger.warning("[yahoo_auth] clear reauth by account failed", exc_info=True)
+    try:
+        from dashboard_services.portfolio_summary import (
+            invalidate_reconnect_required_summaries,
+        )
+        invalidate_reconnect_required_summaries(int(account_id), "yahoo")
+    except Exception:
+        logger.warning("[yahoo_auth] summary cache invalidation failed", exc_info=True)
+
+
 @auth_bp.route("/auth/yahoo")
 def yahoo_auth_start():
     """Begin Yahoo OAuth flow.  Redirects to Yahoo consent page."""
@@ -964,6 +992,11 @@ def yahoo_auth_callback():
                 )
             except Exception:
                 logger.warning("[yahoo_auth] account league attach failed", exc_info=True)
+            # Tokens are saved and the league is (re)linked: the reconnect
+            # the prompt asked for has happened, so clear the flag by
+            # account (the guid-based clear in save_tokens no-ops under a
+            # synthetic ytok_ guid).
+            _clear_yahoo_reconnect_state(session["account_id"])
         try:
             from routes.billing_bp import pending_checkout_resume_path
             resume = pending_checkout_resume_path()
@@ -1000,6 +1033,7 @@ def yahoo_auth_callback():
             )
         except Exception:
             logger.warning("[yahoo_auth] account league attach failed", exc_info=True)
+        _clear_yahoo_reconnect_state(session["account_id"])
         try:
             from routes.billing_bp import pending_checkout_resume_path
             resume = pending_checkout_resume_path()
@@ -1012,6 +1046,12 @@ def yahoo_auth_callback():
     if pending_link_league:
         from urllib.parse import quote
         return redirect(f"/portfolio?link_yahoo={quote(str(pending_link_league))}")
+
+    # Reconnect started without a league context (e.g. from My Leagues):
+    # tokens are saved, so a signed-in account's reauth flag and cached
+    # reconnect_required summaries are stale too.
+    if session.get("account_id"):
+        _clear_yahoo_reconnect_state(session["account_id"])
 
     return redirect(next_url)
 
