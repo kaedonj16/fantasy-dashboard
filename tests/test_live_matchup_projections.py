@@ -1,10 +1,11 @@
 """Live matchup projections: a player's projection updates as their game plays.
 
 Before kickoff a starter shows the pregame projection. Once their game is in
-progress the matchup page shows a *live projected finish* -- the points already
-banked plus the slice of the pregame projection still to come -- instead of a
-frozen pregame number. These contracts guard that behaviour and the shared
-helpers (game_fraction_remaining / live_projected_final) it is built on.
+progress the matchup page shows a *live projected finish* -- the pregame
+projection moved by a shrunk share of the to-date surplus over pregame pace
+-- instead of a frozen pregame number. These contracts guard that behaviour
+and the shared helpers (game_fraction_remaining / live_projected_final) it
+is built on.
 """
 from __future__ import annotations
 
@@ -47,22 +48,27 @@ def test_game_fraction_remaining_unknown_returns_none():
     assert f({}) is None
 
 
-def test_live_projected_final_clock_only_without_position():
+def test_live_projected_final_anchored_without_position():
     m = _matchups()
     half = {"gameStatusCode": "1", "lineScore": {"period": "2"}, "gameClock": "0:00"}
-    # With no position the pace blend is off, so it's the pure clock estimate:
-    # 4 banked + 16 pregame * 0.5 remaining = 12.0.
-    assert m.live_projected_final(4.0, 16.0, half) == pytest.approx(12.0)
+    # The anchored model ignores position: at halftime a 4.0 start on a
+    # 16.0 pregame is a -4.0 surplus, believed at 0.5 ** 0.65, so the
+    # finish regresses toward the pregame number instead of the old
+    # banked-plus-clock 12.0.
+    assert m.live_projected_final(4.0, 16.0, half) == pytest.approx(13.45, abs=0.01)
     late = {"gameStatusCode": "1", "lineScore": {"period": "4"}, "gameClock": "7:30"}
-    assert m.live_projected_final(18.0, 16.0, late) == pytest.approx(18.0 + 16.0 * 0.125)
+    # 18.0 banked late on a 16.0 pregame: surplus +4.0 over pregame pace,
+    # believed at 0.875 ** 0.65 by then.
+    assert m.live_projected_final(18.0, 16.0, late) == pytest.approx(19.67, abs=0.01)
     # Unknown progress falls back to the pregame projection (prior behaviour).
     assert m.live_projected_final(4.0, 16.0, None, pos="QB") == pytest.approx(16.0)
 
 
-def test_pace_blend_reacts_to_over_and_under_performance():
+def test_surplus_shrink_reacts_to_over_and_under_performance():
     m = _matchups()
-    # At halftime a skill player's live finish blends pregame rate with the pace
-    # they've actually set. An on-pace player lands right on their projection...
+    # At halftime the finish is the pregame number plus the believed share
+    # of the to-date surplus. An on-pace player lands right on their
+    # projection...
     assert m.live_final_from_frac(8.0, 16.0, 0.5, "QB") == pytest.approx(16.0)
     # ...a cold start is marked down below the pregame number...
     cold = m.live_final_from_frac(4.0, 16.0, 0.5, "QB")
@@ -70,25 +76,46 @@ def test_pace_blend_reacts_to_over_and_under_performance():
     # ...and a hot start is marked up above it.
     hot = m.live_final_from_frac(12.0, 16.0, 0.5, "QB")
     assert hot > 16.0
-    # The pure clock model (what a no-position / K/DEF call uses) would sit at a
-    # flat 12.0 for the cold case regardless of the slow start; the pace blend
-    # is strictly more pessimistic there.
-    assert cold < m.live_final_from_frac(4.0, 16.0, 0.5, "")
+    # The old banked-plus-clock model sat at a flat 12.0 for the cold case
+    # (4 banked + half the pregame rate); anchoring regresses toward the
+    # pregame total, so the shrink model is strictly less pessimistic
+    # there, and position no longer changes the answer.
+    assert cold > 12.0
+    assert cold == pytest.approx(m.live_final_from_frac(4.0, 16.0, 0.5, ""))
 
 
-def test_pace_blend_is_damped_early_and_position_aware():
+def test_surplus_shrink_is_damped_early_and_position_blind():
     m = _matchups()
-    # One early score barely moves the number: at ~5% elapsed the pace term is
-    # weighted near zero, so a hot Q1 stays close to the clock estimate.
+    # One early score barely moves the number: at ~5% elapsed the belief
+    # factor is ~0.14, so a first-drive TD on a 12.0 pregame lifts the
+    # finish by under a point instead of the old banked-plus-clock 18.4.
     early = m.live_final_from_frac(7.0, 12.0, 0.95, "WR")
-    clock_early = 7.0 + 12.0 * 0.95
-    assert early == pytest.approx(clock_early, abs=1.5)
-    # Kicker / defense scoring is too lumpy to extrapolate: an early made FG or a
-    # defensive TD uses the pure clock estimate, not pace.
-    assert m.live_final_from_frac(3.0, 8.0, 0.5, "K") == pytest.approx(3.0 + 8.0 * 0.5)
-    assert m.live_final_from_frac(6.0, 7.0, 0.5, "DEF") == pytest.approx(6.0 + 7.0 * 0.5)
+    assert early == pytest.approx(12.91, abs=0.01)
+    # Kicker / defense scoring is lumpy, which is what the shrink is for:
+    # they take the same anchored model, no pace extrapolation anywhere.
+    assert m.live_final_from_frac(3.0, 8.0, 0.5, "K") == pytest.approx(7.36, abs=0.01)
+    assert m.live_final_from_frac(6.0, 7.0, 0.5, "DEF") == pytest.approx(8.59, abs=0.01)
     # An unreadable fraction returns the pregame projection unchanged.
     assert m.live_final_from_frac(4.0, 16.0, None, "QB") == pytest.approx(16.0)
+
+
+def test_surplus_shrink_week14_regression_case():
+    """Kaedon's Week 14 Blackedraw case (2026-12-13): Riley's four live
+    BUF/GB starters in Q2 (13:17 left) projected 79.1 combined under the
+    old banked-plus-pace model vs 63.3 on Sleeper; his team showed 174.5
+    vs Sleeper's 158.7 while the other side matched to the decimal. The
+    anchored model puts the four at ~65 and the team at ~160.5."""
+    m = _matchups()
+    r = 43.28 / 60.0  # Q2, 13:17 on the clock
+    cases = [(11.3, 17.12), (3.3, 16.45), (8.8, 10.60), (10.9, 12.91)]
+    total = sum(m.live_final_from_frac(a, p, r, "RB") for a, p in cases)
+    assert total == pytest.approx(65.1, abs=0.5)
+    # Three of the four had already scored a TD: a banked TD must not be
+    # re-projected. Cook (11.3 banked incl. a TD, 17.12 pregame) finishes
+    # under 21, not at the old model's 25.0.
+    assert m.live_final_from_frac(11.3, 17.12, r, "RB") < 21.0
+    # The finish never drops below the banked actual.
+    assert m.live_final_from_frac(40.0, 16.0, 0.5, "RB") >= 40.0
 
 
 def test_team_live_totals_projects_in_progress_finish_with_frac_lookup():
@@ -100,9 +127,10 @@ def test_team_live_totals_projects_in_progress_finish_with_frac_lookup():
 
     actual, live = m.team_live_totals(team, {"a": m.STATUS_IN_PROGRESS}, proj, frac_lookup=frac)
     assert actual == pytest.approx(4.0)
-    # Live projected finish (pace-blended for a QB, cold start at halftime), not
-    # frozen at the 4.0 already scored and below the flat pregame 16.0.
-    assert live == pytest.approx(11.0)
+    # Live projected finish (surplus-shrunk for a QB, cold start at
+    # halftime), not frozen at the 4.0 already scored and below the flat
+    # pregame 16.0.
+    assert live == pytest.approx(13.45, abs=0.01)
 
     # Without the lookup, the old behaviour holds: in-progress freezes at actual.
     _, live_frozen = m.team_live_totals(team, {"a": m.STATUS_IN_PROGRESS}, proj)
@@ -133,7 +161,7 @@ def test_win_prob_uses_live_remaining_projection():
     frac = m.make_frac_lookup(tgl)
 
     live_p = m.compute_win_prob(left, right, status, proj, frac_lookup=frac)
-    # Live model: left projects ~29 (20 + 9), right ~17 (8 + 9) -> left favoured.
+    # Live model: left projects ~25 (shrunk surplus), right ~17 -> left favoured.
     assert live_p > 0.5
 
     # The frozen model banks both at their current points (20 vs 8) with no
@@ -251,13 +279,13 @@ def _render_live_slide(monkeypatch, *, status, actual, proj, game):
 def test_slide_shows_live_projected_finish_for_in_progress_player(monkeypatch):
     m = _matchups()
     half = {"gameStatusCode": "1", "lineScore": {"period": "2"}, "gameClock": "0:00"}
-    # QB, actual 4.0 at halftime on a 16.0 pregame -> pace-blended finish 11.0.
+    # QB, actual 4.0 at halftime on a 16.0 pregame -> surplus-shrunk finish 13.5.
     html = _render_live_slide(
         monkeypatch, status=m.STATUS_IN_PROGRESS, actual=4.0, proj=16.0, game=half,
     )
     # The live projected finish is rendered; the frozen pregame 16.0 is not the
     # projection shown for the in-progress starter.
-    assert "11.0" in html
+    assert "13.5" in html
     assert ">16.0<" not in html
 
 
@@ -290,9 +318,9 @@ def test_slide_promotes_not_started_when_live_lookup_says_in_progress(monkeypatc
         monkeypatch, status=m.STATUS_NOT_STARTED, actual=4.0, proj=16.0,
         game=live_wrong_epoch,
     )
-    # Promoted: banked 4.0 with the pace-blended live finish (11.0 at
+    # Promoted: banked 4.0 with the surplus-shrunk live finish (13.5 at
     # halftime on a 16.0 pregame), not the proj-only pregame rendering.
-    assert "11.0" in html
+    assert "13.5" in html
     assert ">16.0<" not in html
     assert "mb-preproj-label" not in html
 

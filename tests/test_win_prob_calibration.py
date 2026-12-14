@@ -145,18 +145,18 @@ def test_in_progress_banks_hot_start():
 # ---------------------------------------------------------------------------
 
 def test_in_progress_variance_scales_with_sqrt_frac():
-    # Kickers keep this hand-checkable: sigma is the constant 4.0 and the
-    # pace blend is off for K, so the live finish is actual + proj * frac.
-    # Both kickers are half done (frac 0.5):
-    #   left:  banked 6, remaining 8 * 0.5 = 4, total 10
-    #   right: banked 2, remaining 8 * 0.5 = 4, total 6
+    # Kickers keep this hand-checkable: sigma is the constant 4.0. Both
+    # kickers are half done (frac 0.5) on an 8.0 pregame, so under the
+    # anchored surplus-shrink model the finishes are 8 +/- belief * 2
+    # (surpluses +2 / -2, belief 0.5 ** 0.65): totals 9.27 vs 6.73, a
+    # 2.55 expected margin. (The pre-anchor clock model read 10 vs 6.)
     # Remaining variance per player is frac * sigma_full^2 = 0.5 * 16 = 8
     # (remaining SD is sqrt(0.5) * 4.0, not 0.5 * 4.0). The floor does not
     # bind: floor basis per side is 8 * sqrt(0.5), floor var is
     # (0.20 * 5.66)^2 = 1.28, well under 8.
-    # Expected: Phi((10 - 6) / sqrt(8 + 8)) = Phi(1.0) = 0.8413.
+    # Expected: Phi(2.55 / sqrt(8 + 8)) = Phi(0.64) = 0.738.
     # The old linear rule (sigma on the shrunken remaining projection,
-    # times frac) gave var 4.0 per side and Phi(4 / sqrt(8)) = 0.9213.
+    # times frac) gave var 4.0 per side and a far more extreme read.
     st = {"1": STATUS_IN_PROGRESS, "2": STATUS_IN_PROGRESS}
     proj = {"1": 8.0, "2": 8.0}
     left = {"starters": [{"pid": "1", "pos": "K", "pts": 6.0}]}
@@ -164,9 +164,10 @@ def test_in_progress_variance_scales_with_sqrt_frac():
     frac = lambda p: 0.5  # noqa: E731
     p = compute_win_prob(left, right, st, proj, frac_lookup=frac)
     combined_var = 0.5 * 4.0 ** 2 + 0.5 * 4.0 ** 2
-    z = (10.0 - 6.0) / (sqrt(combined_var) * sqrt(2.0))
+    margin = 4.0 * 0.5 ** 0.65  # belief * the 4-point surplus gap
+    z = margin / (sqrt(combined_var) * sqrt(2.0))
     expected = 0.5 * (1 + erf(z))
-    assert expected == pytest.approx(0.8413, abs=1e-3)
+    assert expected == pytest.approx(0.738, abs=1e-3)
     assert p == pytest.approx(expected, abs=1e-9)
     assert p < 0.90  # the old linear scaling read this as 0.9213
 

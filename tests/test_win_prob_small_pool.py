@@ -44,11 +44,11 @@ def _jsn_scenario():
 
     JSN (WR, SEA) is the only player still playing: in progress with a
     quarter left (frac 0.25), 28 points banked, pregame projection 16.
-    The pace blend in live_final_from_frac prices his remaining slice at
-    +7 (live final 35, not the 30 of the original hypothetical -- 28 in
-    three quarters is a scorching pace and the blend believes it). His
-    team is 10 down on banked points, so he needs 11 more: expected to
-    finish 3 short, with one big play winning it. Everyone else final.
+    The anchored model in live_final_from_frac regresses his finish
+    toward the pregame 16; the remaining floor (half the remaining
+    pregame rate) prices his remaining slice at +2.0, live final 30.
+    His team is 10 down on banked points, so he needs 11 more: a real
+    long shot, priced by the remaining tail. Everyone else final.
     """
     left = _full_side("L", [22, 16, 14, 12, 11, 9, 7, 5, 4])  # 100 banked
     right = {"starters": [
@@ -68,12 +68,12 @@ def test_jsn_late_game_tail_band():
     right, left, status, proj = _jsn_scenario()
     p = compute_win_prob(right, left, status, proj,
                          frac_lookup=lambda p_: 0.25)
-    # The corrected analytic read is ~0.24 (remaining sigma
-    # sqrt(0.25) * 8.36 = 4.18 around a -3 expected margin); the skewed
-    # simulation reads ~0.18. The regressed double-shrunk scaling read
-    # this at ~0.01-0.06. The band locks the scaling: plausible, not
-    # near-zero, not a coin flip.
-    assert 0.10 <= p <= 0.35
+    # The analytic read is ~0.028 (remaining sigma sqrt(0.25) * 8.36 =
+    # 4.18 around a -8 expected margin: +2.0 expected, 11 needed); the
+    # skewed simulation reads ~0.032. The band locks the scaling and
+    # the anchored mean together: a priced long shot, not the ~0.24
+    # the old pace blend read when it projected the tear forward.
+    assert 0.015 <= p <= 0.08
 
 
 def test_small_pool_is_deterministic():
@@ -87,8 +87,9 @@ def test_small_pool_is_deterministic():
 
 def test_small_pool_def_late_spike():
     # A DEF as the last player alive, down 4 with a quarter left: its
-    # remaining slice is clock-only (no pace for DEF), mean +2.25 on a
-    # 9.0 pregame projection, sigma sqrt(0.25) * 5.5 = 2.75. One
+    # remaining slice under the anchored model is +2.38 on a 9.0
+    # pregame projection (6 banked is a -0.75 surplus at 75% elapsed),
+    # sigma sqrt(0.25) * 5.5 = 2.75. One
     # defensive TD wins it; the two-point/lognormal tail must price
     # that well above the old near-zero read but nowhere near a flip.
     left = _full_side("L", [22, 16, 14, 12, 11, 9, 7, 5, 4])  # 100 banked
@@ -119,11 +120,12 @@ def test_partial_sides_keep_analytic_contract():
     left = {"starters": [{"pid": "1", "pos": "QB", "pts": 15.0}]}
     right = {"starters": [{"pid": "2", "pos": "QB", "pts": 5.0}]}
     p = compute_win_prob(left, right, st, proj, frac_lookup=lambda p_: 0.5)
-    # Pace-blended remaining: left 0.75*10 + 0.25*15 = 11.25 (total
-    # 26.25), right 0.75*10 + 0.25*5 = 8.75 (total 13.75). Var per side
-    # 0.5 * 7.5^2 = 28.125 (floor (0.2*20*sqrt(.5))^2 = 8 does not bind).
-    # Phi(12.5 / sqrt(56.25)).
-    expected = 0.5 * (1 + erf((12.5) / (sqrt(56.25) * sqrt(2.0))))
+    # Surplus-shrunk finishes at halftime on 20.0 pregame: left 15
+    # banked is a +5 surplus, right 5 banked a -5 surplus, belief
+    # 0.5 ** 0.65, so totals are 23.19 vs 16.81 (margin 6.37). Var per
+    # side 0.5 * 7.5^2 = 28.125 (floor (0.2*20*sqrt(.5))^2 = 8 does not
+    # bind). Phi(6.37 / sqrt(56.25)).
+    expected = 0.5 * (1 + erf((10.0 * 0.5 ** 0.65) / (sqrt(56.25) * sqrt(2.0))))
     assert p == pytest.approx(expected, abs=1e-9)
 
 
