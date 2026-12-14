@@ -6642,10 +6642,12 @@ _AM_JS = r"""
         // Network error (e.g. ERR_NETWORK_CHANGED): show a recoverable retry
         // rather than the misleading "No data for this metric yet." message.
         empty.style.display = ''; tbody.innerHTML = ''; if (tableWrap) tableWrap.style.display = 'none';
-        empty.innerHTML = 'Couldn’t load this metric, network hiccup. '
-          + '<button type="button" id="amRetryBtn" style="margin-left:6px;padding:5px 12px;'
-          + 'border:1px solid var(--border);border-radius:8px;background:var(--card);'
-          + 'color:var(--accent,#2563eb);cursor:pointer;font-weight:700;">Retry</button>';
+        empty.innerHTML = '<div class="empty-state">'
+          + '<p class="empty-state-title">Couldn’t load this metric</p>'
+          + '<p class="empty-state-msg">Network hiccup. Try again.</p>'
+          + '<div class="am-empty-actions">'
+          + '<button type="button" id="amRetryBtn" class="am-empty-relax">Retry</button>'
+          + '</div></div>';
         const _rb = document.getElementById('amRetryBtn');
         if (_rb) _rb.addEventListener('click', function() { empty.style.display = 'none'; fetchData(); });
       });

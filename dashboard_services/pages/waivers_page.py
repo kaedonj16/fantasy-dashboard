@@ -2982,7 +2982,7 @@ function wvRenderWaivers() {{
   // and holds up as recommendations.
   const hasRealMove = players.some(p => p.outcome === 'add' || p.outcome === 'add_drop');
   const noMoves = (window._viewerRid && wvCurrentPos === 'ALL' && players.length && !hasRealMove)
-    ? `<div class="wv-cx-group"><div class="wv-cx-group-head">No moves worth making this week. Your lineup is set. Below are stashes and holds, not upgrades.</div></div>` : '';
+    ? `<div class="wv-cx-group"><div class="wv-cx-notice">No moves worth making this week. Your lineup is set. Below are stashes and holds, not upgrades.</div></div>` : '';
   // Claim chain (2026-12-08): the real moves as a submittable order:
   // primary, same-position fallback if beaten, then the rest.
   let chainHtml = '';
@@ -2996,7 +2996,7 @@ function wvRenderWaivers() {{
       const drop = s.drop_name ? ` · drop ${{esc(s.drop_name)}}` : '';
       return `<div class="wv-cx-evl"><span class="k">${{s.rank}}</span>${{esc(s.name)}} (${{esc(s.position)}})${{kind}}${{drop}}${{bid}}</div>`;
     }}).join('');
-    chainHtml = `<div class="wv-cx-group"><div class="wv-cx-group-head">Your claim order</div></div><div class="wv-cx-card">${{steps}}</div>`;
+    chainHtml = `<div class="wv-cx-group"><div class="wv-cx-group-head"><div class="wv-cx-group-title">Your claim order</div></div></div><div class="wv-cx-card">${{steps}}</div>`;
   }}
   // Streaming plans (2026-12-08): how a QB/TE hole gets covered for
   // the next three weeks, not just this one.
@@ -3008,7 +3008,7 @@ function wvRenderWaivers() {{
       const names = Object.fromEntries((pl.players || []).map(p => [String(p.player_id), p.name]));
       const wk = (pl.weeks || []).map(w => `${{names[String(w.player_id)] || ''}} ${{w.pts}}`).join(' · ');
       const who = (pl.players || []).map(p => esc(p.name)).join(' + ');
-      return `<div class="wv-cx-group"><div class="wv-cx-group-head">${{esc(pl.position)}} streaming plan: ${{who}}</div></div>` +
+      return `<div class="wv-cx-group"><div class="wv-cx-group-head"><div class="wv-cx-group-title">${{esc(pl.position)}} streaming plan: ${{who}}</div></div></div>` +
         `<div class="wv-cx-card"><div class="wv-cx-evl"><span class="k">NEXT 3 WKS</span>${{esc(wk)}}</div></div>`;
     }}).join('');
   }}

@@ -5025,6 +5025,7 @@ html:not([data-theme="dark"]) .home-pro-inner { background: #f2f7fb; }
 .wv-cx-group-title span { font-weight: 500; color: var(--text-muted); font-size: 15px; }
 .wv-cx-verdict { margin-top: 8px; background: var(--accent); color: var(--on-accent); border-radius: var(--radius); padding: 10px 14px; font-size: 13px; line-height: 1.45; }
 .wv-cx-verdict b { font-weight: 800; }
+.wv-cx-notice { background: color-mix(in srgb, var(--accent) 9%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent); border-radius: var(--radius); padding: 10px 14px; font-size: var(--fs-sm); font-weight: 600; line-height: 1.5; color: var(--text); }
 .wv-cx-card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
 .wv-cx-row { display: flex; align-items: center; gap: 10px; width: 100%; background: none; border: none; padding: 14px; cursor: pointer; text-align: left; font: inherit; color: var(--text); }
 .wv-cx-row-wrap + .wv-cx-row-wrap { border-top: 1px solid var(--grid); }
