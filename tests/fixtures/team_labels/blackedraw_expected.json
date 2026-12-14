@@ -14,9 +14,10 @@
  "Nunky Figgas ": {
   "primary": "Deep Roster",
   "traits": [
+   "Hollow Value",
    "Loaded Bench"
   ],
-  "trait": "Loaded Bench"
+  "trait": "Hollow Value"
  },
  "I love Riley": {
   "primary": "Contender",
@@ -52,10 +53,10 @@
  "Hit the (Sa)Quon": {
   "primary": "Aging Core",
   "traits": [
-   "Cliff Risk",
-   "Hollow Value"
+   "Hollow Value",
+   "Cliff Risk"
   ],
-  "trait": "Cliff Risk"
+  "trait": "Hollow Value"
  },
  "Jeremiah pls save us": {
   "primary": "Rebuilder",

@@ -66,6 +66,65 @@ def test_blackedraw_named_verdicts():
     assert _find(got, "Never (Jamar) Chase a Ho!")["primary"] == "Top-Heavy"
 
 
+def test_trait_gates_are_all_reachable_and_cliff_stays_a_minority():
+    """Trait audit 2026-12-14: the original gates displayed Cliff Risk
+    on half a league, cancelled Hollow Value on a backed-count tie,
+    and made Dead Weight unreachable in all 38 fixture teams. Pin the
+    fixed behaviour as distributions, not name patches."""
+    from collections import Counter
+    displayed = Counter()
+    listed = Counter()
+    for key in LEAGUES:
+        fx, out = _run(key)
+        per_league = Counter()
+        for res in out.values():
+            listed.update(res["traits"])
+            if res["trait"]:
+                displayed[res["trait"]] += 1
+                per_league[res["trait"]] += 1
+        # Cliff Risk is a risk signal: never more than 3 displayed in
+        # a league of 8-10 (the league-relative leg caps it).
+        assert per_league["Cliff Risk"] <= 3, key
+    # Every trait is reachable somewhere in the 38 real rosters, both
+    # as a qualifying trait and as the displayed one.
+    for trait in ("Cliff Risk", "Hollow Value", "Dead Weight", "Loaded Bench"):
+        assert listed[trait] >= 1, trait
+        assert displayed[trait] >= 1, trait
+    assert displayed["Cliff Risk"] < 12  # was 12 of 38 displayed
+
+
+def test_trait_gate_panel_verdicts():
+    """The guessable panel from the 2026-12-14 audit: each trait has
+    an expected member and an expected non-member in the fixtures."""
+    fx, out = _run("blackedraw")
+    got = _by_name(fx, out)
+    # Hollow Value member: Nunky holds Blackedraw's highest hollow
+    # share (9.5%, 3 players); the old backed-count tie (3 vs 3)
+    # cancelled it. Non-member: Caleb (one hollow player, 2.7%).
+    nunky = _find(got, "Nunky Figgas")
+    assert nunky["trait"] == "Hollow Value"
+    caleb = _find(got, "Caleb's Casting Couch")
+    assert "Hollow Value" not in caleb["traits"]
+    # Cliff Risk non-member: Caleb carries zero cliff value.
+    assert "Cliff Risk" not in caleb["traits"]
+    # Loaded Bench member: Caleb, 35.4% of value off his best lineup.
+    assert caleb["trait"] == "Loaded Bench"
+
+    fx, out = _run("league_of_greatness")
+    got = _by_name(fx, out)
+    # Dead Weight members: Lisan Al Caleb (fringe 15.7% of roster
+    # value, 7 fringe players) and Kirk Patullos (9.8%, 9 unvalued).
+    assert _find(got, "Lisan Al Caleb")["trait"] == "Dead Weight"
+    assert "Dead Weight" in _find(got, "Kirk Patullos")["traits"]
+    # Cliff Risk member: the foolies, the league's highest cliff
+    # share (29.2%, 5 players).
+    assert _find(got, "the foolies")["trait"] == "Cliff Risk"
+    # Pick stash still offsets Dead Weight: Rebuild from Hell holds
+    # the league's second-highest fringe share but 37% of his assets
+    # are picks, so the trait stays off.
+    assert "Dead Weight" not in _find(got, "Rebuild from Hell")["traits"]
+
+
 def test_keeper_variant_verdicts():
     fx, out = _run("blitz")
     got = _by_name(fx, out)

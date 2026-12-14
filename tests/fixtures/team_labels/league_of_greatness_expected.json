@@ -7,10 +7,11 @@
  "jmoneybags91": {
   "primary": "Deep Roster",
   "traits": [
+   "Hollow Value",
    "Cliff Risk",
    "Loaded Bench"
   ],
-  "trait": "Cliff Risk"
+  "trait": "Hollow Value"
  },
  "JiggyJay30": {
   "primary": "Contender",
@@ -20,10 +21,9 @@
  "I Chase Brown Kids ": {
   "primary": "Fading Core",
   "traits": [
-   "Cliff Risk",
    "Loaded Bench"
   ],
-  "trait": "Cliff Risk"
+  "trait": "Loaded Bench"
  },
  "roundsd34": {
   "primary": "Contender",
@@ -35,9 +35,10 @@
  "Kirk Patullos": {
   "primary": "Deep Roster",
   "traits": [
+   "Dead Weight",
    "Cliff Risk"
   ],
-  "trait": "Cliff Risk"
+  "trait": "Dead Weight"
  },
  "the foolies": {
   "primary": "Aging Core",
@@ -48,8 +49,10 @@
  },
  "Lisan Al Caleb": {
   "primary": "Middle Pack",
-  "traits": [],
-  "trait": null
+  "traits": [
+   "Dead Weight"
+  ],
+  "trait": "Dead Weight"
  },
  "Rebuild from Hell": {
   "primary": "Rebuilder",
