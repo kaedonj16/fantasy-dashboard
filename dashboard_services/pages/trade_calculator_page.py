@@ -163,8 +163,16 @@ def build_trade_calculator_body(
         'Once both sides have assets, this panel can explain whether the trade fits your team build.'
     )
 
-    # Sample trade for guests: pre-load button so visitors see value before typing.
+    # Sample trade for guests: the worked example named on the page is
+    # pre-loaded automatically (guest trust, 2026-12-14) so a visitor
+    # sees a verdict instantly instead of an empty calculator and a
+    # button. The button stays as the manual path if the auto-load
+    # cannot run (slow player pool, JS partially blocked).
     sample_trade_block = """
+                <div class="otc-guest-settings-note" style="margin-top:10px;text-align:center;font-size:12px;color:var(--text-muted);">
+                  Guest values use Dynasty &middot; Full PPR &middot; 1QB &middot; 12-team &middot; TE standard by default.
+                  Use the settings gear above to switch to Superflex, change scoring, league size, or TE premium.
+                </div>
                 <div id="sampleTradeWrap" style="margin-top:10px;text-align:center;">
                   <button type="button" id="sampleTradeBtn" onclick="window._loadSampleTrade && window._loadSampleTrade()"
                     style="padding:8px 18px;border-radius:8px;border:1px solid var(--accent);
@@ -174,7 +182,41 @@ def build_trade_calculator_body(
                   <div style="font-size:11px;color:var(--text-muted);margin-top:6px;">
                     Ja'Marr Chase for Ashton Jeanty + 2027 1st
                   </div>
-                </div>""" if is_guest else ""
+                </div>
+                <script>
+                (function () {
+                  // Never overwrite a trade the visitor already built:
+                  // a shared-link trade in the URL or a saved calculator
+                  // state in localStorage wins over the sample.
+                  try {
+                    var q = new URLSearchParams(window.location.search);
+                    if (q.get('a') || q.get('b')) return;
+                    for (var i = 0; i < localStorage.length; i++) {
+                      var k = localStorage.key(i);
+                      if (k && k.indexOf('tradeCalc_') === 0) {
+                        var saved = JSON.parse(localStorage.getItem(k) || '{}');
+                        if ((saved.sideAPlayers || []).length ||
+                            (saved.sideBPlayers || []).length ||
+                            (saved.sideAPicks || []).length ||
+                            (saved.sideBPicks || []).length) return;
+                      }
+                    }
+                  } catch (e) {}
+                  var tries = 0;
+                  var timer = setInterval(function () {
+                    tries++;
+                    var btn = document.getElementById('sampleTradeBtn');
+                    if (!btn) { clearInterval(timer); return; }
+                    if (window._loadSampleTrade) {
+                      window._loadSampleTrade();
+                      if (!document.getElementById('sampleTradeBtn')) {
+                        clearInterval(timer);
+                      }
+                    }
+                    if (tries >= 20) clearInterval(timer);
+                  }, 700);
+                })();
+                </script>""" if is_guest else ""
 
     is_guest_str = 'true' if is_guest else 'false'
     has_premium_str = 'true' if has_premium else 'false'

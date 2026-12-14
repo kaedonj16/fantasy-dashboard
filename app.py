@@ -23614,6 +23614,23 @@ def _rankings_ssr_content(limit: int = 150):
 
     rows = []
     items = []
+    _ssr_no_sample = False
+    # Shared column header for the server render: the same labels and
+    # grid the client header (#prTableHeader in players_page) uses, so
+    # a crawler, a no-JS guest, and the first paint all see what the
+    # three numbers are (PPG, Total Points, Value) instead of bare
+    # unlabeled figures. rankings.js wipes #prList on hydration and
+    # reveals its own header, so this row is SSR-only.
+    rows.append(
+        '<div class="pr-player-row pr-grid-row pr-ssr-head" '
+        'style="padding:7px 12px;border-radius:6px;background:var(--accent-soft);'
+        'font-size:11px;font-weight:700;color:var(--accent);'
+        'letter-spacing:0.04em;text-transform:uppercase;">'
+        '<span>#</span><span>Player</span>'
+        '<span style="text-align:center;">PPG</span>'
+        '<span style="text-align:center;">Total Points</span>'
+        '<span style="text-align:center;">Value</span></div>'
+    )
     for i, p in enumerate(ranked, 1):
         name = html.escape(str(p.get("name") or "Unknown"))
         team = html.escape(str(p.get("team") or "–"))
@@ -23635,16 +23652,31 @@ def _rankings_ssr_content(limit: int = 150):
                 '<span class="pr-age-sep" aria-hidden="true">·</span>'
                 f'<span class="pr-age-inline">Age {age}</span>'
             )
+        # No-sample rows (guest trust, 2026-12-14): a player with no
+        # completed games yet has no PPG or total to show. Rendering
+        # 0.0 / 0.0 (or a clamped -0.0 from a tiny negative) next to a
+        # real value reads as broken data, so both cells show a dash
+        # and the table carries one footnote explaining why. Negative
+        # PPG/total is impossible; clamp it to 0.0 rather than print it.
         _ppg_v = p.get("ppg")
-        try:
-            ppg = f"{float(_ppg_v):.1f}" if _ppg_v not in (None, "") else "–"
-        except (TypeError, ValueError):
-            ppg = "–"
         _tot_v = p.get("total_pts")
-        try:
-            tot = f"{float(_tot_v):.1f}" if _tot_v not in (None, "") else "–"
-        except (TypeError, ValueError):
-            tot = "–"
+        _games_v = p.get("ppg_games")
+        def _num(v):
+            try:
+                return float(v) if v not in (None, "") else None
+            except (TypeError, ValueError):
+                return None
+        _ppg_f, _tot_f = _num(_ppg_v), _num(_tot_v)
+        _no_sample = (
+            (_games_v in (0, 0.0, "0", None) or _games_v == "")
+            and not _ppg_f and not _tot_f
+        )
+        if _no_sample:
+            ppg = tot = "–"
+            _ssr_no_sample = True
+        else:
+            ppg = f"{max(_ppg_f, 0.0):.1f}" if _ppg_f is not None else "–"
+            tot = f"{max(_tot_f, 0.0):.1f}" if _tot_f is not None else "–"
         # Headshot cell, mirroring prHeadshotHTML in rankings.js: ESPN
         # combiner first, then the raw ESPN URL, then Sleeper, then the
         # initials disc (hidden while any source loads).
@@ -23708,6 +23740,14 @@ def _rankings_ssr_content(limit: int = 150):
             + json.dumps(ld, separators=(",", ":")).replace("<", "\\u003c")
             + '</script>'
     )
+    if _ssr_no_sample:
+        rows.append(
+            '<p class="pr-ssr-footnote" style="font-size:12px;'
+            'color:var(--text-muted);margin:10px 4px 0;">PPG and total '
+            "points show as a dash for players with no completed games "
+            "yet this season. Their value reflects outlook, not a played "
+            "sample.</p>"
+        )
     return "".join(rows), jsonld
 
 
@@ -23830,10 +23870,9 @@ def page_players(platform: str = None, season: int = None, league_id: str = None
             '<div id="prLoading" class="sk-list" role="status" aria-live="polite" aria-busy="true" style="margin-top:8px;">',
             '<div id="prLoading" class="sk-list" role="status" aria-live="polite" aria-busy="false" style="margin-top:8px;display:none;">',
         )
-        body_html = body_html.replace(
-            '<div id="prTableHeader" style="display:none;',
-            '<div id="prTableHeader" style="display:grid;',
-        )
+        # The shell header stays hidden pre-JS: the SSR rows carry
+        # their own shared header row (see _rankings_ssr_content), and
+        # rankings.js reveals #prTableHeader when it hydrates.
         body_html = body_html.replace(
             '<div id="prCountRow" style="display:none;',
             '<div id="prCountRow" style="display:flex;',
@@ -23857,7 +23896,8 @@ def page_players(platform: str = None, season: int = None, league_id: str = None
             # from the value data; never a render-time date.
             _stamp = (
                 f'\n      <p class="page-head-sub" style="margin:0 0 8px;">'
-                f"Updated {html.escape(_updated_label)}</p>"
+                f"Updated {html.escape(_updated_label)} &middot; "
+                f"1QB dynasty values by default</p>"
                 if _updated_label else ""
             )
             _h1 = f"""

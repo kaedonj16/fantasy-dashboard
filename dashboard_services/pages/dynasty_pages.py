@@ -1257,33 +1257,29 @@ _ROS_ANALYSIS = {
         "How ROS rankings work",
         "<p>Rest-of-season rankings answer a different question than dynasty "
         "values or weekly start/sit calls: who helps your lineup most from "
-        "now through Week 17? The order is a weighted model, not a raw "
-        "points total: each player's rest-of-season projection per game "
-        "leads, with smaller inputs for expected games, his best games, "
-        "recent form, role trend, the remaining schedule, consistency, "
-        "and his offense. A better per-game player no longer sits below a "
-        "lesser one just because his bye is still ahead of him. The board "
-        "is a plain ranked list: the order is the ranking. The Games "
-        "column (Exp. Games) is expected games over the "
+        "now through Week 17? The board is ordered by each player's "
+        "projected points per game over the next four weeks. Recent form, "
+        "role trend, the remaining schedule, consistency, and his offense "
+        "feed that projection. Expected games is information only: it is "
+        "shown on the board and never moves the order, so a better per-game "
+        "player no longer sits below a lesser one just because his bye is "
+        "still ahead of him. The board is a plain ranked list: no per-game "
+        "number and no value is displayed, the order is the ranking. The "
+        "Games column (Exp. Games) is expected games over the "
         "rest of the season: each player's remaining scheduled games "
         "weighted by his availability rate, so it can be fractional.</p>"
-        "<p>The overall order is by value over replacement in a 12-team 1QB "
-        "league by default (the Format and Teams settings above re-derive "
-        "it for Superflex and other league sizes), which is what makes a "
-        "quarterback comparable to a tight end: "
-        "both are measured against the best player you could stream at their "
-        "position for free. Within each position, the overall list follows "
-        "the positional ranking, so a player never sits below a "
+        "<p>Within each position, the overall list follows the positional "
+        "ranking, so a player never sits below a "
         "same-position player he outranks on his position page. Only "
         "players with a real role are ranked: at "
         "least three games played, and either their team's top option at the "
         "position or a workload that clears the position's volume bar. A "
         "player on injured reserve whose return falls inside the window "
-        "stays ranked, with his missed weeks priced into expected games; "
+        "stays ranked; "
         "season-ending injuries are left off. The "
         "Sched column is the strength of the remaining schedule (1 is the "
-        "softest run left); it feeds the order at a small weight, as "
-        "context the per-game projection does not fully carry. The Stretch "
+        "softest run left); it feeds the projection at a small weight, as "
+        "context the per-game rate does not fully carry. The Stretch "
         "and Playoff windows rank the same players over just those weeks, "
         "so a player's rank can move between windows.</p>"
     ),
@@ -1295,19 +1291,19 @@ _ROS_ANALYSIS = {
         "Weekly quarterback projections are the noisiest on the board, and a "
         "passer's recent form carries real signal about his offense's shape "
         "that a projection alone smooths away.</p>"
-        "<p>Games left still matter, but they no longer decide the order "
-        "on their own: expected games is one input in the model, weighed "
-        "against the per-game blend, recent form, and the remaining "
-        "schedule when you make start/sit and trade calls from here in.</p>"
+        "<p>Games left is information only and never an ordering input: the "
+        "order comes from the per-game blend, recent form, and the remaining "
+        "schedule. Use the Exp. Games column for the total picture when you "
+        "make start/sit and trade calls from here in.</p>"
     ),
     "RB": (
         "ROS RB rankings",
         "<p>Running back rest-of-season value is a volume bet. The "
         "per-game rate at this position is the forward projection alone, "
         "because a back's projected workload already reflects his recent "
-        "form. What separates the top of the board is that projection "
-        "first; expected games, role trend, and recent form adjust the "
-        "order around it, so a workhorse with seven games left no longer "
+        "form. What separates the top of the board is that projection: "
+        "role trend and recent form feed it, and expected games is "
+        "information only, so a workhorse with seven games left no longer "
         "laps a better back with five on games alone.</p>"
         "<p>The role gate does the quality control. A back needs his team's "
         "top rushing role or roughly twelve touches a game to appear here, "
@@ -1318,8 +1314,8 @@ _ROS_ANALYSIS = {
         "ROS WR rankings",
         "<p>Wide receiver is the deepest position on the board. With this "
         "many startable receivers, the order leans on the per-game "
-        "projection first, then expected games, target trend, and the "
-        "remaining schedule: a full slate ahead helps, but it no longer "
+        "projection, with target trend and the remaining schedule feeding "
+        "it: a full slate ahead is information only, and it no longer "
         "buries the better receiver whose bye is still to come.</p>"
         "<p>Eligibility requires a real target diet: a team's top receiver, "
         "or about five and a half targets a game. That keeps the board "
@@ -1332,10 +1328,10 @@ _ROS_ANALYSIS = {
         "ROS TE rankings",
         "<p>Tight end is where rest-of-season totals and per-game rates "
         "diverge the most. The position is so thin past the first few names "
-        "that the order has to weigh both: the model leads with the "
-        "per-game rate and lets expected games adjust it, so an elite rate "
-        "is not buried by a two-game edge in games left, and the value-"
-        "over-replacement gap between the top tier and the streaming pool "
+        "that the order leads with the per-game rate alone: expected games "
+        "is information only and never adjusts it, so an elite rate "
+        "is not buried by a two-game edge in games left, and the per-game "
+        "gap between the top tier and the streaming pool "
         "is the largest on the board.</p>"
         "<p>The gate is a target floor: a team's top tight end, or about "
         "five and a half targets a game. Touchdown-dependent names without "
@@ -1369,33 +1365,34 @@ def _ros_how_to_use_html() -> str:
     Server-rendered in the initial HTML and placed UNDER the table on
     purpose: the board stays the first thing on the page (Kaedon,
     2026-11-20), and the guidance lives where a reader lands after
-    scanning the ranks. Copy states the standing ROS rules: per-game
-    ordering leads, games left / bye is information only, trade by the
-    per-game gap not the rank gap, sub-0.5 pts/game is a tier, and role
-    (snaps and targets over three weeks) moves a player before one big
-    yardage game does.
+    scanning the ranks. Copy states the one standing ROS truth, the
+    same sentence the header explainer uses: the order is each player's
+    projected points per game over the next four weeks, games left and
+    the bye are information only and never an ordering input, and no
+    per-game number or value is displayed, so rank gaps are not point
+    gaps and close ranks are one tier.
     """
     return """
   <div class="static-section" style="max-width:860px;margin:28px auto 0;text-align:left;">
     <h2 class="static-section-title">How to use these ROS rankings</h2>
     <p>
-      These rankings are ordered by each player's rest-of-season projection
-      <strong>per game</strong>, and the per-game number leads the order. A player
-      is not dropped below a lesser per-game player because his bye is still
-      ahead of him or because he has fewer games left: expected games and the
-      bye are information shown on the board, never an ordering input. Two
-      players can be ten ranks apart and nearly tied per game, or two ranks
-      apart and a full tier apart. The rank is the order of the list. The
-      per-game gap is the size of the difference.
+      These rankings are ordered by each player's projected points
+      <strong>per game</strong> over the next four weeks, and that projection
+      leads the order. A player is not dropped below a lesser per-game player
+      because his bye is still ahead of him or because he has fewer games
+      left: expected games and the bye are information shown on the board,
+      never an ordering input. The per-game number itself is not displayed:
+      the order is the ranking, and a rank gap is not a point gap. Two
+      players can be ten ranks apart and nearly tied, or two ranks apart
+      and a full tier apart.
     </p>
     <p>
-      That gap is what to trade on. When you price a rest-of-season deal, compare
-      the per-game difference between the players, not the distance between
-      their ranks, and treat any two players within about half a point per game
-      as the same tier: inside a tier, decide on schedule, health, and role
-      trend instead of pretending the higher rank is the better player. A
-      half-point weekly edge across a whole playoff run is real but small; a
-      two-point edge is a different starter.
+      Treat close ranks as the same tier. Inside a tier, decide on schedule,
+      health, and role trend instead of pretending the higher rank is the
+      better player. When you price a rest-of-season deal, a small rank gap
+      near the top can be worth less than a bigger one in the middle of the
+      board, so ask whether the extra piece in the deal covers a real
+      weekly edge across the weeks you will actually start him.
     </p>
     <p>
       Role moves a player here before the box score does. Snaps and targets
@@ -1417,18 +1414,17 @@ def _ros_how_to_use_html() -> str:
     </p>
     <p>
       <strong>How close is close enough to call it a tie?</strong><br>
-      Within about half a point per game, treat the players as one tier. At
-      that distance the schedule, the injury report, and the role trend are
-      bigger than the projection gap, and they are the tiebreakers the board
-      itself would use next.
+      Treat players a few ranks apart as one tier unless the board separates
+      them by a wide margin. At close range the schedule, the injury report,
+      and the role trend are bigger than the projection gap, and they are the
+      tiebreakers the board itself would use next.
     </p>
     <p>
       <strong>Should I trade the higher-ranked player for the lower one plus a piece?</strong><br>
-      Only if the per-game gap says the piece covers the difference. Rank gaps
+      Only if the piece covers the weekly edge you are giving up. Rank gaps
       flatter deals: five ranks at the top of the board can be worth less than
-      two ranks in the middle of it. Price the gap per game, multiply by the
-      weeks you will actually start him, and ask whether the extra piece beats
-      that number.
+      two ranks in the middle of it. Price the deal by the weeks you will
+      actually start him, and ask whether the extra piece beats that.
     </p>
     <p>
       <strong>A player's team is on bye this week. Does that change his rank?</strong><br>
@@ -1671,6 +1667,25 @@ def build_ros_rankings_body(ros_payload: dict, value_table: list[dict],
                       'Rest-of-season rankings are not available right now. '
                       'They publish once the remaining schedule and projections '
                       'are set for the week.</td></tr>')
+    # Explicit board state (guest trust, 2026-12-14): a positional page
+    # whose pool came back empty must say so in a visible status block
+    # above the table, never leave a guest with just the explainer and
+    # an empty grid. Populated pages render no block.
+    empty_state_html = ""
+    if not rows:
+        _pos_label = f"{pos_filter} " if pos_filter else ""
+        empty_state_html = (
+            '<div class="rnk-empty-state" role="status" '
+            'style="max-width:860px;margin:18px auto 0;text-align:center;'
+            'padding:18px;border:1px solid var(--border);border-radius:8px;">'
+            f'<p style="margin:0 0 8px;font-weight:700;">ROS {_pos_label}'
+            "rankings are not available right now.</p>"
+            '<p style="margin:0;color:var(--text-muted);font-size:14px;">'
+            "They publish once the remaining schedule and projections are "
+            "set for the week. "
+            '<a href="/rankings/rest-of-season">See the overall ROS '
+            "rankings</a>.</p></div>"
+        )
 
     import json as _json
     _items = []
@@ -1698,6 +1713,8 @@ def build_ros_rankings_body(ros_payload: dict, value_table: list[dict],
   <div class="rnk-pos-nav">{nav_html}</div>
 
   {settings_html}
+
+  {empty_state_html}
 
   {_ros_analysis_html(pos_filter)}
 
