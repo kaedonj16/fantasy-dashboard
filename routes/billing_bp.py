@@ -1486,8 +1486,8 @@ def _pricing_body(league_id: str | None = None, platform: str = "sleeper") -> st
           <div class="pricing-header"><h3>{name}</h3>{'<span class="pricing-badge">Recommended</span>' if recommended else ''}</div>
           <p class="pricing-leagues">{_plan_leagues_label(key)}</p>
           <div class="pricing-price">
-            <span class="pp-price pp-annual">{annual_price.replace('/year', '<span>/year</span>')}</span>
-            <span class="pp-price pp-monthly">{monthly_price.replace('/mo', '<span>/mo</span>')}</span>
+            <span class="pp-price pp-annual"><span class="pp-when">Annual</span>{annual_price.replace('/year', '<span>/year</span>')}</span>
+            <span class="pp-price pp-monthly"><span class="pp-when">Monthly</span>{monthly_price.replace('/mo', '<span>/mo</span>')}</span>
           </div>
           <p class="pp-save">Save 44% with annual billing</p>
           <p class="pricing-desc">{coverage}</p>

@@ -1830,12 +1830,22 @@ def guide_page(slug: str, platform: Optional[str] = None, season: Optional[int] 
     # (guide metadata, one pairing per guide) plus the trial line, so
     # a reader who lands from search has a next step into the product.
     _tool_href, _tool_label = guide_tool_link(slug)
+    # Playoff-window guides also point at the in-season decision board:
+    # the checklist's own steps are waiver and start/sit moves, so its
+    # footer carries that board next to its paired ROS pairing.
+    _extra_tool_line = ""
+    if slug == "fantasy-playoff-checklist":
+        _extra_tool_line = """
+              <p class="guide-cta-line">
+                For this week's moves, open the
+                <a href="/waivers?tab=startsit">waivers and start/sit board</a>.
+              </p>"""
     cta_html = f"""
             <div class="guide-cta">
               <p class="guide-cta-title">Put this to work</p>
               <p class="guide-cta-line">
                 See the live <a href="{base}{_tool_href}">{_tool_label}</a>.
-              </p>
+              </p>{_extra_tool_line}
               <p class="guide-cta-line">
                 <a href="/pro-trial/start">Try PRO free for 7 days</a>, no card required.
               </p>
@@ -1935,8 +1945,10 @@ def guide_page(slug: str, platform: Optional[str] = None, season: Optional[int] 
             <div class="static-section">
               {body_html}
             </div>
+            <footer class="guide-article-footer">
             {cta_html}
             {nav_html}
+            </footer>
             {poll_script}
             {jsonld}
           </div>

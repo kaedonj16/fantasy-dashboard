@@ -1990,11 +1990,14 @@ function prRender() {
     // Total Points column: always the player's total in its own column;
     // while sorting by Total Points its positional rank rides underneath.
     // In ROS mode this column carries Games left for the active window.
+    // No completed games yet: PPG and total both read as a dash, never
+    // 0.0 / 0.0 next to a real value (reads as broken data, 2026-12-14).
+    const _noSample = p.position !== 'PICK' && !p.ppg && !p.total_pts;
     let totalCellHTML = '–';
     if (prScoringType === 'ros') {
       const _rg = prRosVal(p, 'games');
       totalCellHTML = _rg != null ? String(_rg) : '–';
-    } else if (p.position !== 'PICK' && p.total_pts != null) {
+    } else if (p.position !== 'PICK' && p.total_pts != null && !_noSample) {
       if (sortBy === 'total_pts' && p.total_pts_rank) {
         totalCellHTML = `<span style="display:flex;flex-direction:column;align-items:center;line-height:1.2;">`
           + `<span>${Number(p.total_pts).toFixed(1)}</span>`
@@ -2013,7 +2016,7 @@ function prRender() {
       // Plain list: the PPG column is hidden in ROS mode, so no PPG
       // number is rendered for a row at all.
       ppgCellHTML = '';
-    } else if (p.position !== 'PICK' && p.ppg != null) {
+    } else if (p.position !== 'PICK' && p.ppg != null && !_noSample) {
       if (sortBy === 'ppg') {
         const pRank = p.ppg_rank ? (p.position + p.ppg_rank) : '-';
         ppgCellHTML = `<span style="display:flex;flex-direction:column;align-items:center;line-height:1.2;">`
