@@ -279,12 +279,15 @@ def _prospects_ssr():
             _order_key = _rank_key
 
         parts, last_band = [], None
+        items = []
         for r in sorted(visible, key=_order_key)[:_SSR_LIMIT]:
             band = (r.get("tag") or {}).get("band")
             if band and band != last_band:
                 parts.append(_rk_band_divider_html(band))
                 last_band = band
             parts.append(_rk_board_row_html(r))
+            items.append(r)
+        _ssr_cache["items"] = items
         rows_html = "".join(parts)
         shown = min(featured_total, _SSR_LIMIT)
     except Exception:
@@ -330,6 +333,94 @@ def _inject_ssr_rows(body: str) -> str:
         '<div id="rkList"></div>',
         f'<div id="rkList">{rows_html}</div>', 1)
     return body
+
+
+def prospects_itemlist_jsonld() -> str:
+    """ItemList structured data for the server-rendered top rows.
+
+    Built from the exact rows _prospects_ssr rendered (same featured
+    pool, same board order), so the structured data can never drift
+    from the visible board. Lives in a <script> tag in the body, the
+    pattern the dynasty value chart and the FAQ page already use, so
+    it never leaks into visible text. "" when no board rendered.
+    """
+    _prospects_ssr()
+    items = _ssr_cache.get("items") or []
+    if not items:
+        return ""
+    import json as _json
+    elements = []
+    for i, r in enumerate(items, start=1):
+        name = str(r.get("name") or "Unknown")
+        pos = str(r.get("position") or "").upper()
+        school = str(r.get("school") or "")
+        desc_bits = [b for b in (pos, school) if b]
+        item = {"@type": "Thing", "name": name}
+        if desc_bits:
+            item["description"] = " · ".join(desc_bits)
+        elements.append({"@type": "ListItem", "position": i, "item": item})
+    ld = {
+        "@context": "https://schema.org",
+        "@type": "ItemList",
+        "name": "NFL Draft Prospect Rankings",
+        "itemListElement": elements,
+    }
+    return (
+        '<script type="application/ld+json">'
+        + _json.dumps(ld, separators=(",", ":")).replace("<", "\\u003c")
+        + "</script>"
+    )
+
+
+# Grade bands in the settled language (rookie_api.prospect_tag):
+# Elite 94+, Great 90-93.9, Good 80-89.9, Average 70-79.9, Day 3 under 70.
+_PROSPECT_BAND_LINES = (
+    ("Elite", "94 and up"),
+    ("Great", "90 to 93.9"),
+    ("Good", "80 to 89.9"),
+    ("Average", "70 to 79.9"),
+    ("Day 3", "under 70"),
+)
+
+
+def prospects_seo_section(class_year) -> str:
+    """Crawlable explainer under the board: how the order and the
+    grades work, in the page's own card grammar. Server-rendered so a
+    guest (and a crawler) gets the method, not just rows. Copy rules:
+    no em dashes, bands exactly as prospect_tag defines them, and the
+    ordering rule as settled: grade first until a player carries a
+    real dynasty value, then value with the grade alongside."""
+    band_items = "".join(
+        f'<li><strong>{label}:</strong> {span}</li>'
+        for label, span in _PROSPECT_BAND_LINES
+    )
+    return (
+        '<section class="card central" id="prospectsAbout" '
+        'style="max-width:1180px;margin-top:14px;">'
+        f'<h2 style="margin:0 0 8px;">How the {class_year} prospect '
+        'rankings work</h2>'
+        '<p style="color:var(--text-muted);line-height:1.7;margin:0 0 10px;">'
+        'Every prospect is graded on production, efficiency and breakout '
+        'evidence from his college career, scored against drafted players '
+        'at his position. The board is ordered by grade. Once a player '
+        'carries a real dynasty trade value, the board orders by that '
+        'value instead, with the grade still shown alongside it. The '
+        f'{class_year} class has no real dynasty values yet, so this '
+        'board is in grade order from top to bottom.</p>'
+        '<div style="font-weight:700;margin:12px 0 6px;">Grade bands</div>'
+        f'<ul style="color:var(--text-muted);line-height:1.8;'
+        f'margin:0 0 10px;padding-left:20px;">{band_items}</ul>'
+        '<p style="color:var(--text-muted);line-height:1.7;margin:0 0 10px;">'
+        'Open any prospect for his full report: season lines, metric '
+        'breakdown, comparable players and scouting notes. His archetype '
+        'evidence prints as one plain line, each fact separated by a '
+        'middot, so the case for the grade is readable at a glance.</p>'
+        '<p style="line-height:1.7;margin:0;">'
+        'Next steps: <a href="/rankings/dynasty">dynasty rankings</a>, '
+        'the <a href="/trade">trade calculator</a>, and the '
+        '<a href="/guides">strategy guides</a>.</p>'
+        '</section>'
+    )
 
 
 def _rk_class_options() -> str:
