@@ -444,10 +444,24 @@ def privacy_page(platform: Optional[str] = None, season: Optional[int] = None,
 @public_bp.route("/<platform>/<int:season>/<league_id>/support")
 def support_page(platform: Optional[str] = None, season: Optional[int] = None,
                  league_id: Optional[str] = None):
-    body = """
+    email = _CONTACT_EMAIL
+    body = f"""
         <div class="static-page">
           <div class="static-card-page">
             <h1 class="static-hero-title">Support the Site</h1>
+
+            <div class="static-section">
+              <div class="static-section-title">Need Help?</div>
+              <p>
+                For account access, league linking, billing, or a number that
+                looks wrong, start with the <a href="/faq">FAQ</a>. If it does
+                not cover it, email us at
+                <a href="mailto:{email}">{email}</a> or use the
+                <a href="/contact">Contact</a> page. Including your league ID,
+                the platform it is on, and the page you were on gets you a
+                faster answer.
+              </p>
+            </div>
 
             <div class="static-section">
               <div class="static-section-title">1. Direct Support</div>
@@ -477,7 +491,7 @@ def support_page(platform: Optional[str] = None, season: Optional[int] = None,
               </p>
               <p style="margin-top:8px;">
                 See the plans and subscribe on the <a href="/pricing">Pricing</a> page,
-                or reach out on the Contact page with any questions.
+                or reach out on the <a href="/contact">Contact</a> page with any questions.
               </p>
             </div>
 

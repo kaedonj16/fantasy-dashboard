@@ -3299,6 +3299,10 @@ BASE_HTML = """
           <span class="footer-tagline">Tools for obsessive commissioners.</span>
         </div>
         <div class="site-footer-links">
+          <a href="/rankings/dynasty">Rankings</a>
+          <a href="/trade">Trade Calculator</a>
+          <a href="/prospects">Prospects</a>
+          <a href="/pricing">Pricing</a>
           <a href="{about_url}">About</a>
           <a href="{guides_url}">Guides</a>
           <a href="{glossary_url}">Glossary</a>
@@ -5968,6 +5972,8 @@ def _mobile_nav_guest(active: str) -> str:
         _gl("/faq", "FAQ", "faq"),
         _gl("/about", "About", "about"),
         _gl("/contact", "Contact", "contact"),
+        _gl("/support", "Support", "support"),
+        _gl("/pricing", "Pricing", "pricing"),
     ])
 
     portfolio_link = ""
@@ -5984,7 +5990,7 @@ def _mobile_nav_guest(active: str) -> str:
         "Trades": {"trade", "trade-suggestions", "trade-database"},
         "Players": {"players", "compare", "top-movers", "advanced-metrics", "nfl-teams", "breakouts", "prospects"},
         "Draft": {"draft", "draft-cheat-sheet", "draft-history", "draft-recap", "draft-database"},
-        "Learn": {"guides", "glossary", "faq", "about", "contact"},
+        "Learn": {"guides", "glossary", "faq", "about", "contact", "support", "pricing"},
     }
     # Same two-line category rows as the league sheet: representative icon,
     # label, muted sublabel; the current page leads the sublabel in accent.
@@ -6004,7 +6010,7 @@ def _mobile_nav_guest(active: str) -> str:
         "draft-cheat-sheet": "Cheat Sheet", "draft-history": "Draft History",
         "draft-recap": "Draft Recap", "guides": "Strategy Guides",
         "glossary": "Glossary", "faq": "FAQ", "about": "About",
-        "contact": "Contact",
+        "contact": "Contact", "support": "Support", "pricing": "Pricing",
     }
     _guest_cat_alias = {
         "Trade Calculator": "Calculator", "Trade Hub": "Hub",
@@ -6624,7 +6630,10 @@ def build_nav(league_id: Optional[str], active: str, platform: str, season: int)
                 ("Glossary", "/glossary", "glossary"),
                 ("FAQ", "/faq", "faq"),
                 ("About", "/about", "about"),
-            ], ["guides", "glossary", "faq", "about"], "learnNavDropdown"),
+                ("Contact", "/contact", "contact"),
+                ("Support", "/support", "support"),
+            ], ["guides", "glossary", "faq", "about", "contact", "support"], "learnNavDropdown"),
+            simple_pill("Pricing", "/pricing", "pricing"),
         ]
         # Portfolio was only reachable from inside a league's nav; signed-in
         # users should be able to get to their leagues from global pages too.
@@ -23947,6 +23956,17 @@ def page_prospects(platform: str, season: int, league_id: str):
         _class_year = get_active_rookie_class()
     except Exception:
         _class_year = datetime.now().year
+    # Crawlable method section + ItemList structured data built from the
+    # same server-rendered rows, so guests and crawlers get the ordering
+    # rule and grade bands, not just the board. Fail-soft: the board
+    # renders exactly as before if either helper comes back empty.
+    try:
+        from dashboard_services.pages.rookies_page import (
+            prospects_itemlist_jsonld, prospects_seo_section)
+        body_html += prospects_seo_section(_class_year)
+        body_html += prospects_itemlist_jsonld()
+    except Exception:
+        pass
     _as_of = datetime.now().strftime("%B %d, %Y")
     return render_page(
         f"{_class_year} NFL Draft Prospect Rankings | BR Fantasy",
