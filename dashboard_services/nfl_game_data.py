@@ -635,12 +635,28 @@ def summary_to_legacy(summary: dict, game: dict, *, stale: bool = False) -> dict
     box = summary.get("boxscore") or {}
     player_stats: dict[str, dict] = {}
     available: set[str] = set()
+    punt_totals: dict[str, int] = {}
     for side in box.get("players") or []:
         team = _team((side.get("team") or {}).get("abbreviation"))
         for category in side.get("statistics") or []:
             cat_name = str(category.get("name") or "").lower()
             keys = [str(x) for x in (category.get("keys") or [])]
             labels = [str(x) for x in (category.get("labels") or [])]
+            if cat_name == "punting" and team:
+                # Team punts are not a team statistic in ESPN's summary; they
+                # only exist as the player punting category's NO column, so
+                # total them per team here for the team-stats comparison.
+                punt_idx = next(
+                    (i for i, k in enumerate(keys) if k.lower() == "punts"),
+                    next((i for i, lb in enumerate(labels) if lb.upper() == "NO"), -1),
+                )
+                if punt_idx >= 0:
+                    for prow in category.get("athletes") or []:
+                        stats_row = prow.get("stats") or []
+                        if punt_idx < len(stats_row):
+                            n = _number(stats_row[punt_idx])
+                            if isinstance(n, (int, float)):
+                                punt_totals[team] = punt_totals.get(team, 0) + int(n)
             # Pair keys and labels positionally; either may be absent.
             columns = max(len(keys), len(labels))
             for row in category.get("athletes") or []:
@@ -666,8 +682,53 @@ def summary_to_legacy(summary: dict, game: dict, *, stale: bool = False) -> dict
                         elif stat_key == "xpMadeAndAttempts": dest.update(xpMade=parsed[0], xpAttempts=parsed[1])
                     else: dest[stat_key] = parsed
                     available.add(f"{cat_name}.{resolved.lower()}")
+    # Team totals: ESPN ships them under boxscore.teams[].statistics as
+    # {name, displayValue, value}. Keep the display string verbatim (eff /
+    # penalty / sacks lines read "6-10", "6-83", "1-1") and carry a numeric
+    # value for leader / share math where one can be derived honestly:
+    # ESPN's own numeric value first, then possession seconds, then the
+    # leading count of a "count-rest" line, then a plain numeric display.
+    # Anything else stays display-only rather than becoming a fake zero.
+    team_stats: dict[str, dict] = {}
+    for side in box.get("teams") or []:
+        abbr = _team((side.get("team") or {}).get("abbreviation"))
+        if not abbr:
+            continue
+        stats: dict[str, dict] = {}
+        for stat in side.get("statistics") or []:
+            name = str(stat.get("name") or "").strip()
+            display = str(stat.get("displayValue") or "").strip()
+            if not name or not display:
+                continue
+            numeric = None
+            raw_value = stat.get("value")
+            if isinstance(raw_value, (int, float)) and not isinstance(raw_value, bool):
+                numeric = float(raw_value)
+            elif name == "possessionTime" and ":" in display:
+                mins, _, secs = display.partition(":")
+                try:
+                    numeric = float(mins) * 60 + float(secs)
+                except ValueError:
+                    numeric = None
+            elif name in ("sacksYardsLost", "totalPenaltiesYards"):
+                parsed = _number(display.split("-", 1)[0])
+                if isinstance(parsed, (int, float)):
+                    numeric = float(parsed)
+            else:
+                parsed = _number(display)
+                if isinstance(parsed, (int, float)):
+                    numeric = float(parsed)
+            entry: dict[str, Any] = {"display": display}
+            if numeric is not None:
+                entry["value"] = int(numeric) if float(numeric).is_integer() else numeric
+            stats[name] = entry
+            available.add(f"team.{name}")
+        if stats:
+            team_stats[abbr] = stats
+    for abbr, total in punt_totals.items():
+        team_stats.setdefault(abbr, {})["punts"] = {"display": str(total), "value": total}
     result = dict(game)
-    result.update({"playerStats": player_stats, "teamStats": {}, "source": "espn_nfl",
+    result.update({"playerStats": player_stats, "teamStats": team_stats, "source": "espn_nfl",
                    "stale": stale, "fetched_at": datetime.utcnow().isoformat() + "Z",
                    "field_availability": sorted(available), "breakdown_complete": False})
     return result

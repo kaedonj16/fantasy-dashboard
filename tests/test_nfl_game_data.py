@@ -298,6 +298,67 @@ def test_summary_parser_still_works_with_labels_only():
                               "recYds": 100, "recTD": 1}
 
 
+def test_summary_parser_populates_team_stats_from_real_shape():
+    """Real-shaped ESPN summary (event 401872948, ATL @ GB): team totals live
+    under boxscore.teams[].statistics as {name, displayValue, value}; several
+    ship value "-" so the numeric must come from the display string. Punts
+    are not a team statistic at all: they are summed from the player
+    punting category's NO column."""
+    def team_stats(**kw):
+        return [{"name": k, "displayValue": v, "value": w} for k, (v, w) in kw.items()]
+
+    summary = {"boxscore": {
+        "teams": [
+            {"team": {"abbreviation": "ATL"}, "statistics": team_stats(
+                totalYards=("498", "-"), netPassingYards=("256", 256.0),
+                rushingYards=("242", 242.0), firstDowns=("25", 25.0),
+                totalOffensivePlays=("66", 66.0), yardsPerPlay=("7.5", 7.5454545455),
+                thirdDownEff=("6-10", 0.6), fourthDownEff=("0-0", "-"),
+                redZoneAttempts=("4-5", 0.8), turnovers=("1", "-"),
+                totalPenaltiesYards=("6-83", "-"), sacksYardsLost=("0-0", "-"),
+                possessionTime=("37:05", "-"))},
+            {"team": {"abbreviation": "GB"}, "statistics": team_stats(
+                totalYards=("328", "-"), netPassingYards=("311", 311.0),
+                rushingYards=("17", 17.0), firstDowns=("18", 18.0),
+                totalOffensivePlays=("63", 63.0), yardsPerPlay=("5.2", 5.2063492063),
+                thirdDownEff=("6-15", 0.4), fourthDownEff=("2-3", 0.6666666667),
+                redZoneAttempts=("2-4", 0.5), turnovers=("1", "-"),
+                totalPenaltiesYards=("6-45", "-"), sacksYardsLost=("1-1", "-"),
+                possessionTime=("22:55", "-"))},
+        ],
+        "players": [
+            {"team": {"abbreviation": "ATL"}, "statistics": [
+                {"name": "punting", "keys": ["punts", "puntYards"],
+                 "labels": ["NO", "YDS"],
+                 "athletes": [{"athlete": {"id": "11", "displayName": "Punter A",
+                                           "position": {"abbreviation": "P"}},
+                               "stats": ["2", "91"]}]}]},
+            {"team": {"abbreviation": "GB"}, "statistics": [
+                {"name": "punting", "keys": ["punts", "puntYards"],
+                 "labels": ["NO", "YDS"],
+                 "athletes": [{"athlete": {"id": "12", "displayName": "Punter B",
+                                           "position": {"abbreviation": "P"}},
+                               "stats": ["5", "230"]}]}]},
+        ],
+    }}
+    result = nfl.summary_to_legacy(summary, {})
+    atl = result["teamStats"]["ATL"]
+    assert atl["totalYards"] == {"display": "498", "value": 498}
+    assert atl["netPassingYards"] == {"display": "256", "value": 256}
+    assert atl["thirdDownEff"] == {"display": "6-10", "value": 0.6}
+    # No numeric derivable for a 0-0 efficiency line: display only, no fake 0.
+    assert atl["fourthDownEff"] == {"display": "0-0"}
+    assert atl["sacksYardsLost"] == {"display": "0-0", "value": 0}
+    assert atl["totalPenaltiesYards"] == {"display": "6-83", "value": 6}
+    assert atl["possessionTime"] == {"display": "37:05", "value": 2225}
+    assert atl["punts"] == {"display": "2", "value": 2}
+    gb = result["teamStats"]["GB"]
+    assert gb["totalYards"] == {"display": "328", "value": 328}
+    assert gb["sacksYardsLost"] == {"display": "1-1", "value": 1}
+    assert gb["possessionTime"] == {"display": "22:55", "value": 1375}
+    assert gb["punts"] == {"display": "5", "value": 5}
+
+
 def test_scoreboard_uses_cdn_endpoint(monkeypatch):
     """The scoreboard fetches from the CDN (site.api.espn.com 403s servers)."""
     nfl._cache.clear(); nfl._last_good.clear(); nfl._locks.clear(); nfl._failures.clear()

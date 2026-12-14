@@ -120,6 +120,12 @@ const LIVE = {
         [{ id: '5', name: 'C. Watson', cells: { rec: 5, rec_yds: 76, rec_td: 1 } }]),
     ] },
   },
+  team_stats: [
+    { key: 'totalYards', label: 'Total yards', kind: 'counting', away: '498', home: '328', away_num: 498, home_num: 328 },
+    { key: 'yardsPerPlay', label: 'Yards per play', kind: 'rate', away: '7.5', home: '5.2', away_num: 7.5, home_num: 5.2 },
+    { key: 'turnovers', label: 'Turnovers', kind: 'lower', away: '1', home: '2', away_num: 1, home_num: 2 },
+    { key: 'possessionTime', label: 'Time of possession', kind: 'counting', away: '37:05', home: '22:55', away_num: 2225, home_num: 1375 },
+  ],
 };
 
 const ok = (data) => Promise.resolve({ ok: true, json: () => Promise.resolve(data) });
@@ -178,6 +184,38 @@ assert.ok(!html.includes('J. Goff'), 'DET players gone after toggle');
 assert.equal((html.match(/rz-bs-pad/g) || []).length, 2,
   'narrower WR group pads to the shared 4-slot grid');
 assert.ok(html.includes('min-width:384px'), 'padded table keeps the shared min-width');
+
+// ── 2b. TEAM toggle state swaps in the team-stats comparison ────────────
+sheetEl._fire('click', {
+  target: { closest: (sel) => (sel === '[data-box-team]'
+    ? { getAttribute: () => 'TEAM' } : null) },
+});
+els = api._getEls();
+html = els.body.innerHTML;
+assert.equal(api._getSheet().team, 'TEAM', 'TEAM toggle state persists (not reset to a team)');
+assert.ok(html.includes('data-box-team="TEAM"'), 'toggle carries the TEAM button');
+assert.match(html, /is-on[^>]*data-box-team="TEAM"|data-box-team="TEAM"[^>]*is-on/, 'TEAM toggle active');
+assert.ok(html.includes('rz-bs-teamcmp'), 'comparison table rendered');
+assert.ok(html.includes('Total yards'), 'comparison stat label centered row');
+assert.ok(html.includes('>498</td>'), 'away value rendered');
+assert.ok(html.includes('>328</td>'), 'home value rendered');
+assert.ok(!html.includes('J. Love'), 'player tables swapped out in TEAM state');
+// Bars: counting rows only (total yards + possession), share-based widths.
+assert.equal((html.match(/rz-bs-teamcmp-bar/g) || []).length, 2, 'bars only on counting rows');
+assert.ok(html.includes('width:60.3%'), 'away total-yards bar = 498/(498+328) share');
+assert.ok(html.includes('width:39.7%'), 'home total-yards bar = 328/(498+328) share');
+assert.ok(html.includes('rz-bs-teamcmp-fill-a is-lead'), 'leader bar gets the lead class');
+// Lower-is-better: DET's 1 turnover beats GB's 2, so the away value leads.
+const toRow = html.split('Turnovers')[0].split('<tr>').pop();
+assert.ok(toRow.includes('is-lead'), 'turnovers leader flips to the lower value');
+// Toggle back to a team restores the player tables.
+sheetEl._fire('click', {
+  target: { closest: (sel) => (sel === '[data-box-team]'
+    ? { getAttribute: () => 'GB' } : null) },
+});
+html = api._getEls().body.innerHTML;
+assert.match(html, /J\. Love/, 'player tables return after toggling back');
+assert.ok(!html.includes('rz-bs-teamcmp'), 'comparison table gone after toggling back');
 
 // ── 3. Player rows tap through to the player modal ───────────────────────
 let modalArgs = null;
