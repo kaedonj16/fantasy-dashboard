@@ -339,7 +339,7 @@ def test_gap_map_bars_only_no_tick_no_rb_dot():
     assert "compare-roles-rb-dot" not in roles_src
     assert "compare-roles-rb-dot" not in css
     # The O-line formation row itself (LT LG C RG RT + TE chips) is
-    # gone too: the gap map is lane bars, tendency and legend only.
+    # gone too: the gap map is lane tiles, tendency and legend only.
     assert "compare-roles-formation" not in roles_src
     assert "compare-roles-formation" not in css
     assert "compare-roles-ol" not in roles_src
@@ -589,9 +589,8 @@ def test_style_scope_css():
     ev_rule = css.split(".compare-roles-ev-val {")[1].split("}")[0]
     assert "font-size: 13px" in ev_rule
     assert "#64748b" in ev_rule
-    # Thin maps mute their surfaces.
-    assert ".compare-roles-thin canvas.compare-roles-canvas" in css
-    assert ".compare-roles-thin .compare-roles-lane-track i" in css
+    # Thin maps mute their tile surfaces.
+    assert ".compare-roles-thin .zmap-data" in css
     # Popover: site dropdown shadow, entrance animation with a
     # reduced-motion opt-out, caret only at >=640px.
     pop_rule = css.split(".compare-roles-pop {")[1].split("}")[0]
@@ -605,16 +604,44 @@ def test_style_scope_css():
     assert ".compare-roles-tl-change" in css
 
 
-def test_thin_note_and_verdict_render_and_field_furniture():
+def test_zmap_tiles_carry_the_mock_map_style():
+    """The zone maps render through one shared tile component whose
+    values are the Impact Tracker mock's map style (Kaedon,
+    2026-12-14): 3px-separated rounded tiles, big % over a small
+    count line, sky intensity scale, pale inset wrap."""
+    css = CSS.read_text(encoding="utf-8")
+    roles_src = _roles_src()
+    grid_rule = css.split(".zmap {")[1].split("}")[0]
+    assert "gap: 3px" in grid_rule
+    assert "grid-template-columns: 40px repeat(3, 1fr)" in grid_rule
+    wrap_rule = css.split(".zmap-wrap {")[1].split("}")[0]
+    assert "border-radius: 10px" in wrap_rule
+    assert "background: #f8fbfe" in wrap_rule
+    assert "background: #e8f4fd" in css.split(".zmap-lv1 {")[1].split("}")[0]
+    assert "background: #bfe0f7" in css.split(".zmap-lv2 {")[1].split("}")[0]
+    assert "background: #60a5fa" in css.split(".zmap-lv3 {")[1].split("}")[0]
+    assert "border-radius: 999px" not in css
+    # Both maps (target/throw and RB gap) build tiles, and the
+    # prospect fallback grid reuses the same tile classes.
+    assert "function _zmapTargetHTML(" in roles_src
+    assert "function _zmapLevel(" in roles_src
+    assert "zmap-run" in roles_src
+    app = APP_JS.read_text(encoding="utf-8")
+    assert "zmap-cell zmap-data zmap-lv" in app
+
+
+def test_thin_note_and_verdict_render_and_tile_maps():
     roles_src = _roles_src()
     assert "compare-roles-thinnote" in roles_src
     assert "Thin volume:" in roles_src
     assert "role.verdict" in roles_src
     assert "compare-roles-cardverdict" in roles_src
     assert "compare-roles-tl-change" in roles_src
-    # Field furniture (hash columns) is painted before the heat image.
-    assert roles_src.index("hash columns") < roles_src.index(
-        "drawImage(oc")
+    # The maps render as the shared zmap tile component (no canvas
+    # heat surface survives in the roles source).
+    assert "_zmapTargetHTML" in roles_src
+    assert "data-rolemap" in roles_src
+    assert "data-rolecanvas" not in roles_src
 
 
 # ---------------------------------------------------------------------------

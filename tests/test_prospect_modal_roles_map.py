@@ -2,7 +2,7 @@
 
 The approved design (Kaedon, 2026-12-02): when the profile payload
 carries the migration-069 parity ``target_map``, the prospect modal
-renders the Roles tab's target map itself (same shell, heat surface
+renders the Roles tab's target map itself (same shell, tile grid
 and summary strip); legacy or mixed compositions keep the flat grid.
 The Metric Breakdown compacts to one line per metric: no stacked
 detail line, no empty bar for percentile-less rows, a share's
@@ -76,15 +76,15 @@ class TestTargetMapParity:
     def test_parity_branch_renders_the_roles_shell(self):
         for region in self._regions():
             # The parity payload is read and handed to the Roles
-            # shell verbatim, then painted with the Roles painter.
+            # shell verbatim; the tiles render inside the shell
+            # from state, no separate painter runs.
             assert "z.target_map" in region
             assert "_cmpRoleMapHTML(view, false)" in region
-            assert "_roleDrawHeat(canvas, view" in region
+            assert "typeof _zmapTargetHTML === 'function'" in region
             # Registered where the shell's mode toggle and zone
             # popover look payloads up.
             assert "window._roleDataByPid" in region
-            assert "_cmpRoleState().mapMode[pid]" in region
-            # The coverage line stays under the canvas.
+            # The coverage line stays under the map.
             assert "season &middot; from" in region
             assert "rc-zmap-cap" in region
 
@@ -257,13 +257,12 @@ console.log(JSON.stringify(out));
 class TestTargetMapBehaviour:
     def _run(self, fn_src, detail, roles_present=True):
         harness = self._roles_stubs(roles_present) + fn_src + """
-var drawn = [], shellArg = null;
+var shellArg = null;
 var headEl = { style: {} };
-var canvasEl = { fake: 'canvas' };
 var hostEl = { _html: '',
   set innerHTML(v) { this._html = v; },
   get innerHTML() { return this._html; },
-  querySelector: function (sel) { return canvasEl; } };
+  querySelector: function (sel) { return null; } };
 var sectionEl = { style: {},
   querySelector: function (sel) { return headEl; } };
 var document = { getElementById: function (id) {
@@ -274,8 +273,7 @@ FN(r, { target_zones: DETAIL });
 console.log(JSON.stringify({
   html: hostEl._html, sectionDisplay: sectionEl.style.display,
   headDisplay: headEl.style.display || '',
-  registered: Object.keys(window._roleDataByPid || {}),
-  drawn: drawn }));
+  registered: Object.keys(window._roleDataByPid || {}) }));
 """
         harness = harness.replace("FN", fn_src.split("(")[0].split(" ")[-1])
         harness = harness.replace("DETAIL", detail)
@@ -294,7 +292,7 @@ function _cmpRoleMapHTML(d, small) {
   shellArg = d;
   return '<div class="compare-roles-mapwrap">SHELL</div>';
 }
-function _roleDrawHeat(canvas, d, mode) { drawn.push(mode); }
+function _zmapTargetHTML(d) { return ''; }
 function _cmpRoleState() { return { mapMode: {}, selZone: {} }; }
 """
 
@@ -317,7 +315,6 @@ function _cmpRoleState() { return { mapMode: {}, selZone: {} }; }
             assert "SHELL" in out["html"]
             assert "2026 season &middot; from 8 of 11 games" in out["html"]
             assert out["registered"] == ["ROOKIE_2027_TEST_PLAYER"]
-            assert out["drawn"] == ["primary"]
             assert out["headDisplay"] == "none"
             assert '<div class="rc-zmap">' not in out["html"]
 
@@ -327,7 +324,6 @@ function _cmpRoleState() { return { mapMode: {}, selZone: {} }; }
             assert ("Targets by depth and direction, 2026 - from 8 of "
                     "11 games") in out["html"]
             assert out["registered"] == []
-            assert out["drawn"] == []
             assert out["headDisplay"] == ""
 
     def test_missing_roles_code_falls_back_to_legacy_grid(self):

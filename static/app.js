@@ -27986,16 +27986,16 @@ var rcfDraftYear = null;
     if (!ok) { section.style.display = 'none'; host.innerHTML = ''; return; }
     var tm = z.target_map;
     if (tm && tm.zones && typeof _cmpRoleMapHTML === 'function' &&
-        typeof _roleDrawHeat === 'function' &&
+        typeof _zmapTargetHTML === 'function' &&
         typeof _cmpRoleState === 'function') {
       // Parity composition (migration 069): render the Roles target
-      // map itself - same shell, heat surface and summary strip -
+      // map itself - same shell, tile grid and summary strip -
       // registered where its mode toggle and zone popover look
       // payloads up (the prospect id is a non-numeric slug, so it
       // can never collide with an NFL player id in the registry).
       // The shell carries its own "Target map" head, so the
       // section's sec-head hides on this path only.  The coverage
-      // line stays under the canvas: college splits are
+      // line stays under the map: college splits are
       // coverage-gated in a way NFL play-by-play is not.
       var pid = String(r.player_id || '');
       var view = { player_id: pid, target_map: tm };
@@ -28007,43 +28007,31 @@ var rcfDraftYear = null;
         '<p class="rc-zmap-cap">' + z.season + ' season &middot; from ' +
         z.games_covered + ' of ' + z.games_played + ' games</p>';
       section.style.display = '';
-      var canvas = host.querySelector('canvas[data-rolecanvas]');
-      if (canvas) {
-        _roleDrawHeat(canvas, view,
-                      _cmpRoleState().mapMode[pid] || 'primary');
-      }
       return;
     }
     var head2 = section.querySelector('.rc-sec-head');
     if (head2) head2.style.display = '';
     var byCell = {};
-    var maxShare = 0;
     z.cells.forEach(function(c) {
       byCell[c.depth + '|' + c.direction] = c;
-      var share = (c.targets || 0) / classified;
-      if (share > maxShare) maxShare = share;
     });
     var depths = [['deep', 'Deep'], ['intermediate', 'Intermediate'],
                   ['short', 'Short'], ['behind', 'Behind the line']];
     var dirs = ['left', 'middle', 'right'];
     var html = '<div class="rc-zmap"><div></div>' +
       dirs.map(function(dir) {
-        return '<div class="rc-zmap-h">' + dir + '</div>';
+        return '<div class="zmap-cell zmap-collab">' + dir + '</div>';
       }).join('');
     depths.forEach(function(pair) {
-      html += '<div class="rc-zmap-r">' + pair[1] + '</div>';
+      html += '<div class="zmap-cell zmap-rowlab">' + pair[1] + '</div>';
       dirs.forEach(function(dir) {
         var c = byCell[pair[0] + '|' + dir] || { targets: 0, yards: 0 };
-        var style = '';
-        if (c.targets > 0 && maxShare > 0) {
-          var rel = (c.targets / classified) / maxShare;
-          var alpha = (0.10 + 0.85 * rel).toFixed(2);
-          style = ' style="background:rgba(18,45,75,' + alpha + ');' +
-                  (rel > 0.55 ? 'color:#fff;' : '') + '"';
-        }
-        html += '<div class="rc-zmap-c"' + style + '>' +
-          '<div class="rc-zmap-t">' + c.targets + '</div>' +
-          '<div class="rc-zmap-y">' + c.yards + ' yds</div></div>';
+        var share = classified > 0 ? (c.targets || 0) / classified * 100 : 0;
+        var lv = share <= 0 ? 0 : (share < 8 ? 1 : (share < 15 ? 2 : 3));
+        html += '<div class="zmap-cell zmap-data zmap-lv' + lv + '">' +
+          '<span class="zmap-pct">' + Math.round(share) + '%</span>' +
+          '<span class="zmap-cnt">' + (c.targets || 0) + ' tgt &middot; ' +
+          (c.yards || 0) + ' yds</span></div>';
       });
     });
     html += '</div>' +
@@ -32047,171 +32035,73 @@ function _cmpRoleMetaHTML(role) {
   return out;
 }
 
-// ---- Target / throw heat map ----------------------------------------------
+// ---- Target / throw zone map ----------------------------------------------
 function _roleZone(d, row, col) {
   const zones = (d && d.target_map && d.target_map.zones) || [];
   return zones.find(z => String(z.row).toLowerCase() === row.toLowerCase() && String(z.col).toLowerCase() === col.toLowerCase()) || null;
 }
-function _roleRamp(u, dark) {
-  const stops = dark
-    ? [[0, [13, 33, 55]], [0.45, [37, 99, 235]], [0.75, [56, 189, 248]], [1, [224, 242, 254]]]
-    : [[0, [219, 234, 254]], [0.5, [37, 99, 235]], [1, [13, 33, 55]]];
-  u = Math.max(0, Math.min(1, u));
-  for (let i = 1; i < stops.length; i++) {
-    if (u <= stops[i][0]) {
-      const p0 = stops[i - 1], p1 = stops[i];
-      const f = (u - p0[0]) / Math.max(0.0001, p1[0] - p0[0]);
-      return p0[1].map((c, j) => Math.round(c + (p1[1][j] - c) * f));
-    }
-  }
-  return stops[stops.length - 1][1];
+// ---- Zone map tiles -------------------------------------------------------
+// One tile component for every zone map: gap-separated rounded tiles,
+// small-caps heads outside the tiles, big % over a small count line,
+// sky intensity scale, pale inset wrap (the Impact Tracker mock's map
+// style, adopted as the standard 2026-12-14). The target/throw map
+// and the RB gap map both render through these classes; the same
+// data, zone definitions, mode toggle and tap-for-detail popovers as
+// the canvas heat surface they replace, in a compact DOM grid.
+function _zmapLevel(share, kind) {
+  const s = _cmpRoleNum(share) || 0;
+  if (s <= 0) return 0;
+  if (kind === 'gap') return s < 14 ? 1 : (s < 30 ? 2 : 3);
+  return s < 8 ? 1 : (s < 15 ? 2 : 3);
 }
-function _roleIsDark() {
-  return document.documentElement.getAttribute('data-theme') === 'dark';
-}
-// Smooth heat surface: the 3x4 zone grid is interpolated per pixel
-// (plateau-remapped Catmull-Rom, the mock's construction), colorized
-// through the blue ramp and upscaled over the field base.
-function _roleDrawHeat(canvas, d, mode) {
-  if (!canvas || !d || !d.target_map) return;
-  const kind = d.target_map.kind || 'receiving';
-  const dark = _roleIsDark();
-  const W = 720, H = 470, dpr = Math.min(2, window.devicePixelRatio || 1);
-  canvas.width = W * dpr; canvas.height = H * dpr;
-  const ctx = canvas.getContext('2d');
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const railW = 74, headH = 30;
-  const fx = railW, fy = headH, fw = W - railW - 10, fh = H - headH - 12;
-  const cw = fw / 3, ch = fh / 4;
-  const shareOf = z => _cmpRoleNum(mode === 'secondary' ? z.share_secondary : z.share_primary) || 0;
-  // Intensity field, per pixel over the zone grid. Grid coordinates
-  // put zone centres on integers; each axis fraction is plateau-
-  // remapped (smootherstep: zero derivative at centres) before
-  // Catmull-Rom interpolation, so a centre holds its own value as a
-  // broad patch and the surface falls off gradually between zones.
-  // The previous radial-blob painting additively saturated into hard
-  // dark cores and left a stark field-coloured cross wherever a
-  // column was all zeros.
-  const grid = _ROLE_ROWS.map(row => _ROLE_COLS.map(col => {
-    const z = _roleZone(d, row, col);
-    return z ? shareOf(z) : 0;
-  }));
-  const SW = 240, SH = 160;
-  const oc = document.createElement('canvas'); oc.width = SW; oc.height = SH;
-  const octx = oc.getContext('2d');
-  const out = octx.createImageData(SW, SH);
-  const plat = t => t * t * t * (t * (t * 6 - 15) + 10);
-  const cubic = (p0, p1, p2, p3, t) => p1 + 0.5 * t * (p2 - p0 + t * (2 * p0 - 5 * p1 + 4 * p2 - p3 + t * (3 * (p1 - p2) + p3 - p0)));
-  const gat = (r, c) => grid[Math.max(0, Math.min(3, r))][Math.max(0, Math.min(2, c))];
-  for (let y = 0; y < SH; y++) {
-    const gy = (y + 0.5) / SH * 4 - 0.5;
-    const r0 = Math.floor(gy), fr = plat(gy - r0);
-    for (let x = 0; x < SW; x++) {
-      const gx = (x + 0.5) / SW * 3 - 0.5;
-      const c0 = Math.floor(gx), fc = plat(gx - c0);
-      const rv0 = cubic(gat(r0 - 1, c0 - 1), gat(r0 - 1, c0), gat(r0 - 1, c0 + 1), gat(r0 - 1, c0 + 2), fc);
-      const rv1 = cubic(gat(r0, c0 - 1), gat(r0, c0), gat(r0, c0 + 1), gat(r0, c0 + 2), fc);
-      const rv2 = cubic(gat(r0 + 1, c0 - 1), gat(r0 + 1, c0), gat(r0 + 1, c0 + 1), gat(r0 + 1, c0 + 2), fc);
-      const rv3 = cubic(gat(r0 + 2, c0 - 1), gat(r0 + 2, c0), gat(r0 + 2, c0 + 1), gat(r0 + 2, c0 + 2), fc);
-      const v = Math.max(0, Math.min(30, cubic(rv0, rv1, rv2, rv3, fr)));
-      const u = Math.max(0, Math.min(1, v / 25));
-      const rgb = _roleRamp(Math.pow(u, 0.75), dark);
-      const i = (y * SW + x) * 4;
-      out.data[i] = rgb[0]; out.data[i + 1] = rgb[1]; out.data[i + 2] = rgb[2];
-      out.data[i + 3] = Math.round(255 * Math.min(1, 1.05 * Math.pow(u, 0.82)));
-    }
-  }
-  octx.putImageData(out, 0, 0);
-  // Field base, then the field furniture UNDER the heat surface: faint
-  // yard lines at each depth-band boundary and two hash columns down
-  // the middle like a real field. Very low contrast in both themes:
-  // visible on a close look through the heat's pale areas, never
-  // competing with the surface itself.
-  ctx.fillStyle = dark ? '#0d2137' : '#f4f8fd';
-  ctx.fillRect(0, 0, W, H);
-  ctx.strokeStyle = dark ? 'rgba(224,242,254,0.13)' : 'rgba(18,45,75,0.10)';
-  ctx.lineWidth = 1;
-  for (let r = 1; r < 4; r++) {
-    const y = fy + r * ch;
-    ctx.beginPath(); ctx.moveTo(fx, y); ctx.lineTo(fx + fw, y); ctx.stroke();
-  }
-  ctx.lineWidth = 2;
-  [0.42, 0.58].forEach(f => {
-    const hx = fx + f * fw;
-    for (let y = fy + 9; y < fy + fh - 4; y += 16) {
-      ctx.beginPath(); ctx.moveTo(hx - 5, y); ctx.lineTo(hx + 5, y); ctx.stroke();
-    }
-  });
-  const losY = fy + 3 * ch;
-  ctx.strokeStyle = dark ? 'rgba(224,242,254,0.20)' : 'rgba(18,45,75,0.16)';
-  ctx.beginPath(); ctx.moveTo(fx, losY); ctx.lineTo(fx + fw, losY); ctx.stroke();
-  // Heat surface over the furniture.
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(oc, fx, fy, fw, fh);
-  // Depth rail + column headers.
-  ctx.fillStyle = dark ? '#cbd5e1' : '#122d4b';
-  ctx.font = '700 12px Archivo, sans-serif';
-  ctx.textAlign = 'center';
-  _ROLE_COLS.forEach((col, c) => ctx.fillText(col.toUpperCase(), fx + (c + 0.5) * cw, 20));
-  ctx.textAlign = 'right';
-  _ROLE_ROWS.forEach((row, r) => {
-    const y = fy + (r + 0.5) * ch;
-    ctx.font = '700 12px Archivo, sans-serif';
-    ctx.fillText(row, fx - 10, y - 2);
-    ctx.font = '500 10px Archivo, sans-serif';
-    ctx.fillStyle = dark ? '#94a3b8' : '#64748b';
-    ctx.fillText(_ROLE_ROW_YARDS[row], fx - 10, y + 13);
-    ctx.fillStyle = dark ? '#cbd5e1' : '#122d4b';
-  });
-  // Zone labels, TD and big-play markers, selected outline.
-  const st = _cmpRoleState();
+function _zmapTargetHTML(d) {
+  const tm = d.target_map;
+  const kind = tm.kind || 'receiving';
   const pid = String(d.player_id || '');
+  const st = _cmpRoleState();
+  const mode = st.mapMode[pid] || 'primary';
   const sel = st.selZone[pid];
-  const tdCells = d.target_map.td_cells || [], bigCells = d.target_map.big_cells || [];
-  _ROLE_ROWS.forEach((row, r) => {
-    _ROLE_COLS.forEach((col, c) => {
+  const tdCells = tm.td_cells || [], bigCells = tm.big_cells || [];
+  const cellFor = (cells, row, col) => cells.find(t => String(t.row).toLowerCase() === row.toLowerCase() && String(t.col).toLowerCase() === col.toLowerCase());
+  let html = '<div class="zmap-cell zmap-collab"></div>'
+    + _ROLE_COLS.map(col => '<div class="zmap-cell zmap-collab">' + col + '</div>').join('');
+  _ROLE_ROWS.forEach(row => {
+    html += '<div class="zmap-cell zmap-rowlab"><span>' + row + '</span><span class="zmap-rng">' + _ROLE_ROW_YARDS[row] + '</span></div>';
+    _ROLE_COLS.forEach(col => {
       const z = _roleZone(d, row, col);
-      const cx = fx + (c + 0.5) * cw, cy = fy + (r + 0.5) * ch;
-      if (sel && sel.row === row && sel.col === col) {
-        ctx.strokeStyle = dark ? '#e0f2fe' : '#122d4b';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(fx + c * cw + 3, fy + r * ch + 3, cw - 6, ch - 6);
-      }
-      if (!z) return;
-      const share = shareOf(z);
-      const u = Math.max(0, Math.min(1, share / 25));
-      const rgb = _roleRamp(Math.pow(u, 0.75), dark);
-      const lum = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255;
-      const txt = u <= 0.03 ? (dark ? '#e2e8f0' : '#122d4b') : (lum > 0.62 ? '#0d2137' : '#ffffff');
-      ctx.fillStyle = txt;
-      ctx.textAlign = 'center';
-      ctx.font = '800 21px Archivo, sans-serif';
-      ctx.fillText(Math.round(share) + '%', cx, cy + 2);
-      ctx.font = '600 11px Archivo, sans-serif';
-      const prim = _cmpRoleNum(z.primary) || 0, sec = _cmpRoleNum(z.secondary) || 0, yds = _cmpRoleNum(z.yards) || 0;
-      const line2 = mode === 'secondary'
+      const share = z ? (_cmpRoleNum(mode === 'secondary' ? z.share_secondary : z.share_primary) || 0) : 0;
+      const prim = z ? (_cmpRoleNum(z.primary) || 0) : 0, sec = z ? (_cmpRoleNum(z.secondary) || 0) : 0, yds = z ? (_cmpRoleNum(z.yards) || 0) : 0;
+      const cnt = mode === 'secondary'
         ? (kind === 'passing' ? sec + ' comp · ' + yds + ' yds' : sec + ' rec · ' + yds + ' yds')
         : (kind === 'passing' ? prim + ' att · ' + sec + ' comp' : prim + ' tgt · ' + sec + ' rec');
-      ctx.fillText(line2, cx, cy + 20);
-      const td = tdCells.find(t => String(t.row).toLowerCase() === row.toLowerCase() && String(t.col).toLowerCase() === col.toLowerCase());
-      if (td && td.count) {
-        ctx.beginPath(); ctx.arc(cx + cw / 2 - 16, cy - ch / 2 + 15, 8, 0, Math.PI * 2);
-        ctx.fillStyle = '#122d4b'; ctx.fill();
-        ctx.lineWidth = 1.5; ctx.strokeStyle = '#ffffff'; ctx.stroke();
-        ctx.fillStyle = '#ffffff'; ctx.font = '800 10px Archivo, sans-serif';
-        ctx.fillText(String(td.count), cx + cw / 2 - 16, cy - ch / 2 + 18.5);
-      }
-      const big = bigCells.find(t => String(t.row).toLowerCase() === row.toLowerCase() && String(t.col).toLowerCase() === col.toLowerCase());
-      if (big) {
-        ctx.strokeStyle = txt; ctx.lineWidth = 1.5;
-        ctx.beginPath(); ctx.arc(cx - cw / 2 + 16, cy - ch / 2 + 15, 8, 0, Math.PI * 2); ctx.stroke();
-        ctx.fillStyle = txt; ctx.font = '800 8px Archivo, sans-serif';
-        ctx.fillText('20+', cx - cw / 2 + 16, cy - ch / 2 + 18);
-      }
+      const isSel = !!(sel && sel.row === row && sel.col === col);
+      const td = cellFor(tdCells, row, col), big = cellFor(bigCells, row, col);
+      html += '<button type="button" class="zmap-cell zmap-data zmap-lv' + _zmapLevel(share, 'target') + (isSel ? ' is-sel' : '')
+        + '" onclick="cmpRoleZoneClick(\'' + pid + '\',\'' + row + '\',\'' + col + '\')" aria-label="' + row + ' ' + col + ' zone detail">'
+        + '<span class="zmap-pct">' + Math.round(share) + '%</span><span class="zmap-cnt">' + cnt + '</span>'
+        + (td && td.count ? '<span class="zmap-td">' + td.count + '</span>' : '')
+        + (big ? '<span class="zmap-big">20+</span>' : '')
+        + '</button>';
     });
   });
-  canvas._roleGeom = { fx: fx, fy: fy, fw: fw, fh: fh };
+  return html;
+}
+function _zmapPaint(pid) {
+  const d = _cmpRoleDataByPid(pid);
+  const grid = document.querySelector('[data-rolemap="' + pid + '"]');
+  if (d && d.target_map && grid) grid.innerHTML = _zmapTargetHTML(d);
+}
+function cmpRoleZoneClick(pid, row, col) {
+  const st = _cmpRoleState();
+  const d = _cmpRoleDataByPid(pid);
+  if (!d || !d.target_map) return;
+  const prev = st.selZone[pid];
+  const pop = document.getElementById('cmpRolePop-' + pid);
+  const sameOpen = !!(pop && !pop.hidden && prev && prev.row === row && prev.col === col);
+  st.selZone[pid] = { row: row, col: col };
+  _zmapPaint(pid);
+  if (sameOpen) { pop.hidden = true; return; }
+  _roleOpenPop('cmpRolePop-' + pid, 'cmpRoleDetail-' + pid, _roleZoneDetailHTML(d, _roleZone(d, row, col)), (_ROLE_COLS.indexOf(col) + 0.5) / 3 * 100);
 }
 function _roleHotZone(d) {
   const zones = (d.target_map && d.target_map.zones) || [];
@@ -32329,7 +32219,7 @@ function _cmpRoleMapHTML(d, small) {
     + '<div class="compare-trends-mode compare-roles-mapmode">' + modeBtns.map(b =>
       '<button type="button" class="compare-trends-mode-btn' + (mode === b[0] ? ' is-active' : '') + '" onclick="cmpRoleSetMapMode(\'' + pid + '\',\'' + b[0] + '\')">' + b[1] + '</button>').join('') + '</div>'
     + _cmpRoleSummaryHTML(stats)
-    + '<div class="compare-roles-mapbox"><canvas class="compare-roles-canvas" data-rolecanvas="' + pid + '" onclick="cmpRoleCanvasClick(event,\'' + pid + '\')" role="img" aria-label="' + (kind === 'passing' ? 'Throw' : 'Target') + ' heat map"></canvas>'
+    + '<div class="compare-roles-mapbox"><div class="zmap-wrap"><div class="zmap" data-rolemap="' + pid + '">' + _zmapTargetHTML(d) + '</div></div>'
     + '<div class="compare-roles-legend">Dot marker: touchdowns ' + (kind === 'passing' ? 'thrown' : 'caught') + ' from that zone, the number is the count. Circled 20+: a ' + (kind === 'passing' ? 'throw' : 'catch') + ' of 20+ yards came from that zone.</div>'
     + '<div class="compare-roles-pop" id="cmpRolePop-' + pid + '" hidden><button type="button" class="compare-roles-pop-close" onclick="cmpRoleClosePop(this)" aria-label="Close detail">&times;</button><div class="compare-roles-pop-body" id="cmpRoleDetail-' + pid + '"></div></div>'
     + '</div></div>';
@@ -32357,7 +32247,7 @@ function _roleEnsurePopDismiss() {
   if (window._cmpRolePopDismiss) return;
   window._cmpRolePopDismiss = true;
   document.addEventListener('click', ev => {
-    if (ev.target.closest('.compare-roles-pop, canvas[data-rolecanvas], .compare-roles-lane')) return;
+    if (ev.target.closest('.compare-roles-pop, .zmap-cell, .compare-roles-lane')) return;
     document.querySelectorAll('.compare-roles-pop').forEach(p => { p.hidden = true; });
   }, true);
   document.addEventListener('keydown', ev => {
@@ -32367,36 +32257,11 @@ function _roleEnsurePopDismiss() {
 function cmpRoleSetMapMode(pid, mode) {
   const st = _cmpRoleState();
   st.mapMode[pid] = mode;
-  const d = _cmpRoleDataByPid(pid);
-  const canvas = document.querySelector('canvas[data-rolecanvas="' + pid + '"]');
-  if (d && canvas) _roleDrawHeat(canvas, d, mode);
-  if (canvas) {
-    const wrap = canvas.closest('.compare-roles-mapwrap');
-    if (wrap) wrap.querySelectorAll('.compare-roles-mapmode .compare-trends-mode-btn').forEach((b, i) => b.classList.toggle('is-active', (i === 0) === (mode === 'primary')));
-  }
+  _zmapPaint(pid);
+  const grid = document.querySelector('[data-rolemap="' + pid + '"]');
+  const wrap = grid ? grid.closest('.compare-roles-mapwrap') : null;
+  if (wrap) wrap.querySelectorAll('.compare-roles-mapmode .compare-trends-mode-btn').forEach((b, i) => b.classList.toggle('is-active', (i === 0) === (mode === 'primary')));
 }
-function cmpRoleCanvasClick(ev, pid) {
-  const st = _cmpRoleState();
-  const d = _cmpRoleDataByPid(pid);
-  const canvas = ev.currentTarget;
-  if (!d || !canvas || !canvas._roleGeom) return;
-  const rect = canvas.getBoundingClientRect();
-  const x = (ev.clientX - rect.left) / rect.width * 720;
-  const y = (ev.clientY - rect.top) / rect.height * 470;
-  const g = canvas._roleGeom;
-  if (x < g.fx || y < g.fy) return;
-  const c = Math.min(2, Math.floor((x - g.fx) / (g.fw / 3)));
-  const r = Math.min(3, Math.floor((y - g.fy) / (g.fh / 4)));
-  const row = _ROLE_ROWS[r], col = _ROLE_COLS[c];
-  const prev = st.selZone[pid];
-  const pop = document.getElementById('cmpRolePop-' + pid);
-  const sameOpen = !!(pop && !pop.hidden && prev && prev.row === row && prev.col === col);
-  st.selZone[pid] = { row: row, col: col };
-  _roleDrawHeat(canvas, d, st.mapMode[pid] || 'primary');
-  if (sameOpen) { pop.hidden = true; return; }
-  _roleOpenPop('cmpRolePop-' + pid, 'cmpRoleDetail-' + pid, _roleZoneDetailHTML(d, _roleZone(d, row, col)), (c + 0.5) / 3 * 100);
-}
-
 // ---- RB gap map -------------------------------------------------------------
 function _cmpRoleGapHTML(d) {
   const gm = d.gap_map;
@@ -32409,17 +32274,15 @@ function _cmpRoleGapHTML(d) {
   lanes.forEach(l => { byLane[String(l.lane).toUpperCase()] = l; });
   const tdLanes = (gm.td_lanes || []).map(x => String(typeof x === 'string' ? x : x.lane).toUpperCase());
   const bigLanes = (gm.big_lanes || []).map(x => String(typeof x === 'string' ? x : x.lane).toUpperCase());
+  const heads = _ROLE_LANES.map(name => '<div class="zmap-cell zmap-collab">' + name + '</div>').join('');
   const cols = _ROLE_LANES.map(name => {
     const l = byLane[name] || {};
     const share = _cmpRoleNum(l.share) || 0;
-    const h = Math.max(2, Math.min(100, share * 2));
-    return '<button type="button" class="compare-roles-lane" onclick="cmpRoleLaneClick(\'' + pid + '\',\'' + name + '\')" aria-label="Lane ' + name + '">'
-      + '<span class="compare-roles-lane-top"><b>' + share.toFixed(0) + '%</b><span>' + _cmpRoleFmt(l.ypc, 1) + ' ypc</span><span>' + (_cmpRoleFmt(l.carries, 0)) + ' att</span></span>'
-      + '<span class="compare-roles-lane-track"><i style="height:' + h + '%"></i>'
-      + (tdLanes.indexOf(name) >= 0 ? '<span class="compare-roles-lane-mark compare-roles-lane-td">TD</span>' : '')
-      + (bigLanes.indexOf(name) >= 0 ? '<span class="compare-roles-lane-mark compare-roles-lane-big">10+</span>' : '')
-      + '</span>'
-      + '<span class="compare-roles-lane-name">' + name + '</span></button>';
+    return '<button type="button" class="zmap-cell zmap-data compare-roles-lane zmap-lv' + _zmapLevel(share, 'gap') + '" onclick="cmpRoleLaneClick(\'' + pid + '\',\'' + name + '\')" aria-label="Lane ' + name + '">'
+      + '<span class="zmap-pct">' + share.toFixed(0) + '%</span><span class="zmap-cnt">' + _cmpRoleFmt(l.ypc, 1) + ' ypc · ' + _cmpRoleFmt(l.carries, 0) + ' att</span>'
+      + (tdLanes.indexOf(name) >= 0 ? '<span class="zmap-mark">TD</span>' : '')
+      + (bigLanes.indexOf(name) >= 0 ? '<span class="zmap-mark zmap-mark-big">10+</span>' : '')
+      + '</button>';
   }).join('');
   const t = gm.tendency || {};
   const tendency = (t.left != null || t.middle != null || t.right != null)
@@ -32430,7 +32293,7 @@ function _cmpRoleGapHTML(d) {
     + '<div class="compare-roles-sub">Gap map: where the carries go</div>'
     + gapThinNote
     + _cmpRoleSummaryHTML(stats)
-    + '<div class="compare-roles-lanebox"><div class="compare-roles-lanes">' + cols + '</div>'
+    + '<div class="compare-roles-lanebox"><div class="zmap-wrap"><div class="zmap zmap-run">' + heads + cols + '</div></div>'
     + '<div class="compare-roles-pop" id="cmpRoleLanePop-' + pid + '" hidden><button type="button" class="compare-roles-pop-close" onclick="cmpRoleClosePop(this)" aria-label="Close detail">&times;</button><div class="compare-roles-pop-body" id="cmpRoleLaneDetail-' + pid + '"></div></div></div>'
     + '<div class="compare-roles-legend">TD and 10+ mark lanes with a rushing touchdown or a 10+ yard run.</div>'
     + tendency
@@ -32555,8 +32418,9 @@ function _cmpRolesRender() {
   _cmpRolesPaintMaps(datas);
   _cmpRolesRenderComps(datas);
 }
-// Default-select each map's hottest zone (it stays outlined on the canvas;
-// its detail opens as a popover only on tap), then paint the canvases.
+// Default-select each map's hottest zone (it stays outlined on its
+// tile; its detail opens as a popover only on tap), then paint the
+// tile grids.
 // Shared with the player modal's Role sub-view.
 function _cmpRolesPaintMaps(datas) {
   const st = _cmpRoleState();
@@ -32568,12 +32432,8 @@ function _cmpRolesPaintMaps(datas) {
       if (hot) st.selZone[pid] = { row: hot.row, col: hot.col };
     }
   });
-  requestAnimationFrame(() => {
-    document.querySelectorAll('canvas[data-rolecanvas]').forEach(cv => {
-      const pid = cv.getAttribute('data-rolecanvas');
-      const d = datas.find(x => x && String(x.player_id) === String(pid));
-      if (d) _roleDrawHeat(cv, d, st.mapMode[pid] || 'primary');
-    });
+  datas.forEach(d => {
+    if (d && d.target_map) _zmapPaint(String(d.player_id || ''));
   });
 }
 // Comparables block for one player's role payload. renderRow(c, pid) may
@@ -32631,21 +32491,6 @@ function _cmpRolesRenderComps(datas) {
   if (!host) return;
   host.innerHTML = datas.map(d => _cmpRoleCompsHTML(d)).join('');
 }
-// Redraw visible role heat maps when the theme flips.
-if (typeof MutationObserver !== 'undefined') {
-  new MutationObserver(() => {
-    const st = window._cmpRolesState;
-    if (!st || !st.loaded) return;
-    document.querySelectorAll('canvas[data-rolecanvas]').forEach(cv => {
-      const pid = cv.getAttribute('data-rolecanvas');
-      const p = (st.players || []).find(x => String(x.player_id) === String(pid));
-      const d = p ? _cmpRoleDataFor(p) : null;
-      if (d) _roleDrawHeat(cv, d, st.mapMode[pid] || 'primary');
-    });
-  }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-}
-
-
 // Switch compare tabs (shared by the modal and the standalone page). Resizes the
 // value-history chart when Overview becomes visible so Plotly picks up its width.
 function cmpSwitchTab(tab) {

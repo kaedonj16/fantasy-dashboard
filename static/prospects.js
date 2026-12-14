@@ -1945,16 +1945,16 @@
     if (!ok) { section.style.display = 'none'; host.innerHTML = ''; return; }
     var tm = z.target_map;
     if (tm && tm.zones && typeof _cmpRoleMapHTML === 'function' &&
-        typeof _roleDrawHeat === 'function' &&
+        typeof _zmapTargetHTML === 'function' &&
         typeof _cmpRoleState === 'function') {
       // Parity composition (migration 069): render the Roles target
-      // map itself - same shell, heat surface and summary strip -
+      // map itself - same shell, tile grid and summary strip -
       // registered where its mode toggle and zone popover look
       // payloads up (the prospect id is a non-numeric slug, so it
       // can never collide with an NFL player id in the registry).
       // The shell carries its own "Target map" head, so the
       // section's sec-head hides on this path only.  The coverage
-      // line stays under the canvas: college splits are
+      // line stays under the map: college splits are
       // coverage-gated in a way NFL play-by-play is not.
       var pid = String(r.player_id || '');
       var view = { player_id: pid, target_map: tm };
@@ -1966,43 +1966,31 @@
         '<p class="rc-zmap-cap">' + z.season + ' season &middot; from ' +
         z.games_covered + ' of ' + z.games_played + ' games</p>';
       section.style.display = '';
-      var canvas = host.querySelector('canvas[data-rolecanvas]');
-      if (canvas) {
-        _roleDrawHeat(canvas, view,
-                      _cmpRoleState().mapMode[pid] || 'primary');
-      }
       return;
     }
     var head2 = section.querySelector('.rc-sec-head');
     if (head2) head2.style.display = '';
     var byCell = {};
-    var maxShare = 0;
     z.cells.forEach(function(c) {
       byCell[c.depth + '|' + c.direction] = c;
-      var share = (c.targets || 0) / classified;
-      if (share > maxShare) maxShare = share;
     });
     var depths = [['deep', 'Deep'], ['intermediate', 'Intermediate'],
                   ['short', 'Short'], ['behind', 'Behind the line']];
     var dirs = ['left', 'middle', 'right'];
     var html = '<div class="rc-zmap"><div></div>' +
       dirs.map(function(dir) {
-        return '<div class="rc-zmap-h">' + dir + '</div>';
+        return '<div class="zmap-cell zmap-collab">' + dir + '</div>';
       }).join('');
     depths.forEach(function(pair) {
-      html += '<div class="rc-zmap-r">' + pair[1] + '</div>';
+      html += '<div class="zmap-cell zmap-rowlab">' + pair[1] + '</div>';
       dirs.forEach(function(dir) {
         var c = byCell[pair[0] + '|' + dir] || { targets: 0, yards: 0 };
-        var style = '';
-        if (c.targets > 0 && maxShare > 0) {
-          var rel = (c.targets / classified) / maxShare;
-          var alpha = (0.10 + 0.85 * rel).toFixed(2);
-          style = ' style="background:rgba(18,45,75,' + alpha + ');' +
-                  (rel > 0.55 ? 'color:#fff;' : '') + '"';
-        }
-        html += '<div class="rc-zmap-c"' + style + '>' +
-          '<div class="rc-zmap-t">' + c.targets + '</div>' +
-          '<div class="rc-zmap-y">' + c.yards + ' yds</div></div>';
+        var share = classified > 0 ? (c.targets || 0) / classified * 100 : 0;
+        var lv = share <= 0 ? 0 : (share < 8 ? 1 : (share < 15 ? 2 : 3));
+        html += '<div class="zmap-cell zmap-data zmap-lv' + lv + '">' +
+          '<span class="zmap-pct">' + Math.round(share) + '%</span>' +
+          '<span class="zmap-cnt">' + (c.targets || 0) + ' tgt &middot; ' +
+          (c.yards || 0) + ' yds</span></div>';
       });
     });
     html += '</div>' +
