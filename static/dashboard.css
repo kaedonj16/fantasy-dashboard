@@ -26535,6 +26535,10 @@ td.t-g, td.t-o, td.t-r { font-weight: 700; }
    right above the win bar. */
 .m-espn-h2h { display: flex; flex-direction: column; align-items: center; gap: 1px; min-width: 0; text-align: center; }
 .m-espn-h2h .m-h2h, .m-espn-h2h .m-rivalry { line-height: 1.3; }
+/* The centre stack stays plain text (no pill): the pill styling on the
+   base .m-rivalry rule below belongs to the badge-row centre slot copy
+   that phones show. */
+.m-espn-h2h .m-rivalry { background: none; border-radius: 0; padding: 0; }
 .m-espn-av { width: 52px; height: 52px; border-radius: 50%; object-fit: cover; background: var(--card-soft); flex-shrink: 0; }
 .m-espn-num { font-size: 32px; font-weight: 800; letter-spacing: -0.03em; line-height: 1; }
 .m-espn-num.m-proj-only { opacity: 0.55; }
@@ -26546,7 +26550,7 @@ td.t-g, td.t-o, td.t-r { font-weight: 700; }
 .m-espn-meta { font-size: 13px; color: var(--text-muted); margin-top: 2px; }
 .m-streak-w { color: #16a34a; font-weight: 700; }
 .m-streak-l { color: #dc2626; font-weight: 700; }
-.m-head-espn .m-rivalry { font-size: 12px; background: none; border-radius: 0; padding: 0; margin-top: 0; }
+.m-head-espn .m-rivalry { font-size: 12px; background: var(--card-soft); border-radius: 8px; padding: 6px 10px; margin-top: 0; }
 .m-head-espn .m-h2h { text-align: center; font-size: 12px; color: var(--text-muted); margin-top: 0; }
 /* The matchup line (spread / moneyline / total from the Lineup Lab sim):
    one slim muted line centred between the team names on their own row,
@@ -26565,6 +26569,30 @@ td.t-g, td.t-o, td.t-r { font-weight: 700; }
     .m-head-espn .m-rivalry { font-size: 11px; padding: 4px 8px; line-height: 1.35; }
     .m-espn-badges .div-badge { font-size: 10px; padding: 2px 6px; }
     .m-espn-badges .m-gotw-badge { font-size: 10px; padding: 3px 6px; }
+}
+
+/* Desktop keeps the 2026-12-13 head: the badge-row centre slot (a phone
+   home for the H2H lines) hides, the score row's centre stack is the one
+   copy, and a badge row with no badges at all does not render, exactly
+   as before the slot was repopulated. */
+@media (min-width: 769px) {
+    .m-espn-badges-c { display: none; }
+    .m-espn-badges:not(:has(.m-head-badges, .div-badge)) { display: none; }
+}
+
+/* Mobile revert (Kaedon, 2026-12-13 evening): phones go back to the
+   pre-centre-stack head. The score row loses its centre column, the
+   H2H lines show in the badge-row centre slot (the Weekly Hub phone
+   layout swaps in its .m-h2h-under copy instead, in its own block
+   below), and the game line leaves the team row's middle for its own
+   full-width row under the names, so team names stop truncating
+   against the odds. Desktop rules above and below are untouched. */
+@media (max-width: 768px) {
+    .m-espn-h2h { display: none; }
+    .m-espn-score-row { grid-template-columns: 52px 1fr 1fr 52px; }
+    .m-espn-teams { grid-template-columns: 1fr 1fr; }
+    .m-espn-teams .m-espn-team-r { grid-column: 2; grid-row: 1; }
+    .m-espn-teams .m-line { grid-column: 1 / -1; grid-row: 2; margin: 7px 2px 0; }
 }
 
 /* Weekly Recap GOTW card: why explanation + deep link. */
@@ -63437,6 +63465,9 @@ body.otc-sticky-on { padding-bottom: 72px; }
    ============================================================ */
 .m-dots { display: none; }
 .m-espn-wp { display: none; }
+/* Second home for the slide's H2H lines, shown only in the Weekly
+   Hub's phone layout (under the team records); hidden elsewhere. */
+.m-h2h-under { display: none; }
 
 @media (min-width: 1100px) {
     /* The League tab exists only in the mobile single-column layout;
@@ -63651,7 +63682,7 @@ body.otc-sticky-on { padding-bottom: 72px; }
         gap: 6px;
     }
     .weekly-hub .m-espn-score-row {
-        grid-template-columns: 28px 1fr auto 1fr 28px;
+        grid-template-columns: 28px 1fr 1fr 28px;
         gap: 8px;
         margin-bottom: 6px;
     }
@@ -63693,14 +63724,38 @@ body.otc-sticky-on { padding-bottom: 72px; }
         overflow: hidden;
         text-overflow: ellipsis;
     }
-    /* H2H lines live in the score row's centre stack at every width
-       (they left the badge row 2026-12-13), compressed tighter here:
-       11px, snug leading, so the stack stays small between the two
-       phone-width scores. */
-    .weekly-hub .m-espn-h2h .m-h2h,
-    .weekly-hub .m-espn-h2h .m-rivalry {
+    /* H2H lines leave the badge row at phone widths: the same markup
+       renders again in .m-h2h-under, one small muted line centred
+       under the two record lines (mock parity). The GOTW and
+       DIVISIONAL chips keep the top row to themselves. */
+    .weekly-hub .m-espn-badges-c { display: none; }
+    .weekly-hub .m-h2h-under {
+        display: block;
+        grid-column: 1 / -1;
+        grid-row: 2;
+        margin-top: 3px;
+        text-align: center;
         font-size: 11px;
-        line-height: 1.25;
+        line-height: 1.2;
+        color: var(--text-subtle);
+    }
+    /* The under-records H2H copy sits between the names and the game
+       line on phones (the pre-centre-stack order): the line drops to
+       the team grid's third row here instead of its second. */
+    .weekly-hub .m-espn-teams .m-line { grid-row: 3; }
+    .weekly-hub .m-h2h-under .m-h2h {
+        font-size: 11px;
+        color: inherit;
+    }
+    .weekly-hub .m-h2h-under .m-rivalry {
+        font-size: 11px;
+        color: inherit;
+        margin-top: 0;
+        padding: 0;
+    }
+    .weekly-hub .m-h2h-under .m-rivalry b {
+        color: inherit;
+        font-weight: 600;
     }
     .weekly-hub .m-gotw-why-mobile { margin-top: 2px; }
 
