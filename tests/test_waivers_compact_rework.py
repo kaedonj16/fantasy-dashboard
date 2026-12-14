@@ -1,5 +1,9 @@
 """Regression tests for the compact Start/Sit + waiver sections + verdict-first Compare rework."""
 
+import json
+import shutil
+import subprocess
+
 import pytest
 
 from dashboard_services.pages.waivers_page import build_waivers_body
@@ -65,6 +69,49 @@ def test_pos_pills_stay_on_one_row_on_mobile(body):
     assert ".wv-filter-row .wv-pos-pills { flex-wrap: nowrap; width: 100%; }" in body
     assert ".wv-pos-pills .wv-pos-btn { flex: 1 1 0; min-width: 0;" in body
     assert ".wv-pos-pills .wv-pos-btn[hidden] { display: none; }" in body
+
+
+def _lineup_advice_outputs(body):
+    """Run the rendered wvLineupAdvice() in Node against three payloads."""
+    start = body.index("function wvLineupAdvice()")
+    end = body.index("Start/Sit tracking", start)
+    func = body[start:end]
+    func = func[: func.rfind("}") + 1]
+    driver = (
+        "var wvStartSitData = {};\n"
+        + func
+        + "\nfunction run(advice) { wvStartSitData = {lineup_advice: advice};"
+          " return wvLineupAdvice(); }\n"
+          "const swap = {start: {name: 'RJ Harvey', position: 'RB'},"
+          " sit: {name: 'Jaylen Warren', position: 'RB'}, gain: 0.4, slot: 'RB'};\n"
+          "const close = run({has_current: true, swaps: [swap], delta: 0.4,"
+          " optimal_pts: 100.4, current_pts: 100.0});\n"
+          "const none = run({has_current: true, swaps: [], delta: 0,"
+          " optimal_pts: 100.0, current_pts: 100.0});\n"
+          "const big = run({has_current: true, swaps: [swap], delta: 2.5,"
+          " optimal_pts: 102.5, current_pts: 100.0});\n"
+          "process.stdout.write(JSON.stringify({close, none, big}));\n"
+    )
+    res = subprocess.run(["node", "-e", driver], capture_output=True,
+                         text=True, timeout=20)
+    assert res.returncode == 0, res.stderr
+    return json.loads(res.stdout)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_lineup_advice_close_call_shows_swap_not_optimal(body):
+    out = _lineup_advice_outputs(body)
+    # Swaps exist but the gain is under a point: a close call, never
+    # "optimal", and the swap itself must render.
+    assert "Your lineup is optimal" not in out["close"]
+    assert "Nearly optimal" in out["close"]
+    assert "RJ Harvey" in out["close"]
+    assert "Jaylen Warren" in out["close"]
+    # No swaps at all: the lineup really is optimal.
+    assert "Your lineup is optimal" in out["none"]
+    # A full-point-plus gain keeps the plain leaving-points head.
+    assert "Nearly optimal" not in out["big"]
+    assert "You're leaving" in out["big"]
 
 
 def test_guest_search_input_padding_outranks_global_input_rule(body):
