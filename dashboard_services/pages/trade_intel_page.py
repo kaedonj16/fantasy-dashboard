@@ -830,7 +830,7 @@ def build_trade_intel_body(
         async function ensurePlayers() {{
           if (_allPlayers) return true;
           try {{
-            const res = await fetch('/api/league-players', {{ cache: 'no-store' }});
+            const res = await fetch('/api/league-players?view=search');
             if (!res.ok) throw new Error('league-players HTTP ' + res.status);
             const raw = await res.json();
             const data = Array.isArray(raw) ? raw : (raw.players || []);

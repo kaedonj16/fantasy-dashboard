@@ -87,7 +87,7 @@ def build_cheat_sheet_body(
         "if(c.leagueId)p.push('league_id='+encodeURIComponent(c.leagueId));"
         "if(c.platform)p.push('platform='+encodeURIComponent(c.platform));"
         "var url='/api/league-players?'+p.join('&');"
-        "var req=fetch(url,{cache:'no-store'}).then(function(r){"
+        "var req=fetch(url).then(function(r){"
         "if(!r.ok)throw new Error('Players request failed ('+r.status+')');"
         "return r.json();});req.url=url;window.__cheatPlayersP=req;})();</script>\n"
     )

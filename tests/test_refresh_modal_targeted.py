@@ -443,7 +443,9 @@ def test_draft_database_registers_current_view_loader():
 def test_cheat_sheet_registers_load_players():
     src = _read("static/cheat_sheet.js")
     hook = src[src.index("window.brPageRefresh = function ()"):]
-    assert "var req = loadPlayers();" in hook
+    # The page refresh is the one explicit-refresh caller: it passes
+    # forceFresh so the pool reload goes no-store (bandwidth PR A).
+    assert "var req = loadPlayers(true);" in hook
     assert "if (loadError) throw new Error(loadError);" in hook
 
 
