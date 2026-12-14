@@ -353,3 +353,71 @@ def slim_rankings_payload(payload: Mapping[str, Any]) -> dict:
         players.append(slim_rankings_player(player))
     out["players"] = players
     return out
+
+
+# ── Draft Room view ───────────────────────────────────────────────────────────
+# The Draft Room (static/draft_room.js + draft_board_core.js) used to fetch
+# the FULL league-players view with cache:'no-store': the dynasty-size blob
+# (provenance, actuals, pick assets, every ROS slice) parsed on every draft
+# open and every setup change, with no ETag reuse. This view keeps exactly
+# the fields those two files read from a player row -- value axes for every
+# league size, every ADP axis plus the per-source map, projection variants,
+# market-vs-ADP in all three formats, and the draft-only context fields
+# (bye week, injury, prospect/breakout stamps) -- for EVERY row, K/DEF and
+# picks included: the room filters positions and pool membership itself, so
+# dropping rows server-side would change its behavior. Top-level blocks
+# (tier thresholds, ADP source metadata, forward ADP) pass through intact,
+# mirroring the rankings view.
+DRAFT_PLAYER_KEYS = (
+    "id", "name", "full_name", "team", "position", "bDay", "espnHeadshot",
+    "age", "years_exp", "bye_week", "injury",
+    "value", "value_8", "value_12", "value_14",
+    "sf_value", "sf_value_8", "sf_value_12", "sf_value_14",
+    "redraft_value_1qb", "redraft_value_sf",
+    "redraft_value_8", "redraft_value_12", "redraft_value_14",
+    "redraft_sf_value_8", "redraft_sf_value_12", "redraft_sf_value_14",
+    "avg_pick", "sf_avg_pick", "redraft_avg_pick", "sf_redraft_avg_pick",
+    "rookie_avg_pick", "sf_rookie_avg_pick",
+    "adp_n", "sf_adp_n", "rookie_adp_n",
+    "adp_by_source",
+    "proj_ppg", "proj_ppg_by", "projection", "projected_offense_rank",
+    "market_vs_adp", "market_vs_adp_1qb", "sf_market_vs_adp",
+    "market_expected_adp", "market_confidence", "market_confidence_label",
+    "market_basis",
+    "historical", "prospect_score", "prospect_tier", "breakout_score",
+    "projected_role",
+    "rank_change_7d", "sf_rank_change_7d",
+    "pos_rank_label", "sf_pos_rank_label", "pos_rank", "sf_pos_rank",
+    "search_name", "is_rookie",
+    "ppg", "total_pts", "ppg_raw", "total_pts_raw",
+    "ppg_rank", "total_pts_rank", "ppg_ovr_rank", "total_pts_ovr_rank",
+    "ppg_season",
+    "ros_ppg", "ros_total", "ros_games", "ros_sched_rank", "ros_pos_rank",
+    "ros_score", "ros_weekly",
+    "ros_stretch_ppg", "ros_stretch_total", "ros_stretch_games",
+    "ros_stretch_pos_rank", "ros_stretch_weekly",
+    "ros_playoff_ppg", "ros_playoff_total", "ros_playoff_games",
+    "ros_playoff_pos_rank", "ros_playoff_weekly",
+)
+
+
+def slim_draft_player(player: Mapping[str, Any]) -> dict:
+    """One Draft Room row: only the fields the room's code reads."""
+    row = {}
+    for key in DRAFT_PLAYER_KEYS:
+        value = player.get(key)
+        if value is not None:
+            row[key] = value
+    return row
+
+
+def slim_draft_payload(payload: Mapping[str, Any]) -> dict:
+    """Return a Draft-Room-sized copy. Does not mutate ``payload``."""
+    out = dict(payload)
+    players = []
+    for player in payload.get("players") or []:
+        if not isinstance(player, Mapping):
+            continue
+        players.append(slim_draft_player(player))
+    out["players"] = players
+    return out

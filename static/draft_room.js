@@ -1981,7 +1981,13 @@ if (typeof window !== 'undefined') {
   function consensusAdpOf(p){ return adpBySource(p, 'consensus'); }
 
   function loadPlayers(){
-    var params = wantsKDef() ? ['kdef=1'] : [];
+    // view=draft: the server slims each player to the fields this room
+    // (and draft_board_core.js) actually reads, and the response carries
+    // ETag + max-age, so use the default cache mode below: repeat opens
+    // and setup toggles inside the window reuse the cached body instead
+    // of re-downloading the full pool with no-store on every call.
+    var params = ['view=draft'];
+    if (wantsKDef()) params.push('kdef=1');
     // Historical/synced completed draft: grade against THAT season's ADP. The
     // server overlays that season's Sleeper ADP and no-ops for the current one.
     if (state && state.mode === 'live' && state.isComplete && state.season){
@@ -2018,7 +2024,7 @@ if (typeof window !== 'undefined') {
     if (state && state.teams) params.push('league_size=' + encodeURIComponent(String(state.teams)));
     var url = '/api/league-players' + (params.length ? ('?' + params.join('&')) : '');
     var _loadPlayerPayload = function(attempt){
-      return fetch(url, { cache: 'no-store' }).then(function(r){
+      return fetch(url).then(function(r){
         return r.text().then(function(body){
           var payload;
           try { payload = JSON.parse(body); }

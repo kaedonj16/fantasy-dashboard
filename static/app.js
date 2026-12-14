@@ -3981,29 +3981,16 @@ window._brPromoEligible = function () {
   async function _collectUserLeagues(currentLeague, currentPlatform) {
     var out = [];
     try {
-      var r = await fetch('/api/my-leagues', { cache: 'no-store' });
-      if (r.ok) {
-        var j = await r.json();
-        if (j && j.ok && Array.isArray(j.leagues) && j.leagues.length) {
-          out = j.leagues.map(function (l) {
-            return { id: String(l.league_id || ''), platform: (l.platform || 'sleeper').toLowerCase() };
-          }).filter(function (x) { return x.id; });
-        }
+      // Shared accessor (single-flight, short-lived cache): keep every
+      // /api/my-leagues read on brGetMyLeagues instead of a private
+      // no-store fetch that re-triggers the server fan-out.
+      var j = await window.brGetMyLeagues();
+      if (j && j.ok && Array.isArray(j.leagues) && j.leagues.length) {
+        out = j.leagues.map(function (l) {
+          return { id: String(l.league_id || ''), platform: (l.platform || 'sleeper').toLowerCase() };
+        }).filter(function (x) { return x.id; });
       }
     } catch (_) {}
-    if (!out.length) {
-      try {
-        var r2 = await fetch('/api/sleeper-user-leagues', { cache: 'no-store' });
-        if (r2.ok) {
-          var j2 = await r2.json();
-          if (j2 && j2.ok && Array.isArray(j2.leagues)) {
-            out = j2.leagues.map(function (l) {
-              return { id: String(l.league_id || ''), platform: 'sleeper' };
-            }).filter(function (x) { return x.id; });
-          }
-        }
-      } catch (_) {}
-    }
     if (currentLeague && !out.some(function (x) { return x.id === currentLeague; })) {
       out.push({ id: currentLeague, platform: (currentPlatform || 'sleeper').toLowerCase() });
     }
@@ -4335,16 +4322,12 @@ window._brPromoEligible = function () {
     var leagues = [], enabledLeagues = [], subKeys = null;
     try {
       // /api/my-leagues covers every platform (Sleeper, ESPN, Yahoo, MFL,
-      // Fleaflicker); the Sleeper-only endpoint is the signed-out fallback.
-      var lr = await fetch('/api/my-leagues', { cache: 'no-store' });
-      if (lr.ok) { var lj = await lr.json(); if (lj && lj.ok && Array.isArray(lj.leagues) && lj.leagues.length) leagues = lj.leagues; }
+      // Fleaflicker). Read it through the shared brGetMyLeagues accessor
+      // (single-flight, short-lived cache) instead of a private no-store
+      // fetch that re-triggers the server fan-out.
+      var lj = await window.brGetMyLeagues();
+      if (lj && lj.ok && Array.isArray(lj.leagues) && lj.leagues.length) leagues = lj.leagues;
     } catch (_) {}
-    if (!leagues.length) {
-      try {
-        var lr2 = await fetch('/api/sleeper-user-leagues', { cache: 'no-store' });
-        if (lr2.ok) { var lj2 = await lr2.json(); if (lj2 && lj2.ok && Array.isArray(lj2.leagues)) leagues = lj2.leagues; }
-      } catch (_) {}
-    }
     try {
       var er = await fetch('/api/push/leagues?endpoint=' + encodeURIComponent(endpoint));
       if (er.ok) enabledLeagues = (await er.json()).league_ids || [];
@@ -40150,8 +40133,11 @@ window.__brSzLiveCache = (function () {
       var base = basePath();
       if (!base) { e.waiters = []; return e.data; }
       e.fetching = true;
+      // No cache-buster query param: the entry's ETag travels in the
+      // If-None-Match header below, so an unchanged payload answers 304
+      // and a unique-per-poll URL would only defeat shared/HTTP caches.
       var url = '/api' + base + '/scorezone-data?scope=league'
-        + (variant === 'lite' ? '&lite=1' : '') + '&_cb=' + Date.now();
+        + (variant === 'lite' ? '&lite=1' : '');
       var headers = {};
       if (e.etag) headers['If-None-Match'] = e.etag;
       fetch(url, { headers: headers }).then(function (r) {
@@ -40186,6 +40172,19 @@ window.__brSzLiveCache = (function () {
 // Overridden by the ScoreZone IIFE when #rz-root is present.
 (function() {
   var _timer = null;
+  // The 15 s re-arm below only earns its poll while this player's game is
+  // actually live: pregame and final states do not move at that cadence,
+  // and a hidden tab paints nothing.
+  function _gameLive(data, pid) {
+    var info = ((data && data.player_info) || {})[pid] || {};
+    var st = String(info.game_status || '').toLowerCase();
+    if (String(info.game_code || '') === '1' || st.indexOf('progress') !== -1) return true;
+    if (String(info.game_code || '') === '2' || st.indexOf('final') !== -1) return false;
+    var games = (data && data.games) || {};
+    var g = info.game_id ? games[info.game_id] : null;
+    var gs = String((g && (g.status || g.game_status)) || '').toLowerCase();
+    return gs.indexOf('live') !== -1 || gs.indexOf('progress') !== -1;
+  }
   window.__rzGetPlayerLive = function(pid) {
     var STALE = 30000;
     var refresh = function() {
@@ -40201,8 +40200,24 @@ window.__brSzLiveCache = (function () {
           _timer = null;
           var bar=document.getElementById('pmTabBar'), p=document.getElementById('pm-panel-live');
           if (!bar || !p || !p.classList.contains('pm-panel-active') || bar.dataset.pmPlayerId !== pid) return;
-          window.__brSzLiveCache.invalidate('full');
-          window.__rzGetPlayerLive(pid);
+          if (document.hidden) return;
+          if (!_gameLive(window.__brSzLiveCache.peek('full'), pid)) return;
+          // Lite-first movement check: poll the small games slice and
+          // only pull the full payload when the games map actually
+          // changed (a 304 / unchanged poll flushes the same object),
+          // so a live game between plays costs a lite check instead of
+          // a ~1MB full body every 15 s.
+          var liteBefore = window.__brSzLiveCache.peek('lite');
+          window.__brSzLiveCache.get('lite', 0, function (lite) {
+            var bar2=document.getElementById('pmTabBar'), p2=document.getElementById('pm-panel-live');
+            if (!bar2 || !p2 || !p2.classList.contains('pm-panel-active') || bar2.dataset.pmPlayerId !== pid) return;
+            if (lite && liteBefore && lite === liteBefore && window.__brSzLiveCache.peek('full')) {
+              if (!_timer) _timer = setTimeout(tick, 15000);
+              return;
+            }
+            window.__brSzLiveCache.invalidate('full');
+            window.__rzGetPlayerLive(pid);
+          });
         }, 15000);
       }
     };

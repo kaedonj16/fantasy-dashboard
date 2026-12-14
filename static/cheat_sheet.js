@@ -2077,7 +2077,7 @@ if (typeof window !== 'undefined') {
         return p;
     }
 
-    function loadPlayers() {
+    function loadPlayers(forceFresh) {
         var requestId = ++playerRequest;
         if (playerAbort) playerAbort.abort();
         playerAbort = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -2100,17 +2100,24 @@ if (typeof window !== 'undefined') {
         var url = '/api/league-players' + (params.length ? ('?' + params.join('&')) : '');
         var pending = window.__cheatPlayersP;
         var req;
-        if (pending && pending.url === url) {
+        // Default cache mode for ordinary loads: the board view sends ETag +
+        // max-age, so repeat opens inside the window reuse the cached body.
+        // Only an explicit refresh (brPageRefresh, the pull-to-refresh hook)
+        // passes forceFresh and goes no-store, matching the rankings pattern.
+        var fetchOpts = {signal: playerAbort ? playerAbort.signal : undefined};
+        if (forceFresh) fetchOpts.cache = 'no-store';
+        if (pending && pending.url === url && !forceFresh) {
             window.__cheatPlayersP = null;
             req = pending.catch(function () {
-                return fetch(url, {cache: 'no-store', signal: playerAbort ? playerAbort.signal : undefined})
+                return fetch(url, fetchOpts)
                     .then(function (r) {
                         if (!r.ok) throw new Error('Players request failed (' + r.status + ')');
                         return r.json();
                     });
             });
         } else {
-            req = fetch(url, {cache: 'no-store', signal: playerAbort ? playerAbort.signal : undefined})
+            if (pending && pending.url === url) window.__cheatPlayersP = null;
+            req = fetch(url, fetchOpts)
                 .then(function (r) {
                     if (!r.ok) throw new Error('Players request failed (' + r.status + ')');
                     return r.json();
@@ -2162,7 +2169,7 @@ if (typeof window !== 'undefined') {
             delete window.brPageRefresh;
             return Promise.resolve();
         }
-        var req = loadPlayers();
+        var req = loadPlayers(true);
         return req.then(function () {
             if (loadError) throw new Error(loadError);
         });

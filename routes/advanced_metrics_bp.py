@@ -502,7 +502,14 @@ def api_advanced_metrics_weekly_bulk():
         data.update({"season": season, "week_start": week_start, "week_end": week_end,
                      "limit": limit, "offset": offset,
                      "returned": len(data.get("byId", {}))})
-        return jsonify(data)
+        resp = jsonify(data)
+        # Same caching treatment as the sibling leaderboard handler: the
+        # underlying weekly metrics are rebuilt at most daily, so let the
+        # browser reuse this (large) body for a few minutes, and answer
+        # conditional revalidations with a 304 via the response ETag.
+        resp.headers["Cache-Control"] = "private, max-age=300"
+        resp.add_etag()
+        return resp.make_conditional(request)
     except Exception as e:
         logger.exception(f"[api/advanced-metrics/weekly-bulk] {e}")
         return jsonify({"ok": False, "error": "Could not load weekly metrics.",
