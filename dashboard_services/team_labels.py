@@ -173,6 +173,7 @@ def _team_measures(team, pick_value):
         "cliff_share": share(sum(p.get("value") or 0.0 for p in cliff), roster_value),
         "hollow_share": share(sum(p.get("value") or 0.0 for p in hollow), roster_value),
         "fringe_assets": share(groups["bottom"], assets),
+        "fringe_roster": share(groups["bottom"], roster_value),
         "core_total": roster_value,
         "pf": float(team.get("pf") or 0.0),
         "wtd_age": (age_num / age_den) if age_den else 0.0,
@@ -223,7 +224,7 @@ def _popover_stats(primary, trait, m, pf_rank, n_teams):
     trait_stat = {
         "Cliff Risk": ("Cliff-risk value", "cliff_share"),
         "Hollow Value": ("Hollow value", "hollow_share"),
-        "Dead Weight": ("Fringe value", "fringe_assets"),
+        "Dead Weight": ("Fringe value", "fringe_roster"),
         "Loaded Bench": ("Bench value", "bench"),
     }
     if trait in trait_stat:
@@ -356,15 +357,38 @@ def compute_team_labels(teams, *, league_kind="dynasty", roster_positions=None,
         if is_keeper and primary == "Rebuilder":
             primary = "Young Core"
 
+        # Trait gates (audited 2026-12-14: the original legs made Cliff
+        # Risk fire on half a league, Hollow Value cancel on a count
+        # tie, and Dead Weight unreachable). Display precedence puts
+        # the rarer, more specific defects first: Hollow Value and
+        # Dead Weight qualify on a handful of rosters, Cliff Risk is
+        # the broad risk signal, Loaded Bench the broad depth signal.
+        # Every qualifying trait stays in `traits`; precedence only
+        # picks which one displays.
         traits = []
-        if m["cliff_share"] >= 0.17 and m["cliff_n"] >= 3:
-            traits.append("Cliff Risk")
-        if m["hollow_n"] >= 2 and m["hollow_n"] > m["backed_n"] and P("hollow_share") >= 50:
+        # Hollow Value: a real absolute share of roster value sits in
+        # Hollow Pop players, league-relative high. No backed-count
+        # veto: hollow and backed are separate player buckets, and a
+        # roster can hold both; netting counts cancelled the trait on
+        # the league's highest hollow share (9.5%, 3 vs 3 players).
+        if (m["hollow_n"] >= 2 and m["hollow_share"] >= 0.05
+                and P("hollow_share") >= 50):
             traits.append("Hollow Value")
-        if (m["fringe_assets"] >= 0.08
+        # Dead Weight: fringe share is measured against roster value,
+        # not assets (pick value in the denominator diluted it below
+        # any plausible floor), and the pick-stash veto sits at 20%:
+        # the old 10% cap blocked every dynasty roster that met the
+        # fringe leg, since baseline pick share runs 8-37%.
+        if (m["fringe_roster"] >= 0.08
                 and (m["fringe_n"] >= 5 or m["unvalued"] >= 6)
-                and m["pick_share"] < 0.10):
+                and m["pick_share"] < 0.20):
             traits.append("Dead Weight")
+        # Cliff Risk: the absolute share leg alone fired wherever
+        # most rosters carried some cliff value; the league-relative
+        # leg keeps it to the genuinely exposed top of the league.
+        if (m["cliff_share"] >= 0.17 and m["cliff_n"] >= 3
+                and P("cliff_share") >= 70):
+            traits.append("Cliff Risk")
         if m["bench"] >= 0.30 and P("bench") >= 70:
             traits.append("Loaded Bench")
 

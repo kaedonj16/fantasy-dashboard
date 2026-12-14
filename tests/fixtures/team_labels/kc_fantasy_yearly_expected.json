@@ -2,10 +2,10 @@
  " Purdy Big Brock": {
   "primary": "Middle Pack",
   "traits": [
-   "Cliff Risk",
-   "Hollow Value"
+   "Hollow Value",
+   "Cliff Risk"
   ],
-  "trait": "Cliff Risk"
+  "trait": "Hollow Value"
  },
  "Bussy Beater": {
   "primary": "Contender",
