@@ -211,12 +211,14 @@ def test_strip_uses_shared_real_gutters_at_both_scroll_edges():
     page = DASHBOARD_CSS.split(".rz-page {", 1)[1].split("}", 1)[0]
     strip = DASHBOARD_CSS.split(".rz-game-strip-scroll {", 1)[1].split("}", 1)[0]
     assert "--rz-content-gutter: 14px" in page
-    # Desktop edges carry the shared 40px arrow gutters (same as the hero
-    # strip) so the prev/next arrows never sit over the first/last pill;
-    # the phone block restores the content gutter (pinned in
+    # Desktop edges use the same asymmetric treatment as the hero strip:
+    # the content gutter on the left (no empty gap before the first
+    # pill) and the 40px arrow gutter only on the right, so the next
+    # arrow never sits over the last pill; the phone block uses the
+    # content gutter on both sides (pinned in
     # test_scorezone_strip_live_arrows.py).
-    assert "padding: 3px 40px 7px" in strip
-    assert "scroll-padding-inline: 40px" in strip
+    assert "padding: 3px 40px 7px var(--rz-content-gutter)" in strip
+    assert "scroll-padding-inline: var(--rz-content-gutter) 40px" in strip
     assert "transform" not in strip and "margin-left" not in strip
     # The chip bar's base rule is the line-start one (scoped variants --
     # the main-card rule and the Settings popover's zero-padding override
@@ -287,15 +289,19 @@ def test_matchup_hero_defaults_to_two_row_strip():
     hero = SCOREZONE_JS.split("function _renderHeroCards()", 1)[1].split(
         "function _renderLeaguesSummary", 1
     )[0]
-    assert "var _heroExpanded = false;" in SCOREZONE_JS
-    assert "if (!_heroExpanded)" in hero
+    # The strip rendering is unconditional: the expansion state is gone
+    # entirely (no _heroExpanded anywhere), and the strip markup carries
+    # no expand chevron.
+    assert "_heroExpanded" not in SCOREZONE_JS
     assert "rz-mc-strip" in hero and "data-heromid=" in hero
     assert "data-score-rid=" in hero  # live score sync keeps strips fresh
+    assert "rz-mcs-chev" not in hero
+    assert ".rz-mcs-chev" not in DASHBOARD_CSS
     wire = SCOREZONE_JS.split("function _wireHeroCards()", 1)[1].split(
         "function _updateHeroArrows", 1
     )[0]
-    assert "rz-mc-strip" in wire and "_heroExpanded = true" in wire
-    assert "_heroExpanded = false" in wire  # selected full card collapses
+    # Strip taps are a pure toggle: select, or clear when already selected.
+    assert "rz-mc-strip" in wire and "_heroMid = mid;" in wire
     strip_css = DASHBOARD_CSS.split(".rz-mc-strip {", 1)[1].split("}", 1)[0]
     assert "min-height: 52px" in strip_css
 
