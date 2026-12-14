@@ -403,3 +403,146 @@ class TestChangelog:
         assert e["link"] == "/prospects"
         assert "value" in e["text"].lower()
         assert "ADP" in e["text"]
+
+
+# ── Combined board: archive rows carry the same gated facts ────────
+# The combined (?year=all) board merges archive-only classes through
+# _shape_archive_rows, which historically attached no market fields,
+# so priced archive players (Chase, Pitts, ...) rendered dashes.
+# The gate adaptation: archive rows are drafted by construction
+# (one graded row per drafted QB/RB/WR/TE — the profile bridge's
+# premise), so the remaining test is sleeper-linked AND present,
+# value > 0, in the live value map, per format. ADP attaches from
+# the row's own class-year snapshot only.
+
+def _fake_population(pos):
+    # 40 values per distribution: component_percentile needs >= 30.
+    return {
+        "values": {
+            "production": [float(i) for i in range(40)],
+            "efficiency": [float(i) for i in range(40)],
+            "breakout": [float(i) for i in range(40)],
+            "competition": [float(i * 2) for i in range(40)],
+            "athleticism": [],
+        },
+        "drivers": {
+            "production": [float(i * 10) for i in range(40)],
+            "efficiency": [float(i) for i in range(40)],
+            "breakout": [i / 100.0 for i in range(40)],
+        },
+        "classes": [2016, 2024],
+        "n": 40,
+    }
+
+
+def _archive_row(name, year, score, sleeper_id=None, position="WR"):
+    r = {
+        "player_name": name, "position": position,
+        "draft_class_year": year, "school": "State U",
+        "actual_pick": 12, "prospect_score": score,
+        "production_score": 80.0, "efficiency_score": 80.0,
+        "breakout_profile_score": 80.0, "competition_score": 60.0,
+        "model_version": "3.7",
+    }
+    if sleeper_id is not None:
+        r["sleeper_id"] = sleeper_id
+    return r
+
+
+class TestCombinedBoardMarket:
+    def _patch_combined(self, monkeypatch, rows_by_year, active=2020):
+        monkeypatch.setattr(
+            ra, "_archive_store_rows",
+            lambda year=None: [r for rows in rows_by_year.values()
+                               for r in rows] if year is None
+            else list(rows_by_year.get(year, [])))
+        monkeypatch.setattr(ra, "reference_population",
+                            lambda pos, ref_rows=None:
+                            _fake_population(pos))
+        monkeypatch.setattr(ra, "_reference_rows", lambda pos: [])
+        monkeypatch.setattr(ra, "get_board_rows", lambda yr: [])
+        from data_building.rookie_pipeline import pipeline
+        monkeypatch.setattr(pipeline, "get_active_rookie_class",
+                            lambda: active)
+        _patch_value_sources(monkeypatch)
+        ra._archive_cache.clear()
+
+    def test_archive_rows_carry_gated_values(self, monkeypatch):
+        rows = {2020: [
+            _archive_row("Priced Archive", 2020, 88.0,
+                         sleeper_id="900001"),
+            _archive_row("Unpriced Archive", 2020, 91.0,
+                         sleeper_id="900002"),
+            _archive_row("Unlinked Archive", 2020, 85.0),
+            _archive_row("Sf Only Archive", 2020, 82.0,
+                         sleeper_id="900004"),
+        ]}
+        self._patch_combined(monkeypatch, rows)
+        board = ra._combined_board_rows()
+        by_name = {d["name"]: d for d in board}
+        priced = by_name["Priced Archive"]
+        assert priced["has_value"] is True
+        assert priced["value"] == 402
+        assert priced["sf_value"] == 486
+        # Per-format independence survives the archive gate: 900004
+        # has a 0 1QB value and a real SF one.
+        sf_only = by_name["Sf Only Archive"]
+        assert sf_only["has_value"] is True
+        assert sf_only["value"] is None
+        assert sf_only["sf_value"] == 275
+        # Linked but unpriced, and unlinked: nulls, never a number.
+        for name in ("Unpriced Archive", "Unlinked Archive"):
+            d = by_name[name]
+            assert d["has_value"] is False
+            assert d["value"] is None
+            assert d["sf_value"] is None
+        # Default combined order is still grade, value or not: the
+        # unpriced 91.0 leads the priced 88.0.
+        assert [d["name"] for d in board] == [
+            "Unpriced Archive", "Priced Archive",
+            "Unlinked Archive", "Sf Only Archive"]
+        assert [d["overall_rank"] for d in board] == [1, 2, 3, 4]
+
+    def test_adp_from_own_class_snapshot_only(self, monkeypatch,
+                                              tmp_path):
+        import json as _json
+        import utils.paths as upaths
+        (tmp_path / "league_adp_rookie_sf_2020.json").write_text(
+            _json.dumps({"900001": {"avg_pick": 9.2}}))
+        (tmp_path / "league_adp_rookie_1qb_2020.json").write_text(
+            _json.dumps({"900001": {"avg_pick": 14.5}}))
+        monkeypatch.setattr(upaths, "DATA_DIR", tmp_path)
+        monkeypatch.setattr(upaths, "CACHE_DIR", tmp_path)
+        rows = {
+            2020: [_archive_row("Priced Archive", 2020, 88.0,
+                                sleeper_id="900001")],
+            2019: [_archive_row("Older Priced", 2019, 90.0,
+                                sleeper_id="900003")],
+        }
+        self._patch_combined(monkeypatch, rows)
+        board = ra._combined_board_rows()
+        by_name = {d["name"]: d for d in board}
+        priced = by_name["Priced Archive"]
+        assert priced["sf_avg_pick"] == 9.2
+        assert priced["avg_pick"] == 14.5
+        # 2019 is priced (900003 is in the value map) but has no
+        # snapshot file: value attaches, ADP stays absent (dashes),
+        # never borrowed from another class's snapshot.
+        older = by_name["Older Priced"]
+        assert older["has_value"] is True
+        assert older["sf_value"] == 350
+        assert "avg_pick" not in older
+        assert "sf_avg_pick" not in older
+
+    def test_combined_payload_keeps_market_fields(self, monkeypatch):
+        rows = {2020: [_archive_row("Priced Archive", 2020, 88.0,
+                                    sleeper_id="900001")]}
+        self._patch_combined(monkeypatch, rows)
+        resp = _client().get("/api/prospects/rankings?year=all")
+        assert resp.status_code == 200
+        payload = resp.get_json()
+        assert payload["archive"] is True
+        (d,) = payload["rankings"]
+        assert d["has_value"] is True
+        assert d["value"] == 402
+        assert d["sf_value"] == 486
