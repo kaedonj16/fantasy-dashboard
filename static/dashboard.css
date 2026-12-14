@@ -40377,24 +40377,20 @@ button:disabled {
 
 .window-legend-panel {
     display: none;
-    padding: 12px 14px;
+    position: absolute;
+    top: calc(100% + 2px);
+    right: 0;
+    z-index: 30;
+    width: min(660px, calc(100vw - 24px));
+    padding: 10px 12px;
     background: var(--card);
     border: 1px solid var(--border);
-    border-top: none;
-    border-radius: 0 0 var(--radius) var(--radius);
-}
-
-@media (min-width: 769px) {
-    .window-legend-panel {
-        position: absolute;
-        top: calc(100% + 2px);
-        right: 0;
-        z-index: 30;
-        min-width: 540px;
-        border: 1px solid var(--border);
-        border-radius: var(--radius);
-        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
-    }
+    border-radius: var(--radius);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
+    max-height: 70vh;
+    max-height: 70dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
 }
 
 .window-legend-panel.wl-open {
@@ -40402,17 +40398,77 @@ button:disabled {
 }
 
 .window-legend-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-    gap: 7px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+/* Legend accordion sections: one shared header/body template for every
+   section (Grades, Windows, Team Labels, Traits, Roster Shapes). */
+.wl-section {
+    border-bottom: 1px solid var(--border);
+}
+
+.wl-section:last-child {
+    border-bottom: none;
+}
+
+.wl-section-toggle {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 8px 2px;
+    background: none;
+    border: none;
+    cursor: pointer;
+    text-align: left;
+    color: var(--text-muted);
+}
+
+.wl-section-title {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+}
+
+.wl-section-count {
+    padding: 0 6px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-subtle, rgba(148, 163, 184, 0.14));
+    font-size: 10.5px;
+    font-weight: 700;
+    line-height: 1.6;
+    color: var(--text-muted);
+}
+
+.wl-section-chevron {
+    margin-left: auto;
+    flex-shrink: 0;
+    transition: transform 0.2s;
+}
+
+.wl-section-toggle[aria-expanded="true"] .wl-section-chevron {
+    transform: rotate(180deg);
+}
+
+.wl-section-body {
+    display: none;
+    padding: 2px 2px 10px;
+}
+
+.wl-section.wl-open .wl-section-body {
+    display: block;
 }
 
 .wl-row {
     display: flex;
     align-items: flex-start;
-    gap: 8px;
-    font-size: 13px;
-    line-height: 1.4;
+    gap: 7px;
+    font-size: 12.5px;
+    line-height: 1.35;
+    padding: 1px 0;
 }
 
 .wl-dot {
@@ -40420,11 +40476,11 @@ button:disabled {
     height: 9px;
     border-radius: 50%;
     flex-shrink: 0;
-    margin-top: 3px;
+    margin-top: 2px;
 }
 
 .wl-label {
-    min-width: 120px;
+    min-width: 108px;
     font-weight: 600;
     color: var(--text);
     flex-shrink: 0;
@@ -40436,12 +40492,12 @@ button:disabled {
 
 /* Roster-shape chips in the legend (mirror the .tc-shape card label) */
 .wl-shape {
-    min-width: 90px;
+    min-width: 84px;
     flex-shrink: 0;
     align-self: flex-start;
     padding: 1px 8px;
     border-radius: var(--radius-sm);
-    font-size: 11px;
+    font-size: 10.5px;
     font-weight: 700;
     color: var(--text);
     background: var(--bg-subtle, rgba(148, 163, 184, 0.14));
@@ -40449,15 +40505,20 @@ button:disabled {
     text-align: center;
 }
 
+/* Sub-labels inside a legend section body (window groups). */
 .wl-section-label {
-    grid-column: 1 / -1;
     font-size: 11px;
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.8px;
     color: var(--text-muted);
     padding-bottom: 2px;
+    margin-top: 6px;
     border-bottom: 1px solid var(--border);
+}
+
+.wl-section-body > .wl-section-label:first-child {
+    margin-top: 0;
 }
 
 .wl-grade {
@@ -40474,7 +40535,6 @@ button:disabled {
 }
 
 .wl-grade-note {
-    grid-column: 1 / -1;
     font-size: 11px;
     color: var(--text-muted);
     opacity: 0.75;
