@@ -56,6 +56,19 @@ def test_desktop_keeps_the_centre_stack_layout():
     assert ".m-espn-badges:not(:has(.m-head-badges, .div-badge))" in CSS
 
 
+def test_team_row_slots_are_pinned_when_no_line_renders():
+    # The game line renders only when the sim prices one (never on
+    # compact slides, completed weeks, or a sim miss). Each team-row
+    # slot is pinned to its column so an absent line cannot pull the
+    # right team into the centre column (Kaedon, 2026-12-14).
+    assert ".m-espn-teams .m-espn-team-l { grid-column: 1; " \
+        "grid-row: 1; }" in CSS
+    assert ".m-espn-teams .m-line { grid-column: 2; " \
+        "grid-row: 1; }" in CSS
+    assert ".m-espn-teams .m-espn-team-r { grid-column: 3; " \
+        "grid-row: 1; }" in CSS
+
+
 def test_h2h_stack_is_compressed_plain_text():
     assert ".m-espn-h2h { display: flex; flex-direction: column;" in CSS
     # No pill behind the all-time line in the centre stack; the pill
