@@ -4565,6 +4565,30 @@ def _archive_detail(player_id):
     return detail
 
 
+def _attach_archive_market(rows, year, mv_map):
+    """Market facts for archive rows on the combined board: the
+    same has-value gating and rookie-ADP overlay the live board
+    path applies (see _market_facts / _attach_rookie_adp), so an
+    archive player who is priced today shows his real value here
+    instead of dashes.
+
+    Has-value adaptation: the live test's draft_confirmed leg is
+    satisfied by the archive table itself — prospect_class_archive
+    holds one graded row per DRAFTED QB/RB/WR/TE (the premise the
+    profile bridge already relies on for these rows), so the gate
+    that remains is the substantive one: the row's sleeper_id (the
+    migration-074 crosswalk id, or the players_index resolution the
+    headshot path already trusts) present, with value > 0, in the
+    live value map, independently per format. The stored
+    rookie_value translation plays no part: archive rows do not
+    carry one, and it is never presented as a value on any path.
+    ADP comes from the row's OWN class-year snapshot; a class with
+    no snapshot file keeps no ADP fields and renders dashes.
+    """
+    _attach_market_rows(rows, mv_map=mv_map, draft_confirmed=True)
+    _attach_rookie_adp(rows, year)
+
+
 def _combined_board_rows():
     """Every class on one board, ranked together by grade.
 
@@ -4576,6 +4600,9 @@ def _combined_board_rows():
     (name, draft_class_year). Ranks are then reassigned across the
     combined set by grade, and per-class rank deltas are cleared:
     movement inside one class says nothing about the combined board.
+    Archive rows carry the same gated market facts as live rows
+    (see _attach_archive_market); the board's default order stays
+    grade, exactly as before.
     """
     from data_building.rookie_pipeline.pipeline import (
         get_active_rookie_class)
@@ -4589,6 +4616,7 @@ def _combined_board_rows():
             except (TypeError, ValueError):
                 continue
     combined: list = []
+    mv_map = None
     for yr in range(2016, int(active) + 1):
         stored = []
         try:
@@ -4598,7 +4626,11 @@ def _combined_board_rows():
         if stored:
             combined.extend(stored)
         elif yr in archive_by_year:
-            combined.extend(_shape_archive_rows(archive_by_year[yr]))
+            arch = _shape_archive_rows(archive_by_year[yr])
+            if mv_map is None:
+                mv_map = _cs_mv_map()
+            _attach_archive_market(arch, yr, mv_map)
+            combined.extend(arch)
     seen: set = set()
     out: list = []
     for d in combined:
@@ -4729,9 +4761,11 @@ def _rankings_response(payload):
 
 def _archive_payload(year_key, result):
     """Rankings payload for an archive or combined board, in the
-    shape the board client already consumes. No dynasty values are
-    attached to archive rows: nothing is fabricated for players the
-    value model never priced."""
+    shape the board client already consumes. Combined-board rows
+    arrive with their gated market facts already attached (see
+    _attach_archive_market); a single-year archive board attaches
+    none of its own — nothing is fabricated for players the value
+    model never priced."""
     # The combined board never hoists draft_class_year: its envelope
     # value is the string "all", and the board's per-row year meta is
     # read off the rows themselves.
