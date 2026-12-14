@@ -25012,7 +25012,29 @@ if (typeof window !== 'undefined') {
     var cs = null;
     try { cs = window.getComputedStyle ? window.getComputedStyle(body) : null; } catch (e) { cs = null; }
     var oy = cs ? (cs.overflowY || '') : '';
-    return (oy === 'auto' || oy === 'scroll') && body.scrollHeight > body.clientHeight + 1;
+    if ((oy === 'auto' || oy === 'scroll') && body.scrollHeight > body.clientHeight + 1) return true;
+    // Overlay open paths (player modal, team modal, Front Office, ...)
+    // set body overflow:hidden SYNCHRONOUSLY when they open, a frame
+    // before this lock's reconcile samples the page. That inline value
+    // masks the body's own auto overflow, so the check above reads
+    // 'hidden' and applyLock wrongly pins the body (position:fixed at
+    // -scrollY). In a body-scroller render the pinned body keeps its
+    // own scrollTop on top of the pin offset, so the page behind the
+    // overlay double-shifts up by the full scroll offset and drags the
+    // end of the document (footer, then the empty area past it) into
+    // the viewport -- the solid slate band seen behind the player
+    // modal (Kaedon, 2026-12-13). The body's own scroll offset cannot
+    // lie about which element scrolls: if body carries a scrollTop
+    // while the window and documentElement carry none, body is the
+    // scroller whatever the masked overflow value says. (In a window-
+    // scroller render body.scrollTop stays 0, and at the top of any
+    // render every offset is 0 and the pin is a no-op anyway.)
+    if (oy === 'hidden' && body.scrollTop > 0
+        && !(window.scrollY || window.pageYOffset)
+        && !(document.documentElement && document.documentElement.scrollTop)) {
+      return true;
+    }
+    return false;
   }
 
   function applyLock() {

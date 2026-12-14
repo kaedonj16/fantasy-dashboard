@@ -18,6 +18,8 @@ that never load the feature bundle.
 """
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).parents[1]
 CSS = (ROOT / "static" / "dashboard.css").read_text()
 APP_JS = (ROOT / "static" / "app.js").read_text()
@@ -165,3 +167,107 @@ def test_root_scrollbar_is_auto_with_a_stable_gutter():
     # shrink the layout by the bar's width instead of preserving it.
     locked_body = _block(CSS, "html.br-scroll-locked body {")
     assert "scrollbar-gutter" not in locked_body
+
+
+def test_body_scroller_detection_survives_overlay_inline_overflow():
+    # Kaedon, 2026-12-13: the player modal (and the team / Front Office
+    # modals) set body overflow:hidden synchronously in their open path,
+    # a frame before the lock samples the page. bodyIsScroller must not
+    # take that masked 'hidden' at face value: in a body-scroller render
+    # the pin it triggered double-shifted the page by its scroll offset
+    # and dragged the document end into view behind the overlay (the
+    # solid slate band behind the player modal). The fallback reads the
+    # body's own scroll offset, which an overlay cannot fake.
+    assert "oy === 'hidden' && body.scrollTop > 0" in LOCK_JS
+    assert "window.scrollY || window.pageYOffset" in LOCK_JS
+
+
+def test_browser_player_modal_open_does_not_shift_body_scrolled_page():
+    # Behavioural companion to the guard above, in a real browser with
+    # the real dashboard.css and the real lock module: open an overlay
+    # exactly the way openPlayerModal does (append, then inline
+    # overflow:hidden, then focus) at a mid-page body scroll and at the
+    # bottom. The page behind must not move, the lock must engage, and
+    # closing must restore the scroll position exactly. A window-
+    # scroller render must still take the pin path.
+    playwright = pytest.importorskip("playwright.sync_api")
+    pw = playwright.sync_playwright().start()
+    try:
+        browser = pw.chromium.launch(headless=True)
+    except Exception:
+        pw.stop()
+        pytest.skip("Chromium is not installed")
+    try:
+        lock_js = APP_JS[LOCK_START:LOCK_END]
+        rows = "".join(
+            f'<div style="height:90px;border-bottom:1px solid #ddd">row {i}</div>'
+            for i in range(40)
+        )
+        shell = (
+            "<!DOCTYPE html><html><head><meta charset=utf-8>"
+            f"<style>{CSS}</style></head><body>"
+            f'<div id="app-scale"><main id="page-root">{rows}</main></div>'
+            '<footer class="site-footer"><div class="site-footer-inner">footer</div></footer>'
+            f"<script>{lock_js}</script></body></html>"
+        )
+        open_js = """() => {
+          const o = document.createElement('div');
+          o.className = 'player-modal-overlay';
+          const m = document.createElement('div');
+          m.className = 'player-modal'; m.id = 'playerModal';
+          m.innerHTML = '<button class="player-modal-close">x</button>'
+            + '<div class="player-modal-body" style="height:300px;overflow-y:auto">b</div>';
+          o.appendChild(m); document.body.appendChild(o);
+          document.body.style.overflow = 'hidden';
+          m.querySelector('.player-modal-close').focus();
+        }"""
+        state_js = """() => {
+          const bd = document.body;
+          const fr = document.querySelector('.site-footer').getBoundingClientRect();
+          return {bodyST: bd.scrollTop, footerTop: Math.round(fr.top),
+                  bodyPos: getComputedStyle(bd).position,
+                  locked: document.documentElement.classList.contains('br-scroll-locked')};
+        }"""
+        page = browser.new_page(viewport={"width": 1920, "height": 959})
+        page.set_content(shell)
+        page.wait_for_timeout(300)
+        for target in (1400, 100000):
+            page.evaluate(f"() => {{ document.body.scrollTop = {target}; }}")
+            page.wait_for_timeout(200)
+            before = page.evaluate(state_js)
+            assert before["bodyST"] > 0 and not before["locked"]
+            page.evaluate(open_js)
+            page.wait_for_timeout(900)
+            opened = page.evaluate(state_js)
+            assert opened["locked"], opened
+            # No pin, no shift: the regression pinned the body and moved
+            # the footer up by the full scroll offset.
+            assert opened["bodyPos"] != "fixed", opened
+            assert opened["footerTop"] == before["footerTop"], (before, opened)
+            assert opened["bodyST"] == before["bodyST"], (before, opened)
+            page.evaluate("""() => {
+              document.querySelector('.player-modal-overlay').remove();
+              document.body.style.overflow = '';
+            }""")
+            page.wait_for_timeout(900)
+            closed = page.evaluate(state_js)
+            assert not closed["locked"], closed
+            assert closed["bodyST"] == before["bodyST"], (before, closed)
+            assert closed["footerTop"] == before["footerTop"], (before, closed)
+        # Window-scroller render: the pin path must still engage.
+        page2 = browser.new_page(viewport={"width": 1920, "height": 959})
+        page2.set_content(shell.replace(
+            "</style>", "html, body { height: auto; } body { overflow-y: visible; }</style>"))
+        page2.wait_for_timeout(300)
+        page2.evaluate("() => window.scrollTo(0, 1200)")
+        page2.wait_for_timeout(200)
+        y_before = page2.evaluate("() => window.scrollY")
+        if y_before > 0:  # only meaningful if this render really window-scrolls
+            page2.evaluate(open_js)
+            page2.wait_for_timeout(900)
+            opened2 = page2.evaluate(state_js)
+            assert opened2["locked"], opened2
+            assert opened2["bodyPos"] == "fixed", opened2
+    finally:
+        browser.close()
+        pw.stop()
