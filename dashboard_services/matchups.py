@@ -651,20 +651,32 @@ def resolve_team_game(
 
 
 # --- Live projected-finish model -------------------------------------------
-# A player's live projected final = points already banked + expected remaining.
-# The naive estimate for "remaining" is the pregame projection scaled by the
-# fraction of the game left (a pure clock model). That ignores how the player is
-# actually doing: a back getting no touches still projects his full pregame rate,
-# and a receiver on a tear projects as if he'd cooled off. We sharpen it by
-# blending that pregame-rate estimate with the player's *observed* in-game
-# scoring pace, trusting the observed pace more as more of the game is played
-# (more snaps seen -> more signal). Early on it stays pregame-dominated so one
-# fluke play doesn't send the number flying.
-_PACE_WEIGHT_EXP = 2.0     # >1 slows how fast observed pace overtakes pregame
-_PACE_MIN_ELAPSED = 0.05   # ignore pace until ~3 game-minutes have been played
-# Skill positions accumulate points continuously enough to extrapolate; kicker /
-# defense / IDP scoring is too lumpy (one FG, one pick-six) to read as a "pace".
-_PACE_POSITIONS = frozenset({"QB", "RB", "WR", "TE"})
+# A player's live projected final anchors on his pregame projection and
+# moves by a *shrunk* version of his to-date surplus:
+#
+#     surplus = actual - pregame_proj * elapsed
+#     final   = pregame_proj + belief(elapsed) * surplus
+#
+# where belief grows from 0 at kickoff to 1 at the final whistle, so an
+# on-pace player sits exactly on his pregame number all game, a hot
+# start lifts the finish by only part of the surplus early (more of it
+# as the game proves it is real), and at fraction 0 the finish is the
+# actual, exactly.
+#
+# This replaces the banked-plus-remaining model (actual + pregame rate
+# for the time left, blended toward extrapolating the observed scoring
+# pace), which systematically overshot for hot starters (Kaedon,
+# 2026-12-13, Week 14 Blackedraw: Riley's four live BUF/GB starters
+# projected 79.1 combined on this site vs 63.3 on Sleeper, and his team
+# 174.5 vs 158.7, while the other side, with no live players, matched
+# Sleeper to the decimal). That model kept every banked point *and*
+# the full remaining rate, and its pace term treated banked touchdowns
+# as a repeating rate, projecting a first-quarter TD a second time.
+# Anchoring regresses the remaining expectation toward the pregame
+# total instead: a scored TD bumps the finish a little, it is never
+# re-projected. The shrink applies at every position; lumpy K/DEF
+# scoring is exactly what a surplus shrink is for.
+_SURPLUS_BELIEF_EXP = 0.65  # belief(elapsed) = elapsed ** this; <1 believes early surplus faster, still 0 at kickoff and 1 at the whistle
 
 
 def live_final_from_frac(
@@ -675,11 +687,15 @@ def live_final_from_frac(
 ) -> float:
     """Live projected final points, given the fraction of regulation remaining.
 
-    Blends the pregame-rate estimate of remaining production with the player's
-    observed in-game fantasy pace, weighting pace more heavily the further the
-    game has progressed. Skill positions only; K/DEF/IDP fall back to the pure
-    pregame-rate (clock) estimate, and an unreadable fraction returns the
-    pregame projection unchanged.
+    Pregame-anchored surplus shrink (see the model note above): the
+    finish is the pregame projection plus belief(elapsed) times the
+    to-date surplus over pregame pace. ``pos`` is accepted for call
+    compatibility and no longer gates the model. An unreadable fraction
+    returns the pregame projection unchanged. The finish never drops
+    below the banked actual plus half the remaining pregame rate: a
+    player who has lapped his projection is still on the field getting
+    snaps, so his remaining expectation floors at half his pregame
+    rate for the time left instead of shrinking toward zero.
     """
     try:
         r = float(frac)
@@ -689,15 +705,11 @@ def live_final_from_frac(
     actual = float(actual or 0.0)
     pregame_proj = float(pregame_proj or 0.0)
 
-    pregame_remaining = pregame_proj * r          # rest of game at pregame rate
     elapsed = 1.0 - r
-    if pos.upper() not in _PACE_POSITIONS or elapsed <= _PACE_MIN_ELAPSED:
-        return actual + pregame_remaining
-
-    pace_remaining = actual * (r / elapsed)       # rest of game at observed rate
-    w = min(1.0, elapsed ** _PACE_WEIGHT_EXP)     # trust pace more as game plays
-    remaining = (1.0 - w) * pregame_remaining + w * pace_remaining
-    return actual + remaining
+    surplus = actual - pregame_proj * elapsed
+    belief = elapsed ** _SURPLUS_BELIEF_EXP if elapsed > 0.0 else 0.0
+    final = pregame_proj + belief * surplus
+    return max(final, actual + 0.5 * pregame_proj * r)
 
 
 def live_projected_final(
@@ -1786,9 +1798,9 @@ _QB_CATCHER_RHO = 0.11
 # --- Game script (live NFL score margin) ------------------------------------
 # The live projections feeding compute_win_prob do NOT bake in the NFL score
 # margin: the pregame projection is a pregame number, and
-# live_final_from_frac blends it with the player's own observed scoring pace
-# plus the clock only -- the margin is never an input. (The player's pace
-# already reflects the script he has actually played under, so any margin
+# live_final_from_frac only shrinks his to-date surplus toward his pregame
+# projection -- the margin is never an input. (The surplus already reflects
+# the script he has actually played under, so any margin
 # adjustment must stay small to avoid double-counting the realised part.)
 # What remains uncaptured is the *forward* script: a pass catcher whose NFL
 # team trails big late keeps getting fed; one whose team leads big gets
@@ -2115,7 +2127,7 @@ def compute_win_prob(
                     locked += actual
                 else:
                     # Bank the points scored; carry the sharpened remaining
-                    # (pace-blended) projection as the pending, uncertain slice.
+                    # (surplus-shrunk) projection as the pending, uncertain slice.
                     # Remaining variance scales with the fraction of the game
                     # left, so the remaining standard deviation is
                     # sqrt(frac) times the full-game sigma on the full
@@ -2258,7 +2270,7 @@ def compute_win_prob(
 #     one Cholesky of the correlation_pairs matrix, as in wvLabBuildSamples.
 # Banked points are fixed: final players contribute their actual score, and
 # an in-progress player banks what he has scored and draws only his
-# remaining slice (pace-blended remaining mean from live_final_from_frac,
+# remaining slice (surplus-shrunk remaining mean from live_final_from_frac,
 # std scaled by sqrt(frac), dud risk scaled by frac), so pregame and live
 # slides run the same engine.
 _LINE_SIMS = 2000
@@ -2299,7 +2311,7 @@ def _line_pending_slices(team, status_by_pid, proj_map, frac_lookup, margin_look
 
     Mirrors the decomposition in compute_win_prob._stats: final players
     bank their actual score; in-progress players bank their score and
-    carry the pace-blended remaining slice; everyone else carries his
+    carry the surplus-shrunk remaining slice; everyone else carries his
     full projection. Each pending entry also carries the full pregame
     projection (the Lab profile is fit on the full game, then scaled
     down to the remaining slice) and the fraction of the game left.
