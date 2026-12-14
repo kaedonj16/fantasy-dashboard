@@ -130,12 +130,13 @@ ALL_TYPE_KEYS = {
     "matchup_preview", "recap_ready", "week_results", "standings_update", "rival_trades",
     "transaction", "waiver_candidates", "watchlist", "value_drops",
     "breakout_roster", "playoff_odds", "top_movers", "breakout_weekly",
+    "autopilot",
 }
 
 
 def test_catalog_buckets_cover_every_type_key_exactly():
     buckets = pn.PUSH_TYPE_BUCKETS
-    assert len(buckets) == 5
+    assert len(buckets) == 6
     seen = []
     for b in buckets:
         assert b["id"] and b["label"] and b["blurb"]
