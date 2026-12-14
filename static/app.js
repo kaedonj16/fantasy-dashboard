@@ -38538,6 +38538,19 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
     return (pid && typeof window.brPlayerThumbUrl === 'function') ? window.brPlayerThumbUrl({ id: pid, position: pos, espnHeadshot: espnHeadshot || '' }) : '';
   };
 
+  // ── Drive-end replay sequence (2026-12-13) ──────────────────────────
+  // On a mount the renderer flagged (fbAnim 'seq' + the previous
+  // drive's end in extra.prevEnded), the board runs a timed sequence in
+  // CSS: the previous drive's ending play as a ghost (Step A, normal
+  // animation speed, then held on screen), then the current drive
+  // replayed play by play (Step B) and settled live (Step C). SEQ_T is
+  // when Step B starts (the ghost's fade completes); SEQ_STEP is the
+  // per-play catch-up pace. Under reduced motion the renderer still
+  // passes the flag, but the board renders its settled state only.
+  var seqMode = !!(fbAnim && fbAnim.type === 'seq' && drive && extra.prevEnded && !reduced);
+  var prevEnded = seqMode ? extra.prevEnded : null;
+  var SEQ_T = 3.7, SEQ_STEP = 0.85;
+
   // ── The current drive: one continuous line --------------------------------
   var segs = [], dotsSvg = '', lastLift = 0, lastKind = null, lastInc = false;
   if (drive && !kickLive) {
@@ -38555,22 +38568,35 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
     lastLift = segs.length ? segs[segs.length - 1].lift : 0;
     lastKind = drive.kinds ? drive.kinds[drive.kinds.length - 1] : null;
     lastInc = !!(drive.incs && drive.incs[drive.incs.length - 1]);
-    dotsSvg += '<circle class="rz-fb2-start" cx="' + X(drive.startAbs) + '" cy="' + G.MY + '" r="3.5"/>';
+    dotsSvg += '<circle class="rz-fb2-start" cx="' + X(drive.startAbs) + '" cy="' + G.MY + '" r="3.5"'
+      + (seqMode ? ' style="animation:rz-fb-fade-in .3s ease-out ' + SEQ_T.toFixed(2) + 's backwards"' : '') + '/>';
     drive.points.forEach(function(p, i) {
       var pass = drive.kinds && drive.kinds[i] === 'pass';
-      var isNew = grow && i === drive.points.length - 1;
+      var isNew = seqMode || (grow && i === drive.points.length - 1);
       var t = drive.points.length === 1 ? 1 : i / (drive.points.length - 1);
       dotsSvg += '<circle class="rz-fb-dot' + (pass ? ' is-pass' : '') + (isNew ? ' is-new' : '') + '" cx="' + X(p) + '" cy="' + G.MY
-        + '" r="2.2" style="opacity:' + (0.45 + 0.55 * t).toFixed(2) + '"/>';
+        + '" r="2.2" style="opacity:' + (0.45 + 0.55 * t).toFixed(2)
+        + (seqMode ? ';animation-delay:' + (SEQ_T + (i + 1) * SEQ_STEP - 0.2).toFixed(2) + 's' : '') + '"/>';
     });
   }
   var flight = '';
   if (fbAnim && fbAnim.type !== 'event') {
     flight = lastInc ? 'inc' : ((lastKind === 'pass' && lastLift > 0) ? 'fly' : 'run');
   }
+  // The sequence moves the pin with its own spot-to-spot keyframes, not
+  // the single-play flight treatments.
+  if (seqMode) flight = '';
   var gx1 = drive ? X(drive.startAbs) : ballX, gx2 = ballX === gx1 ? ballX + 1 : ballX;
   var driveSvg = '';
-  if (segs.length) {
+  if (segs.length && seqMode) {
+    // Step B: every segment draws in turn, oldest first, each with its
+    // own delay on the shared timeline.
+    segs.forEach(function(s, i) {
+      var dl = (SEQ_T + i * SEQ_STEP).toFixed(2) + 's';
+      driveSvg += '<path class="rz-fb2-glow is-new" pathLength="1" style="animation-delay:' + dl + '" d="' + s.d + '" filter="url(#' + uid + '-gl)"/>'
+        + '<path class="rz-fb2-line is-new" pathLength="1" style="animation-delay:' + dl + '" d="' + s.d + '" stroke="url(#' + uid + '-dr)"/>';
+    });
+  } else if (segs.length) {
     var oldD = segs.slice(0, grow ? segs.length - 1 : segs.length).map(function(s) { return s.d; }).join(' ');
     var newD = grow ? segs[segs.length - 1].d : '';
     if (oldD) {
@@ -38628,6 +38654,139 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
       endHtml += '<span class="rz-fb-outcome is-' + o.type + '" style="' + anchor(endX) + ';top:calc(' + pY(G.MY) + '% - 26px)">'
         + esc(o.label) + '</span>';
     }
+  }
+
+  // ── Drive-end replay Step A: the previous drive's ending play ──────
+  // The ghost, drawn under the current drive: the finished drive's line
+  // in its settled is-done treatment, the ending play itself animated
+  // (punt / field-goal arc, the touchdown run into the end zone with
+  // its flash, a turnover's return stretch), and the same pin + tag
+  // the current play gets, naming who the ending play was about. No
+  // outcome chip or label of its own -- the animation and the pointer
+  // tell it. The CSS sequence (.rz-fb-seq) holds the finished play on
+  // screen, then fades the ghost as Step B starts.
+  var ghostSvg = '', ghostHtml = '';
+  if (seqMode) {
+    var pv = prevEnded;
+    var gp = [pv.startAbs].concat(pv.points), gd = '';
+    for (var gk = 0; gk < gp.length - 1; gk++) {
+      var qx1 = X(gp[gk]), qx2 = X(gp[gk + 1]);
+      var gPass = pv.kinds && pv.kinds[gk] === 'pass' && !(pv.incs && pv.incs[gk]);
+      var glf = gPass ? window._rzBumpLift(Math.abs(gp[gk + 1] - gp[gk])) : 0;
+      gd += (glf > 0 && qx1 !== qx2)
+        ? 'M' + qx1 + ' ' + G.MY + ' Q' + r1((qx1 + qx2) / 2) + ' ' + r1(G.MY - 2 * glf) + ' ' + qx2 + ' ' + G.MY + ' '
+        : 'M' + qx1 + ' ' + G.MY + ' L' + qx2 + ' ' + G.MY + ' ';
+    }
+    var oType = pv.outcome ? pv.outcome.type : (pv.td ? 'td' : null);
+    var gSpot = pv.points[pv.points.length - 1];
+    var gTeam = pv.team;
+    var gGr = (pv.endSeq != null) ? groupsBySeq[pv.endSeq] : null;
+    var gRd = gGr ? window._rzReadPlay(gGr, away, home) : null;
+    var gHead = gGr && gGr.rows && gGr.rows[0];
+    var gActorRow = null;
+    var gNum = function(v) { var n = Number(v || 0); return isFinite(n) ? n : 0; };
+    var gFind = function(test) {
+      if (!gGr) return null;
+      for (var gi = 0; gi < gGr.rows.length; gi++) { if (test(gGr.rows[gi])) return gGr.rows[gi]; }
+      return null;
+    };
+    if (oType === 'punt') {
+      if (pv.outcome.fromAbs != null) gSpot = pv.outcome.fromAbs;
+      // A routine punt's payload names no punter (his per-player rows
+      // are suppressed at ingest, and the kick dict resolves only the
+      // returner), so the pointer is the punting team's pin -- except
+      // a return touchdown, whose scorer the kick dict does name.
+      var gKickRow = gFind(function(r) { return !!r.kick; });
+      var gKick = gKickRow && gKickRow.kick;
+      if (gKick && gKick.special === 'return_td' && gKick.returner_pid) {
+        gActorRow = { pid: gKick.returner_pid, name: gKick.returner_name || '', team: gKick.recv_team || '' };
+        gTeam = gKick.recv_team || gTeam;
+        if (pv.outcome.toAbs != null) gSpot = pv.outcome.toAbs;
+      }
+    } else if (oType === 'fg') {
+      if (pv.outcome.losAbs != null) gSpot = pv.outcome.losAbs;
+      gActorRow = gRd && gRd.actor ? gRd.actor.row : null;
+    } else if (oType === 'int' || oType === 'fumble') {
+      var defTeam = pv.team === away ? home : away;
+      gTeam = defTeam;
+      var gEndAbs = gHead ? window._rzSpotAbs(gHead.end_yard_line, away, home) : null;
+      if (gEndAbs != null) gSpot = gEndAbs;
+      if (oType === 'int') {
+        // The interceptor: a defensive row the play's own stats credit
+        // with the pick (the QB's row carries his thrown INT too, on
+        // the other team). The DST unit row ("GB DEF") is not a
+        // pointer subject; without an individual row the pointer is
+        // the defence's team pin.
+        gActorRow = gFind(function(r) {
+          var sl = r.stat_line || {};
+          return window._rzNormalizeTeam(r.team) === defTeam && (gNum(sl.def_int) > 0 || gNum(sl.int) > 0)
+            && (r.pid || r.name) && !/ DEF$/.test(String(r.name || ''));
+        });
+      } else {
+        gActorRow = gFind(function(r) {
+          var sl = r.stat_line || {};
+          return window._rzNormalizeTeam(r.team) === defTeam && gNum(sl.fum_rec) > 0
+            && (r.pid || r.name) && !/ DEF$/.test(String(r.name || ''));
+        }) || gFind(function(r) {
+          var sl = r.stat_line || {};
+          return gNum(sl.fum_lost) > 0 && (r.pid || r.name);
+        });
+        if (gActorRow && window._rzNormalizeTeam(gActorRow.team) !== defTeam) gTeam = pv.team;
+      }
+    } else {
+      // Touchdown, downs, safety: the ending play's own read names the
+      // scorer, the stopped carrier, the sacked QB.
+      gActorRow = gRd && gRd.actor ? gRd.actor.row : null;
+    }
+    var gWho = null;
+    if (gActorRow && (gActorRow.pid || gActorRow.name)) {
+      var gm = meta(gActorRow);
+      var gName = String(gm.name || gActorRow.name || '');
+      if (gName) gWho = { pid: String(gm.pid || gActorRow.pid || ''), name: gName, short: window._rzShortName(gName),
+        pos: String(gm.pos || ''), espnHeadshot: String(gm.espnHeadshot || ''), meta: gm };
+    }
+    ghostSvg = '<g class="rz-fb2-ghost">'
+      + '<path class="rz-fb2-line is-done rz-fb2-ghost-draw" pathLength="1" d="' + gd.trim() + '"/>'
+      + '<circle class="rz-fb2-start is-done" cx="' + X(pv.startAbs) + '" cy="' + G.MY + '" r="3"/>';
+    if (oType === 'punt' && pv.outcome.fromAbs != null) {
+      var pux1 = X(pv.outcome.fromAbs), pux2 = X(pv.outcome.toAbs != null ? pv.outcome.toAbs : fp.spot);
+      ghostSvg += '<path class="rz-fb2-kick is-punt" pathLength="1" d="M' + pux1 + ' ' + G.MY + ' Q' + r1((pux1 + pux2) / 2) + ' 13 ' + pux2 + ' ' + G.MY + '"/>';
+    }
+    if (oType === 'fg' && pv.outcome.losAbs != null) {
+      var fhx2 = X(pv.outcome.losAbs), fRight2 = pv.side === 'away';
+      var ftx2 = fRight2 ? 343.5 : 14.5, fty2 = pv.outcome.good ? 64 : 58;
+      if (!pv.outcome.good) ftx2 = fRight2 ? ftx2 + 6 : ftx2 - 6;
+      ghostSvg += '<path class="rz-fb2-kick is-fg' + (pv.outcome.good ? ' is-good' : ' is-miss') + '" pathLength="1" d="M' + fhx2 + ' ' + G.MY + ' Q' + r1((fhx2 + ftx2) / 2 + (fRight2 ? 10 : -10)) + ' -18 ' + ftx2 + ' ' + fty2 + '"/>'
+        + '<circle class="rz-fb2-hold" cx="' + fhx2 + '" cy="' + G.MY + '" r="2.6"/>';
+    }
+    if ((oType === 'int' || oType === 'fumble') && gSpot !== pv.points[pv.points.length - 1]) {
+      ghostSvg += '<path class="rz-fb2-line is-done rz-fb2-ghost-draw" pathLength="1" d="M' + X(pv.points[pv.points.length - 1]) + ' ' + G.MY + ' L' + X(gSpot) + ' ' + G.MY + '"/>';
+    }
+    if (oType === 'td' || ((oType === 'int' || oType === 'fumble') && gRd && gRd.td)) {
+      var flashTeam = oType === 'td' ? pv.team : gTeam;
+      ghostSvg += '<polygon class="rz-fb-tdflash" points="' + ezPoly(flashTeam !== away) + '" style="fill:' + teamEff(flashTeam) + '"/>';
+    }
+    ghostSvg += '<circle class="rz-fb2-enddot rz-fb2-ghost-end" cx="' + X(gSpot) + '" cy="' + G.MY + '" r="2.6"/></g>';
+    var gColor = teamEff(gTeam);
+    var gInk = lum(gColor) >= 66 ? '#122d4b' : '#ffffff';
+    var gHeadHtml;
+    if (gWho) {
+      var gSrc = headshot(gWho.pid, gWho.pos, gWho.espnHeadshot);
+      gHeadHtml = '<span class="rz-fb-pin-head is-player' + (gSrc ? '' : ' is-noimg') + '">'
+        + '<span class="rz-fb-pin-init">' + esc(window._rzInitials(gWho.name) || gTeam) + '</span>'
+        + (gSrc ? '<img class="rz-fb-pin-img" src="' + esc(gSrc) + '" alt="" decoding="async"'
+          + ' onload="this.parentNode.classList.add(\'is-img\')"'
+          + ' onerror="this.parentNode.classList.add(\'is-noimg\');this.parentNode.removeChild(this)">' : '')
+        + '</span>';
+    } else {
+      gHeadHtml = '<span class="rz-fb-pin-head" style="background:' + gColor + ';color:' + gInk + '">' + esc(gTeam) + '</span>';
+    }
+    ghostHtml = '<span class="rz-fb-pin rz-fb-ghost-pin' + (gWho ? ' is-player' : '') + '" style="left:' + pX(clampN(X(gSpot), 22, 336)) + '%;top:' + pY(G.MY) + '%">'
+      + '<span class="rz-fb-pin-fly">' + gHeadHtml + '</span></span>'
+      + '<span class="rz-fb-tag rz-fb-ghost-tag" style="' + anchor(X(gSpot)) + ';top:calc(' + pY(G.MY) + '% + 11px)">'
+      + ((gWho && gWho.short) ? '<span class="rz-fb-who">' + esc(gWho.short) + '</span>' : '')
+      + '<span class="rz-fb-flag">' + esc(window._rzSpotLabel(gSpot, away, home)) + '</span>'
+      + (gWho ? ownChip(gWho.meta) : '') + '</span>';
   }
 
   // ── Live kick flight: the latest play IS a punt / kickoff --------------
@@ -38808,7 +38967,11 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
   }
   if ((drive && drive.td) || tdEndedMount || spTd) {
     var tdArrival = !!(fbAnim && fbAnim.type === 'td') || tdEndedMount
-      || !!(spTd && ((fbAnim && fbAnim.type === 'event') || extra.spTdBackload));
+      || !!(spTd && ((fbAnim && fbAnim.type === 'event') || extra.spTdBackload))
+      // In the sequence, a current TD drive celebrates when Step B's
+      // replay reaches the goal line, not at mount (its flash / pill
+      // animations are delayed to the settle in CSS).
+      || (seqMode && !!(drive && drive.td));
     var tdColor = spTd ? teamEff(spTd.team) : (tdEndedMount ? teamEff(ended.team) : tcEff);
     var tdInk = (spTd || tdEndedMount) ? (lum(tdColor) >= 66 ? '#122d4b' : '#ffffff') : pillInk;
     var tdSide = spTd ? spTd.side : (tdEndedMount ? ended.side : fp.side);
@@ -38821,6 +38984,12 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
   }
   var toHtml = (latestCurrent && latest.turnover)
     ? '<span class="rz-fb-to">' + (latest.kind === 'int' ? 'INTERCEPTED' : 'FUMBLE LOST') + '</span>' : '';
+  // In the sequence, a non-offensive TD on the latest play (pick-six,
+  // return TD) is the GHOST's story -- its flash already fired in
+  // Step A -- so the board's own celebration stays out of it. A
+  // current offensive TD drive keeps its flash + pill, delayed to
+  // the end of Step B by the .rz-fb-seq rules.
+  if (seqMode && !(drive && drive.td)) { tdSvg = ''; tdPill = ''; }
 
   // ── Tap a play: a hit target on each dot, a popover per play -------------
   var key = String(extra.key || '');
@@ -38913,15 +39082,32 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
     + '<text class="rz-fb-ezt" x="' + ezL[0] + '" y="' + ezL[1] + '" transform="rotate(-76 ' + ezL[0] + ' ' + ezL[1] + ')" style="fill:' + ezInk(away) + '">' + esc(away) + '</text>'
     + '<text class="rz-fb-ezt" x="' + ezR[0] + '" y="' + ezR[1] + '" transform="rotate(76 ' + ezR[0] + ' ' + ezR[1] + ')" style="fill:' + ezInk(home) + '">' + esc(home) + '</text>'
     + fdSvg + losSvg + post(false) + post(true)
-    + endSvg + hl + driveSvg + incSvg + kickSvg + fgSvg + dotsSvg
+    + endSvg + ghostSvg + hl + driveSvg + incSvg + kickSvg + fgSvg + dotsSvg
     + '</svg>';
   var cls = 'rz-fb' + (fbAnim ? ' rz-fb-anim rz-fb-anim-' + fbAnim.type : '')
     + ((fbAnim && fbAnim.event) ? ' rz-fb-ev-' + fbAnim.event : '') + (flight === 'fly' ? ' rz-fb-fly' : '')
     + (openSeq != null && pops.indexOf('is-open') >= 0 ? ' has-pop' : '');
-  return '<div class="' + cls + '"' + (key ? ' data-fb-key="' + esc(key) + '"' : '') + '>' + lastLine
+  var seqStyle = '';
+  if (seqMode) {
+    cls += ' rz-fb-seq rz-fb-seq-n' + drive.count + (drive.td ? ' rz-fb-anim-td' : '');
+    // The Step B ball / pin path: one custom property per spot, from
+    // the drive's start to the ball's resting spot, read by the
+    // rz-fb-seq-move keyframes; plus the Step B duration and the
+    // settle time for the tag / summary.
+    var sVars = '';
+    var sPts = [drive.startAbs].concat(drive.points);
+    for (var svi = 0; svi < drive.count; svi++) {
+      sVars += '--rz-fb-seq-p' + svi + ':' + pX(X(sPts[svi])) + '%;';
+    }
+    sVars += '--rz-fb-seq-p' + drive.count + ':' + pX(ballX) + '%;'
+      + '--rz-fb-seq-bdur:' + (drive.count * SEQ_STEP).toFixed(2) + 's;'
+      + '--rz-fb-seq-settle:' + (SEQ_T + drive.count * SEQ_STEP + 0.2).toFixed(2) + 's;';
+    seqStyle = ' style="' + sVars + '"';
+  }
+  return '<div class="' + cls + '"' + (key ? ' data-fb-key="' + esc(key) + '"' : '') + seqStyle + '>' + lastLine
     + '<div class="rz-fb-stage">' + svg
     + '<div class="rz-fb-mark" style="--rz-fb-color:' + tcEff + '">'
-    + endHtml + fgHtml + penHtml + incHtml + ball + hits + pin + tag + tdPill + toHtml + pops
+    + endHtml + fgHtml + ghostHtml + penHtml + incHtml + ball + hits + pin + tag + tdPill + toHtml + pops
     + '</div></div>'
     + driveRow + '</div>';
 };
@@ -39007,7 +39193,7 @@ window._rzLastDriveEnd = function(game, fp, plays) {
   for (var j = 0; j < (lastTo ? L : L + 1); j++) rows = rows.concat(order[j].rows);
   var d = rows.length ? window._rzDeriveDrive(game, { side: side, spot: lastTo ? snapL : (endAbs != null ? endAbs : snapL), label: '', ltg: null }, rows) : null;
   if (!d) return null;
-  var out = null;
+  var out = null, endSeq = null;
   for (var k = L + 1; k < reads.length && !out; k++) {
     var head = order[k].rows[0] || {};
     var text = String(head.play_text || '');
@@ -39015,6 +39201,7 @@ window._rzLastDriveEnd = function(game, fp, plays) {
       out = { type: 'punt', label: 'PUNT', summary: 'Punt.',
         fromAbs: window._rzSpotAbs(head.yard_line, away, home),
         toAbs: window._rzSpotAbs(head.end_yard_line, away, home) };
+      endSeq = order[k].seq;
     } else if (reads[k].kind === 'fg') {
       var good = /\bgood\b/i.test(text) && !/no good|blocked|missed|wide (left|right)|is short/i.test(text);
       var dm = text.match(/(\d+)\s*-?\s*(?:yard|yd)/i);
@@ -39022,6 +39209,7 @@ window._rzLastDriveEnd = function(game, fp, plays) {
       out = { type: 'fg', good: good, dist: dm ? Number(dm[1]) : null,
         label: good ? 'FG GOOD' : 'FG NO GOOD', summary: good ? 'Field goal, 3 pts.' : 'Missed field goal.',
         holdAbs: los != null ? los - dirO * 7 : null, losAbs: los };
+      endSeq = order[k].seq;
     } else if (reads[k].kind === 'kickoff' || /kicks? off|kickoff/i.test(text)) {
       break;
     }
@@ -39036,11 +39224,37 @@ window._rzLastDriveEnd = function(game, fp, plays) {
     else if (lastRead.kind === 'fumble') out = { type: 'fumble', label: 'FUMBLE', summary: 'Fumble lost.' };
     else if (d.td) out = { type: 'td', label: 'TOUCHDOWN', summary: 'Touchdown.' };
     else if (String(headL.down) === '4' && fp && fp.side !== side) out = { type: 'downs', label: 'DOWNS', summary: 'Turnover on downs.' };
+    if (out) endSeq = order[L].seq;
   }
   d.team = O;
   d.side = side;
   d.outcome = out;
+  // The play that ended the drive (the kick play for a punt / field
+  // goal, the last scrimmage play otherwise): the drive-end replay
+  // (2026-12-13) resolves its actor for the pointer from this group.
+  d.endSeq = endSeq;
   return d;
+};
+
+// The drive that ended just before the current one (2026-12-13): the
+// same read as _rzLastDriveEnd, run over only the plays that came
+// before the current drive's first snap. Null when there was no
+// earlier drive, or when that drive has no readable ending (it simply
+// expired at the half, say) -- the replay only fires when the board
+// can show HOW the drive ended. fp is the CURRENT field position, so
+// the downs read (possession has flipped since) keeps its meaning.
+window._rzPrevDriveEnd = function(game, fp, plays, currentDrive) {
+  if (!game || !plays || !plays.length || !currentDrive) return null;
+  var firstSeq = Number(currentDrive.firstSeq);
+  if (!isFinite(firstSeq)) return null;
+  var rows = [];
+  window._rzPlayGroups(plays).forEach(function(g) {
+    if (g.seq < firstSeq) rows = rows.concat(g.rows);
+  });
+  if (!rows.length) return null;
+  var prev = window._rzLastDriveEnd(game, fp, rows);
+  if (!prev || (!prev.outcome && !prev.td)) return null;
+  return prev;
 };
 
 window._rzRenderGameBoard = function(game, options) {
@@ -39086,6 +39300,7 @@ window._rzRenderGameBoard = function(game, options) {
   var fbAnim=null;
   var fbTdEnded=false;
   var fbSpTdBackload=false;
+  var fbPrevEnded=null;
   if(fbOn&&options.fbLive!==undefined){
     var fbReg=window._rzFbSig||(window._rzFbSig={});
     var fbKey=String(game.game_id||game.id||(away+'@'+home));
@@ -39106,6 +39321,21 @@ window._rzRenderGameBoard = function(game, options) {
         // Still single-arrival only: the registry must already hold this
         // game (not a first render) and the new drive has exactly one play.
         fbAnim={type:fbSig.td?'td':'play',fromAbs:fbDrive.startAbs,fd:false};
+      }
+      if(!fbAnim&&(live||status==='halftime')&&options.fbBackload&&!fbHadBase
+        &&fbDrive.count<=3){
+        // Drive-end replay (2026-12-13): on a mount where the current
+        // drive is only a play or three old, the viewer never saw how
+        // the PREVIOUS drive ended -- the backload below would only
+        // replay the current drive's last segment. When that ending is
+        // readable, the field board runs the sequence instead: the
+        // previous drive's ending play first (its own animation, then
+        // a hold on screen), then this drive replayed play by play to
+        // catch up. Same mount gate as the backload (first render, no
+        // baseline), so polls never re-fire it, and a drive at play 4+
+        // keeps the plain backload.
+        fbPrevEnded=window._rzPrevDriveEnd(game,fp,options.pbpPlays,fbDrive);
+        if(fbPrevEnded) fbAnim={type:'seq',fromAbs:fbDrive.startAbs,fd:false};
       }
       if(!fbAnim&&options.fbBackload&&!fbHadBase&&(live||status==='halftime')){
         // Backload (2026-12-10): this render is the board's first mount
@@ -39153,6 +39383,10 @@ window._rzRenderGameBoard = function(game, options) {
     fbReg[fbLastKey]=fbCurLast;
     fbTdPop=!!((fbAnim&&fbAnim.type==='td')||fbSpTdBackload
       ||(fbAnim&&fbAnim.type==='event'&&fbLatest&&fbLatest.td));
+    // The drive-end sequence tells the scoring story on the field, in
+    // its own time; a header score pop at mount would fire before the
+    // replay reaches the score.
+    if(fbAnim&&fbAnim.type==='seq') fbTdPop=false;
   }
   var sit='';
   if(live){
@@ -39187,7 +39421,7 @@ window._rzRenderGameBoard = function(game, options) {
   var field='';
   if(fp&&options.fieldBoard){
     field=window._rzFieldBoardHtml(game,fp,fbDrive,colors,fbAnim,{latest:fbLatest,meta:options.fbMeta,tdBackload:fbTdEnded,spTdBackload:fbSpTdBackload,
-      groups:window._rzPlayGroups(options.pbpPlays),ended:fbEnded,key:String(game.game_id||game.id||(away+'@'+home))});
+      groups:window._rzPlayGroups(options.pbpPlays),prevEnded:fbPrevEnded,ended:fbEnded,key:String(game.game_id||game.id||(away+'@'+home))});
   } else if(fp){
     var tc=colors[poss]||'#334155', atkR=fp.side==='away';
     var lum=function(h){h=String(h).replace('#','');if(h.length!==6)return 255;return 0.299*parseInt(h.slice(0,2),16)+0.587*parseInt(h.slice(2,4),16)+0.114*parseInt(h.slice(4,6),16);};

@@ -46850,6 +46850,55 @@ a.rz-demo-link:hover {
 @keyframes rz-fb-post-glow { 30% { filter: drop-shadow(0 0 5px var(--gold)); } }
 .rz-fb-pop.is-open { animation: rz-fb-pop-in .18s ease-out; }
 @keyframes rz-fb-pop-in { from { opacity: 0; margin-top: 4px; } }
+/* ── Drive-end replay sequence (2026-12-13): on a mount where the
+   current drive is a play or three old, Step A replays how the
+   previous drive ended (the ghost), Step B replays the current drive
+   play by play, Step C settles live. All timing lives here; the
+   renderer emits the ghost markup, the per-segment delays, and the
+   spot custom properties. Step A runs at the normal animation speeds,
+   holds the finished play on screen for about two seconds, and fades
+   out as Step B starts at 3.7s (SEQ_T in the renderer). ── */
+.rz-fb-seq .rz-fb2-ghost-draw, .rz-fb-seq .rz-fb2-ghost .rz-fb2-kick { stroke-dasharray: 1; animation: rz-fb-draw 1.15s cubic-bezier(.35, 0, .2, 1) backwards; }
+.rz-fb-seq .rz-fb2-ghost .rz-fb2-start { animation: rz-fb-fade-in .3s ease-out backwards; }
+.rz-fb-seq .rz-fb2-ghost-end { animation: rz-fb-fade-in .35s ease-out 1s backwards; }
+.rz-fb-seq .rz-fb2-ghost { animation: rz-fb-seq-ghostfade .4s ease-out 3.3s both; }
+.rz-fb-seq .rz-fb2-ghost .rz-fb-tdflash { animation: rz-fb-tdflash 3s ease-out backwards; }
+@keyframes rz-fb-seq-ghostfade { from { opacity: 1; } to { opacity: 0; visibility: hidden; } }
+/* Step B: each segment draws at the catch-up pace on its rendered
+   delay; the line of scrimmage and first-down line join at Step B. */
+.rz-fb-seq .rz-fb2-line.is-new, .rz-fb-seq .rz-fb2-glow.is-new { animation-duration: .85s; }
+.rz-fb-seq .rz-fb-los, .rz-fb-seq .rz-fb-fd { animation: rz-fb-fade-in .3s ease-out var(--rz-fb-seq-bdelay, 3.7s) backwards; }
+/* Ball and pin ride the drive's spots in order (one custom property
+   per spot, set by the renderer), invisible until Step B starts. */
+.rz-fb-seq .rz-fb-ball, .rz-fb-seq .rz-fb-pin { animation: rz-fb-seq-move3 var(--rz-fb-seq-bdur, 2.55s) linear var(--rz-fb-seq-bdelay, 3.7s) backwards; }
+.rz-fb-seq-n1 .rz-fb-ball, .rz-fb-seq-n1 .rz-fb-pin { animation-name: rz-fb-seq-move1; }
+.rz-fb-seq-n2 .rz-fb-ball, .rz-fb-seq-n2 .rz-fb-pin { animation-name: rz-fb-seq-move2; }
+@keyframes rz-fb-seq-move1 {
+    0% { left: var(--rz-fb-seq-p0, 50%); opacity: 0; animation-timing-function: cubic-bezier(.35, 0, .2, 1); }
+    12% { opacity: 1; }
+    100% { left: var(--rz-fb-seq-p1, 50%); opacity: 1; }
+}
+@keyframes rz-fb-seq-move2 {
+    0% { left: var(--rz-fb-seq-p0, 50%); opacity: 0; animation-timing-function: cubic-bezier(.35, 0, .2, 1); }
+    6% { opacity: 1; }
+    50% { left: var(--rz-fb-seq-p1, 50%); animation-timing-function: cubic-bezier(.35, 0, .2, 1); }
+    100% { left: var(--rz-fb-seq-p2, 50%); opacity: 1; }
+}
+@keyframes rz-fb-seq-move3 {
+    0% { left: var(--rz-fb-seq-p0, 50%); opacity: 0; animation-timing-function: cubic-bezier(.35, 0, .2, 1); }
+    4% { opacity: 1; }
+    33.3% { left: var(--rz-fb-seq-p1, 50%); animation-timing-function: cubic-bezier(.35, 0, .2, 1); }
+    66.6% { left: var(--rz-fb-seq-p2, 50%); animation-timing-function: cubic-bezier(.35, 0, .2, 1); }
+    100% { left: var(--rz-fb-seq-p3, 50%); opacity: 1; }
+}
+/* Step C: label, summary and the last-play line settle when Step B
+   ends; a current TD drive's celebration is held to the same moment.
+   The ghost's own pin and tag run the ghost timeline instead (the
+   later, ghost-specific rules below win for them). */
+.rz-fb-seq .rz-fb-tag, .rz-fb-seq .rz-fb-drive, .rz-fb-seq .rz-fb-last { animation: rz-fb-settle .4s ease-out var(--rz-fb-seq-settle, 6.45s) backwards; }
+.rz-fb-seq .rz-fb-tdflash { animation-delay: var(--rz-fb-seq-settle, 6.45s); }
+.rz-fb-seq .rz-fb-td { animation-delay: var(--rz-fb-seq-settle, 6.45s); }
+.rz-fb-seq .rz-fb-ghost-pin, .rz-fb-seq .rz-fb-ghost-tag { animation: rz-fb-seq-ghostfade .4s ease-out 3.3s both; }
 /* Reduced motion: no arrival or celebration motion at all; the board is
    always its final state (the TD pill may still show statically). */
 @media (prefers-reduced-motion: reduce) {
@@ -46860,8 +46909,13 @@ a.rz-demo-link:hover {
     .rz-fb2-inc.is-new, .rz-fb-ev-inc .rz-fb-inc, .rz-fb-ev-penalty .rz-fb-penflag, .rz-fb-ev-penalty .rz-fb-tag,
     .rz-fb-ev-int .rz-fb-to, .rz-fb-ev-int .rz-fb-svg, .rz-fb-ev-int .rz-fb-pin-head, .rz-fb-ev-sack .rz-fb-pin-fly,
     .rz-fb-ev-punt .rz-fb2-kick, .rz-fb-ev-kickoff .rz-fb2-kick, .rz-fb-ev-fg .rz-fb2-kick, .rz-fb-ev-punt .rz-fb-outcome, .rz-fb-ev-fg .rz-fb-outcome,
-    .rz-fb-ev-fg .rz-fb-fg, .rz-fb-ev-fg .rz-fb-post, .rz-fb-pop.is-open { animation: none; }
-    .rz-fb2-line.is-new, .rz-fb2-glow.is-new, .rz-fb-ev-punt .rz-fb2-kick, .rz-fb-ev-kickoff .rz-fb2-kick, .rz-fb-ev-fg .rz-fb2-kick { stroke-dasharray: none; }
+    .rz-fb-ev-fg .rz-fb-fg, .rz-fb-ev-fg .rz-fb-post, .rz-fb-pop.is-open,
+    .rz-fb-seq .rz-fb-ball, .rz-fb-seq .rz-fb-pin, .rz-fb-seq .rz-fb-tag, .rz-fb-seq .rz-fb-drive, .rz-fb-seq .rz-fb-last,
+    .rz-fb-seq .rz-fb-los, .rz-fb-seq .rz-fb-fd, .rz-fb-seq .rz-fb2-ghost-draw, .rz-fb-seq .rz-fb2-ghost .rz-fb2-kick,
+    .rz-fb-seq .rz-fb2-ghost .rz-fb2-start, .rz-fb-seq .rz-fb2-ghost-end, .rz-fb-seq .rz-fb-tdflash, .rz-fb-seq .rz-fb-td { animation: none; }
+    .rz-fb2-ghost, .rz-fb-ghost-pin, .rz-fb-ghost-tag { display: none; }
+    .rz-fb2-line.is-new, .rz-fb2-glow.is-new, .rz-fb-ev-punt .rz-fb2-kick, .rz-fb-ev-kickoff .rz-fb2-kick, .rz-fb-ev-fg .rz-fb2-kick,
+    .rz-fb-seq .rz-fb2-ghost-draw, .rz-fb-seq .rz-fb2-ghost .rz-fb2-kick { stroke-dasharray: none; }
 }
 
 .rz-nfl-board--modal { margin: 10px 12px 8px; }
