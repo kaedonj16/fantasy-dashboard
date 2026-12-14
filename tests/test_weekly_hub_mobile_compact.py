@@ -269,17 +269,21 @@ def test_league_scores_win_pct_labels_stay_visible_on_mobile():
     assert ".weekly-hub .ls-card .m-win-bar .m-wp-pct { display: block; }" in css
 
 
-def test_h2h_lines_sit_in_the_score_row_centre_on_mobile():
+def test_h2h_lines_sit_under_the_records_on_mobile():
     css = _css()
-    # Since 2026-12-13 the H2H lines live in the score row's centre
-    # stack at every width; the old under-records duplicate is gone and
-    # the phone hub just tightens the stack's type.
-    assert "m-h2h-under" not in css
-    assert ".weekly-hub .m-espn-h2h .m-h2h," in css
-    assert ".weekly-hub .m-espn-h2h .m-rivalry {" in css
+    # The duplicate under-records line is hidden everywhere else.
+    assert ".m-h2h-under { display: none; }" in css
+    # On the mobile hub the badge-row centre slot goes away and the
+    # under-records copy shows as one small muted centred line.
+    assert ".weekly-hub .m-espn-badges-c { display: none; }" in css
+    assert ".weekly-hub .m-h2h-under {" in css
+    assert "color: var(--text-subtle);" in css
+    # The hub phone score row is back to four tracks (no centre stack).
+    assert ".weekly-hub .m-espn-score-row {\n" \
+        "        grid-template-columns: 28px 1fr 1fr 28px;" in css
 
 
-def test_slide_renders_h2h_centre_copy(monkeypatch):
+def test_slide_renders_h2h_under_copy(monkeypatch):
     pytest.importorskip("pandas")
     from dashboard_services import matchups as m
 
@@ -306,10 +310,12 @@ def test_slide_renders_h2h_centre_copy(monkeypatch):
         status_by_pid={"p1": m.STATUS_FINAL, "p2": m.STATUS_FINAL},
         projections={}, players={}, teams={}, team_game_lookup={},
     )
+    assert "class='m-h2h-under'" in html
     assert 'class="m-espn-h2h"' in html
-    # One copy of the lines, in the score row's centre stack.
-    assert html.count("m-rivalry") == 1
-    assert html.count("H2H this season:") == 1
+    # Three copies carry the lines (badge slot, score stack, under the
+    # records); CSS picks which one is visible per width/surface.
+    assert html.count("m-rivalry") == 3
+    assert html.count("H2H this season:") == 3
 
 
 # --- board rows + moments -----------------------------------------------------

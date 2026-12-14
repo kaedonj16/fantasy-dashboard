@@ -2527,7 +2527,9 @@ def simulate_matchup_line(
 def render_matchup_line_html(line: Optional[dict], left: dict, right: dict) -> str:
     """The slim line centred between the team names on a slide's team row.
 
-    One muted line, favorite's full name and the values in bold:
+    On phones the team row's grid moves it to its own full-width row
+    under the names (the pre-2026-12-13 mobile layout). One muted line,
+    favorite's full name and the values in bold:
     ``Caleb's Casting Couch -31.5 · ML -556/+556 · O/U 258.0``. A 0.0
     spread renders as PK. No label, no sim points: the projected totals
     already sit in the score row above it.
@@ -4401,18 +4403,19 @@ def render_matchup_slide(
         )
         moments_mount = "<div class=\"mb-moments\" hidden></div>"
 
-    # ESPN-style badge row: GOTW on the left, DIVISIONAL on the far right,
-    # nothing else. The head-to-head lines live in the score row's centre
-    # stack (Kaedon, 2026-12-13: compressed, between the two scores, right
-    # above the win bar), so this row is badges only and stays slim. The
-    # empty centre slot keeps the 1fr / auto / 1fr grid's right badge at
-    # the far edge.
+    # ESPN-style badge row: GOTW on the left, DIVISIONAL on the far right.
+    # The centre slot carries the head-to-head lines again for mobile
+    # (Kaedon, 2026-12-13 evening: the score-row centre stack is reverted
+    # on phones, desktop keeps it). CSS picks the visible copy per width:
+    # desktop shows the score row's centre stack and hides this slot;
+    # phones hide the stack and show this slot (the Weekly Hub's phone
+    # layout hides it too and shows the .m-h2h-under copy instead).
     espn_badges_html = ""
-    if gotw_badge_html or div_badge_html:
+    if gotw_badge_html or div_badge_html or h2h_html:
         espn_badges_html = (
             f"<div class='m-espn-badges'>"
             f"<div class='m-espn-badges-l'>{gotw_badge_html}</div>"
-            f"<div class='m-espn-badges-c'></div>"
+            f"<div class='m-espn-badges-c'>{h2h_html}</div>"
             f"<div class='m-espn-badges-r'>{div_badge_html}</div>"
             f"</div>"
         )
@@ -4425,6 +4428,16 @@ def render_matchup_slide(
     # client syncs every container in the card to the same active index.
     # Compact (dashboard) slides render head-only and skip the container.
     dots_html = "" if compact else '<div class="m-dots" aria-hidden="true"></div>'
+
+    # Third home for the H2H lines: the Weekly Hub's phone layout hides
+    # both centre slots and shows this copy as one small muted line under
+    # the team records instead (it stays display:none at every other
+    # width/surface). The rivalry node is duplicated, not moved; the
+    # client hydrates every copy from its per-pair label cache, so no
+    # extra fetch fires.
+    h2h_under_html = ""
+    if h2h_html:
+        h2h_under_html = f"<div class='m-h2h-under'>{h2h_html}</div>"
 
     return f"""
     <div class="{slide_cls}"{win_attr}{moments_attrs}>
@@ -4442,6 +4455,7 @@ def render_matchup_slide(
           {_espn_team_info(m['left'], 'left')}
           {line_html}
           {_espn_team_info(m['right'], 'right')}
+          {h2h_under_html}
         </div>
       </div>
       {dots_html}

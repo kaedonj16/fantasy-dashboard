@@ -1,17 +1,20 @@
-"""Matchup head layout (Kaedon, 2026-12-13, superseding 2026-10-19).
+"""Matchup head layout (Kaedon, 2026-12-13, mobile revert same evening).
 
-The head-to-head lines (this-season H2H + the client-filled all-time
-rivalry line) sit compressed in the centre stack of the score row,
-between the two scores, right above the win bar. The badge row above
-them carries badges only (GOTW left, Divisional right) with slim
-spacing. The game line (spread / ML / O/U) is centred between the two
-team names on the team row, not on its own row under them.
+Desktop keeps the 2026-12-13 layout: the head-to-head lines (this-season
+H2H + the client-filled all-time rivalry line) sit compressed in the
+centre stack of the score row, between the two scores, right above the
+win bar, and the game line (spread / ML / O/U) is centred between the
+two team names on the team row.
 
-History: the H2H lines began under the team names (pre-2026-10-19),
-moved to the badge row's centre slot (2026-10-19), with a duplicate
-under the records for the Weekly Hub phone layout (2026-11-02). The
-2026-12-13 layout replaces both: one copy, in the score row, at every
-width and surface.
+Phones revert to the layout before it (Kaedon's screenshot, evening of
+2026-12-13: the centre stack squeezed the scores and the odds row
+truncated both team names): the score row is four tracks again, the
+H2H lines show in the badge row's centre slot (2026-10-19) or, in the
+Weekly Hub phone layout, in the .m-h2h-under copy under the records
+(2026-11-02), and the game line drops to its own full-width row under
+the names. Three markup copies of the H2H block exist (badge slot,
+score stack, under copy); CSS shows exactly one per width/surface and
+the client hydrates every rivalry node, so no extra fetch fires.
 """
 import pathlib
 
@@ -22,27 +25,23 @@ MATCHUPS = (
 ).read_text(encoding="utf-8")
 
 
-def test_h2h_renders_once_in_the_score_row_centre_stack():
+def test_h2h_renders_in_all_three_homes():
     assert '<div class="m-espn-h2h">{h2h_html}</div>' in MATCHUPS
-    # One emission site only: the old badge-row centre slot and the
-    # .m-h2h-under duplicate are both gone.
-    assert MATCHUPS.count("{h2h_html}") == 1
-    assert "m-h2h-under" not in MATCHUPS
-    assert "m-h2h-under" not in CSS
+    assert "<div class='m-espn-badges-c'>{h2h_html}</div>" in MATCHUPS
+    assert "<div class='m-h2h-under'>{h2h_html}</div>" in MATCHUPS
+    assert MATCHUPS.count("{h2h_html}") == 3
+    # The badge row renders even when only the H2H lines exist (no
+    # GOTW, no divisional game), so the phone slot is always populated.
+    assert "if gotw_badge_html or div_badge_html or h2h_html:" in MATCHUPS
 
 
-def test_badge_row_is_badges_only():
-    assert "if gotw_badge_html or div_badge_html:" in MATCHUPS
-    assert "<div class='m-espn-badges-c'></div>" in MATCHUPS
+def test_desktop_keeps_the_centre_stack_layout():
     assert ".m-espn-badges { display: grid; " \
         "grid-template-columns: 1fr auto 1fr;" in CSS
     assert ".m-espn-badges-l { justify-self: start; }" in CSS
     assert ".m-espn-badges-r { justify-self: end; }" in CSS
     # Slim spacing: the badge row's margin under it is 6px, not 12px.
     assert "align-items: center; gap: 8px; margin-bottom: 6px; }" in CSS
-
-
-def test_score_and_team_rows_have_centre_columns():
     assert ("grid-template-columns: 52px 1fr auto 1fr 52px;" in CSS)
     assert ".m-espn-teams { display: grid; " \
         "grid-template-columns: 1fr auto 1fr;" in CSS
@@ -51,10 +50,28 @@ def test_score_and_team_rows_have_centre_columns():
     line = MATCHUPS.index("{line_html}", left)
     right = MATCHUPS.index("_espn_team_info(m['right'], 'right')", left)
     assert left < line < right
+    # The badge-row copy hides on desktop, and a badge row carrying no
+    # badges does not render there at all.
+    assert ".m-espn-badges-c { display: none; }" in CSS
+    assert ".m-espn-badges:not(:has(.m-head-badges, .div-badge))" in CSS
 
 
 def test_h2h_stack_is_compressed_plain_text():
     assert ".m-espn-h2h { display: flex; flex-direction: column;" in CSS
-    # No pill behind the all-time line in the head any more.
+    # No pill behind the all-time line in the centre stack; the pill
+    # styling on the base rule belongs to the badge-slot copy.
+    assert ".m-espn-h2h .m-rivalry { background: none;" in CSS
     assert ".m-head-espn .m-rivalry { font-size: 12px; " \
-        "background: none;" in CSS
+        "background: var(--card-soft);" in CSS
+
+
+def test_mobile_reverts_score_row_and_line_placement():
+    assert ".m-espn-h2h { display: none; }" in CSS
+    assert ".m-espn-score-row { grid-template-columns: " \
+        "52px 1fr 1fr 52px; }" in CSS
+    assert ".m-espn-teams { grid-template-columns: 1fr 1fr; }" in CSS
+    assert ".m-espn-teams .m-line { grid-column: 1 / -1; " \
+        "grid-row: 2;" in CSS
+    # The under-records copy is hidden everywhere except the hub's
+    # phone layout (its show rule lives in the mobile hub tests).
+    assert ".m-h2h-under { display: none; }" in CSS
