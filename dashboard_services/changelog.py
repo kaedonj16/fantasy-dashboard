@@ -9,6 +9,12 @@ leave it out.
 
 CHANGELOG = [
     {
+        "date": "2026-12-14",
+        "tag": "feature",
+        "text": "Autopilot now has its own tab in the notification bell, next to Updates and ScoreZone, and its own section in Notification Settings where Autopilot Alerts can be turned off in one place.",
+        "link": "/autopilot"
+    },
+    {
         "date": "2026-12-12",
         "tag": "feature",
         "text": "Teams pages now carry a value label for every team (like Contender, Rebuilder, or Aging Core, with a trait when one is earned), built from what the roster's dynasty value actually sits in. Tap a label to see the numbers behind it, and the full set is explained in the page legend.",

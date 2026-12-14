@@ -278,6 +278,29 @@ def test_inbox_entry_recorded_when_only_one_channel_on(sent, monkeypatch):
     assert sent["inbox"][0]["league_name"] == NAMES[LEAGUE]
 
 
+def test_master_gate_off_sends_and_records_nothing(sent, monkeypatch):
+    # Notification Settings' Autopilot Alerts toggle (prefs["autopilot"])
+    # is the account-wide master gate: off means no immediate send, no
+    # queued routine report, and no bell entry, even with both
+    # per-league channels on.
+    monkeypatch.setattr(notify, "_autopilot_alerts_enabled", lambda a: False)
+    report = notify.notify_plan_waiting(
+        ACCOUNT, "espn", LEAGUE, SEASON, PLAN)
+    assert report["push"] is False and report["email"] is False
+    report = notify.notify_execution(
+        ACCOUNT, "espn", LEAGUE, SEASON, EXECUTED, PLAN)
+    assert report.get("queued") is False
+    notify.flush_queued_notifications()
+    assert sent["push"] == [] and sent["email"] == []
+    assert sent["inbox"] == [] and sent["queue"] == []
+
+
+def test_master_gate_defaults_on_without_opt_out(sent):
+    # No subscription prefs on file (the fixture never fakes the gate):
+    # the real lookup must default to enabled, preserving behavior.
+    assert notify._autopilot_alerts_enabled(ACCOUNT) is True
+
+
 def test_silent_run_records_no_inbox_entry(sent):
     report = notify.notify_execution(
         ACCOUNT, "espn", LEAGUE, SEASON,

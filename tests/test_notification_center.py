@@ -520,7 +520,7 @@ def test_broadcast_skips_changelog_opt_out_and_records_inbox(monkeypatch):
 
 def test_delivery_groups_cover_every_settings_type_once():
     keys = [t["key"] for g in pn.PUSH_DELIVERY_GROUPS for t in g["types"]]
-    assert len(keys) == len(set(keys)) == 18
+    assert len(keys) == len(set(keys)) == 19
     bucket_keys = {t["key"] for b in pn.PUSH_TYPE_BUCKETS for t in b["types"]}
     assert set(keys) == bucket_keys | {"changelog"}
     live = next(g for g in pn.PUSH_DELIVERY_GROUPS if g["id"] == "live")

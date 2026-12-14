@@ -17,7 +17,10 @@ Events (Phase 1 plan Step 6):
 
 Channels are gated by the league's stored per-league preferences
 (autopilot_store settings notify_push / notify_email; both default on,
-Kaedon's 2026-11-24 decision). Push goes through the existing account
+Kaedon's 2026-11-24 decision), and by the account-wide Autopilot
+Alerts toggle in Notification Settings (push prefs key "autopilot",
+default on): when that master toggle is off, _send and _queue both
+no-op, so no push, email, queue entry or bell entry is produced. Push goes through the existing account
 broadcast in utils.push_notifications; email through utils.email to the
 account's own address. Every dispatched event also lands once in the
 account's notifications bell inbox (record_user_notification, type
@@ -181,6 +184,26 @@ def _account_email(account_id) -> Optional[str]:
     return None
 
 
+def _autopilot_alerts_enabled(account_id) -> bool:
+    """Global master gate from Notification Settings (prefs["autopilot"]).
+
+    The per-league settings (notify_push / notify_email) still own the
+    per-channel choice for a league; this is the account-wide switch
+    added to Notification Settings, default ON so existing users see
+    no change. When it is off, nothing dispatches and nothing is
+    recorded in the bell inbox. Never raises: a lookup failure keeps
+    today's behavior.
+    """
+    try:
+        from utils.push_notifications import account_notif_enabled
+
+        return account_notif_enabled(str(account_id), "autopilot")
+    except Exception:
+        logger.debug("autopilot notify: master gate lookup failed",
+                     exc_info=True)
+        return True
+
+
 def _send(account_id, platform, league_id, season, settings,
           push_title, push_lines, email_subject, email_opener,
           email_lines, league_name="") -> Dict[str, Any]:
@@ -195,6 +218,8 @@ def _send(account_id, platform, league_id, season, settings,
     off, nothing is recorded.
     """
     report = {"push": False, "email": False}
+    if not _autopilot_alerts_enabled(account_id):
+        return report
     url = _page_url(platform, season, league_id)
     if settings.get("notify_push", True):
         try:
@@ -300,6 +325,8 @@ def _queue(account_id, platform, league_id, season, settings, kind,
     with _send, no inbox entry is recorded either).
     """
     report = {"push": False, "email": False, "queued": False}
+    if not _autopilot_alerts_enabled(account_id):
+        return report
     if not (settings.get("notify_push", True)
             or settings.get("notify_email", True)):
         return report

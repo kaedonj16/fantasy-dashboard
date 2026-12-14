@@ -131,6 +131,35 @@ def _filter_prefs(rows, notif_type):
     return result
 
 
+def account_notif_enabled(account_key, notif_type):
+    """Account-level master gate for one notif_type. Never raises.
+
+    Prefs are a per-account choice mirrored onto every device row of
+    the account (see /api/push/preferences), so any row whose prefs
+    explicitly disable the type disables it for the whole account.
+    Default is enabled: an account with no subscription rows, or no
+    explicit opt-out, keeps today's behavior.
+    """
+    acct = str(account_key or "").strip()
+    if not acct or not notif_type:
+        return True
+    try:
+        from dashboard_services.db import get_conn
+        with get_conn() as conn:
+            rows = conn.execute(
+                "SELECT prefs FROM push_subscriptions WHERE account_key = %s",
+                (acct,),
+            ).fetchall()
+        for r in rows or []:
+            prefs = r.get("prefs") if hasattr(r, "get") else None
+            if _prefs_dict(prefs).get(notif_type, True) is False:
+                return False
+    except Exception:
+        logger.debug("[push] account_notif_enabled lookup failed",
+                     exc_info=True)
+    return True
+
+
 def _prefs_dict(prefs_raw):
     """Parse a push_subscriptions prefs value (JSONB dict or TEXT) into a dict."""
     import json as _json
@@ -192,6 +221,14 @@ PUSH_TYPE_BUCKETS = [
         ],
     },
     {
+        "id": "autopilot",
+        "label": "Autopilot",
+        "blurb": "Lineup moves Autopilot makes for you",
+        "types": [
+            {"key": "autopilot", "label": "Autopilot Alerts"},
+        ],
+    },
+    {
         "id": "recaps",
         "label": "Recaps and watchlist",
         "blurb": "Weekly recaps and alerts on your starred players",
@@ -245,6 +282,15 @@ PUSH_DELIVERY_GROUPS = [
              "desc": "Your recap is ready on Tuesday morning."},
             {"key": "week_results", "label": "Weekly results across your leagues",
              "desc": "Your record for the week across all your leagues."},
+        ],
+    },
+    {
+        "id": "autopilot",
+        "label": "Autopilot",
+        "types": [
+            {"key": "autopilot", "label": "Autopilot Alerts",
+             "desc": "Lineup moves Autopilot makes, moves waiting for "
+                     "approval, and runs that need your attention."},
         ],
     },
     {

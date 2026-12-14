@@ -283,13 +283,16 @@ def test_panel_tabs_split_scorezone_types():
     assert "_niTabFor" in APP_JS
     assert 'data-ni-tab="updates"' in APP_JS
     assert 'data-ni-tab="scorezone"' in APP_JS
+    assert 'data-ni-tab="autopilot"' in APP_JS
     assert 'data-ni-list="updates"' in APP_JS
     assert 'data-ni-list="scorezone"' in APP_JS
+    assert 'data-ni-list="autopilot"' in APP_JS
     # Each tab carries its own unread count pill; empty states are
     # per-tab and the old single-list empty copy is gone.
     assert "ni-tab-count" in APP_JS
     assert "No updates yet." in APP_JS
     assert "No ScoreZone alerts yet." in APP_JS
+    assert "No Autopilot alerts yet." in APP_JS
     assert "No notifications yet." not in APP_JS
 
 
@@ -300,7 +303,7 @@ def test_panel_default_tab_is_scorezone_without_new_updates():
     # pin the panel to Updates (existence-based check), and a read
     # ScoreZone alert must not pull it to ScoreZone. Unseen changelog
     # entries are unread, so a fresh site update counts as new Updates.
-    assert "_niDefaultTab(updUnread > 0, szUnread > 0)" in APP_JS
+    assert "_niDefaultTab(updUnread > 0, szUnread > 0, apUnread > 0)" in APP_JS
     assert "updItems.some(i => i.inbox)" not in APP_JS
     # An explicit tap still wins over the default.
     assert "if (!niTabChosen) {" in APP_JS
@@ -316,6 +319,9 @@ ok(_niDefaultTab(false, true) === 'scorezone', 'no new updates + new scorezone -
 ok(_niDefaultTab(true, true) === 'updates', 'new updates present -> updates');
 ok(_niDefaultTab(true, false) === 'updates', 'new updates only -> updates');
 ok(_niDefaultTab(false, false) === 'updates', 'nothing new at all -> updates (changelog lives there)');
+ok(_niDefaultTab(false, false, true) === 'autopilot', 'only new autopilot -> autopilot');
+ok(_niDefaultTab(false, true, true) === 'scorezone', 'new scorezone beats new autopilot');
+ok(_niDefaultTab(true, false, true) === 'updates', 'new updates beats new autopilot');
 console.log('ni default tab ok');
 """ % (fn,)
     result = subprocess.run(
@@ -381,6 +387,7 @@ ok(_niTabFor('redzone_scores') === 'scorezone', 'TD alerts go to ScoreZone');
 ok(_niTabFor('close_game') === 'scorezone', 'close games go to ScoreZone');
 ok(_niTabFor('injury') === 'updates', 'injuries stay in Updates');
 ok(_niTabFor('changelog') === 'updates', 'changelog stays in Updates');
+ok(_niTabFor('autopilot') === 'autopilot', 'autopilot events get their own tab');
 ok(_niTabFor('recap_ready') === 'updates', 'recaps stay in Updates');
 ok(_niTabFor('') === 'updates', 'unknown types stay in Updates');
 

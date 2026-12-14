@@ -4116,6 +4116,9 @@ window._brPromoEligible = function () {
       { key: 'recap_ready', label: 'Weekly recap ready', desc: 'Your recap is ready on Tuesday morning.' },
       { key: 'week_results', label: 'Weekly results across your leagues', desc: 'Your record for the week across all your leagues.' },
     ] },
+    { id: 'autopilot', label: 'Autopilot', types: [
+      { key: 'autopilot', label: 'Autopilot Alerts', desc: 'Lineup moves Autopilot makes, moves waiting for approval, and runs that need your attention.' },
+    ] },
     { id: 'more', label: 'Also available', types: [
       { key: 'matchup_preview', label: 'Matchup previews', desc: 'Your matchup, key players and win odds before kickoff.' },
       { key: 'waiver_candidates', label: 'Waiver wire updates', desc: 'Priority targets about to be claimed in your leagues.' },
@@ -4374,6 +4377,7 @@ window._brPromoEligible = function () {
     }
     var liveGroup = groups.filter(function(g) { return g.id === 'live'; })[0];
     var digestGroup = groups.filter(function(g) { return g.id === 'digest'; })[0];
+    var autopilotGroup = groups.filter(function(g) { return g.id === 'autopilot'; })[0];
     var moreGroup = groups.filter(function(g) { return g.id === 'more'; })[0];
     var masterOn = groups.every(function(g) {
       return (g.types || []).every(function(t) { return prefs[t.key] !== false; });
@@ -4425,6 +4429,7 @@ window._brPromoEligible = function () {
       + masterRow
       + (liveGroup ? _groupSection(liveGroup) : '')
       + (digestGroup ? _groupSection(digestGroup) : '')
+      + (autopilotGroup ? _groupSection(autopilotGroup) : '')
       + deliverySection
       + moreSection
       + leagueSection
@@ -21998,8 +22003,9 @@ document.addEventListener("DOMContentLoaded", () => {
   let inboxItems = [];
   let inboxUnread = 0;
   let isDropdownOpen = false;
-  // Panel tabs: "updates" (everything else) vs "scorezone" (live game
-  // alerts). niTabChosen records an explicit tap so rebuilds (mark all
+  // Panel tabs: "updates" (everything else), "scorezone" (live game
+  // alerts) and "autopilot" (Autopilot events only). niTabChosen
+  // records an explicit tap so rebuilds (mark all
   // read) never yank the user off the tab they picked.
   let niActiveTab = "updates";
   let niTabChosen = false;
@@ -22077,28 +22083,34 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   // ── Notification center panel ──────────────────────────────────────────
-  // Two tabs over one inbox: the account's sent alerts newest first, with
+  // Three tabs over one inbox: the account's sent alerts newest first, with
   // the changelog folded in as an item type. ScoreZone holds the live
-  // game alerts (TDs + close games); Updates holds everything else,
-  // changelog included. A changelog entry whose headline matches a
+  // game alerts (TDs + close games); Autopilot holds Autopilot events
+  // only; Updates holds everything else, changelog included. A changelog entry whose headline matches a
   // recorded changelog inbox item is skipped (the inbox item is the same
   // alert, with a real read state).
   const _NI_SCOREZONE_TYPES = new Set(["redzone_scores", "close_game"]);
 
   function _niTabFor(type) {
+    if (type === "autopilot") return "autopilot";
     return _NI_SCOREZONE_TYPES.has(type) ? "scorezone" : "updates";
   }
 
   // Default tab when the bell opens: ScoreZone only when there is a NEW
-  // (unread) ScoreZone alert and nothing new on the Updates tab. Read /
-  // stale items never count on either side: an already-read Updates item
+  // (unread) ScoreZone alert and nothing new on the Updates tab, and
+  // Autopilot only when neither Updates nor ScoreZone has anything new
+  // but Autopilot does. Read /
+  // stale items never count on any side: an already-read Updates item
   // (or an already-seen changelog entry) must not pin the panel to
   // Updates, and a read ScoreZone alert must not pull it to ScoreZone.
   // An unseen changelog entry IS new on Updates (its read flag is
   // !(date > changelog_last_seen)), so a fresh site update keeps the
   // panel on Updates.
-  function _niDefaultTab(hasNewUpdates, hasNewScoreZone) {
-    return hasNewScoreZone && !hasNewUpdates ? "scorezone" : "updates";
+  function _niDefaultTab(hasNewUpdates, hasNewScoreZone, hasNewAutopilot) {
+    if (hasNewUpdates) return "updates";
+    if (hasNewScoreZone) return "scorezone";
+    if (hasNewAutopilot) return "autopilot";
+    return "updates";
   }
 
   // Switch the visible list + active tab styling inside the open panel.
@@ -22121,6 +22133,7 @@ document.addEventListener("DOMContentLoaded", () => {
     breakout_roster: ["ni-amber", "M4 19V5M4 19h16M8 15v-4M12 15V8M16 15v-6"],
     breakout_weekly: ["ni-amber", "M4 19V5M4 19h16M8 15v-4M12 15V8M16 15v-6"],
     changelog: ["ni-slate", "M4 5h13v14H4zM17 9h3v10h-3M7 9h7M7 13h7"],
+    autopilot: ["ni-navy", "M12 3v3M12 6a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM12 10v4l3 2"],
   };
   const _NI_DEFAULT = ["ni-slate", "M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"];
 
@@ -22226,14 +22239,18 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const updItems = items.filter(i => i.tab === "updates");
     const szItems = items.filter(i => i.tab === "scorezone");
+    const apItems = items.filter(i => i.tab === "autopilot");
     const updUnread = updItems.filter(i => !i.read).length;
     const szUnread = szItems.filter(i => !i.read).length;
+    const apUnread = apItems.filter(i => !i.read).length;
     // Land on ScoreZone only when ScoreZone has an unread alert and
     // Updates has nothing unread — read/stale items on either tab do
     // not count (an unseen changelog entry is unread, so it counts).
-    // An explicit tab tap this session always wins over this default.
+    // Autopilot is the fallback landing: only when neither Updates
+    // nor ScoreZone has anything unread. An explicit tab tap this
+    // session always wins over this default.
     if (!niTabChosen) {
-      niActiveTab = _niDefaultTab(updUnread > 0, szUnread > 0);
+      niActiveTab = _niDefaultTab(updUnread > 0, szUnread > 0, apUnread > 0);
     }
     const updHtml = updItems.length
       ? updItems.map(i => i.html).join("")
@@ -22241,6 +22258,9 @@ document.addEventListener("DOMContentLoaded", () => {
     const szHtml = szItems.length
       ? szItems.map(i => i.html).join("")
       : `<div class="ni-empty">No ScoreZone alerts yet.</div>`;
+    const apHtml = apItems.length
+      ? apItems.map(i => i.html).join("")
+      : `<div class="ni-empty">No Autopilot alerts yet.</div>`;
     const showMarkAll = inboxUnread > 0 || changelogUnseen();
     dropdown.innerHTML = `
       <div class="ni-stick">
@@ -22251,10 +22271,12 @@ document.addEventListener("DOMContentLoaded", () => {
         <div class="ni-tabs" role="tablist">
           <button type="button" class="ni-tab${niActiveTab === "updates" ? " active" : ""}" data-ni-tab="updates" role="tab" aria-selected="${niActiveTab === "updates" ? "true" : "false"}">Updates${updUnread ? `<span class="ni-tab-count">${updUnread}</span>` : ""}</button>
           <button type="button" class="ni-tab${niActiveTab === "scorezone" ? " active" : ""}" data-ni-tab="scorezone" role="tab" aria-selected="${niActiveTab === "scorezone" ? "true" : "false"}">ScoreZone${szUnread ? `<span class="ni-tab-count">${szUnread}</span>` : ""}</button>
+          <button type="button" class="ni-tab${niActiveTab === "autopilot" ? " active" : ""}" data-ni-tab="autopilot" role="tab" aria-selected="${niActiveTab === "autopilot" ? "true" : "false"}">Autopilot${apUnread ? `<span class="ni-tab-count">${apUnread}</span>` : ""}</button>
         </div>
       </div>
       <div class="ni-list" data-ni-list="updates"${niActiveTab === "updates" ? "" : " hidden"}>${updHtml}</div>
       <div class="ni-list" data-ni-list="scorezone"${niActiveTab === "scorezone" ? "" : " hidden"}>${szHtml}</div>
+      <div class="ni-list" data-ni-list="autopilot"${niActiveTab === "autopilot" ? "" : " hidden"}>${apHtml}</div>
       <button type="button" class="ni-foot" id="niNotifSettings">
         <span>Notification settings</span><span class="ni-chev">&rsaquo;</span>
       </button>
