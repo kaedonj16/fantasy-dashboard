@@ -12,8 +12,10 @@ makes the first would-be network call raise before it is made, so a
 team-season whose plays / roster / box scores are not all cached
 simply derives nothing instead of spending quota.  Every game is
 held to the same validation as a live fetch (derived receptions
-must equal the box score, named coverage gate, AND derived carries
-/ yards must equal the box rushing CAR/YDS), so only honestly
+must equal the box score, named coverage gate, AND derived rushing
+must reconcile with the box rushing CAR/YDS exactly - sacks folded
+onto the sacked player's line, kneel-downs onto the box's TEAM
+line, both derived from the plays), so only honestly
 validated games contribute splits.
 
 Compositions here are adopt_stored=False (cache alone, from

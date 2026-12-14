@@ -1967,10 +1967,15 @@ def _write_player_target_zones(
 # The rush-direction analogue of the target zones above: per
 # player-season, carries and yards split by rush direction
 # (left / middle / right - "middle" is the interior bucket), folded
-# ONLY from games whose derived per-player carries AND yards equal
-# the box-score rushing CAR/YDS exactly (the rush validation in
+# ONLY from games whose derived rushing reconciles with the
+# box-score rushing CAR/YDS exactly (the rush validation in
 # fetch_cfbd_targets_from_plays, the analogue of the REC gate for
-# targets).  Coverage (validated games composed, classified of
+# targets).  The reconciliation speaks the box's NCAA accounting:
+# sacks fold back onto the sacked player's line and kneel-downs
+# onto the box's TEAM line, both derived from the plays themselves
+# (see _SACK_JERSEY_RE); every player's own carries and yards
+# still match exactly, and a game that cannot be reconciled
+# exactly contributes nothing.  Coverage (validated games composed, classified of
 # total derived carries) is stored alongside, counted at write
 # time, with the same honesty rules: a carry with no direction word
 # in its play text is unclassified, never placed.
@@ -4945,6 +4950,33 @@ _RUSH_NAME_RE = re.compile(
 _SCORING_SUMMARY_RUSH_RE = re.compile(
     r"^\s*(.+?)\s+\d+\s+Yd\s+Run\b", re.IGNORECASE)
 
+# NCAA box-score accounting the play parse deliberately does NOT
+# mirror in its carry counters, reconciled exactly in
+# _validate_rush_game instead: the box counts a sack as a rushing
+# attempt for the sacked QB (real form, Ohio State vs Miami 2025:
+# playType "Sack", "#10 J.Sayin sacked for loss of 10 yards ..." -
+# Sayin's box line for that game is exactly his 5 sacks, 5 CAR for
+# -42 YDS), and credits kneel-downs to a "Team" pseudo-rusher (real
+# form: playType "Rush", "Kneel down by #11 C.Beck at MIA30 for
+# loss of 1 yard" - Miami's box " Team" line is exactly Beck's two
+# kneels, 2 CAR for -2 YDS).  Both play kinds are identifiable in
+# the play data itself, so the derivation counts them in their own
+# buckets (never as carries: the PBP conventions above stand) and
+# the rush gate folds them back onto the box's terms.
+_SACK_JERSEY_RE = re.compile(
+    r"#(\d+)\s+([A-Za-z])\."
+    r"([A-Za-z][A-Za-z'.\-]*(?:\s+[A-Za-z][A-Za-z'.\-]*){0,2})"
+    r"\s+sacked\b",
+    re.IGNORECASE,
+)
+_SACK_NAME_RE = re.compile(
+    r"\b([A-Z][a-zA-Z'\-]+)\s+([A-Z][a-zA-Z'\-]+)\s+sacked\b")
+_KNEEL_JERSEY_RE = re.compile(
+    r"kneel\s+down\s+by\s+#(\d+)\s+([A-Za-z])\."
+    r"([A-Za-z][A-Za-z'.\-]*(?:\s+[A-Za-z][A-Za-z'.\-]*){0,2})",
+    re.IGNORECASE,
+)
+
 # Per-player counters a single game can produce (composition-level
 # fields - games_covered and the team denominators - live on the
 # composed row, not here).
@@ -5018,6 +5050,44 @@ def _resolve_rusher(play, by_jersey, by_name, roster_names) -> Optional[str]:
     return None
 
 
+def _resolve_sacked(play, by_jersey, by_name, roster_names) -> Optional[str]:
+    """
+    Name_lower of the player sacked on one play, or None.  The real
+    CFBD text form is the jersey form ("Shotgun #10 J.Sayin sacked
+    for loss of 10 yards to the OSU17 (#3 A.Mesidor)"); a bare
+    full-name form is the fallback, mirroring _resolve_rusher.
+    """
+    text = _play_text(play)
+    if not text:
+        return None
+    m = _SACK_JERSEY_RE.search(text)
+    if m:
+        return _resolve_receiver(
+            _safe_int(m.group(1)), m.group(2), m.group(3),
+            by_jersey, by_name, roster_names=roster_names)
+    m = _SACK_NAME_RE.search(text)
+    if m:
+        return _resolve_receiver(
+            None, m.group(1)[0], m.group(2), by_jersey, by_name,
+            first_full=m.group(1), roster_names=roster_names)
+    return None
+
+
+def _resolve_kneeler(play, by_jersey, by_name, roster_names) -> Optional[str]:
+    """
+    Name_lower of the player who knelt on one play, or None.  The
+    real CFBD text form is "Kneel down by #11 C.Beck at MIA30 for
+    loss of 1 yard" (typed Rush, but with no "rush" word for
+    _resolve_rusher to read, so kneels never counted as carries).
+    """
+    m = _KNEEL_JERSEY_RE.search(_play_text(play))
+    if not m:
+        return None
+    return _resolve_receiver(
+        _safe_int(m.group(1)), m.group(2), m.group(3),
+        by_jersey, by_name, roster_names=roster_names)
+
+
 def _derive_game_targets(plays, team, by_jersey, by_name, roster_names=None):
     """
     Parse one game's plays for `team`'s offense.
@@ -5029,6 +5099,9 @@ def _derive_game_targets(plays, team, by_jersey, by_name, roster_names=None):
              "big_catches": n, "air_yards": n}}},
              "rush_zones": {name: {direction: {"carries": n,
              "yards": n}}},
+             "sacks": {name: {"carries": n, "yards": n}},
+             "kneels": {name: {"carries": n, "yards": n}},
+             "sack_kneel_unresolved": int,
              "pbp": {name: {counter: n, ..., "rec_top": [yds],
              "rush_top": [yds]}}} - or None
     when the payload carries no offense field at all, in which case plays
@@ -5042,7 +5115,13 @@ def _derive_game_targets(plays, team, by_jersey, by_name, roster_names=None):
     (red-zone / third-down / script splits, air vs YAC, chunk lists -
     see the conventions block above _RUSH_JERSEY_RE); it is computed
     from the detailed parse, so the summary fill in _validate_game
-    never changes it.
+    never changes it.  "sacks" / "kneels" carry the two NCAA
+    box-score accounting plays in their own buckets (see the block
+    above _SACK_JERSEY_RE): they are NOT carries in the pbp counters,
+    they exist so _validate_rush_game can reconcile the box's terms
+    exactly; a sack or kneel whose player resolves to no roster
+    player increments "sack_kneel_unresolved" instead, which fails
+    that reconciliation outright.
     """
     plays = plays or []
     if not any(_play_offense(p) for p in plays):
@@ -5052,6 +5131,9 @@ def _derive_game_targets(plays, team, by_jersey, by_name, roster_names=None):
     summary: Dict[str, int] = {}
     zones: Dict[str, Dict[Tuple[str, str], Dict[str, int]]] = {}
     rush_zones: Dict[str, Dict[str, Dict[str, int]]] = {}
+    sacks: Dict[str, Dict[str, int]] = {}
+    kneels: Dict[str, Dict[str, int]] = {}
+    sack_kneel_unresolved = 0
     pbp: Dict[str, Dict[str, Any]] = {}
     attempts = 0
     named = 0
@@ -5081,11 +5163,45 @@ def _derive_game_targets(plays, team, by_jersey, by_name, roster_names=None):
             continue
         is_pass, completed, mention = _pass_attempt_info(play)
         if not is_pass:
+            ptype = str(play.get("playType") or "").lower()
+            if ptype == "sack":
+                # Sacks are typed separately by the feed and are NOT
+                # carries in the pbp counters - but the NCAA box
+                # counts them as rushing attempts for the sacked
+                # player, so they are bucketed here for the rush
+                # gate's exact reconciliation (see _SACK_JERSEY_RE).
+                sname2 = _resolve_sacked(play, by_jersey, by_name,
+                                         roster_names)
+                if sname2:
+                    sentry2 = sacks.setdefault(
+                        sname2, {"carries": 0, "yards": 0})
+                    sentry2["carries"] += 1
+                    sentry2["yards"] += (
+                        _safe_int(play.get("yardsGained")) or 0)
+                else:
+                    sack_kneel_unresolved += 1
+                continue
             # Carries: the plays the feed types as a rush (plus the
             # summary-text form), rusher resolved to the roster.
-            ptype = str(play.get("playType") or "").lower()
             if ptype in ("rush", "rushing touchdown") or \
                     _SCORING_SUMMARY_RUSH_RE.match(_play_text(play)):
+                if _KNEEL_JERSEY_RE.search(_play_text(play)):
+                    # A kneel-down is typed Rush but names no "rush"
+                    # for the rusher resolver, and the box credits
+                    # kneels to a TEAM pseudo-rusher, not the
+                    # kneeler: bucket it for the gate's TEAM-line
+                    # reconciliation, never as a carry.
+                    kname = _resolve_kneeler(play, by_jersey, by_name,
+                                             roster_names)
+                    if kname:
+                        kentry = kneels.setdefault(
+                            kname, {"carries": 0, "yards": 0})
+                        kentry["carries"] += 1
+                        kentry["yards"] += (
+                            _safe_int(play.get("yardsGained")) or 0)
+                    else:
+                        sack_kneel_unresolved += 1
+                    continue
                 rname = _resolve_rusher(play, by_jersey, by_name,
                                         roster_names)
                 if rname:
@@ -5184,7 +5300,9 @@ def _derive_game_targets(plays, team, by_jersey, by_name, roster_names=None):
             pentry["rec_top"] = _top3_merge(pentry["rec_top"], [pyds])
     return {"targets": targets, "receptions": receptions,
             "summary": summary, "attempts": attempts, "named": named,
-            "zones": zones, "rush_zones": rush_zones, "pbp": pbp}
+            "zones": zones, "rush_zones": rush_zones, "pbp": pbp,
+            "sacks": sacks, "kneels": kneels,
+            "sack_kneel_unresolved": sack_kneel_unresolved}
 
 
 def _box_receptions(box_payload, game_id, team, roster_names):
@@ -5697,8 +5815,12 @@ def fetch_cfbd_targets_from_plays(
     direction-classified carries, derived carries overall).  Rush
     splits fold ONLY from games that pass the RUSH validation on
     top of the game's target validation: derived per-player carries
-    and rushing yards must equal the box score's CAR/YDS exactly
-    (canonical name keys, the same discipline as the REC gate).  A
+    and rushing yards must reconcile with the box score's CAR/YDS
+    exactly (canonical name keys, the same discipline as the REC
+    gate), where the reconciliation folds derived sacks back onto
+    the sacked player's box line and derived kneel-downs onto the
+    box's TEAM line - the two NCAA accounting differences, both
+    proven from the plays themselves.  A
     game failing the rush gate still counts for targets / zones /
     PBP exactly as before - it contributes no rush splits, so the
     run map never carries a game its own totals cannot prove.
@@ -5905,18 +6027,36 @@ def fetch_cfbd_targets_from_plays(
                             roster_names, derived):
         """
         True when the game's derived rushing survives the box-score
-        truth check: per-player carries AND yards (from the PBP
-        parse's own counters) equal the box rushing CAR/YDS exactly,
-        compared on canonical name keys like the REC gate.  The game
-        is located in the hint week's box payload when a hint is
-        given, else by scanning candidate weeks (payloads are
-        cached, shared with _validate_game).  A provably rush-less
-        game (no derived carries AND an empty box rushing line)
-        validates with zero carries.  Any doubt - game not locatable,
-        a rusher the parse could not resolve, a yardage mismatch -
-        fails: the game contributes no rush splits.
+        truth check, compared on canonical name keys like the REC
+        gate.  The comparison reconciles the two NCAA accounting
+        differences the play data itself proves, and stays exact
+        everywhere else:
+
+          * The box counts SACKS as rushing attempts for the sacked
+            player; the parse counts sacks in their own bucket
+            (derived["sacks"]), so the derived sack carries/yards
+            fold back onto each player's line before comparing.
+          * The box credits KNEEL-DOWNS to a "team" pseudo-rusher;
+            the parse resolves kneels to the kneeling player
+            (derived["kneels"]), so the box's team line must equal
+            the game's total derived kneels exactly.
+
+        Per player, (derived carries + derived sacks) and (derived
+        yards + derived sack yards) must equal box CAR/YDS exactly.
+        A sack or kneel the parse could not resolve to the roster
+        fails the game outright (it cannot be reconciled exactly).
+        The game is located in the hint week's box payload when a
+        hint is given, else by scanning candidate weeks (payloads
+        are cached, shared with _validate_game).  A provably
+        rush-less game (no derived carries, sacks or kneels AND an
+        empty box rushing line) validates with zero carries.  Any
+        doubt - game not locatable, a rusher the parse could not
+        resolve, a yardage mismatch - fails: the game contributes
+        no rush splits.
         """
         if derived is None:
+            return False
+        if int(derived.get("sack_kneel_unresolved") or 0):
             return False
         derived_car: Dict[str, int] = {}
         derived_yds: Dict[str, int] = {}
@@ -5925,6 +6065,16 @@ def fetch_cfbd_targets_from_plays(
             if car:
                 derived_car[n] = car
                 derived_yds[n] = int(entry.get("rush_yds_total") or 0)
+        sack_c = _canon_sums(
+            {n: int(v.get("carries") or 0)
+             for n, v in (derived.get("sacks") or {}).items()})
+        sack_y = _canon_sums(
+            {n: int(v.get("yards") or 0)
+             for n, v in (derived.get("sacks") or {}).items()})
+        kneel_car = sum(int(v.get("carries") or 0)
+                        for v in (derived.get("kneels") or {}).values())
+        kneel_yds = sum(int(v.get("yards") or 0)
+                        for v in (derived.get("kneels") or {}).values())
         if week_hint:
             weeks_to_try = [week_hint]
         else:
@@ -5936,7 +6086,7 @@ def fetch_cfbd_targets_from_plays(
             rush = _box_rushing(payload, game_id, team, roster_names)
             if rush is None:
                 continue  # game not in this week's payload; keep looking
-            if not derived_car:
+            if not derived_car and not sack_c and not kneel_car:
                 return len(rush) == 0
             der_c = _canon_sums(derived_car)
             der_y = _canon_sums(derived_yds)
@@ -5944,10 +6094,18 @@ def fetch_cfbd_targets_from_plays(
                 {n: int(v.get("carries") or 0) for n, v in rush.items()})
             box_y = _canon_sums(
                 {n: int(v.get("yards") or 0) for n, v in rush.items()})
-            keys = set(der_c) | set(box_c)
+            # The box's "team" pseudo-rusher line (kneel-downs) is
+            # not a player: it must equal the derived kneel totals
+            # exactly, and it leaves the per-player comparison.
+            team_key = _canonical_name_key("team")
+            if (box_c.pop(team_key, 0) != kneel_car
+                    or box_y.pop(team_key, 0) != kneel_yds):
+                return False
+            keys = set(der_c) | set(box_c) | set(sack_c)
             return all(
-                der_c.get(k, 0) == box_c.get(k, 0)
-                and der_y.get(k, 0) == box_y.get(k, 0) for k in keys)
+                der_c.get(k, 0) + sack_c.get(k, 0) == box_c.get(k, 0)
+                and der_y.get(k, 0) + sack_y.get(k, 0) == box_y.get(k, 0)
+                for k in keys)
         return False
 
     def _fetch_plays(season_year: int, team: str, week: Optional[int] = None):

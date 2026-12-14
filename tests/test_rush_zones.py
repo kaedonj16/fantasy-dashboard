@@ -2,8 +2,13 @@
 
 The rush-direction analogue of the target zones: direction from the
 play text's word after "rush" (left / middle / right - middle is the
-interior bucket), folded only from games whose derived per-player
-carries AND yards equal the box score's rushing CAR/YDS exactly.
+interior bucket), folded only from games whose derived rushing
+reconciles with the box score's rushing CAR/YDS exactly.  The
+reconciliation speaks the box's NCAA accounting, both halves proven
+against the cached Ohio State vs Miami 2025 payloads: sacks count
+as rushing attempts for the sacked QB in the box (Sayin's line was
+exactly his 5 sacks, 5 CAR for -42 YDS) and kneel-downs are
+credited to a " Team" pseudo-rusher (exactly the QB's kneels).
 A carry with no direction word (the scoring-summary form) stays
 unclassified - per game, classified + unclassified == derived
 carries, always.  Storage replaces a player-season's rows per
@@ -149,6 +154,75 @@ class TestDeriveGameRushZones:
     def test_keeper_counts_too(self):
         zones = self._derived()["rush_zones"]["julian sayin"]
         assert zones == {"left": {"carries": 1, "yards": 3}}
+
+
+# ── NCAA accounting: sacks and kneel-downs ──────────────────────
+# Real CFBD forms, verified against the cached Ohio State vs Miami
+# 2025 payloads: sacks are typed "Sack" ("Shotgun #10 J.Sayin
+# sacked for loss of 10 yards to the OSU17 (#3 A.Mesidor)") and the
+# box counts them as rushing attempts for the sacked QB (Sayin's
+# box line in that game is exactly his 5 sacks: 5 CAR for -42 YDS);
+# kneels are typed "Rush" ("Kneel down by #11 C.Beck at MIA30 for
+# loss of 1 yard") and the box credits them to a " Team" line
+# (Miami's is exactly Beck's two kneels: 2 CAR for -2 YDS).  The
+# parse buckets both in their own fields - never as carries - and
+# the rush gate reconciles them exactly (see TestFetchRushSink).
+
+
+def _sayin_sack_plays():
+    """Sayin's five sacks from the real game: -10, -6, -13, -4, -9
+    (box: 5 CAR for -42 YDS, and no other rushing line for him)."""
+    return [
+        _play(f"Shotgun #10 J.Sayin sacked for loss of {yds} yards "
+              f"to the Maryla17 (#3 A.Mesidor)", id=f"s{i}",
+              playType="Sack", yardsToGoal=73, yardsGained=-yds)
+        for i, yds in enumerate((10, 6, 13, 4, 9))
+    ]
+
+
+class TestDeriveSacksKneels:
+    def _derived(self, plays):
+        by_jersey, by_name, roster_names = _roster_maps()
+        return ing._derive_game_targets(
+            plays, "Ohio State", by_jersey, by_name, roster_names)
+
+    def test_sacks_bucket_exactly_the_box_line(self):
+        derived = self._derived(_sayin_sack_plays())
+        assert derived["sacks"] == {
+            "julian sayin": {"carries": 5, "yards": -42}}
+        # Sacks are not carries in the PBP counters, ever.
+        assert "julian sayin" not in derived["pbp"]
+        assert derived["sack_kneel_unresolved"] == 0
+
+    def test_kneels_bucket_to_the_kneeler(self):
+        derived = self._derived([
+            _play("Kneel down by #10 J.Sayin at Maryla40 for loss "
+                  "of 1 yard", id="k1", playType="Rush",
+                  yardsToGoal=60, yardsGained=-1),
+            _play("(0:39) Kneel down by #10 J.Sayin at Maryla41 for "
+                  "loss of 1 yard", id="k2", playType="Rush",
+                  yardsToGoal=61, yardsGained=-1),
+        ])
+        assert derived["kneels"] == {
+            "julian sayin": {"carries": 2, "yards": -2}}
+        assert "julian sayin" not in derived["pbp"]
+        assert derived["sack_kneel_unresolved"] == 0
+
+    def test_unresolved_sack_is_counted_not_dropped(self):
+        derived = self._derived([
+            _play("Shotgun #99 Q.Unknown sacked for loss of 8 yards",
+                  id="s9", playType="Sack", yardsToGoal=60,
+                  yardsGained=-8),
+        ])
+        assert derived["sacks"] == {}
+        assert derived["sack_kneel_unresolved"] == 1
+
+    def test_sacks_do_not_enter_rush_zones_or_coverage_totals(self):
+        derived = self._derived(_bo_game_plays() + _sayin_sack_plays())
+        # Sayin's only rush-zone entry stays his 3-yard keeper.
+        assert derived["rush_zones"]["julian sayin"] == {
+            "left": {"carries": 1, "yards": 3}}
+        assert derived["pbp"]["julian sayin"]["plays_carries"] == 1
 
 
 def _box_payload(rushing, receiving=None, game_id=9001):
@@ -414,5 +488,92 @@ class TestFetchRushSink:
     def test_yardage_mismatch_also_fails(self, rush_fetch_env):
         result, collected = self._run(
             rush_fetch_env, {"Bo Jackson": {"carries": 5, "yards": 30}})
+        assert result["jeremiah smith"][2025]["targets"] == 3
+        assert collected == {}
+
+    # ── The sack/kneel game: same Fahey game, plus Sayin keeper
+    # (1 for 3), two Sayin sacks (-10, -7) and one Sayin kneel
+    # (-1).  NCAA box terms: Sayin 3 CAR for -14 YDS (keeper +
+    # sacks), a Team line of 1 CAR for -1 YDS (the kneel), Jackson
+    # untouched at 5 for 27.
+    def _run_sack_game(self, state, box_rushing):
+        state["roster"] = _ROSTER_2025 + [
+            {"firstName": "Julian", "lastName": "Sayin", "jersey": 10}]
+        osu = "Ohio State"
+
+        def p(pid, text, **kw):
+            play = {"playText": text, "offense": osu,
+                    "defense": "Ball State", "gameId": 555,
+                    "id": pid, "week": 3}
+            play.update(kw)
+            return play
+
+        state["plays"] = _fahey_game_plays() + [
+            p(20, "#10 J.Sayin rush left for 3 yards gain to the "
+                  "BallSt30", playType="Rush", yardsToGoal=33,
+              yardsGained=3),
+            p(21, "Shotgun #10 J.Sayin sacked for loss of 10 yards "
+                  "to the BallSt43 (#3 A.Mesidor)", playType="Sack",
+              yardsToGoal=33, yardsGained=-10),
+            p(22, "Shotgun #10 J.Sayin sacked for loss of 7 yards "
+                  "to the BallSt50 (#3 A.Mesidor)", playType="Sack",
+              yardsToGoal=43, yardsGained=-7),
+            p(23, "Kneel down by #10 J.Sayin at BallSt44 for loss "
+                  "of 1 yard", playType="Rush", yardsToGoal=44,
+              yardsGained=-1),
+        ]
+        state["box"] = {(2025, 3): _box_payload(
+            box_rushing, {"Jeremiah Smith": 2}, game_id=555)}
+        collected = {}
+
+        def _sink(season, team, zones_by_name, coverage_by_name):
+            collected["zones"] = zones_by_name
+            collected["coverage"] = coverage_by_name
+
+        result = ing.fetch_cfbd_targets_from_plays(
+            2026, {2025: ["Ohio State"]}, adopt_stored=False,
+            rush_sink=_sink)
+        return result, collected
+
+    _SACK_GAME_BOX = {
+        "Bo Jackson": {"carries": 5, "yards": 27},
+        "Julian Sayin": {"carries": 3, "yards": -14},
+        "Team": {"carries": 1, "yards": -1},
+    }
+
+    def test_sack_and_kneel_game_now_folds(self, rush_fetch_env):
+        result, collected = self._run_sack_game(
+            rush_fetch_env, dict(self._SACK_GAME_BOX))
+        assert result["jeremiah smith"][2025]["targets"] == 3
+        assert collected["zones"]["bo jackson"] == {
+            "middle": (2, 7), "right": (1, 2), "left": (1, 6)}
+        # Only the keeper is a carry: sacks and the kneel never
+        # enter Sayin's rush splits or coverage totals.
+        assert collected["zones"]["julian sayin"] == {"left": (1, 3)}
+        assert collected["coverage"]["julian sayin"] == {
+            "games_covered": 1, "classified": 1, "total": 1}
+        assert collected["coverage"]["bo jackson"] == {
+            "games_covered": 1, "classified": 4, "total": 5}
+
+    def test_sack_line_off_by_a_yard_still_fails(self, rush_fetch_env):
+        box = dict(self._SACK_GAME_BOX)
+        box["Julian Sayin"] = {"carries": 3, "yards": -13}
+        result, collected = self._run_sack_game(rush_fetch_env, box)
+        assert result["jeremiah smith"][2025]["targets"] == 3
+        assert collected == {}
+
+    def test_kneel_without_a_team_line_still_fails(
+            self, rush_fetch_env):
+        box = dict(self._SACK_GAME_BOX)
+        del box["Team"]
+        result, collected = self._run_sack_game(rush_fetch_env, box)
+        assert result["jeremiah smith"][2025]["targets"] == 3
+        assert collected == {}
+
+    def test_team_line_beyond_the_kneels_still_fails(
+            self, rush_fetch_env):
+        box = dict(self._SACK_GAME_BOX)
+        box["Team"] = {"carries": 2, "yards": -2}
+        result, collected = self._run_sack_game(rush_fetch_env, box)
         assert result["jeremiah smith"][2025]["targets"] == 3
         assert collected == {}
