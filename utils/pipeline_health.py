@@ -10,9 +10,12 @@ from utils.data_cache import (  # noqa: F401,F403
     health_path,
     write_step_health,
     read_health,
+    note_read_failure,
+    read_failure_counts,
+    HEALTH_READ_ERROR_KEY,
 )
 
-__all__ = ['CACHE_DIR', 'HEALTH_FILENAME', '_VALID_STATUSES', 'health_path', 'write_step_health', 'read_health']
+__all__ = ['CACHE_DIR', 'HEALTH_FILENAME', '_VALID_STATUSES', 'health_path', 'write_step_health', 'read_health', 'note_read_failure', 'read_failure_counts', 'HEALTH_READ_ERROR_KEY']
 
 
 # --- monkeypatch propagation (see utils/_shim.py) ---

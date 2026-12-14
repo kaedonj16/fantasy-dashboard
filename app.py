@@ -1215,12 +1215,14 @@ def _ensure_minified_appjs() -> str:
         text = src.read_text(encoding="utf-8")
         minified = safe_jsmin(text)
         if minified is None or len(minified) < len(text) * 0.4:
+            logger.warning("[app.js] minify declined / sanity check failed, "
+                           "serving unminified app.js")
             return "app.js"  # minify declined / sanity check failed -- serve original
         out.write_text(minified, encoding="utf-8")
         meta.write_text(sidecar_value(src_hash), encoding="utf-8")
         return "app.min.js"
     except Exception as _e:  # minifier missing or any failure → safe fallback
-        logger.info("[app.js] minify unavailable, serving unminified: %s", _e)
+        logger.warning("[app.js] minify unavailable, serving unminified: %s", _e)
         return "app.js"
 
 
@@ -1284,7 +1286,7 @@ def _ensure_public_js() -> str:
                             len(minified) // 1024, len(full) // 1024)
                 return "public.min.js"
         except Exception as _e:
-            logger.info("[public.js] minify unavailable: %s", _e)
+            logger.warning("[public.js] minify unavailable, serving unminified public.js: %s", _e)
         return "public.js"
     except Exception as _e:
         logger.warning("[public.js] build failed, serving full app.js: %s", _e)
@@ -1344,7 +1346,7 @@ def _ensure_features_js() -> str:
                 logger.info("[app-features.js] built: %d KB min", len(minified) // 1024)
                 return "app-features.min.js"
         except Exception as _e:
-            logger.info("[app-features.js] minify unavailable: %s", _e)
+            logger.warning("[app-features.js] minify unavailable, serving unminified: %s", _e)
         return "app-features.js"
     except Exception as _e:
         logger.warning("[app-features.js] build failed: %s", _e)
@@ -1369,12 +1371,14 @@ def _ensure_minified_css() -> str:
         import rcssmin
         minified = rcssmin.cssmin(src.read_text(encoding="utf-8"))
         if not minified or len(minified) < len(src.read_text(encoding="utf-8")) * 0.3:
+            logger.warning("[dashboard.css] minify declined / sanity check "
+                           "failed, serving unminified dashboard.css")
             return "dashboard.css"
         out.write_text(minified, encoding="utf-8")
         meta.write_text(src_hash, encoding="utf-8")
         return "dashboard.min.css"
     except Exception as _e:
-        logger.info("[dashboard.css] minify unavailable, serving unminified: %s", _e)
+        logger.warning("[dashboard.css] minify unavailable, serving unminified: %s", _e)
         return "dashboard.css"
 
 
@@ -29472,10 +29476,28 @@ def _player_nfl_eligibility_cached(player_id: str, season: int) -> tuple[bool, b
 _COMPLETED_WEEKS_CACHE: dict = {}  # (player_id, season) -> (ts, [weeks])
 _COMPLETED_WEEKS_TTL = 600
 _COMPLETED_WEEKS_MAX = 512
+# Swallowed-failure counts by stage, so a broken completed-weeks path is
+# visible (warning logs + this counter) instead of silently looking like
+# "this player has no completed weeks".
+_COMPLETED_WEEKS_FAILURES: dict = {"read": 0, "compute": 0, "write": 0}
 
 
-def _player_completed_weeks_cached(player_id: str, season: int) -> tuple:
-    """player_completed_weeks behind in-process + shared (Redis) caches."""
+def _completed_weeks_failure(stage: str) -> None:
+    _COMPLETED_WEEKS_FAILURES[stage] = _COMPLETED_WEEKS_FAILURES.get(stage, 0) + 1
+    try:
+        from utils.data_cache import note_read_failure
+        note_read_failure(f"completed_weeks_{stage}")
+    except Exception:
+        pass
+
+
+def _player_completed_weeks_cached(player_id: str, season: int):
+    """player_completed_weeks behind in-process + shared (Redis) caches.
+
+    Returns a tuple of week numbers on success (empty tuple = the player
+    genuinely has no completed weeks), or None when the computation
+    FAILED -- callers must not read None as "no completed weeks".
+    """
     pid = str(player_id)
     key = (pid, int(season))
     if not _pd_aux_cache_active():
@@ -29484,7 +29506,10 @@ def _player_completed_weeks_cached(player_id: str, season: int) -> tuple:
             return tuple(int(w) for w in (
                 player_completed_weeks(pid, int(season)) or ()))
         except Exception:
-            return ()
+            _completed_weeks_failure("compute")
+            logger.warning("[completed-weeks] computation failed for %s/%s",
+                           pid, season, exc_info=True)
+            return None
     now = time.time()
     hit = _COMPLETED_WEEKS_CACHE.get(key)
     if hit and now - hit[0] < _COMPLETED_WEEKS_TTL:
@@ -29499,20 +29524,24 @@ def _player_completed_weeks_cached(player_id: str, season: int) -> tuple:
                            (_shared["ts"], list(_weeks)), _COMPLETED_WEEKS_MAX)
             return _weeks
     except Exception:
-        logger.debug("[completed-weeks] shared cache read failed", exc_info=True)
+        _completed_weeks_failure("read")
+        logger.warning("[completed-weeks] shared cache read failed", exc_info=True)
     try:
         from utils.season_qualification import player_completed_weeks
         _weeks = tuple(int(w) for w in (player_completed_weeks(pid, int(season)) or ()))
     except Exception:
-        logger.debug("[completed-weeks] computation failed", exc_info=True)
-        return ()
+        _completed_weeks_failure("compute")
+        logger.warning("[completed-weeks] computation failed for %s/%s",
+                       pid, season, exc_info=True)
+        return None
     _lru_cache_put(_COMPLETED_WEEKS_CACHE, key, (now, list(_weeks)),
                    _COMPLETED_WEEKS_MAX)
     try:
         from dashboard_services import player_details_store as _pd_store
         _pd_store.set_json("cw", key, list(_weeks), now, _COMPLETED_WEEKS_TTL)
     except Exception:
-        logger.debug("[completed-weeks] shared cache write failed", exc_info=True)
+        _completed_weeks_failure("write")
+        logger.warning("[completed-weeks] shared cache write failed", exc_info=True)
     return _weeks
 
 

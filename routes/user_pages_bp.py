@@ -948,6 +948,22 @@ def api_portfolio_actions():
         # caught up" - report it as incomplete.
         return jsonify({"actions": [], "scan": _scan_payload(force_incomplete=True)})
 
+    def _actions_cache_hit_response(payload, hit_ts):
+        """Serve a fresh complete scan from _ACTIONS_CACHE.
+
+        Scoped strengthening of the existing 60s cache (no precompute
+        rewrite): the response now advertises its remaining TTL as a
+        private Cache-Control max-age plus an X-Actions-Cache marker, so
+        any standards-based client/proxy layer can reuse the exact window
+        the server already guarantees instead of rescanning, and cache
+        hits are observable in response headers.
+        """
+        _resp = jsonify(payload)
+        _remaining = max(1, int(_ACTIONS_TTL - (time.time() - hit_ts)))
+        _resp.headers["Cache-Control"] = f"private, max-age={_remaining}"
+        _resp.headers["X-Actions-Cache"] = "hit"
+        return _resp
+
     # Cheap cache probe BEFORE the heavy preamble (resolve_my_leagues live
     # enrichment, the PRO sweep, player/value loads): a fresh complete scan
     # is served without paying any of it. The key needs only the session
@@ -964,8 +980,9 @@ def api_portfolio_actions():
         with _ACTIONS_LOCK:
             _probe_hit = _ACTIONS_CACHE.get(_probe_key)
             if _probe_hit and time.time() - _probe_hit[0] < _ACTIONS_TTL:
-                return jsonify(_reattach_done_states(
-                    _probe_hit[1], _user_key(), _probe_season, _probe_week))
+                return _actions_cache_hit_response(_reattach_done_states(
+                    _probe_hit[1], _user_key(), _probe_season, _probe_week),
+                    _probe_hit[0])
 
     nfl_state = get_nfl_state() or {}
     season = int(nfl_state.get("season") or datetime.now().year)
@@ -1857,8 +1874,8 @@ def api_portfolio_actions():
         _now_c = time.time()
         _hit = _ACTIONS_CACHE.get(_actions_key)
         if _hit and _now_c - _hit[0] < _ACTIONS_TTL:
-            return jsonify(_reattach_done_states(
-                _hit[1], _captured_ukey, season, week))
+            return _actions_cache_hit_response(_reattach_done_states(
+                _hit[1], _captured_ukey, season, week), _hit[0])
         _started = _ACTIONS_INFLIGHT.get(_actions_key)
         if _started and _now_c - _started < 120.0:
             _holder = _ACTIONS_PENDING.get(_actions_key)
