@@ -67,12 +67,26 @@ def build_team_schedule(*, platform: str, league_id: str, season: int, roster_id
                         get_week: Callable[[int], list[dict]], details: bool = False,
                         only_week: int | None = None) -> dict:
     from dashboard_services.api import team_avatar
+    from dashboard_services.display_names import team_label_from_user
     from utils.data_cache import load_players_index
 
     roster_by_id = {str(r.get("roster_id")): r for r in rosters}
     if str(roster_id) not in roster_by_id:
         raise KeyError("roster not found")
-    user_by_owner = {str(u.get("user_id")): u for u in users}
+    # A provider can stamp the same owner id on every roster (Yahoo returns
+    # the caller's manager guid for all ten teams), so an owner-id lookup is
+    # only trustworthy when that id is unique in the league. Users carrying a
+    # roster_id are matched by roster first, and the roster's own team_name
+    # (via team_label_from_user) outranks any user-level label.
+    _owner_counts: dict[str, int] = {}
+    for u in users:
+        _uid = str(u.get("user_id") or "")
+        if _uid:
+            _owner_counts[_uid] = _owner_counts.get(_uid, 0) + 1
+    user_by_owner = {str(u.get("user_id")): u for u in users
+                     if _owner_counts.get(str(u.get("user_id") or ""), 0) == 1}
+    user_by_roster = {str(u.get("roster_id")): u for u in users
+                      if u.get("roster_id") is not None}
     players = load_players_index() or {} if details else {}
 
     def _settings_of(rid: str) -> dict:
@@ -97,9 +111,8 @@ def build_team_schedule(*, platform: str, league_id: str, season: int, roster_id
 
     def team_meta(rid: str) -> dict:
         r = roster_by_id.get(str(rid)) or {}
-        u = user_by_owner.get(str(r.get("owner_id"))) or {}
-        metadata = u.get("metadata") or {}
-        return {"roster_id": str(rid), "team_name": metadata.get("team_name") or u.get("display_name") or f"Team {rid}",
+        u = user_by_roster.get(str(rid)) or user_by_owner.get(str(r.get("owner_id"))) or {}
+        return {"roster_id": str(rid), "team_name": team_label_from_user(u, r, fallback=f"Team {rid}"),
                 "avatar": team_avatar(platform, r, users) or "",
                 "record": _record_of(rid),
                 "points_for": _points_total(rid, "fpts", "fpts_decimal"),
