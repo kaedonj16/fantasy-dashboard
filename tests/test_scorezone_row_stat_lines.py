@@ -8,7 +8,9 @@ the same lowercase grammar as the feed's _cumeLine. A player with no stat_line
 
 Also covers the additive mapper keys (pass_att / pass_cmp / fga / xpa) that
 rz_stat_line_from_ps now carries from the box score so QB and K lines can
-show attempts. Those keys are unscored: _lineToPts never reads them.
+show attempts. pass_att / pass_cmp / xpa are unscored; _lineToPts reads fga
+only to derive missed FGs (attempts minus makes) when a line carries no
+fgmiss keys.
 """
 
 import json
@@ -45,7 +47,7 @@ _FNS = [
     "_n", "_fmt", "_pos", "_name", "_team", "_statLine",
     "_normGameStatus", "_playerGameState", "_gameStatus", "_gameLine",
     "_posHtml", "_injuryDot", "_defPtsAllowed", "_rowStatLine",
-    "_fgRate", "_fgPts", "_lineToPts", "_scoringForPid", "_playerPts",
+    "_fgRate", "_fgPts", "_fgMissRate", "_fgMissPts", "_lineToPts", "_scoringForPid", "_playerPts",
     "_playerRowHtml", "_rosterCard",
 ]
 

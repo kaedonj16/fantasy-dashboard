@@ -37797,6 +37797,45 @@ function _rzFgRate(yds, s) {
   }
   return firstPresent || 0;
 }
+// Missed-FG mirror of scorezone.js _fgMissRate / _fgMissPts: a miss
+// subtracts at the league's own fgmiss rate (bucket-aware when the line
+// carries fgmiss buckets; box lines fall back to fga - fgm at the flat
+// rate). Present-but-zero keys must not shadow the real rate, same as makes.
+function _rzFgMissRate(yds, s) {
+  yds = parseFloat(yds || 0) || 0;
+  var order;
+  if (yds >= 60) order = ['fgmiss_60p', 'fgmiss_50p', 'fgmiss_40_49', 'fgmiss_0_39', 'fgmiss'];
+  else if (yds >= 50) order = ['fgmiss_50_59', 'fgmiss_50p', 'fgmiss_40_49', 'fgmiss_0_39', 'fgmiss'];
+  else if (yds >= 40) order = ['fgmiss_40_49', 'fgmiss_0_39', 'fgmiss'];
+  else if (yds >= 30) order = ['fgmiss_30_39', 'fgmiss_0_39', 'fgmiss'];
+  else if (yds >= 20) order = ['fgmiss_20_29', 'fgmiss_0_39', 'fgmiss'];
+  else if (yds > 0)   order = ['fgmiss_0_19', 'fgmiss_0_39', 'fgmiss'];
+  else order = ['fgmiss'];
+  var firstPresent = null;
+  for (var i = 0; i < order.length; i++) {
+    if (s[order[i]] == null) continue;
+    var rate = parseFloat(s[order[i]] || 0) || 0;
+    if (firstPresent === null) firstPresent = rate;
+    if (rate !== 0) return rate;
+  }
+  return firstPresent || 0;
+}
+function _rzFgMissPts(sl, s) {
+  var n = function(x) { return parseFloat(x || 0) || 0; };
+  var bucketed = 0, pts = 0;
+  var bd = { fgmiss_0_19: 10, fgmiss_20_29: 25, fgmiss_30_39: 35, fgmiss_0_39: 30,
+             fgmiss_40_49: 45, fgmiss_50_59: 55, fgmiss_50p: 55, fgmiss_60p: 60 };
+  var hasMissKeys = sl.fgmiss != null;
+  Object.keys(bd).forEach(function(k) {
+    if (sl[k] != null) hasMissKeys = true;
+    var c = n(sl[k]); if (!c) return;
+    bucketed += c; pts += c * _rzFgMissRate(bd[k], s);
+  });
+  var total = hasMissKeys ? n(sl.fgmiss) : Math.max(0, n(sl.fga) - n(sl.fgm));
+  var unbucketed = Math.max(0, total - bucketed);
+  if (unbucketed) pts += unbucketed * _rzFgMissRate(0, s);
+  return pts;
+}
 function _rzFgPts(sl, s) {
   var n = function(x) { return parseFloat(x || 0) || 0; };
   var bucketed = 0, pts = 0;
@@ -37810,6 +37849,9 @@ function _rzFgPts(sl, s) {
   if (unbucketed) pts += unbucketed * _rzFgRate(n(sl.fg_yds) || n(sl.fg_long), s);
   var perYd = n(s.fgm_yds);
   if (perYd) pts += (n(sl.fg_yds) || n(sl.fg_long)) * perYd;
+  // Missed FGs subtract at the league's fgmiss rate so the modal summary
+  // total matches the ScoreZone feed (0 where the league does not penalize).
+  pts += _rzFgMissPts(sl, s);
   return pts;
 }
 
