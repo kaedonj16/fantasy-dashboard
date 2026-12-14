@@ -38,7 +38,6 @@
   var _bigPlaysOnly = false; // TD or >=4 fantasy pts
   var _heroMid    = null;
   var _heroTouched = false; // true once the viewer explicitly picks/clears the hero matchup
-  var _heroExpanded = false; // matchup hero shows full cards (default: one-line score strip)
   // Strip arrow-scroll targets, one per horizontal strip (hero matchups,
   // NFL games). An arrow click records its destination here so a live poll
   // that replaces the strip node mid-animation restores the TARGET, not
@@ -4919,85 +4918,84 @@
       var _gainStr = (_gain >= 0 ? '+' : '') + _gain.toFixed(1);
       _deltaHtml = '<div class="rz-delta-strip"><span class="rz-delta ' + (_gain >= 0 ? 'pos' : 'neg') + '">' + _gainStr + ' this update</span></div>';
     }
-    // Compact header: until expanded, matchups render as two-row score
-    // strips in the same carousel wrap (tap a strip to expand the full
-    // cards; tap the selected full card to collapse back).
-    if (!_heroExpanded) {
-      var stripStatus = function(ms) {
-        return ms.state === 'final' ? 'Final' : ms.state === 'live' ? 'Live'
-          : ms.state === 'toplay' ? 'To play' : '–';
-      };
-      var stripItem = function(id, nameA, ptsA, ridA, nameB, ptsB, ridB, ms, selected, leagueName, isViewer) {
-        var aLead = ptsA >= ptsB;
-        // Two compact rows (one per team: name flexes, score right) so
-        // team names stay fully readable at phone widths; the one-line
-        // form ellipsized names to a character or two. Status rides a
-        // corner pill on the card's top-right border, NOT the second
-        // row, where it read as part of team B's score line. The
-        // unknown state ('–') gets no pill.
-        var pillCls = ms.state === 'live' ? ' is-live'
-          : ms.state === 'final' ? ' is-final'
-          : ms.state === 'toplay' ? ' is-toplay' : '';
-        var pill = pillCls
-          ? '<span class="rz-mcs-pill' + pillCls + '"><span class="rz-mcs-pill-dot"></span>' + stripStatus(ms) + '</span>'
-          : '';
-        return '<div class="rz-mc-strip' + (selected ? ' selected' : '') + (ms.state === 'live' ? ' is-live' : '') + (isViewer ? ' viewer-matchup' : '') + '" data-heromid="' + id + '"'
-          + ' role="button" tabindex="0" aria-pressed="' + (selected ? 'true' : 'false') + '"'
-          + ' aria-label="' + _esc(_matchupAria(nameA, ptsA, nameB, ptsB, ms)) + '">'
-          + pill
-          + '<div class="rz-mcs-main">'
-          + '<div class="rz-mcs-row">'
-          + (leagueName ? '<span class="rz-mcs-league">' + _esc(leagueName) + '</span>' : '')
-          + '<span class="rz-mcs-name">' + _esc(nameA) + '</span>'
-          + '<span class="rz-mcs-score' + (aLead ? ' lead' : '') + '" data-score-rid="' + ridA + '">' + _fmt(ptsA) + '</span>'
-          + '</div>'
-          + '<div class="rz-mcs-row">'
-          + '<span class="rz-mcs-name">' + _esc(nameB) + '</span>'
-          + '<span class="rz-mcs-score' + (!aLead ? ' lead' : '') + '" data-score-rid="' + ridB + '">' + _fmt(ptsB) + '</span>'
-          + '</div>'
-          + '</div>'
-          + '<span class="rz-mcs-chev">' + _DIR_ICONS.chev + '</span>'
-          + '</div>';
-      };
-      if (_scope === 'user') {
-        var sMine = _myMatchups();
-        var sPending = (_mlLoaded || _mlFailed) && _mlNames.length && sMine.length < _mlNames.length;
-        if (sMine.length && !sPending) {
-          var sCards = sMine.map(function(m) {
-            var opp = _oppOf(m);
-            var myPts = parseFloat(m.points || 0), oppPts = parseFloat(opp ? opp.points || 0 : 0);
-            var ms = _matchupState(m, opp);
-            var oppName = opp ? (_ownerName(opp.roster_id) || 'Opp') : 'Opp';
-            return stripItem(String(m.roster_id), 'Me', myPts, String(m.roster_id),
-              oppName, oppPts, opp ? String(opp.roster_id) : '', ms,
-              _heroMid === String(m.roster_id), m.league_name || '', true);
-          }).join('');
-          return _heroCardsWrap(_deltaHtml, sCards);
-        }
-      } else {
-        var sGroups = {};
-        (_state.matchups || []).forEach(function(m) {
-          var mid = String(m.matchup_id);
-          (sGroups[mid] = sGroups[mid] || []).push(m);
-        });
-        var sMyMid = null;
-        var sMine2 = _myMatchups();
-        if (sMine2[0]) sMyMid = String(sMine2[0].matchup_id);
-        var sMids = Object.keys(sGroups).sort(function(a, b) {
-          if (a === sMyMid) return -1;
-          if (b === sMyMid) return 1;
-          return parseInt(a) - parseInt(b);
-        });
-        var sCards2 = sMids.map(function(mid) {
-          var pair = sGroups[mid], a = pair[0], b = pair[1];
-          if (!b) return '';
-          var ms = _matchupState(a, b);
-          return stripItem(mid, _ownerName(a.roster_id) || 'Team', parseFloat(a.points || 0), String(a.roster_id),
-            _ownerName(b.roster_id) || 'Team', parseFloat(b.points || 0), String(b.roster_id), ms,
-            _heroMid === mid, '', mid === sMyMid);
-        }).filter(Boolean).join('');
-        if (sCards2) return _heroCardsWrap(_deltaHtml, sCards2);
+    // Compact header: matchups render as two-row score strips in the
+    // same carousel wrap (tap a strip to select it; tap the selected
+    // strip again to clear). The full-card rendering below is only a
+    // fall-through fallback for states the strip cannot render yet
+    // (e.g. My Leagues while leagues are still streaming/pending).
+    var stripStatus = function(ms) {
+      return ms.state === 'final' ? 'Final' : ms.state === 'live' ? 'Live'
+        : ms.state === 'toplay' ? 'To play' : '–';
+    };
+    var stripItem = function(id, nameA, ptsA, ridA, nameB, ptsB, ridB, ms, selected, leagueName, isViewer) {
+      var aLead = ptsA >= ptsB;
+      // Two compact rows (one per team: name flexes, score right) so
+      // team names stay fully readable at phone widths; the one-line
+      // form ellipsized names to a character or two. Status rides a
+      // corner pill on the card's top-right border, NOT the second
+      // row, where it read as part of team B's score line. The
+      // unknown state ('–') gets no pill.
+      var pillCls = ms.state === 'live' ? ' is-live'
+        : ms.state === 'final' ? ' is-final'
+        : ms.state === 'toplay' ? ' is-toplay' : '';
+      var pill = pillCls
+        ? '<span class="rz-mcs-pill' + pillCls + '"><span class="rz-mcs-pill-dot"></span>' + stripStatus(ms) + '</span>'
+        : '';
+      return '<div class="rz-mc-strip' + (selected ? ' selected' : '') + (ms.state === 'live' ? ' is-live' : '') + (isViewer ? ' viewer-matchup' : '') + '" data-heromid="' + id + '"'
+        + ' role="button" tabindex="0" aria-pressed="' + (selected ? 'true' : 'false') + '"'
+        + ' aria-label="' + _esc(_matchupAria(nameA, ptsA, nameB, ptsB, ms)) + '">'
+        + pill
+        + '<div class="rz-mcs-main">'
+        + '<div class="rz-mcs-row">'
+        + (leagueName ? '<span class="rz-mcs-league">' + _esc(leagueName) + '</span>' : '')
+        + '<span class="rz-mcs-name">' + _esc(nameA) + '</span>'
+        + '<span class="rz-mcs-score' + (aLead ? ' lead' : '') + '" data-score-rid="' + ridA + '">' + _fmt(ptsA) + '</span>'
+        + '</div>'
+        + '<div class="rz-mcs-row">'
+        + '<span class="rz-mcs-name">' + _esc(nameB) + '</span>'
+        + '<span class="rz-mcs-score' + (!aLead ? ' lead' : '') + '" data-score-rid="' + ridB + '">' + _fmt(ptsB) + '</span>'
+        + '</div>'
+        + '</div>'
+        + '</div>';
+    };
+    if (_scope === 'user') {
+      var sMine = _myMatchups();
+      var sPending = (_mlLoaded || _mlFailed) && _mlNames.length && sMine.length < _mlNames.length;
+      if (sMine.length && !sPending) {
+        var sCards = sMine.map(function(m) {
+          var opp = _oppOf(m);
+          var myPts = parseFloat(m.points || 0), oppPts = parseFloat(opp ? opp.points || 0 : 0);
+          var ms = _matchupState(m, opp);
+          var oppName = opp ? (_ownerName(opp.roster_id) || 'Opp') : 'Opp';
+          return stripItem(String(m.roster_id), 'Me', myPts, String(m.roster_id),
+            oppName, oppPts, opp ? String(opp.roster_id) : '', ms,
+            _heroMid === String(m.roster_id), m.league_name || '', true);
+        }).join('');
+        return _heroCardsWrap(_deltaHtml, sCards);
       }
+    } else {
+      var sGroups = {};
+      (_state.matchups || []).forEach(function(m) {
+        var mid = String(m.matchup_id);
+        (sGroups[mid] = sGroups[mid] || []).push(m);
+      });
+      var sMyMid = null;
+      var sMine2 = _myMatchups();
+      if (sMine2[0]) sMyMid = String(sMine2[0].matchup_id);
+      var sMids = Object.keys(sGroups).sort(function(a, b) {
+        if (a === sMyMid) return -1;
+        if (b === sMyMid) return 1;
+        return parseInt(a) - parseInt(b);
+      });
+      var sCards2 = sMids.map(function(mid) {
+        var pair = sGroups[mid], a = pair[0], b = pair[1];
+        if (!b) return '';
+        var ms = _matchupState(a, b);
+        return stripItem(mid, _ownerName(a.roster_id) || 'Team', parseFloat(a.points || 0), String(a.roster_id),
+          _ownerName(b.roster_id) || 'Team', parseFloat(b.points || 0), String(b.roster_id), ms,
+          _heroMid === mid, '', mid === sMyMid);
+      }).filter(Boolean).join('');
+      if (sCards2) return _heroCardsWrap(_deltaHtml, sCards2);
     }
     if (_scope === 'user') {
       var mine = _myMatchups();
@@ -6537,32 +6535,25 @@
       });
       el.addEventListener('click', function() {
         var mid = el.dataset.heromid;
-        // Compact header: tapping a score strip expands the full cards
-        // (and selects that matchup); tapping the selected full card
-        // collapses back to the strip.
+        // Compact header: the score strips are a pure toggle -- tapping
+        // a strip selects that matchup, tapping the already-selected
+        // strip clears the selection. There is no expansion step.
         if (el.classList.contains('rz-mc-strip')) {
           // Tapping the already-selected strip card clears the selection
           // (the same clear the filter chip's data-clear-hero handler
-          // performs); tapping any other strip card selects + expands it.
+          // performs); tapping any other strip card selects it.
           if (_heroMid === mid) {
             _heroMid = null;
-            _heroExpanded = false;
             _heroTouched = true;
             _savePrefs();
             _feedPage = 0;
             _render();
             return;
           }
-          _heroExpanded = true;
           _heroMid = mid;
           _heroTouched = true;
           _savePrefs();
           _feedPage = 0;
-          _render();
-          return;
-        }
-        if (_heroExpanded && _heroMid === mid) {
-          _heroExpanded = false;
           _render();
           return;
         }

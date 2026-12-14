@@ -15,6 +15,10 @@ CSS/JS): the global button:active press dropped the arrows 16px out
 from under the click (clicks ate themselves), the hero row's missing
 scroll-padding misaligned every snap position by 40px, and poll
 restores animated smoothly from 0. All three are pinned below.
+Third follow-up (2026-12-13): the symmetric 40px left gutter read as a
+big empty gap before the first pill, so both strips now keep only the
+right arrow gutter, and the strip's expand step is gone entirely --
+tapping a strip selects it, tapping the selected strip clears it.
 Source-assertion style, matching test_scorezone_game_strip.py.
 """
 
@@ -86,9 +90,14 @@ def test_corner_pill_css_straddles_the_top_right_border():
 # ── Arrows: gutters, one-card scroll, single smooth driver ──────────────────
 def test_arrows_sit_in_gutters_on_desktop_and_hide_on_phone():
     row = _css_block(".rz-hero-cards-row {")
-    assert "padding: 14px 40px 6px 40px" in row
+    # No left gutter on desktop: the first card sits flush at the content
+    # edge (the left arrow is hidden at scroll start, so a left gutter
+    # read as a big empty gap). Only the right gutter remains, for the
+    # next arrow over the peek card.
+    assert "padding: 14px 40px 6px 0" in row
+    assert "scroll-padding-inline: 0 40px" in row
     # The phone block lands right after the arrow-off rule: arrows hidden,
-    # pre-gutter padding restored.
+    # same flush-left padding.
     after_off = DASHBOARD_CSS.split(".rz-hero-arrow.rz-arrow-off", 1)[1][:700]
     assert "@media (max-width: 768px)" in after_off
     assert ".rz-hero-arrow" in after_off and "display: none" in after_off
@@ -171,8 +180,11 @@ def test_game_strip_renders_both_arrows_in_a_scroller():
 
 def test_game_strip_arrows_sit_in_gutters_and_hide_on_phone():
     scroll = _css_block(".rz-game-strip-scroll {")
-    assert "padding: 3px 40px 7px" in scroll
-    assert "scroll-padding-inline: 40px" in scroll
+    # Same asymmetric treatment as the hero strip: content gutter on the
+    # left (no empty gap before the first pill), 40px arrow gutter only
+    # on the right.
+    assert "padding: 3px 40px 7px var(--rz-content-gutter)" in scroll
+    assert "scroll-padding-inline: var(--rz-content-gutter) 40px" in scroll
     assert "scroll-behavior: smooth" in scroll
     after = DASHBOARD_CSS.split(".rz-game-strip-scroll::-webkit-scrollbar", 1)[1][:600]
     assert "@media (max-width: 768px)" in after
@@ -196,15 +208,15 @@ def test_arrow_active_state_keeps_the_centering_transform():
 
 def test_hero_row_scroll_padding_matches_its_gutter():
     # _stripTargetFor computes targets as offsetLeft minus the left
-    # gutter; scroll-padding-inline equal to the gutter makes that the
-    # item's actual snap position. The hero row lacked it (the game row
-    # had it): measured snap positions sat 40px past every target, the
-    # row settled at scrollLeft 40 on load, and landed clicks rested at
-    # the snap point instead of the recorded target.
+    # gutter (derived from the computed paddingLeft); scroll-padding-
+    # inline equal to the gutters makes that the item's actual snap
+    # position. The hero row's left gutter is now 0 on desktop too, so
+    # snap positions equal the item positions themselves; the 40px
+    # right gutter remains for the next arrow.
     row = _css_block(".rz-hero-cards-row {")
-    assert "scroll-padding-inline: 40px" in row
-    # Phone padding is asymmetric (0 left / 40px right); its snap
-    # padding follows it.
+    assert "scroll-padding-inline: 0 40px" in row
+    # Phone padding is the same asymmetric shape (0 left / 40px right);
+    # its snap padding follows it.
     after_off = DASHBOARD_CSS.split(".rz-hero-arrow.rz-arrow-off", 1)[1][:700]
     assert "scroll-padding-inline: 0 40px" in after_off
 
@@ -230,13 +242,14 @@ def test_selected_strip_card_tap_clears_the_selection():
     )[0]
     # The toggle condition matches the rendered selected state (_heroMid
     # is what stripItem renders as selected) and sits in the strip branch,
-    # before the select + expand path.
+    # before the plain select path. The strip is a pure toggle now: there
+    # is no expansion state anywhere in the script.
+    assert "_heroExpanded" not in SCOREZONE_JS
     assert "if (_heroMid === mid)" in wire
     clear = wire.split("if (_heroMid === mid)", 1)[1].split("return;", 1)[0]
     assert "_heroMid = null" in clear
-    assert "_heroExpanded = false" in clear
     # The clear mirrors the data-clear-hero chip handler exactly.
     assert "_heroTouched = true" in clear
     assert "_savePrefs()" in clear
     assert "_feedPage = 0" in clear
-    assert wire.index("if (_heroMid === mid)") < wire.index("_heroExpanded = true;")
+    assert wire.index("if (_heroMid === mid)") < wire.index("_heroMid = mid;")
