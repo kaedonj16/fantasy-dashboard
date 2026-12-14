@@ -110,6 +110,50 @@ def test_player_stats_label_ruling():
     assert "_boxSheetEls.body.innerHTML = _boxSheetBodyHtml();" in sz
 
 
+# ── TEAM toggle state + team-stats comparison ────────────────────────────
+def _gs_teamcmp_block(seg: str) -> str:
+    start = seg.index("function gsBoxTeamStatsHtml(")
+    end = seg.index("function gsBoxFantasyPts(", start)
+    return seg[start:end]
+
+
+def _gs_box_body(seg: str) -> str:
+    start = seg.index("function gsBoxBodyHtml()")
+    end = seg.index("function gsRenderBoard()", start)
+    return seg[start:end]
+
+
+def test_gs_toggle_has_a_team_button_between_the_teams():
+    body = _gs_box_body(_sheet_segment())
+    assert "[away.team, 'TEAM', home.team]" in body
+    # TEAM is a persistent toggle state: the default-team guard must not
+    # reset it back to a real team key on the next render.
+    assert "box.team === 'TEAM'" in body
+    # The shared toggle click delegation carries the state through as-is.
+    assert "gsSheet.box.team = teamBtn.getAttribute('data-box-team');" in _sheet_segment()
+
+
+def test_gs_teamcmp_renders_payload_rows_on_the_shared_grid():
+    seg = _sheet_segment()
+    block = _gs_teamcmp_block(seg)
+    # Same shared class set as the ScoreZone sheet's comparison table.
+    assert "rz-bs-teamcmp" in block
+    assert "rz-bs-col-val" in block and "rz-bs-col-lab" in block
+    assert "r.away_num" in block and "r.home_num" in block
+    # Lower-is-better rows flip the leader.
+    assert "r.kind === 'lower'" in block
+    # Bars only on counting rows, share-based against the combined total.
+    assert "r.kind === 'counting'" in block
+    assert "aNum / (aNum + hNum)" in block
+    assert "hNum / (aNum + hNum)" in block
+    # The TEAM state consumes the payload's shaped team_stats rows and
+    # swaps the player tables out; the section line stays plain here.
+    body = _gs_box_body(seg)
+    assert "team === 'TEAM'" in body
+    assert "gsBoxTeamStatsHtml(d.team_stats || [], away, home)" in body
+    assert "'<div class=\"rz-bs-sec\">Player stats</div>' + toggle" in body
+
+
 def test_sheet_plays_pull_to_refresh():
     seg = _sheet_segment()
     # The gesture helper is a self-contained, harness-extractable block.
@@ -219,6 +263,18 @@ def test_game_sheet_events_harness_passes():
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "ALL GAME SHEET EVENT HARNESS CHECKS PASSED" in result.stdout
+
+
+def test_game_sheet_boxscore_harness_passes():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available for the game sheet boxscore harness")
+    harness = ROOT / "tests" / "game_sheet_boxscore_harness.mjs"
+    result = subprocess.run(
+        [node, str(harness)], capture_output=True, text=True, cwd=str(ROOT)
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "ALL GAME SHEET BOXSCORE HARNESS CHECKS PASSED" in result.stdout
 
 
 def test_sheet_name_cell_is_a_flex_row():

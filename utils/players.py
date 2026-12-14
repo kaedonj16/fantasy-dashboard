@@ -887,6 +887,94 @@ def _cell_value(stats: dict, col: dict):
     return v
 
 
+# Team-stats comparison rows for the box score sheet, in display order.
+# kind drives the frontend only: "counting" rows get share bars, "lower"
+# rows flip the leader (fewer is better); the rest just bold the leader.
+_TEAM_STAT_ROWS = (
+    ("totalYards", "Total yards", "counting"),
+    ("netPassingYards", "Passing yards", "counting"),
+    ("rushingYards", "Rushing yards", "counting"),
+    ("firstDowns", "First downs", "counting"),
+    ("totalOffensivePlays", "Total plays", "counting"),
+    ("yardsPerPlay", "Yards per play", "rate"),
+    ("thirdDownEff", "Third down", "rate"),
+    ("fourthDownEff", "Fourth down", "rate"),
+    ("redZoneAttempts", "Red zone", "rate"),
+    ("turnovers", "Turnovers", "lower"),
+    ("possessionTime", "Time of possession", "counting"),
+    ("totalPenaltiesYards", "Penalties", "lower"),
+    ("sacksYardsLost", "Sacks allowed", "lower"),
+    ("punts", "Punts", "lower"),
+)
+
+
+def _team_stat_num(key: str, entry) -> Optional[float]:
+    """Numeric value for one team-stat entry, or None when not derivable.
+
+    Prefers the parser's stored value; falls back to parsing the display
+    string per stat shape (possession clock, made-att efficiency lines,
+    count-first penalty / sacks lines, plain numbers).
+    """
+    if not isinstance(entry, dict):
+        return None
+    v = entry.get("value")
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return float(v)
+    disp = str(entry.get("display") or "").strip()
+    if not disp:
+        return None
+    if key == "possessionTime" and ":" in disp:
+        mins, _, secs = disp.partition(":")
+        try:
+            return float(mins) * 60 + float(secs)
+        except ValueError:
+            return None
+    if key in ("thirdDownEff", "fourthDownEff", "redZoneAttempts") and "-" in disp:
+        made, _, att = disp.partition("-")
+        try:
+            att_f = float(att)
+            return float(made) / att_f if att_f else None
+        except ValueError:
+            return None
+    if key in ("sacksYardsLost", "totalPenaltiesYards") and "-" in disp:
+        try:
+            return float(disp.split("-", 1)[0])
+        except ValueError:
+            return None
+    try:
+        return float(disp.replace(",", ""))
+    except ValueError:
+        return None
+
+
+def _team_stat_rows(box: dict, away: str, home: str) -> list[dict]:
+    """Ordered comparison rows from a box body's parsed teamStats.
+
+    A row appears only when at least one side recorded the stat; a side
+    that did not keeps a None display/value rather than a faked zero.
+    """
+    raw = box.get("teamStats") if isinstance(box.get("teamStats"), dict) else {}
+    by_abbr = {_canon(k): v for k, v in raw.items() if isinstance(v, dict)}
+    away_stats = by_abbr.get(_canon(away)) or {}
+    home_stats = by_abbr.get(_canon(home)) or {}
+    rows: list[dict] = []
+    for key, label, kind in _TEAM_STAT_ROWS:
+        a_entry = away_stats.get(key)
+        h_entry = home_stats.get(key)
+        if not isinstance(a_entry, dict) and not isinstance(h_entry, dict):
+            continue
+        rows.append({
+            "key": key,
+            "label": label,
+            "kind": kind,
+            "away": (a_entry or {}).get("display"),
+            "home": (h_entry or {}).get("display"),
+            "away_num": _team_stat_num(key, a_entry),
+            "home_num": _team_stat_num(key, h_entry),
+        })
+    return rows
+
+
 def shape_boxscore_payload(
     box: dict,
     *,
@@ -977,6 +1065,7 @@ def shape_boxscore_payload(
             "clock": "",
             "view_team": view_team,
             "teams": {},
+            "team_stats": [],
         }
 
     # Collect players per team.
@@ -1116,6 +1205,7 @@ def shape_boxscore_payload(
         "clock": clock,
         "view_team": view_team if view_team in teams_out else (home or away),
         "teams": teams_out,
+        "team_stats": _team_stat_rows(box, away, home),
     }
 
 

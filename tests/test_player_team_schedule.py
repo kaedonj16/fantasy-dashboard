@@ -121,6 +121,64 @@ def test_shape_boxscore_missing_vs_zero():
     assert qb["cells"]["rush_yds"] is None
 
 
+def test_shape_boxscore_team_stats_rows_pass_through():
+    """Parsed teamStats become ordered comparison rows: display strings kept
+    verbatim, numerics derived per stat shape, missing stats absent."""
+    box = {
+        "home": "GB",
+        "away": "ATL",
+        "homePts": "14",
+        "awayPts": "35",
+        "gameStatusCode": "2",
+        "playerStats": {
+            "1": {
+                "longName": "Only Pass",
+                "teamAbv": "ATL",
+                "Passing": {"passCompletions": "1", "passAttempts": "2",
+                            "passYds": "10", "passTD": "0", "int": "0"},
+            },
+        },
+        "teamStats": {
+            "ATL": {
+                "totalYards": {"display": "498", "value": 498},
+                "thirdDownEff": {"display": "6-10", "value": 0.6},
+                "possessionTime": {"display": "37:05", "value": 2225},
+                "sacksYardsLost": {"display": "0-0", "value": 0},
+                "punts": {"display": "2", "value": 2},
+            },
+            "GB": {
+                "totalYards": {"display": "328", "value": 328},
+                "thirdDownEff": {"display": "6-15", "value": 0.4},
+                "possessionTime": {"display": "22:55", "value": 1375},
+                "sacksYardsLost": {"display": "1-1", "value": 1},
+                "punts": {"display": "5", "value": 5},
+            },
+        },
+    }
+    payload = shape_boxscore_payload(
+        box,
+        game_id="20250907_ATL@GB",
+        view_team="ATL",
+        players_index={"9": {"name": "Only Pass", "team": "ATL", "pos": "QB", "tankId": "1"}},
+    )
+    rows = payload["team_stats"]
+    assert [r["key"] for r in rows] == [
+        "totalYards", "thirdDownEff", "possessionTime", "sacksYardsLost", "punts",
+    ]
+    total = rows[0]
+    assert total["label"] == "Total yards" and total["kind"] == "counting"
+    assert (total["away"], total["home"]) == ("498", "328")
+    assert (total["away_num"], total["home_num"]) == (498.0, 328.0)
+    poss = rows[2]
+    assert poss["label"] == "Time of possession"
+    assert (poss["away_num"], poss["home_num"]) == (2225.0, 1375.0)
+    sacks = rows[3]
+    assert sacks["label"] == "Sacks allowed" and sacks["kind"] == "lower"
+    assert (sacks["away"], sacks["home"]) == ("0-0", "1-1")
+    # A stat neither side recorded produces no row, never a zero row.
+    assert all(r["key"] != "rushingYards" for r in rows)
+
+
 def test_enrich_from_scores_skips_matchup_mismatch():
     """Regression: a scoreboard that ignored its date parameter once pasted
     one week's final (LAC @ BUF) over every other week of BUF's schedule.

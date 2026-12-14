@@ -8132,6 +8132,51 @@
     return d.status || '';
   }
 
+  // Team-stats comparison for the toggle's TEAM state: one shared table on
+  // a fixed 40/20/40 grid, away value left, stat label centered, home value
+  // right. Rows arrive shaped from the payload (key/label/kind + display
+  // strings + numerics); counting rows also get a thin share bar inside
+  // each value column, growing toward the center label.
+  function _boxTeamStatsHtml(rows, away, home) {
+    if (!rows.length) {
+      return '<div class="rz-bs-empty"><p>No team stats yet.</p></div>';
+    }
+    var body = rows.map(function(r) {
+      var aNum = (r.away_num === null || r.away_num === undefined) ? null : Number(r.away_num);
+      var hNum = (r.home_num === null || r.home_num === undefined) ? null : Number(r.home_num);
+      var lead = '';
+      if (aNum !== null && hNum !== null && isFinite(aNum) && isFinite(hNum) && aNum !== hNum) {
+        lead = (r.kind === 'lower' ? aNum < hNum : aNum > hNum) ? 'away' : 'home';
+      }
+      var html = '<tr>'
+        + '<td class="rz-bs-teamcmp-val' + (lead === 'away' ? ' is-lead' : '') + '">'
+        + (r.away === null || r.away === undefined || r.away === '' ? '–' : _esc(String(r.away))) + '</td>'
+        + '<td class="rz-bs-teamcmp-lab">' + _esc(r.label || '') + '</td>'
+        + '<td class="rz-bs-teamcmp-val' + (lead === 'home' ? ' is-lead' : '') + '">'
+        + (r.home === null || r.home === undefined || r.home === '' ? '–' : _esc(String(r.home))) + '</td>'
+        + '</tr>';
+      if (r.kind === 'counting' && aNum !== null && hNum !== null
+          && isFinite(aNum) && isFinite(hNum) && (aNum + hNum) > 0) {
+        var aShare = Math.round(aNum / (aNum + hNum) * 1000) / 10;
+        var hShare = Math.round(hNum / (aNum + hNum) * 1000) / 10;
+        html += '<tr class="rz-bs-teamcmp-bar">'
+          + '<td><span class="rz-bs-teamcmp-track"><span class="rz-bs-teamcmp-fill rz-bs-teamcmp-fill-a'
+          + (lead === 'away' ? ' is-lead' : '') + '" style="width:' + aShare + '%"></span></span></td>'
+          + '<td></td>'
+          + '<td><span class="rz-bs-teamcmp-track"><span class="rz-bs-teamcmp-fill rz-bs-teamcmp-fill-h'
+          + (lead === 'home' ? ' is-lead' : '') + '" style="width:' + hShare + '%"></span></span></td>'
+          + '</tr>';
+      }
+      return html;
+    }).join('');
+    return '<div class="rz-bs-tscroll"><table class="rz-bs-table rz-bs-teamcmp">'
+      + '<colgroup><col class="rz-bs-col-val"><col class="rz-bs-col-lab"><col class="rz-bs-col-val"></colgroup>'
+      + '<thead><tr><th scope="col" class="rz-bs-teamcmp-away">' + _esc(away.team || '') + '</th>'
+      + '<th scope="col"><span class="rz-sr">Stat</span></th>'
+      + '<th scope="col" class="rz-bs-teamcmp-home">' + _esc(home.team || '') + '</th></tr></thead>'
+      + '<tbody>' + body + '</tbody></table></div>';
+  }
+
   // options.showPlayerStatsNote === false renders the section line as
   // plain "Player stats" (the Matchups game sheet's ruling for its Stats
   // tab, whose port of this builder lives in app.js). Default: unchanged.
@@ -8155,16 +8200,23 @@
     }
     var away = d.away || {}, home = d.home || {};
     var teams = d.teams || {};
-    var team = s.team && teams[s.team] ? s.team : (away.team || home.team || Object.keys(teams)[0] || '');
+    // 'TEAM' is a real toggle state (the team-stats comparison), not a team
+    // key, so the default-team guard must let it persist across renders.
+    var team = (s.team === 'TEAM' || (s.team && teams[s.team])) ? s.team
+      : (away.team || home.team || Object.keys(teams)[0] || '');
     s.team = team;
     var t = teams[team] || { groups: [] };
     var toggle = '<div class="rz-bs-teams" role="group" aria-label="Team">'
-      + [away.team, home.team].filter(Boolean).map(function(abv) {
+      + [away.team, 'TEAM', home.team].filter(Boolean).map(function(abv) {
           return '<button type="button" class="rz-bs-team' + (abv === team ? ' is-on' : '') + '"'
             + ' data-box-team="' + _esc(abv) + '" aria-pressed="' + (abv === team ? 'true' : 'false') + '">'
             + _esc(abv) + '</button>';
         }).join('')
       + '</div>';
+    if (team === 'TEAM') {
+      return '<div class="rz-bs-sec">Player stats' + (showNote ? ' <span class="rz-bs-note">\u00b7 fantasy points (PPR)</span>' : '') + '</div>'
+        + toggle + _boxTeamStatsHtml(d.team_stats || [], away, home);
+    }
     var groups = (t.groups || []).filter(function(gr) {
       return Object.prototype.hasOwnProperty.call(_BOX_SKILL_POS, gr.pos);
     });

@@ -204,6 +204,45 @@ def test_sheet_height_is_fixed_not_content_driven():
     assert "height: 88dvh;" in sheet
 
 
+# ── TEAM toggle state + team-stats comparison ────────────────────────────
+def _teamcmp_block():
+    start = SCOREZONE_JS.index("function _boxTeamStatsHtml(")
+    end = SCOREZONE_JS.index("function _boxSheetBodyHtml(")
+    return SCOREZONE_JS[start:end]
+
+
+def test_sheet_toggle_has_a_team_button_between_the_teams():
+    body = SCOREZONE_JS.split("function _boxSheetBodyHtml(", 1)[1].split(
+        "function _renderBoxSheet()", 1)[0]
+    assert "[away.team, 'TEAM', home.team]" in body
+    # TEAM is a persistent toggle state: the default-team guard must not
+    # reset it back to a real team key on the next render.
+    assert "s.team === 'TEAM'" in body
+
+
+def test_teamcmp_renders_payload_rows_on_the_shared_grid():
+    block = _teamcmp_block()
+    assert "rz-bs-teamcmp" in block
+    assert "rz-bs-col-val" in block and "rz-bs-col-lab" in block
+    assert "r.away_num" in block and "r.home_num" in block
+    # Lower-is-better rows flip the leader.
+    assert "r.kind === 'lower'" in block
+    # Bars only on counting rows, share-based against the combined total.
+    assert "r.kind === 'counting'" in block
+    assert "aNum / (aNum + hNum)" in block
+    assert "hNum / (aNum + hNum)" in block
+
+
+def test_teamcmp_css_uses_one_shared_class_set_on_40_20_40():
+    css = DASHBOARD_CSS.split("team-stats comparison", 1)[1].split(
+        "/* ── Trade Hub", 1)[0]
+    assert "col.rz-bs-col-val { width: 40%; }" in css
+    assert "col.rz-bs-col-lab { width: 20%; }" in css
+    assert ".rz-bs-teamcmp-track" in css and ".rz-bs-teamcmp-fill" in css
+    assert "#38bdf8" in css  # leader bar is the site sky
+    assert "999px" not in css
+
+
 # ── Behavioral harness (real shipped JS, extracted by source) ────────────
 def test_frontend_boxscore_harness_passes():
     node = shutil.which("node")
