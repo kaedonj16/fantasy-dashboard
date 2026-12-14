@@ -1532,6 +1532,10 @@ _RE_RUSH = re.compile(
     rf"({_NAME_TOK})\s+{_RUSH_ACTION}\b.*?for\s+(-?\d+|no gain)(?:\s*(?:yard|yd)s?)?"
 )
 _RE_FG = re.compile(rf"({_NAME_TOK})\s+(\d+)\s+yard field goal is GOOD")
+# Missed FG: ESPN writes "is No Good" (also "is NO GOOD" / "is no good"),
+# sometimes with the attempt spelled out ("field goal attempt is NO GOOD").
+_RE_FG_MISS = re.compile(
+    rf"({_NAME_TOK})\s+(\d+)\s+yard field goal(?: attempt)? is (?i:NO GOOD)")
 _RE_XP = re.compile(rf"({_NAME_TOK})\s+extra point is GOOD")
 # A combined scoring line packs the touchdown and the ensuing kick into one
 # booth string ("T.Bigsby up the middle for 2 yards, TOUCHDOWN. J.Elliott extra
@@ -1579,6 +1583,12 @@ def _fg_bucket(distance: int) -> str:
     return ("fgm_60p" if distance >= 60 else "fgm_50_59" if distance >= 50 else
             "fgm_40_49" if distance >= 40 else "fgm_30_39" if distance >= 30 else
             "fgm_20_29" if distance >= 20 else "fgm_0_19")
+
+
+def _fgmiss_bucket(distance: int) -> str:
+    return ("fgmiss_60p" if distance >= 60 else "fgmiss_50_59" if distance >= 50 else
+            "fgmiss_40_49" if distance >= 40 else "fgmiss_30_39" if distance >= 30 else
+            "fgmiss_20_29" if distance >= 20 else "fgmiss_0_19")
 
 
 def parse_pbp_play_stats(text: str, team: str = "") -> dict[str, dict]:
@@ -1719,6 +1729,15 @@ def parse_pbp_play_stats(text: str, team: str = "") -> dict[str, dict]:
         # (fgm_40_49, fgm_50p, …) rather than only a flat fgm.
         distance = int(mf.group(2))
         _accum(out, mf.group(1), fgm=1, fg_yds=distance, **{_fg_bucket(distance): 1})
+    mm = _RE_FG_MISS.search(main)
+    if mm:
+        # A miss mirrors the made line's shape but can never score as a make:
+        # fgmiss + its distance bucket + the attempt (fga). No fgm and no
+        # fg_yds (made yardage — per-yard made scoring must not see it); the
+        # distance rides fgmiss_yds so the client can name it in the card.
+        distance = int(mm.group(2))
+        _accum(out, mm.group(1), fgmiss=1, fga=1, fgmiss_yds=distance,
+               **{_fgmiss_bucket(distance): 1})
     mx = _RE_XP.search(main)
     if mx:
         _accum(out, mx.group(1), xpm=1)

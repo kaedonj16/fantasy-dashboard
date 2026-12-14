@@ -465,6 +465,29 @@ def test_parse_pbp_field_goal_keeps_distance():
     ) == {"c.santos": {"fgm": 1, "fg_yds": 52, "fgm_50_59": 1}}
 
 
+def test_parse_pbp_missed_field_goal_credits_miss_not_make():
+    # A miss credits fgmiss + its distance bucket + the attempt, in the
+    # verdict casings the feeds use — and never fgm / fg_yds, so it can
+    # never be scored as a make (fg_yds is made yardage).
+    assert parse_pbp_play_stats(
+        "J.Slye 47 yard field goal is No Good, Wide Right."
+    ) == {"j.slye": {"fgmiss": 1, "fga": 1, "fgmiss_yds": 47, "fgmiss_40_49": 1}}
+    assert parse_pbp_play_stats(
+        "M.Gay 52 yard field goal is NO GOOD."
+    ) == {"m.gay": {"fgmiss": 1, "fga": 1, "fgmiss_yds": 52, "fgmiss_50_59": 1}}
+    assert parse_pbp_play_stats(
+        "C.Santos 33 yard field goal is no good."
+    ) == {"c.santos": {"fgmiss": 1, "fga": 1, "fgmiss_yds": 33, "fgmiss_30_39": 1}}
+
+
+def test_parse_pbp_missed_field_goal_no_play_credits_nothing():
+    # A penalty-wiped miss officially never happened, same as a wiped make.
+    assert parse_pbp_play_stats(
+        "J.Slye 47 yard field goal is No Good, Wide Right. "
+        "PENALTY on NE, Offensive Holding, No Play."
+    ) == {}
+
+
 def test_espn_plays_attach_real_stat_lines():
     payload = {
         "gamepackageJSON": {

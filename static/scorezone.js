@@ -877,6 +877,54 @@
     if (perYd) pts += (_n(L.fg_yds) || _n(L.fg_long)) * perYd;
     return pts;
   }
+  // Per-missed-FG rate for a league: the exact mirror of _fgRate over the
+  // fgmiss key family (Sleeper fgmiss_0_19..fgmiss_60p / flat fgmiss; ESPN
+  // fgmiss_0_39 / fgmiss_40_49 / fgmiss_50p / fgmiss). Rates are negative or
+  // zero, and the same present-but-zero rule applies: an unused bucket
+  // published at 0 must not shadow the league's real rate further down.
+  function _fgMissRate(yds, s) {
+    yds = _n(yds);
+    var order;
+    if (yds >= 60) order = ['fgmiss_60p', 'fgmiss_50p', 'fgmiss_40_49', 'fgmiss_0_39', 'fgmiss'];
+    else if (yds >= 50) order = ['fgmiss_50_59', 'fgmiss_50p', 'fgmiss_40_49', 'fgmiss_0_39', 'fgmiss'];
+    else if (yds >= 40) order = ['fgmiss_40_49', 'fgmiss_0_39', 'fgmiss'];
+    else if (yds >= 30) order = ['fgmiss_30_39', 'fgmiss_0_39', 'fgmiss'];
+    else if (yds >= 20) order = ['fgmiss_20_29', 'fgmiss_0_39', 'fgmiss'];
+    else if (yds > 0)   order = ['fgmiss_0_19', 'fgmiss_0_39', 'fgmiss'];
+    else order = ['fgmiss']; // unknown distance (e.g. cumulative box line)
+    var firstPresent = null;
+    for (var i = 0; i < order.length; i++) {
+      if (s[order[i]] == null) continue;
+      var rate = _n(s[order[i]]);
+      if (firstPresent === null) firstPresent = rate;
+      if (rate !== 0) return rate;
+    }
+    return firstPresent || 0;
+  }
+  function _fgMissPts(L, s) {
+    // Mirror of _fgPts over the miss buckets PBP lines carry. The bucketed
+    // counts cover part of the fgmiss total; the remainder is scored at the
+    // flat (unknown-distance) miss rate.
+    var bucketed = 0, pts = 0;
+    var bucketDistances = {
+      fgmiss_0_19: 10, fgmiss_20_29: 25, fgmiss_30_39: 35, fgmiss_0_39: 30,
+      fgmiss_40_49: 45, fgmiss_50_59: 55, fgmiss_50p: 55, fgmiss_60p: 60
+    };
+    var hasMissKeys = L.fgmiss != null;
+    Object.keys(bucketDistances).forEach(function(key) {
+      if (L[key] != null) hasMissKeys = true;
+      var count = _n(L[key]);
+      if (!count) return;
+      bucketed += count;
+      pts += count * _fgMissRate(bucketDistances[key], s);
+    });
+    // Box-score lines carry no fgmiss keys at all: their misses are the
+    // attempts that were not made, scored at the flat miss rate.
+    var total = hasMissKeys ? _n(L.fgmiss) : Math.max(0, _n(L.fga) - _n(L.fgm));
+    var unbucketed = Math.max(0, total - bucketed);
+    if (unbucketed) pts += unbucketed * _fgMissRate(0, s);
+    return pts;
+  }
   function _lineToPts(L, s, pos) {
     if (!L) return 0;
     s = s || _state.scoring || {};
@@ -892,7 +940,9 @@
     // TE reception premium (bonus_rec_te) when the league runs one.
     if (String(pos || '').toUpperCase() === 'TE') pts += _n(L.rec) * _n(s.bonus_rec_te);
     // Kicker (distance-aware) + defense (Sleeper-style keys with common aliases)
-    pts += _fgPts(L, s) + _n(L.xpm) * _n(s.xpm || s.xp);
+    // Missed FGs subtract at the league's own fgmiss rate (0 in leagues that
+    // do not penalize a miss, so this is a no-op there).
+    pts += _fgPts(L, s) + _fgMissPts(L, s) + _n(L.xpm) * _n(s.xpm || s.xp);
     var sacks = _n(L.sacks != null ? L.sacks : L.sack);
     pts += sacks * _n(s.sack) + _n(L.def_int) * _n(s.int || s.def_int)
       + _n(L.fum_rec) * _n(s.fum_rec) + _n(L.def_td) * _n(s.def_td || s.td);
@@ -1400,6 +1450,15 @@
         };
       }
       if (d.xpm > 0) return { desc: 'Knocks through the extra point', kind: 'gain', stats: ['kick'] };
+      if (d.fgmiss > 0) {
+        // Distance only from the miss's own yardage (fg_long is the longest
+        // MAKE — naming a miss with it would invent a number).
+        var mdist = Math.round(d.fgmiss_yds || 0);
+        return {
+          desc: mdist > 0 ? ('Misses a ' + mdist + '-yard field goal') : 'Misses a field goal',
+          kind: 'neg', stats: ['kick']
+        };
+      }
       return null;
     }
 
@@ -1516,12 +1575,26 @@
 
     // K
     if (pos === 'K') {
+      // Effective misses on a line: the fgmiss count when the line carries
+      // one (PBP-shaped), else attempts that were not made (box-shaped).
+      var _missOf = function(L) {
+        return (L.fgmiss != null) ? (L.fgmiss || 0)
+          : Math.max(0, (L.fga || 0) - (L.fgm || 0));
+      };
       var d = {
         fgm:     (newL.fgm    ||0) - (oldL.fgm    ||0),
         fg_long: newL.fg_long ||0,
-        xpm:     (newL.xpm    ||0) - (oldL.xpm    ||0)
+        xpm:     (newL.xpm    ||0) - (oldL.xpm    ||0),
+        fgmiss:  _missOf(newL) - _missOf(oldL),
+        fgmiss_yds: (newL.fgmiss_yds ||0) - (oldL.fgmiss_yds ||0)
       };
-      if (d.fgm < 0.001 && d.xpm < 0.001) return [];
+      // A pure-miss change earns a card ONLY when this league actually
+      // penalizes the miss (negative miss points); at a 0 rate a miss is
+      // not a fantasy contribution and stays cardless. A make/PAT in the
+      // same window keeps its normal card, with the miss netted into its
+      // points by mkEv's full-line diff.
+      var missPts = _fgMissPts(newL, scoring) - _fgMissPts(oldL, scoring);
+      if (d.fgm < 0.001 && d.xpm < 0.001 && !(d.fgmiss >= 0.001 && missPts < 0)) return [];
       var ev = mkEv(d, oldL, newL);
       return ev ? [ev] : [];
     }
@@ -1739,7 +1812,7 @@
     if (defTD) return defTD;
     var defPlay = contributions.find(function(c) { return c.line.sacks || c.line.def_int || c.line.fum_rec; });
     if (defPlay) return defPlay;
-    var kick = contributions.find(function(c) { return c.line.fgm || c.line.xpm; });
+    var kick = contributions.find(function(c) { return c.line.fgm || c.line.xpm || c.line.fgmiss; });
     if (kick) return kick;
     return contributions[0];
   }
@@ -1825,6 +1898,10 @@
       return dist > 0 ? dist + '-yard field goal' : 'Field goal';
     }
     if (line.xpm > 0) return 'Extra point';
+    if (line.fgmiss > 0) {
+      var missDist = Math.round(line.fgmiss_yds || 0);
+      return missDist > 0 ? ('Misses a ' + missDist + '-yard field goal') : 'Misses a field goal';
+    }
     // DEF - improved sack description
     if (line.sacks > 0 || line.sack > 0) {
       var sackCount = line.sacks || line.sack || 0;
@@ -1870,6 +1947,9 @@
       fgm: 0, fga: 0, xpm: 0, xpa: 0,
       fgm_0_19: 0, fgm_20_29: 0, fgm_30_39: 0, fgm_0_39: 0,
       fgm_40_49: 0, fgm_50_59: 0, fgm_50p: 0, fgm_60p: 0,
+      fgmiss: 0, fgmiss_yds: 0,
+      fgmiss_0_19: 0, fgmiss_20_29: 0, fgmiss_30_39: 0, fgmiss_0_39: 0,
+      fgmiss_40_49: 0, fgmiss_50_59: 0, fgmiss_50p: 0, fgmiss_60p: 0,
       sacks: 0, def_int: 0, fum_rec: 0, def_td: 0, fum_lost: 0
     };
     
@@ -2064,6 +2144,16 @@
         var scoring = scFor(pid);
         var pos = _pos(pid);
         var pts = parseFloat(_lineToPts(line, scoring, pos).toFixed(2));
+        // A pure FG miss is a fantasy contribution only when this league
+        // penalizes it (pts < 0). At a 0 miss rate it is a scoreless snap:
+        // no contribution, no card — the same treatment as any play that
+        // produces nothing under the league's scoring.
+        var _missOnly = _n(line.fgmiss) > 0 && !_n(line.fgm) && !_n(line.xpm)
+          && !_n(line.pass_yds) && !_n(line.pass_td) && !_n(line.rush_yds)
+          && !_n(line.rush_td) && !_n(line.rec) && !_n(line.rec_yds)
+          && !_n(line.rec_td) && !_n(line.def_td) && !_n(line.int)
+          && !_n(line.fum_lost);
+        if (_missOnly && !(pts < 0)) return;
         // Post-play total: use cume if available, else fall back to current total
         var cumePts = _cumeToFantasyPts(play.cume, scoring, pos);
         var totalPts = cumePts !== null ? cumePts : parseFloat(_totalPtsForPid(pid, scoring, newData).toFixed(2));
@@ -2072,7 +2162,7 @@
         // never trigger a TD alert (Part 4) even when it appears as a standalone
         // event rather than a secondary contributor under the touchdown card.
         var kind = play.is_td ? 'td'
-                 : ((line.int > 0 || line.fum_lost > 0) ? 'neg'
+                 : ((line.int > 0 || line.fum_lost > 0 || (line.fgmiss > 0 && pts < 0)) ? 'neg'
                  : (isTwoPoint ? 'two_point'
                  : ((line.rec || line.carries || line.pass_yds || line.fgm || line.sacks || line.sack
                      || line.def_td || line.def_int || line.fum_rec) ? 'gain' : 'target')));
@@ -2086,7 +2176,7 @@
         if (line.fum_lost) stats.push('fumble');
         if (line.fum_rec) stats.push('fumble_rec');
         if (line.targets && !line.rec) stats.push('target');
-        if (line.fgm || line.xpm) stats.push('kick');
+        if (line.fgm || line.xpm || line.fgmiss) stats.push('kick');
         if (line.sacks || line.sack) stats.push('sack');
         var contrib = {
           pid: pid, name: _name(pid), pos: pos, nflTeam: _team(pid),
