@@ -298,3 +298,44 @@ def test_summary_refresh_is_gated_and_retries(fresh_agg, monkeypatch):
         assert not pages._SUMMARY_REFRESH_INFLIGHT
     finally:
         pages._SUMMARY_REFRESH_INFLIGHT.clear()
+
+
+def test_one_failing_league_does_not_block_another_leagues_rebuild(
+        fresh_agg, monkeypatch):
+    """Per-key isolation under the shared gate: a league whose live build
+    always raises must not prevent a healthy league's rebuild from
+    landing within a few polls (the bounded-pending batch's fairness
+    guarantee alongside the queued retry / pending bound)."""
+    bad = ("sleeper", "gate-bad-league", 2026, 9)
+    good = ("sleeper", "gate-good-league", 2026, 9)
+
+    def _compute(key, platform, league_id, season, week, ctx):
+        if key == bad:
+            raise RuntimeError("provider down for this league")
+        result = ([{"left": {"roster_id": "1"}}], {}, {})
+        pages._LIVE_MATCHUP_CACHE[key] = (time.time(), result)
+        return result
+
+    monkeypatch.setattr(pages, "_compute_live_matchups", _compute)
+    pages._LIVE_MATCHUP_CACHE.clear()
+    getattr(pages, "_LIVE_MATCHUP_MISS_SINCE", {}).clear()
+    with pages._LIVE_MATCHUP_LOCKS_GUARD:
+        pages._LIVE_MATCHUP_REBUILDING.difference_update([bad, good])
+    try:
+        # The failing league is polled first and keeps failing.
+        assert pages._build_live_matchups("sleeper", bad[1], 2026, 9, {}) is None
+        landed = False
+        for _ in range(5):  # N polls
+            pages._build_live_matchups("sleeper", bad[1], 2026, 9, {})
+            served = pages._build_live_matchups("sleeper", good[1], 2026, 9, {})
+            if served is not None:
+                landed = True
+                break
+            time.sleep(0.1)
+        assert landed, "healthy league's rebuild never landed within 5 polls"
+        assert bad not in pages._LIVE_MATCHUP_CACHE
+    finally:
+        pages._LIVE_MATCHUP_CACHE.clear()
+        getattr(pages, "_LIVE_MATCHUP_MISS_SINCE", {}).clear()
+        with pages._LIVE_MATCHUP_LOCKS_GUARD:
+            pages._LIVE_MATCHUP_REBUILDING.difference_update([bad, good])
