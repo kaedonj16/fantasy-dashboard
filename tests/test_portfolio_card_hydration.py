@@ -80,8 +80,13 @@ def test_card_serves_stale_summary_and_kicks_background_refresh(offline_client, 
     request thread never runs build_league_summary inline, which could
     pin one of only four request threads for the full build."""
     from datetime import datetime, timedelta, timezone
+    # Recently stale: past the 60-min non-game-day SWR TTL but inside the
+    # bounded-stale window (TTL + 75s), so the card still reports pending
+    # while the kicked rebuild lands. (A summary stale for hours settles
+    # ready-with-stale instead -- see
+    # test_card_long_stale_summary_settles_ready_with_stale.)
     stale = {"state": "ready", "record": "8-2", "league_id": "L1",
-             "generated_at": (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()}
+             "generated_at": (datetime.now(timezone.utc) - timedelta(seconds=3610)).isoformat()}
     pages = _wire_card(monkeypatch, stale)
 
     def _no_build(*a, **k):
@@ -220,3 +225,108 @@ def test_warm_and_loading_cards_have_the_same_refresh_hooks():
     assert rendered.count("data-summary-stats") == 2
     assert "data-platform='sleeper' data-league-id='W' data-season='2026'" in rendered
     assert "data-platform='espn' data-league-id='C' data-season='2026'" in rendered
+
+
+# ── Bounded pending: summary settle, honest warm_scheduled, reauth ──────────
+
+def test_card_long_stale_summary_settles_ready_with_stale(offline_client, monkeypatch):
+    """A summary stale far past TTL + the pending bound must not hold a
+    card with a ready matchup in pending forever: it settles
+    ready-with-stale (last-good served, flagged stale) while the rebuild
+    keeps revalidating in the background."""
+    from datetime import datetime, timedelta, timezone
+    stale = {"state": "ready", "record": "8-2", "league_id": "L1",
+             "generated_at": (datetime.now(timezone.utc) - timedelta(hours=3)).isoformat()}
+    pages = _wire_card(monkeypatch, stale)
+    kicks = []
+    monkeypatch.setattr(pages, "_kick_summary_refresh",
+                        lambda account_id, membership: kicks.append(membership["league_id"]) or True)
+    with offline_client.session_transaction() as sess:
+        sess["account_id"] = 7
+    response = offline_client.get("/api/portfolio/card?platform=sleeper&league_id=L1&season=2026")
+    assert response.status_code == 200
+    assert response.json["pending"] is False
+    assert response.json["state"] == "ready"
+    assert response.json["summary"]["record"] == "8-2"
+    assert response.json["summary"]["stale"] is True
+    # The rebuild is still kicked: settling is not giving up on freshness.
+    assert kicks == ["L1"]
+
+
+def test_card_ctx_miss_reports_warm_scheduled_false_when_no_kick(
+        offline_client, monkeypatch, caplog):
+    """Ctx-miss used to report warm_scheduled=True unconditionally. With a
+    fresh summary no kick is made at all, so the log must say False; the
+    matchup shape must be the consulted-cache pending shape, not a
+    fabricated claim."""
+    import logging
+    import routes.user_pages_bp as pages
+    monkeypatch.setattr("dashboard_services.accounts.resolve_account_leagues",
+                        lambda *a, **k: [_membership()])
+    monkeypatch.setattr("dashboard_services.portfolio_summary.get_cached_summary",
+                        lambda *a: _fresh_summary())
+    monkeypatch.setattr(pages, "get_league_ctx_from_cache", lambda *a, **k: {})
+    kicks = []
+    monkeypatch.setattr(pages, "_kick_summary_refresh",
+                        lambda *a, **k: kicks.append(1) or True)
+    with offline_client.session_transaction() as sess:
+        sess["account_id"] = 7
+    with caplog.at_level(logging.INFO, logger=pages.logger.name):
+        response = offline_client.get(
+            "/api/portfolio/card?platform=sleeper&league_id=L1&season=2026")
+    assert response.status_code == 200
+    assert response.json["state"] == "pending"
+    assert response.json["matchup"]["pending"] is True
+    assert response.json["matchup"]["reason"] == "ctx_miss"
+    assert response.json["matchup"]["live_cached"] is False
+    assert kicks == []  # fresh summary: no kick was made
+    assert "warm_scheduled=False" in caplog.text
+
+
+def test_card_ctx_miss_reports_warm_scheduled_from_real_kick(
+        offline_client, monkeypatch, caplog):
+    """When the kick itself fails (pool/submit error swallowed inside
+    _kick_summary_refresh -> False), warm_scheduled reports False even
+    though a kick was attempted for a stale summary."""
+    import logging
+    import routes.user_pages_bp as pages
+    monkeypatch.setattr("dashboard_services.accounts.resolve_account_leagues",
+                        lambda *a, **k: [_membership()])
+    monkeypatch.setattr("dashboard_services.portfolio_summary.get_cached_summary",
+                        lambda *a: {"state": "ready", "record": "8-2",
+                                    "league_id": "L1"})
+    monkeypatch.setattr(pages, "get_league_ctx_from_cache", lambda *a, **k: {})
+    monkeypatch.setattr(pages, "_kick_summary_refresh", lambda *a, **k: False)
+    with offline_client.session_transaction() as sess:
+        sess["account_id"] = 7
+    with caplog.at_level(logging.INFO, logger=pages.logger.name):
+        response = offline_client.get(
+            "/api/portfolio/card?platform=sleeper&league_id=L1&season=2026")
+    assert response.status_code == 200
+    assert "warm_scheduled=False" in caplog.text
+
+
+def test_card_reauth_required_is_terminal_not_pending(offline_client, monkeypatch):
+    """A reauth_required membership (dead Yahoo token) must answer a
+    terminal error shape -- never the last-good ready summary and never
+    pending -- so the client scheduler cannot re-hydrate the page's
+    reconnect card into a healthy card / skeleton loop."""
+    import routes.user_pages_bp as pages
+    membership = {**_membership(), "platform": "yahoo",
+                  "connection_status": "reauth_required"}
+    monkeypatch.setattr("dashboard_services.accounts.resolve_account_leagues",
+                        lambda *a, **k: [membership])
+    # Even a fresh ready cached summary must not be served for it.
+    monkeypatch.setattr("dashboard_services.portfolio_summary.get_cached_summary",
+                        lambda *a: _fresh_summary())
+    monkeypatch.setattr(pages, "get_league_ctx_from_cache",
+                        lambda *a, **k: {"rosters": [], "users": []})
+    with offline_client.session_transaction() as sess:
+        sess["account_id"] = 7
+    response = offline_client.get("/api/portfolio/card?platform=yahoo&league_id=L1&season=2026")
+    assert response.status_code == 200
+    assert response.json["state"] == "error"
+    assert response.json["pending"] is False
+    assert response.json["retry_after_ms"] is None
+    assert response.json["summary"]["state"] == "reconnect_required"
+    assert response.json["matchup"]["state"] == "error"

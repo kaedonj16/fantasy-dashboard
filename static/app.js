@@ -41630,6 +41630,26 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
     }
     return head + '<div class="pf-live-grid">' + side(you, false, false) + (opp ? side(opp, true, false) : '') + '</div>' + extra;
   }
+  // Timer-driven expiry for the pending states below: one setTimeout per
+  // slot, armed on the first pending render of a stretch. The transitions
+  // used to run only INSIDE a pending render, so when polls stopped
+  // landing (hidden tab, exhausted ladder, a dropped request) the
+  // "Updating matchup…" note and the never-loaded skeleton sat frozen
+  // forever next to whatever the last poll left on screen.
+  function armPendingExpiry(slot) {
+    if (slot._pfPendingTimer) return;
+    slot._pfPendingTimer = setTimeout(function () {
+      slot._pfPendingTimer = null;
+      if (!slot.isConnected || !slot.dataset.pendingSince) return;
+      if (slot.dataset.matchupGood === 'true') {
+        var note = slot.querySelector('[data-matchup-state]');
+        if (note && Date.now() - Number(note.dataset.noteSince || 0) > 90000) note.remove();
+      } else if (Date.now() - Number(slot.dataset.pendingSince || 0) > 90000
+          && slot.querySelector('.pf-live-skel')) {
+        slot.innerHTML = '<div class="pf-live-unavailable">Matchup is taking longer than usual <button type="button" data-matchup-retry>Retry</button></div>';
+      }
+    }, 90500);
+  }
   function renderMatchup(slot, data) {
     if (!slot || !data) return false;
     if (data.pending) {
@@ -41651,8 +41671,10 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
         // overwrites this via the success path below.
         slot.innerHTML = '<div class="pf-live-unavailable">Matchup is taking longer than usual <button type="button" data-matchup-retry>Retry</button></div>';
       }
+      armPendingExpiry(slot);
       return false;
     }
+    if (slot._pfPendingTimer) { clearTimeout(slot._pfPendingTimer); slot._pfPendingTimer = null; }
     delete slot.dataset.pendingSince;
     if (data.failed || data.state === 'error' || data.state === 'unavailable' && data.applicable !== false) {
       slot.hidden = false; slot.removeAttribute('aria-busy');
@@ -41749,8 +41771,14 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
       // Queued: a fresh fetch is already on its way. Inflight: covered
       // by that request -- and by the forced re-queue when forced.
       if (owner.queued.has(key) || owner.inflight.has(key)) return true;
+      // Queue aging: stamp each (re-)entry. A card that keeps re-entering
+      // (a perpetually-pending card re-polls every ~3s) gets a FRESH stamp
+      // each time, so it sorts behind cards that have been waiting since
+      // their first attempt instead of repeatedly jumping them on the
+      // displayed/favorite tiebreak alone.
+      card._pfQueuedAt = Date.now();
       owner.queued.add(key); owner.queue.push({ card: card });
-      owner.queue.sort(function (a, b) { return Number(displayed(b.card)) - Number(displayed(a.card)) || Number(b.card.dataset.favorite === 'true') - Number(a.card.dataset.favorite === 'true'); });
+      owner.queue.sort(function (a, b) { return Number(displayed(b.card)) - Number(displayed(a.card)) || Number(b.card.dataset.favorite === 'true') - Number(a.card.dataset.favorite === 'true') || Number(a.card._pfQueuedAt || 0) - Number(b.card._pfQueuedAt || 0); });
       pump(owner);
       return true;
     }
@@ -41871,6 +41899,7 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
       if (owner.forceAfter && owner.forceAfter[key]) {
         delete owner.forceAfter[key];
         if (owner.alive() && card.isConnected && !owner.queued.has(key)) {
+          card._pfQueuedAt = Date.now();
           owner.queued.add(key); owner.queue.push({ card: card });
         }
       }

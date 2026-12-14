@@ -102,6 +102,8 @@ def live_matchup_env(monkeypatch):
     pages._LIVE_MATCHUP_CACHE.clear()
     getattr(pages, "_LIVE_MATCHUP_LOCKS", {}).clear()
     getattr(pages, "_LIVE_MATCHUP_REBUILDING", set()).clear()
+    getattr(pages, "_LIVE_MATCHUP_MISS_SINCE", {}).clear()
+    getattr(pages, "_LIVE_MATCHUP_RETRY_SCHEDULED", set()).clear()
     calls = {"build": 0}
 
     def _preview(**_kwargs):
@@ -287,3 +289,108 @@ def test_live_matchup_failed_builder_rekicks_on_next_call(live_matchup_env):
     assert pages._build_live_matchups("sleeper", "L1", 2026, 6, CTX) is None
     assert _wait_until(lambda: _key() in pages._LIVE_MATCHUP_CACHE)
     assert calls["build"] == 1
+
+
+# ── Bounded pending (2026-12-13 fix batch) ───────────────────────────────────
+
+def test_live_matchup_pending_expires_into_error_past_bound(live_matchup_env):
+    pages, calls = live_matchup_env
+    # The pending stretch for this key began long past the bound and no
+    # build has ever landed: the read must surface the explicit error
+    # (raise -> the endpoints' error shape) instead of another pending.
+    pages._LIVE_MATCHUP_MISS_SINCE[_key()] = (
+        time.time() - pages._LIVE_MATCHUP_PENDING_BOUND_S - 30)
+    with pytest.raises(pages._LiveMatchupPendingExpired):
+        pages._build_live_matchups("sleeper", "L1", 2026, 6, CTX)
+
+
+def test_live_matchup_pending_within_bound_still_returns_none(live_matchup_env):
+    pages, calls = live_matchup_env
+    pages._LIVE_MATCHUP_MISS_SINCE[_key()] = time.time()
+    assert pages._build_live_matchups("sleeper", "L1", 2026, 6, CTX) is None
+
+
+def test_live_matchup_stale_beyond_grace_is_not_served(live_matchup_env):
+    pages, calls = live_matchup_env
+    ancient = ([{"ancient": True}], {}, {})
+    pages._LIVE_MATCHUP_CACHE[_key()] = (
+        time.time() - pages._LIVE_MATCHUP_TTL
+        - pages._LIVE_MATCHUP_STALE_GRACE - 60, ancient)
+    # Too old to present as a live score: the read defers (pending) and
+    # kicks a rebuild instead of serving the ancient entry.
+    assert pages._build_live_matchups("sleeper", "L1", 2026, 6, CTX) is None
+    assert _wait_until(lambda: _key() in pages._LIVE_MATCHUP_CACHE
+                       and pages._LIVE_MATCHUP_CACHE[_key()][1] is not ancient)
+
+
+def test_failed_preview_is_cached_negative_not_as_good_bundle(
+        live_matchup_env, monkeypatch):
+    pages, calls = live_matchup_env
+
+    def _failed_preview(**_kwargs):
+        calls["build"] += 1
+        return []  # build_matchup_preview's provider-failure shape
+
+    monkeypatch.setattr(
+        "dashboard_services.matchups.build_matchup_preview", _failed_preview)
+    assert pages._build_live_matchups("sleeper", "L1", 2026, 6, CTX) is None
+    assert _wait_until(lambda: _key() in pages._LIVE_MATCHUP_CACHE)
+    entry = pages._LIVE_MATCHUP_CACHE[_key()]
+    # Stored flagged negative (3rd element), not as a good bundle.
+    assert len(entry) > 2 and entry[2] is True
+    # Inside the negative TTL the empty result is served (polls coalesce,
+    # no second build)...
+    served = pages._build_live_matchups("sleeper", "L1", 2026, 6, CTX)
+    assert served is not None and served[0] == []
+    assert calls["build"] == 1
+    # ...past it, the read is a miss again and re-kicks a real build
+    # instead of re-serving the failure for the full 30s TTL.
+    pages._LIVE_MATCHUP_CACHE[_key()] = (
+        time.time() - pages._LIVE_MATCHUP_NEGATIVE_TTL - 1, entry[1], True)
+    assert pages._build_live_matchups("sleeper", "L1", 2026, 6, CTX) is None
+    assert _wait_until(lambda: calls["build"] == 2)
+
+
+def test_heavy_gate_dropped_rebuild_gets_one_queued_retry(
+        live_matchup_env, monkeypatch):
+    pages, calls = live_matchup_env
+    import app as app_module
+    real_acquire = app_module._heavy_kick_acquire
+    state = {"acquires": 0}
+
+    def _drop_first(**_kwargs):
+        state["acquires"] += 1
+        if state["acquires"] == 1:
+            return None  # aggregate cap full: this rebuild is dropped
+        return real_acquire()
+
+    monkeypatch.setattr(app_module, "_heavy_kick_acquire", _drop_first)
+    assert pages._build_live_matchups("sleeper", "L1", 2026, 6, CTX) is None
+    # No client poll re-kicks: the ONE queued retry (3s timer) must land
+    # the build on its own.
+    assert _wait_until(lambda: _key() in pages._LIVE_MATCHUP_CACHE,
+                       timeout=10.0)
+    assert calls["build"] == 1
+    assert state["acquires"] >= 2
+
+
+def test_client_pending_expiry_is_timer_driven():
+    client = _portfolio_client()
+    # A per-slot setTimeout applies the 90s transitions even when no
+    # further poll render ever arrives.
+    assert "function armPendingExpiry(slot)" in client
+    assert "slot._pfPendingTimer = setTimeout" in client
+    assert "armPendingExpiry(slot);" in client
+    # A non-pending render disarms the timer so it can't fire into a
+    # healthy slot later.
+    assert "clearTimeout(slot._pfPendingTimer)" in client
+
+
+def test_client_queue_ages_reentries_behind_waiting_cards():
+    client = _portfolio_client()
+    # Each (re-)entry is stamped and the sort's final tiebreak is the
+    # stamp, oldest first: a perpetually-pending card re-entering every
+    # ~3s gets a fresh stamp and queues behind first-attempt cards.
+    assert "card._pfQueuedAt = Date.now();" in client
+    assert ("Number(a.card._pfQueuedAt || 0) - Number(b.card._pfQueuedAt || 0)"
+            in client)

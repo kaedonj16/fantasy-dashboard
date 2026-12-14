@@ -164,6 +164,12 @@ def _kick_summary_refresh(account_id, membership, _attempt=0):
     lands (up to ~30s) instead of dropping the rebuild on the floor, which
     previously left the summary cache stale until a client happened to drive
     a successful /api/portfolio/card for that league.
+
+    Returns True when a rebuild is genuinely scheduled after this call
+    (newly submitted, or already in flight from an earlier kick) and False
+    when no rebuild could be scheduled, so callers that report a
+    "warm scheduled" state are reporting what actually happened instead of
+    assuming the kick landed.
     """
     lid = str((membership or {}).get("league_id") or "")
     _key = (str(account_id),
@@ -171,7 +177,7 @@ def _kick_summary_refresh(account_id, membership, _attempt=0):
             lid, str((membership or {}).get("season") or ""))
     with _SUMMARY_REFRESH_INFLIGHT_LOCK:
         if _key in _SUMMARY_REFRESH_INFLIGHT:
-            return
+            return True
         _SUMMARY_REFRESH_INFLIGHT.add(_key)
     try:
         pool = _portfolio_refresh_pool()
@@ -179,7 +185,7 @@ def _kick_summary_refresh(account_id, membership, _attempt=0):
         with _SUMMARY_REFRESH_INFLIGHT_LOCK:
             _SUMMARY_REFRESH_INFLIGHT.discard(_key)
         logger.debug("portfolio refresh pool unavailable", exc_info=True)
-        return
+        return False
 
     def _run():
         def _retry_later():
@@ -243,20 +249,27 @@ def _kick_summary_refresh(account_id, membership, _attempt=0):
         with _SUMMARY_REFRESH_INFLIGHT_LOCK:
             _SUMMARY_REFRESH_INFLIGHT.discard(_key)
         logger.debug("portfolio refresh submit failed league=%s", lid, exc_info=True)
+        return False
+    return True
 
 
 def _cached_summary_fresh(cached, ttl_s):
     """True when the cached summary was generated within the TTL window."""
+    age_s = _summary_age_s(cached)
+    return age_s is not None and 0 <= age_s <= ttl_s
+
+
+def _summary_age_s(cached):
+    """Age in seconds of a cached summary's generated_at, or None."""
     if not isinstance(cached, dict):
-        return False
+        return None
     try:
         gen = datetime.fromisoformat(str(cached.get("generated_at") or ""))
     except (TypeError, ValueError):
-        return False
+        return None
     if gen.tzinfo is None:
         gen = gen.replace(tzinfo=timezone.utc)
-    age_s = (datetime.now(timezone.utc) - gen).total_seconds()
-    return 0 <= age_s <= ttl_s
+    return (datetime.now(timezone.utc) - gen).total_seconds()
 
 
 def _portfolio_swr_ttl_s(season, week):
@@ -4196,17 +4209,44 @@ def api_portfolio_insights():
 # same league -- does not hammer the provider APIs.
 _LIVE_MATCHUP_CACHE: dict = {}
 _LIVE_MATCHUP_TTL = 30.0  # seconds
-# Past the TTL, an entry may still be served while another thread is already
-# rebuilding it (up to this grace), so concurrent card requests coalesce onto
-# one provider build instead of every request re-paying the build in parallel
-# -- the game-day pattern that pinned workers and left card previews stuck on
-# their loading skeleton past the client's abort.
+# Past the TTL, an entry may still be served while a background rebuild
+# refreshes it, but only up to this grace: beyond TTL + grace the entry is
+# too old to present as a live score, so the read falls back to the
+# bounded-pending path below instead of serving ancient data forever.
 _LIVE_MATCHUP_STALE_GRACE = 300.0  # seconds
+# A build that produced no matchups (the provider fetch failed and the
+# preview fell back to empty, e.g. Yahoo's outright []) is a failure shape,
+# not a good bundle: it is cached only for this short negative window so a
+# burst of polls coalesces, then the next read re-kicks a real build
+# instead of re-serving the empty result as if it were live data.
+_LIVE_MATCHUP_NEGATIVE_TTL = 5.0  # seconds
+# How long a league/week may stay in the no-entry pending state before the
+# read surfaces an explicit error instead of pending. Pending used to be
+# unbounded: a rebuild that kept losing the aggregate heavy gate (dropped
+# silently, retried only by the next poll) left the card skeleton up for
+# the whole game window. The same bound settles a card whose summary has
+# been stale far past its SWR TTL (see api_portfolio_card).
+_LIVE_MATCHUP_PENDING_BOUND_S = 75.0  # seconds
 _LIVE_MATCHUP_LOCKS: dict = {}
 _LIVE_MATCHUP_LOCKS_GUARD = threading.Lock()
 # Keys with a background stale-while-revalidate rebuild in flight, so a burst
 # of card polls schedules at most one provider rebuild per league/week.
 _LIVE_MATCHUP_REBUILDING: set = set()
+# key -> monotonic time its current no-entry pending stretch began. Cleared
+# when a build lands an entry for the key.
+_LIVE_MATCHUP_MISS_SINCE: dict = {}
+# Keys with the ONE queued retry for a heavy-gate-dropped rebuild already
+# scheduled, so repeated drops cannot stack timers.
+_LIVE_MATCHUP_RETRY_SCHEDULED: set = set()
+
+
+class _LiveMatchupPendingExpired(Exception):
+    """A league/week stayed pending past _LIVE_MATCHUP_PENDING_BOUND_S.
+
+    Raised by _build_live_matchups so every endpoint that already wraps
+    that call translates it into its explicit error shape (the card
+    renders unavailable + Retry) instead of another pending answer the
+    client would re-poll forever."""
 
 
 def _live_matchup_lock(key):
@@ -4407,7 +4447,14 @@ def _compute_live_matchups(key, platform, resolved_league_id, season, week, ctx)
     proj_map = (proj_bundle.get(week) or {}).get("projections") or {}
 
     result = (matchups, status_by_pid, proj_map)
-    _LIVE_MATCHUP_CACHE[key] = (_time.time(), result)
+    # An empty matchup list is the failure shape of build_matchup_preview
+    # (its provider exception path lands on [] for Yahoo and on synthetic
+    # pairings elsewhere; a genuinely matchup-less week is indistinguishable
+    # here). Store it flagged negative so _build_live_matchups only serves
+    # it inside the short negative TTL instead of as a good 30s bundle.
+    _LIVE_MATCHUP_CACHE[key] = (_time.time(), result, not matchups)
+    with _LIVE_MATCHUP_LOCKS_GUARD:
+        _LIVE_MATCHUP_MISS_SINCE.pop(key, None)
     # Bound the cache: it is keyed per league/week, so it stays small, but prune
     # stale entries opportunistically so it never grows without limit.
     if len(_LIVE_MATCHUP_CACHE) > 200:
@@ -4420,7 +4467,8 @@ def _compute_live_matchups(key, platform, resolved_league_id, season, week, ctx)
     return result
 
 
-def _schedule_live_matchup_rebuild(key, platform, resolved_league_id, season, week, ctx):
+def _schedule_live_matchup_rebuild(key, platform, resolved_league_id, season, week, ctx,
+                                   _retried=False):
     """Rebuild one league/week's live entry in a daemon thread (at most one
     in flight per key). The requesting thread never waits on this: callers
     serve the within-grace stale entry and let the rebuild land for the next
@@ -4438,6 +4486,35 @@ def _schedule_live_matchup_rebuild(key, platform, resolved_league_id, season, we
             return
         _LIVE_MATCHUP_REBUILDING.add(key)
 
+    def _queue_one_retry():
+        # A heavy-gate-dropped rebuild gets ONE queued retry on a timer
+        # (the _kick_summary_refresh cadence) instead of relying solely on
+        # the next client poll, which a hidden tab or an exhausted client
+        # ladder may never send. A retry that is itself dropped does not
+        # queue another: the pending bound in _build_live_matchups is the
+        # backstop that eventually surfaces an error to the client.
+        with _LIVE_MATCHUP_LOCKS_GUARD:
+            if key in _LIVE_MATCHUP_RETRY_SCHEDULED:
+                return
+            _LIVE_MATCHUP_RETRY_SCHEDULED.add(key)
+
+        def _retry():
+            with _LIVE_MATCHUP_LOCKS_GUARD:
+                _LIVE_MATCHUP_RETRY_SCHEDULED.discard(key)
+            _schedule_live_matchup_rebuild(
+                key, platform, resolved_league_id, season, week, ctx,
+                _retried=True)
+
+        try:
+            timer = threading.Timer(3.0, _retry)
+            timer.daemon = True
+            timer.start()
+        except Exception:
+            with _LIVE_MATCHUP_LOCKS_GUARD:
+                _LIVE_MATCHUP_RETRY_SCHEDULED.discard(key)
+            logger.debug("[portfolio] live matchup retry timer failed",
+                         exc_info=True)
+
     def _run():
         lock = _live_matchup_lock(key)
         try:
@@ -4448,7 +4525,8 @@ def _schedule_live_matchup_rebuild(key, platform, resolved_league_id, season, we
             # of every other mechanism's cap, because the only bound was
             # one-in-flight PER KEY. An over-cap rebuild is dropped: the
             # rebuilding mark clears in the finally below, callers keep
-            # serving the stale entry, and the next card poll re-kicks.
+            # serving the stale entry, and the next card poll re-kicks --
+            # plus the one queued retry queued below.
             from app import (
                 _heavy_job_end,
                 _heavy_job_start,
@@ -4457,13 +4535,19 @@ def _schedule_live_matchup_rebuild(key, platform, resolved_league_id, season, we
 
             agg_token = _heavy_kick_acquire()
             if agg_token is None:
+                if not _retried:
+                    _queue_one_retry()
                 return
             prev = _heavy_job_start(agg_token)
             try:
                 with lock:
                     hit = _LIVE_MATCHUP_CACHE.get(key)
-                    if hit and (_time.time() - hit[0]) < _LIVE_MATCHUP_TTL:
-                        return
+                    if hit:
+                        _neg = len(hit) > 2 and bool(hit[2])
+                        _ttl = (_LIVE_MATCHUP_NEGATIVE_TTL if _neg
+                                else _LIVE_MATCHUP_TTL)
+                        if (_time.time() - hit[0]) < _ttl:
+                            return
                     _compute_live_matchups(
                         key, platform, resolved_league_id, season, week, ctx,
                     )
@@ -4486,32 +4570,71 @@ def _schedule_live_matchup_rebuild(key, platform, resolved_league_id, season, we
         logger.debug("[portfolio] live matchup rebuild spawn failed", exc_info=True)
 
 
+def _live_matchup_cache_peek(platform, resolved_league_id, season, week):
+    """The cached live entry for one league/week, or None -- a pure read.
+
+    Lets a caller that cannot itself build (the card endpoint's ctx-miss
+    branch, which has no context to build from) report the cache's real
+    state instead of claiming a warm was scheduled unconditionally."""
+    try:
+        key = (str(platform), str(resolved_league_id), int(season), int(week))
+    except (TypeError, ValueError):
+        return None
+    return _LIVE_MATCHUP_CACHE.get(key)
+
+
 def _build_live_matchups(platform, resolved_league_id, season, week, ctx):
     """(matchups, status_by_pid, proj_map) for one league/week, TTL-cached.
 
     Only the live pieces are cached -- the viewer's side is picked per request.
     Stale-while-revalidate with NO synchronous build on the request thread:
-    a fresh entry returns as-is; any other cached entry (inside the stale
-    grace or beyond it) is served stale while a background rebuild refreshes
-    it; and with nothing cached a background rebuild is kicked and None is
-    returned, which callers translate into their pending shape so the
-    client polls again instead of waiting on a provider build that can
-    outlast its abort. The bounded-wait fallback this replaces (an
-    unbounded lock wait behind an in-flight builder) could pin one
-    of only four request threads for the full provider build.
+    a fresh entry returns as-is; a stale entry inside the stale grace is
+    served while a background rebuild refreshes it; and with nothing usable
+    cached a background rebuild is kicked and None is returned, which
+    callers translate into their pending shape so the client polls again
+    instead of waiting on a provider build that can outlast its abort.
+
+    Pending is BOUNDED: a key that stays without a usable entry for longer
+    than _LIVE_MATCHUP_PENDING_BOUND_S raises _LiveMatchupPendingExpired
+    instead of returning None forever, so the caller surfaces its error
+    shape (unavailable + Retry) rather than leaving the card skeleton up
+    for the whole game window while rebuilds keep losing the heavy gate.
+    A failure-shaped (empty) entry is only served inside the short
+    negative TTL; past it the read is a miss again. The bounded-wait
+    fallback this replaces (an unbounded lock wait behind an in-flight
+    builder) could pin one of only four request threads for the full
+    provider build.
     """
     import time as _time
     key = (str(platform), str(resolved_league_id), int(season), int(week))
+    now = _time.time()
     hit = _LIVE_MATCHUP_CACHE.get(key)
-    if hit and (_time.time() - hit[0]) < _LIVE_MATCHUP_TTL:
-        return hit[1]
-    # Stale (any age) or missing: kick at most one background rebuild per
-    # key and serve / defer immediately -- never build, never wait here.
+    if hit:
+        age = now - hit[0]
+        negative = len(hit) > 2 and bool(hit[2])
+        if negative:
+            if age < _LIVE_MATCHUP_NEGATIVE_TTL:
+                return hit[1]
+        elif age < _LIVE_MATCHUP_TTL:
+            with _LIVE_MATCHUP_LOCKS_GUARD:
+                _LIVE_MATCHUP_MISS_SINCE.pop(key, None)
+            return hit[1]
+        elif age <= _LIVE_MATCHUP_TTL + _LIVE_MATCHUP_STALE_GRACE:
+            # Stale within grace: serve last-good, rebuild in background.
+            _schedule_live_matchup_rebuild(
+                key, platform, resolved_league_id, season, week, ctx,
+            )
+            return hit[1]
+        # Negative entry past its TTL, or stale beyond the grace: fall
+        # through to the bounded-miss path (the rebuild is kicked there).
+    with _LIVE_MATCHUP_LOCKS_GUARD:
+        first_miss = _LIVE_MATCHUP_MISS_SINCE.setdefault(key, now)
     _schedule_live_matchup_rebuild(
         key, platform, resolved_league_id, season, week, ctx,
     )
-    if hit:
-        return hit[1]
+    if now - first_miss > _LIVE_MATCHUP_PENDING_BOUND_S:
+        raise _LiveMatchupPendingExpired(
+            f"live matchup pending past bound for {key}")
     return None
 
 
@@ -4718,6 +4841,25 @@ def api_portfolio_card():
                     account_id, platform, league_id, season, auth_ms)
         return jsonify({"ok": False, "state": "unavailable", "message": "League is no longer linked"}), 403
 
+    # A reauth_required membership is terminal for this card, exactly as
+    # the page render treats it (the error card there outranks any cached
+    # summary). Without this short-circuit the card endpoint served the
+    # last-good ready summary and a pending matchup for a dead connection,
+    # so the client scheduler re-hydrated the reconnect card back into a
+    # healthy-looking card / skeleton loop and the user never saw that
+    # the fix is reconnecting the provider.
+    if membership.get("connection_status") == "reauth_required":
+        logger.info("portfolio_card account=%s platform=%s league=%s season=%s auth_ms=%s reauth_required=true",
+                    account_id, platform, league_id, season, auth_ms)
+        return jsonify({
+            "ok": True, "state": "error", "pending": False,
+            "retry_after_ms": None,
+            "summary": {"state": "reconnect_required",
+                        "message": "Reconnect required"},
+            "matchup": {"live": False, "state": "error",
+                        "message": "Reconnect required"},
+        })
+
     from dashboard_services.portfolio_summary import get_cached_summary
     stale_summary = get_cached_summary(account_id, platform, league_id, season)
     # Fresh-ready is the only summary state served as complete: it IS what
@@ -4726,12 +4868,26 @@ def api_portfolio_card():
     # the existing background refresh rebuilds it -- the build never runs
     # on this request thread.
     _summary_fresh = False
+    _summary_settle_stale = False
     if isinstance(stale_summary, dict) and stale_summary.get("state") == "ready":
         try:
             _nfl = get_nfl_state() or {}
             _ttl = _portfolio_swr_ttl_s(
                 int(_nfl.get("season") or season), int(_nfl.get("week") or 0))
             _summary_fresh = _cached_summary_fresh(stale_summary, _ttl)
+            if not _summary_fresh:
+                # Bounded stale settle: a summary that has been stale for
+                # the whole SWR TTL plus the pending bound has had its
+                # background rebuild kicked on every poll for that entire
+                # stretch without landing. Keeping the card in pending
+                # past that point buys nothing -- the client already
+                # renders the last-good summary -- so the card settles
+                # ready-with-stale (flagged stale below) and the summary
+                # keeps revalidating on later loads / the live poller.
+                _age = _summary_age_s(stale_summary)
+                _summary_settle_stale = (
+                    _age is not None
+                    and _age > _ttl + _LIVE_MATCHUP_PENDING_BOUND_S)
         except Exception:
             logger.debug("portfolio card freshness check failed", exc_info=True)
             _summary_fresh = False
@@ -4758,11 +4914,16 @@ def api_portfolio_card():
             logger.debug("portfolio card bust check failed", exc_info=True)
 
     def _kick_card_refresh():
+        """Kick the summary rebuild; True only when one is really scheduled
+        (newly submitted or already in flight), False when the kick failed
+        or was dropped -- warm_scheduled below reports this, never an
+        assumption."""
         try:
-            _kick_summary_refresh(account_id, membership)
+            return bool(_kick_summary_refresh(account_id, membership))
         except Exception:
             logger.debug("portfolio card refresh kick failed league=%s",
                          league_id, exc_info=True)
+            return False
     ctx_started = clock()
     try:
         ctx = get_league_ctx_from_cache(platform, league_id, season, allow_build=False)
@@ -4775,23 +4936,42 @@ def api_portfolio_card():
         cache_state = "stale" if ctx.get("_cache_stale") else "hit"
 
     summary_ms = matchup_ms = 0
+    # One kick per card request, shared by both branches, and only when
+    # the summary actually needs one. warm_scheduled is the kick's real
+    # outcome (or an already-inflight rebuild), not a blanket True.
+    warm_scheduled = False
+    if not _summary_fresh:
+        summary_started = clock()
+        warm_scheduled = _kick_card_refresh()
+        summary_ms = round((clock() - summary_started) * 1000)
     if not ctx:
         summary = stale_summary
-        matchup = {"live": False, "state": "pending", "pending": True, "retry_after_ms": 3000}
-        state, pending, warm_scheduled = "pending", True, True
-        if not _summary_fresh:
-            _kick_card_refresh()
+        # No context means no live build is possible from here (the build
+        # reads the ctx), so consult the live cache directly and report
+        # what it actually holds instead of fabricating a pending matchup
+        # with a warm claimed. A fresh entry can exist for a league whose
+        # ctx just evicted; the card still waits on the ctx warm the cache
+        # loader kicked, and the next poll re-reads both.
+        _live_peek = None
+        try:
+            _nfl2 = get_nfl_state() or {}
+            _live_peek = _live_matchup_cache_peek(
+                platform, league_id, season, int(_nfl2.get("week") or 0))
+        except Exception:
+            logger.debug("portfolio card live cache peek failed", exc_info=True)
+        matchup = {"live": False, "state": "pending", "pending": True,
+                   "retry_after_ms": 3000, "reason": "ctx_miss",
+                   "live_cached": bool(_live_peek)}
+        state, pending = "pending", True
     else:
-        summary_started = clock()
         # Serve the persistent summary exactly as cached: fresh-ready
         # completes the card; stale/partial is served as last-good and
         # missing serves as the pending state, both with the background
-        # summary refresh kicked so the client's poll (pending below,
-        # retry_after_ms 3000) lands on the rebuilt entry.
+        # summary refresh kicked above so the client's poll (pending
+        # below, retry_after_ms 3000) lands on the rebuilt entry.
         summary = stale_summary
-        if not _summary_fresh:
-            _kick_card_refresh()
-        summary_ms = round((clock() - summary_started) * 1000)
+        if _summary_settle_stale and isinstance(summary, dict):
+            summary = {**summary, "stale": True}
         matchup_started = clock()
         # Reuse the existing matchup calculation without another membership or
         # context lookup.  Flask's g is request-local and never crosses users.
@@ -4802,9 +4982,13 @@ def api_portfolio_card():
             matchup_response = matchup_response[0]
         matchup = matchup_response.get_json() if hasattr(matchup_response, "get_json") else matchup_response
         matchup_ms = round((clock() - matchup_started) * 1000)
-        pending = bool((matchup or {}).get("pending")) or not _summary_fresh
+        # A stale summary alone holds the card pending only inside the
+        # bounded window: past it (_summary_settle_stale) a card with a
+        # ready matchup settles ready-with-stale instead of polling
+        # forever on a rebuild that never lands.
+        pending = bool((matchup or {}).get("pending")) or (
+            not _summary_fresh and not _summary_settle_stale)
         state = "pending" if pending else "ready"
-        warm_scheduled = not _summary_fresh
 
     total_ms = round((clock() - started) * 1000)
     logger.info(
