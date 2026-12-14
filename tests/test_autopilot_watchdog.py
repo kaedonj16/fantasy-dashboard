@@ -519,3 +519,108 @@ def test_missed_run_no_inbox_entry_when_both_channels_off(sent, monkeypatch):
     assert report["sent"]
     assert sent["push"] == [] and sent["email"] == []
     assert sent["inbox"] == []
+
+
+# ── No-moves pass marks the plan served (Dec 13 false alarms) ────────
+#
+# The Gridiron and FantasyPros got "missed a scheduled run" emails at
+# 1:31 PM ET on Sunday 2026-12-13 even though their passes ran: the
+# pass found no moves, returned "no_moves", and never set the plan's
+# status, so the plan stayed 'open' and _window_served (which for Auto
+# leagues counts only executed / partial / failed / already_applied)
+# reported the window unserved. The fix: run_league_pass marks an
+# Auto league's no-moves plan 'already_applied' after the cascade
+# step. A plan merely built (page view) stays 'open' and is still a
+# miss; an Approve league's plan is never marked by the pass.
+
+@pytest.fixture
+def passer(dog, monkeypatch):
+    """run_league_pass wired onto the dog fixture's fake store: the
+    plan builder persists an 'open' no-moves plan into the same fake
+    plan list the watchdog reads, set_plan_status mutates it, and the
+    cascade step / execution notice are inert."""
+    from dashboard_services import autopilot_cascade as cascade
+
+    state = dog
+    state["built"] = []
+    state["status_calls"] = []
+    state["gaps"] = []
+
+    def fake_build(account_id, platform, league_id, season, transport=None):
+        plan = {
+            "id": 900 + len(state["built"]),
+            "league_id": str(league_id), "period": 14,
+            "created_at": _et(2026, 12, 10, 19, 5), "status": "open",
+            "swaps": [], "coverage_gaps": list(state["gaps"]),
+        }
+        state["plans"].append(plan)
+        state["built"].append(plan)
+        return {"status": "no_moves", "plan": plan}
+
+    def fake_set_status(plan_id, status):
+        state["status_calls"].append((plan_id, status))
+        for p in state["plans"]:
+            if p.get("id") == plan_id:
+                p["status"] = status
+
+    monkeypatch.setattr(sched.autopilot_plan, "build_plan", fake_build)
+    monkeypatch.setattr(store, "set_plan_status", fake_set_status)
+    monkeypatch.setattr(
+        cascade, "run_league_cascade",
+        lambda *a, **kw: {"seeded": 0, "placed": 0, "filled": 0,
+                          "advanced": 0, "stopped": 0})
+    monkeypatch.setattr(
+        sched.autopilot_notify, "notify_execution", lambda *a, **kw: None)
+    return state
+
+
+def test_no_moves_auto_pass_marks_plan_served(passer):
+    passer["add_league"](ACCOUNT, LEAGUE)
+    outcome = sched.run_league_pass(ACCOUNT, "espn", LEAGUE, SEASON)
+    assert outcome["outcome"] == "no_moves"
+    (plan,) = passer["built"]
+    assert passer["status_calls"] == [(plan["id"], "already_applied")]
+    assert plan["status"] == "already_applied"
+    # The window the pass ran in now counts as served: no miss email.
+    summary = watchdog.run_watchdog(now=_utc(2026, 12, 11, 1, 45),
+                                    rows=NORMAL_WEEK)
+    assert summary["missed"] == 0 and summary["notified"] == 0
+    assert summary["served"] == 1
+    assert passer["notify_calls"] == []
+
+
+def test_no_moves_auto_pass_with_gaps_marks_plan_served(passer):
+    passer["add_league"](ACCOUNT, LEAGUE)
+    passer["gaps"] = [{"kind": "coverage_gap", "slot": "TE"}]
+    outcome = sched.run_league_pass(ACCOUNT, "espn", LEAGUE, SEASON)
+    assert outcome["outcome"] == "no_moves" and outcome["gaps"] == 1
+    (plan,) = passer["built"]
+    assert plan["status"] == "already_applied"
+    summary = watchdog.run_watchdog(now=_utc(2026, 12, 11, 1, 45),
+                                    rows=NORMAL_WEEK)
+    assert summary["missed"] == 0 and summary["notified"] == 0
+
+
+def test_plan_built_but_pass_never_ran_is_still_flagged(passer):
+    passer["add_league"](ACCOUNT, LEAGUE)
+    # Control: a plan built in the window and left 'open' (the owner
+    # viewed it on the page; no pass ever ran) must still be a miss.
+    passer["plans"].append({
+        "id": 901, "league_id": LEAGUE, "period": 14,
+        "created_at": _et(2026, 12, 10, 19, 5), "status": "open",
+    })
+    summary = watchdog.run_watchdog(now=_utc(2026, 12, 11, 1, 45),
+                                    rows=NORMAL_WEEK)
+    assert summary["missed"] == 1 and summary["notified"] == 1
+
+
+def test_no_moves_approve_pass_does_not_mark_plan(passer):
+    passer["add_league"](ACCOUNT, LEAGUE)
+    passer["settings"][(ACCOUNT, LEAGUE)]["mode"] = "approve"
+    outcome = sched.run_league_pass(ACCOUNT, "espn", LEAGUE, SEASON)
+    assert outcome["outcome"] == "no_moves"
+    (plan,) = passer["built"]
+    # Only Auto plans are marked served by the pass; an Approve plan
+    # the owner has not acted on stays 'open'.
+    assert plan["status"] == "open"
+    assert passer["status_calls"] == []

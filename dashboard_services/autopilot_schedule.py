@@ -554,17 +554,30 @@ def run_league_pass(
             # run could not fill: report the coverage gaps rather
             # than letting the week start a silent zero.
             gaps = plan.get("coverage_gaps") or []
+            outcome = {"outcome": "no_moves", "league_id": str(league_id)}
             if settings["mode"] == "auto" and gaps:
                 autopilot_notify.notify_execution(
                     account_id, platform, league_id, season,
                     {"status": "no_moves", "groups": []}, plan,
                 )
-                return _with_cascade({
-                    "outcome": "no_moves", "league_id": str(league_id),
-                    "gaps": len(gaps),
-                })
-            return _with_cascade(
-                {"outcome": "no_moves", "league_id": str(league_id)})
+                outcome["gaps"] = len(gaps)
+            outcome = _with_cascade(outcome)
+            if settings["mode"] == "auto" and plan.get("id"):
+                # The pass ran and the lineup was already optimal:
+                # record the plan as served so the scheduler and the
+                # watchdog count this window as run. Only the pass
+                # marks it, and only after the cascade step; a plan
+                # the owner merely viewed being built on the page
+                # stays 'open' and never counts as served for an
+                # Auto league.
+                try:
+                    store.set_plan_status(plan["id"], "already_applied")
+                except Exception:
+                    logger.warning(
+                        "autopilot schedule: could not mark no-moves "
+                        "plan served for league %s", league_id,
+                        exc_info=True)
+            return outcome
         if settings["mode"] == "auto":
             result = autopilot_execute.execute_plan(
                 account_id, platform, league_id, season, plan["id"],
