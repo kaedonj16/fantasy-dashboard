@@ -3224,24 +3224,39 @@ function wvRemoveCompareSlot(i) {{
   wvRenderStartSit();
 }}
 
+// One absence row, shared by the compare Game context groups and the
+// single-player evidence detail. Entry text is "Name (Status, Reason)",
+// with an optional "OL · " prefix inside the parens for linemen. The row
+// is name + muted reason stacked on the left and the status as a small
+// tag on the right, never the name and status running together inline.
+function wvAbsLine(txt) {{
+  const i = txt.indexOf(' (');
+  if (i < 0) return `<span class="wv-abs"><span class="wv-abs-main"><b>${{txt}}</b></span></span>`;
+  const nm = txt.slice(0, i);
+  let st = txt.slice(i + 2);
+  if (st.endsWith(')')) st = st.slice(0, -1);
+  const parts = st.split(', ');
+  const head = (parts.shift() || '').split(' · ');
+  let pos = '';
+  let status = head[0] || '';
+  if (head.length > 1) {{ pos = head[0]; status = head[1]; }}
+  const reason = parts.join(', ');
+  const tagCls = status === 'Out' ? ' is-out' : ' is-ir';
+  const posHtml = pos ? `<span class="wv-abs-pos"> · ${{pos}}</span>` : '';
+  const reasonHtml = reason ? `<span class="wv-abs-reason">${{reason}}</span>` : '';
+  const tagHtml = status ? `<span class="wv-abs-st wv-abs-tag${{tagCls}}">${{status.toUpperCase()}}</span>` : '';
+  return `<span class="wv-abs"><span class="wv-abs-main"><b>${{nm}}${{posHtml}}</b>${{reasonHtml}}</span>${{tagHtml}}</span>`;
+}}
+
 // Absence lines for one player in the compare Game context section,
 // grouped per side. The player objects handed to wvToggleCompare are the
 // full start-sit rows, so they already carry p.absences; a player without
 // them renders nothing.
 function wvCmpAbsences(p) {{
-  const fmt = (txt) => {{
-    const i = txt.indexOf(' (');
-    if (i < 0) return `<span class="wv-abs"><b>${{txt}}</b></span>`;
-    const nm = txt.slice(0, i);
-    let st = txt.slice(i + 2);
-    if (st.endsWith(')')) st = st.slice(0, -1);
-    st = st.replace(', ', ' · ');
-    return `<span class="wv-abs"><b>${{nm}}</b> <span class="wv-abs-st">${{st}}</span></span>`;
-  }};
   const grp = (label, list) => {{
-    const lines = (list || []).map(a => a.text).filter(Boolean).map(fmt);
+    const lines = (list || []).map(a => a.text).filter(Boolean).map(wvAbsLine);
     return lines.length
-      ? `<div class="wv-cmp2-absg"><span class="wv-cmp2-absk">${{label}}</span>${{lines.join('')}}</div>` : '';
+      ? `<div class="wv-cmp2-absg"><div class="wv-cmp2-absh"><span class="wv-cmp2-absk">${{label}}</span><span class="wv-cmp2-abscount">${{lines.length}}</span></div>${{lines.join('')}}</div>` : '';
   }};
   const abs = p.absences || {{}};
   return grp('TEAMMATES OUT', abs.teammates) + grp('OPP DEFENSE OUT', abs.opponents);
@@ -3526,9 +3541,13 @@ function wvRenderCompare() {{
     return inner ? `<div class="wv-cmp-abs"><div class="wv-cmp-abs-name">${{p.name}}</div>${{inner}}</div>` : '';
   }};
   const absHtml = absGroup(a) + absGroup(b);
+  // Column heads inside the section, so the shared rows below are never a
+  // guess about which side is which.
+  const ctxHead = ctxRows
+    ? `<div class="wv-cmp-row wv-cmp-head wv-cmp-ctx-head"><span class="wv-cmp-a">${{a.name}}</span><span class="wv-cmp-lbl">VS</span><span class="wv-cmp-b">${{b.name}}</span></div>` : '';
   const ctxHtml = (ctxRows || absHtml)
     ? `<div class="wv-cmp-sec"><div class="wv-cmp-sec-h">GAME CONTEXT</div>`
-      + (ctxRows ? `<div class="wv-cmp">${{ctxRows}}</div>` : '') + absHtml + `</div>` : '';
+      + (ctxRows ? `<div class="wv-cmp">${{ctxHead}}${{ctxRows}}</div>` : '') + absHtml + `</div>` : '';
 
   const fullRows =
     row('Start/Sit index', dash(idxA), dash(idxB), wIdx[0], wIdx[1]) +
@@ -3818,17 +3837,9 @@ function wvSsEvidence(p) {{
   }}
   // Notable absences around this player's game. Display only: the score never
   // sees these (Sleeper's projections already price teammate injuries in).
-  // Each absence gets its own stacked line: bold name, muted status, instead
-  // of one semicolon-joined wall of text. Entry text is "Name (IR, Knee)".
-  const wvAbsLine = (txt) => {{
-    const i = txt.indexOf(' (');
-    if (i < 0) return `<span class="wv-abs"><b>${{txt}}</b></span>`;
-    const nm = txt.slice(0, i);
-    let st = txt.slice(i + 2);
-    if (st.endsWith(')')) st = st.slice(0, -1);
-    st = st.replace(', ', ' · ');
-    return `<span class="wv-abs"><b>${{nm}}</b> <span class="wv-abs-st">${{st}}</span></span>`;
-  }};
+  // Each absence gets its own row via the shared wvAbsLine helper: name and
+  // muted reason on the left, status tag on the right. Entry text is
+  // "Name (IR, Knee)".
   const absT = ((p.absences && p.absences.teammates) || []).map(a => a.text).filter(Boolean).map(wvAbsLine);
   const absO = ((p.absences && p.absences.opponents) || []).map(a => a.text).filter(Boolean).map(wvAbsLine);
   if (absT.length) {{

@@ -130,6 +130,27 @@ def test_compare_sections_have_no_card_chrome():
     assert "padding: 0" in factors
 
 
+def test_compare_game_context_cleanup(script):
+    # Column heads inside Game context name both sides of the shared rows.
+    assert "wv-cmp-ctx-head" in script
+    assert "${a.name}" in script and "${b.name}" in script
+    # Absence groups carry a count chip next to the group label.
+    assert "wv-cmp2-abscount" in script
+    assert "wv-cmp2-absh" in script
+    # One shared absence row: name + reason left, status tag right. The tag
+    # is a small-radius chip, never a 999px pill.
+    assert "function wvAbsLine(" in script
+    assert "wv-abs-tag" in script
+    assert "wv-abs-reason" in script
+    assert ".wv-abs-tag {" in CSS
+    assert "border-radius: var(--radius-sm)" in CSS.split(".wv-abs-tag {")[1].split("}")[0]
+    assert ".wv-abs-tag.is-out" in CSS
+    assert ".wv-abs-tag.is-ir" in CSS
+    assert ".wv-cmp2-absg .wv-abs { display: flex;" in CSS
+    # The single-player evidence detail uses the same shared row helper.
+    assert script.count("wvAbsLine") >= 3
+
+
 def test_compare_absences_live_in_game_context(script):
     # Head cards are name + meta + proj only, as mocked: no absence block.
     head = script.split("const headCard")[1].split("`;")[0]
