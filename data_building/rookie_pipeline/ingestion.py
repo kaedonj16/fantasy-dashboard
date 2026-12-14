@@ -532,6 +532,42 @@ class CfbdBudgetExhausted(Exception):
 CFBD_NETWORK_CALLS = 0  # actual HTTP calls made by this process
 CFBD_STORE_HITS = 0     # responses served from the persistent store
 
+# Fetch-failure registry: _cfbd_get fails soft to None, so without
+# this a caller cannot tell a complete fold from one built on
+# rate-limited (429) or otherwise failed fetches.  Every _cfbd_get
+# call that gives up (immediate 4xx return, unexpected error, or
+# retries exhausted) records exactly one entry here.  The prospect
+# maps backfill snapshots the count around a class and refuses to
+# write or mark the class done when it moved: a partial fold must
+# never pass for a complete one.
+CFBD_FETCH_FAILURES = 0
+CFBD_FETCH_FAILURE_LOG: List = []  # (seq, "path: reason"), newest last
+_FETCH_FAILURE_LOG_CAP = 200
+
+
+def _note_fetch_failure(path: str, reason: str) -> None:
+    global CFBD_FETCH_FAILURES
+    CFBD_FETCH_FAILURES += 1
+    CFBD_FETCH_FAILURE_LOG.append(
+        (CFBD_FETCH_FAILURES, f"{path}: {reason}"))
+    if len(CFBD_FETCH_FAILURE_LOG) > _FETCH_FAILURE_LOG_CAP:
+        del CFBD_FETCH_FAILURE_LOG[:len(CFBD_FETCH_FAILURE_LOG)
+                                   - _FETCH_FAILURE_LOG_CAP]
+
+
+def cfbd_fetch_failure_count() -> int:
+    """Failed _cfbd_get calls so far in this process (one per call
+    that returned None, not per retry attempt)."""
+    return CFBD_FETCH_FAILURES
+
+
+def cfbd_fetch_failures_since(count: int) -> List[str]:
+    """Failure entries recorded after a cfbd_fetch_failure_count
+    snapshot (best-effort: the retained log is capped, the count
+    itself is exact)."""
+    return [entry for seq, entry in CFBD_FETCH_FAILURE_LOG
+            if seq > count]
+
 _PERSIST_MAX_ATTEMPTS = 2     # retry cap while the store flag is on
 _PERSIST_MAX_SLEEP_S = 5      # back-off cap while the store flag is on
 _PERSIST_TABLE_READY = False  # cfbd_response_cache ensured in-process
@@ -725,15 +761,19 @@ def _cfbd_get(path: str, params: Dict[str, Any] = None, retries: int = 5) -> Opt
             last_error = f"HTTP {exc.response.status_code}: {exc.response.reason}"
             if exc.response.status_code == 401:
                 print(f"[cfbd] {path} FAILED: Authentication error (401) - check CFBD_API_KEY is valid")
+                _note_fetch_failure(path, "HTTP 401")
                 return None
             elif exc.response.status_code == 403:
                 print(f"[cfbd] {path} FAILED: Forbidden (403) - API key may not have required permissions")
+                _note_fetch_failure(path, "HTTP 403")
                 return None
             elif exc.response.status_code == 404:
                 print(f"[cfbd] {path} FAILED: Not found (404) - invalid endpoint or parameters: {params}")
+                _note_fetch_failure(path, "HTTP 404")
                 return None
             elif exc.response.status_code == 400:
                 print(f"[cfbd] {path} FAILED: Bad Request (400) - invalid parameters: {params}")
+                _note_fetch_failure(path, "HTTP 400")
                 return None
             elif exc.response.status_code == 429:
                 # Respect Retry-After header if present, else exponential back-off
@@ -761,9 +801,11 @@ def _cfbd_get(path: str, params: Dict[str, Any] = None, retries: int = 5) -> Opt
         except Exception as exc:
             last_error = f"Unexpected error: {type(exc).__name__}: {exc}"
             print(f"[cfbd] {path} FAILED: UNEXPECTED ERROR - {last_error}")
+            _note_fetch_failure(path, last_error)
             return None
 
     print(f"[cfbd] {path} FAILED after {max_attempts} attempts - Last error: {last_error}")
+    _note_fetch_failure(path, f"after {max_attempts} attempts: {last_error}")
     return None
 
 
@@ -1795,6 +1837,34 @@ def _get_existing_target_zone_coverage(
         return {}
 
 
+def _stored_zone_row_count(cur, table: str, player_id: str,
+                           season: int) -> Optional[int]:
+    """Rows already stored for one player-season in a zone table,
+    or None when the count cannot be read.  Backs the writers'
+    non-destructive guard: a recomposition built from a partial
+    fetch (e.g. a CFBD quota wall) must never replace a fuller
+    stored composition with a smaller one."""
+    try:
+        cur.execute(f"""
+            SELECT COUNT(*) FROM {table}
+            WHERE player_id = %s AND season = %s
+        """, (player_id, int(season)))
+        rows = cur.fetchall()
+    except Exception:
+        return None
+    if not rows:
+        return 0
+    row = rows[0]
+    if isinstance(row, dict):
+        val = row.get("count", next(iter(row.values()), 0))
+    else:
+        val = row[0]
+    try:
+        return int(val or 0)
+    except (TypeError, ValueError):
+        return None
+
+
 def _write_player_target_zones(
     draft_year: int,
     season: int,
@@ -1806,7 +1876,12 @@ def _write_player_target_zones(
 
     REPLACE semantics per player-season: the player's existing zone
     rows for the season are deleted and the composed cells inserted,
-    so a recomposition never double-adds.  Only players with a stored
+    so a recomposition never double-adds - with one guard: when the
+    new composition has FEWER zone rows than what is already stored
+    for that player-season (or the stored count cannot be read),
+    the player is skipped and reported instead of shrunk.  A partial
+    fold (quota wall, outage) therefore cannot overwrite fuller
+    stored rows.  Only players with a stored
     source row for the season are written (a roster name that is not
     a prospect of this class has nowhere to land).  Coverage is
     upserted from the same composition.  Cell values are the 6-field
@@ -1821,6 +1896,7 @@ def _write_player_target_zones(
     if not names:
         return 0
     written = 0
+    skipped: List[str] = []
     with get_conn() as conn:
         with conn.cursor() as cur:
             _ensure_target_zone_tables(cur)
@@ -1831,15 +1907,28 @@ def _write_player_target_zones(
                 player_id = _resolve_player_id(resolver, name_lower)
                 if player_id is None:
                     continue
+                new_cells = [
+                    (key, _zone_cell6(cell))
+                    for key, cell in sorted(
+                        (zones_by_name.get(name_lower) or {}).items())
+                    if _zone_cell6(cell)[0] > 0
+                ]
+                existing = _stored_zone_row_count(
+                    cur, "rookie_prospect_target_zones",
+                    player_id, season)
+                if existing is None or len(new_cells) < existing:
+                    # Non-destructive guard: never shrink a stored
+                    # composition (see docstring).
+                    skipped.append(
+                        f"{name_lower} (new {len(new_cells)} rows vs "
+                        f"stored {existing})")
+                    continue
                 cur.execute("""
                     DELETE FROM rookie_prospect_target_zones
                     WHERE player_id = %s AND season = %s
                 """, (player_id, int(season)))
-                for (depth, direction), cell in sorted(
-                        (zones_by_name.get(name_lower) or {}).items()):
-                    t, y, rec, td, big, air = _zone_cell6(cell)
-                    if t <= 0:
-                        continue
+                for (depth, direction), (t, y, rec, td, big, air) \
+                        in new_cells:
                     cur.execute("""
                         INSERT INTO rookie_prospect_target_zones
                             (player_id, season, depth, direction, targets,
@@ -1866,6 +1955,209 @@ def _write_player_target_zones(
                           int(cov.get("total", 0))))
                 written += 1
         conn.commit()
+    if skipped:
+        print(f"[targets-plays] WARNING: non-destructive guard "
+              f"skipped {len(skipped)} player-season(s) in class "
+              f"{draft_year} season {season} (new composition smaller "
+              f"than stored): {'; '.join(skipped[:10])}")
+    return written
+
+
+# ── Rush zones (the run map) ───────────────────────────────────────
+# The rush-direction analogue of the target zones above: per
+# player-season, carries and yards split by rush direction
+# (left / middle / right - "middle" is the interior bucket), folded
+# ONLY from games whose derived rushing reconciles with the
+# box-score rushing CAR/YDS exactly (the rush validation in
+# fetch_cfbd_targets_from_plays, the analogue of the REC gate for
+# targets).  The reconciliation speaks the box's NCAA accounting:
+# sacks fold back onto the sacked player's line and kneel-downs
+# onto the box's TEAM line, both derived from the plays themselves
+# (see _SACK_JERSEY_RE); every player's own carries and yards
+# still match exactly, and a game that cannot be reconciled
+# exactly contributes nothing.  Coverage (validated games composed, classified of
+# total derived carries) is stored alongside, counted at write
+# time, with the same honesty rules: a carry with no direction word
+# in its play text is unclassified, never placed.
+
+_RUSH_ZONES_DDL = (
+    """
+    CREATE TABLE IF NOT EXISTS rookie_prospect_rush_zones (
+        player_id   TEXT    NOT NULL,
+        season      INTEGER NOT NULL,
+        direction   TEXT    NOT NULL,
+        carries     INTEGER NOT NULL DEFAULT 0,
+        yards       INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (player_id, season, direction)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS rookie_prospect_rush_zone_coverage (
+        player_id         TEXT    NOT NULL,
+        season            INTEGER NOT NULL,
+        games_covered     INTEGER NOT NULL DEFAULT 0,
+        classified_carries INTEGER NOT NULL DEFAULT 0,
+        total_carries     INTEGER NOT NULL DEFAULT 0,
+        updated_at        TIMESTAMPTZ DEFAULT NOW(),
+        PRIMARY KEY (player_id, season)
+    )
+    """,
+)
+
+
+def _ensure_rush_zone_tables(cur) -> None:
+    for stmt in _RUSH_ZONES_DDL:
+        cur.execute(stmt)
+
+
+def _get_existing_rush_zones(
+    draft_year: int, years: List[int],
+) -> Dict[str, Dict[int, Dict[str, Tuple[int, int]]]]:
+    """Stored rush splits: {name_lower: {season: {direction:
+    (carries, yards)}}}.  Empty when the tables do not exist yet."""
+    try:
+        from dashboard_services.db import get_conn
+        with get_conn() as conn:
+            with conn.cursor() as cur:
+                _ensure_rush_zone_tables(cur)
+                cur.execute("""
+                    SELECT player_id, season, direction, carries, yards
+                    FROM rookie_prospect_rush_zones
+                    WHERE player_id LIKE %s AND season = ANY(%s)
+                """, (_player_id_prefix(draft_year) + "%", years))
+                result: Dict[str, Dict[int, Dict[str, Tuple[int, int]]]] = {}
+                for _row in cur.fetchall():
+                    name = _name_key_from_player_id(_row["player_id"], draft_year)
+                    if not name:
+                        continue
+                    result.setdefault(name, {}).setdefault(
+                        int(_row["season"]), {})[_row["direction"]] = (
+                            int(_row["carries"] or 0),
+                            int(_row["yards"] or 0))
+                return result
+    except Exception:
+        return {}
+
+
+def _get_existing_rush_zone_coverage(
+    draft_year: int, years: List[int],
+) -> Dict[str, Dict[int, Dict[str, int]]]:
+    """Stored rush coverage: {name_lower: {season: {"games_covered": n,
+    "classified": n, "total": n}}}.  Mirrors the target-zone coverage
+    reader."""
+    try:
+        from dashboard_services.db import get_conn
+        with get_conn() as conn:
+            with conn.cursor() as cur:
+                _ensure_rush_zone_tables(cur)
+                cur.execute("""
+                    SELECT player_id, season, games_covered,
+                           classified_carries, total_carries
+                    FROM rookie_prospect_rush_zone_coverage
+                    WHERE player_id LIKE %s AND season = ANY(%s)
+                """, (_player_id_prefix(draft_year) + "%", years))
+                result: Dict[str, Dict[int, Dict[str, int]]] = {}
+                for _row in cur.fetchall():
+                    name = _name_key_from_player_id(_row["player_id"], draft_year)
+                    if not name:
+                        continue
+                    result.setdefault(name, {})[int(_row["season"])] = {
+                        "games_covered": int(_row["games_covered"]),
+                        "classified": int(_row["classified_carries"]),
+                        "total": int(_row["total_carries"]),
+                    }
+                return result
+    except Exception:
+        return {}
+
+
+def _write_player_rush_zones(
+    draft_year: int,
+    season: int,
+    zones_by_name: Dict[str, Dict[str, Tuple[int, int]]],
+    coverage_by_name: Dict[str, Dict[str, int]],
+) -> int:
+    """
+    Write one team-season's composed rush splits NOW (its own commit).
+
+    REPLACE semantics per player-season, exactly like the target-zone
+    writer: the player's existing rush rows for the season are
+    deleted and the composed cells inserted, so a recomposition
+    never double-adds - with the same non-destructive guard: when
+    the new composition has FEWER rush rows than what is already
+    stored for that player-season (or the stored count cannot be
+    read), the player is skipped and reported instead of shrunk.
+    Only players with a stored source row for
+    the season are written.  Coverage is upserted from the same
+    composition.  Returns players written.
+    """
+    from dashboard_services.db import get_conn
+
+    names = set(zones_by_name or {}) | set(coverage_by_name or {})
+    if not names:
+        return 0
+    written = 0
+    skipped: List[str] = []
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            _ensure_rush_zone_tables(cur)
+            resolver = _stored_player_id_resolver(cur, draft_year, season)
+            for name_lower in sorted(names):
+                if not name_lower:
+                    continue
+                player_id = _resolve_player_id(resolver, name_lower)
+                if player_id is None:
+                    continue
+                new_cells = [
+                    (direction, int(cell[0] or 0), int(cell[1] or 0))
+                    for direction, cell in sorted(
+                        (zones_by_name.get(name_lower) or {}).items())
+                    if int(cell[0] or 0) > 0
+                ]
+                existing = _stored_zone_row_count(
+                    cur, "rookie_prospect_rush_zones",
+                    player_id, season)
+                if existing is None or len(new_cells) < existing:
+                    # Non-destructive guard: never shrink a stored
+                    # composition (see docstring).
+                    skipped.append(
+                        f"{name_lower} (new {len(new_cells)} rows vs "
+                        f"stored {existing})")
+                    continue
+                cur.execute("""
+                    DELETE FROM rookie_prospect_rush_zones
+                    WHERE player_id = %s AND season = %s
+                """, (player_id, int(season)))
+                for direction, carries, yards in new_cells:
+                    cur.execute("""
+                        INSERT INTO rookie_prospect_rush_zones
+                            (player_id, season, direction, carries, yards)
+                        VALUES (%s, %s, %s, %s, %s)
+                    """, (player_id, int(season), direction,
+                          carries, yards))
+                cov = (coverage_by_name or {}).get(name_lower)
+                if cov is not None:
+                    cur.execute("""
+                        INSERT INTO rookie_prospect_rush_zone_coverage
+                            (player_id, season, games_covered,
+                             classified_carries, total_carries)
+                        VALUES (%s, %s, %s, %s, %s)
+                        ON CONFLICT (player_id, season) DO UPDATE
+                        SET games_covered = EXCLUDED.games_covered,
+                            classified_carries = EXCLUDED.classified_carries,
+                            total_carries = EXCLUDED.total_carries,
+                            updated_at = NOW()
+                    """, (player_id, int(season),
+                          int(cov.get("games_covered", 0)),
+                          int(cov.get("classified", 0)),
+                          int(cov.get("total", 0))))
+                written += 1
+        conn.commit()
+    if skipped:
+        print(f"[rush-zones] WARNING: non-destructive guard skipped "
+              f"{len(skipped)} player-season(s) in class {draft_year} "
+              f"season {season} (new composition smaller than "
+              f"stored): {'; '.join(skipped[:10])}")
     return written
 
 
@@ -2006,8 +2298,12 @@ def _write_player_pbp_derived(
 
     REPLACE semantics per player-season, exactly like the zone
     writer: the player's existing row for the season is deleted and
-    the composed row inserted, so a recomposition never double-adds.
-    Only players with a stored source row for the season are written.
+    the composed row inserted, so a recomposition never double-adds -
+    with the same non-destructive guard, keyed on games_covered
+    (the one-row-per-player-season analogue of the zone row count):
+    a composition covering FEWER games than the stored row is
+    skipped and reported instead of replacing it.  Only players
+    with a stored source row for the season are written.
     Returns players written.
     """
     from dashboard_services.db import get_conn
@@ -2015,6 +2311,7 @@ def _write_player_pbp_derived(
     if not rows_by_name:
         return 0
     written = 0
+    skipped: List[str] = []
     cols = ", ".join(_PBP_COUNTER_KEYS)
     placeholders = ", ".join(["%s"] * (len(_PBP_COUNTER_KEYS) + 5))
     with get_conn() as conn:
@@ -2028,6 +2325,30 @@ def _write_player_pbp_derived(
                 if player_id is None:
                     continue
                 row = rows_by_name[name_lower] or {}
+                try:
+                    cur.execute("""
+                        SELECT games_covered
+                        FROM rookie_prospect_pbp_derived
+                        WHERE player_id = %s AND season = %s
+                    """, (player_id, int(season)))
+                    _stored_rows = cur.fetchall()
+                except Exception:
+                    _stored_rows = None
+                if _stored_rows is None:
+                    skipped.append(f"{name_lower} (stored coverage "
+                                   f"unreadable)")
+                    continue
+                if _stored_rows:
+                    _sr = _stored_rows[0]
+                    _stored_gc = int((_sr.get("games_covered", 0)
+                                       if isinstance(_sr, dict)
+                                       else _sr[0]) or 0)
+                    if int(row.get("games_covered") or 0) < _stored_gc:
+                        skipped.append(
+                            f"{name_lower} (new "
+                            f"{int(row.get('games_covered') or 0)} games "
+                            f"vs stored {_stored_gc})")
+                        continue
                 cur.execute("""
                     DELETE FROM rookie_prospect_pbp_derived
                     WHERE player_id = %s AND season = %s
@@ -2043,6 +2364,11 @@ def _write_player_pbp_derived(
                       json.dumps(_top3_merge(row.get("rush_top3")))))
                 written += 1
         conn.commit()
+    if skipped:
+        print(f"[pbp-derived] WARNING: non-destructive guard skipped "
+              f"{len(skipped)} player-season(s) in class {draft_year} "
+              f"season {season} (new composition covers fewer games "
+              f"than stored): {'; '.join(skipped[:10])}")
     return written
 
 
@@ -4551,6 +4877,33 @@ def _classify_target_zone(play):
     return (depth, direction)
 
 
+# Rush direction (the run map): the detailed CFBD rush text names a
+# direction word directly after "rush" - "rush middle", "rush left",
+# "rush right", and the gap-suffixed forms "rush left guard",
+# "rush right tackle", "rush left end" (the direction is the first
+# word; the gap word is NOT read - it appears inconsistently across
+# text forms, so a guard/tackle/end split is not honestly derivable
+# and is never attempted).  "middle" is the interior bucket.  A rush
+# with no direction word (the scoring-summary form "Bo Jackson 25 Yd
+# Run" carries none) stays unclassified: per player per game,
+# classified + unclassified == derived carries, always.
+_RUSH_DIRECTION_RE = re.compile(
+    r"\brush\s+(?:up\s+the\s+)?(left|middle|right)\b",
+    re.IGNORECASE,
+)
+
+
+def _classify_rush_direction(play):
+    """
+    "left" / "middle" / "right" for one rush play, or None when the
+    play text carries no direction word after "rush".
+    """
+    m = _RUSH_DIRECTION_RE.search(_play_text(play))
+    if not m:
+        return None
+    return m.group(1).lower()
+
+
 # ── Play-by-play derived metrics: usage, air/YAC, script, chunk ────
 # The same validated games that produce target counts and zone
 # splits also carry everything these aggregates need, in the play
@@ -4596,6 +4949,33 @@ _RUSH_NAME_RE = re.compile(
     r"\b([A-Z][a-zA-Z'\-]+)\s+([A-Z][a-zA-Z'\-]+)\s+rush\b")
 _SCORING_SUMMARY_RUSH_RE = re.compile(
     r"^\s*(.+?)\s+\d+\s+Yd\s+Run\b", re.IGNORECASE)
+
+# NCAA box-score accounting the play parse deliberately does NOT
+# mirror in its carry counters, reconciled exactly in
+# _validate_rush_game instead: the box counts a sack as a rushing
+# attempt for the sacked QB (real form, Ohio State vs Miami 2025:
+# playType "Sack", "#10 J.Sayin sacked for loss of 10 yards ..." -
+# Sayin's box line for that game is exactly his 5 sacks, 5 CAR for
+# -42 YDS), and credits kneel-downs to a "Team" pseudo-rusher (real
+# form: playType "Rush", "Kneel down by #11 C.Beck at MIA30 for
+# loss of 1 yard" - Miami's box " Team" line is exactly Beck's two
+# kneels, 2 CAR for -2 YDS).  Both play kinds are identifiable in
+# the play data itself, so the derivation counts them in their own
+# buckets (never as carries: the PBP conventions above stand) and
+# the rush gate folds them back onto the box's terms.
+_SACK_JERSEY_RE = re.compile(
+    r"#(\d+)\s+([A-Za-z])\."
+    r"([A-Za-z][A-Za-z'.\-]*(?:\s+[A-Za-z][A-Za-z'.\-]*){0,2})"
+    r"\s+sacked\b",
+    re.IGNORECASE,
+)
+_SACK_NAME_RE = re.compile(
+    r"\b([A-Z][a-zA-Z'\-]+)\s+([A-Z][a-zA-Z'\-]+)\s+sacked\b")
+_KNEEL_JERSEY_RE = re.compile(
+    r"kneel\s+down\s+by\s+#(\d+)\s+([A-Za-z])\."
+    r"([A-Za-z][A-Za-z'.\-]*(?:\s+[A-Za-z][A-Za-z'.\-]*){0,2})",
+    re.IGNORECASE,
+)
 
 # Per-player counters a single game can produce (composition-level
 # fields - games_covered and the team denominators - live on the
@@ -4670,6 +5050,44 @@ def _resolve_rusher(play, by_jersey, by_name, roster_names) -> Optional[str]:
     return None
 
 
+def _resolve_sacked(play, by_jersey, by_name, roster_names) -> Optional[str]:
+    """
+    Name_lower of the player sacked on one play, or None.  The real
+    CFBD text form is the jersey form ("Shotgun #10 J.Sayin sacked
+    for loss of 10 yards to the OSU17 (#3 A.Mesidor)"); a bare
+    full-name form is the fallback, mirroring _resolve_rusher.
+    """
+    text = _play_text(play)
+    if not text:
+        return None
+    m = _SACK_JERSEY_RE.search(text)
+    if m:
+        return _resolve_receiver(
+            _safe_int(m.group(1)), m.group(2), m.group(3),
+            by_jersey, by_name, roster_names=roster_names)
+    m = _SACK_NAME_RE.search(text)
+    if m:
+        return _resolve_receiver(
+            None, m.group(1)[0], m.group(2), by_jersey, by_name,
+            first_full=m.group(1), roster_names=roster_names)
+    return None
+
+
+def _resolve_kneeler(play, by_jersey, by_name, roster_names) -> Optional[str]:
+    """
+    Name_lower of the player who knelt on one play, or None.  The
+    real CFBD text form is "Kneel down by #11 C.Beck at MIA30 for
+    loss of 1 yard" (typed Rush, but with no "rush" word for
+    _resolve_rusher to read, so kneels never counted as carries).
+    """
+    m = _KNEEL_JERSEY_RE.search(_play_text(play))
+    if not m:
+        return None
+    return _resolve_receiver(
+        _safe_int(m.group(1)), m.group(2), m.group(3),
+        by_jersey, by_name, roster_names=roster_names)
+
+
 def _derive_game_targets(plays, team, by_jersey, by_name, roster_names=None):
     """
     Parse one game's plays for `team`'s offense.
@@ -4679,6 +5097,11 @@ def _derive_game_targets(plays, team, by_jersey, by_name, roster_names=None):
              "zones": {name: {(depth, direction): {"targets": n,
              "yards": n, "receptions": n, "touchdowns": n,
              "big_catches": n, "air_yards": n}}},
+             "rush_zones": {name: {direction: {"carries": n,
+             "yards": n}}},
+             "sacks": {name: {"carries": n, "yards": n}},
+             "kneels": {name: {"carries": n, "yards": n}},
+             "sack_kneel_unresolved": int,
              "pbp": {name: {counter: n, ..., "rec_top": [yds],
              "rush_top": [yds]}}} - or None
     when the payload carries no offense field at all, in which case plays
@@ -4692,7 +5115,13 @@ def _derive_game_targets(plays, team, by_jersey, by_name, roster_names=None):
     (red-zone / third-down / script splits, air vs YAC, chunk lists -
     see the conventions block above _RUSH_JERSEY_RE); it is computed
     from the detailed parse, so the summary fill in _validate_game
-    never changes it.
+    never changes it.  "sacks" / "kneels" carry the two NCAA
+    box-score accounting plays in their own buckets (see the block
+    above _SACK_JERSEY_RE): they are NOT carries in the pbp counters,
+    they exist so _validate_rush_game can reconcile the box's terms
+    exactly; a sack or kneel whose player resolves to no roster
+    player increments "sack_kneel_unresolved" instead, which fails
+    that reconciliation outright.
     """
     plays = plays or []
     if not any(_play_offense(p) for p in plays):
@@ -4701,6 +5130,10 @@ def _derive_game_targets(plays, team, by_jersey, by_name, roster_names=None):
     receptions: Dict[str, int] = {}
     summary: Dict[str, int] = {}
     zones: Dict[str, Dict[Tuple[str, str], Dict[str, int]]] = {}
+    rush_zones: Dict[str, Dict[str, Dict[str, int]]] = {}
+    sacks: Dict[str, Dict[str, int]] = {}
+    kneels: Dict[str, Dict[str, int]] = {}
+    sack_kneel_unresolved = 0
     pbp: Dict[str, Dict[str, Any]] = {}
     attempts = 0
     named = 0
@@ -4730,11 +5163,45 @@ def _derive_game_targets(plays, team, by_jersey, by_name, roster_names=None):
             continue
         is_pass, completed, mention = _pass_attempt_info(play)
         if not is_pass:
+            ptype = str(play.get("playType") or "").lower()
+            if ptype == "sack":
+                # Sacks are typed separately by the feed and are NOT
+                # carries in the pbp counters - but the NCAA box
+                # counts them as rushing attempts for the sacked
+                # player, so they are bucketed here for the rush
+                # gate's exact reconciliation (see _SACK_JERSEY_RE).
+                sname2 = _resolve_sacked(play, by_jersey, by_name,
+                                         roster_names)
+                if sname2:
+                    sentry2 = sacks.setdefault(
+                        sname2, {"carries": 0, "yards": 0})
+                    sentry2["carries"] += 1
+                    sentry2["yards"] += (
+                        _safe_int(play.get("yardsGained")) or 0)
+                else:
+                    sack_kneel_unresolved += 1
+                continue
             # Carries: the plays the feed types as a rush (plus the
             # summary-text form), rusher resolved to the roster.
-            ptype = str(play.get("playType") or "").lower()
             if ptype in ("rush", "rushing touchdown") or \
                     _SCORING_SUMMARY_RUSH_RE.match(_play_text(play)):
+                if _KNEEL_JERSEY_RE.search(_play_text(play)):
+                    # A kneel-down is typed Rush but names no "rush"
+                    # for the rusher resolver, and the box credits
+                    # kneels to a TEAM pseudo-rusher, not the
+                    # kneeler: bucket it for the gate's TEAM-line
+                    # reconciliation, never as a carry.
+                    kname = _resolve_kneeler(play, by_jersey, by_name,
+                                             roster_names)
+                    if kname:
+                        kentry = kneels.setdefault(
+                            kname, {"carries": 0, "yards": 0})
+                        kentry["carries"] += 1
+                        kentry["yards"] += (
+                            _safe_int(play.get("yardsGained")) or 0)
+                    else:
+                        sack_kneel_unresolved += 1
+                    continue
                 rname = _resolve_rusher(play, by_jersey, by_name,
                                         roster_names)
                 if rname:
@@ -4742,6 +5209,12 @@ def _derive_game_targets(plays, team, by_jersey, by_name, roster_names=None):
                     ryds = _safe_int(play.get("yardsGained")) or 0
                     rentry["plays_carries"] += 1
                     rentry["rush_yds_total"] += ryds
+                    rdirection = _classify_rush_direction(play)
+                    if rdirection is not None:
+                        rcell = rush_zones.setdefault(rname, {}).setdefault(
+                            rdirection, {"carries": 0, "yards": 0})
+                        rcell["carries"] += 1
+                        rcell["yards"] += ryds
                     rentry["rush_top"] = _top3_merge(
                         rentry["rush_top"], [ryds])
                     rytg = _safe_int(play.get("yardsToGoal"))
@@ -4827,7 +5300,9 @@ def _derive_game_targets(plays, team, by_jersey, by_name, roster_names=None):
             pentry["rec_top"] = _top3_merge(pentry["rec_top"], [pyds])
     return {"targets": targets, "receptions": receptions,
             "summary": summary, "attempts": attempts, "named": named,
-            "zones": zones, "pbp": pbp}
+            "zones": zones, "rush_zones": rush_zones, "pbp": pbp,
+            "sacks": sacks, "kneels": kneels,
+            "sack_kneel_unresolved": sack_kneel_unresolved}
 
 
 def _box_receptions(box_payload, game_id, team, roster_names):
@@ -4867,6 +5342,54 @@ def _box_receptions(box_payload, game_id, team, roster_names):
             overlap = len(set(rec) & roster_names)
             if overlap > best_overlap:
                 best, best_overlap = rec, overlap
+        return best
+    return None
+
+
+def _box_rushing(box_payload, game_id, team, roster_names):
+    """
+    {name_lower: {"carries": n, "yards": n}} for `team` in one game
+    from a /games/players payload (rushing category, CAR + YDS types
+    - the box-score ground truth the rush derivation validates
+    against), or None when the game/team cannot be located in the
+    payload.  Mirrors _box_receptions' team resolution, including
+    the roster-overlap fallback.
+    """
+    for game_obj in box_payload or []:
+        if str(game_obj.get("id")) != str(game_id):
+            continue
+        entries = []
+        for t in game_obj.get("teams") or []:
+            tname = ""
+            for key in ("team", "school", "name"):
+                if t.get(key):
+                    tname = str(t[key]).strip()
+                    break
+            rush: Dict[str, Dict[str, int]] = {}
+            for category in t.get("categories") or []:
+                if str(category.get("name") or "").lower() != "rushing":
+                    continue
+                for stat_type in category.get("types") or []:
+                    sname = str(stat_type.get("name") or "").upper()
+                    if sname not in ("CAR", "YDS"):
+                        continue
+                    field = "carries" if sname == "CAR" else "yards"
+                    for athlete in stat_type.get("athletes") or []:
+                        a_name = str(athlete.get("name") or "").lower().strip()
+                        if a_name:
+                            rush.setdefault(
+                                a_name, {"carries": 0, "yards": 0})[field] = (
+                                _safe_int(athlete.get("stat")) or 0)
+            entries.append((tname, rush))
+        for tname, rush in entries:
+            if tname and tname.lower() == team.lower():
+                return rush
+        # Fallback: the entry whose rushers sit on this team's roster.
+        best, best_overlap = None, 0
+        for _tname, rush in entries:
+            overlap = len(set(rush) & roster_names)
+            if overlap > best_overlap:
+                best, best_overlap = rush, overlap
         return best
     return None
 
@@ -5189,6 +5712,7 @@ def fetch_cfbd_targets_from_plays(
     zone_sink=None,
     pbp_sink=None,
     game_targets_sink=None,
+    rush_sink=None,
 ) -> Dict[str, Dict[int, Dict[str, Any]]]:
     """
     Target counts + target share parsed from CFBD play-by-play TEXT.
@@ -5281,6 +5805,27 @@ def fetch_cfbd_targets_from_plays(
     has a stored line to land on.  Callback exceptions are logged,
     never fatal.
 
+    rush_sink (optional): callable(season, team, zones_by_name,
+    coverage_by_name) invoked alongside zone_sink for every
+    team-season this run actually derived games for, carrying the
+    COMPOSED rush-direction splits (the run map: {name_lower:
+    {direction: (carries, yards)}} for direction in left / middle /
+    right) and their coverage ({name_lower: {"games_covered": n,
+    "classified": n, "total": n}} - rush-validated games composed,
+    direction-classified carries, derived carries overall).  Rush
+    splits fold ONLY from games that pass the RUSH validation on
+    top of the game's target validation: derived per-player carries
+    and rushing yards must reconcile with the box score's CAR/YDS
+    exactly (canonical name keys, the same discipline as the REC
+    gate), where the reconciliation folds derived sacks back onto
+    the sacked player's box line and derived kneel-downs onto the
+    box's TEAM line - the two NCAA accounting differences, both
+    proven from the plays themselves.  A
+    game failing the rush gate still counts for targets / zones /
+    PBP exactly as before - it contributes no rush splits, so the
+    run map never carries a game its own totals cannot prove.
+    Callback exceptions are logged, never fatal.
+
     time_budget_s (optional): wall-clock budget for the whole sweep.
     When it expires the fetch stops starting new team-seasons and weeks,
     and returns the stored totals plus every addition validated so far -
@@ -5343,6 +5888,10 @@ def fetch_cfbd_targets_from_plays(
                        if zone_sink is not None else {})
     stored_pbp = (_get_existing_pbp_derived(draft_year, seasons)
                   if pbp_sink is not None else {})
+    stored_rush = (_get_existing_rush_zones(draft_year, seasons)
+                   if rush_sink is not None else {})
+    stored_rush_cov = (_get_existing_rush_zone_coverage(draft_year, seasons)
+                       if rush_sink is not None else {})
     result: Dict[str, Dict[int, Dict[str, Any]]] = {}
 
     def _put(name: str, season_year: int, targets: int, team: str) -> None:
@@ -5473,6 +6022,91 @@ def fetch_cfbd_targets_from_plays(
             ok = all(derived_c.get(k, 0) == box_c.get(k, 0) for k in keys)
             return (ok, wk)
         return (False, week_hint)
+
+    def _validate_rush_game(season_year, week_hint, game_id, team,
+                            roster_names, derived):
+        """
+        True when the game's derived rushing survives the box-score
+        truth check, compared on canonical name keys like the REC
+        gate.  The comparison reconciles the two NCAA accounting
+        differences the play data itself proves, and stays exact
+        everywhere else:
+
+          * The box counts SACKS as rushing attempts for the sacked
+            player; the parse counts sacks in their own bucket
+            (derived["sacks"]), so the derived sack carries/yards
+            fold back onto each player's line before comparing.
+          * The box credits KNEEL-DOWNS to a "team" pseudo-rusher;
+            the parse resolves kneels to the kneeling player
+            (derived["kneels"]), so the box's team line must equal
+            the game's total derived kneels exactly.
+
+        Per player, (derived carries + derived sacks) and (derived
+        yards + derived sack yards) must equal box CAR/YDS exactly.
+        A sack or kneel the parse could not resolve to the roster
+        fails the game outright (it cannot be reconciled exactly).
+        The game is located in the hint week's box payload when a
+        hint is given, else by scanning candidate weeks (payloads
+        are cached, shared with _validate_game).  A provably
+        rush-less game (no derived carries, sacks or kneels AND an
+        empty box rushing line) validates with zero carries.  Any
+        doubt - game not locatable, a rusher the parse could not
+        resolve, a yardage mismatch - fails: the game contributes
+        no rush splits.
+        """
+        if derived is None:
+            return False
+        if int(derived.get("sack_kneel_unresolved") or 0):
+            return False
+        derived_car: Dict[str, int] = {}
+        derived_yds: Dict[str, int] = {}
+        for n, entry in (derived.get("pbp") or {}).items():
+            car = int(entry.get("plays_carries") or 0)
+            if car:
+                derived_car[n] = car
+                derived_yds[n] = int(entry.get("rush_yds_total") or 0)
+        sack_c = _canon_sums(
+            {n: int(v.get("carries") or 0)
+             for n, v in (derived.get("sacks") or {}).items()})
+        sack_y = _canon_sums(
+            {n: int(v.get("yards") or 0)
+             for n, v in (derived.get("sacks") or {}).items()})
+        kneel_car = sum(int(v.get("carries") or 0)
+                        for v in (derived.get("kneels") or {}).values())
+        kneel_yds = sum(int(v.get("yards") or 0)
+                        for v in (derived.get("kneels") or {}).values())
+        if week_hint:
+            weeks_to_try = [week_hint]
+        else:
+            weeks_to_try = _candidate_weeks(season_year, today)
+        for wk in weeks_to_try:
+            payload = _box_payload(season_year, wk)
+            if not payload:
+                continue
+            rush = _box_rushing(payload, game_id, team, roster_names)
+            if rush is None:
+                continue  # game not in this week's payload; keep looking
+            if not derived_car and not sack_c and not kneel_car:
+                return len(rush) == 0
+            der_c = _canon_sums(derived_car)
+            der_y = _canon_sums(derived_yds)
+            box_c = _canon_sums(
+                {n: int(v.get("carries") or 0) for n, v in rush.items()})
+            box_y = _canon_sums(
+                {n: int(v.get("yards") or 0) for n, v in rush.items()})
+            # The box's "team" pseudo-rusher line (kneel-downs) is
+            # not a player: it must equal the derived kneel totals
+            # exactly, and it leaves the per-player comparison.
+            team_key = _canonical_name_key("team")
+            if (box_c.pop(team_key, 0) != kneel_car
+                    or box_y.pop(team_key, 0) != kneel_yds):
+                return False
+            keys = set(der_c) | set(box_c) | set(sack_c)
+            return all(
+                der_c.get(k, 0) + sack_c.get(k, 0) == box_c.get(k, 0)
+                and der_y.get(k, 0) + sack_y.get(k, 0) == box_y.get(k, 0)
+                for k in keys)
+        return False
 
     def _fetch_plays(season_year: int, team: str, week: Optional[int] = None):
         """One /plays call; None signals an API failure (retry later)."""
@@ -5852,10 +6486,121 @@ def fetch_cfbd_targets_from_plays(
                 print(f"[targets-plays] WARNING: pbp_sink callback failed "
                       f"for {team} {season_year}: {exc}")
 
+        # Rush-direction accumulators, folded ONLY from games that
+        # passed BOTH the target validation and the rush validation
+        # (derived carries/yards == box CAR/YDS): team → name →
+        # direction → [carries, yards], team → name → derived
+        # carries folded (classified + unclassified), team →
+        # rush-validated games folded.
+        rush_additions: Dict[str, Dict[str, Dict[str, List[int]]]] = {}
+        rush_derived: Dict[str, Dict[str, int]] = {}
+        rush_games: Dict[str, int] = {}
+        # Rush-validated games SEEN this run (folded or skipped as
+        # already tracked) - the rush overlap guard's basis, counted
+        # separately from validated_seen because a game can pass the
+        # target gate and fail the rush gate.
+        rush_seen: Dict[str, int] = {}
+
+        def _add_rush(derived: Dict[str, Any], team: str) -> None:
+            rush_games[team] = rush_games.get(team, 0) + 1
+            per_team = rush_additions.setdefault(team, {})
+            derived_per = rush_derived.setdefault(team, {})
+            for n, entry in (derived.get("pbp") or {}).items():
+                car = int(entry.get("plays_carries") or 0)
+                if car:
+                    derived_per[n] = derived_per.get(n, 0) + car
+            for n, cells in (derived.get("rush_zones") or {}).items():
+                for direction, cell in cells.items():
+                    acc = per_team.setdefault(n, {}).setdefault(
+                        direction, [0, 0])
+                    acc[0] += int(cell.get("carries") or 0)
+                    acc[1] += int(cell.get("yards") or 0)
+
+        def _emit_rush(team: str) -> None:
+            """Compose and hand off the team-season's rush splits."""
+            if rush_sink is None:
+                return
+            new_games = rush_games.get(team, 0)
+            if not new_games:
+                return  # nothing rush-validated; stored splits stand
+            per_team_rush = rush_additions.get(team) or {}
+            per_team_derived = rush_derived.get(team) or {}
+            # Same adopt / overlap discipline as the zones: adopt
+            # the stored composition only when it does not overlap
+            # this run's fold; on overlap the fresh fold replaces it.
+            stored_games = 0
+            if adopt_stored:
+                for n, yrs in stored_rush_cov.items():
+                    entry = (stored.get(n, {}).get(season_year) or {})
+                    if season_year in yrs and entry.get("team") == team:
+                        stored_games = max(
+                            stored_games,
+                            int((yrs.get(season_year) or {}).get(
+                                "games_covered", 0)))
+            # The zone guard (_stored_overlap) counts target-validated
+            # games; the rush guard needs the rush-validated count, so
+            # it is spelled out here on the same terms: decidable only
+            # on a complete enumeration (finished season), where
+            # stored + new must equal the rush-validated games seen.
+            rush_overlap = (
+                adopt_stored and stored_games > 0
+                and bool(seen_complete.get(team))
+                and (stored_games + new_games) > rush_seen.get(team, 0))
+            adopt_rush = adopt_stored and not rush_overlap
+            if adopt_stored and not adopt_rush:
+                print(f"[targets-plays] WARNING: stored rush composition "
+                      f"for {team} {season_year} overlaps this run's fold "
+                      f"(stored {stored_games} games + {new_games} new > "
+                      f"{rush_seen.get(team, 0)} rush-validated games seen) "
+                      f"- replacing the stored splits with the fresh "
+                      f"composition instead of summing (double-count guard)")
+            player_names = set(per_team_rush) | set(per_team_derived)
+            if adopt_rush:
+                for n, yrs in stored_rush.items():
+                    entry = (stored.get(n, {}).get(season_year) or {})
+                    if season_year in yrs and entry.get("team") == team:
+                        player_names.add(n)
+                for n, yrs in stored_rush_cov.items():
+                    entry = (stored.get(n, {}).get(season_year) or {})
+                    if season_year in yrs and entry.get("team") == team:
+                        player_names.add(n)
+            composed_rush: Dict[str, Dict[str, Tuple[int, int]]] = {}
+            composed_cov: Dict[str, Dict[str, int]] = {}
+            for n in player_names:
+                cells: Dict[str, List[int]] = {}
+                if adopt_rush:
+                    for direction, v in ((stored_rush.get(n, {}).get(
+                            season_year) or {}).items()):
+                        cells[direction] = [int(v[0]), int(v[1])]
+                for direction, v in (per_team_rush.get(n) or {}).items():
+                    if direction not in cells:
+                        cells[direction] = [int(v[0]), int(v[1])]
+                        continue
+                    cells[direction][0] += int(v[0])
+                    cells[direction][1] += int(v[1])
+                composed_rush[n] = {
+                    d: (v[0], v[1]) for d, v in cells.items() if v[0] > 0}
+                base_cov = ((stored_rush_cov.get(n, {}).get(season_year)
+                             if adopt_rush else None) or {})
+                composed_cov[n] = {
+                    "games_covered": (int(base_cov.get("games_covered", 0))
+                                      + new_games),
+                    "classified": sum(
+                        v[0] for v in composed_rush[n].values()),
+                    "total": (int(base_cov.get("total", 0))
+                              + int(per_team_derived.get(n, 0))),
+                }
+            try:
+                rush_sink(season_year, team, composed_rush, composed_cov)
+            except Exception as exc:
+                print(f"[targets-plays] WARNING: rush_sink callback failed "
+                      f"for {team} {season_year}: {exc}")
+
         def _emit_team_season(team: str) -> None:
             """Persist-as-you-go hook: fire once a team-season is complete."""
             _emit_zones(team)
             _emit_pbp(team)
+            _emit_rush(team)
             _emit_game_targets(team)
             if on_team_season is None:
                 return
@@ -5928,11 +6673,20 @@ def fetch_cfbd_targets_from_plays(
                     if not ok or wk is None:
                         continue  # discarded whole; week stays unmarked
                     validated_seen[team] = validated_seen.get(team, 0) + 1
+                    rush_ok = False
+                    if rush_sink is not None:
+                        rush_ok = _validate_rush_game(
+                            season_year, wk, gid, team, roster_names,
+                            derived)
+                        if rush_ok:
+                            rush_seen[team] = rush_seen.get(team, 0) + 1
                     if adopt_stored and wk in done:
                         continue  # already folded in; never double count
                     _add_targets(derived["targets"], team)
                     _add_zones(derived, team)
                     _add_pbp(derived, team)
+                    if rush_ok:
+                        _add_rush(derived, team)
                     _add_game_targets(derived, team, gid)
                     team_total_new += sum(derived["targets"].values())
                     ok_weeks.add(wk)
@@ -5986,15 +6740,23 @@ def fetch_cfbd_targets_from_plays(
                         if not ok:
                             week_ok = False
                             break
-                        week_derived.append((gid, derived))
+                        rush_ok = False
+                        if rush_sink is not None:
+                            rush_ok = _validate_rush_game(
+                                season_year, week, gid, team,
+                                roster_names, derived)
+                        week_derived.append((gid, derived, rush_ok))
                     if not week_ok:
                         continue  # whole week unmarked; retried next run
                     validated_seen[team] = (validated_seen.get(team, 0)
                                             + len(week_derived))
-                    for gid, der in week_derived:
+                    for gid, der, rush_ok in week_derived:
                         _add_targets(der["targets"], team)
                         _add_zones(der, team)
                         _add_pbp(der, team)
+                        if rush_ok:
+                            rush_seen[team] = rush_seen.get(team, 0) + 1
+                            _add_rush(der, team)
                         _add_game_targets(der, team, gid)
                         team_total_new += sum(der["targets"].values())
                     fetched_ok.append(week)
@@ -6154,7 +6916,8 @@ def backfill_cfbd_targets_from_plays(draft_year: int) -> Dict[str, Any]:
     ever derives play-text targets for the current season.  This entry
     point instead reads the team set from the stored source rows
     themselves and runs fetch_cfbd_targets_from_plays over all of them
-    with adopt_stored=False: every sink (targets, zones, PBP) receives
+    with adopt_stored=False: every sink (targets, zones, PBP, rush
+    zones) receives
     a fresh from-scratch composition of the validated games, and the
     replace-semantics writers overwrite any stored composition
     wholesale.  An adopt-mode run could instead sum a fresh fold onto
@@ -6169,13 +6932,28 @@ def backfill_cfbd_targets_from_plays(draft_year: int) -> Dict[str, Any]:
     constructed id matches nothing).  A name that resolves to no stored
     row updates nothing.  Only the `targets` column is ever written.
 
+    FAILURE GUARD: the sink writes are BUFFERED for the whole class
+    and flushed only when the class's fetch recorded zero failed
+    CFBD calls (see the CFBD_FETCH_FAILURES registry: _cfbd_get
+    fails soft to None, so a quota wall otherwise looks exactly
+    like a thin class).  If ANY fetch for the class failed, the
+    buffered writes are discarded, nothing else is persisted, and
+    the summary carries fetch_failures + blocked so the driver
+    refuses to mark the class done; a re-run after the quota reset
+    recomposes the class from the persistent response store.
+    (The writers themselves are also non-destructive per
+    player-season as a second line of defence.)
+
     Returns {"updated": total_rows, "teams": team_seasons,
-             "by_season": {season: rows}}.
+             "by_season": {season: rows}, "fetch_failures": n,
+             "blocked": "fetch_failures" when the guard fired}.
     """
     from dashboard_services.db import get_conn
 
     prefix = _player_id_prefix(draft_year)
-    summary: Dict[str, Any] = {"updated": 0, "teams": 0, "by_season": {}}
+    summary: Dict[str, Any] = {"updated": 0, "teams": 0, "by_season": {},
+                               "fetch_failures": 0}
+    failures_at_start = cfbd_fetch_failure_count()
 
     try:
         with get_conn() as conn:
@@ -6207,17 +6985,33 @@ def backfill_cfbd_targets_from_plays(draft_year: int) -> Dict[str, Any]:
     teams_by_year = {yr: sorted(ts) for yr, ts in sorted(teams_by_year.items())}
     summary["teams"] = sum(len(ts) for ts in teams_by_year.values())
 
+    # Sink writes are buffered per class and flushed only when the
+    # fetch recorded zero failed CFBD calls (see the docstring's
+    # FAILURE GUARD).  Buffer entries: (season, team, payload...).
+    _buffered: Dict[str, list] = {"zones": [], "pbp": [], "rush": []}
+
     def _persist_zones(season_year, team, zones_by_name, coverage_by_name):
-        n = _write_player_target_zones(
-            draft_year, int(season_year), zones_by_name, coverage_by_name)
-        print(f"[targets-plays] backfill: persisted target zones for "
-              f"{team} {season_year}: {n} players")
+        _buffered["zones"].append(
+            (int(season_year), team, zones_by_name, coverage_by_name))
+        print(f"[targets-plays] backfill: buffered target zones for "
+              f"{team} {season_year}: "
+              f"{len(set(zones_by_name or {}) | set(coverage_by_name or {}))} "
+              f"players (flush at class end if no fetch failed)")
 
     def _persist_pbp(season_year, team, rows_by_name):
-        n = _write_player_pbp_derived(
-            draft_year, int(season_year), rows_by_name)
-        print(f"[targets-plays] backfill: persisted pbp derived for "
-              f"{team} {season_year}: {n} players")
+        _buffered["pbp"].append((int(season_year), team, rows_by_name))
+        print(f"[targets-plays] backfill: buffered pbp derived for "
+              f"{team} {season_year}: {len(rows_by_name or {})} players "
+              f"(flush at class end if no fetch failed)")
+
+    def _persist_rush_zones(season_year, team, zones_by_name,
+                            coverage_by_name):
+        _buffered["rush"].append(
+            (int(season_year), team, zones_by_name, coverage_by_name))
+        print(f"[targets-plays] backfill: buffered rush zones for "
+              f"{team} {season_year}: "
+              f"{len(set(zones_by_name or {}) | set(coverage_by_name or {}))} "
+              f"players (flush at class end if no fetch failed)")
 
     game_targets_collected: Dict[int, Dict[str, Dict[Any, int]]] = {}
 
@@ -6230,9 +7024,79 @@ def backfill_cfbd_targets_from_plays(draft_year: int) -> Dict[str, Any]:
     targets_map = fetch_cfbd_targets_from_plays(
         draft_year, teams_by_year, adopt_stored=False,
         zone_sink=_persist_zones, pbp_sink=_persist_pbp,
-        game_targets_sink=_collect_game_targets)
+        game_targets_sink=_collect_game_targets,
+        rush_sink=_persist_rush_zones)
+
+    fetch_failures = cfbd_fetch_failure_count() - failures_at_start
+    if fetch_failures > 0:
+        # FAILURE GUARD: at least one CFBD fetch for this class
+        # failed (429 wall, outage, ...).  The compositions above
+        # may be partial, and their replace-semantics writes could
+        # shrink fuller stored rows - discard every buffered write,
+        # persist nothing else, and report the class as blocked so
+        # the driver does not mark it done.
+        summary["fetch_failures"] = fetch_failures
+        summary["blocked"] = "fetch_failures"
+        print(f"[targets-plays] backfill: BLOCKED for class "
+              f"{draft_year} - {fetch_failures} CFBD fetch(es) failed "
+              f"during the class, so NO writes were made for it. "
+              f"First failures: "
+              f"{cfbd_fetch_failures_since(failures_at_start)[:5]}")
+        return summary
+
+    # Zero failed fetches: flush the buffered sink writes in the
+    # order the team-seasons completed.  A single team-season's
+    # write failure is logged, never fatal - the same discipline
+    # the fetch applies to sink callbacks.
+    for season_year, team, zones_by_name, coverage_by_name \
+            in _buffered["zones"]:
+        try:
+            n = _write_player_target_zones(
+                draft_year, season_year, zones_by_name,
+                coverage_by_name)
+        except Exception as exc:
+            print(f"[targets-plays] WARNING: target-zone flush "
+                  f"failed for {team} {season_year}: {exc}")
+            continue
+        print(f"[targets-plays] backfill: persisted target zones for "
+              f"{team} {season_year}: {n} players")
+    for season_year, team, rows_by_name in _buffered["pbp"]:
+        try:
+            n = _write_player_pbp_derived(
+                draft_year, season_year, rows_by_name)
+        except Exception as exc:
+            print(f"[targets-plays] WARNING: pbp flush failed for "
+                  f"{team} {season_year}: {exc}")
+            continue
+        print(f"[targets-plays] backfill: persisted pbp derived for "
+              f"{team} {season_year}: {n} players")
+    for season_year, team, zones_by_name, coverage_by_name \
+            in _buffered["rush"]:
+        try:
+            n = _write_player_rush_zones(
+                draft_year, season_year, zones_by_name,
+                coverage_by_name)
+        except Exception as exc:
+            print(f"[targets-plays] WARNING: rush-zone flush "
+                  f"failed for {team} {season_year}: {exc}")
+            continue
+        print(f"[targets-plays] backfill: persisted rush zones for "
+              f"{team} {season_year}: {n} players")
+
     _persist_derived_game_logs(draft_year, teams_by_year)
     _persist_game_log_targets(draft_year, game_targets_collected)
+    late_failures = cfbd_fetch_failure_count() - failures_at_start
+    if late_failures > 0:
+        # The game-log derivation makes its own CFBD calls; if any
+        # failed, the class is not clean - flag it so the driver
+        # refuses to mark it done, and skip the targets update.
+        summary["fetch_failures"] = late_failures
+        summary["blocked"] = "fetch_failures"
+        print(f"[targets-plays] backfill: BLOCKED for class "
+              f"{draft_year} - {late_failures} CFBD fetch(es) failed "
+              f"by the end of the class (game-log stage); targets "
+              f"column update skipped, class must be re-run.")
+        return summary
     if not targets_map:
         print(f"[targets-plays] backfill: no validated targets derived "
               f"for class {draft_year}")
@@ -6284,6 +7148,117 @@ def backfill_cfbd_targets_from_plays(draft_year: int) -> Dict[str, Any]:
 
     print(f"[targets-plays] backfill: updated {summary['updated']} "
           f"player-season rows across {summary['teams']} team-seasons "
+          f"for class {draft_year}: {summary['by_season']}")
+    return summary
+
+
+def _class_teams_by_year(draft_year: int) -> Dict[int, List[str]]:
+    """{season: [team, ...]} from the class's stored source rows -
+    the team set every from-plays backfill crawls.  Empty on any
+    failure (callers treat it as nothing to do)."""
+    from dashboard_services.db import get_conn
+
+    teams_by_year: Dict[int, set] = {}
+    try:
+        with get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT DISTINCT season, team
+                    FROM rookie_prospect_source_data
+                    WHERE player_id LIKE %s AND team IS NOT NULL
+                    """,
+                    (_player_id_prefix(draft_year) + "%",),
+                )
+                rows = cur.fetchall()
+    except Exception as exc:
+        print(f"[rush-zones] could not load stored teams for class "
+              f"{draft_year} - {type(exc).__name__}: {exc}")
+        return {}
+    for r in rows:
+        season = r["season"] if isinstance(r, dict) else r[0]
+        team = r["team"] if isinstance(r, dict) else r[1]
+        if season is None or not team:
+            continue
+        teams_by_year.setdefault(int(season), set()).add(team)
+    return {yr: sorted(ts) for yr, ts in sorted(teams_by_year.items())}
+
+
+def backfill_cfbd_rush_zones_from_plays(draft_year: int) -> Dict[str, Any]:
+    """
+    One-time backfill: compose rookie_prospect_rush_zones for EVERY
+    stored season of the class, parsed from CFBD play-by-play text.
+
+    The rush-only sibling of backfill_cfbd_targets_from_plays: it
+    drives the same fetch (same per-game target validation, plus the
+    rush validation on top) with adopt_stored=False and only the
+    rush sink wired, so every team-season's rush composition is a
+    fresh from-scratch fold of its rush-validated games and the
+    replace-semantics writer overwrites any stored composition
+    wholesale.  Targets / zones / PBP are derived in-process as
+    usual but land nowhere (no sinks, no targets writes): this
+    entry point exists so a class whose target maps are already
+    composed can gain its run maps without rewriting them.
+
+    Returns {"players": total player-seasons written,
+             "teams": team_seasons, "by_season": {season: players},
+             "fetch_failures": n, "blocked": "fetch_failures" when
+             the class-level failure guard fired and nothing was
+             written}.
+    """
+    teams_by_year = _class_teams_by_year(draft_year)
+    summary: Dict[str, Any] = {"players": 0, "teams": 0, "by_season": {},
+                               "fetch_failures": 0}
+    if not teams_by_year:
+        print(f"[rush-zones] backfill: no stored teams for class "
+              f"{draft_year}")
+        return summary
+    summary["teams"] = sum(len(ts) for ts in teams_by_year.values())
+    failures_at_start = cfbd_fetch_failure_count()
+    _buffered_rush: list = []
+
+    def _persist_rush_zones(season_year, team, zones_by_name,
+                            coverage_by_name):
+        # Buffered, flushed only on a zero-failure class - the same
+        # FAILURE GUARD as backfill_cfbd_targets_from_plays.
+        _buffered_rush.append(
+            (int(season_year), team, zones_by_name, coverage_by_name))
+        print(f"[rush-zones] backfill: buffered rush zones for "
+              f"{team} {season_year} (flush at class end if no "
+              f"fetch failed)")
+
+    fetch_cfbd_targets_from_plays(
+        draft_year, teams_by_year, adopt_stored=False,
+        rush_sink=_persist_rush_zones)
+
+    fetch_failures = cfbd_fetch_failure_count() - failures_at_start
+    if fetch_failures > 0:
+        summary["fetch_failures"] = fetch_failures
+        summary["blocked"] = "fetch_failures"
+        print(f"[rush-zones] backfill: BLOCKED for class "
+              f"{draft_year} - {fetch_failures} CFBD fetch(es) failed "
+              f"during the class, so NO writes were made for it. "
+              f"First failures: "
+              f"{cfbd_fetch_failures_since(failures_at_start)[:5]}")
+        return summary
+
+    for season_year, team, zones_by_name, coverage_by_name \
+            in _buffered_rush:
+        try:
+            n = _write_player_rush_zones(
+                draft_year, season_year, zones_by_name,
+                coverage_by_name)
+        except Exception as exc:
+            print(f"[rush-zones] WARNING: rush-zone flush failed "
+                  f"for {team} {season_year}: {exc}")
+            continue
+        summary["by_season"][season_year] = (
+            summary["by_season"].get(season_year, 0) + n)
+        summary["players"] += n
+        print(f"[rush-zones] backfill: persisted rush zones for "
+              f"{team} {season_year}: {n} players")
+    print(f"[rush-zones] backfill: wrote {summary['players']} "
+          f"player-seasons across {summary['teams']} team-seasons "
           f"for class {draft_year}: {summary['by_season']}")
     return summary
 
