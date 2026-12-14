@@ -94,7 +94,7 @@ def test_more_sheet_lists_core_pages(offline_client):
     html = _html(offline_client, GRAPHS)
     # A scannable, grouped list of everything else lives in the sheet.
     assert "br-sheet-h'>Find<" in html
-    for section in ("League", "Draft", "Players", "Stats"):
+    for section in ("League", "Draft", "Players", "Research"):
         assert f"data-br-sheet-panel='{section.lower()}'" in html
         assert f"data-br-sheet-target='{section.lower()}'" in html
     # Account is a true drill-down, separate from product utilities.
@@ -179,7 +179,7 @@ def test_more_information_architecture_and_shared_utilities(offline_client):
     assert "data-br-sheet-target='account'" not in root
     assert "br-sheet-footer" in html
     assert html.index("br-sheet-footer") > html.index("data-br-sheet-panel='account'")
-    for category in ("league", "players", "draft", "stats"):
+    for category in ("league", "players", "draft", "research"):
         assert f"data-br-sheet-target='{category}'" in root
     # Weekly and Trades are dock destinations, but their extra tools (Recap,
     # Scout, Lineup Efficiency, Schedule, Trade Database, Intel...) only live in
@@ -209,11 +209,10 @@ def test_more_sheet_aplus_structure_and_motion(offline_client):
     assert html.index("br-sheet-h'>Find<") < html.index("br-sheet-h'>Quick<") < html.index("br-sheet-h'>Navigate<")
     assert ">Standings</span>" in root and ">Player Rankings</span>" in root
     # Category rows carry an icon, a label and a sublabel; on the current
-    # section (Stats, for the Graphs page) the current page leads the
+    # section (League, for the Graphs page, under its History group) the current page leads the
     # sublabel in accent and the old active dot is gone.
     assert "br-sheet-cat-sub" in root
-    assert "Awards, Graphs, League History" not in root  # Graphs leads instead
-    assert "<span class='br-sheet-cat-current'>Graphs</span> &middot; Awards, League History" in root
+    assert "<span class='br-sheet-cat-current'>Graphs</span> &middot; Standings, Teams, Activity" in root
     assert "br-sheet-active-dot" not in root
     for sub in ("Calculator, Hub, Database", "Standings, Teams, Activity",
                 "Rankings, Compare, Top Movers", "Draft Room, Cheat Sheet, History"):

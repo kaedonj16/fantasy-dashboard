@@ -10,6 +10,12 @@ leave it out.
 CHANGELOG = [
     {
         "date": "2026-12-14",
+        "tag": "update",
+        "text": "Navigation is reorganized: Stats is now Research, home to NFL Team Rankings, Advanced Metrics, and the Breakout Engine, and Awards, Graphs, and League History now live under League. Same pages, easier to find.",
+        "link": "/nfl-teams"
+    },
+    {
+        "date": "2026-12-14",
         "tag": "feature",
         "text": "Autopilot now has its own tab in the notification bell, next to Updates and ScoreZone, and its own section in Notification Settings where Autopilot Alerts can be turned off in one place.",
         "link": "/autopilot"

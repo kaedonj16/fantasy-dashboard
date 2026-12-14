@@ -1,10 +1,13 @@
-"""Nav dropdown reorganization contract (2026-11-02).
+"""Nav dropdown reorganization contract (2026-11-02, Research reorg 2026-12-14).
 
 The league Weekly dropdown (and its mobile More-sheet panel) is grouped
-into Play and Review with ScoreZone second; NFL Team Rankings moved from
-Players to Stats in the league nav only. The guest nav has no Stats
-dropdown, so NFL Team Rankings stays in guest Players. The mobile dock
-tabs do not change.
+into Play and Review with ScoreZone second. Stats is renamed Research
+(NFL Team Rankings, Advanced Metrics, Breakout Engine) on every surface;
+Players keeps only Player Rankings, Top Movers, Compare Players and
+Prospect Rankings; the old Stats league pages (Awards, Graphs, League
+History) live under League's History group. The guest nav gains its own
+Research dropdown/panel, and Research pages light no guest dock tab (the
+guest dock has no Research tab). The mobile dock tabs do not change.
 """
 import re
 
@@ -121,11 +124,22 @@ WEEKLY_SHEET = [
 ]
 
 PLAYERS_ORDER = [
-    "Player Rankings", "Top Movers", "Compare Players",
-    "Advanced Metrics", "Breakout Engine", "Prospect Rankings",
+    "Player Rankings", "Top Movers", "Compare Players", "Prospect Rankings",
 ]
 
-STATS_ORDER = ["Awards", "Graphs", "League History", "NFL Team Rankings"]
+RESEARCH_ORDER = ["NFL Team Rankings", "Advanced Metrics", "Breakout Engine"]
+
+LEAGUE_DESKTOP = [
+    ("item", "Standings"), ("item", "Teams"), ("item", "Activity"),
+    ("item", "League Health"), ("header", "History"), ("item", "Awards"),
+    ("item", "Graphs"), ("item", "League History"),
+]
+
+LEAGUE_SHEET = [
+    ("link", "Standings"), ("link", "Teams"), ("link", "Activity"),
+    ("link", "League Health"), ("label", "History"), ("link", "Awards"),
+    ("link", "Graphs"), ("link", "League History"),
+]
 
 
 def test_desktop_weekly_grouped_play_then_review(nav_env):
@@ -157,51 +171,94 @@ def test_sheet_weekly_best_ball_keeps_groups_without_lab(nav_env, monkeypatch):
     assert "Lineup Lab" not in labels
 
 
-def test_desktop_players_order_without_nfl_teams(nav_env):
+def test_desktop_players_slimmed(nav_env):
     html = _league_nav(nav_env)
     tokens = _menu_tokens(html, "playersNavMenu")
     assert [label for _kind, label in tokens] == PLAYERS_ORDER
     assert all(kind == "item" for kind, _label in tokens)
 
 
-def test_sheet_players_order_without_nfl_teams(nav_env):
+def test_sheet_players_slimmed(nav_env):
     html = _league_sheet(nav_env)
     tokens = _panel_tokens(html, "players")
     assert [label for _kind, label in tokens] == PLAYERS_ORDER
 
 
-def test_desktop_stats_ends_with_nfl_team_rankings(nav_env):
+def test_desktop_research_contents(nav_env):
     html = _league_nav(nav_env)
-    tokens = _menu_tokens(html, "statsNavMenu")
-    assert [label for _kind, label in tokens] == STATS_ORDER
+    tokens = _menu_tokens(html, "researchNavMenu")
+    assert [label for _kind, label in tokens] == RESEARCH_ORDER
+    assert "statsNavMenu" not in html
 
 
-def test_sheet_stats_ends_with_nfl_team_rankings(nav_env):
+def test_sheet_research_contents(nav_env):
     html = _league_sheet(nav_env)
-    tokens = _panel_tokens(html, "stats")
-    assert [label for _kind, label in tokens] == STATS_ORDER
+    tokens = _panel_tokens(html, "research")
+    assert [label for _kind, label in tokens] == RESEARCH_ORDER
+    assert "data-br-sheet-target='research'" in html
+    assert "data-br-sheet-target='stats'" not in html
 
 
-def test_nfl_teams_page_lights_stats_pill_in_league_nav(nav_env):
-    html = _league_nav(nav_env, active="nfl-teams")
-    assert "class='nav-pill active' id='statsNavBtn'" in html
-    assert "class='nav-pill active' id='playersNavBtn'" not in html
+def test_desktop_league_history_group(nav_env):
+    html = _league_nav(nav_env)
+    assert _menu_tokens(html, "teamsNavMenu") == LEAGUE_DESKTOP
 
 
-def test_guest_desktop_players_still_has_nfl_team_rankings(nav_env):
+def test_sheet_league_history_group(nav_env):
+    html = _league_sheet(nav_env)
+    assert _panel_tokens(html, "league") == LEAGUE_SHEET
+
+
+def test_research_pages_light_research_pill_in_league_nav(nav_env):
+    for active in ("nfl-teams", "advanced-metrics", "breakouts"):
+        html = _league_nav(nav_env, active=active)
+        assert "class='nav-pill active' id='researchNavBtn'" in html
+        assert "class='nav-pill active' id='playersNavBtn'" not in html
+
+
+def test_history_pages_light_league_pill_in_league_nav(nav_env):
+    for active in ("awards", "graphs", "history"):
+        html = _league_nav(nav_env, active=active)
+        assert "class='nav-pill active' id='teamsNavBtn'" in html
+
+
+def _guest_nav(nav_env, active="home"):
     app = nav_env
     with app.app.test_request_context("/"):
-        html = app.build_nav(None, "players", "sleeper", 2026)
-    labels = [label for _kind, label in _menu_tokens(html, "playersNavMenu")]
-    assert "NFL Team Rankings" in labels
+        return app.build_nav(None, active, "sleeper", 2026)
 
 
-def test_guest_sheet_players_still_has_nfl_team_rankings(nav_env):
+def _guest_sheet(nav_env, active="players"):
     app = nav_env
     with app.app.test_request_context("/players"):
-        html = app._mobile_nav_guest("players")
+        return app._mobile_nav_guest(active)
+
+
+def test_guest_desktop_players_slimmed_and_research_dropdown(nav_env):
+    html = _guest_nav(nav_env)
+    labels = [label for _kind, label in _menu_tokens(html, "playersNavMenu")]
+    assert labels == ["Player Rankings", "Compare Players", "Top Movers", "Prospects"]
+    research = [label for _kind, label in _menu_tokens(html, "researchNavMenu")]
+    assert research == RESEARCH_ORDER
+
+
+def test_guest_sheet_players_slimmed_and_research_panel(nav_env):
+    html = _guest_sheet(nav_env)
     labels = [label for _kind, label in _panel_tokens(html, "players")]
-    assert "NFL Team Rankings" in labels
+    assert labels == ["Player Rankings", "Compare Players", "Top Movers", "Prospect Rankings"]
+    research = [label for _kind, label in _panel_tokens(html, "research")]
+    assert research == RESEARCH_ORDER
+    assert "data-br-sheet-target='research'" in html
+
+
+def test_guest_research_page_lights_research_but_no_dock_tab(nav_env):
+    html = _guest_sheet(nav_env, active="breakouts")
+    assert "data-br-sheet-target='research'" in html
+    # No guest dock tab is active on a Research page: the dock tabs are
+    # unchanged and none of them is Research.
+    assert "br-tabbar-item active" not in html
+    nav_html = _guest_nav(nav_env, active="breakouts")
+    assert "class='nav-pill active' id='researchNavBtn'" in nav_html
 
 
 def test_inseason_dock_unchanged(nav_env):
@@ -271,3 +328,9 @@ def test_group_header_styles_exist():
     marker = css.index("MERGED: icons.css")
     assert css.index(".nav-pill-dropdown-header") < marker
     assert css.index(".br-sheet-group-label") < marker
+
+
+def test_changelog_announces_research_reorg():
+    from tests.pin_helpers import changelog_entry
+    entry = changelog_entry("Stats is now Research", "Awards, Graphs, and League History now live under League")
+    assert entry["date"] == "2026-12-14"

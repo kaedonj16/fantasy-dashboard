@@ -94,7 +94,9 @@ def test_apis_registered_and_use_shared_honest_service():
 
 
 def test_nav_entries_in_all_sheets_and_dropdowns():
-    assert '"nfl-teams": "players"' in APP_SRC  # guest active parent
+    # Research pages have no guest dock parent: the guest dock has no
+    # Research tab, so the More sheet's Research category marks them.
+    assert '"nfl-teams": "players"' not in APP_SRC
     assert '"nfl-teams": "NFL Teams"' in APP_SRC  # dock short label
     assert '_sl("nfl-teams", "NFL Team Rankings")' in APP_SRC  # mobile league sheet
     assert '_gl("/nfl-teams", "NFL Team Rankings", "nfl-teams")' in APP_SRC  # mobile guest
@@ -104,11 +106,11 @@ def test_nav_entries_in_all_sheets_and_dropdowns():
     assert '_sl("history", "League History")' in APP_SRC  # mobile league sheet
     assert '("League History", "league_pages.page_history", "history", False)' in APP_SRC
     for grp in (
-        # League sheet: NFL Team Rankings moved from Players to Stats.
-        '"Players": {"players", "compare", "top-movers", "advanced-metrics", "breakouts", "prospects"}',
-        '"Stats": {"awards", "graphs", "history", "nfl-teams"}',
-        # Guest sheet keeps it under Players (guests have no Stats panel).
-        '"Players": {"players", "compare", "top-movers", "advanced-metrics", "nfl-teams", "breakouts", "prospects"}',
+        # League and guest sheets: NFL Team Rankings lives in Research, and
+        # the old Stats league pages live in League's key set.
+        '"Players": {"players", "compare", "top-movers", "prospects"}',
+        '"Research": {"nfl-teams", "advanced-metrics", "breakouts"}',
+        '"League": {"standings", "teams", "activity", "league_health", "awards", "graphs", "history"}',
     ):
         assert grp in APP_SRC
 

@@ -167,7 +167,7 @@ def test_nav_wiring_desktop():
     # Weekly dropdown: dot inside the Recap item and on the Weekly pill.
     assert 'f"Weekly Recap{_recap_dot_in}"' in src
     assert '"weeklyNavDropdown", btn_extra_cls=_rz_pulse, btn_badge_html=_recap_dot' in src
-    # Both Players dropdowns (global + league chrome) carry the breakout dot.
+    # Both Research dropdowns (global + league chrome) carry the breakout dot.
     assert src.count("{_bo_new_badge}{_bo_dot_in}") == 2
     assert src.count("btn_badge_html=_bo_dot") == 2
     # Both dropdown builders accept the badge slot.
@@ -180,9 +180,9 @@ def test_nav_wiring_mobile():
     assert '_sl("breakouts", "Breakout Engine", pro=True, badge_html=_bo_dot_in)' in src
     # More tab carries both dots next to the ScoreZone live dot.
     assert "{_more_dot}{_recap_dot}{_bo_dot}" in src
-    # Category rows surface the dots for the Weekly and Players sections.
+    # Category rows surface the dots for the Weekly and Research sections.
     assert 'if label == "Weekly":\n            alert = _recap_dot_in' in src
-    assert 'elif label == "Players":\n            alert = _bo_dot_in' in src
+    assert 'elif label == "Research":\n            alert = _bo_dot_in' in src
 
 
 def test_guest_mobile_nav_has_no_dots():

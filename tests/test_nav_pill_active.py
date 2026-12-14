@@ -31,11 +31,12 @@ LEAGUE_PARENT = {
     "teamsNavBtn": "League",
     "playersNavBtn": "Players",
     "draftNavBtn": "Draft",
-    "statsNavBtn": "Stats",
+    "researchNavBtn": "Research",
 }
 GLOBAL_PARENT = {
     "tradesNavBtn": "Trades",
     "playersNavBtn": "Players",
+    "researchNavBtn": "Research",
     "draftNavBtn": "Draft",
     "learnNavBtn": "Learn",
 }
@@ -92,8 +93,8 @@ def _assert_only_parent(html, parents, btn_id=None, anchor_label=None):
 
 LEAGUE_DROPDOWN_CASES = [
     ("players", "playersNavBtn"), ("compare", "playersNavBtn"),
-    ("top-movers", "playersNavBtn"), ("advanced-metrics", "playersNavBtn"),
-    ("nfl-teams", "statsNavBtn"), ("breakouts", "playersNavBtn"),
+    ("top-movers", "playersNavBtn"), ("advanced-metrics", "researchNavBtn"),
+    ("nfl-teams", "researchNavBtn"), ("breakouts", "researchNavBtn"),
     ("prospects", "playersNavBtn"),
     ("trade", "tradesNavBtn"), ("trade-database", "tradesNavBtn"),
     ("standings", "teamsNavBtn"), ("teams", "teamsNavBtn"),
@@ -104,8 +105,8 @@ LEAGUE_DROPDOWN_CASES = [
     ("scorezone", "weeklyNavBtn"),
     ("draft", "draftNavBtn"), ("draft-cheat-sheet", "draftNavBtn"),
     ("draft-history", "draftNavBtn"), ("keeper", "draftNavBtn"),
-    ("awards", "statsNavBtn"), ("graphs", "statsNavBtn"),
-    ("history", "statsNavBtn"),
+    ("awards", "teamsNavBtn"), ("graphs", "teamsNavBtn"),
+    ("history", "teamsNavBtn"),
 ]
 
 
@@ -143,8 +144,8 @@ def test_league_nav_tab_subpages_light_parent(nav_env, path, active, btn_id):
 
 GLOBAL_DROPDOWN_CASES = [
     ("players", "playersNavBtn"), ("compare", "playersNavBtn"),
-    ("top-movers", "playersNavBtn"), ("advanced-metrics", "playersNavBtn"),
-    ("nfl-teams", "playersNavBtn"), ("breakouts", "playersNavBtn"),
+    ("top-movers", "playersNavBtn"), ("advanced-metrics", "researchNavBtn"),
+    ("nfl-teams", "researchNavBtn"), ("breakouts", "researchNavBtn"),
     ("prospects", "playersNavBtn"),
     ("trade", "tradesNavBtn"), ("trade-database", "tradesNavBtn"),
     ("draft", "draftNavBtn"), ("draft-cheat-sheet", "draftNavBtn"),

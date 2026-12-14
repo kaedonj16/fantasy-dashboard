@@ -5648,6 +5648,8 @@ def _mobile_nav(active: str, league_id, platform, season) -> str:
     league_html = _sec("League", [
         _sl("standings", "Standings"), _sl("teams", "Teams"),
         _sl("activity", "Activity"), _sl("league_health", "League Health"),
+        _grp("History"),
+        _sl("awards", "Awards"), _sl("graphs", "Graphs"), _sl("history", "League History"),
     ])
 
     trade_rows = [
@@ -5658,8 +5660,7 @@ def _mobile_nav(active: str, league_id, platform, season) -> str:
 
     players_html = _sec("Players", [
         _sl("players", "Player Rankings"), _sl("top-movers", "Top Movers"),
-        _sl("compare", "Compare Players"), _sl("advanced-metrics", "Advanced Metrics"),
-        _sl("breakouts", "Breakout Engine", pro=True, badge_html=_bo_dot_in), _sl("prospects", "Prospect Rankings"),
+        _sl("compare", "Compare Players"), _sl("prospects", "Prospect Rankings"),
     ])
 
     _draft_rows = [_sl("draft", "Draft Room"), _sl("draft-cheat-sheet", "Cheat Sheet")]
@@ -5669,9 +5670,9 @@ def _mobile_nav(active: str, league_id, platform, season) -> str:
     _draft_rows.append(_sl("draft-database", "Draft Database"))
     draft_html = _sec("Draft", _draft_rows)
 
-    stats_html = _sec("Stats", [
-        _sl("awards", "Awards"), _sl("graphs", "Graphs"), _sl("history", "League History"),
-        _sl("nfl-teams", "NFL Team Rankings"),
+    research_html = _sec("Research", [
+        _sl("nfl-teams", "NFL Team Rankings"), _sl("advanced-metrics", "Advanced Metrics"),
+        _sl("breakouts", "Breakout Engine", pro=True, badge_html=_bo_dot_in),
     ])
 
     portfolio_link = ""
@@ -5708,10 +5709,10 @@ def _mobile_nav(active: str, league_id, platform, season) -> str:
     category_keys = {
         "Trades": {"trade", "trade-suggestions", "trade-database"},
         "Weekly": {"weekly", "recap", "scout", "optimal", "waivers", "lineup-lab", "schedule", "scorezone", "autopilot"},
-        "League": {"standings", "teams", "activity", "league_health"},
-        "Players": {"players", "compare", "top-movers", "advanced-metrics", "breakouts", "prospects"},
+        "League": {"standings", "teams", "activity", "league_health", "awards", "graphs", "history"},
+        "Players": {"players", "compare", "top-movers", "prospects"},
         "Draft": {"draft", "draft-cheat-sheet", "keeper", "draft-history", "draft-recap", "draft-database"},
-        "Stats": {"awards", "graphs", "history", "nfl-teams"},
+        "Research": {"nfl-teams", "advanced-metrics", "breakouts"},
     }
     # Category rows are two-line: the section's representative icon, the
     # label, and a muted sublabel naming what's inside. When the current
@@ -5723,7 +5724,7 @@ def _mobile_nav(active: str, league_id, platform, season) -> str:
         "League": ("standings", "Standings, Teams, Activity"),
         "Players": ("players", "Rankings, Compare, Top Movers"),
         "Draft": ("draft", "Draft Room, Cheat Sheet, History"),
-        "Stats": ("awards", "Awards, Graphs, League History"),
+        "Research": ("nfl-teams", "NFL Team Rankings, Advanced Metrics, Breakout Engine"),
     }
     _cat_labels = {
         "weekly": "Matchups", "scorezone": "ScoreZone",
@@ -5767,7 +5768,7 @@ def _mobile_nav(active: str, league_id, platform, season) -> str:
         alert = ""
         if label == "Weekly":
             alert = _recap_dot_in
-        elif label == "Players":
+        elif label == "Research":
             alert = _bo_dot_in
         rep_key, sublabel = _cat_meta[label]
         if current:
@@ -5797,7 +5798,7 @@ def _mobile_nav(active: str, league_id, platform, season) -> str:
     # ScoreZone; Trades: Suggestions, Database, Intel), so without a root row the
     # user cannot reach them on mobile. Weekly only appears once its panel is
     # built (in season or after the draft); trades_html is always present.
-    root_labels = (["Weekly"] if weekly_html else []) + ["Trades", "League", "Players", "Draft", "Stats"]
+    root_labels = (["Weekly"] if weekly_html else []) + ["Trades", "League", "Players", "Draft", "Research"]
     root_categories = [_category_row(x) for x in root_labels]
     portfolio_root = portfolio_link
     portfolio_fallback = '<a class="br-sheet-link" href="/">Link a league</a>'
@@ -5825,7 +5826,7 @@ def _mobile_nav(active: str, league_id, platform, season) -> str:
         "<nav class='br-sheet' id='brMoreSheet' aria-label='More' aria-hidden='true'>"
         "  <div class='br-sheet-grip' aria-hidden='true'></div>"
         f"  <div class='br-sheet-panels'>{root_html}{trades_html}{weekly_html}{league_html}"
-        f"  {players_html}{draft_html}{stats_html}{help_html}{account_html}</div>"
+        f"  {players_html}{draft_html}{research_html}{help_html}{account_html}</div>"
         f"{_sheet_footer_html()}"
         "</nav>"
     )
@@ -5859,7 +5860,10 @@ _GUEST_ACTIVE_PARENT = {
     "trade": "trade", "trade-suggestions": "trade",
     "trade-database": "trade",
     "players": "players", "compare": "players", "top-movers": "players",
-    "advanced-metrics": "players", "nfl-teams": "players", "breakouts": "players", "prospects": "players",
+    "prospects": "players",
+    # Research pages (advanced-metrics, nfl-teams, breakouts) map to no dock
+    # tab on purpose: the guest dock has no Research tab, so the More sheet's
+    # Research category carries their active state instead.
     "draft": "draft", "draft-history": "draft", "draft-cheat-sheet": "draft",
     "draft-recap": "draft", "draft-database": "draft",
     "guides": "home", "glossary": "home", "faq": "home", "about": "home",
@@ -5955,10 +5959,12 @@ def _mobile_nav_guest(active: str) -> str:
         _gl("/players", "Player Rankings", "players"),
         _gl("/compare", "Compare Players", "compare"),
         _gl("/top-movers", "Top Movers", "top-movers"),
-        _gl("/metrics", "Advanced Metrics", "advanced-metrics"),
-        _gl("/nfl-teams", "NFL Team Rankings", "nfl-teams"),
-        _gl("/breakouts", "Breakout Engine", "breakouts", pro=True),
         _gl("/prospects", "Prospect Rankings", "prospects"),
+    ])
+    research_html = _sec("Research", [
+        _gl("/nfl-teams", "NFL Team Rankings", "nfl-teams"),
+        _gl("/metrics", "Advanced Metrics", "advanced-metrics"),
+        _gl("/breakouts", "Breakout Engine", "breakouts", pro=True),
     ])
     draft_html = _sec("Draft", [
         _gl("/draft", "Draft Room", "draft"),
@@ -5988,7 +5994,8 @@ def _mobile_nav_guest(active: str) -> str:
 
     guest_groups = {
         "Trades": {"trade", "trade-suggestions", "trade-database"},
-        "Players": {"players", "compare", "top-movers", "advanced-metrics", "nfl-teams", "breakouts", "prospects"},
+        "Players": {"players", "compare", "top-movers", "prospects"},
+        "Research": {"nfl-teams", "advanced-metrics", "breakouts"},
         "Draft": {"draft", "draft-cheat-sheet", "draft-history", "draft-recap", "draft-database"},
         "Learn": {"guides", "glossary", "faq", "about", "contact", "support", "pricing"},
     }
@@ -5997,6 +6004,7 @@ def _mobile_nav_guest(active: str) -> str:
     _guest_cat_meta = {
         "Trades": ("trade", "Calculator, Hub, Database"),
         "Players": ("players", "Rankings, Compare, Top Movers"),
+        "Research": ("nfl-teams", "NFL Team Rankings, Advanced Metrics, Breakout Engine"),
         "Draft": ("draft", "Draft Room, Cheat Sheet, History"),
         "Learn": ("guides", "Guides, Glossary, FAQ"),
     }
@@ -6044,7 +6052,7 @@ def _mobile_nav_guest(active: str) -> str:
             f"<span class='br-sheet-cat-sub'>{sub_html}</span></span>"
             "<span class='br-sheet-chevron' aria-hidden='true'>&#8250;</span></button>"
         )
-    categories = ''.join(_guest_category(x) for x in ("Trades", "Players", "Draft", "Learn"))
+    categories = ''.join(_guest_category(x) for x in ("Trades", "Players", "Research", "Draft", "Learn"))
     portfolio_fallback = '<a class="br-sheet-link" href="/auth/google?intent=login">Sign in to view leagues</a>'
     root_html = (
         "<section class='br-sheet-panel br-sheet-root' id='brMorePanel-root' data-br-sheet-panel='root'>"
@@ -6060,7 +6068,7 @@ def _mobile_nav_guest(active: str) -> str:
         "<div class='br-sheet-scrim' id='brSheetScrim'></div>"
         "<nav class='br-sheet' id='brMoreSheet' aria-label='More' aria-hidden='true'>"
         "  <div class='br-sheet-grip' aria-hidden='true'></div>"
-        f"  <div class='br-sheet-panels'>{root_html}{trades_html}{players_html}{draft_html}{learn_html}{account_html}</div>"
+        f"  <div class='br-sheet-panels'>{root_html}{trades_html}{players_html}{research_html}{draft_html}{learn_html}{account_html}</div>"
         f"{_sheet_footer_html()}"
         "</nav>"
     )
@@ -6613,11 +6621,13 @@ def build_nav(league_id: Optional[str], active: str, platform: str, season: int)
                 ("Player Rankings", "/players", "players"),
                 ("Compare Players", "/compare", "compare"),
                 ("Top Movers", "/top-movers", "top-movers"),
-                ("Advanced Metrics", "/metrics", "advanced-metrics"),
-                ("NFL Team Rankings", "/nfl-teams", "nfl-teams"),
-                (f"Breakout Engine <span class='nav-pro-badge'>PRO</span>{_bo_new_badge}{_bo_dot_in}", "/breakouts", "breakouts"),
                 ("Prospects", "/prospects", "prospects"),
-            ], ["players", "prospects", "breakouts", "top-movers", "compare", "advanced-metrics", "nfl-teams"], "playersNavDropdown",
+            ], ["players", "prospects", "top-movers", "compare"], "playersNavDropdown"),
+            simple_dropdown("Research", [
+                ("NFL Team Rankings", "/nfl-teams", "nfl-teams"),
+                ("Advanced Metrics", "/metrics", "advanced-metrics"),
+                (f"Breakout Engine <span class='nav-pro-badge'>PRO</span>{_bo_new_badge}{_bo_dot_in}", "/breakouts", "breakouts"),
+            ], ["nfl-teams", "advanced-metrics", "breakouts"], "researchNavDropdown",
                 btn_badge_html=_bo_dot),
             simple_dropdown("Draft", [
                 ("Draft Room", "/draft", "draft"),
@@ -6920,16 +6930,18 @@ def build_nav(league_id: Optional[str], active: str, platform: str, season: int)
         ("Teams", "page_teams", "teams", False),
         ("Activity", "page_activity", "activity", False),
         ("League Health", "league_pages.page_commissioner", "league_health", False),
-    ], ["standings", "teams", "activity", "league_health"], "teamsNavDropdown"))
+        # The old Stats league pages live under League now, grouped as History.
+        ("History", None, None),
+        ("Awards", "page_awards", "awards", False),
+        ("Graphs", "league_pages.page_graphs", "graphs", False),
+        ("League History", "league_pages.page_history", "history", False),
+    ], ["standings", "teams", "activity", "league_health", "awards", "graphs", "history"], "teamsNavDropdown"))
     nav_pills.append(nav_pill_dropdown("Players", [
         ("Player Rankings", "page_players", "players", False),
         ("Top Movers", "seo_pages.top_movers_page", "top-movers", False),
         ("Compare Players", "seo_pages.page_compare", "compare", False),
-        ("Advanced Metrics", "league_pages.page_advanced_metrics", "advanced-metrics", False),
-        (f"Breakout Engine <span class='nav-pro-badge'>PRO</span>{_bo_new_badge}{_bo_dot_in}", "page_breakouts", "breakouts", False),
         ("Prospect Rankings", "page_prospects", "prospects", False),
-    ], ["players", "prospects", "breakouts", "top-movers", "compare", "advanced-metrics"], "playersNavDropdown",
-        btn_badge_html=_bo_dot))
+    ], ["players", "prospects", "top-movers", "compare"], "playersNavDropdown"))
     # Keeper Assistant only applies to keeper leagues; hide it for dynasty and
     # plain redraft leagues.
     _draft_items = [
@@ -6942,14 +6954,15 @@ def build_nav(league_id: Optional[str], active: str, platform: str, season: int)
     _draft_items.append(("Draft Database", "draft_db.page_draft_database", "draft-database", False))
     nav_pills.append(nav_pill_dropdown("Draft", _draft_items,
                                        ["draft", "draft-cheat-sheet", "draft-history", "keeper", "draft-database"], "draftNavDropdown"))
-    nav_pills.append(nav_pill_dropdown("Stats", [
-        ("Awards", "page_awards", "awards", False),
-        ("Graphs", "league_pages.page_graphs", "graphs", False),
-        ("League History", "league_pages.page_history", "history", False),
-        # NFL Team Rankings is a team-level stats page, so it lives in Stats,
-        # not Players (the guest nav has no Stats, so it stays in Players there).
+    # Research is the league-agnostic research home (the old Stats dropdown,
+    # renamed): NFL team data and the player research engines. The league's
+    # own history pages moved into the League dropdown's History group.
+    nav_pills.append(nav_pill_dropdown("Research", [
         ("NFL Team Rankings", "league_pages.page_nfl_teams", "nfl-teams", False),
-    ], ["awards", "graphs", "history", "nfl-teams"], "statsNavDropdown"))
+        ("Advanced Metrics", "league_pages.page_advanced_metrics", "advanced-metrics", False),
+        (f"Breakout Engine <span class='nav-pro-badge'>PRO</span>{_bo_new_badge}{_bo_dot_in}", "page_breakouts", "breakouts", False),
+    ], ["nfl-teams", "advanced-metrics", "breakouts"], "researchNavDropdown",
+        btn_badge_html=_bo_dot))
     if session.get("viewer_username") or session.get("account_id"):
         _portfolio_cls = "nav-pill active" if active == "portfolio" else "nav-pill"
         _portfolio_href = f"/portfolio?from_league={league_id}&platform={platform}&season={season}"
