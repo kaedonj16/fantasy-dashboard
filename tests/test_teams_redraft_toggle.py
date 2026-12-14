@@ -349,3 +349,47 @@ def test_sort_reorder_is_flip_animated():
     # The mode-enter animation must not pin card transforms once finished,
     # or FLIP transforms would be overridden by the animation fill.
     assert "cubic-bezier(.22, .61, .36, 1) backwards" in CSS
+
+
+def test_legend_panel_is_compact_with_accordion_sections(app_stub):
+    """Compact legend: capped, panel-scrolled panel; Grades and Team
+    Labels open by default, every other section a collapsed accordion.
+    All pre-existing legend content survives."""
+    from dashboard_services.pages.teams_page import build_teams_body
+
+    html_out = build_teams_body(_fixture_ctx(league_type=2))
+    # Five accordion sections per legend, in the original order.
+    for title in ("Grades", "Competitive Windows", "Team Labels",
+                  "Traits", "Roster Shapes"):
+        assert f'<span class="wl-section-title">{title}</span>' in html_out
+    # Open by default: Grades (first) and Team Labels.
+    assert 'aria-controls="wlSecGrades"' in html_out
+    grades_btn = html_out.split('aria-controls="wlSecGrades"')[0].rsplit(
+        '<button class="wl-section-toggle"', 1)[1]
+    assert 'aria-expanded="true"' in grades_btn
+    labels_btn = html_out.split('aria-controls="wlSecTeamLabels"')[0].rsplit(
+        '<button class="wl-section-toggle"', 1)[1]
+    assert 'aria-expanded="true"' in labels_btn
+    # Collapsed by default: Windows, Traits, Roster Shapes.
+    for key in ("Windows", "Traits", "RosterShapes"):
+        btn = html_out.split(f'aria-controls="wlSec{key}"')[0].rsplit(
+            '<button class="wl-section-toggle"', 1)[1]
+        assert 'aria-expanded="false"' in btn, key
+    # The redraft legend keeps its own "This season" section, also collapsed.
+    assert '<span class="wl-section-title">This season</span>' in html_out
+    # No content lost: window rows, traits and roster shapes all render.
+    for text in ("Powerhouse", "Full Rebuild", "Loaded Bench",
+                 "Hollow Value", "Konami Code", "WR Factory"):
+        assert text in html_out
+    # Panel geometry lives in the stylesheet: ~660px cap, 70dvh cap,
+    # scroll inside the panel, no banned pill radius.
+    panel = CSS[CSS.index(".window-legend-panel {"):CSS.index(
+        ".window-legend-panel.wl-open")]
+    assert "width: min(660px, calc(100vw - 24px))" in panel
+    assert "max-height: 70dvh" in panel
+    assert "overflow-y: auto" in panel
+    assert ".wl-section-toggle" in CSS and ".wl-section-body" in CSS
+    assert "border-radius: 999px" not in CSS
+    # Section toggles are wired in the page script.
+    assert ".wl-section-toggle" in TEAMS_PAGE
+    assert "closest('.wl-section')" in TEAMS_PAGE

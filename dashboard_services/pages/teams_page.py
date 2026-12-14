@@ -1099,19 +1099,42 @@ def build_teams_body(ctx: dict) -> str:
             for nm in names
         )
 
-    _team_label_legend_html = f"""
-              <div class="wl-section-label" style="margin-top:10px;">Team Labels</div>
-              <div class="wl-grade-note" style="margin-top:0;">What a roster's dynasty value is built from, shown under the team name on each card. Tap a label for the numbers behind it.</div>
-              {_tl_legend_rows(["Contender", "Win-Now Window", "Deep Roster", "Top-Heavy", "Aging Core", "Fading Core", "Rebuilder", "Young Core", "Middle Pack"], "#38bdf8")}
-              <div class="wl-section-label" style="border-bottom:none; padding-bottom:0;">Traits</div>
-              {_tl_legend_rows(["Cliff Risk", "Hollow Value", "Dead Weight", "Loaded Bench"], "#a8c8e8")}
-    """
+    # One shared accordion section template for every legend section:
+    # a header button (title + count + chevron) over a collapsible body.
+    def _wl_section(key, title, count, body, suffix, open_default=False):
+        _open = " wl-open" if open_default else ""
+        _expanded = "true" if open_default else "false"
+        return f"""
+              <div class="wl-section{_open}">
+                <button class="wl-section-toggle" aria-expanded="{_expanded}" aria-controls="wlSec{key}{suffix}">
+                  <span class="wl-section-title">{title}</span>
+                  <span class="wl-section-count">{count}</span>
+                  <svg class="wl-section-chevron" width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M2.5 4.5L6 8l3.5-3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+                </button>
+                <div class="wl-section-body" id="wlSec{key}{suffix}">
+                  {body}
+                </div>
+              </div>"""
+
+    _team_label_names = ["Contender", "Win-Now Window", "Deep Roster", "Top-Heavy", "Aging Core", "Fading Core", "Rebuilder", "Young Core", "Middle Pack"]
+    _trait_names = ["Cliff Risk", "Hollow Value", "Dead Weight", "Loaded Bench"]
+
+    def _team_label_legend_html(suffix):
+        _labels_body = f"""
+                  <div class="wl-grade-note" style="margin-top:0;">What a roster's dynasty value is built from, shown under the team name on each card. Tap a label for the numbers behind it.</div>
+                  {_tl_legend_rows(_team_label_names, "#38bdf8")}"""
+        _traits_body = _tl_legend_rows(_trait_names, "#a8c8e8")
+        return (
+            _wl_section("TeamLabels", "Team Labels", len(_team_label_names),
+                        _labels_body, suffix, open_default=True)
+            + _wl_section("Traits", "Traits", len(_trait_names),
+                          _traits_body, suffix)
+        )
 
     # ---------- Window legend ----------
     def _window_legend_html_for(is_redraft_m: bool, suffix: str) -> str:
         if is_redraft_m:
             _window_section = """
-              <div class="wl-section-label" style="margin-top:10px;">This season</div>
               <div class="wl-row"><span class="wl-dot" style="background:#22c55e;"></span><strong class="wl-label">Contend</strong><span class="wl-desc">Playoff favorite &mdash; 70%+ odds to make the playoffs</span></div>
               <div class="wl-row"><span class="wl-dot" style="background:#f59e0b;"></span><strong class="wl-label">Bubble</strong><span class="wl-desc">Live but not locked &mdash; 35&ndash;70% playoff odds</span></div>
               <div class="wl-row"><span class="wl-dot" style="background:#94a3b8;"></span><strong class="wl-label">Long Shot</strong><span class="wl-desc">Under 35% playoff odds &mdash; still alive, not mathematically eliminated</span></div>
@@ -1123,7 +1146,6 @@ def build_teams_body(ctx: dict) -> str:
             _sort_archetype_label = "Odds"
         else:
             _window_section = """
-              <div class="wl-section-label" style="margin-top:10px;">Competitive Windows</div>
               <div class="wl-section-label" style="border-bottom:none; padding-bottom:0;">Win now</div>
               <div class="wl-row"><span class="wl-dot" style="background:#ca8a04;"></span><strong class="wl-label">Powerhouse</strong><span class="wl-desc">Top of the league on both axes: elite dynasty value and elite scoring, multiple stars, and young enough to stay there</span></div>
               <div class="wl-row"><span class="wl-dot" style="background:#22c55e;"></span><strong class="wl-label">Contender</strong><span class="wl-desc">Elite dynasty + strong scoring projection, premier roster right now</span></div>
@@ -1144,6 +1166,28 @@ def build_teams_body(ctx: dict) -> str:
             _grade_d_desc = "Weak roster: low dynasty value and scoring projection league-wide"
             _sort_archetype_label = "Archetype"
         _wrap_style = ' style="display:none"' if suffix else ""
+        _window_title = "This season" if is_redraft_m else "Competitive Windows"
+        _window_count = 3 if is_redraft_m else 10
+        _grades_body = f"""
+                  <div class="wl-row"><span class="wl-grade grade-a">A</span><strong class="wl-label">A+ to A&minus;</strong><span class="wl-desc">{_grade_a_desc}</span></div>
+                  <div class="wl-row"><span class="wl-grade grade-b">B</span><strong class="wl-label">B+ to B&minus;</strong><span class="wl-desc">Competitive roster with clear strengths and some positional gaps</span></div>
+                  <div class="wl-row"><span class="wl-grade grade-c">C</span><strong class="wl-label">C+ to C&minus;</strong><span class="wl-desc">Below-average roster needing reinforcement in multiple areas</span></div>
+                  <div class="wl-row"><span class="wl-grade grade-d">D</span><strong class="wl-label">D</strong><span class="wl-desc">{_grade_d_desc}</span></div>
+                  <div class="wl-grade-note">{_grade_note}</div>"""
+        _roster_shapes_body = """
+                  <div class="wl-grade-note" style="margin-top:0;">How a roster's value is built, shown as a tag beside the window on the team card. Descriptive, not part of the grade.</div>
+                  <div class="wl-row"><span class="wl-shape">DEEP</span><span class="wl-desc">Value spread across rooms, no single point of failure</span></div>
+                  <div class="wl-row"><span class="wl-shape">TOP-HEAVY</span><span class="wl-desc">Most value concentrated in the top three players</span></div>
+                  <div class="wl-row"><span class="wl-shape">CLIFF RISK</span><span class="wl-desc">A large share of core value is 29 or older</span></div>
+                  <div class="wl-row"><span class="wl-shape">PICK-LOADED</span><span class="wl-desc">Draft capital is a major share of total team value</span></div>
+                  <div class="wl-row"><span class="wl-shape">CAP</span><span class="wl-desc">Draft capital: the trade value of the team's draft picks</span></div>
+                  <div class="wl-row"><span class="wl-shape">WR Factory</span><span class="wl-desc">Value concentrated at WR &mdash; a deep, WR-dominant roster</span></div>
+                  <div class="wl-row"><span class="wl-shape">Robust RB</span><span class="wl-desc">RB-heavy build with a strong, deep backfield</span></div>
+                  <div class="wl-row"><span class="wl-shape">Hero RB</span><span class="wl-desc">One elite back anchoring a thin RB room, with a WR-forward rest</span></div>
+                  <div class="wl-row"><span class="wl-shape">Zero RB</span><span class="wl-desc">Minimal RB value, loaded at WR</span></div>
+                  <div class="wl-row"><span class="wl-shape">TE Premium</span><span class="wl-desc">Heavy investment at TE &mdash; an elite tight end anchors the build</span></div>
+                  <div class="wl-row"><span class="wl-shape">Konami Code</span><span class="wl-desc">Superflex build with two-plus premium QBs soaking up roster value</span></div>
+                  <div class="wl-row"><span class="wl-shape">Balanced</span><span class="wl-desc">No single position dominates &mdash; value spread evenly</span></div>"""
         return f"""
         <div class="window-legend-wrap" id="windowLegendWrap{suffix}"{_wrap_style}>
           <button class="window-legend-toggle" id="windowLegendToggle{suffix}" aria-expanded="false">
@@ -1153,28 +1197,10 @@ def build_teams_body(ctx: dict) -> str:
           </button>
           <div class="window-legend-panel" id="windowLegendPanel{suffix}">
             <div class="window-legend-grid">
-              <div class="wl-section-label">Grades</div>
-              <div class="wl-row"><span class="wl-grade grade-a">A</span><strong class="wl-label">A+ to A&minus;</strong><span class="wl-desc">{_grade_a_desc}</span></div>
-              <div class="wl-row"><span class="wl-grade grade-b">B</span><strong class="wl-label">B+ to B&minus;</strong><span class="wl-desc">Competitive roster with clear strengths and some positional gaps</span></div>
-              <div class="wl-row"><span class="wl-grade grade-c">C</span><strong class="wl-label">C+ to C&minus;</strong><span class="wl-desc">Below-average roster needing reinforcement in multiple areas</span></div>
-              <div class="wl-row"><span class="wl-grade grade-d">D</span><strong class="wl-label">D</strong><span class="wl-desc">{_grade_d_desc}</span></div>
-              <div class="wl-grade-note">{_grade_note}</div>
-              {_window_section}
-              {_team_label_legend_html}
-              <div class="wl-section-label" style="margin-top:10px;">Roster Shapes</div>
-              <div class="wl-grade-note" style="margin-top:0;">How a roster's value is built, shown as a tag beside the window on the team card. Descriptive, not part of the grade.</div>
-              <div class="wl-row"><span class="wl-shape">DEEP</span><span class="wl-desc">Value spread across rooms, no single point of failure</span></div>
-              <div class="wl-row"><span class="wl-shape">TOP-HEAVY</span><span class="wl-desc">Most value concentrated in the top three players</span></div>
-              <div class="wl-row"><span class="wl-shape">CLIFF RISK</span><span class="wl-desc">A large share of core value is 29 or older</span></div>
-              <div class="wl-row"><span class="wl-shape">PICK-LOADED</span><span class="wl-desc">Draft capital is a major share of total team value</span></div>
-              <div class="wl-row"><span class="wl-shape">CAP</span><span class="wl-desc">Draft capital: the trade value of the team's draft picks</span></div>
-              <div class="wl-row"><span class="wl-shape">WR Factory</span><span class="wl-desc">Value concentrated at WR &mdash; a deep, WR-dominant roster</span></div>
-              <div class="wl-row"><span class="wl-shape">Robust RB</span><span class="wl-desc">RB-heavy build with a strong, deep backfield</span></div>
-              <div class="wl-row"><span class="wl-shape">Hero RB</span><span class="wl-desc">One elite back anchoring a thin RB room, with a WR-forward rest</span></div>
-              <div class="wl-row"><span class="wl-shape">Zero RB</span><span class="wl-desc">Minimal RB value, loaded at WR</span></div>
-              <div class="wl-row"><span class="wl-shape">TE Premium</span><span class="wl-desc">Heavy investment at TE &mdash; an elite tight end anchors the build</span></div>
-              <div class="wl-row"><span class="wl-shape">Konami Code</span><span class="wl-desc">Superflex build with two-plus premium QBs soaking up roster value</span></div>
-              <div class="wl-row"><span class="wl-shape">Balanced</span><span class="wl-desc">No single position dominates &mdash; value spread evenly</span></div>
+              {_wl_section("Grades", "Grades", 4, _grades_body, suffix, open_default=True)}
+              {_wl_section("Windows", _window_title, _window_count, _window_section, suffix)}
+              {_team_label_legend_html(suffix)}
+              {_wl_section("RosterShapes", "Roster Shapes", 12, _roster_shapes_body, suffix)}
             </div>
           </div>
         </div>
@@ -1404,6 +1430,17 @@ def build_teams_body(ctx: dict) -> str:
           var panel = wrap ? wrap.querySelector('.window-legend-panel') : null;
           if (!panel) return;
           var open = panel.classList.toggle('wl-open');
+          btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        }});
+      }});
+
+      // Legend section accordions: Grades and Team Labels start open,
+      // the rest start collapsed; each header toggles only its section.
+      document.querySelectorAll('.wl-section-toggle').forEach(function(btn) {{
+        btn.addEventListener('click', function() {{
+          var sec = btn.closest('.wl-section');
+          if (!sec) return;
+          var open = sec.classList.toggle('wl-open');
           btn.setAttribute('aria-expanded', open ? 'true' : 'false');
         }});
       }});
