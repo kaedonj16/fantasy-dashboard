@@ -38694,6 +38694,21 @@ button:disabled {
 }
 
 /* ── Optimal Lineup Tracker navigation ────────────────────────────────────── */
+/* Fragment-load failure note (app.js creates .opt-fragment-error): the
+   class previously had no rule anywhere, so the sentence and its Retry
+   button rendered as bare text on the page background. */
+.opt-fragment-error {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    background: color-mix(in srgb, var(--loss) 10%, transparent);
+    border: 1px solid color-mix(in srgb, var(--loss) 30%, transparent);
+    border-radius: var(--radius); padding: 10px 14px; margin-bottom: 12px;
+    font-size: 13px; font-weight: 600; line-height: 1.5; color: var(--text);
+}
+.opt-fragment-error button {
+    border: 1px solid var(--border); border-radius: var(--radius-sm);
+    background: var(--card); color: var(--text);
+    padding: 5px 12px; font-weight: 700; cursor: pointer;
+}
 .opt-nav {
     display: flex;
     align-items: center;
@@ -57198,6 +57213,15 @@ a, button, [role="button"], [role="tab"], summary, label,
   border-radius: var(--radius); padding: 10px 14px; font-size: 13px; line-height: 1.45;
 }
 .wv-cx-verdict b { font-weight: 800; }
+/* Shared notice banner for group-level sentences in these sections (e.g.
+   the Best Moves no-moves state): a sentence must never sit as raw text
+   inside .wv-cx-group-head, which carries no typography of its own. */
+.wv-cx-notice {
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+  border-radius: var(--radius); padding: 10px 14px;
+  font-size: 13px; font-weight: 600; line-height: 1.5; color: var(--text);
+}
 .wv-cx-card {
   background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
   overflow: hidden;

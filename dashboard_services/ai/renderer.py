@@ -51,6 +51,25 @@ def ai_available() -> bool:
     return AI_ENABLED and bool(os.getenv("OPENAI_API_KEY"))
 
 
+def _ai_empty_state(message: str, wrap_class: str = "") -> str:
+    """Shared empty state for AI HTML fragments with nothing to show.
+
+    Rides the site-wide .empty-state component in static/dashboard.css --
+    the same stylesheet that carries .power-rankings-wrap and
+    .trade-suggestions-wrap, so it always loads on the surfaces that
+    receive this HTML -- instead of a bare class-less <p> on the page
+    background. ``wrap_class`` keeps the fragment inside the same wrap
+    container its non-empty sibling render uses.
+    """
+    inner = (
+        '<div class="empty-state is-compact">'
+        f'<p class="empty-state-msg">{html.escape(message)}</p></div>'
+    )
+    if wrap_class:
+        return f'<div class="{wrap_class}">{inner}</div>'
+    return inner
+
+
 def _ai_error_notice(reason: str = "") -> str:
     msg = "AI analysis temporarily unavailable"
     if reason:
@@ -1391,7 +1410,9 @@ def get_power_rankings_html(ctx: dict) -> str:
     rankings_ctx = build_power_rankings_context(_ctx_with_playoff_odds(ctx))
     teams = rankings_ctx.get("teams") or []
     if not teams:
-        return _emit_ai_html("<p>Not enough data for power rankings.</p>")
+        return _emit_ai_html(_ai_empty_state(
+            "Not enough data for power rankings.", "power-rankings-wrap",
+        ))
 
     cache_key = build_ai_cache_key("power_rankings", {"league_id": str(ctx.get("league_id") or ""), "platform": str(ctx.get("platform") or ""), "week": rankings_ctx.get("week"), "season": rankings_ctx.get("season"), "teams": [t["roster_id"] for t in teams]}, "v6")
     cached = load_cached_ai_text(cache_key)
@@ -1578,7 +1599,9 @@ def get_trade_suggestions_html(ctx: dict, viewer_roster_id: str) -> str:
         _ctx_with_playoff_odds(ctx), viewer_roster_id,
     )
     if not suggestions_ctx:
-        return _emit_ai_html("<p>Could not build trade suggestions context.</p>")
+        return _emit_ai_html(_ai_empty_state(
+            "Could not build trade suggestions context.", "trade-suggestions-wrap",
+        ))
 
     # Roster hash: needs/surplus/direction alone can't see a same-position
     # swap (trading WR2 for a different WR2), so hash the actual roster or
@@ -1778,7 +1801,9 @@ def _render_trade_suggestions_fallback(ctx: dict) -> str:
         """
 
     if not partner_rows:
-        partner_rows = "<p>No strong trade partners identified based on positional fit.</p>"
+        partner_rows = _ai_empty_state(
+            "No strong trade partners identified based on positional fit."
+        )
 
     return f"""
     <div class="trade-suggestions-wrap">
@@ -1793,7 +1818,9 @@ def _render_trade_suggestions_fallback(ctx: dict) -> str:
 
 def _render_trade_suggestions_from_data(suggestions: list[dict], partners: list[dict] | None = None) -> str:
     if not suggestions:
-        return "<p>No specific trade suggestions generated.</p>"
+        return _ai_empty_state(
+            "No specific trade suggestions generated.", "trade-suggestions-wrap",
+        )
 
     # Enrich AI cards with computed context: match each suggestion back to its
     # partner by team name for fairness, acceptance, record/direction, tiers.
