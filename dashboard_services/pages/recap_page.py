@@ -1292,6 +1292,22 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
     standings_rows_data = _standings_rows(historical_ctx)
     _record_by_rid = {s["rid"]: s["record"] for s in standings_rows_data}
 
+    # ── Playoff bracket, from the bracket-set week on: the site's own
+    # bracket for the section above Standings & Power Rankings, and the
+    # playoff field for the Power Rankings cut line below. The platform
+    # bracket is the verified format: no bracket, no section, no cut,
+    # and the page behaves exactly as before.
+    _bracket_html = ""
+    _playoff_field: set = set()
+    if not preview_mode and selected_week >= playoff_start - 1:
+        try:
+            from dashboard_services.pages.history_page import _ctx_playoff_bracket
+            _bracket_data = _ctx_playoff_bracket(ctx)
+            _bracket_html = _bracket_data.get("html") or ""
+            _playoff_field = _bracket_data.get("field") or set()
+        except Exception:
+            _bracket_html, _playoff_field = "", set()
+
     badge_map = _matchup_badges(matchups)
     # Game of the Week: the pre-week AI pick cached for this target week gets a
     # chip on the recap scoreboard too ("the game that was GOTW"). The cached
@@ -1511,9 +1527,22 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
         delta = power_deltas.get(i)
         move = (f"<span class='st-movement {'up' if delta > 0 else 'down'}'>{'↑' if delta > 0 else '↓'}{abs(delta)}</span>"
                 if delta else ("<span class='st-movement flat'>—</span>" if prior_power_teams else ""))
-        power_rows.append(f'<div class="st-row" data-rid="{rid}"><div class="st-rank{(" lead" if i == 1 else "")}">{i}</div>'
+        # Once the bracket is set, a team outside the field carries the
+        # eliminated treatment in this card (see _playoff_field above).
+        _out_cls = " rc-power-out" if (_playoff_field and rid not in _playoff_field) else ""
+        power_rows.append(f'<div class="st-row{_out_cls}" data-rid="{rid}"><div class="st-rank{(" lead" if i == 1 else "")}">{i}</div>'
                           f'{ava_img(team_by_rid.get(rid, ""), rid, 28)}<div class="st-main"><div class="st-name">'
                           f'{team_link(team_by_rid.get(rid, ""), rid)}</div></div><div class="st-rec"><div class="wl">{score_text}</div>{score_label}</div>{move}</div>')
+    if _playoff_field:
+        # The production Playoff line (pp-cut) after the last field team
+        # in power order, with every non-field team below or above it
+        # carrying the eliminated treatment. No line when the whole
+        # league is in the field.
+        _field_ranks = [i for i, p in enumerate(power_teams, 1)
+                        if str(p.get("roster_id") or "") in _playoff_field]
+        if _field_ranks and max(_field_ranks) < len(power_rows):
+            power_rows.insert(max(_field_ranks),
+                              "<div class='pp-cut'>Playoff line</div>")
     power_html = f'<div class="card recap-rank-card" style="overflow:hidden"><div class="card-header"><h3>Power Rankings</h3>' \
                  f'<a href="/{_platform}/{_season}/{_league_id}/teams" style="font-size:13px;color:var(--accent)">View power rankings</a></div>{"".join(power_rows)}</div>'
     standings_html = f'<section class="recap-section recap-changes"><div class="recap-section-heading"><h2>Standings &amp; Power Rankings</h2><small>Through Week {selected_week}</small></div><div class="recap-rank-grid">{standings_html}{power_html}</div></section>'
@@ -1543,6 +1572,12 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
             playoff_html = _playoff_picture_section_html(playoff_slide)
         except Exception:
             playoff_slide, playoff_html = None, ""
+    if selected_week >= playoff_start - 1:
+        # From the bracket-set week on there is no race left to picture:
+        # the Playoff Picture section is gone, replaced by the bracket
+        # itself (the scenario helper already returns no slide in these
+        # weeks; this keeps the contract explicit).
+        playoff_html = ""
 
     # ── AI weekly storyline column + next-week game-of-the-week ────────────
     if preview_mode:
@@ -1839,6 +1874,18 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
         )
         up_next_html = '<div data-recap-upnext-slot></div>'
 
+    # Playoff Bracket section: the site's own bracket at full width,
+    # present from the bracket-set week on (see _bracket_html above),
+    # sitting above Standings & Power Rankings where the Playoff
+    # Picture used to trail it.
+    bracket_section_html = ""
+    if _bracket_html:
+        bracket_section_html = (
+            '<section class="recap-section recap-playoff-bracket">'
+            '<div class="recap-section-heading"><h2>Playoff Bracket</h2></div>'
+            f'<div class="card" style="padding:14px 16px;">{_bracket_html}</div>'
+            '</section>')
+
     # Mock A layout (approved 2026-10-13): Scoreboard + Week at a Glance in
     # the main column, Lineup Efficiency / League Activity / Injury Report
     # in a 336px right rail, and Lineup Review, Weekly Story, Standings &
@@ -1857,6 +1904,7 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
             + '<div class="recap-below">'
             + lineup_html
             + '<!--recap-ai-start-->' + story_html + '<!--recap-ai-end-->'
+            + bracket_section_html
             + standings_html
             + playoff_html
             + '<!--recap-upnext-start-->' + up_next_html + '<!--recap-upnext-end-->'

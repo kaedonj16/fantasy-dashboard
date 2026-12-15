@@ -1947,6 +1947,43 @@ def remaining_schedule_strength(
 from collections import defaultdict
 
 
+def playoff_round_week_spans(playoff_week_start, rounds, settings=None):
+    """{round: (first_week, last_week)} for a playoff bracket's rounds.
+
+    Round lengths come from the league's own settings, following the
+    conventions data_building.simulate_playoff_bracket already uses:
+    Sleeper playoff_round_type 2 = two weeks per round, 1 = a two-week
+    final only (its other rounds stay one week); ESPN
+    playoff_matchup_period_length 2 = two weeks per round. Settings
+    carrying neither field (the Yahoo / Fleaflicker / MFL payloads)
+    establish nothing about round length, so every round keeps the
+    one-week span the bracket has always derived from
+    playoff_week_start. Returns {} without a start week or rounds.
+    """
+    if not playoff_week_start or not rounds:
+        return {}
+    settings = settings or {}
+
+    def _int(key):
+        try:
+            return int(settings.get(key))
+        except (TypeError, ValueError):
+            return None
+
+    round_type = _int("playoff_round_type")
+    per_round = 2 if (round_type == 2
+                      or _int("playoff_matchup_period_length") == 2) else 1
+    final_len = 2 if (per_round == 2 or round_type == 1) else 1
+    ordered = sorted({int(r) for r in rounds if r is not None})
+    spans: dict = {}
+    wk = int(playoff_week_start)
+    for i, r in enumerate(ordered):
+        n = final_len if i == len(ordered) - 1 else per_round
+        spans[r] = (wk, wk + n - 1)
+        wk += n
+    return spans
+
+
 def playoff_bracket(
         winners_bracket,
         roster_name_map,
@@ -1957,6 +1994,8 @@ def playoff_bracket(
         team_meta=None,
         playoff_week_start=None,
         loser_advances=False,
+        round_weeks=None,
+        as_of_week=None,
 ):
     """Render the Playoff Picture bracket as a true tree.
 
@@ -1975,6 +2014,14 @@ def playoff_bracket(
     moves on). Slot labels then read "Loser of ..." on winner links and
     "Winner of ..." on loser links; the advancing team itself is still
     resolved from the recorded w/l fields.
+    round_weeks: {round: (first_week, last_week)} when the league's
+    rounds span known weeks (see playoff_round_week_spans). Round
+    labels then show the span ("Weeks 15-16"), and with as_of_week (the
+    latest week with results) a recorded winner only strikes/advances
+    once its round is complete: mid-round of a two-week round nothing
+    is decided yet, however the feed recorded it. Either argument
+    missing keeps the recorded w/l fields as the only decision input,
+    exactly as before.
     """
     if not winners_bracket:
         return "<div class='po-empty'>No playoff bracket available.</div>"
@@ -2161,6 +2208,45 @@ def playoff_bracket(
 
         bracket_first_round = min(m.get("r") for _, m in entries)
 
+        def _round_span(r):
+            if not round_weeks or r is None:
+                return None
+            span = round_weeks.get(r)
+            if span is None:
+                span = round_weeks.get(str(r))
+            return span
+
+        def _span_label(r):
+            """The round's week label: the span when round_weeks knows
+            it ("Week 15" / "Weeks 15-16"), else the long-standing
+            single-week derivation from playoff_week_start."""
+            span = _round_span(r)
+            if span:
+                a, b = int(span[0]), int(span[1])
+                return f"Weeks {a}-{b}" if b > a else f"Week {a}"
+            if not playoff_week_start or r is None:
+                return ""
+            return f"Week {playoff_week_start + (r - bracket_first_round)}"
+
+        def _round_complete(match):
+            """A match's recorded result counts only once its round is
+            complete (its final week played). Without span or as-of
+            data the recorded w/l fields decide, exactly as before."""
+            if round_weeks is None or as_of_week is None:
+                return True
+            span = _round_span(match.get("r"))
+            if not span:
+                return True
+            return as_of_week >= int(span[1])
+
+        def decided_winner(match):
+            w = winner_rid_of(match)
+            return w if (w is not None and _round_complete(match)) else None
+
+        def decided_loser(match):
+            l = loser_rid_of(match)
+            return l if (l is not None and _round_complete(match)) else None
+
         # First round each roster appears in (drives the BYE pill + ctx).
         first_seen = {}
         for _, m in entries:
@@ -2265,7 +2351,7 @@ def playoff_bracket(
             return [m.get(s) for s in ("t1", "t2") if m.get(s) is not None]
 
         def team_row(match, side, rid, bare=False):
-            winner = winner_rid_of(match)
+            winner = decided_winner(match)
             is_win = (not bare and winner is not None
                       and _k(winner) == _k(rid))
             nm = name_of(rid)
@@ -2301,7 +2387,18 @@ def playoff_bracket(
                            f"{' &middot; '.join(parts)}</div>")
             tseed = (f"<span class='pb-tseed'>{s}</span>"
                      if s is not None else "")
-            cls = "pb-trow pb-trow--winner" if is_win else "pb-trow"
+            # A decided match marks both rows: the winner bold (pb-trow--
+            # winner) and the loser in the site's eliminated treatment
+            # (pb-trow--loser mirrors .po-row-eliminated in the CSS: the
+            # row dims and the name/record strike through). The bare bye
+            # rows never mark: their match has not been played.
+            is_loss = (not bare and winner is not None
+                       and _k(winner) != _k(rid))
+            cls = "pb-trow"
+            if is_win:
+                cls += " pb-trow--winner"
+            elif is_loss:
+                cls += " pb-trow--loser"
             score = "" if bare else score_span(match, side)
             return (f"<div class='{cls}'>{pill}{av}<div class='pb-tmain'>"
                     f"<div class='pb-tname'>{tseed}{click}</div>{sub}</div>"
@@ -2352,8 +2449,8 @@ def playoff_bracket(
             if fs:
                 src_m = by_id.get(fs[1])
                 if src_m is not None:
-                    decided = (winner_rid_of(src_m) if fs[0] == "w"
-                               else loser_rid_of(src_m))
+                    decided = (decided_winner(src_m) if fs[0] == "w"
+                               else decided_loser(src_m))
                     if decided is not None:
                         return team_row(match, side, decided)
                 return tbd_row(match, side, kind_word(fs[0]))
@@ -2367,8 +2464,8 @@ def playoff_bracket(
             if fs:
                 src_m = by_id.get(fs[1])
                 if src_m is not None:
-                    decided = (winner_rid_of(src_m) if fs[0] == "w"
-                               else loser_rid_of(src_m))
+                    decided = (decided_winner(src_m) if fs[0] == "w"
+                               else decided_loser(src_m))
                     if decided is not None:
                         return name_of(decided)
                 return f"{kind_word(fs[0])} of {names.get(fs[1], 'TBD')}"
@@ -2376,10 +2473,8 @@ def playoff_bracket(
 
         # --- match cards --------------------------------------------------
         def week_text(r):
-            if not playoff_week_start:
-                return ""
-            wk = playoff_week_start + (r - bracket_first_round)
-            return f"<span class='pb-wk'>Week {wk}</span>"
+            lab = _span_label(r)
+            return f"<span class='pb-wk'>{lab}</span>" if lab else ""
 
         def match_card(k, m):
             r = m.get("r")
@@ -2401,11 +2496,9 @@ def playoff_bracket(
 
         def champ_slot():
             fm = by_id[final_key]
-            wk = ""
-            if playoff_week_start:
-                wk = (f" &middot; Week "
-                      f"{playoff_week_start + (fm.get('r') - bracket_first_round)}")
-            w = winner_rid_of(fm)
+            _wk_lab = _span_label(fm.get("r"))
+            wk = f" &middot; {_wk_lab}" if _wk_lab else ""
+            w = decided_winner(fm)
             if w is not None:
                 nm = name_of(w)
                 av_url = avatar_by_name.get(nm)
@@ -2470,11 +2563,9 @@ def playoff_bracket(
         head_parts = []
         col_parts = []
         for ci, (r, col) in enumerate(cols):
-            wk_html = ""
-            if playoff_week_start:
-                wk_html = (f"<span class='pb-head-wk'>Week "
-                           f"{playoff_week_start + (r - bracket_first_round)}"
-                           f"</span>")
+            _wk_lab = _span_label(r)
+            wk_html = (f"<span class='pb-head-wk'>{_wk_lab}</span>"
+                       if _wk_lab else "")
             head_parts.append(
                 f"<div class='pb-head'><span class='pb-head-rd'>"
                 f"{round_label(r)}</span>{wk_html}</div>")
@@ -2607,11 +2698,9 @@ def playoff_bracket(
             mhead_parts = []
             mcol_parts = []
             for ci, (r, col) in enumerate(cols):
-                wk_html = ""
-                if playoff_week_start:
-                    wk_html = (f"<span class='pb-head-wk'>Week "
-                               f"{playoff_week_start + (r - bracket_first_round)}"
-                               f"</span>")
+                _wk_lab = _span_label(r)
+                wk_html = (f"<span class='pb-head-wk'>{_wk_lab}</span>"
+                           if _wk_lab else "")
                 mhead_parts.append(
                     f"<div class='pb-mhead-col'><span class='pb-head-rd'>"
                     f"{round_label(r)}</span>{wk_html}</div>")
@@ -2643,9 +2732,7 @@ def playoff_bracket(
                 m = by_id[k]
                 s1 = slot_side_text(m, "t1")
                 s2 = slot_side_text(m, "t2")
-                wk = ""
-                if playoff_week_start:
-                    wk = (f"Week {playoff_week_start + (m.get('r') - bracket_first_round)}")
+                wk = _span_label(m.get("r"))
                 p = m.get("p")
                 if isinstance(p, int) and not isinstance(p, bool) and p > 0:
                     teams = f"{s1} vs <b>{s2}</b>"

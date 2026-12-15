@@ -12636,6 +12636,18 @@ select:focus {
     color: var(--text-muted);
 }
 
+/* Recap Power Rankings once the bracket is set: teams that missed the
+   field carry the same eliminated treatment in the st-row card. */
+.recap-rank-card .st-row.rc-power-out {
+    opacity: .55;
+}
+
+.recap-rank-card .st-row.rc-power-out .st-name {
+    text-decoration: line-through;
+    text-decoration-thickness: 1.5px;
+    color: var(--text-muted);
+}
+
 [data-theme="dark"] .po-out-clinched {
     background: rgba(34, 197, 94, .18);
     color: #4ade80;
@@ -14371,6 +14383,19 @@ button.compare-roles-comp:hover .compare-roles-comp-name { text-decoration: unde
 
 .pb-trow--winner .pb-tname { font-weight: 800; }
 .pb-trow--winner .pb-tscore { color: var(--accent); font-weight: 800; }
+
+/* Decided match, losing side: the site's eliminated treatment (same
+   values as .po-row-eliminated): the row dims, the name and the
+   record/PF sub-line strike through and go muted. The score keeps its
+   own styling, like the Outlook pill does on the po- table. */
+.pb-trow--loser { opacity: .55; }
+.pb-trow--loser .pb-tname,
+.pb-trow--loser .pb-tsub {
+    text-decoration: line-through;
+    text-decoration-thickness: 1.5px;
+    color: var(--text-muted);
+}
+.pb-trow--loser .pb-tname .team-clickable { color: var(--text-muted); }
 
 .pb-champ {
     display: flex;
@@ -66277,6 +66302,53 @@ html.br-scroll-locked {
     color: #dc2626;
     padding: 1.5cqw 0 .6cqw;
     border-bottom: 2px solid #dc2626;
+}
+
+/* Final-standings slide: the closest misses under the cut line carry
+   the site's eliminated treatment (dimmed, name/record struck). */
+.tw-standings .tw-srow.tw-out { opacity: .55; }
+
+.tw-standings .tw-srow.tw-out .tw-sn,
+.tw-standings .tw-srow.tw-out .tw-sr {
+    text-decoration: line-through;
+    text-decoration-thickness: 1.5px;
+}
+
+/* Bracket slide: the site's own pb- bracket inside a tinted panel on
+   the navy slide (the approved mock's panel). The panel pins the
+   bracket's light palette -- its CSS reads the page theme vars, which
+   on this dark slide would wash out -- and forces the phone box tree
+   (pb-mtree) at slide width, the same swap the page itself makes at
+   phone widths, with the phone tree's wrap-not-truncate name rules. */
+.tw-bracket-panel {
+    background: #e9f1f8;
+    border-radius: 14px;
+    padding: 3cqw;
+    margin-top: 2.4cqw;
+    color: #122d4b;
+    --text: #122d4b;
+    --text-muted: #4a6076;
+    --text-subtle: #71879c;
+    --border: #c9d6e3;
+    --grid: #dbe5ef;
+    --card: #ffffff;
+}
+
+.tw-bracket-panel .pb-scroll { display: none; }
+.tw-bracket-panel .pb-mtree { display: block; }
+
+.tw-bracket-panel .pb-tname {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    line-height: 1.25;
+}
+
+.tw-bracket-panel .pb-tsub {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    line-height: 1.3;
 }
 
 .tw-mv {
