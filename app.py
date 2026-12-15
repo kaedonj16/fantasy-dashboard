@@ -24938,9 +24938,9 @@ def page_breakouts(platform: str, season: int, league_id: str):
                                  : Math.round(blend * 100);
 
           let scoreColor = '#6b7280', tier = 'Low';
-          if (score >= 60) {{ scoreColor = '#10b981'; tier = 'Elite'; }}
-          else if (score >= 45) {{ scoreColor = '#3b82f6'; tier = 'High'; }}
-          else if (score >= 30) {{ scoreColor = '#f59e0b'; tier = 'Moderate'; }}
+          if (score >= 50) {{ scoreColor = '#10b981'; tier = 'Elite'; }}
+          else if (score >= 38) {{ scoreColor = '#3b82f6'; tier = 'High'; }}
+          else if (score >= 25) {{ scoreColor = '#f59e0b'; tier = 'Moderate'; }}
           else {{ scoreColor = '#6b7280'; tier = 'Low'; }}
 
           const range = isWeekly ? null : _boPpgRange(candidate);
@@ -25014,7 +25014,7 @@ def page_breakouts(platform: str, season: int, league_id: str):
           const driverColor = isWeekly ? '#3b82f6' : topComp.color;
           // Elite-tier candidates "ignite": the card catches fire (glow + score
           // badge pop) the first time it scrolls into view.
-          const isElite = score >= 60;
+          const isElite = score >= 50;
           const cardCls = (isElite ? 'breakout-card br-brk' : 'breakout-card') + (showGrade && candidate.grade === 'hit' ? ' bo-grade-flash' : '');
           const moAttr = isElite ? ' data-br-moment="breakout"' : '';
           const encodedPid = encodeURIComponent(String(candidate.player_id));

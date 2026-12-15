@@ -5408,9 +5408,9 @@ function _buildBkTabHTML(data, scoreColor) {
   // Tier + color from the blended score.
   let tier = 'Low', probColor = '#6b7280';
   if (score != null) {
-    if (score >= 60)      { tier = 'Elite';    probColor = '#10b981'; }
-    else if (score >= 45) { tier = 'High';     probColor = '#3b82f6'; }
-    else if (score >= 30) { tier = 'Moderate'; probColor = '#f59e0b'; }
+    if (score >= 50)      { tier = 'Elite';    probColor = '#10b981'; }
+    else if (score >= 38) { tier = 'High';     probColor = '#3b82f6'; }
+    else if (score >= 25) { tier = 'Moderate'; probColor = '#f59e0b'; }
     else                  { tier = 'Low';      probColor = '#6b7280'; }
   }
   // Drive the whole modal's accent off the headline so the PPG tile, score and bars

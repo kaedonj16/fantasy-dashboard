@@ -227,6 +227,43 @@ def _board_blend(row: Dict[str, Any]) -> float:
     return round(w * score + (1.0 - w) * prob, 4)
 
 
+def _is_board_gated(row: Dict[str, Any]) -> bool:
+    """The board's eligibility gates, mirrored from
+    breakout_api.board_eligible (follow-up Item 1b): aggregate score
+    floor 38 (PR6 scale), projected PPG floor 7.0 (the hit definition's
+    own floor), and a decline surcharge - a projected decline (prior
+    > 5 PPG, projected below prior) needs score >= 45 to surface. A hard
+    decline exclusion was rejected on real 2026 grading: it would have
+    removed the board's only two strict hits (Parker Washington,
+    Kenneth Walker III).
+
+    Projection fields may arrive as ``season1_ppr`` / ``prev_ppr_ppg``
+    (builder rows) or ``cd_season1_ppr`` / ``cd_prev_ppr_ppg`` (the DB
+    loader's component_details extracts). Fail-soft when absent: the
+    row is judged on the score floor alone."""
+    try:
+        score = float(_num(row.get("breakout_opportunity_score")) or 0)
+    except (TypeError, ValueError):
+        return True
+    if score < 38.0:
+        return True
+    s1 = _num(row.get("season1_ppr"))
+    if s1 is None:
+        s1 = _num(row.get("cd_season1_ppr"))
+    prev = _num(row.get("prev_ppr_ppg"))
+    if prev is None:
+        prev = _num(row.get("cd_prev_ppr_ppg"))
+    if s1 is None or prev is None:
+        return False
+    proj_ppg = float(s1) / 17.0
+    prev_ppg = float(prev)
+    if proj_ppg < 7.0:
+        return True
+    if prev_ppg > 5.0 and proj_ppg < prev_ppg and score < 45.0:
+        return True
+    return False
+
+
 def _is_board_excluded(row: Dict[str, Any]) -> bool:
     """The board's 'this is not a breakout' exclusion, mirrored from
     breakout_api.engine_breakout_excluded: an established veteran QB
@@ -257,6 +294,7 @@ def select_surfaced_preseason_calls(
     candidates = [
         row for row in rows
         if str(row.get("player_id") or "") and not _is_board_excluded(row)
+        and not _is_board_gated(row)
     ]
     candidates.sort(
         key=lambda row: (
@@ -624,6 +662,10 @@ def load_surfaced_preseason_calls(season: int) -> List[Dict[str, Any]]:
                 player_id, player_name, season, as_of_date, team, position,
                 phase, breakout_opportunity_score, confidence_score,
                 hit_probability, projected_role_tag,
+                (component_details->'projections'->>'season1_ppr')::numeric
+                    AS cd_season1_ppr,
+                (component_details->'projections'->>'prev_ppr_ppg')::numeric
+                    AS cd_prev_ppr_ppg,
                 (component_details->'player_readiness'->>'age')::numeric
                     AS age,
                 (component_details->'player_readiness'

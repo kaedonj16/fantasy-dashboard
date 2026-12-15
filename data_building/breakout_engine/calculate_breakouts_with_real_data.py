@@ -688,11 +688,14 @@ def main() -> Dict[str, Any]:
           f"{stats_season} stats with as_of_date={as_of}")
 
     # Storage floor is the effective candidate cutoff everywhere (all page
-    # requests use <= this), so it controls how many breakouts surface. With
-    # contested-share opportunity dilution making scores meaningful, ~60 yields
-    # the genuine candidates (roughly 20). Raise toward 70 for a tighter
-    # high-conviction list (~14), or lower it to widen the net.
-    run(seasons=[stats_season], min_score=60.0, as_of_date_override=as_of)
+    # requests use <= this), so it controls how many breakouts surface.
+    # SCALE NOTE (follow-up Item 1, 2026-12-14): PR6's aggregate rebalance
+    # compressed the score scale (season max ~95-100 -> ~68-87), so the old
+    # floor of 60 stored only 1-8 candidates per historical rebuild. The
+    # floor is re-derived by count-matching the historical rebuilds
+    # (2022-2025 stats seasons): old >=60 stored 29/33/15/21 rows; new >=38
+    # stores 36/37/13/15 - the same genuine-candidate pool size (~20-35).
+    run(seasons=[stats_season], min_score=38.0, as_of_date_override=as_of)
 
     return {"mode": "offseason", "season": season, "stats_season": stats_season,
             "as_of_date": as_of.isoformat()}

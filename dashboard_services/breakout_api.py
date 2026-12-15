@@ -41,6 +41,61 @@ def _breakout_blend(candidate: dict) -> float:
     w = BREAKOUT_RANK_BLEND_WEIGHT
     return round(w * score + (1.0 - w) * prob, 4)
 
+
+# =============================================================================
+# BOARD ELIGIBILITY GATES (follow-up Item 1b, 2026-12-14)
+# =============================================================================
+# The blend alone surfaces weak calls: hit probability can carry a player
+# whose aggregate score is in the 20s-30s onto the board, and the stack can
+# surface a player it projects to DECLINE as a "breakout". These gates are
+# eligibility rules for the preseason board (mirrored in
+# season_grading.select_surfaced_preseason_calls so the board and the
+# track record never disagree):
+#
+#   1. Aggregate score floor (PR6 scale): a breakout call needs a real
+#      aggregate case, not hit% alone. 38 = the re-derived storage floor.
+#   2. Projection floor: the projected PPG must clear 7.0, the hit
+#      definition's own floor - a projection below it can never grade as
+#      a hit, so surfacing it is incoherent.
+#   3. Decline surcharge: a player the stack projects BELOW his prior PPG
+#      (the PR5 projected_decline definition) may still surface - real
+#      2026 grading proved a hard decline exclusion would have removed
+#      the board's only two strict hits (Parker Washington, Kenneth
+#      Walker III, both projected flat/down, both broke out) - but only
+#      with a strong aggregate case (score >= 45). A weak-score decline
+#      (Gadsden, score 29, projected down, collapsed in 2026) is out.
+#
+# Fail-soft: when a row carries no projection (season1_ppr / prev_ppr_ppg
+# missing), gates 2-3 cannot be evaluated and the row is judged on the
+# score floor alone, matching the board's other fail-soft predicates.
+BOARD_GATE_MIN_SCORE = 38.0
+BOARD_GATE_MIN_PROJ_PPG = 7.0
+BOARD_GATE_DECLINE_MIN_SCORE = 45.0
+
+
+def board_eligible(candidate: dict) -> bool:
+    """Whether a preseason candidate may surface on the board (see above)."""
+    try:
+        score = float(candidate.get("breakout_opportunity_score") or 0)
+    except (TypeError, ValueError):
+        return False
+    if score < BOARD_GATE_MIN_SCORE:
+        return False
+    s1 = candidate.get("season1_ppr")
+    prev = candidate.get("prev_ppr_ppg")
+    if s1 is None or prev is None:
+        return True
+    try:
+        proj_ppg = float(s1) / 17.0
+        prev_ppg = float(prev)
+    except (TypeError, ValueError):
+        return True
+    if proj_ppg < BOARD_GATE_MIN_PROJ_PPG:
+        return False
+    if prev_ppg > 5.0 and proj_ppg < prev_ppg and score < BOARD_GATE_DECLINE_MIN_SCORE:
+        return False
+    return True
+
 # Create Blueprint for breakout routes
 breakout_bp = Blueprint('breakout', __name__, url_prefix='/api/breakout')
 
@@ -67,13 +122,17 @@ BREAKOUT_GRADING_WINDOW_WEEKS = 6
 # =============================================================================
 
 # Absolute tier anchors used when a cohort is too small for percentiles.
-_ABS_TIERS = {"elite": 55.0, "strong": 45.0, "moderate": 35.0}
+# Re-derived on the PR6 aggregate scale (follow-up Item 1, 2026-12-14) by
+# count-matching historical rebuilds: old anchors 55/45/35 admitted
+# 34-37 / 43-44 / 42-59 rows per season; new anchors 36/33/25 admit
+# 40 / 45-44-24-22 / 41-63 - the same cohort sizes on the compressed scale.
+_ABS_TIERS = {"elite": 36.0, "strong": 33.0, "moderate": 25.0}
 
 
 def compute_tier_thresholds(scores: List[float]) -> Optional[Dict[str, float]]:
     """Cohort-relative tier cutoffs for breakout classification.
 
-    Fixed absolute cutoffs (55/45/35) drift year to year as the underlying score
+    Fixed absolute cutoffs (36/33/25 on the PR6 scale) drift year to year as the underlying score
     distribution shifts, so a strong season crowns too many "elite" breakouts and
     a weak one too few. This blends each anchor 50/50 with a cohort percentile so
     the tiers stay calibrated to the field while staying tethered to the absolute
@@ -460,7 +519,7 @@ def _build_comp_database() -> dict:
                     (component_details->'projections'->>'prev_ppr_ppg')::numeric AS prior_ppg
                 FROM breakout_opportunity_scores
                 WHERE season BETWEEN 2023 AND %(hist_max)s
-                  AND breakout_opportunity_score >= 45
+                  AND breakout_opportunity_score >= 33
                   AND position IN ('WR', 'RB', 'TE', 'QB')
                 ORDER BY player_id, season, as_of_date DESC, calculated_at DESC
                 """,
@@ -1512,6 +1571,10 @@ def get_breakout_candidates(season: Optional[int] = None, min_score: float = 0.0
         # An established veteran starter is not a breakout (shared predicate so
         # the waiver 'Breakout' signal gates on the exact same rule).
         if engine_breakout_excluded(c.get('position'), c.get('age'), c.get('readiness_usage_baseline')):
+            continue
+        # Board eligibility gates (Item 1b): no hit%-only surfaces, no
+        # sub-hit-floor projections, no weak-score projected declines.
+        if not board_eligible(c):
             continue
         filtered.append(c)
     candidates = filtered
