@@ -1135,6 +1135,47 @@ def compute_start_score(
     }, demotion
 
 
+#: Playoff start/sit tiebreak band: the marginal pair (last starter vs
+#: first bench player at a position) counts as a genuine close call
+#: only when the pair's modelled win probability (Normal(proj, sigma),
+#: the same model as the close_call payload) sits inside this band.
+PLAYOFF_TIEBREAK_BAND = (0.40, 0.60)
+
+
+def playoff_tiebreak_flip(a: dict, b: dict, *, favourite: bool,
+                          win_prob) -> bool:
+    """Playoff-only tiebreak for a genuinely close marginal pair.
+
+    ``a`` is the player the start score currently starts, ``b`` the
+    first player behind him. Returns True when the pair should swap:
+    only inside PLAYOFF_TIEBREAK_BAND (a clear gap is never touched),
+    and only when the lean metric reverses the pair. A projected
+    favourite leans floor: the low end of each player's own
+    ``likely_range``. A projected underdog leans ceiling: the high
+    end. Missing range data means no flip, never an invented signal.
+    """
+    try:
+        wp = float(win_prob)
+    except (TypeError, ValueError):
+        return False
+    lo, hi = PLAYOFF_TIEBREAK_BAND
+    if wp < lo or wp > hi:
+        return False
+
+    def _end(p, idx):
+        r = (p or {}).get("likely_range") or ()
+        try:
+            return float(r[idx])
+        except (TypeError, ValueError, IndexError):
+            return None
+
+    idx = 0 if favourite else 1
+    fa, fb = _end(a, idx), _end(b, idx)
+    if fa is None or fb is None:
+        return False
+    return fb > fa
+
+
 def likely_range(expected: float, role_confidence: Optional[float] = None) -> tuple[float, float]:
     """Conservative display range; confidence changes width, never fake mean precision."""
     try:

@@ -6650,6 +6650,36 @@ def build_playoffs(bundle, entities=None, player_ids=None) -> tuple[dict, list[s
         if projected_cut_wins is not None:
             me["wins_still_needed"] = round(max(0.0, projected_cut_wins - me["wins"]), 1)
         pack["me"] = me
+    # Playoff mode: once the playoffs have started, the pack carries the
+    # championship sim's title path for the viewer (warm cache only,
+    # Hub gating) so answers lead with title odds, not the settled
+    # playoff odds. Fail-soft: no title block, answers as before.
+    _playoffs_started_pack = bool(pack.get("is_complete")) or (
+        playoff_week_start > 0 and current_week >= playoff_week_start)
+    if _playoffs_started_pack:
+        # Only set in playoff mode: the out-of-window pack shape is a
+        # pinned byte-identical contract, so the key must not appear
+        # (even as False) before the playoffs start.
+        pack["playoffs_started"] = True
+    if _playoffs_started_pack and me is not None:
+        try:
+            from app import (
+                _championship_flags as _a_champ_flags,
+                _championship_sim_cached as _a_champ_cached,
+            )
+            if _a_champ_flags(
+                    ctx, bundle.get("platform") or "sleeper", odds,
+                    weeks_remaining)["championship_hub_visible"]:
+                for _crow in (_a_champ_cached(
+                        ctx, bundle.get("platform") or "sleeper", odds) or []):
+                    if str((_crow or {}).get("roster_id")) == str(me["roster_id"]):
+                        me["title_pct"] = _f0((_crow or {}).get("title_pct"))
+                        me["semis_pct"] = _f0((_crow or {}).get("semis_pct"))
+                        me["final_pct"] = _f0((_crow or {}).get("final_pct"))
+                        break
+        except Exception:
+            logger.debug("[assistant] championship odds skipped",
+                         exc_info=True)
     # The 1-seed race from the viewer's side: who holds the top seed
     # today and the ground to make up. Only derivable when the standings
     # machinery stamped a seed 1; otherwise the block stays None.

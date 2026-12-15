@@ -998,6 +998,216 @@ def build_full_bracket(
     return matches
 
 
+def bracket_round_name(round_no, total_rounds) -> str:
+    """Name a bracket round from the bracket's own shape: the last
+    round is the Final, the one before it the Semifinal, then the
+    Quarterfinal; anything earlier is numbered. No name is invented
+    when the shape is unknown."""
+    try:
+        r = int(round_no)
+        t = int(total_rounds)
+    except (TypeError, ValueError):
+        return ""
+    if r < 1 or t < 1 or r > t:
+        return ""
+    if r == t:
+        return "Final"
+    if r == t - 1:
+        return "Semifinal"
+    if r == t - 2:
+        return "Quarterfinal"
+    return f"Round {r}"
+
+
+def bracket_alive_rids(bracket) -> Optional[set]:
+    """Roster ids still alive in a winners bracket, from the bracket alone.
+
+    Participants are the direct ``t1``/``t2`` slots across every match;
+    a team is out once a decided match names it the loser (``l``, or
+    the direct side that is not ``w`` when only the winner is stamped).
+    Returns None when the bracket carries no participants at all, so
+    callers fall back to their previous behaviour instead of treating
+    every team as eliminated.
+    """
+    matches = [b for b in (bracket or []) if isinstance(b, dict)]
+    participants: set = set()
+    losers: set = set()
+    for b in matches:
+        direct = {}
+        for side in ("t1", "t2"):
+            v = b.get(side)
+            if v is not None:
+                direct[side] = str(v)
+                participants.add(str(v))
+        w = b.get("w")
+        if w is None:
+            continue
+        w_s = str(w)
+        l = b.get("l")
+        if l is not None:
+            losers.add(str(l))
+        elif w_s in direct.values():
+            for rid in direct.values():
+                if rid != w_s:
+                    losers.add(rid)
+    if not participants:
+        return None
+    return participants - losers
+
+
+def bracket_final_match(bracket) -> Optional[Dict[str, Any]]:
+    """The winners bracket's final match (the lone match in its last
+    round), or None when the shape does not determine one."""
+    matches = [b for b in (bracket or []) if isinstance(b, dict)]
+
+    def _round(b):
+        try:
+            return int(b.get("r"))
+        except (TypeError, ValueError):
+            return None
+
+    rounds = [r for r in (_round(b) for b in matches) if r is not None]
+    if not rounds:
+        return None
+    last = max(rounds)
+    finals = [b for b in matches if _round(b) == last]
+    if len(finals) != 1:
+        return None
+    return finals[0]
+
+
+def bracket_final_rids(bracket) -> set:
+    """Roster ids CONFIRMED in the bracket final: the final match's
+    direct slots, plus the already-decided winners of the matches its
+    feeder specs point at. A team whose feeder match is undecided is
+    not a finalist yet and is not returned."""
+    final = bracket_final_match(bracket)
+    if final is None:
+        return set()
+    out: set = set()
+    by_mid = {}
+    for b in (bracket or []):
+        if isinstance(b, dict) and b.get("m") is not None:
+            by_mid[str(b.get("m"))] = b
+    for side in ("t1", "t2"):
+        v = final.get(side)
+        if v is not None:
+            out.add(str(v))
+            continue
+        spec = final.get(f"{side}_from")
+        if isinstance(spec, dict) and spec.get("w") is not None:
+            feed = by_mid.get(str(spec.get("w")))
+            if feed is not None and feed.get("w") is not None:
+                out.add(str(feed.get("w")))
+    return out
+
+
+def bracket_next_step(bracket, roster_id) -> Optional[Dict[str, Any]]:
+    """A team's next step in a winners bracket, from the bracket alone.
+
+    ``bracket`` is a list of matches in the Sleeper bracket shape
+    ({r, m, t1, t2, t1_from, t2_from, w, l}); a slot is filled either by
+    a direct roster id or by a ``{"w": match_id}`` feeder spec.
+
+    Returns None when the bracket does not contain the team or the
+    next step cannot be determined from it (callers fall back to a
+    plain display, never a guessed opponent). Otherwise a dict:
+
+    - ``is_bye``: the team's first match is later than the bracket's
+      first round (it enters on a bye).
+    - ``current_match`` / ``current_round``: the team's first match.
+    - ``feeding_match``: for a bye team, the earlier-round match whose
+      winner joins the team's first match (when that match is the
+      other side's source); None otherwise.
+    - ``next_match`` / ``next_round``: the match the team advances to
+      by winning its first match, when a later match's feeder spec
+      points at it.
+    - ``next_opponent_rid``: the next match's other side when it is a
+      direct team; ``next_winner_of``: the next match's other side
+      when it is the winner of another match (that match dict); both
+      None when the other side is not determined by the bracket.
+    - ``total_rounds``: the bracket's round count.
+    """
+    matches = [b for b in (bracket or []) if isinstance(b, dict)]
+    if not matches or roster_id is None:
+        return None
+    rid = str(roster_id)
+
+    def _round(b):
+        try:
+            return int(b.get("r"))
+        except (TypeError, ValueError):
+            return None
+
+    rounds = sorted({r for r in (_round(b) for b in matches) if r is not None})
+    if not rounds:
+        return None
+    by_mid: Dict[str, dict] = {}
+    for b in matches:
+        if b.get("m") is not None:
+            by_mid[str(b.get("m"))] = b
+
+    def _direct(b, side):
+        v = b.get(side)
+        return None if v is None else str(v)
+
+    def _feeder(b, side):
+        spec = b.get(f"{side}_from")
+        if isinstance(spec, dict) and spec.get("w") is not None:
+            return by_mid.get(str(spec.get("w")))
+        return None
+
+    mine = [
+        b for b in matches
+        if rid in (_direct(b, "t1"), _direct(b, "t2"))
+    ]
+    if not mine:
+        return None
+    first = min(mine, key=lambda b: (_round(b) is None, _round(b) or 0))
+    first_round = _round(first)
+    if first_round is None:
+        return None
+    is_bye = first_round > rounds[0]
+    out: Dict[str, Any] = {
+        "is_bye": is_bye,
+        "current_match": first,
+        "current_round": first_round,
+        "total_rounds": len(rounds),
+        "feeding_match": None,
+        "next_match": None,
+        "next_round": None,
+        "next_opponent_rid": None,
+        "next_winner_of": None,
+    }
+    if is_bye:
+        # The other side of the team's first match: a feeder match
+        # (the game to watch this week) or a direct team.
+        side = "t2" if _direct(first, "t1") == rid else "t1"
+        feed = _feeder(first, side)
+        if feed is not None:
+            out["feeding_match"] = feed
+        else:
+            out["next_opponent_rid"] = _direct(first, side)
+        return out
+    # Win-and-advance: a later match whose feeder spec names this one.
+    first_mid = str(first.get("m")) if first.get("m") is not None else None
+    if first_mid is not None:
+        for b in matches:
+            if (_round(b) or 0) <= first_round:
+                continue
+            for side in ("t1", "t2"):
+                spec = b.get(f"{side}_from")
+                if isinstance(spec, dict) and str(spec.get("w")) == first_mid:
+                    out["next_match"] = b
+                    out["next_round"] = _round(b)
+                    other = "t2" if side == "t1" else "t1"
+                    out["next_opponent_rid"] = _direct(b, other)
+                    if out["next_opponent_rid"] is None:
+                        out["next_winner_of"] = _feeder(b, other)
+                    return out
+    return out
+
+
 def derive_or_project_bracket(
     *,
     matchups_by_week: Optional[Dict[Any, Sequence[dict]]] = None,

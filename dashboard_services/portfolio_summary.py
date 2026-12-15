@@ -326,7 +326,8 @@ def build_league_summary(account_id, membership, context_loader):
     # backgrounds and the fields stay None until a later summary build.
     try:
         from dashboard_services.portfolio_board import (
-            odds_for_ctx, posture_for, window_posture_for,
+            odds_for_ctx, playoff_posture_for, playoff_state_for_ctx,
+            posture_for, window_posture_for,
         )
         _odds = odds_for_ctx(ctx, platform, rid)
         # Teams-parity window posture from this same pass's value table;
@@ -342,6 +343,19 @@ def build_league_summary(account_id, membership, context_loader):
                 _odds.get("pct"), result.get("wins"), result.get("losses"),
                 is_redraft=ctx_scoring_type(ctx) == "redraft")
             _posture_color, _posture_shape = "", ""
+        # Playoff mode: once this league's playoffs have started, the
+        # posture driver switches to alive status + title odds (the
+        # regular-season odds saturate at 100 for every playoff team).
+        # This drives the existing posture pill only — no odds stat is
+        # added to the card.
+        _pstate = playoff_state_for_ctx(ctx, platform, rid)
+        if _pstate.get("playoffs_started"):
+            _pposture = playoff_posture_for(
+                alive=_pstate.get("alive"),
+                title_pct=_pstate.get("title_pct"))
+            if _pposture:
+                _posture_label, _posture_cls = _pposture
+                _posture_color, _posture_shape = "", ""
         result.update(
             playoff_odds_pct=_odds.get("pct"),
             playoff_odds_delta=_odds.get("delta"),
@@ -349,6 +363,9 @@ def build_league_summary(account_id, membership, context_loader):
             posture_cls=_posture_cls,
             posture_color=_posture_color,
             posture_shape=_posture_shape,
+            playoffs_started=bool(_pstate.get("playoffs_started")),
+            playoff_alive=_pstate.get("alive"),
+            title_odds_pct=_pstate.get("title_pct"),
         )
     except Exception:
         logger.debug("[portfolio] odds attach failed", exc_info=True)

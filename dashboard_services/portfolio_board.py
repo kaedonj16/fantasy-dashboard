@@ -525,6 +525,121 @@ def timing_for(action: dict, now_ts: float) -> dict:
     return {"label": label, "locked": False, "lock_label": ""}
 
 
+# ── Playoff mode: posture / order run on alive status + title odds ────────
+
+def playoff_posture_for(alive=None, title_pct=None):
+    """Playoff-mode posture (label, css-class) from alive status and
+    title odds, replacing the regular-season playoff-odds driver once
+    a league's playoffs have started (those odds saturate at 100 for
+    every playoff team, so they classify nothing).
+
+    Alive with a real title shot reads Contend, a live but long shot
+    reads Fringe / Long Shot; eliminated reads Eliminated. Returns
+    None when neither input is known, leaving the caller on its
+    existing posture.
+    """
+    if alive is False:
+        return ("Eliminated", "longshot")
+    if alive is None and title_pct is None:
+        return None
+    try:
+        title = float(title_pct) if title_pct is not None else None
+    except (TypeError, ValueError):
+        title = None
+    if title is not None:
+        if title >= 20:
+            return ("Contend", "contend")
+        if title >= 5:
+            return ("Fringe", "fringe")
+        if title > 0:
+            return ("Long Shot", "longshot")
+        return ("Eliminated", "longshot")
+    return ("Alive", "contend")
+
+
+def playoff_state_for_ctx(ctx: dict, platform: str, roster_id) -> Dict[str, object]:
+    """{playoffs_started, alive, title_pct} for one league, warm-only.
+
+    Mirrors odds_for_ctx: every read is the block=False warm-cache
+    pattern, so a cold sim backgrounds and the fields stay unknown
+    (alive/title None) rather than blocking a card. Alive comes from
+    the real winners bracket when it determines one; otherwise from
+    the championship sim's title row (an exact 0 is an eliminated
+    team); otherwise unknown.
+    """
+    out: Dict[str, object] = {
+        "playoffs_started": False, "alive": None, "title_pct": None,
+    }
+    if not ctx or roster_id in (None, ""):
+        return out
+    try:
+        from app import (
+            _championship_sim_cached, _playoff_sim_cached, _playoffs_started,
+        )
+        rows = _playoff_sim_cached(ctx, str(platform or "sleeper"),
+                                   block=False) or []
+        if not rows:
+            return out
+        settings = ctx.get("league_settings") or {}
+        pws = 0
+        for src in ((ctx.get("_league_rules") or {}), settings):
+            try:
+                pws = int(src.get("playoff_week_start")
+                          or src.get("playoff_start_week") or 0)
+            except (TypeError, ValueError):
+                pws = 0
+            if pws:
+                break
+        if not _playoffs_started(
+                rows, current_week=int(ctx.get("current_week") or 0),
+                playoff_week_start=pws or None):
+            return out
+        out["playoffs_started"] = True
+        rid = str(roster_id)
+        champ = _championship_sim_cached(
+            ctx, str(platform or "sleeper"), rows) or []
+        for crow in champ:
+            if str((crow or {}).get("roster_id")) == rid:
+                try:
+                    out["title_pct"] = float(crow.get("title_pct"))
+                except (TypeError, ValueError):
+                    out["title_pct"] = None
+                break
+        try:
+            from dashboard_services.platform_api import get_bracket
+            from utils.standings import bracket_alive_rids
+            wb = get_bracket(
+                str(platform or "sleeper"),
+                str(ctx.get("resolved_league_id") or ctx.get("league_id") or ""),
+                "winners", int(ctx.get("season") or 0),
+            ) or []
+            alive_set = bracket_alive_rids(wb)
+            if alive_set is not None:
+                out["alive"] = rid in alive_set
+        except Exception:
+            pass
+        if out["alive"] is None and out["title_pct"] is not None:
+            out["alive"] = bool(out["title_pct"] > 0)
+        return out
+    except Exception:
+        logger.debug("playoff_state_for_ctx failed", exc_info=True)
+        return out
+
+
+def alive_count_line(leagues) -> str:
+    """'Still alive in X of N leagues' over the leagues whose playoff
+    status is actually known, or "" when none is known."""
+    known = [
+        lg for lg in (leagues or [])
+        if isinstance(lg, dict) and lg.get("playoffs_started")
+        and lg.get("playoff_alive") is not None
+    ]
+    if not known:
+        return ""
+    alive = sum(1 for lg in known if lg.get("playoff_alive"))
+    return f"Still alive in {alive} of {len(known)} leagues"
+
+
 # ── Board grouping ───────────────────────────────────────────────────────────
 
 def group_actions(actions, meta_by_key: Optional[dict] = None) -> List[dict]:

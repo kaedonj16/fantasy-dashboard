@@ -1003,6 +1003,81 @@ def _fmt_playoff_pct_display(value):
         return "0"
 
 
+def _playoffs_started(odds_rows, *, current_week=0, playoff_week_start=None):
+    """True once the league's playoffs have started.
+
+    The trigger is the league's own playoff start: the regular-season
+    sim flags its rows ``is_complete`` once no regular-season weeks
+    remain (the playoffs are under way), and the week check covers
+    callers whose rows are not flagged. ``playoff_week_start`` comes
+    from the league settings; when it is unknown the week check simply
+    does not fire, never a hardcoded week.
+    """
+    if odds_rows and (odds_rows[0] or {}).get("is_complete"):
+        return True
+    try:
+        cw = int(current_week or 0)
+    except (TypeError, ValueError):
+        cw = 0
+    try:
+        pws = int(playoff_week_start or 0)
+    except (TypeError, ValueError):
+        pws = 0
+    return bool(pws and cw and cw >= pws)
+
+
+def _title_tile_from_cache(odds_rows, viewer_roster_id, champ_rows, *,
+                           current_week=0, playoff_week_start=None):
+    """The playoffs-phase headline tile: Title Odds instead of Playoff Odds.
+
+    Returns ``(label, pct_display, subtitle)`` once the playoffs have
+    started and the separate championship sim (warm cache only, via
+    :func:`_championship_sim_cached`) carries a title row for this
+    roster, else ``None`` and the caller keeps showing Playoff Odds
+    exactly as before. ``pct_display`` follows the title display rules
+    (floored one decimal, 0.1-99.9, exact 0 only for an eliminated
+    team, whose title pct the bracket sim reports as exactly 0.0).
+    """
+    if not champ_rows or not viewer_roster_id:
+        return None
+    if not _playoffs_started(
+            odds_rows, current_week=current_week,
+            playoff_week_start=playoff_week_start):
+        return None
+    rid = str(viewer_roster_id)
+    row = next(
+        (o for o in (odds_rows or [])
+         if str((o or {}).get("roster_id")) == rid),
+        None,
+    )
+    crow = next(
+        (c for c in champ_rows
+         if str((c or {}).get("roster_id")) == rid),
+        None,
+    )
+    if crow is None:
+        return None
+    try:
+        title_raw = float(crow.get("title_pct"))
+    except (TypeError, ValueError):
+        return None
+    try:
+        playoff_raw = float((row or {}).get("playoff_pct") or 0)
+    except (TypeError, ValueError):
+        playoff_raw = 0.0
+    try:
+        bye_raw = float((row or {}).get("bye_pct") or 0)
+    except (TypeError, ValueError):
+        bye_raw = 0.0
+    if playoff_raw <= 0 or title_raw <= 0:
+        sub = "Eliminated"
+    elif bye_raw >= 100:
+        sub = "Alive · First-round bye"
+    else:
+        sub = "Alive in the playoffs"
+    return "Title odds", _fmt_playoff_pct_display(title_raw), sub
+
+
 def _playoff_tile_from_cache(odds_rows, viewer_roster_id, *, projected=False,
                              title_pct=None):
     """Fill a hub playoff tile from a warm sim cache so first paint is not '-'.
@@ -11265,7 +11340,8 @@ def render_standings(team_stats, length, all_play: dict = None,
                      sparklines: dict = None, divisions: dict = None,
                      detailed_df=None, efficiency: dict = None,
                      max_pf: dict = None,
-                     playoff_rules_note: str = "") -> str:
+                     playoff_rules_note: str = "",
+                     final_tag: bool = False) -> str:
     if team_stats is None or team_stats.empty:
         return """
         <div class="card-body">
@@ -11660,6 +11736,14 @@ def render_standings(team_stats, length, all_play: dict = None,
     else:
         total_rows = rows[:length] if len(rows) != length else rows
 
+    if final_tag:
+        # Playoff mode: this table is the FINAL regular-season
+        # standings; say so on the table itself, whatever the
+        # playoff-picture context line above it carries.
+        ctx_line += (
+            "<div class='pp-ctx'><span class='pp-ctx-main'>"
+            "Final regular-season standings</span></div>"
+        )
     return f"""
         {ctx_line}
         {playoff_rules_note}
@@ -11915,6 +11999,15 @@ def _losing_streak_trade_html(ctx: dict, viewer_roster_id) -> str:
     """
     if not viewer_roster_id:
         return ""
+    try:
+        # Passed-deadline suppression, same helper Front Office uses.
+        from dashboard_services.ai.front_office_report import (
+            _trade_deadline_passed as _ls_deadline_passed,
+        )
+        if _ls_deadline_passed(ctx):
+            return ""
+    except Exception:
+        pass
     try:
         # Get viewer's record from roster settings.
         rosters = ctx.get("rosters") or []
@@ -12269,6 +12362,9 @@ def render_power_and_playoffs(
         playoff_week_start=None,
         playoff_path_live: bool = False,
         power_index_display: bool = True,
+        playoffs_started: bool = False,
+        alive_rids=None,
+        title_by_rid=None,
 ) -> str:
     """
     Single card that shows:
@@ -12364,6 +12460,73 @@ def render_power_and_playoffs(
             pr_sorted = team_stats.sort_values("PF", ascending=False).reset_index(drop=True)
         else:
             pr_sorted = team_stats.reset_index(drop=True)
+
+    # ---- Playoff mode: alive teams are the ranked field ----
+    # The PowerScore order itself never changes. Once the playoffs
+    # have started and the bracket says who is still alive, alive
+    # teams sort first (by Title % where the championship rows carry
+    # it, else the existing power order among them) and eliminated
+    # teams demote below, greyed, under an Eliminated separator.
+    _po_alive_set = None
+    if playoffs_started and alive_rids:
+        _po_alive_set = {str(r) for r in alive_rids}
+
+    def _po_rid_for(owner):
+        return {
+            str(k).strip(): str(v) for k, v in _o2r.items()
+        }.get(str(owner).strip())
+
+    if _po_alive_set is not None and "owner" in pr_sorted.columns:
+        def _po_alive_flag(owner):
+            return 1 if _po_rid_for(owner) in _po_alive_set else 0
+
+        def _po_title_val(owner):
+            rid = _po_rid_for(owner)
+            raw = None
+            if title_by_rid:
+                raw = title_by_rid.get(rid)
+                if raw is None and rid is not None:
+                    try:
+                        raw = title_by_rid.get(int(rid))
+                    except (TypeError, ValueError):
+                        raw = None
+            try:
+                return float(raw) if raw is not None else -1.0
+            except (TypeError, ValueError):
+                return -1.0
+
+        pr_sorted = pr_sorted.assign(
+            _po_alive=pr_sorted["owner"].map(_po_alive_flag),
+            _po_title=pr_sorted["owner"].map(_po_title_val),
+        ).sort_values(
+            ["_po_alive", "_po_title"], ascending=[False, False],
+            kind="mergesort",
+        ).reset_index(drop=True)
+
+    def _po_is_elim(owner) -> bool:
+        return (
+            _po_alive_set is not None
+            and _po_rid_for(owner) not in _po_alive_set
+        )
+
+    def _po_title_text(owner) -> str:
+        if _po_alive_set is None or _po_is_elim(owner):
+            return ""
+        rid = _po_rid_for(owner)
+        raw = None
+        if title_by_rid:
+            raw = title_by_rid.get(rid)
+            if raw is None and rid is not None:
+                try:
+                    raw = title_by_rid.get(int(rid))
+                except (TypeError, ValueError):
+                    raw = None
+        if raw is None:
+            return ""
+        return (
+            "<div class='pwr-title-odds'>Title "
+            f"{_fmt_playoff_pct_display(raw)}%</div>"
+        )
 
     top3 = pr_sorted.head(3)
 
@@ -12495,14 +12658,15 @@ def render_power_and_playoffs(
     )
     lead_rec = _pwr_record(lead) if _has_games else ""
     lead_sub = lead_rec
+    _lead_elim_cls = " pwr-row--elim" if _po_is_elim(lead_name) else ""
     podium_html = (
-        f"<div class='pwr-lead {streak_class(lead)}' "
+        f"<div class='pwr-lead {streak_class(lead)}{_lead_elim_cls}' "
         f"data-rk-key='{html.escape(str(lead_name), quote=True)}'>"
         f"<div class='pwr-lead-top'>{lead_av_html}"
         f"<div class='pwr-lead-id'>"
         f"<div class='pwr-lead-badge'><i class='fa-solid fa-crown'></i> #1 Power</div>"
         f"<div class='pwr-lead-name'>{_clickable_team_name(lead_name, _o2r)} {move_arrow(lead_name)}</div>"
-        f"<div class='pwr-lead-sub'>{lead_sub}</div></div>"
+        f"<div class='pwr-lead-sub'>{lead_sub}</div>{_po_title_text(lead_name)}</div>"
         f"<div class='pwr-lead-score'><b>{score_text(safe_float(lead.get('PowerScore'), 0.0))}</b>"
         f"<span>Power</span></div></div>"
         f"<div class='pwr-lead-bar'><div style='width:{bar_width(safe_float(lead.get('PowerScore'), 0.0)):.1f}%'></div></div>"
@@ -12511,6 +12675,7 @@ def render_power_and_playoffs(
 
     # ---- Ranked list (2..N) ----
     rows_html = []
+    _po_sep_done = False
     for i, row in pr_sorted.iloc[1:].reset_index(drop=True).iterrows():
         pos = i + 2
         team = row.get("owner", "Unknown")
@@ -12525,13 +12690,18 @@ def render_power_and_playoffs(
             "<span class='pwr-score-label'>Power Index</span>"
             if power_index_display else ""
         )
+        _elim = _po_is_elim(team)
+        if _elim and not _po_sep_done:
+            _po_sep_done = True
+            rows_html.append(
+                "<div class='pwr-elim-head'>Eliminated</div>")
         rows_html.append(
-            f"<div class='pwr-row {streak_class(row)}' data-rk-key='{html.escape(str(team), quote=True)}'>"
+            f"<div class='pwr-row {streak_class(row)}{' pwr-row--elim' if _elim else ''}' data-rk-key='{html.escape(str(team), quote=True)}'>"
             f"<span class='pwr-pos'>{pos}</span>{img}"
             f"<div class='pwr-mid'>"
             f"<div class='pwr-name'>{_clickable_team_name(team, _o2r, cls='name')} {move_arrow(team)}</div>"
             f"<div class='pwr-bar'><div style='width:{bar_width(power_val):.1f}%'></div></div></div>"
-            f"<div class='pwr-right'><div class='pwr-score'>{score_text(power_val)}</div>{right}</div>"
+            f"<div class='pwr-right'><div class='pwr-score'>{score_text(power_val)}</div>{right}{_po_title_text(team)}</div>"
             f"</div>"
         )
 
@@ -12669,6 +12839,17 @@ def render_power_and_playoffs(
             '</div></div>'
         )
 
+    # Playoff mode with a real bracket: the Playoff Picture tab is
+    # the card's default, not Power Rankings. The card markup below
+    # keeps Power Rankings as the literal default (a pinned contract);
+    # playoff mode deactivates it with the replaces after the card is
+    # built, mirroring the Playoff Picture activation here.
+    if playoffs_started and has_playoff_bracket:
+        playoff_tab_html = playoff_tab_html.replace(
+            'class="tab-btn"', 'class="tab-btn active"', 1)
+        playoff_panel_html = playoff_panel_html.replace(
+            'class="tab-panel"', 'class="tab-panel active"', 1)
+
     podium_card = f"""
           <div class="card power" data-section="overview">
             <div class="card-tabs" data-card="power">
@@ -12698,6 +12879,14 @@ def render_power_and_playoffs(
             </div>
           </div>
         """
+
+    if playoffs_started and has_playoff_bracket:
+        podium_card = podium_card.replace(
+            '<button class="tab-btn active" data-tab="power">',
+            '<button class="tab-btn" data-tab="power">', 1)
+        podium_card = podium_card.replace(
+            '<div class="tab-panel active" data-tab="power">',
+            '<div class="tab-panel" data-tab="power">', 1)
 
     return podium_card
 
@@ -13528,6 +13717,44 @@ def _standings_playoff_params(ctx: dict, team_stats):
     return _pp_spots, _pp_weeks
 
 
+def _standings_playoffs_started(ctx: dict, team_stats=None) -> bool:
+    """Playoffs-started for the standings surfaces, from the signals
+    that page already carries: the league's playoff start (the
+    serve-time league-rules record first, then settings under either
+    spelling, then the same default 15 the sim and odds route use)
+    and the ctx current week, via the shared :func:`_playoffs_started`
+    week check. When ``team_stats`` is given (a possibly week-capped
+    view), the regular season must also be complete IN THAT VIEW —
+    games played reaching the regular-season length — so a historical
+    "through Week N" render never reads as playoff mode.
+    """
+    _settings = ctx.get("league_settings") or {}
+    _pws = 0
+    for _src in ((ctx.get("_league_rules") or {}), _settings):
+        try:
+            _pws = int(_src.get("playoff_week_start")
+                       or _src.get("playoff_start_week") or 0)
+        except (TypeError, ValueError):
+            _pws = 0
+        if _pws:
+            break
+    if not _pws:
+        _pws = 15
+    if not _playoffs_started(
+            None, current_week=int(ctx.get("current_week") or 0),
+            playoff_week_start=_pws):
+        return False
+    if team_stats is not None:
+        try:
+            _played = int((team_stats["Wins"] + team_stats["Losses"]
+                           + team_stats.get("Ties", 0)).max())
+        except Exception:
+            return False
+        if _played < _pws - 1:
+            return False
+    return True
+
+
 def _playoff_rules_confirm_note(ctx: dict, total_rosters: int,
                                 settings: dict) -> str:
     """One quiet confirmation line under the Playoff Picture header (Wave 1).
@@ -13668,6 +13895,39 @@ def _standings_panels(ctx: dict, power_rankings=None, prev_power_ranks=None) -> 
     else:
         detailed_df = pd.DataFrame()
 
+    # Playoff mode for the standings surfaces: once the playoffs have
+    # started, the regular table is Final and the power card runs
+    # alive-first. Alive set comes from the real winners bracket;
+    # title odds from the warm championship cache only (block=False
+    # pattern — a cold sim simply leaves the map empty and the power
+    # card keeps power order among the alive teams).
+    _po_started_st = _standings_playoffs_started(ctx, team_stats)
+    _po_alive_st = None
+    _po_title_st: dict = {}
+    if _po_started_st:
+        try:
+            from utils.standings import bracket_alive_rids as _bar_st
+            _wb_st = get_bracket(
+                ctx["platform"], ctx.get("resolved_league_id", ctx["league_id"]),
+                "winners", ctx["season"]) or []
+            _po_alive_st = _bar_st(_wb_st)
+        except Exception:
+            logger.debug("[standings] playoff alive set skipped",
+                         exc_info=True)
+            _po_alive_st = None
+        try:
+            _odds_st = _playoff_sim_cached(ctx, ctx["platform"], block=False) or []
+            if _odds_st:
+                for _crow_st in (_championship_sim_cached(
+                        ctx, ctx["platform"], _odds_st) or []):
+                    if (_crow_st or {}).get("title_pct") is not None:
+                        _po_title_st[str(_crow_st.get("roster_id"))] = (
+                            _crow_st.get("title_pct"))
+        except Exception:
+            logger.debug("[standings] playoff title map skipped",
+                         exc_info=True)
+            _po_title_st = {}
+
     standings_html = render_standings(
         team_stats, num_teams, all_play=_all_play,
         playoff_spots=_pp_spots, total_regular_weeks=_pp_weeks,
@@ -13675,6 +13935,7 @@ def _standings_panels(ctx: dict, power_rankings=None, prev_power_ranks=None) -> 
         divisions=_div_info, detailed_df=detailed_df, efficiency=_eff_by_rid,
         max_pf=_maxpf_by_rid,
         playoff_rules_note=_playoff_rules_confirm_note(ctx, num_teams, _settings),
+        final_tag=_po_started_st,
     )
 
     try:
@@ -13749,6 +14010,9 @@ def _standings_panels(ctx: dict, power_rankings=None, prev_power_ranks=None) -> 
         playoff_week_start=_pws,
         playoff_path_live=_path_live,
         standings_seed_map=_bracket_seed_map,
+        playoffs_started=_po_started_st,
+        alive_rids=_po_alive_st,
+        title_by_rid=_po_title_st or None,
     )
     # Roster values only feed the preseason tiles (records all 0-0); skip the DB
     # read once games are being played and the game-derived tiles take over.
@@ -13765,6 +14029,7 @@ def _standings_panels(ctx: dict, power_rankings=None, prev_power_ranks=None) -> 
         "power": power_html,
         "tiles": tiles_html,
         "shares": shares_html,
+        "playoffs_started": _po_started_st,
     }
 
 
@@ -14049,6 +14314,23 @@ def _build_waiver_targets_rows(ctx: dict, model_value_table: list, limit: int = 
     if not results:
         return "", bool(vrid and pool_size)
 
+    # Playoff mode framing (same as the Next Steps queue): the horizon
+    # wording names the playoff run, and in REDRAFT a no-gain stash is
+    # dead weight once the playoffs start, so it leaves the card.
+    # Dynasty keeps its stashes: cutting a prospect for a streamer is
+    # not a framing dynasty leagues get.
+    _wv_playoffs = _playoffs_started(
+        None,
+        current_week=int(ctx.get("current_week") or 0),
+        playoff_week_start=(ctx.get("league_settings") or {}).get(
+            "playoff_week_start"),
+    )
+    _wv_horizon = "the playoff run" if _wv_playoffs else "the next 4 weeks"
+    if _wv_playoffs and _league_is_redraft(ctx):
+        results = [r for r in results if r.get("outcome") != "stash"]
+        if not results:
+            return "", bool(vrid and pool_size)
+
     _rk_card = _waiver_rank_label_key(ctx)
     _label_by_pid = {
         str(r.get("id") or ""): r.get(_rk_card)
@@ -14102,7 +14384,7 @@ def _build_waiver_targets_rows(ctx: dict, model_value_table: list, limit: int = 
             if _gain:
                 _why_bits.append(f"+{_gain:g} lineup pts this week")
             if _hgain and _hgain > _gain:
-                _why_bits.append(f"+{_hgain:g} lineup pts over the next 4 weeks")
+                _why_bits.append(f"+{_hgain:g} lineup pts over {_wv_horizon}")
             if _gap_weeks and _gap > 0:
                 _why_bits.append(f"Covers your {pos} hole in Week {_gap_weeks[0]}")
         elif _outcome == "stash":
@@ -14914,6 +15196,20 @@ def _next_steps_waiver_actions(ctx: dict, viewer_roster_id, model_value_table: l
 
         results, names_by_pid, calendar_need, _pool_size = _next_steps_waiver_claims(
             ctx, viewer_roster_id, model_value_table, limit=3)
+        # Playoff mode framing: once the playoffs have started, a
+        # stash with no lineup gain cannot help in the remaining
+        # weeks, so it leaves the queue, and the horizon wording names
+        # the playoff run (the selector's four-week window IS the
+        # remaining season from a playoff week).
+        _wv_playoffs = _playoffs_started(
+            None,
+            current_week=int(ctx.get("current_week") or 0),
+            playoff_week_start=(ctx.get("league_settings") or {}).get(
+                "playoff_week_start"),
+        )
+        if _wv_playoffs and _league_is_redraft(ctx):
+            results = [r for r in results if r.get("outcome") != "stash"]
+        _wv_horizon = "the playoff run" if _wv_playoffs else "the next 4 weeks"
         from urllib.parse import quote as _qp
         for res in results:
             _pid = str(res.get("player_id") or "")
@@ -14946,7 +15242,7 @@ def _next_steps_waiver_actions(ctx: dict, viewer_roster_id, model_value_table: l
                     # is this queue's own fact and still belongs here.
                     _bits.append(f"Covers your {_pos} hole in Week {_gap_weeks[0]}")
                 if _hgain and _hgain > _gain:
-                    _bits.append(f"+{_hgain:g} lineup pts over the next 4 weeks")
+                    _bits.append(f"+{_hgain:g} lineup pts over {_wv_horizon}")
             else:
                 if res.get("role_reason"):
                     # Starting-role claim (spec §2.3): the role reason is
@@ -14956,7 +15252,7 @@ def _next_steps_waiver_actions(ctx: dict, viewer_roster_id, model_value_table: l
                     if _gain:
                         _bits.append(f"+{_gain:g} lineup pts this week")
                     if _hgain and _hgain > _gain:
-                        _bits.append(f"+{_hgain:g} lineup pts over the next 4 weeks")
+                        _bits.append(f"+{_hgain:g} lineup pts over {_wv_horizon}")
                     if _gap_weeks and _gap > 0:
                         _bits.append(f"Covers your {_pos} hole in Week {_gap_weeks[0]}")
                 elif _outcome == "stash":
@@ -14981,7 +15277,7 @@ def _next_steps_waiver_actions(ctx: dict, viewer_roster_id, model_value_table: l
             if _gain:
                 _impact = f"+{_gain:g} projected points"
             elif _hgain:
-                _impact = f"+{_hgain:g} over 4 weeks"
+                _impact = f"+{_hgain:g} over {_wv_horizon}" if _wv_playoffs else f"+{_hgain:g} over 4 weeks"
 
             if _outcome in ("add", "add_drop"):
                 _priority, _score = "high", 80
@@ -15034,6 +15330,16 @@ def _next_steps_trade_actions(ctx: dict, viewer_roster_id) -> list:
     actions = []
     if not viewer_roster_id:
         return actions
+    try:
+        # Passed-deadline suppression, same helper the Front Office
+        # report gates on: a dead trade action never enters the queue.
+        from dashboard_services.ai.front_office_report import (
+            _trade_deadline_passed as _ns_deadline_passed,
+        )
+        if _ns_deadline_passed(ctx):
+            return actions
+    except Exception:
+        pass
     try:
         from dashboard_services.ai.context_builders import build_trade_suggestions_context
 
@@ -20081,9 +20387,81 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
             _grow["owner_label"] = _owner_label(pid)
             guest_rows.append((_built[0], _grow))
 
+    # Playoff tiebreak context: playoff weeks only, and only when the
+    # viewer's own matchup this week carries both sides' projected
+    # totals (the favourite / underdog read). No projection pair, no
+    # tiebreak: the lean never runs on an invented game script.
+    _ss_tb_active = False
+    _ss_tb_favourite = False
+    try:
+        _ss_tb_pws = int((ctx.get("league_settings") or {}).get(
+            "playoff_week_start") or 0)
+        if _ss_tb_pws and current_week >= _ss_tb_pws:
+            _ss_tb_mus = (ctx.get("matchups_by_week") or {}).get(
+                current_week) or (ctx.get("matchups_by_week") or {}).get(
+                str(current_week)) or []
+            for _ss_tb_m in _ss_tb_mus:
+                _ss_tb_l = _ss_tb_m.get("left") or {}
+                _ss_tb_r = _ss_tb_m.get("right") or {}
+                if str(viewer_roster_id) in (
+                        str(_ss_tb_l.get("roster_id")),
+                        str(_ss_tb_r.get("roster_id"))):
+                    _ss_tb_mine = (
+                        _ss_tb_l if str(_ss_tb_l.get("roster_id"))
+                        == str(viewer_roster_id) else _ss_tb_r)
+                    _ss_tb_opp = _ss_tb_r if _ss_tb_mine is _ss_tb_l else _ss_tb_l
+                    _ss_tb_mp = _ss_tb_mine.get("proj_total")
+                    _ss_tb_op = _ss_tb_opp.get("proj_total")
+                    if (_ss_tb_mp is not None and _ss_tb_op is not None
+                            and float(_ss_tb_mp) != float(_ss_tb_op)):
+                        _ss_tb_active = True
+                        _ss_tb_favourite = float(_ss_tb_mp) > float(_ss_tb_op)
+                    break
+    except Exception:
+        _ss_tb_active = False
+
     for pos in positions_out:
         positions_out[pos].sort(key=lambda x: (not x["on_bye"], x["_score"]), reverse=True)
         n_start = lineup_requirements.get(pos, 1)
+        if _ss_tb_active and n_start >= 1:
+            # Genuinely close marginal pair only (see
+            # utils.start_sit.playoff_tiebreak_flip): swap the pair in
+            # the sorted order when the playoff lean reverses them, so
+            # start flags, flex seating, the close call and the optimal
+            # lineup all read the same order.
+            try:
+                import math as _math_tb
+                from utils.start_sit import playoff_tiebreak_flip as _tb_flip
+                _arr_tb = [p for p in positions_out[pos] if not p["on_bye"]]
+                if len(_arr_tb) > n_start:
+                    _a_tb, _b_tb = _arr_tb[n_start - 1], _arr_tb[n_start]
+
+                    def _sig_tb(_p):
+                        _c = _p.get("consistency") or {}
+                        _s = _c.get("std")
+                        if _s and float(_s) > 0:
+                            return float(_s)
+                        return max(float(_p.get("proj_pts") or 0.0) * 0.5, 4.0)
+
+                    _den_tb = _math_tb.sqrt(
+                        _sig_tb(_a_tb) ** 2 + _sig_tb(_b_tb) ** 2) or 1.0
+                    _wp_tb = 0.5 * (1.0 + _math_tb.erf(
+                        ((float(_a_tb.get("proj_pts") or 0.0)
+                          - float(_b_tb.get("proj_pts") or 0.0)) / _den_tb)
+                        / _math_tb.sqrt(2.0)))
+                    if _tb_flip(_a_tb, _b_tb, favourite=_ss_tb_favourite,
+                                win_prob=_wp_tb):
+                        _ia = positions_out[pos].index(_a_tb)
+                        _ib = positions_out[pos].index(_b_tb)
+                        positions_out[pos][_ia], positions_out[pos][_ib] = (
+                            _b_tb, _a_tb)
+                        _b_tb["playoff_tiebreak"] = {
+                            "lean": "floor" if _ss_tb_favourite else "ceiling",
+                            "win_prob": round(_wp_tb, 2),
+                        }
+            except Exception:
+                logger.debug("start/sit playoff tiebreak failed",
+                             exc_info=True)
         eligible_for_flex = pos in ("RB", "WR", "TE")
         for i, p in enumerate(positions_out[pos]):
             p["start"] = i < n_start and not p["on_bye"]
@@ -23965,7 +24343,43 @@ def page_players(platform: str = None, season: int = None, league_id: str = None
             _pr_st = "redraft" if _league_is_redraft(_pr_ctx) else "dynasty"
         except Exception:
             _pr_st = "redraft" if str(platform).strip().lower() == "espn" else "dynasty"
+            _pr_ctx = {}
         body_html += f"\n<script>window.__leagueScoringType={json.dumps(_pr_st)};</script>"
+        # Playoff mode for the ROS board: the active league's playoff
+        # start + current week, so rankings.js can default the ROS
+        # window to the playoff window (whose fields already scope to
+        # the remaining playoff weeks) and label it with the league's
+        # actual weeks. No league / no playoff start = no script, and
+        # the board behaves exactly as before.
+        try:
+            _ros_po = None
+            _pr_settings = _pr_ctx.get("league_settings") or {}
+            _pr_pws = 0
+            for _pr_src in ((_pr_ctx.get("_league_rules") or {}), _pr_settings):
+                try:
+                    _pr_pws = int(_pr_src.get("playoff_week_start")
+                                  or _pr_src.get("playoff_start_week") or 0)
+                except (TypeError, ValueError):
+                    _pr_pws = 0
+                if _pr_pws:
+                    break
+            if _pr_pws:
+                from utils.ros_rankings import ROS_END_WEEK as _ROS_END
+                _pr_cw = int(_pr_ctx.get("current_week") or 0)
+                _ros_po = {
+                    "playoff_week_start": _pr_pws,
+                    "current_week": _pr_cw,
+                    "end_week": int(_ROS_END),
+                    "playoffs_started": bool(_playoffs_started(
+                        None, current_week=_pr_cw,
+                        playoff_week_start=_pr_pws)),
+                }
+            if _ros_po:
+                body_html += (
+                    f"\n<script>window.__rosPlayoff={json.dumps(_ros_po)};</script>"
+                )
+        except Exception:
+            logger.debug("players ROS playoff script failed", exc_info=True)
 
     # Rankings logic was moved to a cacheable, minified static file. `defer` runs
     # it after the page's app.js and after the inline __leagueTePremium injection
@@ -40180,11 +40594,18 @@ def api_team_details(roster_id: str):
         # fills on the next open (mirrors how the hub playoff tile seeds).
         playoff_odds = None
         title_odds = None
+        playoffs_started = False
         try:
             _odds_ctx = get_league_ctx_from_cache(platform, league_id, season)
             if _odds_ctx:
                 _odds_rows = _playoff_sim_cached(
                     _odds_ctx, platform, block=False) or []
+                playoffs_started = _playoffs_started(
+                    _odds_rows,
+                    current_week=_odds_ctx.get("current_week"),
+                    playoff_week_start=(_odds_ctx.get("league_settings")
+                                        or {}).get("playoff_week_start"),
+                )
                 for _row in _odds_rows:
                     if str((_row or {}).get("roster_id")) == str(roster_id):
                         playoff_odds = (_row or {}).get("playoff_pct")
@@ -41095,6 +41516,7 @@ def api_team_details(roster_id: str):
             "last_finalized_week": last_finalized_week,
             "playoff_odds": playoff_odds,
             "title_odds": title_odds,
+            "playoffs_started": bool(playoffs_started),
             "lineup_efficiency": lineup_efficiency,
             "efficiency_weeks": efficiency_weeks,
             "achievements": achievements,
@@ -42128,6 +42550,92 @@ def api_playoff_scenarios():
 
         settings = ctx.get("league_settings") or {}
         current_week = int(ctx.get("current_week") or 0)
+
+        # Playoff mode: once the playoffs have started, the clinch /
+        # seeding math below no longer applies. The bracket path for
+        # the viewer (win-and-advance or bye feeding game, plus the
+        # championship sim's semis / final / title odds) rides along
+        # instead, built only from the real winners bracket and the
+        # warm championship cache. Fail-soft: any gap leaves it None
+        # and the response is exactly as before.
+        _bracket_path = None
+        try:
+            _viewer_rid_bp = request.args.get("roster_id")
+            _pws_bp = settings.get("playoff_week_start")
+            if _viewer_rid_bp and _playoffs_started(
+                    None, current_week=current_week,
+                    playoff_week_start=_pws_bp):
+                from dashboard_services.platform_api import (
+                    get_bracket as _get_bracket_bp,
+                )
+                from utils.standings import (
+                    bracket_next_step as _bns_bp,
+                    bracket_round_name as _brn_bp,
+                )
+                _wb_bp = _get_bracket_bp(
+                    platform, str(league_id), "winners", season) or []
+                _step_bp = _bns_bp(_wb_bp, _viewer_rid_bp)
+                if _step_bp:
+                    _names_bp = ctx.get("roster_map") or {}
+
+                    def _nm_bp(_r):
+                        if _r is None:
+                            return None
+                        return _names_bp.get(str(_r)) or _names_bp.get(_r)
+
+                    _bp = {
+                        "viewer_roster_id": str(_viewer_rid_bp),
+                        "is_bye": bool(_step_bp.get("is_bye")),
+                        "current_round": _step_bp.get("current_round"),
+                        "current_round_name": _brn_bp(
+                            _step_bp.get("current_round"),
+                            _step_bp.get("total_rounds")),
+                        "next_round": _step_bp.get("next_round"),
+                        "next_round_name": _brn_bp(
+                            _step_bp.get("next_round"),
+                            _step_bp.get("total_rounds")),
+                        "next_opponent": _nm_bp(
+                            _step_bp.get("next_opponent_rid")),
+                        "semis_pct": None,
+                        "final_pct": None,
+                        "title_pct": None,
+                    }
+                    _wo_bp = _step_bp.get("next_winner_of")
+                    if _wo_bp is not None:
+                        _bp["next_winner_of"] = {
+                            "t1": _nm_bp(_wo_bp.get("t1")),
+                            "t2": _nm_bp(_wo_bp.get("t2")),
+                        }
+                    _feed_bp = _step_bp.get("feeding_match")
+                    if _feed_bp is not None:
+                        _bp["feeding"] = {
+                            "t1": _nm_bp(_feed_bp.get("t1")),
+                            "t2": _nm_bp(_feed_bp.get("t2")),
+                        }
+                    _odds_bp = _playoff_sim_cached(ctx, platform, block=False) or []
+                    if _odds_bp:
+                        from data_building.simulate_playoff_odds import (
+                            remaining_regular_season_weeks as _rrw_bp,
+                        )
+                        _wr_bp = _rrw_bp(
+                            _odds_bp, int(_pws_bp or 15),
+                            current_week=current_week)
+                        if _championship_flags(
+                                ctx, platform, _odds_bp,
+                                _wr_bp)["championship_hub_visible"]:
+                            for _crow_bp in (_championship_sim_cached(
+                                    ctx, platform, _odds_bp) or []):
+                                if str((_crow_bp or {}).get("roster_id")) == str(_viewer_rid_bp):
+                                    _bp["semis_pct"] = (_crow_bp or {}).get("semis_pct")
+                                    _bp["final_pct"] = (_crow_bp or {}).get("final_pct")
+                                    _bp["title_pct"] = (_crow_bp or {}).get("title_pct")
+                                    break
+                    _bracket_path = _bp
+        except Exception:
+            logger.debug("[playoff-scenarios] bracket path failed",
+                         exc_info=True)
+            _bracket_path = None
+
         divisions = int(settings.get("divisions") or 0) >= 2
         division_map: dict = {}
         if divisions:
@@ -42148,6 +42656,7 @@ def api_playoff_scenarios():
             return jsonify({
                 "exact": False, "reason": "not_in_season",
                 "current_week": current_week, "teams": [],
+                "bracket_path": _bracket_path,
             })
 
         playoff_teams = int(state.get("playoff_teams") or 6)
@@ -42495,6 +43004,7 @@ def api_playoff_scenarios():
             "your_matchup_pending": your_matchup_pending,
             "games_live": games_live,
             "games_live_pending": games_live_pending,
+            "bracket_path": _bracket_path,
         })
     except Exception as exc:
         logger.exception("[playoff-scenarios] %s", exc)
@@ -49413,6 +49923,20 @@ def build_portfolio_body(
     except Exception:
         _next_deadline = "—"
     _who = html.escape(username or "your account")
+    # Playoff mode: one line naming how many of the user's playoff
+    # runs are still alive, over the leagues whose status is known.
+    _pf_alive_line = ""
+    try:
+        from dashboard_services.portfolio_board import (
+            alive_count_line as _pf_alive_count_line,
+        )
+        _pf_alive_line = _pf_alive_count_line(valid_leagues)
+    except Exception:
+        _pf_alive_line = ""
+    _pf_alive_html = (
+        f"<div class='pf-summary-sub'>{html.escape(_pf_alive_line)}</div>"
+        if _pf_alive_line else ""
+    )
     top_strip = (
         f"<div class='card pf-summary-card' style='margin-bottom:14px;'>"
         f"<div class='pf-summary'>"
@@ -49421,6 +49945,7 @@ def build_portfolio_body(
         f"<h1 class='pf-summary-title page-head-title'>My Leagues</h1>"
         f"<div class='pf-summary-sub'>Signed in as <strong>{_who}</strong>"
         f" · <a class='pf-reset-user' href='/reset-user'>Not me?</a></div>"
+        f"{_pf_alive_html}"
         f"</div>"
         f"<button type='button' class='pf-notif-btn' onclick='if(window.openNotifPrefs)window.openNotifPrefs()' title='Notification settings'>"
         f"<img src='/static/bell.png' style='width:13px;height:13px;opacity:.7;' alt=''>Alerts</button>"
@@ -49940,7 +50465,27 @@ def build_portfolio_body(
     ]
     # Do this on the server as well as in the browser so favorites never flash
     # on a later page, including favorite cards currently in an error state.
-    all_rows.sort(key=lambda lg: not bool(lg.get("is_favorite")))
+    # Playoff mode adds the alive split inside the favorite split: teams
+    # still alive in their playoffs sort ahead of eliminated ones (by
+    # title odds where known), leagues whose playoff status is unknown
+    # keep their relative order in between, and non-playoff leagues are
+    # untouched (their playoff fields are absent, so they land in the
+    # unknown group exactly as before).
+    def _pf_po_group(_lg):
+        if not _lg.get("playoffs_started") or _lg.get("playoff_alive") is None:
+            return 1
+        return 0 if _lg.get("playoff_alive") else 2
+
+    def _pf_po_title(_lg):
+        if _pf_po_group(_lg) != 0:
+            return 0.0
+        try:
+            return -float(_lg.get("title_odds_pct"))
+        except (TypeError, ValueError):
+            return 0.0
+
+    all_rows.sort(key=lambda lg: (
+        not bool(lg.get("is_favorite")), _pf_po_group(lg), _pf_po_title(lg)))
     for lg in all_rows:
         lid = lg.get("league_id") or ""
         plat = lg.get("platform") or "sleeper"
@@ -50283,8 +50828,13 @@ def build_portfolio_body(
         if _ap_entry is not None:
             _ap_entry["team"] = _team_name or _raw_name
             _ap_bar_entries.append(_ap_entry)
+        _po_card_cls = (
+            " pf-lg-eliminated"
+            if lg.get("playoffs_started") and lg.get("playoff_alive") is False
+            else ""
+        )
         league_rows += (
-            f"<div class='pf-lg-card' data-summary-card data-lg-key='{plat}:{lid}' data-href='{html.escape(str(href), quote=True)}' data-rank='{_rank_i if _rank_i else 999}' data-favorite='{'true' if lg.get('is_favorite') else 'false'}' data-platform='{html.escape(str(plat), quote=True)}' data-league-id='{html.escape(str(lid), quote=True)}' data-season='{card_season}' data-wins='{wins}' data-losses='{losses}' data-ties='{ties}'{_lw_attr}>"
+            f"<div class='pf-lg-card{_po_card_cls}' data-summary-card data-lg-key='{plat}:{lid}' data-href='{html.escape(str(href), quote=True)}' data-rank='{_rank_i if _rank_i else 999}' data-favorite='{'true' if lg.get('is_favorite') else 'false'}' data-platform='{html.escape(str(plat), quote=True)}' data-league-id='{html.escape(str(lid), quote=True)}' data-season='{card_season}' data-wins='{wins}' data-losses='{losses}' data-ties='{ties}'{_lw_attr}>"
             f"{_lg_header(_headline, _lg_tools(bool(lg.get('is_favorite')), _unlink_btn(plat, lid, card_season), is_default=bool(lg.get('is_default')), plat=plat, lid=lid, card_season=card_season), plat, league_name=_meta_league, posture_html=posture_html, extra=off_note)}"
             f"{_ap_line}"
             f"<div class='pf-lg-stats' data-summary-stats>"
@@ -50374,6 +50924,8 @@ def build_portfolio_body(
         "overflow:hidden;box-sizing:border-box;box-shadow:0 1px 3px rgba(18,45,75,.07);}"
         # Dark: step the card off the near-identical page navy with shadow.
         ":root[data-theme='dark'] .pf-lg-card{box-shadow:0 2px 10px rgba(0,0,0,.35);}"
+        # Playoff mode: an eliminated team's card dims.
+        ".pf-lg-card.pf-lg-eliminated{opacity:.55;}"
         # Autopilot (Option B): cards carry only a slim status line
         # (a plain text-style button in the card's secondary-line size);
         # the control itself is the single bar under the grid, reusing

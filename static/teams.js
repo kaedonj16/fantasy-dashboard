@@ -674,16 +674,24 @@
             '<div class="td-name">' + _tdEsc(t.name) + (t.is_viewer ? '<span class="tsc-you">YOU</span>' : '') + '</div>';
         var oddsTxt = (t.playoff_odds != null) ? _tdFmtPlayoffOdds(t.playoff_odds) : '';
         var titleTxt = (t.title_odds != null) ? _tdFmtPlayoffOdds(t.title_odds) : '';
-        if (t.window || oddsTxt) {
+        // Once the playoffs have started, title odds take the pill and
+        // the settled playoff odds drop out; without title odds the
+        // pill keeps showing Playoff Odds exactly as before.
+        var titleMode = !!(t.playoffs_started && titleTxt);
+        if (t.window || oddsTxt || titleMode) {
             head += '<div class="td-head-pills">';
             if (t.window) {
                 head += '<span class="td-contend ' + (_TD_WIN_CLS[t.window] || 'td-win-crossroads') + '"><span class="td-dot" style="background:' + _tdEsc(t.win_color || '#94a3b8') + ';"></span>' + _tdEsc(t.window) + '</span>';
             }
-            if (oddsTxt) {
-                head += '<span class="td-odds">Playoff odds <b>' + oddsTxt + '%</b></span>';
-            }
-            if (titleTxt) {
-                head += '<span class="td-odds">Title <b>' + titleTxt + '%</b></span>';
+            if (titleMode) {
+                head += '<span class="td-odds">Title odds <b>' + titleTxt + '%</b></span>';
+            } else {
+                if (oddsTxt) {
+                    head += '<span class="td-odds">Playoff odds <b>' + oddsTxt + '%</b></span>';
+                }
+                if (titleTxt) {
+                    head += '<span class="td-odds">Title <b>' + titleTxt + '%</b></span>';
+                }
             }
             head += '</div>';
         }

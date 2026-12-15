@@ -555,7 +555,8 @@ def page_portfolio():
         # build_league_summary: never run the sim inline here.
         try:
             from dashboard_services.portfolio_board import (
-                odds_for_ctx, posture_for, window_posture_for,
+                odds_for_ctx, playoff_posture_for, playoff_state_for_ctx,
+                posture_for, window_posture_for,
             )
             _odds = odds_for_ctx(lctx, lg_platform, rid)
             _win = window_posture_for(
@@ -571,6 +572,16 @@ def page_portfolio():
                     _odds.get("pct"), wins, losses,
                     is_redraft=_ctx_scoring_type(lctx) == "redraft")
                 _posture_color, _posture_shape = "", ""
+            # Playoff mode: posture runs on alive status + title odds,
+            # same driver as build_league_summary.
+            _pstate = playoff_state_for_ctx(lctx, lg_platform, rid)
+            if _pstate.get("playoffs_started"):
+                _pposture = playoff_posture_for(
+                    alive=_pstate.get("alive"),
+                    title_pct=_pstate.get("title_pct"))
+                if _pposture:
+                    _posture_label, _posture_cls = _pposture
+                    _posture_color, _posture_shape = "", ""
             summary.update(
                 playoff_odds_pct=_odds.get("pct"),
                 playoff_odds_delta=_odds.get("delta"),
@@ -578,6 +589,9 @@ def page_portfolio():
                 posture_cls=_posture_cls,
                 posture_color=_posture_color,
                 posture_shape=_posture_shape,
+                playoffs_started=bool(_pstate.get("playoffs_started")),
+                playoff_alive=_pstate.get("alive"),
+                title_odds_pct=_pstate.get("title_pct"),
             )
         except Exception:
             logger.debug("portfolio inline odds attach failed", exc_info=True)
@@ -1206,6 +1220,16 @@ def api_portfolio_actions():
                     _posture = _pb_meta.posture_for(
                         _odds.get("pct"), _mw, _ml,
                         is_redraft=_ctx_scoring_type(lctx) == "redraft")
+                # Playoff mode: the header posture runs on alive
+                # status + title odds, same as the league cards.
+                _pstate = _pb_meta.playoff_state_for_ctx(
+                    lctx, plat, viewer_roster.get("roster_id"))
+                if _pstate.get("playoffs_started"):
+                    _pposture = _pb_meta.playoff_posture_for(
+                        alive=_pstate.get("alive"),
+                        title_pct=_pstate.get("title_pct"))
+                    if _pposture:
+                        _posture = _pposture
                 _rec = f"{_mw}-{_ml}" + (f"-{_mt}" if _mt else "")
                 if _rk:
                     _suf = ("th" if 10 <= _rk % 100 <= 20 else
@@ -1227,6 +1251,9 @@ def api_portfolio_actions():
                     "ties": _mt,
                     "rank": _rk,
                     "team_count": len(rosters),
+                    "playoffs_started": bool(_pstate.get("playoffs_started")),
+                    "playoff_alive": _pstate.get("alive"),
+                    "title_odds_pct": _pstate.get("title_pct"),
                 }
                 # Free riders from data already in hand in this loop:
                 # the viewer's points for (the standing sort above

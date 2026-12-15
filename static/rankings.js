@@ -323,6 +323,8 @@ var prSortKey = 'value';   // active sort key (mirrors the #prSort dropdown)
 var prSortDir = 'desc';    // 'asc' | 'desc' -- flipped by clicking a column header
 var prRosWindow = 'all';   // ROS sub-window: 'all' | 'stretch' | 'playoffs'
 var prRosWindowInfo = null; // {start_week, end_week} from the payload's ros_window
+var prRosPlayoffInfo = (typeof window !== 'undefined' && window.__rosPlayoff) || null; // active league's playoff window, when the page carries one
+var prRosWindowTouched = false; // user picked a ROS window by hand; the playoff default never overrides a manual pick
 var prTierThresholdsRos = {}; // {all: [...], stretch: [...], playoffs: [...]} on ROS totals
 var prTierThresholdsRosVor = {}; // {window: {1qb|sf: {size: [...]}}} on VOR per game (All view)
 // Default direction when a sort key is first chosen (AM-table convention:
@@ -1046,6 +1048,16 @@ function prRosSlotFillActive(sortBy) {
     && prPosFilters.size === 0 && prSortDir === 'desc';
 }
 function prRosSubtitle() {
+  // Playoff mode: the active league's playoffs have started and the
+  // board is on the playoff window (whose fields already scope to the
+  // remaining playoff weeks only), so the label names that window
+  // with the league's actual weeks.
+  if (prRosWindow === 'playoffs' && prRosPlayoffInfo && prRosPlayoffInfo.playoffs_started
+      && prRosWindowInfo && prRosWindowInfo.start_week) {
+    var pStart = Math.max(prRosWindowInfo.start_week, prRosPlayoffInfo.playoff_week_start || 0);
+    var pEnd = prRosPlayoffInfo.end_week || prRosWindowInfo.end_week || 17;
+    return 'Playoff ROS · Weeks ' + pStart + '-' + pEnd;
+  }
   if (prRosWindowInfo && prRosWindowInfo.start_week) {
     return 'By projected rest-of-season production, Weeks '
       + prRosWindowInfo.start_week + '-' + (prRosWindowInfo.end_week || 17);
@@ -1070,6 +1082,7 @@ function prSyncRosWindowUI() {
 }
 function prSetRosWindow(w) {
   if (!PR_ROS_WINDOWS[w]) return;
+  prRosWindowTouched = true;
   prRosWindow = w;
   prSyncRosWindowUI();
   // Switching window re-sorts by that window's total by default.
@@ -2459,6 +2472,14 @@ return Promise.all([
   prTierThresholdsRos = (!Array.isArray(resp) && resp.tier_thresholds_ros) ? resp.tier_thresholds_ros : {};
   prTierThresholdsRosVor = (!Array.isArray(resp) && resp.tier_thresholds_ros_vor) ? resp.tier_thresholds_ros_vor : {};
   prRosWindowInfo = (!Array.isArray(resp) && resp.ros_window) ? resp.ros_window : null;
+  // Playoff mode default: the active league's playoffs have started,
+  // so the ROS board opens on the playoff window (ordering by the
+  // playoff fields, which scope to the remaining playoff weeks)
+  // unless the user already picked a window by hand.
+  if (prRosPlayoffInfo && prRosPlayoffInfo.playoffs_started
+      && !prRosWindowTouched && prRosWindow === 'all') {
+    prRosWindow = 'playoffs';
+  }
   prAdpSourceOptions = (!Array.isArray(resp) && resp.adp_source_options) ? resp.adp_source_options : {};
   prAdpSources = (!Array.isArray(resp) && resp.adp_sources) ? resp.adp_sources : {};
   prAdpColumns = (!Array.isArray(resp) && Array.isArray(resp.adp_columns)) ? resp.adp_columns : [];

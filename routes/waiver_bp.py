@@ -429,7 +429,8 @@ def api_waiver_candidates():
     # in-season default), four_week, or long-term stash. The ranking weights are
     # swapped per horizon so the list meaningfully reflects the choice.
     horizon = (request.args.get("horizon") or "").strip().lower()
-    if horizon not in _HORIZONS:
+    _horizon_explicit = horizon in _HORIZONS
+    if not _horizon_explicit:
         horizon = "four_week"
 
     if not league_id:
@@ -439,6 +440,21 @@ def api_waiver_candidates():
         ctx = get_league_ctx_from_cache(platform, league_id, season)
     except Exception as e:
         return _api_err("Request failed", e)
+
+    # Playoff mode: once the playoffs have started, an unchosen horizon
+    # defaults to this_week, so suggestions frame as streamers for the
+    # remaining playoff weeks instead of a generic four-week window.
+    # An explicit horizon choice is always respected.
+    _playoff_mode = False
+    try:
+        _pws_wv = int((ctx.get("league_settings") or {}).get(
+            "playoff_week_start") or 0)
+        _cw_wv = int(ctx.get("current_week") or 0)
+        _playoff_mode = bool(_pws_wv and _cw_wv and _cw_wv >= _pws_wv)
+    except (TypeError, ValueError):
+        _playoff_mode = False
+    if _playoff_mode and not _horizon_explicit:
+        horizon = "this_week"
 
     # Transactions delta (spec §5.2A): the pool below is derived from the
     # cached ctx rosters, which can be up to 12h old, so a player dropped

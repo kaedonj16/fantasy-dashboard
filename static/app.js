@@ -8899,6 +8899,17 @@ function initPlayoffPath(root = document) {
       ]).then(([oddsData, scen]) => {
         const finishPath = () => {
           if (panel._pathLiveTimer) { clearTimeout(panel._pathLiveTimer); panel._pathLiveTimer = null; }
+          // Playoff mode: the regular season is complete, so the
+          // clinch / seeding path is replaced by the bracket path
+          // (win-and-advance or the bye feeding game, plus the
+          // championship sim's semis / final / title odds) when the
+          // scenarios payload carries one.
+          if (oddsData && oddsData.is_complete && scen && scen.bracket_path) {
+            panel.innerHTML = _renderBracketPath(scen.bracket_path);
+            normalizeClickableAccessibility(panel);
+            fadeInCard(panel);
+            return;
+          }
           if (!oddsData || oddsData.error || !oddsData.odds || !oddsData.odds.length
               || oddsData.is_complete || !scen || !scen.show) {
             // Exact gate says no Path for this league right now: remove the
@@ -9348,6 +9359,36 @@ if (!window._clinchEscBound) {
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') closeClinchModal();
   });
+}
+
+// Playoff mode Playoff Path: the bracket path for the viewer once the
+// playoffs have started. Built only from the scenarios payload's
+// bracket_path (real winners bracket + championship sim); the clinch,
+// magic-number and root-for-seeding math never renders in this mode.
+function _renderBracketPath(bp) {
+  if (!bp) return '';
+  const pct = (v) => (v == null || isNaN(Number(v))) ? null : (Number(v) >= 100 ? '100' : Number(v) <= 0 ? '0' : (Math.floor(Number(v) * 10 + 1e-9) / 10).toFixed(1));
+  let head = '';
+  if (bp.is_bye) {
+    head = bp.feeding
+      ? `On a bye this week. Your next opponent comes from ${escapeHtml(bp.feeding.t1 || 'TBD')} vs ${escapeHtml(bp.feeding.t2 || 'TBD')}: winner faces you${bp.current_round_name ? ` in the ${escapeHtml(bp.current_round_name)}` : ''}.`
+      : `On a bye this week.${bp.current_round_name ? ` You open in the ${escapeHtml(bp.current_round_name)}.` : ''}`;
+  } else if (bp.next_opponent) {
+    head = `Win this week and you face ${escapeHtml(bp.next_opponent)}${bp.next_round_name ? ` in the ${escapeHtml(bp.next_round_name)}` : ''}.`;
+  } else if (bp.next_winner_of) {
+    head = `Win this week and you face the winner of ${escapeHtml(bp.next_winner_of.t1 || 'TBD')} vs ${escapeHtml(bp.next_winner_of.t2 || 'TBD')}${bp.next_round_name ? ` in the ${escapeHtml(bp.next_round_name)}` : ''}.`;
+  } else if (bp.current_round_name === 'Final') {
+    head = 'Win this week and you win the league.';
+  }
+  const cells = [];
+  const semis = pct(bp.semis_pct), fin = pct(bp.final_pct), title = pct(bp.title_pct);
+  if (semis != null) cells.push({ label: 'Semis', value: semis + '%' });
+  if (fin != null) cells.push({ label: 'Final', value: fin + '%' });
+  if (title != null) cells.push({ label: 'Title odds', value: title + '%' });
+  const cellsHtml = cells.length
+    ? `<div class="path-hero-stats">${cells.map(c => `<div class="path-hstat"><span class="path-hstat-label">${c.label}</span><span class="path-hstat-value">${c.value}</span></div>`).join('')}</div>`
+    : '';
+  return `<div class="path-wrap"><p class="po-subtitle">Playoff bracket</p>${head ? `<p class="path-hero-sub">${head}</p>` : ''}${cellsHtml}</div>`;
 }
 
 function _renderPlayoffPath(data, scen) {
@@ -34891,9 +34932,12 @@ function renderTeamDetails(data) {
           <div class="tm-stat-tile-label">PF</div>
         </div>`);
     }
-    if (data.playoff_odds != null && !isNaN(parseFloat(data.playoff_odds))) {
+    if (data.playoff_odds != null && !isNaN(parseFloat(data.playoff_odds))
+        && !(data.playoffs_started && data.title_odds != null)) {
       // Never Math.round: that turned 99.9 into a false 100% and 0.1 into
       // a false 0%. _fmtPlayoffOddsDisplay keeps undecided odds at one decimal.
+      // Once the playoffs have started and title odds exist, the Title
+      // Odds tile below replaces this one as the headline stat.
       tiles.push(`
         <div class="tm-stat-tile">
           <div class="tm-stat-tile-value">${_fmtPlayoffOddsDisplay(data.playoff_odds)}%</div>
@@ -41795,6 +41839,10 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
           postureEl.hidden = true;
         }
       }
+      // Playoff mode: an eliminated team's card dims (the summary's
+      // playoff fields drive the class; no odds stat is added here).
+      card.classList.toggle('pf-lg-eliminated',
+        !!(data.playoffs_started && data.playoff_alive === false));
       var stamp = data.last_successful_sync_at || data.refreshed_at;
       if (stamp) notePortfolioUpdated(stamp, data.stale);
       if (retry) retry.hidden = true;

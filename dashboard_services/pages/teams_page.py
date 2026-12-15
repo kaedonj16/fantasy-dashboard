@@ -142,6 +142,15 @@ def build_teams_body(ctx: dict) -> str:
         _TEAMS_JS_FILE,
         _league_is_redraft,
     )
+    # Imported separately, fail-soft like the Front Office report: a
+    # stubbed/partial app module (tests) must not break the whole page
+    # build over this one flag; without it the drawer pill simply keeps
+    # its pre-playoff behaviour.
+    try:
+        from app import _playoffs_started
+    except Exception:  # noqa: E402
+        def _playoffs_started(*_args, **_kwargs):
+            return False
     from dashboard_services.ai.context_builders import (
         ctx_scoring_type, league_format_value_lookup, redraft_window_label,
     )
@@ -720,6 +729,15 @@ def build_teams_body(ctx: dict) -> str:
             str((row or {}).get("roster_id")): (row or {}).get("playoff_pct")
             for row in (_pk_odds or [])
         }
+        # Playoffs-phase flag for the drawer pill: once the playoffs
+        # have started, a team with title odds foregrounds those
+        # instead of its settled Playoff Odds.
+        _playoffs_started_tp = _playoffs_started(
+            _pk_odds,
+            current_week=int(ctx.get("current_week") or 0),
+            playoff_week_start=(ctx.get("league_settings") or {}).get(
+                "playoff_week_start"),
+        )
         # Championship title odds for the drawer pill, Hub-gated (2 weeks
         # left or playoffs under way), warm cache only.
         _title_by_rid: dict = {}
@@ -1019,6 +1037,7 @@ def build_teams_body(ctx: dict) -> str:
                 "pos_index_dir": _pi_dir,
                 "playoff_odds": _po_by_rid.get(str(rid)),
                 "title_odds": _title_by_rid.get(str(rid)),
+                "playoffs_started": _playoffs_started_tp,
                 "positions": _drawer_pos,
             }
 

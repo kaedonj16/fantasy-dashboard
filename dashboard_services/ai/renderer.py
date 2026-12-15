@@ -1585,6 +1585,20 @@ def _trade_suggestions_cheap_key(ctx: dict, viewer_roster_id: str) -> str | None
 
 
 def get_trade_suggestions_html(ctx: dict, viewer_roster_id: str) -> str:
+    # Passed-deadline suppression, same helper the Front Office report
+    # gates on: no suggested trades once the league's deadline is past.
+    try:
+        from dashboard_services.ai.front_office_report import (
+            _trade_deadline_passed as _ts_deadline_passed,
+        )
+        if _ts_deadline_passed(ctx):
+            return _emit_ai_html(_ai_empty_state(
+                "The trade deadline has passed in this league, so no "
+                "trades are suggested.",
+                "trade-suggestions-wrap",
+            ))
+    except Exception:
+        pass
     # Fast path: check cache with a cheap key before building the expensive
     # full context. build_trade_suggestions_context() does a model value lookup
     # plus per-roster positional totals across the league; skipping it on a
