@@ -1052,6 +1052,26 @@ def _compute_projected_usage(
             proj_carries = proj_carries * (1 - reduction)
             proj_snap    = proj_snap    * (1 - reduction)
 
+    if is_arrival:
+        # Round 3 (2026-12-15): an arrival's projection is floored at the
+        # baseline he already proved. The reduction above scales the WHOLE
+        # projection, imported prior baseline included, by the tier the
+        # new room's occupants earn - but those occupants already charged
+        # him once, inside the contested share credit (their claims are
+        # what diluted it; see components._opportunity_share). For a
+        # baseline-dominant arrival the double charge is absurd on its
+        # face: Kenneth Walker III's 2025 build took 221 imported carries
+        # + 101.9 contested credit, applied the 35% tier (incumbent threat
+        # 1.17: Hunt/Smith/CEH), and projected 217.8 carries - fewer than
+        # the season he had just played. The floor removes exactly that:
+        # the tier can still eat the entire contested credit, it just
+        # cannot project an arrival below the role he already held.
+        # Non-arrivals are untouched (a stayer's baseline IS this room's
+        # role, so a new threat genuinely splits it - no double charge).
+        proj_targets = max(proj_targets, prev_targets)
+        proj_carries = max(proj_carries, prev_carries)
+        proj_snap    = max(proj_snap, prev_snap_share)
+
     return {
         "targets":    proj_targets,
         "carries":    proj_carries,
