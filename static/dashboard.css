@@ -66625,11 +66625,20 @@ html.br-scroll-locked {
    bracket's light palette -- its CSS reads the page theme vars, which
    on this dark slide would wash out -- and forces the phone box tree
    (pb-mtree) at slide width, the same swap the page itself makes at
-   phone widths, with the phone tree's wrap-not-truncate name rules. */
+   phone widths, with the phone tree's wrap-not-truncate name rules.
+   Compact fit (Kaedon, 2026-12-15: the tree rendered but ran off the
+   bottom of the slide): the tree's vertical sizes use the panel unit
+   --u = min(1cqw, .543cqh) with the approved mock's pb-slide-tree
+   numbers, so at phone aspect the tree is exactly the mock's, and on
+   shorter stages (the desktop card is only ~1.7x as tall as wide) it
+   scales down proportionally -- text included -- instead of clipping.
+   The mock's geometry (short BYE row, offset later columns) is mirrored
+   for the non-dense tree; the 4-round dense tree keeps its own rules. */
 .tw-bracket-panel {
+    --u: min(1cqw, .543cqh);
     background: #e9f1f8;
     border-radius: 14px;
-    padding: 3cqw;
+    padding: calc(var(--u) * 2.2) 3cqw calc(var(--u) * 2.6);
     margin-top: 2.4cqw;
     color: #122d4b;
     --text: #122d4b;
@@ -66642,6 +66651,11 @@ html.br-scroll-locked {
 
 .tw-bracket-panel .pb-scroll { display: none; }
 .tw-bracket-panel .pb-mtree { display: block; }
+
+.tw-bracket-panel .pb-ctx {
+    font-size: calc(var(--u) * 2.7); line-height: 1.3;
+    margin-bottom: calc(var(--u) * 1.6);
+}
 
 .tw-bracket-panel .pb-tname {
     white-space: normal;
@@ -66663,18 +66677,18 @@ html.br-scroll-locked {
    markup as a flat block list (Kaedon, 2026-12-15). The same rules,
    scoped to the panel, so the slide's bracket lays out as the tree at
    any viewport. Values mirror the media-query block exactly. */
-.tw-bracket-panel .pb-mheads { display: flex; align-items: flex-start; margin-bottom: 8px; }
+.tw-bracket-panel .pb-mheads { display: flex; align-items: flex-start; margin-bottom: calc(var(--u) * 1.4); }
 
 .tw-bracket-panel .pb-mhead-col {
     flex: 1 1 0; min-width: 0; text-align: center;
-    font-size: 10px; font-weight: 800; letter-spacing: .05em;
+    font-size: calc(var(--u) * 2.3); font-weight: 800; letter-spacing: .05em;
     text-transform: uppercase; color: var(--text);
 }
 
 .tw-bracket-panel .pb-mhead-col .pb-head-wk {
-    display: block; font-size: 8.5px; font-weight: 600;
+    display: block; font-size: calc(var(--u) * 1.9); font-weight: 600;
     color: var(--text-subtle); text-transform: none;
-    letter-spacing: 0; margin-top: 2px;
+    letter-spacing: 0; margin-top: calc(var(--u) * .4);
 }
 
 .tw-bracket-panel .pb-mhead-sp { flex: 0 0 14px; }
@@ -66693,7 +66707,7 @@ html.br-scroll-locked {
 }
 
 .tw-bracket-panel .pb-mconn line { stroke: #bfcfe0; stroke-width: 2.5; fill: none; }
-.tw-bracket-panel .pb-mpair { display: flex; flex-direction: column; gap: 6px; }
+.tw-bracket-panel .pb-mpair { display: flex; flex-direction: column; gap: calc(var(--u) * 1.1); }
 
 .tw-bracket-panel .pb-mchamp {
     text-align: center; font-size: 11.5px; font-weight: 800;
@@ -66705,20 +66719,21 @@ html.br-scroll-locked {
 .tw-bracket-panel .pb-mtree .pb-trow {
     background: var(--card);
     border: 1px solid var(--border);
-    border-radius: 10px;
+    border-radius: calc(var(--u) * 2.5);
     box-shadow: 0 1px 2px rgba(18, 45, 75, .05);
-    padding: 6px 8px;
-    height: 90px;
+    padding: calc(var(--u) * .9) calc(var(--u) * 1.3);
+    height: calc(var(--u) * 12.9);
     overflow: hidden;
+    flex: 0 0 auto;
     flex-wrap: wrap;
     align-content: flex-start;
-    row-gap: 3px;
+    row-gap: calc(var(--u) * .45);
 }
 
 .tw-bracket-panel .pb-mtree .pb-trow + .pb-trow { border-top: 1px solid var(--border); }
 
 .tw-bracket-panel .pb-mtree .pb-trow:has(.pb-av--tbd) {
-    background: var(--card-soft); border-style: dashed; height: 102px;
+    background: var(--card-soft); border-style: dashed; height: calc(var(--u) * 12.9);
 }
 
 .tw-bracket-panel .pb-mtree .pb-trow--winner {
@@ -66726,23 +66741,23 @@ html.br-scroll-locked {
 }
 
 .tw-bracket-panel .pb-mtree .pb-tmain { flex: 1 1 100%; order: 3; }
-.tw-bracket-panel .pb-mtree .pb-tscore { margin-left: auto; font-size: 11px; }
+.tw-bracket-panel .pb-mtree .pb-tscore { margin-left: auto; font-size: calc(var(--u) * 2.2); }
 
 .tw-bracket-panel .pb-mtree .pb-tname {
-    font-size: 10px; line-height: 1.15; overflow-wrap: break-word;
+    font-size: calc(var(--u) * 2); line-height: 1.08; overflow-wrap: break-word;
 }
 
 .tw-bracket-panel .pb-mtree .pb-tname .team-name { font-size: inherit; }
-.tw-bracket-panel .pb-mtree .pb-tsub { font-size: 9px; line-height: 1.3; }
+.tw-bracket-panel .pb-mtree .pb-tsub { font-size: calc(var(--u) * 1.75); line-height: 1.18; margin-top: calc(var(--u) * .3); }
 
 .tw-bracket-panel .pb-mtree .pb-trow:has(.pb-av--tbd) .pb-tsub {
-    font-size: 8.5px; text-wrap: balance;
+    font-size: calc(var(--u) * 1.4); line-height: 1.18; text-wrap: balance;
 }
 
-.tw-bracket-panel .pb-mtree .pb-av { width: 20px; height: 20px; font-size: 8.5px; }
+.tw-bracket-panel .pb-mtree .pb-av { width: calc(var(--u) * 3.6); height: calc(var(--u) * 3.6); font-size: calc(var(--u) * 1.7); }
 
 .tw-bracket-panel .pb-mtree .pb-seed {
-    min-width: 15px; height: 16px; font-size: 9.5px; padding: 0 3px;
+    min-width: calc(var(--u) * 3.2); height: calc(var(--u) * 3.4); font-size: calc(var(--u) * 2); padding: 0 calc(var(--u) * .7);
 }
 
 .tw-bracket-panel .pb-mtree .pb-seed--ghost { display: none; }
@@ -66752,8 +66767,59 @@ html.br-scroll-locked {
     box-shadow: none;
     display: flex; align-items: center; justify-content: center;
     align-content: center;
-    font-size: 10px; font-weight: 800; letter-spacing: .14em;
+    font-size: calc(var(--u) * 2.3); font-weight: 800; letter-spacing: .14em;
     color: var(--text-subtle);
+}
+
+/* The mock's slide geometry for the non-dense tree: Round 1 stacks at
+   natural heights (team rows 12.9u, BYE rows 5.4u, pair gap 1.1u,
+   column gap 1.4u -- a 96.8u column), the semifinal column is offset
+   so its pairs sit on the Round 1 pairs' merge points, and the finals
+   column is offset so the midpoint between its two slots lands at the
+   column midpoint where the championship tick lands. Column widths
+   mirror the mock (.92 / 1.16 / .92, connectors 3.5cqw). The dense
+   4-round tree is excluded: it keeps the layout above. */
+.tw-bracket-panel .pb-wrap > .pb-mtree:not(.pb-mtree--dense) .pb-mhead-col { flex: .92 1 0; }
+
+.tw-bracket-panel .pb-wrap > .pb-mtree:not(.pb-mtree--dense) .pb-mheads:has(> :nth-child(5)) .pb-mhead-col:nth-child(3) { flex: 1.16 1 0; }
+.tw-bracket-panel .pb-wrap > .pb-mtree:not(.pb-mtree--dense) .pb-mhead-sp { flex: 0 0 3.5cqw; }
+
+.tw-bracket-panel .pb-wrap > .pb-mtree:not(.pb-mtree--dense) .pb-mcol {
+    flex: .92 1 0; justify-content: flex-start; gap: calc(var(--u) * 1.4);
+}
+
+/* Semifinal column offsets apply only when a finals column follows
+   (in a 2-round bracket the third child IS the finals column). */
+.tw-bracket-panel .pb-wrap > .pb-mtree:not(.pb-mtree--dense) .pb-mcols:has(> :nth-child(5)) .pb-mcol:nth-child(3) {
+    flex: 1.16 1 0; gap: calc(var(--u) * 22.2); padding-top: calc(var(--u) * 8.53);
+}
+
+.tw-bracket-panel .pb-wrap > .pb-mtree:not(.pb-mtree--dense) .pb-mcols:has(> :nth-child(5)) .pb-mcol:nth-child(5) {
+    padding-top: calc(var(--u) * 27.78);
+}
+
+/* 2-round bracket: the finals column gets just the offset that puts
+   its slots' midpoint on the column midpoint (midpoint sits 18.75u
+   below the pair top: champ label 4.2 + gap 1.1 + half row 6.45 +
+   half the row-plus-gap 7). */
+.tw-bracket-panel .pb-wrap > .pb-mtree:not(.pb-mtree--dense) .pb-mcols:not(:has(> :nth-child(5))) .pb-mcol:nth-child(3) {
+    padding-top: calc(var(--u) * 8.85);
+}
+
+.tw-bracket-panel .pb-wrap > .pb-mtree:not(.pb-mtree--dense) .pb-mconn { flex: 0 0 3.5cqw; }
+
+.tw-bracket-panel .pb-wrap > .pb-mtree:not(.pb-mtree--dense) .pb-mbye {
+    height: calc(var(--u) * 5.4); flex: 0 0 auto;
+}
+
+.tw-bracket-panel .pb-wrap > .pb-mtree:not(.pb-mtree--dense) .pb-mchamp {
+    display: flex; align-items: center; justify-content: center;
+    gap: calc(var(--u) * 1); height: calc(var(--u) * 4.2);
+    font-size: calc(var(--u) * 2.7);
+}
+
+.tw-bracket-panel .pb-wrap > .pb-mtree:not(.pb-mtree--dense) .pb-trow:has(.pb-av--tbd) .pb-tname {
+    font-size: calc(var(--u) * 1.8); white-space: nowrap;
 }
 
 .tw-bracket-panel .pb-mtree--dense .pb-mhead-col { font-size: 9px; }

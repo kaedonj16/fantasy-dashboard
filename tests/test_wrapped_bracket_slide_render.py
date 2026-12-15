@@ -138,3 +138,27 @@ def test_bracket_panel_css_carries_the_mtree_layout():
                      ".tw-bracket-panel .pb-mtree .pb-trow",
                      ".tw-bracket-panel .pb-mtree .pb-mbye"):
         assert selector in css, selector
+
+
+def test_bracket_panel_css_is_compact_enough_to_fit_the_slide():
+    """Kaedon, 2026-12-15 (live phone screenshot): the tree rendered
+    but ran off the bottom of the slide -- 90px rows, a full-height
+    BYE card, the last quarterfinal and the lower finals slot cut off
+    behind the deck toggle. The panel now sizes the tree in its --u
+    unit (min(1cqw, .543cqh)) with the approved mock's pb-slide-tree
+    numbers: 12.9u rows, a 5.4u BYE row, and the mock's offset later
+    columns, so the whole bracket fits inside the panel. These pins
+    are the compact values; the old 90px/102px heights must not come
+    back into the panel block."""
+    css = (Path(__file__).resolve().parents[1]
+           / "static" / "dashboard.css").read_text(encoding="utf-8")
+    panel = css[css.index(".tw-bracket-panel {"):]
+    panel = panel[:panel.index(".tw-bracket-panel .pb-mtree--dense")]
+    assert "--u: min(1cqw, .543cqh)" in panel
+    assert "height: calc(var(--u) * 12.9)" in panel
+    assert "height: calc(var(--u) * 5.4)" in panel
+    assert "padding-top: calc(var(--u) * 8.53)" in panel
+    assert "padding-top: calc(var(--u) * 27.78)" in panel
+    assert "gap: calc(var(--u) * 22.2)" in panel
+    assert "height: 90px" not in panel
+    assert "height: 102px" not in panel
