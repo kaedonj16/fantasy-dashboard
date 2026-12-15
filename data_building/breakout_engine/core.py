@@ -431,11 +431,18 @@ class BreakoutEngine:
         else:
             opportunity_share = 0.25
 
+        # PR3 de-stacking mirror: credit the contested share the opportunity
+        # score computed (share_targets/share_carries) when present, instead of
+        # gross vacated x snap tier; no cross-position spillover is added here.
+        share_targets = opp_details.get('share_targets')
+        share_carries = opp_details.get('share_carries')
+        targets_delta = int(share_targets) if share_targets is not None else int(vacated_targets * opportunity_share)
+        carries_delta = int(share_carries) if share_carries is not None else int(vacated_carries * opportunity_share)
         role_change = {
-            'carries_delta': int(vacated_carries * opportunity_share),
-            'targets_delta': int(vacated_targets * opportunity_share),
+            'carries_delta': carries_delta,
+            'targets_delta': targets_delta,
             'snap_share_delta': vacated_snap_share * opportunity_share,
-            'routes_delta': int(vacated_targets * opportunity_share * 1.5)  # Rough estimate
+            'routes_delta': int(targets_delta * 1.5)  # Rough estimate
         }
 
         # Build efficiency metrics from previous usage

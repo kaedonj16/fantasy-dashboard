@@ -923,12 +923,14 @@ def _compute_projected_usage(
     Mirrors the opportunity_share logic in core.py so that PPG predictions
     reflect role expansion, not just historical volume.
 
-    Additional signals applied here:
-    - Large-vacancy heir: an already-rotational player inheriting an unusually
-      large vacated target/carry load absorbs a bigger opp_share of it
-    - H2 progression: if trend_factor ≥ 1.20 and ≥4 H2 games, project from H2 rate
-    - Better situation: RB escaping split backfield (snap<0.55) → starter opp_share
-    - Age succession: credit a fraction of aging incumbent's opportunity
+    De-stacked projection (PR3): the vacated credit is the CONTESTED share
+    (opp_details share_targets/share_carries from the opportunity score), not
+    the gross pooled total times a snap tier. No large-vacancy boost, no
+    WR<->TE spillover (the pooled total already contains cross-position
+    targets), H2 is a 0.6/0.4 blend with the full season (never a pure
+    replacement), and succession is halved and gated on snap >= 0.35.
+    opp_share below is used ONLY for snap-share projection and as a fallback
+    when share_targets/share_carries are absent (older detail dicts).
     """
     opp = component_details.get("opportunity_opened", {})
     vac_targets = float(opp.get("vacated_targets", 0))
@@ -960,24 +962,12 @@ def _compute_projected_usage(
     else:
         opp_share = 0.25
 
-    # Large-vacancy heir boost: the baseline opp_share assumes a typical opening.
-    # When an unusually large target/carry load is vacated, an already-rotational
-    # candidate (prev_snap gate — not a deep backup) absorbs a bigger slice of it.
-    # This is what turns "inherited a WR1 role" into a visible projected-volume
-    # jump instead of a marginal bump over prior usage. The _MAX_SEASON_PPR
-    # ceiling and the modal display cap still guard against runaway projections.
-    if position in ("WR", "TE") and prev_snap >= 0.35 and vac_targets >= 60:
-        opp_share = min(opp_share + (vac_targets - 60.0) / 400.0, 0.55)
-    elif position == "RB" and prev_snap >= 0.30 and vac_carries >= 80:
-        opp_share = min(opp_share + (vac_carries - 80.0) / 500.0, 0.60)
-
     prev_targets    = float((prev_usage or {}).get("targets", 0))
     prev_carries    = float((prev_usage or {}).get("carries", 0))
     prev_snap_share = float((prev_usage or {}).get("snap_share", 0))
 
-    # H2 progression: a player whose second-half role was significantly larger than
-    # their first-half role is trending up — use their H2 per-game rate × 17 as the
-    # projection baseline rather than the full-season average.
+    # H2 progression as a BLEND (PR3), never a replacement: when the second
+    # half trended up, baseline = 0.6*full-season + 0.4*H2-implied.
     h2_games     = int((prev_usage or {}).get("h2_games") or 0)
     trend_factor = float((prev_usage or {}).get("trend_factor") or 1.0)
     if h2_games >= 4 and trend_factor >= 1.20:
@@ -986,33 +976,28 @@ def _compute_projected_usage(
         catch_rate    = float((prev_usage or {}).get("catch_rate") or 0.68)
         h2_impl_tgt   = (h2_rec_pg / max(catch_rate, 0.40)) * 17 if h2_rec_pg > 0 else 0
         h2_impl_car   = h2_carries_pg * 17
-        # Only apply H2 baseline when it is strictly higher than the full-season rate
-        if position in ("WR", "TE") and h2_impl_tgt > prev_targets:
-            prev_targets = h2_impl_tgt
-        if position in ("RB", "WR", "TE") and h2_impl_car > prev_carries:
-            prev_carries = h2_impl_car
-        if position == "RB" and h2_impl_tgt > prev_targets:
-            prev_targets = h2_impl_tgt
+        if position in ("WR", "TE", "RB") and h2_impl_tgt > 0:
+            prev_targets = 0.6 * prev_targets + 0.4 * h2_impl_tgt
+        if position in ("RB", "WR", "TE") and h2_impl_car > 0:
+            prev_carries = 0.6 * prev_carries + 0.4 * h2_impl_car
 
-    proj_targets    = prev_targets    + vac_targets * opp_share
-    proj_carries    = prev_carries    + vac_carries * opp_share
+    # Vacated credit = the contested share the opportunity score computed
+    # (claim^1.6 dilution), NOT gross pooled vacated x a snap tier.
+    share_targets = opp.get("share_targets")
+    share_carries = opp.get("share_carries")
+    tgt_credit = float(share_targets) if share_targets is not None else vac_targets * opp_share
+    car_credit = float(share_carries) if share_carries is not None else vac_carries * opp_share
+
+    proj_targets    = prev_targets    + tgt_credit
+    proj_carries    = prev_carries    + car_credit
     proj_snap       = min(prev_snap_share + vac_snaps * opp_share, 0.95)
 
-    # Cross-position spillover: TEs and WRs share the same QB target pool.
-    # When WRs depart a team, ~15% of their vacated targets flow to the TE
-    # (and a small fraction in the other direction).
-    if vacated_cache and team:
-        if position == "TE":
-            wr_vac = float(vacated_cache.get((team, "WR"), {}).get("targets", 0))
-            proj_targets += wr_vac * 0.15
-        elif position == "WR":
-            te_vac = float(vacated_cache.get((team, "TE"), {}).get("targets", 0))
-            proj_targets += te_vac * 0.08
+    # WR<->TE spillover block DELETED (PR3): the pooled vacated total already
+    # contains cross-position targets; the spillover credited them twice.
 
-    # Age succession: a fraction of an aging teammate's volume is credited to the
-    # candidate as expected succession opportunity.  Rates reflect how quickly
-    # production typically declines by age bracket.
-    if incumbents_cache and team and position in ("RB", "WR", "TE"):
+    # Age succession (PR3): rates halved (0.25/0.15/0.075) and gated on the
+    # candidate already holding a real role (prior snap share >= 0.35).
+    if incumbents_cache and team and position in ("RB", "WR", "TE") and prev_snap >= 0.35:
         for inc in incumbents_cache.get((team, position), []):
             if inc.get("player_id") == player_gsis_id:
                 continue  # Don't credit own succession
@@ -1020,11 +1005,11 @@ def _compute_projected_usage(
             if inc_age < 30:
                 continue
             if inc_age >= 34:
-                succession_pct = 0.50
+                succession_pct = 0.25
             elif inc_age >= 32:
-                succession_pct = 0.30
-            else:  # 30-31
                 succession_pct = 0.15
+            else:  # 30-31
+                succession_pct = 0.075
             proj_targets += float(inc.get("last_season_targets") or 0) * succession_pct
             proj_carries += float(inc.get("last_season_carries") or 0) * succession_pct
 
@@ -1413,6 +1398,10 @@ def score_one_player(
             round(multitask["season1_ppr"], 1) if multitask.get("season1_ppr") is not None else None
         ),
         "prev_ppr_ppg": round(prev_ppr_ppg, 2),
+        # Projected usage, stored so build_season's team conservation
+        # diagnostic (PR3, log-only) can sum board projections per team.
+        "projected_targets": round(float(projected_usage.get("targets") or 0), 1) if not is_rookie else None,
+        "projected_carries": round(float(projected_usage.get("carries") or 0), 1) if not is_rookie else None,
     }
 
     return {
@@ -1460,6 +1449,44 @@ def score_one_player(
 # ==============================================================================
 # MAIN PIPELINE
 # ==============================================================================
+
+def _log_team_conservation(scored: list, prior_usage: dict) -> None:
+    """PR3 diagnostic (log-only): sum the board's projected targets/carries
+    per team and warn when they exceed 110% of that team's prior-season
+    totals. No row is changed or dropped - this exists so stacked credits
+    become visible in build logs."""
+    prior_totals: dict[str, dict] = {}
+    for u in (prior_usage or {}).values():
+        t = str(u.get("team") or "")
+        if not t:
+            continue
+        agg = prior_totals.setdefault(t, {"targets": 0.0, "carries": 0.0})
+        agg["targets"] += float(u.get("targets") or 0)
+        agg["carries"] += float(u.get("carries") or 0)
+    proj_totals: dict[str, dict] = {}
+    for r in scored:
+        cd = r.get("component_details") or {}
+        if isinstance(cd, str):
+            try:
+                cd = json.loads(cd)
+            except ValueError:
+                cd = {}
+        proj = (cd.get("projections") or {})
+        t = str(r.get("team") or "")
+        if not t or proj.get("projected_targets") is None:
+            continue
+        agg = proj_totals.setdefault(t, {"targets": 0.0, "carries": 0.0})
+        agg["targets"] += float(proj.get("projected_targets") or 0)
+        agg["carries"] += float(proj.get("projected_carries") or 0)
+    for team, agg in sorted(proj_totals.items()):
+        prior = prior_totals.get(team)
+        if not prior or prior["targets"] <= 0:
+            continue
+        for key in ("targets", "carries"):
+            if prior[key] > 0 and agg[key] > 1.10 * prior[key]:
+                print(f"  [conservation] {team} projected {key} {agg[key]:.0f} "
+                      f"exceed 110% of prior team total {prior[key]:.0f} (log-only)")
+
 
 def build_season(
     prediction_season: int,
@@ -1689,6 +1716,9 @@ def build_season(
     if not scored:
         print("  Nothing to save.")
         return 0
+
+    _log_team_conservation(scored, prior_usage)
+
 
     # Rank exactly the way the site's board does: by the score/hit-probability
     # blend (dashboard_services.breakout_api._breakout_blend), not by raw score.
