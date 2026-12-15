@@ -21,9 +21,21 @@ def _stub(name, **attrs):
 def svc(monkeypatch):
     """Import dashboard_services.service with its heavy web-stack imports stubbed.
 
-    Stubs are scoped via monkeypatch (never left in sys.modules), and the real
-    service module is restored afterwards so other test files are unaffected.
+    Sibling stubs are scoped via monkeypatch (never left in sys.modules).
+    The service module itself is swapped by hand, with the original module
+    object recorded BEFORE the re-import and restored in the finally block:
+    recording the swap through monkeypatch after the import is too late,
+    because the import has already rebound both sys.modules and the
+    dashboard_services package attribute to the fresh, stub-born module --
+    the recorded "old" values are then the stub-born module itself, teardown
+    "restores" it, and every later test that resolves dashboard_services.service
+    silently gets a copy whose build_matchup_preview is the stub above.
     """
+    import dashboard_services
+
+    _missing = object()
+    orig_sysmod = sys.modules.get("dashboard_services.service", _missing)
+    orig_pkg_attr = getattr(dashboard_services, "service", _missing)
     monkeypatch.setitem(sys.modules, "flask",
                         _stub("flask", g=None, has_app_context=lambda: False))
     monkeypatch.setitem(sys.modules, "utils.utils",
@@ -50,20 +62,19 @@ def svc(monkeypatch):
     monkeypatch.setitem(sys.modules, "dashboard_services.team_crest",
                         _stub("dashboard_services.team_crest",
                               team_crest_data_uri=lambda *a, **k: ""))
-    monkeypatch.delitem(sys.modules, "dashboard_services.service", raising=False)
-    import dashboard_services.service as svc_mod
-    monkeypatch.setitem(sys.modules, "dashboard_services.service", svc_mod)
-    # The import above also rebinds the dashboard_services package's
-    # `service` attribute to this fresh, stub-born module object, and
-    # monkeypatch's sys.modules restore does not undo that: afterwards,
-    # `from dashboard_services import service` (package attribute) and
-    # `from dashboard_services.service import ...` (sys.modules) resolve
-    # to DIFFERENT module objects, so a later test can patch one copy
-    # while the code under test reads the other. Record the package
-    # attribute through monkeypatch too so teardown restores it.
-    import dashboard_services
-    monkeypatch.setattr(dashboard_services, "service", svc_mod)
-    return svc_mod, platform_api
+    sys.modules.pop("dashboard_services.service", None)
+    try:
+        import dashboard_services.service as svc_mod
+        yield svc_mod, platform_api
+    finally:
+        if orig_sysmod is _missing:
+            sys.modules.pop("dashboard_services.service", None)
+        else:
+            sys.modules["dashboard_services.service"] = orig_sysmod
+        if orig_pkg_attr is _missing:
+            vars(dashboard_services).pop("service", None)
+        else:
+            dashboard_services.service = orig_pkg_attr
 
 
 def _week_df():

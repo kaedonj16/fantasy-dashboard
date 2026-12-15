@@ -1038,7 +1038,7 @@ def build_dashboard_body(ctx: dict, defer_injury: bool = False) -> str:
         if _dash_next_line:
             _mp_sub += f" · {html.escape(_dash_next_line)}" if _dash_bye_feeding else ""
         _mp_next_html = (
-            f'<div class="os-section-subtitle" style="margin-top:6px">'
+            f'<div class="os-matchup-next">'
             f'{html.escape(_dash_next_line)}</div>'
             if _dash_next_line and not _dash_bye_feeding else ""
         )
