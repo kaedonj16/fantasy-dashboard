@@ -4419,9 +4419,20 @@ def render_matchup_slide(
     if (not proj) and league_id and not compact:
         try:
             from dashboard_services import sunday_drama as _drama
+            _pnames: dict = {}
+            _psides: dict = {}
+            for _side_key, _side_name in (("left", "left"), ("right", "right")):
+                for _pl in ((m.get(_side_key) or {}).get("starters") or []) + \
+                        ((m.get(_side_key) or {}).get("bench") or []):
+                    if isinstance(_pl, dict) and _pl.get("pid") is not None:
+                        _pid = str(_pl["pid"])
+                        if _pl.get("name"):
+                            _pnames[_pid] = str(_pl["name"])
+                        _psides[_pid] = _side_name
             _tps = _drama.get_turning_points(
                 league_id=str(league_id), season=str(season), week=int(w),
                 matchup_key=_drama.matchup_key_for(m), limit=4,
+                player_names=_pnames, player_sides=_psides,
             )
             if _tps:
                 drama_html = _drama.turning_points_html(_tps)

@@ -18133,73 +18133,217 @@ a.signed-home-league:hover {
     color: var(--text);
 }
 
+/* Turning points: a <details> collapsed by default, carrying the same
+   edge as the ScoreZone Moments launcher (card surface, 1px border,
+   4px red accent strip on the left edge, red chevron). Expanded rows
+   are one hairline-divided list on a timeline spine, no nested cards. */
 .m-drama-history {
-    margin: 0 12px 10px;
-    padding: 10px 12px;
-    border-radius: var(--radius);
-    background: var(--surface, rgba(148, 163, 184, 0.08));
+    margin: 10px 12px 10px;
+    background: var(--card);
     border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
 }
 
-.m-drama-history-title {
-    font-size: 11px;
-    font-weight: 800;
-    text-transform: uppercase;
-    letter-spacing: 0.8px;
-    color: var(--text-muted);
-    margin-bottom: 6px;
+.m-drama-summary {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 14px 10px 0;
+    cursor: pointer;
+    list-style: none;
+    color: var(--text);
 }
+.m-drama-summary::-webkit-details-marker { display: none; }
+
+.m-drama-accent {
+    align-self: stretch;
+    width: 4px;
+    background: var(--rz-red);
+    border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+    flex: none;
+}
+
+.m-drama-title {
+    font-weight: 800;
+    font-size: 14.5px;
+    color: var(--navy, #122d4b);
+    letter-spacing: -0.01em;
+}
+
+.m-drama-count {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--text-muted);
+    background: var(--surface, rgba(148, 163, 184, 0.12));
+    padding: 2px 7px;
+    border-radius: var(--radius-sm);
+    white-space: nowrap;
+}
+
+.m-drama-chevron {
+    margin-left: auto;
+    color: var(--rz-red);
+    font-size: 22px;
+    font-weight: 700;
+    line-height: 1;
+    transition: transform 0.18s ease;
+}
+.m-drama-history[open] .m-drama-chevron { transform: rotate(90deg); }
 
 .m-drama-tp-list {
     list-style: none;
     margin: 0;
-    padding: 0;
+    padding: 2px 14px 10px;
+    position: relative;
     display: flex;
     flex-direction: column;
-    gap: 5px;
     font-size: 13px;
     color: var(--text);
 }
+.m-drama-tp-list::before {
+    content: "";
+    position: absolute;
+    left: 23px;
+    top: 20px;
+    bottom: 24px;
+    width: 2px;
+    background: var(--border);
+}
 
+.m-drama-tp-item {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 10px 0 16px 20px;
+}
+.m-drama-tp-item + .m-drama-tp-item { border-top: 1px solid var(--border); }
+.m-drama-tp-item::before {
+    content: "";
+    position: absolute;
+    left: 5px;
+    top: 15px;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: #38bdf8;
+    z-index: 1;
+}
+
+.m-drama-tp-head {
+    display: flex;
+    align-items: baseline;
+    gap: 4px;
+    flex-wrap: wrap;
+    font-size: 13px;
+    line-height: 1.35;
+    color: var(--text);
+}
 .m-drama-tp-time {
-    font-weight: 800;
+    font-weight: 700;
     color: var(--text-muted);
     font-variant-numeric: tabular-nums;
 }
+.m-drama-tp-dot { color: var(--text-muted); }
+.m-drama-tp-head b { color: var(--navy, #122d4b); font-weight: 800; }
 
-.m-drama-tp-wp {
-    color: var(--text-muted);
+.m-drama-tp-chip {
+    margin-left: auto;
+    font-size: 11px;
+    font-weight: 800;
+    padding: 2px 7px;
+    border-radius: var(--radius-sm);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+.m-drama-tp-chip.is-right { background: #38bdf8; color: #122d4b; }
+.m-drama-tp-chip.is-left { background: #122d4b; color: #fff; }
+:root[data-theme="dark"] .m-drama-tp-chip.is-left {
+    box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.5);
 }
 
+.m-drama-tp-line2 {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 12px;
+    line-height: 1.35;
+}
+.m-drama-tp-cause { color: var(--text); font-weight: 600; }
 .m-drama-tp-score {
     color: var(--text-muted);
     font-variant-numeric: tabular-nums;
 }
 
-/* Turning points: compact visual win-probability swing */
-.m-drama-tp-item { display: flex; flex-direction: column; gap: 6px;
-    padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius, 12px);
-    background: var(--card, #fff); margin-bottom: 8px; }
-.m-drama-tp-item:last-child { margin-bottom: 0; }
-.m-drama-tp-head { display: flex; align-items: baseline; gap: 4px; flex-wrap: wrap;
-    font-size: 13px; line-height: 1.35; color: var(--text); }
-.m-drama-tp-time { font-weight: 700; color: var(--text-muted); }
-.m-drama-tp-dot { color: var(--text-muted); }
-.m-drama-tp-head b { color: var(--navy, #1e3a5f); font-weight: 800; }
 .m-drama-tp-swing { display: flex; align-items: center; gap: 8px; }
-.m-drama-tp-wp { font-size: 10px; font-weight: 700;
-    font-variant-numeric: tabular-nums; white-space: nowrap; }
-.m-drama-tp-wp.from { color: var(--warning, #d97706); }
-.m-drama-tp-wp.to { color: var(--win, #16a34a); }
-.m-drama-tp-track { position: relative; flex: 1; height: 6px; border-radius: 4px;
-    background: #f1f5f9; min-width: 60px; overflow: hidden; }
-.m-drama-tp-fill { position: absolute; top: 0; bottom: 0; border-radius: 4px;
-    background: linear-gradient(90deg, #fbbf24, #16a34a); }
-.m-drama-tp-swing[data-dir="down"] .m-drama-tp-fill { background: linear-gradient(90deg, #16a34a, #fbbf24); }
-.m-drama-tp-marker { position: absolute; top: -2px; width: 3px; height: 10px;
-    background: var(--navy, #1e3a5f); border-radius: 2px; }
-.m-drama-tp-score { font-size: 11px; color: var(--text-faint, #94a3b8); margin-top: 2px; }
-.m-drama-tp-score b { font-size: 12px; color: var(--navy, #1e3a5f); font-weight: 800; }
+.m-drama-tp-odds-label {
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+.m-drama-tp-wp {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+.m-drama-tp-track {
+    position: relative;
+    flex: 1;
+    height: 6px;
+    border-radius: 4px;
+    background: #e2e8f0;
+    min-width: 60px;
+}
+:root[data-theme="dark"] .m-drama-tp-track { background: #334155; }
+.m-drama-tp-fill {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    border-radius: 4px;
+    background: linear-gradient(90deg, #122d4b, #38bdf8);
+}
+.m-drama-tp-tick {
+    position: absolute;
+    left: 50%;
+    top: -2px;
+    width: 2px;
+    height: 10px;
+    background: var(--text-muted);
+    transform: translateX(-50%);
+}
+.m-drama-tp-tick-label {
+    position: absolute;
+    left: 50%;
+    top: 9px;
+    transform: translateX(-50%);
+    font-size: 8.5px;
+    font-weight: 600;
+    color: var(--text-muted);
+}
+.m-drama-tp-pip {
+    position: absolute;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+}
+.m-drama-tp-pip.from {
+    width: 8px;
+    height: 8px;
+    background: transparent;
+    border: 2px solid var(--text-muted);
+}
+.m-drama-tp-pip.to {
+    width: 11px;
+    height: 11px;
+    background: #38bdf8;
+    border: 2px solid #122d4b;
+    box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.35);
+}
 
 .m-slide--compact .m-head {
     margin-bottom: 0;
@@ -64252,34 +64396,19 @@ body.otc-sticky-on { padding-bottom: 72px; }
     .weekly-hub .rzm-hub-launcher .rzm-row-chevron { font-size: 14px; }
 
     /* Turning Points gets the Moments treatment: regular width (the
-       base block's 12px side inset is dropped), one slim surface with
-       no nested inner card, compact heading and tight lines carrying
-       the same data (time, leader + verb, win-odds swing bar, score). */
+       base block's 12px side inset is dropped), the same collapsed
+       <details> surface, tight lines carrying the same data (time,
+       leader + verb, cause, win-odds swing bar, score). */
     .weekly-hub .m-drama-history {
         margin: 8px 0 2px;
-        padding: 7px 12px 8px;
-        background: var(--card);
-        border: 1px solid var(--border);
-        border-radius: var(--radius);
     }
-    .weekly-hub .m-drama-history-title {
-        font-size: 10.5px;
-        letter-spacing: 0.7px;
-        margin-bottom: 3px;
-    }
-    .weekly-hub .m-drama-tp-list { gap: 0; }
+    .weekly-hub .m-drama-summary { padding: 8px 12px 8px 0; }
+    .weekly-hub .m-drama-title { font-size: 13.5px; }
+    .weekly-hub .m-drama-chevron { font-size: 14px; }
+    .weekly-hub .m-drama-tp-list { padding: 0 12px 6px; }
     .weekly-hub .m-drama-tp-item {
-        background: transparent;
-        border: none;
-        border-radius: 0;
-        padding: 0;
-        margin-bottom: 0;
-        gap: 2px;
-    }
-    .weekly-hub .m-drama-tp-item + .m-drama-tp-item {
-        border-top: 1px solid var(--border);
-        margin-top: 6px;
-        padding-top: 6px;
+        gap: 3px;
+        padding: 8px 0 14px 20px;
     }
     .weekly-hub .m-drama-tp-head {
         font-size: 12px;
@@ -64287,10 +64416,7 @@ body.otc-sticky-on { padding-bottom: 72px; }
     }
     .weekly-hub .m-drama-tp-swing { gap: 6px; }
     .weekly-hub .m-drama-tp-track { height: 5px; }
-    .weekly-hub .m-drama-tp-score {
-        font-size: 10.5px;
-        margin-top: 0;
-    }
+    .weekly-hub .m-drama-tp-score { font-size: 10.5px; }
 
     /* The matchup board sits on a card, like the mock and like the
        Moments card above it: white surface, rounded corners, regular

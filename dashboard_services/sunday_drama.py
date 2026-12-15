@@ -211,6 +211,132 @@ def record_snapshot(
         return None
 
 
+# TD counting-stat keys in a capture row's observed_raw (Sleeper stat
+# lines, the same keys live_projection_v2 scores from), with the cause
+# wording for each.
+_TD_KINDS = (("pass_td", "passing"), ("rush_td", "rushing"), ("rec_td", "receiving"))
+
+
+def _as_utc(dt: Any) -> Optional[datetime]:
+    if not isinstance(dt, datetime):
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+def _parse_raw(value: Any) -> Dict[str, Any]:
+    """observed_raw arrives as a dict (psycopg JSONB) or a JSON string."""
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str):
+        try:
+            import json
+
+            parsed = json.loads(value)
+            return parsed if isinstance(parsed, dict) else {}
+        except (TypeError, ValueError):
+            return {}
+    return {}
+
+
+def _load_capture_rows(conn, league_id: str, season: str, week: int,
+                       matchup_key: str) -> List[Dict[str, Any]]:
+    """Live-projection capture rows for this matchup, oldest first.
+
+    The capture table (live_projection_snapshots, written by
+    live_snapshot_capture while games are live) may not exist yet on a
+    given deploy; any failure reads as no rows, so causes simply omit.
+    """
+    try:
+        rows = conn.execute(
+            """
+            SELECT pid, roster_id, name, observed_at, actual_pts, observed_raw
+              FROM live_projection_snapshots
+             WHERE league_id = %s AND season = %s AND week = %s AND matchup_key = %s
+             ORDER BY observed_at ASC, id ASC
+            """,
+            (league_id, season, week, matchup_key),
+        ).fetchall()
+        return [dict(r) for r in rows]
+    except Exception:
+        log.debug("sunday drama capture load failed", exc_info=True)
+        return []
+
+
+def _cause_for_point(point: Dict[str, Any], capture_rows: List[Dict[str, Any]],
+                     player_names: Optional[Dict[str, str]],
+                     player_sides: Optional[Dict[str, str]]) -> Optional[str]:
+    """The specific fantasy play behind one turning point, from capture rows.
+
+    Window is (previous snapshot, this snapshot]. For each starter on the
+    side the swing moved toward, the gain is actual_pts at the last
+    capture in the window minus the last capture at or before the window
+    opened (or the first capture in the window when none precedes it).
+    Returns None when the data cannot name a play; never invents one.
+    """
+    start_at = _as_utc(point.get("prev_at"))
+    end_at = _as_utc(point.get("at"))
+    if start_at is None or end_at is None or not capture_rows:
+        return None
+    swing = float(point.get("swing") or 0.0)
+    dir_side = "left" if swing > 0 else "right"
+    by_pid: Dict[str, List[Dict[str, Any]]] = {}
+    for row in capture_rows:
+        pid = row.get("pid")
+        if pid is None:
+            continue
+        ts = _as_utc(row.get("observed_at"))
+        if ts is None or ts > end_at:
+            continue
+        by_pid.setdefault(str(pid), []).append((ts, row))
+    best: Optional[Dict[str, Any]] = None
+    for pid, entries in by_pid.items():
+        entries.sort(key=lambda e: e[0])
+        in_window = [e for e in entries if e[0] > start_at]
+        if not in_window:
+            continue
+        if player_sides is not None:
+            side = player_sides.get(pid)
+        elif point.get("left_roster_id") is not None and entries[0][1].get("roster_id") is not None:
+            rid = str(entries[0][1].get("roster_id"))
+            side = ("left" if rid == str(point.get("left_roster_id"))
+                    else "right" if rid == str(point.get("right_roster_id")) else None)
+        else:
+            side = None
+        if side is not None and side != dir_side:
+            continue
+        end_row = in_window[-1][1]
+        before = [e for e in entries if e[0] <= start_at]
+        start_row = before[-1][1] if before else in_window[0][1]
+        try:
+            gain = float(end_row.get("actual_pts") or 0.0) - float(start_row.get("actual_pts") or 0.0)
+        except (TypeError, ValueError):
+            continue
+        raw_end = _parse_raw(end_row.get("observed_raw"))
+        raw_start = _parse_raw(start_row.get("observed_raw"))
+        td_kind, td_diff = None, 0
+        for key, kind in _TD_KINDS:
+            try:
+                diff = int(float(raw_end.get(key) or 0)) - int(float(raw_start.get(key) or 0))
+            except (TypeError, ValueError):
+                diff = 0
+            if diff > td_diff:
+                td_kind, td_diff = kind, diff
+        cand = {"pid": pid, "gain": gain, "td_kind": td_kind, "td_diff": td_diff,
+                "name": (player_names or {}).get(pid) or end_row.get("name")}
+        if best is None or (cand["gain"], cand["pid"]) > (best["gain"], best["pid"]):
+            best = cand
+    if best is None or not best.get("name"):
+        return None
+    gain = best["gain"]
+    if gain >= 6.0 and best["td_diff"] >= 1 and best["td_kind"]:
+        return f"{best['name']} {best['td_kind']} TD, +{gain:.1f}"
+    if gain >= 3.0:
+        return f"{best['name']} +{gain:.1f} in that stretch"
+    return None
+
+
 def get_turning_points(
     league_id: str,
     season: str,
@@ -218,28 +344,40 @@ def get_turning_points(
     matchup_key: str,
     limit: int = 4,
     min_swing: float = _TURNING_POINT_MIN_SWING,
+    player_names: Optional[Dict[str, str]] = None,
+    player_sides: Optional[Dict[str, str]] = None,
+    capture_rows: Optional[List[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
     """Archived turning points: the largest win-probability swings between
     consecutive snapshots for a matchup, oldest first. Each entry carries the
-    timestamp, swing, which side it favored, and the live-projected score at
-    that moment. Returns [] on any failure."""
+    timestamp, swing, which side it favored, the score at that moment, the
+    previous snapshot (for cause windows), and, when the live capture data
+    can name it, the play that caused the swing. Returns [] on any failure.
+
+    Selection: the top ``limit`` swings by size; when those all move toward
+    one side, the other side's biggest step is added too, so a team that
+    led for a stretch is never shut out of its own turning points.
+    """
     try:
         ensure_table()
     except Exception:
         log.debug("sunday drama ensure_table failed", exc_info=True)
         return []
+    cap_rows = capture_rows
     try:
         with _get_conn() as conn:
             rows = conn.execute(
                 """
                 SELECT observed_at, left_win_prob, left_pts, right_pts,
-                       left_name, right_name
+                       left_name, right_name, left_roster_id, right_roster_id
                   FROM matchup_moments
                  WHERE league_id = %s AND season = %s AND week = %s AND matchup_key = %s
                  ORDER BY observed_at ASC, id ASC
                 """,
                 (league_id, season, week, matchup_key),
             ).fetchall()
+            if cap_rows is None:
+                cap_rows = _load_capture_rows(conn, league_id, season, week, matchup_key)
     except Exception:
         log.debug("sunday drama get_turning_points failed", exc_info=True)
         return []
@@ -255,18 +393,41 @@ def get_turning_points(
         swings.append(
             {
                 "at": cur.get("observed_at"),
+                "prev_at": prev.get("observed_at"),
                 "swing": swing,
                 "before": float(prev["left_win_prob"]),
                 "after": float(cur["left_win_prob"]),
                 "to": leader_of(cur["left_win_prob"]),
                 "left_name": cur.get("left_name") or prev.get("left_name") or "Left team",
                 "right_name": cur.get("right_name") or prev.get("right_name") or "Right team",
+                "left_roster_id": cur.get("left_roster_id"),
+                "right_roster_id": cur.get("right_roster_id"),
                 "left_pts": cur.get("left_pts") or 0.0,
                 "right_pts": cur.get("right_pts") or 0.0,
+                "prev_left_pts": prev.get("left_pts") or 0.0,
+                "prev_right_pts": prev.get("right_pts") or 0.0,
             }
         )
-    top = sorted(swings, key=lambda s: abs(s["swing"]), reverse=True)[: max(1, int(limit))]
-    return sorted(top, key=lambda s: (str(s["at"]),))
+    ranked = sorted(swings, key=lambda s: abs(s["swing"]), reverse=True)
+    selected = ranked[: max(1, int(limit))]
+    if selected:
+        dirs = {"left" if s["swing"] > 0 else "right" for s in selected}
+        if len(dirs) == 1:
+            for cand in ranked[len(selected):]:
+                if ("left" if cand["swing"] > 0 else "right") not in dirs:
+                    selected.append(cand)
+                    break
+    selected = sorted(selected, key=lambda s: (str(s["at"]),))
+    if cap_rows:
+        for point in selected:
+            try:
+                cause = _cause_for_point(point, cap_rows, player_names, player_sides)
+            except Exception:
+                log.debug("sunday drama cause failed", exc_info=True)
+                cause = None
+            if cause:
+                point["cause"] = cause
+    return selected
 
 
 def format_moment_time(dt: Any) -> str:
@@ -303,55 +464,96 @@ def flip_banner_html(new_leader_name: str, new_leader_pct: int,
     )
 
 
+def _named_odds(point: Dict[str, Any]) -> tuple:
+    """(before, after) win odds for the team the headline names.
+
+    Stored before/after are always the LEFT team's probability; when the
+    headline names the right team, its odds are the complement. Showing
+    the left number next to the right team's name reads backwards (the
+    old bug: "Riley pulled away, 34% -> 17%").
+    """
+    before = round(float(point.get("before") or 0.0) * 100)
+    after = round(float(point.get("after") or 0.0) * 100)
+    if point.get("to") == "right":
+        return 100 - before, 100 - after
+    return before, after
+
+
 def turning_points_html(points: List[Dict[str, Any]]) -> str:
-    """Archived turning points for a finalized week."""
+    """Archived turning points for a finalized week.
+
+    A <details> closed by default, with the same edge treatment as the
+    ScoreZone Moments launcher row: card surface, 4px red accent strip,
+    red chevron. Expanding shows one list, hairline rows, no nested cards.
+    """
+    if not points:
+        return ""
     items = []
     for p in points:
         when = html.escape(format_moment_time(p.get("at")))
-        swing = float(p.get("swing") or 0.0)
-        before = round(float(p.get("before") or 0.0) * 100)
-        after = round(float(p.get("after") or 0.0) * 100)
         to = p.get("to")
-        name = html.escape(str(p.get("left_name") if to == "left" else p.get("right_name") or ""))
-        crossed = (before < 50) != (after < 50)
-        if crossed:
+        raw_name = str(p.get("left_name") if to == "left" else p.get("right_name") or "")
+        name = html.escape(raw_name)
+        before, after = _named_odds(p)
+        if before < 50 <= after:
             verb = "took the lead"
+        elif after > before:
+            verb = "pulled away"
         else:
-            # Swing moved the leader's number up (pulled away) or down (fell back).
-            leader_gained = (to == "left") == (swing > 0)
-            verb = "pulled away" if leader_gained else "fell back"
+            verb = "fell back"
+        delta = after - before
+        chip_cls = "is-right" if to == "right" else "is-left"
+        cause = str(p.get("cause") or "").strip()
+        cause_html = (
+            f"<span class=\"m-drama-tp-cause\">{html.escape(cause)}</span>"
+            if cause else ""
+        )
         try:
             lp = float(p.get("left_pts") or 0.0)
             rp = float(p.get("right_pts") or 0.0)
-            score = f"{lp:.1f} → {rp:.1f} final"
+            score = f"{lp:.1f} - {rp:.1f}"
         except (TypeError, ValueError):
             score = ""
-        score_html = f" <span class=\"m-drama-tp-score\">{html.escape(score)}</span>" if score else ""
-        # Visual swing bar: before% -> after% on a 0-100 track
+        score_html = (
+            f"<span class=\"m-drama-tp-score\">{html.escape(score)}</span>"
+            if score else ""
+        )
+        line2 = " ".join(x for x in (cause_html, score_html) if x)
         lo = min(before, after)
         hi = max(before, after)
-        swing_dir = "up" if after >= before else "down"
         items.append(
             "<li class=\"m-drama-tp-item\">"
             f"<div class=\"m-drama-tp-head\">"
             f"<span class=\"m-drama-tp-time\">{when}</span>"
             " <span class=\"m-drama-tp-dot\">&middot;</span> "
             f"<b>{name}</b> {verb}"
+            f"<span class=\"m-drama-tp-chip {chip_cls}\">{delta:+d}</span>"
             f"</div>"
-            f"<div class=\"m-drama-tp-swing\" data-dir=\"{swing_dir}\">"
-            f"<span class=\"m-drama-tp-wp from\">{before}% win odds</span>"
+            f"<div class=\"m-drama-tp-line2\">{line2}</div>"
+            f"<div class=\"m-drama-tp-swing\">"
+            f"<span class=\"m-drama-tp-odds-label\">{name} odds</span>"
+            f"<span class=\"m-drama-tp-wp from\">{before}%</span>"
             f"<span class=\"m-drama-tp-track\">"
-            f"<span class=\"m-drama-tp-fill\" style=\"left:{lo}%;width:{max(hi-lo,2)}%\"></span>"
-            f"<span class=\"m-drama-tp-marker\" style=\"left:{before}%\"></span>"
+            f"<span class=\"m-drama-tp-fill\" style=\"left:{lo}%;width:{max(hi - lo, 2)}%\"></span>"
+            f"<span class=\"m-drama-tp-tick\"></span>"
+            f"<span class=\"m-drama-tp-tick-label\">50%</span>"
+            f"<span class=\"m-drama-tp-pip from\" style=\"left:{before}%\"></span>"
+            f"<span class=\"m-drama-tp-pip to\" style=\"left:{after}%\"></span>"
             f"</span>"
-            f"<span class=\"m-drama-tp-wp to\">{after}% win odds</span>"
+            f"<span class=\"m-drama-tp-wp to\">{after}%</span>"
             f"</div>"
-            f"{score_html}"
             "</li>"
         )
+    count = len(points)
+    count_label = "1 swing" if count == 1 else f"{count} swings"
     return (
-        "<div class=\"m-drama-history\">"
-        "<div class=\"m-drama-history-title\">Turning points</div>"
+        "<details class=\"m-drama-history\">"
+        "<summary class=\"m-drama-summary\">"
+        "<span class=\"m-drama-accent\"></span>"
+        "<span class=\"m-drama-title\">Turning points</span>"
+        f"<span class=\"m-drama-count\">{count_label}</span>"
+        "<span class=\"m-drama-chevron\" aria-hidden=\"true\">›</span>"
+        "</summary>"
         f"<ul class=\"m-drama-tp-list\">{''.join(items)}</ul>"
-        "</div>"
+        "</details>"
     )

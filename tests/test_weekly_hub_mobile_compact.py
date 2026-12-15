@@ -171,9 +171,12 @@ def test_slide_carries_dots_under_its_head(monkeypatch):
 def test_turning_points_slim_and_board_carded_on_mobile():
     css = _css()
     # Turning Points: regular width (no 12px inset), single surface,
-    # no nested inner card.
+    # no nested inner card. The collapsed <details> carries the same
+    # edge as the ScoreZone Moments row (card, 1px border, red accent).
     assert ".weekly-hub .m-drama-history {\n        margin: 8px 0 2px;" in css
-    assert ".weekly-hub .m-drama-tp-item {\n        background: transparent;\n        border: none;" in css
+    assert ".m-drama-history {\n    margin: 10px 12px 10px;\n    background: var(--card);\n    border: 1px solid var(--border);" in css
+    assert ".m-drama-accent {" in css
+    assert "border-radius: 999px" not in css
     # Board rows sit on a white card like the Moments card.
     assert ".weekly-hub .m-body {\n        background: var(--card);" in css
     assert "border-radius: var(--radius);" in css
