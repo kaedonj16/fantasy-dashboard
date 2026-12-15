@@ -11517,6 +11517,10 @@ def render_standings(team_stats, length, all_play: dict = None,
     except Exception:
         _best_wk, _worst_wk = {}, {}
 
+    # Weekly-points series per owner (ascending week order) for the Trend
+    # column's sort key: the most recent week's points (the sparkline dot).
+    _weekly_pts_series = _standings_weekly_points(detailed_df)
+
     def _pp_status_cell(p):
         """Status column cell: colored dot + word from the playoff picture.
 
@@ -11590,7 +11594,25 @@ def render_standings(team_stats, length, all_play: dict = None,
         else:
             form_cell = "<span class='muted'>&ndash;</span>"
 
-
+        # Sort keys for cells whose visible text is not a clean key (the
+        # sorter reads data-sort-value first when present). Trend sorts by
+        # the most recent week's points; Form by a recency-weighted score
+        # over _seq (oldest -> newest, weights 1..n, W=1 / T=0.5 / L=0,
+        # normalized to 0..1). No data -> no attribute, never a fake key.
+        _pts_series = _weekly_pts_series.get(owner) or []
+        _trend_attr = (
+            f' data-sort-value="{_pts_series[-1]}"' if _pts_series else ""
+        )
+        if _seq:
+            _fw = 0.0
+            _ftot = 0.0
+            for _i, _r in enumerate(_seq):
+                _wgt = _i + 1
+                _ftot += _wgt
+                _fw += _wgt * (1.0 if _r == "W" else 0.5 if _r == "T" else 0.0)
+            _form_attr = f' data-sort-value="{_fw / _ftot:.4f}"'
+        else:
+            _form_attr = ""
 
         _ap = (all_play or {}).get(str(row['owner'])) or {}
         _luck = _ap.get('luck_delta')
@@ -11699,14 +11721,14 @@ def render_standings(team_stats, length, all_play: dict = None,
 
         rows.append(f"""
             <tr class="{_trcls}"{_mo_attr} data-rk-key="{html.escape(owner, quote=True)}">
-              <td class="num rank-cell">{rank_mark(int(row['Rank']), size=28, ring_others=False)}{mv_html}</td>
-              <td class="{_tdcls}">{team_cell}</td>
+              <td class="num rank-cell" data-sort-value="{int(row['Rank'])}">{rank_mark(int(row['Rank']), size=28, ring_others=False)}{mv_html}</td>
+              <td class="{_tdcls}" data-sort-value="{html.escape(owner, quote=True)}">{team_cell}</td>
               <td class="pp-status-cell {_status_mod}">{_status_inner}</td>
               <td>{record}</td>
               <td>{row['PF']:.1f}</td>
               <td>{row['PA']:.1f}</td>
-              <td class="st-trend-cell">{(sparklines or {}).get(owner) or ''}</td>
-              <td>{form_cell}</td>
+              <td class="st-trend-cell"{_trend_attr}>{(sparklines or {}).get(owner) or ''}</td>
+              <td{_form_attr}>{form_cell}</td>
               <td>{_luck_cell}</td>
               <td>{_seed_cell}</td>
               <td class="st-detail-col num">{_allplay}</td>
@@ -11751,26 +11773,26 @@ def render_standings(team_stats, length, all_play: dict = None,
         <table id="stats" class="standings-table" data-page="standings"{' data-divisions="1"' if _use_div else ''}>
           <thead>
             <tr>
-              <th scope="col">Seed</th>
-              <th scope="col">Team</th>
-              <th scope="col">Status</th>
-              <th scope="col">Record</th>
-              <th scope="col">PF</th>
-              <th scope="col">PA</th>
-              <th scope="col" class="st-trend-th" title="Points-for by week (most recent at the dot)">Trend</th>
-              <th scope="col">Form</th>
-              <th scope="col" title="Actual wins minus expected wins (from all-play). + = luckier than your scoring earned.">Luck</th>
-              <th scope="col" title="Where you'd be seeded by all-play record instead of actual wins.">Exp. Seed</th>
-              <th scope="col" class="st-detail-col" title="All-play win rate: how this team fares against every other team each week. This is what the power rankings sort by.">All-Play</th>
-              <th scope="col" class="st-detail-col" title="Fraction of games won.">Win %</th>
-              <th scope="col" class="st-detail-col" title="Season lineup efficiency: actual points ÷ optimal-start points.">EFF</th>
-              <th scope="col" class="st-detail-col" title="Max PF: the most points this team could have scored all season by starting its optimal lineup every week. EFF is PF ÷ Max PF.">Max PF</th>
-              <th scope="col" class="st-detail-col" title="Average points per game.">Average</th>
-              <th scope="col" class="st-detail-col" title="Standard deviation of weekly points.">Std Dev</th>
-              <th scope="col" class="st-detail-col" title="Highest single-week score.">Best Week</th>
-              <th scope="col" class="st-detail-col" title="Lowest single-week score.">Worst Week</th>
-              <th scope="col" class="st-detail-col" title="Strength of schedule faced so far.">SOS Past</th>
-              <th scope="col" class="st-detail-col" title="Strength of remaining schedule.">SOS Future</th>
+              <th scope="col" data-col="0">Seed</th>
+              <th scope="col" data-col="1">Team</th>
+              <th scope="col" data-col="2">Status</th>
+              <th scope="col" data-col="3">Record</th>
+              <th scope="col" data-col="4">PF</th>
+              <th scope="col" data-col="5">PA</th>
+              <th scope="col" data-col="6" class="st-trend-th" title="Points-for by week (most recent at the dot)">Trend</th>
+              <th scope="col" data-col="7">Form</th>
+              <th scope="col" data-col="8" title="Actual wins minus expected wins (from all-play). + = luckier than your scoring earned.">Luck</th>
+              <th scope="col" data-col="9" title="Where you'd be seeded by all-play record instead of actual wins.">Exp. Seed</th>
+              <th scope="col" data-col="10" class="st-detail-col" title="All-play win rate: how this team fares against every other team each week. This is what the power rankings sort by.">All-Play</th>
+              <th scope="col" data-col="11" class="st-detail-col" title="Fraction of games won.">Win %</th>
+              <th scope="col" data-col="12" class="st-detail-col" title="Season lineup efficiency: actual points ÷ optimal-start points.">EFF</th>
+              <th scope="col" data-col="13" class="st-detail-col" title="Max PF: the most points this team could have scored all season by starting its optimal lineup every week. EFF is PF ÷ Max PF.">Max PF</th>
+              <th scope="col" data-col="14" class="st-detail-col" title="Average points per game.">Average</th>
+              <th scope="col" data-col="15" class="st-detail-col" title="Standard deviation of weekly points.">Std Dev</th>
+              <th scope="col" data-col="16" class="st-detail-col" title="Highest single-week score.">Best Week</th>
+              <th scope="col" data-col="17" class="st-detail-col" title="Lowest single-week score.">Worst Week</th>
+              <th scope="col" data-col="18" class="st-detail-col" title="Strength of schedule faced so far.">SOS Past</th>
+              <th scope="col" data-col="19" class="st-detail-col" title="Strength of remaining schedule.">SOS Future</th>
             </tr>
           </thead>
           <tbody>

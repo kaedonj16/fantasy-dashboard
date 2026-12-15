@@ -10171,13 +10171,27 @@ function initStandingsSort(root = document) {
   tbl.__sortInited = true;
 
   // Column indexes for #stats (see render_standings thead): 0 Seed, 1 Team,
-  // 2 Status, 3 Record, 4 PF, 5 PA, 6 Trend, 7 Form, 8 Luck, 9 Exp. Seed.
-  // Status (2) is text; the numeric set starts at Record. The default sort is
-  // Record desc, then PF desc — it must never point at Status (PR #2743
-  // inserted that column at index 2 and the stale indexes sorted by it).
-  const NUMERIC_COLS = new Set([3, 4, 5, 6, 7, 8, 9]);
+  // 2 Status, 3 Record, 4 PF, 5 PA, 6 Trend, 7 Form, 8 Luck, 9 Exp. Seed,
+  // 10 All-Play, 11 Win %, 12 EFF, 13 Max PF, 14 Average, 15 Std Dev,
+  // 16 Best Week, 17 Worst Week, 18 SOS Past, 19 SOS Future.
+  // Only Team (1) and Status (2) sort as text; every other column is
+  // numeric. The default sort is Record desc, then PF desc — it must
+  // never point at Status (PR #2743 inserted that column at index 2 and
+  // the stale indexes sorted by it).
+  const NUMERIC_COLS = new Set([0, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
 
   const getVal = (cell, idx) => {
+    // An explicit data-sort-value wins over the visible text: Seed carries
+    // its int rank, Team the bare owner name (the cell also holds sub-lines
+    // like "Division leader"), Trend the latest week's points and Form a
+    // recency-weighted score. Record has no data-sort-value, so its
+    // composite logic below is untouched.
+    const rawKey = cell?.getAttribute?.("data-sort-value");
+    if (rawKey !== null && rawKey !== undefined && rawKey !== "") {
+      if (!NUMERIC_COLS.has(idx)) return rawKey.toLowerCase();
+      const kn = parseFloat(String(rawKey).replace(/,/g, ""));
+      if (Number.isFinite(kn)) return kn;
+    }
     const t = (cell?.textContent || "").trim();
     if (!NUMERIC_COLS.has(idx)) return t.toLowerCase();
     if (idx === 3) {

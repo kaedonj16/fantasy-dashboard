@@ -4754,6 +4754,12 @@ button:hover {
     background: var(--card);
 }
 
+/* Standings page: every column header is click-to-sort (initStandingsSort);
+   the global .sorted-asc/.sorted-desc rules supply the arrow. */
+.standings-table[data-page="standings"] thead th[data-col] {
+    cursor: pointer;
+}
+
 .standings-table tr {
     min-height: 46px;
 }
