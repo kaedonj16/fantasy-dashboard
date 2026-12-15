@@ -1408,13 +1408,29 @@ def score_one_player(
             round(multitask["season1_ppr"], 1) if multitask.get("season1_ppr") is not None else None
         ),
         "prev_ppr_ppg": round(prev_ppr_ppg, 2),
+        "prior_targets": round(float(prev_usage.get("targets") or 0), 1),
+        "prior_carries": round(float(prev_usage.get("carries") or 0), 1),
         # Projected usage, stored so build_season's team conservation
         # diagnostic (PR3, log-only) can sum board projections per team.
         "projected_targets": round(float(projected_usage.get("targets") or 0), 1) if not is_rookie else None,
         "projected_carries": round(float(projected_usage.get("carries") or 0), 1) if not is_rookie else None,
     }
 
+    _proj_ctx = None
+    if not is_rookie:
+        _proj_ctx = {
+            "projected_usage": dict(projected_usage),
+            "efficiency_metrics": efficiency_metrics,
+            "prev_usage": prev_usage,
+            "age": age,
+            "aggregate": aggregate,
+            "component_scores": dict(component_scores),
+            "competition_threat": competition_threat,
+            "contested_share_targets": (component_details.get("opportunity_opened") or {}).get("share_targets"),
+        }
+
     return {
+        "_proj_ctx": _proj_ctx,
         "player_id": gsis_id,          # will be replaced by sleeper_id below
         "player_name": name,
         "season": prediction_season + 1,  # the season being predicted
@@ -1460,11 +1476,16 @@ def score_one_player(
 # MAIN PIPELINE
 # ==============================================================================
 
-def _log_team_conservation(scored: list, prior_usage: dict) -> None:
-    """PR3 diagnostic (log-only): sum the board's projected targets/carries
-    per team and warn when they exceed 110% of that team's prior-season
-    totals. No row is changed or dropped - this exists so stacked credits
-    become visible in build logs."""
+TEAM_CONSERVATION_CAP = 1.10  # board projections may not exceed 110% of prior team totals
+
+
+def _team_usage_totals(scored: list, prior_usage: dict):
+    """(prior_totals, proj_totals, proj_rows) per team for targets/carries.
+
+    prior_totals sums EVERY player's prior-season usage on the team;
+    proj_totals sums only the scored candidates' projected usage - so a
+    candidate sum above the cap means the board alone is projecting more
+    work than the whole team had last season."""
     prior_totals: dict[str, dict] = {}
     for u in (prior_usage or {}).values():
         t = str(u.get("team") or "")
@@ -1474,6 +1495,7 @@ def _log_team_conservation(scored: list, prior_usage: dict) -> None:
         agg["targets"] += float(u.get("targets") or 0)
         agg["carries"] += float(u.get("carries") or 0)
     proj_totals: dict[str, dict] = {}
+    proj_rows: dict[str, list] = {}
     for r in scored:
         cd = r.get("component_details") or {}
         if isinstance(cd, str):
@@ -1488,14 +1510,163 @@ def _log_team_conservation(scored: list, prior_usage: dict) -> None:
         agg = proj_totals.setdefault(t, {"targets": 0.0, "carries": 0.0})
         agg["targets"] += float(proj.get("projected_targets") or 0)
         agg["carries"] += float(proj.get("projected_carries") or 0)
+        proj_rows.setdefault(t, []).append(r)
+    return prior_totals, proj_totals, proj_rows
+
+
+def _log_team_conservation(scored: list, prior_usage: dict) -> None:
+    """PR3 diagnostic (log-only): sum the board's projected targets/carries
+    per team and warn when they exceed 110% of that team's prior-season
+    totals. No row is changed or dropped - this exists so stacked credits
+    become visible in build logs."""
+    prior_totals, proj_totals, _ = _team_usage_totals(scored, prior_usage)
     for team, agg in sorted(proj_totals.items()):
         prior = prior_totals.get(team)
         if not prior or prior["targets"] <= 0:
             continue
         for key in ("targets", "carries"):
-            if prior[key] > 0 and agg[key] > 1.10 * prior[key]:
+            if prior[key] > 0 and agg[key] > TEAM_CONSERVATION_CAP * prior[key]:
                 print(f"  [conservation] {team} projected {key} {agg[key]:.0f} "
                       f"exceed 110% of prior team total {prior[key]:.0f} (log-only)")
+
+
+def _enforce_team_conservation(scored: list, contexts: list, prior_usage: dict) -> int:
+    """FU3: turn the PR3 log-only diagnostic into a real constraint.
+
+    For each team + usage key (targets, carries) whose scored candidates'
+    projected sum exceeds TEAM_CONSERVATION_CAP x the team's prior-season
+    total, scale down ONLY the credit above each candidate's prior usage
+    (projected - prior), proportionally across that team's candidates, so
+    the team sum lands exactly on the cap. Prior-role baselines are never
+    cut - the guard removes stacked credit, not existing roles. Adjusted
+    players' multitask projections are then recomputed through the same
+    compute_multitask_predictions path with the scaled usage, so
+    season1/cumulative/peak stay consistent with the stored usage.
+
+    ``contexts`` is parallel to ``scored`` (score_one_player's private
+    _proj_ctx dicts, or None). Returns the number of adjusted players.
+    Mutates rows in place; adjusted rows are marked in
+    component_details.projections (conservation_adjusted + factors)."""
+    from data_building.breakout_engine.multitask_predictions import (
+        compute_multitask_predictions,
+    )
+
+    prior_totals, proj_totals, proj_rows = _team_usage_totals(scored, prior_usage)
+    ctx_by_id = {id(r): c for r, c in zip(scored, contexts)}
+
+    # Per (team, key) credit scale factor in [0, 1]; 1.0 = no adjustment.
+    factors: dict[tuple, float] = {}
+    for team, agg in proj_totals.items():
+        prior = prior_totals.get(team)
+        if not prior:
+            continue
+        for key in ("targets", "carries"):
+            if prior[key] <= 0 or agg[key] <= TEAM_CONSERVATION_CAP * prior[key]:
+                continue
+            cap = TEAM_CONSERVATION_CAP * prior[key]
+            base_sum = 0.0
+            credit_sum = 0.0
+            for r in proj_rows.get(team, []):
+                cd = json.loads(r["component_details"]) if isinstance(
+                    r.get("component_details"), str) else (r.get("component_details") or {})
+                proj = cd.get("projections") or {}
+                p = float(proj.get(f"projected_{key}") or 0)
+                b = float(proj.get(f"prior_{key}") or 0)
+                # An arrival's prior baseline was earned on ANOTHER team: it
+                # is not an established base in this team's offense, so the
+                # whole projection counts as credit here. (Without this, a
+                # team importing a WR1 sees base_sum alone exceed the cap,
+                # the factor collapses to 0, and the cap still fails.)
+                ctx = ctx_by_id.get(id(r))
+                prev_team = str((ctx or {}).get("prev_usage", {}).get("team") or "")
+                if prev_team and prev_team != team:
+                    b = 0.0
+                base_sum += min(p, b)
+                credit_sum += max(0.0, p - b)
+            if credit_sum <= 0:
+                continue
+            f = (cap - base_sum) / credit_sum
+            factors[(team, key)] = min(1.0, max(0.0, f))
+
+    if not factors:
+        return 0
+
+    adjusted = 0
+    for team, rows in proj_rows.items():
+        f_tgt = factors.get((team, "targets"))
+        f_car = factors.get((team, "carries"))
+        if f_tgt is None and f_car is None:
+            continue
+        for r in rows:
+            ctx = ctx_by_id.get(id(r))
+            if not ctx:
+                continue
+            cd = json.loads(r["component_details"]) if isinstance(
+                r.get("component_details"), str) else dict(r.get("component_details") or {})
+            proj = dict(cd.get("projections") or {})
+            usage = dict(ctx["projected_usage"])
+            changed = False
+            prev_team = str(ctx["prev_usage"].get("team") or "")
+            for key, f in (("targets", f_tgt), ("carries", f_car)):
+                if f is None or f >= 1.0:
+                    continue
+                prior_v = float(proj.get(f"prior_{key}") or 0)
+                if prev_team and prev_team != team:
+                    prior_v = 0.0  # arrival: full projection is credit (above)
+                cur = float(usage.get(key) or 0)
+                if cur > prior_v:
+                    usage[key] = prior_v + (cur - prior_v) * f
+                    changed = True
+            if not changed:
+                continue
+            cs = ctx["component_scores"]
+            mt = compute_multitask_predictions(
+                position=r["position"],
+                breakout_score=ctx["aggregate"],
+                readiness_score=cs["player_readiness"],
+                confidence_score=cs["confidence"],
+                role_trajectory_score=cs["role_trajectory"],
+                projected_usage=usage,
+                efficiency_metrics=ctx["efficiency_metrics"],
+                prev_usage=ctx["prev_usage"],
+                age=ctx["age"],
+                competition_threat=ctx["competition_threat"],
+                contested_share_targets=ctx["contested_share_targets"],
+                opportunity_score=cs["opportunity_opened"],
+                competition_removed_score=cs["competition_removed"],
+                team_environment_score=cs["team_environment"],
+            )
+            prev_ppg = float(ctx["prev_usage"].get("ppr_ppg") or 0)
+            s1 = mt.get("season1_ppr")
+            if s1 is not None and prev_ppg > 0:
+                s1 = round(0.80 * s1 + 0.20 * prev_ppg * 17, 1)
+                mt["season1_ppr"] = s1
+            if s1 is not None:
+                r["season1_ppr"] = round(float(s1), 1)
+                proj["season1_ppr"] = round(float(s1), 1)
+            if mt.get("cumulative_ppr") is not None:
+                r["cumulative_ppr"] = round(float(mt["cumulative_ppr"]), 1)
+            if mt.get("peak_ppr") is not None:
+                r["peak_ppr"] = round(float(mt["peak_ppr"]), 1)
+            proj["projected_targets"] = round(float(usage.get("targets") or 0), 1)
+            proj["projected_carries"] = round(float(usage.get("carries") or 0), 1)
+            proj["conservation_adjusted"] = True
+            if f_tgt is not None:
+                proj["conservation_factor_targets"] = round(f_tgt, 3)
+            if f_car is not None:
+                proj["conservation_factor_carries"] = round(f_car, 3)
+            cd["projections"] = proj
+            r["component_details"] = json.dumps(cd)
+            # The decline flag was computed from the pre-guard projection.
+            prev_p = float(r.get("prev_ppr_ppg") or 0)
+            if prev_p > 5.0 and s1 is not None:
+                r["projected_decline"] = bool(float(s1) / 17 < prev_p)
+            adjusted += 1
+            print(f"  [conservation] {team} {r.get('player_name')}: usage credit "
+                  f"scaled (targets x{f_tgt if f_tgt is not None else 1:.2f}, "
+                  f"carries x{f_car if f_car is not None else 1:.2f}) -> "
+                  f"season1 {r['season1_ppr']}")
+    return adjusted
 
 
 def build_season(
@@ -1601,6 +1772,7 @@ def build_season(
 
     # Score each eligible player
     scored: list[dict] = []
+    scored_ctx: list = []
     skipped_established = skipped_no_id = skipped_low = skipped_rookie = skipped_age = skipped_regression = 0
 
     for gsis_id, roster_entry in curr_rosters.items():
@@ -1679,6 +1851,7 @@ def build_season(
         )
         if result is None:
             continue
+        _ctx = result.pop("_proj_ctx", None)
 
         # PR5: the regression disqualifier is DELETED. A projected decline is
         # the model's honest output - it is stored as a flag on the row, not
@@ -1715,6 +1888,7 @@ def build_season(
         # Replace GSIS ID with Sleeper ID for DB storage
         result["player_id"] = sleeper_id
         scored.append(result)
+        scored_ctx.append(_ctx)
 
     print(f"  {len(scored)} candidates (score>={min_score:.0f}) | "
           f"skipped: {skipped_established} established, "
@@ -1726,6 +1900,13 @@ def build_season(
         print("  Nothing to save.")
         return 0
 
+    # FU3: conservation is now a real guard, not just a log line. Over-
+    # subscribed teams have their candidates' stacked usage credit scaled
+    # back to the cap and their projections recomputed before anything is
+    # ranked or saved. (_log_team_conservation remains as the diagnostic.)
+    _n_adj = _enforce_team_conservation(scored, scored_ctx, prior_usage)
+    if _n_adj:
+        print(f"  [conservation] adjusted {_n_adj} player(s) on over-subscribed teams")
     _log_team_conservation(scored, prior_usage)
 
 
