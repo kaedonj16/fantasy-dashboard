@@ -4,14 +4,14 @@ History: the Fit 3 rework shrank Player to 148px, folded the rank into a
 subline under the player name, and pinned every metric column to 68px so
 Player + three metrics fit the phone wrap. That geometry only worked at
 exactly 3 metrics: at 1-2 metrics fixed layout stretched both visible
-columns, the lone value centered, and YOURS wrapped onto its own line.
+columns and the lone value centered.
 
 The table redesign (Kaedon-approved mock, 2026-11-30) keys the widths to
 the ACTUAL metric-column count, published by the schema JS as --am-pw /
 --am-mw on #amTable plus an am-cols-1 / am-cols-2 / am-cols-many class:
   1 metric:  Player flexes (JS-sized), metric pinned at 132px, value
-             right-aligned, the bar (with its average tick) back under
-             the value, YOURS riding the player subline.
+             centered, the bar (with its average tick) back under
+             the value.
   2 metrics: Player flexes, two 76px metric columns.
   3+:        Player pinned at 148px, metrics at 76px, sideways scroll.
 Column-count changes morph with one synchronized 320ms transition on
@@ -71,7 +71,9 @@ def test_metric_columns_come_from_the_count_keyed_var():
     assert ".am-barcell { width:var(--am-mw,76px); min-width:var(--am-mw,76px); max-width:var(--am-mw,76px); }" in block
     # The value wrap (78px on desktop) and the val min-width must release,
     # or the cell content would overflow the fixed column.
-    assert ".am-val-wrap { width:auto;" in block
+    # .am-table-prefixed so it beats the later base .am-val-wrap rule
+    # (width:78px / align-items:flex-end) in the cascade.
+    assert ".am-table .am-val-wrap { width:auto; align-items:center; }" in block
     assert ".am-val { min-width:0;" in block
     # Fixed layout is what pins the columns to the declared widths.
     assert ".am-table {" in block
@@ -110,39 +112,69 @@ def test_headers_match_their_columns():
     assert ".am-table th.am-barcell {" in block
     assert "white-space:normal" in block
     assert "text-align:center" in block
-    # The single-metric header right-aligns over its right-aligned values.
-    assert ".am-table.am-cols-1 th.am-barcell { text-align:right; }" in block
+    # The single-metric header centers over its centered values too
+    # (Kaedon, 2026-12-15: center the data in the columns).
+    assert ".am-table.am-cols-1 th.am-barcell { text-align:center; }" in block
     # Header row sticks at the top; the Player header is the corner cell
     # above the sticky body cells of its own column.
     assert ".am-table thead th { position:sticky; top:0;" in block
     assert ".am-table thead th.am-player { z-index:4; }" in block
 
 
-def test_single_metric_mode_restores_bar_under_right_aligned_value():
+def test_single_metric_mode_restores_bar_under_centered_value():
     block = _mobile_table_block(_style(_html()))
     assert ".am-table.am-cols-1 .am-metric-bar { display:block;" in block
     assert ".am-table.am-cols-1 .am-metric-cell {" in block
     assert "flex-direction:column-reverse" in block
-    assert ".am-table.am-cols-1 .am-val { font-size:15px; text-align:right; }" in block
+    assert ".am-table.am-cols-1 .am-val { font-size:15px; text-align:center; }" in block
+    assert ".am-table.am-cols-1 .am-val-row { justify-content:center; }" in block
     # The bar markup still carries the positional-average tick, so the
     # single-metric bar shows it with no new data plumbing.
     js = _script(_html())
     assert "am-bar-avg" in js
 
 
-def test_yours_rides_the_subline_on_mobile():
+def test_yours_chip_does_not_render_in_the_table():
+    # Removed 2026-12-15 at Kaedon's word (it clipped in the pinned
+    # player column): no YOURS chip in the subline, beside the name,
+    # or anywhere in the table render JS, and no badge CSS left over.
     block = _mobile_table_block(_style(_html()))
-    # The player cell no longer wraps, and the name block flexes instead
-    # of taking a full line that pushed the badge underneath.
     assert ".am-player-inner { flex-wrap:nowrap; }" in block
     assert ".am-player-main { flex:1 1 auto; min-width:0; }" in block
-    # The desktop sibling badge hides on phones...
-    assert ".am-player-inner > .am-owned-badge { display:none; }" in block
-    # ...because the render JS puts a badge inside the subline itself.
+    assert "am-owned-badge" not in block
+    assert "am-owned-badge" not in _style(_html())
     js = _script(_html())
     sub = js[js.index("const playerSub"):js.index("const playerCell")]
-    assert "am-owned-badge" in sub
-    assert "YOURS" in sub
+    assert "am-owned-badge" not in sub
+    assert "YOURS" not in sub
+    assert 'class="am-owned-badge"' not in js
+    assert ">YOURS<" not in js
+    # The subline still carries rank, team and position.
+    assert "'#' + rank + ' · '" in sub
+    assert "amTeamLabel(r)" in sub
+    assert "_subPos" in sub
+
+
+def test_mobile_player_names_are_smaller_and_left_aligned():
+    block = _mobile_table_block(_style(_html()))
+    # 13px on phones (desktop td text is 15px) so long names fit the
+    # pinned column; left-aligned against the left-aligned PLAYER header.
+    assert ".am-name { font-size:13px; text-align:left; }" in block
+    sub = block[block.index(".am-player-sub {"):]
+    assert "text-align:left" in sub[:sub.index("}")]
+
+
+def test_bar_scale_is_true_max_not_p95_capped():
+    js = _script(_html())
+    # The p95 * 1.3 outlier cap saturated the top bars at 100%.
+    assert "_p95" not in js
+    assert "const maxAbs = _trueMax || 1;" in js
+    # One-decimal widths: 13.29 -> 100, 11.69 -> 88.0, 10.15 -> 76.4.
+    assert "Math.round(Math.abs(v) / opts.capMax * 1000) / 10" in js
+    vals = [13.29, 11.69, 10.15, 10.08, 9.92]
+    widths = [round(min(100, max(2, round(v / 13.29 * 1000) / 10)), 1) for v in vals]
+    assert widths == [100, 88.0, 76.4, 75.8, 74.6]
+    assert len(set(widths)) == len(widths)
 
 
 def test_subline_renders_only_on_mobile():
