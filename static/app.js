@@ -38083,6 +38083,12 @@ window._rzDeriveDrive = function(game, fp, plays) {
   return {
     count: run.length,
     points: run.map(function(p) { return p.endAbs; }),
+    // Each play's own snap spot, in the same order as points: the board
+    // chains the trail snap-to-end per play (walking the ground between
+    // the previous play's end and this play's snap when they differ --
+    // penalty enforcement, a feed spot correction) instead of starting
+    // every segment at the previous play's end.
+    snaps: run.map(function(p) { return p.snapAbs; }),
     // Per-play kind for the pass/run dot cue, classified with the same
     // signals as the last-play chip: carries -> run; a sack counts as a
     // pass; pass attempts / passing yards -> pass. Anything without a
@@ -38401,20 +38407,50 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
   var prevEnded = seqMode ? extra.prevEnded : null;
   var SEQ_T = 2.6, SEQ_STEP = 0.7;
 
-  // ── The current drive: one continuous line --------------------------------
-  var segs = [], dotsSvg = '', lastLift = 0, lastKind = null, lastInc = false;
-  if (drive && !kickLive) {
-    var pts = [drive.startAbs].concat(drive.points);
-    var n = pts.length - 1;
-    for (var k = 0; k < n; k++) {
-      var x1 = X(pts[k]), x2 = X(pts[k + 1]);
-      var isPass = drive.kinds && drive.kinds[k] === 'pass' && !(drive.incs && drive.incs[k]);
-      var lf = isPass ? window._rzBumpLift(Math.abs(pts[k + 1] - pts[k])) : 0;
-      var d = (lf > 0 && x1 !== x2)
-        ? 'M' + x1 + ' ' + G.MY + ' Q' + r1((x1 + x2) / 2) + ' ' + r1(G.MY - 2 * lf) + ' ' + x2 + ' ' + G.MY
-        : 'M' + x1 + ' ' + G.MY + ' L' + x2 + ' ' + G.MY;
-      segs.push({ d: d, x1: x1, x2: x2, lift: lf, seq: drive.seqs ? drive.seqs[k] : null });
+  // ── One continuous trail through a drive's plays ---------------------------
+  // A drive is one chain: every play starts where the previous one ended.
+  // The settled path therefore contains exactly one 'M' and never lifts
+  // the pen: for each play, walk along the ground from the chain's
+  // current point to the play's own snap spot when it differs from the
+  // previous play's end (penalty enforcement between plays, a feed spot
+  // correction), then draw the play itself from its snap -- a completed
+  // pass as a single Q bump on its own snap-to-end gain, anything else
+  // flat. (Before 2026-12-14 every play was its own 'M' subpath starting
+  // at the previous play's END, so a walked-back snap made the next pass
+  // arc span ground a flat segment already covered: separate humps with
+  // a line running under the arcs, on a drive that is continuous.)
+  // Returns the joined single-'M' path plus, per play, its full portion
+  // (gap walk + play, own 'M', for the tap highlights / sequence replay)
+  // and its play-only portion (from its snap, for the arrival split).
+  var trailOf = function(startAbs, points, snaps, kinds, incs) {
+    var list = [], joined = '', cur = startAbs;
+    for (var ti = 0; ti < points.length; ti++) {
+      var snap = (snaps && snaps[ti] != null) ? snaps[ti] : cur;
+      var end = points[ti];
+      var isP = kinds && kinds[ti] === 'pass' && !(incs && incs[ti]);
+      var lf = isP ? window._rzBumpLift(Math.abs(end - snap)) : 0;
+      var cx = X(cur), sx = X(snap), ex = X(end);
+      var head = 'M' + cx + ' ' + G.MY;
+      var walk = (snap !== cur) ? ' L' + sx + ' ' + G.MY : '';
+      var play = '';
+      if (lf > 0 && sx !== ex) play = ' Q' + r1((sx + ex) / 2) + ' ' + r1(G.MY - 2 * lf) + ' ' + ex + ' ' + G.MY;
+      else if (end !== snap) play = ' L' + ex + ' ' + G.MY;
+      list.push({ d: head + walk + play, playD: 'M' + sx + ' ' + G.MY + play,
+        walk: walk, x1: cx, x2: ex, lift: lf });
+      joined += (ti === 0) ? head + walk + play : walk + play;
+      cur = end;
     }
+    return { segs: list, d: joined };
+  };
+
+  // ── The current drive: one continuous line --------------------------------
+  var segs = [], dotsSvg = '', lastLift = 0, lastKind = null, lastInc = false, driveTrailD = '';
+  if (drive && !kickLive) {
+    var trail = trailOf(drive.startAbs, drive.points, drive.snaps, drive.kinds, drive.incs);
+    driveTrailD = trail.d;
+    segs = trail.segs.map(function(s, k) {
+      return { d: s.d, playD: s.playD, walk: s.walk, x1: s.x1, x2: s.x2, lift: s.lift, seq: drive.seqs ? drive.seqs[k] : null };
+    });
     lastLift = segs.length ? segs[segs.length - 1].lift : 0;
     lastKind = drive.kinds ? drive.kinds[drive.kinds.length - 1] : null;
     lastInc = !!(drive.incs && drive.incs[drive.incs.length - 1]);
@@ -38447,9 +38483,18 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
         + '<path class="rz-fb2-line is-new" pathLength="1" style="animation-delay:' + dl + '" d="' + s.d + '" stroke="url(#' + uid + '-dr)"/>';
     });
   } else if (segs.length) {
-    var oldSegs = segs.slice(0, grow ? segs.length - 1 : segs.length);
-    var oldD = oldSegs.map(function(s) { return s.d; }).join(' ');
-    var newD = grow ? segs[segs.length - 1].d : '';
+    // Settled: the whole trail is the one continuous path. On a new
+    // play's arrival the split keeps that join exact -- the old path is
+    // the same continuous chain through the earlier plays plus the new
+    // play's ground walk to its snap, and the animated segment is the
+    // new play alone, starting at its own snap.
+    var oldD = driveTrailD, newD = '';
+    if (grow) {
+      var settled = trailOf(drive.startAbs, drive.points.slice(0, -1),
+        drive.snaps ? drive.snaps.slice(0, -1) : null, drive.kinds, drive.incs);
+      oldD = segs.length > 1 ? settled.d + segs[segs.length - 1].walk : '';
+      newD = segs[segs.length - 1].playD;
+    }
     if (oldD) {
       driveSvg += '<path class="rz-fb2-glow" d="' + oldD + '" filter="url(#' + uid + '-gl)"/>'
         + '<path class="rz-fb2-line" d="' + oldD + '" stroke="url(#' + uid + '-dr)"/>';
@@ -38468,16 +38513,9 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
   var ended = (!drive && extra.ended) ? extra.ended : null;
   var endSvg = '', endHtml = '';
   if (ended) {
-    var ep = [ended.startAbs].concat(ended.points), ed = '';
-    for (var ek = 0; ek < ep.length - 1; ek++) {
-      var ex1 = X(ep[ek]), ex2 = X(ep[ek + 1]);
-      var ePass = ended.kinds && ended.kinds[ek] === 'pass' && !(ended.incs && ended.incs[ek]);
-      var elf = ePass ? window._rzBumpLift(Math.abs(ep[ek + 1] - ep[ek])) : 0;
-      ed += (elf > 0 && ex1 !== ex2)
-        ? 'M' + ex1 + ' ' + G.MY + ' Q' + r1((ex1 + ex2) / 2) + ' ' + r1(G.MY - 2 * elf) + ' ' + ex2 + ' ' + G.MY + ' '
-        : 'M' + ex1 + ' ' + G.MY + ' L' + ex2 + ' ' + G.MY + ' ';
-    }
-    var endX = X(ep[ep.length - 1]);
+    // Same one-continuous-path construction as the live trail.
+    var ed = trailOf(ended.startAbs, ended.points, ended.snaps, ended.kinds, ended.incs).d;
+    var endX = X(ended.points.length ? ended.points[ended.points.length - 1] : ended.startAbs);
     var o = ended.outcome || null;
     // A punt's end dot sits where the punt LANDED (o.toAbs), not on
     // the drive's last scrimmage spot (2026-12-14).
@@ -38523,15 +38561,8 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
   var ghostSvg = '', ghostHtml = '';
   if (seqMode) {
     var pv = prevEnded;
-    var gp = [pv.startAbs].concat(pv.points), gd = '';
-    for (var gk = 0; gk < gp.length - 1; gk++) {
-      var qx1 = X(gp[gk]), qx2 = X(gp[gk + 1]);
-      var gPass = pv.kinds && pv.kinds[gk] === 'pass' && !(pv.incs && pv.incs[gk]);
-      var glf = gPass ? window._rzBumpLift(Math.abs(gp[gk + 1] - gp[gk])) : 0;
-      gd += (glf > 0 && qx1 !== qx2)
-        ? 'M' + qx1 + ' ' + G.MY + ' Q' + r1((qx1 + qx2) / 2) + ' ' + r1(G.MY - 2 * glf) + ' ' + qx2 + ' ' + G.MY + ' '
-        : 'M' + qx1 + ' ' + G.MY + ' L' + qx2 + ' ' + G.MY + ' ';
-    }
+    // Same one-continuous-path construction as the live trail.
+    var gd = trailOf(pv.startAbs, pv.points, pv.snaps, pv.kinds, pv.incs).d;
     var oType = pv.outcome ? pv.outcome.type : (pv.td ? 'td' : null);
     var gSpot = pv.points[pv.points.length - 1];
     var gTeam = pv.team;

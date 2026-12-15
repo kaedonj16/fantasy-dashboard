@@ -649,7 +649,7 @@ console.log(JSON.stringify({{drive: drive, neg: neg, sack: sack, mixed: mixed, n
 """
     out = json.loads(subprocess.check_output(["node", "-e", script], text=True))
     # The approved mock drive: start CAR 12, +8, +12, +4 to CAR 36.
-    assert out["drive"] == {"count": 3, "points": [20, 32, 36], "kinds": ["run", "pass", "run"],
+    assert out["drive"] == {"count": 3, "points": [20, 32, 36], "snaps": [12, 20, 32], "kinds": ["run", "pass", "run"],
                             "incs": [False, False, False], "seqs": [3, 4, 5], "rush": {"n": 2, "yds": 12},
                             "pass": {"cmp": 1, "att": 1, "yds": 12},
                             "firstSeq": 3, "lastSeq": 5, "pending": False, "td": False,
