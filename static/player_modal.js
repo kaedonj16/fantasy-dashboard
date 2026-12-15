@@ -339,7 +339,8 @@ function _pmStartEarlyFetches(playerId, descriptor) {
   let bytes = 0, generation = 0;
   const counters = window.__pmWarmMetrics = window.__pmWarmMetrics || {
     cacheHits: 0, inflightReuse: 0, speculativeStarts: 0, speculativeSkips: 0,
-    foregroundStarts: 0, detailsRendered: 0, clickToRenderMs: []
+    foregroundStarts: 0, detailsRendered: 0, clickToRenderMs: [], coreRetries: 0,
+    staleRenders: 0
   };
 
   function context(opts) {
@@ -425,32 +426,73 @@ function _pmStartEarlyFetches(playerId, descriptor) {
       return e&&Date.now()-e.ts<TTL&&e.data&&e.data.name&&!e.data.error?e.data:null;
     } catch(_){return null;}
   }
+  function staleLegacy(d) {
+    // Expired persistent copy, kept only as a last-resort render source:
+    // when the network path fails outright (after the retry below), a
+    // slightly stale profile beats the modal's error card. Freshness rules
+    // still govern the normal path (legacy() above); this is consulted
+    // only after both attempts have failed, and its result is never
+    // re-cached, so the next open revalidates against the network.
+    try {
+      let raw=localStorage.getItem(storageKey(d));
+      if(!raw&&!d.ctx.account)raw=localStorage.getItem('pm_cache_v3_'+d.url);
+      const e=JSON.parse(raw||'null');
+      return e&&e.data&&e.data.name&&!e.data.error?e.data:null;
+    } catch(_){return null;}
+  }
   function request(playerId, opts) {
     opts=opts||{}; const d=descriptor(playerId,opts);
     if(!eligible(d.id)) return Promise.reject(Object.assign(new Error('ineligible player'),{pmSkipped:true}));
     const hit=cache.get(d.key);
     if(hit && Date.now()-hit.ts<TTL){ cache.delete(d.key);cache.set(d.key,hit);counters.cacheHits++;return Promise.resolve(clone(hit.data)); }
-    if(hit) remove(d.key);
+    let expiredMem=null;
+    if(hit){ expiredMem=hit.data; remove(d.key); }
     const old=inflight.get(d.key);
     if(old){ counters.inflightReuse++; old.foreground=old.foreground||!opts.speculative; return old.promise.then(clone); }
     if(!opts.speculative){const saved=legacy(d);if(saved){put(d.key,saved,false,d);counters.cacheHits++;return Promise.resolve(clone(saved));}}
-    const startedGeneration=generation, controller=typeof AbortController!=='undefined'?new AbortController():null;
-    const init={headers:opts.speculative?{'X-BR-Speculative':'player-details'}:{}};
-    if(controller)init.signal=controller.signal;
-    const entry={foreground:!opts.speculative,controller:controller,promise:null};
+    const startedGeneration=generation;
+    const entry={foreground:!opts.speculative,controller:null,promise:null};
     counters[opts.speculative?'speculativeStarts':'foregroundStarts']++;
-    let timeoutId=null;
-    const fetcher=typeof window.brFetchWithTimeout==='function'
-      ? window.brFetchWithTimeout(d.url,init,REQUEST_TIMEOUT)
-      : Promise.race([fetch(d.url,init),new Promise((_,reject)=>{timeoutId=setTimeout(()=>{if(controller)controller.abort();reject(new Error('Player details timeout'));},REQUEST_TIMEOUT);})]);
-    entry.promise=Promise.resolve(fetcher).then(res=>{
-      if(res.status===204){counters.speculativeSkips++;const e=Object.assign(new Error('speculative skip'),{pmSkipped:true});throw e;}
-      if(!res.ok)throw new Error('HTTP '+res.status);return res.json();
+    function attempt(){
+      const controller=typeof AbortController!=='undefined'?new AbortController():null;
+      entry.controller=controller;
+      const init={headers:opts.speculative?{'X-BR-Speculative':'player-details'}:{}};
+      if(controller)init.signal=controller.signal;
+      let timeoutId=null;
+      const fetcher=typeof window.brFetchWithTimeout==='function'
+        ? window.brFetchWithTimeout(d.url,init,REQUEST_TIMEOUT)
+        : Promise.race([fetch(d.url,init),new Promise((_,reject)=>{timeoutId=setTimeout(()=>{if(controller)controller.abort();reject(new Error('Player details timeout'));},REQUEST_TIMEOUT);})]);
+      return Promise.resolve(fetcher).then(res=>{
+        if(res.status===204){counters.speculativeSkips++;const e=Object.assign(new Error('speculative skip'),{pmSkipped:true});throw e;}
+        if(!res.ok){const e=new Error('HTTP '+res.status);if(res.status>=400&&res.status<500)e.pmNoRetry=true;throw e;}
+        return res.json();
+      }).then(data=>{
+        if(!data||typeof data!=='object'||!data.name||data.error)throw new Error('Malformed player details');
+        return data;
+      }).finally(()=>{if(timeoutId)clearTimeout(timeoutId);});
+    }
+    // One quiet retry on failure -- the deferred payload's treatment,
+    // applied to the core request: a cold first attempt (the usual cause
+    // of the 12s timeout) warms the server-side caches, so the retry
+    // usually lands fast. Speculative 204 skips and 4xx answers are not
+    // retried. If the retry also fails and this is a foreground open, an
+    // expired cached copy (memory first, then localStorage) renders
+    // instead of the error card; with no copy, the failure propagates to
+    // the existing error card exactly as before.
+    entry.promise=attempt().catch(err=>{
+      if(err&&(err.pmSkipped||err.pmNoRetry))throw err;
+      counters.coreRetries++;
+      return attempt();
     }).then(data=>{
-      if(!data||typeof data!=='object'||!data.name||data.error)throw new Error('Malformed player details');
       if(startedGeneration===generation)put(d.key,data,entry.foreground,d);
       return clone(data);
-    }).finally(()=>{if(timeoutId)clearTimeout(timeoutId);if(inflight.get(d.key)===entry)inflight.delete(d.key);});
+    }).catch(err=>{
+      if(!opts.speculative&&!(err&&err.pmSkipped)){
+        const stale=expiredMem||staleLegacy(d);
+        if(stale){counters.staleRenders++;return clone(stale);}
+      }
+      throw err;
+    }).finally(()=>{if(inflight.get(d.key)===entry)inflight.delete(d.key);});
     // A click adopting a speculative request gets an immediate ordinary retry on a safe 204.
     entry.promise=entry.promise.catch(err=>{if(err&&err.pmSkipped&&entry.foreground){if(inflight.get(d.key)===entry)inflight.delete(d.key);return request(playerId,Object.assign({},opts,{speculative:false}));}throw err;});
     inflight.set(d.key,entry); return entry.promise.then(clone);

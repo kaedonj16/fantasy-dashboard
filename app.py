@@ -18863,6 +18863,46 @@ def _sleeper_stats_week_num(path: str) -> int:
 _WEEKLY_PTS_CACHE: dict = {}
 _WEEKLY_PTS_TTL = 900  # 15 min; weekly stat files change at most once a week
 
+_SLEEPER_WEEK_KICK_LOCK = threading.Lock()
+_SLEEPER_WEEK_KICK_INFLIGHT: set = set()
+
+
+def _kick_sleeper_week_files_async(season) -> None:
+    """Background version of _ensure_sleeper_week_files for request paths.
+
+    The synchronous ensure backfills missing week-stat files over the
+    network (post-deploy, Render's wiped disk makes EVERY week missing):
+    on the requesting thread that backfill was part of the player modal's
+    cold cost. Request paths now serve the files that are present and kick
+    this fill instead; the warm path keeps calling the synchronous ensure.
+    Deduped per season while a fill is in flight; never raises.
+    """
+    try:
+        season = int(season)
+    except (TypeError, ValueError):
+        return
+    try:
+        with _SLEEPER_WEEK_KICK_LOCK:
+            if season in _SLEEPER_WEEK_KICK_INFLIGHT:
+                return
+            _SLEEPER_WEEK_KICK_INFLIGHT.add(season)
+
+        def _run() -> None:
+            try:
+                _ensure_sleeper_week_files(season)
+            except Exception:
+                logger.debug("sleeper week files async fill failed", exc_info=True)
+            finally:
+                with _SLEEPER_WEEK_KICK_LOCK:
+                    _SLEEPER_WEEK_KICK_INFLIGHT.discard(season)
+
+        threading.Thread(
+            target=_run, daemon=True, name="sleeper-week-fill").start()
+    except Exception:
+        logger.debug("sleeper week files async kick failed", exc_info=True)
+        with _SLEEPER_WEEK_KICK_LOCK:
+            _SLEEPER_WEEK_KICK_INFLIGHT.discard(season)
+
 
 def _load_season_weekly_points(season: int, scoring_settings: dict,
                               weeks: "tuple | list | None" = None) -> dict:
@@ -18895,16 +18935,18 @@ def _load_season_weekly_points(season: int, scoring_settings: dict,
     key = (int(season), sig, effective_weeks)
     hit = _WEEKLY_PTS_CACHE.get(key)
     # The live season's week files are runtime-fetched and Render wipes
-    # cache/ on every deploy: backfill completed weeks on demand so PPG
-    # doesn't go N/A after a deploy. The ensure is a few stat() calls when
-    # the files already exist (zero network/parse); a per-season cooldown
-    # guards a Sleeper outage when they don't.
-    _ensure_sleeper_week_files(season)
+    # cache/ on every deploy, so missing weeks need a backfill for PPG to
+    # appear after a deploy. That backfill is network work: it no longer
+    # runs on the requesting thread (a cold post-deploy backfill was part
+    # of the player modal's >12s opens). Serve the files that are present
+    # and kick the fill in the background; the modal warm path runs the
+    # synchronous ensure so steady-state opens never see the gap.
     pattern = os.path.join(CACHE_DIR, "sleeper_stats", f"sleeper_stats_s{season}_w*.json")
     files = glob.glob(pattern)
     newest = max((os.path.getmtime(p) for p in files), default=0.0)
     if hit and time.time() - hit[0] < _WEEKLY_PTS_TTL and newest <= hit[0]:
         return hit[1]
+    _kick_sleeper_week_files_async(season)
     out: dict = {}
     positions = {}
     try:
@@ -18962,12 +19004,13 @@ def _load_season_snap_totals(season: int) -> dict:
     completed_weeks = tuple(qualification_policy(int(season)).completed_weeks)
     key = (int(season), completed_weeks)
     hit = _SNAP_TOTALS_CACHE.get(key)
-    _ensure_sleeper_week_files(season)
     pattern = os.path.join(CACHE_DIR, "sleeper_stats", f"sleeper_stats_s{season}_w*.json")
     files = glob.glob(pattern)
     newest = max((os.path.getmtime(p) for p in files), default=0.0)
     if hit and time.time() - hit[0] < _WEEKLY_PTS_TTL and newest <= hit[0]:
         return hit[1]
+    # Same off-request-thread backfill as _load_season_weekly_points.
+    _kick_sleeper_week_files_async(season)
     out: dict = {}
     try:
         for wf in sorted(files, key=_sleeper_stats_week_num):
@@ -36537,6 +36580,73 @@ def _player_details_cache_put(key, payload) -> None:
         pass
 
 
+# ── In-process build coalescing for player-details ──────────────────────────
+# A modal open fires the core and deferred requests in parallel. Both used
+# to run the FULL build simultaneously on a 1-worker / 4-thread server,
+# each paying the same cold caches (weekly points, rank rows, value table)
+# and contending for the same threads -- the core build's 12s client
+# timeout is exactly what that contention blows. Builders register their
+# payload key here; a sibling request for the same underlying build waits
+# briefly for the in-flight build to land in the payload cache instead of
+# starting a duplicate. Registration is per-process (the server runs one
+# worker) and strictly best-effort: any failure falls back to building.
+_PD_BUILD_EVENTS: dict = {}
+_PD_BUILD_LOCK = threading.Lock()
+_PD_WAIT_DEFERRED_S = 20.0  # deferred client budget is 30s + retry
+_PD_WAIT_CORE_S = 8.0       # core client budget is 12s (with a JS retry)
+
+
+def _pd_build_register(key):
+    """Claim the builder slot for a payload-cache key. Returns the event
+    the caller must pass to _pd_build_finish, or None when another thread
+    already owns the build (or key is None)."""
+    if key is None:
+        return None
+    try:
+        with _PD_BUILD_LOCK:
+            if key in _PD_BUILD_EVENTS:
+                return None
+            _ev = threading.Event()
+            _PD_BUILD_EVENTS[key] = _ev
+            return _ev
+    except Exception:
+        return None
+
+
+def _pd_build_finish(key, ev) -> None:
+    """Release a builder slot and wake any sibling waiting on it. The
+    payload cache put must happen BEFORE this call so woken siblings find
+    the finished payload. Never raises."""
+    if key is None or ev is None:
+        return
+    try:
+        with _PD_BUILD_LOCK:
+            if _PD_BUILD_EVENTS.get(key) is ev:
+                _PD_BUILD_EVENTS.pop(key, None)
+    except Exception:
+        pass
+    try:
+        ev.set()
+    except Exception:
+        pass
+
+
+def _pd_build_wait(key, timeout_s: float) -> bool:
+    """Wait for another thread's in-flight build of key, if one exists.
+    Returns True when a build was in flight and has now finished (the
+    caller should re-check the payload cache). Never raises."""
+    if key is None:
+        return False
+    try:
+        with _PD_BUILD_LOCK:
+            ev = _PD_BUILD_EVENTS.get(key)
+        if ev is None:
+            return False
+        return bool(ev.wait(max(0.0, float(timeout_s))))
+    except Exception:
+        return False
+
+
 _DEFERRED_STATS_KEYS = (
     "ppg", "ppg_rank", "ppg_ovr_rank", "ppg_season", "ppg_games",
     "total_pts", "total_pts_rank", "total_pts_ovr_rank",
@@ -36738,6 +36848,209 @@ def _prospect_data_for_player(player_id: str):
     return prospect_data
 
 
+def _player_details_deferred_from_core(player_id, season, platform, league_id,
+                                       modal_lt, modal_ls, core_payload):
+    """Deferred subset built on top of an already-built CORE payload.
+
+    The modal fires core and deferred in parallel; the deferred build used
+    to re-run the entire handler (value-table scan, ownership, hero
+    scoring, ADP, injury) just to add its handful of deferred-only sections
+    (value history, eligibility, prospect, breakout, playoff SoS, hero
+    correction). When the core payload is already in the payload cache,
+    this builds ONLY those extras and merges them over the core payload,
+    so a first open pays the common build once. The merge mirrors the
+    handler's own deferred sections (same scaling, same shapes) and the
+    result goes through the same _player_details_deferred_subset.
+
+    Never raises: returns None on any failure so the caller falls back to
+    the full build.
+    """
+    try:
+        if not isinstance(core_payload, dict) or not core_payload.get("name"):
+            return None
+        from utils.utils import load_relevant_index
+
+        # League context (no-build read, same cold contract as ownership)
+        # supplies scoring; a cold ctx degrades to the handler's default
+        # scoring, exactly as a cold full build now does.
+        ctx = {}
+        if league_id:
+            try:
+                ctx = get_league_ctx_from_cache(
+                    platform, league_id, season, allow_build=False) or {}
+            except Exception:
+                ctx = {}
+        _ctx_scoring = ctx.get("scoring_settings") if isinstance(ctx, dict) else None
+        if isinstance(_ctx_scoring, dict) and _ctx_scoring:
+            scoring_settings = dict(_ctx_scoring)
+        else:
+            scoring_settings = {
+                "pass_yd": 0.04, "pass_td": 4.0, "pass_int": -2.0,
+                "rush_yd": 0.1, "rush_td": 6.0, "rec": 1.0, "rec_yd": 0.1,
+                "rec_td": 6.0, "fum_lost": -2.0, "pointsPerReception": 1.0,
+            }
+
+        players_index = load_relevant_index() or {}
+        player_meta = players_index.get(player_id, {}) or {}
+        if not player_meta:
+            player_meta = (load_players_index() or {}).get(player_id, {}) or {}
+        _pos = str(player_meta.get("pos") or core_payload.get("position") or "").upper()
+
+        player_value = {}
+        for _p in (get_model_value_table_cached() or []):
+            if isinstance(_p, dict) and str(_p.get("id")) == str(player_id):
+                player_value = _p
+                break
+
+        # Value history (dynasty + redraft), with the handler's FC/DP ratio
+        # rescale. Rows are copied before scaling: the cached lists are
+        # shared across requests.
+        value_history = [dict(_h) for _h in (_cached_value_history(
+            player_id, days=365, league_type=modal_lt, league_size=modal_ls,
+        ) or [])]
+        value_history_redraft = [dict(_h) for _h in (_cached_value_history(
+            player_id, days=365, league_type=modal_lt, league_size=modal_ls,
+            scoring_type="redraft",
+        ) or [])]
+        if value_history and player_value:
+            _corr_1qb = float(player_value.get("value") or 0)
+            _corr_sf = float(player_value.get("sf_value") or _corr_1qb)
+            _last_h = value_history[-1]
+            _raw_1qb = float(_last_h.get("value_1qb") or _last_h.get("value") or 0)
+            _raw_sf = float(_last_h.get("value_sf") or _last_h.get("value") or 0)
+            _ratio_1qb = (_corr_1qb / _raw_1qb) if _raw_1qb > 0 and abs(_corr_1qb - _raw_1qb) > 1.0 else 1.0
+            _ratio_sf = (_corr_sf / _raw_sf) if _raw_sf > 0 and abs(_corr_sf - _raw_sf) > 1.0 else 1.0
+            if _ratio_1qb != 1.0 or _ratio_sf != 1.0:
+                _is_sf = modal_lt == "sf"
+                for _h in value_history:
+                    if _h.get("value_1qb") is not None:
+                        _h["value_1qb"] = round(_h["value_1qb"] * _ratio_1qb, 1)
+                    if _h.get("value_sf") is not None:
+                        _h["value_sf"] = round(_h["value_sf"] * _ratio_sf, 1)
+                    _h["value"] = _h["value_sf"] if _is_sf else _h["value_1qb"]
+                    if _h.get("delta_from_prev") is not None:
+                        _ratio_primary = _ratio_sf if _is_sf else _ratio_1qb
+                        _h["delta_from_prev"] = round(_h["delta_from_prev"] * _ratio_primary, 1)
+
+        # TE-premium scaling, same as the handler's pass over both series.
+        _tep = te_premium_from_settings(scoring_settings)
+        _te_mult = (1.0 + _tep * 0.20) if (_tep and _pos == "TE") else 1.0
+        if _te_mult != 1.0:
+            for _h in value_history:
+                for _k in ("value_1qb", "value_sf", "value"):
+                    if _h.get(_k) is not None:
+                        _h[_k] = round(float(_h[_k]) * _te_mult, 1)
+            for _h in value_history_redraft:
+                for _k in ("value_1qb", "value_sf", "value"):
+                    if _h.get(_k) is not None:
+                        _h[_k] = round(float(_h[_k]) * _te_mult, 1)
+                if _h.get("delta_from_prev") is not None:
+                    _h["delta_from_prev"] = round(float(_h["delta_from_prev"]) * _te_mult, 1)
+
+        has_game_logs, has_metrics_rows = _player_nfl_eligibility_cached(
+            player_id, season)
+        has_advanced_metrics = _pos in {"QB", "RB", "WR", "TE"} and (
+            has_game_logs or has_metrics_rows)
+
+        prospect_data = _prospect_data_for_player(player_id)
+
+        # Playoff SoS over the league's playoff weeks when a ctx resolved.
+        playoff_sos = None
+        try:
+            _playoff_weeks = _PLAYOFF_WEEKS
+            if league_id and ctx:
+                _po_settings = (
+                    ctx.get("league_settings")
+                    or (ctx.get("league") or {}).get("settings")
+                    or ctx.get("settings")
+                    or {}
+                )
+                _pws = int(_po_settings.get("playoff_week_start") or 0)
+                if 1 <= _pws <= 17:
+                    _playoff_weeks = tuple(range(_pws, 18))
+            _sos = _playoff_sos_for(
+                season, player_meta.get("team") or core_payload.get("team"),
+                player_meta.get("pos") or core_payload.get("position"),
+                weeks=_playoff_weeks,
+            )
+            if _sos:
+                _sr, _st, _se = _sos
+                playoff_sos = {"rank": _sr, "total": _st, "ease": _se}
+                try:
+                    playoff_sos["weeks"] = _playoff_sos_weeks_for(
+                        season, player_meta.get("team") or core_payload.get("team"),
+                        player_meta.get("pos") or core_payload.get("position"),
+                        weeks=_playoff_weeks,
+                    )
+                except Exception:
+                    playoff_sos["weeks"] = []
+                try:
+                    _fpts_max = _playoff_fpts_max(
+                        season, player_meta.get("pos") or core_payload.get("position"))
+                    if _fpts_max:
+                        playoff_sos["fpts_max"] = _fpts_max
+                except Exception:
+                    pass
+        except Exception:
+            logger.debug("[player-details] deferred-from-core SoS skipped", exc_info=True)
+            playoff_sos = None
+
+        on_breakout_board = False
+        breakout_call = None
+        try:
+            on_breakout_board, breakout_call = _breakout_flags_cached(
+                player_id, season)
+            on_breakout_board = bool(on_breakout_board)
+        except Exception:
+            on_breakout_board = False
+            breakout_call = None
+
+        value_trend = None
+        try:
+            value_trend = _value_trend_from_history(value_history)
+        except Exception:
+            value_trend = None
+
+        is_rookie = _is_rookie_player(
+            player_meta.get("years_exp"),
+            player_meta.get("draft_year") or (prospect_data or {}).get("draft_class_year"),
+            season,
+        )
+
+        merged = dict(core_payload)
+        merged.update({
+            "value_history": value_history,
+            "value_history_redraft": value_history_redraft,
+            "value_trend": value_trend,
+            "prospect_data": prospect_data,
+            "has_prospect_data": bool(prospect_data),
+            "on_breakout_board": on_breakout_board,
+            "has_breakout_call": bool(on_breakout_board or breakout_call),
+            "breakout_call": breakout_call,
+            "playoff_sos": playoff_sos,
+            "has_game_logs": has_game_logs,
+            "has_advanced_metrics": has_advanced_metrics,
+            "is_rookie": is_rookie,
+        })
+
+        # Hero correction to the player's own completed weeks, as the
+        # full deferred build applies it over the shared-build stats.
+        _stats = dict(core_payload.get("stats") or {})
+        if _stats.get("scoring_data_status") == "available":
+            _correction = _hero_scoring_correction(
+                player_id, season, scoring_settings, _pos)
+            if _correction:
+                for _k in ("ppg", "ppg_rank", "ppg_ovr_rank", "ppg_games",
+                           "total_pts", "total_pts_rank", "total_pts_ovr_rank"):
+                    _stats[_k] = _correction[_k]
+                merged["stats"] = _stats
+
+        return _player_details_deferred_subset(merged)
+    except Exception:
+        logger.debug("[player-details] deferred-from-core failed", exc_info=True)
+        return None
+
+
 @app.route("/api/player-details/<player_id>")
 def api_player_details(player_id: str):
     """Get comprehensive player details for modal display."""
@@ -36789,21 +37102,70 @@ def api_player_details(player_id: str):
         _speculative = request.headers.get("X-BR-Speculative") == "player-details"
         _spec_ctx = None
         _ctx = None
+        _ctx_resolved = False
+        _pd_build_key = None
+        _pd_build_ev = None
         # Serve a fresh-enough built payload instead of rebuilding it.
         # Speculative requests bypass the cache entirely: their 204 gate
         # below must keep deciding from the live league snapshot.
         _pd_cache_key = None
+        _pd_core_key = None
         if not _speculative and _player_details_cache_active():
             _pd_cache_key = (
                 str(player_id), platform, str(league_id or ""), season,
                 _modal_lt, _modal_ls, str(session.get("account_id") or ""),
                 _MODEL_VALUE_CACHE_TS, _slim, _deferred,
             )
+            if _slim:
+                _pd_core_key = (
+                    str(player_id), platform, str(league_id or ""), season,
+                    _modal_lt, _modal_ls, str(session.get("account_id") or ""),
+                    _MODEL_VALUE_CACHE_TS, True, False,
+                )
             _pd_cached = _player_details_cache_get(_pd_cache_key)
             if _pd_cached is not None:
                 if _deferred:
                     return jsonify(_player_details_deferred_subset(_pd_cached))
                 return jsonify(_pd_cached)
+
+            def _deferred_from_core_response():
+                """Deferred answer reusing the cached CORE payload, or
+                None when no core payload is available / the extras build
+                fails (the caller then runs the full build)."""
+                if not _deferred or _pd_core_key is None:
+                    return None
+                _core_payload = _player_details_cache_get(_pd_core_key)
+                if _core_payload is None:
+                    return None
+                _subset = _player_details_deferred_from_core(
+                    player_id, season, platform, league_id,
+                    _modal_lt, _modal_ls, _core_payload)
+                return jsonify(_subset) if _subset is not None else None
+
+            if _deferred:
+                _reuse = _deferred_from_core_response()
+                if _reuse is not None:
+                    return _reuse
+            # Coalesce with a sibling build of the same underlying payload
+            # (the modal fires core + deferred in parallel): wait briefly
+            # for the in-flight build to land in the cache rather than
+            # starting a duplicate full build on the 4-thread worker.
+            _pd_build_key = _pd_core_key if _pd_core_key is not None else _pd_cache_key
+            _pd_build_ev = _pd_build_register(_pd_build_key)
+            if _pd_build_ev is None:
+                _pd_build_wait(
+                    _pd_build_key,
+                    _PD_WAIT_DEFERRED_S if _deferred else _PD_WAIT_CORE_S)
+                _pd_cached = _player_details_cache_get(_pd_cache_key)
+                if _pd_cached is not None:
+                    if _deferred:
+                        return jsonify(_player_details_deferred_subset(_pd_cached))
+                    return jsonify(_pd_cached)
+                if _deferred:
+                    _reuse = _deferred_from_core_response()
+                    if _reuse is not None:
+                        return _reuse
+                _pd_build_ev = _pd_build_register(_pd_build_key)
         if league_id and _speculative:
             _entry = DASHBOARD_CACHE.get(_cache_key(platform, season, league_id))
             if not _league_ctx_cache_valid(_entry, platform, season, league_id):
@@ -36813,14 +37175,44 @@ def api_player_details(player_id: str):
             if not isinstance(scoring_settings, dict) or not scoring_settings:
                 return ("", 204)
         elif league_id:
-            # Foreground requests retain exact provider synchronization, including
-            # Sleeper TE-premium scoring initialization.
-            if platform == "sleeper":
-                from dashboard_services.api import get_league as _get_league
-                _get_league(league_id)
+            # Scoring settings come from the already-resolved league
+            # context -- the same no-build read the ownership lookup below
+            # uses (allow_build=False: stale ctx when one exists, a
+            # background warm when none does). This path used to make a
+            # foreground provider call on every payload-cache miss
+            # (Sleeper get_league / other platforms' sync_league_globals)
+            # before that protected read: a live provider round-trip on
+            # the modal's critical path, on exactly the cold worker where
+            # the modal was already slowest. Live provider sync now
+            # happens only inside the background warm the accessor kicks.
+            _ctx = get_league_ctx_from_cache(
+                platform, league_id, season, allow_build=False)
+            _ctx_resolved = True
+            _ctx_scoring = (
+                (_ctx or {}).get("scoring_settings")
+                if isinstance(_ctx, dict) else None
+            )
+            if isinstance(_ctx_scoring, dict) and _ctx_scoring:
+                scoring_settings = dict(_ctx_scoring)
             else:
-                sync_league_globals(platform, league_id, season)
-            scoring_settings = get_normalized_scoring_settings(platform)
+                # Cold ctx: degrade to the default scoring (the same
+                # dict the no-league branch below uses) instead of
+                # blocking the modal on a provider call. Ownership
+                # degrades the same way (ownership_unknown below), and
+                # the background warm resolves the real settings for the
+                # next open.
+                scoring_settings = {
+                    "pass_yd": 0.04,
+                    "pass_td": 4.0,
+                    "pass_int": -2.0,
+                    "rush_yd": 0.1,
+                    "rush_td": 6.0,
+                    "rec": 1.0,
+                    "rec_yd": 0.1,
+                    "rec_td": 6.0,
+                    "fum_lost": -2.0,
+                    "pointsPerReception": 1.0,
+                }
         else:
             # Default scoring settings if no league context
             scoring_settings = {
@@ -36863,6 +37255,7 @@ def api_player_details(player_id: str):
                     "espnHeadshot": _espn or _local,
                 }
             else:
+                _pd_build_finish(_pd_build_key, _pd_build_ev)
                 return jsonify({"error": "Player not found"}), 404
 
         player_team = canon_team(player_meta.get("team", "")) or player_meta.get("team", "")
@@ -36968,8 +37361,10 @@ def api_player_details(player_id: str):
                 # ownership_unknown tells the client "not resolved yet" so a
                 # rostered player is not mislabeled a free agent on the first
                 # open after a deploy.
-                _ctx = _spec_ctx if _speculative else get_league_ctx_from_cache(
-                    platform, league_id, season, allow_build=False
+                _ctx = _spec_ctx if _speculative else (
+                    _ctx if _ctx_resolved else get_league_ctx_from_cache(
+                        platform, league_id, season, allow_build=False
+                    )
                 )
                 if not _ctx:
                     if _speculative:
@@ -37744,12 +38139,25 @@ def api_player_details(player_id: str):
         # must not mask the resolved ownership for the whole TTL window.
         if _pd_cache_key is not None and not ownership_unknown:
             _player_details_cache_put(_pd_cache_key, response)
+            if _deferred and _pd_core_key is not None:
+                # A deferred build ran the FULL build: share it under the
+                # core key too, so the sibling core request (or the next
+                # open) serves this build instead of paying a second one.
+                # The full payload is a superset of the core payload
+                # (same keys, deferred sections populated instead of
+                # neutral), so serving it as the core response is safe.
+                _player_details_cache_put(_pd_core_key, response)
 
+        _pd_build_finish(_pd_build_key, _pd_build_ev)
         if _deferred:
             return jsonify(_player_details_deferred_subset(response))
         return jsonify(response)
 
     except Exception as e:
+        try:
+            _pd_build_finish(_pd_build_key, _pd_build_ev)
+        except Exception:
+            pass
         logger.exception("[api_player_details] Error")
         import traceback
         traceback.print_exc()
@@ -51902,6 +52310,34 @@ def _warm_player_modal_caches() -> None:
         _warm_adp(_season)
     except Exception:
         logger.debug("warm: sleeper adp failed", exc_info=True)
+    # Pre-build the three 15-minute process-local rebuilds the modal hero
+    # pays for after every TTL expiry / worker recycle: the model value
+    # table (DB load + market zeroing), the weekly-points build (week-file
+    # parse + re-score) and the season rank rows, all under the DEFAULT
+    # scoring signature (the no-league modal open's exact key; league
+    # signatures are warmed per league by _kick_modal_league_warm). Doing
+    # them here -- background, semaphore-free but once per process per
+    # warm -- means the first user open after an expiry is a cache hit
+    # instead of a several-second rebuild. The week files were ensured
+    # synchronously above, on this warm thread, so the weekly build sees
+    # them. Each step best-effort.
+    try:
+        get_model_value_table_cached()
+    except Exception:
+        logger.debug("warm: model value table failed", exc_info=True)
+    try:
+        # Float-for-float identical to the handler's no-league default
+        # dict: the weekly-points cache key is an md5 of the JSON dump,
+        # so 4 and 4.0 would key different builds.
+        _warm_default_scoring = {
+            "pass_yd": 0.04, "pass_td": 4.0, "pass_int": -2.0,
+            "rush_yd": 0.1, "rush_td": 6.0, "rec": 1.0, "rec_yd": 0.1,
+            "rec_td": 6.0, "fum_lost": -2.0, "pointsPerReception": 1.0,
+        }
+        _load_season_weekly_points(_season, _warm_default_scoring)
+        _season_rank_rows(_season, _warm_default_scoring)
+    except Exception:
+        logger.debug("warm: weekly points / rank rows failed", exc_info=True)
     if not _week:
         return
     try:
