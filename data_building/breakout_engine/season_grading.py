@@ -110,6 +110,15 @@ SURFACED_BOARD_LIMIT = 15
 SURFACED_RANK_BLEND_WEIGHT = min(1.0, max(0.0, float(
     os.environ.get("BREAKOUT_RANK_BLEND_WEIGHT", "0.5"))))
 
+# Projected-growth blend weight, mirroring breakout_api's
+# BREAKOUT_RANK_GROWTH_WEIGHT (same env override, same default/clamp).
+SURFACED_RANK_GROWTH_WEIGHT = min(1.0, max(0.0, float(
+    os.environ.get("BREAKOUT_RANK_GROWTH_WEIGHT", "0.2"))))
+
+# Projected-growth damping, mirroring breakout_api's
+# BREAKOUT_RANK_GROWTH_DAMPING.
+SURFACED_RANK_GROWTH_DAMPING = 0.85
+
 STAGE_EARLY = "early"
 STAGE_FINAL = "final"
 STAGES = (STAGE_EARLY, STAGE_FINAL)
@@ -217,14 +226,39 @@ def select_final_preseason_calls(
     return [best[key] for key in sorted(best)]
 
 
+def _projected_growth_score(row: Dict[str, Any]) -> Optional[float]:
+    """0..1 normalized projected PPG growth for the board blend, or None
+    when the projection fields are unavailable. Mirrors
+    breakout_api._projected_growth_score; projection fields may arrive as
+    ``season1_ppr`` / ``prev_ppr_ppg`` (builder rows) or ``cd_season1_ppr``
+    / ``cd_prev_ppr_ppg`` (the DB loader's extracts)."""
+    s1 = _num(row.get("season1_ppr"))
+    if s1 is None:
+        s1 = _num(row.get("cd_season1_ppr"))
+    prev = _num(row.get("prev_ppr_ppg"))
+    if prev is None:
+        prev = _num(row.get("cd_prev_ppr_ppg"))
+    if s1 is None or prev is None:
+        return None
+    proj_ppg = float(s1) / 17.0
+    prev_ppg = float(prev)
+    delta = SURFACED_RANK_GROWTH_DAMPING * (proj_ppg - prev_ppg)
+    return max(0.0, min(1.0, (delta + 1.0) / 6.0))
+
+
 def _board_blend(row: Dict[str, Any]) -> float:
     """The board's ranking value for one snapshot row: blend weight on
-    the aggregate breakout score (0-100) + the remainder on the model's
-    hit probability. Mirrors breakout_api._breakout_blend."""
+    the aggregate breakout score (0-100), the growth weight on the
+    normalized projected growth, and the remainder on the model's hit
+    probability. Mirrors breakout_api._breakout_blend."""
     score = float(_num(row.get("breakout_opportunity_score")) or 0) / 100.0
     prob = float(_num(row.get("hit_probability")) or 0)
     w = SURFACED_RANK_BLEND_WEIGHT
-    return round(w * score + (1.0 - w) * prob, 4)
+    growth = _projected_growth_score(row)
+    if growth is None:
+        return round(w * score + (1.0 - w) * prob, 4)
+    gw = SURFACED_RANK_GROWTH_WEIGHT
+    return round(w * score + (1.0 - w - gw) * prob + gw * growth, 4)
 
 
 def _is_board_gated(row: Dict[str, Any]) -> bool:

@@ -176,7 +176,17 @@ BREAKOUT_BLOCKED_COMP_MIN = 8.0   # |competition_added_penalty| must exceed this
 # It reads the stored component scores and prints the count for a grid of
 # pivot/slope values so you can pick the pair that lands in range.
 BREAKOUT_CURVE_PIVOT = 55.0
-BREAKOUT_CURVE_SLOPE = 2.3
+# Round 3 (2026-12-15): slope 2.3 -> 1.45. The steep curve crushed the raw
+# aggregate's middle (raw ~41-48, where actual breakouts concentrate) to
+# scores of 22-38, under the board floor, while the board's top filled with
+# high-prior incumbents. Backtest on the canonical rebuilds (targets
+# 2023-2025, gated boards): slope 1.45 keeps every season's board in the
+# 6-8/15 hit band (6/7/7 vs 6/3/4-of-8 at 2.3) with the score-band
+# calibration gaps intact (+0.021/+0.045 pooled 2023+2024); steeper
+# candidates (1.5+) pushed the 70-79 band over-confident, flatter ones
+# (<=1.4) admitted weaker boards. See
+# breakout-audit-2026/scoring-round3-diagnosis.md.
+BREAKOUT_CURVE_SLOPE = 1.45
 
 # Component score ranges (most are 0-100)
 COMPONENT_SCORE_MIN = 0.0

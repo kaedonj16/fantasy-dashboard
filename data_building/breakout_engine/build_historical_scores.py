@@ -1910,15 +1910,21 @@ def build_season(
     _log_team_conservation(scored, prior_usage)
 
 
-    # Rank exactly the way the site's board does: by the score/hit-probability
-    # blend (dashboard_services.breakout_api._breakout_blend), not by raw score.
-    # The env var mirrors that module's BREAKOUT_RANK_BLEND_WEIGHT default.
+    # Rank exactly the way the site's board does: by the score/hit-probability/
+    # projected-growth blend (dashboard_services.breakout_api._breakout_blend),
+    # not by raw score. The env vars mirror that module's defaults.
     blend_w = min(1.0, max(0.0, float(os.environ.get("BREAKOUT_RANK_BLEND_WEIGHT", "0.5"))))
+    growth_w = min(1.0, max(0.0, float(os.environ.get("BREAKOUT_RANK_GROWTH_WEIGHT", "0.2"))))
 
     def _blend(r: dict) -> float:
         score = float(r.get("breakout_opportunity_score") or 0) / 100.0
         prob = float(r.get("hit_probability") or 0)
-        return blend_w * score + (1.0 - blend_w) * prob
+        s1 = r.get("season1_ppr")
+        prev = r.get("prev_ppr_ppg")
+        if s1 is None or prev is None:
+            return blend_w * score + (1.0 - blend_w) * prob
+        growth = max(0.0, min(1.0, (0.85 * (float(s1) / 17.0 - float(prev)) + 1.0) / 6.0))
+        return blend_w * score + (1.0 - blend_w - growth_w) * prob + growth_w * growth
 
     scored.sort(key=lambda x: -_blend(x))
 
