@@ -68,6 +68,7 @@ from dashboard_services.injuries import build_injury_report, render_injury_watch
 from dashboard_services.matchups import (
     compute_team_projections_for_weeks,
     compute_win_prob,
+    preview_roster_pairs,
     render_matchup_carousel_weeks,
     render_matchup_slide,
 )
@@ -16845,6 +16846,7 @@ def _render_weekly_highlights(
         proj_by_roster: Optional[dict] = None,
         matchups_by_week: Optional[dict] = None,
         avatars_by_roster: Optional[dict] = None,
+        playoff_week_start: Optional[int] = None,
 ) -> str:
     """Render sidebar highlight cards for a given week.
 
@@ -16910,6 +16912,33 @@ def _render_weekly_highlights(
                     "matchup_id": mid,
                     "use_score": proj,
                 })
+
+    # Playoff weeks pair by the bracket, never by the provider's raw
+    # matchup_id: Sleeper raw-groups bye teams with playing teams in
+    # playoff weeks (Caleb vs bye-week Riley, Make vs an eliminated
+    # team), which put a bye team in as an "opponent" and as Lowest
+    # Score at 0.0. Re-key the rows onto the same preview pairings the
+    # matchup slides show and drop every roster the bracket does not
+    # pair this week (byes, eliminated teams) from all four cards.
+    # playoff_week_start comes from the caller's ctx league_settings,
+    # never ambient thread state (see #3677).
+    if playoff_week_start and week >= int(playoff_week_start) and matchups_by_week:
+        _previews = matchups_by_week.get(week) or matchups_by_week.get(str(week)) or []
+        _pairs = preview_roster_pairs(_previews)
+        if _pairs:
+            _game_by_rid: dict = {}
+            for _gi, (_l_rid, _r_rid) in enumerate(_pairs):
+                _game_by_rid[_l_rid] = _gi
+                _game_by_rid[_r_rid] = _gi
+            _paired_rows = []
+            for _r in rows:
+                _gi = _game_by_rid.get(str(_r["roster_id"]))
+                if _gi is None:
+                    continue
+                _r = dict(_r)
+                _r["matchup_id"] = _gi
+                _paired_rows.append(_r)
+            rows = _paired_rows
 
     if not rows:
         return ""
@@ -29137,6 +29166,7 @@ def api_weekly_week():
         proj_by_roster=_api_proj_by_roster,
         matchups_by_week=matchups_by_week,
         avatars_by_roster=_api_avatars,
+        playoff_week_start=int((ctx.get("league_settings") or {}).get("playoff_week_start") or 0) or None,
     )
 
     _api_vid = str((ctx.get("viewer") or {}).get("viewer_roster_id") or "")

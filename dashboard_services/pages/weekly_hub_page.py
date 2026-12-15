@@ -367,6 +367,7 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
         proj_by_roster=proj_by_roster,
         matchups_by_week=matchups_by_week,
         avatars_by_roster=highlights_avatars,
+        playoff_week_start=int((ctx.get("league_settings") or {}).get("playoff_week_start") or 0) or None,
     )
 
     proj_warn_html = ""

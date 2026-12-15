@@ -537,6 +537,7 @@ def _build_matchup_context(
         team_by_rid: dict,
         division_by_rid: dict | None = None,
         division_names: dict | None = None,
+        week_pairs: list | None = None,
 ) -> list[dict]:
     """For each matchup this week, compute h2h record and prior meetings this season."""
     fin_df = df_weekly[(df_weekly["finalized"] == True) & (df_weekly["week"] <= selected_week)].copy()
@@ -550,6 +551,21 @@ def _build_matchup_context(
         pairs.setdefault(key, []).append((str(row["roster_id"]), float(row["points"])))
 
     this_week = {k: v for k, v in pairs.items() if k[0] == selected_week and len(v) == 2}
+
+    if week_pairs is not None:
+        # Playoff week: the raw matchup_id groups pair bye teams with
+        # playing teams, so the week's games come from the bracket
+        # pairings the caller derived from the matchup previews; points
+        # still come from the finalized df rows.
+        pts_by_rid = {
+            str(row["roster_id"]): float(row["points"])
+            for _, row in fin_df[fin_df["week"] == selected_week].iterrows()
+        }
+        this_week = {}
+        for i, (rid_a, rid_b) in enumerate(week_pairs):
+            if rid_a in pts_by_rid and rid_b in pts_by_rid:
+                this_week[(selected_week, -1 - i)] = [
+                    (rid_a, pts_by_rid[rid_a]), (rid_b, pts_by_rid[rid_b])]
 
     # Same-division annotation for the story payload (division games move
     # the division race directly). Only added when the league has divisions,
@@ -1222,12 +1238,6 @@ def build_weekly_recap_payload(
     # map without 2+ real divisions changes nothing at all.
     division_races = _build_division_races(
         df_weekly, storylines, selected_week, division_by_rid, division_names)
-    matchup_context = _build_matchup_context(
-        df_weekly, selected_week, team_by_rid,
-        division_by_rid=division_by_rid if division_races else None,
-        division_names=division_names)
-    div_rec_by_team = {row["team"]: row["division_record"]
-                       for race in division_races for row in race["teams"]}
 
     settings = (league or {}).get("settings") or {}
     playoff_start = int(settings.get("playoff_week_start") or 14)
@@ -1236,8 +1246,23 @@ def build_weekly_recap_payload(
 
     weeks_until_playoffs = max(0, playoff_start - 1 - selected_week)
 
-    # Identify upsets (lower-ranked-before beats higher-ranked-before)
     week_matchups_raw = matchups_by_week.get(selected_week) or matchups_by_week.get(str(selected_week)) or []
+    # Playoff weeks: the matchup context pairs from the bracket previews,
+    # not the df's raw matchup_id groups (which pair bye teams with
+    # playing teams). Regular weeks keep the raw groups.
+    _ctx_week_pairs = None
+    if selected_week >= playoff_start:
+        from dashboard_services.matchups import preview_roster_pairs
+        _ctx_week_pairs = preview_roster_pairs(week_matchups_raw) or None
+    matchup_context = _build_matchup_context(
+        df_weekly, selected_week, team_by_rid,
+        division_by_rid=division_by_rid if division_races else None,
+        division_names=division_names,
+        week_pairs=_ctx_week_pairs)
+    div_rec_by_team = {row["team"]: row["division_record"]
+                       for race in division_races for row in race["teams"]}
+
+    # Identify upsets (lower-ranked-before beats higher-ranked-before)
     upsets = []
     biggest_blowout = None
     for m in week_matchups_raw:

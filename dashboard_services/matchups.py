@@ -1527,6 +1527,27 @@ def build_matchup_preview(
     return out
 
 
+def preview_roster_pairs(previews) -> List[tuple]:
+    """(left_roster_id, right_roster_id) for each game in one week's
+    build_matchup_preview output, in preview order.
+
+    This is the pairing every other surface should consume for a week:
+    regular-season previews pair by the provider's matchup_id groups,
+    playoff previews pair by the bracket, and bye teams simply do not
+    appear. Slots without a resolved roster (TBD / unresolved feeder)
+    are skipped, so every pair here is two real teams.
+    """
+    pairs: List[tuple] = []
+    for m in previews or []:
+        if not isinstance(m, dict):
+            continue
+        left = str((m.get("left") or {}).get("roster_id") or "")
+        right = str((m.get("right") or {}).get("roster_id") or "")
+        if left and right and left != right:
+            pairs.append((left, right))
+    return pairs
+
+
 def _identity_part(value: Any) -> Optional[str]:
     """Normalize a provider id while rejecting absent/invalid id values."""
     if value is None or isinstance(value, bool):
