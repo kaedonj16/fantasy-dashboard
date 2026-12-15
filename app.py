@@ -24649,26 +24649,28 @@ def page_breakouts(platform: str, season: int, league_id: str):
         if (!s1) return null;
         const modelPpg = s1 / 17;
         // Confidence-adjusted spread + upside cap. MUST stay in sync with the
-        // modal formula in static/app.js (renderBreakoutHero): the cap was raised
-        // from 1.25 to 1.85 there because 1.25 capped BELOW the breakout threshold
-        // (>=1.4x) and hid the very jump this board exists to show. This copy was
-        // left at 1.25, which made the page card and the modal disagree.
-        const UPSIDE_CAP = 1.85;
-        const conf = Math.min(100, Math.max(30, parseFloat(candidate.confidence_score || 70)));
-        const halfSpread = 0.04 + (0.12 - 0.04) * (90 - conf) / 60;
+        // modal formula in static/player_modal.js (renderBreakoutHero).
+        // BREAKOUT_RANGE_V2 (guard: tests/test_breakout_display_honesty.py keeps
+        // this copy and the player_modal.js copy identical). No prior-PPG low
+        // floor: low = modelPpg * (1 - halfSpread) unconditionally, so a range
+        // can show a decline. UPSIDE_CAP 1.45 references the single hit
+        // definition (prior x1.15 grading bar, PR4) plus headroom.
+        const UPSIDE_CAP = 1.45;
+        const conf = Math.min(100, Math.max(0, parseFloat(candidate.confidence_score || 70)));
+        const halfSpread = 0.10 + (100 - conf) / 100 * 0.15;
         const highRaw = modelPpg * (1 + halfSpread);
         const high = (prevPpg > 0 && highRaw > prevPpg * UPSIDE_CAP) ? prevPpg * UPSIDE_CAP : highRaw;
-        const isCapped = prevPpg > 0 && highRaw > prevPpg * UPSIDE_CAP;
-        const rawLow = isCapped ? high * (1 - halfSpread) : modelPpg * (1 - halfSpread * 0.8);
-        const lowFloor = (prevPpg > 0 && rawLow < prevPpg) ? prevPpg : rawLow;
-        const low = Math.min(lowFloor, high);
+        const low = Math.min(modelPpg * (1 - halfSpread), high);
         const midPpg = (low + high) / 2;
         const delta = prevPpg > 0 ? Math.round((midPpg - prevPpg) * 10) / 10 : null;
+        const growth = prevPpg > 0 ? Math.round((midPpg / prevPpg) * 100) / 100 : null;
         return {{
           lowStr:  (Math.round(low  * 10) / 10).toFixed(1),
           highStr: (Math.round(high * 10) / 10).toFixed(1),
           prevPpg: prevPpg > 0 ? (Math.round(prevPpg * 10) / 10).toFixed(1) : null,
           delta,
+          growth,
+          growthStr: growth !== null && growth > 1.30 ? growth.toFixed(2) + 'x prior' : null,
         }};
       }}
 
@@ -24969,6 +24971,7 @@ def page_breakouts(platform: str, season: int, league_id: str):
                ${{range.prevPpg ? `<div style="font-size:11px;color:var(--text-muted);margin-top:3px;display:flex;align-items:center;gap:5px;">
                  <span>vs ${{range.prevPpg}} last season</span>
                  ${{range.delta !== null ? `<span style="font-weight:700;color:${{range.delta >= 0 ? '#10b981' : '#f59e0b'}};">${{range.delta >= 0 ? '↑ +' : '↓ '}}${{Math.abs(range.delta).toFixed(1)}}</span>` : ''}}
+                 ${{range.growthStr ? `<span style="font-weight:700;">Implied growth ${{range.growthStr}}</span>` : ''}}
                </div>` : ''}}`
             : `<div style="font-size:13px;color:var(--text-muted);font-style:italic;">No projection available</div>`;
 

@@ -5454,26 +5454,25 @@ function _buildBkTabHTML(data, scoreColor) {
   if (s1 > 0) {
     const modelPpg = s1 / 17;
     // Confidence-adjusted range: high confidence → tight band, low → wide
-    const conf = Math.min(100, Math.max(30, parseFloat(data.confidence_score || 70)));
-    // halfSpread: ±4% at conf=90, ±7% at conf=70, ±12% at conf=30
-    const halfSpread = 0.04 + (0.12 - 0.04) * (90 - conf) / 60;
-    // Upside cap: a sanity ceiling on the projection vs last season. The old 1.25x
-    // capped the range BELOW the breakout definition itself (>=1.4x), so it hid the
-    // very jump this board exists to show. Allow up to +85% and let a genuinely
-    // projected breakout read through; still clips absurd outputs.
-    const UPSIDE_CAP = 1.85;
+    // BREAKOUT_RANGE_V2 (guard: tests/test_breakout_display_honesty.py keeps
+    // this copy and the app.py _boPpgRange copy identical). No prior-PPG low
+    // floor: low = modelPpg * (1 - halfSpread) unconditionally.
+    const conf = Math.min(100, Math.max(0, parseFloat(data.confidence_score || 70)));
+    // halfSpread: 0.10 + (100-conf)/100*0.15 (+-10% at conf 100, +-25% at conf 0)
+    const halfSpread = 0.10 + (100 - conf) / 100 * 0.15;
+    const UPSIDE_CAP = 1.45;
     const highRaw  = modelPpg * (1 + halfSpread);
     const high     = (prevPpg > 0 && highRaw > prevPpg * UPSIDE_CAP) ? prevPpg * UPSIDE_CAP : highRaw;
-    const isCapped = prevPpg > 0 && highRaw > prevPpg * UPSIDE_CAP;
-    const rawLow   = isCapped ? high * (1 - halfSpread) : modelPpg * (1 - halfSpread * 0.8);
-    const lowFloor = (prevPpg > 0 && rawLow < prevPpg) ? prevPpg : rawLow;
-    const low      = Math.min(lowFloor, high);  // never let low exceed high
+    const low      = Math.min(modelPpg * (1 - halfSpread), high);
     const midPpg   = (low + high) / 2;
+    const growth   = prevPpg > 0 ? Math.round((midPpg / prevPpg) * 100) / 100 : null;
     ppgRange = {
       lowStr:  (Math.round(low  * 10) / 10).toFixed(1),
       highStr: (Math.round(high * 10) / 10).toFixed(1),
       prevStr: prevPpg > 0 ? (Math.round(prevPpg * 10) / 10).toFixed(1) : null,
       delta:   prevPpg > 0 ? Math.round((midPpg - prevPpg) * 10) / 10 : null,
+      growth,
+      growthStr: growth !== null && growth > 1.30 ? growth.toFixed(2) + 'x prior' : null,
     };
   }
 
@@ -5500,6 +5499,7 @@ function _buildBkTabHTML(data, scoreColor) {
         ${ppgRange.prevStr ? `
         <div style="font-size:11px;color:var(--text-muted);display:flex;align-items:center;justify-content:center;gap:5px;margin-top:2px;">
           <span>vs ${ppgRange.prevStr} last season</span>${deltaHtml}
+          ${ppgRange.growthStr ? `<span style="font-weight:700;">Implied growth ${ppgRange.growthStr}</span>` : ''}
         </div>` : ''}
       </div>`;
   } else {
