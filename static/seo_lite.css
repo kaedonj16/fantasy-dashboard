@@ -2493,6 +2493,22 @@ input[type="search"] {
         display: none;
     }
 
+    /* ROS board: with Games / Sched hidden it is a two-column table
+       (rank + Player), so it must not inherit the fixed table layout
+       the main sheet applies for the dynasty hub board: the hidden
+       columns' fixed widths squeeze Player (112px on a 390px phone),
+       the row content spills past the cell, and the row rules stop
+       at the cell edge. Auto layout gives Player everything left
+       after the 36px rank column, and the Player header drops the
+       sticky column's right border that boxes it off. */
+    .rnk-table.rnk-table-ros {
+        table-layout: auto;
+    }
+
+    .rnk-table.rnk-table-ros thead th.rnk-player {
+        border-right: none;
+    }
+
     /* iOS Safari / WKWebView (e.g. the X in-app browser) drops the
        player name out of this cell on scroll repaint: the name cell is
        both display:flex and position:sticky (left:0) via the site-wide

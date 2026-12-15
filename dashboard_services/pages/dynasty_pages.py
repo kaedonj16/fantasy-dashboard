@@ -1719,7 +1719,7 @@ def build_ros_rankings_body(ros_payload: dict, value_table: list[dict],
   {_ros_analysis_html(pos_filter)}
 
   <div class="rnk-table-wrap">
-    <table class="rnk-table" data-sortable>
+    <table class="rnk-table rnk-table-ros" data-sortable>
       <thead>
         <tr>
           <th class="rnk-rank">#</th>

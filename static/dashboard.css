@@ -42504,6 +42504,26 @@ button:disabled {
         table-layout: fixed;
     }
 
+    /* ROS board exception: its only other columns (Exp. Games / Sched)
+       are display:none on phones, but they still carry the fixed
+       .rnk-val / .rnk-age widths below, and in fixed layout those
+       hidden widths squeeze the Player column (measured 112px on a
+       390px phone) while the name/team/role spill past the cell and
+       the row rules stop at the cell edge. The ROS table has no
+       visible value columns to pin, so it lays out automatically:
+       rank takes its 36px and Player takes everything left. The
+       Player header also drops the sticky column's right border,
+       which otherwise boxes the header off from the rest of the row.
+       The dynasty hub board (visible 1QB / SF / Age columns) keeps
+       the fixed layout above. */
+    .rnk-table.rnk-table-ros {
+        table-layout: auto;
+    }
+
+    .rnk-table.rnk-table-ros thead th.rnk-player {
+        border-right: none;
+    }
+
     .rnk-table .rnk-val {
         width: 76px;
         min-width: 76px;

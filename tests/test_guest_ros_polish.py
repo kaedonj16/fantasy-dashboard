@@ -228,6 +228,41 @@ def test_phone_rankings_name_cell_is_unpinned():
     assert "position: sticky" in _lite_css()
 
 
+def test_phone_ros_table_player_column_takes_full_width():
+    # Regression (2026-12-15): on phones the guest ROS table looked
+    # broken: the Player column measured 112px on a 390px viewport,
+    # names/team/role spilled past the cell, row rules stopped at the
+    # cell edge, and the PLAYER header sat in a bordered box. Cause:
+    # the main sheet's phone block lays .rnk-table out fixed (for the
+    # dynasty hub's visible value columns), and the ROS table's hidden
+    # Exp. Games / Sched columns still carry fixed .rnk-val / .rnk-age
+    # widths that squeeze Player in fixed layout. The ROS table is
+    # marked rnk-table-ros and, at phone widths in BOTH sheets, lays
+    # out automatically and drops the header's sticky right border.
+    # The dynasty hub table keeps the plain class and fixed layout.
+    from dashboard_services.pages.dynasty_pages import build_ros_rankings_body
+
+    payload, table = _fake_ros_payload()
+    ros_body = build_ros_rankings_body(payload, table)
+    assert 'class="rnk-table rnk-table-ros"' in ros_body
+
+    for block in (_rnk_css_block(), _lite_rnk_block()):
+        phone = block[block.index("@media (max-width: 640px)"):]
+        assert ".rnk-table.rnk-table-ros" in phone
+        seg = phone[phone.index(".rnk-table.rnk-table-ros"):]
+        seg = seg[:seg.index("}")]
+        assert "table-layout: auto" in seg
+        hseg = phone[phone.index(
+            ".rnk-table.rnk-table-ros thead th.rnk-player"):]
+        hseg = hseg[:hseg.index("}")]
+        assert "border-right: none" in hseg
+    # The hub board keeps the existing behaviour: the main sheet
+    # still pins the shared table layout fixed on phones.
+    main_phone = _rnk_css_block()
+    main_phone = main_phone[main_phone.index("@media (max-width: 640px)"):]
+    assert "table-layout: fixed" in main_phone
+
+
 # ── Lite shell swapper ───────────────────────────────────────────────────
 
 def test_lite_nav_js_is_conservative():
