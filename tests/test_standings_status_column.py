@@ -260,5 +260,7 @@ def test_js_default_sort_targets_record_then_pf_not_status():
     m = re.search(r"const NUMERIC_COLS = new Set\(\[([0-9, ]+)\]\)", block)
     assert m, "NUMERIC_COLS not found in initStandingsSort"
     cols = {int(x) for x in m.group(1).split(",")}
-    assert cols == {3, 4, 5, 6, 7, 8, 9}
+    # Extended for column sorting: Seed (0) and the Detailed columns
+    # (10-19) are numeric too; Team (1) and Status (2) stay text.
+    assert cols == {0, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19}
     assert 2 not in cols
