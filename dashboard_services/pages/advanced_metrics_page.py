@@ -990,11 +990,6 @@ def build_advanced_metrics_body(
       .am-row:hover { background:var(--bg-alt, rgba(0,0,0,.03)); }
       .am-row.am-owned { background:color-mix(in srgb, var(--accent) 8%, transparent); }
       .am-row.am-owned:hover { background:color-mix(in srgb, var(--accent) 14%, transparent); }
-      .am-owned-badge {
-        font-size:11px; font-weight:800; letter-spacing:.04em; flex-shrink:0;
-        color:var(--accent,#2563eb); border:1px solid var(--accent,#2563eb); border-radius:4px;
-        padding:1px 4px; white-space:nowrap;
-      }
       .am-rank { width:52px; color:var(--text-muted); font-size:13px; }
       .am-games { width:40px; text-align:center; color:var(--text-muted); font-size:13px; white-space:nowrap; }
       .am-weeks { width:36px; text-align:center; color:var(--text-muted); font-size:13px; white-space:nowrap; }
@@ -1053,16 +1048,20 @@ def build_advanced_metrics_body(
            schema JS publishes as --am-pw / --am-mw on #amTable together
            with an am-cols-1 / am-cols-2 / am-cols-many mode class:
              1 metric:  Player flexes (JS-sized), metric pinned at 132px,
-                        value right-aligned, bar visible under the value.
+                        value centered, bar visible under the value.
              2 metrics: Player flexes, two 76px metric columns, values
                         centered inside their fixed columns.
              3+:        Player pinned at 148px, metrics at 76px, sideways
                         scroll (the Fit 3 behaviour, kept).
            The Fit 3 block sized everything for exactly 3 metrics, so at
-           1-2 metrics fixed layout stretched both visible columns, the
-           lone value centered, and YOURS wrapped onto its own line. One
-           synchronized 320ms transition morphs every width together
-           when the count changes; nothing staggers or slides. */
+           1-2 metrics fixed layout stretched both visible columns and
+           the lone value centered. One synchronized 320ms transition
+           morphs every width together when the count changes; nothing
+           staggers or slides. Player names run smaller (13px) and
+           left-aligned here so long names fit the pinned column, and
+           every metric value/header centers in its column (Kaedon,
+           2026-12-15). The YOURS ownership chip no longer renders in
+           this table at any width (removed 2026-12-15). */
         .am-table {
           table-layout:fixed;
           transition:width .32s cubic-bezier(.4,0,.2,1),
@@ -1083,35 +1082,38 @@ def build_advanced_metrics_body(
         .am-player-inner { flex-wrap:nowrap; }
         .am-player-main { flex:1 1 auto; min-width:0; }
         .am-player-right { display:none; }
-        /* YOURS rides the subline (the render JS puts a badge inside
-           .am-player-sub for phones); the desktop sibling badge hides
-           here so it can never wrap onto a line of its own. */
-        .am-player-inner > .am-owned-badge { display:none; }
+        /* Smaller, left-aligned names so long names fit the pinned
+           player column instead of crowding it at the desktop 15px. */
+        .am-name { font-size:13px; text-align:left; }
         .am-player-sub {
           display:block; margin-top:2px; font-size:11px; line-height:1.25;
           color:var(--text-muted); white-space:nowrap; overflow:hidden;
-          text-overflow:ellipsis;
+          text-overflow:ellipsis; text-align:left;
         }
-        .am-player-sub .am-owned-badge { margin-left:5px; vertical-align:1px; }
         .am-metric-bar { display:none; transition:opacity .15s ease; }
         /* Leaving single-metric mode fades the on-screen bars out first
            (JS adds .am-bar-out for one beat before the re-render). */
         .am-table.am-bar-out .am-metric-bar { opacity:0; }
         .am-metric-cell { gap:0; justify-content:center; }
-        .am-val-wrap { width:auto; align-items:center; }
+        /* .am-table prefix: the base .am-val-wrap rule (width:78px,
+           align-items:flex-end) sits LATER in this stylesheet at equal
+           specificity, so the unprefixed override lost the cascade and
+           phone values right-aligned inside an overflowing 78px wrap
+           instead of centering. The prefixed rule wins it back. */
+        .am-table .am-val-wrap { width:auto; align-items:center; }
         .am-val-row { justify-content:center; }
         .am-val { min-width:0; font-size:13px; text-align:center; }
         /* Single-metric mode: the bar, with its positional-average tick,
-           comes back UNDER the right-aligned value. */
+           comes back UNDER the centered value. */
         .am-table.am-cols-1 .am-metric-cell {
           flex-direction:column-reverse; align-items:stretch;
           justify-content:flex-start; gap:4px;
         }
         .am-table.am-cols-1 .am-metric-bar { display:block; flex:none; width:100%; }
         .am-table.am-cols-1 .am-bar-track { height:6px; }
-        .am-table.am-cols-1 .am-val-wrap { width:auto; align-items:flex-end; }
-        .am-table.am-cols-1 .am-val-row { justify-content:flex-end; }
-        .am-table.am-cols-1 .am-val { font-size:15px; text-align:right; }
+        .am-table.am-cols-1 .am-val-wrap { width:auto; align-items:center; }
+        .am-table.am-cols-1 .am-val-row { justify-content:center; }
+        .am-table.am-cols-1 .am-val { font-size:15px; text-align:center; }
         .am-controls { gap:10px; }
         .am-ctrl:first-child { flex:1 0 100%; }
         .am-ctrl-search { flex:1 0 100%; }
@@ -1120,14 +1122,13 @@ def build_advanced_metrics_body(
         .am-roster-toggle { padding:5px 10px; font-size:11px; }
         .am-barcell { width:var(--am-mw,76px); min-width:var(--am-mw,76px); max-width:var(--am-mw,76px); }
         /* No short-label field exists in the metric catalog, so headers
-           wrap inside their column instead of forcing it wider. The
-           single-metric header right-aligns over its right-aligned
-           values; multi-metric headers center over theirs. */
+           wrap inside their column instead of forcing it wider. Every
+           header centers over its centered values, single-metric too. */
         .am-table th.am-barcell {
           font-size:11px; white-space:normal; text-align:center;
           line-height:1.2; letter-spacing:0; overflow-wrap:break-word;
         }
-        .am-table.am-cols-1 th.am-barcell { text-align:right; }
+        .am-table.am-cols-1 th.am-barcell { text-align:center; }
       }
       /* The column morph is motion, so reduced-motion users skip it. */
       @media (prefers-reduced-motion: reduce){
@@ -4359,14 +4360,18 @@ _AM_JS = r"""
         .map((r, i) => [amRowKey(r), i + 1])
     );
 
-    // Scale to the true max, but if the leader is a big outlier (>30% above the
-    // 95th-percentile value) cap the scale so one player doesn't squish the rest.
-    // Bars above the cap clamp at 100% width.
+    // Scale to the leaderboard's true max, honestly proportional: the
+    // leader is 100% and every other bar is value/max. The old scale
+    // capped at p95 * 1.3 to keep an outlier leader from squishing the
+    // rest, but on a wide field (Targets/G: field avg 2.67) that cap
+    // landed below the leaders, so 13.29, 11.69 and 10.15 ALL clamped
+    // to identical 100%-full bars (Kaedon's 2026-12-15 screenshot). A bar
+    // that saturates for different values is a lie; squished small
+    // bars at the bottom of the board are the honest picture.
     const _vals = posRows.filter(r => !_amMissing(r.value))
       .map(r => Math.abs(Number(r.value))).sort((a, b) => a - b);
-    const _p95 = _vals[Math.min(Math.floor(_vals.length * 0.95), _vals.length - 1)] || 1;
     const _trueMax = _vals[_vals.length - 1] || 1;
-    const maxAbs = Math.min(_trueMax, _p95 * 1.3) || 1;
+    const maxAbs = _trueMax || 1;
     // Signed field detection: when any value is negative (EPA, CPOE, RYOE…),
     // |value|/max would draw a long bar for a below-average player. Use a
     // min→max mapping instead. Lower-better metrics are inverted so good = long.
@@ -4384,7 +4389,9 @@ _AM_JS = r"""
         if (opts.lower) t = 1 - t;
         return Math.round(8 + Math.max(0, Math.min(1, t)) * 92);
       }
-      return Math.min(100, Math.max(2, Math.round(Math.abs(v) / opts.capMax * 100)));
+      // One decimal of precision so close values (10.15 vs 10.08) do
+      // not round to the same whole-percent width either.
+      return Math.min(100, Math.max(2, Math.round(Math.abs(v) / opts.capMax * 1000) / 10));
     }
     const _primBar = { signed: _fieldMin < 0, lower: _primLower,
       fieldMin: _fieldMin, fieldMax: _fieldMax, capMax: maxAbs };
@@ -4628,7 +4635,6 @@ _AM_JS = r"""
         const cv = schemaValue(c, r);
         contextCells += '<td class="am-games" data-column-id="' + c.id + '">' + (cv != null ? cv : '–') + '</td>';
       });
-      const ownedBadge = owned ? '<span class="am-owned-badge">YOURS</span>' : '';
       const pinBtn = '<button class="am-pin-btn' + (pinned ? ' am-pin-active' : '') + '" '
         + 'onclick="event.stopPropagation();amTogglePin(\'' + r.player_id + '\')" '
         + 'title="' + (pinned ? 'Unpin' : (state.pinnedIds.size >= _AM_MAX_PINS ? 'Unpin another player first (max 5)' : 'Pin to compare')) + '">' + _PIN_SVG + '</button>';
@@ -4642,17 +4648,15 @@ _AM_JS = r"""
       const _posNow = _posList();
       const _subPos = (r.position && !(_posNow.length === 1 && _posNow[0] === r.position))
         ? ' <span style="color:' + col + ';font-weight:600">' + r.position + '</span>' : '';
-      // Table redesign: on phones YOURS rides this subline (the sibling
-      // badge beside .am-player-main is display:none at <=600px, where it
-      // used to wrap onto a line of its own and stretch the row). The
-      // subline never renders on desktop, so the desktop badge is
-      // untouched.
+      // No YOURS ownership chip in this table (removed 2026-12-15 at
+      // Kaedon's word: it clipped in the pinned player column). Owned
+      // rows keep their .am-owned row wash; no chip renders in the
+      // subline or beside the name at any width.
       const playerSub = '<span class="am-player-sub">' + pinBtn + '#' + rank + ' · ' + amTeamLabel(r) + _subPos
-        + (owned ? ' <span class="am-owned-badge">YOURS</span>' : '') + '</span>';
+        + '</span>';
       const playerCell = '<td class="am-player" data-column-id="player"><div class="am-player-inner">'
         + '<span class="am-player-main"><span class="am-name">' + (r.name || '') + '</span>'
         + playerSub + '</span>'
-        + ownedBadge
         + _weeklyChipHtml(r)
         + '<span class="am-player-right">'
         + '<span class="am-meta">' + amTeamLabel(r) + '</span>'
