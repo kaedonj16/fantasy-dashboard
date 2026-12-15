@@ -10,10 +10,11 @@ gameplan:
      probability), the derived calls from the positional edges, and the
      always-open positional edge by slot group (QB/RB/WR/TE/FLEX, plus K/DEF
      when the league starts them).
-  2. "Their threats" - the opponent's lineup ranked by this week's
-     projection (top 4, the rest behind a show-all toggle), with injury
-     flags and a boom/bust profile, plus their soft spots, bench pivots and
-     a status watch.
+  2. "Their threats" - the opponent's lineup ranked by threat: by ceiling
+     when they trail (that is what can flip the matchup), otherwise by this
+     week's projection (top 4, the rest behind a show-all toggle), with
+     injury flags, a boom/bust profile and the ceiling swing, plus their
+     soft spots, slot-legal bench pivots and a status watch.
 
 The boom/bust profile is a real distribution off a player's game-by-game
 scores (floor, ceiling, a steady/volatile label), not a guess: it reuses
@@ -630,10 +631,30 @@ def build_scout_body(ctx: dict) -> str:
         )
 
     # ── Section 2: opponent threat report ─────────────────────────────────────
-    def _proj_sort_key(p):
-        return p["proj"] if p["proj"] is not None else -1.0
+    # Threat ranking: when the opponent trails (you are favored on total
+    # projection), the danger is not their median projection, it is how far
+    # above it they can spike. Rank by ceiling then, with projection as the
+    # tiebreak; when they lead, their projection is the threat, so keep the
+    # projection order. Players without a profile fall back to projection.
+    def _ceiling(p):
+        prof = p.get("profile") or {}
+        c = prof.get("ceiling")
+        return float(c) if c is not None else None
 
-    ranked = sorted(opp_starters, key=_proj_sort_key, reverse=True)
+    def _swing(p):
+        c = _ceiling(p)
+        if c is None or p["proj"] is None:
+            return None
+        return c - p["proj"]
+
+    opp_trails = total_delta > 0
+
+    def _threat_sort_key(p):
+        if opp_trails and _ceiling(p) is not None:
+            return (_ceiling(p), p["proj"] if p["proj"] is not None else -1.0)
+        return (p["proj"] if p["proj"] is not None else -1.0,)
+
+    ranked = sorted(opp_starters, key=_threat_sort_key, reverse=True)
     banged_up = [p for p in opp_starters if p["inj_raw"] in _INJ_SITTING]
 
     def _profile_html(prof: "dict | None") -> str:
@@ -675,15 +696,22 @@ def build_scout_body(ctx: dict) -> str:
                 "title='Week projection unavailable'>Proj unavailable</span>"
             )
         team_html = f"<span class='scout-team'>{html.escape(p['team'])}</span>" if p["team"] else ""
+        swing = _swing(p)
+        swing_html = ""
+        if swing is not None and swing >= 3.0:
+            swing_html = f"<span class='scout-swing'>+{swing:.1f} swing</span>"
+        flip_html = ""
+        if opp_trails and swing is not None and swing > total_delta:
+            flip_html = "<span class='scout-tag scout-tag-threat'>Can flip it alone</span>"
         return (
             f"<div class='scout-trow'>"
             f"<span class='scout-rk'>{rank}</span>"
             f"<span class='pos-badge {pc}'>{p['pos']}</span>"
             f"<span class='scout-tid'>"
             f"<span class='scout-tname'>{html.escape(p['name'])}</span>"
-            f"{team_html}{inj_html}"
+            f"{team_html}{inj_html}{flip_html}"
             f"</span>"
-            f"<span class='scout-prof-wrap'>{_profile_html(p.get('profile'))}</span>"
+            f"<span class='scout-prof-wrap'>{_profile_html(p.get('profile'))}{swing_html}</span>"
             f"{ppg_html}"
             f"</div>"
         )
@@ -755,21 +783,36 @@ def build_scout_body(ctx: dict) -> str:
         (p for p in opp_starters if p["proj"] is not None),
         key=lambda p: p["proj"],
     )
-    you_min = min(
-        (p["proj"] for p in you_starters if p["proj"] is not None), default=None)
-    if opp_by_proj:
-        low = opp_by_proj[0]
+    # Soft spots are about skill starters: DEF/K projections are almost
+    # always the lowest on the board, so naming them tells the user nothing
+    # they did not already know. Rank QB/RB/WR/TE/FLEX starters here, and
+    # fall back to the full list only when a lineup has no skill starter.
+    _group_of = {id(e): g for e, g in opp_slotted}
+    _SKILL_GROUPS = {"QB", "RB", "WR", "TE", "FLEX"}
+    opp_skill_by_proj = [
+        p for p in opp_by_proj if _group_of.get(id(p), p["pos"]) in _SKILL_GROUPS
+    ]
+    opp_soft = opp_skill_by_proj or opp_by_proj
+    _you_group_of = {id(e): g for e, g in you_slotted}
+    you_skill_min = min(
+        (p["proj"] for p in you_starters
+         if p["proj"] is not None
+         and _you_group_of.get(id(p), p["pos"]) in _SKILL_GROUPS),
+        default=None)
+    you_min = you_skill_min
+    if opp_soft:
+        low = opp_soft[0]
         where = (
-            "is the lowest starter on either side."
+            "is the lowest skill starter on either side."
             if you_min is None or low["proj"] <= you_min
-            else "is their lowest starter."
+            else "is their lowest skill starter."
         )
         soft_rows.append((
             f"{_slot_label(low)} · {low['proj']:.1f}",
             f"{html.escape(low['name'])} {where}",
         ))
-    if len(opp_by_proj) >= 2:
-        second = opp_by_proj[1]
+    if len(opp_soft) >= 2:
+        second = opp_soft[1]
         label = (second.get("profile") or {}).get("label", "")
         if label in ("Boom or bust", "Volatile"):
             txt = f"{html.escape(second['name'])} runs hot or cold."
@@ -777,10 +820,28 @@ def build_scout_body(ctx: dict) -> str:
             txt = f"{html.escape(second['name'])} is next-lowest at {second['proj']:.1f}."
         soft_rows.append((f"{_slot_label(second)} · {second['proj']:.1f}", txt))
 
-    # Their bench: a real pivot (out-projects a starter) or a thin one.
+    # Their bench: a real pivot or a thin one. A pivot is only real when the
+    # bench player can legally take that starter's slot: an RB can replace an
+    # RB or a FLEX, never a DEF or a K. Comparing the best bench projection
+    # against the lowest starter overall (usually the DEF) invented moves
+    # that cannot be made, e.g. a bench RB "out-projecting" a DEF starter.
     opp_roster = next(
         (r for r in rosters if str(r.get("roster_id")) == opponent_roster_id), None)
     _opp_starter_pid_set = {p["pid"] for p in opp_starters}
+    _has_superflex = any(
+        str(s).upper() in ("SUPER_FLEX", "SF", "OP", "QB/RB/WR/TE")
+        for s in (slot_order or [])
+    )
+    _ELIGIBLE = {
+        "QB": {"QB"} | ({"FLEX"} if _has_superflex else set()),
+        "RB": {"RB", "FLEX"},
+        "WR": {"WR", "FLEX"},
+        "TE": {"TE", "FLEX"},
+        "K": {"K"},
+        "DEF": {"DEF"},
+        "DST": {"DEF"},
+        "D/ST": {"DEF"},
+    }
     bench_proj: list = []
     for pid in (opp_roster or {}).get("players") or []:
         pid = str(pid)
@@ -789,19 +850,38 @@ def build_scout_body(ctx: dict) -> str:
         bname, bpos, _bteam = _resolve_player(pid, players_map, players_index)
         bproj = _week_proj_points(week_proj_map, pid, scoring, bpos)
         if bproj is not None:
-            bench_proj.append((bname, bproj))
+            bench_proj.append((bname, (bpos or "").upper(), bproj))
     if bench_proj:
-        bname, bmax = max(bench_proj, key=lambda x: x[1])
-        if opp_by_proj and bmax > opp_by_proj[0]["proj"]:
+        # Best legal pivot: the largest gain over the lowest starter the
+        # bench player is actually eligible to replace.
+        best_pivot = None  # (gain, bname, bproj, starter_entry)
+        for bname, bpos, bproj in bench_proj:
+            eligible_groups = _ELIGIBLE.get(bpos)
+            if not eligible_groups:
+                continue
+            targets = [
+                e for e, g in opp_slotted
+                if g in eligible_groups and e["proj"] is not None
+            ]
+            if not targets:
+                continue
+            target = min(targets, key=lambda e: e["proj"])
+            gain = bproj - target["proj"]
+            if gain > 0 and (best_pivot is None or gain > best_pivot[0]):
+                best_pivot = (gain, bname, bproj, target)
+        if best_pivot is not None:
+            _gain, bname, bproj, target = best_pivot
             soft_rows.append((
                 "Bench · live",
-                f"{html.escape(bname)} ({bmax:.1f}) out-projects their "
-                f"{_slot_label(opp_by_proj[0])} starter. They have a move to make.",
+                f"{html.escape(bname)} ({bproj:.1f}) out-projects their "
+                f"{_slot_label(target)} starter {html.escape(target['name'])} "
+                f"({target['proj']:.1f}). They have a move to make.",
             ))
         else:
             soft_rows.append((
                 "Bench · thin",
-                f"No bench player over {bmax:.1f} proj, no real pivot.",
+                "No bench player beats a starter he can actually replace, "
+                "no real pivot.",
             ))
 
     # Status watch: a starter who may not play, and what his absence does to
@@ -873,10 +953,14 @@ def build_scout_body(ctx: dict) -> str:
         + f"{edge_section}"
         f"</div></div>"
     )
+    _threat_sub = (
+        "ranked by ceiling · floor-ceiling" if opp_trails
+        else "ranked by projection · floor-ceiling"
+    )
     threat_section = (
         f"<div class='card scout-card'>"
         f"<div class='card-header'><h2>Their threats</h2>"
-        f"<span class='scout-threat-sub'>ranked by projection · floor-ceiling</span></div>"
+        f"<span class='scout-threat-sub'>{_threat_sub}</span></div>"
         f"<div class='card-body'>{threat_stamp}{read_note}{threat_rows}{soft_html}</div>"
         f"</div>"
     )
@@ -945,6 +1029,9 @@ _SCOUT_STYLE = (
     ".scout-ppg-miss{min-width:92px;font-style:italic;font-weight:400;color:var(--muted);}"
     ".scout-proj-stamp{font-size:0.72em;color:var(--muted);font-weight:500;}"
     ".scout-showall{display:block;margin:8px auto 0;background:none;border:0;font:inherit;font-size:0.9em;font-weight:700;color:var(--accent);cursor:pointer;padding:4px 8px;}"
+    ".scout-swing{font-size:0.78em;font-weight:700;color:color-mix(in srgb,var(--warning) 85%,var(--text));white-space:nowrap;}"
+    ".scout-tag{font-size:0.68em;font-weight:700;padding:2px 7px;border-radius:var(--radius-sm,6px);text-transform:uppercase;letter-spacing:.03em;white-space:nowrap;}"
+    ".scout-tag-threat{background:color-mix(in srgb,var(--warning) 20%,transparent);color:color-mix(in srgb,var(--warning) 85%,var(--text));}"
     ".scout-read{font-size:0.84em;color:var(--text);background:var(--card-soft,color-mix(in srgb,var(--muted) 8%,transparent));border:1px solid var(--border);border-radius:6px;padding:7px 10px;margin-bottom:10px;}"
     ".scout-prof-wrap{display:inline-flex;align-items:center;gap:5px;justify-content:flex-end;min-width:118px;}"
     ".scout-profile{font-size:0.68em;font-weight:700;padding:2px 7px;border-radius:999px;white-space:nowrap;cursor:default;}"
@@ -979,20 +1066,8 @@ _SCOUT_STYLE = (
 )
 
 
-# Threats show-all toggle: expands the starters past the top 4 in place.
-# Inline so scout_page stays self-contained; binds once per report.
-_SCOUT_JS = (
-    "<script>(function(){"
-    "var reports=document.querySelectorAll('.scout-report');"
-    "for(var i=0;i<reports.length;i++){"
-    "var r=reports[i];if(r.__scoutBound)continue;r.__scoutBound=true;"
-    "var btn=r.querySelector('[data-showall]');"
-    "var extra=r.querySelector('.scout-threat-extra');"
-    "if(!btn||!extra)continue;"
-    "btn.addEventListener('click',function(){"
-    "var show=extra.hidden;extra.hidden=!show;"
-    "btn.textContent=show?btn.getAttribute('data-less'):btn.getAttribute('data-more');"
-    "});"
-    "}"
-    "})();</script>"
-)
+# No inline script here on purpose: the Weekly Hub swaps this fragment in
+# with innerHTML, where inline scripts never execute. The threats show-all
+# toggle is a document-level delegated handler in weekly_hub_page.py
+# (_WK_SCOUT_SHOWALL_JS), bound once for the page that hosts the fragment.
+_SCOUT_JS = ""

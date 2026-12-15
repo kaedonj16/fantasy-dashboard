@@ -1117,7 +1117,7 @@ if (!window.__wkLeagueTabBound && document.addEventListener) {{
   else if (mq.addListener) mq.addListener(onMqChange);
 }})();
 </script>
-""" + _WK_OPT_SEG_JS
+""" + _WK_OPT_SEG_JS + _WK_SCOUT_SHOWALL_JS
     if generic:
         body += _hub_generic_script(platform, season, league_id)
     return body
@@ -1217,6 +1217,31 @@ def _hub_generic_script(platform, season, league_id) -> str:
   }};
 }})();
 </script>"""
+
+
+_WK_SCOUT_SHOWALL_JS = """
+<script>
+// Scout threats show-all toggle. Delegated at document level (bound once)
+// because the Scout fragment is lazy-filled and refilled via innerHTML by
+// the hub loaders, which drops any handler (and any inline <script>) inside
+// the fragment itself - that is why the button was dead on the live site.
+(function() {
+  if (window.__wkScoutShowAllBound) return;
+  window.__wkScoutShowAllBound = true;
+  document.addEventListener('click', function(e) {
+    var btn = e.target && e.target.closest ? e.target.closest('[data-showall]') : null;
+    if (!btn) return;
+    var report = btn.closest('.scout-report');
+    if (!report) return;
+    var extra = report.querySelector('.scout-threat-extra');
+    if (!extra) return;
+    var show = extra.hidden;
+    extra.hidden = !show;
+    btn.textContent = show ? btn.getAttribute('data-less') : btn.getAttribute('data-more');
+  });
+})();
+</script>
+"""
 
 
 _WK_OPT_SEG_JS = """
