@@ -32,14 +32,58 @@ logger = logging.getLogger(__name__)
 BREAKOUT_RANK_BLEND_WEIGHT = min(1.0, max(0.0, float(
     os.environ.get("BREAKOUT_RANK_BLEND_WEIGHT", "0.5"))))
 
+# Round 3 (2026-12-15): the board blend gains a third term, the model's OWN
+# projected growth. The hit definition is a growth event (>=1.15x prior PPG),
+# yet the ranking ignored the projection the same stack publishes: movers the
+# component model priced low (low opportunity/trajectory legs) but the
+# projection saw stepping up were buried under hit-probability favorites.
+# Decomposition of the 2023-2026 rebuilds: projected PPG delta is the
+# strongest conditional separator of hits among board-eligible candidates
+# (fitted weight +0.65 z, ahead of every component leg), and a 0.20 growth
+# term lifts the weak-season boards into the 6-8/15 band (2024: 3 -> 6)
+# without moving the strong ones. The projected delta is shrunk by
+# BREAKOUT_RANK_GROWTH_DAMPING before scoring: the largest projected jumps
+# are systematically the most over-projected (winner's curse), so the rank
+# signal uses the regressed delta, not the raw one. Growth score =
+# (0.85 * (proj_ppg - prior_ppg) + 1) / 6 clamped 0..1. Mirrored in
+# season_grading._board_blend. Evidence: breakout-audit-2026/
+# scoring-round3-diagnosis.md.
+BREAKOUT_RANK_GROWTH_WEIGHT = min(1.0, max(0.0, float(
+    os.environ.get("BREAKOUT_RANK_GROWTH_WEIGHT", "0.2"))))
+BREAKOUT_RANK_GROWTH_DAMPING = 0.85
+
+
+def _projected_growth_score(candidate: dict):
+    """0..1 normalized projected PPG growth for the board blend, or None
+    when the projection fields are unavailable (fail-soft: the blend then
+    falls back to the score/hit-probability two-term form)."""
+    s1 = candidate.get("season1_ppr")
+    prev = candidate.get("prev_ppr_ppg")
+    if s1 is None or prev is None:
+        return None
+    try:
+        proj_ppg = float(s1) / 17.0
+        prev_ppg = float(prev)
+    except (TypeError, ValueError):
+        return None
+    delta = BREAKOUT_RANK_GROWTH_DAMPING * (proj_ppg - prev_ppg)
+    return max(0.0, min(1.0, (delta + 1.0) / 6.0))
+
 
 def _breakout_blend(candidate: dict) -> float:
     """0..1 ranking value: BREAKOUT_RANK_BLEND_WEIGHT on the aggregate breakout
-    score (0-100, opportunity-weighted) + the remainder on the model hit probability."""
+    score (0-100, opportunity-weighted), BREAKOUT_RANK_GROWTH_WEIGHT on the
+    normalized projected growth, and the remainder on the model hit
+    probability. Without projection fields, the growth term drops out and
+    the remainder reverts to the full hit-probability weight."""
     score = float(candidate.get("breakout_opportunity_score") or 0) / 100.0
     prob = float(candidate.get("hit_probability") or 0)
     w = BREAKOUT_RANK_BLEND_WEIGHT
-    return round(w * score + (1.0 - w) * prob, 4)
+    growth = _projected_growth_score(candidate)
+    if growth is None:
+        return round(w * score + (1.0 - w) * prob, 4)
+    gw = BREAKOUT_RANK_GROWTH_WEIGHT
+    return round(w * score + (1.0 - w - gw) * prob + gw * growth, 4)
 
 
 # =============================================================================
