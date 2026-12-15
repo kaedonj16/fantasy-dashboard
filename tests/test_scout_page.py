@@ -290,9 +290,109 @@ def test_scout_gameplan_layout():
     # Soft spots: lowest starter, thin bench, status watch, the read.
     assert "Soft spots + your pivots" in html
     assert "TE · 9.4" in html
-    assert "Mark Andrews is the lowest starter on either side." in html
+    assert "Mark Andrews is the lowest skill starter on either side." in html
     assert "Bench · thin" in html
     assert "Mark Andrews may not play." in html
     assert "The read:" in html
     # No apply-style action anywhere in the report.
     assert "Apply" not in html
+
+
+def _def_pivot_ctx(bench_rb_proj, opp_rb_projs):
+    """Screenshot scenario: their DEF is the lowest starter (4.7) and a bench
+    RB projects 14.8. The RB can never take the DEF slot."""
+    players = {
+        "q1": {"name": "You QB", "pos": "QB", "team": "BUF"},
+        "oq": {"name": "Opp QB", "pos": "QB", "team": "JAX"},
+        "or1": {"name": "Opp RB One", "pos": "RB", "team": "TEN"},
+        "or2": {"name": "Opp RB Two", "pos": "RB", "team": "LV"},
+        "ow1": {"name": "Opp WR", "pos": "WR", "team": "LAC"},
+        "ot1": {"name": "Opp TE", "pos": "TE", "team": "SF"},
+        "od1": {"name": "Chicago Bears", "pos": "DEF", "team": "CHI"},
+        "ob1": {"name": "Javonte Williams", "pos": "RB", "team": "DAL"},
+    }
+    proj = {"q1": 25.0, "oq": 16.0, "or1": opp_rb_projs[0], "or2": opp_rb_projs[1],
+            "ow1": 15.0, "ot1": 14.0, "od1": 4.7, "ob1": bench_rb_proj}
+    theirs = ["oq", "or1", "or2", "ow1", "ot1", "od1"]
+    return {
+        "viewer": {"viewer_roster_id": "1"},
+        "platform": "sleeper",
+        "league_id": "L1",
+        "season": 2026,
+        "current_week": 15,
+        "offseason_mode": False,
+        "roster_positions": ["QB", "RB", "RB", "WR", "TE", "DEF"],
+        "rosters": [
+            {"roster_id": 1, "players": ["q1"], "starters": ["q1"],
+             "settings": {"wins": 8, "losses": 6}},
+            {"roster_id": 2, "players": theirs + ["ob1"], "starters": theirs,
+             "settings": {"wins": 7, "losses": 7}},
+        ],
+        "roster_map": {"1": "You", "2": "Rival"},
+        "standings_map": {"1": {"wins": 8, "losses": 6}, "2": {"wins": 7, "losses": 7}},
+        "players_index": players,
+        "matchups_by_week": {15: [{
+            "left": {"roster_id": "1", "starters": [{"pid": "q1"}]},
+            "right": {"roster_id": "2", "starters": [{"pid": p} for p in theirs]},
+        }]},
+        "statuses": {15: {"statuses": {}}},
+        "proj_by_week": {15: proj},
+        "weekly_pts_map": {},
+        "prior_pts_map": {},
+        "prior_season": None,
+    }
+
+
+def test_scout_bench_rb_never_pivots_for_def():
+    # Bench RB (14.8) beats only the DEF (4.7); both starting RBs are higher,
+    # so there is no legal pivot at all.
+    html = build_scout_body(_def_pivot_ctx(14.8, (18.9, 16.0)))
+    assert "Bench \u00b7 thin" in html or "Bench · thin" in html
+    assert "out-projects their DEF" not in html
+    assert "Javonte Williams (14.8) out-projects" not in html
+
+
+def test_scout_bench_rb_pivots_for_rb_starter_not_def():
+    # Bench RB (14.8) beats their RB2 (12.9): the live pivot names the RB
+    # starter he can actually replace, never the DEF.
+    html = build_scout_body(_def_pivot_ctx(14.8, (18.9, 12.9)))
+    assert "Bench · live" in html
+    assert "Javonte Williams (14.8) out-projects their RB2 starter Opp RB Two (12.9)" in html
+    assert "out-projects their DEF" not in html
+
+
+def test_scout_soft_spots_skip_def_as_lowest():
+    # The DEF (4.7) is the lowest starter overall, but soft spots rank skill
+    # starters: the TE (14.0) is the lowest of those here.
+    html = build_scout_body(_def_pivot_ctx(14.8, (18.9, 12.9)))
+    assert "DEF · 4.7" not in html
+    assert "Chicago Bears is the lowest" not in html
+
+
+def test_scout_threats_rank_by_ceiling_when_opponent_trails():
+    ctx = _boom_bust_ctx()
+    # You are heavily favored on projection, so they need ceilings to flip it.
+    ctx["proj_by_week"] = {3: {"111": 35.0, "222": 18.4, "333": 12.0}}
+    html = build_scout_body(ctx)
+    assert "ranked by ceiling" in html
+    threats = html.split("Their threats", 1)[1]
+    # Swing Guy's ceiling (boom/bust history up to 30) outranks the steady
+    # Rival Star's higher projection.
+    assert threats.index("Swing Guy") < threats.index("Rival Star")
+    assert "swing" in threats
+    assert "Can flip it alone" in threats
+
+
+def test_scout_showall_handler_is_delegated_in_hub():
+    # The fragment is swapped in with innerHTML, so an inline script in
+    # scout_page can never run. The toggle must live in the hub page as a
+    # document-level delegated handler.
+    from pathlib import Path
+    hub = Path(__file__).resolve().parents[1] / "dashboard_services" / "pages" / "weekly_hub_page.py"
+    src = hub.read_text()
+    assert "_WK_SCOUT_SHOWALL_JS" in src
+    assert "__wkScoutShowAllBound" in src
+    assert "closest('[data-showall]')" in src
+    html = build_scout_body(_gameplan_ctx())
+    assert "data-showall" in html
+    assert "<script>" not in html
