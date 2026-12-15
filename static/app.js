@@ -25227,6 +25227,13 @@ if (typeof window !== 'undefined') {
 // 20-30s were still running, so pulls regularly "did nothing" or never
 // visibly finished. The direct-hook path below survives only as a
 // fallback for a page where doRefresh somehow never installed.
+//
+// A touchcancel is not a release: iOS cancels a touch outright when a
+// live re-render replaces the element under the finger, which on
+// ScoreZone during games killed armed pulls silently. An armed pull
+// therefore fires on cancel exactly as on release, and every veto or
+// cancel records itself in window.__brPtrDiag so a dead pull on a real
+// phone names its own cause.
 (function () {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
   if (window.__brPtrInstalled) return;
@@ -25269,6 +25276,29 @@ if (typeof window !== 'undefined') {
   var activeId = null;   // identifier of the one touch this gesture tracks
   var chipShown = false; // the chip is on screen (pull or refreshing pin)
   var modalOwned = false; // this run showed the shared refresh modal
+
+  // Gesture diagnostics (window.__brPtrDiag): when a pull "does nothing"
+  // the reason must be nameable after the fact instead of invisible.
+  // Every touchstart veto and every later gesture fate records itself
+  // here, so a dead pull on a real phone separates "never started" (and
+  // which check stopped it) from "started, then the browser cancelled
+  // it" (iOS fires touchcancel when a live re-render replaces the
+  // element under the finger — ScoreZone during games churns its DOM
+  // on every play and every poll).
+  var diag = {
+    starts: 0,       // touchstarts evaluated with no gesture tracked
+    candidates: 0,   // touchstarts that became a tracked pull
+    lastVeto: null,  // why the most recent gesture died before firing
+    lastVetoAt: 0,
+    triggers: 0,     // refreshes fired (release or armed cancel)
+    cancels: 0,      // touchcancels that ended a tracked gesture
+    armedCancels: 0, // of those, cancels past the refresh threshold
+  };
+  window.__brPtrDiag = diag;
+  function veto(reason) {
+    diag.lastVeto = reason;
+    diag.lastVetoAt = Date.now();
+  }
 
   function ensureEl() {
     if (el) return el;
@@ -25445,17 +25475,19 @@ if (typeof window !== 'undefined') {
     deferredH = false;
     decided = false;
     pull = 0;
-    if (refreshing) return;
-    if (!ptrHook()) return; // no hook, no gesture
-    if (pageScrollY() > 0) return; // not at the very top
-    if (modalOpen()) return;
-    if (blockedTarget(e.target)) return;
+    diag.starts++;
+    if (refreshing) { veto('refreshing'); return; }
+    if (!ptrHook()) { veto('no-hook'); return; } // no hook, no gesture
+    if (pageScrollY() > 0) { veto('scrolled'); return; } // not at the very top
+    if (modalOpen()) { veto('modal'); return; }
+    if (blockedTarget(e.target)) { veto('blocked-target'); return; }
     var t = touchPoint(e);
-    if (!t) return;
+    if (!t) { veto('no-touch'); return; }
     startX = t.clientX;
     startY = t.clientY;
     activeId = touchId(t);
     candidate = true;
+    diag.candidates++;
     // On a horizontal scroller the gesture is only provisionally ours:
     // touchmove decides once its direction is clear (see below).
     deferredH = hScrollerTarget(e.target);
@@ -25463,7 +25495,7 @@ if (typeof window !== 'undefined') {
 
   document.addEventListener('touchmove', function (e) {
     if (!candidate || refreshing) return;
-    if (pageScrollY() > 0) { candidate = false; deferredH = false; retract(); return; }
+    if (pageScrollY() > 0) { candidate = false; deferredH = false; veto('scrolled-mid'); retract(); return; }
     var t = touchPoint(e);
     if (deferredH) {
       if (!t) return;
@@ -25472,7 +25504,7 @@ if (typeof window !== 'undefined') {
       // Horizontal-dominant: the scroller keeps its gesture. Nothing has
       // been preventDefaulted or shown yet, so the swipe is untouched.
       if (Math.abs(ddx) >= 10 && Math.abs(ddx) > Math.abs(ddy)) {
-        candidate = false; deferredH = false; retract(); return;
+        candidate = false; deferredH = false; veto('horizontal'); retract(); return;
       }
       // Vertical-dominant: claim the pull and fall through to the normal
       // handling below for this and every later move.
@@ -25489,10 +25521,10 @@ if (typeof window !== 'undefined') {
       // most of them: an early jitter move with |dx| > |dy| used to
       // cancel the candidate for good and the pull did nothing at all.
       if (Math.max(Math.abs(dx), Math.abs(dy)) < SLOP) return;
-      if (Math.abs(dx) > Math.abs(dy)) { candidate = false; retract(); return; }
+      if (Math.abs(dx) > Math.abs(dy)) { candidate = false; veto('horizontal'); retract(); return; }
       decided = true;
     }
-    if (Math.abs(dx) > Math.abs(dy)) { candidate = false; retract(); return; } // horizontal gesture
+    if (Math.abs(dx) > Math.abs(dy)) { candidate = false; veto('horizontal'); retract(); return; } // horizontal gesture
     if (dy <= 0) { pull = 0; retract(); return; }
     // Release drift: fingers ease upward in the last frames before a
     // release, so an armed pull keeps its arm unless the finger
@@ -25529,6 +25561,7 @@ if (typeof window !== 'undefined') {
 
   function triggerRefresh() {
     refreshing = true;
+    diag.triggers++;
     ensureEl();
     chipShown = true;
     el.classList.add('br-ptr-visible', 'br-ptr-refreshing');
@@ -25613,13 +25646,39 @@ if (typeof window !== 'undefined') {
   }, { passive: true });
 
   document.addEventListener('touchcancel', function (e) {
-    if (foreignEnd(e)) return;
+    if (foreignEnd(e)) return; // another finger's cancel; gesture continues
+    var wasCandidate = candidate;
+    var wasPull = pull;
+    var wasShown = chipShown;
     candidate = false;
     deferredH = false;
     decided = false;
     activeId = null;
     pull = 0;
-    if (!refreshing) retract();
+    if (!wasCandidate) {
+      if (wasShown && !refreshing) retract();
+      return;
+    }
+    diag.cancels++;
+    if (refreshing) {
+      if (wasShown) retract();
+      return;
+    }
+    // A cancel is not a release: the browser took the gesture away.
+    // On iOS that happens mid-pull when a live re-render replaces the
+    // element under the finger (ScoreZone during games), and the old
+    // silent retract made those pulls read as "nothing happens at
+    // all": no chip, no refresh, no trace. The pull distance already
+    // proved intent, so an armed pull fires the refresh exactly as a
+    // release would; an unarmed cancel just retracts, and records
+    // itself in the diagnostics either way.
+    if (wasPull >= THRESHOLD && ptrHook()) {
+      diag.armedCancels++;
+      triggerRefresh();
+    } else {
+      veto('cancelled');
+      retract();
+    }
   }, { passive: true });
 })();
 /* br-ptr:end */

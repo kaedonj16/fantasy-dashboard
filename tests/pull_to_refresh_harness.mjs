@@ -616,6 +616,124 @@ async function run() {
     console.log('ok - visibility:hidden overlay in DOM = pull still refreshes');
   }
 
+  // 24. Armed pull, then the browser CANCELS the touch (iOS fires
+  //     touchcancel when a live re-render replaces the element under
+  //     the finger — ScoreZone during games). The pull distance already
+  //     proved intent, so the cancel fires the refresh exactly as a
+  //     release would, and the diagnostics count it as an armed cancel.
+  {
+    const w = makeWorld();
+    let calls = 0;
+    let release = null;
+    w.win.brPageRefresh = () => { calls++; return new Promise((r) => { release = r; }); };
+    const t = plainTarget();
+    w.fire('touchstart', w.touch(t, 100, 10));
+    w.fire('touchmove', w.touch(t, 100, 150)); // dy 140: armed
+    const ind = w.indicator();
+    assert.ok(ind.classList.contains('br-ptr-armed'), 'armed cancel: armed mid-pull');
+    w.fire('touchcancel', w.touch(t, 100, 150));
+    assert.equal(calls, 1, 'armed cancel: hook called once');
+    assert.ok(ind.classList.contains('br-ptr-refreshing'), 'armed cancel: chip pinned');
+    const d = w.win.__brPtrDiag;
+    assert.ok(d, 'armed cancel: diagnostics exposed');
+    assert.equal(d.triggers, 1, 'armed cancel: trigger counted');
+    assert.equal(d.cancels, 1, 'armed cancel: cancel counted');
+    assert.equal(d.armedCancels, 1, 'armed cancel: armed cancel counted');
+    release();
+    await flush();
+    assert.ok(!ind.classList.contains('br-ptr-visible'), 'armed cancel: chip retracted on settle');
+    console.log('ok - armed pull + touchcancel = refresh fires');
+  }
+
+  // 25. Unarmed pull + touchcancel: no refresh, chip retracts, and the
+  //     diagnostics record the gesture's fate as a cancel so a dead
+  //     pull on a real phone names itself.
+  {
+    const w = makeWorld();
+    let calls = 0;
+    w.win.brPageRefresh = () => { calls++; return Promise.resolve(); };
+    const t = plainTarget();
+    w.fire('touchstart', w.touch(t, 100, 10));
+    w.fire('touchmove', w.touch(t, 100, 60)); // dy 50 < 60
+    const ind = w.indicator();
+    assert.ok(ind.classList.contains('br-ptr-visible'), 'unarmed cancel: chip visible mid-pull');
+    w.fire('touchcancel', w.touch(t, 100, 60));
+    await flush();
+    assert.equal(calls, 0, 'unarmed cancel: hook not called');
+    assert.ok(!ind.classList.contains('br-ptr-visible'), 'unarmed cancel: chip retracted');
+    const d = w.win.__brPtrDiag;
+    assert.equal(d.cancels, 1, 'unarmed cancel: cancel counted');
+    assert.equal(d.armedCancels, 0, 'unarmed cancel: not an armed cancel');
+    assert.equal(d.lastVeto, 'cancelled', 'unarmed cancel: veto recorded');
+    console.log('ok - unarmed pull + touchcancel = no refresh, veto recorded');
+  }
+
+  // 26. Diagnostics name each touchstart veto: no hook, scrolled,
+  //     modal open, blocked target.
+  {
+    const w1 = makeWorld();
+    w1.pull(plainTarget(), 140);
+    assert.equal(w1.win.__brPtrDiag.lastVeto, 'no-hook', 'diag: no-hook veto named');
+
+    const w2 = makeWorld();
+    w2.win.brPageRefresh = () => Promise.resolve();
+    w2.win.scrollY = 240;
+    w2.pull(plainTarget(), 140);
+    assert.equal(w2.win.__brPtrDiag.lastVeto, 'scrolled', 'diag: scrolled veto named');
+
+    const w3 = makeWorld();
+    w3.win.brPageRefresh = () => Promise.resolve();
+    w3.doc._modal = new El('div');
+    w3.pull(plainTarget(), 140);
+    assert.equal(w3.win.__brPtrDiag.lastVeto, 'modal', 'diag: modal veto named');
+
+    const w4 = makeWorld();
+    w4.win.brPageRefresh = () => Promise.resolve();
+    w4.pull(new El('input'), 140);
+    assert.equal(w4.win.__brPtrDiag.lastVeto, 'blocked-target', 'diag: blocked-target veto named');
+    console.log('ok - diagnostics name each touchstart veto');
+  }
+
+  // 27. Armed cancel while a refresh is already in flight: no
+  //     re-entry, same as an armed release in that state.
+  {
+    const w = makeWorld();
+    let calls = 0;
+    let release = null;
+    w.win.brPageRefresh = () => { calls++; return new Promise((r) => { release = r; }); };
+    w.pull(plainTarget(), 140); // first pull: refresh in flight
+    assert.equal(calls, 1, 'cancel re-entry: first refresh fired');
+    const t = plainTarget();
+    w.fire('touchstart', w.touch(t, 100, 10));
+    // touchstart during a refresh is a veto, not a candidate, so the
+    // cancel that follows has no gesture to end and fires nothing.
+    assert.equal(w.win.__brPtrDiag.lastVeto, 'refreshing', 'cancel re-entry: refreshing veto named');
+    w.fire('touchcancel', w.touch(t, 100, 150));
+    await flush();
+    assert.equal(calls, 1, 'cancel re-entry: still one refresh');
+    release();
+    await flush();
+    console.log('ok - touchcancel during a refresh = no re-entry');
+  }
+
+  // 28. A FOREIGN finger's touchcancel mid-pull (multi-touch) must not
+  //     end the tracked gesture: the armed tracked pull still fires on
+  //     its own release.
+  {
+    const w = makeWorld();
+    let calls = 0;
+    w.win.brPageRefresh = () => { calls++; return Promise.resolve(); };
+    const t = plainTarget();
+    w.fire('touchstart', w.touch(t, 100, 10, 1));
+    w.fire('touchmove', w.touch(t, 100, 150, 1)); // armed
+    w.fire('touchcancel', w.touch(t, 200, 200, 2)); // other finger cancelled
+    w.fire('touchend', w.touch(t, 100, 150, 1));
+    await flush();
+    assert.equal(calls, 1, 'foreign cancel: tracked pull still fires');
+    assert.equal(w.win.__brPtrDiag.cancels, 0, 'foreign cancel: not counted');
+    console.log('ok - foreign-finger touchcancel = tracked gesture survives');
+  }
+
   console.log('\nALL PULL-TO-REFRESH HARNESS CHECKS PASSED');
 }
 
