@@ -9111,6 +9111,7 @@ def build_league_context(platform: str, league_id: str, season: int) -> dict:
             rosters=rosters,
             season=season,
             platform=platform,
+            league_settings=league_settings,
         )
 
     # Always build roster_map from current rosters/users so offseason pages work
@@ -10699,6 +10700,7 @@ def refresh_league_ctx_section(platform: str, league_id: str, page: str, season:
                 rosters=rosters,
                 season=viewed_season,
                 platform=platform,
+                league_settings=ctx.get("league_settings"),
             )
 
             # Prefer fresh roster_map from build_tables if returned
@@ -40936,6 +40938,12 @@ def _team_achievements(ctx, roster_id, owner_uid, platform, season, league_id):
                 for _rid, grp in fin.sort_values("week").groupby("roster_id"):
                     best = cur = 0
                     for _, row in grp.iterrows():
+                        # No points_against = no game that week (playoff
+                        # bye / eliminated): the streak neither extends
+                        # nor breaks -- a NaN comparison would read as a
+                        # loss and reset it.
+                        if pd.isna(row.get("points_against")):
+                            continue
                         if float(row["points"]) > float(row.get("points_against", 0)):
                             cur += 1
                             best = max(best, cur)

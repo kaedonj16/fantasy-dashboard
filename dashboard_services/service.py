@@ -599,6 +599,140 @@ def finalize_team_stats(
     return team_stats
 
 
+# Synthetic matchup_id base for bracket-paired playoff rows in df_weekly.
+# Raw provider matchup ids are small per-week ints; bracket pair keys sit
+# far above them (and groupby always includes the week), while unpaired
+# playoff rows (byes, eliminated teams) get unique negative ids so every
+# (week, matchup_id) consumer sees them as singleton groups -- no pairing,
+# no points_against, no W/L result -- instead of a fake raw-feed opponent.
+_PLAYOFF_PAIR_KEY_BASE = 900_000
+
+
+def _playoff_week_start_for(
+        league_id: str,
+        season,
+        platform: str,
+        league_settings: dict | None = None,
+) -> int:
+    """playoff_week_start for the df build, never from ambient state alone.
+
+    Resolution order: the caller's explicit league settings, then the
+    ambient league settings, then the league object itself via the
+    provider API -- the same last-resort derivation build_matchup_preview
+    uses. The ctx build paths run in threads where the ambient read is
+    empty (the #3677 trap), so stopping at the ambient read would leave
+    the weekly frame pairing playoff weeks by raw matchup_id.
+    """
+    candidates: list[dict] = []
+    if isinstance(league_settings, dict):
+        candidates.append(league_settings)
+    try:
+        from dashboard_services.api import get_league_settings
+        candidates.append(get_league_settings() or {})
+    except Exception:
+        pass
+    for src in candidates:
+        try:
+            pws = int((src or {}).get("playoff_week_start") or 0)
+        except (TypeError, ValueError):
+            pws = 0
+        if pws:
+            return pws
+    try:
+        from dashboard_services.platform_api import get_league as _platform_get_league
+        league_obj = _platform_get_league(platform, league_id, season) or {}
+        return int((league_obj.get("settings") or {}).get("playoff_week_start") or 0)
+    except Exception:
+        return 0
+
+
+def _bracket_pairs_for_week(previews: list, valid_rids: set) -> list[tuple[str, str]]:
+    """(roster_id, roster_id) pairs from one week's matchup previews.
+
+    Only pairs whose BOTH rosters have a weekly row this week count: a
+    preview slot that resolves to a roster with no row (or to no roster
+    at all -- an undecided feeder) is not a game the frame can score.
+    """
+    pairs: list[tuple[str, str]] = []
+    seen: set = set()
+    for m in previews or []:
+        if not isinstance(m, dict):
+            continue
+        left = (m.get("left") or {}).get("roster_id")
+        right = (m.get("right") or {}).get("roster_id")
+        if left is None or right is None:
+            continue
+        a, b = str(left), str(right)
+        if a == b or a in seen or b in seen:
+            continue
+        if a not in valid_rids or b not in valid_rids:
+            continue
+        seen.add(a)
+        seen.add(b)
+        pairs.append((a, b))
+    return pairs
+
+
+def _repair_playoff_pairing(
+        df_weekly: pd.DataFrame,
+        matchups_by_week: dict,
+        playoff_week_start: int,
+) -> pd.DataFrame:
+    """Re-pair playoff weeks of the weekly frame by the bracket.
+
+    The raw provider feed groups playoff-week rows by a matchup_id that
+    does not follow the bracket (it pairs a 3 seed with a bye team), and
+    every (week, matchup_id) consumer of this frame -- points_against,
+    team records, weekly results, owner pairs -- inherits the fake
+    opponent. For each week at/after playoff_week_start whose previews
+    carry bracket pairings, rewrite the frame's matchup_id: paired
+    rosters share a synthetic pair key, unpaired rosters (byes,
+    eliminated teams) get a unique negative id so they form singleton
+    groups and collect no points_against and no W/L result. A playoff
+    week with no usable previews keeps its raw pairing rather than
+    dropping data, and a week whose bracket pairing is identical to the
+    raw grouping is left byte-identical (that is also what a preview
+    built from the raw fallback produces when no bracket exists).
+    Regular-season weeks are never touched.
+    """
+    if not playoff_week_start or df_weekly is None or df_weekly.empty:
+        return df_weekly
+    if "week" not in df_weekly.columns or "matchup_id" not in df_weekly.columns:
+        return df_weekly
+    unpaired_seq = 0
+    for week in sorted({int(w) for w in df_weekly["week"].unique()}):
+        if week < playoff_week_start:
+            continue
+        previews = (matchups_by_week or {}).get(week) or []
+        if not previews:
+            continue
+        week_idx = df_weekly.index[df_weekly["week"] == week].tolist()
+        rid_by_idx = {i: str(df_weekly.at[i, "roster_id"]) for i in week_idx}
+        pairs = _bracket_pairs_for_week(previews, set(rid_by_idx.values()))
+        if not pairs:
+            continue
+        raw_groups: dict = {}
+        for i in week_idx:
+            raw_groups.setdefault(df_weekly.at[i, "matchup_id"], []).append(
+                rid_by_idx[i])
+        raw_pairs = {frozenset(v) for v in raw_groups.values() if len(v) == 2}
+        if {frozenset(p) for p in pairs} == raw_pairs:
+            continue
+        pair_key: dict[str, int] = {}
+        for pair_no, (a, b) in enumerate(pairs):
+            key = _PLAYOFF_PAIR_KEY_BASE + pair_no
+            pair_key[a] = key
+            pair_key[b] = key
+        for i in week_idx:
+            rid = rid_by_idx[i]
+            if rid in pair_key:
+                df_weekly.at[i, "matchup_id"] = pair_key[rid]
+            else:
+                unpaired_seq += 1
+                df_weekly.at[i, "matchup_id"] = -unpaired_seq
+    return df_weekly
+
+
 def build_tables(
         league_id: str,
         max_week: int,
@@ -606,7 +740,8 @@ def build_tables(
         users: list[dict],
         rosters: list[dict],
         season,
-        platform
+        platform,
+        league_settings: dict | None = None
 ) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, str]]:
     """Fetch and process league data into DataFrames."""
 
@@ -677,9 +812,20 @@ def build_tables(
             _w, _rows = fut.result()
             raw_by_week[_w] = _rows
 
+    # Playoff start for the weekly frame, resolved from explicit/ctx
+    # settings or the league object -- never ambient thread state alone
+    # (see _playoff_week_start_for). The previews and the frame must agree
+    # on it, so hand the previews a settings dict carrying the resolved
+    # value when no caller-supplied dict already does.
+    _pws = _playoff_week_start_for(league_id, season, platform, league_settings)
+    _preview_settings = league_settings
+    if _pws and not int((league_settings or {}).get("playoff_week_start") or 0):
+        _preview_settings = dict(league_settings or {})
+        _preview_settings["playoff_week_start"] = _pws
+
     matchups_by_week = build_matchups_by_week(
         league_id, range(1, preview_end + 1), roster_map, players, season,
-        platform, raw_by_week=raw_by_week,
+        platform, raw_by_week=raw_by_week, league_settings=_preview_settings,
     )
 
     # precompute owner_avatar using user_by_id only (no extra scan over users)
@@ -717,6 +863,12 @@ def build_tables(
         seeded = _seed_zero_standings(owner_avatar)
         return pd.DataFrame(), seeded, roster_map
         # raise SystemExit("No matchup data found. Check league ID and weeks.")
+
+    # Root playoff-pairing fix: re-pair playoff weeks by the bracket
+    # BEFORE points_against is derived, so PA / records / results / owner
+    # pairs all read the real opponent (or no opponent for byes and
+    # eliminated teams) instead of the raw feed's grouping.
+    _repair_playoff_pairing(df_weekly, matchups_by_week, _pws)
 
     df_weekly["points_against"] = np.nan
     for (_, _mid), grp in df_weekly.groupby(["week", "matchup_id"]):
