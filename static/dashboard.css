@@ -47020,21 +47020,36 @@ a.rz-demo-link:hover {
 .rz-nfl-board.is-live {
     border-color: rgba(34, 197, 94, .35);
 }
-/* Small live indicator, kept subtle -- green, not an overuse of red (§3). */
+/* Small live indicator, kept subtle -- green, not an overuse of red (§3).
+   The pulse ring lives on ::after (transform + opacity, composited) instead
+   of an animated box-shadow on the dot itself: animating box-shadow forces
+   a repaint of the whole live pill on every frame, and iOS re-rounds the
+   centred middle column to a neighbouring pixel on those repaints, so the
+   clock and down text bounced ~1px while the dot pulsed (2026-12-14). */
 .rz-nfl-live-dot {
+    position: relative;
     display: inline-block;
     width: 8px;
     height: 8px;
     border-radius: 50%;
     background: var(--dot-live);
-    animation: br-live-pulse 1.6s ease-out infinite;
+    flex: 0 0 auto;
+}
+.rz-nfl-live-dot::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: var(--dot-live);
+    animation: brPulseRing 1.6s ease-out infinite;
+    pointer-events: none;
 }
 @keyframes rz-nfl-pulse {
     0%, 100% { opacity: 1; }
     50% { opacity: .35; }
 }
 @media (prefers-reduced-motion: reduce) {
-    .rz-nfl-live-dot { animation: none; }
+    .rz-nfl-live-dot::after { animation: none; }
     .rz-field-fill { transition: none; }
 }
 
@@ -47143,6 +47158,8 @@ a.rz-demo-link:hover {
     gap: 5px;
     font-size: 13px;
     font-weight: 800;
+    line-height: 1;
+    height: 13px;
     color: var(--rz-live);
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
@@ -47150,6 +47167,8 @@ a.rz-demo-link:hover {
 .rz-nfl-sit {
     font-size: 11px;
     font-weight: 600;
+    line-height: 1;
+    height: 11px;
     color: var(--rz-muted);
 }
 /* ── NFL game pill strip (ESPN-style fast game selector, §4/§6) ──────────────
@@ -48781,7 +48800,7 @@ table.rz-bs-table tr[data-pid]:not([data-pid=""]) td.rz-bs-pname { cursor: point
     /* Infinite live pulses: hold the resting frame under reduced motion. */
     .rz-nav-dot, .rz-brand-dot.is-live, .rz-live-dot-sm, .rz-fh-dot,
     .weekly-rz-cta-dot, .weekly-live-badge::before, .pm-live-dot,
-    .rz-psb-live-dot, .rz-mnav-dot, .rz-nfl-live-dot, .rz-fb-live-dot,
+    .rz-psb-live-dot, .rz-mnav-dot, .rz-nfl-live-dot, .rz-nfl-live-dot::after, .rz-fb-live-dot,
     .mb-m-dot, .live-dot::after,
     .rz-mc-state.live::before, .rz-mt-live::before, .rz-lb-live::before,
     .br-sheet-link.rz-mnav-live {
