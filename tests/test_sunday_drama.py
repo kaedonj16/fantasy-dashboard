@@ -522,21 +522,19 @@ def test_slide_skips_drama_without_league_id(monkeypatch):
     assert "m-drama-flip" not in html_out
 
 
-def test_slide_shows_archived_turning_points_after_final(monkeypatch):
+def test_slide_shows_win_graph_not_turning_points_after_final(monkeypatch):
+    # The Win % graph replaced the archived Turning Points list on
+    # completed weeks (2026-12-15): the slide no longer consults
+    # get_turning_points at all; with a platform it ships the graph
+    # component in its final form instead.
     m = _slide_modules()
     _live_fixtures(monkeypatch, m)
     matchup, _half = _drama_matchup()
 
-    def _fake_points(league_id, season, week, matchup_key, limit=4, **kwargs):
-        assert (league_id, season, week, matchup_key) == ("L1", "2026", 2, "mid:7")
-        return [{
-            "at": datetime(2026, 9, 20, 17, 24, tzinfo=timezone.utc),
-            "swing": 0.22, "before": 0.41, "after": 0.63, "to": "left",
-            "left_name": "Team A", "right_name": "Team B",
-            "left_pts": 88.2, "right_pts": 104.6,
-        }]
+    def _boom(*a, **k):
+        raise AssertionError("slide must not read archived turning points")
 
-    monkeypatch.setattr(drama, "get_turning_points", _fake_points)
+    monkeypatch.setattr(drama, "get_turning_points", _boom)
     html_out = m.render_matchup_slide(
         "2026", matchup, w=2, proj_week=2,
         status_by_pid={},
@@ -544,10 +542,12 @@ def test_slide_shows_archived_turning_points_after_final(monkeypatch):
         players={}, teams={},
         team_game_lookup={},
         league_id="L1",
+        platform="sleeper",
     )
-    assert "Turning points" in html_out
-    assert "took the lead" in html_out
-    assert "m-win-bar" not in html_out  # completed weeks have no win bar
+    assert "Turning points" not in html_out
+    assert "m-drama-history" not in html_out
+    assert "data-wpg" in html_out
+    assert "m-wpg--final" in html_out
 
 
 def test_completed_slide_without_archive_stays_clean(monkeypatch):

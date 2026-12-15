@@ -18378,6 +18378,330 @@ a.signed-home-league:hover {
     transition: width 0.6s ease;
 }
 
+/* Win % graph: the win bar grows in place into the graph (one shared
+   component on every matchup slide; see dashboard_services/win_prob_graph.py
+   and window.brWinGraph in app.js). Navy #122d4b + sky only, per the site
+   value-chart grammar. */
+.m-wpg .m-win-bar {
+    cursor: pointer;
+}
+
+.m-wpg-hint {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+
+.m-wpg-chev {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #122d4b;
+    border-radius: var(--radius-sm);
+    transition: transform 0.35s ease;
+}
+
+.m-wpg.is-open .m-wpg-chev {
+    transform: rotate(180deg);
+}
+
+/* Enticement: a gentle nudge + soft sky ring until the graph has been
+   opened once (JS adds .m-wpg--seen from localStorage / first open). */
+.m-wpg:not(.m-wpg--seen) .m-wpg-chev {
+    animation: wpgNudge 4s ease-in-out infinite;
+}
+
+@keyframes wpgNudge {
+    0%, 18%, 100% { transform: translateY(0); box-shadow: 0 0 0 0 rgba(56, 189, 248, 0); }
+    6% { transform: translateY(2px); box-shadow: 0 0 0 5px rgba(56, 189, 248, 0.22); }
+    12% { transform: translateY(0); box-shadow: 0 0 0 8px rgba(56, 189, 248, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .m-wpg:not(.m-wpg--seen) .m-wpg-chev { animation: none; }
+    .m-wpg-panel { transition: none; }
+}
+
+.m-wpg-panel {
+    display: grid;
+    grid-template-rows: 0fr;
+    transition: grid-template-rows 0.45s ease;
+}
+
+.m-wpg.is-open .m-wpg-panel {
+    grid-template-rows: 1fr;
+}
+
+.m-wpg-panel-in {
+    overflow: hidden;
+    min-height: 0;
+}
+
+.m-wpg-stage {
+    position: relative;
+    padding: 4px 12px 0;
+}
+
+.m-wpg-chart svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    touch-action: none;
+    cursor: crosshair;
+}
+
+.m-wpg-ride {
+    position: absolute;
+    top: 0;
+    transform: translateX(-50%);
+    background: #122d4b;
+    color: #fff;
+    font-size: 11px;
+    font-weight: 800;
+    padding: 2px 7px;
+    border-radius: var(--radius-sm);
+    white-space: nowrap;
+    pointer-events: none;
+}
+
+.m-wpg-legend {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 2px 12px 0;
+}
+
+.m-wpg-leg {
+    display: flex;
+    flex-direction: column;
+}
+
+.m-wpg-leg-r {
+    align-items: flex-end;
+    text-align: right;
+}
+
+.m-wpg-leg-pct {
+    font-size: 20px;
+    font-weight: 800;
+    line-height: 1.15;
+    color: var(--text);
+}
+
+.m-wpg-leg-l .m-wpg-leg-pct {
+    color: #38bdf8;
+}
+
+.m-wpg-leg-name {
+    font-size: 12px;
+    color: var(--text-muted);
+}
+
+.m-wpg-windows {
+    display: flex;
+    padding: 4px 12px 10px;
+}
+
+.m-wpg-windows span {
+    flex: 1;
+    text-align: center;
+    font-size: 10.5px;
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+
+/* Graph popovers: all detail lives here. Navy card, sky tint only on the
+   boosted team's percentage in a key popover. The tail is a rotated square
+   positioned in px by JS (--tail-x) so it lands on the scrubbed point. */
+.m-wpg-pop {
+    position: absolute;
+    z-index: 6;
+    width: 288px;
+    box-sizing: border-box;
+    background: #122d4b;
+    color: #fff;
+    border-radius: var(--radius);
+    box-shadow: 0 10px 28px rgba(18, 45, 75, 0.35);
+    padding: 12px 14px;
+    pointer-events: none;
+}
+
+.m-wpg-pop::after {
+    content: "";
+    position: absolute;
+    bottom: -6px;
+    left: var(--tail-x, 50%);
+    width: 12px;
+    height: 12px;
+    margin-left: -6px;
+    background: #122d4b;
+    transform: rotate(45deg);
+}
+
+/* Points near the top of the graph flip the popover below the point,
+   tail on its top edge, so it never leaves the card. */
+.m-wpg-pop--below::after {
+    bottom: auto;
+    top: -6px;
+}
+
+.m-wpg-keymark {
+    animation: wpgPop 0.3s ease both;
+    transform-box: fill-box;
+    transform-origin: center;
+}
+
+@keyframes wpgPop {
+    from { opacity: 0; transform: scale(0.4); }
+    to { opacity: 1; transform: scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .m-wpg-keymark { animation: none; }
+}
+
+.m-wpg-pop--key {
+    height: 254px;
+}
+
+.m-wpg-pop-time {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: rgba(255, 255, 255, 0.55);
+    margin-bottom: 6px;
+}
+
+.m-wpg-pop-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 10px;
+    font-size: 13.5px;
+    line-height: 1.45;
+}
+
+.m-wpg-pop-pct {
+    font-size: 15px;
+    font-weight: 800;
+    text-align: right;
+    min-width: 44px;
+}
+
+.m-wpg-pop-pct.is-boost {
+    color: #38bdf8;
+}
+
+.m-wpg-pop-score {
+    font-size: 13px;
+    color: rgba(255, 255, 255, 0.75);
+    margin-top: 4px;
+}
+
+.m-wpg-pop-hero {
+    display: flex;
+    gap: 12px;
+    align-items: stretch;
+    margin-top: 10px;
+    padding-top: 10px;
+    /* Headshot bottom stays one tail-length (12px) above the popover's
+       bottom edge, never in the tail zone. */
+    padding-bottom: 12px;
+    border-top: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.m-wpg-pop-bust {
+    width: 84px;
+    flex-shrink: 0;
+    align-self: stretch;
+}
+
+.m-wpg-pop-bust img {
+    width: 100%;
+    height: 100%;
+    max-height: 108px;
+    object-fit: cover;
+    object-position: top;
+    display: block;
+    background: transparent;
+}
+
+.m-wpg-pop-play {
+    min-width: 0;
+}
+
+.m-wpg-pop-name {
+    font-size: 15px;
+    font-weight: 800;
+    line-height: 1.25;
+}
+
+.m-wpg-pop-text {
+    font-size: 13px;
+    line-height: 1.4;
+    color: rgba(255, 255, 255, 0.88);
+    margin-top: 2px;
+}
+
+@media (max-width: 640px) {
+    .m-wpg-pop {
+        width: 216px;
+        padding: 10px 11px;
+    }
+
+    .m-wpg-pop--key {
+        height: 196px;
+    }
+
+    .m-wpg-pop-row {
+        font-size: 12px;
+    }
+
+    .m-wpg-pop-pct {
+        font-size: 13px;
+        min-width: 38px;
+    }
+
+    .m-wpg-pop-bust {
+        width: 62px;
+    }
+
+    .m-wpg-pop-bust img {
+        max-height: 80px;
+    }
+
+    .m-wpg-pop-name {
+        font-size: 13.5px;
+    }
+
+    .m-wpg-pop-text {
+        font-size: 12px;
+    }
+
+    .m-wpg-leg-pct {
+        font-size: 17px;
+    }
+
+    .m-wpg-hint {
+        font-size: 10px;
+    }
+
+    .m-wpg-windows {
+        padding-left: 6px;
+        padding-right: 6px;
+    }
+
+    .m-wpg-windows span {
+        font-size: 9.5px;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+}
+
 .manager-pill {
     padding: 7px 15px;
     background: var(--row);
