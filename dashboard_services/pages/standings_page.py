@@ -50,16 +50,27 @@ def build_standings_body(ctx: dict) -> str:
         ctx, power_rankings=_pr_teams, prev_power_ranks=_prev_power_ranks)
     week_bar = _standings_week_selector(ctx, _standings_available_weeks(ctx))
 
+    # Playoff mode: the page opens on League Outlook (whose power card
+    # defaults to the Playoff Picture when a bracket exists) instead of
+    # the regular-season table, which now carries its Final tag.
+    _po_st_page = bool(panels.get("playoffs_started"))
+    _st_btn_cls = "opt-seg-btn st-sec-btn" + ("" if _po_st_page else " active")
+    _st_btn_sel = "false" if _po_st_page else "true"
+    _pw_btn_cls = "opt-seg-btn st-sec-btn" + (" active" if _po_st_page else "")
+    _pw_btn_sel = "true" if _po_st_page else "false"
+    _main_cls = "standings-main two-col-standings" + (
+        " st-sec-power-on" if _po_st_page else "")
+
     body = f"""
     <div class="std-rework">
     <div class="page-head"><div><h1 class="page-head-title">Standings</h1></div></div>
     {week_bar}
     <div id="stTilesInner">{panels.get('tiles', '')}</div>
     <div class="opt-seg st-sec-seg" role="tablist" aria-label="Standings sections">
-      <button type="button" class="opt-seg-btn st-sec-btn active" role="tab" aria-selected="true" onclick="switchStandingsSection(this, 'standings')">Standings</button>
-      <button type="button" class="opt-seg-btn st-sec-btn" role="tab" aria-selected="false" onclick="switchStandingsSection(this, 'power')">League Outlook</button>
+      <button type="button" class="{_st_btn_cls}" role="tab" aria-selected="{_st_btn_sel}" onclick="switchStandingsSection(this, 'standings')">Standings</button>
+      <button type="button" class="{_pw_btn_cls}" role="tab" aria-selected="{_pw_btn_sel}" onclick="switchStandingsSection(this, 'power')">League Outlook</button>
     </div>
-    <div class="standings-main two-col-standings">
+    <div class="{_main_cls}">
       <div class="standings-col st-sec-col-st">
         <!-- Clinch scenarios banner slot: stays empty unless the
              scenarios payload carries a live clinch object (exact

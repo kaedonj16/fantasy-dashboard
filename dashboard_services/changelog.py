@@ -9,6 +9,12 @@ leave it out.
 
 CHANGELOG = [
     {
+        "date": "2026-12-15",
+        "tag": "update",
+        "text": "Once your league's playoffs start, the site switches to playoff mode: headline odds become Title Odds from the championship sim, Playoff Path becomes your bracket path, and a team on a bye sees the game that decides its next opponent instead of an empty matchup slot. Anywhere title odds are not available, Playoff Odds stay in place.",
+        "link": "/"
+    },
+    {
         "date": "2026-12-14",
         "tag": "update",
         "text": "Navigation is reorganized: Stats is now Research, home to NFL Team Rankings, Advanced Metrics, and the Breakout Engine, and Awards, Graphs, and League History now live under League. Same pages, easier to find.",

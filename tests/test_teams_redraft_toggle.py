@@ -162,6 +162,20 @@ def app_stub(monkeypatch):
          "wins": 3}
         for rid, pct in _PLAYOFF_PCT.items()
     ]
+    def _playoffs_started(odds_rows, *, current_week=0,
+                          playoff_week_start=None):
+        # Mirror app._playoffs_started: complete sim rows, or the
+        # league's own playoff start week reached.
+        if odds_rows and (odds_rows[0] or {}).get("is_complete"):
+            return True
+        try:
+            cw = int(current_week or 0)
+            pws = int(playoff_week_start or 0)
+        except (TypeError, ValueError):
+            return False
+        return bool(pws and cw and cw >= pws)
+
+    stub._playoffs_started = _playoffs_started
     stub._safe_int = _safe_int
     stub._team_pick_value = _pick_value
     stub.team_avatar = lambda platform, roster, users: ""

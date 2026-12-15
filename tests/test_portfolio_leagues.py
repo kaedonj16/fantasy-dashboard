@@ -131,7 +131,10 @@ def test_my_leagues_tools_hold_star_and_kebab_menu():
 def test_my_leagues_favorites_are_server_backed_and_pinned_without_pager():
     fn = _portfolio_fn()
     assert "data-favorite=" in fn
-    assert "all_rows.sort(key=lambda lg: not bool(lg.get(\"is_favorite\")))" in fn
+    # Favorites still pin first; playoff mode adds the alive split
+    # (alive, then unknown, then eliminated) inside the favorite split.
+    assert "all_rows.sort(key=lambda lg: (" in fn
+    assert "not bool(lg.get(\"is_favorite\")), _pf_po_group(lg), _pf_po_title(lg)))" in fn
     assert "/api/my-leagues/favorite" in fn
     assert "data-favorite',on?'true':'false'" in fn
     # v25: the 4-per-page pager is gone; every league renders and the sort

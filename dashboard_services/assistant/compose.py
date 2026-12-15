@@ -1037,35 +1037,48 @@ def _required_receipts(intent: str, pack: dict, question: str | None = None) -> 
                             "value": _fmt_num(fork["playoff_if_lose"])})
             return out
 
-        if me.get("playoff_pct") is not None:
-            rows.append({"label": "Your playoff odds (%)", "value": _fmt_num(me["playoff_pct"])})
-        if fork_q:
-            rows.extend(_fork_rows())
-        if me.get("seed") is not None:
-            rows.append({"label": "Current seed", "value": _fmt_num(me["seed"])})
-        if me.get("first_seed_pct") is not None:
-            rows.append({"label": "First-seed odds (%)", "value": _fmt_num(me["first_seed_pct"])})
-        if me.get("bye_pct") is not None:
-            rows.append({"label": "First-round bye odds (%)", "value": _fmt_num(me["bye_pct"])})
-        traj = pack.get("odds_trajectory") or {}
-        if traj.get("start_pct") is not None and traj.get("start_week") is not None:
-            rows.append({"label": f"Your playoff odds in Week {traj['start_week']} (%)",
-                         "value": _fmt_num(traj["start_pct"])})
-        if scen.get("wins_to_clinch") is not None:
-            rows.append({"label": "Wins to clinch", "value": _fmt_num(scen["wins_to_clinch"])})
-        elif me.get("wins_still_needed") is not None:
-            # The wins number is measured against the projected cut line
-            # (the last-in team's projected final wins), never against
-            # any seed above it; the label says so.
-            rows.append({"label": "Wins still needed (projected cut line)",
-                         "value": _fmt_num(me["wins_still_needed"])})
-        # The win/lose fork (in-window packs only) outranks the
-        # weeks-remaining row under the 4-row cap: in the window, what
-        # this week does to the odds is the point of the answer.
-        if not fork_q:
-            rows.extend(_fork_rows())
-        if pack.get("weeks_remaining") is not None and len(rows) < 4:
-            rows.append({"label": "Weeks remaining", "value": _fmt_num(pack["weeks_remaining"])})
+        # Playoff mode: once the playoffs have started and the pack
+        # carries title odds, the title path leads and the regular-
+        # season rows (playoff odds, seed race, bye race, clinch fork)
+        # drop out; they are settled facts, not a path.
+        _title_mode = bool(pack.get("playoffs_started")) and me.get("title_pct") is not None
+        if _title_mode:
+            rows.append({"label": "Your title odds (%)", "value": _fmt_num(me["title_pct"])})
+            if me.get("final_pct") is not None:
+                rows.append({"label": "Odds to reach the final (%)", "value": _fmt_num(me["final_pct"])})
+            if me.get("semis_pct") is not None:
+                rows.append({"label": "Odds to reach the semifinal (%)", "value": _fmt_num(me["semis_pct"])})
+        else:
+            if me.get("playoff_pct") is not None:
+                rows.append({"label": "Your playoff odds (%)", "value": _fmt_num(me["playoff_pct"])})
+            if fork_q:
+                rows.extend(_fork_rows())
+            if me.get("seed") is not None:
+                rows.append({"label": "Current seed", "value": _fmt_num(me["seed"])})
+            if me.get("first_seed_pct") is not None:
+                rows.append({"label": "First-seed odds (%)", "value": _fmt_num(me["first_seed_pct"])})
+            if me.get("bye_pct") is not None:
+                rows.append({"label": "First-round bye odds (%)", "value": _fmt_num(me["bye_pct"])})
+        if not _title_mode:
+            traj = pack.get("odds_trajectory") or {}
+            if traj.get("start_pct") is not None and traj.get("start_week") is not None:
+                rows.append({"label": f"Your playoff odds in Week {traj['start_week']} (%)",
+                             "value": _fmt_num(traj["start_pct"])})
+            if scen.get("wins_to_clinch") is not None:
+                rows.append({"label": "Wins to clinch", "value": _fmt_num(scen["wins_to_clinch"])})
+            elif me.get("wins_still_needed") is not None:
+                # The wins number is measured against the projected cut line
+                # (the last-in team's projected final wins), never against
+                # any seed above it; the label says so.
+                rows.append({"label": "Wins still needed (projected cut line)",
+                             "value": _fmt_num(me["wins_still_needed"])})
+            # The win/lose fork (in-window packs only) outranks the
+            # weeks-remaining row under the 4-row cap: in the window, what
+            # this week does to the odds is the point of the answer.
+            if not fork_q:
+                rows.extend(_fork_rows())
+            if pack.get("weeks_remaining") is not None and len(rows) < 4:
+                rows.append({"label": "Weeks remaining", "value": _fmt_num(pack["weeks_remaining"])})
     elif intent == "power_rankings":
         me = pack.get("me") or {}
         leader = pack.get("leader") or {}

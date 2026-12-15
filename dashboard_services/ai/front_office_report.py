@@ -3994,6 +3994,47 @@ def build_front_office_data(ctx: dict, viewer_roster_id: str, *,
         _stamp = _record_stamp(ctx, viewer_roster_id, roster)
     except Exception:
         _stamp = None
+    # Playoffs phase: once the playoffs have started, the report's
+    # headline odds switch from Playoff Odds to Title Odds from the
+    # separate championship sim (warm cache only, Hub gating, same as
+    # the Season Hub tile). Any gap leaves title_pct None and every
+    # render keeps Playoff Odds exactly as before.
+    _title_pct = None
+    _playoffs_started_fo = False
+    try:
+        from app import (
+            _championship_flags as _fo_champ_flags,
+            _championship_sim_cached as _fo_champ_cached,
+            _playoffs_started as _fo_playoffs_started,
+        )
+        from data_building.simulate_playoff_odds import (
+            remaining_regular_season_weeks as _fo_rrw,
+        )
+        _fo_rows = odds_ctx.get("playoff_odds") or []
+        _fo_pws = (ctx.get("league_settings") or {}).get("playoff_week_start")
+        _playoffs_started_fo = _fo_playoffs_started(
+            _fo_rows,
+            current_week=int(ctx.get("current_week") or 0),
+            playoff_week_start=_fo_pws,
+        )
+        if _playoffs_started_fo and _fo_rows:
+            _fo_wr = _fo_rrw(
+                _fo_rows,
+                int(_fo_pws or 15),
+                current_week=int(ctx.get("current_week") or 0),
+            )
+            if _fo_champ_flags(
+                    ctx, str(ctx.get("platform") or "sleeper"),
+                    _fo_rows, _fo_wr)["championship_hub_visible"]:
+                for _fo_crow in (_fo_champ_cached(
+                        ctx, str(ctx.get("platform") or "sleeper"),
+                        _fo_rows) or []):
+                    if str((_fo_crow or {}).get("roster_id")) == str(viewer_roster_id):
+                        _title_pct = (_fo_crow or {}).get("title_pct")
+                        break
+    except Exception:
+        logger.debug("[front-office] title odds skipped", exc_info=True)
+        _title_pct = None
     data = {
         "team_name": team_ctx.get("team_name"),
         "record": team_ctx.get("record"),
@@ -4004,6 +4045,8 @@ def build_front_office_data(ctx: dict, viewer_roster_id: str, *,
         "scoring_type": scoring_type,
         "direction": team_ctx.get("direction"),
         "playoff_pct": team_ctx.get("playoff_pct"),
+        "title_pct": _title_pct,
+        "playoffs_started": _playoffs_started_fo,
         "playoff_status": team_ctx.get("playoff_status"),
         "playoff_rank": team_ctx.get("playoff_rank"),
         "points_for": team_ctx.get("points_for"),
@@ -4460,11 +4503,17 @@ def render_front_office_card_html(data: dict, ai: dict) -> str:
     team = html.escape(str(data.get("team_name") or ""))
 
     keys: list[str] = []
+    # Playoffs phase: Title Odds is the headline stat when the
+    # championship sim supplied one; otherwise Playoff Odds as before.
     pct = data.get("playoff_pct")
+    pct_label = "Playoff odds"
+    if data.get("playoffs_started") and data.get("title_pct") is not None:
+        pct = data.get("title_pct")
+        pct_label = "Title odds"
     if pct is not None:
         try:
             float(pct)
-            keys.append(("Playoff odds", f"{_fmt_playoff_pct_display(pct)}%"))
+            keys.append((pct_label, f"{_fmt_playoff_pct_display(pct)}%"))
         except (TypeError, ValueError):
             pass
     grades = data.get("grades") or []
@@ -5308,8 +5357,14 @@ def render_front_office_report_html(data: dict, ai: dict) -> str:
     posture_html = f"<p class='for-posture'>{posture}</p>" if posture else ""
     top_move_html = _top_moves_html(data, ai)
     stamp = _verdict_stamp(verdict)
-    chips_html = _hero_chips_html(week, rec, pct, data.get("trade_deadline"),
-                                  record_stamp=data.get("record_stamp"))
+    # Playoffs phase: the hero chip carries Title Odds when the
+    # championship sim supplied one, Playoff Odds otherwise.
+    _chip_pct, _chip_label = pct, "playoff odds"
+    if data.get("playoffs_started") and data.get("title_pct") is not None:
+        _chip_pct, _chip_label = data.get("title_pct"), "title odds"
+    chips_html = _hero_chips_html(week, rec, _chip_pct, data.get("trade_deadline"),
+                                  record_stamp=data.get("record_stamp"),
+                                  odds_label=_chip_label)
 
     # Decisions-first layout (v3, approved 2026-10-23): when the board
     # has moves, it leads the modal and carries its own evidence; the
@@ -5393,9 +5448,11 @@ def render_front_office_report_html(data: dict, ai: dict) -> str:
     """
 
 
-def _hero_chips_html(week, rec, pct, trade_deadline=None, record_stamp=None) -> str:
-    """Small stat pills under the team name: week, record, playoff odds,
-    trade deadline countdown."""
+def _hero_chips_html(week, rec, pct, trade_deadline=None, record_stamp=None,
+                     odds_label="playoff odds") -> str:
+    """Small stat pills under the team name: week, record, playoff odds
+    (title odds once the playoffs have started), trade deadline
+    countdown."""
     chips = []
     if week:
         chips.append(f"<span class='for-chip'>Week {html.escape(str(week))}</span>")
@@ -5408,7 +5465,7 @@ def _hero_chips_html(week, rec, pct, trade_deadline=None, record_stamp=None) -> 
         try:
             float(pct)
             chips.append(
-                f"<span class='for-chip for-chip-hot'>{_fmt_playoff_pct_display(pct)}% playoff odds</span>"
+                f"<span class='for-chip for-chip-hot'>{_fmt_playoff_pct_display(pct)}% {html.escape(str(odds_label))}</span>"
             )
         except (TypeError, ValueError):
             pass
