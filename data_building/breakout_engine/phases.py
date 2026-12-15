@@ -245,6 +245,12 @@ class PhaseDetector:
                 and not opportunity_ok):
             curved = min(curved, BREAKOUT_GATE_FAIL_CAP)
 
+        # PR6: when there is NO competition/change signal at all, do not let
+        # renormalization inflate a pure-incumbency profile to the top of the
+        # board - cap the aggregate at 70.
+        if competition_data_absent:
+            curved = min(curved, 70.0)
+
         return curved
 
     @classmethod

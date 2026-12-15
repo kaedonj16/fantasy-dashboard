@@ -1728,10 +1728,10 @@ def _offseason_role_trajectory_score(
         position: Optional[str]
 ) -> Tuple[float, Dict]:
     """
-    Offseason trajectory:
-    - rewards established prior role
-    - discounts tiny priors
-    - adds modest team-context bonus
+    Offseason trajectory (PR6, delta-based):
+    - trend leg (H2/H1 trend_factor) <= 35 - the actual change signal
+    - prior level leg <= 35 total - a big existing role alone is not a trend
+    - team-context bonus <= 15, sample <= 15
     """
     prev_usage = prev_usage or {}
     position = position or "WR"
@@ -1746,20 +1746,25 @@ def _offseason_role_trajectory_score(
     if position in ["WR", "TE"]:
         role_size_score = _normalize_range(prev_snap_share, 0.05, 0.80) * 38.0
         usage_strength_score = _normalize_range(prev_targets, 10.0, 110.0) * 32.0
-        sample_score = _position_sample_confidence(position, prev_usage) * 10.0
     elif position == "RB":
         total_touches = prev_carries + prev_targets
         role_size_score = _normalize_range(prev_snap_share, 0.05, 0.75) * 36.0
         usage_strength_score = _normalize_range(total_touches, 15.0, 230.0) * 34.0
-        sample_score = _position_sample_confidence(position, prev_usage) * 10.0
     elif position == "QB":
         role_size_score = _normalize_range(prev_snap_share, 0.05, 0.95) * 40.0
         usage_strength_score = _normalize_range(prev_attempts, 25.0, 575.0) * 30.0
-        sample_score = _position_sample_confidence(position, prev_usage) * 10.0
     else:
         role_size_score = _normalize_range(prev_snap_share, 0.05, 0.80) * 35.0
         usage_strength_score = 20.0
-        sample_score = 8.0
+
+    # PR6: trajectory is a DELTA, not a level. Legs: (a) trend (H2/H1
+    # trend_factor) <= 35, (b) prior level (role size + usage strength,
+    # rescaled) <= 35 total, (c) team bonus <= 15, (d) sample <= 15.
+    # A flat, big role scores on level+sample alone (~50-60), not 82.6.
+    trend_factor = _safe_float(prev_usage.get("trend_factor", 1.0), 1.0)
+    trend_score = _clamp((trend_factor - 0.95) / 0.45, 0.0, 1.0) * 35.0
+    level_score = _clamp((role_size_score + usage_strength_score) / 2.0, 0.0, 35.0)
+    sample_score = _position_sample_confidence(position, prev_usage) * 15.0
 
     team_bonus = 0.0
     team_tier = "unknown"
@@ -1772,30 +1777,30 @@ def _offseason_role_trajectory_score(
                 as_of_date.year
             )
             if team_env_score >= 75:
-                team_bonus = 20.0
+                team_bonus = 15.0
                 team_tier = "elite"
             elif team_env_score >= 60:
-                team_bonus = 15.0
+                team_bonus = 11.0
                 team_tier = "good"
             elif team_env_score >= 45:
-                team_bonus = 10.0
+                team_bonus = 7.5
                 team_tier = "average"
             else:
-                team_bonus = 5.0
+                team_bonus = 3.5
                 team_tier = "poor"
         except Exception:
             team_env_score = None
             team_env_details = {}
-            team_bonus = 8.0
+            team_bonus = 6.0
             team_tier = "unknown"
     else:
         team_env_score = None
         team_env_details = {}
-        team_bonus = 8.0
+        team_bonus = 6.0
         team_tier = "unknown"
 
     total_score = _clamp(
-        role_size_score + usage_strength_score + sample_score + team_bonus,
+        trend_score + level_score + sample_score + team_bonus,
         0.0,
         100.0,
     )
@@ -1811,6 +1816,8 @@ def _offseason_role_trajectory_score(
         "stabilized_role_score": round(stabilized_role, 2),
         "role_size_score": round(role_size_score, 2),
         "usage_strength_score": round(usage_strength_score, 2),
+        "trend_score": round(trend_score, 2),
+        "level_score": round(level_score, 2),
         "sample_score": round(sample_score, 2),
         "team_bonus": round(team_bonus, 2),
         "team_tier": team_tier,

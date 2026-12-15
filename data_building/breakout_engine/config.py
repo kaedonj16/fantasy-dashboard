@@ -29,13 +29,17 @@ PHASE_WEIGHTS: Dict[str, Dict[str, float]] = {
         # breakout is a clearly-ascending talent). Opportunity is a booster, not
         # the driver, so a big opening alone can't promote a low-trajectory
         # player over an ascending one (e.g. keeps Egbuka ahead of McMillan).
-        'opportunity_opened': 0.10,
-        'competition_removed': 0.00,   # Negative empirical r — zeroed out
-        'competition_added_penalty': 0.07,
+        # PR6 rebalance: the aggregate must reward CHANGE (opportunity opened,
+        # competition removed/added) over incumbency. Confidence (data
+        # availability) drops 0.33 -> 0.15 and stops absorbing freed weight;
+        # team_environment stays 0.00 per its measured negative correlation.
+        'opportunity_opened': 0.20,
+        'competition_removed': 0.10,
+        'competition_added_penalty': 0.10,
         'team_environment': 0.00,      # Negative empirical r — zeroed out
         'player_readiness': 0.20,
-        'role_trajectory': 0.30,
-        'confidence': 0.33,
+        'role_trajectory': 0.25,
+        'confidence': 0.15,
     },
     'post_free_agency': {
         'opportunity_opened': 0.15,
