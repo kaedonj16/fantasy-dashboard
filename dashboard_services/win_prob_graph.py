@@ -1,0 +1,467 @@
+"""Win % graph: rebuild a matchup's win-probability line from saved plays.
+
+Kaedon's design (approved 2026-12-15): no per-matchup graph is ever stored.
+ScoreZone already saves every play it sees into ``redzone_plays`` (pid
+resolved, league agnostic, one row per involved player per play). When a
+viewer expands the win % bar on a matchup, this module rebuilds that
+matchup's line on demand: take the two starting lineups, walk their plays
+in real time order, and after each play recompute the win probability with
+the site's own model (``matchups.compute_win_prob``) using banked points
+scored under the VIEWING league's scoring settings and the remaining
+projection each player's game state implies (``live_final_from_frac`` via
+``compute_win_prob``'s frac path). Each play is one series point; a play
+whose swing clears the site's turning-point threshold
+(``sunday_drama._TURNING_POINT_MIN_SWING``) is a key play, capped at the
+eight biggest. Because the rebuild always reads the current (corrected)
+play rows, the line ends at the official final score: nothing is frozen.
+
+Availability is Thursday through Tuesday of the matchup week only, which
+fits inside the play store's 7-day retention. Matchups with no captured
+plays get no graph: every public entry point fails soft to "unavailable"
+rather than inventing data.
+
+The series math lives in pure helpers (window bucketing, game-clock
+fractions, key-play selection, the sweep itself) so it is testable without
+a database; the store read is a thin wrapper the endpoint monkeypatches
+in tests the same way the ScoreZone store tests do.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime
+from typing import Any, Callable, Dict, List, Optional
+from zoneinfo import ZoneInfo
+
+log = logging.getLogger(__name__)
+
+_ET = ZoneInfo("America/New_York")
+
+# Six equal-width axis windows, NOT true time scale. Index 0 is the flat
+# pregame stretch; play windows are 1..5.
+WINDOWS = ["Pregame", "Thu night", "Sun 1 PM", "Sun 4 PM", "Sun night", "Mon night"]
+
+# A play is a key play when it swings the left win probability by at least
+# the site's existing turning-point threshold; at most this many are kept.
+KEY_MIN_SWING = 0.05
+KEY_CAP = 8
+
+
+def window_for_ts(ts: Any) -> Optional[int]:
+    """Axis window (1..5) for a play observed at epoch ``ts`` (ET rules).
+
+    Windows follow kickoff slots, and the store's observed_at is within a
+    minute or so of the real play, so ET wall-clock bucketing is honest:
+    Thursday games are the night window; Sunday splits at the 1 PM / 4 PM /
+    night kickoffs; Monday night is its own window. Anything outside the
+    Thu-Mon slate (a Wednesday or Tuesday stray) returns None and the play
+    is dropped from the series rather than misplaced.
+    """
+    try:
+        dt = datetime.fromtimestamp(float(ts), tz=_ET)
+    except (TypeError, ValueError, OSError, OverflowError):
+        return None
+    wd = dt.weekday()  # Mon=0 .. Sun=6
+    if wd == 3:  # Thursday
+        return 1
+    if wd == 6:  # Sunday
+        minutes = dt.hour * 60 + dt.minute
+        if minutes < 16 * 60 + 15:
+            return 2
+        if minutes < 19 * 60 + 45:
+            return 3
+        return 4
+    if wd == 0:  # Monday
+        return 5
+    return None
+
+
+def graph_window_open(now: datetime, cur_season: Any, cur_week: Any,
+                      season: Any, week: Any) -> bool:
+    """Thu-Tue availability gate for the CURRENT NFL week only.
+
+    ``now`` is timezone-aware. The graph exists only while the requested
+    (season, week) is the league's current NFL week and the ET weekday is
+    Thursday through Tuesday (Wednesday is the dead day between slates).
+    """
+    try:
+        if int(season) != int(cur_season) or int(week) != int(cur_week):
+            return False
+    except (TypeError, ValueError):
+        return False
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=_ET)
+    return now.astimezone(_ET).weekday() != 2  # not Wednesday
+
+
+def game_frac_remaining(quarter: Any, clock: Any) -> Optional[float]:
+    """Fraction of regulation left at a play, from its quarter/clock.
+
+    ``clock`` is the time remaining in the quarter ("10:47", "0:32", or a
+    bare seconds count). Overtime (quarter 5+) is 0.0: the game is in
+    sudden death and the model banks what is scored. Unparseable input
+    returns None so the caller can hold the last known fraction.
+    """
+    try:
+        q = int(str(quarter).strip())
+    except (TypeError, ValueError):
+        return None
+    if q >= 5:
+        return 0.0
+    if q < 1:
+        return None
+    secs: Optional[float] = None
+    if isinstance(clock, (int, float)) and not isinstance(clock, bool):
+        secs = float(clock)
+    else:
+        text = str(clock or "").strip()
+        if not text:
+            return None
+        parts = text.split(":")
+        try:
+            if len(parts) == 2:
+                secs = int(parts[0]) * 60 + float(parts[1])
+            elif len(parts) == 1:
+                secs = float(parts[0])
+        except ValueError:
+            return None
+    if secs is None:
+        return None
+    secs = max(0.0, min(900.0, secs))
+    return max(0.0, min(1.0, ((4 - q) * 900.0 + secs) / 3600.0))
+
+
+def _play_points(stat_line: Any, scoring_settings: dict, pos: str) -> float:
+    """Fantasy points one play's stat_line delta is worth under the
+    viewing league's scoring. Lines the scorer cannot price count 0."""
+    if not isinstance(stat_line, dict) or not stat_line:
+        return 0.0
+    try:
+        from utils.fantasy_scoring import week_stats_line_points
+        pts = week_stats_line_points(stat_line, scoring_settings or {}, pos or "")
+    except Exception:
+        log.debug("win graph play scoring failed", exc_info=True)
+        return 0.0
+    try:
+        return float(pts) if pts is not None else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _game_teams(game_id: str) -> tuple:
+    """NFL team abbreviations encoded in a ScoreZone game id
+    ("20260927_KC@BUF" -> ("KC", "BUF")); () when the id has another shape."""
+    tail = str(game_id or "").rsplit("_", 1)[-1]
+    if "@" not in tail:
+        return ()
+    a, b = tail.split("@", 1)
+    a, b = a.strip().upper(), b.strip().upper()
+    return (a, b) if a and b else ()
+
+
+def select_key_points(points: List[dict], min_swing: float = KEY_MIN_SWING,
+                      cap: int = KEY_CAP) -> List[dict]:
+    """Mark key plays in place: swing >= ``min_swing``, at most ``cap`` of
+    them (the biggest; ties keep the earlier play). Points are series
+    dicts whose ``swing`` was recorded during the sweep. Returns the
+    selected points in series order."""
+    cands = [p for p in points if abs(float(p.get("swing") or 0.0)) >= min_swing]
+    if len(cands) > cap:
+        ranked = sorted(
+            cands,
+            key=lambda p: (-abs(float(p.get("swing") or 0.0)), p.get("seq_no", 0)),
+        )
+        keep = {id(p) for p in ranked[:cap]}
+        cands = [p for p in cands if id(p) in keep]
+    for p in points:
+        p["key"] = None
+    for p in cands:
+        p["key"] = p.get("_key_info")
+    return cands
+
+
+def build_series(
+    *,
+    left_starters: List[dict],
+    right_starters: List[dict],
+    proj_map: Dict[str, float],
+    scoring_settings: Optional[dict],
+    plays: List[dict],
+    win_prob_fn: Optional[Callable] = None,
+) -> Optional[dict]:
+    """Rebuild the win-probability series for one matchup.
+
+    Starters are slide-shaped dicts ({pid, name, pos, nfl, ...}); ``plays``
+    are raw ``redzone_plays`` payloads (with ``_observed_ts`` attached, as
+    ``get_plays_for_pids`` returns). Returns None when no starter play was
+    captured: no graph, never a fabricated one. Otherwise returns
+    {points, left, right} where each point carries x (0..6 axis units),
+    window, ts, left_prob, both banked totals, and, for key plays, a
+    ``key`` dict {pid, name, side, pts, text}.
+    """
+    from dashboard_services import matchups as _m
+
+    if win_prob_fn is None:
+        win_prob_fn = _m.compute_win_prob
+    scoring = scoring_settings or {}
+
+    starters: Dict[str, dict] = {}
+    side_of: Dict[str, str] = {}
+    for side, rows in (("left", left_starters), ("right", right_starters)):
+        for p in rows or []:
+            if not isinstance(p, dict):
+                continue
+            pid = str(p.get("pid") or "")
+            if not pid or pid in starters:
+                continue
+            starters[pid] = {
+                "pid": pid,
+                "name": str(p.get("name") or ""),
+                "pos": str(p.get("pos") or ""),
+                "nfl": str(p.get("nfl") or "").upper(),
+            }
+            side_of[pid] = side
+    if not starters:
+        return None
+
+    # Unique plays in real order. Rows are one per involved player; group
+    # by (game_id, play_id) keeping every starter row for scoring, and
+    # drop no-play / overturned tombstone rows (empty lines, flagged).
+    grouped: Dict[tuple, dict] = {}
+    for row in plays or []:
+        if not isinstance(row, dict):
+            continue
+        if row.get("is_no_play"):
+            continue
+        pid = str(row.get("pid") or "")
+        if pid not in starters:
+            continue
+        gid = str(row.get("game_id") or "")
+        key = (gid, str(row.get("play_id") or row.get("seq") or ""))
+        slot = grouped.get(key)
+        if slot is None:
+            slot = grouped[key] = {
+                "game_id": gid,
+                "seq": row.get("seq") or 0,
+                "ts": row.get("_observed_ts") or 0,
+                "quarter": row.get("quarter"),
+                "clock": row.get("clock"),
+                "text": str(row.get("play_text") or ""),
+                "rows": [],
+            }
+        slot["rows"].append(row)
+        if not slot["text"] and row.get("play_text"):
+            slot["text"] = str(row.get("play_text"))
+    unique = sorted(
+        grouped.values(),
+        key=lambda s: (float(s["ts"] or 0), s["game_id"], _seq_num(s["seq"])),
+    )
+    # A play with no usable timestamp or outside the Thu-Mon windows
+    # cannot be placed honestly; drop it (its points still bank through
+    # the surviving rows only if another row of the same play survives --
+    # grouping is per play, so a dropped play drops whole). Windows are
+    # game slots: a game takes the window of its FIRST play, so a long
+    # 1 PM game never spills its fourth quarter into the 4 PM window.
+    first_ts: Dict[str, float] = {}
+    for slot in unique:
+        if slot["ts"]:
+            gid = slot["game_id"]
+            if gid not in first_ts or float(slot["ts"]) < first_ts[gid]:
+                first_ts[gid] = float(slot["ts"])
+    game_window = {gid: window_for_ts(ts) for gid, ts in first_ts.items()}
+    placed = []
+    for slot in unique:
+        w = game_window.get(slot["game_id"])
+        if w is None:
+            continue
+        slot["window"] = w
+        placed.append(slot)
+    if not placed:
+        return None
+
+    # Each starter's NFL game: from his own plays first, else from his
+    # team's appearance in any captured game's id.
+    game_of_pid: Dict[str, str] = {}
+    team_game: Dict[str, str] = {}
+    for slot in placed:
+        for t in _game_teams(slot["game_id"]):
+            team_game.setdefault(t, slot["game_id"])
+        for row in slot["rows"]:
+            game_of_pid.setdefault(str(row.get("pid") or ""), slot["game_id"])
+    for pid, meta in starters.items():
+        if pid not in game_of_pid and meta["nfl"] in team_game:
+            game_of_pid[pid] = team_game[meta["nfl"]]
+
+    # Last stream index per game (a game is final once its last play has
+    # been processed).
+    games: Dict[str, dict] = {}
+    for i, slot in enumerate(placed):
+        games.setdefault(slot["game_id"], {})["last_idx"] = i
+
+    banked: Dict[str, float] = {pid: 0.0 for pid in starters}
+    game_frac: Dict[str, float] = {}
+    game_started: set = set()
+
+    def _team_block(side: str, upto_idx: int) -> dict:
+        rows = left_starters if side == "left" else right_starters
+        out = []
+        for p in rows or []:
+            if not isinstance(p, dict):
+                continue
+            pid = str(p.get("pid") or "")
+            if pid not in starters:
+                continue
+            out.append({
+                "pid": pid,
+                "name": starters[pid]["name"],
+                "pos": starters[pid]["pos"],
+                "nfl": starters[pid]["nfl"],
+                "pts": round(banked[pid], 4),
+            })
+        return {"starters": out}
+
+    def _status_frac(upto_idx: int):
+        status: Dict[str, str] = {}
+        fracs: Dict[str, float] = {}
+        for pid in starters:
+            gid = game_of_pid.get(pid)
+            if gid is None or gid not in game_started:
+                status[pid] = _m.STATUS_NOT_STARTED
+            elif games[gid]["last_idx"] <= upto_idx:
+                status[pid] = _m.STATUS_FINAL
+            else:
+                status[pid] = _m.STATUS_IN_PROGRESS
+                fracs[pid] = game_frac.get(gid, 1.0)
+        return status, fracs
+
+    def _prob(upto_idx: int) -> Optional[float]:
+        status, fracs = _status_frac(upto_idx)
+        try:
+            prob = win_prob_fn(
+                _team_block("left", upto_idx), _team_block("right", upto_idx),
+                status, proj_map,
+                frac_lookup=lambda p: fracs.get(str((p or {}).get("pid") or "")),
+            )
+        except Exception:
+            log.debug("win graph compute_win_prob failed", exc_info=True)
+            return None
+        try:
+            return float(prob) if prob is not None else None
+        except (TypeError, ValueError):
+            return None
+
+    points: List[dict] = []
+    pre = _prob(-1)
+    if pre is None:
+        return None
+    points.append({
+        "x": 0.0, "window": 0, "ts": None, "left_prob": pre,
+        "left_pts": 0.0, "right_pts": 0.0, "swing": 0.0,
+        "seq_no": -1, "key": None, "_key_info": None,
+    })
+    prev_prob = pre
+    # Window time spans for in-window x placement.
+    spans: Dict[int, tuple] = {}
+    for slot in placed:
+        w = slot["window"]
+        ts = float(slot["ts"])
+        lo, hi = spans.get(w, (ts, ts))
+        spans[w] = (min(lo, ts), max(hi, ts))
+
+    for i, slot in enumerate(placed):
+        gid = slot["game_id"]
+        game_started.add(gid)
+        frac = game_frac_remaining(slot.get("quarter"), slot.get("clock"))
+        if frac is not None:
+            game_frac[gid] = frac
+        # Score this play: bank each starter row's line; the key-play
+        # hero is the starter who scored the most on the play.
+        hero = None
+        for row in slot["rows"]:
+            pid = str(row.get("pid") or "")
+            pts = _play_points(row.get("stat_line"), scoring, starters[pid]["pos"])
+            banked[pid] += pts
+            if pts > 0 and (hero is None or pts > hero["pts"]):
+                hero = {
+                    "pid": pid,
+                    "name": starters[pid]["name"],
+                    "side": side_of[pid],
+                    "pts": round(pts, 2),
+                    "text": slot["text"],
+                }
+        prob = _prob(i)
+        if prob is None:
+            continue
+        w = slot["window"]
+        lo, hi = spans[w]
+        frac_x = 0.5 if hi <= lo else (float(slot["ts"]) - lo) / (hi - lo)
+        points.append({
+            "x": round(w + frac_x, 4),
+            "window": w,
+            "ts": float(slot["ts"]),
+            "left_prob": prob,
+            "left_pts": round(sum(banked[p] for p in starters if side_of[p] == "left"), 2),
+            "right_pts": round(sum(banked[p] for p in starters if side_of[p] == "right"), 2),
+            "swing": prob - prev_prob,
+            "seq_no": i,
+            "key": None,
+            "_key_info": hero,
+        })
+        prev_prob = prob
+
+    if len(points) < 2:
+        return None
+    # Terminal flat point: the line holds to the right edge at the final
+    # probability (the official final, since plays are the corrected set).
+    last = points[-1]
+    points.append({
+        "x": 6.0, "window": last["window"], "ts": last["ts"],
+        "left_prob": last["left_prob"], "left_pts": last["left_pts"],
+        "right_pts": last["right_pts"], "swing": 0.0,
+        "seq_no": last["seq_no"], "key": None, "_key_info": None,
+    })
+    select_key_points(points)
+    for p in points:
+        p.pop("_key_info", None)
+        p["left_prob"] = round(float(p["left_prob"]), 4)
+        p["swing"] = round(float(p.get("swing") or 0.0), 4)
+    return {"points": points}
+
+
+def _seq_num(v: Any) -> float:
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def build_matchup_graph(
+    *,
+    season: Any,
+    week: Any,
+    left_starters: List[dict],
+    right_starters: List[dict],
+    proj_map: Dict[str, float],
+    scoring_settings: Optional[dict],
+    plays_fetcher: Optional[Callable] = None,
+) -> Optional[dict]:
+    """Store-backed series: pull the starters' plays for the week and
+    rebuild. None when nothing was captured."""
+    pids = []
+    for rows in (left_starters, right_starters):
+        for p in rows or []:
+            if isinstance(p, dict) and p.get("pid"):
+                pids.append(str(p["pid"]))
+    if not pids:
+        return None
+    if plays_fetcher is None:
+        from utils.scorezone_store import get_plays_for_pids as plays_fetcher  # noqa: N806
+    try:
+        plays = plays_fetcher(int(season), pids, week=int(week)) or []
+    except Exception:
+        log.debug("win graph plays fetch failed", exc_info=True)
+        return None
+    return build_series(
+        left_starters=left_starters, right_starters=right_starters,
+        proj_map=proj_map, scoring_settings=scoring_settings, plays=plays,
+    )

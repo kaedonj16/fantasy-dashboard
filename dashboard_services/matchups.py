@@ -3196,6 +3196,67 @@ def playoff_need_line(viewer_pts, opp_pts, viewer_left_names,
     return ""
 
 
+# ── Win % graph (expanding win bar) ─────────────────────────────────────
+# The win bar grows in place into a one-line win-probability graph rebuilt
+# from saved ScoreZone plays (dashboard_services.win_prob_graph, served by
+# /api/matchups/win-graph). The server only renders the component shell:
+# the client fetches the series on first expand and removes the component
+# when the endpoint says no graph exists (outside the Thu-Tue window, or
+# no captured plays), so a slide never shows a graph that has no data.
+
+_WPG_WINDOW_LABELS = ("Pregame", "Thu night", "Sun 1 PM", "Sun 4 PM", "Sun night", "Mon night")
+
+_WPG_HINT_HTML = (
+    '<span class="m-wpg-hint">Win % graph</span>'
+    '<span class="m-wpg-chev" aria-hidden="true">'
+    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none">'
+    '<path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2.4" '
+    'stroke-linecap="round" stroke-linejoin="round"/></svg></span>'
+)
+
+
+def _wpg_panel_html() -> str:
+    labels = "".join(f"<span>{label}</span>" for label in _WPG_WINDOW_LABELS)
+    return (
+        '<div class="m-wpg-panel" hidden><div class="m-wpg-panel-in">'
+        '<div class="m-wpg-stage"><div class="m-wpg-chart"></div>'
+        '<div class="m-wpg-pop" hidden></div></div>'
+        '<div class="m-wpg-legend">'
+        '<div class="m-wpg-leg m-wpg-leg-l"><span class="m-wpg-leg-pct" data-wpg-leg-l></span>'
+        '<span class="m-wpg-leg-name" data-wpg-leg-name-l></span></div>'
+        '<div class="m-wpg-leg m-wpg-leg-r"><span class="m-wpg-leg-pct" data-wpg-leg-r></span>'
+        '<span class="m-wpg-leg-name" data-wpg-leg-name-r></span></div>'
+        '</div>'
+        f'<div class="m-wpg-windows" aria-hidden="true">{labels}</div>'
+        '</div></div>'
+    )
+
+
+def _win_graph_component_html(
+        *, platform: Any, league_id: Any, season: Any, week: Any,
+        left: dict, right: dict, bar_html: str, final: bool = False,
+) -> str:
+    """Component shell around (or, for a finalized week, in place of) the
+    win bar. ``final`` components start hidden: the client fills the bar
+    from the rebuilt series' last point and reveals it, or removes the
+    component when no graph exists."""
+    def _esc(v: Any) -> str:
+        return html.escape(str(v or ""), quote=True)
+
+    cls = "m-wpg m-wpg--final" if final else "m-wpg"
+    hidden = " hidden" if final else ""
+    return (
+        f'<div class="{cls}" data-wpg{hidden}'
+        f' data-platform="{_esc(platform)}" data-league-id="{_esc(league_id)}"'
+        f' data-season="{_esc(season)}" data-week="{_esc(week)}"'
+        f' data-left-rid="{_esc((left or {}).get("roster_id"))}"'
+        f' data-right-rid="{_esc((right or {}).get("roster_id"))}"'
+        f' data-left-name="{_esc((left or {}).get("name"))}"'
+        f' data-right-name="{_esc((right or {}).get("name"))}">'
+        f"{bar_html}{_wpg_panel_html()}</div>"
+    )
+
+
 def render_matchup_slide(
         season: str,
         m: dict,
@@ -3222,6 +3283,7 @@ def render_matchup_slide(
         win_prob_out: Optional[dict] = None,
         schedule_lookup: Optional[dict] = None,
         playoff_need: bool = False,
+        platform: Optional[str] = None,
 ) -> str:
     """One slide with rows like:
        [Left Name] [Left Pts/Proj] [Right Pts/Proj] [Right Name]
@@ -3247,8 +3309,10 @@ def render_matchup_slide(
 
     league_id: when given (and the slide is not compact), Sunday drama is
     active: live weeks compare each poll's win-probability favorite against the
-    last recorded snapshot and play a lead-change moment on a flip; completed
-    weeks show the archived turning points for the matchup.
+    last recorded snapshot and play a lead-change moment on a flip. With
+    ``platform`` also given, the win bar carries the Win % graph component
+    (live weeks) and completed weeks get its final form in place of the
+    retired Turning Points list.
     """
     proj = w > proj_week
     completed_week = not proj
@@ -4300,11 +4364,19 @@ def render_matchup_slide(
             track_bg = f"linear-gradient(to right,{l_bar} {lp}%,{r_bar} {lp}%)"
             _wp_lname = str(m['left'].get('name') or 'left team').replace('"', '')
             _wp_rname = str(m['right'].get('name') or 'right team').replace('"', '')
+            _wpg_on = bool(league_id and platform and not compact)
+            _wpg_hint = _WPG_HINT_HTML if _wpg_on else ""
             win_bar_html = f"""<div class="m-win-bar" role="img" aria-label="Win probability: {_wp_lname} {lp} percent, {_wp_rname} {rp} percent">
   <span class="m-wp-pct" style="color:{l_col};">{lp}%</span>
   <div class="m-wp-track" style="background:{track_bg};"></div>
-  <span class="m-wp-pct" style="color:{r_col};text-align:right;">{rp}%</span>
+  <span class="m-wp-pct" style="color:{r_col};text-align:right;">{rp}%</span>{_wpg_hint}
 </div>"""
+            if _wpg_on:
+                win_bar_html = _win_graph_component_html(
+                    platform=platform, league_id=league_id, season=season,
+                    week=w, left=m["left"], right=m["right"],
+                    bar_html=win_bar_html,
+                )
             _wp_by_side = {"left": (lp, l_col), "right": (rp, r_col)}
             # Sunday drama: while games are actually live, compare this poll's
             # favorite against the last recorded snapshot. A flipped favorite
@@ -4414,32 +4486,23 @@ def render_matchup_slide(
                 "playoff need line failed", exc_info=True)
             need_html = ""
 
-    # Sunday drama archive: on completed weeks, show the biggest
-    # win-probability swings recorded while the games were live.
-    if (not proj) and league_id and not compact:
-        try:
-            from dashboard_services import sunday_drama as _drama
-            _pnames: dict = {}
-            _psides: dict = {}
-            for _side_key, _side_name in (("left", "left"), ("right", "right")):
-                for _pl in ((m.get(_side_key) or {}).get("starters") or []) + \
-                        ((m.get(_side_key) or {}).get("bench") or []):
-                    if isinstance(_pl, dict) and _pl.get("pid") is not None:
-                        _pid = str(_pl["pid"])
-                        if _pl.get("name"):
-                            _pnames[_pid] = str(_pl["name"])
-                        _psides[_pid] = _side_name
-            _tps = _drama.get_turning_points(
-                league_id=str(league_id), season=str(season), week=int(w),
-                matchup_key=_drama.matchup_key_for(m), limit=4,
-                player_names=_pnames, player_sides=_psides,
-            )
-            if _tps:
-                drama_html = _drama.turning_points_html(_tps)
-        except Exception:
-            logging.getLogger(__name__).debug(
-                "sunday drama archive failed", exc_info=True,
-            )
+    # Completed week: the win % graph replaces the old Turning Points
+    # list (the graph's key-play markers are the turning points now). The
+    # head gets the graph component in its final form: a collapsed win bar
+    # the client fills from the rebuilt series' last point and reveals
+    # only when a graph actually exists for this matchup.
+    if (not proj) and league_id and platform and not compact:
+        _fin_bar = (
+            '<div class="m-win-bar" role="img" aria-label="Win probability graph">'
+            '<span class="m-wp-pct" data-wpg-pct-l></span>'
+            '<div class="m-wp-track" data-wpg-track></div>'
+            '<span class="m-wp-pct" data-wpg-pct-r style="text-align:right;"></span>'
+            f"{_WPG_HINT_HTML}</div>"
+        )
+        win_bar_html = _win_graph_component_html(
+            platform=platform, league_id=league_id, season=season, week=w,
+            left=m["left"], right=m["right"], bar_html=_fin_bar, final=True,
+        )
 
     # (scores are rendered by _espn_score_block in the return HTML below)
 

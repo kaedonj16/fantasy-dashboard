@@ -295,6 +295,7 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
             div_by_rid=_hub_div_by_rid,
             streaks=_hub_streaks,
             live_week_stats=_hub_live_week_stats,
+            platform=platform,
         )
         for m, is_gotw in zip(default_matchups, _gotw_flags)
     ]

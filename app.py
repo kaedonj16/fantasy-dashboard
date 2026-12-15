@@ -29258,6 +29258,7 @@ def api_weekly_week():
             rzm_hub_html=_api_rzm_for_matchup(m),
             div_by_rid=_api_div_by_rid,
             live_week_stats=_api_live_week_stats,
+            platform=platform,
         )
         for m, is_gotw in zip(matchups, _api_gotw_flags)
     ]

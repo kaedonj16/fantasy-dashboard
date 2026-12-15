@@ -5863,6 +5863,217 @@ def api_scorezone_moments():
     }, prefix="szm")
 
 
+@user_pages_bp.route("/api/matchups/win-graph")
+def api_matchup_win_graph():
+    """Win % graph: one matchup's win-probability line, rebuilt on demand
+    from the ScoreZone play store (see dashboard_services.win_prob_graph).
+
+    Query: platform, league_id, season, week, left_rid, right_rid (the
+    slide's two roster ids, in rendered order). Answers
+    ``{available: false}`` for anything outside the Thu-Tue window of the
+    current NFL week, for matchups with no captured plays, and on any
+    failure: the client simply leaves the plain win bar in place.
+    ``pending: true`` mirrors the moments contract for a cold league ctx.
+    """
+    from flask import jsonify, request, session, g
+
+    def _unavailable(**extra):
+        body = {"available": False, "points": []}
+        body.update(extra)
+        return jsonify(body)
+
+    viewer_username = session.get("viewer_username")
+    viewer_user_id = session.get("viewer_user_id")
+    if (not viewer_username or not viewer_user_id) and not session.get("account_id"):
+        return _unavailable()
+
+    platform = (request.args.get("platform") or "sleeper").strip().lower()
+    league_id = (request.args.get("league_id") or "").strip()
+    left_rid = (request.args.get("left_rid") or "").strip()
+    right_rid = (request.args.get("right_rid") or "").strip()
+    if not league_id or not left_rid or not right_rid:
+        return _unavailable()
+
+    account_id = session.get("account_id")
+    if account_id and not getattr(g, "portfolio_membership_authorized", False):
+        try:
+            requested_season = int(request.args.get("season") or 0)
+        except (TypeError, ValueError):
+            requested_season = 0
+        from dashboard_services.accounts import resolve_account_leagues
+        allowed = resolve_account_leagues(account_id, current_season=requested_season)
+        if not any(str(lg.get("league_id") or "") == league_id
+                   and str(lg.get("platform") or "sleeper").lower() == platform
+                   and int(lg.get("season") or 0) == requested_season for lg in allowed):
+            return _unavailable(), 403
+
+    nfl_state = get_nfl_state() or {}
+    if str(nfl_state.get("season_type") or "").lower() not in ("reg", "regular", "post"):
+        return _unavailable()
+    try:
+        from datetime import datetime
+        default_season = int(nfl_state.get("season") or datetime.now().year)
+        season = int(request.args.get("season") or default_season)
+        week = int(request.args.get("week") or nfl_state.get("week") or nfl_state.get("leg") or 0)
+        cur_week = int(nfl_state.get("week") or nfl_state.get("leg") or 0)
+    except (TypeError, ValueError):
+        return _unavailable()
+    if week < 1:
+        return _unavailable()
+
+    from datetime import datetime as _dt
+    from zoneinfo import ZoneInfo as _ZI
+    from dashboard_services import win_prob_graph as _wpg
+    if not _wpg.graph_window_open(
+        _dt.now(_ZI("America/New_York")), default_season, cur_week, season, week,
+    ):
+        return _unavailable()
+
+    try:
+        ctx = getattr(g, "portfolio_card_ctx", None)
+        if ctx is None:
+            ctx = get_league_ctx_from_cache(platform, league_id, season, allow_build=False)
+    except Exception:
+        logger.debug("[win-graph] ctx load failed", exc_info=True)
+        return _unavailable(pending=True)
+    if not ctx:
+        return _unavailable(pending=True)
+    if ctx.get("offseason_mode"):
+        return _unavailable()
+
+    resolved_league_id = ctx.get("resolved_league_id") or league_id
+    try:
+        _live = _build_live_matchups(platform, resolved_league_id, season, week, ctx)
+    except Exception:
+        logger.debug("[win-graph] live build failed", exc_info=True)
+        return _unavailable()
+    if _live is None:
+        return _unavailable(pending=True)
+    matchups, _status_by_pid, proj_map = _live
+
+    target = None
+    for m in matchups:
+        l_rid = str((m.get("left") or {}).get("roster_id") or "")
+        r_rid = str((m.get("right") or {}).get("roster_id") or "")
+        if l_rid == left_rid and r_rid == right_rid:
+            target = m
+            break
+    if target is None:
+        return _unavailable()
+    left = target.get("left") or {}
+    right = target.get("right") or {}
+
+    # Pregame projections: the live bundle's map first, then the same
+    # raw-week fallback the slide's own win bar resolves through, so the
+    # rebuilt line starts from the same pregame odds the bar showed.
+    try:
+        from utils.utils import load_week_projection
+        _raw_week_map = load_week_projection(int(season), int(week)) or {}
+    except Exception:
+        _raw_week_map = {}
+    if _raw_week_map:
+        from dashboard_services.matchups import _proj_value_for_pid
+        proj_map = dict(proj_map or {})
+        for _team in (left, right):
+            for _p in (_team.get("starters") or []):
+                if not _p:
+                    continue
+                _pid = _p.get("pid")
+                if _pid is None or str(_pid) in proj_map or _pid in proj_map:
+                    continue
+                _val = _proj_value_for_pid(
+                    proj_map, _pid, raw_week_map=_raw_week_map,
+                    scoring_settings=ctx.get("raw_scoring_settings") or {},
+                    pos=_p.get("pos") or "",
+                )
+                if _val:
+                    proj_map[str(_pid)] = _val
+
+    def _starters(team):
+        out = []
+        for p in (team.get("starters") or []):
+            if not p:
+                continue
+            out.append({
+                "pid": str(p.get("pid") or ""),
+                "name": p.get("name") or "",
+                "pos": p.get("pos") or "",
+                "nfl": p.get("nfl") or "",
+            })
+        return out
+
+    # Brief in-process cache: the rebuild walks every captured play
+    # through the win-prob model, and a hub full of viewers expanding the
+    # same matchup should not each pay for it. Live data still refreshes
+    # within the moments cache's own cadence.
+    import time as _time
+    cache_key = (platform, str(resolved_league_id), season, week, left_rid, right_rid)
+    hit = _WIN_GRAPH_CACHE.get(cache_key)
+    if hit and (_time.time() - hit[0]) < _WIN_GRAPH_TTL_S:
+        return jsonify(hit[1])
+
+    try:
+        series = _wpg.build_matchup_graph(
+            season=season, week=week,
+            left_starters=_starters(left), right_starters=_starters(right),
+            proj_map=proj_map or {},
+            scoring_settings=ctx.get("raw_scoring_settings") or ctx.get("scoring_settings"),
+        )
+    except Exception:
+        logger.debug("[win-graph] series build failed", exc_info=True)
+        return _unavailable()
+    if not series:
+        body = {"available": False, "points": []}
+        _WIN_GRAPH_CACHE[cache_key] = (_time.time(), body)
+        return jsonify(body)
+
+    players_index = ctx.get("players_index") or {}
+
+    def _headshot(pid):
+        meta = players_index.get(pid) or players_index.get(str(pid)) or {}
+        if not isinstance(meta, dict):
+            return ""
+        url = str(meta.get("espnHeadshot") or "").strip()
+        if url:
+            return url
+        espn_id = str(meta.get("espnID") or meta.get("espn_id") or "").strip()
+        if espn_id:
+            return f"https://a.espncdn.com/i/headshots/nfl/players/full/{espn_id}.png"
+        return ""
+
+    points = []
+    for p in series["points"]:
+        point = {
+            "x": p["x"], "window": p["window"], "ts": p["ts"],
+            "left_prob": p["left_prob"],
+            "left_pts": p["left_pts"], "right_pts": p["right_pts"],
+        }
+        key = p.get("key")
+        if key:
+            point["key"] = {
+                "pid": key["pid"], "name": key["name"], "side": key["side"],
+                "pts": key["pts"], "text": key["text"],
+                "headshot": _headshot(key["pid"]),
+            }
+        points.append(point)
+
+    body = {
+        "available": True,
+        "windows": _wpg.WINDOWS,
+        "teams": {
+            "left": {"name": left.get("name") or "", "roster_id": left_rid},
+            "right": {"name": right.get("name") or "", "roster_id": right_rid},
+        },
+        "points": points,
+    }
+    _WIN_GRAPH_CACHE[cache_key] = (_time.time(), body)
+    return jsonify(body)
+
+
+_WIN_GRAPH_CACHE: dict = {}
+_WIN_GRAPH_TTL_S = 45
+
+
 @user_pages_bp.route("/watchlist")
 def page_watchlist():
     body = build_watchlist_page_body()

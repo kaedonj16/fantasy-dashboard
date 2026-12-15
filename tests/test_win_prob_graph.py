@@ -1,0 +1,404 @@
+"""Win % graph: rebuild math, key-play selection, window bucketing, gate.
+
+The play payloads here are shaped exactly like the rows
+``utils.scorezone.extract_pbp_plays`` emits and ``scorezone_store``
+persists (play_id / seq / game_id / quarter / clock / play_text / pid /
+name / team / stat_line / is_td, plus the store's ``_observed_ts``), the
+same shape tests/test_scorezone_store.py fixtures use. Scoring runs
+through the real ``week_stats_line_points`` and the real
+``compute_win_prob``: nothing about the model is faked.
+"""
+from __future__ import annotations
+
+import datetime
+
+import pytest
+
+pytest.importorskip("pandas")
+pytest.importorskip("flask")
+
+from zoneinfo import ZoneInfo
+
+from dashboard_services import win_prob_graph as wpg
+
+_ET = ZoneInfo("America/New_York")
+
+SCORING = {
+    "pass_yd": 0.04, "pass_td": 4, "pass_int": -2,
+    "rush_yd": 0.1, "rush_td": 6,
+    "rec": 1, "rec_yd": 0.1, "rec_td": 6,
+}
+
+
+def _ts(day: int, hour: int, minute: int) -> float:
+    return datetime.datetime(2026, 9, day, hour, minute, tzinfo=_ET).timestamp()
+
+
+def _starter(pid, name, pos, nfl):
+    return {"pid": pid, "name": name, "pos": pos, "nfl": nfl}
+
+
+LEFT = [
+    _starter("LQB", "Left QB", "QB", "KC"),
+    _starter("LRB", "Left RB", "RB", "KC"),
+    _starter("LWR", "Left WR", "WR", "KC"),
+    _starter("LTE", "Left TE", "TE", "KC"),
+]
+RIGHT = [
+    _starter("RQB", "Right QB", "QB", "BUF"),
+    _starter("RRB", "Right RB", "RB", "BUF"),
+    _starter("RWR", "Right WR", "WR", "BUF"),
+    _starter("RTE", "Right TE", "TE", "BUF"),
+]
+PROJ = {p["pid"]: v for p, v in zip(LEFT + RIGHT, [20, 15, 14, 10, 20, 15, 14, 10])}
+
+_GAME = "20260927_KC@BUF"  # Sunday 2026-09-27, 1 PM window
+
+
+def _play(play_id, seq, ts, quarter, clock, pid, name, team, stat_line,
+          text="play", is_td=False):
+    return {
+        "play_id": play_id, "seq": seq, "game_id": _GAME,
+        "quarter": quarter, "clock": clock, "down": "1", "distance": "10",
+        "yard_line": "BUF 25", "play_text": text, "pid": pid, "name": name,
+        "team": team, "stat_line": stat_line, "is_td": is_td,
+        "_observed_ts": ts,
+    }
+
+
+def _series(plays, **kw):
+    return wpg.build_series(
+        left_starters=LEFT, right_starters=RIGHT, proj_map=PROJ,
+        scoring_settings=SCORING, plays=plays, **kw,
+    )
+
+
+# ── window bucketing ────────────────────────────────────────────────────────
+
+def test_window_buckets_follow_kickoff_slots():
+    assert wpg.window_for_ts(_ts(24, 20, 15)) == 1   # Thu night
+    assert wpg.window_for_ts(_ts(27, 13, 5)) == 2    # Sun 1 PM
+    assert wpg.window_for_ts(_ts(27, 16, 30)) == 3   # Sun 4 PM
+    assert wpg.window_for_ts(_ts(27, 20, 20)) == 4   # Sun night
+    assert wpg.window_for_ts(_ts(28, 20, 15)) == 5   # Mon night
+
+
+def test_window_buckets_reject_off_slate_days():
+    assert wpg.window_for_ts(_ts(30, 12, 0)) is None  # Wednesday
+    assert wpg.window_for_ts(_ts(29, 12, 0)) is None  # Tuesday
+    assert wpg.window_for_ts(None) is None
+    assert wpg.window_for_ts("junk") is None
+
+
+def test_game_window_comes_from_first_play_not_wall_clock():
+    # A 1 PM game whose last play is observed at 4:20 PM stays in the
+    # Sun 1 PM window: windows are game slots, not clock slices.
+    plays = [
+        _play("a", 1, _ts(27, 13, 2), "1", "13:00", "LQB", "Left QB", "KC",
+              {"pass_yds": 5, "pass_cmp": 1, "pass_att": 1}),
+        _play("b", 2, _ts(27, 16, 20), "4", "0:05", "LQB", "Left QB", "KC",
+              {"pass_yds": 5, "pass_cmp": 1, "pass_att": 1}),
+    ]
+    out = _series(plays)
+    assert out is not None
+    assert all(p["window"] == 2 for p in out["points"][1:])
+
+
+# ── game clock fractions ────────────────────────────────────────────────────
+
+def test_game_frac_remaining():
+    assert wpg.game_frac_remaining("1", "15:00") == pytest.approx(1.0)
+    assert wpg.game_frac_remaining("1", "10:47") == pytest.approx((2700 + 647) / 3600)
+    assert wpg.game_frac_remaining("4", "0:32") == pytest.approx(32 / 3600)
+    assert wpg.game_frac_remaining("5", "10:00") == 0.0   # overtime
+    assert wpg.game_frac_remaining("", "") is None
+    assert wpg.game_frac_remaining("2", "junk") is None
+
+
+# ── availability gate ───────────────────────────────────────────────────────
+
+def test_graph_window_open_thu_through_tue_only():
+    thu = datetime.datetime(2026, 9, 24, 12, 0, tzinfo=_ET)
+    tue = datetime.datetime(2026, 9, 29, 12, 0, tzinfo=_ET)
+    wed = datetime.datetime(2026, 9, 30, 12, 0, tzinfo=_ET)
+    assert wpg.graph_window_open(thu, 2026, 4, 2026, 4)
+    assert wpg.graph_window_open(tue, 2026, 4, 2026, 4)
+    assert not wpg.graph_window_open(wed, 2026, 4, 2026, 4)
+
+
+def test_graph_window_open_requires_current_week():
+    mon = datetime.datetime(2026, 9, 28, 12, 0, tzinfo=_ET)
+    assert not wpg.graph_window_open(mon, 2026, 4, 2026, 3)
+    assert not wpg.graph_window_open(mon, 2026, 4, 2025, 4)
+    assert not wpg.graph_window_open(mon, 2026, 4, "x", 4)
+
+
+# ── rebuild math ────────────────────────────────────────────────────────────
+
+def _comeback_plays():
+    return [
+        _play("p1", 1, _ts(27, 13, 2), "1", "13:00", "LQB", "Left QB", "KC",
+              {"pass_yds": 12, "pass_cmp": 1, "pass_att": 1}, "complete 12"),
+        _play("p1", 1, _ts(27, 13, 2), "1", "13:00", "LWR", "Left WR", "KC",
+              {"rec": 1, "rec_yds": 12}, "complete 12"),
+        _play("p2", 2, _ts(27, 15, 50), "3", "2:00", "RQB", "Right QB", "BUF",
+              {"pass_yds": 40, "pass_td": 1, "pass_cmp": 1, "pass_att": 1},
+              "deep TD pass", is_td=True),
+        _play("p2", 2, _ts(27, 15, 50), "3", "2:00", "RWR", "Right WR", "BUF",
+              {"rec": 1, "rec_yds": 40, "rec_td": 1}, "deep TD pass", is_td=True),
+        _play("p3", 3, _ts(27, 16, 14), "4", "0:10", "LQB", "Left QB", "KC",
+              {"pass_yds": 60, "pass_td": 1, "pass_cmp": 1, "pass_att": 1},
+              "bomb TD", is_td=True),
+        _play("p3", 3, _ts(27, 16, 14), "4", "0:10", "LWR", "Left WR", "KC",
+              {"rec": 1, "rec_yds": 60, "rec_td": 1}, "bomb TD", is_td=True),
+    ]
+
+
+def test_series_starts_at_pregame_and_ends_at_final():
+    out = _series(_comeback_plays())
+    assert out is not None
+    pts = out["points"]
+    assert pts[0]["window"] == 0 and pts[0]["x"] == 0.0
+    assert pts[0]["left_prob"] == pytest.approx(0.5, abs=0.02)
+    # Left wins 22.08 - 16.60 on banked plays, so the line ends at 1.0
+    # and holds flat to the right edge.
+    assert pts[-1]["x"] == 6.0
+    assert pts[-1]["left_prob"] == pytest.approx(1.0)
+    assert pts[-1]["left_pts"] == pytest.approx(22.08)
+    assert pts[-1]["right_pts"] == pytest.approx(16.60)
+
+
+def test_series_banks_points_under_league_scoring():
+    out = _series(_comeback_plays())
+    after_first = out["points"][1]
+    # LQB: 12 pass yds * 0.04 = 0.48; LWR: 1 rec + 12 * 0.1 = 2.20.
+    assert after_first["left_pts"] == pytest.approx(2.68)
+    assert after_first["right_pts"] == pytest.approx(0.0)
+
+
+def test_series_uses_viewing_league_scoring():
+    # Same plays, no PPR: the reception point disappears from the totals.
+    out = wpg.build_series(
+        left_starters=LEFT, right_starters=RIGHT, proj_map=PROJ,
+        scoring_settings={**SCORING, "rec": 0}, plays=_comeback_plays(),
+    )
+    assert out["points"][1]["left_pts"] == pytest.approx(1.68)
+
+
+def test_series_none_without_captured_plays():
+    assert _series([]) is None
+    bench_only = [
+        _play("x", 1, _ts(27, 13, 2), "1", "13:00", "NOBODY", "Sub", "KC",
+              {"rush_yds": 4}),
+    ]
+    assert _series(bench_only) is None
+
+
+def test_series_ignores_no_play_rows():
+    plays = _comeback_plays()
+    plays.append(_play("np", 9, _ts(27, 16, 15), "4", "0:05", "LWR",
+                       "Left WR", "KC", {"rec": 1, "rec_yds": 60, "rec_td": 1},
+                       "nullified", is_td=True))
+    plays[-1]["is_no_play"] = True
+    out = _series(plays)
+    assert out["points"][-1]["left_pts"] == pytest.approx(22.08)
+
+
+# ── key-play selection ──────────────────────────────────────────────────────
+
+def test_key_play_is_top_scorer_on_the_play():
+    out = _series(_comeback_plays())
+    keys = [p for p in out["points"] if p.get("key")]
+    assert keys, "the two TD plays should clear the 5% swing bar"
+    bomb = [p for p in keys if p["key"]["name"] == "Left WR"]
+    assert bomb, "the game-winning bomb must be a key play"
+    key = bomb[0]["key"]
+    # LWR scored 1 + 6.0 + 6 = 13.0 on the play, more than LQB's 6.4.
+    assert key["pts"] == pytest.approx(13.0)
+    assert key["side"] == "left"
+    assert key["text"] == "bomb TD"
+
+
+def test_select_key_points_threshold_and_cap():
+    points = []
+    for i in range(12):
+        points.append({
+            "swing": 0.06 + i * 0.01, "seq_no": i, "key": None,
+            "_key_info": {"pid": str(i)},
+        })
+    points.append({"swing": 0.049, "seq_no": 99, "key": None,
+                   "_key_info": {"pid": "small"}})
+    selected = wpg.select_key_points(points)
+    assert len(selected) == wpg.KEY_CAP == 8
+    kept = {p["seq_no"] for p in selected}
+    # The eight biggest swings (seq 4..11) survive; the sub-threshold
+    # play is never selected.
+    assert kept == set(range(4, 12))
+    assert all(p["key"] is not None for p in selected)
+    assert points[-1]["key"] is None
+
+
+def test_select_key_points_below_threshold_marks_nothing():
+    points = [{"swing": 0.03, "seq_no": 0, "key": None, "_key_info": {"pid": "a"}}]
+    assert wpg.select_key_points(points) == []
+    assert points[0]["key"] is None
+
+
+# ── slide rendering ─────────────────────────────────────────────────────────
+
+def _slide(monkeypatch, week, proj_week, **kw):
+    from dashboard_services import matchups as mmod
+    monkeypatch.setattr(mmod, "load_teams_index", lambda: {})
+    monkeypatch.setattr(mmod, "build_offense_rankings", lambda *_: {})
+    monkeypatch.setattr(mmod, "load_week_stats", lambda season, w: {})
+    monkeypatch.setattr(mmod, "load_week_schedule", lambda *_: [])
+    monkeypatch.setattr(mmod, "build_team_schedule_lookup", lambda *_: {})
+    monkeypatch.setattr(mmod, "simulate_matchup_line", lambda *a, **k: None)
+
+    def team(name, rid, total):
+        return {"name": name, "roster_id": rid,
+                "starters": [{"pid": rid + "q", "name": name + " QB",
+                              "pos": "QB", "nfl": "BUF", "pts": total}],
+                "bench": [], "pts_total": total, "proj_total": 110.0}
+
+    matchup = {"left": team("Left", "1", 120.0), "right": team("Right", "2", 100.0)}
+    return mmod.render_matchup_slide(
+        "2026", matchup, week, proj_week, {}, {}, {}, {}, {}, **kw)
+
+
+def test_completed_week_slide_ships_graph_not_turning_points(monkeypatch):
+    html = _slide(monkeypatch, 4, 4, league_id="L1", platform="sleeper")
+    assert "data-wpg" in html
+    assert "m-wpg--final" in html
+    assert "Turning points" not in html
+    assert "m-drama-history" not in html
+
+
+def test_live_week_slide_bar_carries_graph_affordance(monkeypatch):
+    html = _slide(monkeypatch, 5, 4, league_id="L1", platform="sleeper")
+    assert "m-win-bar" in html
+    assert "data-wpg" in html
+    assert "Win % graph" in html
+    assert 'data-left-rid="1"' in html and 'data-right-rid="2"' in html
+
+
+def test_slide_without_platform_keeps_plain_bar(monkeypatch):
+    html = _slide(monkeypatch, 4, 4, league_id="L1")
+    assert "data-wpg" not in html
+
+
+# ── store-backed wrapper ────────────────────────────────────────────────────
+
+def test_build_matchup_graph_fetches_week_scoped_plays():
+    seen = {}
+
+    def fake_fetch(season, pids, week=None):
+        seen.update(season=season, pids=set(pids), week=week)
+        return _comeback_plays()
+
+    out = wpg.build_matchup_graph(
+        season=2026, week=4, left_starters=LEFT, right_starters=RIGHT,
+        proj_map=PROJ, scoring_settings=SCORING, plays_fetcher=fake_fetch,
+    )
+    assert out is not None
+    assert seen["season"] == 2026 and seen["week"] == 4
+    assert seen["pids"] == {p["pid"] for p in LEFT + RIGHT}
+
+
+def test_build_matchup_graph_none_when_store_empty():
+    out = wpg.build_matchup_graph(
+        season=2026, week=4, left_starters=LEFT, right_starters=RIGHT,
+        proj_map=PROJ, scoring_settings=SCORING,
+        plays_fetcher=lambda *a, **k: [],
+    )
+    assert out is None
+
+
+# ── endpoint ────────────────────────────────────────────────────────────────
+
+def _win_graph_client(monkeypatch, plays):
+    from flask import Flask
+
+    import routes.user_pages_bp as bp
+
+    monkeypatch.setattr(
+        bp, "get_nfl_state",
+        lambda *a, **k: {"season_type": "reg", "season": 2026, "week": 4, "leg": 4},
+    )
+    monkeypatch.setattr(
+        bp, "get_league_ctx_from_cache",
+        lambda *a, **k: {
+            "resolved_league_id": "L1",
+            "raw_scoring_settings": SCORING,
+            "players_index": {
+                "LWR": {"espnHeadshot": "https://a.espncdn.com/i/headshots/nfl/players/full/999.png"},
+            },
+        },
+    )
+
+    def fake_matchups(platform, league_id, season, week, ctx):
+        left = {"roster_id": "1", "name": "Left Team", "starters": LEFT}
+        right = {"roster_id": "2", "name": "Right Team", "starters": RIGHT}
+        return ([{"left": left, "right": right}], {}, PROJ)
+
+    monkeypatch.setattr(bp, "_build_live_matchups", fake_matchups)
+    monkeypatch.setattr(
+        "utils.scorezone_store.get_plays_for_pids",
+        lambda season, pids, **k: plays,
+    )
+    # The Thu-Tue gate reads the wall clock; pin it open for the route
+    # test (the gate itself is unit-tested above).
+    monkeypatch.setattr(wpg, "graph_window_open", lambda *a, **k: True)
+    bp._WIN_GRAPH_CACHE.clear()
+
+    app = Flask(__name__)
+    app.secret_key = "test"
+    app.register_blueprint(bp.user_pages_bp)
+    client = app.test_client()
+    with client.session_transaction() as sess:
+        sess["viewer_username"] = "tester"
+        sess["viewer_user_id"] = "u1"
+    return client
+
+
+_URL = ("/api/matchups/win-graph?platform=sleeper&league_id=L1"
+        "&season=2026&week=4&left_rid=1&right_rid=2")
+
+
+def test_endpoint_returns_series_with_key_play(monkeypatch):
+    client = _win_graph_client(monkeypatch, _comeback_plays())
+    body = client.get(_URL).get_json()
+    assert body["available"] is True
+    assert body["teams"]["left"]["name"] == "Left Team"
+    assert body["windows"] == wpg.WINDOWS
+    points = body["points"]
+    assert points[0]["left_prob"] == pytest.approx(0.5, abs=0.02)
+    assert points[-1]["left_prob"] == pytest.approx(1.0)
+    keys = [p["key"] for p in points if p.get("key")]
+    assert keys
+    bomb = [k for k in keys if k["name"] == "Left WR"][0]
+    assert bomb["side"] == "left"
+    assert bomb["pts"] == pytest.approx(13.0)
+    assert bomb["text"] == "bomb TD"
+    assert bomb["headshot"].endswith("/999.png")
+
+
+def test_endpoint_unavailable_without_plays(monkeypatch):
+    client = _win_graph_client(monkeypatch, [])
+    body = client.get(_URL).get_json()
+    assert body["available"] is False
+    assert body["points"] == []
+
+
+def test_endpoint_unavailable_for_unknown_matchup(monkeypatch):
+    client = _win_graph_client(monkeypatch, _comeback_plays())
+    body = client.get(_URL.replace("left_rid=1", "left_rid=99")).get_json()
+    assert body["available"] is False
+
+
+def test_endpoint_requires_sign_in(monkeypatch):
+    client = _win_graph_client(monkeypatch, _comeback_plays())
+    with client.session_transaction() as sess:
+        sess.clear()
+    body = client.get(_URL).get_json()
+    assert body["available"] is False
