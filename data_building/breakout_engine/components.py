@@ -1615,7 +1615,11 @@ def calculate_player_readiness_score(
         prev_attempts = _safe_float(prev_usage.get("pass_attempts", prev_usage.get("attempts", 0)), 0)
 
         if position in ["WR", "TE"]:
-            if prev_targets >= WR_ESTABLISHED_TARGETS:
+            # PR5: TE established-usage threshold split from WR (85 vs 60) -
+            # 60 targets is a part-time WR but a top-12 TE workload, so every
+            # starting TE used to clear "established" for free.
+            _est_targets = TE_ESTABLISHED_TARGETS if position == "TE" else WR_ESTABLISHED_TARGETS
+            if prev_targets >= _est_targets:
                 usage_baseline_score = ESTABLISHED_USAGE_SCORE
             elif prev_targets >= WR_BACKUP_TARGETS:
                 usage_baseline_score = BACKUP_USAGE_SCORE

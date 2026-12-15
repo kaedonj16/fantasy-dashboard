@@ -263,11 +263,10 @@ class BreakoutEngine:
         # floor producer set above. Young risers are exempt (a high rate is the
         # ascension we want to surface). Mirrors build_historical_scores.
         from data_building.breakout_engine.config import (
-            ESTABLISHED_PRODUCER_PPG, ESTABLISHED_PPG_MIN_GAMES, ESTABLISHED_PPG_MIN_EXP,
+            ESTABLISHED_PPG_MIN_GAMES, established_ppg_ceiling,
         )
-        _ppg_ceiling = ESTABLISHED_PRODUCER_PPG.get(position)
+        _ppg_ceiling = established_ppg_ceiling(position, player.get('years_exp', 0))
         if (_ppg_ceiling is not None
-                and int(player.get('years_exp', 0)) >= ESTABLISHED_PPG_MIN_EXP
                 and float(prev_usage.get('games', 0)) >= ESTABLISHED_PPG_MIN_GAMES
                 and float(prev_usage.get('ppr_ppg', 0)) >= _ppg_ceiling):
             return None

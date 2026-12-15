@@ -328,6 +328,7 @@ DRAFT_CAPITAL_ROUND_4_5 = 5
 
 # Usage baseline scoring (for non-rookies)
 WR_ESTABLISHED_TARGETS = 60
+TE_ESTABLISHED_TARGETS = 85  # PR5: split from WR - 85 targets is a top-12 TE workload
 WR_BACKUP_TARGETS = 40
 WR_ROTATION_TARGETS = 20
 
@@ -613,7 +614,7 @@ ESTABLISHED_PRODUCER_TOP_N = {
     'QB': 12,
     'RB': 12,
     'WR': 15,
-    'TE': 7,
+    'TE': 10,
 }
 ESTABLISHED_PRODUCER_MIN_GAMES = 8  # Minimum games to count a season
 
@@ -632,7 +633,32 @@ ESTABLISHED_PRODUCER_PPG = {
     'TE': 10.5,
 }
 ESTABLISHED_PPG_MIN_GAMES = 5   # rate must come from a real sample, not 1-2 games
-ESTABLISHED_PPG_MIN_EXP = 2     # only gate players with 2+ years experience
+ESTABLISHED_PPG_MIN_EXP = 1     # PR5: gate from year 2 (exp>=1) - sophomores are no longer exempt
+
+# Sophomore ceilings (exp == 1, PR5): higher than the veteran ceilings, so a
+# repeat top season is required to stay eligible - a sophomore who was already
+# TE1-3 / a top producer does not get re-sold as a breakout, while a TE8/TE10
+# rookie season (Fannin 11.65, Warren 11.09) stays eligible for a real leap.
+ESTABLISHED_PRODUCER_PPG_SOPHOMORE = {
+    'QB': 19.0,
+    'RB': 14.0,
+    'WR': 14.0,
+    'TE': 12.0,
+}
+
+
+def established_ppg_ceiling(position, years_exp):
+    """The already-broken-out PPG ceiling for a player: sophomore ceilings at
+    exp == 1, the standard ceilings at exp >= 2, None below exp 1."""
+    try:
+        exp = int(years_exp or 0)
+    except (TypeError, ValueError):
+        exp = 0
+    if exp < ESTABLISHED_PPG_MIN_EXP:
+        return None
+    if exp == 1:
+        return ESTABLISHED_PRODUCER_PPG_SOPHOMORE.get(position)
+    return ESTABLISHED_PRODUCER_PPG.get(position)
 
 # ==============================================================================
 # WR FALSE-POSITIVE REDUCTION - Thresholds
