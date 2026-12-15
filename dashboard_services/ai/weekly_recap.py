@@ -314,6 +314,14 @@ def _build_team_storylines(
     # Build per-team history sorted by week
     teams: dict[str, dict] = {}
     for rid, grp in fin_df.groupby("roster_id"):
+        # Rows with no points_against are weeks with no game (a playoff
+        # bye / eliminated team since the df root pairing fix): they must
+        # not fabricate a result -- the W/L/T derivation below would read
+        # the NaN comparison as a tie. Played rows always carry a number.
+        if "points_against" in grp.columns:
+            grp = grp[grp["points_against"].notna()]
+        if grp.empty:
+            continue
         grp = grp.sort_values("week")
         results = ["W" if float(row["points"]) > float(row["points_against"]) else
                    "L" if float(row["points"]) < float(row["points_against"]) else "T"

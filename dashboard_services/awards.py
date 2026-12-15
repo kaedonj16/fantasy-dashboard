@@ -250,6 +250,12 @@ def _awards_core(df_weekly: pd.DataFrame) -> dict:
         g = g.sort_values(sort_keys)
         seq = []
         for _, r in g.iterrows():
+            # No points_against = no game that week (a playoff bye /
+            # eliminated team since the df root pairing fix): it must
+            # not enter the sequence at all -- the comparisons below
+            # would read the NaN as a tie and break a real streak.
+            if pd.isna(r["points_against"]):
+                continue
             if r["points"] > r["points_against"]:
                 seq.append("+")  # win
             elif r["points"] < r["points_against"]:
