@@ -58120,24 +58120,52 @@ table.rz-bs-table.rz-bs-teamcmp tbody td:not(:first-child):not(.rz-bs-fp) {
     background: transparent;
     border-right: none;
 }
+/* Mock parity (box-score-team-stats-mock, approved 2026-12-13): the
+   comparison rows carry no zebra fill. The global tbody
+   tr:nth-child(even) rule paints var(--row) on every even row -- bar
+   rows included -- so pin teamcmp rows transparent, repeating the
+   :nth-child(even) selector so this outranks the global rule on
+   specificity, not source order (same pattern as .clinch-table). */
+table.rz-bs-table.rz-bs-teamcmp tbody tr,
+table.rz-bs-table.rz-bs-teamcmp tbody tr:nth-child(even) {
+    background: transparent;
+}
+/* Values and the center label share one vertical center, even when
+   the label wraps to two lines. Pinned explicitly: the player tables'
+   header rule sets vertical-align: bottom on th:not(:first-child),
+   and the mock's centered alignment must not ride on UA defaults. */
+table.rz-bs-table.rz-bs-teamcmp thead th,
+table.rz-bs-table.rz-bs-teamcmp tbody td {
+    vertical-align: middle;
+}
 table.rz-bs-table.rz-bs-teamcmp thead th {
-    text-transform: none;
-    letter-spacing: 0;
-    font-size: 12px;
-    font-weight: 800;
-    color: var(--rz-text);
+    text-transform: uppercase;
+    letter-spacing: .05em;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--rz-muted);
     padding: 6px 0;
 }
-table.rz-bs-table.rz-bs-teamcmp thead th.rz-bs-teamcmp-away,
+table.rz-bs-table.rz-bs-teamcmp thead th.rz-bs-teamcmp-away {
+    text-align: right;
+    padding-right: 16px;
+}
+table.rz-bs-table.rz-bs-teamcmp thead th.rz-bs-teamcmp-home {
+    text-align: left;
+    padding-left: 16px;
+}
 table.rz-bs-table.rz-bs-teamcmp td.rz-bs-teamcmp-val:first-child { text-align: right; }
-table.rz-bs-table.rz-bs-teamcmp thead th.rz-bs-teamcmp-home,
 table.rz-bs-table.rz-bs-teamcmp td.rz-bs-teamcmp-val:last-child { text-align: left; }
 table.rz-bs-table.rz-bs-teamcmp td.rz-bs-teamcmp-val {
     color: var(--rz-muted);
-    font-size: 14px;
-    padding: 8px 0 2px;
+    font-size: 13px;
+    font-weight: 650;
+    padding: 8px 0;
     border-top: 1px solid var(--rz-border);
 }
+/* Both values sit the same 16px from the center label (mock grid). */
+table.rz-bs-table.rz-bs-teamcmp td.rz-bs-teamcmp-val:first-child { padding-right: 16px; }
+table.rz-bs-table.rz-bs-teamcmp td.rz-bs-teamcmp-val:last-child { padding-left: 16px; }
 table.rz-bs-table.rz-bs-teamcmp td.rz-bs-teamcmp-val.is-lead {
     color: var(--rz-text);
     font-weight: 800;
@@ -58146,20 +58174,29 @@ table.rz-bs-table.rz-bs-teamcmp td.rz-bs-teamcmp-lab {
     text-align: center;
     color: var(--rz-text);
     font-weight: 700;
-    font-size: 12px;
-    padding: 8px 4px 2px;
+    font-size: 13px;
+    padding: 8px 4px;
     border-top: 1px solid var(--rz-border);
     white-space: normal;
 }
+/* A counting row steps its bottom padding down so its bar row sits
+   directly under the numbers (mock has-bar step). */
+table.rz-bs-table.rz-bs-teamcmp tr.has-bar td {
+    padding-bottom: 5px;
+}
 table.rz-bs-table.rz-bs-teamcmp tr.rz-bs-teamcmp-bar td {
     border-top: none;
-    padding: 0 0 8px;
+    padding: 0 0 10px;
 }
+/* Bar tracks stop the same 16px short of the center label as the
+   values above them, so each bar reads as its own column's bar. */
+table.rz-bs-table.rz-bs-teamcmp tr.rz-bs-teamcmp-bar td:first-child { padding-right: 16px; }
+table.rz-bs-table.rz-bs-teamcmp tr.rz-bs-teamcmp-bar td:last-child { padding-left: 16px; }
 .rz-bs-teamcmp-track {
     display: block;
-    height: 3px;
+    height: 4px;
     border-radius: var(--radius-sm);
-    background: rgba(148, 163, 184, .18);
+    background: rgba(148, 163, 184, .16);
     overflow: hidden;
 }
 .rz-bs-teamcmp-fill {
@@ -58167,7 +58204,7 @@ table.rz-bs-table.rz-bs-teamcmp tr.rz-bs-teamcmp-bar td {
     height: 100%;
     border-radius: var(--radius-sm);
     background: var(--rz-muted);
-    opacity: .55;
+    opacity: .7;
 }
 .rz-bs-teamcmp-fill-a { margin-left: auto; }
 .rz-bs-teamcmp-fill.is-lead { background: #38bdf8; opacity: 1; }

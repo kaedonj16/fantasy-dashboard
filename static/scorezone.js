@@ -8139,15 +8139,16 @@
       if (aNum !== null && hNum !== null && isFinite(aNum) && isFinite(hNum) && aNum !== hNum) {
         lead = (r.kind === 'lower' ? aNum < hNum : aNum > hNum) ? 'away' : 'home';
       }
-      var html = '<tr>'
+      var hasBar = r.kind === 'counting' && aNum !== null && hNum !== null
+        && isFinite(aNum) && isFinite(hNum) && (aNum + hNum) > 0;
+      var html = '<tr' + (hasBar ? ' class="has-bar"' : '') + '>'
         + '<td class="rz-bs-teamcmp-val' + (lead === 'away' ? ' is-lead' : '') + '">'
         + (r.away === null || r.away === undefined || r.away === '' ? '–' : _esc(String(r.away))) + '</td>'
         + '<td class="rz-bs-teamcmp-lab">' + _esc(r.label || '') + '</td>'
         + '<td class="rz-bs-teamcmp-val' + (lead === 'home' ? ' is-lead' : '') + '">'
         + (r.home === null || r.home === undefined || r.home === '' ? '–' : _esc(String(r.home))) + '</td>'
         + '</tr>';
-      if (r.kind === 'counting' && aNum !== null && hNum !== null
-          && isFinite(aNum) && isFinite(hNum) && (aNum + hNum) > 0) {
+      if (hasBar) {
         var aShare = Math.round(aNum / (aNum + hNum) * 1000) / 10;
         var hShare = Math.round(hNum / (aNum + hNum) * 1000) / 10;
         html += '<tr class="rz-bs-teamcmp-bar">'

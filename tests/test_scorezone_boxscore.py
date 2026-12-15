@@ -15,6 +15,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCOREZONE_JS = (ROOT / "static" / "scorezone.js").read_text(encoding="utf-8")
+APP_JS = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
 DASHBOARD_CSS = (ROOT / "static" / "dashboard.css").read_text(encoding="utf-8")
 
 
@@ -241,6 +242,27 @@ def test_teamcmp_css_uses_one_shared_class_set_on_40_20_40():
     assert ".rz-bs-teamcmp-track" in css and ".rz-bs-teamcmp-fill" in css
     assert "#38bdf8" in css  # leader bar is the site sky
     assert "999px" not in css
+
+
+def test_teamcmp_css_matches_the_approved_mock():
+    # Mock parity (box-score-team-stats-mock): no zebra banding from
+    # the global even-row rule, values and bar tracks stop 16px short
+    # of the center label, and values stay vertically centered when
+    # the label wraps to two lines.
+    css = DASHBOARD_CSS.split("team-stats comparison", 1)[1].split(
+        "/* ── Trade Hub", 1)[0]
+    assert "tbody tr:nth-child(even)" in css
+    assert "background: transparent;" in css
+    assert "vertical-align: middle;" in css
+    assert "padding-right: 16px;" in css
+    assert "padding-left: 16px;" in css
+    assert "tr.has-bar td" in css
+    # Counting rows carry the has-bar step in both builders (ScoreZone
+    # sheet and the Matchups game-sheet port in app.js).
+    assert 'class="has-bar"' in _teamcmp_block()
+    app_block = APP_JS.split("function gsBoxTeamStatsHtml(", 1)[1].split(
+        "function gsBoxFantasyPts(", 1)[0]
+    assert 'class="has-bar"' in app_block
 
 
 # ── Behavioral harness (real shipped JS, extracted by source) ────────────
