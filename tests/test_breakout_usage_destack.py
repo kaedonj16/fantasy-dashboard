@@ -34,7 +34,7 @@ def test_h2_blend_not_replacement():
             "h2_carries_pg": 0.0}
     out = _usage(prev=prev, opp={"share_targets": 0, "share_carries": 0})
     h2_impl = (8.0 / 0.5) * 17  # 272
-    assert out["targets"] == pytest.approx(0.6 * 80 + 0.4 * h2_impl)
+    assert out["targets"] == pytest.approx(0.45 * 80 + 0.55 * h2_impl)  # PR7: H2 weight 0.40 -> 0.55
     assert out["targets"] < h2_impl  # not a pure H2 annualization
 
 
