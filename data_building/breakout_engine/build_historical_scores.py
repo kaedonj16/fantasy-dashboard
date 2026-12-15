@@ -1646,11 +1646,10 @@ def build_season(
         # elite season (e.g. 7 games / 14 PPG) doesn't slip past the top-N path.
         # Young risers are exempt (a high rate is the ascension we want to keep).
         from data_building.breakout_engine.config import (
-            ESTABLISHED_PRODUCER_PPG, ESTABLISHED_PPG_MIN_GAMES, ESTABLISHED_PPG_MIN_EXP,
+            ESTABLISHED_PPG_MIN_GAMES, established_ppg_ceiling,
         )
-        _ppg_ceiling = ESTABLISHED_PRODUCER_PPG.get(roster_entry["position"])
+        _ppg_ceiling = established_ppg_ceiling(roster_entry["position"], years_exp)
         if (_ppg_ceiling is not None
-                and years_exp >= ESTABLISHED_PPG_MIN_EXP
                 and float(player_prev_usage.get("games", 0)) >= ESTABLISHED_PPG_MIN_GAMES
                 and float(player_prev_usage.get("ppr_ppg", 0)) >= _ppg_ceiling):
             skipped_established += 1
@@ -1671,12 +1670,12 @@ def build_season(
         if result is None:
             continue
 
-        # A breakout requires projecting above last season — any decline disqualifies.
+        # PR5: the regression disqualifier is DELETED. A projected decline is
+        # the model's honest output - it is stored as a flag on the row, not
+        # censored, so future backtests are no longer survivorship-filtered.
         prev_ppg  = float(result.get("prev_ppr_ppg") or 0)
         model_ppg = (result.get("season1_ppr") or 0) / 17
-        if prev_ppg > 5.0 and model_ppg < prev_ppg:
-            skipped_regression += 1
-            continue
+        result["projected_decline"] = bool(prev_ppg > 5.0 and model_ppg < prev_ppg)
 
         # Situational gate: filter out stable incumbents who score well on
         # confidence+trajectory alone with no real path to more opportunity.
@@ -1710,7 +1709,7 @@ def build_season(
     print(f"  {len(scored)} candidates (score>={min_score:.0f}) | "
           f"skipped: {skipped_established} established, "
           f"{skipped_rookie} rookies, {skipped_age} age-out, "
-          f"{skipped_regression} regression, "
+          f"{sum(1 for r in scored if r.get('projected_decline'))} projected-decline (kept, flagged), "
           f"{skipped_no_id} no sleeper ID, {skipped_low} low score")
 
     if not scored:
