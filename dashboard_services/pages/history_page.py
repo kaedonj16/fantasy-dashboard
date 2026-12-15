@@ -5903,6 +5903,13 @@ def _wrapped_bracket_slide(ctx: dict, week: int):
         # dropped on this slide only; every other surface keeps it.
         import re as _re
         _html = _re.sub(r"<div class='pb-tsub'>[^<]* side</div>", "", _html)
+        # Same slide-only treatment for unplayed games' scores: the
+        # feed already carries the upcoming playoff week's rows at 0.0
+        # points, which the score builder sums into a real-looking
+        # 0.00. An unplayed game shows no score on the slide (a game
+        # with any points keeps its scores, and every other surface
+        # keeps the renderer's output untouched).
+        _html = _re.sub(r"<span class='pb-tscore'>0\.00</span>", "", _html)
         _rounds = [int(m["r"]) for m in (_bracket.get("matches") or [])
                    if isinstance(m, dict) and m.get("r") is not None]
         _eyebrow = "PLAYOFFS"
