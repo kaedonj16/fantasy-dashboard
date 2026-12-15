@@ -559,7 +559,7 @@ def test_field_board_is_scorezone_only_and_falls_back_to_the_bar():
     assert ".rz-fb-td" in DASHBOARD_CSS and ".rz-fb-tdflash {" in DASHBOARD_CSS
     assert "@keyframes rz-fb-ball-slide" in DASHBOARD_CSS
     assert "@keyframes rz-fb-tdflash" in DASHBOARD_CSS
-    assert "fieldBoard: true, fbLive: _animationMode === 'live', pbpPlays: (_state.pbp_by_game || {})[_filters.nfl] || []" in SCOREZONE_JS
+    assert "fieldBoard: true, fbLive: _animationMode === 'live' || (!!_fbTdBulkGame && _fbTdBulkGame === String(_filters.nfl)), pbpPlays: (_state.pbp_by_game || {})[_filters.nfl] || []" in SCOREZONE_JS
     # v2 (2026-11-30): one shared SVG renderer. The app.js-less fallback no
     # longer carries a stale copy of the board: it returns '' (plain score
     # row) when the shared helpers did not load.

@@ -55,9 +55,12 @@ def test_scorezone_passes_fbbackload_on_mount_renders():
     assert "var fbMount = _fbMountGid !== _filters.nfl;" in board
     assert "if (fbMount) _fbMountGid = _filters.nfl;" in board
     assert "fbBackload: fbMount" in board
-    # The pre-existing fbLive contract string is untouched.
+    # fbLive is the plain live mode OR a TD-carrying bundled poll for
+    # this game (2026-12-14: a TD in a multi-play poll still
+    # celebrates; everything else in that poll bulk-renders).
     assert (
-        "fieldBoard: true, fbLive: _animationMode === 'live', "
+        "fieldBoard: true, fbLive: _animationMode === 'live' "
+        "|| (!!_fbTdBulkGame && _fbTdBulkGame === String(_filters.nfl)), "
         "pbpPlays: (_state.pbp_by_game || {})[_filters.nfl] || []"
     ) in board
 

@@ -21,7 +21,8 @@ Gates pinned here:
   deliberately carries no punter row -- so its pointer is the
   punting team's pin.
 - Timing lives in CSS (.rz-fb-seq): Step A draws at 1.15s, the hold
-  runs to the 3.3s fade, Step B starts at 3.7s at 0.85s per play.
+  runs to the 2.2s fade, Step B starts at 2.6s at 0.7s per play
+  (compressed 2026-12-14; the shape is unchanged).
   Reduced motion renders the settled board with no ghost at all.
 """
 
@@ -91,12 +92,12 @@ def test_css_sequence_rules():
     assert "@keyframes rz-fb-seq-ghostfade" in CSS
     for name in ("rz-fb-seq-move1", "rz-fb-seq-move2", "rz-fb-seq-move3"):
         assert f"@keyframes {name}" in CSS
-    # Step A draws at the normal speed; the fade starts at 3.3s so the
-    # finished play holds about two seconds; Step B joins at 3.7s.
+    # Step A draws at the normal speed; the fade starts at 2.2s;
+    # Step B joins at 2.6s (compressed 2026-12-14).
     assert (".rz-fb-seq .rz-fb2-ghost-draw, .rz-fb-seq .rz-fb2-ghost .rz-fb2-kick "
             "{ stroke-dasharray: 1; animation: rz-fb-draw 1.15s") in CSS
-    assert "animation: rz-fb-seq-ghostfade .4s ease-out 3.3s both" in CSS
-    assert "--rz-fb-seq-bdelay, 3.7s" in CSS
+    assert "animation: rz-fb-seq-ghostfade .4s ease-out 2.2s both" in CSS
+    assert "--rz-fb-seq-bdelay, 2.6s" in CSS
     # Reduced motion: no ghost at all, settled board only.
     assert ".rz-fb2-ghost, .rz-fb-ghost-pin, .rz-fb-ghost-tag { display: none; }" in CSS
     # The sequence adds no new pill styling and no banned radius.
@@ -201,8 +202,8 @@ console.log(JSON.stringify(out));
     punt = out["punt"]
     assert "rz-fb-seq" in punt and "rz-fb-seq-n2" in punt
     assert "rz-fb2-ghost" in punt and "rz-fb2-kick is-punt" in punt
-    # Step B: both segments present with staggered delays from 3.7s.
-    assert "animation-delay:3.70s" in punt and "animation-delay:4.55s" in punt
+    # Step B: both segments present with staggered delays from 2.6s.
+    assert "animation-delay:2.60s" in punt and "animation-delay:3.30s" in punt
     assert "--rz-fb-seq-p2" in punt
     # The punt pointer is the punting team's pin (the payload names no
     # punter), its tag carries only the spot -- no player, no chip.
