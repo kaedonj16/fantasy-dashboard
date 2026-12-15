@@ -3664,6 +3664,312 @@ window.emptyState = emptyState;
   }
   window.brInitMoments = initMoments;
 
+  // ── Playoff bracket progression ───────────────────────────────────────
+  // The Weekly Recap Playoff Bracket section and the Weekly Wrapped
+  // bracket slide render .pb-wrap--anim with data-pb-* hooks on the
+  // games that went final in the viewed week (earlier rounds arrive
+  // settled). Played once per view, in sequence, from the static end
+  // state: each hooked game is first rewound (loser un-struck, scores
+  // hidden, the advanced winner's slot re-covered by the Winner-of
+  // placeholder its row carries), then played pill -> strike -> the
+  // winner lifts off, travels the connector, and slams into its slot.
+  // The championship instead drops the hidden champion veil in place at
+  // center screen and stays up. Reduced motion or any failure leaves
+  // the static render untouched (pbSettle restores it wholesale).
+  function pbWait(ms) {
+    return new Promise(function (res) { setTimeout(res, ms); });
+  }
+
+  function pbVisibleTree(wrap) {
+    var desk = wrap.querySelector('.pb-scroll');
+    var mob = wrap.querySelector('.pb-mtree');
+    function vis(el) {
+      return !!(el && el.getClientRects().length &&
+        window.getComputedStyle(el).display !== 'none');
+    }
+    if (vis(mob) && !vis(desk)) return mob;
+    return desk || mob || wrap;
+  }
+
+  function pbSettle(wrap) {
+    (wrap._pbFlyers || []).forEach(function (f) { f.remove(); });
+    wrap._pbFlyers = [];
+    wrap.querySelectorAll('.pb-anim-ph').forEach(function (p) { p.remove(); });
+    wrap.querySelectorAll('.pb-anim-prep, .pb-anim-striking').forEach(
+      function (el) { el.classList.remove('pb-anim-prep', 'pb-anim-striking'); });
+    wrap.querySelectorAll('.pb-anim-scores-off').forEach(
+      function (el) { el.classList.remove('pb-anim-scores-off'); });
+  }
+
+  // The Winner-of placeholder a slot row replaced, derived from the
+  // feeder match's own card the way the renderer builds it: the label
+  // from the match's head ("Winner of Game 1"), the sub-line from its
+  // direct teams ("#3 Charlie or #6 Foxtrot", or "Alpha side" for a
+  // bye-fed match with one direct team).
+  function pbSlotText(wrap, tree, key) {
+    var label = '';
+    var named = wrap.querySelector(
+      '.pb-scroll [data-pb-anim-match="' + key + '"]');
+    if (named) {
+      var head = named.querySelector('.pb-mhead span');
+      if (head) label = 'Winner of ' + head.textContent.trim();
+    }
+    var sub = '';
+    var src = tree.querySelector('[data-pb-anim-match="' + key + '"]');
+    if (src) {
+      var directs = [];
+      src.querySelectorAll('.pb-trow[data-pb-team]').forEach(function (row) {
+        if (row.hasAttribute('data-pb-slot-for')) return;
+        var nmEl = row.querySelector('[data-team-name]');
+        var nm = nmEl ? nmEl.getAttribute('data-team-name') : '';
+        if (!nm) return;
+        var seedEl = row.querySelector('.pb-seed');
+        var seed = seedEl ? seedEl.textContent.trim() : '';
+        directs.push(seed ? '#' + seed + ' ' + nm : nm);
+      });
+      if (directs.length >= 2) sub = directs.slice(0, 2).join(' or ');
+      else if (directs.length === 1) {
+        sub = directs[0].replace(/^#\d+ /, '') + ' side';
+      }
+    }
+    return { label: label || 'Winner of TBD', sub: sub };
+  }
+
+  function pbPrepMatch(wrap, tree, mEl) {
+    var item = {
+      el: mEl,
+      key: mEl.getAttribute('data-pb-anim-match'),
+      pill: mEl.querySelector('[data-pb-final-pill]'),
+      loserRow: mEl.querySelector('.pb-trow--loser'),
+      winnerRow: mEl.querySelector('.pb-trow--winner'),
+      slotRow: null,
+      ph: null,
+    };
+    mEl.classList.add('pb-anim-scores-off');
+    if (item.loserRow) item.loserRow.classList.add('pb-anim-prep');
+    if (item.key) {
+      var slot = tree.querySelector(
+        '[data-pb-slot-for="' + item.key + '"]');
+      if (slot) {
+        item.slotRow = slot;
+        var slotText = pbSlotText(wrap, tree, item.key);
+        var label = slotText.label;
+        var ph = document.createElement('div');
+        ph.className = 'pb-trow pb-anim-ph';
+        var ghost = document.createElement('span');
+        ghost.className = 'pb-seed pb-seed--ghost';
+        ph.appendChild(ghost);
+        var av = document.createElement('span');
+        av.className = 'pb-av pb-av--tbd';
+        av.textContent = 'W';
+        ph.appendChild(av);
+        var main = document.createElement('div');
+        main.className = 'pb-tmain';
+        var nm = document.createElement('div');
+        nm.className = 'pb-tname pb-tname--tbd';
+        nm.textContent = label;
+        main.appendChild(nm);
+        if (slotText.sub) {
+          var sb = document.createElement('div');
+          sb.className = 'pb-tsub wrap';
+          sb.textContent = slotText.sub;
+          main.appendChild(sb);
+        }
+        ph.appendChild(main);
+        slot.style.position = 'relative';
+        slot.appendChild(ph);
+        item.ph = ph;
+      }
+    }
+    return item;
+  }
+
+  function pbStrike(item) {
+    if (!item.loserRow) return Promise.resolve();
+    item.loserRow.classList.add('pb-anim-striking');
+    item.loserRow.classList.remove('pb-anim-prep');
+    return pbWait(620).then(function () {
+      item.loserRow.classList.remove('pb-anim-striking');
+    });
+  }
+
+  function pbFlyWinner(wrap, item) {
+    var src = item.winnerRow.getBoundingClientRect();
+    var dst = item.slotRow.getBoundingClientRect();
+    if (!src.width || !dst.width) return Promise.resolve();
+    var flyer = document.createElement('div');
+    flyer.className = 'pb-anim-flyer';
+    flyer.style.left = src.left + 'px';
+    flyer.style.top = src.top + 'px';
+    flyer.style.width = dst.width + 'px';
+    flyer.style.height = dst.height + 'px';
+    // Carry the bracket's own palette (the Wrapped panel pins its vars
+    // on the panel, and a body-level flyer would lose them).
+    var cs = window.getComputedStyle(item.slotRow);
+    ['--text', '--text-muted', '--text-subtle', '--accent', '--card',
+     '--border', '--grid', '--gold'].forEach(function (v) {
+      var val = cs.getPropertyValue(v);
+      if (val) flyer.style.setProperty(v, val);
+    });
+    var clone = item.slotRow.cloneNode(true);
+    clone.removeAttribute('id');
+    clone.querySelectorAll('.pb-anim-ph').forEach(function (p) { p.remove(); });
+    flyer.appendChild(clone);
+    document.body.appendChild(flyer);
+    (wrap._pbFlyers = wrap._pbFlyers || []).push(flyer);
+
+    var dx = dst.left - src.left, dy = dst.top - src.top;
+    var liftShadow = '0 18px 34px rgba(10, 25, 42, .30)';
+    var restShadow = '0 2px 6px rgba(18, 45, 75, .12)';
+    var anim = flyer.animate([
+      { transform: 'translate(0, 0) scale(1)', boxShadow: restShadow, easing: 'ease-out' },
+      { transform: 'translate(0, -7px) scale(1.09)', boxShadow: liftShadow, offset: 0.16, easing: 'ease-in-out' },
+      { transform: 'translate(' + (dx * 0.55) + 'px, -7px) scale(1.09)', boxShadow: liftShadow, offset: 0.44, easing: 'ease-in-out' },
+      { transform: 'translate(' + (dx * 0.55) + 'px, ' + (dy - 7) + 'px) scale(1.09)', boxShadow: liftShadow, offset: 0.68, easing: 'ease-in-out' },
+      { transform: 'translate(' + dx + 'px, ' + (dy - 7) + 'px) scale(1.09)', boxShadow: liftShadow, offset: 0.86, easing: 'cubic-bezier(.5, 0, 1, .5)' },
+      { transform: 'translate(' + dx + 'px, ' + dy + 'px) scale(1, .94)', boxShadow: restShadow, offset: 0.94, easing: 'ease-out' },
+      { transform: 'translate(' + dx + 'px, ' + dy + 'px) scale(1)', boxShadow: restShadow, offset: 1 },
+    ], { duration: 1250, fill: 'forwards' });
+    // The placeholder fades out as the winner descends onto the slot.
+    var phFade = null;
+    var phTimer = setTimeout(function () {
+      if (item.ph) {
+        phFade = item.ph.animate([{ opacity: 1 }, { opacity: 0 }],
+                                 { duration: 200, fill: 'forwards' });
+      }
+    }, 1000);
+    return anim.finished.catch(function () { return null; }).then(function () {
+      clearTimeout(phTimer);
+      if (phFade) { try { phFade.cancel(); } catch (e) { /* already done */ } }
+      if (item.ph) { item.ph.remove(); item.ph = null; }
+      flyer.remove();
+      item.slotRow.classList.remove('pb-anim-land');
+      void item.slotRow.offsetWidth;
+      item.slotRow.classList.add('pb-anim-land');
+      return pbWait(150);
+    });
+  }
+
+  function pbRevealPill(item) {
+    if (item.pill) {
+      item.pill.hidden = false;
+      item.pill.classList.add('pb-anim-pill-in');
+    }
+    item.el.classList.remove('pb-anim-scores-off');
+    return pbWait(520);
+  }
+
+  function pbPlayMatch(wrap, item) {
+    var seq = pbRevealPill(item).then(function () { return pbStrike(item); });
+    if (item.slotRow && item.winnerRow) {
+      seq = seq.then(function () { return pbFlyWinner(wrap, item); });
+    }
+    return seq;
+  }
+
+  function pbPlayChampion(wrap, item) {
+    var veil = wrap.querySelector('[data-pb-champ-veil]');
+    var seq = pbRevealPill(item).then(function () { return pbStrike(item); });
+    if (veil) {
+      seq = seq.then(function () {
+        veil.hidden = false;
+        return pbWait(40).then(function () {
+          veil.classList.add('pb-champ-veil--in', 'pb-champ-veil--drop');
+          var card = veil.querySelector('.pb-champ--veil');
+          setTimeout(function () {
+            if (card) card.classList.add('pb-champ--lit');
+          }, 330);
+          return pbWait(650);
+        });
+      });
+    }
+    return seq;
+  }
+
+  function playBracketAnim(wrap) {
+    if (wrap._pbAnimPlayed || reduce) return;
+    wrap._pbAnimPlayed = true;
+    try {
+      var tree = pbVisibleTree(wrap);
+      var matches = Array.prototype.slice.call(
+        tree.querySelectorAll('[data-pb-anim-match]'));
+      if (!matches.length) return;
+      var veil = wrap.querySelector('[data-pb-champ-veil]');
+      var items = matches.map(function (m) { return pbPrepMatch(wrap, tree, m); });
+      var seq = pbWait(400);
+      items.forEach(function (item) {
+        seq = seq.then(function () {
+          var p = (veil && !item.slotRow)
+            ? pbPlayChampion(wrap, item) : pbPlayMatch(wrap, item);
+          return p.then(function () { return pbWait(320); });
+        });
+      });
+      seq.catch(function () { return null; }).then(function () {
+        pbSettle(wrap);
+      });
+    } catch (e) {
+      pbSettle(wrap);
+    }
+  }
+
+  function armBracketAnim(wrap) {
+    if (!wrap || wrap._pbAnimArmed || reduce) return;
+    wrap._pbAnimArmed = true;
+    var slide = wrap.closest ? wrap.closest('.wrapped-slide') : null;
+    if (slide) {
+      // Inside a Wrapped deck: play when the slide becomes active.
+      var tryPlay = function () {
+        if (slide.classList.contains('active')) playBracketAnim(wrap);
+      };
+      tryPlay();
+      if (window.MutationObserver) {
+        new MutationObserver(tryPlay).observe(slide, {
+          attributes: true, attributeFilter: ['class'],
+        });
+      }
+      return;
+    }
+    if (window.IntersectionObserver) {
+      var io = new IntersectionObserver(function (entries) {
+        entries.forEach(function (en) {
+          if (en.isIntersecting) {
+            playBracketAnim(wrap);
+            io.unobserve(wrap);
+          }
+        });
+      }, { threshold: 0.35 });
+      io.observe(wrap);
+    } else {
+      playBracketAnim(wrap);
+    }
+  }
+
+  var pbAnimObserverOn = false;
+  function initBracketAnims(root) {
+    var scope = root || document;
+    if (!scope.querySelectorAll) return;
+    scope.querySelectorAll('.pb-wrap--anim').forEach(armBracketAnim);
+    // The Wrapped overlay is fetched and mounted lazily, long after
+    // DOMContentLoaded: arm any anim bracket that appears later.
+    if (!pbAnimObserverOn && window.MutationObserver && document.body) {
+      pbAnimObserverOn = true;
+      new MutationObserver(function (muts) {
+        muts.forEach(function (mu) {
+          Array.prototype.forEach.call(mu.addedNodes || [], function (n) {
+            if (n.nodeType !== 1) return;
+            if (n.classList && n.classList.contains('pb-wrap--anim')) {
+              armBracketAnim(n);
+            }
+            if (n.querySelectorAll) {
+              n.querySelectorAll('.pb-wrap--anim').forEach(armBracketAnim);
+            }
+          });
+        });
+      }).observe(document.body, { childList: true, subtree: true });
+    }
+  }
+  window.brInitBracketAnims = initBracketAnims;
+
   // Rankings shakeup: swap `container`'s markup for `newHTML` and FLIP-animate
   // every [data-rk-key] element that exists in both from its old position to its
   // new one -- risers glow green and climb, fallers dim and slide down. Used by
@@ -3810,6 +4116,7 @@ window.emptyState = emptyState;
     document.querySelectorAll('[data-countup]').forEach(function (el) { window.brCountUp(el); });
     document.querySelectorAll('[data-br-slide-tabs]').forEach(function (bar) { window.brSlideTabs(bar); });
     initMoments();
+    initBracketAnims();
     // Server-rendered AI prose (e.g. the weekly recap) reveals when first seen.
     var texts = document.querySelectorAll('[data-br-reveal-text]');
     if (texts.length && window.IntersectionObserver) {

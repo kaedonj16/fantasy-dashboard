@@ -861,7 +861,7 @@ def _get_history_bracket_html(history_ctx: dict) -> str:
     return bracket_html
 
 
-def _ctx_playoff_bracket(ctx: dict) -> dict:
+def _ctx_playoff_bracket(ctx: dict, view_week=None) -> dict:
     """The league's winners bracket from a page ctx, rendered with the
     site's own bracket (service.playoff_bracket) the way the Standings
     Playoff Picture tab renders it: display seeds from the final
@@ -869,6 +869,11 @@ def _ctx_playoff_bracket(ctx: dict) -> dict:
     stats, team photos by name, scores from df_weekly, and the playoff
     start week driving the round week labels. Decided games render with
     the winner advanced and the loser struck by the renderer itself.
+
+    view_week is the week the calling surface is FOR (the recap's
+    selected week, the deck's week): it is forwarded as the renderer's
+    anim_week, so the bracket carries the progression-animation hooks
+    for just that week's finals. Omitted, no hooks are emitted.
 
     Returns {"html": str, "field": set[str], "matches": list}: html ""
     and an empty field when the platform serves no bracket (a league
@@ -958,6 +963,7 @@ def _ctx_playoff_bracket(ctx: dict) -> dict:
         playoff_week_start=playoff_start,
         round_weeks=_spans or None,
         as_of_week=_as_of,
+        anim_week=view_week,
     )
     if bracket_html.strip().startswith("<div class='po-empty'>"):
         out["html"] = ""
@@ -5887,7 +5893,7 @@ def _wrapped_bracket_slide(ctx: dict, week: int):
             _pws = _playoff_start_week(ctx.get("league") or {})
         if not _pws or week < _pws - 1:
             return None
-        _bracket = _ctx_playoff_bracket(ctx)
+        _bracket = _ctx_playoff_bracket(ctx, view_week=week)
         _html = _bracket.get("html") or ""
         if not _html:
             return None
