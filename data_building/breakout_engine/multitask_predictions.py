@@ -83,12 +83,33 @@ _SNAP_PPR_SCALE: dict[str, float] = {
 # Once source stats are correctly populated, the base estimate is well-calibrated:
 # 2023→2024 bias is +0.2 ppg without uplift. QB retains a small uplift because
 # snap-share data is unavailable in the pre-existing format (avg_off_snap_pct=0).
+# PR7 (2026-12-14): after PR2/PR3 de-stacking, the surfaced board UNDER-projected
+# WR (-2.56 PPG pooled bias, targets 2023-2025) and TE (-1.75) while RB sat at
+# -0.10. Ablation attributed the shortfall to the compounding discount stack
+# (contested-share credit, readiness discount, expected-games, H2 blend), not to
+# shrinkage/TD regression. WR 1.22 / TE 1.15 are the fitted corrections on
+# targets 2023+2024, confirmed on 2025 (pooled board bias WR -0.29 / TE +0.38 on
+# 2023+2024, WR -0.41 / TE -0.54 on 2023-2025, RB unchanged inside +/-0.75).
 _SEASON_PPR_UPLIFT: dict[str, float] = {
     "QB": 1.08,
     "RB": 1.00,
-    "WR": 1.00,
-    "TE": 1.00,
+    "WR": 1.22,
+    "TE": 1.15,
 }
+
+# Minimum absolute headroom in the growth cap (PR7, Kaedon-approved
+# 2026-12-14): the cap is max(prior x mult + 1.0, prior + HEADROOM). A pure
+# percentage cap structurally bans low-prior breakouts — a 5.0 PPG prior
+# capped at 7.75 PPG no matter the evidence (the Matthew Golden case: cap
+# 7.75 vs an actual 17.8 PPG season). HEADROOM is the smallest absolute leap
+# the model is always allowed to project; the percentage term still governs
+# established priors (above ~14.3 PPG the x1.35 term is the larger one), and
+# the position ceilings in _MAX_SEASON_PPR still bound every projection.
+# Fitted on the canonical backtest grid (+5/+6/+7/+8): +6 unbinds the pool
+# (rows sitting at the cap 350 -> 6 of 1,176) while pooled board bias stays
+# inside +/-0.75 in both poolings; +8 breaches the gate (RB +0.82). See the
+# PR7 record in the build log.
+_GROWTH_CAP_MIN_HEADROOM_PPG: float = 6.0
 
 
 # League-average efficiency used as fallbacks when a player's own metric is
@@ -122,15 +143,16 @@ def _shrunk_efficiency(own: float, pos_mean: float, n: float, k: float) -> float
 
 def _expected_games(prior_games) -> float:
     """Expected games for the projection season from prior-season availability.
-    17 * (0.5 + 0.5 * clamp(prior_games/17, 0.70, 1.0)): a 17-game prior -> 17,
-    a 10-game prior -> ~15.4. Unknown prior -> 17."""
+    17 * (0.5 + 0.5 * clamp(prior_games/17, 0.85, 1.0)): a 17-game prior -> 17,
+    a 10-game prior -> ~15.7. Unknown prior -> 17. (PR7: clamp floor 0.70 ->
+    0.85 — a shortened prior season only partially predicts availability.)"""
     try:
         g = float(prior_games or 0)
     except (TypeError, ValueError):
         g = 0.0
     if g <= 0:
         return 17.0
-    frac = min(max(g / 17.0, 0.70), 1.0)
+    frac = min(max(g / 17.0, 0.85), 1.0)
     return 17.0 * (0.5 + 0.5 * frac)
 
 
@@ -216,10 +238,11 @@ def _estimate_season_ppr(
         cr = _shrunk_efficiency(cr_own, _LEAGUE_CR.get(pos, 0.64), prior_targets, 60.0)
         ypc = _shrunk_efficiency(ypc_own, _LEAGUE_YPC, prior_carries, 80.0)
         # Volume/efficiency tradeoff: efficiency decays as volume grows,
-        # capped at a 20% decay (0.25 of the growth fraction).
+        # capped at a 12% decay (0.15 of the growth fraction; PR7 softened
+        # from 20%/0.25 — a small leg of the board undershoot).
         if prior_targets > 0 and proj_targets > prior_targets:
             growth_frac = (proj_targets - prior_targets) / max(prior_targets, 1.0)
-            ypt *= 1.0 - min(0.20, 0.25 * growth_frac)
+            ypt *= 1.0 - min(0.12, 0.15 * growth_frac)
         # TD rate: half the player's own rate, half the position rate.
         pos_td = _REC_TD_PER_TGT.get(pos, 0.045)
         own_td = _own_rec_td_rate(em, prev_usage, prior_targets)
@@ -443,7 +466,11 @@ def calculate_cumulative_ppr(
     # Readiness discount: low readiness means the player may not capitalise.
     # Floor raised to 0.75 — even low-readiness candidates have plausible usage
     # and the 0.60 floor caused systematic PPG underprediction in backtests.
-    readiness_factor = 0.75 + (readiness_score / 100.0) * 0.25  # range [0.75, 1.00]
+    # PR7: halved again (floor 0.875, slope 0.125) — readiness is already a
+    # breakout-score and hit-model input, so charging it at up to -25% on the
+    # points projection double-counted it; ablation put its share of the
+    # PR2/PR3-era board undershoot at ~+0.5 PPG across positions.
+    readiness_factor = 0.875 + (readiness_score / 100.0) * 0.125  # range [0.875, 1.00]
     season1 *= readiness_factor
 
     # Believability ceiling: never project an all-time-outlier season.
@@ -563,15 +590,30 @@ def compute_multitask_predictions(
     # the player's contested share of vacated targets is >= 40 (evidence
     # exception; share_targets comes from the opportunity component via
     # build_historical_scores - PR3 reuses the same field for usage credit).
+    # PR7: floored at prior + _GROWTH_CAP_MIN_HEADROOM_PPG so a low-prior
+    # candidate's ceiling is a real breakout leap, not a percentage of a
+    # small number (prior 5.0: old cap 7.75 PPG; floored cap 11.0 PPG).
     if prior_ppg > 0 and season1_ppr > 0:
         mult = 1.50 if (contested_share_targets is not None and float(contested_share_targets) >= 40) else 1.35
-        cap_season_ppr = (prior_ppg * mult + 1.0) * 17.0
+        cap_ppg = max(prior_ppg * mult + 1.0, prior_ppg + _GROWTH_CAP_MIN_HEADROOM_PPG)
+        cap_season_ppr = cap_ppg * 17.0
         cap_season_ppr = min(cap_season_ppr, _MAX_SEASON_PPR.get((position or "WR").upper(), 400.0))
         if season1_ppr > cap_season_ppr:
             ratio       = cap_season_ppr / max(season1_ppr, 1.0)
             cum_ppr     = round(cum_ppr * ratio, 1)
             peak        = round(calculate_peak_ppr(cum_ppr, role_trajectory_score, readiness_score), 1)
             season1_ppr = round(cap_season_ppr, 1)
+
+    # Coherence guard (PR7): a player this same stack projects FLAT OR DOWN
+    # (final season1 PPG below prior x1.05) cannot carry an elite breakout
+    # probability - the hit definition requires outcome >= prior x1.15, so a
+    # flat/decline point projection with P(hit) > 0.50 contradicts itself on
+    # the same card (the Loveland case: 9.28 PPG projection vs 10.32 prior,
+    # 0.653 hit; flat cases like 11.5 projected vs 11.5 prior are the same
+    # contradiction). Cap at 0.50; the fitted probability is untouched for
+    # projections with real growth (>= prior x1.05).
+    if prior_ppg > 0 and season1_ppr > 0 and (season1_ppr / 17.0) < prior_ppg * 1.05:
+        hit_prob = min(hit_prob, 0.50)
 
     return {
         "hit_probability": hit_prob,

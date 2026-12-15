@@ -927,7 +927,7 @@ def _compute_projected_usage(
     (opp_details share_targets/share_carries from the opportunity score), not
     the gross pooled total times a snap tier. No large-vacancy boost, no
     WR<->TE spillover (the pooled total already contains cross-position
-    targets), H2 is a 0.6/0.4 blend with the full season (never a pure
+    targets), H2 is a 0.45/0.55 blend with the full season (never a pure
     replacement), and succession is halved and gated on snap >= 0.35.
     opp_share below is used ONLY for snap-share projection and as a fallback
     when share_targets/share_carries are absent (older detail dicts).
@@ -967,7 +967,9 @@ def _compute_projected_usage(
     prev_snap_share = float((prev_usage or {}).get("snap_share", 0))
 
     # H2 progression as a BLEND (PR3), never a replacement: when the second
-    # half trended up, baseline = 0.6*full-season + 0.4*H2-implied.
+    # half trended up, baseline = 0.45*full-season + 0.55*H2-implied
+    # (PR7: H2 weight raised from 0.40 — the 0.6/0.4 blend was one leg of
+    # the compounding discount stack behind the WR/TE board undershoot).
     h2_games     = int((prev_usage or {}).get("h2_games") or 0)
     trend_factor = float((prev_usage or {}).get("trend_factor") or 1.0)
     if h2_games >= 4 and trend_factor >= 1.20:
@@ -977,9 +979,9 @@ def _compute_projected_usage(
         h2_impl_tgt   = (h2_rec_pg / max(catch_rate, 0.40)) * 17 if h2_rec_pg > 0 else 0
         h2_impl_car   = h2_carries_pg * 17
         if position in ("WR", "TE", "RB") and h2_impl_tgt > 0:
-            prev_targets = 0.6 * prev_targets + 0.4 * h2_impl_tgt
+            prev_targets = 0.45 * prev_targets + 0.55 * h2_impl_tgt
         if position in ("RB", "WR", "TE") and h2_impl_car > 0:
-            prev_carries = 0.6 * prev_carries + 0.4 * h2_impl_car
+            prev_carries = 0.45 * prev_carries + 0.55 * h2_impl_car
 
     # Vacated credit = the contested share the opportunity score computed
     # (claim^1.6 dilution), NOT gross pooled vacated x a snap tier.
@@ -1392,6 +1394,14 @@ def score_one_player(
     if raw_s1 is not None and prev_ppr_ppg > 0:
         blended_s1 = round(0.80 * raw_s1 + 0.20 * prev_ppr_ppg * 17, 1)
         multitask["season1_ppr"] = blended_s1
+        # PR7 coherence, post-blend: the blended season1 is the projection
+        # the card actually displays, so the flat/decline hit% cap (see
+        # compute_multitask_predictions) is re-checked against it — the
+        # blend can pull a marginal growth projection back under the
+        # prior x1.05 line the raw projection cleared.
+        if (multitask.get("hit_probability") is not None
+                and blended_s1 / 17.0 < prev_ppr_ppg * 1.05):
+            multitask["hit_probability"] = min(multitask["hit_probability"], 0.50)
 
     component_details["projections"] = {
         "season1_ppr": (

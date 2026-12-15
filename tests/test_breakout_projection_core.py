@@ -33,7 +33,7 @@ def test_shrinkage_toward_position_mean():
 
 def test_expected_games():
     assert mp._expected_games(17) == 17.0
-    assert mp._expected_games(10) == pytest.approx(17 * (0.5 + 0.5 * 0.70), abs=0.6)
+    assert mp._expected_games(10) == pytest.approx(17 * (0.5 + 0.5 * 0.85), abs=0.6)  # PR7: clamp floor 0.70 -> 0.85
     assert mp._expected_games(0) == 17.0
 
 
@@ -51,15 +51,21 @@ def test_no_soft_floor_when_competition_threat_high():
 
 
 def test_growth_cap_binds():
-    r = _pred(prior_ppg=10.0, games=17, targets=100, proj_targets=400)
-    assert r["season1_ppr"] / 17 <= 10.0 * 1.35 + 1.0 + 0.01
+    # PR7: the cap is max(prior x1.35 + 1.0, prior + HEADROOM); at prior
+    # 10.0 the headroom term (16.0) is the binding one.
+    r = _pred(pos="WR", prior_ppg=10.0, games=17, targets=100, proj_targets=400)
+    cap = max(10.0 * 1.35 + 1.0, 10.0 + mp._GROWTH_CAP_MIN_HEADROOM_PPG)
+    assert r["season1_ppr"] / 17 <= cap + 0.01
+    assert r["season1_ppr"] / 17 == pytest.approx(cap, abs=0.02)  # binds, not just under
 
 
 def test_growth_cap_exception_with_contested_share():
-    base = _pred(pos="WR", prior_ppg=10.0, games=17, targets=100, proj_targets=400)
-    exc = _pred(pos="WR", prior_ppg=10.0, games=17, targets=100, proj_targets=400, share=45)
+    # Prior 12.0 so the x1.50 exception term (19.0) clears both the x1.35
+    # term (17.2) and the PR7 headroom floor (prior + 6.0 = 18.0).
+    base = _pred(pos="WR", prior_ppg=12.0, games=17, targets=100, proj_targets=400)
+    exc = _pred(pos="WR", prior_ppg=12.0, games=17, targets=100, proj_targets=400, share=45)
     assert exc["season1_ppr"] > base["season1_ppr"]
-    assert exc["season1_ppr"] / 17 <= 10.0 * 1.50 + 1.0 + 0.01
+    assert exc["season1_ppr"] / 17 <= 12.0 * 1.50 + 1.0 + 0.01
     assert exc["season1_ppr"] <= 340.0  # WR ceiling still binds
 
 
