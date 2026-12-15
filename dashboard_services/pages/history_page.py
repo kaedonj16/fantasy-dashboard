@@ -527,25 +527,62 @@ def _build_summary(history_ctx: dict) -> dict:
 
     if not df_weekly.empty and {"week", "matchup_id", "owner", "points"}.issubset(df_weekly.columns):
         matchup_rows = []
-        for (_, _), grp in df_weekly.groupby(["week", "matchup_id"]):
-            if len(grp) != 2:
-                continue
 
-            ordered = grp.sort_values("points", ascending=False).reset_index(drop=True)
-            winner = ordered.iloc[0]
-            loser = ordered.iloc[1]
-            margin = abs(_safe_float(winner["points"]) - _safe_float(loser["points"]))
-
+        def _append_game(week_val, row_a, row_b):
+            pts_a = _safe_float(row_a["points"])
+            pts_b = _safe_float(row_b["points"])
+            winner, loser = (row_a, row_b) if pts_a >= pts_b else (row_b, row_a)
             matchup_rows.append(
                 {
-                    "week": _safe_int(winner["week"]),
+                    "week": _safe_int(week_val),
                     "winner": str(winner["owner"]),
                     "loser": str(loser["owner"]),
                     "winner_pts": _safe_float(winner["points"]),
                     "loser_pts": _safe_float(loser["points"]),
-                    "margin": margin,
+                    "margin": abs(pts_a - pts_b),
                 }
             )
+
+        # Regular-season weeks pair by the provider's matchup_id groups.
+        _po_start = _playoff_start_week(league)
+        _reg_df = df_weekly[df_weekly["week"] < _po_start] if _po_start else df_weekly
+        for (_, _), grp in _reg_df.groupby(["week", "matchup_id"]):
+            if len(grp) != 2:
+                continue
+            ordered = grp.sort_values("points", ascending=False).reset_index(drop=True)
+            _append_game(ordered.iloc[0]["week"], ordered.iloc[0], ordered.iloc[1])
+
+        # Playoff weeks pair by the bracket (the ctx previews) when the
+        # ctx carries them: Sleeper raw-groups bye teams with playing
+        # teams in playoff weeks, which fabricated blowouts here (a
+        # 153.2-0.0 "game" against a bye team). A playoff week with no
+        # previews in the ctx (some collector-built ctxs) keeps its raw
+        # groups rather than losing its real games from the summary.
+        if _po_start and "roster_id" in df_weekly.columns:
+            from dashboard_services.matchups import preview_roster_pairs
+
+            _po_df = df_weekly[df_weekly["week"] >= _po_start]
+            _mbw = history_ctx.get("matchups_by_week") or {}
+            _row_by_wk_rid = {
+                (int(r["week"]), str(r["roster_id"])): r
+                for _, r in _po_df.iterrows()
+            }
+            for _wk in sorted(_po_df["week"].unique()):
+                _previews = _mbw.get(int(_wk)) or _mbw.get(str(int(_wk))) or []
+                _pairs = preview_roster_pairs(_previews)
+                if not _pairs:
+                    for (_, _), grp in _po_df[_po_df["week"] == _wk].groupby(["week", "matchup_id"]):
+                        if len(grp) != 2:
+                            continue
+                        ordered = grp.sort_values("points", ascending=False).reset_index(drop=True)
+                        _append_game(_wk, ordered.iloc[0], ordered.iloc[1])
+                    continue
+                for _l_rid, _r_rid in _pairs:
+                    _a = _row_by_wk_rid.get((int(_wk), _l_rid))
+                    _b = _row_by_wk_rid.get((int(_wk), _r_rid))
+                    if _a is None or _b is None:
+                        continue
+                    _append_game(_wk, _a, _b)
 
         if matchup_rows:
             closest = min(matchup_rows, key=lambda x: x["margin"])

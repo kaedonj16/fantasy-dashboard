@@ -197,13 +197,49 @@ def _get_actual_record(team_df, history_ctx: dict, roster_id: str) -> str:
     losses = 0
     ties = 0
 
-    # Group by week and matchup_id to find opponents (same as _weekly_results_from_df)
+    # Group by week and matchup_id to find opponents (same as _weekly_results_from_df).
+    # Playoff weeks are re-paired by the bracket (the ctx previews) instead:
+    # Sleeper's raw matchup_id groups pair bye teams with playing teams in
+    # playoff weeks, which credited results against teams never played.
+    _settings = (history_ctx.get("league") or {}).get("settings") or {}
+    try:
+        _po_start = int(_settings.get("playoff_week_start") or 0)
+    except (TypeError, ValueError):
+        _po_start = 0
+    _games = []  # [(row_a, row_b)]
+    _po_weeks_with_pairs = set()
+    if _po_start and "roster_id" in df_weekly.columns:
+        from dashboard_services.matchups import preview_roster_pairs
+
+        _po_df = df_weekly[df_weekly["week"] >= _po_start]
+        _mbw = history_ctx.get("matchups_by_week") or {}
+        _row_by_wk_rid = {
+            (int(r["week"]), str(r["roster_id"])): r
+            for _, r in _po_df.iterrows()
+        }
+        for _wk in sorted(_po_df["week"].unique()):
+            _previews = _mbw.get(int(_wk)) or _mbw.get(str(int(_wk))) or []
+            _pairs = preview_roster_pairs(_previews)
+            if not _pairs:
+                continue
+            _po_weeks_with_pairs.add(int(_wk))
+            for _l_rid, _r_rid in _pairs:
+                _a = _row_by_wk_rid.get((int(_wk), _l_rid))
+                _b = _row_by_wk_rid.get((int(_wk), _r_rid))
+                if _a is not None and _b is not None:
+                    _games.append((_a, _b))
     for (_, matchup_id), group in df_weekly.groupby(["week", "matchup_id"]):
+        # Playoff weeks with bracket pairs above skip their raw groups;
+        # every other week (including a playoff week whose ctx carries
+        # no previews) pairs by the raw groups as before.
+        if int(group["week"].iloc[0]) in _po_weeks_with_pairs:
+            continue
         group = group.sort_values("roster_id")
         if len(group) != 2:
             continue
+        _games.append((group.iloc[0], group.iloc[1]))
 
-        a, b = group.iloc[0], group.iloc[1]
+    for a, b in _games:
         pa, pb = float(a.get("points", 0.0)), float(b.get("points", 0.0))
 
         # Check if this team is in this matchup

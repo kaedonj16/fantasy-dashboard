@@ -836,11 +836,9 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
 
     # ── Matchup pairs ──────────────────────────────────────────────────────
     matchups: list[dict] = []
-    for _, grp in scored_week_df.groupby("matchup_id"):
-        if len(grp) != 2:
-            continue
-        grp = grp.sort_values("points", ascending=False)
-        w_row, l_row = grp.iloc[0], grp.iloc[1]
+
+    def _append_pair(row_a, row_b):
+        w_row, l_row = (row_a, row_b) if float(row_a["points"]) >= float(row_b["points"]) else (row_b, row_a)
         margin = float(w_row["points"]) - float(l_row["points"])
         matchups.append({
             "winner": w_row["owner"],
@@ -852,6 +850,29 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
             "margin": margin,
             "tied": margin == 0,
         })
+
+    # Playoff weeks pair by the bracket (the normalized previews above)
+    # when they carry pairings, never the raw matchup_id groups: Sleeper
+    # raw-groups bye teams with playing teams in playoff weeks, which put
+    # non-games into this page's blowout/closest and share card.
+    _po_pairs = []
+    if selected_week >= playoff_start:
+        from dashboard_services.matchups import preview_roster_pairs
+        _po_pairs = preview_roster_pairs(normalized_matchups)
+    if _po_pairs:
+        _row_by_rid = {str(r.get("roster_id", "")): r
+                       for _, r in scored_week_df.iterrows()}
+        for _l_rid, _r_rid in _po_pairs:
+            _a = _row_by_rid.get(_l_rid)
+            _b = _row_by_rid.get(_r_rid)
+            if _a is not None and _b is not None:
+                _append_pair(_a, _b)
+    else:
+        for _, grp in scored_week_df.groupby("matchup_id"):
+            if len(grp) != 2:
+                continue
+            grp = grp.sort_values("points", ascending=False)
+            _append_pair(grp.iloc[0], grp.iloc[1])
     matchups.sort(key=lambda x: -x["margin"])
 
     # ── Highlights ─────────────────────────────────────────────────────────
