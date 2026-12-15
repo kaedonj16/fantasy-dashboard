@@ -1120,7 +1120,8 @@ def build_matchup_preview(
         season: str,
         platform: str,
         live_cache_ttl: Optional[float] = None,
-        raw_matchups=_RAW_MATCHUPS_UNSET
+        raw_matchups=_RAW_MATCHUPS_UNSET,
+        league_settings: Optional[dict] = None
 ) -> List[dict]:
     # live_cache_ttl is passed ONLY by the live-preview call chain
     # (routes/user_pages_bp._compute_live_matchups: Portfolio live cards +
@@ -1183,8 +1184,15 @@ def build_matchup_preview(
     elif not mlist:
         return []
 
-    # Pull league settings to find playoff start week
-    settings = get_league_settings() or {}
+    # Pull league settings to find playoff start week. Callers that fan
+    # this build out over a thread pool (build_matchups_by_week) pass the
+    # settings explicitly: the ambient league context lives in Flask's g
+    # (or a thread-local outside a request), so a worker thread reads it
+    # as empty, playoff_week_start comes back 0, and the playoff branch
+    # below never fires -- playoff weeks then pair by the provider's raw
+    # matchup_id instead of the bracket. Fall back to the ambient read
+    # only when no settings were passed (direct in-request callers).
+    settings = league_settings if league_settings is not None else (get_league_settings() or {})
     playoff_week_start = int(settings.get("playoff_week_start") or 0)
 
     # Brackets (always defined)
@@ -1389,53 +1397,54 @@ def build_matchup_preview(
             idx = min(week_offset, len(rounds_present) - 1)
             current_round = rounds_present[idx]
 
-            # result_by_match[m] = {"w": roster_id or None, "l": roster_id or None}
-            result_by_match: Dict[int, Dict[str, Optional[int]]] = {}
+            def _build_round_matchups(bracket_list: List[dict]) -> List[dict]:
+                # Feeder results scoped to THIS bracket list: the winners
+                # and losers brackets both number their matches from 1, so
+                # one shared result map keyed by match id alone lets a
+                # winners-bracket slot resolve to the losers bracket's
+                # winner/loser (and vice versa) in rounds 2+.
+                # result_by_match[m] = {"w": roster_id or None, "l": ...}
+                result_by_match: Dict[int, Dict[str, Optional[int]]] = {}
+                for b in bracket_list:
+                    mid_key = _to_int(b.get("m"))
+                    if mid_key is None:
+                        continue
+                    entry = result_by_match.setdefault(mid_key, {"w": None, "l": None})
+                    w_team = _to_int(b.get("w"))
+                    l_team = _to_int(b.get("l"))
+                    if w_team is not None:
+                        entry["w"] = w_team
+                    if l_team is not None:
+                        entry["l"] = l_team
 
-            for b in all_brackets:
-                mid = _to_int(b.get("m"))
-                if mid is None:
-                    continue
+                def _resolve_slot(b: dict, slot_key: str, from_key: str) -> Optional[int]:
+                    """
+                    Resolve t1 / t2 from either a direct value or a from-spec:
+                      - tX: direct roster id
+                      - tX_from: {"w": match_no} or {"l": match_no}
+                    """
+                    direct = _to_int(b.get(slot_key))
+                    if direct is not None:
+                        return direct
 
-                entry = result_by_match.setdefault(mid, {"w": None, "l": None})
+                    from_spec = b.get(from_key)
+                    if not isinstance(from_spec, dict) or not from_spec:
+                        return None
 
-                w_team = _to_int(b.get("w"))
-                l_team = _to_int(b.get("l"))
+                    if "w" in from_spec:
+                        prev_m = _to_int(from_spec.get("w"))
+                        if prev_m is None:
+                            return None
+                        return result_by_match.get(prev_m, {}).get("w")
 
-                if w_team is not None:
-                    entry["w"] = w_team
-                if l_team is not None:
-                    entry["l"] = l_team
+                    if "l" in from_spec:
+                        prev_m = _to_int(from_spec.get("l"))
+                        if prev_m is None:
+                            return None
+                        return result_by_match.get(prev_m, {}).get("l")
 
-            def _resolve_slot(b: dict, slot_key: str, from_key: str) -> Optional[int]:
-                """
-                Resolve t1 / t2 from either a direct value or a from-spec:
-                  - tX: direct roster id
-                  - tX_from: {"w": match_no} or {"l": match_no}
-                """
-                direct = _to_int(b.get(slot_key))
-                if direct is not None:
-                    return direct
-
-                from_spec = b.get(from_key)
-                if not isinstance(from_spec, dict) or not from_spec:
                     return None
 
-                if "w" in from_spec:
-                    prev_m = _to_int(from_spec.get("w"))
-                    if prev_m is None:
-                        return None
-                    return result_by_match.get(prev_m, {}).get("w")
-
-                if "l" in from_spec:
-                    prev_m = _to_int(from_spec.get("l"))
-                    if prev_m is None:
-                        return None
-                    return result_by_match.get(prev_m, {}).get("l")
-
-                return None
-
-            def _build_round_matchups(bracket_list: List[dict]) -> List[dict]:
                 out_matches: List[dict] = []
                 for b in bracket_list:
                     if _to_int(b.get("r")) != current_round:

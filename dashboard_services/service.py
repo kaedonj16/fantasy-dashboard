@@ -867,6 +867,17 @@ def _aggregate_team_stats(df_weekly: pd.DataFrame, records: pd.DataFrame) -> pd.
 def build_matchups_by_week(league_id, weeks, roster_map, players_map, season, platform, raw_by_week=None):
     week_list = list(weeks)
 
+    # Capture the league settings HERE, in the calling thread, and hand
+    # them to every worker: the pool threads have no Flask app context
+    # and an empty thread-local league state, so the preview's ambient
+    # settings read returns {} there and its playoff (bracket) pairing
+    # never fires -- playoff weeks fall back to raw matchup_id pairing.
+    try:
+        from dashboard_services.api import get_league_settings
+        _league_settings = get_league_settings() or {}
+    except Exception:
+        _league_settings = {}
+
     def _fetch(w: int) -> tuple[int, list]:
         try:
             if raw_by_week is not None and w in raw_by_week:
@@ -878,6 +889,7 @@ def build_matchups_by_week(league_id, weeks, roster_map, players_map, season, pl
                     season=season,
                     platform=platform,
                     raw_matchups=raw_by_week[w],
+                    league_settings=_league_settings,
                 ) or []
             return w, build_matchup_preview(
                 league_id=league_id,
@@ -886,6 +898,7 @@ def build_matchups_by_week(league_id, weeks, roster_map, players_map, season, pl
                 players_map=players_map,
                 season=season,
                 platform=platform,
+                league_settings=_league_settings,
             ) or []
         except Exception:
             return w, []
