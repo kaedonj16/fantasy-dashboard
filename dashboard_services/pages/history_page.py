@@ -771,9 +771,10 @@ def get_history_standings_html(history_ctx: dict) -> str:
 def _build_match_scores(winners_bracket, df_weekly, league) -> dict:
     """Build {match_id: {"t1_score": float, "t2_score": float}} from df_weekly.
 
-    Each bracket round maps to a playoff week:
-      round 1 → playoff_week_start, round 2 → playoff_week_start + 1, etc.
-    We look up each team's points in that week to populate scores.
+    Each bracket round maps to its week span (service.
+    playoff_round_week_spans): a one-week round reads that week's
+    points, a two-week round sums both weeks, the way the platforms
+    score it. Rounds whose span has no data yet get no entry.
     """
     if df_weekly is None or getattr(df_weekly, "empty", True):
         return {}
@@ -782,6 +783,11 @@ def _build_match_scores(winners_bracket, df_weekly, league) -> dict:
         return {}
 
     pw_start = _playoff_start_week(league)
+    from dashboard_services.service import playoff_round_week_spans
+    _spans = playoff_round_week_spans(
+        pw_start,
+        [m.get("r") for m in winners_bracket if isinstance(m, dict)],
+        (league or {}).get("settings") or {})
     scores: dict = {}
 
     # Index: (roster_id_str, week_int) → points
@@ -803,9 +809,18 @@ def _build_match_scores(winners_bracket, df_weekly, league) -> dict:
         t2 = m.get("t2")
         if mid is None or rnd is None:
             continue
-        week = pw_start + rnd - 1
-        s1 = pts_lookup.get((str(t1), week)) if t1 is not None else None
-        s2 = pts_lookup.get((str(t2), week)) if t2 is not None else None
+        span = _spans.get(rnd) or (pw_start + rnd - 1, pw_start + rnd - 1)
+
+        def _sum(rid, _span=span):
+            if rid is None:
+                return None
+            vals = [pts_lookup[(str(rid), w)]
+                    for w in range(_span[0], _span[1] + 1)
+                    if (str(rid), w) in pts_lookup]
+            return sum(vals) if vals else None
+
+        s1 = _sum(t1)
+        s2 = _sum(t2)
         if s1 is not None or s2 is not None:
             scores[mid] = {"t1_score": s1, "t2_score": s2}
 
@@ -844,6 +859,111 @@ def _get_history_bracket_html(history_ctx: dict) -> str:
         return ""
 
     return bracket_html
+
+
+def _ctx_playoff_bracket(ctx: dict) -> dict:
+    """The league's winners bracket from a page ctx, rendered with the
+    site's own bracket (service.playoff_bracket) the way the Standings
+    Playoff Picture tab renders it: display seeds from the final
+    regular-season standings order, record/PF sub-lines from the same
+    stats, team photos by name, scores from df_weekly, and the playoff
+    start week driving the round week labels. Decided games render with
+    the winner advanced and the loser struck by the renderer itself.
+
+    Returns {"html": str, "field": set[str], "matches": list}: html ""
+    and an empty field when the platform serves no bracket (a league
+    with no verified playoff format), so callers simply render nothing
+    and behave exactly as before. Shared by the Weekly Recap's Playoff
+    Bracket section and the Weekly Wrapped bracket slide."""
+    out: dict = {"html": "", "field": set(), "matches": []}
+    platform = str(ctx.get("platform") or "sleeper")
+    season = ctx.get("season")
+    league_id = str(ctx.get("resolved_league_id") or ctx.get("league_id") or "")
+    if not league_id:
+        return out
+    try:
+        wb = get_bracket(platform, league_id, "winners", season) or []
+    except Exception:
+        wb = []
+    if not wb:
+        return out
+    out["matches"] = wb
+    out["field"] = {str(m.get(s)) for m in wb if isinstance(m, dict)
+                    for s in ("t1", "t2") if m.get(s) is not None}
+
+    settings: dict = {}
+    settings.update((ctx.get("league") or {}).get("settings") or {})
+    settings.update(ctx.get("league_settings") or {})
+    league = dict(ctx.get("league") or {})
+    league["settings"] = settings
+    df_weekly = ctx.get("df_weekly")
+    roster_map = ctx.get("roster_map") or {}
+    playoff_start = _playoff_start_week(league)
+    playoff_teams = _safe_int(settings.get("playoff_teams"), 0)
+
+    seed_map = None
+    team_meta = None
+    try:
+        from dashboard_services.service import seed_top_n_from_team_stats
+        team_stats = build_regular_season_team_stats(df_weekly, league)
+        if team_stats is not None and not team_stats.empty:
+            if playoff_teams > 0:
+                seed_map = seed_top_n_from_team_stats(
+                    team_stats, roster_map, playoff_teams)
+            owner_to_rid = {str(v).strip(): str(k)
+                            for k, v in roster_map.items()}
+            team_meta = {}
+            for _, _row in team_stats.iterrows():
+                _rid = owner_to_rid.get(str(_row.get("owner") or "").strip())
+                if _rid is None:
+                    continue
+                _rec = (f"{int(_row.get('Wins') or 0)}"
+                        f"-{int(_row.get('Losses') or 0)}")
+                if int(_row.get("Ties") or 0):
+                    _rec += f"-{int(_row['Ties'])}"
+                team_meta[_rid] = {"record": _rec,
+                                   "pf": float(_row.get("PF") or 0)}
+    except Exception:
+        seed_map, team_meta = None, None
+
+    avatar_by_name: dict = {}
+    for _rid, _url in _wrapped_team_avatar_map(ctx).items():
+        _nm = roster_map.get(_rid, roster_map.get(str(_rid)))
+        if _nm and _url:
+            avatar_by_name[str(_nm)] = _url
+
+    # Round week spans (two-week rounds included) and the latest week
+    # with results: the renderer strikes/advances only for rounds that
+    # are complete as of that week, and labels rounds with their spans.
+    from dashboard_services.service import playoff_round_week_spans
+    _spans = playoff_round_week_spans(
+        playoff_start, [m.get("r") for m in wb if isinstance(m, dict)],
+        settings)
+    _as_of = None
+    try:
+        if df_weekly is not None and not df_weekly.empty \
+                and "week" in df_weekly.columns:
+            _as_of = int(df_weekly["week"].max())
+    except Exception:
+        _as_of = None
+    out["spans"] = _spans
+
+    bracket_html = _render_playoff_bracket(
+        wb,
+        roster_name_map=dict(roster_map),
+        roster_avatar_map=avatar_by_name,
+        match_scores=_build_match_scores(wb, df_weekly, league),
+        seed_map=seed_map,
+        team_meta=team_meta,
+        playoff_week_start=playoff_start,
+        round_weeks=_spans or None,
+        as_of_week=_as_of,
+    )
+    if bracket_html.strip().startswith("<div class='po-empty'>"):
+        out["html"] = ""
+        return out
+    out["html"] = bracket_html
+    return out
 
 
 def _season_head_to_head(history_ctx: dict, limit: int = 8) -> list:
@@ -3375,12 +3495,14 @@ _TIMO_THEME_BY_KIND = {
         "cover": "royal", "intro": "royal", "headline": "black",
         "scoreboard": "cream", "performers": "navy", "posleaders": "navy", "coaching": "pink",
         "standings": "paper", "playoffs": "green", "gotw": "paper",
+        "bracket": "navy",
         "ohmy": "orange", "recap": "navy",
     },
     (True, "personal"): {
         "cover": "sky", "intro": "sky", "headline": "black",
         "scoreboard": "cream", "performers": "navy", "posleaders": "navy", "coaching": "pink",
         "standings": "paper", "playoffs": "green", "gotw": "paper",
+        "bracket": "navy",
         "ohmy": "orange", "recap": "navy",
     },
 }
@@ -3405,6 +3527,7 @@ _TIMO_HEAD_BY_KIND = {
     "pstanding": "Final Standing", "headline": "The Headline",
     "scoreboard": "Scoreboard", "coaching": "Coaching Report",
     "standings": "Standings", "playoffs": "Playoff Picture",
+    "bracket": "The Bracket Is Set",
     "gotw": "Game of the Week", "ohmy": "Oh My", "recap": None,
     "msplayoff": "Playoff Position", "msrecord": "Combined Record",
     "mstitle": "Title Favorite", "msforget": "One to Forget",
@@ -3767,6 +3890,13 @@ def _wrapped_timo_body(s, *, scope="league", weekly=False, season="",
                 "</div>")
         body = (kick + huge(title or "Scoreboard", "tw-huge-sm")
                 + f"<div class='tw-rows'>{''.join(out)}</div>")
+    elif kind == "bracket":
+        # The bracket HTML is production's own pb- render (built by
+        # _wrapped_bracket_slide); the slide only frames it in the
+        # tinted panel. No html, no slide body (fall back).
+        if s.get("bracket_html"):
+            body = (kick + huge(title or "The bracket is set", "tw-huge-sm")
+                    + f"<div class='tw-bracket-panel'>{s['bracket_html']}</div>")
     elif kind in ("standings",):
         body = (kick + huge(title or "Standings", "tw-huge-sm")
                 + (f"<p class='tw-translate'>{E(str(s['lede']))}</p>"
@@ -3785,8 +3915,9 @@ def _wrapped_timo_body(s, *, scope="league", weekly=False, season="",
                 elif mv is not None:
                     mv_html = "<span class='tw-mv tw-same'>–</span>"
                 you = " tw-me" if "you" in str(r.get("cls") or "") else ""
+                _ocls = " tw-out" if "out" in str(r.get("cls") or "") else ""
                 out.append(
-                    f"<div class='tw-srow{you}'><span class='tw-sd'>"
+                    f"<div class='tw-srow{you}{_ocls}'><span class='tw-sd'>"
                     f"{E(str(r.get('seed') or i + 1))}</span>"
                     f"<span class='tw-sn'>{E(str(r.get('n') or ''))}</span>"
                     f"{mv_html}<span class='tw-sr'>{E(str(r.get('v') or ''))}</span>"
@@ -5740,6 +5871,49 @@ def _wrapped_team_name_is_plural(name) -> bool:
     return last.endswith("s")
 
 
+def _wrapped_bracket_slide(ctx: dict, week: int):
+    """'The bracket is set' slide: the site's own playoff bracket (the
+    _ctx_playoff_bracket render) on the slide's tinted panel, present
+    from the final regular-season week -- the week the bracket is set --
+    through the playoff weeks, where the renderer advances winners and
+    strikes losers as games decide. None before that week, or when the
+    platform serves no bracket, so the deck is unchanged those weeks."""
+    try:
+        settings: dict = {}
+        settings.update((ctx.get("league") or {}).get("settings") or {})
+        settings.update(ctx.get("league_settings") or {})
+        _pws = _safe_int(settings.get("playoff_week_start"), 0)
+        if not _pws:
+            _pws = _playoff_start_week(ctx.get("league") or {})
+        if not _pws or week < _pws - 1:
+            return None
+        _bracket = _ctx_playoff_bracket(ctx)
+        _html = _bracket.get("html") or ""
+        if not _html:
+            return None
+        # The slide's Championship slots read as the bare "Winner of
+        # Semifinal N": production's single-team "X side" sub-line (a
+        # final slot's feeder carries one direct team, the bye seed) is
+        # dropped on this slide only; every other surface keeps it.
+        import re as _re
+        _html = _re.sub(r"<div class='pb-tsub'>[^<]* side</div>", "", _html)
+        _rounds = [int(m["r"]) for m in (_bracket.get("matches") or [])
+                   if isinstance(m, dict) and m.get("r") is not None]
+        _eyebrow = "PLAYOFFS"
+        if _rounds:
+            _spans = _bracket.get("spans") or {}
+            _last_span = _spans.get(max(_rounds))
+            _last = (_last_span[1] if _last_span
+                     else _pws + (max(_rounds) - min(_rounds)))
+            _eyebrow = f"PLAYOFFS · WEEKS {_pws}-{_last}"
+        return {"kind": "bracket", "eyebrow": _eyebrow,
+                "title": "The bracket is set", "title_em": "set",
+                "num": False, "big": "", "dp": 0, "suffix": "", "label": "",
+                "sub": "", "bracket_html": _html, "bgword": "PLAYOFFS"}
+    except Exception:
+        return None  # best-effort slide; the deck renders without it
+
+
 def _weekly_wrapped_gotw_slide(ctx: dict, week: int, season,
                                playoff_slide=None, seeds=None):
     """The Weekly Wrapped 'Game of the Week' slide: a look AHEAD at next
@@ -5794,6 +5968,7 @@ def _weekly_wrapped_gotw_slide(ctx: dict, week: int, season,
     # league's playoff cut and bye lines. Only teams at or near a
     # line get a line; a mid-table game carries none.
     _stakes = []
+    _pws = 0
     try:
         from utils.standings import bye_count as _bye_count
         _pset: dict = {}
@@ -5801,14 +5976,23 @@ def _weekly_wrapped_gotw_slide(ctx: dict, week: int, season,
         _pset.update(ctx.get("league_settings") or {})
         _pt = int(_pset.get("playoff_teams") or 6)
         _nbyes = int(_bye_count(_pt))
+        _pws = int(_pset.get("playoff_week_start") or 0)
     except Exception:
         _pt, _nbyes = 6, 0
+    # A featured game in a playoff week is a playoff game: its stakes are
+    # win-or-go-home for the teams in the field, never the regular-season
+    # position/bubble framing.
+    _playoff_game = bool(_pws and _nw >= _pws)
     for _tm, _rid in ((_game["team_a"], _game.get("roster_id_a")),
                       (_game["team_b"], _game.get("roster_id_b"))):
         _sd = (seeds or {}).get(str(_rid)) if _rid is not None else None
         if _sd is None:
             continue
-        if _nbyes and _sd <= _nbyes:
+        if _playoff_game:
+            if _sd > _pt:
+                continue
+            _phrase = "win or go home"
+        elif _nbyes and _sd <= _nbyes:
             _phrase = "in a bye spot"
         elif _sd <= _pt:
             _phrase = "in playoff position"
@@ -6265,27 +6449,57 @@ def _build_weekly_wrapped_slides(ctx: dict, league_name: str, season, week,
                             _srow["ava"] = _sava[str(_rid)]
                         _srows.append(_srow)
             if len(_srows) >= 3:
-                # Top 5 only (Kaedon 2026-11-13): squeezing all ten rows
-                # onto one slide pushed the last rows under the footer.
-                # Five rows at a comfortable height read better and the
-                # slide count stays put. The lede names what is shown --
-                # no playoff-cut framing, since the cut usually sits
-                # below the shown rows; the gold cut line survives only
-                # when the cut itself is inside the top 5.
                 _set = {}
                 _set.update((ctx.get("league") or {}).get("settings") or {})
                 _set.update(ctx.get("league_settings") or {})
                 _spots = _safe_int(_set.get("playoff_teams"), 0)
-                _shown = _srows[:5]
-                slides.append({"kind": "standings", "eyebrow": "LEAGUE STANDINGS",
-                               "title": "Standings",
-                               "num": False, "big": "", "dp": 0, "suffix": "", "label": "",
-                               "sub": f"Through Week {week}",
-                               "rows": _shown, "bgword": "STANDINGS",
-                               "cut_after": (_spots
-                                             if 0 < _spots < len(_shown) else 0),
-                               "lede": (f"Top {len(_shown)} through "
-                                        f"Week {week}.")})
+                _pws = _safe_int(_set.get("playoff_week_start"), 0)
+                if _pws and week == _pws - 1 and _spots \
+                        and len(_srows) > _spots:
+                    # Bracket-set week (the final regular-season week):
+                    # the standings are FINAL. The slide lists only the
+                    # playoff field, the cut line, and the two closest
+                    # misses under it in the eliminated treatment -- no
+                    # other non-playoff teams.
+                    try:
+                        from utils.standings import bye_count as _bc
+                        _nbyes = int(_bc(_spots))
+                    except Exception:
+                        _nbyes = 0
+                    _final_rows = [dict(_r) for _r in _srows[:_spots]]
+                    for _r in _srows[_spots:_spots + 2]:
+                        _miss = dict(_r)
+                        _miss["cls"] = "out"
+                        _final_rows.append(_miss)
+                    _lede = f"{_spots} playoff teams"
+                    if _nbyes:
+                        _lede += f" · Top {_nbyes} get a bye"
+                    slides.append({"kind": "standings",
+                                   "eyebrow": "STANDINGS · FINAL",
+                                   "title": "Final standings",
+                                   "num": False, "big": "", "dp": 0,
+                                   "suffix": "", "label": "",
+                                   "sub": f"Through Week {week}",
+                                   "rows": _final_rows, "bgword": "STANDINGS",
+                                   "cut_after": _spots, "lede": _lede})
+                else:
+                    # Top 5 only (Kaedon 2026-11-13): squeezing all ten rows
+                    # onto one slide pushed the last rows under the footer.
+                    # Five rows at a comfortable height read better and the
+                    # slide count stays put. The lede names what is shown --
+                    # no playoff-cut framing, since the cut usually sits
+                    # below the shown rows; the gold cut line survives only
+                    # when the cut itself is inside the top 5.
+                    _shown = _srows[:5]
+                    slides.append({"kind": "standings", "eyebrow": "LEAGUE STANDINGS",
+                                   "title": "Standings",
+                                   "num": False, "big": "", "dp": 0, "suffix": "", "label": "",
+                                   "sub": f"Through Week {week}",
+                                   "rows": _shown, "bgword": "STANDINGS",
+                                   "cut_after": (_spots
+                                                 if 0 < _spots < len(_shown) else 0),
+                                   "lede": (f"Top {len(_shown)} through "
+                                            f"Week {week}.")})
         except Exception:
             pass  # standings slide is best-effort; the deck renders without it
 
@@ -6297,6 +6511,15 @@ def _build_weekly_wrapped_slides(ctx: dict, league_name: str, season, week,
         _playoff_slide = _weekly_wrapped_playoff_slide(ctx, week)
         if _playoff_slide:
             slides.append(_playoff_slide)
+
+    # ── The bracket is set: from the final regular-season week on, the
+    # site's own bracket rides its own slide right after the standings
+    # (in the bracket-set week the Playoff Picture slide above is gone:
+    # its scenario helper has no remaining schedule to run). ──
+    if include_players:
+        _bracket_slide = _wrapped_bracket_slide(ctx, week)
+        if _bracket_slide:
+            slides.append(_bracket_slide)
 
     # ── Game of the week: a look AHEAD at next week's featured matchup ─────
     # Built by _weekly_wrapped_gotw_slide (shared with the Weekly Recap's

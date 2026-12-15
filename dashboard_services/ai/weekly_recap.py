@@ -1287,6 +1287,37 @@ def build_weekly_recap_payload(
             "tight": not wins_gap,
         }
 
+    # Bracket-set week (the final regular-season week): the race above is
+    # over, so it leaves the payload and the final picture replaces it --
+    # the seeds in final standings order, the bye teams, the first-round
+    # pairings (non-bye seeds paired high vs low, how the bracket is
+    # built), and the first two teams out. Everything is read off the
+    # storylines this builder already computed; nothing is authored.
+    bracket_set = None
+    if selected_week == playoff_start - 1 and playoff_teams \
+            and len(storylines) > playoff_teams:
+        from utils.standings import bye_count
+        n_byes = bye_count(playoff_teams)
+        seeds = [{"seed": i + 1, "team": s["team"],
+                  "record": s["record_after"]}
+                 for i, s in enumerate(storylines[:playoff_teams])]
+        _non_bye = seeds[n_byes:]
+        first_round = [
+            {"seed_a": _non_bye[i]["seed"], "team_a": _non_bye[i]["team"],
+             "seed_b": _non_bye[-1 - i]["seed"], "team_b": _non_bye[-1 - i]["team"]}
+            for i in range(len(_non_bye) // 2)
+        ]
+        bracket_set = {
+            "seeds": seeds,
+            "byes": [s["team"] for s in seeds[:n_byes]],
+            "first_round": first_round,
+            "first_two_out": [
+                {"team": s["team"], "record": s["record_after"]}
+                for s in storylines[playoff_teams:playoff_teams + 2]
+            ],
+        }
+        playoff_race = None
+
     # Notable highlights
     high_scorer = max(storylines, key=lambda x: x["this_week_pts"] or 0) if storylines else None
     low_scorer = min(storylines, key=lambda x: x["this_week_pts"] if x["this_week_pts"] is not None else 1e9) if storylines else None
@@ -1348,6 +1379,7 @@ def build_weekly_recap_payload(
             for s in big_movers
         ],
         "playoff_race": playoff_race,
+        **({"bracket_set": bracket_set} if bracket_set else {}),
         "matchups": matchup_context,
         "next_week_preview": next_week_preview,
     }
@@ -1414,6 +1446,22 @@ Division framing rules for this league:
 - Matchups flagged division_game in this week's matchups are division games. When one involves a division leader or the team right behind them, frame it as a division game that moved that division race.
 - Division records count division games only. Never present a division record as an overall record, or an overall record as a division record."""
 
+    # Bracket-set block: present only in the final regular-season week,
+    # when the payload carries the set bracket. Empty every other week,
+    # which keeps those prompts byte-identical to before.
+    bracket_set = payload.get("bracket_set") or {}
+    bracket_block = ""
+    if bracket_set:
+        bracket_block = f"""
+
+The regular season is OVER and the playoff bracket is set. Final seeds, byes, first-round pairings, and the first teams out:
+{json.dumps(bracket_set, indent=2)}
+
+Bracket framing rules for this week:
+- Write the story as the bracket being set: who earned which seed and the byes, and what this week's results did to lock that in.
+- The seeds above are FINAL. Never describe any team as on the bubble, chasing a spot, in playoff position, or still alive for a spot. The first_two_out teams are out.
+- The first round is win-or-go-home. Frame the pairings that way, including in looking_ahead."""
+
     user_prompt = f"""
 Write a weekly recap column for {payload['league_name']}, Week {payload['week']}.
 
@@ -1432,7 +1480,7 @@ Upsets (lower-seeded beat higher-seeded by 3+ ranks): {json.dumps(payload['upset
 Hot streaks (3+ wins in a row): {json.dumps(payload['hot_streaks'])}
 Cold streaks (2+ losses in a row): {json.dumps(payload['cold_streaks'])}
 Big movers (rank moved 2+ spots): {json.dumps(payload['big_movers'])}
-Playoff race: {json.dumps(payload['playoff_race'])}{divisions_block}
+Playoff race: {json.dumps(payload['playoff_race'])}{divisions_block}{bracket_block}
 
 Use the h2h and season_weeks data where it adds something real to the story - rematches, revenge games, scoring trends, a team peaking or fading. Lead with the most compelling storyline. Explain two or three meaningful developments only: unlucky losses, scoring trends, rivalry results, or a real standings-versus-power discrepancy. Do not recap the award cards, list every score, or repeat the scoreboard.
 
