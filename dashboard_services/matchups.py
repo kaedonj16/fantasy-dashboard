@@ -17,6 +17,7 @@ from typing import Dict, List, Any, Optional
 from dashboard_services.api import avatar_from_users, team_avatar, get_nfl_scores_for_date, build_team_game_lookup, \
     get_league_settings
 from dashboard_services.platform_api import (
+    get_league,
     get_matchups,
     get_users,
     get_rosters,
@@ -1194,6 +1195,25 @@ def build_matchup_preview(
     # only when no settings were passed (direct in-request callers).
     settings = league_settings if league_settings is not None else (get_league_settings() or {})
     playoff_week_start = int(settings.get("playoff_week_start") or 0)
+    if not playoff_week_start:
+        # Last resort, independent of thread state: derive the field from
+        # the league object itself. The settings above are ambient (Flask
+        # g / thread-local) unless a caller passed them explicitly, and
+        # the dashboard build path (ensure_weekly_bits, on a local-cache
+        # hit or a Redis hydrate) runs in a request thread where nothing
+        # ever synced them -- so the capture in build_matchups_by_week
+        # hands over {} there and the playoff branch below never fires.
+        # Only providers whose get_league returns a "settings" dict
+        # carrying the field contribute (Sleeper, MFL, Fleaflicker);
+        # ESPN/Yahoo return no settings dict, so their behavior is
+        # unchanged. Sleeper's underlying fetch is ttl-cached, so this
+        # stays cheap, and it only runs when the field is missing.
+        try:
+            _league_obj = get_league(platform, league_id, season) or {}
+            _league_settings = _league_obj.get("settings") or {}
+            playoff_week_start = int(_league_settings.get("playoff_week_start") or 0)
+        except Exception:
+            playoff_week_start = 0
 
     # Brackets (always defined)
     winners_bracket: List[dict] = []
