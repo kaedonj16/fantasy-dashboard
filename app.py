@@ -10181,6 +10181,7 @@ def ensure_weekly_bits(ctx: dict) -> None:
                     ctx.get("players") or {},
                     int(ctx["season"]),
                     ctx["platform"],
+                    league_settings=ctx.get("league_settings"),
                 )
             except Exception:
                 ctx["matchups_by_week"] = {}
@@ -10254,6 +10255,7 @@ def ensure_weekly_bits(ctx: dict) -> None:
         players,
         viewed_season,
         platform,
+        league_settings=ctx.get("league_settings"),
     )
 
     proj_by_roster = compute_team_projections_for_weeks(
@@ -10791,6 +10793,7 @@ def refresh_league_ctx_section(platform: str, league_id: str, page: str, season:
                 players,
                 viewed_season,
                 platform,
+                league_settings=ctx.get("league_settings"),
             )
             ctx["proj_by_roster"] = {}
         else:
@@ -10851,6 +10854,7 @@ def refresh_league_ctx_section(platform: str, league_id: str, page: str, season:
                 players,
                 viewed_season,
                 platform,
+                league_settings=ctx.get("league_settings"),
             )
 
             proj_by_roster = compute_team_projections_for_weeks(

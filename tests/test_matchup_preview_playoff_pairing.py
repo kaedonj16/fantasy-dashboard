@@ -8,6 +8,15 @@ thread-local), and build_matchups_by_week fans out over a
 ThreadPoolExecutor whose workers have neither -- so the playoff
 branch never fired in production and playoff weeks fell back to
 regular-season grouping by Sleeper matchup_id.
+
+Second layer (why threading the ambient capture through the pool was
+not enough): the dashboard's own build path, ensure_weekly_bits, runs
+in a request thread where nothing synced the ambient globals either
+(cache hit / Redis hydrate), so the capture itself read {}. The
+preview now derives the field from the league object (via
+platform_api.get_league) when no settings source provides it, and the
+ctx paths pass ctx league_settings into build_matchups_by_week
+explicitly.
 """
 from unittest import mock
 
@@ -75,12 +84,17 @@ LOSERS_R1 = [
 ]
 
 
-def _preview(week, rows, winners, losers, ambient, **kwargs):
+SLEEPER_LEAGUE = {"league_id": "L1", "settings": {"playoff_week_start": 15}}
+
+
+def _preview(week, rows, winners, losers, ambient, league=None, **kwargs):
     brackets = {"winners": winners, "losers": losers}
     with mock.patch("dashboard_services.matchups.get_matchups", return_value=rows), \
             mock.patch("dashboard_services.matchups.get_rosters", return_value=_rosters()), \
             mock.patch("dashboard_services.matchups.get_users", return_value=_users()), \
             mock.patch("dashboard_services.matchups.get_league_settings", return_value=ambient), \
+            mock.patch("dashboard_services.matchups.get_league",
+                       return_value={} if league is None else league), \
             mock.patch("dashboard_services.matchups.get_bracket",
                        side_effect=lambda p, l, k, s: brackets[k]), \
             mock.patch("dashboard_services.matchups.team_avatar", return_value=""):
@@ -111,9 +125,41 @@ def test_playoff_week_pairs_by_bracket_with_explicit_settings():
 
 
 def test_playoff_week_without_any_settings_falls_back_to_raw_pairing():
-    """Pins the old failure shape: no settings anywhere = raw grouping.
-    This is exactly what the thread-pool build used to produce."""
+    """Pins the old failure shape: no settings from any source -- no
+    explicit settings, empty ambient, and a league object that carries
+    no playoff_week_start (the default _preview league mock) -- leaves
+    the raw grouping in place, exactly as before."""
     preview = _preview(15, _rows(RAW_W15), WINNERS_R1, LOSERS_R1, ambient={})
+    assert ("1", "7") in _pairs(preview)
+
+
+def test_playoff_week_derives_start_from_the_league_object():
+    """No explicit settings and empty ambient, but the league object
+    itself carries settings.playoff_week_start (the Sleeper shape):
+    the preview must still pair by the bracket. This is the layer that
+    makes pairing independent of ambient thread state."""
+    preview = _preview(15, _rows(RAW_W15), WINNERS_R1, LOSERS_R1,
+                       ambient={}, league=SLEEPER_LEAGUE)
+    assert _pairs(preview) == {("1", "5"), ("8", "10"), ("6", "9"), ("3", "4")}
+
+
+def test_league_fetch_failure_leaves_raw_pairing():
+    """A league fetch that raises must fail soft to the old behavior,
+    never crash the preview."""
+    brackets = {"winners": WINNERS_R1, "losers": LOSERS_R1}
+    with mock.patch("dashboard_services.matchups.get_matchups",
+                    return_value=_rows(RAW_W15)), \
+            mock.patch("dashboard_services.matchups.get_rosters", return_value=_rosters()), \
+            mock.patch("dashboard_services.matchups.get_users", return_value=_users()), \
+            mock.patch("dashboard_services.matchups.get_league_settings", return_value={}), \
+            mock.patch("dashboard_services.matchups.get_league",
+                       side_effect=RuntimeError("provider down")), \
+            mock.patch("dashboard_services.matchups.get_bracket",
+                       side_effect=lambda p, l, k, s: brackets[k]), \
+            mock.patch("dashboard_services.matchups.team_avatar", return_value=""):
+        preview = build_matchup_preview(
+            league_id="L1", week=15, roster_map=ROSTER_MAP,
+            players_map=PLAYERS, season="2026", platform="sleeper")
     assert ("1", "7") in _pairs(preview)
 
 
@@ -142,6 +188,45 @@ def test_build_matchups_by_week_threads_settings_into_the_pool():
     expected = {("1", "5"), ("8", "10"), ("6", "9"), ("3", "4")}
     assert _pairs(by_week[15]) == expected
     assert _pairs(by_week_raw[15]) == expected
+
+
+def _service_by_week(league, api_ambient, **call_kwargs):
+    """build_matchups_by_week under a given ambient/league-fetch state."""
+    from dashboard_services import service
+
+    rows = _rows(RAW_W15)
+    brackets = {"winners": WINNERS_R1, "losers": LOSERS_R1}
+    with mock.patch("dashboard_services.matchups.get_matchups", return_value=rows), \
+            mock.patch("dashboard_services.matchups.get_rosters", return_value=_rosters()), \
+            mock.patch("dashboard_services.matchups.get_users", return_value=_users()), \
+            mock.patch("dashboard_services.matchups.get_league_settings", return_value={}), \
+            mock.patch("dashboard_services.api.get_league_settings", return_value=api_ambient), \
+            mock.patch("dashboard_services.matchups.get_league", return_value=league), \
+            mock.patch("dashboard_services.matchups.get_bracket",
+                       side_effect=lambda p, l, k, s: brackets[k]), \
+            mock.patch("dashboard_services.matchups.team_avatar", return_value=""):
+        return service.build_matchups_by_week(
+            "L1", [15], ROSTER_MAP, PLAYERS, "2026", "sleeper", **call_kwargs)
+
+
+def test_dashboard_path_pairs_by_bracket_from_league_object():
+    """The dashboard build path (ensure_weekly_bits): ambient settings
+    are empty in BOTH the calling thread and the pool workers, no
+    explicit settings are passed anywhere, and the league object is
+    the only source of playoff_week_start. Pairing must still come
+    from the bracket -- before the league-derivation fix this exact
+    simulation produced Caleb(1) vs Riley(7)."""
+    by_week = _service_by_week(league=SLEEPER_LEAGUE, api_ambient={})
+    assert _pairs(by_week[15]) == {("1", "5"), ("8", "10"), ("6", "9"), ("3", "4")}
+
+
+def test_build_matchups_by_week_explicit_ctx_settings_win():
+    """The ensure_weekly_bits-style call: ctx league_settings passed
+    explicitly pair by bracket even with ambient empty everywhere and
+    a league object that carries nothing."""
+    by_week = _service_by_week(league={}, api_ambient={},
+                               league_settings=SETTINGS)
+    assert _pairs(by_week[15]) == {("1", "5"), ("8", "10"), ("6", "9"), ("3", "4")}
 
 
 def test_round_two_feeders_do_not_cross_brackets():

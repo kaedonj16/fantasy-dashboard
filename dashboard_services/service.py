@@ -864,7 +864,7 @@ def _aggregate_team_stats(df_weekly: pd.DataFrame, records: pd.DataFrame) -> pd.
     return team_stats
 
 
-def build_matchups_by_week(league_id, weeks, roster_map, players_map, season, platform, raw_by_week=None):
+def build_matchups_by_week(league_id, weeks, roster_map, players_map, season, platform, raw_by_week=None, league_settings=None):
     week_list = list(weeks)
 
     # Capture the league settings HERE, in the calling thread, and hand
@@ -872,11 +872,18 @@ def build_matchups_by_week(league_id, weeks, roster_map, players_map, season, pl
     # and an empty thread-local league state, so the preview's ambient
     # settings read returns {} there and its playoff (bracket) pairing
     # never fires -- playoff weeks fall back to raw matchup_id pairing.
-    try:
-        from dashboard_services.api import get_league_settings
-        _league_settings = get_league_settings() or {}
-    except Exception:
-        _league_settings = {}
+    # An explicit league_settings (the ctx paths: ensure_weekly_bits and
+    # the refresh section carry the league's own settings on the ctx)
+    # wins over the ambient capture, which on the dashboard path reads
+    # {} because nothing in that request thread synced the globals.
+    if league_settings is not None:
+        _league_settings = league_settings
+    else:
+        try:
+            from dashboard_services.api import get_league_settings
+            _league_settings = get_league_settings() or {}
+        except Exception:
+            _league_settings = {}
 
     def _fetch(w: int) -> tuple[int, list]:
         try:
