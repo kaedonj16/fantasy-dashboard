@@ -391,10 +391,167 @@ def _load_weekly_split_stats(season: int) -> dict[tuple, dict]:
     return result
 
 
+# ==============================================================================
+# INJURY-VACANCY PRIOR ADJUSTMENT
+# ==============================================================================
+# Opportunity opened by a teammate's absence is not the same as opportunity
+# that was earned: when the players ahead of a candidate miss games and then
+# return (they are still on the team's roster for the target season), the
+# candidate's role reverts. A prior built in those weeks overstates the role
+# he actually holds. This adjustment re-bases a player-season's volume
+# metrics (targets / carries / receptions / pass attempts / PPR PPG) on the
+# weeks where the returning players ahead of him were ACTIVE, blended by his
+# vacancy exposure.
+#
+# Role is measured by usage, never snaps (a player can run routes all game
+# and never be thrown to): QB = pass attempts, RB = carries + targets,
+# WR/TE = targets. Snap counts are used only to decide whether a player
+# appeared in a given week. The discount scales with the returning players'
+# own role size: exposure is the share of the ahead-group's baseline usage
+# rate that was missing, so a WR4 vaulted to WR1 by two returning stars is
+# discounted far more than a WR3 who stepped up one rung in a thin room.
+# Absences by players who LEFT (not on the target-season roster) are not
+# discounted: that vacancy is durable and is already credited through the
+# departures / vacated-opportunity logic.
+
+def _role_usage_value(position: str, targets: float, carries: float,
+                      attempts: float) -> float:
+    if position == "QB":
+        return attempts
+    if position == "RB":
+        return carries + targets
+    return targets
+
+
+def compute_vacancy_adjustments(player_weeks, appearances, target_roster):
+    """Re-based per-game volume metrics for vacancy-inflated player-seasons.
+
+    player_weeks: iterable of dicts with keys pid, season, team, position,
+        week, targets, carries, receptions, attempts, ppr (one row per
+        player-week; missing weeks count as zero usage).
+    appearances: set of (season, pid, week) the player actually appeared in
+        (snap-based where available). Players absent from the set fall back
+        to the weeks present in player_weeks.
+    target_roster: {pid: team} for the FOLLOWING season; only absences by
+        ahead players still on this team next season count as vacancy.
+
+    Returns {(pid, season, team): {"exposure": float, "adj_pg": {...}}}
+    with per-game adjusted targets/carries/receptions/attempts/ppr.
+    Only player-seasons with exposure >= 0.10 are returned.
+    """
+    from collections import defaultdict
+
+    weeks_by_player: dict[tuple, dict[int, dict]] = defaultdict(dict)
+    team_weeks: dict[tuple, set] = defaultdict(set)
+    groups: dict[tuple, dict[str, float]] = defaultdict(lambda: defaultdict(float))
+    for r in player_weeks:
+        key = (r["pid"], int(r["season"]), r["team"])
+        weeks_by_player[key][int(r["week"])] = r
+        team_weeks[(int(r["season"]), r["team"])].add(int(r["week"]))
+        groups[(int(r["season"]), r["team"], r["position"])][r["pid"]] += \
+            _role_usage_value(r["position"], float(r.get("targets") or 0),
+                              float(r.get("carries") or 0),
+                              float(r.get("attempts") or 0))
+
+    apps_index: dict[tuple, set] = defaultdict(set)
+    for (s, p, w) in appearances:
+        apps_index[(s, p)].add(w)
+
+    def _apps_of(season, team, pid):
+        return apps_index.get((season, pid), set()) or set(
+            weeks_by_player.get((pid, season, team), {}))
+
+    def _usage_in(pid, season, team, weeks):
+        rows = weeks_by_player.get((pid, season, team), {})
+        return [
+            _role_usage_value(rows[w]["position"],
+                              float(rows[w].get("targets") or 0),
+                              float(rows[w].get("carries") or 0),
+                              float(rows[w].get("attempts") or 0))
+            if w in rows else 0.0
+            for w in weeks
+        ]
+
+    metrics = ("targets", "carries", "receptions", "attempts", "ppr")
+    out: dict[tuple, dict] = {}
+    for (season, team, position), totals in groups.items():
+        for pid in totals:
+            key = (pid, season, team)
+            rows = weeks_by_player.get(key, {})
+            app_weeks = sorted(_apps_of(season, team, pid))
+            if len(app_weeks) < 3:
+                continue
+            # Who is ahead of this player? Decided by the HEALTHY hierarchy:
+            # in the weeks both players appeared, the ahead player is the
+            # one with the higher usage rate. (Season totals mis-rank a
+            # star who missed half the year below his own fill-in, and
+            # per-appearance rates mis-rank a fill-in QB who throws more
+            # per start than the starter did.) Players who never overlapped
+            # (the QB starter/backup shape) fall back to season totals,
+            # then to who appeared first.
+            ahead = {}
+            for other, other_total in totals.items():
+                if other == pid:
+                    continue
+                other_apps = _apps_of(season, team, other)
+                overlap = sorted(set(app_weeks) & other_apps)
+                if overlap:
+                    o_rate = sum(_usage_in(other, season, team, overlap)) / len(overlap)
+                    c_rate = sum(_usage_in(pid, season, team, overlap)) / len(overlap)
+                    if o_rate > c_rate + 1e-9:
+                        ahead[other] = o_rate
+                elif other_total > totals[pid] + 1e-9 or (
+                        other_apps and min(other_apps) < min(app_weeks)):
+                    ahead[other] = other_total / max(len(other_apps), 1)
+            ahead_total = sum(ahead.values())
+            if ahead_total <= 0:
+                continue
+            staying = {p: r for p, r in ahead.items()
+                       if target_roster.get(p) == team}
+            if not staying:
+                continue
+            vacs = []
+            clean_weeks, all_weeks = [], []
+            for w in app_weeks:
+                missing = sum(
+                    r for p, r in staying.items()
+                    if w not in apps_index.get((season, p), ())
+                    and w not in weeks_by_player.get((p, season, team), {})
+                )
+                v = missing / ahead_total
+                vacs.append(v)
+                row = rows.get(w)
+                vals = {m: float((row or {}).get(m) or 0) for m in metrics}
+                all_weeks.append(vals)
+                if v == 0:
+                    clean_weeks.append(vals)
+            exposure = sum(vacs) / len(vacs) if vacs else 0.0
+            if exposure < 0.10:
+                continue
+            raw_pg = {m: sum(v[m] for v in all_weeks) / len(all_weeks)
+                      for m in metrics}
+            if len(clean_weeks) >= 2:
+                clean_pg = {m: sum(v[m] for v in clean_weeks) / len(clean_weeks)
+                            for m in metrics}
+                adj_pg = {m: (1 - exposure) * raw_pg[m] + exposure * clean_pg[m]
+                          for m in metrics}
+            elif exposure >= 0.4:
+                # No (or almost no) clean baseline: the whole prior is a
+                # fill-in sample (e.g. a backup QB whose only starts came
+                # while the starter was out). Shrink toward zero by the
+                # exposure share rather than crediting a starter baseline.
+                adj_pg = {m: raw_pg[m] * (1 - exposure) for m in metrics}
+            else:
+                continue
+            out[key] = {"exposure": round(exposure, 3), "adj_pg": adj_pg}
+    return out
+
+
 def load_usage_stats(
     seasons: list[int],
     pfr_to_gsis: dict[str, str],
     gsis_to_sleeper: dict[str, str] | None = None,
+    target_rosters: dict[int, dict[str, str]] | None = None,
 ) -> dict[int, dict[str, dict]]:
     """
     Load nfl_data_py weekly + snap count data and aggregate to per-player,
@@ -404,6 +561,13 @@ def load_usage_stats(
     whose parquet file is not yet available on nfl_data_py (e.g. the current
     season shortly after it ends).  Pass gsis_to_sleeper so the cache fallback
     can reverse-map sleeper IDs → GSIS IDs.
+
+    When target_rosters ({stats_season: {gsis_id: team}} for the FOLLOWING
+    season) is provided, per-season volume metrics are re-based for
+    injury-vacancy inflation via compute_vacancy_adjustments: usage built
+    while returning players ahead of the candidate were out is discounted
+    toward his usage in the weeks they were active. Cache-fallback seasons
+    have no weekly data and are left unadjusted.
     """
     import nfl_data_py as nfl
 
@@ -446,6 +610,9 @@ def load_usage_stats(
 
     # ── 2. Aggregate nfl_data_py weekly data ─────────────────────────────────
     usage_by_season: dict[int, dict] = {}
+    _pw_rows: list[dict] = []
+    _vacancy_adj: dict[tuple, dict] = {}
+    _appearances: set = set()
 
     if weekly_raw is not None and not weekly_raw.empty:
         weekly = weekly_raw[weekly_raw["season_type"] == "REG"]
@@ -515,6 +682,26 @@ def load_usage_stats(
                 "trend_factor":  _trend,
             }
 
+        # Compact player-week rows for the injury-vacancy adjustment, kept
+        # after the raw weekly frame is freed (a handful of numeric columns,
+        # far smaller than the full weekly frame).
+        if target_rosters:
+            _pw = weekly[["player_id", "season", "recent_team", "position",
+                          "week", "targets", "carries", "receptions",
+                          "attempts", "fantasy_points_ppr"]]
+            for _r in _pw.itertuples(index=False):
+                _pw_rows.append({
+                    "pid": str(_r.player_id), "season": int(_r.season),
+                    "team": str(_r.recent_team), "position": str(_r.position),
+                    "week": int(_r.week),
+                    "targets": float(_safe(_r.targets, 0)),
+                    "carries": float(_safe(_r.carries, 0)),
+                    "receptions": float(_safe(_r.receptions, 0)),
+                    "attempts": float(_safe(_r.attempts, 0)),
+                    "ppr": float(_safe(_r.fantasy_points_ppr, 0)),
+                })
+            del _pw
+
         # The raw weekly frames and the H1/H2 intermediates are no longer needed
         # once the per-season aggregate (agg) and the lookups are built. Free them
         # before the snap-count fetch and the per-player loop so their memory
@@ -567,8 +754,28 @@ def load_usage_stats(
                 )
                 for _, row in snaps_agg.iterrows():
                     snap_by_pfr_season[(str(row["pfr_player_id"]), int(row["season"]))] = float(_safe(row["offense_pct"], 0))
+                # Weekly appearances (offense snaps > 0) for the vacancy
+                # adjustment — availability only, never a role measure.
+                if target_rosters and _pw_rows and "offense_snaps" in snaps.columns:
+                    for _sr in snaps.itertuples(index=False):
+                        if float(_safe(_sr.offense_snaps, 0)) > 0:
+                            _g = pfr_to_gsis.get(str(_sr.pfr_player_id))
+                            if _g:
+                                _appearances.add((int(_sr.season), _g, int(_sr.week)))
                 del snaps, snaps_agg
                 _gc.collect()
+
+        if target_rosters and _pw_rows:
+            _by_season_rows: dict[int, list] = {}
+            for _r in _pw_rows:
+                _by_season_rows.setdefault(_r["season"], []).append(_r)
+            for _s, _rows in _by_season_rows.items():
+                _tr = target_rosters.get(_s)
+                if _tr:
+                    _vacancy_adj.update(compute_vacancy_adjustments(
+                        _rows, _appearances, _tr))
+            if _vacancy_adj:
+                print(f"  Vacancy adjustment: {len(_vacancy_adj)} player-seasons re-based")
 
         team_targets_by_season: dict[tuple, float] = {}
         for _, row in agg.iterrows():
@@ -598,6 +805,17 @@ def load_usage_stats(
             ypc = rush_yards / carries  if carries > 0  else 0.0
             ypt = rec_yards  / targets  if targets > 0  else 0.0
             catch_rate   = receptions  / targets  if targets > 0  else 0.0
+            # Injury-vacancy re-base: volume metrics (and PPR) are replaced
+            # by the availability-blended per-game rates; per-touch
+            # efficiency above intentionally stays on the raw sample.
+            _vadj = _vacancy_adj.get((gsis_id, season, team))
+            if _vadj:
+                _apg = _vadj["adj_pg"]
+                targets    = int(round(_apg["targets"] * games))
+                carries    = int(round(_apg["carries"] * games))
+                receptions = int(round(_apg["receptions"] * games))
+                attempts   = int(round(_apg["attempts"] * games))
+                ppr        = _apg["ppr"] * games
             ppr_ppg      = ppr / max(games, 1)
             team_total_t = team_targets_by_season.get((team, season), 1)
             target_share = targets / max(team_total_t, 1)
@@ -637,6 +855,9 @@ def load_usage_stats(
                 "avg_rush_tds": round(rush_tds / max(games, 1), 3),
                 "avg_rec_tds": round(rec_tds / max(games, 1), 3),
             }
+            if _vadj:
+                entry["vacancy_exposure"] = _vadj["exposure"]
+                entry["vacancy_adjusted"] = True
             # Enrich with H2 split stats for trend detection
             h2_info = _h2_lookup.get((gsis_id, season))
             if h2_info:
@@ -2012,7 +2233,17 @@ def run(
     print()
 
     rosters_by_season, gsis_to_sleeper, pfr_to_gsis = load_rosters(all_roster_seasons)
-    usage_by_season = load_usage_stats(all_usage_seasons, pfr_to_gsis, gsis_to_sleeper)
+    # Target-season rosters (stats season -> following season's {gsis: team})
+    # drive the injury-vacancy prior adjustment: only absences by players
+    # still on the team next season count as a reverting vacancy.
+    _target_rosters = {
+        s: {g: (e.get("team") or "")
+            for g, e in rosters_by_season.get(s + 1, {}).items()}
+        for s in all_usage_seasons
+    }
+    usage_by_season = load_usage_stats(
+        all_usage_seasons, pfr_to_gsis, gsis_to_sleeper,
+        target_rosters=_target_rosters)
 
     # Write usage_rows_{season}.json to cache/player_history/ for each source season
     # that doesn't already have one.  The backtest script reads these files to compute
