@@ -16,6 +16,10 @@
   // Rendering intent is explicit. Canonical feed order is computed before any
   // of these presentation-only modes are applied.
   var _animationMode = 'bulk'; // live | bulk | none
+  // Game whose TD arrived inside a multi-play (bulk) poll: the board
+  // still celebrates that TD play (app.js multi-play branch), while
+  // everything else in the poll bulk-renders as before.
+  var _fbTdBulkGame = null;
   var _animationNewIds = new Set();
   var _scopeJustSwitched = false;
   var _prevStats = {};
@@ -2824,6 +2828,18 @@
     if (animationIntent === 'bulk' || newlyDetected.length > 1) _animationMode = 'bulk';
     else if (animationIntent === 'live' && newlyDetected.length === 1) _animationMode = 'live';
     else _animationMode = 'none';
+    // TD in a bundled poll (2026-12-14): a live-intent poll carrying
+    // several new plays still flips to bulk for the feed, but when one
+    // of those plays is a touchdown, remember its game so the board
+    // render can pass fbLive for that game alone and the field board
+    // celebrates the TD play itself. Intent 'live' already encodes
+    // the visibility / freshness / scope guards, and a first load is
+    // intent 'bulk', so nothing here fires on a cold render.
+    _fbTdBulkGame = null;
+    if (_animationMode === 'bulk' && animationIntent === 'live' && newlyDetected.length > 1) {
+      var tdEv = newlyDetected.find(function(ev) { return (ev.kind === 'td' || ev.isTd) && ev.gameId; });
+      if (tdEv) _fbTdBulkGame = String(tdEv.gameId);
+    }
 
     // Increment unread count when user isn't on Plays tab
     if (_activeTab !== 'plays' && (allEvents.length + _specialCount)) _unreadCount += (allEvents.length + _specialCount);
@@ -4460,7 +4476,7 @@
       // until the selection changes).
       var fbMount = _fbMountGid !== _filters.nfl;
       if (fbMount) _fbMountGid = _filters.nfl;
-      return window._rzRenderGameBoard(g, { id: 'rz-nfl-board', fbBackload: fbMount, fieldBoard: true, fbLive: _animationMode === 'live', pbpPlays: (_state.pbp_by_game || {})[_filters.nfl] || [], fbMeta: _fbPinMeta }) + _dirBoardFootHtml(g) + _boxScoreButtonHtml() + _stickyBarHtml(g);
+      return window._rzRenderGameBoard(g, { id: 'rz-nfl-board', fbBackload: fbMount, fieldBoard: true, fbLive: _animationMode === 'live' || (!!_fbTdBulkGame && _fbTdBulkGame === String(_filters.nfl)), pbpPlays: (_state.pbp_by_game || {})[_filters.nfl] || [], fbMeta: _fbPinMeta }) + _dirBoardFootHtml(g) + _boxScoreButtonHtml() + _stickyBarHtml(g);
     }
     var norm = _normGameStatus(g);
     var live = norm === 'live';

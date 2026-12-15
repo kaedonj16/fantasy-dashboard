@@ -38399,7 +38399,7 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
   // passes the flag, but the board renders its settled state only.
   var seqMode = !!(fbAnim && fbAnim.type === 'seq' && drive && extra.prevEnded && !reduced);
   var prevEnded = seqMode ? extra.prevEnded : null;
-  var SEQ_T = 3.7, SEQ_STEP = 0.85;
+  var SEQ_T = 2.6, SEQ_STEP = 0.7;
 
   // ── The current drive: one continuous line --------------------------------
   var segs = [], dotsSvg = '', lastLift = 0, lastKind = null, lastInc = false;
@@ -38447,7 +38447,8 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
         + '<path class="rz-fb2-line is-new" pathLength="1" style="animation-delay:' + dl + '" d="' + s.d + '" stroke="url(#' + uid + '-dr)"/>';
     });
   } else if (segs.length) {
-    var oldD = segs.slice(0, grow ? segs.length - 1 : segs.length).map(function(s) { return s.d; }).join(' ');
+    var oldSegs = segs.slice(0, grow ? segs.length - 1 : segs.length);
+    var oldD = oldSegs.map(function(s) { return s.d; }).join(' ');
     var newD = grow ? segs[segs.length - 1].d : '';
     if (oldD) {
       driveSvg += '<path class="rz-fb2-glow" d="' + oldD + '" filter="url(#' + uid + '-gl)"/>'
@@ -38477,13 +38478,17 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
         : 'M' + ex1 + ' ' + G.MY + ' L' + ex2 + ' ' + G.MY + ' ';
     }
     var endX = X(ep[ep.length - 1]);
+    var o = ended.outcome || null;
+    // A punt's end dot sits where the punt LANDED (o.toAbs), not on
+    // the drive's last scrimmage spot (2026-12-14).
+    var endDotX = (o && o.type === 'punt' && o.toAbs != null) ? X(o.toAbs) : endX;
     endSvg += '<path class="rz-fb2-line is-done" d="' + ed.trim() + '"/>'
       + '<circle class="rz-fb2-start is-done" cx="' + X(ended.startAbs) + '" cy="' + G.MY + '" r="3"/>'
-      + '<circle class="rz-fb2-enddot" cx="' + endX + '" cy="' + G.MY + '" r="2.6"/>';
-    var o = ended.outcome || null;
+      + '<circle class="rz-fb2-enddot" cx="' + endDotX + '" cy="' + G.MY + '" r="2.6"/>';
     if (o && o.type === 'punt' && o.fromAbs != null) {
       var px1 = X(o.fromAbs), px2 = X(o.toAbs != null ? o.toAbs : fp.spot);
-      endSvg += '<path class="rz-fb2-kick is-punt" pathLength="1" d="M' + px1 + ' ' + G.MY + ' Q' + r1((px1 + px2) / 2) + ' 13 ' + px2 + ' ' + G.MY + '"/>';
+      endSvg += '<circle class="rz-fb2-start is-done" cx="' + px1 + '" cy="' + G.MY + '" r="3"/>'
+        + '<path class="rz-fb2-kick is-punt" pathLength="1" d="M' + px1 + ' ' + G.MY + ' Q' + r1((px1 + px2) / 2) + ' 13 ' + px2 + ' ' + G.MY + '"/>';
     }
     if (o && o.type === 'fg' && o.holdAbs != null) {
       // Start at the line of scrimmage like the live FG arc, not the
@@ -38600,7 +38605,9 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
       + '<circle class="rz-fb2-start is-done" cx="' + X(pv.startAbs) + '" cy="' + G.MY + '" r="3"/>';
     if (oType === 'punt' && pv.outcome.fromAbs != null) {
       var pux1 = X(pv.outcome.fromAbs), pux2 = X(pv.outcome.toAbs != null ? pv.outcome.toAbs : fp.spot);
-      ghostSvg += '<path class="rz-fb2-kick is-punt" pathLength="1" d="M' + pux1 + ' ' + G.MY + ' Q' + r1((pux1 + pux2) / 2) + ' 13 ' + pux2 + ' ' + G.MY + '"/>';
+      ghostSvg += '<circle class="rz-fb2-start is-done" cx="' + pux1 + '" cy="' + G.MY + '" r="3"/>'
+        + '<path class="rz-fb2-kick is-punt" pathLength="1" d="M' + pux1 + ' ' + G.MY + ' Q' + r1((pux1 + pux2) / 2) + ' 13 ' + pux2 + ' ' + G.MY + '"/>'
+        + '<circle class="rz-fb2-enddot rz-fb2-ghost-end" cx="' + pux2 + '" cy="' + G.MY + '" r="2.6"/>';
     }
     if (oType === 'fg' && pv.outcome.losAbs != null) {
       var fhx2 = X(pv.outcome.losAbs), fRight2 = pv.side === 'away';
@@ -38660,8 +38667,14 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
       var kTo = window._rzSpotAbs(kHead.end_yard_line, away, home);
       if (kFrom != null && kTo != null) {
         var kx1 = X(kFrom), kx2 = X(kTo);
-        kickSvg = '<path class="rz-fb2-kick is-' + latest.kind + '" pathLength="1" d="M' + kx1 + ' ' + G.MY
-          + ' Q' + r1((kx1 + kx2) / 2) + ' 13 ' + kx2 + ' ' + G.MY + '"/>';
+        // Start ring at the kick spot, landing dot where the ball
+        // came down (2026-12-14): on the kickLive kickoff board these
+        // two marks are the ONLY marks, so the arc reads as a play
+        // instead of a floating decoration.
+        kickSvg = '<circle class="rz-fb2-start rz-fb-kick-start" cx="' + kx1 + '" cy="' + G.MY + '" r="3.5"/>'
+          + '<path class="rz-fb2-kick is-' + latest.kind + '" pathLength="1" d="M' + kx1 + ' ' + G.MY
+          + ' Q' + r1((kx1 + kx2) / 2) + ' 13 ' + kx2 + ' ' + G.MY + '"/>'
+          + '<circle class="rz-fb2-enddot rz-fb-kick-end" cx="' + kx2 + '" cy="' + G.MY + '" r="2.6"/>';
       }
     }
   }
@@ -38698,7 +38711,8 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
         var fhx = X(fLos), fRight = fSide === 'away';
         var ftx = fRight ? 343.5 : 14.5, fty = fGood ? 64 : 58;
         if (!fGood) ftx = fRight ? ftx + 6 : ftx - 6;
-        fgSvg = '<path class="rz-fb2-kick is-fg' + (fGood ? ' is-good' : ' is-miss') + '" pathLength="1" d="M' + fhx + ' ' + G.MY
+        fgSvg = '<circle class="rz-fb2-hold" cx="' + fhx + '" cy="' + G.MY + '" r="2.6"/>'
+          + '<path class="rz-fb2-kick is-fg' + (fGood ? ' is-good' : ' is-miss') + '" pathLength="1" d="M' + fhx + ' ' + G.MY
           + ' Q' + r1((fhx + ftx) / 2 + (fRight ? 10 : -10)) + ' -18 ' + ftx + ' ' + fty + '"/>';
         fgHtml = '<span class="rz-fb-fg' + (fGood ? ' is-good' : ' is-miss') + '" style="' + (fRight ? 'right:6%' : 'left:6%') + '">'
           + (fGood ? 'GOOD' : 'NO GOOD') + (fDm ? ' · ' + fDm[1] + ' YDS' : '') + '</span>';
@@ -38808,11 +38822,23 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
   // or the turnover callout and no celebration at all.
   var spTd = null;
   if (latestCurrent && latest && latest.td && !(drive && drive.td)) {
+    // Keyed off latest.td ALONE (2026-12-14): the scorer is the team
+    // on the play's TD row (the returner's team on a kick return, the
+    // defence on a pick-six, from _rzReadPlay's is_td / def_td /
+    // kick.is_td signals). The old gate also demanded the play's end
+    // spot parse to exactly abs 0 / 100, so a return TD with a
+    // missing or odd end spot silently got no celebration.
     var spGr = groupsBySeq[latest.seq];
-    var spHead = spGr && spGr.rows && spGr.rows[0];
-    var spEnd = spHead ? window._rzSpotAbs(spHead.end_yard_line, away, home) : null;
-    if (spEnd != null && (spEnd >= 100 || spEnd <= 0)) {
-      spTd = spEnd >= 100 ? { side: 'away', team: away } : { side: 'home', team: home };
+    var spRow = null;
+    if (spGr && spGr.rows) {
+      for (var spi = 0; spi < spGr.rows.length; spi++) {
+        var sr = spGr.rows[spi], sl2 = sr.stat_line || {};
+        if (sr.is_td || Number(sl2.def_td || 0) > 0 || (sr.kick && sr.kick.is_td)) { spRow = sr; break; }
+      }
+    }
+    var spTeam = spRow ? window._rzNormalizeTeam(spRow.team) : (latest.offense || null);
+    if (spTeam === away || spTeam === home) {
+      spTd = { side: spTeam === away ? 'away' : 'home', team: spTeam };
     }
   }
   if ((drive && drive.td) || tdEndedMount || spTd) {
@@ -38829,10 +38855,10 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
       tdSvg = '<polygon class="rz-fb-tdflash" points="' + ezPoly(tdSide !== 'away') + '" style="fill:' + tdColor + '"/>';
     }
     if (tdArrival || reduced) {
-      tdPill = '<span class="rz-fb-td" style="background:' + tdColor + ';color:' + tdInk + '">TOUCHDOWN</span>';
+      tdPill = '<span class="rz-fb-td" style="background:' + tdColor + ';color:' + tdInk + ';box-shadow:0 6px 22px ' + tdColor + '">TOUCHDOWN</span>';
     }
   }
-  var toHtml = (latestCurrent && latest.turnover)
+  var toHtml = (latestCurrent && latest.turnover && !spTd)
     ? '<span class="rz-fb-to">' + (latest.kind === 'int' ? 'INTERCEPTED' : 'FUMBLE LOST') + '</span>' : '';
   // In the sequence, a non-offensive TD on the latest play (pick-six,
   // return TD) is the GHOST's story -- its flash already fired in
@@ -38935,7 +38961,7 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
     + endSvg + ghostSvg + hl + driveSvg + incSvg + kickSvg + fgSvg + dotsSvg
     + '</svg>';
   var cls = 'rz-fb' + (fbAnim ? ' rz-fb-anim rz-fb-anim-' + fbAnim.type : '')
-    + ((fbAnim && fbAnim.event) ? ' rz-fb-ev-' + fbAnim.event : '') + (flight === 'fly' ? ' rz-fb-fly' : '')
+    + ((fbAnim && fbAnim.event && !(spTd && fbAnim.event === 'int')) ? ' rz-fb-ev-' + fbAnim.event : '') + (flight === 'fly' ? ' rz-fb-fly' : '')
     + (openSeq != null && pops.indexOf('is-open') >= 0 ? ' has-pop' : '');
   var seqStyle = '';
   if (seqMode) {
@@ -39171,6 +39197,18 @@ window._rzRenderGameBoard = function(game, options) {
         // Still single-arrival only: the registry must already hold this
         // game (not a first render) and the new drive has exactly one play.
         fbAnim={type:fbSig.td?'td':'play',fromAbs:fbDrive.startAbs,fd:false};
+      }
+      if(!fbAnim&&options.fbLive&&fbPrev&&fbPrev.firstSeq===fbSig.firstSeq&&fbPrev.startAbs===fbSig.startAbs
+        &&fbPrev.poss===fbSig.poss&&fbSig.count>fbPrev.count+1&&fbSig.td&&!fbPrev.td
+        &&fbPrev.points.every(function(p,i){return p===fbSig.points[i];})){
+        // Multi-play poll (2026-12-14): the TD arrived bundled with
+        // other plays (the poll flipped to bulk, but ScoreZone passes
+        // fbLive for a TD-carrying poll), so the drive grew by more
+        // than one play. Celebrate the TD play itself -- the board
+        // only ever animates the newest segment -- and bulk-render
+        // the rest. First renders never reach here (no baseline), so
+        // the backload / no-re-celebration rules are untouched.
+        fbAnim={type:'td',fromAbs:fbSig.points.length>1?fbSig.points[fbSig.points.length-2]:fbDrive.startAbs,fd:false};
       }
       if(!fbAnim&&(live||status==='halftime')&&options.fbBackload&&!fbHadBase
         &&fbDrive.count<=3){
