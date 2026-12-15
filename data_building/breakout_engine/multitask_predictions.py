@@ -2,7 +2,8 @@
 Multitask prediction outputs for the breakout engine.
 
 Derives three additional predictions from existing component scores:
-  hit_probability  - P(top-12 fantasy finish at position next season)
+  hit_probability  - P(breakout event: outcome PPG >= prior x1.15 and >= 7.0
+                     (scratch >= 10.0), >= 10 games - the season_grading definition)
   cumulative_ppr   - expected total PPR points over the next 2 seasons
   peak_ppr         - expected peak single-season PPR
 
@@ -285,6 +286,12 @@ def _hit_prob_from_model(model, pos: str, feats: dict) -> Optional[float]:
         for i, name in enumerate(order):
             denom = float(std[i]) or 1.0
             logit += float(coef[i]) * ((float(feats.get(name, 0.0)) - float(mean[i])) / denom)
+        # PR4: a position borrowing the _global block gets its fitted Platt
+        # intercept correction (position_intercepts), never the hand curve.
+        if pos not in (model.get("positions") or {}):
+            delta = (model.get("position_intercepts") or {}).get(pos)
+            if delta is not None:
+                logit += float(delta)
         return 1.0 / (1.0 + math.exp(-max(-60.0, min(60.0, logit))))
     except (IndexError, TypeError, ValueError):
         return None
@@ -371,7 +378,7 @@ def calculate_hit_probability(
 
     # ── Fallback: empirical curve + modifiers ─────────────────────────────────
     # Empirical hit rates by score bucket (from 2022-2024 backtest):
-    # breakout_score → p(top-12 finish at position)
+    # breakout_score → P(breakout event, canonical 1.15x definition)
     # Smoothed to enforce monotonicity; small-sample high buckets capped conservatively.
     _SCORE_CURVE: dict[str, list[tuple[float, float]]] = {
         "WR": [(0, 0.00), (40, 0.02), (55, 0.03), (65, 0.07), (72, 0.25), (80, 0.33), (100, 0.40)],
@@ -396,18 +403,12 @@ def calculate_hit_probability(
     else:
         base_prob = curve[-1][1]
 
-    # Opportunity modifier: significant vacated opportunity provides additional
-    # upside for WR/TE/RB — they have a clear path to volume.
-    opp = float(opportunity_score or 0.0)
-    if opp >= 60 and pos in ("WR", "TE", "RB"):
-        opp_boost = min(0.08, (opp - 60) / 40 * 0.10)
-        base_prob = min(0.90, base_prob + opp_boost)
-
-    # Role trajectory modifier: strong ascending trajectory reduces bust risk.
-    traj = float(role_trajectory_score or 0.0)
-    if traj >= 70:
-        traj_boost = min(0.05, (traj - 70) / 30 * 0.06)
-        base_prob = min(0.90, base_prob + traj_boost)
+    # PR4: the additive opportunity/trajectory boosts are REMOVED - both
+    # signals are already fitted-model features, so boosting them again on the
+    # curve path double-counted them. Interim guard for any remaining curve
+    # position: cap the hand curve at 2.5x the position base hit rate.
+    cap = 2.5 * _BASE_HIT_RATE.get(pos, 0.10)
+    base_prob = min(base_prob, cap)
 
     return round(min(max(base_prob, 0.01), 0.95), 3)
 

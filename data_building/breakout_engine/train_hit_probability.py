@@ -1,9 +1,12 @@
 """Fit the breakout hit-probability model from historical outcomes.
 
 Replaces the hand-smoothed empirical curve in multitask_predictions.calculate_
-hit_probability with a per-position logistic regression on the component scores,
-fit against actual top-N finishes (top-6 QB/TE, top-12 RB/WR — the same "hit"
-definition the backtest uses).
+hit_probability with a per-position logistic regression on the component scores.
+
+CANONICAL HIT DEFINITION (PR4, the only definition - same as season_grading):
+hit = outcome PPG >= prior PPG x 1.15 AND >= 7.0 PPG (or >= 10.0 PPG with no
+real prior baseline), >= 10 outcome games. Hit % is the probability of that
+breakout EVENT, not of a good season or a top finish.
 
 Training data
 -------------
@@ -423,6 +426,26 @@ def _hit_prob_from_model_local(model, pos, feats):
     return min(max(1.0 / (1.0 + _m.exp(-max(-60.0, min(60.0, z)))), 0.01), 0.95)
 
 
+def _platt_intercept(global_blk, rows):
+    """Single-parameter Platt correction: the intercept shift delta that best
+    calibrates the GLOBAL block's logits on this position's own rows. Used
+    when a position has no own block (failed the AUC-vs-global test) but has
+    enough hits (>=10) to calibrate - instead of the hand-set curve."""
+    import numpy as np
+    from scipy.optimize import minimize_scalar
+    mean = np.array(global_blk["mean"], dtype=float)
+    std = np.array(global_blk["std"], dtype=float)
+    coef = np.array(global_blk["coef"], dtype=float)
+    X = np.array([[r[f] for f in FEATURES] for r in rows], dtype=float)
+    y = np.array([r["y"] for r in rows], dtype=float)
+    z0 = float(global_blk["intercept"]) + ((X - mean) / np.where(std == 0, 1.0, std)) @ coef
+    def nll(delta):
+        z = np.clip(z0 + delta, -60.0, 60.0)
+        return float(np.sum(np.logaddexp(0.0, z) - y * z))
+    res = minimize_scalar(nll, bounds=(-6.0, 6.0), method="bounded")
+    return round(float(res.x), 4)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--seasons", type=int, nargs="+", required=True,
@@ -432,14 +455,14 @@ def main():
     ap.add_argument("--out", default=str(MODEL_PATH))
     ap.add_argument("--write", action="store_true",
                     help="write the model JSON (otherwise dry-run: report only)")
-    ap.add_argument("--target", choices=("top_n", "breakout"), default="top_n",
+    ap.add_argument("--target", choices=("top_n", "breakout"), default="breakout",
                     help="label: 'top_n' (top-12 RB/WR, top-6 QB/TE, absolute) or "
                          "'breakout' (relative PPG growth)")
-    ap.add_argument("--growth", type=float, default=1.40,
-                    help="breakout target: min PPG multiple over prior season (default 1.40 = +40%%)")
-    ap.add_argument("--min-delta", type=float, default=3.5,
-                    help="breakout target: min ABSOLUTE PPG gain over prior season, required "
-                         "in addition to --growth so trivial jumps don't count (default 3.5)")
+    ap.add_argument("--growth", type=float, default=1.15,
+                    help="breakout target: min PPG multiple over prior season (default 1.15 = the canonical grading definition)")
+    ap.add_argument("--min-delta", type=float, default=0.0,
+                    help="breakout target: min ABSOLUTE PPG gain over prior season, in "
+                         "addition to --growth (default 0.0 = canonical grading definition, no delta leg)")
     ap.add_argument("--min-ppg", type=float, default=7.0,
                     help="breakout target: absolute PPG floor for a hit (default 7.0)")
     ap.add_argument("--scratch-ppg", type=float, default=10.0,
@@ -501,6 +524,18 @@ def main():
         if pos not in positions and pos_hits < args.min_hits:
             curve_positions.append(pos)
 
+    # PR4: positions with no own block but >=10 hits get the global block plus
+    # a position Platt intercept correction - NOT the hand-set curve.
+    position_intercepts = {}
+    if g:
+        for pos in list(curve_positions):
+            pos_rows = [r for r in rows if r["position"] == pos]
+            if sum(r["y"] for r in pos_rows) >= 10:
+                position_intercepts[pos] = _platt_intercept(g, pos_rows)
+                curve_positions.remove(pos)
+                print(f"  {pos}: global block + Platt intercept {position_intercepts[pos]:+.3f} "
+                      f"(hits={sum(r['y'] for r in pos_rows)}) instead of the hand curve")
+
     base_auc, base_brier = _curve_metrics(rows)
     print("  Kept blocks vs current curve (higher AUC / lower Brier = better):")
     print(f"    {'block':<8} {'n':>5} {'hits':>5} {'AUC':>7} {'Brier':>7}")
@@ -522,6 +557,7 @@ def main():
         "reg_C": args.C,
         "positions": positions,
         "curve_positions": curve_positions,
+        "position_intercepts": position_intercepts,
     }
 
     # Preview: apply the just-fitted model to a season's actual candidates and show
