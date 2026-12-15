@@ -66637,6 +66637,119 @@ html.br-scroll-locked {
     line-height: 1.3;
 }
 
+/* The phone tree's layout rules live behind the <=768px viewport media
+   query above, but the deck stage is a 460px container card on wide
+   viewports, where that query never fires: the panel showed the mtree
+   markup as a flat block list (Kaedon, 2026-12-15). The same rules,
+   scoped to the panel, so the slide's bracket lays out as the tree at
+   any viewport. Values mirror the media-query block exactly. */
+.tw-bracket-panel .pb-mheads { display: flex; align-items: flex-start; margin-bottom: 8px; }
+
+.tw-bracket-panel .pb-mhead-col {
+    flex: 1 1 0; min-width: 0; text-align: center;
+    font-size: 10px; font-weight: 800; letter-spacing: .05em;
+    text-transform: uppercase; color: var(--text);
+}
+
+.tw-bracket-panel .pb-mhead-col .pb-head-wk {
+    display: block; font-size: 8.5px; font-weight: 600;
+    color: var(--text-subtle); text-transform: none;
+    letter-spacing: 0; margin-top: 2px;
+}
+
+.tw-bracket-panel .pb-mhead-sp { flex: 0 0 14px; }
+.tw-bracket-panel .pb-mcols { display: flex; align-items: stretch; }
+
+.tw-bracket-panel .pb-mcol {
+    flex: 1 1 0; min-width: 0; display: flex; flex-direction: column;
+    justify-content: space-around; gap: 10px;
+}
+
+.tw-bracket-panel .pb-mconn { flex: 0 0 14px; position: relative; }
+
+.tw-bracket-panel .pb-mconn svg {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    overflow: visible;
+}
+
+.tw-bracket-panel .pb-mconn line { stroke: #bfcfe0; stroke-width: 2.5; fill: none; }
+.tw-bracket-panel .pb-mpair { display: flex; flex-direction: column; gap: 6px; }
+
+.tw-bracket-panel .pb-mchamp {
+    text-align: center; font-size: 11.5px; font-weight: 800;
+    color: var(--text);
+}
+
+.tw-bracket-panel .pb-mchamp-star { color: var(--gold); }
+
+.tw-bracket-panel .pb-mtree .pb-trow {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    box-shadow: 0 1px 2px rgba(18, 45, 75, .05);
+    padding: 6px 8px;
+    height: 90px;
+    overflow: hidden;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    row-gap: 3px;
+}
+
+.tw-bracket-panel .pb-mtree .pb-trow + .pb-trow { border-top: 1px solid var(--border); }
+
+.tw-bracket-panel .pb-mtree .pb-trow:has(.pb-av--tbd) {
+    background: var(--card-soft); border-style: dashed; height: 102px;
+}
+
+.tw-bracket-panel .pb-mtree .pb-trow--winner {
+    border-color: #e3d193; background: #fffdf3;
+}
+
+.tw-bracket-panel .pb-mtree .pb-tmain { flex: 1 1 100%; order: 3; }
+.tw-bracket-panel .pb-mtree .pb-tscore { margin-left: auto; font-size: 11px; }
+
+.tw-bracket-panel .pb-mtree .pb-tname {
+    font-size: 10px; line-height: 1.15; overflow-wrap: break-word;
+}
+
+.tw-bracket-panel .pb-mtree .pb-tname .team-name { font-size: inherit; }
+.tw-bracket-panel .pb-mtree .pb-tsub { font-size: 9px; line-height: 1.3; }
+
+.tw-bracket-panel .pb-mtree .pb-trow:has(.pb-av--tbd) .pb-tsub {
+    font-size: 8.5px; text-wrap: balance;
+}
+
+.tw-bracket-panel .pb-mtree .pb-av { width: 20px; height: 20px; font-size: 8.5px; }
+
+.tw-bracket-panel .pb-mtree .pb-seed {
+    min-width: 15px; height: 16px; font-size: 9.5px; padding: 0 3px;
+}
+
+.tw-bracket-panel .pb-mtree .pb-seed--ghost { display: none; }
+
+.tw-bracket-panel .pb-mtree .pb-mbye {
+    background: var(--card-soft); border-color: #d7e1ec;
+    box-shadow: none;
+    display: flex; align-items: center; justify-content: center;
+    align-content: center;
+    font-size: 10px; font-weight: 800; letter-spacing: .14em;
+    color: var(--text-subtle);
+}
+
+.tw-bracket-panel .pb-mtree--dense .pb-mhead-col { font-size: 9px; }
+.tw-bracket-panel .pb-mtree--dense .pb-trow { height: 98px; padding: 5px 6px; }
+.tw-bracket-panel .pb-mtree--dense .pb-trow:has(.pb-av--tbd) { height: 110px; }
+.tw-bracket-panel .pb-mtree--dense .pb-tname { font-size: 9px; }
+.tw-bracket-panel .pb-mtree--dense .pb-tsub { font-size: 7px; }
+.tw-bracket-panel .pb-mtree--dense .pb-trow:has(.pb-av--tbd) .pb-tsub { font-size: 7.5px; }
+.tw-bracket-panel .pb-mtree--dense .pb-av { width: 16px; height: 16px; font-size: 7px; }
+
+.tw-bracket-panel .pb-mtree--dense .pb-seed {
+    min-width: 13px; height: 14px; font-size: 8.5px; padding: 0 2px;
+}
+
+.tw-bracket-panel .pb-mtree--dense .pb-mchamp { font-size: 10px; }
+
 .tw-mv {
     font-family: "IBM Plex Mono", ui-monospace, monospace;
     font-size: clamp(8.5px, 2.3cqw, 10px);
