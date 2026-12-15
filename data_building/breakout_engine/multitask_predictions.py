@@ -69,8 +69,15 @@ _CARRY_PPR_RATE: dict[str, float] = {
 }
 # Snap-share → season PPR fallback scale (fitted from 2024 actuals).
 # Used only when no target/carry projection is available.
+# QB recalibrated 2026-12-14 (follow-up Item 2): 252 priced a full-snap QB
+# season at ~272 PPR after uplift (~16 PPG before the readiness discount),
+# while measured PPR per 1.0 snap share for QBs with >=10 games and >=70%
+# snaps is ~300 (2022) to ~335 (2025) in usage_rows. At 252 the QB path
+# under-projected every candidate cohort (pooled bias -2.09 PPG on all QB
+# candidate rows, 2023-2025 targets); at 335 pooled bias is -1.05 and the
+# starter subset lands at -0.14. See backtest_qb_candidates.py.
 _SNAP_PPR_SCALE: dict[str, float] = {
-    "QB":  252.0,
+    "QB":  335.0,
     "RB":  313.0,
     "WR":  186.0,
     "TE":  127.0,
