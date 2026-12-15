@@ -1392,6 +1392,7 @@ def score_one_player(
             prev_usage=prev_usage,
             age=age,
             competition_threat=competition_threat,
+            contested_share_targets=(component_details.get("opportunity_opened") or {}).get("share_targets"),
             opportunity_score=component_scores["opportunity_opened"],
             competition_removed_score=component_scores["competition_removed"],
             team_environment_score=component_scores["team_environment"],

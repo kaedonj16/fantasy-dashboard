@@ -45,10 +45,10 @@ _BASE_SEASON_PPR: dict[str, float] = {
 # as an all-time outlier — this hard-caps the season total so the PPG range stays
 # plausible even with efficiency-aware inputs and lighter prior-anchoring.
 _MAX_SEASON_PPR: dict[str, float] = {
-    "QB":  460.0,   # ~27 PPG
-    "RB":  390.0,   # ~23 PPG
-    "WR":  370.0,   # ~22 PPG
-    "TE":  290.0,   # ~17 PPG
+    "QB":  430.0,   # ~25 PPG
+    "RB":  360.0,   # ~21 PPG
+    "WR":  340.0,   # ~20 PPG
+    "TE":  245.0,   # ~14.4 PPG - observed TE1-3 line; a projection may touch it, not sit above it
 }
 
 # PPR points per target/carry — fitted from 2024 season actuals
@@ -109,6 +109,55 @@ def _eff(value, default: float, lo: float, hi: float) -> float:
     return min(max(v, lo), hi)
 
 
+_LEAGUE_YPC = 4.3  # league-average yards/carry, shrinkage target for rush efficiency
+
+
+def _shrunk_efficiency(own: float, pos_mean: float, n: float, k: float) -> float:
+    """Shrink a player's own efficiency toward the position mean: k prior
+    observations worth of league average mixed with n actual observations."""
+    n = max(float(n or 0), 0.0)
+    return (n * own + k * pos_mean) / (n + k) if (n + k) > 0 else pos_mean
+
+
+def _expected_games(prior_games) -> float:
+    """Expected games for the projection season from prior-season availability.
+    17 * (0.5 + 0.5 * clamp(prior_games/17, 0.70, 1.0)): a 17-game prior -> 17,
+    a 10-game prior -> ~15.4. Unknown prior -> 17."""
+    try:
+        g = float(prior_games or 0)
+    except (TypeError, ValueError):
+        g = 0.0
+    if g <= 0:
+        return 17.0
+    frac = min(max(g / 17.0, 0.70), 1.0)
+    return 17.0 * (0.5 + 0.5 * frac)
+
+
+def _own_rec_td_rate(efficiency_metrics, prev_usage, prior_targets):
+    """Player's own receiving TDs per target, or None when not derivable."""
+    em = efficiency_metrics or {}
+    for key in ("rec_td_per_target", "td_per_target"):
+        v = em.get(key)
+        if v is not None:
+            try:
+                return float(v)
+            except (TypeError, ValueError):
+                pass
+    pu = prev_usage or {}
+    rec_tds = pu.get("rec_tds")
+    if rec_tds is None and pu.get("avg_rec_tds") is not None and pu.get("games"):
+        try:
+            rec_tds = float(pu["avg_rec_tds"]) * float(pu["games"])
+        except (TypeError, ValueError):
+            rec_tds = None
+    if rec_tds is not None and prior_targets and float(prior_targets) > 0:
+        try:
+            return float(rec_tds) / float(prior_targets)
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
 def _estimate_season_ppr(
     position: str,
     projected_usage: dict,
@@ -153,11 +202,27 @@ def _estimate_season_ppr(
         # so a small-sample outlier can't inflate a projection). PPR scoring:
         # 1 pt/reception + 0.1 pt/yard + 6 pts/TD.
         em = efficiency_metrics or {}
-        ypt = _eff(em.get("yards_per_target"), _LEAGUE_YPT.get(pos, 8.0), 4.0, 13.0)
-        cr = _eff(em.get("catch_rate") or em.get("catch_pct"),
-                  _LEAGUE_CR.get(pos, 0.64), 0.45, 0.80)
-        ypc = _eff(em.get("yards_per_carry"), 4.3, 3.0, 6.0)
-        rec_td = _REC_TD_PER_TGT.get(pos, 0.045)
+        # Position-mean regression (PR2): shrink own efficiency toward the
+        # position mean - k=60 targets for receiving, k=80 carries for rushing,
+        # weighted by the PRIOR season's volume (not the projected volume).
+        prior_targets = float((prev_usage or {}).get("targets") or 0)
+        prior_carries = float((prev_usage or {}).get("carries") or 0)
+        ypt_own = _eff(em.get("yards_per_target"), _LEAGUE_YPT.get(pos, 8.0), 4.0, 13.0)
+        cr_own = _eff(em.get("catch_rate") or em.get("catch_pct"),
+                      _LEAGUE_CR.get(pos, 0.64), 0.45, 0.80)
+        ypc_own = _eff(em.get("yards_per_carry"), _LEAGUE_YPC, 3.0, 6.0)
+        ypt = _shrunk_efficiency(ypt_own, _LEAGUE_YPT.get(pos, 8.0), prior_targets, 60.0)
+        cr = _shrunk_efficiency(cr_own, _LEAGUE_CR.get(pos, 0.64), prior_targets, 60.0)
+        ypc = _shrunk_efficiency(ypc_own, _LEAGUE_YPC, prior_carries, 80.0)
+        # Volume/efficiency tradeoff: efficiency decays as volume grows,
+        # capped at a 20% decay (0.25 of the growth fraction).
+        if prior_targets > 0 and proj_targets > prior_targets:
+            growth_frac = (proj_targets - prior_targets) / max(prior_targets, 1.0)
+            ypt *= 1.0 - min(0.20, 0.25 * growth_frac)
+        # TD rate: half the player's own rate, half the position rate.
+        pos_td = _REC_TD_PER_TGT.get(pos, 0.045)
+        own_td = _own_rec_td_rate(em, prev_usage, prior_targets)
+        rec_td = 0.5 * own_td + 0.5 * pos_td if own_td is not None else pos_td
         rush_td = _RUSH_TD_PER_CARRY.get(pos, 0.020)
 
         rec_ppr = proj_targets * (ypt * 0.1 + cr * 1.0 + rec_td * 6.0)
@@ -431,6 +496,7 @@ def compute_multitask_predictions(
     prev_usage: Optional[dict],
     age: Optional[float],
     competition_threat: float = 0.0,
+    contested_share_targets: Optional[float] = None,
     opportunity_score: float = 0.0,
     competition_removed_score: float = 0.0,
     team_environment_score: float = 0.0,
@@ -466,21 +532,45 @@ def compute_multitask_predictions(
         _y2 = 0.78
     season1_ppr = round(cum_ppr / (1.0 + _y2), 1)
 
-    # Floor: a breakout candidate already has an established role — their
-    # baseline projection should be at least their prior season rate.
-    # Skipped when genuine competition is present (≥0.38 threat) since the
-    # player may legitimately lose their starting role.
-    # Requires ≥10 games of prior data for a reliable sample.
-    if prev_usage and competition_threat < 0.38:
-        prior_ppg   = float(prev_usage.get("ppr_ppg") or 0)
-        prior_games = int(prev_usage.get("games") or 0)
+    # Expected games (PR2): price the season over games_exp, not a flat 17.
+    # The display divisor stays 17, so this reads as an availability discount
+    # in PPG for players whose prior season was shortened.
+    prior_ppg   = float((prev_usage or {}).get("ppr_ppg") or 0)
+    prior_games = int((prev_usage or {}).get("games") or 0)
+    games_exp = _expected_games(prior_games)
+    if games_exp < 17.0 and season1_ppr > 0:
+        ratio       = games_exp / 17.0
+        cum_ppr     = round(cum_ppr * ratio, 1)
+        peak        = round(calculate_peak_ppr(cum_ppr, role_trajectory_score, readiness_score), 1)
+        season1_ppr = round(season1_ppr * ratio, 1)
+
+    # Soft floor (PR2, replaces the hard prior-PPG floor): a projection may
+    # say "slightly worse" - it is floored only at 0.90x prior, priced over
+    # games_exp, and only when competition_threat < 0.25. Requires >=10 games
+    # of prior data for a reliable sample.
+    if prev_usage and competition_threat < 0.25:
         if prior_ppg > 0 and prior_games >= 10:
-            floor_season_ppr = prior_ppg * 17
+            floor_season_ppr = 0.90 * prior_ppg * games_exp
             if season1_ppr < floor_season_ppr:
                 ratio       = floor_season_ppr / max(season1_ppr, 1.0)
                 cum_ppr     = round(cum_ppr * ratio, 1)
                 peak        = round(calculate_peak_ppr(cum_ppr, role_trajectory_score, readiness_score), 1)
                 season1_ppr = round(floor_season_ppr, 1)
+
+    # Growth cap (PR2): season1 PPG (season total / 17, the display divisor)
+    # may not exceed prior_ppg * 1.35 + 1.0, or prior_ppg * 1.50 + 1.0 when
+    # the player's contested share of vacated targets is >= 40 (evidence
+    # exception; share_targets comes from the opportunity component via
+    # build_historical_scores - PR3 reuses the same field for usage credit).
+    if prior_ppg > 0 and season1_ppr > 0:
+        mult = 1.50 if (contested_share_targets is not None and float(contested_share_targets) >= 40) else 1.35
+        cap_season_ppr = (prior_ppg * mult + 1.0) * 17.0
+        cap_season_ppr = min(cap_season_ppr, _MAX_SEASON_PPR.get((position or "WR").upper(), 400.0))
+        if season1_ppr > cap_season_ppr:
+            ratio       = cap_season_ppr / max(season1_ppr, 1.0)
+            cum_ppr     = round(cum_ppr * ratio, 1)
+            peak        = round(calculate_peak_ppr(cum_ppr, role_trajectory_score, readiness_score), 1)
+            season1_ppr = round(cap_season_ppr, 1)
 
     return {
         "hit_probability": hit_prob,
