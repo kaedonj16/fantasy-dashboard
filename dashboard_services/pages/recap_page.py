@@ -1302,7 +1302,8 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
     if not preview_mode and selected_week >= playoff_start - 1:
         try:
             from dashboard_services.pages.history_page import _ctx_playoff_bracket
-            _bracket_data = _ctx_playoff_bracket(ctx)
+            _bracket_data = _ctx_playoff_bracket(ctx,
+                                                 view_week=selected_week)
             _bracket_html = _bracket_data.get("html") or ""
             _playoff_field = _bracket_data.get("field") or set()
         except Exception:

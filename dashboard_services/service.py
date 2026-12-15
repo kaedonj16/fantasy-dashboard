@@ -2009,6 +2009,7 @@ def playoff_bracket(
         loser_advances=False,
         round_weeks=None,
         as_of_week=None,
+        anim_week=None,
 ):
     """Render the Playoff Picture bracket as a true tree.
 
@@ -2035,9 +2036,27 @@ def playoff_bracket(
     is decided yet, however the feed recorded it. Either argument
     missing keeps the recorded w/l fields as the only decision input,
     exactly as before.
+    anim_week: the week a Recap / Weekly Wrapped surface is FOR, passed
+    only by those two surfaces. It changes nothing about the static
+    render (decided games still strike/advance exactly as above); it
+    only adds the progression-animation hooks (see pb-anim in
+    dashboard.css / app.js): data attributes on the matches that went
+    final in that week, a hidden champion veil when the champion was
+    decided in that week, and no champion card at all while no
+    champion exists. Callers that pass no anim_week (History, the
+    Standings tab) get byte-identical output.
     """
     if not winners_bracket:
         return "<div class='po-empty'>No playoff bracket available.</div>"
+
+    if anim_week is not None:
+        try:
+            anim_week = int(anim_week)
+        except (TypeError, ValueError):
+            anim_week = None
+    # Set by the winners build_tree when the champion was decided in
+    # the viewed week: the hidden champion veil markup for the wrap.
+    anim_state: dict = {"champ_veil": ""}
 
     match_scores = match_scores or {}
     seed_map = seed_map or {}
@@ -2190,6 +2209,9 @@ def playoff_bracket(
         # In a loser-advances losers bracket the words swap: a winner link
         # carries the match's loser, a loser link its winner.
         invert_words = bool(losers and loser_advances)
+        # Animation hooks belong to the winners tree of the Recap /
+        # Wrapped surfaces only; the losers tree never carries them.
+        anim_on = anim_week is not None and not losers
 
         def kind_word(fs_kind):
             is_winner_link = (fs_kind == "w") != invert_words
@@ -2259,6 +2281,48 @@ def playoff_bracket(
         def decided_loser(match):
             l = loser_rid_of(match)
             return l if (l is not None and _round_complete(match)) else None
+
+        def _span_of(r):
+            """The round's (first, last) week: the known span, else the
+            one-week derivation from playoff_week_start the labels use."""
+            span = _round_span(r)
+            if span:
+                return int(span[0]), int(span[1])
+            if playoff_week_start and r is not None:
+                wk = int(playoff_week_start) + (int(r) - bracket_first_round)
+                return wk, wk
+            return None
+
+        def animates(match):
+            """The match went final in the viewed week: it is decided
+            (its round complete) and its round's final week IS
+            anim_week. Games from earlier rounds stay settled, games
+            from later rounds are not decided yet, and a multi-week
+            round animates only in its final week."""
+            if not anim_on or decided_winner(match) is None:
+                return False
+            span = _span_of(match.get("r"))
+            return bool(span and span[1] == anim_week)
+
+        def _anim_bits(k, m):
+            """(data attributes, FINAL pill) for a match card/pair that
+            animates in the viewed week; empty strings otherwise."""
+            if not animates(m):
+                return "", ""
+            w = decided_winner(m)
+            l = decided_loser(m)
+            if l is None:
+                # Winner recorded without a loser: the other side.
+                for _s in ("t1", "t2"):
+                    if m.get(_s) is not None and _k(m.get(_s)) != _k(w):
+                        l = m.get(_s)
+            attrs = (f" data-pb-anim-match='{k}'"
+                     f" data-pb-round='{m.get('r')}'"
+                     f" data-pb-winner='{_k(w)}'"
+                     f" data-pb-loser='{_k(l)}'")
+            pill = ("<span class='pb-final-pill' data-pb-final-pill "
+                    "hidden>FINAL</span>")
+            return attrs, pill
 
         # First round each roster appears in (drives the BYE pill + ctx).
         first_seen = {}
@@ -2363,7 +2427,7 @@ def playoff_bracket(
         def direct_teams(m):
             return [m.get(s) for s in ("t1", "t2") if m.get(s) is not None]
 
-        def team_row(match, side, rid, bare=False):
+        def team_row(match, side, rid, bare=False, slot_for=None):
             winner = decided_winner(match)
             is_win = (not bare and winner is not None
                       and _k(winner) == _k(rid))
@@ -2413,7 +2477,13 @@ def playoff_bracket(
             elif is_loss:
                 cls += " pb-trow--loser"
             score = "" if bare else score_span(match, side)
-            return (f"<div class='{cls}'>{pill}{av}<div class='pb-tmain'>"
+            attrs = ""
+            if anim_on and not bare:
+                attrs = f" data-pb-team='{_k(rid)}'"
+                if slot_for is not None:
+                    attrs += f" data-pb-slot-for='{slot_for}'"
+            return (f"<div class='{cls}'{attrs}>{pill}{av}"
+                    f"<div class='pb-tmain'>"
                     f"<div class='pb-tname'>{tseed}{click}</div>{sub}</div>"
                     f"{score}"
                     f"</div>")
@@ -2465,7 +2535,13 @@ def playoff_bracket(
                     decided = (decided_winner(src_m) if fs[0] == "w"
                                else decided_loser(src_m))
                     if decided is not None:
-                        return team_row(match, side, decided)
+                        # An advanced winner's slot row links back to
+                        # its feeder match; the animation derives the
+                        # Winner-of placeholder it replaced from that
+                        # match's own card at play time.
+                        return team_row(match, side, decided,
+                                        slot_for=fs[1] if fs[0] == "w"
+                                        else None)
                 return tbd_row(match, side, kind_word(fs[0]))
             return tbd_row(match, side, None)
 
@@ -2502,7 +2578,8 @@ def playoff_bracket(
             right = (f"<span class='pb-mright'>{bye}{wk}</span>"
                      if (bye or wk) else "")
             dashed = " pb-match--dashed" if losers else ""
-            return (f"<div class='pb-match{dashed}'>"
+            anim_attrs, pill = _anim_bits(k, m)
+            return (f"<div class='pb-match{dashed}'{anim_attrs}>{pill}"
                     f"<div class='pb-mhead'><span>{names.get(k, '')}</span>"
                     f"{right}</div>"
                     f"{slot_row(m, 't1')}{slot_row(m, 't2')}</div>")
@@ -2527,6 +2604,28 @@ def playoff_bracket(
                     f"<div class='pb-ring'>&#9733;</div>"
                     f"<div class='pb-cname'>{champ_label}</div>"
                     f"<div class='pb-csub'>TBD{wk}</div></div>")
+
+        def _champ_veil(fm, w):
+            """The champion reveal for the animation surfaces: a hidden
+            veil over the bracket carrying one production pb-champ
+            card, dropped in place at center screen by app.js when the
+            final went final in the viewed week. Hidden (and absent
+            everywhere else) until then; without JS the in-tree champ
+            slot above still names the champion."""
+            nm = name_of(w)
+            av_url = avatar_by_name.get(nm)
+            if av_url:
+                ring = (f"<div class='pb-ring'>"
+                        f"<img src='{av_url}' alt=''></div>")
+            else:
+                ring = "<div class='pb-ring'>&#9733;</div>"
+            _wk_lab = _span_label(fm.get("r"))
+            wk = f" &middot; {_wk_lab}" if _wk_lab else ""
+            return (f"<div class='pb-champ-veil' data-pb-champ-veil hidden>"
+                    f"<div class='pb-champ pb-champ--veil'>{ring}"
+                    f"<div class='pb-cname'>{nm}</div>"
+                    f"<div class='pb-csub'>{champ_label}{wk}</div>"
+                    f"</div></div>")
 
         # --- connectors ---------------------------------------------------
         def connector(left_col, right_col, champ_dest=False):
@@ -2572,7 +2671,16 @@ def playoff_bracket(
                     + "".join(lines) + "</svg></div>")
 
         # --- assemble -----------------------------------------------------
-        show_champ = len(cols) >= 2
+        _final_match = by_id[final_key]
+        _champ_rid = decided_winner(_final_match)
+        # Animation surfaces: no champion card exists until a champion
+        # is decided (History, anim_week unset, keeps its TBD slot).
+        show_champ = (len(cols) >= 2
+                      and not (anim_on and _champ_rid is None))
+        if anim_on and _champ_rid is not None \
+                and animates(_final_match):
+            anim_state["champ_veil"] = _champ_veil(_final_match,
+                                                   _champ_rid)
         head_parts = []
         col_parts = []
         for ci, (r, col) in enumerate(cols):
@@ -2628,7 +2736,9 @@ def playoff_bracket(
                             f"<div class='pb-mchamp'>"
                             f"<span class='pb-mchamp-star'>&#9733;</span> "
                             f"{final_name}</div>" + body)
-                    pairs[k] = f"<div class='pb-mpair'>{body}</div>"
+                    _m_attrs, _m_pill = _anim_bits(k, m)
+                    pairs[k] = (f"<div class='pb-mpair'{_m_attrs}>"
+                                f"{_m_pill}{body}</div>")
                 pair_cols.append(pairs)
             # ordered[ci] = [(target pair index in col ci+1 or None, html)]
             ordered = [None] * len(cols)
@@ -2831,8 +2941,12 @@ def playoff_bracket(
 
     # data-br-moment="bracket": the columns build in left-to-right when the
     # bracket first scrolls into view (see the big-moment CSS in dashboard.css).
-    return (f"<div class='pb-wrap' data-br-moment='bracket'>"
-            f"{ctx_html}{winners_html}{losers_html}</div>")
+    _wrap_cls = "pb-wrap pb-wrap--anim" if anim_week is not None else "pb-wrap"
+    _wrap_attrs = (f" data-pb-anim-week='{anim_week}'"
+                   if anim_week is not None else "")
+    return (f"<div class='{_wrap_cls}' data-br-moment='bracket'{_wrap_attrs}>"
+            f"{ctx_html}{winners_html}{anim_state['champ_veil']}"
+            f"{losers_html}</div>")
 
 def seed_top_n_from_team_stats(team_stats, roster_map, playoff_size: int = 6):
     """
