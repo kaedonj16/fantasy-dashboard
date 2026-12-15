@@ -50,7 +50,7 @@ def test_controller_is_touch_only_and_hook_gated():
     assert "function ptrHook()" in block
     assert "typeof window.brPageRefresh === 'function'" in block
     assert "window.brSectionRefreshEligible()" in block
-    assert "if (!ptrHook()) return; // no hook, no gesture" in block
+    assert "if (!ptrHook()) { veto('no-hook'); return; } // no hook, no gesture" in block
     # No reload fallback for pages without a hook.
     assert "location.reload" not in block
 
@@ -129,6 +129,35 @@ def test_modal_gate_counts_only_visible_overlays():
         encoding="utf-8")
     assert "hidden #brRefreshOverlay in DOM = pull still refreshes" in harness
     assert "visible #brRefreshOverlay = no gesture" in harness
+
+
+def test_armed_touchcancel_fires_and_vetoes_are_recorded():
+    # Regression (2026-12-14): pull-to-refresh was dead on ScoreZone on
+    # iOS while Matchup worked. iOS fires touchcancel when a live
+    # re-render replaces the element under the finger (ScoreZone churns
+    # its DOM on every play/poll during games), and the cancel handler
+    # silently retracted even an armed pull: no chip, no refresh, no
+    # trace. An armed cancel now fires exactly like a release, an
+    # unarmed one records itself, and every touchstart veto names
+    # itself in window.__brPtrDiag so a dead pull on a real phone is
+    # diagnosable after the fact.
+    start = APP_JS.index("/* br-ptr:start */")
+    end = APP_JS.index("/* br-ptr:end */")
+    block = APP_JS[start:end]
+    assert "window.__brPtrDiag = diag;" in block
+    assert "veto('modal')" in block
+    assert "veto('scrolled')" in block
+    assert "veto('blocked-target')" in block
+    cancel = block[block.index("addEventListener('touchcancel'"):]
+    assert "diag.armedCancels++;" in cancel
+    assert "if (wasPull >= THRESHOLD && ptrHook())" in cancel
+    assert "veto('cancelled');" in cancel
+    # The harness drives the armed/unarmed/foreign cancel paths.
+    harness = (ROOT / "tests" / "pull_to_refresh_harness.mjs").read_text(
+        encoding="utf-8")
+    assert "armed pull + touchcancel = refresh fires" in harness
+    assert "unarmed pull + touchcancel = no refresh, veto recorded" in harness
+    assert "diagnostics name each touchstart veto" in harness
 
 
 # ── ScoreZone hook ────────────────────────────────────────────────────────────
