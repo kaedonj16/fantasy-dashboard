@@ -202,9 +202,43 @@ def test_get_turning_points_ranks_biggest_swings(fake_db):
 
 
 def test_get_turning_points_respects_limit(fake_db):
-    for i, prob in enumerate([0.6, 0.3, 0.7, 0.4, 0.8]):
+    # Top-2 swings run in opposite directions, so the shutout rule
+    # (see below) adds nothing and the limit holds exactly.
+    for i, prob in enumerate([0.5, 0.85, 0.45, 0.52, 0.58]):
         _seed_row(fake_db, prob, 50 - i * 10)
     assert len(drama.get_turning_points("L1", "2026", 3, "mid:7", limit=2)) == 2
+
+
+def test_get_turning_points_shutout_rule_adds_other_side(fake_db):
+    # Four biggest steps all move toward the left team; the right team's
+    # biggest step (smaller) must still appear, or a team that led for a
+    # stretch gets zero rows in its own turning points.
+    for i, prob in enumerate([0.40, 0.62, 0.74, 0.84, 0.92, 0.86, 0.95]):
+        _seed_row(fake_db, prob, 70 - i * 10)
+    points = drama.get_turning_points("L1", "2026", 3, "mid:7", limit=4)
+    assert len(points) == 5
+    # Chronological: the +0.08 step loses the top-4 cut, the -0.06 step
+    # is added back by the shutout rule.
+    assert [round(p["swing"], 2) for p in points] == [0.22, 0.12, 0.10, -0.06, 0.09]
+    assert [p["at"] for p in points] == sorted(p["at"] for p in points)
+
+
+def test_get_turning_points_no_shutout_add_when_both_sides_present(fake_db):
+    for i, prob in enumerate([0.40, 0.66, 0.44, 0.70, 0.48]):
+        _seed_row(fake_db, prob, 50 - i * 10)
+    points = drama.get_turning_points("L1", "2026", 3, "mid:7", limit=4)
+    assert len(points) == 4
+
+
+def test_turning_points_carry_previous_snapshot(fake_db):
+    _seed_row(fake_db, 0.40, 30, lpts=80.0, rpts=70.0)
+    _seed_row(fake_db, 0.18, 20, lpts=88.0, rpts=95.0)
+    points = drama.get_turning_points("L1", "2026", 3, "mid:7")
+    assert len(points) == 1
+    p = points[0]
+    assert p["prev_left_pts"] == 80.0 and p["prev_right_pts"] == 70.0
+    assert p["left_pts"] == 88.0 and p["right_pts"] == 95.0
+    assert p["prev_at"] < p["at"]
 
 
 def test_get_turning_points_empty_without_rows(fake_db):
@@ -258,13 +292,140 @@ def test_turning_points_copy_verbs():
     assert "fell back" in out
     assert "41%" in out and "63%" in out  # swing bar renders before/after as separate spans
     assert "Sun 1:24 PM" in out  # ET rendering of 17:24 UTC
-    assert "88.2" in out and "104.6" in out and "final" in out  # score with arrow and final
-    # The arrow is a real character: the score string is html.escape()d
-    # on the way out, so an "&rarr;" entity would surface as literal
-    # text on the page (Kaedon's screenshot, 2026-11-03).
-    assert "88.2 → 104.6 final" in out
-    assert "&rarr;" not in out and "&amp;rarr;" not in out
+    # Score at that moment is a plain pair, left first: no arrow, and
+    # never labeled "final" (the old "88.2 -> 104.6 final" read as a
+    # score progression to a final that it was not).
+    assert "88.2 - 104.6" in out
+    assert "final" not in out
+    assert "→" not in out and "&rarr;" not in out and "&amp;rarr;" not in out
     assert "\u2014" not in out
+
+
+def _point(**over):
+    p = {"at": datetime(2026, 9, 27, 17, 24, tzinfo=timezone.utc),
+         "swing": -0.17, "before": 0.34, "after": 0.17, "to": "right",
+         "left_name": "Team A", "right_name": "Team B",
+         "left_pts": 122.2, "right_pts": 158.1}
+    p.update(over)
+    return p
+
+
+def test_turning_points_html_is_collapsed_details_with_count_chip():
+    out = drama.turning_points_html([_point(), _point()])
+    assert '<details class="m-drama-history">' in out
+    assert "<summary" in out
+    assert "2 swings" in out
+    assert "Biggest" not in out  # no biggest-swing callout in the header
+    assert "m-drama-accent" in out  # same red edge as ScoreZone Moments
+    assert drama.turning_points_html([]) == ""
+
+
+def test_turning_points_odds_are_the_named_teams():
+    # Stored before/after are the LEFT team's odds (34 -> 17), but the
+    # headline names the right team: its odds are 66 -> 83, delta +17.
+    out = drama.turning_points_html([_point()])
+    assert "<b>Team B</b> pulled away" in out
+    assert "66%" in out and "83%" in out
+    assert "+17" in out
+    assert "Team B odds" in out
+    assert 'm-drama-tp-chip is-right' in out
+    assert "122.2 - 158.1" in out
+
+
+def test_turning_points_took_the_lead_only_on_a_real_cross():
+    # Right team named, its odds 49 -> 69: a real cross of 50.
+    out = drama.turning_points_html([
+        _point(before=0.51, after=0.31, swing=-0.20)])
+    assert "<b>Team B</b> took the lead" in out
+    # Left team named, 41 -> 63 also crosses; 73 -> 65 does not, it is
+    # a fall back with a negative delta on the named team.
+    out = drama.turning_points_html([
+        _point(to="left", before=0.41, after=0.63, swing=0.22)])
+    assert "<b>Team A</b> took the lead" in out
+    assert 'm-drama-tp-chip is-left' in out
+    out = drama.turning_points_html([
+        _point(to="left", before=0.73, after=0.65, swing=-0.08)])
+    assert "<b>Team A</b> fell back" in out
+    assert "-8" in out
+
+
+# ── cause attribution from live capture rows ────────────────────────────────
+
+def _cause_setup(fake_db):
+    base = datetime(2026, 9, 27, 17, 0, tzinfo=timezone.utc)
+    _seed_row(fake_db, 0.40, 30, lpts=80.0, rpts=70.0)
+    _seed_row(fake_db, 0.17, 20, lpts=88.0, rpts=95.0)
+    fake_db.rows[0]["observed_at"] = base
+    fake_db.rows[1]["observed_at"] = base + timedelta(minutes=10)
+    return base
+
+
+def _cap(pid, at, pts, raw, name=""):
+    return {"pid": pid, "roster_id": None, "name": name,
+            "observed_at": at, "actual_pts": pts, "observed_raw": raw}
+
+
+def test_cause_names_the_td_play(fake_db):
+    base = _cause_setup(fake_db)
+    rows = [
+        _cap("p9", base - timedelta(minutes=1), 10.0, {"pass_td": 1}),
+        _cap("p9", base + timedelta(minutes=6), 17.3, {"pass_td": 2}),
+        # A bigger gain on the OTHER team must not steal the cause.
+        _cap("p1", base - timedelta(minutes=1), 5.0, {"rec_td": 0}),
+        _cap("p1", base + timedelta(minutes=6), 17.0, {"rec_td": 1}),
+    ]
+    points = drama.get_turning_points(
+        "L1", "2026", 3, "mid:7",
+        player_names={"p9": "Pat QB", "p1": "Lou WR"},
+        player_sides={"p9": "right", "p1": "left"},
+        capture_rows=rows,
+    )
+    assert len(points) == 1
+    assert points[0]["cause"] == "Pat QB passing TD, +7.3"
+    out = drama.turning_points_html(points)
+    assert "Pat QB passing TD, +7.3" in out
+
+
+def test_cause_non_td_gain_wording(fake_db):
+    base = _cause_setup(fake_db)
+    rows = [
+        _cap("p9", base - timedelta(minutes=1), 10.0, {"pass_td": 1}),
+        _cap("p9", base + timedelta(minutes=6), 14.5, {"pass_td": 1}),
+    ]
+    points = drama.get_turning_points(
+        "L1", "2026", 3, "mid:7",
+        player_names={"p9": "Pat QB"}, player_sides={"p9": "right"},
+        capture_rows=rows,
+    )
+    assert points[0]["cause"] == "Pat QB +4.5 in that stretch"
+
+
+def test_cause_omitted_without_data(fake_db):
+    _cause_setup(fake_db)
+    points = drama.get_turning_points(
+        "L1", "2026", 3, "mid:7",
+        player_names={"p9": "Pat QB"}, player_sides={"p9": "right"},
+        capture_rows=[],
+    )
+    assert "cause" not in points[0]
+    out = drama.turning_points_html(points)
+    assert "m-drama-tp-cause" not in out
+    # The score pair still renders on line 2 without a cause.
+    assert "88.0 - 95.0" in out
+
+
+def test_cause_omitted_for_small_gain(fake_db):
+    base = _cause_setup(fake_db)
+    rows = [
+        _cap("p9", base - timedelta(minutes=1), 10.0, {"rush_td": 0}),
+        _cap("p9", base + timedelta(minutes=6), 12.0, {"rush_td": 0}),
+    ]
+    points = drama.get_turning_points(
+        "L1", "2026", 3, "mid:7",
+        player_names={"p9": "Pat QB"}, player_sides={"p9": "right"},
+        capture_rows=rows,
+    )
+    assert "cause" not in points[0]
 
 
 def test_format_moment_time():
@@ -366,7 +527,7 @@ def test_slide_shows_archived_turning_points_after_final(monkeypatch):
     _live_fixtures(monkeypatch, m)
     matchup, _half = _drama_matchup()
 
-    def _fake_points(league_id, season, week, matchup_key, limit=4):
+    def _fake_points(league_id, season, week, matchup_key, limit=4, **kwargs):
         assert (league_id, season, week, matchup_key) == ("L1", "2026", 2, "mid:7")
         return [{
             "at": datetime(2026, 9, 20, 17, 24, tzinfo=timezone.utc),
