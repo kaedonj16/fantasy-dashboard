@@ -3150,7 +3150,7 @@ BASE_HTML = """
          on load and the browser's inter-page gap is white too. Set data-theme
          and the <html> background up front so switching pages stays dark. -->
     <style>html{{background:#f8fafc}}html[data-theme="dark"]{{background:#020617}}</style>
-    <script>(function(){{try{{if(localStorage.getItem('theme')==='dark')document.documentElement.setAttribute('data-theme','dark');}}catch(e){{}}}})();</script>
+    <script>(function(){{try{{var t=localStorage.getItem('theme');var d=t==='dark'||((t!=='light')&&(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches));if(d)document.documentElement.setAttribute('data-theme','dark');}}catch(e){{}}}})();</script>
     <!-- Preload ONLY the active theme's #appSplash logo (the theme is already
          resolved by the boot script above) so the logo paints WITH its splash
          background instead of a beat after it. A static preload cannot know
@@ -5281,6 +5281,7 @@ def _nfl_offseason_mode(nfl_state, season) -> bool:
 _NAV_ICON_PATHS = {
     "bell": "<path d='M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9'/><path d='M10.3 21a1.94 1.94 0 0 0 3.4 0'/>",
     "moon": "<path d='M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z'/>",
+    "monitor": "<rect width='20' height='14' x='2' y='3' rx='2'/><path d='M8 21h8'/><path d='M12 17v4'/>",
     "sun": ("<circle cx='12' cy='12' r='4'/><path d='M12 2v2'/><path d='M12 20v2'/>"
             "<path d='m4.93 4.93 1.41 1.41'/><path d='m17.66 17.66 1.41 1.41'/><path d='M2 12h2'/>"
             "<path d='M20 12h2'/><path d='m6.34 17.66-1.41 1.41'/><path d='m19.07 4.93-1.41 1.41'/>"),
@@ -6501,16 +6502,24 @@ def build_nav(league_id: Optional[str], active: str, platform: str, season: int)
             "</div>"
     )
 
-    # Dark mode as a SWITCH row (used in settings dropdown): the switch
-    # visual is driven by :root[data-theme] in CSS, aria-checked by
-    # initDarkMode in app.js. The label no longer renames itself.
+    # Theme as a 3-way picker (used in settings dropdown): System follows
+    # the OS, Light/Dark are explicit. The container keeps the historical
+    # id settingsDarkModeBtn as a radiogroup; initDarkMode in app.js binds
+    # each option, stores the pick in localStorage 'theme', and marks the
+    # active option (aria-checked + .is-active). Icons name the current
+    # preference: monitor for System, sun for Light, moon for Dark.
     dark_mode_toggle_html = (
-            "<button type='button' class='settings-menu-item settings-theme-switch' id='settingsDarkModeBtn' role='switch' aria-checked='false'>"
-            "  " + _nav_icon("moon", cls="settings-menu-icon theme-icon light-icon") +
-            "  " + _nav_icon("sun", cls="settings-menu-icon theme-icon dark-icon", style="display:none;") +
-            "  <span class='settings-menu-label'>Dark Mode</span>"
-            "  <span class='settings-switch' aria-hidden='true'><span class='settings-switch-thumb'></span></span>"
-            "</button>"
+            "<div class='settings-menu-item settings-theme-picker' id='settingsDarkModeBtn' role='radiogroup' aria-label='Theme'>"
+            "  " + _nav_icon("monitor", cls="settings-menu-icon theme-icon system-icon") +
+            "  " + _nav_icon("sun", cls="settings-menu-icon theme-icon light-icon", style="display:none;") +
+            "  " + _nav_icon("moon", cls="settings-menu-icon theme-icon dark-icon", style="display:none;") +
+            "  <span class='settings-menu-label theme-text'>Theme: System</span>"
+            "  <span class='settings-theme-options'>"
+            "    <button type='button' class='settings-theme-option is-active' data-theme-pref='system' role='radio' aria-checked='true'>System</button>"
+            "    <button type='button' class='settings-theme-option' data-theme-pref='light' role='radio' aria-checked='false'>Light</button>"
+            "    <button type='button' class='settings-theme-option' data-theme-pref='dark' role='radio' aria-checked='false'>Dark</button>"
+            "  </span>"
+            "</div>"
     )
 
     # Notifications row: opens the notification settings modal.

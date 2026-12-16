@@ -126,10 +126,16 @@ def test_settings_menu_groups_in_order_sign_out_last(monkeypatch):
         "href='/logout'",
     )]
     assert order == sorted(order)
-    # Dark Mode is a switch row that shows state; the label never renames.
-    assert "role='switch' aria-checked='false'" in menu
-    assert "settings-switch" in menu
-    assert "theme-text" not in menu
+    # Theme is a 3-way picker now (System / Light / Dark): the row is a
+    # radiogroup, each preference is an explicit radio option, and the
+    # label names the current preference (Theme: System by default).
+    assert "role='radiogroup' aria-label='Theme'" in menu
+    assert "settings-theme-options" in menu
+    assert "data-theme-pref='system'" in menu
+    assert "data-theme-pref='light'" in menu
+    assert "data-theme-pref='dark'" in menu
+    assert "theme-text" in menu
+    assert "settings-switch" not in menu
     # Retired rows stay retired.
     assert "What's New" not in menu
     assert "Help / Support" not in menu
