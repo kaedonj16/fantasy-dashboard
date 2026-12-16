@@ -515,7 +515,7 @@ def support_page(platform: Optional[str] = None, season: Optional[int] = None,
                   <img src="/static/images/twitch-brands-solid.png" style="width:16px;height:16px;" alt="">
                   Twitch
                 </a>
-                <a class="link-pill" href="https://twitter.com/hoodiekj16" target="_blank" rel="noopener">
+                <a class="link-pill" href="https://x.com/brfantasyhq" target="_blank" rel="noopener">
                   <img src="/static/images/x-twitter-brands-solid.png" style="width:16px;height:16px;" alt="">
                   Twitter/X
                 </a>
@@ -702,9 +702,10 @@ def contact_page(platform: Optional[str] = None, season: Optional[int] = None,
             <div class="static-section">
               <div class="static-section-title">Reach us</div>
               <p>
-                Email is the best way to reach us for privacy requests, corrections, and account
-                issues. Discord is fastest for product questions and feedback. You can also follow
-                along on YouTube and X for site updates and dynasty content.
+                Found an error or have a suggestion? Send it to us on X at
+                <a href="https://x.com/brfantasyhq" target="_blank" rel="noopener">@brfantasyhq</a>.
+                That is where errors, corrections, and suggestions should go. Email is best for
+                privacy requests and account issues, and Discord works for product questions too.
               </p>
 
               <div style="display:flex; flex-wrap:wrap; gap:10px; margin-top:12px;">
@@ -719,9 +720,9 @@ def contact_page(platform: Optional[str] = None, season: Optional[int] = None,
                   <img src="/static/images/youtube-brands-solid.png" style="width:16px;height:16px;" alt="">
                   YouTube
                 </a>
-                <a class="contact-social-pill" href="https://x.com/hoodiekj" target="_blank" rel="noopener">
+                <a class="contact-social-pill" href="https://x.com/brfantasyhq" target="_blank" rel="noopener">
                   <img src="/static/images/x-twitter-brands-solid.png" style="width:16px;height:16px;" alt="">
-                  X / Twitter
+                  X / Twitter @brfantasyhq
                 </a>
               </div>
             </div>

@@ -81,7 +81,9 @@ def test_support_social_pills_use_brand_icons_like_contact():
     # The pills link where they always linked.
     assert "https://youtube.com/@hoodiekj" in PUBLIC
     assert "https://twitch.tv/hoodiekj1" in PUBLIC
-    assert "https://twitter.com/hoodiekj16" in PUBLIC
+    assert "https://x.com/brfantasyhq" in PUBLIC
+    assert "hoodiekj16" not in PUBLIC
+    assert "https://x.com/hoodiekj" not in PUBLIC
 
 
 # ── Item 2: /metrics shell parity ─────────────────────────────────────────────
