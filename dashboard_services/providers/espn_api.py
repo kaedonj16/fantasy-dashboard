@@ -865,7 +865,17 @@ def _box_scores_cached(
 @lru_cache(maxsize=16)
 def _playoff_schedule_cached(season: int, league_id: str) -> List[Dict[str, Any]]:
     lg = _league(season, league_id)
-    data = lg.espn_request.league_get(params={"view": "mMatchup"})
+    # mMatchupScore, NOT mMatchup: the mMatchup view's schedule entries
+    # carry no playoffTierType at all (verified on real payloads --
+    # league 252353, 2024/2025/2026: mMatchup entries have exactly
+    # away/home/id/matchupPeriodId/winner), so a bracket filter keyed
+    # on the tier silently never fired and every ESPN league fell back
+    # to "all games after the regular season", sweeping the
+    # consolation ladder into the winners bracket. mMatchupScore
+    # serves the same schedule WITH the tier on every entry (NONE /
+    # WINNERS_BRACKET / WINNERS_CONSOLATION_LADDER /
+    # LOSERS_CONSOLATION_LADDER).
+    data = lg.espn_request.league_get(params={"view": "mMatchupScore"})
     return data.get("schedule") or []
 
 
@@ -1366,35 +1376,72 @@ def espn_get_bracket_like(
         season: int,
         kind: str,
 ) -> List[Dict[str, Any]]:
+    """Sleeper-shaped bracket from ESPN's schedule (mMatchupScore).
+
+    ESPN tags every playoff game with playoffTierType: WINNERS_BRACKET
+    for the championship bracket, WINNERS_CONSOLATION_LADDER for the
+    placement games between bracket losers (3rd Place, ...), and
+    LOSERS_BRACKET / LOSERS_CONSOLATION_LADDER for the consolation
+    ladder the non-qualifiers play. The winners bracket is built from
+    the WINNERS_BRACKET games alone -- the earlier version of this
+    function read the schedule from the mMatchup view, whose entries
+    carry no tier at all, so its tier filter never fired and the
+    matchup-period fallback swept the whole league (consolation ladder
+    included) into a single "Finals" round.
+
+    ESPN materializes each round only once the previous one finishes,
+    so mid-playoffs only the early rounds exist in the schedule. The
+    served games are therefore completed against the seeded field
+    (utils.standings.complete_bracket_with_games): real games keep
+    their teams and winners, unposted rounds project with Winner-of
+    links, and the byes come from the field size -- the same bracket
+    shape every other platform serves.
+    """
     schedule = _playoff_schedule_cached(season, league_id)
     kind = kind.lower()
 
-    # ESPN does not populate playoffTierType for past seasons. Fall back to
-    # matchupPeriodId: playoff weeks come after the regular season.
     try:
         _lg = _league(season, league_id)
-        _reg_season_count = _safe_int(getattr(getattr(_lg, "settings", None), "reg_season_count", None))
+        _settings = getattr(_lg, "settings", None)
     except Exception:
-        _reg_season_count = 0
+        _lg = None
+        _settings = None
+    _reg_season_count = _safe_int(getattr(_settings, "reg_season_count", None))
+    _playoff_team_count = _safe_int(getattr(_settings, "playoff_team_count", None))
 
-    def keep(g):
-        p = (g.get("playoffTierType") or "").upper()
-        if p:
-            return ("WINNERS" in p) if kind == "winners" else ("LOSERS" in p or "CONSOLATION" in p)
-        # Fallback for past seasons with no tier type: playoff games are in
-        # matchup periods after the regular season. Without tier type we
-        # cannot distinguish consolation games, so only the winners bracket
-        # gets the fallback.
-        if not _reg_season_count or kind != "winners":
-            return False
-        return _safe_int(g.get("matchupPeriodId")) > _reg_season_count
+    # The field in ESPN's own seed order: each team's playoffSeed is
+    # its final regular-season rank, and the winners bracket is the
+    # top playoff_team_count of them.
+    _seed_ids: List[int] = []
+    try:
+        _seeded = []
+        for _t in (getattr(_lg, "teams", None) or []):
+            _tid = _safe_int(getattr(_t, "team_id", None)
+                             or getattr(_t, "id", None))
+            _seed = _safe_int(getattr(_t, "standing", None))
+            if _tid is not None and _seed:
+                _seeded.append((_seed, _tid))
+        _seed_ids = [tid for _, tid in sorted(_seeded)]
+    except Exception:
+        _seed_ids = []
+    _field = _seed_ids[:_playoff_team_count] \
+        if _playoff_team_count and _playoff_team_count >= 2 else []
 
-    games = [g for g in schedule if g.get("home") and g.get("away") and keep(g)]
-    if not games:
-        return []
+    def _tier(g):
+        return str(g.get("playoffTierType") or "").upper()
 
-    rounds = sorted({_safe_int(g.get("matchupPeriodId")) for g in games})
-    rmap = {mp: i + 1 for i, mp in enumerate(rounds)}
+    _tiered = any(_tier(g) for g in schedule)
+
+    def _family(g):
+        """winners / placement / losers / None (regular season)."""
+        t = _tier(g)
+        if not t or t == "NONE":
+            return None
+        if "CONSOLATION" in t or "LOSERS" in t:
+            return "placement" if "WINNERS" in t else "losers"
+        if "WINNERS" in t:
+            return "winners"
+        return None
 
     def _winner_loser(g):
         """Extract (winner, loser) team IDs from ESPN matchup data."""
@@ -1409,7 +1456,13 @@ def espn_get_bracket_like(
             return t2, t1
         if winner == "TIE":
             return None, None
-        # Fall back to comparing total points for completed games.
+        if winner:
+            # UNDECIDED / NONE_YET: the game is not final, however the
+            # live points stand. Do NOT fall back to comparing points
+            # (a two-week round in progress would crown its leader).
+            return None, None
+        # No winner field at all (older payloads): compare total
+        # points for completed games.
         try:
             h_pts = float(h.get("totalPoints") or 0)
             a_pts = float(a.get("totalPoints") or 0)
@@ -1423,22 +1476,134 @@ def espn_get_bracket_like(
             return t2, t1
         return None, None  # tie
 
-    out = []
-    for g in games:
-        h, a = g["home"], g["away"]
-        w, l = _winner_loser(g)
-        out.append({
-            "r": rmap.get(_safe_int(g.get("matchupPeriodId")), 1),
-            "m": _safe_int(g.get("id")),
-            "t1": _safe_int(h.get("teamId")),
-            "t2": _safe_int(a.get("teamId")),
-            "t1_from": None,
-            "t2_from": None,
-            "w": w,
-            "l": l,
-        })
+    def _matches(games):
+        """Schedule games -> Sleeper-shaped matches, rounds numbered
+        by the family's own matchup periods in order."""
+        periods = sorted({_safe_int(g.get("matchupPeriodId")) for g in games})
+        rmap = {mp: i + 1 for i, mp in enumerate(periods)}
+        out = []
+        for g in games:
+            h, a = g["home"], g["away"]
+            w, l = _winner_loser(g)
+            out.append({
+                "r": rmap.get(_safe_int(g.get("matchupPeriodId")), 1),
+                "m": _safe_int(g.get("id")),
+                "t1": _safe_int(h.get("teamId")),
+                "t2": _safe_int(a.get("teamId")),
+                "t1_from": None,
+                "t2_from": None,
+                "w": w,
+                "l": l,
+            })
+        return sorted(out, key=lambda x: (x["r"], x["m"]))
 
-    return sorted(out, key=lambda x: (x["r"], x["m"]))
+    def _wire_links(matches, link_key):
+        """Fill t1_from/t2_from by team matching: a team appearing in
+        round r+1 whose previous-round match records it under
+        ``link_key`` ("w" for advancement, "l" for placement games)
+        is fed by that match. Exact -- ESPN posts a round only once
+        its participants are set, so the recorded w/l of the earlier
+        round names the feeder unambiguously."""
+        by_round: Dict[int, list] = {}
+        for m in matches:
+            by_round.setdefault(m["r"], []).append(m)
+        for m in matches:
+            prev = by_round.get(m["r"] - 1, [])
+            if not prev:
+                continue
+            for side in ("t1", "t2"):
+                rid = m.get(side)
+                if rid is None:
+                    continue
+                for pm in prev:
+                    if pm.get(link_key) is not None \
+                            and _safe_int(pm.get(link_key)) == rid:
+                        m[f"{side}_from"] = {link_key: pm["m"]}
+                        break
+        return matches
+
+    playable = [g for g in schedule if g.get("home") and g.get("away")
+                and _safe_int((g.get("home") or {}).get("teamId"))
+                and _safe_int((g.get("away") or {}).get("teamId"))]
+
+    if not _tiered:
+        # No tier anywhere in the payload (pre-mMatchupScore seasons):
+        # playoff games are the matchup periods after the regular
+        # season. Without tiers the consolation games cannot be told
+        # apart, so only the winners bracket gets the fallback, as
+        # before.
+        if not _reg_season_count or kind != "winners":
+            return []
+        games = [g for g in playable
+                 if _safe_int(g.get("matchupPeriodId")) > _reg_season_count]
+        return _matches(games)
+
+    if kind == "losers":
+        return _wire_links(
+            _matches([g for g in playable if _family(g) == "losers"]), "w")
+
+    win_matches = _matches([g for g in playable if _family(g) == "winners"])
+    if not win_matches:
+        return []
+
+    placement = _matches([g for g in playable if _family(g) == "placement"])
+    if placement:
+        # Placement rounds share the winners bracket's periods:
+        # renumber them onto the winners round numbering.
+        _win_periods = sorted({_safe_int(g.get("matchupPeriodId"))
+                               for g in playable if _family(g) == "winners"})
+        _place_periods = sorted({_safe_int(g.get("matchupPeriodId"))
+                                 for g in playable if _family(g) == "placement"})
+        _pmap = {}
+        for mp in _place_periods:
+            _pmap[mp] = (_win_periods.index(mp) + 1) if mp in _win_periods \
+                else len(_win_periods) + _place_periods.index(mp) + 1
+        _period_by_match = {_safe_int(g.get("id")): _safe_int(g.get("matchupPeriodId"))
+                            for g in playable if _family(g) == "placement"}
+        for pm in placement:
+            pm["r"] = _pmap.get(_period_by_match.get(pm["m"]), pm["r"])
+
+    def _finish_placement(base_matches, base_max_m):
+        """Wire placement games' loser links against the winners
+        matches they will render beside (their m ids must reference
+        THAT set), renumber their own m above it, and stamp p=3 on
+        the game the two semifinal losers play."""
+        if not placement:
+            return []
+        for pm in placement:
+            pm["m"] = base_max_m + 1 + placement.index(pm)
+            for side in ("t1", "t2"):
+                rid = pm.get(side)
+                if rid is None:
+                    continue
+                for wm in base_matches:
+                    if wm["r"] == pm["r"] - 1 and wm.get("l") is not None \
+                            and _safe_int(wm.get("l")) == rid:
+                        pm[f"{side}_from"] = {"l": wm["m"]}
+                        break
+        _last_round = max(m["r"] for m in base_matches)
+        for pm in placement:
+            if pm["r"] == _last_round and pm["r"] > 1 \
+                    and pm.get("t1_from") and pm.get("t2_from"):
+                pm["p"] = 3
+        return placement
+
+    if _field:
+        from utils.standings import complete_bracket_with_games
+        merged = complete_bracket_with_games(_field, win_matches)
+        if merged is not None:
+            if placement:
+                # A served placement game replaces the scaffold's
+                # projected placement match; otherwise an eight-plus
+                # team field would render the 3rd-place game twice.
+                merged = [m for m in merged if not m.get("p")]
+            _max_m = max(m["m"] for m in merged)
+            return sorted(merged + _finish_placement(merged, _max_m),
+                          key=lambda x: (x["r"], x["m"]))
+    _wire_links(win_matches, "w")
+    _max_m = max(m["m"] for m in win_matches)
+    return sorted(win_matches + _finish_placement(win_matches, _max_m),
+                  key=lambda x: (x["r"], x["m"]))
 
 
 @lru_cache(maxsize=32)
@@ -2251,6 +2416,13 @@ def get_league_globals(season: int, league_id: str) -> Dict[str, Any]:
     }
     if playoff_week_start:
         league_settings["playoff_week_start"] = playoff_week_start
+    # ESPN playoff rounds can span two matchup weeks; the bracket's
+    # round week spans (service.playoff_round_week_spans) key on this
+    # Sleeper-style setting name. Without it a two-week-round league's
+    # rounds were labelled and scored as single weeks.
+    _po_len = _safe_int(getattr(settings, "playoff_matchup_period_length", None))
+    if _po_len and _po_len > 0:
+        league_settings["playoff_matchup_period_length"] = _po_len
 
     # Count ESPN divisions when teams carry division_id so standings can split.
     div_ids = set()
