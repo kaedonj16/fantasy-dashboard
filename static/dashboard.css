@@ -68073,6 +68073,7 @@ html.br-scroll-locked {
 .fa-gear              { background-image: url('gear.png'); filter: brightness(0) saturate(100%) invert(48%); }
 .fa-cog               { background-image: url('gear.png'); filter: brightness(0) saturate(100%) invert(48%); }
 .fa-trophy            { background-image: url('images/trophy-solid.png'); filter: brightness(0) saturate(100%) invert(72%) sepia(78%) saturate(865%) hue-rotate(354deg) brightness(101%) contrast(105%); }
+.fa-ticket            { background-image: url('images/ticket-solid.png'); filter: brightness(0) saturate(100%) invert(14%) sepia(83%) saturate(1200%) hue-rotate(199deg) brightness(95%) contrast(101%); }
 .fa-xmark             { background-image: url('images/xmark-solid.png'); filter: brightness(0) saturate(100%) invert(16%) sepia(0%) saturate(0%) hue-rotate(0deg) brightness(95%) contrast(100%); }
 
 .fa-crown             { background-image: url('images/crown-solid.png'); filter: brightness(0) saturate(100%) invert(15%) sepia(63%) saturate(1325%) hue-rotate(333deg) brightness(95%) contrast(88%); }

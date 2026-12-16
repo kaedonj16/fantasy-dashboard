@@ -54,20 +54,26 @@ def test_rank_delta_is_inline_right_of_the_rank_number():
 def test_phone_control_stack_keeps_the_settings_button():
     # Compact controls (Kaedon, 2026-12-16): the Dynasty / Redraft /
     # ROS segment goes full width with three equal segments, and the
-    # chip row is ONE nowrap row: five equal-flex position chips plus
-    # the Sort chip, divider hidden.
+    # chip line is ONE nowrap line: five equal-flex position chips
+    # plus the Sort chip, divider hidden. The row itself wraps only
+    # so the utility group (flex-basis 100% from the 768px block)
+    # drops to its own line; the positions group has a zero basis so
+    # the chip line can never be pushed off its line.
     assert ".pr-head-row1 .pr-seg { order: 2; flex: 1 1 100%; }" in PAGE
     assert ".pr-head-row1 .pr-segbtn { flex: 1; }" in PAGE
-    assert ".pr-head-row2 { flex-wrap: nowrap; gap: 6px; }" in PAGE
+    assert ".pr-head-row2 { flex-wrap: wrap; gap: 6px; }" in PAGE
     assert ".pr-vdiv { display: none; }" in PAGE
-    assert ".filter-positions { flex: 1 1 auto; flex-wrap: nowrap; overflow: visible; min-width: 0; }" in PAGE
+    assert ".filter-positions { flex: 1 1 0; flex-wrap: nowrap; overflow: visible; min-width: 0; }" in PAGE
     assert ".filter-positions .pos-pill { flex: 1 1 0; min-width: 0; min-height: 40px;" in PAGE
     # The old sliding sort pill is gone from the phone stack.
     assert ".pr-sort-toggle" not in PAGE
-    # The slim utility line keeps Legend / Settings visible on phones
-    # (Kaedon, 2026-11-22: he could not find the league settings on the
-    # phone page at all when the pinned-right group was hidden).
-    assert 'class="filter-row pr-util-row"' in PAGE
+    # The utility group keeps Legend / Settings visible on phones
+    # (Kaedon, 2026-11-22: he could not find the league settings on
+    # the phone page at all when the pinned-right group was hidden):
+    # at tablet / phone widths it takes its own full-width line
+    # under the chips, summary left and actions right.
+    assert 'class="pr-util-group"' in PAGE
+    assert ".pr-util-group {\n          order: 5;\n          flex: 1 1 100%;" in PAGE
     assert 'id="prSettingsBtn"' in PAGE
     # No inline league-format segment anywhere on the page: 1QB / SF
     # lives inside the Settings panel (id="prFormatSection").

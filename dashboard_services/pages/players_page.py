@@ -14,15 +14,18 @@ def build_players_shell() -> str:
 
         <!-- Controls: merged header rows. Row 1 pairs the title with the
              Dynasty / Redraft / ROS toggle and search; Row 2 is ONE
-             unified chip row (position chips, a divider, and a single
-             Sort chip whose menu carries the five sorts); Row 3 is the
-             slim utility line: league context left, Legend / Settings
-             right (the Settings button opens the panel holding league
-             format, league size and TE premium). Compact controls
-             approved by Kaedon 2026-12-16 (mock: player-rankings
-             compact controls). On phones the stack collapses to title,
-             full-width mode segment, search, chip row, utility line,
-             count. -->
+             unified row: position chips, a divider, and a single Sort
+             chip (whose menu carries the five sorts) on the left, and
+             the utility group on the right (league context, then
+             Legend / Settings; the Settings button opens the panel
+             holding league format, league size and TE premium).
+             Compact controls approved by Kaedon 2026-12-16 (mock:
+             player-rankings compact controls); the utility group
+             sharing Row 2's line is his same-day follow-up ("could
+             all be on the same row"). At tablet / phone widths the
+             utility group drops to its own full-width line under the
+             chips, and the phone stack collapses to title, full-width
+             mode segment, search, chip row, utility line, count. -->
         <div class="filter-controls-container">
           <!-- Row 1: title, format toggles, search -->
           <div class="filter-row filter-row-primary pr-head-row1">
@@ -56,11 +59,15 @@ def build_players_shell() -> str:
 
           </div>
 
-          <!-- View toggle (Rankings / By Category): revealed by
-               rankings.js only when a value-category snapshot exists
-               (fail closed: no snapshot, no toggle). Dynasty only;
-               categories are a monthly snapshot, values stay live. -->
-          <div class="filter-row pr-view-row" id="prViewToggleRow" style="display:none;">
+          <!-- View toggle (Rankings / By Category): Dynasty only, as
+               built in #3688, but it now renders immediately in
+               Dynasty mode instead of waiting for a snapshot to load
+               (Kaedon, 2026-12-16: the feature must be findable in
+               the mode where it belongs). rankings.js scopes the row
+               to Dynasty; without a snapshot the category view fails
+               closed to an honest empty state. Categories are a
+               monthly snapshot, values stay live. -->
+          <div class="filter-row pr-view-row" id="prViewToggleRow">
             <div class="pr-seg pr-seg-sm" role="group" aria-label="View" id="prViewSeg">
               <button type="button" class="pr-segbtn active" data-view="rankings" onclick="prSetViewMode('rankings')">Rankings</button>
               <button type="button" class="pr-segbtn" data-view="categories" onclick="prSetViewMode('categories')">By Category</button>
@@ -115,16 +122,16 @@ def build_players_shell() -> str:
                 <option value="name">Name (A-Z)</option>
               </select>
             </div>
-          </div>
-
-          <!-- Row 3: slim utility line: the active league's context on
-               the left, Legend / Settings grouped on the right (compact
-               controls, Kaedon 2026-12-16). -->
-          <div class="filter-row pr-util-row">
-            <!-- Current-settings summary: the active league's format,
-                 size and scoring basis at a glance (approved ROS mock,
-                 Kaedon 2026-11-22). Filled by updateSettingsIndicator()
-                 in rankings.js. -->
+            <!-- Utility group: the active league's context and the
+                 Legend / Settings buttons share Row 2's line on
+                 desktop, grouped on the right and vertically centered
+                 (Kaedon, 2026-12-16: "could all be on the same row");
+                 at tablet / phone widths the group drops to its own
+                 full-width line under the chips. The settings summary
+                 is the active league's format, size and scoring basis
+                 at a glance (approved ROS mock, Kaedon 2026-11-22),
+                 filled by updateSettingsIndicator() in rankings.js. -->
+            <span class="pr-util-group">
             <span id="prSettingsSummary" class="pr-settings-summary"></span>
             <span class="pr-util-actions">
               <span style="position:relative;">
@@ -200,6 +207,7 @@ def build_players_shell() -> str:
                 </div>
               </div>
               </span>
+            </span>
             </span>
           </div>
         </div>
@@ -822,13 +830,16 @@ def build_players_shell() -> str:
       }
       .pr-sort-opt:hover { background: var(--accent-soft); }
       .pr-sort-opt.active { background: var(--accent-soft); color: var(--accent); font-weight: 800; }
-      /* Row 3: the slim utility line. League context on the left,
-         Legend / Settings grouped on the right, slimmer buttons than
-         the old pinned-right group. */
-      .pr-util-row { justify-content: space-between; gap: 10px; padding-top: 0; flex-wrap: nowrap; }
-      .pr-util-row .pr-settings-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-      .pr-util-actions { display: flex; gap: 8px; flex: none; align-items: flex-start; }
-      .pr-util-row .filter-settings-btn { padding: 5px 12px; font-size: 12.5px; min-height: 32px; }
+      /* The utility group shares Row 2's line on desktop: league
+         context and the Legend / Settings buttons grouped on the
+         right, vertically centered with the chips, slimmer buttons
+         than the old pinned-right group. At tablet / phone widths
+         the group drops to its own full-width line under the chips
+         (see the max-width: 768px block). */
+      .pr-util-group { margin-left: auto; display: flex; align-items: center; gap: 10px; flex: none; }
+      .pr-util-group .pr-settings-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+      .pr-util-actions { display: flex; gap: 8px; flex: none; align-items: center; }
+      .pr-util-group .filter-settings-btn { padding: 5px 12px; font-size: 12.5px; min-height: 32px; }
       .pr-legend-tiers { display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; font-weight: 600; color: var(--text); }
       .pr-legend-tiers i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; }
       .pr-legend-note { font-size: 12.5px; line-height: 1.55; color: var(--text-muted); margin: 0; }
@@ -1056,10 +1067,18 @@ def build_players_shell() -> str:
           white-space: nowrap;
         }
         /* Row 2 at tablet widths: the chip row wraps as one group;
-           Legend / Settings live on their own utility line below. */
+           the utility group drops to its own full-width line below
+           the chips, league context left and Legend / Settings right,
+           the stacked arrangement the separate utility row gave. */
         .filter-row-secondary {
           flex-wrap: wrap;
           gap: 8px;
+        }
+        .pr-util-group {
+          order: 5;
+          flex: 1 1 100%;
+          margin-left: 0;
+          justify-content: space-between;
         }
         .filter-sort {
           min-width: 0;
@@ -1191,7 +1210,12 @@ def build_players_shell() -> str:
           margin-left: 0;
         }
         .filter-row-secondary { flex-wrap: wrap; gap: 8px; }
-        .pr-head-row2 { flex-wrap: nowrap; gap: 6px; }
+        /* The row wraps only so the utility group (flex-basis 100%
+           in the 768px block) drops to its own line; the chip line
+           itself stays one nowrap line because the positions group
+           below has a zero basis and grows into whatever room the
+           Sort chip leaves. */
+        .pr-head-row2 { flex-wrap: wrap; gap: 6px; }
         .pr-vdiv { display: none; }
         .pr-sort-chip { min-height: 40px; padding: 6px 9px; font-size: 12.5px; }
         /* ROS plain list on phones: the Exp. Games cell is hidden at
@@ -1207,7 +1231,7 @@ def build_players_shell() -> str:
         }
         #prTableScroll.pr-ros-plain #prTotalHeader { display: none !important; }
         #prTableScroll.pr-ros-plain .pr-name { justify-content: flex-start; }
-        .filter-positions { flex: 1 1 auto; flex-wrap: nowrap; overflow: visible; min-width: 0; }
+        .filter-positions { flex: 1 1 0; flex-wrap: nowrap; overflow: visible; min-width: 0; }
         .filter-positions .pos-pill { flex: 1 1 0; min-width: 0; min-height: 40px; padding-left: 2px; padding-right: 2px; }
         /* ADP-source view on phones: compact header labels so "Sleeper" /
            "BR Fantasy" / "Consensus" read clearly in the scrollable pane. */
@@ -1303,13 +1327,19 @@ def build_players_shell() -> str:
         object-fit: cover;
         object-position: top;
       }
+      /* Pick tile: a large navy ticket centered in the panel, so the
+         card reads as a draft-pick tile at a glance. The first cut
+         used a 26px glyph in the muted text tone on the light panel,
+         which read as an empty box on the live page (Kaedon,
+         2026-12-16). */
       .pr-cat-pickicon {
         width: 76px;
+        align-self: stretch;
         display: flex;
         align-items: center;
         justify-content: center;
-        font-size: 26px;
-        color: var(--text-muted);
+        font-size: 36px;
+        color: var(--accent);
       }
       .pr-cat-main {
         flex: 1;

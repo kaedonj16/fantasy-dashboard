@@ -2270,11 +2270,13 @@ def test_players_shell_ros_no_sort_bar_and_settings_button():
     assert 'id="prSizeSection"' in shell
     assert 'id="prSettingsBtn"' in shell
     assert 'id="prSettingsPanel"' in shell
-    # The Settings row stays visible on phones (it used to be hidden
-    # with the whole pinned-right group, which is why league settings
-    # could not be found). Since the compact-controls rework
-    # (2026-12-16) it is the slim utility line under the chip row.
-    assert 'class="filter-row pr-util-row"' in shell
+    # The Settings button stays visible on phones (it used to be
+    # hidden with the whole pinned-right group, which is why league
+    # settings could not be found). Since the compact-controls
+    # rework (2026-12-16) it rides the chip row's right-side utility
+    # group on desktop, which drops to its own line under the chips
+    # at phone widths.
+    assert 'class="pr-util-group"' in shell
     # Phone ROS rows: two tracks, Exp. Games header gone, player group
     # anchored at the start of the player track — never centered.
     assert ("#prTableScroll.pr-ros-plain .pr-name { justify-content: flex-start; }"
