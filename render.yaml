@@ -230,6 +230,31 @@ services:
         value: "1"
 
   - type: cron
+    name: value-category-snapshot
+    runtime: python
+    # Monthly snapshot (Kaedon, 2026-12-16): value categories freeze
+    # between snapshots and regenerate on the 1st, never daily. Render
+    # cron expressions are UTC: 14:00 UTC is 9am EST / 10am EDT.
+    schedule: "0 14 1 * *"
+    # standard (2GB), same as daily-job: the snapshot compute reuses the
+    # value-profiles feature build, whose memory profile is the daily
+    # job's. Crons bill per second, so a monthly run costs cents.
+    plan: standard
+    buildCommand: pip install --no-cache-dir -r requirements.txt
+    startCommand: python -m data_building.build_value_categories
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: DATABASE_URL
+        fromDatabase:
+          name: brfantasy-db
+          property: connectionString
+      - key: TZ
+        value: America/New_York
+      - key: PYTHON_ENV
+        value: production
+
+  - type: cron
     name: live-advanced-metrics
     runtime: python
     # Every 15 minutes so a finished game reaches the Advanced Metrics view within

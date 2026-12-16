@@ -52,6 +52,18 @@ def build_players_shell() -> str:
 
           </div>
 
+          <!-- View toggle (Rankings / By Category): revealed by
+               rankings.js only when a value-category snapshot exists
+               (fail closed: no snapshot, no toggle). Dynasty only;
+               categories are a monthly snapshot, values stay live. -->
+          <div class="filter-row pr-view-row" id="prViewToggleRow" style="display:none;">
+            <div class="pr-seg pr-seg-sm" role="group" aria-label="View" id="prViewSeg">
+              <button type="button" class="pr-segbtn active" data-view="rankings" onclick="prSetViewMode('rankings')">Rankings</button>
+              <button type="button" class="pr-segbtn" data-view="categories" onclick="prSetViewMode('categories')">By Category</button>
+            </div>
+            <span class="pr-cat-snapshot" id="prCatSnapshot"></span>
+          </div>
+
           <!-- Row 2: sliding-pill sort, position filters, Legend / Settings -->
           <div class="filter-row filter-row-secondary pr-head-row2">
             <span class="pr-grouplab" id="prSortLabel">Sort</span>
@@ -1166,6 +1178,130 @@ def build_players_shell() -> str:
         .pr-sort-toggle button { min-height: 44px; }
         #prCountRow button { min-height: 44px; }
       }
+      /* By Category view (monthly value-category snapshot): one shared
+         card template, sticky category titles, 3 cards per row on
+         desktop, 2 on tablet, 1 on phones. In category mode the sort
+         pill has no meaning; search and position pills keep working. */
+      .pr-view-row { justify-content: flex-start; gap: 10px; padding-top: 2px; }
+      .pr-cat-snapshot { font-size: 12px; font-weight: 600; color: var(--text-muted); }
+      .pr-cat-mode #prSortLabel,
+      .pr-cat-mode #prSortToggle,
+      .pr-cat-mode .pr-vdiv { display: none !important; }
+      .pr-cat-section { margin-bottom: 26px; }
+      .pr-cat-head {
+        position: sticky;
+        top: var(--pr-sticky-top, 60px);
+        z-index: 4;
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        padding: 10px 2px 8px;
+        background: var(--card-bg);
+        border-bottom: 2px solid var(--accent);
+        margin-bottom: 10px;
+      }
+      .pr-cat-title { font-size: 17px; font-weight: 800; color: var(--text); letter-spacing: -0.01em; }
+      .pr-cat-count { font-size: 12.5px; font-weight: 700; color: var(--text-muted); }
+      .pr-cat-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 10px;
+      }
+      @media (max-width: 1024px) {
+        .pr-cat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      }
+      @media (max-width: 640px) {
+        .pr-cat-grid { grid-template-columns: minmax(0, 1fr); }
+      }
+      .pr-cat-card {
+        display: flex;
+        align-items: stretch;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-card, 14px);
+        overflow: hidden;
+        min-width: 0;
+      }
+      .pr-cat-card.player-clickable { cursor: pointer; }
+      .pr-cat-card.player-clickable:hover { border-color: var(--accent); }
+      .pr-cat-photo {
+        flex: none;
+        width: 76px;
+        align-self: stretch;
+        display: flex;
+        align-items: flex-end;
+        background: var(--bg-alt, #f4f6f8);
+      }
+      .pr-cat-hs {
+        width: 76px;
+        height: 100%;
+        display: block;
+        object-fit: cover;
+        object-position: top;
+      }
+      .pr-cat-pickicon {
+        width: 76px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 26px;
+        color: var(--text-muted);
+      }
+      .pr-cat-main {
+        flex: 1;
+        min-width: 0;
+        padding: 9px 10px;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 3px;
+      }
+      .pr-cat-name {
+        font-size: 14.5px;
+        font-weight: 700;
+        color: var(--text);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .pr-cat-meta {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+        font-size: 11.5px;
+        font-weight: 600;
+        color: var(--text-muted);
+      }
+      .pr-cat-pospick {
+        background: var(--accent);
+        color: #fff;
+        font-size: 11px;
+        font-weight: 800;
+        padding: 2.5px 8px;
+        border-radius: var(--radius-pill);
+      }
+      .pr-cat-value {
+        flex: none;
+        align-self: center;
+        padding: 0 12px 0 4px;
+        text-align: right;
+      }
+      .pr-cat-value-num {
+        font-size: 19px;
+        font-weight: 800;
+        color: var(--accent);
+        line-height: 1.15;
+        font-variant-numeric: tabular-nums;
+      }
+      .pr-cat-value-lab {
+        font-size: 9.5px;
+        font-weight: 800;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--text-muted);
+      }
+
     </style>
 
     <!-- Player Rankings JS lives in static/rankings.js (injected below, deferred) -->
