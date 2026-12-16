@@ -1,0 +1,2695 @@
+{
+ "asof_season": 2026,
+ "data_through_season": 2025,
+ "generated_at": "2026-12-16T01:14:27Z",
+ "events": [
+  {
+   "id": "downs-kc",
+   "sort_date": "2026-11-10",
+   "date_label": "Nov 10, 2026",
+   "type": "Trade",
+   "headline": "Josh Downs to Kansas City",
+   "detail": "In-season trade, Indianapolis to Kansas City. Kansas City sends a 2027 fourth and a 2027 fifth; Indianapolis also sends a 2027 seventh.",
+   "subjects": [
+    {
+     "name": "Josh Downs",
+     "pos": "WR",
+     "team": "KC",
+     "role": "primary",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "representative 2025 chart IND WR3 -> projected KC WR2 in the destination's current room.",
+     "trigger": "Flips if the official depth chart orders the room differently than the prior season's representative chart, or if his projected share crosses the position band.",
+     "evidence": [
+      "As of the 2026 offseason (data through 2025): Josh Downs leaves IND for KC.",
+      "Stage 1 Role: representative 2025 chart IND WR3 -> projected KC WR2 in the destination's current room.",
+      "Stage 2 Translation (repriced): his 18.7 adjusted by the slot change 3 -> 2 (curve ratio 1.49), chair 16.0 dampens the projection halfway -> projected 21.9 (+3.2 pts, band 3.29)",
+      "Stage 3 Situation at KC: env +0, script +0 -> no dampen (pass environment index 65.6, RB environment index (context only) 50.5, trailing-share percentile 67.7)"
+     ]
+    },
+    {
+     "name": "Alec Pierce",
+     "pos": "WR",
+     "team": "IND",
+     "role": "departure",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "Alec Pierce representative 2025 chart WR2 -> WR2 among the remaining room.",
+     "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+     "evidence": [
+      "As of the 2026 offseason: Josh Downs leaves IND, vacating 18.7 opportunity points at WR.",
+      "Stage 1 Role: Alec Pierce representative 2025 chart WR2 -> WR2 among the remaining room.",
+      "Stage 2 Translation: inheritance +5.6 pts (second in the inheritance order).",
+      "Stage 3 Situation at IND: env +0, script +0 -> no dampen (pass environment index 58.1, RB environment index (context only) 73.1, trailing-share percentile 32.3)"
+     ],
+     "contract": {
+      "player": "Alec Pierce",
+      "pos": "WR",
+      "team": "IND",
+      "years": 4,
+      "total_m": 114.0,
+      "apy_m": 28.5,
+      "guaranteed_m": 84.0,
+      "signed": "2026-03-09",
+      "source": "Reuters, Mar 9, 2026, per NFL Network: $84M in total guarantees, $60M fully guaranteed at signing; maximum value $116M with incentives.",
+      "apy_rank": 11,
+      "guarantee_rank": null,
+      "label": "#11 highest-paid WR"
+     }
+    },
+    {
+     "name": "Rashee Rice",
+     "pos": "WR",
+     "team": "KC",
+     "role": "arrival",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "representative 2025 chart WR1 -> projected WR1 with the arrival inserted.",
+     "trigger": "Changes if the new arrival's role comes in smaller than projected, or if the incumbent's camp role holds ahead of him.",
+     "evidence": [
+      "Arrival (judge_mover v2 math): Rashee Rice (WR, KC) faces an arrival carrying 18.7 prior opportunity.",
+      "Stage 1 Role: representative 2025 chart WR1 -> projected WR1 with the arrival inserted.",
+      "Stage 2 Translation (repriced): his 28.9 adjusted by the slot change 1 -> 1 (curve ratio 1.00) -> projected 28.9 (+0.0 pts, band 3.29)",
+      "Stage 3 Situation at KC: env +0, script +0 -> no dampen (pass environment index 65.6, RB environment index (context only) 50.5, trailing-share percentile 67.7)"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "cousins-min",
+   "sort_date": "2026-11-10",
+   "date_label": "Nov 10, 2026",
+   "type": "Trade",
+   "headline": "Kirk Cousins back to Minnesota",
+   "detail": "In-season trade, Las Vegas to Minnesota, for a 2027 third-round pick.",
+   "subjects": [
+    {
+     "name": "Kirk Cousins",
+     "pos": "QB",
+     "team": "MIN",
+     "role": "primary",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "representative 2025 chart ATL QB2 -> projected MIN QB2 in the destination's current room.",
+     "trigger": "Moves off Balanced if the role read or the projected share crosses the position band once the official depth chart publishes.",
+     "evidence": [
+      "As of the 2026 offseason (data through 2025): Kirk Cousins leaves ATL for MIN.",
+      "Stage 1 Role: representative 2025 chart ATL QB2 -> projected MIN QB2 in the destination's current room.",
+      "Stage 2 Translation (repriced): his 28.1 adjusted by the slot change 2 -> 2 (curve ratio 1.00), chair 27.3 dampens the projection halfway -> projected 27.7 (-0.4 pts, band 2.76)",
+      "Stage 3 Situation at MIN: no components read -> no dampen"
+     ]
+    },
+    {
+     "name": "Kirk Cousins",
+     "pos": "QB",
+     "team": "MIN",
+     "role": "qb_change",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "the incoming QB was not a QB1 at his prior team and takes the vacated QB1 slot -> Stock Up.",
+     "trigger": "Changes if he does not hold the QB1 job into Week 1.",
+     "evidence": [
+      "QB change at MIN (as of 2026, data through 2025).",
+      "Outgoing QB1 relocates to a new starting job -> no displaced call.",
+      "Inheritor QB: the incoming QB was not a QB1 at his prior team and takes the vacated QB1 slot -> Stock Up.",
+      "Pass catchers: incoming line 9.97 pts/gm (2025, 281 att) vs outgoing 10.41 pts/gm (2025, 177 att) -> delta -0.44 vs band 1.5 -> Balanced.",
+      "Lead receiving RB (A.Jones, 41 targets in 2025): checkdown 18.8 -> 18.7, QB rush share 14.8 -> 5.0 -> score -9.7 vs band 8.0 -> Stock Up."
+     ]
+    },
+    {
+     "name": "Minnesota pass catchers",
+     "pos": null,
+     "team": "MIN",
+     "role": "qb_change",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "incoming line 9.97 pts/gm (2025, 281 att) vs outgoing 10.41 pts/gm (2025, 177 att) -> delta -0.44 vs band 1.5 -> Balanced.",
+     "trigger": "Changes if the incoming quarterback's passing line moves materially off his prior qualifying season.",
+     "evidence": [
+      "QB change at MIN (as of 2026, data through 2025).",
+      "Outgoing QB1 relocates to a new starting job -> no displaced call.",
+      "Inheritor QB: the incoming QB was not a QB1 at his prior team and takes the vacated QB1 slot -> Stock Up.",
+      "Pass catchers: incoming line 9.97 pts/gm (2025, 281 att) vs outgoing 10.41 pts/gm (2025, 177 att) -> delta -0.44 vs band 1.5 -> Balanced.",
+      "Lead receiving RB (A.Jones, 41 targets in 2025): checkdown 18.8 -> 18.7, QB rush share 14.8 -> 5.0 -> score -9.7 vs band 8.0 -> Stock Up."
+     ]
+    },
+    {
+     "name": "Aaron Jones",
+     "pos": "RB",
+     "team": "MIN",
+     "role": "qb_change",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "checkdown 18.8 -> 18.7, QB rush share 14.8 -> 5.0 -> score -9.7 vs band 8.0 -> Stock Up.",
+     "trigger": "Re-graded on the new quarterback's first games of checkdown and designed-target usage.",
+     "evidence": [
+      "QB change at MIN (as of 2026, data through 2025).",
+      "Outgoing QB1 relocates to a new starting job -> no displaced call.",
+      "Inheritor QB: the incoming QB was not a QB1 at his prior team and takes the vacated QB1 slot -> Stock Up.",
+      "Pass catchers: incoming line 9.97 pts/gm (2025, 281 att) vs outgoing 10.41 pts/gm (2025, 177 att) -> delta -0.44 vs band 1.5 -> Balanced.",
+      "Lead receiving RB (A.Jones, 41 targets in 2025): checkdown 18.8 -> 18.7, QB rush share 14.8 -> 5.0 -> score -9.7 vs band 8.0 -> Stock Up."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "allen-sf",
+   "sort_date": "2026-11-10",
+   "date_label": "Nov 10, 2026",
+   "type": "Trade",
+   "headline": "Keenan Allen to San Francisco",
+   "detail": "In-season trade, Indianapolis to San Francisco, for a 2027 sixth-round pick.",
+   "subjects": [
+    {
+     "name": "Keenan Allen",
+     "pos": "WR",
+     "team": "SF",
+     "role": "primary",
+     "call": null,
+     "label": "No Call",
+     "reason": "His second move of the 2026 cycle. The engine grades a move from the prior season's before-state, which for him is still his 2025 Chargers season, so grading this hop on top of the Indianapolis move would double-count it. The San Francisco room is still graded below.",
+     "trigger": "A call is made once the missing input exists; until then this stays a No Call rather than a guess.",
+     "evidence": [
+      "No call: His second move of the 2026 cycle. The engine grades a move from the prior season's before-state, which for him is still his 2025 Chargers season, so grading this hop on top of the Indianapolis move would double-count it. The San Francisco room is still graded below."
+     ]
+    },
+    {
+     "name": "Jauan Jennings",
+     "pos": "WR",
+     "team": "SF",
+     "role": "arrival",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "representative 2025 chart WR1 -> projected WR1 with the arrival inserted.",
+     "trigger": "Changes if the new arrival's role comes in smaller than projected, or if the incumbent's camp role holds ahead of him.",
+     "evidence": [
+      "Arrival (judge_mover v2 math): Jauan Jennings (WR, SF) faces an arrival carrying 23.0 prior opportunity.",
+      "Stage 1 Role: representative 2025 chart WR1 -> projected WR1 with the arrival inserted.",
+      "Stage 2 Translation (repriced): his 23.3 adjusted by the slot change 1 -> 1 (curve ratio 1.00) -> projected 23.3 (+0.0 pts, band 3.29)",
+      "Stage 3 Situation at SF: env +0, script -1 -> no dampen (pass environment index 58.1, RB environment index (context only) 65.6, trailing-share percentile 16.1)"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "brissett-bal",
+   "sort_date": "2026-11-06",
+   "date_label": "Nov 6, 2026",
+   "type": "Trade",
+   "headline": "Jacoby Brissett to Baltimore",
+   "detail": "In-season trade, Arizona to Baltimore. Baltimore sends a 2027 fourth and a 2028 seventh; Arizona also sends a 2027 fifth.",
+   "subjects": [
+    {
+     "name": "Jacoby Brissett",
+     "pos": "QB",
+     "team": "BAL",
+     "role": "primary",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "representative 2025 chart ARI QB2 -> projected BAL QB1 in the destination's current room.",
+     "trigger": "Flips if the official depth chart orders the room differently than the prior season's representative chart, or if his projected share crosses the position band.",
+     "evidence": [
+      "As of the 2026 offseason (data through 2025): Jacoby Brissett leaves ARI for BAL.",
+      "Stage 1 Role: representative 2025 chart ARI QB2 -> projected BAL QB1 in the destination's current room.",
+      "Stage 2 Translation (repriced): his 37.9 adjusted by the slot change 2 -> 1 (curve ratio 1.71), chair 26.0 dampens the projection halfway -> projected 45.4 (+7.6 pts, band 2.76)",
+      "Stage 3 Situation at BAL: no components read -> no dampen"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "mhj-hou",
+   "sort_date": "2026-10-11",
+   "date_label": "Oct 11, 2026",
+   "type": "Trade",
+   "headline": "Marvin Harrison Jr. to Houston",
+   "detail": "In-season trade, Arizona to Houston. Houston sends a 2027 second and a 2027 seventh; Arizona also sends a 2027 sixth.",
+   "subjects": [
+    {
+     "name": "Marvin Harrison",
+     "pos": "WR",
+     "team": "HOU",
+     "role": "primary",
+     "call": -1,
+     "label": "Stock Down",
+     "reason": "representative 2025 chart ARI WR1 -> projected HOU WR2 in the destination's current room.",
+     "trigger": "Flips if the official depth chart orders the room differently than the prior season's representative chart, or if his projected share crosses the position band.",
+     "evidence": [
+      "As of the 2026 offseason (data through 2025): Marvin Harrison leaves ARI for HOU.",
+      "Stage 1 Role: representative 2025 chart ARI WR1 -> projected HOU WR2 in the destination's current room.",
+      "Stage 2 Translation (repriced): his 21.1 adjusted by the slot change 1 -> 2 (curve ratio 0.71), chair 14.8 dampens the projection halfway -> projected 14.9 (-6.2 pts, band 3.29)",
+      "Stage 3 Situation at HOU: env +0, script -1 -> no dampen (pass environment index 64.5, RB environment index (context only) 8.6, trailing-share percentile 12.9)"
+     ]
+    },
+    {
+     "name": "Michael Wilson",
+     "pos": "WR",
+     "team": "ARI",
+     "role": "departure",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "Michael Wilson representative 2025 chart WR2 -> WR1 among the remaining room.",
+     "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+     "evidence": [
+      "As of the 2026 offseason: Marvin Harrison leaves ARI, vacating 21.1 opportunity points at WR.",
+      "Stage 1 Role: Michael Wilson representative 2025 chart WR2 -> WR1 among the remaining room.",
+      "Stage 2 Translation: inheritance +10.5 pts (first in the inheritance order).",
+      "Stage 3 Situation at ARI: env +0, script +1 -> no dampen (pass environment index 62.4, RB environment index (context only) 19.4, trailing-share percentile 77.4)"
+     ]
+    },
+    {
+     "name": "Zay Jones",
+     "pos": "WR",
+     "team": "ARI",
+     "role": "departure",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "Zay Jones representative 2025 chart WR3 -> WR2 among the remaining room.",
+     "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+     "evidence": [
+      "As of the 2026 offseason: Marvin Harrison leaves ARI, vacating 21.1 opportunity points at WR.",
+      "Stage 1 Role: Zay Jones representative 2025 chart WR3 -> WR2 among the remaining room.",
+      "Stage 2 Translation: inheritance +6.3 pts (second in the inheritance order).",
+      "Stage 3 Situation at ARI: env +0, script +1 -> no dampen (pass environment index 62.4, RB environment index (context only) 19.4, trailing-share percentile 77.4)"
+     ]
+    },
+    {
+     "name": "Nico Collins",
+     "pos": "WR",
+     "team": "HOU",
+     "role": "arrival",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "representative 2025 chart WR1 -> projected WR1 with the arrival inserted.",
+     "trigger": "Changes if the new arrival's role comes in smaller than projected, or if the incumbent's camp role holds ahead of him.",
+     "evidence": [
+      "Arrival (judge_mover v2 math): Nico Collins (WR, HOU) faces an arrival carrying 21.1 prior opportunity.",
+      "Stage 1 Role: representative 2025 chart WR1 -> projected WR1 with the arrival inserted.",
+      "Stage 2 Translation (repriced): his 25.3 adjusted by the slot change 1 -> 1 (curve ratio 1.00) -> projected 25.3 (+0.0 pts, band 3.29)",
+      "Stage 3 Situation at HOU: env +0, script -1 -> no dampen (pass environment index 64.5, RB environment index (context only) 8.6, trailing-share percentile 12.9)"
+     ],
+     "contract": {
+      "player": "Nico Collins",
+      "pos": "WR",
+      "team": "HOU",
+      "years": 3,
+      "total_m": 72.75,
+      "apy_m": 24.25,
+      "guaranteed_m": null,
+      "signed": "2024-05",
+      "source": "Extension reported May 2024: three years, $72.75M.",
+      "apy_rank": 15,
+      "guarantee_rank": null,
+      "label": null
+     }
+    }
+   ]
+  },
+  {
+   "id": "mccarthy-nyg",
+   "sort_date": "2026-09-28",
+   "date_label": "Sep 28, 2026",
+   "type": "Trade",
+   "headline": "J.J. McCarthy to the New York Giants",
+   "detail": "In-season trade, Minnesota to New York Giants, for a 2027 fifth-round pick.",
+   "subjects": [
+    {
+     "name": "J.J. McCarthy",
+     "pos": "QB",
+     "team": "NYG",
+     "role": "primary",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "representative 2025 chart MIN QB1 -> projected NYG QB1 in the destination's current room.",
+     "trigger": "Moves off Balanced if the role read or the projected share crosses the position band once the official depth chart publishes.",
+     "evidence": [
+      "As of the 2026 offseason (data through 2025): J.J. McCarthy leaves MIN for NYG.",
+      "Stage 1 Role: representative 2025 chart MIN QB1 -> projected NYG QB1 in the destination's current room.",
+      "Stage 2 Translation (repriced): his 27.3 adjusted by the slot change 1 -> 1 (curve ratio 1.00), chair 26.8 dampens the projection halfway -> projected 27.0 (-0.3 pts, band 2.76)",
+      "Stage 3 Situation at NYG: no components read -> no dampen"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "brown-ne",
+   "sort_date": "2026-06-01",
+   "date_label": "Jun 1, 2026",
+   "type": "Trade",
+   "headline": "A.J. Brown to New England",
+   "detail": "Trade, Philadelphia to New England. Philadelphia receives a 2028 first-round pick and a 2027 fifth.",
+   "subjects": [
+    {
+     "name": "A.J. Brown",
+     "pos": "WR",
+     "team": "NE",
+     "role": "primary",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "representative 2025 chart PHI WR1 -> projected NE WR1 in the destination's current room.",
+     "trigger": "Moves off Balanced if the role read or the projected share crosses the position band once the official depth chart publishes.",
+     "evidence": [
+      "As of the 2026 offseason (data through 2025): A.J. Brown leaves PHI for NE.",
+      "Stage 1 Role: representative 2025 chart PHI WR1 -> projected NE WR1 in the destination's current room.",
+      "Stage 2 Translation (repriced): his 29.9 adjusted by the slot change 1 -> 1 (curve ratio 1.00), chair 21.4 dampens the projection halfway -> projected 25.6 (-4.2 pts, band 3.29); slot improves or holds, so the chair cannot originate a Down",
+      "Stage 3 Situation at NE: env +0, script -1 -> no dampen (pass environment index 71.0, RB environment index (context only) 37.6, trailing-share percentile 0.0)"
+     ],
+     "contract": {
+      "player": "A.J. Brown",
+      "pos": "WR",
+      "team": "PHI",
+      "years": null,
+      "total_m": null,
+      "apy_m": 32.0,
+      "guaranteed_m": null,
+      "signed": "2024-04",
+      "source": "His Philadelphia extension, APY as reported in the USA Today highest-paid WR roundup, Feb 27, 2026. Shown as context on his card; it does not affect his call.",
+      "apy_rank": 6,
+      "guarantee_rank": null,
+      "label": "#6 highest-paid WR"
+     }
+    },
+    {
+     "name": "DeVonta Smith",
+     "pos": "WR",
+     "team": "PHI",
+     "role": "departure",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "DeVonta Smith representative 2025 chart WR2 -> WR1 among the remaining room.",
+     "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+     "evidence": [
+      "As of the 2026 offseason: A.J. Brown leaves PHI, vacating 29.9 opportunity points at WR.",
+      "Stage 1 Role: DeVonta Smith representative 2025 chart WR2 -> WR1 among the remaining room.",
+      "Stage 2 Translation: inheritance +14.9 pts (first in the inheritance order).",
+      "Stage 3 Situation at PHI: env +0, script -1 -> no dampen (pass environment index 41.9, RB environment index (context only) 28.0, trailing-share percentile 9.7)"
+     ],
+     "contract": {
+      "player": "DeVonta Smith",
+      "pos": "WR",
+      "team": "PHI",
+      "years": 3,
+      "total_m": 75.0,
+      "apy_m": 25.0,
+      "guaranteed_m": null,
+      "signed": "2024-04",
+      "source": "Extension reported Apr 2024: three years, $75M.",
+      "apy_rank": 14,
+      "guarantee_rank": null,
+      "label": null
+     }
+    },
+    {
+     "name": "Jahan Dotson",
+     "pos": "WR",
+     "team": "PHI",
+     "role": "departure",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "Jahan Dotson representative 2025 chart WR3 -> WR2 among the remaining room.",
+     "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+     "evidence": [
+      "As of the 2026 offseason: A.J. Brown leaves PHI, vacating 29.9 opportunity points at WR.",
+      "Stage 1 Role: Jahan Dotson representative 2025 chart WR3 -> WR2 among the remaining room.",
+      "Stage 2 Translation: inheritance +9.0 pts (second in the inheritance order).",
+      "Stage 3 Situation at PHI: env +0, script -1 -> no dampen (pass environment index 41.9, RB environment index (context only) 28.0, trailing-share percentile 9.7)"
+     ]
+    },
+    {
+     "name": "Mack Hollins",
+     "pos": "WR",
+     "team": "NE",
+     "role": "arrival",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "representative 2025 chart WR3 -> projected WR3 with the arrival inserted.",
+     "trigger": "Changes if the new arrival's role comes in smaller than projected, or if the incumbent's camp role holds ahead of him.",
+     "evidence": [
+      "Arrival (judge_mover v2 math): Mack Hollins (WR, NE) faces an arrival carrying 29.9 prior opportunity.",
+      "Stage 1 Role: representative 2025 chart WR3 -> projected WR3 with the arrival inserted.",
+      "Stage 2 Translation (repriced): his 15.9 adjusted by the slot change 3 -> 3 (curve ratio 1.00), chair 11.7 dampens the projection halfway -> projected 13.8 (-2.1 pts, band 3.29)",
+      "Stage 3 Situation at NE: env +0, script -1 -> no dampen (pass environment index 71.0, RB environment index (context only) 37.6, trailing-share percentile 0.0)"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "mendoza-lv",
+   "sort_date": "2026-04-23",
+   "date_label": "Apr 23, 2026",
+   "type": "Draft pick",
+   "headline": "Fernando Mendoza drafted by Las Vegas (1.01)",
+   "detail": "Draft, first round, pick 1.01, Indiana to Las Vegas.",
+   "subjects": [
+    {
+     "name": "Fernando Mendoza",
+     "pos": "QB",
+     "team": "LV",
+     "role": "primary",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "projected LV QB2 by expected share.",
+     "trigger": "Moves off Balanced if the role read or the projected share crosses the position band once the official depth chart publishes.",
+     "evidence": [
+      "As of the 2026 draft: Fernando Mendoza (QB, round 1) lands with LV.",
+      "Capital: round 1 expectation 29.9 opportunity, 13.5 PPG, typical slot 1 (round 1, n=27).",
+      "Stage 1 Role: projected LV QB2 by expected share.",
+      "Stage 2 Translation: room-adjusted 29.9 vs expectation 29.9 (+0.0 pts).",
+      "Stage 3 Situation at LV: no components read -> no dampen"
+     ]
+    },
+    {
+     "name": "Fernando Mendoza",
+     "pos": "QB",
+     "team": "LV",
+     "role": "qb_change",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "rookie Fernando Mendoza takes the vacated QB1 slot -> Stock Up.",
+     "trigger": "Changes if he does not hold the QB1 job into Week 1.",
+     "evidence": [
+      "QB change at LV (as of 2026, data through 2025).",
+      "Outgoing QB1 relocates to a new starting job -> no displaced call.",
+      "Inheritor QB: rookie Fernando Mendoza takes the vacated QB1 slot -> Stock Up.",
+      "Pass catchers: incoming QB is a rookie -> production delta unmeasurable -> Balanced.",
+      "Lead receiving RB (A.Jeanty): a QB style profile is unmeasurable (in: None, out: (career_att 3846, rush_share 5.0, checkdown_rate 18.7, pbp_targets 3666)) -> Balanced."
+     ]
+    },
+    {
+     "name": "Las Vegas pass catchers",
+     "pos": null,
+     "team": "LV",
+     "role": "qb_change",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "one of the two quarterbacks has no measurable style profile, so the receiving-back read cannot be graded past Balanced.",
+     "trigger": "Changes if the incoming quarterback's passing line moves materially off his prior qualifying season.",
+     "evidence": [
+      "QB change at LV (as of 2026, data through 2025).",
+      "Outgoing QB1 relocates to a new starting job -> no displaced call.",
+      "Inheritor QB: rookie Fernando Mendoza takes the vacated QB1 slot -> Stock Up.",
+      "Pass catchers: incoming QB is a rookie -> production delta unmeasurable -> Balanced.",
+      "Lead receiving RB (A.Jeanty): a QB style profile is unmeasurable (in: None, out: (career_att 3846, rush_share 5.0, checkdown_rate 18.7, pbp_targets 3666)) -> Balanced."
+     ]
+    },
+    {
+     "name": "Ashton Jeanty",
+     "pos": "RB",
+     "team": "LV",
+     "role": "qb_change",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "one of the two quarterbacks has no measurable style profile, so the receiving-back read cannot be graded past Balanced.",
+     "trigger": "Re-graded on the new quarterback's first games of checkdown and designed-target usage.",
+     "evidence": [
+      "QB change at LV (as of 2026, data through 2025).",
+      "Outgoing QB1 relocates to a new starting job -> no displaced call.",
+      "Inheritor QB: rookie Fernando Mendoza takes the vacated QB1 slot -> Stock Up.",
+      "Pass catchers: incoming QB is a rookie -> production delta unmeasurable -> Balanced.",
+      "Lead receiving RB (A.Jeanty): a QB style profile is unmeasurable (in: None, out: (career_att 3846, rush_share 5.0, checkdown_rate 18.7, pbp_targets 3666)) -> Balanced."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "love-ari",
+   "sort_date": "2026-04-23",
+   "date_label": "Apr 23, 2026",
+   "type": "Draft pick",
+   "headline": "Jeremiyah Love drafted by Arizona (1.03)",
+   "detail": "Draft, first round, pick 1.03, Notre Dame to Arizona.",
+   "subjects": [
+    {
+     "name": "Jeremiyah Love",
+     "pos": "RB",
+     "team": "ARI",
+     "role": "primary",
+     "call": -1,
+     "label": "Stock Down",
+     "reason": "projected ARI RB1 by expected share.",
+     "trigger": "Flips if the destination environment climbs out of the bottom tier or the adverse stack around the move breaks before Week 1.",
+     "evidence": [
+      "As of the 2026 draft: Jeremiyah Love (RB, round 1) lands with ARI.",
+      "Capital: round 1 expectation 30.2 opportunity, 14.6 PPG, typical slot 1 (round 1, n=10).",
+      "Stage 1 Role: projected ARI RB1 by expected share.",
+      "Stage 2 Translation: room-adjusted 30.2 vs expectation 30.2 (+0.0 pts).",
+      "Stage 3 Situation at ARI: env -1, script -1 -> dampens an Up call (RB environment index (PPG / rush success / line yards percentiles) 19.4, pass environment index (context only for an RB) 82.8, trailing-share percentile 77.4)",
+      "Stage 3 Situation ORIGINATION (narrow): positional environment index 19.4 (bottom tier) with the adverse stack [env adverse, script adverse] and no supportive component -> Stock Down."
+     ]
+    },
+    {
+     "name": "James Conner",
+     "pos": "RB",
+     "team": "ARI",
+     "role": "arrival",
+     "call": -1,
+     "label": "Stock Down",
+     "reason": "RB1 -> projected RB2 by prior share [arrival has no chart listing; low-confidence].",
+     "trigger": "Changes if the new arrival's role comes in smaller than projected, or if the incumbent's camp role holds ahead of him.",
+     "evidence": [
+      "Arrival (judge_mover v2 math): James Conner (RB, ARI) faces an arrival carrying 30.2 prior opportunity.",
+      "Stage 1 Role: RB1 -> projected RB2 by prior share [arrival has no chart listing; low-confidence].",
+      "Stage 2 Translation (repriced): his 26.3 adjusted by the slot change 1 -> 2 (curve ratio 0.52) -> projected 13.5 (-12.7 pts, band 4.18)",
+      "Stage 3 Situation at ARI: env -1, script -1 -> dampens an Up call (RB environment index (PPG / rush success / line yards percentiles) 19.4, pass environment index (context only for an RB) 82.8, trailing-share percentile 77.4)"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "tate-ten",
+   "sort_date": "2026-04-23",
+   "date_label": "Apr 23, 2026",
+   "type": "Draft pick",
+   "headline": "Carnell Tate drafted by Tennessee (1.04)",
+   "detail": "Draft, first round, pick 1.04, Ohio State to Tennessee.",
+   "subjects": [
+    {
+     "name": "Carnell Tate",
+     "pos": "WR",
+     "team": "TEN",
+     "role": "primary",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "projected TEN WR2 by expected share.",
+     "trigger": "Moves off Balanced if the role read or the projected share crosses the position band once the official depth chart publishes.",
+     "evidence": [
+      "As of the 2026 draft: Carnell Tate (WR, round 1) lands with TEN.",
+      "Capital: round 1 expectation 18.5 opportunity, 10.7 PPG, typical slot 2 (round 1, n=36).",
+      "Stage 1 Role: projected TEN WR2 by expected share.",
+      "Stage 2 Translation: room-adjusted 18.5 vs expectation 18.5 (+0.0 pts).",
+      "Stage 3 Situation at TEN: env +0, script +1 -> no dampen (pass environment index 32.3, RB environment index (context only) 33.3, trailing-share percentile 93.5)"
+     ]
+    },
+    {
+     "name": "Elic Ayomanor",
+     "pos": "WR",
+     "team": "TEN",
+     "role": "arrival",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "WR1 -> projected WR1 by prior share [arrival has no chart listing; low-confidence].",
+     "trigger": "Changes if the new arrival's role comes in smaller than projected, or if the incumbent's camp role holds ahead of him.",
+     "evidence": [
+      "Arrival (judge_mover v2 math): Elic Ayomanor (WR, TEN) faces an arrival carrying 18.5 prior opportunity.",
+      "Stage 1 Role: WR1 -> projected WR1 by prior share [arrival has no chart listing; low-confidence].",
+      "Stage 2 Translation (repriced): his 18.7 adjusted by the slot change 1 -> 1 (curve ratio 1.00) -> projected 18.7 (+0.0 pts, band 3.29)",
+      "Stage 3 Situation at TEN: env +0, script +1 -> no dampen (pass environment index 32.3, RB environment index (context only) 33.3, trailing-share percentile 93.5)"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "tyson-no",
+   "sort_date": "2026-04-23",
+   "date_label": "Apr 23, 2026",
+   "type": "Draft pick",
+   "headline": "Jordyn Tyson drafted by New Orleans (1.08)",
+   "detail": "Draft, first round, pick 1.08, Arizona State to New Orleans.",
+   "subjects": [
+    {
+     "name": "Jordyn Tyson",
+     "pos": "WR",
+     "team": "NO",
+     "role": "primary",
+     "call": -1,
+     "label": "Stock Down",
+     "reason": "projected NO WR4 by expected share.",
+     "trigger": "Flips if the official depth chart orders the room differently than the prior season's representative chart, or if his projected share crosses the position band.",
+     "evidence": [
+      "As of the 2026 draft: Jordyn Tyson (WR, round 1) lands with NO.",
+      "Capital: round 1 expectation 18.5 opportunity, 10.7 PPG, typical slot 2 (round 1, n=36).",
+      "Stage 1 Role: projected NO WR4 by expected share.",
+      "Stage 2 Translation: room-adjusted 6.5 vs expectation 18.5 (-12.1 pts).",
+      "Path-to-targets: entrenched alpha C.Olave (49.8% share) is contract-insulated -> Down.",
+      "Stage 3 Situation at NO: env +0, script +1 -> no dampen (pass environment index 53.8, RB environment index (context only) 16.1, trailing-share percentile 100.0)"
+     ]
+    },
+    {
+     "name": "Chris Olave",
+     "pos": "WR",
+     "team": "NO",
+     "role": "arrival",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "WR1 -> projected WR1 by prior share [arrival has no chart listing; low-confidence].",
+     "trigger": "Changes if the new arrival's role comes in smaller than projected, or if the incumbent's camp role holds ahead of him.",
+     "evidence": [
+      "Arrival (judge_mover v2 math): Chris Olave (WR, NO) faces an arrival carrying 18.5 prior opportunity.",
+      "Stage 1 Role: WR1 -> projected WR1 by prior share [arrival has no chart listing; low-confidence].",
+      "Stage 2 Translation (repriced): his 49.8 adjusted by the slot change 1 -> 1 (curve ratio 1.00) -> projected 49.8 (+0.0 pts, band 3.29)",
+      "Stage 3 Situation at NO: env +0, script +1 -> no dampen (pass environment index 53.8, RB environment index (context only) 16.1, trailing-share percentile 100.0)"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "simpson-lar",
+   "sort_date": "2026-04-23",
+   "date_label": "Apr 23, 2026",
+   "type": "Draft pick",
+   "headline": "Ty Simpson drafted by the Los Angeles Rams (1.13)",
+   "detail": "Draft, first round, pick 1.13, Alabama to Los Angeles Rams.",
+   "subjects": [
+    {
+     "name": "Ty Simpson",
+     "pos": "QB",
+     "team": "LAR",
+     "role": "primary",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "projected LAR QB1 by expected share.",
+     "trigger": "Moves off Balanced if the role read or the projected share crosses the position band once the official depth chart publishes.",
+     "evidence": [
+      "As of the 2026 draft: Ty Simpson (QB, round 1) lands with LAR.",
+      "Capital: round 1 expectation 29.9 opportunity, 13.5 PPG, typical slot 1 (round 1, n=27).",
+      "Stage 1 Role: projected LAR QB1 by expected share.",
+      "Stage 2 Translation: room-adjusted 29.9 vs expectation 29.9 (+0.0 pts).",
+      "Stage 3 Situation at LAR: no components read -> no dampen"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "sadiq-nyj",
+   "sort_date": "2026-04-23",
+   "date_label": "Apr 23, 2026",
+   "type": "Draft pick",
+   "headline": "Kenyon Sadiq drafted by the New York Jets (1.16)",
+   "detail": "Draft, first round, pick 1.16, Oregon to New York Jets.",
+   "subjects": [
+    {
+     "name": "Kenyon Sadiq",
+     "pos": "TE",
+     "team": "NYJ",
+     "role": "primary",
+     "call": -1,
+     "label": "Stock Down",
+     "reason": "projected NYJ TE2 by expected share.",
+     "trigger": "Flips if the official depth chart orders the room differently than the prior season's representative chart, or if his projected share crosses the position band.",
+     "evidence": [
+      "As of the 2026 draft: Kenyon Sadiq (TE, round 1) lands with NYJ.",
+      "Capital: round 1 expectation 19.3 opportunity, 9.9 PPG, typical slot 1 (round 1, n=8).",
+      "Stage 1 Role: projected NYJ TE2 by expected share.",
+      "Stage 2 Translation: room-adjusted 19.3 vs expectation 19.3 (+0.0 pts).",
+      "Path-to-targets: entrenched alpha G.Wilson (35.7% share) is contract-insulated -> Down.",
+      "Stage 3 Situation at NYJ: env -1, script +1 -> no dampen (pass environment index 14.0, RB environment index (context only) 29.0, trailing-share percentile 96.8)"
+     ]
+    },
+    {
+     "name": "Mason Taylor",
+     "pos": "TE",
+     "team": "NYJ",
+     "role": "arrival",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "TE1 -> projected TE1 by prior share [arrival has no chart listing; low-confidence].",
+     "trigger": "Changes if the new arrival's role comes in smaller than projected, or if the incumbent's camp role holds ahead of him.",
+     "evidence": [
+      "Arrival (judge_mover v2 math): Mason Taylor (TE, NYJ) faces an arrival carrying 19.3 prior opportunity.",
+      "Stage 1 Role: TE1 -> projected TE1 by prior share [arrival has no chart listing; low-confidence].",
+      "Stage 2 Translation (repriced): his 20.6 adjusted by the slot change 1 -> 1 (curve ratio 1.00) -> projected 20.6 (+0.0 pts, band 2.19)",
+      "Stage 3 Situation at NYJ: env -1, script +1 -> no dampen (pass environment index 14.0, RB environment index (context only) 29.0, trailing-share percentile 96.8)"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "lemon-phi",
+   "sort_date": "2026-04-23",
+   "date_label": "Apr 23, 2026",
+   "type": "Draft pick",
+   "headline": "Makai Lemon drafted by Philadelphia (1.20)",
+   "detail": "Draft, first round, pick 1.20, USC to Philadelphia. Philadelphia traded up.",
+   "subjects": [
+    {
+     "name": "Makai Lemon",
+     "pos": "WR",
+     "team": "PHI",
+     "role": "primary",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "projected PHI WR3 by expected share.",
+     "trigger": "Flips if the official depth chart orders the room differently than the prior season's representative chart, or if his projected share crosses the position band.",
+     "evidence": [
+      "As of the 2026 draft: Makai Lemon (WR, round 1) lands with PHI.",
+      "Capital: round 1 expectation 18.5 opportunity, 10.7 PPG, typical slot 2 (round 1, n=36).",
+      "Stage 1 Role: projected PHI WR3 by expected share.",
+      "Stage 2 Translation: room-adjusted 11.1 vs expectation 18.5 (-7.4 pts).",
+      "Path-to-targets: clearing alpha A.Brown (29.9% share) has 1 season(s) of commitment left -> Up (heir).",
+      "Stage 3 Situation at PHI: env +0, script -1 -> no dampen (pass environment index 41.9, RB environment index (context only) 28.0, trailing-share percentile 9.7)"
+     ]
+    },
+    {
+     "name": "A.J. Brown",
+     "pos": "WR",
+     "team": "PHI",
+     "role": "arrival",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "WR1 -> projected WR1 by prior share [arrival has no chart listing; low-confidence].",
+     "trigger": "Changes if the new arrival's role comes in smaller than projected, or if the incumbent's camp role holds ahead of him.",
+     "evidence": [
+      "Arrival (judge_mover v2 math): A.J. Brown (WR, PHI) faces an arrival carrying 18.5 prior opportunity.",
+      "Stage 1 Role: WR1 -> projected WR1 by prior share [arrival has no chart listing; low-confidence].",
+      "Stage 2 Translation (repriced): his 29.9 adjusted by the slot change 1 -> 1 (curve ratio 1.00) -> projected 29.9 (+0.0 pts, band 3.29)",
+      "Stage 3 Situation at PHI: env +0, script -1 -> no dampen (pass environment index 41.9, RB environment index (context only) 28.0, trailing-share percentile 9.7)"
+     ],
+     "contract": {
+      "player": "A.J. Brown",
+      "pos": "WR",
+      "team": "PHI",
+      "years": null,
+      "total_m": null,
+      "apy_m": 32.0,
+      "guaranteed_m": null,
+      "signed": "2024-04",
+      "source": "His Philadelphia extension, APY as reported in the USA Today highest-paid WR roundup, Feb 27, 2026. Shown as context on his card; it does not affect his call.",
+      "apy_rank": 6,
+      "guarantee_rank": null,
+      "label": "#6 highest-paid WR"
+     }
+    }
+   ]
+  },
+  {
+   "id": "concepcion-cle",
+   "sort_date": "2026-04-23",
+   "date_label": "Apr 23, 2026",
+   "type": "Draft pick",
+   "headline": "KC Concepcion drafted by Cleveland (1.24)",
+   "detail": "Draft, first round, pick 1.24, Texas A&M to Cleveland.",
+   "subjects": [
+    {
+     "name": "KC Concepcion",
+     "pos": "WR",
+     "team": "CLE",
+     "role": "primary",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "projected CLE WR2 by expected share.",
+     "trigger": "Flips if the official depth chart orders the room differently than the prior season's representative chart, or if his projected share crosses the position band.",
+     "evidence": [
+      "As of the 2026 draft: KC Concepcion (WR, round 1) lands with CLE.",
+      "Capital: round 1 expectation 18.5 opportunity, 10.7 PPG, typical slot 2 (round 1, n=36).",
+      "Stage 1 Role: projected CLE WR2 by expected share.",
+      "Stage 2 Translation: room-adjusted 18.5 vs expectation 18.5 (+0.0 pts).",
+      "Path-to-targets: clearing alpha J.Jeudy (23.8% share) has 1 season(s) of commitment left -> Up (heir).",
+      "Stage 3 Situation at CLE: env -1, script +1 -> no dampen (pass environment index 21.5, RB environment index (context only) 12.9, trailing-share percentile 80.6)"
+     ]
+    },
+    {
+     "name": "Jerry Jeudy",
+     "pos": "WR",
+     "team": "CLE",
+     "role": "arrival",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "WR1 -> projected WR1 by prior share [arrival has no chart listing; low-confidence].",
+     "trigger": "Changes if the new arrival's role comes in smaller than projected, or if the incumbent's camp role holds ahead of him.",
+     "evidence": [
+      "Arrival (judge_mover v2 math): Jerry Jeudy (WR, CLE) faces an arrival carrying 18.5 prior opportunity.",
+      "Stage 1 Role: WR1 -> projected WR1 by prior share [arrival has no chart listing; low-confidence].",
+      "Stage 2 Translation (repriced): his 23.8 adjusted by the slot change 1 -> 1 (curve ratio 1.00) -> projected 23.8 (+0.0 pts, band 3.29)",
+      "Stage 3 Situation at CLE: env -1, script +1 -> no dampen (pass environment index 21.5, RB environment index (context only) 12.9, trailing-share percentile 80.6)"
+     ],
+     "contract": {
+      "player": "Jerry Jeudy",
+      "pos": "WR",
+      "team": "CLE",
+      "years": 3,
+      "total_m": 52.5,
+      "apy_m": 17.5,
+      "guaranteed_m": null,
+      "signed": "2024-03",
+      "source": "Extension reported Mar 2024: three years, $52.5M.",
+      "apy_rank": 19,
+      "guarantee_rank": null,
+      "label": null
+     }
+    }
+   ]
+  },
+  {
+   "id": "cooper-nyj",
+   "sort_date": "2026-04-23",
+   "date_label": "Apr 23, 2026",
+   "type": "Draft pick",
+   "headline": "Omar Cooper Jr. drafted by the New York Jets (1.30)",
+   "detail": "Draft, first round, pick 1.30, Indiana to New York Jets.",
+   "subjects": [
+    {
+     "name": "Omar Cooper Jr.",
+     "pos": "WR",
+     "team": "NYJ",
+     "role": "primary",
+     "call": -1,
+     "label": "Stock Down",
+     "reason": "projected NYJ WR2 by expected share.",
+     "trigger": "Flips if the official depth chart orders the room differently than the prior season's representative chart, or if his projected share crosses the position band.",
+     "evidence": [
+      "As of the 2026 draft: Omar Cooper Jr. (WR, round 1) lands with NYJ.",
+      "Capital: round 1 expectation 18.5 opportunity, 10.7 PPG, typical slot 2 (round 1, n=36).",
+      "Stage 1 Role: projected NYJ WR2 by expected share.",
+      "Stage 2 Translation: room-adjusted 18.5 vs expectation 18.5 (+0.0 pts).",
+      "Path-to-targets: entrenched alpha G.Wilson (35.7% share) is contract-insulated -> Down.",
+      "Stage 3 Situation at NYJ: env -1, script +1 -> no dampen (pass environment index 15.1, RB environment index (context only) 29.0, trailing-share percentile 96.8)"
+     ]
+    },
+    {
+     "name": "Garrett Wilson",
+     "pos": "WR",
+     "team": "NYJ",
+     "role": "arrival",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "WR1 -> projected WR1 by prior share [arrival has no chart listing; low-confidence].",
+     "trigger": "Changes if the new arrival's role comes in smaller than projected, or if the incumbent's camp role holds ahead of him.",
+     "evidence": [
+      "Arrival (judge_mover v2 math): Garrett Wilson (WR, NYJ) faces an arrival carrying 18.5 prior opportunity.",
+      "Stage 1 Role: WR1 -> projected WR1 by prior share [arrival has no chart listing; low-confidence].",
+      "Stage 2 Translation (repriced): his 35.7 adjusted by the slot change 1 -> 1 (curve ratio 1.00) -> projected 35.7 (+0.0 pts, band 3.29)",
+      "Stage 3 Situation at NYJ: env -1, script +1 -> no dampen (pass environment index 15.1, RB environment index (context only) 29.0, trailing-share percentile 96.8)"
+     ],
+     "contract": {
+      "player": "Garrett Wilson",
+      "pos": "WR",
+      "team": "NYJ",
+      "years": null,
+      "total_m": null,
+      "apy_m": 32.5,
+      "guaranteed_m": null,
+      "signed": "2025-07",
+      "source": "APY as reported in the USA Today highest-paid WR roundup, Feb 27, 2026.",
+      "apy_rank": 5,
+      "guarantee_rank": null,
+      "label": "#5 highest-paid WR"
+     }
+    }
+   ]
+  },
+  {
+   "id": "price-sea",
+   "sort_date": "2026-04-23",
+   "date_label": "Apr 23, 2026",
+   "type": "Draft pick",
+   "headline": "Jadarian Price drafted by Seattle (1.32)",
+   "detail": "Draft, first round, pick 1.32, Notre Dame to Seattle.",
+   "subjects": [
+    {
+     "name": "Jadarian Price",
+     "pos": "RB",
+     "team": "SEA",
+     "role": "primary",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "projected SEA RB1 by expected share.",
+     "trigger": "Moves off Balanced if the role read or the projected share crosses the position band once the official depth chart publishes.",
+     "evidence": [
+      "As of the 2026 draft: Jadarian Price (RB, round 1) lands with SEA.",
+      "Capital: round 1 expectation 30.2 opportunity, 14.6 PPG, typical slot 1 (round 1, n=10).",
+      "Stage 1 Role: projected SEA RB1 by expected share.",
+      "Stage 2 Translation: room-adjusted 30.2 vs expectation 30.2 (+0.0 pts).",
+      "Stage 3 Situation at SEA: env +0, script +1 -> no dampen (RB environment index (PPG / rush success / line yards percentiles) 44.1, pass environment index (context only for an RB) 38.7, trailing-share percentile 3.2)"
+     ]
+    },
+    {
+     "name": "Zach Charbonnet",
+     "pos": "RB",
+     "team": "SEA",
+     "role": "arrival",
+     "call": -1,
+     "label": "Stock Down",
+     "reason": "RB2 -> projected RB3 by prior share [arrival has no chart listing; low-confidence].",
+     "trigger": "Changes if the new arrival's role comes in smaller than projected, or if the incumbent's camp role holds ahead of him.",
+     "evidence": [
+      "Arrival (judge_mover v2 math): Zach Charbonnet (RB, SEA) faces an arrival carrying 30.2 prior opportunity.",
+      "Stage 1 Role: RB2 -> projected RB3 by prior share [arrival has no chart listing; low-confidence].",
+      "Stage 2 Translation (repriced): his 24.8 adjusted by the slot change 2 -> 3 (curve ratio 0.53), chair 6.0 dampens the projection halfway -> projected 9.6 (-15.2 pts, band 4.18)",
+      "Stage 3 Situation at SEA: env +0, gap -1, script +1 -> no dampen (RB environment index (PPG / rush success / line yards percentiles) 44.1, pass environment index (context only for an RB) 38.7, gap O-line (interior) percentile 12.9, trailing-share percentile 3.2)"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "allen-ind",
+   "sort_date": "2026-04-01",
+   "date_label": "Spring 2026",
+   "type": "Signing",
+   "headline": "Keenan Allen to Indianapolis",
+   "detail": "Signing, Los Angeles Chargers to Indianapolis.",
+   "subjects": [
+    {
+     "name": "Keenan Allen",
+     "pos": "WR",
+     "team": "IND",
+     "role": "primary",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "representative 2025 chart LAC WR3 -> projected IND WR1 in the destination's current room.",
+     "trigger": "Flips if the official depth chart orders the room differently than the prior season's representative chart, or if his projected share crosses the position band.",
+     "evidence": [
+      "As of the 2026 offseason (data through 2025): Keenan Allen leaves LAC for IND.",
+      "Stage 1 Role: representative 2025 chart LAC WR3 -> projected IND WR1 in the destination's current room.",
+      "Stage 2 Translation (repriced): his 23.0 adjusted by the slot change 3 -> 1 (curve ratio 2.10), chair 22.8 dampens the projection halfway -> projected 35.6 (+12.5 pts, band 3.29)",
+      "Stage 3 Situation at IND: env +0, script +0 -> no dampen (pass environment index 58.1, RB environment index (context only) 73.1, trailing-share percentile 32.3)"
+     ]
+    },
+    {
+     "name": "Ladd McConkey",
+     "pos": "WR",
+     "team": "LAC",
+     "role": "departure",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "Ladd McConkey representative 2025 chart WR1 -> WR1 among the remaining room.",
+     "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+     "evidence": [
+      "As of the 2026 offseason: Keenan Allen leaves LAC, vacating 23.0 opportunity points at WR.",
+      "Stage 1 Role: Ladd McConkey representative 2025 chart WR1 -> WR1 among the remaining room.",
+      "Stage 2 Translation: inheritance +11.5 pts (first in the inheritance order).",
+      "Stage 3 Situation at LAC: env +0, script +0 -> no dampen (pass environment index 64.5, RB environment index (context only) 17.2, trailing-share percentile 54.8)"
+     ]
+    },
+    {
+     "name": "Quentin Johnston",
+     "pos": "WR",
+     "team": "LAC",
+     "role": "departure",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "Quentin Johnston representative 2025 chart WR2 -> WR2 among the remaining room.",
+     "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+     "evidence": [
+      "As of the 2026 offseason: Keenan Allen leaves LAC, vacating 23.0 opportunity points at WR.",
+      "Stage 1 Role: Quentin Johnston representative 2025 chart WR2 -> WR2 among the remaining room.",
+      "Stage 2 Translation: inheritance +6.9 pts (second in the inheritance order).",
+      "Stage 3 Situation at LAC: env +0, script +0 -> no dampen (pass environment index 64.5, RB environment index (context only) 17.2, trailing-share percentile 54.8)"
+     ]
+    },
+    {
+     "name": "Alec Pierce",
+     "pos": "WR",
+     "team": "IND",
+     "role": "arrival",
+     "call": -1,
+     "label": "Stock Down",
+     "reason": "representative 2025 chart WR2 -> projected WR3 with the arrival inserted.",
+     "trigger": "Changes if the new arrival's role comes in smaller than projected, or if the incumbent's camp role holds ahead of him.",
+     "evidence": [
+      "Arrival (judge_mover v2 math): Alec Pierce (WR, IND) faces an arrival carrying 23.0 prior opportunity.",
+      "Stage 1 Role: representative 2025 chart WR2 -> projected WR3 with the arrival inserted.",
+      "Stage 2 Translation (repriced): his 19.0 adjusted by the slot change 2 -> 3 (curve ratio 0.67) -> projected 12.7 (-6.2 pts, band 3.29)",
+      "Stage 3 Situation at IND: env +0, script +0 -> no dampen (pass environment index 58.1, RB environment index (context only) 73.1, trailing-share percentile 32.3)"
+     ],
+     "contract": {
+      "player": "Alec Pierce",
+      "pos": "WR",
+      "team": "IND",
+      "years": 4,
+      "total_m": 114.0,
+      "apy_m": 28.5,
+      "guaranteed_m": 84.0,
+      "signed": "2026-03-09",
+      "source": "Reuters, Mar 9, 2026, per NFL Network: $84M in total guarantees, $60M fully guaranteed at signing; maximum value $116M with incentives.",
+      "apy_rank": 11,
+      "guarantee_rank": null,
+      "label": "#11 highest-paid WR"
+     }
+    }
+   ]
+  },
+  {
+   "id": "wandale-ten",
+   "sort_date": "2026-03-19",
+   "date_label": "Mar 2026",
+   "type": "Signing",
+   "headline": "Wan'Dale Robinson to Tennessee",
+   "detail": "Signing, New York Giants to Tennessee.",
+   "subjects": [
+    {
+     "name": "Wan'Dale Robinson",
+     "pos": "WR",
+     "team": "TEN",
+     "role": "primary",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "representative 2025 chart NYG WR1 -> projected TEN WR1 in the destination's current room.",
+     "trigger": "Moves off Balanced if the role read or the projected share crosses the position band once the official depth chart publishes.",
+     "evidence": [
+      "As of the 2026 offseason (data through 2025): Wan'Dale Robinson leaves NYG for TEN.",
+      "Stage 1 Role: representative 2025 chart NYG WR1 -> projected TEN WR1 in the destination's current room.",
+      "Stage 2 Translation (repriced): his 31.2 adjusted by the slot change 1 -> 1 (curve ratio 1.00), chair 18.7 dampens the projection halfway -> projected 24.9 (-6.3 pts, band 3.29); slot improves or holds, so the chair cannot originate a Down",
+      "Stage 3 Situation at TEN: env +0, script +1 -> no dampen (pass environment index 32.3, RB environment index (context only) 33.3, trailing-share percentile 93.5)"
+     ]
+    },
+    {
+     "name": "Darius Slayton",
+     "pos": "WR",
+     "team": "NYG",
+     "role": "departure",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "Darius Slayton representative 2025 chart WR2 -> WR1 among the remaining room.",
+     "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+     "evidence": [
+      "As of the 2026 offseason: Wan'Dale Robinson leaves NYG, vacating 31.2 opportunity points at WR.",
+      "Stage 1 Role: Darius Slayton representative 2025 chart WR2 -> WR1 among the remaining room.",
+      "Stage 2 Translation: inheritance +9.4 pts (second in the inheritance order).",
+      "Stage 3 Situation at NYG: env +0, script +0 -> no dampen (pass environment index 37.6, RB environment index (context only) 54.8, trailing-share percentile 64.5)"
+     ]
+    },
+    {
+     "name": "Isaiah Hodgins",
+     "pos": "WR",
+     "team": "NYG",
+     "role": "departure",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "Isaiah Hodgins representative 2025 chart WR3 -> WR2 among the remaining room.",
+     "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+     "evidence": [
+      "As of the 2026 offseason: Wan'Dale Robinson leaves NYG, vacating 31.2 opportunity points at WR.",
+      "Stage 1 Role: Isaiah Hodgins representative 2025 chart WR3 -> WR2 among the remaining room.",
+      "Stage 2 Translation: inheritance +4.7 pts (second in the inheritance order).",
+      "Stage 3 Situation at NYG: env +0, script +0 -> no dampen (pass environment index 37.6, RB environment index (context only) 54.8, trailing-share percentile 64.5)"
+     ]
+    },
+    {
+     "name": "Elic Ayomanor",
+     "pos": "WR",
+     "team": "TEN",
+     "role": "arrival",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "representative 2025 chart WR2 -> projected WR2 with the arrival inserted.",
+     "trigger": "Changes if the new arrival's role comes in smaller than projected, or if the incumbent's camp role holds ahead of him.",
+     "evidence": [
+      "Arrival (judge_mover v2 math): Elic Ayomanor (WR, TEN) faces an arrival carrying 31.2 prior opportunity.",
+      "Stage 1 Role: representative 2025 chart WR2 -> projected WR2 with the arrival inserted.",
+      "Stage 2 Translation (repriced): his 18.7 adjusted by the slot change 2 -> 2 (curve ratio 1.00), chair 16.9 dampens the projection halfway -> projected 17.8 (-0.9 pts, band 3.29)",
+      "Stage 3 Situation at TEN: env +0, script +1 -> no dampen (pass environment index 32.3, RB environment index (context only) 33.3, trailing-share percentile 93.5)"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "waddle-den",
+   "sort_date": "2026-03-18",
+   "date_label": "Mar 18, 2026",
+   "type": "Trade",
+   "headline": "Jaylen Waddle to Denver",
+   "detail": "Trade, Miami to Denver. Denver sends its 2026 first, third and fourth; Miami also sends a 2026 fourth.",
+   "subjects": [
+    {
+     "name": "Jaylen Waddle",
+     "pos": "WR",
+     "team": "DEN",
+     "role": "primary",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "representative 2025 chart MIA WR1 -> projected DEN WR1 in the destination's current room.",
+     "trigger": "Moves off Balanced if the role read or the projected share crosses the position band once the official depth chart publishes.",
+     "evidence": [
+      "As of the 2026 offseason (data through 2025): Jaylen Waddle leaves MIA for DEN.",
+      "Stage 1 Role: representative 2025 chart MIA WR1 -> projected DEN WR1 in the destination's current room.",
+      "Stage 2 Translation (repriced): his 26.9 adjusted by the slot change 1 -> 1 (curve ratio 1.00), chair 23.3 dampens the projection halfway -> projected 25.1 (-1.8 pts, band 3.29)",
+      "Stage 3 Situation at DEN: env +1, script +0 -> no dampen (pass environment index 81.7, RB environment index (context only) 61.3, trailing-share percentile 29.0)"
+     ],
+     "contract": {
+      "player": "Jaylen Waddle",
+      "pos": "WR",
+      "team": "MIA",
+      "years": 3,
+      "total_m": 84.75,
+      "apy_m": 28.25,
+      "guaranteed_m": null,
+      "signed": "2024-05",
+      "source": "Extension reported May 2024: three years, $84.75M.",
+      "apy_rank": 12,
+      "guarantee_rank": null,
+      "label": "#12 highest-paid WR"
+     }
+    },
+    {
+     "name": "Malik Washington",
+     "pos": "WR",
+     "team": "MIA",
+     "role": "departure",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "Malik Washington representative 2025 chart WR2 -> WR1 among the remaining room.",
+     "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+     "evidence": [
+      "As of the 2026 offseason: Jaylen Waddle leaves MIA, vacating 26.9 opportunity points at WR.",
+      "Stage 1 Role: Malik Washington representative 2025 chart WR2 -> WR1 among the remaining room.",
+      "Stage 2 Translation: inheritance +4.0 pts (second in the inheritance order).",
+      "Stage 3 Situation at MIA: env -1, script +0 -> no dampen (pass environment index 23.7, RB environment index (context only) 57.0, trailing-share percentile 45.2)"
+     ]
+    },
+    {
+     "name": "D'Wayne Eskridge",
+     "pos": "WR",
+     "team": "MIA",
+     "role": "departure",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "D'Wayne Eskridge representative 2025 chart WR5 -> WR4 among the remaining room.",
+     "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+     "evidence": [
+      "As of the 2026 offseason: Jaylen Waddle leaves MIA, vacating 26.9 opportunity points at WR.",
+      "Stage 1 Role: D'Wayne Eskridge representative 2025 chart WR5 -> WR4 among the remaining room.",
+      "Stage 2 Translation: inheritance +4.0 pts (second in the inheritance order).",
+      "Stage 3 Situation at MIA: env -1, script +0 -> no dampen (pass environment index 23.7, RB environment index (context only) 57.0, trailing-share percentile 45.2)"
+     ]
+    },
+    {
+     "name": "Courtland Sutton",
+     "pos": "WR",
+     "team": "DEN",
+     "role": "arrival",
+     "call": -1,
+     "label": "Stock Down",
+     "reason": "representative 2025 chart WR1 -> projected WR2 with the arrival inserted.",
+     "trigger": "Changes if the new arrival's role comes in smaller than projected, or if the incumbent's camp role holds ahead of him.",
+     "evidence": [
+      "Arrival (judge_mover v2 math): Courtland Sutton (WR, DEN) faces an arrival carrying 26.9 prior opportunity.",
+      "Stage 1 Role: representative 2025 chart WR1 -> projected WR2 with the arrival inserted.",
+      "Stage 2 Translation (repriced): his 23.3 adjusted by the slot change 1 -> 2 (curve ratio 0.71) -> projected 16.5 (-6.8 pts, band 3.29)",
+      "Stage 3 Situation at DEN: env +1, script +0 -> no dampen (pass environment index 81.7, RB environment index (context only) 61.3, trailing-share percentile 29.0)"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "rwhite-was",
+   "sort_date": "2026-03-17",
+   "date_label": "Mar 2026",
+   "type": "Signing",
+   "headline": "Rachaad White to Washington",
+   "detail": "Signing, Tampa Bay to Washington. Reported as an inexpensive deal.",
+   "subjects": [
+    {
+     "name": "Rachaad White",
+     "pos": "RB",
+     "team": "WAS",
+     "role": "primary",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "representative 2025 chart TB RB2 -> projected WAS RB2 in the destination's current room.",
+     "trigger": "Moves off Balanced if the role read or the projected share crosses the position band once the official depth chart publishes.",
+     "evidence": [
+      "As of the 2026 offseason (data through 2025): Rachaad White leaves TB for WAS.",
+      "Stage 1 Role: representative 2025 chart TB RB2 -> projected WAS RB2 in the destination's current room.",
+      "Stage 2 Translation (repriced): his 20.0 adjusted by the slot change 2 -> 2 (curve ratio 1.00), chair 18.5 dampens the projection halfway -> projected 19.2 (-0.8 pts, band 4.18)",
+      "Stage 3 Situation at WAS: env +0, gap -1, script -1 -> dampens an Up call (RB environment index (PPG / rush success / line yards percentiles) 58.1, pass environment index (context only for an RB) 23.7, gap O-line (interior) percentile 22.6, trailing-share percentile 87.1)"
+     ],
+     "contract": {
+      "player": "Rachaad White",
+      "pos": "RB",
+      "team": "WAS",
+      "years": null,
+      "total_m": null,
+      "apy_m": null,
+      "guaranteed_m": null,
+      "signed": "2026-03",
+      "source": "ESPN free-agency coverage, Mar 17, 2026: an inexpensive deal. Terms not disclosed in the reports.",
+      "apy_rank": null,
+      "guarantee_rank": null,
+      "label": null
+     }
+    },
+    {
+     "name": "Bucky Irving",
+     "pos": "RB",
+     "team": "TB",
+     "role": "departure",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "Bucky Irving representative 2025 chart RB1 -> RB1 among the remaining room.",
+     "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+     "evidence": [
+      "As of the 2026 offseason: Rachaad White leaves TB, vacating 20.0 opportunity points at RB.",
+      "Stage 1 Role: Bucky Irving representative 2025 chart RB1 -> RB1 among the remaining room.",
+      "Stage 2 Translation: inheritance +10.0 pts (first in the inheritance order).",
+      "Stage 3 Situation at TB: env +0, gap +0, script +0 -> no dampen (RB environment index (PPG / rush success / line yards percentiles) 34.4, pass environment index (context only for an RB) 29.0, gap O-line (interior) percentile 48.4, trailing-share percentile 48.4)"
+     ]
+    },
+    {
+     "name": "Jacory Croskey-Merritt",
+     "pos": "RB",
+     "team": "WAS",
+     "role": "arrival",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "representative 2025 chart RB1 -> projected RB1 with the arrival inserted.",
+     "trigger": "Changes if the new arrival's role comes in smaller than projected, or if the incumbent's camp role holds ahead of him.",
+     "evidence": [
+      "Arrival (judge_mover v2 math): Jacory Croskey-Merritt (RB, WAS) faces an arrival carrying 20.0 prior opportunity.",
+      "Stage 1 Role: representative 2025 chart RB1 -> projected RB1 with the arrival inserted.",
+      "Stage 2 Translation (repriced): his 21.9 adjusted by the slot change 1 -> 1 (curve ratio 1.00) -> projected 21.9 (+0.0 pts, band 4.18)",
+      "Stage 3 Situation at WAS: env +0, gap -1, script -1 -> dampens an Up call (RB environment index (PPG / rush success / line yards percentiles) 58.1, pass environment index (context only for an RB) 23.7, gap O-line (interior) percentile 22.6, trailing-share percentile 87.1)"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "kyler-min",
+   "sort_date": "2026-03-16",
+   "date_label": "Mar 2026",
+   "type": "Signing",
+   "headline": "Kyler Murray to Minnesota",
+   "detail": "Signing, Arizona to Minnesota. Reported terms: one year, $1.3M, to compete with J.J. McCarthy.",
+   "subjects": [
+    {
+     "name": "Kyler Murray",
+     "pos": "QB",
+     "team": "MIN",
+     "role": "primary",
+     "call": -1,
+     "label": "Stock Down",
+     "reason": "representative 2025 chart ARI QB1 -> projected MIN QB2 in the destination's current room.",
+     "trigger": "Flips if the official depth chart orders the room differently than the prior season's representative chart, or if his projected share crosses the position band.",
+     "evidence": [
+      "As of the 2026 offseason (data through 2025): Kyler Murray leaves ARI for MIN.",
+      "Stage 1 Role: representative 2025 chart ARI QB1 -> projected MIN QB2 in the destination's current room.",
+      "Stage 2 Translation (repriced): his 35.4 adjusted by the slot change 1 -> 2 (curve ratio 0.58) -> projected 20.7 (-14.7 pts, band 2.76)",
+      "Stage 3 Situation at MIN: no components read -> no dampen"
+     ],
+     "contract": {
+      "player": "Kyler Murray",
+      "pos": "QB",
+      "team": "MIN",
+      "years": 1,
+      "total_m": 1.3,
+      "apy_m": 1.3,
+      "guaranteed_m": null,
+      "signed": "2026-03",
+      "source": "PFF 2026 offseason tracker, Mar 2026: one year, $1.3M. Arizona pays the remainder of his prior deal.",
+      "apy_rank": 12,
+      "guarantee_rank": null,
+      "label": null
+     }
+    },
+    {
+     "name": "J.J. McCarthy",
+     "pos": "QB",
+     "team": "MIN",
+     "role": "qb_change",
+     "call": -1,
+     "label": "Stock Down",
+     "reason": "the outgoing QB1 does not relocate to a new starting job in this event set -> Stock Down.",
+     "trigger": "Changes if he lands a new starting job before Week 1.",
+     "evidence": [
+      "QB change at MIN (as of 2026, data through 2025).",
+      "Displaced QB: the outgoing QB1 does not relocate to a new starting job in this event set -> Stock Down.",
+      "Incoming QB was a QB1 at his prior team (a relocating starter) -> no inheritor call.",
+      "Pass catchers: incoming line 10.41 pts/gm (2025, 177 att) vs outgoing 8.74 pts/gm (2025, 273 att) -> delta +1.67 vs band 1.5 -> Stock Up.",
+      "Lead receiving RB (A.Jones, 41 targets in 2025): checkdown 15.8 -> 18.8, QB rush share 9.3 -> 14.8 -> score +2.5 vs band 8.0 -> Balanced."
+     ]
+    },
+    {
+     "name": "Minnesota pass catchers",
+     "pos": null,
+     "team": "MIN",
+     "role": "qb_change",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "incoming line 10.41 pts/gm (2025, 177 att) vs outgoing 8.74 pts/gm (2025, 273 att) -> delta +1.67 vs band 1.5 -> Stock Up.",
+     "trigger": "Changes if the incoming quarterback's passing line moves materially off his prior qualifying season.",
+     "evidence": [
+      "QB change at MIN (as of 2026, data through 2025).",
+      "Displaced QB: the outgoing QB1 does not relocate to a new starting job in this event set -> Stock Down.",
+      "Incoming QB was a QB1 at his prior team (a relocating starter) -> no inheritor call.",
+      "Pass catchers: incoming line 10.41 pts/gm (2025, 177 att) vs outgoing 8.74 pts/gm (2025, 273 att) -> delta +1.67 vs band 1.5 -> Stock Up.",
+      "Lead receiving RB (A.Jones, 41 targets in 2025): checkdown 15.8 -> 18.8, QB rush share 9.3 -> 14.8 -> score +2.5 vs band 8.0 -> Balanced."
+     ]
+    },
+    {
+     "name": "Aaron Jones",
+     "pos": "RB",
+     "team": "MIN",
+     "role": "qb_change",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "checkdown 15.8 -> 18.8, QB rush share 9.3 -> 14.8 -> score +2.5 vs band 8.0 -> Balanced.",
+     "trigger": "Re-graded on the new quarterback's first games of checkdown and designed-target usage.",
+     "evidence": [
+      "QB change at MIN (as of 2026, data through 2025).",
+      "Displaced QB: the outgoing QB1 does not relocate to a new starting job in this event set -> Stock Down.",
+      "Incoming QB was a QB1 at his prior team (a relocating starter) -> no inheritor call.",
+      "Pass catchers: incoming line 10.41 pts/gm (2025, 177 att) vs outgoing 8.74 pts/gm (2025, 273 att) -> delta +1.67 vs band 1.5 -> Stock Up.",
+      "Lead receiving RB (A.Jones, 41 targets in 2025): checkdown 15.8 -> 18.8, QB rush share 9.3 -> 14.8 -> score +2.5 vs band 8.0 -> Balanced."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "njoku-lac",
+   "sort_date": "2026-03-16",
+   "date_label": "Mar 2026",
+   "type": "Signing",
+   "headline": "David Njoku to the Los Angeles Chargers",
+   "detail": "Signing, Cleveland to Los Angeles Chargers. Reported terms: one year, up to $8M.",
+   "subjects": [
+    {
+     "name": "David Njoku",
+     "pos": "TE",
+     "team": "LAC",
+     "role": "primary",
+     "call": -1,
+     "label": "Stock Down",
+     "reason": "representative 2025 chart CLE TE1 -> projected LAC TE2 in the destination's current room.",
+     "trigger": "Flips if the official depth chart orders the room differently than the prior season's representative chart, or if his projected share crosses the position band.",
+     "evidence": [
+      "As of the 2026 offseason (data through 2025): David Njoku leaves CLE for LAC.",
+      "Stage 1 Role: representative 2025 chart CLE TE1 -> projected LAC TE2 in the destination's current room.",
+      "Stage 2 Translation (repriced): his 14.3 adjusted by the slot change 1 -> 2 (curve ratio 0.47), chair 5.9 dampens the projection halfway -> projected 6.4 (-8.0 pts, band 2.19)",
+      "Stage 3 Situation at LAC: env +0, script +0 -> no dampen (pass environment index 40.9, RB environment index (context only) 17.2, trailing-share percentile 54.8)"
+     ],
+     "contract": {
+      "player": "David Njoku",
+      "pos": "TE",
+      "team": "LAC",
+      "years": 1,
+      "total_m": 8.0,
+      "apy_m": 8.0,
+      "guaranteed_m": null,
+      "signed": "2026-03",
+      "source": "Bleacher Report free-agency tracker, Mar 2026: one year, up to $8M.",
+      "apy_rank": 12,
+      "guarantee_rank": null,
+      "label": null
+     }
+    },
+    {
+     "name": "Harold Fannin",
+     "pos": "TE",
+     "team": "CLE",
+     "role": "departure",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "Harold Fannin representative 2025 chart TE2 -> TE1 among the remaining room.",
+     "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+     "evidence": [
+      "As of the 2026 offseason: David Njoku leaves CLE, vacating 14.3 opportunity points at TE.",
+      "Stage 1 Role: Harold Fannin representative 2025 chart TE2 -> TE1 among the remaining room.",
+      "Stage 2 Translation: inheritance +7.2 pts (first in the inheritance order).",
+      "Stage 3 Situation at CLE: env +0, script +1 -> no dampen (pass environment index 48.4, RB environment index (context only) 12.9, trailing-share percentile 80.6)"
+     ]
+    },
+    {
+     "name": "Oronde Gadsden II",
+     "pos": "TE",
+     "team": "LAC",
+     "role": "arrival",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "representative 2025 chart TE1 -> projected TE1 with the arrival inserted.",
+     "trigger": "Changes if the new arrival's role comes in smaller than projected, or if the incumbent's camp role holds ahead of him.",
+     "evidence": [
+      "Arrival (judge_mover v2 math): Oronde Gadsden II (TE, LAC) faces an arrival carrying 14.3 prior opportunity.",
+      "Stage 1 Role: representative 2025 chart TE1 -> projected TE1 with the arrival inserted.",
+      "Stage 2 Translation (repriced): his 14.7 adjusted by the slot change 1 -> 1 (curve ratio 1.00) -> projected 14.7 (+0.0 pts, band 2.19)",
+      "Stage 3 Situation at LAC: env +0, script +0 -> no dampen (pass environment index 40.9, RB environment index (context only) 17.2, trailing-share percentile 54.8)"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "okonkwo-was",
+   "sort_date": "2026-03-16",
+   "date_label": "Mar 2026",
+   "type": "Signing",
+   "headline": "Chig Okonkwo to Washington",
+   "detail": "Signing, Tennessee to Washington. Reported terms: three years, $27M.",
+   "subjects": [
+    {
+     "name": "Chigoziem Okonkwo",
+     "pos": "TE",
+     "team": "WAS",
+     "role": "primary",
+     "call": -1,
+     "label": "Stock Down",
+     "reason": "representative 2025 chart TEN TE1 -> projected WAS TE2 in the destination's current room.",
+     "trigger": "Flips if the official depth chart orders the room differently than the prior season's representative chart, or if his projected share crosses the position band.",
+     "evidence": [
+      "As of the 2026 offseason (data through 2025): Chigoziem Okonkwo leaves TEN for WAS.",
+      "Stage 1 Role: representative 2025 chart TEN TE1 -> projected WAS TE2 in the destination's current room.",
+      "Stage 2 Translation (repriced): his 15.5 adjusted by the slot change 1 -> 2 (curve ratio 0.47), chair 7.3 dampens the projection halfway -> projected 7.3 (-8.2 pts, band 2.19)",
+      "Stage 3 Situation at WAS: env -1, script +1 -> no dampen (pass environment index 23.7, RB environment index (context only) 58.1, trailing-share percentile 87.1)"
+     ]
+    },
+    {
+     "name": "Gunnar Helm",
+     "pos": "TE",
+     "team": "TEN",
+     "role": "departure",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "Gunnar Helm representative 2025 chart TE2 -> TE1 among the remaining room.",
+     "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+     "evidence": [
+      "As of the 2026 offseason: Chigoziem Okonkwo leaves TEN, vacating 15.5 opportunity points at TE.",
+      "Stage 1 Role: Gunnar Helm representative 2025 chart TE2 -> TE1 among the remaining room.",
+      "Stage 2 Translation: inheritance +7.8 pts (first in the inheritance order).",
+      "Stage 3 Situation at TEN: env +0, script +1 -> no dampen (pass environment index 45.2, RB environment index (context only) 33.3, trailing-share percentile 93.5)"
+     ]
+    },
+    {
+     "name": "Zach Ertz",
+     "pos": "TE",
+     "team": "WAS",
+     "role": "arrival",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "representative 2025 chart TE1 -> projected TE1 with the arrival inserted.",
+     "trigger": "Changes if the new arrival's role comes in smaller than projected, or if the incumbent's camp role holds ahead of him.",
+     "evidence": [
+      "Arrival (judge_mover v2 math): Zach Ertz (TE, WAS) faces an arrival carrying 15.5 prior opportunity.",
+      "Stage 1 Role: representative 2025 chart TE1 -> projected TE1 with the arrival inserted.",
+      "Stage 2 Translation (repriced): his 21.6 adjusted by the slot change 1 -> 1 (curve ratio 1.00) -> projected 21.6 (+0.0 pts, band 2.19)",
+      "Stage 3 Situation at WAS: env -1, script +1 -> no dampen (pass environment index 23.7, RB environment index (context only) 58.1, trailing-share percentile 87.1)"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "deebo-sf",
+   "sort_date": "2026-03-16",
+   "date_label": "Mar 2026",
+   "type": "Signing",
+   "headline": "Deebo Samuel back to San Francisco",
+   "detail": "Signing, Washington to San Francisco. Reported terms: one year, up to $7M.",
+   "subjects": [
+    {
+     "name": "Deebo Samuel",
+     "pos": "WR",
+     "team": "SF",
+     "role": "primary",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "representative 2025 chart WAS WR2 -> projected SF WR1 in the destination's current room.",
+     "trigger": "Flips if the official depth chart orders the room differently than the prior season's representative chart, or if his projected share crosses the position band.",
+     "evidence": [
+      "As of the 2026 offseason (data through 2025): Deebo Samuel leaves WAS for SF.",
+      "Stage 1 Role: representative 2025 chart WAS WR2 -> projected SF WR1 in the destination's current room.",
+      "Stage 2 Translation (repriced): his 25.8 adjusted by the slot change 2 -> 1 (curve ratio 1.41), chair 23.3 dampens the projection halfway -> projected 29.9 (+4.1 pts, band 3.29)",
+      "Stage 3 Situation at SF: env +0, script -1 -> no dampen (pass environment index 58.1, RB environment index (context only) 65.6, trailing-share percentile 16.1)"
+     ],
+     "contract": {
+      "player": "Deebo Samuel",
+      "pos": "WR",
+      "team": "SF",
+      "years": 1,
+      "total_m": 7.0,
+      "apy_m": 7.0,
+      "guaranteed_m": null,
+      "signed": "2026-03",
+      "source": "PFF 2026 offseason tracker, Mar 2026: one year, up to $7M.",
+      "apy_rank": 23,
+      "guarantee_rank": null,
+      "label": null
+     }
+    },
+    {
+     "name": "Terry McLaurin",
+     "pos": "WR",
+     "team": "WAS",
+     "role": "departure",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "Terry McLaurin representative 2025 chart WR1 -> WR1 among the remaining room.",
+     "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+     "evidence": [
+      "As of the 2026 offseason: Deebo Samuel leaves WAS, vacating 25.8 opportunity points at WR.",
+      "Stage 1 Role: Terry McLaurin representative 2025 chart WR1 -> WR1 among the remaining room.",
+      "Stage 2 Translation: inheritance +12.9 pts (first in the inheritance order).",
+      "Stage 3 Situation at WAS: env +0, script +1 -> no dampen (pass environment index 31.2, RB environment index (context only) 58.1, trailing-share percentile 87.1)"
+     ],
+     "contract": {
+      "player": "Terry McLaurin",
+      "pos": "WR",
+      "team": "WAS",
+      "years": null,
+      "total_m": null,
+      "apy_m": 29.0,
+      "guaranteed_m": null,
+      "signed": "2025-08",
+      "source": "APY as reported in the USA Today highest-paid WR roundup, Feb 27, 2026.",
+      "apy_rank": 9,
+      "guarantee_rank": null,
+      "label": "#9 highest-paid WR"
+     }
+    },
+    {
+     "name": "Treylon Burks",
+     "pos": "WR",
+     "team": "WAS",
+     "role": "departure",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "Treylon Burks representative 2025 chart WR3 -> WR2 among the remaining room.",
+     "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+     "evidence": [
+      "As of the 2026 offseason: Deebo Samuel leaves WAS, vacating 25.8 opportunity points at WR.",
+      "Stage 1 Role: Treylon Burks representative 2025 chart WR3 -> WR2 among the remaining room.",
+      "Stage 2 Translation: inheritance +3.9 pts (second in the inheritance order).",
+      "Stage 3 Situation at WAS: env +0, script +1 -> no dampen (pass environment index 31.2, RB environment index (context only) 58.1, trailing-share percentile 87.1)"
+     ]
+    },
+    {
+     "name": "Jauan Jennings",
+     "pos": "WR",
+     "team": "SF",
+     "role": "arrival",
+     "call": -1,
+     "label": "Stock Down",
+     "reason": "representative 2025 chart WR1 -> projected WR2 with the arrival inserted.",
+     "trigger": "Changes if the new arrival's role comes in smaller than projected, or if the incumbent's camp role holds ahead of him.",
+     "evidence": [
+      "Arrival (judge_mover v2 math): Jauan Jennings (WR, SF) faces an arrival carrying 25.8 prior opportunity.",
+      "Stage 1 Role: representative 2025 chart WR1 -> projected WR2 with the arrival inserted.",
+      "Stage 2 Translation (repriced): his 23.3 adjusted by the slot change 1 -> 2 (curve ratio 0.71) -> projected 16.5 (-6.8 pts, band 3.29)",
+      "Stage 3 Situation at SF: env +0, script -1 -> no dampen (pass environment index 58.1, RB environment index (context only) 65.6, trailing-share percentile 16.1)"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "diggs-was",
+   "sort_date": "2026-03-15",
+   "date_label": "Mar 2026",
+   "type": "Signing",
+   "headline": "Stefon Diggs to Washington",
+   "detail": "Signing, New England to Washington. Reported terms: one year, up to $12M.",
+   "subjects": [
+    {
+     "name": "Stefon Diggs",
+     "pos": "WR",
+     "team": "WAS",
+     "role": "primary",
+     "call": -1,
+     "label": "Stock Down",
+     "reason": "representative 2025 chart NE WR1 -> projected WAS WR3 in the destination's current room.",
+     "trigger": "Flips if the official depth chart orders the room differently than the prior season's representative chart, or if his projected share crosses the position band.",
+     "evidence": [
+      "As of the 2026 offseason (data through 2025): Stefon Diggs leaves NE for WAS.",
+      "Stage 1 Role: representative 2025 chart NE WR1 -> projected WAS WR3 in the destination's current room.",
+      "Stage 2 Translation (repriced): his 21.4 adjusted by the slot change 1 -> 3 (curve ratio 0.48) -> projected 10.2 (-11.2 pts, band 3.29)",
+      "Stage 3 Situation at WAS: env +0, script +1 -> no dampen (pass environment index 31.2, RB environment index (context only) 58.1, trailing-share percentile 87.1)"
+     ],
+     "contract": {
+      "player": "Stefon Diggs",
+      "pos": "WR",
+      "team": "WAS",
+      "years": 1,
+      "total_m": 12.0,
+      "apy_m": 12.0,
+      "guaranteed_m": null,
+      "signed": "2026-03",
+      "source": "PFF 2026 offseason tracker, Mar 2026: one year, up to $12M.",
+      "apy_rank": 22,
+      "guarantee_rank": null,
+      "label": null
+     }
+    },
+    {
+     "name": "Kayshon Boutte",
+     "pos": "WR",
+     "team": "NE",
+     "role": "departure",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "Kayshon Boutte representative 2025 chart WR2 -> WR1 among the remaining room.",
+     "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+     "evidence": [
+      "As of the 2026 offseason: Stefon Diggs leaves NE, vacating 21.4 opportunity points at WR.",
+      "Stage 1 Role: Kayshon Boutte representative 2025 chart WR2 -> WR1 among the remaining room.",
+      "Stage 2 Translation: inheritance +6.4 pts (second in the inheritance order).",
+      "Stage 3 Situation at NE: env +0, script -1 -> no dampen (pass environment index 71.0, RB environment index (context only) 37.6, trailing-share percentile 0.0)"
+     ]
+    },
+    {
+     "name": "Mack Hollins",
+     "pos": "WR",
+     "team": "NE",
+     "role": "departure",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "Mack Hollins representative 2025 chart WR3 -> WR2 among the remaining room.",
+     "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+     "evidence": [
+      "As of the 2026 offseason: Stefon Diggs leaves NE, vacating 21.4 opportunity points at WR.",
+      "Stage 1 Role: Mack Hollins representative 2025 chart WR3 -> WR2 among the remaining room.",
+      "Stage 2 Translation: inheritance +10.7 pts (first in the inheritance order).",
+      "Stage 3 Situation at NE: env +0, script -1 -> no dampen (pass environment index 71.0, RB environment index (context only) 37.6, trailing-share percentile 0.0)"
+     ]
+    },
+    {
+     "name": "Deebo Samuel",
+     "pos": "WR",
+     "team": "WAS",
+     "role": "arrival",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "representative 2025 chart WR2 -> projected WR1 with the arrival inserted.",
+     "trigger": "Changes if the new arrival's role comes in smaller than projected, or if the incumbent's camp role holds ahead of him.",
+     "evidence": [
+      "Arrival (judge_mover v2 math): Deebo Samuel (WR, WAS) faces an arrival carrying 21.4 prior opportunity.",
+      "Stage 1 Role: representative 2025 chart WR2 -> projected WR1 with the arrival inserted.",
+      "Stage 2 Translation (repriced): his 25.8 adjusted by the slot change 2 -> 1 (curve ratio 1.41), chair 25.8 dampens the projection halfway -> projected 31.2 (+5.3 pts, band 3.29)",
+      "Stage 3 Situation at WAS: env +0, script +1 -> no dampen (pass environment index 31.2, RB environment index (context only) 58.1, trailing-share percentile 87.1)"
+     ],
+     "contract": {
+      "player": "Deebo Samuel",
+      "pos": "WR",
+      "team": "SF",
+      "years": 1,
+      "total_m": 7.0,
+      "apy_m": 7.0,
+      "guaranteed_m": null,
+      "signed": "2026-03",
+      "source": "PFF 2026 offseason tracker, Mar 2026: one year, up to $7M.",
+      "apy_rank": 23,
+      "guarantee_rank": null,
+      "label": null
+     }
+    }
+   ]
+  },
+  {
+   "id": "pittman-pit",
+   "sort_date": "2026-03-13",
+   "date_label": "Mar 13, 2026",
+   "type": "Trade",
+   "headline": "Michael Pittman Jr. to Pittsburgh",
+   "detail": "Trade, Indianapolis to Pittsburgh, with a new deal reported at three years, $59M.",
+   "subjects": [
+    {
+     "name": "Michael Pittman",
+     "pos": "WR",
+     "team": "PIT",
+     "role": "primary",
+     "call": -1,
+     "label": "Stock Down",
+     "reason": "representative 2025 chart IND WR1 -> projected PIT WR2 in the destination's current room.",
+     "trigger": "Flips if the official depth chart orders the room differently than the prior season's representative chart, or if his projected share crosses the position band.",
+     "evidence": [
+      "As of the 2026 offseason (data through 2025): Michael Pittman leaves IND for PIT.",
+      "Stage 1 Role: representative 2025 chart IND WR1 -> projected PIT WR2 in the destination's current room.",
+      "Stage 2 Translation (repriced): his 22.8 adjusted by the slot change 1 -> 2 (curve ratio 0.71), chair 14.7 dampens the projection halfway -> projected 15.4 (-7.3 pts, band 3.29)",
+      "Stage 3 Situation at PIT: env +0, script +0 -> no dampen (pass environment index 38.7, RB environment index (context only) 67.7, trailing-share percentile 41.9)"
+     ],
+     "contract": {
+      "player": "Michael Pittman Jr.",
+      "pos": "WR",
+      "team": "PIT",
+      "years": 3,
+      "total_m": 59.0,
+      "apy_m": 19.67,
+      "guaranteed_m": null,
+      "signed": "2026-03-13",
+      "source": "Reported as a three-year, $59M extension at the trade (Garafolo, Mar 2026). The official structure was later reported as two years, $35M with $24M guaranteed at signing (Pro Football Rumors, Mar 18, 2026).",
+      "apy_rank": 17,
+      "guarantee_rank": null,
+      "label": null
+     }
+    },
+    {
+     "name": "Alec Pierce",
+     "pos": "WR",
+     "team": "IND",
+     "role": "departure",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "Alec Pierce representative 2025 chart WR2 -> WR1 among the remaining room.",
+     "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+     "evidence": [
+      "As of the 2026 offseason: Michael Pittman leaves IND, vacating 22.8 opportunity points at WR.",
+      "Stage 1 Role: Alec Pierce representative 2025 chart WR2 -> WR1 among the remaining room.",
+      "Stage 2 Translation: inheritance +11.4 pts (first in the inheritance order).",
+      "Stage 3 Situation at IND: env +0, script +0 -> no dampen (pass environment index 58.1, RB environment index (context only) 73.1, trailing-share percentile 32.3)"
+     ],
+     "contract": {
+      "player": "Alec Pierce",
+      "pos": "WR",
+      "team": "IND",
+      "years": 4,
+      "total_m": 114.0,
+      "apy_m": 28.5,
+      "guaranteed_m": 84.0,
+      "signed": "2026-03-09",
+      "source": "Reuters, Mar 9, 2026, per NFL Network: $84M in total guarantees, $60M fully guaranteed at signing; maximum value $116M with incentives.",
+      "apy_rank": 11,
+      "guarantee_rank": null,
+      "label": "#11 highest-paid WR"
+     }
+    },
+    {
+     "name": "Josh Downs",
+     "pos": "WR",
+     "team": "IND",
+     "role": "departure",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "Josh Downs representative 2025 chart WR3 -> WR2 among the remaining room.",
+     "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+     "evidence": [
+      "As of the 2026 offseason: Michael Pittman leaves IND, vacating 22.8 opportunity points at WR.",
+      "Stage 1 Role: Josh Downs representative 2025 chart WR3 -> WR2 among the remaining room.",
+      "Stage 2 Translation: inheritance +6.8 pts (second in the inheritance order).",
+      "Stage 3 Situation at IND: env +0, script +0 -> no dampen (pass environment index 58.1, RB environment index (context only) 73.1, trailing-share percentile 32.3)"
+     ]
+    },
+    {
+     "name": "DK Metcalf",
+     "pos": "WR",
+     "team": "PIT",
+     "role": "arrival",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "representative 2025 chart WR1 -> projected WR1 with the arrival inserted.",
+     "trigger": "Changes if the new arrival's role comes in smaller than projected, or if the incumbent's camp role holds ahead of him.",
+     "evidence": [
+      "Arrival (judge_mover v2 math): DK Metcalf (WR, PIT) faces an arrival carrying 22.8 prior opportunity.",
+      "Stage 1 Role: representative 2025 chart WR1 -> projected WR1 with the arrival inserted.",
+      "Stage 2 Translation (repriced): his 25.1 adjusted by the slot change 1 -> 1 (curve ratio 1.00) -> projected 25.1 (+0.0 pts, band 3.29)",
+      "Stage 3 Situation at PIT: env +0, script +0 -> no dampen (pass environment index 38.7, RB environment index (context only) 67.7, trailing-share percentile 41.9)"
+     ],
+     "contract": {
+      "player": "DK Metcalf",
+      "pos": "WR",
+      "team": "PIT",
+      "years": null,
+      "total_m": null,
+      "apy_m": 33.0,
+      "guaranteed_m": null,
+      "signed": "2025-03",
+      "source": "APY as reported in the USA Today highest-paid WR roundup, Feb 27, 2026.",
+      "apy_rank": 4,
+      "guarantee_rank": null,
+      "label": "#4 highest-paid WR"
+     }
+    }
+   ]
+  },
+  {
+   "id": "tua-atl",
+   "sort_date": "2026-03-13",
+   "date_label": "Mar 13, 2026",
+   "type": "Signing",
+   "headline": "Tua Tagovailoa to Atlanta",
+   "detail": "Signing, Miami to Atlanta. Reported terms: one year at the veteran minimum, to compete with Michael Penix Jr.",
+   "subjects": [
+    {
+     "name": "Tua Tagovailoa",
+     "pos": "QB",
+     "team": "ATL",
+     "role": "primary",
+     "call": -1,
+     "label": "Stock Down",
+     "reason": "representative 2025 chart MIA QB1 -> projected ATL QB2 in the destination's current room.",
+     "trigger": "Flips if the official depth chart orders the room differently than the prior season's representative chart, or if his projected share crosses the position band.",
+     "evidence": [
+      "As of the 2026 offseason (data through 2025): Tua Tagovailoa leaves MIA for ATL.",
+      "Stage 1 Role: representative 2025 chart MIA QB1 -> projected ATL QB2 in the destination's current room.",
+      "Stage 2 Translation (repriced): his 29.6 adjusted by the slot change 1 -> 2 (curve ratio 0.58) -> projected 17.3 (-12.3 pts, band 2.76)",
+      "Stage 3 Situation at ATL: no components read -> no dampen"
+     ],
+     "contract": {
+      "player": "Tua Tagovailoa",
+      "pos": "QB",
+      "team": "ATL",
+      "years": 1,
+      "total_m": null,
+      "apy_m": null,
+      "guaranteed_m": null,
+      "signed": "2026-03-13",
+      "source": "One year at the veteran minimum, as reported Mar 13, 2026 (Yardbarker and Pro Football Rumors). The exact figure was not in the reports.",
+      "apy_rank": null,
+      "guarantee_rank": null,
+      "label": null
+     }
+    }
+   ]
+  },
+  {
+   "id": "moore-buf",
+   "sort_date": "2026-03-11",
+   "date_label": "Mar 11, 2026",
+   "type": "Trade",
+   "headline": "DJ Moore to Buffalo",
+   "detail": "Trade, Chicago to Buffalo. Buffalo sends a 2026 second-round pick (No. 60); Chicago also sends a 2026 fifth.",
+   "subjects": [
+    {
+     "name": "D.J. Moore",
+     "pos": "WR",
+     "team": "BUF",
+     "role": "primary",
+     "call": -1,
+     "label": "Stock Down",
+     "reason": "representative 2025 chart CHI WR2 -> projected BUF WR3 in the destination's current room.",
+     "trigger": "Flips if the official depth chart orders the room differently than the prior season's representative chart, or if his projected share crosses the position band.",
+     "evidence": [
+      "As of the 2026 offseason (data through 2025): D.J. Moore leaves CHI for BUF.",
+      "Stage 1 Role: representative 2025 chart CHI WR2 -> projected BUF WR3 in the destination's current room.",
+      "Stage 2 Translation (repriced): his 18.5 adjusted by the slot change 2 -> 3 (curve ratio 0.67), chair 11.5 dampens the projection halfway -> projected 12.0 (-6.5 pts, band 3.29)",
+      "Stage 3 Situation at BUF: env +0, script +0 -> no dampen (pass environment index 46.2, RB environment index (context only) 92.5, trailing-share percentile 51.6)"
+     ]
+    },
+    {
+     "name": "Rome Odunze",
+     "pos": "WR",
+     "team": "CHI",
+     "role": "departure",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "Rome Odunze representative 2025 chart WR1 -> WR1 among the remaining room.",
+     "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+     "evidence": [
+      "As of the 2026 offseason: D.J. Moore leaves CHI, vacating 18.5 opportunity points at WR.",
+      "Stage 1 Role: Rome Odunze representative 2025 chart WR1 -> WR1 among the remaining room.",
+      "Stage 2 Translation: inheritance +9.2 pts (first in the inheritance order).",
+      "Stage 3 Situation at CHI: env +0, script +0 -> no dampen (pass environment index 61.3, RB environment index (context only) 83.9, trailing-share percentile 58.1)"
+     ]
+    },
+    {
+     "name": "Luther Burden",
+     "pos": "WR",
+     "team": "CHI",
+     "role": "departure",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "Luther Burden representative 2025 chart WR4 -> WR3 among the remaining room.",
+     "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+     "evidence": [
+      "As of the 2026 offseason: D.J. Moore leaves CHI, vacating 18.5 opportunity points at WR.",
+      "Stage 1 Role: Luther Burden representative 2025 chart WR4 -> WR3 among the remaining room.",
+      "Stage 2 Translation: inheritance +5.5 pts (second in the inheritance order).",
+      "Stage 3 Situation at CHI: env +0, script +0 -> no dampen (pass environment index 61.3, RB environment index (context only) 83.9, trailing-share percentile 58.1)"
+     ]
+    },
+    {
+     "name": "Khalil Shakir",
+     "pos": "WR",
+     "team": "BUF",
+     "role": "arrival",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "representative 2025 chart WR1 -> projected WR1 with the arrival inserted.",
+     "trigger": "Changes if the new arrival's role comes in smaller than projected, or if the incumbent's camp role holds ahead of him.",
+     "evidence": [
+      "Arrival (judge_mover v2 math): Khalil Shakir (WR, BUF) faces an arrival carrying 18.5 prior opportunity.",
+      "Stage 1 Role: representative 2025 chart WR1 -> projected WR1 with the arrival inserted.",
+      "Stage 2 Translation (repriced): his 22.5 adjusted by the slot change 1 -> 1 (curve ratio 1.00) -> projected 22.5 (+0.0 pts, band 3.29)",
+      "Stage 3 Situation at BUF: env +0, script +0 -> no dampen (pass environment index 46.2, RB environment index (context only) 92.5, trailing-share percentile 51.6)"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "geno-nyj",
+   "sort_date": "2026-03-11",
+   "date_label": "Mar 11, 2026",
+   "type": "Trade",
+   "headline": "Geno Smith to the New York Jets",
+   "detail": "Trade, Las Vegas to New York Jets. The Jets send a 2026 sixth; Las Vegas also sends a 2026 seventh.",
+   "subjects": [
+    {
+     "name": "Geno Smith",
+     "pos": "QB",
+     "team": "NYJ",
+     "role": "primary",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "representative 2025 chart LV QB1 -> projected NYJ QB1 in the destination's current room.",
+     "trigger": "Moves off Balanced if the role read or the projected share crosses the position band once the official depth chart publishes.",
+     "evidence": [
+      "As of the 2026 offseason (data through 2025): Geno Smith leaves LV for NYJ.",
+      "Stage 1 Role: representative 2025 chart LV QB1 -> projected NYJ QB1 in the destination's current room.",
+      "Stage 2 Translation (repriced): his 33.5 adjusted by the slot change 1 -> 1 (curve ratio 1.00), chair 25.9 dampens the projection halfway -> projected 29.7 (-3.8 pts, band 2.76); slot improves or holds, so the chair cannot originate a Down",
+      "Stage 3 Situation at NYJ: no components read -> no dampen"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "pacheco-det",
+   "sort_date": "2026-03-11",
+   "date_label": "Mar 11, 2026",
+   "type": "Signing",
+   "headline": "Isiah Pacheco to Detroit",
+   "detail": "Signing, Kansas City to Detroit. Reported terms: one year.",
+   "subjects": [
+    {
+     "name": "Isiah Pacheco",
+     "pos": "RB",
+     "team": "DET",
+     "role": "primary",
+     "call": -1,
+     "label": "Stock Down",
+     "reason": "representative 2025 chart KC RB1 -> projected DET RB3 in the destination's current room.",
+     "trigger": "Flips if the official depth chart orders the room differently than the prior season's representative chart, or if his projected share crosses the position band.",
+     "evidence": [
+      "As of the 2026 offseason (data through 2025): Isiah Pacheco leaves KC for DET.",
+      "Stage 1 Role: representative 2025 chart KC RB1 -> projected DET RB3 in the destination's current room.",
+      "Stage 2 Translation (repriced): his 20.0 adjusted by the slot change 1 -> 3 (curve ratio 0.27) -> projected 5.5 (-14.5 pts, band 4.18)",
+      "Stage 3 Situation at DET: env +0, gap +0, script +0 -> no dampen (RB environment index (PPG / rush success / line yards percentiles) 55.9, pass environment index (context only for an RB) 57.0, gap O-line (interior) percentile 29.0, trailing-share percentile 38.7)"
+     ],
+     "contract": {
+      "player": "Isiah Pacheco",
+      "pos": "RB",
+      "team": "DET",
+      "years": 1,
+      "total_m": null,
+      "apy_m": null,
+      "guaranteed_m": null,
+      "signed": "2026-03",
+      "source": "SB Nation free-agency tracker, Mar 11, 2026: one year. Money terms not in the reports.",
+      "apy_rank": null,
+      "guarantee_rank": null,
+      "label": null
+     }
+    },
+    {
+     "name": "Kareem Hunt",
+     "pos": "RB",
+     "team": "KC",
+     "role": "departure",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "Kareem Hunt representative 2025 chart RB2 -> RB1 among the remaining room.",
+     "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+     "evidence": [
+      "As of the 2026 offseason: Isiah Pacheco leaves KC, vacating 20.0 opportunity points at RB.",
+      "Stage 1 Role: Kareem Hunt representative 2025 chart RB2 -> RB1 among the remaining room.",
+      "Stage 2 Translation: inheritance +10.0 pts (first in the inheritance order).",
+      "Stage 3 Situation at KC: env +0, gap +0, script +0 -> no dampen (RB environment index (PPG / rush success / line yards percentiles) 50.5, pass environment index (context only for an RB) 68.8, gap O-line (interior) percentile 41.9, trailing-share percentile 67.7)"
+     ]
+    },
+    {
+     "name": "Brashard Smith",
+     "pos": "RB",
+     "team": "KC",
+     "role": "departure",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "Brashard Smith representative 2025 chart RB3 -> RB2 among the remaining room.",
+     "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+     "evidence": [
+      "As of the 2026 offseason: Isiah Pacheco leaves KC, vacating 20.0 opportunity points at RB.",
+      "Stage 1 Role: Brashard Smith representative 2025 chart RB3 -> RB2 among the remaining room.",
+      "Stage 2 Translation: inheritance +6.0 pts (second in the inheritance order).",
+      "Stage 3 Situation at KC: env +0, gap +1, script +0 -> no dampen (RB environment index (PPG / rush success / line yards percentiles) 50.5, pass environment index (context only for an RB) 68.8, gap O-line (end) percentile 93.5, trailing-share percentile 67.7)"
+     ]
+    },
+    {
+     "name": "Jahmyr Gibbs",
+     "pos": "RB",
+     "team": "DET",
+     "role": "arrival",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "representative 2025 chart RB1 -> projected RB1 with the arrival inserted.",
+     "trigger": "Changes if the new arrival's role comes in smaller than projected, or if the incumbent's camp role holds ahead of him.",
+     "evidence": [
+      "Arrival (judge_mover v2 math): Jahmyr Gibbs (RB, DET) faces an arrival carrying 20.0 prior opportunity.",
+      "Stage 1 Role: representative 2025 chart RB1 -> projected RB1 with the arrival inserted.",
+      "Stage 2 Translation (repriced): his 37.7 adjusted by the slot change 1 -> 1 (curve ratio 1.00) -> projected 37.7 (+0.0 pts, band 4.18)",
+      "Stage 3 Situation at DET: env +0, gap +0, script +0 -> no dampen (RB environment index (PPG / rush success / line yards percentiles) 55.9, pass environment index (context only for an RB) 57.0, gap O-line (interior) percentile 29.0, trailing-share percentile 38.7)"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "dowdle-pit",
+   "sort_date": "2026-03-11",
+   "date_label": "Mar 2026",
+   "type": "Signing",
+   "headline": "Rico Dowdle to Pittsburgh",
+   "detail": "Signing, Carolina to Pittsburgh. Reported terms: two years, $12.25M.",
+   "subjects": [
+    {
+     "name": "Rico Dowdle",
+     "pos": "RB",
+     "team": "PIT",
+     "role": "primary",
+     "call": null,
+     "label": "No Call",
+     "reason": "the engine has no prior-season usage row for him (undrafted players are missing from the play-by-play position map), so there is no honest before-state to grade.",
+     "trigger": "A call is made once the missing input exists; until then this stays a No Call rather than a guess.",
+     "evidence": [
+      "No call: the engine has no prior-season usage row for him (undrafted players are missing from the play-by-play position map), so there is no honest before-state to grade."
+     ],
+     "contract": {
+      "player": "Rico Dowdle",
+      "pos": "RB",
+      "team": "PIT",
+      "years": 2,
+      "total_m": 12.25,
+      "apy_m": 6.13,
+      "guaranteed_m": null,
+      "signed": "2026-03",
+      "source": "PFF and SB Nation free-agency trackers, Mar 2026. Guarantee not in the reports.",
+      "apy_rank": 9,
+      "guarantee_rank": null,
+      "label": null
+     }
+    }
+   ]
+  },
+  {
+   "id": "doubs-ne",
+   "sort_date": "2026-03-10",
+   "date_label": "Mar 10, 2026",
+   "type": "Signing",
+   "headline": "Romeo Doubs to New England",
+   "detail": "Signing, Green Bay to New England. Reported terms: four years, $70M.",
+   "subjects": [
+    {
+     "name": "Romeo Doubs",
+     "pos": "WR",
+     "team": "NE",
+     "role": "primary",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "representative 2025 chart GB WR3 -> projected NE WR2 in the destination's current room.",
+     "trigger": "Flips if the official depth chart orders the room differently than the prior season's representative chart, or if his projected share crosses the position band.",
+     "evidence": [
+      "As of the 2026 offseason (data through 2025): Romeo Doubs leaves GB for NE.",
+      "Stage 1 Role: representative 2025 chart GB WR3 -> projected NE WR2 in the destination's current room.",
+      "Stage 2 Translation (repriced): his 20.9 adjusted by the slot change 3 -> 2 (curve ratio 1.49), chair 15.9 dampens the projection halfway -> projected 23.5 (+2.6 pts, band 3.29)",
+      "Stage 3 Situation at NE: env +0, script -1 -> no dampen (pass environment index 71.0, RB environment index (context only) 37.6, trailing-share percentile 0.0)"
+     ],
+     "contract": {
+      "player": "Romeo Doubs",
+      "pos": "WR",
+      "team": "NE",
+      "years": 4,
+      "total_m": 68.0,
+      "apy_m": 17.0,
+      "guaranteed_m": 39.0,
+      "signed": "2026-03-10",
+      "source": "Reuters, Mar 10, 2026 (reported as four years, $70M at agreement). Base value $68M with $39M in total guarantees and $35M fully guaranteed at signing as the structure was reported (Pro Football Rumors).",
+      "apy_rank": 20,
+      "guarantee_rank": null,
+      "label": null
+     }
+    },
+    {
+     "name": "Matthew Golden",
+     "pos": "WR",
+     "team": "GB",
+     "role": "departure",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "Matthew Golden representative 2025 chart WR1 -> WR1 among the remaining room.",
+     "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+     "evidence": [
+      "As of the 2026 offseason: Romeo Doubs leaves GB, vacating 20.9 opportunity points at WR.",
+      "Stage 1 Role: Matthew Golden representative 2025 chart WR1 -> WR1 among the remaining room.",
+      "Stage 2 Translation: inheritance +3.1 pts (second in the inheritance order).",
+      "Stage 3 Situation at GB: env +0, script -1 -> no dampen (pass environment index 52.7, RB environment index (context only) 60.2, trailing-share percentile 22.6)"
+     ]
+    },
+    {
+     "name": "Christian Watson",
+     "pos": "WR",
+     "team": "GB",
+     "role": "departure",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "Christian Watson representative 2025 chart WR2 -> WR2 among the remaining room.",
+     "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+     "evidence": [
+      "As of the 2026 offseason: Romeo Doubs leaves GB, vacating 20.9 opportunity points at WR.",
+      "Stage 1 Role: Christian Watson representative 2025 chart WR2 -> WR2 among the remaining room.",
+      "Stage 2 Translation: inheritance +10.5 pts (first in the inheritance order).",
+      "Stage 3 Situation at GB: env +0, script -1 -> no dampen (pass environment index 52.7, RB environment index (context only) 60.2, trailing-share percentile 22.6)"
+     ]
+    },
+    {
+     "name": "Stefon Diggs",
+     "pos": "WR",
+     "team": "NE",
+     "role": "arrival",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "representative 2025 chart WR1 -> projected WR1 with the arrival inserted.",
+     "trigger": "Changes if the new arrival's role comes in smaller than projected, or if the incumbent's camp role holds ahead of him.",
+     "evidence": [
+      "Arrival (judge_mover v2 math): Stefon Diggs (WR, NE) faces an arrival carrying 20.9 prior opportunity.",
+      "Stage 1 Role: representative 2025 chart WR1 -> projected WR1 with the arrival inserted.",
+      "Stage 2 Translation (repriced): his 21.4 adjusted by the slot change 1 -> 1 (curve ratio 1.00) -> projected 21.4 (+0.0 pts, band 3.29)",
+      "Stage 3 Situation at NE: env +0, script -1 -> no dampen (pass environment index 71.0, RB environment index (context only) 37.6, trailing-share percentile 0.0)"
+     ],
+     "contract": {
+      "player": "Stefon Diggs",
+      "pos": "WR",
+      "team": "WAS",
+      "years": 1,
+      "total_m": 12.0,
+      "apy_m": 12.0,
+      "guaranteed_m": null,
+      "signed": "2026-03",
+      "source": "PFF 2026 offseason tracker, Mar 2026: one year, up to $12M.",
+      "apy_rank": 22,
+      "guarantee_rank": null,
+      "label": null
+     }
+    }
+   ]
+  },
+  {
+   "id": "walker-kc",
+   "sort_date": "2026-03-09",
+   "date_label": "Mar 9, 2026",
+   "type": "Signing",
+   "headline": "Kenneth Walker III to Kansas City",
+   "detail": "Signing, Seattle to Kansas City. Reported terms: three years, $43M.",
+   "subjects": [
+    {
+     "name": "Kenneth Walker",
+     "pos": "RB",
+     "team": "KC",
+     "role": "primary",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "representative 2025 chart SEA RB1 -> projected KC RB1 in the destination's current room.",
+     "trigger": "Moves off Balanced if the role read or the projected share crosses the position band once the official depth chart publishes.",
+     "evidence": [
+      "As of the 2026 offseason (data through 2025): Kenneth Walker leaves SEA for KC.",
+      "Stage 1 Role: representative 2025 chart SEA RB1 -> projected KC RB1 in the destination's current room.",
+      "Stage 2 Translation (repriced): his 29.3 adjusted by the slot change 1 -> 1 (curve ratio 1.00), chair 20.0 dampens the projection halfway -> projected 24.6 (-4.6 pts, band 4.18); slot improves or holds, so the chair cannot originate a Down",
+      "Stage 3 Situation at KC: env +0, gap +0, script +0 -> no dampen (RB environment index (PPG / rush success / line yards percentiles) 50.5, pass environment index (context only for an RB) 68.8, gap O-line (interior) percentile 41.9, trailing-share percentile 67.7)"
+     ],
+     "contract": {
+      "player": "Kenneth Walker III",
+      "pos": "RB",
+      "team": "KC",
+      "years": 3,
+      "total_m": 43.05,
+      "apy_m": 14.35,
+      "guaranteed_m": 28.7,
+      "signed": "2026-03-09",
+      "source": "Reported Mar 9, 2026 (Schultz and Pelissero reports, via Pro Football Rumors): $28.7M fully guaranteed at signing.",
+      "apy_rank": 4,
+      "guarantee_rank": 3,
+      "label": "#4 highest-paid RB"
+     }
+    },
+    {
+     "name": "Zach Charbonnet",
+     "pos": "RB",
+     "team": "SEA",
+     "role": "departure",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "Zach Charbonnet representative 2025 chart RB2 -> RB1 among the remaining room.",
+     "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+     "evidence": [
+      "As of the 2026 offseason: Kenneth Walker leaves SEA, vacating 29.3 opportunity points at RB.",
+      "Stage 1 Role: Zach Charbonnet representative 2025 chart RB2 -> RB1 among the remaining room.",
+      "Stage 2 Translation: inheritance +14.6 pts (first in the inheritance order).",
+      "Stage 3 Situation at SEA: env +0, gap -1, script +1 -> no dampen (RB environment index (PPG / rush success / line yards percentiles) 44.1, pass environment index (context only for an RB) 38.7, gap O-line (interior) percentile 12.9, trailing-share percentile 3.2)"
+     ]
+    },
+    {
+     "name": "Cam Akers",
+     "pos": "RB",
+     "team": "SEA",
+     "role": "departure",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "Cam Akers representative 2025 chart RB3 -> RB2 among the remaining room.",
+     "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+     "evidence": [
+      "As of the 2026 offseason: Kenneth Walker leaves SEA, vacating 29.3 opportunity points at RB.",
+      "Stage 1 Role: Cam Akers representative 2025 chart RB3 -> RB2 among the remaining room.",
+      "Stage 2 Translation: inheritance +8.8 pts (second in the inheritance order).",
+      "Stage 3 Situation at SEA: env +0, script +1 -> no dampen (RB environment index (PPG / rush success / line yards percentiles) 44.1, pass environment index (context only for an RB) 38.7, trailing-share percentile 3.2)"
+     ]
+    },
+    {
+     "name": "Isiah Pacheco",
+     "pos": "RB",
+     "team": "KC",
+     "role": "arrival",
+     "call": -1,
+     "label": "Stock Down",
+     "reason": "representative 2025 chart RB1 -> projected RB2 with the arrival inserted.",
+     "trigger": "Changes if the new arrival's role comes in smaller than projected, or if the incumbent's camp role holds ahead of him.",
+     "evidence": [
+      "Arrival (judge_mover v2 math): Isiah Pacheco (RB, KC) faces an arrival carrying 29.3 prior opportunity.",
+      "Stage 1 Role: representative 2025 chart RB1 -> projected RB2 with the arrival inserted.",
+      "Stage 2 Translation (repriced): his 20.0 adjusted by the slot change 1 -> 2 (curve ratio 0.52) -> projected 10.3 (-9.7 pts, band 4.18)",
+      "Stage 3 Situation at KC: env +0, gap +0, script +0 -> no dampen (RB environment index (PPG / rush success / line yards percentiles) 50.5, pass environment index (context only for an RB) 68.8, gap O-line (interior) percentile 41.9, trailing-share percentile 67.7)"
+     ],
+     "contract": {
+      "player": "Isiah Pacheco",
+      "pos": "RB",
+      "team": "DET",
+      "years": 1,
+      "total_m": null,
+      "apy_m": null,
+      "guaranteed_m": null,
+      "signed": "2026-03",
+      "source": "SB Nation free-agency tracker, Mar 11, 2026: one year. Money terms not in the reports.",
+      "apy_rank": null,
+      "guarantee_rank": null,
+      "label": null
+     }
+    }
+   ]
+  },
+  {
+   "id": "etienne-no",
+   "sort_date": "2026-03-09",
+   "date_label": "Mar 9, 2026",
+   "type": "Signing",
+   "headline": "Travis Etienne Jr. to New Orleans",
+   "detail": "Signing, Jacksonville to New Orleans. Reported terms: four years, $52M.",
+   "subjects": [
+    {
+     "name": "Travis Etienne",
+     "pos": "RB",
+     "team": "NO",
+     "role": "primary",
+     "call": -1,
+     "label": "Stock Down",
+     "reason": "representative 2025 chart JAX RB1 -> projected NO RB2 in the destination's current room.",
+     "trigger": "Flips if the official depth chart orders the room differently than the prior season's representative chart, or if his projected share crosses the position band.",
+     "evidence": [
+      "As of the 2026 offseason (data through 2025): Travis Etienne leaves JAX for NO.",
+      "Stage 1 Role: representative 2025 chart JAX RB1 -> projected NO RB2 in the destination's current room.",
+      "Stage 2 Translation (repriced): his 35.0 adjusted by the slot change 1 -> 2 (curve ratio 0.52) -> projected 18.0 (-17.0 pts, band 4.18)",
+      "Stage 3 Situation at NO: env -1, gap -1, script -1 -> dampens an Up call (RB environment index (PPG / rush success / line yards percentiles) 16.1, pass environment index (context only for an RB) 49.5, gap O-line (interior) percentile 19.4, trailing-share percentile 100.0)"
+     ],
+     "contract": {
+      "player": "Travis Etienne Jr.",
+      "pos": "RB",
+      "team": "NO",
+      "years": 4,
+      "total_m": 48.0,
+      "apy_m": 12.0,
+      "guaranteed_m": 28.0,
+      "signed": "2026-03-09",
+      "source": "Reported at signing as four years and up to $52M (Schefter and Rapoport, Mar 9, 2026). Base value $48M; $24M fully guaranteed at signing and $28M in total guarantees as the structure was reported (Pro Football Rumors).",
+      "apy_rank": 6,
+      "guarantee_rank": 4,
+      "label": "#6 highest-paid RB"
+     }
+    },
+    {
+     "name": "Tank Bigsby",
+     "pos": "RB",
+     "team": "JAX",
+     "role": "departure",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "Tank Bigsby representative 2025 chart RB2 -> RB1 among the remaining room.",
+     "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+     "evidence": [
+      "As of the 2026 offseason: Travis Etienne leaves JAX, vacating 35.0 opportunity points at RB.",
+      "Stage 1 Role: Tank Bigsby representative 2025 chart RB2 -> RB1 among the remaining room.",
+      "Stage 2 Translation: inheritance +17.5 pts (first in the inheritance order).",
+      "Stage 3 Situation at JAX: env +0, gap +0, script +1 -> no dampen (RB environment index (PPG / rush success / line yards percentiles) 37.6, pass environment index (context only for an RB) 50.5, gap O-line (interior) percentile 58.1, trailing-share percentile 6.5)"
+     ]
+    },
+    {
+     "name": "Bhayshul Tuten",
+     "pos": "RB",
+     "team": "JAX",
+     "role": "departure",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "Bhayshul Tuten representative 2025 chart RB3 -> RB2 among the remaining room.",
+     "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+     "evidence": [
+      "As of the 2026 offseason: Travis Etienne leaves JAX, vacating 35.0 opportunity points at RB.",
+      "Stage 1 Role: Bhayshul Tuten representative 2025 chart RB3 -> RB2 among the remaining room.",
+      "Stage 2 Translation: inheritance +17.5 pts (first in the inheritance order).",
+      "Stage 3 Situation at JAX: env +0, gap +0, script +1 -> no dampen (RB environment index (PPG / rush success / line yards percentiles) 37.6, pass environment index (context only for an RB) 50.5, gap O-line (interior) percentile 58.1, trailing-share percentile 6.5)"
+     ]
+    },
+    {
+     "name": "Alvin Kamara",
+     "pos": "RB",
+     "team": "NO",
+     "role": "arrival",
+     "call": -1,
+     "label": "Stock Down",
+     "reason": "representative 2025 chart RB1 -> projected RB1 with the arrival inserted.",
+     "trigger": "Flips if the destination environment climbs out of the bottom tier or the adverse stack around the move breaks before Week 1.",
+     "evidence": [
+      "Arrival (judge_mover v2 math): Alvin Kamara (RB, NO) faces an arrival carrying 35.0 prior opportunity.",
+      "Stage 1 Role: representative 2025 chart RB1 -> projected RB1 with the arrival inserted.",
+      "Stage 2 Translation (repriced): his 37.0 adjusted by the slot change 1 -> 1 (curve ratio 1.00) -> projected 37.0 (+0.0 pts, band 4.18)",
+      "Stage 3 Situation at NO: env -1, gap -1, script -1 -> dampens an Up call (RB environment index (PPG / rush success / line yards percentiles) 16.1, pass environment index (context only for an RB) 49.5, gap O-line (interior) percentile 19.4, trailing-share percentile 100.0)",
+      "Stage 3 Situation ORIGINATION (narrow): positional environment index 16.1 (bottom tier) with the adverse stack [env adverse, gap adverse, script adverse] and no supportive component -> Stock Down."
+     ],
+     "contract": {
+      "player": "Alvin Kamara",
+      "pos": "RB",
+      "team": "NO",
+      "years": 2,
+      "total_m": 24.5,
+      "apy_m": 12.25,
+      "guaranteed_m": null,
+      "signed": "2024-10",
+      "source": "Extension reported Oct 2024: two years, $24.5M.",
+      "apy_rank": 5,
+      "guarantee_rank": null,
+      "label": "#5 highest-paid RB"
+     }
+    }
+   ]
+  },
+  {
+   "id": "willis-mia",
+   "sort_date": "2026-03-09",
+   "date_label": "Mar 9, 2026",
+   "type": "Signing",
+   "headline": "Malik Willis to Miami",
+   "detail": "Signing, Green Bay to Miami. Reported terms: three years, $67.5M.",
+   "subjects": [
+    {
+     "name": "Malik Willis",
+     "pos": "QB",
+     "team": "MIA",
+     "role": "primary",
+     "call": -1,
+     "label": "Stock Down",
+     "reason": "representative 2025 chart GB QB2 -> projected MIA QB3 in the destination's current room.",
+     "trigger": "Flips if the official depth chart orders the room differently than the prior season's representative chart, or if his projected share crosses the position band.",
+     "evidence": [
+      "As of the 2026 offseason (data through 2025): Malik Willis leaves GB for MIA.",
+      "Stage 1 Role: representative 2025 chart GB QB2 -> projected MIA QB3 in the destination's current room.",
+      "Stage 2 Translation (repriced): his 9.5 adjusted by the slot change 2 -> 3 (curve ratio 0.37), chair 2.8 dampens the projection halfway -> projected 3.1 (-6.4 pts, band 2.76)",
+      "Stage 3 Situation at MIA: no components read -> no dampen"
+     ],
+     "contract": {
+      "player": "Malik Willis",
+      "pos": "QB",
+      "team": "MIA",
+      "years": 3,
+      "total_m": 67.5,
+      "apy_m": 22.5,
+      "guaranteed_m": 45.0,
+      "signed": "2026-03-09",
+      "source": "Reuters, Mar 9, 2026, per NFL Network: $45M guaranteed.",
+      "apy_rank": 11,
+      "guarantee_rank": null,
+      "label": null
+     }
+    },
+    {
+     "name": "Tua Tagovailoa",
+     "pos": "QB",
+     "team": "MIA",
+     "role": "qb_change",
+     "call": -1,
+     "label": "Stock Down",
+     "reason": "the outgoing QB1 does not relocate to a new starting job in this event set -> Stock Down.",
+     "trigger": "Changes if he lands a new starting job before Week 1.",
+     "evidence": [
+      "QB change at MIA (as of 2026, data through 2025).",
+      "Displaced QB: the outgoing QB1 does not relocate to a new starting job in this event set -> Stock Down.",
+      "Inheritor QB: the incoming QB was not a QB1 at his prior team and takes the vacated QB1 slot -> Stock Up.",
+      "Pass catchers: one of the QBs has no qualifying passing season (in: None, out: (season 2025, att 415, games 14, pts_per_game 10.91)) -> production delta unmeasurable -> Balanced.",
+      "Lead receiving RB (D.Achane, 85 targets in 2025): checkdown 21.0 -> 13.0, QB rush share 6.5 -> 30.7 -> score +32.2 vs band 8.0 -> Stock Down."
+     ],
+     "contract": {
+      "player": "Tua Tagovailoa",
+      "pos": "QB",
+      "team": "ATL",
+      "years": 1,
+      "total_m": null,
+      "apy_m": null,
+      "guaranteed_m": null,
+      "signed": "2026-03-13",
+      "source": "One year at the veteran minimum, as reported Mar 13, 2026 (Yardbarker and Pro Football Rumors). The exact figure was not in the reports.",
+      "apy_rank": null,
+      "guarantee_rank": null,
+      "label": null
+     }
+    },
+    {
+     "name": "Malik Willis",
+     "pos": "QB",
+     "team": "MIA",
+     "role": "qb_change",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "the incoming QB was not a QB1 at his prior team and takes the vacated QB1 slot -> Stock Up.",
+     "trigger": "Changes if he does not hold the QB1 job into Week 1.",
+     "evidence": [
+      "QB change at MIA (as of 2026, data through 2025).",
+      "Displaced QB: the outgoing QB1 does not relocate to a new starting job in this event set -> Stock Down.",
+      "Inheritor QB: the incoming QB was not a QB1 at his prior team and takes the vacated QB1 slot -> Stock Up.",
+      "Pass catchers: one of the QBs has no qualifying passing season (in: None, out: (season 2025, att 415, games 14, pts_per_game 10.91)) -> production delta unmeasurable -> Balanced.",
+      "Lead receiving RB (D.Achane, 85 targets in 2025): checkdown 21.0 -> 13.0, QB rush share 6.5 -> 30.7 -> score +32.2 vs band 8.0 -> Stock Down."
+     ],
+     "contract": {
+      "player": "Malik Willis",
+      "pos": "QB",
+      "team": "MIA",
+      "years": 3,
+      "total_m": 67.5,
+      "apy_m": 22.5,
+      "guaranteed_m": 45.0,
+      "signed": "2026-03-09",
+      "source": "Reuters, Mar 9, 2026, per NFL Network: $45M guaranteed.",
+      "apy_rank": 11,
+      "guarantee_rank": null,
+      "label": null
+     }
+    },
+    {
+     "name": "Miami pass catchers",
+     "pos": null,
+     "team": "MIA",
+     "role": "qb_change",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "one of the two quarterbacks has no qualifying passing season, so the passing-game delta cannot be graded past Balanced.",
+     "trigger": "Changes if the incoming quarterback's passing line moves materially off his prior qualifying season.",
+     "evidence": [
+      "QB change at MIA (as of 2026, data through 2025).",
+      "Displaced QB: the outgoing QB1 does not relocate to a new starting job in this event set -> Stock Down.",
+      "Inheritor QB: the incoming QB was not a QB1 at his prior team and takes the vacated QB1 slot -> Stock Up.",
+      "Pass catchers: one of the QBs has no qualifying passing season (in: None, out: (season 2025, att 415, games 14, pts_per_game 10.91)) -> production delta unmeasurable -> Balanced.",
+      "Lead receiving RB (D.Achane, 85 targets in 2025): checkdown 21.0 -> 13.0, QB rush share 6.5 -> 30.7 -> score +32.2 vs band 8.0 -> Stock Down."
+     ]
+    },
+    {
+     "name": "Devon Achane",
+     "pos": "RB",
+     "team": "MIA",
+     "role": "qb_change",
+     "call": -1,
+     "label": "Stock Down",
+     "reason": "checkdown 21.0 -> 13.0, QB rush share 6.5 -> 30.7 -> score +32.2 vs band 8.0 -> Stock Down.",
+     "trigger": "Re-graded on the new quarterback's first games of checkdown and designed-target usage.",
+     "evidence": [
+      "QB change at MIA (as of 2026, data through 2025).",
+      "Displaced QB: the outgoing QB1 does not relocate to a new starting job in this event set -> Stock Down.",
+      "Inheritor QB: the incoming QB was not a QB1 at his prior team and takes the vacated QB1 slot -> Stock Up.",
+      "Pass catchers: one of the QBs has no qualifying passing season (in: None, out: (season 2025, att 415, games 14, pts_per_game 10.91)) -> production delta unmeasurable -> Balanced.",
+      "Lead receiving RB (D.Achane, 85 targets in 2025): checkdown 21.0 -> 13.0, QB rush share 6.5 -> 30.7 -> score +32.2 vs band 8.0 -> Stock Down."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "evans-sf",
+   "sort_date": "2026-03-09",
+   "date_label": "Mar 9, 2026",
+   "type": "Signing",
+   "headline": "Mike Evans to San Francisco",
+   "detail": "Signing, Tampa Bay to San Francisco. Reported terms: three years, up to $60.4M.",
+   "subjects": [
+    {
+     "name": "Mike Evans",
+     "pos": "WR",
+     "team": "SF",
+     "role": "primary",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "representative 2025 chart TB WR1 -> projected SF WR1 in the destination's current room.",
+     "trigger": "Moves off Balanced if the role read or the projected share crosses the position band once the official depth chart publishes.",
+     "evidence": [
+      "As of the 2026 offseason (data through 2025): Mike Evans leaves TB for SF.",
+      "Stage 1 Role: representative 2025 chart TB WR1 -> projected SF WR1 in the destination's current room.",
+      "Stage 2 Translation (repriced): his 23.6 adjusted by the slot change 1 -> 1 (curve ratio 1.00), chair 23.3 dampens the projection halfway -> projected 23.4 (-0.1 pts, band 3.29)",
+      "Stage 3 Situation at SF: env +0, script -1 -> no dampen (pass environment index 58.1, RB environment index (context only) 65.6, trailing-share percentile 16.1)"
+     ],
+     "contract": {
+      "player": "Mike Evans",
+      "pos": "WR",
+      "team": "SF",
+      "years": 3,
+      "total_m": 42.4,
+      "apy_m": 14.13,
+      "guaranteed_m": 16.3,
+      "signed": "2026-03-09",
+      "source": "Reported Mar 9, 2026 (Schefter; base value per Meirov): up to $60.4M with incentives; $16.3M guaranteed, $14.3M fully guaranteed at signing.",
+      "apy_rank": 21,
+      "guarantee_rank": null,
+      "label": null
+     }
+    },
+    {
+     "name": "Chris Godwin",
+     "pos": "WR",
+     "team": "TB",
+     "role": "departure",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "Chris Godwin representative 2025 chart WR2 -> WR1 among the remaining room.",
+     "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+     "evidence": [
+      "As of the 2026 offseason: Mike Evans leaves TB, vacating 23.6 opportunity points at WR.",
+      "Stage 1 Role: Chris Godwin representative 2025 chart WR2 -> WR1 among the remaining room.",
+      "Stage 2 Translation: inheritance +7.1 pts (second in the inheritance order).",
+      "Stage 3 Situation at TB: env +0, script +0 -> no dampen (pass environment index 52.7, RB environment index (context only) 34.4, trailing-share percentile 48.4)"
+     ]
+    },
+    {
+     "name": "Emeka Egbuka",
+     "pos": "WR",
+     "team": "TB",
+     "role": "departure",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "Emeka Egbuka representative 2025 chart WR3 -> WR2 among the remaining room.",
+     "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+     "evidence": [
+      "As of the 2026 offseason: Mike Evans leaves TB, vacating 23.6 opportunity points at WR.",
+      "Stage 1 Role: Emeka Egbuka representative 2025 chart WR3 -> WR2 among the remaining room.",
+      "Stage 2 Translation: inheritance +11.8 pts (first in the inheritance order).",
+      "Stage 3 Situation at TB: env +0, script +0 -> no dampen (pass environment index 52.7, RB environment index (context only) 34.4, trailing-share percentile 48.4)"
+     ]
+    },
+    {
+     "name": "Jauan Jennings",
+     "pos": "WR",
+     "team": "SF",
+     "role": "arrival",
+     "call": -1,
+     "label": "Stock Down",
+     "reason": "representative 2025 chart WR1 -> projected WR2 with the arrival inserted.",
+     "trigger": "Changes if the new arrival's role comes in smaller than projected, or if the incumbent's camp role holds ahead of him.",
+     "evidence": [
+      "Arrival (judge_mover v2 math): Jauan Jennings (WR, SF) faces an arrival carrying 23.6 prior opportunity.",
+      "Stage 1 Role: representative 2025 chart WR1 -> projected WR2 with the arrival inserted.",
+      "Stage 2 Translation (repriced): his 23.3 adjusted by the slot change 1 -> 2 (curve ratio 0.71) -> projected 16.5 (-6.8 pts, band 3.29)",
+      "Stage 3 Situation at SF: env +0, script -1 -> no dampen (pass environment index 58.1, RB environment index (context only) 65.6, trailing-share percentile 16.1)"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "likely-nyg",
+   "sort_date": "2026-03-09",
+   "date_label": "Mar 9, 2026",
+   "type": "Signing",
+   "headline": "Isaiah Likely to the New York Giants",
+   "detail": "Signing, Baltimore to New York Giants. Reported terms: three years, $40M.",
+   "subjects": [
+    {
+     "name": "Isaiah Likely",
+     "pos": "TE",
+     "team": "NYG",
+     "role": "primary",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "representative 2025 chart BAL TE2 -> projected NYG TE2 in the destination's current room.",
+     "trigger": "Moves off Balanced if the role read or the projected share crosses the position band once the official depth chart publishes.",
+     "evidence": [
+      "As of the 2026 offseason (data through 2025): Isaiah Likely leaves BAL for NYG.",
+      "Stage 1 Role: representative 2025 chart BAL TE2 -> projected NYG TE2 in the destination's current room.",
+      "Stage 2 Translation (repriced): his 14.0 adjusted by the slot change 2 -> 2 (curve ratio 1.00), chair 7.5 dampens the projection halfway -> projected 10.7 (-3.3 pts, band 2.19); slot improves or holds, so the chair cannot originate a Down",
+      "Stage 3 Situation at NYG: env +0, script +0 -> no dampen (pass environment index 36.6, RB environment index (context only) 54.8, trailing-share percentile 64.5)"
+     ],
+     "contract": {
+      "player": "Isaiah Likely",
+      "pos": "TE",
+      "team": "NYG",
+      "years": 3,
+      "total_m": 40.0,
+      "apy_m": 13.33,
+      "guaranteed_m": 27.0,
+      "signed": "2026-03-09",
+      "source": "AP reports, Mar 9, 2026: three years, $40M. $27M in total guarantees with $20.5M fully guaranteed at signing (Duggan, The Athletic).",
+      "apy_rank": 5,
+      "guarantee_rank": null,
+      "label": "#5 highest-paid TE"
+     }
+    },
+    {
+     "name": "Mark Andrews",
+     "pos": "TE",
+     "team": "BAL",
+     "role": "departure",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "Mark Andrews representative 2025 chart TE1 -> TE1 among the remaining room.",
+     "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+     "evidence": [
+      "As of the 2026 offseason: Isaiah Likely leaves BAL, vacating 14.0 opportunity points at TE.",
+      "Stage 1 Role: Mark Andrews representative 2025 chart TE1 -> TE1 among the remaining room.",
+      "Stage 2 Translation: inheritance +7.0 pts (first in the inheritance order).",
+      "Stage 3 Situation at BAL: env +0, script +0 -> no dampen (pass environment index 26.9, RB environment index (context only) 67.7, trailing-share percentile 35.5)"
+     ],
+     "contract": {
+      "player": "Mark Andrews",
+      "pos": "TE",
+      "team": "BAL",
+      "years": null,
+      "total_m": null,
+      "apy_m": 13.09,
+      "guaranteed_m": null,
+      "signed": "2025-12",
+      "source": "Extension APY as reported in SI's highest-paid TE roundup entering 2026.",
+      "apy_rank": 6,
+      "guarantee_rank": null,
+      "label": "#6 highest-paid TE"
+     }
+    },
+    {
+     "name": "Charlie Kolar",
+     "pos": "TE",
+     "team": "BAL",
+     "role": "departure",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "Charlie Kolar representative 2025 chart TE3 -> TE2 among the remaining room.",
+     "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+     "evidence": [
+      "As of the 2026 offseason: Isaiah Likely leaves BAL, vacating 14.0 opportunity points at TE.",
+      "Stage 1 Role: Charlie Kolar representative 2025 chart TE3 -> TE2 among the remaining room.",
+      "Stage 2 Translation: inheritance +4.2 pts (second in the inheritance order).",
+      "Stage 3 Situation at BAL: env +0, script +0 -> no dampen (pass environment index 26.9, RB environment index (context only) 67.7, trailing-share percentile 35.5)"
+     ]
+    },
+    {
+     "name": "Theo Johnson",
+     "pos": "TE",
+     "team": "NYG",
+     "role": "arrival",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "representative 2025 chart TE1 -> projected TE1 with the arrival inserted.",
+     "trigger": "Changes if the new arrival's role comes in smaller than projected, or if the incumbent's camp role holds ahead of him.",
+     "evidence": [
+      "Arrival (judge_mover v2 math): Theo Johnson (TE, NYG) faces an arrival carrying 14.0 prior opportunity.",
+      "Stage 1 Role: representative 2025 chart TE1 -> projected TE1 with the arrival inserted.",
+      "Stage 2 Translation (repriced): his 17.5 adjusted by the slot change 1 -> 1 (curve ratio 1.00) -> projected 17.5 (+0.0 pts, band 2.19)",
+      "Stage 3 Situation at NYG: env +0, script +0 -> no dampen (pass environment index 36.6, RB environment index (context only) 54.8, trailing-share percentile 64.5)"
+     ]
+    }
+   ]
+  }
+ ]
+}

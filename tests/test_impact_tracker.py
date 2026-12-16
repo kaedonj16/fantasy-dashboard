@@ -1,0 +1,143 @@
+"""Offseason Impact Tracker: engine parity, contract table, stored
+calls schema, and offseason-mode gating.
+
+The engine tests pin the ported verdict logic to the calls the
+validated backtest system produced in its frozen label check (v2), so
+a future port or data change cannot silently drift the grades.
+"""
+import pytest
+
+pytest.importorskip("flask")
+pytest.importorskip("pandas")
+
+ASOF = 2026
+ALLOWED_LABELS = {"Stock Up", "Stock Down", "Balanced", "No Call"}
+
+
+# ---------------------------------------------------------------- engine
+
+def _system():
+    from dashboard_services.impact_tracker.engine import System
+    return System()
+
+
+def test_engine_parity_movers():
+    s = _system()
+    # Frozen v2 label-check calls (label_check_system_calls_v2.json).
+    assert s.judge_mover("00-0034827", "BUF", asof=ASOF)["label"] == "Stock Down"   # Moore
+    assert s.judge_mover("00-0035676", "NE", asof=ASOF)["label"] == "Balanced"      # Brown
+    assert s.judge_mover("00-0038134", "KC", asof=ASOF)["label"] == "Balanced"      # Walker
+    assert s.judge_mover("00-0035228", "MIN", asof=ASOF)["label"] == "Stock Down"   # Kyler
+    assert s.judge_mover("00-0037816", "NE", asof=ASOF)["label"] == "Stock Up"      # Doubs
+
+
+def test_engine_parity_rookie_origination():
+    s = _system()
+    # Love's Down is the narrow extreme-environment Situation origination.
+    love = s.judge_rookie("Jeremiyah Love", "RB", "ARI", 1, asof=ASOF)
+    assert love["label"] == "Stock Down"
+    assert love["legs"]["situation_originated"] is True
+    lemon = s.judge_rookie("Makai Lemon", "WR", "PHI", 1, asof=ASOF)
+    assert lemon["label"] == "Stock Up"
+
+
+def test_engine_parity_departure_and_qb_change():
+    s = _system()
+    heirs = s.judge_departure("00-0035676", asof=ASOF)  # A.J. Brown leaves PHI
+    by_name = {r["subject"]: r["label"] for r in heirs}
+    assert by_name.get("DeVonta Smith") == "Stock Up"
+    res = s.judge_qb_change(team="MIA", out_gsis="00-0036212",
+                            in_gsis="00-0038128", asof=ASOF)
+    assert res["displaced_qb"]["label"] == "Stock Down"
+    assert res["lead_rb_receiving"]["label"] == "Stock Down"  # Achane
+
+
+def test_engine_no_call_for_missing_prior_row():
+    s = _system()
+    with pytest.raises(Exception):
+        s.judge_mover("00-0036139", "PIT", asof=ASOF)  # Dowdle: no prior-season row
+
+
+# -------------------------------------------------------------- contracts
+
+def test_contract_labels_from_reported_table():
+    from dashboard_services.impact_tracker import contracts
+    deals = contracts.load_contracts()
+    by_name = {d["player"]: d for d in deals}
+    assert contracts.pay_label(by_name["Kenneth Walker III"]) == "#4 highest-paid RB"
+    assert contracts.pay_label(by_name["Travis Etienne Jr."]) == "#6 highest-paid RB"
+    assert contracts.pay_label(by_name["Isaiah Likely"]) == "#5 highest-paid TE"
+    # A minimum-salary deal in a thin table gets terms, not a rank label.
+    assert contracts.pay_label(by_name["Kyler Murray"]) is None
+    ctx = contracts.contract_context("Kenneth Walker")  # engine display name
+    assert ctx is not None and ctx["label"] == "#4 highest-paid RB"
+
+
+def test_contract_guarantee_governs_on_conflict():
+    from dashboard_services.impact_tracker import contracts
+    deals = []
+    for i in range(20):
+        deals.append({"player": f"Peer {i}", "pos": "RB", "team": "BUF",
+                      "apy_m": 30.0 - i, "guaranteed_m": 5.0})
+    target = {"player": "Target", "pos": "RB", "team": "BUF",
+              "apy_m": 9.0, "guaranteed_m": 50.0}
+    deals.append(target)
+    apy_rank, gua_rank, governing, metric = contracts.pay_ranks(target, deals)
+    assert apy_rank == 21 and gua_rank == 1
+    assert metric == "guarantee" and governing == 1
+    assert contracts.pay_label(target, deals) == "#1 highest-paid RB"
+
+
+# ------------------------------------------------------------ stored calls
+
+def test_stored_calls_schema():
+    from dashboard_services.impact_tracker import feed
+    data = feed.load_feed()
+    assert data is not None and data["events"], "stored calls must be built"
+    assert data["asof_season"] == 2026 and data["data_through_season"] == 2025
+    n = 0
+    for ev in data["events"]:
+        assert ev["subjects"], f"event {ev['id']} renders no subjects"
+        for sub in ev["subjects"]:
+            n += 1
+            assert sub["label"] in ALLOWED_LABELS
+            assert "Major" not in sub["label"], "no validated sizing mechanism ships"
+            assert sub["evidence"], "every call carries its evidence trail"
+            assert sub["trigger"], "every call carries a what-changes-this trigger"
+            assert not any("delta" in k for k in sub), "directional only, no numeric deltas"
+    assert n >= 100
+
+
+# ---------------------------------------------------------------- gating
+
+def test_page_and_api_serve_in_offseason(offline_client):
+    r = offline_client.get("/sleeper/2026/123456789/impact-tracker")
+    assert r.status_code == 200
+    body = r.get_data(as_text=True)
+    assert "Offseason Impact Tracker" in body
+    assert "Kenneth Walker" in body
+    api = offline_client.get("/api/impact-tracker")
+    assert api.status_code == 200
+    payload = api.get_json()
+    assert payload["ok"] is True and len(payload["events"]) >= 30
+
+
+def test_page_and_api_hidden_in_season(offline_client, monkeypatch):
+    import app
+    monkeypatch.setattr(app, "get_nfl_state", lambda: {
+        "season": "2026", "season_type": "regular", "week": 3, "display_week": 3})
+    r = offline_client.get("/sleeper/2026/123456789/impact-tracker",
+                           follow_redirects=False)
+    assert r.status_code in (301, 302)
+    api = offline_client.get("/api/impact-tracker")
+    assert api.status_code == 404
+
+
+def test_empty_state_when_no_calls(offline_client, monkeypatch):
+    import dashboard_services.impact_tracker.feed as feed_mod
+    monkeypatch.setattr(feed_mod, "load_feed", lambda: None)
+    r = offline_client.get("/sleeper/2026/123456789/impact-tracker")
+    assert r.status_code == 200
+    body = r.get_data(as_text=True)
+    assert "No tracked moves yet" in body
+    assert "it-pill" not in body  # no fake or sample calls rendered
