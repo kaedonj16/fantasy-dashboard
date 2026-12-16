@@ -2149,7 +2149,10 @@ function openPlayerModal(playerId, playerName, opts) {
         }
       }
       function _pmLoadNews() {
-        const _newsSrcName = s => ({espn: 'ESPN', reddit: 'Reddit', gnews: 'Google News', espn_injuries: 'ESPN injuries', sleeper: 'Sleeper', rotoballer: 'RotoBaller', pft: 'ProFootballTalk', all: 'all sources'}[s] || s);
+        // No "some sources unavailable" banner: sources_failed is internal
+        // source health (Reddit fails routinely from server IPs) and the
+        // news that did load renders below it, so the banner was noise.
+        // `failed` is still used below to pick the honest empty state.
         _pmSmallFetch('news:' + playerId, `/api/player-news/${encodeURIComponent(playerId)}`)
           .then(nd => {
             const nb = document.getElementById('pmNewsBody');
@@ -2157,9 +2160,6 @@ function openPlayerModal(playerId, playerName, opts) {
             if (!nd) { _pmNewsLoadFailed(); return; }
             const items = (nd.news || []).concat(nd.blurbs || []);
             const failed = nd.sources_failed || [];
-            const warn = failed.length
-              ? `<div class="pm-news-warn" role="alert">Some news sources unavailable (${failed.map(_newsSrcName).join(', ')}).</div>`
-              : '';
             // Structured signals (free layer): chips above the headlines,
             // plus a labelled play-probability line when one applies. The
             // probability is a heuristic shown next to the raw projection
@@ -2179,12 +2179,12 @@ function openPlayerModal(playerId, playerName, opts) {
               }
             }
             if (!items.length) {
-              nb.innerHTML = warn + sigHtml + (failed.length && !signals.length
+              nb.innerHTML = sigHtml + (failed.length && !signals.length
                 ? '<span style="color:var(--text-muted);font-size:13px;">Couldn\'t load news right now.</span>'
                 : '<span style="color:var(--text-muted);font-size:13px;">No recent news found.</span>');
               return;
             }
-            nb.innerHTML = warn + sigHtml + items.map(n => `
+            nb.innerHTML = sigHtml + items.map(n => `
               <div class="pm-news-item">
                 <div class="pm-news-headline">
                   ${n.url

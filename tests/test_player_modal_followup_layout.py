@@ -216,3 +216,16 @@ def test_team_pair_structure_and_usage_card():
 
 def test_no_banned_radius_in_new_css():
     assert "border-radius: 999px" not in CSS
+
+
+# ---------------------------------------------------------------------------
+# Recent News cleanup
+# ---------------------------------------------------------------------------
+
+def test_modal_news_has_no_sources_unavailable_banner():
+    # sources_failed is internal source health (Reddit fails routinely
+    # from server IPs); the modal must not render it as a user banner.
+    # The empty-state logic may still read it, but no banner markup/CSS.
+    assert "Some news sources unavailable" not in JS
+    assert "pm-news-warn" not in JS
+    assert ".pm-news-warn" not in CSS
