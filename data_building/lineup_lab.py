@@ -799,10 +799,11 @@ def build_lineup_lab_payload(
     def _owner_label(pid: str) -> str:
         for r in rosters:
             if str(pid) in {str(x) for x in (r.get("players") or [])}:
-                owner_id = r.get("owner_id")
-                user = next(
-                    (u for u in (ctx.get("users") or [])
-                     if str(u.get("user_id")) == str(owner_id)), None)
+                # Roster-first / unique-owner-only: a shared provider guid
+                # (Yahoo) must not label every guest with the first user.
+                from dashboard_services.roster_resolve import (
+                    resolve_user_for_roster)
+                user = resolve_user_for_roster(ctx.get("users") or [], r)
                 if user:
                     return (str(user.get("display_name")
                                 or user.get("username") or "")

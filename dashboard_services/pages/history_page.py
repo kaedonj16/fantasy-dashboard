@@ -1355,10 +1355,9 @@ def _wrapped_team_managers(history_ctx: dict) -> dict:
     public display name). Only teams with a resolvable manager appear."""
     out: dict = {}
     try:
-        from dashboard_services.display_names import username_from_user
-        _users = {str(_u.get("user_id")): _u
-                  for _u in (history_ctx.get("users") or [])
-                  if isinstance(_u, dict) and _u.get("user_id") is not None}
+        from dashboard_services.roster_resolve import manager_by_roster_id
+        _mgr_by_rid = manager_by_roster_id(
+            history_ctx.get("users") or [], history_ctx.get("rosters") or [])
         _rmap = history_ctx.get("roster_map") or {}
         for _ro in (history_ctx.get("rosters") or []):
             if not isinstance(_ro, dict) or _ro.get("roster_id") is None:
@@ -1366,8 +1365,7 @@ def _wrapped_team_managers(history_ctx: dict) -> dict:
             _team = _rmap.get(_ro["roster_id"], _rmap.get(str(_ro["roster_id"])))
             if not _team:
                 continue
-            _u = _users.get(str(_ro.get("owner_id") or ""))
-            _mgr = username_from_user(_u) if _u else ""
+            _mgr = _mgr_by_rid.get(str(_ro["roster_id"]), "")
             if _mgr:
                 out[str(_team)] = _mgr
     except Exception:
@@ -3180,21 +3178,12 @@ def _wrapped_mgr_by_rid(ctx: dict) -> dict:
     """roster_id (str) -> manager display name, from the ctx's rosters +
     users -- the source the Playoff Picture slide's rows read. {} when the
     ctx carries no roster/user data."""
-    mgr_by_rid: dict = {}
     try:
-        from dashboard_services.display_names import username_from_user
-        _users = {str(_u.get("user_id")): _u
-                  for _u in (ctx.get("users") or [])
-                  if isinstance(_u, dict) and _u.get("user_id") is not None}
-        for _ro in (ctx.get("rosters") or []):
-            if isinstance(_ro, dict) and _ro.get("roster_id") is not None:
-                _u = _users.get(str(_ro.get("owner_id") or ""))
-                _mgr = username_from_user(_u) if _u else ""
-                if _mgr:
-                    mgr_by_rid[str(_ro["roster_id"])] = _mgr
+        from dashboard_services.roster_resolve import manager_by_roster_id
+        return manager_by_roster_id(ctx.get("users") or [],
+                                     ctx.get("rosters") or [])
     except Exception:
-        mgr_by_rid = {}
-    return mgr_by_rid
+        return {}
 
 
 def _wrapped_team_avatar_map(ctx: dict) -> dict:
@@ -5415,18 +5404,10 @@ def _wrapped_weekly_player_leaders(ctx: dict, week) -> dict:
         except Exception:
             pass
         _rmap = {str(_k): _v for _k, _v in (ctx.get("roster_map") or {}).items()}
-        _mgr_by_rid: dict = {}
         try:
-            from dashboard_services.display_names import username_from_user
-            _users = {str(_u.get("user_id")): _u
-                      for _u in (ctx.get("users") or [])
-                      if isinstance(_u, dict) and _u.get("user_id") is not None}
-            for _ro in (ctx.get("rosters") or []):
-                if isinstance(_ro, dict) and _ro.get("roster_id") is not None:
-                    _u = _users.get(str(_ro.get("owner_id") or ""))
-                    _mgr = username_from_user(_u) if _u else ""
-                    if _mgr:
-                        _mgr_by_rid[str(_ro["roster_id"])] = _mgr
+            from dashboard_services.roster_resolve import manager_by_roster_id
+            _mgr_by_rid = manager_by_roster_id(ctx.get("users") or [],
+                                               ctx.get("rosters") or [])
         except Exception:
             _mgr_by_rid = {}
 

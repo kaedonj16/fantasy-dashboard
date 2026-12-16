@@ -19985,14 +19985,31 @@ function bindRecapTeamSelector() {
           teamDropdown.appendChild(option);
         });
         
-        // Auto-select current user's team if available
+        // Auto-select current user's team if available. Prefer the stored
+        // viewer roster binding; an owner/user id match is trusted only
+        // when that id is UNIQUE in the team list (Yahoo stamps the
+        // caller's guid on every team, so a shared id would otherwise
+        // auto-select the first team).
         const currentUsername = getCurrentUsername();
         if (currentUsername) {
           const currentUserId = document.querySelector("#viewerUserIdInput")?.value || "";
-          const userTeam = teams.find(team =>
-            (currentUserId && String(team.owner_id || team.user_id) === String(currentUserId)) ||
-            team.username === currentUsername
-          );
+          const viewerRid = (typeof getCurrentRosterId === "function" ? getCurrentRosterId() : "") || "";
+          const ownerIdCount = {};
+          teams.forEach(t => {
+            const oid = String(t.owner_id || t.user_id || "");
+            if (oid) ownerIdCount[oid] = (ownerIdCount[oid] || 0) + 1;
+          });
+          const usernameCount = {};
+          teams.forEach(t => {
+            if (t.username) usernameCount[t.username] = (usernameCount[t.username] || 0) + 1;
+          });
+          const userTeam =
+            (viewerRid && teams.find(team => String(team.roster_id) === String(viewerRid))) ||
+            teams.find(team =>
+              (currentUserId && ownerIdCount[String(currentUserId)] === 1 &&
+                String(team.owner_id || team.user_id) === String(currentUserId)) ||
+              (team.username === currentUsername && usernameCount[currentUsername] === 1)
+            );
           if (userTeam) {
             teamDropdown.value = userTeam.roster_id;
             generateBtn.disabled = false;

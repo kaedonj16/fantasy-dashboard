@@ -19751,15 +19751,13 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
     # Guest owner labels: whose roster each player sits on in this league
     # (display name, else team name), or "Free Agent" when unrostered.
     _owner_by_pid: dict = {}
-    _users_by_id = {str(u.get("user_id")): u
-                    for u in (ctx.get("users") or []) if isinstance(u, dict)}
+    # Owner label from the user resolved roster-first / unique-owner-only
+    # (a shared Yahoo guid collapses a user_id-keyed dict onto the
+    # last-built team's owner for every player); roster team_name is the
+    # fallback when no user resolves for that roster.
+    from dashboard_services.roster_resolve import owner_label_for_roster as _ol_for_roster
     for _r in rosters:
-        _rname = ""
-        _u = _users_by_id.get(str(_r.get("owner_id") or ""))
-        if _u:
-            _rname = str(_u.get("display_name") or _u.get("username") or "")
-        if not _rname:
-            _rname = str((_r.get("metadata") or {}).get("team_name") or "")
+        _rname = _ol_for_roster(_r, ctx.get("users") or [])
         for _p in (_r.get("players") or []):
             _owner_by_pid[str(_p)] = _rname or "Another team"
 
@@ -35641,7 +35639,11 @@ def api_teams():
             user_id = roster.get("owner_id")
 
             # Find the user for this roster
-            user = next((u for u in users if u.get("user_id") == user_id), None)
+            # Roster-first / unique-owner-only user resolution: a shared
+            # provider guid (Yahoo) must not give every team the first
+            # user's handle. Team name itself already prefers the roster.
+            from dashboard_services.roster_resolve import resolve_user_for_roster as _resolve_roster_user
+            user = _resolve_roster_user(users, roster)
             team_name = team_label_from_user(user, roster, fallback=f"Team {roster_id}")
             username = username_from_user(user)
 
@@ -35709,7 +35711,11 @@ def api_league_rosters():
         for roster in _build_rosters:
             roster_id = str(roster.get("roster_id", ""))
             user_id = roster.get("owner_id")
-            user = next((u for u in users if u.get("user_id") == user_id), None)
+            # Roster-first / unique-owner-only user resolution: a shared
+            # provider guid (Yahoo) must not give every team the first
+            # user's handle. Team name itself already prefers the roster.
+            from dashboard_services.roster_resolve import resolve_user_for_roster as _resolve_roster_user
+            user = _resolve_roster_user(users, roster)
             team_name = team_label_from_user(user, roster, fallback=f"Team {roster_id}")
             username = username_from_user(user)
             player_ids = [str(pid) for pid in (roster.get("players") or [])]
@@ -37531,8 +37537,11 @@ def api_player_details(player_id: str):
                     # Find the owner's username for the sub-label
                     _roster_obj = next((r for r in _rosters if str(r.get("roster_id")) == _rid), None)
                     if _roster_obj:
-                        _owner_id = _roster_obj.get("owner_id")
-                        _user = next((u for u in _users if u.get("user_id") == _owner_id), None)
+                        # Roster-first / unique-owner-only owner sub-label:
+                        # a shared provider guid (Yahoo) must not name the
+                        # first user as every team's owner.
+                        from dashboard_services.roster_resolve import resolve_user_for_roster as _resolve_roster_user
+                        _user = _resolve_roster_user(_users, _roster_obj)
                         fantasy_team_owner = (_user or {}).get("display_name") or (_user or {}).get("username")
             except Exception as _fe:
                 logger.debug("[api_player_details] roster lookup failed: %s", _fe)
@@ -41140,9 +41149,11 @@ def api_team_details(roster_id: str):
         if not roster:
             return jsonify({"error": "Roster not found"}), 404
 
-        # Get owner info
+        # Get owner info (roster-first / unique-owner-only: a shared
+        # provider guid must not give every team the first user's handle)
         owner_id = roster.get("owner_id")
-        user = next((u for u in users if u.get("user_id") == owner_id), None)
+        from dashboard_services.roster_resolve import resolve_user_for_roster as _resolve_roster_user
+        user = _resolve_roster_user(users, roster)
 
         username = username_from_user(user) or None
         team_name = team_label_from_user(user, roster, fallback=username or "")
@@ -49547,19 +49558,22 @@ def api_trade_intel_player_send_packages(player_id: str):
         options: list = []
         seen_shapes: set = set()
 
-        # Roster objects carry only owner_id; the team/display name lives on the
-        # user record (same resolution as /api/league-rosters). Without this the
-        # label always fell through to "Team {rid}".
-        users_by_id = {u.get("user_id"): u for u in (ctx.get("users") or [])}
+        # Team name comes from the roster itself first (metadata.team_name
+        # / roster_map), with the user resolved roster-first /
+        # unique-owner-only: a user_id-keyed dict collapses every rival
+        # onto one team when a provider stamps a shared guid (Yahoo).
+        from dashboard_services.roster_resolve import team_name_for_roster as _tn_for_roster
+        _roster_map = ctx.get("roster_map") or {}
 
         for r in rosters:
             rid = str(r.get("roster_id"))
             if rid == viewer_roster_id:
                 continue
-            _owner = users_by_id.get(r.get("owner_id"))
             team_name = (
-                            (_owner.get("team_name") or _owner.get("display_name")) if _owner else None
-                        ) or r.get("display_name") or r.get("owner_name") or f"Team {rid}"
+                        _tn_for_roster(r, ctx.get("users") or [])
+                        or str(_roster_map.get(rid) or _roster_map.get(r.get("roster_id")) or "")
+                        or r.get("display_name") or r.get("owner_name") or f"Team {rid}"
+                    )
 
             team_players = sorted(
                 [
@@ -53047,10 +53061,20 @@ def page_share_card(platform: str, season: int, league_id: str, roster_id: str =
         n_teams = len(rosters)
 
         from dashboard_services.api import avatar_from_users as _av_from_users
-        uid_to_name: dict = {}
-        for u in users:
-            uid = str(u.get("user_id", ""))
-            uid_to_name[uid] = str(u.get("display_name") or u.get("username") or "Unknown")
+        # Owner sub-labels resolve roster-first / unique-owner-only: a
+        # user_id-keyed dict collapses every team onto one name when a
+        # provider stamps a shared guid on all rosters (Yahoo).
+        from dashboard_services.roster_resolve import (
+            manager_by_roster_id as _mgr_by_rid_sc,
+            resolve_user_for_owner as _resolve_owner_sc,
+        )
+        _name_by_rid_sc: dict = _mgr_by_rid_sc(users, rosters)
+
+        def _owner_name_for(owner_id, roster_id=None):
+            if roster_id is not None and str(roster_id) in _name_by_rid_sc:
+                return _name_by_rid_sc[str(roster_id)]
+            _u = _resolve_owner_sc(users, owner_id, roster_id)
+            return str((_u or {}).get("display_name") or (_u or {}).get("username") or "Unknown")
 
         CORE_POS = {"QB", "RB", "WR", "TE"}
         POS_ORDER = ["QB", "RB", "WR", "TE"]
@@ -53100,9 +53124,9 @@ def page_share_card(platform: str, season: int, league_id: str, roster_id: str =
             if str(r.get("roster_id")) != str(roster_id):
                 continue
             owner_id = str(r.get("owner_id") or "")
-            owner_name = uid_to_name.get(owner_id, "Unknown")
+            owner_name = _owner_name_for(owner_id, r.get("roster_id"))
             avatar_url = _av_from_users(platform, users, owner_id) or ""
-            _user = next((u for u in users if str(u.get("user_id", "")) == owner_id), None)
+            _user = _resolve_owner_sc(users, owner_id, r.get("roster_id"))
             team_name, record, pf, pa = share_card_header_fields(
                 ctx, r, roster_id, owner_name=owner_name, user=_user,
             )
@@ -53194,7 +53218,9 @@ def page_share_card(platform: str, season: int, league_id: str, roster_id: str =
             # if it's not your own pick, note the original owner
             _src = ""
             if _own and str(_own) != str(roster_id):
-                _src_name = uid_to_name.get(str(_own), "")
+                _src_name = _owner_name_for(str(_own), str(_own))
+                if _src_name == "Unknown":
+                    _src_name = ""
                 if _src_name:
                     _src = f" (via {_src_name[:10]})"
             _pick_labels.append(f"'{_yr} R{_rd}{_src}")

@@ -1692,14 +1692,13 @@ def build_dashboard_body(ctx: dict, defer_injury: bool = False) -> str:
         # Roster id -> display name.
         _rid_to_name = {}
         try:
+            # Roster's own team_name first (shared resolver): an owner-id
+            # scan collapses every team onto the first user when a provider
+            # stamps one guid on all rosters (Yahoo).
+            from dashboard_services.roster_resolve import team_name_for_roster
             for _r in (rosters or []):
                 _rid = str(_r.get("roster_id") or _r.get("id") or "")
-                _nm = ""
-                _owner = _r.get("owner_id") or _r.get("owner")
-                for _u in (users or []):
-                    if str(_u.get("user_id") or "") == str(_owner):
-                        _nm = str(_u.get("display_name") or _u.get("username") or "")
-                        break
+                _nm = team_name_for_roster(_r, users or [])
                 _rid_to_name[_rid] = _nm or f"Team {_rid}"
         except Exception:
             pass
