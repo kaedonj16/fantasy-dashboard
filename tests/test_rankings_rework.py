@@ -52,10 +52,16 @@ def test_header_row2_unified_chip_row_and_sort_chip():
     assert 'data-pos="ALL"' not in PAGE
     assert 'class="otc-day-filter pos-pill" data-pos="QB"' in PAGE
     assert 'class="otc-day-filter pos-pill" data-pos="PICK"' in PAGE
-    # Legend / Settings sit on the slim utility line with the summary.
+    # Legend / Settings and the summary share the chip row's line on
+    # desktop as its right-side utility group (Kaedon, 2026-12-16:
+    # "could all be on the same row"); the separate utility row is
+    # gone, and the group drops to its own line under the chips at
+    # tablet / phone widths.
     assert 'id="prLegendBtn"' in PAGE
     assert 'id="prSettingsBtn"' in PAGE
-    assert 'class="filter-row pr-util-row"' in PAGE
+    assert 'class="pr-util-group"' in PAGE
+    assert 'pr-util-row' not in PAGE
+    assert '.pr-util-group { margin-left: auto;' in PAGE
     assert 'id="prSettingsSummary"' in PAGE
     assert 'class="pr-pinright"' not in PAGE
 

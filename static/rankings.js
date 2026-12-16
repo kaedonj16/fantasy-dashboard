@@ -1294,8 +1294,8 @@ function prSetScoringType(type) {
   prSyncHeaderSegs();
   updateSettingsIndicator();
   // Value categories are a dynasty classification: leaving dynasty
-  // returns to the Rankings view, and the view toggle only shows in
-  // dynasty mode with a snapshot loaded.
+  // returns to the Rankings view, and the view toggle renders in
+  // Dynasty mode only (snapshot or not).
   if (type !== 'dynasty' && prViewMode === 'categories') prSetViewMode('rankings');
   else prSyncViewToggle();
   prPage = 1;
@@ -1623,7 +1623,12 @@ function prFetchRoleLabels() {
 // Categories are a frozen monthly snapshot served by /api/value-categories
 // (dashboard_services.value_categories); the values on the cards stay live
 // (prGetValue, selected format). One category per player for both formats.
-// Fail closed: without a snapshot the view toggle never appears.
+// The toggle is Dynasty-only (categories are a dynasty asset
+// classification), but it renders immediately in Dynasty mode rather
+// than waiting for a snapshot, so the feature is findable where it
+// belongs. Without a snapshot the category view itself fails closed
+// to an honest empty state (prRenderCategoriesEmpty), never a
+// guessed bucketing.
 var PR_CATEGORY_ORDER = ['Blue Chip', 'Centerpiece', 'On the Rise', 'Next Wave',
   'Locked-In Starter', 'Final Window', 'Fading Star', 'Fading Asset',
   'Reliable Depth', 'Next Man Up', 'Stash', 'Roster Fringe'];
@@ -1651,23 +1656,29 @@ function prFetchCategories() {
 function prSyncViewToggle() {
   var row = document.getElementById('prViewToggleRow');
   if (!row) return;
-  var show = !!prCategories && prScoringType === 'dynasty';
-  row.style.display = show ? 'flex' : 'none';
+  // Dynasty only, but unconditional within Dynasty: the toggle
+  // renders whether or not a snapshot has loaded (Kaedon,
+  // 2026-12-16). Only the snapshot date label waits for data.
+  row.style.display = (prScoringType === 'dynasty') ? 'flex' : 'none';
   var snap = document.getElementById('prCatSnapshot');
   if (snap) {
-    snap.textContent = (show && prViewMode === 'categories' && prCategoriesDate)
+    snap.textContent = (prViewMode === 'categories' && prCategoriesDate)
       ? 'Snapshot ' + prCategoriesDate : '';
   }
 }
 
-function prSetViewMode(mode) {
-  prViewMode = (mode === 'categories' && prCategories) ? 'categories' : 'rankings';
+function prSyncViewModeUI() {
   document.querySelectorAll('#prViewSeg .pr-segbtn').forEach(btn => {
     btn.classList.toggle('active', btn.getAttribute('data-view') === prViewMode);
   });
   var cc = document.querySelector('.filter-controls-container');
   if (cc) cc.classList.toggle('pr-cat-mode', prViewMode === 'categories');
   prSyncViewToggle();
+}
+
+function prSetViewMode(mode) {
+  prViewMode = (mode === 'categories') ? 'categories' : 'rankings';
+  prSyncViewModeUI();
   prPage = 1;
   prRender();
 }
@@ -1733,6 +1744,38 @@ function prCategoryCardHTML(p) {
     + val + '</div>';
 }
 
+// The one #prEmpty block serves every empty render; each renderer
+// sets its own honest copy so a message never leaks across views.
+// The filter copy matches the shell markup's default text.
+var PR_EMPTY_FILTER_TITLE = 'No players match';
+var PR_EMPTY_FILTER_MSG = 'Try clearing a filter or searching a different name.';
+
+function prShowEmptyState(title, msg) {
+  const empty = document.getElementById('prEmpty');
+  if (!empty) return;
+  const t = empty.querySelector('.empty-state-title');
+  const m = empty.querySelector('.empty-state-msg');
+  if (t) t.textContent = title;
+  if (m) m.textContent = msg;
+  empty.style.display = 'block';
+}
+
+// No snapshot loaded: the category view fails closed to this honest
+// empty state. The toggle stays visible so the feature is
+// discoverable; the monthly cron fills the snapshot in.
+function prRenderCategoriesEmpty() {
+  const list = document.getElementById('prList');
+  const countRow = document.getElementById('prCountRow');
+  const header = document.getElementById('prTableHeader');
+  header.style.display = 'none';
+  list.innerHTML = '';
+  if (countRow) countRow.style.display = 'none';
+  window.prFilteredPlayers = [];
+  prShowEmptyState('No category snapshot yet',
+    'Categories are a monthly snapshot of dynasty asset value. Use Rankings for the live board.');
+  prRenderPagination(0, 0);
+}
+
 function prRenderCategories() {
   const list = document.getElementById('prList');
   const empty = document.getElementById('prEmpty');
@@ -1767,7 +1810,7 @@ function prRenderCategories() {
   window.prFilteredPlayers = players;
   if (!players.length) {
     list.innerHTML = '';
-    empty.style.display = 'block';
+    prShowEmptyState(PR_EMPTY_FILTER_TITLE, PR_EMPTY_FILTER_MSG);
     if (countRow) countRow.style.display = 'none';
     prRenderPagination(0, 0);
     return;
@@ -1823,9 +1866,9 @@ function prRender() {
   prFetchRoleLabels();
   prFetchCategories();
   prQlHide();  // a re-render replaces the rows; any open quick-look is stale
-  if (prViewMode === 'categories' && prScoringType === 'dynasty'
-      && prCategories) {
-    prRenderCategories();
+  if (prViewMode === 'categories' && prScoringType === 'dynasty') {
+    if (prCategories) prRenderCategories();
+    else prRenderCategoriesEmpty();
     return;
   }
   const sortBy = prSortKey;
@@ -2047,7 +2090,7 @@ function prRender() {
 
   if (players.length === 0) {
     list.innerHTML = '';
-    empty.style.display = 'block';
+    prShowEmptyState(PR_EMPTY_FILTER_TITLE, PR_EMPTY_FILTER_MSG);
     header.style.display = 'none';
     if (countRow) countRow.style.display = 'none';
     prRenderPagination(0, 0);
