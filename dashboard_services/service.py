@@ -2169,6 +2169,7 @@ def playoff_bracket(
         round_weeks=None,
         as_of_week=None,
         anim_week=None,
+        show_placement=True,
 ):
     """Render the Playoff Picture bracket as a true tree.
 
@@ -2204,6 +2205,11 @@ def playoff_bracket(
     decided in that week, and no champion card at all while no
     champion exists. Callers that pass no anim_week (History, the
     Standings tab) get byte-identical output.
+    show_placement: the placement strip (3rd Place, 5th Place, ...)
+    under each tree. Default True, the long-standing render; the
+    Recap / Weekly Wrapped surfaces pass False -- Kaedon (2026-12-15)
+    cut the placement games from those two surfaces only. History
+    and every other caller keep the strip, byte-identical.
     """
     if not winners_bracket:
         return "<div class='po-empty'>No playoff bracket available.</div>"
@@ -3002,7 +3008,7 @@ def playoff_bracket(
 
         # --- placement strip ----------------------------------------------
         strip_html = ""
-        if placement_keys:
+        if placement_keys and show_placement:
             def _strip_key(k):
                 p = by_id[k].get("p")
                 if isinstance(p, int) and not isinstance(p, bool) and p > 0:

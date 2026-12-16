@@ -262,6 +262,55 @@ def test_ctx_view_week_drives_hooks(monkeypatch):
     assert "<div class='pb-champ'>" in plain
 
 
+def _bracket_with_placement(qf=False, sf=False, fin=False):
+    """The fixture bracket plus Sleeper's placement games: the 5th
+    Place game fed by the quarterfinal losers (round 2) and the 3rd
+    Place game fed by the semifinal losers (round 3, the final's own
+    round and week)."""
+    b = _bracket(qf=qf, sf=sf, fin=fin)
+    b.append({"r": 2, "m": 6, "t1": None, "t2": None,
+              "t1_from": {"l": 1}, "t2_from": {"l": 2},
+              "w": 6 if qf else None, "l": 3 if qf else None, "p": 5})
+    b.append({"r": 3, "m": 7, "t1": None, "t2": None,
+              "t1_from": {"l": 3}, "t2_from": {"l": 4},
+              "w": 4 if fin else None, "l": 2 if fin else None, "p": 3})
+    return b
+
+
+def _df_through_finals():
+    """The QF fixture frame extended with week 15/16 rows, so the
+    ctx render's as-of week reaches the championship week."""
+    rows = []
+    for week in (15, 16):
+        for mid, a, pa, b, pb in _games(week):
+            for rid, pts, opp in ((a, pa, pb), (b, pb, pa)):
+                rows.append({"week": week, "matchup_id": mid,
+                             "roster_id": rid, "points": float(pts),
+                             "points_against": float(opp),
+                             "finalized": True, "owner": NAMES[rid]})
+    return pd.concat([_df_weekly(True), pd.DataFrame(rows)],
+                     ignore_index=True)
+
+
+def test_ctx_placement_games_absent_and_never_animate(monkeypatch):
+    """Kaedon, 2026-12-15: the placement games are cut from the Recap
+    / Wrapped surfaces entirely, so there is nothing for the
+    animation to hook -- not even the 3rd Place game, which shares
+    the championship's round and week. Only the final animates."""
+    monkeypatch.setattr(
+        H, "get_bracket",
+        _fake_get_bracket(_bracket_with_placement(qf=True, sf=True,
+                                                  fin=True)))
+    ctx = _ctx()
+    ctx["df_weekly"] = _df_through_finals()
+    html = H._ctx_playoff_bracket(ctx, view_week=16)["html"]
+    assert "pb-places" not in html
+    assert "3rd Place" not in html
+    assert "5th Place" not in html
+    assert sorted(set(_anim_matches(html))) == ["5"]
+    assert "data-pb-champ-veil" in html
+
+
 def test_wrapped_bracket_slide_carries_hooks(monkeypatch):
     monkeypatch.setattr(H, "get_bracket",
                         _fake_get_bracket(_bracket(qf=True)))

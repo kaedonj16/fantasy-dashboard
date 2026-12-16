@@ -349,6 +349,43 @@ def test_recap_playoff_week_bracket_shows_results(monkeypatch):
     assert "Winner of Semifinal 1" in seg
 
 
+def _bracket_with_placement():
+    """The fixture bracket plus Sleeper's placement games: the 5th
+    Place game fed by the quarterfinal losers (round 2) and the 3rd
+    Place game fed by the semifinal losers (round 3)."""
+    return _bracket() + [
+        {"r": 2, "m": 6, "t1": None, "t2": None, "t1_from": {"l": 1},
+         "t2_from": {"l": 2}, "w": None, "l": None, "p": 5},
+        {"r": 3, "m": 7, "t1": None, "t2": None, "t1_from": {"l": 3},
+         "t2_from": {"l": 4}, "w": None, "l": None, "p": 3},
+    ]
+
+
+def test_recap_bracket_has_no_placement_games(monkeypatch):
+    """Kaedon, 2026-12-15: lose the 3rd and 5th place stuff. The
+    Recap's Playoff Bracket section renders the winners tree only --
+    no placement strip -- even when the platform bracket carries
+    placement games."""
+    def _get(platform, league_id, bracket_type, season=None):
+        return _bracket_with_placement() if bracket_type == "winners" else []
+    monkeypatch.setattr(H, "get_bracket", _get)
+    with mock.patch(
+            "dashboard_services.season_efficiency."
+            "compute_league_season_efficiency",
+            return_value={"by_rid": {}, "state": "complete",
+                          "completed_weeks": [], "incomplete": {}}):
+        with app_module.app.test_request_context("/"):
+            body = recap_page.build_recap_body(
+                _recap_ctx(), selected_week=13, generic=True)
+    assert "recap-playoff-bracket" in body
+    seg = body.split("recap-playoff-bracket")[1].split("</section>")[0]
+    assert "Winner of Semifinal 1" in seg
+    assert "pb-places" not in seg
+    assert "3rd Place" not in seg
+    assert "5th Place" not in seg
+    assert "Loser of Semifinal 1" not in seg
+
+
 # ── multi-week rounds: spans, labels, and round-complete gating ──────────
 
 TWO_WEEK_SETTINGS = {"playoff_week_start": 15, "playoff_teams": 6,

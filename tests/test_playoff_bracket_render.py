@@ -120,6 +120,26 @@ def test_placement_games_render_in_strip_not_as_cards():
     assert "Loser of Semifinal 1" in html
 
 
+def test_placement_strip_suppressed_when_asked():
+    """show_placement=False is the Recap / Weekly Wrapped render
+    (Kaedon, 2026-12-15: lose the 3rd and 5th place stuff on those
+    surfaces). Both trees render exactly as default -- same cards,
+    Toilet Bowl included -- only the placement strips are gone.
+    History never passes the flag and keeps the strip (test above)."""
+    html = playoff_bracket(
+        _winners(), NAMES, {}, seed_map=SEEDS, team_meta=META,
+        playoff_week_start=15, losers_bracket=_sleeper_losers(),
+        show_placement=False)
+    assert "pb-places" not in html
+    assert "3rd Place" not in html
+    assert "5th Place" not in html
+    assert "Placement Game" not in html
+    # 5 main-tree winners matches + 3 main-tree losers matches.
+    assert html.count("<div class='pb-match") == 8
+    assert "Toilet Bowl" in html
+    assert "Winner of Game 1" in html
+
+
 def test_toilet_bowl_renders_only_with_losers_bracket():
     html = _render(losers_bracket=_losers())
     assert "Toilet Bowl" in html

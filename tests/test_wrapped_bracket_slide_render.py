@@ -86,6 +86,23 @@ def _get_bracket(platform, league_id, bracket_type, season=None):
     return _bracket() if bracket_type == "winners" else []
 
 
+def _bracket_with_placement():
+    """The same bracket plus Sleeper's placement games: the 5th Place
+    game fed by the quarterfinal losers (round 2) and the 3rd Place
+    game fed by the semifinal losers (round 3)."""
+    return _bracket() + [
+        {"r": 2, "m": 6, "t1": None, "t2": None, "t1_from": {"l": 1},
+         "t2_from": {"l": 2}, "w": None, "l": None, "p": 5},
+        {"r": 3, "m": 7, "t1": None, "t2": None, "t1_from": {"l": 3},
+         "t2_from": {"l": 4}, "w": None, "l": None, "p": 3},
+    ]
+
+
+def _get_bracket_with_placement(platform, league_id, bracket_type,
+                                season=None):
+    return _bracket_with_placement() if bracket_type == "winners" else []
+
+
 def _ctx(with_zero_playoff_rows=False):
     return {
         "platform": "sleeper", "season": 2026, "league_id": "BRACKET-L",
@@ -122,6 +139,37 @@ def test_ctx_bracket_off_slide_keeps_renderer_scores(monkeypatch):
     monkeypatch.setattr(H, "get_bracket", _get_bracket)
     html = H._ctx_playoff_bracket(_ctx(with_zero_playoff_rows=True))["html"]
     assert "pb-tscore'>0.00" in html
+
+
+def test_slide_and_ctx_drop_placement_games_history_keeps_them(monkeypatch):
+    """Kaedon, 2026-12-15 (live screenshot): the compact winners tree
+    fit the slide, but dashed 3RD PLACE / 5TH PLACE cards trailed
+    below it -- "lose the 3rd and 5th place stuff". The shared ctx
+    render behind the Wrapped slide and the Recap section suppresses
+    the placement strip (show_placement=False); the History page's
+    own bracket render keeps it, exactly as before."""
+    monkeypatch.setattr(H, "get_bracket", _get_bracket_with_placement)
+    ctx = _ctx()
+
+    slide = H._wrapped_bracket_slide(ctx, 13)
+    assert slide is not None
+    slide_html = slide["bracket_html"]
+    assert "pb-mtree" in slide_html
+    assert "Winner of Semifinal 1" in slide_html
+    assert "pb-places" not in slide_html
+    assert "3rd Place" not in slide_html
+    assert "5th Place" not in slide_html
+    assert "Loser of Semifinal 1" not in slide_html
+
+    recap_html = H._ctx_playoff_bracket(ctx)["html"]
+    assert "pb-places" not in recap_html
+    assert "3rd Place" not in recap_html
+    assert "5th Place" not in recap_html
+
+    history_html = H._get_history_bracket_html(ctx)
+    assert "pb-places" in history_html
+    assert "3rd Place" in history_html
+    assert "5th Place" in history_html
 
 
 def test_bracket_panel_css_carries_the_mtree_layout():
