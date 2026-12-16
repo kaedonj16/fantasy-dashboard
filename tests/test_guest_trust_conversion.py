@@ -14,7 +14,8 @@
 - Pricing cards label Annual vs Monthly prices (the toggle hides one
   at a time, and the save line only applies to annual).
 - Guides close with one shared article footer (CTA + next guide);
-  the playoff checklist also points at waivers and start/sit.
+  the playoff checklist also points at waivers and start/sit, in
+  league context only (the waivers board has no unscoped route).
   No SEO metadata labels render as visible page body on guides or
   the trade page.
 - Trade calculator guests: the named worked example auto-loads
@@ -147,9 +148,17 @@ def test_guide_footer_is_one_shared_block_with_next_guide(offline_client):
     assert html.count('class="guide-cta"') == 1
     assert '<footer class="guide-article-footer">' in html
     assert 'class="guide-prevnext"' in html
-    # The checklist pattern: waivers and start/sit next to the ROS pairing.
-    assert 'href="/waivers?tab=startsit"' in html
+    # The checklist pattern: the ROS pairing sits in the shared footer.
     assert 'href="/rankings/rest-of-season"' in html
+    # The waivers board exists only inside a league (there is no unscoped
+    # /waivers route), so the public footer must NOT carry the dead
+    # unscoped waivers CTA (#3722); it renders only in league context,
+    # pointed at the scoped waivers board.
+    assert 'href="/waivers?tab=startsit"' not in html
+    scoped_html = offline_client.get(
+        "/yahoo/2026/1307110/guides/fantasy-playoff-checklist"
+    ).get_data(as_text=True)
+    assert 'href="/yahoo/2026/1307110/waivers?tab=startsit"' in scoped_html
 
 
 def test_no_metadata_labels_visible_on_guides_or_trade(offline_client):
