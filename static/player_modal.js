@@ -5821,6 +5821,19 @@ function _buildStatsHTML(game_logs_by_year, skipHeader, positionHint, seasonTeam
   const _RUSH_COMPACT = ['car', 'ryd', 'rypa', 'rtd'];
   const _RATE_BASE = { rypa: ['rush_yd', 'rush_att'], ypt: ['rec_yd', 'rec_tgt'], pypa: ['pass_yd', 'pass_att'] };
 
+  // Column weights for the fixed-layout colgroup: the same per-column
+  // pixel widths the glc-<key> CSS rules carried under auto layout, now
+  // used as proportions. Each table's cols are stamped with percentage
+  // widths renormalized over the weights actually in that table (all
+  // stat weights with Detailed on, core weights only with it off), so
+  // the table fills its wrap exactly in both states and the columns
+  // stay proportional to these weights relative to each other.
+  const _GL_COL_W = { pts: 52, rank: 42, snppct: 46, xfp: 42,
+    patt: 40, pcmp: 40, pyd: 46, pypa: 46, ptd: 34, pint: 38,
+    car: 38, ryd: 46, rypa: 50, carpct: 46, rtd: 34, btk: 40, rzcar: 54, ybc: 46,
+    tar: 38, rec: 38, recyd: 46, rectd: 34, ypt: 50, tspct: 46, adot: 50, rztar: 54,
+    wopr: 58 };
+
   // Sectioned column groups for one season. A column shows only when at least
   // one real game has a value for it, so seasons without advanced rows render
   // the classic box-score table instead of empty xFP/BTK columns. Groups are
@@ -6089,6 +6102,24 @@ function _buildStatsHTML(game_logs_by_year, skipHeader, positionHint, seasonTeam
 
       const groups = _buildGroups(realGames);
       const allCols = groups.flatMap((gr) => gr.cols);
+      // Colgroup for the fixed-layout table: frozen Date/Opp cols are
+      // sized in CSS (44px / 86px); stat cols carry percentage widths
+      // renormalized over this table's own weights for each Detailed
+      // state (data-pct-on / data-pct-off), with the current state's
+      // percentage inline. glSetDetailed swaps (or animates) between
+      // the two; deep cols are 0% while Detailed is off.
+      const _sumOn = allCols.reduce((s, c) => s + (_GL_COL_W[c.k] || 40), 0);
+      const _sumOff = allCols.filter((c) => !c.deep)
+        .reduce((s, c) => s + (_GL_COL_W[c.k] || 40), 0);
+      const _pct = (v) => (Math.round(v * 10000) / 10000).toString();
+      const _colgroupHTML = '<colgroup><col class="glcol-date"><col class="glcol-opp">'
+        + allCols.map((c) => {
+          const w = _GL_COL_W[c.k] || 40;
+          const pOn = _sumOn ? (w / _sumOn) * 100 : 0;
+          const pOff = c.deep ? 0 : (_sumOff ? (w / _sumOff) * 100 : 0);
+          const cur = window._glDetailed ? pOn : pOff;
+          return `<col class="glcol-${c.k}${c.deep ? ' glcol-deep' : ''}" data-pct-on="${_pct(pOn)}" data-pct-off="${_pct(pOff)}" style="width:${_pct(cur)}%">`;
+        }).join('') + '</colgroup>';
       const agg = _seasonAgg(realGames);
       const d = _seasonDerived(agg);
       const team = seasonTeams[year] || seasonTeams[String(year)] || '';
@@ -6235,7 +6266,8 @@ function _buildStatsHTML(game_logs_by_year, skipHeader, positionHint, seasonTeam
           <div class="game-log-year-content${isFirstYear ? ' expanded' : ''}" id="year-${year}">
             ${_sumCardHTML}
             <div class="table-wrap">
-              <table class="game-log-table gl-adv${window._glDetailed ? ' gl-show-detail' : ''}">
+              <table class="game-log-table gl-adv${window._glDetailed ? ' gl-show-detail' : ''}" style="--glmin-on:${130 + _sumOn}px;--glmin-off:${130 + _sumOff}px">
+                ${_colgroupHTML}
                 <thead>
                   <tr class="grp">
                     <th colspan="2"></th>
@@ -6359,19 +6391,142 @@ if (!window._glScrollCoverWired) {
 // deep (advanced) columns in every season table of the section at once.
 // The tables carry their state in the gl-show-detail class; group header
 // and projection-note colspans swap between the render-stamped
-// data-cs-core / data-cs-all values so headers stay over their columns.
+// data-cs-core / data-cs-all values so headers stay over their columns,
+// and the colgroup's stat cols swap between their render-stamped
+// data-pct-on / data-pct-off percentage widths.
+//
+// The swap is animated (Kaedon's approved mock, 2026-12-16): a FLIP pass
+// pins the stat cols to their current pixel widths, flips the state,
+// and interpolates to the target widths over 450ms easeOutCubic while
+// the deep cells fade (in late on expand, out fast on contract). The
+// frozen Date/Opp cols are never pinned or moved. Group colspans go to
+// full at the START of an expand and to core only at the END of a
+// contract, so headers sit over their columns in every final state.
+// prefers-reduced-motion (or a hidden / colgroup-less table) keeps the
+// old instant toggle. A re-toggle mid-flight cancels the running frame
+// and restarts cleanly from the widths on screen at that moment.
 window.glSetDetailed = function (input) {
   const on = !!(input && input.checked);
   window._glDetailed = on;
   try { localStorage.setItem('br-gamelog-detailed', on ? '1' : '0'); } catch (e) { /* private mode */ }
   const section = (input && input.closest('.player-modal-section')) || document;
+  const reduce = typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   section.querySelectorAll('table.game-log-table').forEach((t) => {
-    t.classList.toggle('gl-show-detail', on);
-    t.querySelectorAll('[data-cs-all]').forEach((el) => {
-      el.colSpan = on ? el.dataset.csAll : el.dataset.csCore;
-    });
+    _glApplyDetailed(t, on, !reduce);
   });
 };
+
+function _glSetColPcts(t, on) {
+  t.querySelectorAll('colgroup col[data-pct-on]').forEach((col) => {
+    col.style.width = (on ? col.dataset.pctOn : col.dataset.pctOff) + '%';
+  });
+}
+
+function _glSwapColspans(t, on) {
+  t.querySelectorAll('[data-cs-all]').forEach((el) => {
+    el.colSpan = on ? el.dataset.csAll : el.dataset.csCore;
+  });
+}
+
+function _glApplyDetailed(t, on, animate) {
+  // Cancel any in-flight animation and strip its inline residue; the
+  // class/colspan state it leaves behind is always a coherent one (see
+  // the ordering rules in glSetDetailed's comment), and the fresh call
+  // below measures from whatever is actually on screen.
+  if (t._glAnimRaf) {
+    cancelAnimationFrame(t._glAnimRaf);
+    t._glAnimRaf = null;
+    t.style.width = '';
+    t.style.minWidth = '';
+    t.querySelectorAll('.gl-deep').forEach((el) => {
+      el.style.transition = '';
+      el.style.opacity = '';
+    });
+  }
+  const statCols = Array.from(t.querySelectorAll('colgroup col'))
+    .filter((c) => c.dataset && c.dataset.pctOn !== undefined);
+  const headCells = t.querySelectorAll('thead tr.cols th');
+  const fromTableW = t.getBoundingClientRect ? t.getBoundingClientRect().width : 0;
+  if (!animate || !statCols.length || !fromTableW || headCells.length < 3) {
+    t.classList.toggle('gl-show-detail', on);
+    _glSwapColspans(t, on);
+    _glSetColPcts(t, on);
+    return;
+  }
+  const statHeads = Array.from(headCells).slice(2);
+  const widths = () => statHeads.map((th) => th.getBoundingClientRect().width);
+  const fromW = widths();
+
+  // Probe the target state: flip state, colspans and col percentages,
+  // measure the true end layout (this also captures the phone
+  // breakpoint's min-width sums, where the two states' table widths
+  // differ), then set up the motion from the probed end state.
+  t.classList.toggle('gl-show-detail', on);
+  _glSwapColspans(t, on);
+  _glSetColPcts(t, on);
+  const toW = widths();
+  const toTableW = t.getBoundingClientRect().width;
+  const deepCells = Array.from(t.querySelectorAll('.gl-deep'));
+
+  if (!on) {
+    // Contract keeps the deep columns on screen while they shrink:
+    // state class and full colspans stay until they reach zero.
+    t.classList.add('gl-show-detail');
+    _glSwapColspans(t, true);
+  }
+  // Pin the table and every stat col at the start frame so nothing
+  // jumps; the phone min-width is pinned off for the same reason (the
+  // inline table width carries the motion instead). The frozen cols
+  // are never pinned: they are 44/86px in both states already.
+  t.style.minWidth = '0px';
+  t.style.width = fromTableW + 'px';
+  statCols.forEach((c, i) => { c.style.width = fromW[i] + 'px'; });
+  if (on) deepCells.forEach((el) => { el.style.opacity = '0'; });
+  void t.offsetWidth; // commit the pinned start state before animating
+
+  if (on) {
+    deepCells.forEach((el) => {
+      el.style.transition = 'opacity 200ms ease 180ms';
+      el.style.opacity = '1';
+    });
+  } else {
+    deepCells.forEach((el) => {
+      el.style.transition = 'opacity 150ms ease';
+      el.style.opacity = '0';
+    });
+  }
+
+  const DUR = 450;
+  const t0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+  const step = (now) => {
+    const raw = Math.min(((now || t0) - t0) / DUR, 1);
+    const p = 1 - Math.pow(1 - raw, 3); // easeOutCubic
+    statCols.forEach((c, i) => {
+      c.style.width = (fromW[i] + (toW[i] - fromW[i]) * p) + 'px';
+    });
+    t.style.width = (fromTableW + (toTableW - fromTableW) * p) + 'px';
+    if (raw < 1) {
+      t._glAnimRaf = requestAnimationFrame(step);
+      return;
+    }
+    t._glAnimRaf = null;
+    if (!on) {
+      // Contract finishes by removing the deep columns for real:
+      // state class and core colspans land only now, at zero width.
+      t.classList.remove('gl-show-detail');
+      _glSwapColspans(t, false);
+    }
+    deepCells.forEach((el) => {
+      el.style.transition = '';
+      el.style.opacity = '';
+    });
+    t.style.width = '';
+    t.style.minWidth = '';
+    _glSetColPcts(t, on); // release the pins back to % widths
+  };
+  t._glAnimRaf = requestAnimationFrame(step);
+}
 
 // Averages/Totals toggle for the game-log season summary cards. Flips the
 // per-game average values in every season's card (and in the summary-only

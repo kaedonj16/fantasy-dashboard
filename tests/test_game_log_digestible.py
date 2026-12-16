@@ -320,8 +320,11 @@ def test_rb_verdict_order_and_washes():
 def test_rb_detailed_toggle_states():
     out = _render()
     off, on = out["rbOff"], out["rbOn"]
-    assert '<table class="game-log-table gl-adv">' in off
-    assert '<table class="game-log-table gl-adv gl-show-detail">' in on
+    # The table tag also carries the render-stamped phone min-width
+    # sums (--glmin-on/off) for the fixed-layout colgroup design.
+    assert '<table class="game-log-table gl-adv" style="--glmin-on:' in off
+    assert '<table class="game-log-table gl-adv gl-show-detail" ' \
+           'style="--glmin-on:' in on
     grp_off = _grp_headers(off)
     grp_on = _grp_headers(on)
     # Group labels render as bare header text, no pill wrapper.
@@ -391,6 +394,74 @@ def test_column_width_css_contracts():
     assert ".game-log-table thead tr.cols th:nth-child(1)" in hint.group(1)
 
 
+def test_layout_and_font_unification_css_contracts():
+    # Kaedon's 2026-12-16 report (both views look "off", font included),
+    # fixed per the approved game-logs-layout-font-fix mock in its final
+    # form: proportional fill in both views + a Detailed-toggle FLIP
+    # animation (the earlier exact-width / max-content version of this
+    # PR was superseded by the mock's final approval).
+    adv = re.search(r"\.gl-adv \{([^}]+)\}", CSS_SRC)
+    assert adv and "table-layout: fixed;" in adv.group(1)
+    assert adv and "width: 100%;" in adv.group(1)
+    assert adv and "max-content" not in adv.group(1)
+    # Colgroup: the renderer emits one, frozen cols are pixels in CSS,
+    # stat cols carry per-state percentage widths (data-pct-on/off).
+    assert "<colgroup>" in PM_SRC and "glcol-date" in PM_SRC
+    assert "data-pct-on" in PM_SRC and "data-pct-off" in PM_SRC
+    assert "_GL_COL_W" in PM_SRC and "wopr: 58" in PM_SRC
+    date_col = re.search(r"\.gl-adv col\.glcol-date \{([^}]+)\}", CSS_SRC)
+    assert date_col and "width: 44px;" in date_col.group(1)
+    opp_col = re.search(r"\.gl-adv col\.glcol-opp \{([^}]+)\}", CSS_SRC)
+    assert opp_col and "width: 86px;" in opp_col.group(1)
+    # Deep columns hide at the column level on gl-adv tables (a
+    # display:none cell breaks fixed-layout column assignment in
+    # Chromium): the cells are restored and the deep cols collapse.
+    assert ".game-log-table.gl-adv:not(.gl-show-detail) .gl-deep" in CSS_SRC
+    deep_col = re.search(
+        r"\.gl-adv:not\(\.gl-show-detail\) col\.glcol-deep \{([^}]+)\}",
+        CSS_SRC)
+    assert deep_col and "visibility: collapse;" in deep_col.group(1)
+    # Phone min-width sums are render-stamped custom properties.
+    assert "--glmin-on" in PM_SRC and "--glmin-off" in PM_SRC
+    assert "min-width: var(--glmin-on, 0);" in CSS_SRC
+    assert "min-width: var(--glmin-off, 0);" in CSS_SRC
+    # The toggle animates through _glApplyDetailed (FLIP), with the
+    # percentage swap for the instant path and a reduced-motion guard.
+    assert "_glApplyDetailed" in PM_SRC and "_glSetColPcts" in PM_SRC
+    assert "prefers-reduced-motion: reduce" in PM_SRC
+    assert "requestAnimationFrame(step)" in PM_SRC
+    assert "Math.pow(1 - raw, 3)" in PM_SRC  # easeOutCubic
+    # WOPR keeps its widened weight so USAGE fits on one line.
+    wopr = re.search(r"\.gl-adv td\.glc-wopr, \.gl-adv th\.glc-wopr "
+                     r"\{([^}]+)\}", CSS_SRC)
+    assert wopr and "width: 58px;" in wopr.group(1)
+    # Washes carry color + tint only, never a font weight.
+    for step in (1, 2, 3, 4):
+        rule = re.search(rf"\.gl-adv td\.gl-w{step} \{{([^}}]+)\}}", CSS_SRC)
+        assert rule and "font-weight" not in rule.group(1)
+    # One weight + tabular figures for every body cell, tier classes too.
+    td = re.search(r"\.gl-adv td \{([^}]+)\}", CSS_SRC)
+    assert td and "font-weight: 600;" in td.group(1)
+    assert td and "font-variant-numeric: tabular-nums;" in td.group(1)
+    assert ".gl-adv td.t-g, .gl-adv td.t-o, .gl-adv td.t-r " \
+           "{ font-weight: 600; }" in CSS_SRC
+    # DNP renders at full cell size.
+    dnp = re.search(r"\.gl-dnp \{([^}]+)\}", CSS_SRC)
+    assert dnp and "font-size: 13px;" in dnp.group(1)
+    # Group and column headers share letter-spacing; the grp corner
+    # paints card + the group underline so the line runs unbroken.
+    grp_h = re.search(r"\.gl-adv thead th\.grp-h \{([^}]+)\}", CSS_SRC)
+    assert grp_h and "letter-spacing: 0.05em;" in grp_h.group(1)
+    cols = re.search(r"\.gl-adv thead tr\.cols th \{([^}]+)\}", CSS_SRC)
+    assert cols and "letter-spacing: 0.05em;" in cols.group(1)
+    corner = re.search(
+        r"\.game-log-table thead tr\.grp th:first-child \{\n"
+        r"    background: ([^;]+);\n"
+        r"    border-bottom: ([^;]+);", CSS_SRC)
+    assert corner and corner.group(1) == "var(--card)"
+    assert corner and corner.group(2) == "1px solid var(--border)"
+
+
 @pytestmark_node
 def test_renderer_stamps_glc_column_classes():
     html = _render()["rbOff"]
@@ -405,3 +476,36 @@ def test_renderer_stamps_glc_column_classes():
     tfoot = re.search(r"<tfoot>(.*?)</tfoot>", html, re.S).group(1)
     td_classes = re.findall(r'<td[^>]*class="([^"]*)"', tfoot)
     assert "glc-date" in td_classes[0] and "glc-pts" in td_classes[2]
+
+
+@pytestmark_node
+def test_renderer_stamps_colgroup_percentages():
+    # The colgroup leads the table: two frozen cols, then one col per
+    # stat column whose on/off percentages renormalize over the table's
+    # own weights (sum ~100 in each state), deep cols at 0 while off.
+    for state in ("rbOff", "rbOn"):
+        html = _render()[state]
+        cg = re.search(r"<colgroup>(.*?)</colgroup>", html, re.S).group(1)
+        cols = re.findall(r"<col [^>]*>", cg)
+        assert 'class="glcol-date"' in cols[0]
+        assert 'class="glcol-opp"' in cols[1]
+        stat = cols[2:]
+        assert len(stat) == 21  # RB: 4 fantasy + 8 rush + 8 rec + wopr
+        on_sum = sum(float(re.search(r'data-pct-on="([\d.]+)"', c).group(1))
+                     for c in stat)
+        off_sum = sum(float(re.search(r'data-pct-off="([\d.]+)"', c).group(1))
+                      for c in stat)
+        assert abs(on_sum - 100) < 0.1
+        assert abs(off_sum - 100) < 0.1
+        wopr = [c for c in stat if "glcol-wopr" in c][0]
+        assert "glcol-deep" in wopr
+        inline = re.search(r'style="width:([\d.]+)%"', wopr).group(1)
+        if state == "rbOff":
+            assert float(inline) == 0
+        else:
+            assert float(inline) > 0
+        # Phone min-width sums ride on the table tag (130 frozen + sums).
+        tag = re.search(r'<table class="game-log-table[^"]*" '
+                        r'style="([^"]*)"', html).group(1)
+        assert "--glmin-on:1080px" in tag  # 130 + 950 RB weights
+        assert "--glmin-off:636px" in tag  # 130 + 506 core weights

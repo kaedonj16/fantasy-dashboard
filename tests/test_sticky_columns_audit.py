@@ -149,7 +149,10 @@ def test_game_log_grp_cover_extends_over_pts_segment_when_scrolled():
     rule = rule[: rule.index("}")]
     assert "left: 130px;" in rule
     assert "width: 46px;" in rule
-    assert "background: var(--bg-alt);" in rule
+    # The patch paints the corner's own background: var(--card) since
+    # the 2026-12-16 header unification gave the grp corner the group
+    # row's card paint + underline instead of the pane's var(--bg-alt).
+    assert "background: var(--card);" in rule
     assert "linear-gradient(to left, var(--border) 0 1px, transparent 1px)" in rule
     # The pane divider also rides on the stuck Pts cells as an ::after
     # line: a collapsed border-right is not repainted at the stuck
