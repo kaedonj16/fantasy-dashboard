@@ -29,10 +29,19 @@ the missed-games input is the clean per-season injury detail, never
 a cumulative multi-season count), and a handcuff leg for Next Man Up.
 
 Production inputs reuse the value-profiles plumbing
-(build_production_inputs + run_pool on the 1QB pool, the prototype's
-pool definition), with each row's SF value attached for the best-of
-rank; the healthy-sample PPG is the run's ppg_cur_h, the same
-documented substitution the profiles module makes for payload PPG.
+(build_production_inputs + run_pool), restricted to the TOP 500
+players by dynasty value (Kaedon ruling, 2026-12-16): every
+percentile and rank leg, in run_pool's composites and in this
+classifier, is computed over that 500-player pool, the population
+the gates read as their universe. Each row's SF value is attached
+for the best-of rank; the healthy-sample PPG is the run's
+ppg_cur_h, the same documented substitution the profiles module
+makes for payload PPG. starter_seasons_prior is replaced with a
+career count over every stored advanced-metrics season (see
+_career_starter_seasons): build_production_inputs' trend adapter
+loads only the prior/current seasons, capping the run count at 1
+and starving every tenure gate, while the prototype read the trend
+endpoint, which serves all stored seasons.
 
 Draft picks are classified by the expected rookie drafted at the
 slot, not by the pick's own value: when the expected player for a
@@ -308,18 +317,91 @@ def compute_pick_categories(picks, player_category_by_name):
 
 
 # ------------------------------------------------------- production adapter
+# The classified pool: the top 500 players by dynasty value (Kaedon
+# ruling, 2026-12-16). The first live snapshot classified the full
+# ~1,275-player 1QB pool and the gates' percentile denominators moved
+# under them (a mid-tier back's PPG percentile is read against every
+# rostered back in the bigger pool), ballooning Centerpiece and
+# shifting every boundary; the gates are tuned on a bounded pool of
+# dynasty-relevant assets.
+POOL_SIZE = 500
+
+
+def _career_starter_seasons(cur_season, positions_by_id):
+    """{player_id: prior starter seasons} counted with composites'
+    exact rule (snap_share >= 85 for QBs, >= 55 for everyone else,
+    fraction-or-percent normalized) over EVERY season stored in
+    player_advanced_metrics before cur_season, coalescing each
+    season to its newest snapshot like get_player_metrics_by_season.
+
+    run_pool's own starter_seasons_prior cannot be used for the
+    category gates: _production_raw loads trend metrics for the
+    prior/current seasons only, so the count caps at 1, Final
+    Window's >= 3 tenure gate can never fire, Fading Star's >= 2 is
+    nearly dead, and Blue Chip's realized-ceiling leg degrades. The
+    prototype's rows carried true career counts because it read the
+    trend endpoint, which serves all stored seasons. Fails open to
+    {} (rows then keep the run_pool count)."""
+    from dashboard_services.db import get_conn
+    from dashboard_services.value_profiles import fnum
+
+    out = {}
+    if not positions_by_id:
+        return out
+    try:
+        with get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT player_id, season, snap_share
+                    FROM player_advanced_metrics
+                    WHERE player_id = ANY(%s)
+                      AND season IS NOT NULL AND season < %s
+                      AND snap_share IS NOT NULL
+                    ORDER BY player_id, season, as_of_date DESC
+                    """,
+                    (list(positions_by_id), int(cur_season)),
+                )
+                fetched = cur.fetchall()
+    except Exception:
+        return out
+    share = {}
+    for row in fetched:
+        row = dict(row)
+        pid = str(row.get("player_id") or "")
+        season = row.get("season")
+        if not pid or season is None or (pid, season) in share:
+            continue  # newest snapshot per (player, season) wins
+        share[(pid, season)] = fnum(row.get("snap_share"))
+    counts = {}
+    for (pid, _season), v in share.items():
+        if v is None:
+            continue
+        thr = 85 if positions_by_id.get(pid) == "QB" else 55
+        if (v * 100 if v <= 1.5 else v) >= thr:
+            counts[pid] = counts.get(pid, 0) + 1
+    return counts
+
+
 def _production_rows():
-    """Feature rows for the unified pool from the value-profiles
-    plumbing: the 1QB run_pool results (the prototype's pool), each
-    row carrying its SF value for the best-of rank and ppg26_h mapped
-    from the run's healthy-sample PPG. Rows missing age or value
-    cannot be classified honestly and are skipped (counted)."""
+    """Feature rows for the classified pool from the value-profiles
+    plumbing: run_pool over the top-POOL_SIZE slice of the 1QB pool
+    (by dynasty value), each row carrying its SF value for the
+    best-of rank, ppg26_h mapped from the run's healthy-sample PPG,
+    and starter_seasons_prior replaced by the career count. Rows
+    missing age or value cannot be classified honestly and are
+    skipped (counted)."""
     from dashboard_services import value_profiles as vp
 
     pools, payloads, raw, inj_data, seasons = vp.build_production_inputs()
+    pool = sorted(pools["1qb"],
+                  key=lambda r: -(r.get("value") or 0))[:POOL_SIZE]
     results, _coverage, _latest = vp.run_pool(
-        pools["1qb"], payloads["1qb"], raw, inj_data, value_key="value_1qb")
+        pool, payloads["1qb"], raw, inj_data, value_key="value_1qb")
     sf_map = vp._sf_current_values()
+    career = _career_starter_seasons(
+        seasons[1], {str(r.get("id")): r.get("position")
+                     for r in results or []})
     rows = []
     skipped = 0
     for r in results or []:
@@ -329,6 +411,8 @@ def _production_rows():
         row = dict(r)
         row["ppg26_h"] = r.get("ppg_cur_h")
         row["value_sf"] = (sf_map.get(str(r.get("id"))) or {}).get("value_sf")
+        if str(r.get("id")) in career:
+            row["starter_seasons_prior"] = career[str(r.get("id"))]
         rows.append(row)
     return rows, str(seasons[1]), skipped
 

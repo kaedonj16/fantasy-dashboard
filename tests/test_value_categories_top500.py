@@ -1,0 +1,213 @@
+"""Value categories: the top-500 production pool (Kaedon ruling,
+2026-12-16) and the two adapter fixes the first live snapshot exposed.
+
+The first live snapshot (2026-12-16, pulled at Kaedon's order)
+diverged from the verified formula placements for three diagnosed
+reasons, each pinned here:
+
+1. Pool size. It classified the full ~1,275-player 1QB pool, so the
+   percentile legs (PPG percentile inside insulation, overall value
+   ranks, healthy-sample ranks) were computed over a far bigger
+   population than the gates were tuned on: Centerpiece ballooned to
+   44 and every boundary moved. The production pool is now the TOP
+   500 by dynasty value, sliced before run_pool so run_pool's own
+   pool-level percentiles see the same 500.
+
+2. starter_seasons_prior starvation. build_production_inputs' trend
+   adapter loads advanced metrics for the prior/current seasons
+   only, capping run_pool's prior-starter-season count at 1: Final
+   Window (needs >= 3) was structurally EMPTY, Fading Star (>= 2)
+   nearly dead, and Blue Chip's realized-ceiling leg degraded
+   (Caleb Williams / Brock Purdy fell to Centerpiece). The prototype
+   read the trend endpoint, which serves all stored seasons.
+   _production_rows now replaces the count with a career count over
+   every stored advanced-metrics season, using composites' rule.
+
+3. Injury downloads 404'd. _production_injury_data pointed at the
+   dead nflverse/nfldata repo; the working source is the
+   nflverse-data release (reconstruction.INJURIES_URL). With no
+   report rows, missed-week reconstruction ran on the roster arm
+   alone and the missed-games legs read fallback data.
+
+The top-500 proof below drives the Dec 11 2026 payload snapshot
+through the production classifier core the way _production_rows
+feeds it (run_pool-shaped rows + value_sf). The 263 players who are
+also in results_v2.6 carry their exact verified feature rows; the
+remaining top-500 slots are ballast rows derived from payload fields
+only (documented in the fixture generator): their role is the
+percentile denominators, and their own placements are approximate
+(the payload snapshot carries no years_exp, so ballast tenure is 0
+and the proof's Final Window count is a floor). Every named verdict
+player carries exact features.
+"""
+import json
+import os
+from collections import Counter
+
+import pytest
+
+from dashboard_services import value_categories as vc
+
+FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures",
+                        "value_categories")
+
+
+@pytest.fixture(scope="module")
+def classified500():
+    with open(os.path.join(FIXTURES, "top500_rows_fixture.json")) as fh:
+        rows = json.load(fh)
+    assert len(rows) == 500
+    return vc.compute_player_categories(rows, season_key="2026")
+
+
+def test_top500_named_verdicts_land(classified500):
+    got = {p["name"]: p["category"] for p in classified500}
+    # Kaedon's explicit Final Window ruling (plus Hunter Henry, the
+    # eighth Final Window of the verified 264 run).
+    for name in ("Christian McCaffrey", "Travis Kelce", "George Kittle",
+                 "Derrick Henry", "Mike Evans", "Davante Adams",
+                 "Dallas Goedert", "Hunter Henry"):
+        assert got[name] == "Final Window", (name, got[name])
+    # Best-of cross-position rank: the Superflex-valuable QBs are
+    # Blue Chip assets in 1QB too.
+    assert got["Caleb Williams"] == "Blue Chip"
+    assert got["Brock Purdy"] == "Blue Chip"
+
+
+def test_top500_distribution_is_structurally_sane(classified500):
+    counts = Counter(p["category"] for p in classified500)
+    assert sum(counts.values()) == 500
+    assert set(counts) == set(vc.CATEGORY_ORDER)
+    # The verified 264 run: Blue Chip 13, Centerpiece 29, Final
+    # Window 8, Fading Star 5. The 500 pool reports its own numbers;
+    # the bands below catch the live run's structural failures
+    # (Final Window 0, Centerpiece 44 on a 1,275 pool) without
+    # forcing the 264 counts onto the bigger pool.
+    assert 10 <= counts["Blue Chip"] <= 16
+    assert 20 <= counts["Centerpiece"] <= 40
+    assert counts["Final Window"] >= 8
+    assert 3 <= counts["Fading Star"] <= 8
+
+
+# ------------------------------------------------------- pool slicing
+def test_production_rows_classify_only_the_top_500(monkeypatch):
+    from dashboard_services import value_profiles as vp
+
+    big_pool = [{"id": str(i), "name": f"P{i}", "position": "RB",
+                 "team": "BUF", "age": 25.0, "value": float(i)}
+                for i in range(600)]
+    captured = {}
+
+    def fake_inputs():
+        return ({"1qb": big_pool, "sf": []}, {"1qb": {}}, {},
+                {"seasons": (2025, 2026)}, (2025, 2026))
+
+    def fake_run_pool(pool, payload, raw, inj_data, *, value_key):
+        captured["pool"] = list(pool)
+        results = [dict(r, ppg_cur_h=10.0) for r in pool]
+        return results, {}, None
+
+    monkeypatch.setattr(vp, "build_production_inputs", fake_inputs)
+    monkeypatch.setattr(vp, "run_pool", fake_run_pool)
+    monkeypatch.setattr(vp, "_sf_current_values", lambda: {})
+    monkeypatch.setattr(vc, "_career_starter_seasons", lambda *a: {})
+
+    rows, season_key, skipped = vc._production_rows()
+    assert season_key == "2026"
+    assert skipped == 0
+    assert len(captured["pool"]) == vc.POOL_SIZE == 500
+    values = [r["value"] for r in captured["pool"]]
+    assert values == sorted(values, reverse=True)
+    assert values[0] == 599.0 and values[-1] == 100.0
+    assert len(rows) == 500
+
+
+# ------------------------------------------------------- career tenure
+class _FakeCursor:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, *args, **kwargs):
+        pass
+
+    def fetchall(self):
+        return self._rows
+
+
+class _FakeConn:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def cursor(self):
+        return _FakeCursor(self._rows)
+
+    def commit(self):
+        pass
+
+
+def test_career_starter_seasons_counts_all_stored_seasons(monkeypatch):
+    import dashboard_services.db as db
+
+    # Rows arrive newest-snapshot-first per (player, season); the
+    # first row for a season wins. CUR (2026) is excluded by the
+    # query; the count reads prior seasons only.
+    rows = [
+        # QB: 2024 share 0.90 (starter), 2023 first snapshot 0.50
+        # (below the QB 85 bar; a later row for 2023 must not win),
+        # 2022 share 88 (percent form, starter) -> 2 starter seasons.
+        {"player_id": "qb1", "season": 2024, "snap_share": 0.90},
+        {"player_id": "qb1", "season": 2023, "snap_share": 0.50},
+        {"player_id": "qb1", "season": 2023, "snap_share": 0.99},
+        {"player_id": "qb1", "season": 2022, "snap_share": 88},
+        # RB: 2024 share 62 (percent form, starter), 2023 share 0.40
+        # (40 < 55, not a starter season) -> 1.
+        {"player_id": "rb1", "season": 2024, "snap_share": 62},
+        {"player_id": "rb1", "season": 2023, "snap_share": 0.40},
+    ]
+    monkeypatch.setattr(db, "get_conn", lambda: _FakeConn(rows))
+    counts = vc._career_starter_seasons(
+        2026, {"qb1": "QB", "rb1": "RB"})
+    assert counts == {"qb1": 2, "rb1": 1}
+
+
+def test_career_starter_seasons_fails_open(monkeypatch):
+    import dashboard_services.db as db
+
+    def _boom():
+        raise RuntimeError("no db")
+
+    monkeypatch.setattr(db, "get_conn", _boom)
+    assert vc._career_starter_seasons(2026, {"qb1": "QB"}) == {}
+
+
+# ------------------------------------------------------- injury source
+def test_injury_data_reads_the_live_nflverse_release(monkeypatch):
+    from data_building.breakout_engine import reconstruction
+    from dashboard_services import value_profiles as vp
+
+    seen = []
+
+    def fake_download(url, filename, max_age_hours=None):
+        seen.append(url)
+        return None
+
+    monkeypatch.setattr(reconstruction, "_download_csv", fake_download)
+    vp._production_injury_data([], (2025, 2026))
+    injury_urls = [u for u in seen if "injuries" in u]
+    assert injury_urls == [
+        reconstruction.INJURIES_URL.format(season=2025),
+        reconstruction.INJURIES_URL.format(season=2026),
+    ]
+    assert all("nflverse-data" in u for u in injury_urls)
