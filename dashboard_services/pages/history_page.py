@@ -912,6 +912,10 @@ def _ctx_playoff_bracket(ctx: dict, view_week=None) -> dict:
     anim_week, so the bracket carries the progression-animation hooks
     for just that week's finals. Omitted, no hooks are emitted.
 
+    The render suppresses the placement games (show_placement=False):
+    neither the Recap section nor the Wrapped slide shows the 3rd /
+    5th Place strip. History's bracket keeps it.
+
     Returns {"html": str, "field": set[str], "matches": list}: html ""
     and an empty field when the platform serves no bracket (a league
     with no verified playoff format), so callers simply render nothing
@@ -1001,6 +1005,10 @@ def _ctx_playoff_bracket(ctx: dict, view_week=None) -> dict:
         round_weeks=_spans or None,
         as_of_week=_as_of,
         anim_week=view_week,
+        # No placement games (3rd/5th Place) on the Recap / Wrapped
+        # surfaces (Kaedon, 2026-12-15); History's own bracket render
+        # (_get_history_bracket_html) keeps the renderer's default.
+        show_placement=False,
     )
     if bracket_html.strip().startswith("<div class='po-empty'>"):
         out["html"] = ""
