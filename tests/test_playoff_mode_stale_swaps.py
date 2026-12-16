@@ -309,7 +309,12 @@ def test_portfolio_playoff_wiring():
     # Page: alive-first sort, eliminated dim class + CSS, count line.
     assert "_pf_po_group" in APP_PY
     assert "pf-lg-eliminated" in APP_PY
-    assert ".pf-lg-card.pf-lg-eliminated{opacity:.55;}" in APP_PY
+    # 2026-12-16: whole-card opacity is gone (it muted the checkbox,
+    # star and kebab too); muting is per content element via the class,
+    # and no eliminated rule may touch the tools/controls container.
+    assert ".pf-lg-card.pf-lg-eliminated{opacity:.55;}" not in APP_PY
+    assert ".pf-lg-card.pf-lg-eliminated .pf-lg-rec{" in APP_PY
+    assert "pf-lg-eliminated .pf-lg-tools" not in APP_PY
     assert "alive_count_line" in APP_PY
     # Client hydration mirrors the dim class from the summary fields.
     assert "data.playoff_alive === false" in APP_JS

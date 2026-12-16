@@ -58,11 +58,24 @@ def _render(tw, tl, tt=0):
 def test_summary_bar_carries_aggregate_hook():
     html = _render(5, 3, 1)
     m = re.search(
-        r"<div class='pf-stat-val [^']*' data-portfolio-agg-record"
+        r"<div class='pf-stat-val[^']*' data-portfolio-agg-record"
         r" data-wins='(\d+)' data-losses='(\d+)' data-ties='(\d+)'>5-3-1</div>",
         html,
     )
     assert m, "summary record element must carry data-portfolio-agg-record + data-wins/losses/ties"
+
+
+def test_summary_record_value_is_navy_with_split_bar_and_context():
+    # 2026-12-16 design: the Record value is NOT colored win/loss; the
+    # read comes from the shared split bar (win share) + win-rate line.
+    html = _render(5, 3, 1)
+    m = re.search(r"<div class='pf-stat-val([^']*)' data-portfolio-agg-record", html)
+    assert m and "color-win" not in m.group(1) and "color-loss" not in m.group(1)
+    # 5 wins of 9 total -> 55.6% green fill and context text.
+    assert "data-portfolio-agg-split" in html
+    assert "style='width:55.6%'" in html
+    assert "data-portfolio-agg-ctx" in html
+    assert "55.6% win rate" in html
 
 
 def test_league_cards_carry_per_card_record():

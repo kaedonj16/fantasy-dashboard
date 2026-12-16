@@ -188,12 +188,28 @@ def test_last_week_aggregate_with_tie():
     assert m and m.group(1) == "1-1-1"
 
 
-def test_last_week_cell_color_follows_record():
+def test_last_week_cell_value_is_navy_with_split_bar_and_context():
+    # 2026-12-16 design: same shared template as the Record cell -- the
+    # value is NOT colored win/loss; the split bar + "X of N won" line
+    # carry the read instead.
     leagues = [_league("1", "Alpha", 3, 1, lw_result="W"),
                _league("2", "Beta", 2, 2, lw_result="W")]
     html = _render(leagues, current_week=3)
-    m = re.search(r"class='pf-stat-val ([^']*)' data-portfolio-lw-record", html)
-    assert m and "color-win" in m.group(1)
+    m = re.search(r"class='pf-stat-val([^']*)' data-portfolio-lw-record", html)
+    assert m and "color-win" not in m.group(1) and "color-loss" not in m.group(1)
+    assert "data-portfolio-lw-split" in html
+    assert "style='width:100.0%'" in html
+    assert "data-portfolio-lw-ctx" in html
+    assert "2 of 2 won" in html
+
+
+def test_last_week_placeholder_hides_split_bar_and_context():
+    leagues = [_league("1", "Alpha", 3, 1), _league("2", "Beta", 2, 2)]
+    html = _render(leagues, current_week=3)
+    # No results yet: the "-" placeholder renders with bar + context hidden
+    # so hydration can reveal them once results land.
+    assert "data-portfolio-lw-split hidden" in html
+    assert "data-portfolio-lw-ctx hidden" in html
 
 
 # ── same-week gate (server aggregate) ────────────────────────────────────────

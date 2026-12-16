@@ -50229,6 +50229,14 @@ def build_portfolio_body(
         "white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}"
         ".pf-stat-label{font-size:10.5px;font-weight:700;color:var(--text-subtle);"
         "text-transform:uppercase;letter-spacing:.08em;margin-top:5px;}"
+        # Record / Last Week cells (2026-12-16): the value stays navy and
+        # the win/loss read comes from ONE shared split bar + context line
+        # under the label (same markup/classes for both cells).
+        ".pf-stat-split{height:6px;border-radius:99px;overflow:hidden;margin:7px auto 0;"
+        "max-width:120px;background:color-mix(in srgb,var(--loss) 22%,transparent);}"
+        ".pf-stat-split-fill{display:block;height:100%;border-radius:99px;background:var(--win);}"
+        ".pf-stat-ctx{font-size:11px;font-weight:600;color:var(--text-muted);margin-top:4px;}"
+        ".pf-stat-split[hidden],.pf-stat-ctx[hidden]{display:none;}"
         # color-win/loss were referenced but never defined -- wire them to the theme.
         ".color-win{color:var(--win);}.color-loss{color:var(--loss);}"
         ".pf-arch{font-size:0.63em;font-weight:700;padding:2px 7px;border-radius:10px;"
@@ -50390,7 +50398,18 @@ def build_portfolio_body(
 
     # ── Summary card ────────────────────────────────────────────────────────
     rec_str = f"{total_wins}-{total_losses}" + (f"-{total_ties}" if total_ties else "")
-    rec_cls = "color-win" if total_wins > total_losses else ("color-loss" if total_losses > total_wins else "")
+    # Record cell (2026-12-16): navy value; the win/loss read is the shared
+    # split bar + win-rate context line (see .pf-stat-split above). The
+    # client recompute (updateAggregateRecord) rewrites all three pieces.
+    _rec_total = total_wins + total_losses + total_ties
+    _rec_pct = (100.0 * total_wins / _rec_total) if _rec_total else 0.0
+    _rec_hide = "" if _rec_total else " hidden"
+    _rec_cell = (
+        f"<div class='pf-stat'><div class='pf-stat-val' data-portfolio-agg-record data-wins='{total_wins}' data-losses='{total_losses}' data-ties='{total_ties}'>{rec_str}</div>"
+        f"<div class='pf-stat-label'>Record</div>"
+        f"<div class='pf-stat-split' data-portfolio-agg-split{_rec_hide}><span class='pf-stat-split-fill' style='width:{_rec_pct:.1f}%'></span></div>"
+        f"<div class='pf-stat-ctx' data-portfolio-agg-ctx{_rec_hide}>{_rec_pct:.1f}% win rate</div></div>"
+    )
     # Last-week aggregate: W/L/T across leagues with a finalized result for the
     # most recent week. Only meaningful after week 1, so the cell is omitted
     # entirely until then. The cell renders from week 2 on even before any
@@ -50426,10 +50445,17 @@ def build_portfolio_body(
     _show_lw = bool(current_week and current_week > 1)
     _has_lw_data = (_lw_w + _lw_l + _lw_t) > 0
     _lw_str = (f"{_lw_w}-{_lw_l}" + (f"-{_lw_t}" if _lw_t else "")) if _has_lw_data else "-"
-    _lw_cls = "color-win" if _lw_w > _lw_l else ("color-loss" if _lw_l > _lw_w else "")
+    # Last Week cell (2026-12-16): same shared template as Record -- navy
+    # value, split bar, and an "X of N won" context line. With no data the
+    # value is "-" and the bar + context hide until hydration fills them.
+    _lw_total = _lw_w + _lw_l + _lw_t
+    _lw_pct = (100.0 * _lw_w / _lw_total) if _lw_total else 0.0
+    _lw_hide = "" if _has_lw_data else " hidden"
     _lw_cell = (
-        f"<div class='pf-stat'><div class='pf-stat-val {_lw_cls}' data-portfolio-lw-record>{_lw_str}</div>"
-        f"<div class='pf-stat-label'>Last Week</div></div>"
+        f"<div class='pf-stat'><div class='pf-stat-val' data-portfolio-lw-record>{_lw_str}</div>"
+        f"<div class='pf-stat-label'>Last Week</div>"
+        f"<div class='pf-stat-split' data-portfolio-lw-split{_lw_hide}><span class='pf-stat-split-fill' style='width:{_lw_pct:.1f}%'></span></div>"
+        f"<div class='pf-stat-ctx' data-portfolio-lw-ctx{_lw_hide}>{_lw_w} of {_lw_total} won</div></div>"
     ) if _show_lw else ""
     _bar_cls = "pf-stat-bar pf-stat-bar--5" if _show_lw else "pf-stat-bar pf-stat-bar--4"
     # Next deadline: the week's next kickoff, from the schedule. Honest
@@ -50480,7 +50506,7 @@ def build_portfolio_body(
         f"</div>"
         f"<div class='{_bar_cls}'>"
         f"<div class='pf-stat'><div class='pf-stat-val' data-portfolio-league-count>{num_leagues}</div><div class='pf-stat-label'>Leagues</div></div>"
-        f"<div class='pf-stat'><div class='pf-stat-val {rec_cls}' data-portfolio-agg-record data-wins='{total_wins}' data-losses='{total_losses}' data-ties='{total_ties}'>{rec_str}</div><div class='pf-stat-label'>Record</div></div>"
+        f"{_rec_cell}"
         f"{_lw_cell}"
         f"<button type='button' class='pf-stat pf-stat-btn' id='pfProjTile' aria-expanded='false' title='Show the projected finals behind this record'>"
         f"<span class='pf-stat-val' data-portfolio-proj-record>—</span><span class='pf-stat-label'>This week (proj)</span></button>"
@@ -51356,11 +51382,53 @@ def build_portfolio_body(
         if _ap_entry is not None:
             _ap_entry["team"] = _team_name or _raw_name
             _ap_bar_entries.append(_ap_entry)
-        _po_card_cls = (
-            " pf-lg-eliminated"
-            if lg.get("playoffs_started") and lg.get("playoff_alive") is False
-            else ""
+        _is_elim = bool(
+            lg.get("playoffs_started") and lg.get("playoff_alive") is False
         )
+        # Eliminated cards keep the Autopilot slot (2026-12-16): a muted
+        # text line in the same position/style, so the record band aligns
+        # with the live cards in the row. Only when no real Autopilot line
+        # rendered (the slot exists for usable leagues only today).
+        if _is_elim and not _ap_line:
+            _ap_line = (
+                "<div class='pf-ap-line pf-ap-line--elim'>"
+                "Autopilot &middot; Off &middot; Season over</div>"
+            )
+        # Eliminated cards fill the live matchup slot with a muted
+        # season-over block of the same size (2026-12-16): no Week N
+        # matchup, the final standing, and a soft track bar filled to the
+        # standing position. Unknown standing: block without the bar.
+        _bottom_slot = live_slot
+        if _is_elim:
+            _elim_week = ""
+            try:
+                if current_week:
+                    _elim_week = f" &middot; No Week {int(current_week)} matchup"
+            except (TypeError, ValueError):
+                _elim_week = ""
+            _fin_bar = ""
+            _fin_val = standing_html
+            if _rank_i and _total_i:
+                _fin_pct = 100.0 * _rank_i / _total_i
+                _fin_bar = (
+                    f"<div class='pf-lg-final-track'><span class='pf-lg-final-fill' "
+                    f"style='width:{_fin_pct:.0f}%'></span></div>"
+                )
+                _fin_val = (
+                    f"<span class='pf-lg-final-val'>{_rank_i}"
+                    f"<small>{ord_suffix(_rank_i)}</small> "
+                    f"<small>/ {_total_i}</small></span>"
+                )
+            _bottom_slot = (
+                f"<div class='pf-lg-final' data-lg-final>"
+                f"<div class='pf-lg-final-head'><span>Season over{_elim_week}</span>"
+                f"<span>Eliminated</span></div>"
+                f"<div class='pf-lg-final-main'><span class='pf-lg-final-lab'>Final standing</span>"
+                f"{_fin_val}</div>"
+                f"{_fin_bar}"
+                f"</div>"
+            )
+        _po_card_cls = " pf-lg-eliminated" if _is_elim else ""
         league_rows += (
             f"<div class='pf-lg-card{_po_card_cls}' data-summary-card data-lg-key='{plat}:{lid}' data-href='{html.escape(str(href), quote=True)}' data-rank='{_rank_i if _rank_i else 999}' data-favorite='{'true' if lg.get('is_favorite') else 'false'}' data-platform='{html.escape(str(plat), quote=True)}' data-league-id='{html.escape(str(lid), quote=True)}' data-season='{card_season}' data-wins='{wins}' data-losses='{losses}' data-ties='{ties}'{_lw_attr}>"
             f"{_lg_header(_headline, _lg_tools(bool(lg.get('is_favorite')), _unlink_btn(plat, lid, card_season), is_default=bool(lg.get('is_default')), plat=plat, lid=lid, card_season=card_season), plat, league_name=_meta_league, posture_html=posture_html, extra=off_note)}"
@@ -51375,7 +51443,7 @@ def build_portfolio_body(
             f"</div>"
             f"<button type='button' class='pf-lg-retry' data-summary-retry hidden>Retry</button>"
             f"{rooms_html}"
-            f"{live_slot}"
+            f"{_bottom_slot}"
             f"</div>"
         )
 
@@ -51452,8 +51520,6 @@ def build_portfolio_body(
         "overflow:hidden;box-sizing:border-box;box-shadow:0 1px 3px rgba(18,45,75,.07);}"
         # Dark: step the card off the near-identical page navy with shadow.
         ":root[data-theme='dark'] .pf-lg-card{box-shadow:0 2px 10px rgba(0,0,0,.35);}"
-        # Playoff mode: an eliminated team's card dims.
-        ".pf-lg-card.pf-lg-eliminated{opacity:.55;}"
         # Autopilot (Option B): cards carry only a slim status line
         # (a plain text-style button in the card's secondary-line size);
         # the control itself is the single bar under the grid, reusing
@@ -51693,6 +51759,45 @@ def build_portfolio_body(
         ".pf-lg-strength{margin:0 -10px;padding:7px 10px 8px;}"
         ".pf-live-banner{margin:-8px -10px 0;padding:8px 10px;}"
         "}"
+        # Playoff mode: an eliminated team's card rests (2026-12-16).
+        # Same template, slots and heights as a live card; only the
+        # CONTENT palette turns down, per element. Whole-card opacity is
+        # deliberately NOT used: the checkbox, favorite star and kebab in
+        # .pf-lg-tools keep their exact live-card colors and stay fully
+        # functional, so no rule here may target .pf-lg-tools or the card
+        # as a whole.
+        ".pf-lg-card.pf-lg-eliminated{background:color-mix(in srgb,var(--text-subtle) 5%,var(--card));}"
+        ".pf-lg-card.pf-lg-eliminated .pf-lg-name{color:color-mix(in srgb,var(--text) 65%,var(--card));}"
+        ".pf-lg-card.pf-lg-eliminated .pf-lg-meta{color:var(--text-subtle);}"
+        ".pf-lg-card.pf-lg-eliminated .pf-posture{color:var(--text-subtle);}"
+        ".pf-lg-card.pf-lg-eliminated .pf-lg-stats{background:#e8edf2;}"
+        ":root[data-theme='dark'] .pf-lg-card.pf-lg-eliminated .pf-lg-stats{background:color-mix(in srgb,var(--text-subtle) 14%,var(--card));}"
+        ".pf-lg-card.pf-lg-eliminated .pf-lg-rec{color:color-mix(in srgb,var(--text) 65%,var(--card));}"
+        ".pf-lg-card.pf-lg-eliminated .pf-lg-standing{color:var(--text-subtle);}"
+        ".pf-lg-card.pf-lg-eliminated .pf-lg-streak{color:var(--text-subtle);}"
+        ".pf-lg-card.pf-lg-eliminated .pf-lg-room{color:var(--text-subtle);}"
+        ".pf-lg-card.pf-lg-eliminated .pf-lg-room.fix strong{color:color-mix(in srgb,var(--loss) 45%,var(--card));}"
+        ".pf-lg-card.pf-lg-eliminated .pf-lg-room.best strong{color:color-mix(in srgb,var(--text) 55%,var(--card));}"
+        # Season-over block: fills the live matchup slot at the same size
+        # on eliminated cards (Final standing + a soft track bar filled to
+        # the standing position), so the card ends where its neighbours do.
+        ".pf-lg-final{border-top:1px solid var(--grid);padding-top:8px;margin-top:2px;"
+        "display:flex;flex-direction:column;gap:6px;}"
+        ".pf-lg-final-head{display:flex;align-items:center;justify-content:space-between;gap:10px;"
+        "font-size:12px;font-weight:700;color:var(--text-subtle);}"
+        ".pf-lg-final-main{display:flex;align-items:baseline;justify-content:space-between;gap:10px;}"
+        ".pf-lg-final-lab{font-size:12px;font-weight:700;color:var(--text-subtle);}"
+        ".pf-lg-final-val{font-size:22px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums;"
+        "color:color-mix(in srgb,var(--text) 55%,var(--card));}"
+        ".pf-lg-final-val small{font-size:.72em;font-weight:700;color:var(--text-subtle);}"
+        ".pf-lg-final-track{position:relative;height:6px;border-radius:99px;overflow:hidden;"
+        "background:color-mix(in srgb,var(--text-subtle) 18%,transparent);}"
+        ".pf-lg-final-fill{position:absolute;left:0;top:0;bottom:0;border-radius:99px;"
+        "background:color-mix(in srgb,var(--text-subtle) 55%,transparent);}"
+        # Eliminated cards keep the Autopilot slot as a quiet text line
+        # (never a button: there are no Autopilot controls to open).
+        ".pf-ap-line--elim{cursor:default;color:var(--text-subtle);}"
+        ".pf-ap-line--elim:hover{color:var(--text-subtle);}"
         "</style>"
         f"<div class='card'>"
         f"<div class='card-header pf-leagues-head'><h2>My Leagues</h2>"
