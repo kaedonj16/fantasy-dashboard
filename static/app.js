@@ -28368,7 +28368,7 @@ var rcfDraftYear = null;
       groups.forEach(function(gr) {
         gr.cols.forEach(function(c) { allCols.push(c); });
       });
-      var html = '<div class="rc-gamelog-year">' +
+      var html = '<div class="rc-gamelog-year' + (expanded ? ' open' : '') + '">' +
         '<button type="button" class="rc-gamelog-year-head" data-rcf-gamelog-year aria-expanded="' +
           (expanded ? 'true' : 'false') + '">' +
           '<span class="rc-gamelog-year-title">' + sg.season + ' Season</span>' +
@@ -28377,6 +28377,7 @@ var rcfDraftYear = null;
           '<span class="rc-gamelog-chev" aria-hidden="true">&rsaquo;</span>' +
         '</button>' +
         '<div class="rc-gamelog-year-body"' + (expanded ? '' : ' hidden') + '>' +
+        '<div class="rc-gamelog-year-body-in">' +
         '<div class="rk-table-scroll"><table class="rc-table rc-gamelog-table">' +
         '<thead><tr class="grp"><th></th>' +
         groups.map(function(gr) {
@@ -28396,7 +28397,7 @@ var rcfDraftYear = null;
         allCols.map(function(c) {
           var t = totalFor(c, games);
           return '<td>' + (t == null ? '-' : c.fmt(t)) + '</td>';
-        }).join('') + '</tr></tfoot></table></div></div></div>';
+        }).join('') + '</tr></tfoot></table></div></div></div></div>';
       return html;
     }
     host.innerHTML = seasons.map(function(sg, i) {
@@ -28405,10 +28406,33 @@ var rcfDraftYear = null;
     var heads = host.querySelectorAll('[data-rcf-gamelog-year]');
     for (var hi = 0; hi < heads.length; hi++) {
       heads[hi].addEventListener('click', function() {
-        var body = this.parentNode.querySelector('.rc-gamelog-year-body');
+        var year = this.parentNode;
+        var body = year.querySelector('.rc-gamelog-year-body');
         var open = this.getAttribute('aria-expanded') === 'true';
         this.setAttribute('aria-expanded', open ? 'false' : 'true');
-        if (body) body.hidden = open;
+        if (!body) return;
+        if (open) {
+          year.classList.remove('open');
+          // Let the close transition finish before the body leaves
+          // the layout; reduced motion (and a missing matchMedia)
+          // hides it on the spot. A reopen inside the window
+          // cancels the hide via the class check.
+          var reduce = window.matchMedia &&
+            window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+          if (reduce) {
+            body.hidden = true;
+          } else {
+            setTimeout(function() {
+              if (!year.classList.contains('open')) body.hidden = true;
+            }, 240);
+          }
+        } else {
+          body.hidden = false;
+          // Reflow once so the grid-rows transition starts from
+          // the collapsed track instead of jumping to full height.
+          void body.offsetWidth;
+          year.classList.add('open');
+        }
       });
     }
     var meta = document.getElementById('rcfRcGameLogMeta');

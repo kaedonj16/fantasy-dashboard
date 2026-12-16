@@ -289,6 +289,43 @@ class TestPhoneOrderAndCss:
         assert "999px" not in CSS[start:start + 1600]
 
 
+class TestContainedAccordion:
+    """Kaedon 2026-12-16: an expanded season's table must read as
+    part of its accordion item (one bordered surface), and the
+    open/close must animate instead of snapping."""
+
+    @pytest.mark.parametrize("src", [SSR, APPJS])
+    def test_body_inner_wrap_and_open_class_toggle(self, src):
+        # The grid-rows animation needs the overflow-clipping
+        # inner wrap, and the toggle drives the .open state class
+        # instead of only flipping hidden.
+        assert "rc-gamelog-year-body-in" in src
+        assert "classList.add('open')" in src
+        assert "classList.remove('open')" in src
+
+    def test_year_is_a_bordered_container(self):
+        block = CSS[CSS.index(".rc-gamelog-year {"):
+                    CSS.index(".rc-gamelog-year {") + 300]
+        assert "border: 1px solid var(--border);" in block
+        assert "border-radius: 12px;" in block
+        # The head's hairline is the head/table divider, so it
+        # lands only while the item is open.
+        assert ('.rc-gamelog-year.open .rc-gamelog-year-head '
+                '{ border-bottom: 1px solid var(--border); }' in CSS)
+
+    def test_body_animates_grid_rows(self):
+        assert (".rc-gamelog-year-body { display: grid; "
+                "grid-template-rows: 0fr;" in CSS)
+        assert (".rc-gamelog-year.open .rc-gamelog-year-body "
+                "{ grid-template-rows: 1fr; }" in CSS)
+        assert (".rc-gamelog-year-body-in { overflow: hidden; "
+                "min-height: 0; }" in CSS)
+        # Reduced motion: no transition on the body.
+        rm = CSS.index(".rc-gamelog-year-body { transition: none; }")
+        assert CSS.rindex("@media (prefers-reduced-motion: reduce)",
+                          0, rm) > 0
+
+
 class TestGoodBandConsumers:
     @pytest.mark.parametrize("src", [SSR, APPJS])
     def test_tag_class_maps_carry_good(self, src):
