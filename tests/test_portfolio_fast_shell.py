@@ -67,10 +67,11 @@ def test_account_portfolio_renders_complete_cross_league_data(offline_client, mo
 def test_account_portfolio_rooting_row_renders_on_game_day(offline_client, monkeypatch):
     response, seen = _setup_fast_portfolio(offline_client, monkeypatch, game_day=True)
     assert response.status_code == 200
-    # Game day: the Rooting Guide accordion row is present, collapsed.
+    # Game day: the Rooting Guide accordion row is present and renders
+    # OPEN by default (discovery fix, 2026-12-16), body visible.
     assert b"Rooting Guide" in response.data
     assert b"id='pfSecRooting'" in response.data
-    assert b"id='pfRootingBody' hidden" in response.data
+    assert b"id='pfRootingBody' hidden" not in response.data
     assert b"NFL Exposure" not in response.data
     assert seen["kwargs"]["enrich_live"] is False
 

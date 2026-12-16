@@ -841,6 +841,75 @@
         });
     }
 
+    // ── Roster Intel band (discovery fix) ─────────────────────────────
+    // A full-width band below the team grid, the viewer's own team only.
+    // It reuses the drawer's signal data (_riFetchData) and tag classes,
+    // and renders nothing when: no viewer team, the Dynasty/This Season
+    // toggle is on the This Season pass (labels are hidden there), the
+    // team-label coverage guard left the viewer's team unlabeled, or
+    // the viewer team has no headline signals.
+    var _RI_BAND_PRIORITY = ['Core', 'Sell High', 'Breakout', 'Sleeper', 'Monitor', 'Stash', 'Cut'];
+    function loadRosterIntelBand() {
+        var band = document.getElementById('rosterIntelBand');
+        if (!band) return;
+        _syncLeagueCfg();
+        if (!_viewerRosterId || window.__teamsValueMode === 'redraft') {
+            band.hidden = true;
+            return;
+        }
+        var labels = _tlPayload();
+        var myLabel = (labels.teams || {})[String(_viewerRosterId)];
+        if (!myLabel || !myLabel.primary) {
+            band.hidden = true;
+            return;
+        }
+        _riFetchData()
+            .then(function (data) {
+                if (window.__teamsValueMode === 'redraft') { band.hidden = true; return; }
+                var teams = (data && data.teams) || [];
+                var vt = null;
+                teams.forEach(function (x) {
+                    if (String(x.roster_id) === String(_viewerRosterId)) vt = x;
+                });
+                if (!vt) { band.hidden = true; return; }
+                var picked = [];
+                _RI_POS_ORDER.forEach(function (pos) {
+                    var pd = (vt.positions || {})[pos];
+                    if (!pd) return;
+                    (pd.players || []).forEach(function (pl) {
+                        if (pl && pl.signal && _RI_BAND_PRIORITY.indexOf(pl.signal) >= 0) {
+                            picked.push(pl);
+                        }
+                    });
+                });
+                picked.sort(function (a, b) {
+                    return _RI_BAND_PRIORITY.indexOf(a.signal) - _RI_BAND_PRIORITY.indexOf(b.signal);
+                });
+                picked = picked.slice(0, 3);
+                if (!picked.length) { band.hidden = true; return; }
+                var rows = picked.map(function (pl) {
+                    return '<div class="ri-band-row"><span class="td-tag ' + _riTagClass(pl.signal) + '">'
+                        + _tdEsc(String(pl.signal).toUpperCase()) + '</span>'
+                        + '<span class="ri-band-name">' + _tdEsc(pl.name) + '</span></div>';
+                }).join('');
+                band.innerHTML = '<div class="ri-band-head">'
+                    + '<span class="ri-band-title">Roster Intel</span>'
+                    + '<span class="ri-band-team">' + _tdEsc(vt.name || '') + '</span>'
+                    + '<button type="button" class="ri-band-all" id="riBandAll">All signals &rarr;</button>'
+                    + '</div>' + rows;
+                band.hidden = false;
+                var all = document.getElementById('riBandAll');
+                if (all) all.addEventListener('click', function () {
+                    openTeamDrawer(_viewerRosterId);
+                    setTimeout(function () {
+                        var sec = document.getElementById('teamDrawerIntel');
+                        if (sec) sec.scrollIntoView({ block: 'start' });
+                    }, 60);
+                });
+            })
+            .catch(function () { band.hidden = true; });
+    }
+
     function loadRosterIntel() {
         _syncLeagueCfg();
         if (_loaded.rosterIntel) return;
@@ -1026,17 +1095,28 @@
         if (tab) _activatePtab(tab, true);
     }
 
+    // The Dynasty / This Season toggle flips window.__teamsValueMode in
+    // the page's inline script; re-evaluate the band after any flip so
+    // it hides on the This Season pass and returns on Dynasty.
+    document.querySelectorAll('.teams-mode-toggle button').forEach(function (b) {
+        b.addEventListener('click', function () {
+            setTimeout(loadRosterIntelBand, 0);
+        });
+    });
+
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', function () {
             wirePageTabs();
             wireTeamDrawer();
             wireTeamLabels();
+            loadRosterIntelBand();
             _activateTabFromHash();
         });
     } else {
         wirePageTabs();
         wireTeamDrawer();
         wireTeamLabels();
+        loadRosterIntelBand();
         _activateTabFromHash();
     }
 })();

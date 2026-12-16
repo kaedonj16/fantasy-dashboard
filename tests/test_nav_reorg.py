@@ -274,7 +274,7 @@ def test_desktop_draft_database_lives_in_draft_dropdown(nav_env):
     draft_labels = [label for _kind, label in _menu_tokens(html, "draftNavMenu")]
     assert draft_labels == [
         "Draft Room", "Cheat Sheet", "Keeper Assistant",
-        "Draft History", "Draft Database",
+        "Draft History", "Draft Recap", "Draft Database",
     ]
     trade_labels = [label for _kind, label in _menu_tokens(html, "tradesNavMenu")]
     assert trade_labels == ["Trade Calculator", "Trade Hub", "Trade Database"]
@@ -300,7 +300,7 @@ def test_guest_desktop_draft_database_lives_in_draft_dropdown(nav_env):
         html = app.build_nav(None, "home", "sleeper", 2026)
     draft_labels = [label for _kind, label in _menu_tokens(html, "draftNavMenu")]
     assert draft_labels == [
-        "Draft Room", "Cheat Sheet", "Draft History", "Draft Database",
+        "Draft Room", "Cheat Sheet", "Draft History", "Draft Recap", "Draft Database",
     ]
     trade_labels = [label for _kind, label in _menu_tokens(html, "tradesNavMenu")]
     assert "Draft Database" not in trade_labels

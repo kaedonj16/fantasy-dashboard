@@ -1384,6 +1384,50 @@ ul {
     line-height: 14px;
 }
 
+/* Locked discovery nav items (discovery fixes, 2026-12-16): a gated
+   feature stays visible as a button that opens the paywall flow instead
+   of vanishing from the nav. Desktop dropdown + mobile sheet share the
+   subline treatment. */
+.nav-locked-item {
+    width: 100%;
+    text-align: left;
+    background: none;
+    border: none;
+    font: inherit;
+    cursor: pointer;
+}
+.nav-locked-icon {
+    margin-right: 6px;
+    color: var(--text-subtle);
+    font-size: 11px;
+}
+.nav-locked-sub {
+    display: block;
+    margin-top: 2px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-subtle);
+}
+button.br-sheet-link {
+    width: 100%;
+    background: none;
+    border: none;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+.br-sheet-locked-main {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+}
+.br-sheet-sub {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-muted);
+}
+
 .nav-new-badge {
     display: inline-block;
     margin-left: 6px;
@@ -34755,6 +34799,20 @@ table.mid-table {
 }
 
 /* Season in Review card */
+.sr-links {
+    display: flex;
+    gap: 18px;
+    padding: 10px 16px 14px;
+    border-top: 1px solid var(--border);
+}
+.sr-link {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--accent);
+    text-decoration: none;
+}
+.sr-link:hover { text-decoration: underline; }
+
 .sr-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
@@ -59188,6 +59246,32 @@ table.rz-bs-table.rz-bs-teamcmp tr.rz-bs-teamcmp-bar td:last-child { padding-lef
 /* ── ScoreZone Moments (matchup page) ─────────────────────────────────────────
    Compact row under the win probability bar; opens a ScoreZone-styled modal. */
 .rzm-row { margin-top: 10px; }
+/* Matchup slide cross-links (discovery fix, 2026-12-16): one hairline
+   row under the win bar on the viewer's own slide only. */
+.m-xlinks {
+    display: flex;
+    gap: 22px;
+    flex-wrap: wrap;
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+}
+.m-xlink {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 7px;
+    text-decoration: none;
+}
+.m-xlink-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--accent);
+}
+.m-xlink-sub {
+    font-size: 12px;
+    color: var(--text-subtle);
+}
+.m-xlink:hover .m-xlink-title { text-decoration: underline; }
 /* ── League Scores tab ─────────────────────────────────────────────────── */
 .ls-tabs { display: flex; gap: 4px; margin-bottom: 10px; background: var(--card-soft); border-radius: var(--radius-pill); padding: 3px; }
 .ls-tab { flex: 1; border: 0; background: transparent; color: var(--text-muted); font-size: 13px; font-weight: 600; padding: 7px 12px; border-radius: calc(var(--radius-pill) - 3px); cursor: pointer; } /* concentric: .ls-tabs --radius-pill shell, 3px inset */
@@ -60439,6 +60523,58 @@ body.td-lock .br-asst-bubble {
     min-width: 62px;
     text-align: center;
 }
+/* Roster Intel band on the Teams page (discovery fix, 2026-12-16):
+   full-width, below the team grid, viewer's own team only. Reuses the
+   drawer's .td-tag signal classes; the grid cards are untouched. */
+.ri-band {
+    margin-top: 14px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 12px 16px 6px;
+}
+.ri-band-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-bottom: 8px;
+}
+.ri-band-title {
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    color: var(--text);
+}
+.ri-band-team {
+    font-size: 13px;
+    color: var(--text-muted);
+    font-weight: 500;
+}
+.ri-band-all {
+    margin-left: auto;
+    background: none;
+    border: none;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--accent);
+    cursor: pointer;
+    padding: 0;
+}
+.ri-band-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 0;
+    border-top: 1px solid var(--border);
+}
+.ri-band-name {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text);
+}
+
 .td-t-core { background: #22c55e; }
 .td-t-hold { background: #64748b; }
 .td-t-sell { background: #ef4444; }

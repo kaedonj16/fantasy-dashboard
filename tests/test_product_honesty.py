@@ -108,8 +108,10 @@ def test_nav_hides_trade_intel_everywhere():
     assert 'if platform == "sleeper":\n                _weekly_items.append((_rz_label' not in APP_PY
     assert '_rz_item = (_rz_label, "page_scorezone", "scorezone", False)' in APP_PY
     # The standalone page is gone: both routes redirect into the Trade Hub.
-    assert 'return redirect(f"/{platform}/{season}/{league_id}/trade?tab=suggestions", code=302)' in TRADE_BP
-    assert 'return redirect("/trade?tab=suggestions", code=302)' in TRADE_BP
+    # Discovery fix (2026-12-16): they land on the Market Intel sub-tab
+    # itself (tab=hub&subtab=market-intel), not the hub's default tab.
+    assert 'return redirect(f"/{platform}/{season}/{league_id}/trade?tab=hub&subtab=market-intel", code=302)' in TRADE_BP
+    assert 'return redirect("/trade?tab=hub&subtab=market-intel", code=302)' in TRADE_BP
 
 
 def test_trade_intel_explains_sleeper_source():

@@ -3306,6 +3306,7 @@ def render_matchup_slide(
         div_records: dict = None,
         league_id: Optional[str] = None,
         rzm_hub_html: str = "",
+        hub_links_html: str = "",
         div_by_rid: Optional[dict] = None,
         streaks: Optional[dict] = None,
         live_week_stats: Optional[dict] = None,
@@ -4700,6 +4701,7 @@ def render_matchup_slide(
           {_espn_avatar(m['right'])}
         </div>
         {win_bar_html}
+        {hub_links_html}
         {need_html}
         <div class="m-espn-teams">
           {_espn_team_info(m['left'], 'left')}

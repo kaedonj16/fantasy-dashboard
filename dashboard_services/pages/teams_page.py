@@ -1288,6 +1288,11 @@ def build_teams_body(ctx: dict) -> str:
           {all_cards_html}
         </div>
         {_redraft_grid_html}
+        <!-- Roster Intel band (discovery fix): filled by teams.js for
+             the viewer's own team only, below the grid so no team card
+             changes height. Stays hidden when there is no viewer team,
+             no signals, or the label coverage guard fails. -->
+        <div class="ri-band" id="rosterIntelBand" hidden></div>
       </section>
       <section class="teams-pview" id="v-value" role="tabpanel">
         <div id="btmPanel">{_analytics_skeleton}</div>
