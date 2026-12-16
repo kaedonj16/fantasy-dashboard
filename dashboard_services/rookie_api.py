@@ -3397,21 +3397,30 @@ def _get_prospect_detail(player_id: str, row: dict) -> dict:
     try:
         from data_building.rookie_pipeline.prospect_model import (
             calc_utilization_score, calc_experience_score,
-            _role_gated_seasons,
+            _role_gated_seasons, _season_targets_guarded,
         )
         if seasons:
+            # score_prospect applies the targets-integrity guard to
+            # every season at entry, so the legs it publishes are
+            # computed from guarded reads. These serve-time
+            # recomputes must read the same guarded seasons: on raw
+            # rows, a fragment targets value (below receptions, or a
+            # >90% catch rate on 20+) silently moved the modal's
+            # utilization away from the grade's for 162 of 368
+            # ranked players (2026-12-16 sweep; worst +57 points).
+            _gseasons = [_season_targets_guarded(s) for s in seasons]
             # 3.8: utilization is Optional now (None when the latest
             # season carries no opportunity stats) - store None, not
             # a crashed float() swallowed by the except below. The
             # read is role-gated exactly as in score_prospect, so the
             # modal shows the same utilization the grade used.
             _util = calc_utilization_score(
-                _role_gated_seasons(seasons, row.get("position") or ""),
+                _role_gated_seasons(_gseasons, row.get("position") or ""),
                 row.get("position") or "")
             detail["utilization_score"] = (
                 round(float(_util), 1) if _util is not None else None)
             detail["experience_score"] = round(
-                float(calc_experience_score(seasons, row.get("position") or "")), 1)
+                float(calc_experience_score(_gseasons, row.get("position") or "")), 1)
     except Exception:
         pass
     try:
@@ -3923,8 +3932,24 @@ def _attach_rookie_adp(result, year) -> None:
         except Exception:
             logging.getLogger(__name__).debug("suppressed exception", exc_info=True)
 
-        sf_by_name:  dict[str, float] = {_sid_to_norm[s]: v for s, v in sf_map.items()  if s in _sid_to_norm}
-        qb1_by_name: dict[str, float] = {_sid_to_norm[s]: v for s, v in qb1_map.items() if s in _sid_to_norm}
+        def _by_name(m: dict) -> dict[str, float]:
+            # A normalized name claimed by two different sleeper ids
+            # is ambiguous (the 2026 files carry two Justin
+            # Jeffersons and two Antonio Williamses): attaching
+            # either player's ADP to an unlinked prospect could hand
+            # him a namesake's number, so an ambiguous name drops
+            # out of the fallback entirely - fail-closed, the same
+            # rule the market blend's namesake guard applies.
+            counts: dict[str, int] = {}
+            for s in m:
+                n = _sid_to_norm.get(s)
+                if n:
+                    counts[n] = counts.get(n, 0) + 1
+            return {_sid_to_norm[s]: v for s, v in m.items()
+                    if s in _sid_to_norm and counts[_sid_to_norm[s]] == 1}
+
+        sf_by_name:  dict[str, float] = _by_name(sf_map)
+        qb1_by_name: dict[str, float] = _by_name(qb1_map)
 
         for d in result:
             sid = str(d.get("sleeper_id") or "")
@@ -4294,6 +4319,24 @@ def _live_draft_confirmed(player_id) -> bool:
     except Exception:
         return False
     return bool(row and row.get("draft_confirmed"))
+
+
+def _live_actual_pick(player_id):
+    """The stored actual draft pick for a live prospect row, or
+    None (pre-draft, undrafted, or unreadable - fail-soft, the
+    modal simply omits the Draft pick line)."""
+    try:
+        from dashboard_services.db import get_conn
+        with get_conn() as conn:
+            row = conn.execute(
+                "SELECT actual_pick FROM rookie_prospects"
+                " WHERE player_id = %s", (player_id,)).fetchone()
+    except Exception:
+        return None
+    if not row:
+        return None
+    pick = _safe_float(row.get("actual_pick"))
+    return int(pick) if pick is not None else None
 
 
 def _attach_profile_bridge(payload, *, draft_confirmed: bool):
@@ -5087,6 +5130,24 @@ def player_detail(player_id: str):
         _attach_profile_bridge(
             player_data,
             draft_confirmed=_dc)
+
+        # Class Standing completeness: the archive detail carries
+        # class_size / position_class_size / actual_pick and the
+        # modal renders those lines only when the fields exist.
+        # The live path never set them, so the Position line, the
+        # "of N" counts and the Draft pick line silently never
+        # rendered for live players - including the 80 drafted
+        # 2026 players whose actual_pick is stored (2026-12-16
+        # sweep). Same values the archive path serves, from the
+        # class rows already in hand.
+        player_data["class_size"] = len(rows)
+        _pos = (row.get("position") or "").upper()
+        player_data["position_class_size"] = sum(
+            1 for r in rows
+            if (r.get("position") or "").upper() == _pos)
+        _ap = _live_actual_pick(player_id)
+        if _ap is not None:
+            player_data["actual_pick"] = _ap
 
         return jsonify(player_data)
     except Exception as exc:
