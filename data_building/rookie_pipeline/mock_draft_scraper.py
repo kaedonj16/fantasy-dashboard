@@ -25,10 +25,44 @@ warnings.filterwarnings(
 from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeout
 from playwright.sync_api import Error as PlaywrightError
 from bs4 import BeautifulSoup
+import requests
 
 log = logging.getLogger(__name__)
 
 FANTASYPROS_BASE = "https://www.fantasypros.com/nfl"
+
+_BROWSER_UA = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/120.0.0.0 Safari/537.36"
+)
+
+
+def _fetch_html_requests(url: str, timeout: int = 30) -> Optional[str]:
+    """
+    Fetch a page's HTML over plain HTTP — the same mechanism the board
+    snapshots use (draft_board_snapshots.fetch_html). Returns None on
+    any failure so callers can fall back to the Playwright path.
+
+    Plain HTTP matters because some environments refuse Chromium's
+    CONNECT tunnels while serving requests fine (the dev VM's egress
+    proxy: Page.goto dies with ERR_TUNNEL_CONNECTION_FAILED on both
+    mock sources while curl/requests get 200). The CBS hub page is
+    server-rendered, so its parser works on this HTML unchanged.
+    FantasyPros consensus values are JS-injected (the static HTML
+    carries 'N/A' placeholders), so its requests fetch parses empty
+    and the caller falls back to Playwright, which is also the only
+    path that ever worked there.
+    """
+    try:
+        r = requests.get(url, timeout=timeout,
+                         headers={"User-Agent": _BROWSER_UA})
+        r.raise_for_status()
+        return r.text
+    except Exception as exc:
+        print(f"[mock_scraper] requests fetch failed for {url}: "
+              f"{type(exc).__name__}: {exc}")
+        return None
 
 
 def _parse_fantasypros_consensus(consensus_text: str) -> Optional[Dict[str, str]]:
@@ -65,6 +99,59 @@ def _parse_fantasypros_consensus(consensus_text: str) -> Optional[Dict[str, str]
     return None
 
 
+def _parse_fantasypros_round(html_content: str,
+                             round_num: int) -> Optional[List[Dict[str, Any]]]:
+    """
+    Parse one FantasyPros consensus round from page HTML.
+
+    Returns None when the page has no mock-table at all (caller may
+    retry / fall back); otherwise the extracted picks, possibly empty
+    (the static HTML's consensus cells are 'N/A' placeholders until
+    JS renders, which parses to an empty list here).
+    """
+    soup = BeautifulSoup(html_content, 'html.parser')
+    table = soup.find('table', class_='mock-table')
+    if not table:
+        return None
+
+    rows = table.find_all('tr')[1:]  # Skip header row
+    print(f"[mock_scraper] Round {round_num} - Found {len(rows)} rows")
+
+    picks: List[Dict[str, Any]] = []
+    for idx, row in enumerate(rows, 1):
+        try:
+            cells = row.find_all('td')
+            if len(cells) < 2:
+                print(f"[mock_scraper] Row {idx}: insufficient cells ({len(cells)}), skipping")
+                continue
+
+            # Pick number is based on row index and round
+            pick_num = ((round_num - 1) * 32) + idx
+
+            # Extract consensus pick (2nd cell, index 1)
+            consensus_text = cells[1].get_text(strip=True)
+            parsed = _parse_fantasypros_consensus(consensus_text)
+            if not parsed:
+                continue
+
+            # Calculate round from pick number
+            projected_round = ((pick_num - 1) // 32) + 1
+            picks.append({
+                "player_name": parsed["player_name"],
+                "position": parsed["position"],
+                "school": parsed["school"],
+                "projected_pick": pick_num,
+                "projected_round": projected_round,
+                "mock_date": date.today().isoformat()
+            })
+
+        except Exception as e:
+            print(f"[mock_scraper] Row {idx}: Parse error - {e}")
+            continue
+
+    return picks
+
+
 def _scrape_round_with_retry(
     round_num: int,
     url: str,
@@ -73,12 +160,23 @@ def _scrape_round_with_retry(
 ) -> List[Dict[str, Any]]:
     """
     Scrape a single round with retry logic and detailed error reporting.
-    
+
     Returns list of picks for this round, or empty list if all retries failed.
     """
+    # Plain-HTTP first: if FantasyPros ever serves the consensus values
+    # in the static HTML this succeeds anywhere; today they are
+    # JS-injected, so it parses empty and Playwright below does the work.
+    html = _fetch_html_requests(url)
+    if html:
+        picks = _parse_fantasypros_round(html, round_num)
+        if picks:
+            print(f"[mock_scraper] Round {round_num} - SUCCESS via requests: {len(picks)} picks extracted")
+            return picks
+        print(f"[mock_scraper] Round {round_num} - requests fetch yielded no picks - trying Playwright")
+
     picks = []
     last_error = None
-    
+
     for attempt in range(1, max_retries + 1):
         timeout = base_timeout * attempt  # Increase timeout on each retry
         print(f"[mock_scraper] Round {round_num} - Attempt {attempt}/{max_retries} (timeout: {timeout}ms)")
@@ -107,12 +205,9 @@ def _scrape_round_with_retry(
             
             # Parse with BeautifulSoup
             print("[mock_scraper] Parsing HTML with BeautifulSoup")
-            soup = BeautifulSoup(html_content, 'html.parser')
-            
-            # Find the mock-table
-            table = soup.find('table', class_='mock-table')
-            
-            if not table:
+            picks = _parse_fantasypros_round(html_content, round_num)
+
+            if picks is None:
                 print(f"[mock_scraper] Round {round_num} - No mock-table found in HTML")
                 if attempt < max_retries:
                     wait_time = 2 ** attempt
@@ -120,41 +215,7 @@ def _scrape_round_with_retry(
                     time.sleep(wait_time)
                     continue
                 return []
-            
-            rows = table.find_all('tr')[1:]  # Skip header row
-            print(f"[mock_scraper] Round {round_num} - Found {len(rows)} rows")
-            
-            for idx, row in enumerate(rows, 1):
-                try:
-                    cells = row.find_all('td')
-                    if len(cells) < 2:
-                        print(f"[mock_scraper] Row {idx}: insufficient cells ({len(cells)}), skipping")
-                        continue
-                    
-                    # Pick number is based on row index and round
-                    pick_num = ((round_num - 1) * 32) + idx
-                    
-                    # Extract consensus pick (2nd cell, index 1)
-                    consensus_text = cells[1].get_text(strip=True)
-                    parsed = _parse_fantasypros_consensus(consensus_text)
-                    if not parsed:
-                        continue
-                    
-                    # Calculate round from pick number
-                    projected_round = ((pick_num - 1) // 32) + 1
-                    picks.append({
-                        "player_name": parsed["player_name"],
-                        "position": parsed["position"],
-                        "school": parsed["school"],
-                        "projected_pick": pick_num,
-                        "projected_round": projected_round,
-                        "mock_date": date.today().isoformat()
-                    })
 
-                except Exception as e:
-                    print(f"[mock_scraper] Row {idx}: Parse error - {e}")
-                    continue
-            
             # Success - return picks
             print(f"[mock_scraper] Round {round_num} - SUCCESS: {len(picks)} picks extracted")
             return picks
@@ -402,6 +463,20 @@ def scrape_individual_mocks(draft_year: int, limit: int = 10) -> List[Dict[str, 
     parse all sections - no need to navigate to individual analyst pages.
     """
     print(f"[mock_scraper] CBS: loading hub page {CBS_HUB_URL}")
+
+    # Plain-HTTP first: the hub page is server-rendered, so the same
+    # parser works on a requests fetch — the mechanism the board
+    # snapshots use, which works where Chromium is blocked (the dev
+    # VM's egress proxy refuses its CONNECT tunnels). Playwright below
+    # remains the fallback if the fetch or parse comes back empty.
+    html = _fetch_html_requests(CBS_HUB_URL)
+    if html:
+        picks = _parse_cbs_hub_sections(html, draft_year)
+        if picks:
+            print(f"[mock_scraper] CBS: {len(picks)} total skill-position picks from hub (via requests)")
+            return picks
+        print("[mock_scraper] CBS: requests fetch parsed 0 picks - falling back to Playwright")
+
     max_retries = 3
 
     for attempt in range(1, max_retries + 1):
@@ -418,13 +493,7 @@ def scrape_individual_mocks(draft_year: int, limit: int = 10) -> List[Dict[str, 
                     ],
                 )
                 page = browser.new_page()
-                page.set_extra_http_headers({
-                    "User-Agent": (
-                        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-                        "AppleWebKit/537.36 (KHTML, like Gecko) "
-                        "Chrome/120.0.0.0 Safari/537.36"
-                    )
-                })
+                page.set_extra_http_headers({"User-Agent": _BROWSER_UA})
                 try:
                     page.goto(CBS_HUB_URL, wait_until="domcontentloaded", timeout=45000)
                 except Exception:
