@@ -44945,14 +44945,40 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
     var html = '<div class="ls-list">';
     matchups.forEach(function (m) {
       var left = m.left || {}, right = m.right;
-      var statusLabel = m.status === 'in' ? 'Live' : (m.status === 'final' ? 'Final' : 'Wk ' + escapeHtml(String(week)));
+      // No per-card week label: the week already shows once in the hub
+      // header / week selector. Pregame cards carry no status text.
+      var statusLabel = m.status === 'in' ? 'Live' : (m.status === 'final' ? 'Final' : '');
       var wp = m.win_prob != null ? Math.max(0, Math.min(100, Math.round(Number(m.win_prob)))) : null;
       html += '<div class="ls-card' + (m.is_you ? ' is-you' : '') + '">';
-      html += '<div class="ls-card-head"><span class="ls-status' + (m.status === 'in' ? ' is-live' : '') + '">' + escapeHtml(statusLabel) + '</span>' + (m.is_you ? '<span class="ls-you-badge">Your matchup</span>' : '') + '</div>';
+      // One shared pill row for every card: bracket/context tag first
+      // (Playoffs Rd 1, Toilet Bowl Rd 1, placement games), then GOTW
+      // and Div game, then the viewer's badge. Tags render only when
+      // the payload carries them (real bracket / GOTW / division data).
+      var head = '';
+      if (statusLabel) head += '<span class="ls-status' + (m.status === 'in' ? ' is-live' : '') + '">' + escapeHtml(statusLabel) + '</span>';
+      if (m.bracket_tag) head += '<span class="ls-tag' + (String(m.bracket_tag).indexOf('Playoffs') === 0 ? ' is-playoff' : '') + '">' + escapeHtml(m.bracket_tag) + '</span>';
+      if (m.is_gotw) head += '<span class="m-gotw-badge"><i class="fa-solid fa-fire" aria-hidden="true"></i>GOTW</span>';
+      if (m.is_div_game) head += '<span class="div-badge">Div game</span>';
+      if (m.is_you) head += '<span class="ls-you-badge">Your matchup</span>';
+      if (head) html += '<div class="ls-card-head">' + head + '</div>';
       html += '<div class="ls-teams">';
-      html += '<div class="ls-team"><span class="ls-team-name">' + escapeHtml(left.name || 'TBD') + '</span><span class="ls-team-score">' + Number(left.score || 0).toFixed(1) + '</span><span class="ls-team-proj">proj ' + Number(left.proj || 0).toFixed(1) + '</span></div>';
+      // Pregame: the projection IS the number (no 0.0 hero for a game
+      // that has not started). Live/final keep the same template with
+      // the real score big and the projection small beside it.
+      var pre = m.status !== 'in' && m.status !== 'final';
+      function teamRow(t) {
+        var meta = '';
+        if (t.seed) meta = t.seed + ' seed';
+        if (t.record) meta = meta ? meta + ' · ' + escapeHtml(t.record) : escapeHtml(t.record);
+        var big = pre ? Number(t.proj || 0) : Number(t.score || 0);
+        var small = pre ? 'proj' : 'proj ' + Number(t.proj || 0).toFixed(1);
+        return '<div class="ls-team"><span class="ls-team-name">' + escapeHtml(t.name || 'TBD') + '</span>'
+          + (meta ? '<span class="ls-team-meta">' + meta + '</span>' : '')
+          + '<span class="ls-team-score">' + big.toFixed(1) + '</span><span class="ls-team-proj">' + small + '</span></div>';
+      }
+      html += teamRow(left);
       if (right) {
-        html += '<div class="ls-team"><span class="ls-team-name">' + escapeHtml(right.name || 'TBD') + '</span><span class="ls-team-score">' + Number(right.score || 0).toFixed(1) + '</span><span class="ls-team-proj">proj ' + Number(right.proj || 0).toFixed(1) + '</span></div>';
+        html += teamRow(right);
       } else {
         html += '<div class="ls-team"><span class="ls-team-name">Bye</span></div>';
       }

@@ -5519,20 +5519,74 @@ def api_matchup_league_scores():
                     if _val:
                         proj_map[str(_pid)] = _val
 
+    # Card tags, from the same sources the Weekly Hub payload uses:
+    # bracket provenance rides on the matchup dicts themselves, GOTW is
+    # the site's cached pick for this week, Div game comes from the
+    # ctx division map, and playoff seeds (playoff weeks only) from the
+    # site's seed order. Any piece that cannot be derived stays absent.
+    from dashboard_services.matchups import (
+        league_scores_seed_map, matchup_bracket_tag,
+    )
+    _ls_div_by_rid = None
+    _ls_gotw_flags = None
+    _ls_seed_by_rid = None
+    try:
+        from utils.standings_divisions import div_map_for_ctx
+        _ls_div_by_rid = div_map_for_ctx(ctx) or None
+    except Exception:
+        _ls_div_by_rid = None
+    try:
+        from dashboard_services.ai.weekly_recap import get_cached_gotw_selection
+        from dashboard_services.matchups import (
+            gotw_identity_for_context, matchup_gotw_flags,
+        )
+        _ls_gotw = get_cached_gotw_selection(
+            platform, resolved_league_id, season, week)
+        _ls_gotw_key = gotw_identity_for_context(
+            _ls_gotw, loaded=True, platform=platform,
+            league_id=resolved_league_id, season=season, week=week,
+        )
+        _ls_gotw_flags = matchup_gotw_flags(matchups, _ls_gotw_key)
+    except Exception:
+        _ls_gotw_flags = None
+    try:
+        _ls_settings = ctx.get("league_settings") or (ctx.get("league") or {}).get("settings") or {}
+        _ls_pws = int(_ls_settings.get("playoff_week_start") or 0)
+        if _ls_pws and int(week) >= _ls_pws:
+            from utils.standings_divisions import division_records_for_ctx
+            _ls_seed_by_rid = league_scores_seed_map(
+                ctx.get("rosters"), div_by_rid=_ls_div_by_rid,
+                div_records=division_records_for_ctx(ctx),
+            ) or None
+    except Exception:
+        _ls_seed_by_rid = None
+
     def _side(team):
         actual, proj = team_live_totals(
             team, status_by_pid, proj_map, frac_lookup=_frac_lookup,
         )
+        rid = str(team.get("roster_id") or "")
+        seed = None
+        if _ls_seed_by_rid:
+            seed = _ls_seed_by_rid.get(rid)
+            if seed is None:
+                try:
+                    seed = _ls_seed_by_rid.get(int(rid))
+                except (TypeError, ValueError):
+                    seed = None
         return {
             "name": team.get("name") or "",
             "avatar": team.get("avatar") or "",
-            "roster_id": str(team.get("roster_id") or ""),
+            "roster_id": rid,
             "score": round(float(actual or 0.0), 1),
             "proj": round(float(proj or 0.0), 1),
+            "record": team.get("record") or "",
+            "rank": team.get("rank"),
+            "seed": int(seed) if seed else None,
         }
 
     out = []
-    for m in matchups:
+    for _ls_idx, m in enumerate(matchups):
         left = m.get("left") or {}
         right = m.get("right") or {}
         left_side = _side(left)
@@ -5551,12 +5605,25 @@ def api_matchup_league_scores():
         status = _matchup_status_label(status_by_pid, pids)
         is_you = (str(left.get("roster_id") or "") == viewer_rid
                   or str(right.get("roster_id") or "") == viewer_rid)
+        is_div_game = False
+        if _ls_div_by_rid and right_side:
+            try:
+                from utils.standings import is_division_game as _is_div_game
+                is_div_game = bool(_is_div_game(
+                    left.get("roster_id"), right.get("roster_id"),
+                    _ls_div_by_rid,
+                ))
+            except Exception:
+                is_div_game = False
         out.append({
             "left": left_side,
             "right": right_side,
             "win_prob": win_prob,
             "status": status,
             "is_you": is_you,
+            "bracket_tag": matchup_bracket_tag(m),
+            "is_gotw": bool(_ls_gotw_flags[_ls_idx]) if _ls_gotw_flags and _ls_idx < len(_ls_gotw_flags) else False,
+            "is_div_game": is_div_game,
         })
 
     # Sort the viewer's matchup first, then by total points descending.

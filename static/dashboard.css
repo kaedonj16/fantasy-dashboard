@@ -59116,9 +59116,20 @@ table.rz-bs-table.rz-bs-teamcmp tr.rz-bs-teamcmp-bar td:last-child { padding-lef
 .ls-status { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--text-subtle); }
 .ls-status.is-live { color: var(--loss); }
 .ls-you-badge { font-size: 11px; font-weight: 700; color: var(--accent); background: var(--accent-soft); border-radius: var(--radius-sm); padding: 2px 6px; }
+/* Bracket/context tag (Playoffs Rd 1, Toilet Bowl Rd 1, placement
+   games): the ls-you-badge pill shape, neutral by default and accent
+   for winners-bracket games. One shared class for every card. */
+.ls-tag { font-size: 11px; font-weight: 700; color: var(--text-muted); background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 2px 6px; white-space: nowrap; }
+.ls-tag.is-playoff { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
+/* GOTW / Div game pills inside League Scores cards reuse the slide
+   classes (.m-gotw-badge / .div-badge); keep them on the card head's
+   tighter scale. */
+.ls-card-head .m-gotw-badge { font-size: 10px; padding: 3px 6px; }
+.ls-card-head .div-badge { font-size: 10px; padding: 2px 6px; }
 .ls-teams { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
 .ls-team { display: flex; align-items: baseline; gap: 8px; }
 .ls-team-name { flex: 1; font-size: 13px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ls-team-meta { font-size: 11px; color: var(--text-subtle); white-space: nowrap; }
 .ls-team-score { font-size: 15px; font-weight: 700; color: var(--text); }
 .ls-team-proj { font-size: 11px; color: var(--text-subtle); }
 /* Win-prob bar inside League Scores cards: reuse the matchup .m-win-bar
@@ -63506,7 +63517,19 @@ html:not([data-theme="dark"]) .home-pro-inner { background: #f2f7fb; }
 
 .wk-hub-col-match .matchups-shell {
     position: sticky;
-    top: 12px;
+    /* Clear the sticky .top-nav: top: 12px stuck the shell UNDER the
+       nav (99px tall on desktop), clipping the first card's top team
+       line behind it (Kaedon, 2026-12-16). --rz-nav-h is the nav's
+       measured height per breakpoint (the ScoreZone sticky offset);
+       the 12px is the breathing gap the old rule intended. */
+    top: calc(var(--rz-nav-h, 99px) + 12px);
+}
+
+/* Anchor / scrollIntoView landings on the hub's matchup shell stop
+   below the sticky nav too. The !important outranks the global
+   <=1280px scroll-margin reset further up this file. */
+.weekly-hub .matchups-shell {
+    scroll-margin-top: calc(var(--rz-nav-h, 99px) + 12px) !important;
 }
 
 .wk-hub-col-tabs > #weeklyLeftTabs {

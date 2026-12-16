@@ -29386,6 +29386,22 @@ def api_weekly_week():
                 team_game_lookup or {},
                 scoring_settings=ctx.get("raw_scoring_settings") or ctx.get("scoring_settings"),
             )
+            # Card tags, same sources as the hub's initial render: GOTW
+            # from this week's flags, Div game from the division map
+            # above, playoff seeds in playoff weeks only.
+            _api_ls_seed_by_rid = None
+            try:
+                _api_ls_settings = ctx.get("league_settings") or (ctx.get("league") or {}).get("settings") or {}
+                _api_ls_pws = int(_api_ls_settings.get("playoff_week_start") or 0)
+                if _api_ls_pws and int(week) >= _api_ls_pws:
+                    from dashboard_services.matchups import league_scores_seed_map
+                    from utils.standings_divisions import division_records_for_ctx as _drec_for_ctx
+                    _api_ls_seed_by_rid = league_scores_seed_map(
+                        ctx.get("rosters"), div_by_rid=_api_div_by_rid,
+                        div_records=_drec_for_ctx(ctx),
+                    ) or None
+            except Exception:
+                _api_ls_seed_by_rid = None
             _api_ls_payload = build_league_scores_list(
                 matchups, _api_vid, status_by_pid, _api_ls_proj_map,
                 proj_lookup=_api_ls_pid_proj, frac_lookup=_api_ls_frac,
@@ -29395,6 +29411,8 @@ def api_weekly_week():
                 ),
                 league_id=str(ctx.get("resolved_league_id") or league_id),
                 season=season, week=week,
+                gotw_flags=_api_gotw_flags, div_by_rid=_api_div_by_rid,
+                seed_by_rid=_api_ls_seed_by_rid,
             )
         except Exception:
             logger.debug("[api_weekly_week] league-scores payload failed", exc_info=True)
