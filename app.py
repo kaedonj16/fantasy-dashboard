@@ -50241,20 +50241,65 @@ def build_portfolio_body(
         ".pf-stat-bar{display:grid;grid-template-columns:repeat(3,1fr);"
         "border-top:1px solid var(--grid);border-bottom:1px solid var(--grid);}"
         ".pf-stat-bar--4{grid-template-columns:repeat(4,1fr);}"
-        ".pf-stat{padding:13px 10px 11px;text-align:center;min-width:0;}"
+        ".pf-stat{padding:13px 10px 11px;text-align:center;min-width:0;"
+        "display:flex;flex-direction:column;align-items:center;}"
         ".pf-stat+.pf-stat{border-left:1px solid var(--grid);}"
-        ".pf-stat-val{font-size:25px;font-weight:800;color:var(--text);line-height:1.15;"
+        # One shared cell template for ALL five cells (2026-12-16 fix):
+        # fixed-height value row, fixed-height label row, then a
+        # fixed-height third zone (split bar + context line) that every
+        # cell carries, so values align, labels align, and third rows
+        # align no matter which cells have a bar or a context line.
+        ".pf-stat-val{font-size:25px;font-weight:800;color:var(--text);"
+        "height:29px;line-height:29px;"
         "white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}"
         ".pf-stat-label{font-size:10.5px;font-weight:700;color:var(--text-subtle);"
-        "text-transform:uppercase;letter-spacing:.08em;margin-top:5px;}"
+        "text-transform:uppercase;letter-spacing:.08em;margin-top:5px;"
+        "height:14px;line-height:14px;white-space:nowrap;}"
+        ".pf-stat-zone{height:25px;margin-top:7px;display:flex;flex-direction:column;"
+        "align-items:center;width:100%;}"
         # Record / Last Week cells (2026-12-16): the value stays navy and
         # the win/loss read comes from ONE shared split bar + context line
         # under the label (same markup/classes for both cells).
-        ".pf-stat-split{height:6px;border-radius:99px;overflow:hidden;margin:7px auto 0;"
-        "max-width:120px;background:color-mix(in srgb,var(--loss) 22%,transparent);}"
+        ".pf-stat-split{display:block;height:6px;border-radius:99px;overflow:hidden;margin:0 auto;"
+        "width:min(120px,100%);background:color-mix(in srgb,var(--loss) 22%,transparent);}"
         ".pf-stat-split-fill{display:block;height:100%;border-radius:99px;background:var(--win);}"
-        ".pf-stat-ctx{font-size:11px;font-weight:600;color:var(--text-muted);margin-top:4px;}"
+        ".pf-stat-ctx{font-size:11px;font-weight:600;color:var(--text-muted);margin-top:4px;"
+        "height:15px;line-height:15px;white-space:nowrap;}"
         ".pf-stat-split[hidden],.pf-stat-ctx[hidden]{display:none;}"
+        # A cell with no bar of its own (Leagues / Next Deadline) keeps
+        # an invisible bar slot so its context line sits on the same
+        # row as the barred cells' context lines.
+        ".pf-stat-split--empty{visibility:hidden;}"
+        # Playoff-stage escalation (2026-12-16): a small sky chip by the
+        # header status line from the Playoff race stage on, and a navy
+        # top accent bar (navy with a sky segment) once the playoffs
+        # are under way, stronger in Championship Week.
+        ".pf-stage-chip{display:inline-flex;align-items:center;font-size:11px;font-weight:800;"
+        "letter-spacing:.06em;text-transform:uppercase;color:var(--accent);"
+        "background:color-mix(in srgb,var(--accent) 12%,transparent);"
+        "border:1px solid color-mix(in srgb,var(--accent) 35%,transparent);"
+        "border-radius:8px;padding:3px 8px;margin-left:8px;vertical-align:2px;}"
+        ".pf-stage-chip[hidden]{display:none;}"
+        ".pf-summary-card{position:relative;}"
+        ".pf-summary-card--playoffs::before{"
+        "content:'';position:absolute;top:-1px;left:-1px;right:-1px;height:4px;"
+        "border-radius:12px 12px 0 0;"
+        "background:linear-gradient(90deg,var(--text) 0 72%,var(--accent) 72% 100%);}"
+        # Playoffs stage chip turns navy (the race chip stays sky, the
+        # championship chip stays sky on the navy band).
+        ".pf-stage-chip--navy{color:#fff;background:#122d4b;border-color:#122d4b;}"
+        # Championship Week: the header row itself becomes a navy
+        # band (the site's hero grammar: navy banner, white title),
+        # the chip stays sky on it, and Alerts goes white-outline.
+        ".pf-summary-head--champ{background:#122d4b;border-radius:10px;"
+        "padding:12px 14px;margin:-2px -2px 0;}"
+        ".pf-summary-head--champ .pf-summary-title{color:#fff;}"
+        ".pf-summary-head--champ .pf-summary-sub{color:color-mix(in srgb,#fff 78%,transparent);}"
+        ".pf-summary-head--champ .pf-summary-sub strong{color:#fff;}"
+        ".pf-summary-head--champ .pf-reset-user{color:color-mix(in srgb,#fff 78%,transparent);}"
+        ".pf-summary-head--champ .pf-notif-btn{background:transparent;color:#fff;"
+        "border-color:color-mix(in srgb,#fff 45%,transparent);}"
+        ".pf-summary-head--champ .pf-notif-btn img{filter:invert(1);opacity:.9;}"
         # color-win/loss were referenced but never defined -- wire them to the theme.
         ".color-win{color:var(--win);}.color-loss{color:var(--loss);}"
         ".pf-arch{font-size:0.63em;font-weight:700;padding:2px 7px;border-radius:10px;"
@@ -50425,8 +50470,8 @@ def build_portfolio_body(
     _rec_cell = (
         f"<div class='pf-stat'><div class='pf-stat-val' data-portfolio-agg-record data-wins='{total_wins}' data-losses='{total_losses}' data-ties='{total_ties}'>{rec_str}</div>"
         f"<div class='pf-stat-label'>Record</div>"
-        f"<div class='pf-stat-split' data-portfolio-agg-split{_rec_hide}><span class='pf-stat-split-fill' style='width:{_rec_pct:.1f}%'></span></div>"
-        f"<div class='pf-stat-ctx' data-portfolio-agg-ctx{_rec_hide}>{_rec_pct:.1f}% win rate</div></div>"
+        f"<div class='pf-stat-zone'><div class='pf-stat-split' data-portfolio-agg-split{_rec_hide}><span class='pf-stat-split-fill' style='width:{_rec_pct:.1f}%'></span></div>"
+        f"<div class='pf-stat-ctx' data-portfolio-agg-ctx{_rec_hide}>{_rec_pct:.1f}% win rate</div></div></div>"
     )
     # Last-week aggregate: W/L/T across leagues with a finalized result for the
     # most recent week. Only meaningful after week 1, so the cell is omitted
@@ -50472,13 +50517,14 @@ def build_portfolio_body(
     _lw_cell = (
         f"<div class='pf-stat'><div class='pf-stat-val' data-portfolio-lw-record>{_lw_str}</div>"
         f"<div class='pf-stat-label'>Last Week</div>"
-        f"<div class='pf-stat-split' data-portfolio-lw-split{_lw_hide}><span class='pf-stat-split-fill' style='width:{_lw_pct:.1f}%'></span></div>"
-        f"<div class='pf-stat-ctx' data-portfolio-lw-ctx{_lw_hide}>{_lw_w} of {_lw_total} won</div></div>"
+        f"<div class='pf-stat-zone'><div class='pf-stat-split' data-portfolio-lw-split{_lw_hide}><span class='pf-stat-split-fill' style='width:{_lw_pct:.1f}%'></span></div>"
+        f"<div class='pf-stat-ctx' data-portfolio-lw-ctx{_lw_hide}>{_lw_w} of {_lw_total} won</div></div></div>"
     ) if _show_lw else ""
     _bar_cls = "pf-stat-bar pf-stat-bar--5" if _show_lw else "pf-stat-bar pf-stat-bar--4"
     # Next deadline: the week's next kickoff, from the schedule. Honest
     # fallback is a dash when no future kickoff is known.
     _next_deadline = "—"
+    _next_deadline_ctx = ""
     try:
         from utils.utils import load_week_schedule as _lws_dl
         from zoneinfo import ZoneInfo as _ZI_dl
@@ -50489,32 +50535,93 @@ def build_portfolio_body(
             if g.get("gameTime_epoch") and float(g.get("gameTime_epoch")) > _now_ts
         )
         if _future_kickoffs:
-            _next_deadline = datetime.fromtimestamp(
+            _dl_dt = datetime.fromtimestamp(
                 _future_kickoffs[0], _ZI_dl("America/New_York")
-            ).strftime("%a %-I:%M %p")
+            )
+            _next_deadline = _dl_dt.strftime("%a %-I:%M %p")
+            # Third-zone context for the deadline cell: the date the
+            # weekday + time value falls on, from the same kickoff.
+            _next_deadline_ctx = f"{_dl_dt.strftime('%a, %b')} {_dl_dt.day}"
     except Exception:
         _next_deadline = "—"
+        _next_deadline_ctx = ""
     _who = html.escape(username or "your account")
-    # Playoff mode: one line naming how many of the user's playoff
-    # runs are still alive, over the leagues whose status is known.
+    # Playoff picture + stage (2026-12-16 fix): counts run over ALL of
+    # the user's leagues (total = num_leagues, the Leagues cell), not
+    # just the warm subset valid_leagues happens to hold at first
+    # paint -- that subset denominator was the "Still alive in 1 of 1"
+    # bug. Leagues whose status is not known yet count as unknown and
+    # the line phrases its counts plainly until hydration (which
+    # recomputes the identical line from the cards) settles them.
     _pf_alive_line = ""
+    _pf_stage = "regular"
+    _pf_counts = {"in": 0, "out": 0, "alive": 0, "unknown": num_leagues,
+                  "total": num_leagues, "decided": 0}
+    _pf_title = 0
     try:
         from dashboard_services.portfolio_board import (
             alive_count_line as _pf_alive_count_line,
+            playoff_header_line as _pf_header_line,
+            playoff_stage_for as _pf_stage_for,
         )
-        _pf_alive_line = _pf_alive_count_line(valid_leagues)
+        _pf_info = _pf_stage_for(valid_leagues, total=num_leagues)
+        _pf_stage = str(_pf_info.get("stage") or "regular")
+        _pf_counts = _pf_info.get("counts") or _pf_counts
+        _pf_title = int(_pf_info.get("title") or 0)
+        _pf_alive_line = (
+            _pf_header_line(valid_leagues, total=num_leagues)
+            or _pf_alive_count_line(valid_leagues)
+        )
     except Exception:
         _pf_alive_line = ""
-    _pf_alive_html = (
-        f"<div class='pf-summary-sub'>{html.escape(_pf_alive_line)}</div>"
-        if _pf_alive_line else ""
+    # Stage chip: hidden in the regular season; the accent bar joins
+    # at the Playoffs stage only when an alive league is in (an
+    # eliminated-only portfolio keeps the chip but stays calm), and
+    # Championship Week strengthens it. Client hydration recomputes
+    # stage + line together (updatePlayoffPicture) from the same
+    # per-card fields, so the two never disagree after cards land.
+    _pf_chip_label = {
+        "race": "Playoff race", "playoffs": "Playoffs",
+        "championship": "Championship Week",
+    }.get(_pf_stage, "")
+    _pf_card_stage_cls = ""
+    if _pf_stage == "championship" and _pf_title:
+        _pf_card_stage_cls = " pf-summary-card--championship"
+    elif _pf_stage == "playoffs" and _pf_counts.get("in"):
+        _pf_card_stage_cls = " pf-summary-card--playoffs"
+    # Chip placement (Kaedon, Dec 16): the stage chip sits in the
+    # TITLE row, inline right of the "My Leagues" heading, never
+    # under the Signed in line. The area under Signed in holds only
+    # the status line (Playoffs stage on) or nothing (race stage:
+    # clean, like the regular season).
+    _pf_chip_cls = " pf-stage-chip--navy" if _pf_stage == "playoffs" else ""
+    _pf_chip_html = (
+        f"<span class='pf-stage-chip{_pf_chip_cls}' data-portfolio-stage-chip"
+        f"{'' if _pf_chip_label else ' hidden'}>{html.escape(_pf_chip_label)}</span>"
     )
+    _pf_head_cls = (
+        " pf-summary-head--champ"
+        if (_pf_stage == "championship" and _pf_title) else ""
+    )
+    _pf_line_hide = "" if _pf_alive_line else " hidden"
+    _pf_alive_html = (
+        f"<div class='pf-summary-sub' data-portfolio-playoff-line{_pf_line_hide}>"
+        f"<span data-portfolio-playoff-text>{html.escape(_pf_alive_line)}</span></div>"
+    )
+    # Leagues cell context stays empty on purpose (Kaedon, Dec 16):
+    # the in-the-playoffs count lives in the header status line from
+    # the Playoffs stage on, and restating it here would print the
+    # same count twice on one card; at the race stage no playoff
+    # counts appear in any cell. The empty context element stays so
+    # the shared cell template (and its alignment) is unchanged.
+    _lg_ctx = ""
     top_strip = (
-        f"<div class='card pf-summary-card' style='margin-bottom:14px;'>"
+        f"<div class='card pf-summary-card{_pf_card_stage_cls}' data-portfolio-stage='{_pf_stage}' style='margin-bottom:14px;'>"
         f"<div class='pf-summary'>"
-        f"<div style='display:flex;align-items:flex-start;justify-content:space-between;gap:10px;'>"
+        f"<div class='pf-summary-head{_pf_head_cls}' data-portfolio-summary-head style='display:flex;align-items:flex-start;justify-content:space-between;gap:10px;'>"
         f"<div>"
-        f"<h1 class='pf-summary-title page-head-title'>My Leagues</h1>"
+        f"<div style='display:flex;align-items:center;gap:2px;'>"
+        f"<h1 class='pf-summary-title page-head-title'>My Leagues</h1>{_pf_chip_html}</div>"
         f"<div class='pf-summary-sub'>Signed in as <strong>{_who}</strong>"
         f" · <a class='pf-reset-user' href='/reset-user'>Not me?</a></div>"
         f"{_pf_alive_html}"
@@ -50523,12 +50630,18 @@ def build_portfolio_body(
         f"<img src='/static/bell.png' style='width:13px;height:13px;opacity:.7;' alt=''>Alerts</button>"
         f"</div>"
         f"<div class='{_bar_cls}'>"
-        f"<div class='pf-stat'><div class='pf-stat-val' data-portfolio-league-count>{num_leagues}</div><div class='pf-stat-label'>Leagues</div></div>"
+        f"<div class='pf-stat'><div class='pf-stat-val' data-portfolio-league-count>{num_leagues}</div><div class='pf-stat-label'>Leagues</div>"
+        f"<div class='pf-stat-zone'><div class='pf-stat-split pf-stat-split--empty' aria-hidden='true'><span class='pf-stat-split-fill' style='width:0%'></span></div>"
+        f"<div class='pf-stat-ctx' data-portfolio-league-ctx>{_lg_ctx}</div></div></div>"
         f"{_rec_cell}"
         f"{_lw_cell}"
         f"<button type='button' class='pf-stat pf-stat-btn' id='pfProjTile' aria-expanded='false' title='Show the projected finals behind this record'>"
-        f"<span class='pf-stat-val' data-portfolio-proj-record>—</span><span class='pf-stat-label'>This week (proj)</span></button>"
-        f"<div class='pf-stat'><div class='pf-stat-val pf-stat-val--sm' data-portfolio-next-deadline>{_next_deadline}</div><div class='pf-stat-label'>Next deadline</div></div>"
+        f"<span class='pf-stat-val' data-portfolio-proj-record>—</span><span class='pf-stat-label'>This week (proj)</span>"
+        f"<span class='pf-stat-zone'><span class='pf-stat-split' data-portfolio-proj-split hidden><span class='pf-stat-split-fill' style='width:0%'></span></span>"
+        f"<span class='pf-stat-ctx' data-portfolio-proj-ctx hidden></span></span></button>"
+        f"<div class='pf-stat'><div class='pf-stat-val pf-stat-val--sm' data-portfolio-next-deadline>{_next_deadline}</div><div class='pf-stat-label'>Next deadline</div>"
+        f"<div class='pf-stat-zone'><div class='pf-stat-split pf-stat-split--empty' aria-hidden='true'><span class='pf-stat-split-fill' style='width:0%'></span></div>"
+        f"<div class='pf-stat-ctx' data-portfolio-deadline-ctx>{_next_deadline_ctx}</div></div></div>"
         f"</div>"
         f"<div class='pf-receipts' id='pfReceipts' hidden>"
         f"<div class='pf-receipts-head'>Projected finals · Toss-up = within 3 pts</div>"
@@ -51403,6 +51516,25 @@ def build_portfolio_body(
         _is_elim = bool(
             lg.get("playoffs_started") and lg.get("playoff_alive") is False
         )
+        # Playoff-picture hooks for the summary header recompute
+        # (updatePlayoffPicture): the card carries its playoff fields
+        # so the header counts can run over every card as it hydrates,
+        # not just the leagues warm at first paint.
+        _po_attr = ""
+        if lg.get("playoffs_started") is not None:
+            _po_attr += (
+                " data-playoff-started='true'"
+                if lg.get("playoffs_started") else " data-playoff-started='false'"
+            )
+        if lg.get("playoff_alive") is not None:
+            _po_attr += (
+                " data-playoff-alive='true'"
+                if lg.get("playoff_alive") else " data-playoff-alive='false'"
+            )
+        if lg.get("playoff_race"):
+            _po_attr += " data-playoff-race='true'"
+        if lg.get("championship_week"):
+            _po_attr += " data-championship-week='true'"
         # Eliminated cards keep the Autopilot slot (2026-12-16): a muted
         # text line in the same position/style, so the record band aligns
         # with the live cards in the row. Only when no real Autopilot line
@@ -51448,7 +51580,7 @@ def build_portfolio_body(
             )
         _po_card_cls = " pf-lg-eliminated" if _is_elim else ""
         league_rows += (
-            f"<div class='pf-lg-card{_po_card_cls}' data-summary-card data-lg-key='{plat}:{lid}' data-href='{html.escape(str(href), quote=True)}' data-rank='{_rank_i if _rank_i else 999}' data-favorite='{'true' if lg.get('is_favorite') else 'false'}' data-platform='{html.escape(str(plat), quote=True)}' data-league-id='{html.escape(str(lid), quote=True)}' data-season='{card_season}' data-wins='{wins}' data-losses='{losses}' data-ties='{ties}'{_lw_attr}>"
+            f"<div class='pf-lg-card{_po_card_cls}' data-summary-card data-lg-key='{plat}:{lid}' data-href='{html.escape(str(href), quote=True)}' data-rank='{_rank_i if _rank_i else 999}' data-favorite='{'true' if lg.get('is_favorite') else 'false'}' data-platform='{html.escape(str(plat), quote=True)}' data-league-id='{html.escape(str(lid), quote=True)}' data-season='{card_season}' data-wins='{wins}' data-losses='{losses}' data-ties='{ties}'{_lw_attr}{_po_attr}>"
             f"{_lg_header(_headline, _lg_tools(bool(lg.get('is_favorite')), _unlink_btn(plat, lid, card_season), is_default=bool(lg.get('is_default')), plat=plat, lid=lid, card_season=card_season), plat, league_name=_meta_league, posture_html=posture_html, extra=off_note)}"
             f"{_ap_line}"
             f"<div class='pf-lg-stats' data-summary-stats>"

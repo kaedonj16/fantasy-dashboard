@@ -367,6 +367,8 @@ def build_league_summary(account_id, membership, context_loader):
             playoffs_started=bool(_pstate.get("playoffs_started")),
             playoff_alive=_pstate.get("alive"),
             title_odds_pct=_pstate.get("title_pct"),
+            playoff_race=bool(_pstate.get("race")),
+            championship_week=bool(_pstate.get("championship_week")),
         )
     except Exception:
         logger.debug("[portfolio] odds attach failed", exc_info=True)

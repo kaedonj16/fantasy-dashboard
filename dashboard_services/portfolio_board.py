@@ -558,9 +558,51 @@ def playoff_posture_for(alive=None, title_pct=None):
     return ("Alive", "contend")
 
 
+def championship_week_reached(fmt, playoff_week_start, current_week) -> bool:
+    """True when ``current_week`` has reached the league's championship
+    week. Pure: the championship week is derived from the verified
+    bracket format exactly as the championship sim derives its rounds
+    (bracket size = next power of two over the playoff field, one round
+    per ``weeks_per_round`` weeks from the playoff start). Unknown
+    format / start week / current week never fires, so no stage is
+    ever invented from a hardcoded week."""
+    if not fmt:
+        return False
+    try:
+        teams = int(fmt.get("playoff_teams") or 0)
+        pws = int(playoff_week_start or 0)
+        cw = int(current_week or 0)
+        wpr = int(fmt.get("weeks_per_round") or 1)
+    except (TypeError, ValueError):
+        return False
+    if teams < 2 or not pws or not cw:
+        return False
+    size = 1
+    while size < teams:
+        size *= 2
+    rounds = size.bit_length() - 1
+    champ_start = pws + (rounds - 1) * max(1, wpr)
+    return cw >= champ_start
+
+
+def playoff_race_reached(fmt, weeks_remaining) -> bool:
+    """True in the playoff race: a verified bracket format and at most
+    5 regular-season weeks left. The same gate the Title % column uses
+    (``_championship_flags`` page visibility), so the summary card
+    escalates on exactly the signal the rest of the site already
+    trusts. Unknown format or week count never fires."""
+    if not fmt or weeks_remaining is None:
+        return False
+    try:
+        return int(weeks_remaining) <= 5
+    except (TypeError, ValueError):
+        return False
+
+
 def playoff_state_for_ctx(ctx: dict, platform: str, roster_id,
                           account_id=None) -> Dict[str, object]:
-    """{playoffs_started, alive, title_pct} for one league, warm-only.
+    """{playoffs_started, alive, title_pct, race, championship_week}
+    for one league, warm-only.
 
     Mirrors odds_for_ctx: every read is the block=False warm-cache
     pattern, so a cold sim backgrounds and the fields stay unknown
@@ -575,9 +617,16 @@ def playoff_state_for_ctx(ctx: dict, platform: str, roster_id,
     cookies resolve: without it a private ESPN league's bracket read
     fails anonymous-only and alive silently devolves to the title
     fallback.
+
+    ``race`` / ``championship_week`` are the summary card's escalation
+    signals (see playoff_stage_for): race is the Title % gate
+    (verified format, <= 5 regular-season weeks left, playoffs not yet
+    started); championship_week means the league's own bracket has
+    reached its final week.
     """
     out: Dict[str, object] = {
         "playoffs_started": False, "alive": None, "title_pct": None,
+        "race": False, "championship_week": False,
     }
     if not ctx or roster_id in (None, ""):
         return out
@@ -599,11 +648,32 @@ def playoff_state_for_ctx(ctx: dict, platform: str, roster_id,
                 pws = 0
             if pws:
                 break
+        _cw = int(ctx.get("current_week") or 0)
+        _fmt = None
+        try:
+            from data_building.simulate_playoff_bracket import bracket_format
+            _fmt = bracket_format(ctx, str(platform or "sleeper"))
+        except Exception:
+            _fmt = None
         if not _playoffs_started(
-                rows, current_week=int(ctx.get("current_week") or 0),
+                rows, current_week=_cw,
                 playoff_week_start=pws or None):
+            # Playoff race (stage 2 signal): verified format and the
+            # regular-season weeks remaining from the sim's own rows,
+            # the same count the Title % gate uses.
+            if _fmt and pws:
+                try:
+                    from data_building.simulate_playoff_odds import (
+                        remaining_regular_season_weeks,
+                    )
+                    _wr = remaining_regular_season_weeks(
+                        rows, pws, current_week=_cw)
+                except Exception:
+                    _wr = None
+                out["race"] = playoff_race_reached(_fmt, _wr)
             return out
         out["playoffs_started"] = True
+        out["championship_week"] = championship_week_reached(_fmt, pws, _cw)
         rid = str(roster_id)
         champ = _championship_sim_cached(
             ctx, str(platform or "sleeper"), rows) or []
@@ -705,6 +775,155 @@ def alive_count_line(leagues) -> str:
         return ""
     alive = sum(1 for lg in known if lg.get("playoff_alive"))
     return f"Still alive in {alive} of {len(known)} leagues"
+
+
+def playoff_picture_counts(leagues, total=None) -> Dict[str, int]:
+    """Playoff-picture counts across ALL of the user's leagues.
+
+    Buckets, from the per-league fields the summary attach already
+    computes (playoffs_started / playoff_alive):
+      in      -- playoffs started and the team is still alive (it is
+                 in the playoffs, playing on);
+      out     -- playoffs started and the team is eliminated;
+      alive   -- summary known, playoffs not started yet, so the run
+                 is undecided (still alive, e.g. a league whose
+                 playoffs begin next week);
+      unknown -- no usable status yet (cold/loading summary, or a
+                 started league whose alive flag never landed).
+    ``total`` is the portfolio's league count (the Leagues cell);
+    leagues not present in ``leagues`` (still loading at first paint)
+    count as unknown, so a warm-only subset can never shrink the
+    picture to itself (the old "1 of 1" bug: alive_count_line was fed
+    only the warm leagues and used the known subset as denominator).
+    """
+    counts = {"in": 0, "out": 0, "alive": 0, "unknown": 0}
+    seen = 0
+    for lg in leagues or []:
+        if not isinstance(lg, dict):
+            continue
+        seen += 1
+        started = lg.get("playoffs_started")
+        alive = lg.get("playoff_alive")
+        if started and alive is True:
+            counts["in"] += 1
+        elif started and alive is False:
+            counts["out"] += 1
+        elif started is False:
+            counts["alive"] += 1
+        else:
+            counts["unknown"] += 1
+    try:
+        total_n = int(total) if total is not None else seen
+    except (TypeError, ValueError):
+        total_n = seen
+    if total_n > seen:
+        counts["unknown"] += total_n - seen
+    counts["total"] = max(total_n, seen)
+    counts["decided"] = counts["in"] + counts["out"]
+    return counts
+
+
+def _picture_segments(counts) -> List[str]:
+    """The playoff-picture line's segments, in order. Shared shape
+    with the client recompute in static/app.js (updatePlayoffPicture);
+    the two must stay word-for-word in step."""
+    total = counts["total"]
+    unknown = counts["unknown"]
+    segments = []
+    if counts["in"]:
+        n = counts["in"]
+        if unknown:
+            segments.append(
+                f"In the playoffs in {n} league" + ("s" if n != 1 else ""))
+        else:
+            segments.append(f"In the playoffs in {n} of {total} leagues")
+    if counts["alive"]:
+        segments.append(f"{counts['alive']} still alive")
+    if counts["out"]:
+        segments.append(f"{counts['out']} eliminated")
+    return segments
+
+
+def playoff_picture_line(leagues, total=None) -> str:
+    """The header's playoff-picture line, built from real counts.
+
+    Renders only once at least one league's playoff fate is decided
+    (in or out); before that there is no picture to report and the
+    line stays empty, as the old line did in the regular season. The
+    "of {total}" denominator is used only when every league's status
+    is known; while some are still unknown the counts are phrased
+    plainly so the line never claims a completeness it does not have.
+    Client hydration recomputes the same line from the cards as they
+    land (updatePlayoffPicture in static/app.js).
+    """
+    counts = playoff_picture_counts(leagues, total)
+    if not counts["decided"]:
+        return ""
+    return " · ".join(_picture_segments(counts))
+
+
+def playoff_stage_for(leagues, total=None) -> Dict[str, object]:
+    """The summary card's playoff stage, furthest reached, monotonic:
+    regular < race < playoffs < championship.
+
+    Signals are the per-league fields playoff_state_for_ctx already
+    computes; no new data. ``title`` counts ALIVE leagues in their
+    championship week (the stage-4 lead line). An eliminated-only
+    portfolio still reports the playoffs stage (its furthest stage)
+    but with title == 0, and the caller keeps it calm: chip at most
+    "Playoffs", no championship treatment, no title wording.
+    """
+    counts = playoff_picture_counts(leagues, total)
+    any_race = any_started = False
+    title = 0
+    for lg in leagues or []:
+        if not isinstance(lg, dict):
+            continue
+        if lg.get("playoffs_started"):
+            any_started = True
+            if lg.get("championship_week") and lg.get("playoff_alive"):
+                title += 1
+        elif lg.get("playoff_race"):
+            any_race = True
+    if title:
+        stage = "championship"
+    elif any_started:
+        stage = "playoffs"
+    elif any_race:
+        stage = "race"
+    else:
+        stage = "regular"
+    return {"stage": stage, "counts": counts, "title": title}
+
+
+def playoff_header_line(leagues, total=None) -> str:
+    """The header status line for the current stage: the title line
+    in championship week (when someone alive is playing for it), the
+    playoff-picture line once fates are decided, else "".
+
+    Stage-gated (Kaedon, Dec 16): at the Playoff race stage the ONLY
+    escalation is the chip, so this returns "" there even if counts
+    exist; the counts line first appears at the Playoffs stage."""
+    info = playoff_stage_for(leagues, total)
+    if info["stage"] in ("regular", "race"):
+        return ""
+    counts = info["counts"]
+    if info["stage"] == "championship" and info["title"]:
+        n = info["title"]
+        if counts["unknown"]:
+            lead = (f"Playing for the title in {n} league"
+                    + ("s" if n != 1 else ""))
+        else:
+            lead = f"Playing for the title in {n} of {counts['total']} leagues"
+        rest = []
+        if counts["alive"]:
+            rest.append(f"{counts['alive']} still alive")
+        if counts["out"]:
+            rest.append(f"{counts['out']} eliminated")
+        return " · ".join([lead] + rest)
+    if not counts["decided"]:
+        return ""
+    return " · ".join(_picture_segments(counts))
 
 
 # ── Board grouping ───────────────────────────────────────────────────────────
