@@ -5376,6 +5376,7 @@ _NAV_PAGE_META = {
     "nfl-teams": ("shield", "league_pages.page_nfl_teams", ""),
     "breakouts": ("radar", "page_breakouts", ""),
     "prospects": ("award", "page_prospects", ""),
+    "impact-tracker": ("pulse", "page_impact_tracker", ""),
     "draft-history": ("history", "tool_pages.page_draft_history", ""),
     "draft-recap": ("history", "tool_pages.page_draft_recap", ""),
     "awards": ("award", "page_awards", ""),
@@ -5392,7 +5393,7 @@ _DOCK_LABELS = {
     "scorezone": "ScoreZone", "waivers": "Waivers", "lineup-lab": "Lab", "schedule": "Schedule", "trade": "Trades",
     "trade-suggestions": "Trades", "trade-database": "Trades", "draft-database": "Drafts",
     "compare": "Compare", "top-movers": "Movers", "advanced-metrics": "Metrics",
-    "nfl-teams": "NFL Teams", "breakouts": "Breakouts", "prospects": "Prospects", "draft-history": "History",
+    "nfl-teams": "NFL Teams", "breakouts": "Breakouts", "prospects": "Prospects", "impact-tracker": "Impact", "draft-history": "History",
     "draft-recap": "Recap",
     "draft-cheat-sheet": "Cheat",
     "awards": "Awards", "graphs": "Graphs", "history": "Seasons",
@@ -5734,10 +5735,13 @@ def _mobile_nav(active: str, league_id, platform, season) -> str:
     ]
     trades_html = _sec("Trades", trade_rows)
 
-    players_html = _sec("Players", [
+    _players_rows = [
         _sl("players", "Player Rankings"), _sl("top-movers", "Top Movers"),
         _sl("compare", "Compare Players"), _sl("prospects", "Prospect Rankings"),
-    ])
+    ]
+    if offseason:
+        _players_rows.append(_sl("impact-tracker", "Offseason Impact Tracker"))
+    players_html = _sec("Players", _players_rows)
 
     _draft_rows = [_sl("draft", "Draft Room"), _sl("draft-cheat-sheet", "Cheat Sheet")]
     if show_keeper_tool:  # keeper-capable leagues only
@@ -5786,7 +5790,7 @@ def _mobile_nav(active: str, league_id, platform, season) -> str:
         "Trades": {"trade", "trade-suggestions", "trade-database"},
         "Weekly": {"weekly", "recap", "scout", "optimal", "waivers", "lineup-lab", "schedule", "scorezone", "autopilot"},
         "League": {"standings", "teams", "activity", "league_health", "awards", "graphs", "history"},
-        "Players": {"players", "compare", "top-movers", "prospects"},
+        "Players": {"players", "compare", "top-movers", "prospects", "impact-tracker"},
         "Draft": {"draft", "draft-cheat-sheet", "keeper", "draft-history", "draft-recap", "draft-database"},
         "Research": {"nfl-teams", "advanced-metrics", "breakouts"},
     }
@@ -5814,6 +5818,7 @@ def _mobile_nav(active: str, league_id, platform, season) -> str:
         "players": "Player Rankings", "compare": "Compare Players",
         "top-movers": "Top Movers", "advanced-metrics": "Advanced Metrics",
         "breakouts": "Breakout Engine", "prospects": "Prospect Rankings",
+        "impact-tracker": "Offseason Impact Tracker",
         "draft": "Draft Room", "draft-cheat-sheet": "Cheat Sheet",
         "keeper": "Keeper Assistant", "draft-history": "Draft History",
         "draft-recap": "Draft Recap", "awards": "Awards", "graphs": "Graphs",
@@ -7012,12 +7017,17 @@ def build_nav(league_id: Optional[str], active: str, platform: str, season: int)
         ("Graphs", "league_pages.page_graphs", "graphs", False),
         ("League History", "league_pages.page_history", "history", False),
     ], ["standings", "teams", "activity", "league_health", "awards", "graphs", "history"], "teamsNavDropdown"))
-    nav_pills.append(nav_pill_dropdown("Players", [
+    _players_items = [
         ("Player Rankings", "page_players", "players", False),
         ("Top Movers", "seo_pages.top_movers_page", "top-movers", False),
         ("Compare Players", "seo_pages.page_compare", "compare", False),
         ("Prospect Rankings", "page_prospects", "prospects", False),
-    ], ["players", "prospects", "top-movers", "compare"], "playersNavDropdown"))
+    ]
+    if offseason_mode:
+        _players_items.append(
+            ("Offseason Impact Tracker", "page_impact_tracker", "impact-tracker", False))
+    nav_pills.append(nav_pill_dropdown("Players", _players_items,
+        ["players", "prospects", "top-movers", "compare", "impact-tracker"], "playersNavDropdown"))
     # Keeper Assistant only applies to keeper leagues; hide it for dynasty and
     # plain redraft leagues.
     _draft_items = [
@@ -24545,6 +24555,51 @@ def page_prospects(platform: str, season: int, league_id: str):
         ),
         lite_js=True,
     )
+
+
+@app.route("/<platform>/<int:season>/<league_id>/impact-tracker")
+def page_impact_tracker(platform: str, season: int, league_id: str):
+    """Offseason Impact Tracker: stored stock calls on offseason moves.
+
+    Visible only in NFL offseason mode (the same _nfl_offseason_mode
+    signal that drives the offseason dashboard and nav). Outside
+    offseason mode the page does not exist: back to the league home.
+    """
+    try:
+        _nfl_state = get_nfl_state() or {}
+    except Exception:
+        _nfl_state = {}
+    if not _nfl_offseason_mode(_nfl_state, season):
+        return redirect(f"/{platform}/{season}/{league_id}")
+    from dashboard_services.pages.impact_tracker_page import build_impact_tracker_body
+    body_html = build_impact_tracker_body(season=season)
+    return render_page(
+        "Offseason Impact Tracker | BR Fantasy",
+        league_id, "impact-tracker", body_html, platform, season,
+        description=(
+            "Directional stock calls on NFL offseason signings, trades and draft "
+            "picks, each graded on role and opportunity with the evidence shown."
+        ),
+        lite_js=True,
+    )
+
+
+@app.route("/api/impact-tracker")
+def api_impact_tracker():
+    """The tracker's stored calls as JSON. Offseason mode only: the
+    feed is a 404 outside it, like the page."""
+    try:
+        _nfl_state = get_nfl_state() or {}
+    except Exception:
+        _nfl_state = {}
+    if not _nfl_offseason_mode(_nfl_state, _nfl_state.get("season")):
+        return jsonify({"ok": False, "error": "not_offseason"}), 404
+    from dashboard_services.impact_tracker.feed import load_feed
+    data = load_feed()
+    if data is None:
+        return jsonify({"ok": True, "events": [],
+                        "asof_season": _nfl_state.get("season")})
+    return jsonify({"ok": True, **data})
 
 
 # /metrics is served by routes/league_pages_bp.py (its /metrics/og.png route stays below).

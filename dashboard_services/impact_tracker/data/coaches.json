@@ -1,0 +1,1794 @@
+{
+ "2018|PHI": {
+  "hc": "Doug Pederson",
+  "oc": "Mike Groh",
+  "play_caller": "Doug Pederson",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Doug Pederson called plays; Groh was a non-calling OC"
+ },
+ "2018|ATL": {
+  "hc": "Dan Quinn",
+  "oc": "Steve Sarkisian",
+  "play_caller": "Steve Sarkisian",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2018|BAL": {
+  "hc": "John Harbaugh",
+  "oc": "Marty Mornhinweg",
+  "play_caller": "Marty Mornhinweg",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2018|BUF": {
+  "hc": "Sean McDermott",
+  "oc": "Brian Daboll",
+  "play_caller": "Brian Daboll",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2018|CLE": {
+  "hc": "Hue Jackson",
+  "oc": "Todd Haley",
+  "play_caller": "Freddie Kitchens",
+  "oc_confidence": "knowledge",
+  "oc_note": "Haley fired after Week 8; RB coach Freddie Kitchens took over as OC and called plays for the final 8 games"
+ },
+ "2018|PIT": {
+  "hc": "Mike Tomlin",
+  "oc": "Randy Fichtner",
+  "play_caller": "Randy Fichtner",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2018|IND": {
+  "hc": "Frank Reich",
+  "oc": "Nick Sirianni",
+  "play_caller": "Frank Reich",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Frank Reich called plays; Sirianni was a non-calling OC"
+ },
+ "2018|CIN": {
+  "hc": "Marvin Lewis",
+  "oc": "Bill Lazor",
+  "play_caller": "Bill Lazor",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2018|MIA": {
+  "hc": "Adam Gase",
+  "oc": "Dowell Loggains",
+  "play_caller": "Adam Gase",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Adam Gase called plays; Loggains was a non-calling OC"
+ },
+ "2018|TEN": {
+  "hc": "Mike Vrabel",
+  "oc": "Matt LaFleur",
+  "play_caller": "Matt LaFleur",
+  "oc_confidence": "verified",
+  "oc_note": null
+ },
+ "2018|MIN": {
+  "hc": "Mike Zimmer",
+  "oc": "John DeFilippo",
+  "play_caller": "John DeFilippo",
+  "oc_confidence": "knowledge",
+  "oc_note": "DeFilippo fired after Week 14; QB coach Kevin Stefanski called plays for the final 3 games"
+ },
+ "2018|SF": {
+  "hc": "Kyle Shanahan",
+  "oc": "Kyle Shanahan",
+  "play_caller": "Kyle Shanahan",
+  "oc_confidence": "verified",
+  "oc_note": "No official OC on staff (none 2017-2020); HC Kyle Shanahan was de facto OC and play-caller (Mike McDaniel run game coordinator, Mike LaFleur pass game coordinator)"
+ },
+ "2018|NE": {
+  "hc": "Bill Belichick",
+  "oc": "Josh McDaniels",
+  "play_caller": "Josh McDaniels",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2018|HOU": {
+  "hc": "Bill O'Brien",
+  "oc": "Bill O'Brien",
+  "play_caller": "Bill O'Brien",
+  "oc_confidence": "verified",
+  "oc_note": "No OC on staff; HC Bill O'Brien served as de facto OC and play-caller (Texans went without a titled OC in 2017-18)"
+ },
+ "2018|NO": {
+  "hc": "Sean Payton",
+  "oc": "Pete Carmichael Jr.",
+  "play_caller": "Sean Payton",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Sean Payton called plays; Carmichael was a non-calling OC"
+ },
+ "2018|TB": {
+  "hc": "Dirk Koetter",
+  "oc": "Todd Monken",
+  "play_caller": "Todd Monken",
+  "oc_confidence": "verified",
+  "oc_note": "Monken called plays all season except Week 10, when HC Dirk Koetter took play-calling back for one game"
+ },
+ "2018|NYG": {
+  "hc": "Pat Shurmur",
+  "oc": "Mike Shula",
+  "play_caller": "Pat Shurmur",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Pat Shurmur called plays; Shula was a non-calling OC"
+ },
+ "2018|JAX": {
+  "hc": "Doug Marrone",
+  "oc": "Nathaniel Hackett",
+  "play_caller": "Nathaniel Hackett",
+  "oc_confidence": "knowledge",
+  "oc_note": "Hackett fired after Week 12; QB coach Scott Milanovich called plays for the final 5 games"
+ },
+ "2018|LAC": {
+  "hc": "Anthony Lynn",
+  "oc": "Ken Whisenhunt",
+  "play_caller": "Ken Whisenhunt",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2018|KC": {
+  "hc": "Andy Reid",
+  "oc": "Eric Bieniemy",
+  "play_caller": "Andy Reid",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Andy Reid called plays; Bieniemy was a non-calling OC"
+ },
+ "2018|ARI": {
+  "hc": "Steve Wilks",
+  "oc": "Mike McCoy",
+  "play_caller": "Byron Leftwich",
+  "oc_confidence": "knowledge",
+  "oc_note": "McCoy fired after Week 7; QB coach Byron Leftwich took over as OC and play-caller for the final 9 games"
+ },
+ "2018|WAS": {
+  "hc": "Jay Gruden",
+  "oc": "Matt Cavanaugh",
+  "play_caller": "Jay Gruden",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Jay Gruden called plays; Cavanaugh was a non-calling OC"
+ },
+ "2018|CAR": {
+  "hc": "Ron Rivera",
+  "oc": "Norv Turner",
+  "play_caller": "Norv Turner",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2018|DAL": {
+  "hc": "Jason Garrett",
+  "oc": "Scott Linehan",
+  "play_caller": "Scott Linehan",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2018|DEN": {
+  "hc": "Vance Joseph",
+  "oc": "Bill Musgrave",
+  "play_caller": "Bill Musgrave",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2018|SEA": {
+  "hc": "Pete Carroll",
+  "oc": "Brian Schottenheimer",
+  "play_caller": "Brian Schottenheimer",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2018|GB": {
+  "hc": "Mike McCarthy",
+  "oc": "Joe Philbin",
+  "play_caller": "Mike McCarthy",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Mike McCarthy called plays for the first 12 games; he was fired after Week 13 and Philbin finished as interim HC"
+ },
+ "2018|CHI": {
+  "hc": "Matt Nagy",
+  "oc": "Mark Helfrich",
+  "play_caller": "Matt Nagy",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Matt Nagy called plays; Helfrich was a non-calling OC"
+ },
+ "2018|DET": {
+  "hc": "Matt Patricia",
+  "oc": "Jim Bob Cooter",
+  "play_caller": "Jim Bob Cooter",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2018|NYJ": {
+  "hc": "Todd Bowles",
+  "oc": "Jeremy Bates",
+  "play_caller": "Jeremy Bates",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2018|OAK": {
+  "hc": "Jon Gruden",
+  "oc": "Greg Olson",
+  "play_caller": "Jon Gruden",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Jon Gruden called plays; Olson was a non-calling OC"
+ },
+ "2018|LA": {
+  "hc": "Sean McVay",
+  "oc": "Sean McVay",
+  "play_caller": "Sean McVay",
+  "oc_confidence": "verified",
+  "oc_note": "Rams did not hire an OC to replace Matt LaFleur; HC Sean McVay was de facto OC and play-caller (Aaron Kromer run game coordinator, Shane Waldron pass game coordinator)"
+ },
+ "2019|CHI": {
+  "hc": "Matt Nagy",
+  "oc": "Mark Helfrich",
+  "play_caller": "Matt Nagy",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Matt Nagy called plays; Helfrich was a non-calling OC"
+ },
+ "2019|GB": {
+  "hc": "Matt LaFleur",
+  "oc": "Nathaniel Hackett",
+  "play_caller": "Matt LaFleur",
+  "oc_confidence": "verified",
+  "oc_note": "HC Matt LaFleur has called plays throughout his Packers tenure (from 2019); Hackett was a non-calling OC"
+ },
+ "2019|CAR": {
+  "hc": "Ron Rivera",
+  "oc": "Norv Turner",
+  "play_caller": "Norv Turner",
+  "oc_confidence": "knowledge",
+  "oc_note": "Turner moved to a special assistant role after HC Ron Rivera was fired in Week 14; his son Scott Turner finished the season as interim OC and play-caller (final 4 games)"
+ },
+ "2019|LA": {
+  "hc": "Sean McVay",
+  "oc": "Sean McVay",
+  "play_caller": "Sean McVay",
+  "oc_confidence": "knowledge",
+  "oc_note": "Rams again carried no titled OC; HC Sean McVay was de facto OC and play-caller"
+ },
+ "2019|CLE": {
+  "hc": "Freddie Kitchens",
+  "oc": "Todd Monken",
+  "play_caller": "Freddie Kitchens",
+  "oc_confidence": "verified",
+  "oc_note": "HC Freddie Kitchens retained play-calling; Monken was hired explicitly as a non-calling OC"
+ },
+ "2019|TEN": {
+  "hc": "Mike Vrabel",
+  "oc": "Arthur Smith",
+  "play_caller": "Arthur Smith",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2019|JAX": {
+  "hc": "Doug Marrone",
+  "oc": "John DeFilippo",
+  "play_caller": "John DeFilippo",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2019|KC": {
+  "hc": "Andy Reid",
+  "oc": "Eric Bieniemy",
+  "play_caller": "Andy Reid",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Andy Reid called plays; Bieniemy was a non-calling OC"
+ },
+ "2019|MIA": {
+  "hc": "Brian Flores",
+  "oc": "Chad O'Shea",
+  "play_caller": "Chad O'Shea",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2019|BAL": {
+  "hc": "John Harbaugh",
+  "oc": "Greg Roman",
+  "play_caller": "Greg Roman",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2019|MIN": {
+  "hc": "Mike Zimmer",
+  "oc": "Kevin Stefanski",
+  "play_caller": "Kevin Stefanski",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2019|ATL": {
+  "hc": "Dan Quinn",
+  "oc": "Dirk Koetter",
+  "play_caller": "Dirk Koetter",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2019|NYJ": {
+  "hc": "Adam Gase",
+  "oc": "Dowell Loggains",
+  "play_caller": "Adam Gase",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Adam Gase called plays; Loggains was a non-calling OC"
+ },
+ "2019|BUF": {
+  "hc": "Sean McDermott",
+  "oc": "Brian Daboll",
+  "play_caller": "Brian Daboll",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2019|PHI": {
+  "hc": "Doug Pederson",
+  "oc": "Mike Groh",
+  "play_caller": "Doug Pederson",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Doug Pederson called plays; Groh was a non-calling OC"
+ },
+ "2019|WAS": {
+  "hc": "Bill Callahan",
+  "oc": "Kevin O'Connell",
+  "play_caller": "Kevin O'Connell",
+  "oc_confidence": "verified",
+  "oc_note": "HC Jay Gruden called plays for the first 5 games before being fired; OC Kevin O'Connell called plays for the rest of the season under interim HC Bill Callahan"
+ },
+ "2019|LAC": {
+  "hc": "Anthony Lynn",
+  "oc": "Ken Whisenhunt",
+  "play_caller": "Shane Steichen",
+  "oc_confidence": "knowledge",
+  "oc_note": "Whisenhunt fired after Week 8; QB coach Shane Steichen took over as interim OC and called plays for the final 9 games"
+ },
+ "2019|IND": {
+  "hc": "Frank Reich",
+  "oc": "Nick Sirianni",
+  "play_caller": "Frank Reich",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Frank Reich called plays; Sirianni was a non-calling OC"
+ },
+ "2019|SEA": {
+  "hc": "Pete Carroll",
+  "oc": "Brian Schottenheimer",
+  "play_caller": "Brian Schottenheimer",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2019|CIN": {
+  "hc": "Zac Taylor",
+  "oc": "Brian Callahan",
+  "play_caller": "Zac Taylor",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Zac Taylor called plays; Callahan was a non-calling OC"
+ },
+ "2019|ARI": {
+  "hc": "Kliff Kingsbury",
+  "oc": "Kliff Kingsbury",
+  "play_caller": "Kliff Kingsbury",
+  "oc_confidence": "verified",
+  "oc_note": "Cardinals did not name an OC; HC Kliff Kingsbury was de facto OC and play-caller, with Tom Clements as pass game coordinator/QB coach serving as his de facto top offensive assistant"
+ },
+ "2019|DET": {
+  "hc": "Matt Patricia",
+  "oc": "Darrell Bevell",
+  "play_caller": "Darrell Bevell",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2019|DAL": {
+  "hc": "Jason Garrett",
+  "oc": "Kellen Moore",
+  "play_caller": "Kellen Moore",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2019|NYG": {
+  "hc": "Pat Shurmur",
+  "oc": "Mike Shula",
+  "play_caller": "Pat Shurmur",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Pat Shurmur called plays; Shula was a non-calling OC"
+ },
+ "2019|TB": {
+  "hc": "Bruce Arians",
+  "oc": "Byron Leftwich",
+  "play_caller": "Byron Leftwich",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Bruce Arians turned play-calling over to Leftwich"
+ },
+ "2019|SF": {
+  "hc": "Kyle Shanahan",
+  "oc": "Kyle Shanahan",
+  "play_caller": "Kyle Shanahan",
+  "oc_confidence": "verified",
+  "oc_note": "No official OC on staff (none 2017-2020); HC Kyle Shanahan was de facto OC and play-caller"
+ },
+ "2019|NE": {
+  "hc": "Bill Belichick",
+  "oc": "Josh McDaniels",
+  "play_caller": "Josh McDaniels",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2019|PIT": {
+  "hc": "Mike Tomlin",
+  "oc": "Randy Fichtner",
+  "play_caller": "Randy Fichtner",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2019|NO": {
+  "hc": "Sean Payton",
+  "oc": "Pete Carmichael Jr.",
+  "play_caller": "Sean Payton",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Sean Payton called plays; Carmichael was a non-calling OC"
+ },
+ "2019|HOU": {
+  "hc": "Bill O'Brien",
+  "oc": "Tim Kelly",
+  "play_caller": "Bill O'Brien",
+  "oc_confidence": "verified",
+  "oc_note": "Kelly promoted to OC in 2019 but HC Bill O'Brien retained play-calling that season; Kelly took over play-calling in 2020"
+ },
+ "2019|OAK": {
+  "hc": "Jon Gruden",
+  "oc": "Greg Olson",
+  "play_caller": "Jon Gruden",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Jon Gruden called plays; Olson was a non-calling OC"
+ },
+ "2019|DEN": {
+  "hc": "Vic Fangio",
+  "oc": "Rich Scangarello",
+  "play_caller": "Rich Scangarello",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2020|KC": {
+  "hc": "Andy Reid",
+  "oc": "Eric Bieniemy",
+  "play_caller": "Andy Reid",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Andy Reid called plays; Bieniemy was a non-calling OC"
+ },
+ "2020|HOU": {
+  "hc": "Romeo Crennel",
+  "oc": "Tim Kelly",
+  "play_caller": "Tim Kelly",
+  "oc_confidence": "verified",
+  "oc_note": "HC Bill O'Brien handed play-calling to OC Tim Kelly for 2020; Kelly kept the role after O'Brien was fired in Week 5"
+ },
+ "2020|ATL": {
+  "hc": "Raheem Morris",
+  "oc": "Dirk Koetter",
+  "play_caller": "Dirk Koetter",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2020|SEA": {
+  "hc": "Pete Carroll",
+  "oc": "Brian Schottenheimer",
+  "play_caller": "Brian Schottenheimer",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2020|BAL": {
+  "hc": "John Harbaugh",
+  "oc": "Greg Roman",
+  "play_caller": "Greg Roman",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2020|CLE": {
+  "hc": "Kevin Stefanski",
+  "oc": "Alex Van Pelt",
+  "play_caller": "Kevin Stefanski",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Kevin Stefanski called plays; Van Pelt was a non-calling OC (Van Pelt called plays in the wild-card playoff game with Stefanski out with COVID)"
+ },
+ "2020|BUF": {
+  "hc": "Sean McDermott",
+  "oc": "Brian Daboll",
+  "play_caller": "Brian Daboll",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2020|NYJ": {
+  "hc": "Adam Gase",
+  "oc": "Dowell Loggains",
+  "play_caller": "Dowell Loggains",
+  "oc_confidence": "uncertain",
+  "oc_note": "HC Adam Gase called plays for the first 6 games, then handed play-calling to OC Dowell Loggains from Week 7 on; reports conflicted on whether Gase briefly took duties back late in the season, so the exact split is not fully certain"
+ },
+ "2020|CAR": {
+  "hc": "Matt Rhule",
+  "oc": "Joe Brady",
+  "play_caller": "Joe Brady",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2020|LV": {
+  "hc": "Jon Gruden",
+  "oc": "Greg Olson",
+  "play_caller": "Jon Gruden",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Jon Gruden called plays; Olson was a non-calling OC"
+ },
+ "2020|DET": {
+  "hc": "Matt Patricia",
+  "oc": "Darrell Bevell",
+  "play_caller": "Darrell Bevell",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2020|CHI": {
+  "hc": "Matt Nagy",
+  "oc": "Bill Lazor",
+  "play_caller": "Matt Nagy",
+  "oc_confidence": "verified",
+  "oc_note": "HC Matt Nagy called plays for the first 9 games, then handed play-calling to OC Bill Lazor from Week 10 on"
+ },
+ "2020|JAX": {
+  "hc": "Doug Marrone",
+  "oc": "Jay Gruden",
+  "play_caller": "Jay Gruden",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2020|IND": {
+  "hc": "Frank Reich",
+  "oc": "Nick Sirianni",
+  "play_caller": "Frank Reich",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Frank Reich called plays; Sirianni was a non-calling OC"
+ },
+ "2020|MIN": {
+  "hc": "Mike Zimmer",
+  "oc": "Gary Kubiak",
+  "play_caller": "Gary Kubiak",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2020|GB": {
+  "hc": "Matt LaFleur",
+  "oc": "Nathaniel Hackett",
+  "play_caller": "Matt LaFleur",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Matt LaFleur called plays; Hackett was a non-calling OC"
+ },
+ "2020|NE": {
+  "hc": "Bill Belichick",
+  "oc": "Josh McDaniels",
+  "play_caller": "Josh McDaniels",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2020|MIA": {
+  "hc": "Brian Flores",
+  "oc": "Chan Gailey",
+  "play_caller": "Chan Gailey",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2020|WAS": {
+  "hc": "Ron Rivera",
+  "oc": "Scott Turner",
+  "play_caller": "Scott Turner",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2020|PHI": {
+  "hc": "Doug Pederson",
+  "oc": "Doug Pederson",
+  "play_caller": "Doug Pederson",
+  "oc_confidence": "verified",
+  "oc_note": "Eagles carried no titled OC in 2020; HC Doug Pederson was de facto OC and play-caller (Press Taylor pass game coordinator, Rich Scangarello senior offensive assistant)"
+ },
+ "2020|CIN": {
+  "hc": "Zac Taylor",
+  "oc": "Brian Callahan",
+  "play_caller": "Zac Taylor",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Zac Taylor called plays; Callahan was a non-calling OC"
+ },
+ "2020|LAC": {
+  "hc": "Anthony Lynn",
+  "oc": "Shane Steichen",
+  "play_caller": "Shane Steichen",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2020|NO": {
+  "hc": "Sean Payton",
+  "oc": "Pete Carmichael Jr.",
+  "play_caller": "Sean Payton",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Sean Payton called plays; Carmichael was a non-calling OC"
+ },
+ "2020|TB": {
+  "hc": "Bruce Arians",
+  "oc": "Byron Leftwich",
+  "play_caller": "Byron Leftwich",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2020|SF": {
+  "hc": "Kyle Shanahan",
+  "oc": "Kyle Shanahan",
+  "play_caller": "Kyle Shanahan",
+  "oc_confidence": "verified",
+  "oc_note": "No official OC on staff (none 2017-2020); HC Kyle Shanahan was de facto OC and play-caller"
+ },
+ "2020|ARI": {
+  "hc": "Kliff Kingsbury",
+  "oc": "Kliff Kingsbury",
+  "play_caller": "Kliff Kingsbury",
+  "oc_confidence": "knowledge",
+  "oc_note": "Cardinals carried no titled OC; HC Kliff Kingsbury was de facto OC and play-caller (Tom Clements pass game coordinator through 2020)"
+ },
+ "2020|LA": {
+  "hc": "Sean McVay",
+  "oc": "Kevin O'Connell",
+  "play_caller": "Sean McVay",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Sean McVay called plays; O'Connell was a non-calling OC"
+ },
+ "2020|DAL": {
+  "hc": "Mike McCarthy",
+  "oc": "Kellen Moore",
+  "play_caller": "Kellen Moore",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Mike McCarthy let OC Kellen Moore continue calling plays"
+ },
+ "2020|NYG": {
+  "hc": "Joe Judge",
+  "oc": "Jason Garrett",
+  "play_caller": "Jason Garrett",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2020|PIT": {
+  "hc": "Mike Tomlin",
+  "oc": "Randy Fichtner",
+  "play_caller": "Randy Fichtner",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2020|DEN": {
+  "hc": "Vic Fangio",
+  "oc": "Pat Shurmur",
+  "play_caller": "Pat Shurmur",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2020|TEN": {
+  "hc": "Mike Vrabel",
+  "oc": "Arthur Smith",
+  "play_caller": "Arthur Smith",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2021|TB": {
+  "hc": "Bruce Arians",
+  "oc": "Byron Leftwich",
+  "play_caller": "Byron Leftwich",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2021|DAL": {
+  "hc": "Mike McCarthy",
+  "oc": "Kellen Moore",
+  "play_caller": "Kellen Moore",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2021|ATL": {
+  "hc": "Arthur Smith",
+  "oc": "Dave Ragone",
+  "play_caller": "Arthur Smith",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Arthur Smith called plays; Ragone was a non-calling OC"
+ },
+ "2021|PHI": {
+  "hc": "Nick Sirianni",
+  "oc": "Shane Steichen",
+  "play_caller": "Shane Steichen",
+  "oc_confidence": "verified",
+  "oc_note": "HC Nick Sirianni called plays for the first 7 games, then handed play-calling to OC Shane Steichen from Week 8 on"
+ },
+ "2021|BUF": {
+  "hc": "Sean McDermott",
+  "oc": "Brian Daboll",
+  "play_caller": "Brian Daboll",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2021|PIT": {
+  "hc": "Mike Tomlin",
+  "oc": "Matt Canada",
+  "play_caller": "Matt Canada",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2021|CAR": {
+  "hc": "Matt Rhule",
+  "oc": "Joe Brady",
+  "play_caller": "Joe Brady",
+  "oc_confidence": "knowledge",
+  "oc_note": "Brady fired after Week 13; RB coach Jeff Nixon called plays for the final 5 games"
+ },
+ "2021|NYJ": {
+  "hc": "Robert Saleh",
+  "oc": "Mike LaFleur",
+  "play_caller": "Mike LaFleur",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2021|CIN": {
+  "hc": "Zac Taylor",
+  "oc": "Brian Callahan",
+  "play_caller": "Zac Taylor",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Zac Taylor called plays; Callahan was a non-calling OC"
+ },
+ "2021|MIN": {
+  "hc": "Mike Zimmer",
+  "oc": "Klint Kubiak",
+  "play_caller": "Klint Kubiak",
+  "oc_confidence": "verified",
+  "oc_note": null
+ },
+ "2021|DET": {
+  "hc": "Dan Campbell",
+  "oc": "Anthony Lynn",
+  "play_caller": "Dan Campbell",
+  "oc_confidence": "verified",
+  "oc_note": "OC Anthony Lynn called plays for the first 8 games; HC Dan Campbell took over play-calling after the Week 9 bye for the final 9 games (TE coach Ben Johnson elevated to pass game coordinator)"
+ },
+ "2021|SF": {
+  "hc": "Kyle Shanahan",
+  "oc": "Mike McDaniel",
+  "play_caller": "Kyle Shanahan",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Kyle Shanahan called plays; McDaniel held the OC title for one season"
+ },
+ "2021|HOU": {
+  "hc": "David Culley",
+  "oc": "Tim Kelly",
+  "play_caller": "Tim Kelly",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2021|JAX": {
+  "hc": "Urban Meyer",
+  "oc": "Darrell Bevell",
+  "play_caller": "Darrell Bevell",
+  "oc_confidence": "knowledge",
+  "oc_note": "Bevell also finished the season as interim HC after Urban Meyer was fired"
+ },
+ "2021|IND": {
+  "hc": "Frank Reich",
+  "oc": "Marcus Brady",
+  "play_caller": "Frank Reich",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Frank Reich called plays; Brady was a non-calling OC"
+ },
+ "2021|SEA": {
+  "hc": "Pete Carroll",
+  "oc": "Shane Waldron",
+  "play_caller": "Shane Waldron",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2021|TEN": {
+  "hc": "Mike Vrabel",
+  "oc": "Todd Downing",
+  "play_caller": "Todd Downing",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2021|ARI": {
+  "hc": "Kliff Kingsbury",
+  "oc": "Kliff Kingsbury",
+  "play_caller": "Kliff Kingsbury",
+  "oc_confidence": "knowledge",
+  "oc_note": "Cardinals carried no titled OC; HC Kliff Kingsbury was de facto OC and play-caller (Sean Kugler run game coordinator)"
+ },
+ "2021|WAS": {
+  "hc": "Ron Rivera",
+  "oc": "Scott Turner",
+  "play_caller": "Scott Turner",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2021|LAC": {
+  "hc": "Brandon Staley",
+  "oc": "Joe Lombardi",
+  "play_caller": "Joe Lombardi",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2021|KC": {
+  "hc": "Andy Reid",
+  "oc": "Eric Bieniemy",
+  "play_caller": "Andy Reid",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Andy Reid called plays; Bieniemy was a non-calling OC"
+ },
+ "2021|CLE": {
+  "hc": "Kevin Stefanski",
+  "oc": "Alex Van Pelt",
+  "play_caller": "Kevin Stefanski",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Kevin Stefanski called plays; Van Pelt was a non-calling OC"
+ },
+ "2021|NE": {
+  "hc": "Bill Belichick",
+  "oc": "Josh McDaniels",
+  "play_caller": "Josh McDaniels",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2021|MIA": {
+  "hc": "Brian Flores",
+  "oc": "Eric Studesville / George Godsey",
+  "play_caller": "George Godsey",
+  "oc_confidence": "uncertain",
+  "oc_note": "Studesville and Godsey served as co-offensive coordinators; the team never publicly settled who called plays - Godsey is listed as play-caller in staff directories, with QB coach Charlie Frye relaying calls to the QB, so treat the play-caller as uncertain"
+ },
+ "2021|NO": {
+  "hc": "Sean Payton",
+  "oc": "Pete Carmichael Jr.",
+  "play_caller": "Sean Payton",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Sean Payton called plays; Carmichael was a non-calling OC"
+ },
+ "2021|GB": {
+  "hc": "Matt LaFleur",
+  "oc": "Nathaniel Hackett",
+  "play_caller": "Matt LaFleur",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Matt LaFleur called plays; Hackett was a non-calling OC"
+ },
+ "2021|NYG": {
+  "hc": "Joe Judge",
+  "oc": "Jason Garrett",
+  "play_caller": "Jason Garrett",
+  "oc_confidence": "knowledge",
+  "oc_note": "Garrett fired after Week 11; senior assistant Freddie Kitchens called plays for the final 7 games"
+ },
+ "2021|DEN": {
+  "hc": "Vic Fangio",
+  "oc": "Pat Shurmur",
+  "play_caller": "Pat Shurmur",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2021|LA": {
+  "hc": "Sean McVay",
+  "oc": "Kevin O'Connell",
+  "play_caller": "Sean McVay",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Sean McVay called plays; O'Connell was a non-calling OC"
+ },
+ "2021|CHI": {
+  "hc": "Matt Nagy",
+  "oc": "Bill Lazor",
+  "play_caller": "Bill Lazor",
+  "oc_confidence": "verified",
+  "oc_note": "HC Matt Nagy called plays for the first 3 games, then handed play-calling back to OC Bill Lazor from Week 4 on"
+ },
+ "2021|LV": {
+  "hc": "Rich Bisaccia",
+  "oc": "Greg Olson",
+  "play_caller": "Greg Olson",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Jon Gruden called plays for the first 5 games before resigning; OC Greg Olson called plays for the rest of the season under interim HC Rich Bisaccia"
+ },
+ "2021|BAL": {
+  "hc": "John Harbaugh",
+  "oc": "Greg Roman",
+  "play_caller": "Greg Roman",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2022|LA": {
+  "hc": "Sean McVay",
+  "oc": "Liam Coen",
+  "play_caller": "Sean McVay",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Sean McVay called plays; Coen was a non-calling OC"
+ },
+ "2022|BUF": {
+  "hc": "Sean McDermott",
+  "oc": "Ken Dorsey",
+  "play_caller": "Ken Dorsey",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2022|ATL": {
+  "hc": "Arthur Smith",
+  "oc": "Dave Ragone",
+  "play_caller": "Arthur Smith",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Arthur Smith called plays; Ragone was a non-calling OC"
+ },
+ "2022|NO": {
+  "hc": "Dennis Allen",
+  "oc": "Pete Carmichael Jr.",
+  "play_caller": "Pete Carmichael Jr.",
+  "oc_confidence": "knowledge",
+  "oc_note": "Carmichael took over play-calling after Sean Payton's departure"
+ },
+ "2022|CAR": {
+  "hc": "Steve Wilks",
+  "oc": "Ben McAdoo",
+  "play_caller": "Ben McAdoo",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2022|CLE": {
+  "hc": "Kevin Stefanski",
+  "oc": "Alex Van Pelt",
+  "play_caller": "Kevin Stefanski",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Kevin Stefanski called plays; Van Pelt was a non-calling OC"
+ },
+ "2022|CHI": {
+  "hc": "Matt Eberflus",
+  "oc": "Luke Getsy",
+  "play_caller": "Luke Getsy",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2022|SF": {
+  "hc": "Kyle Shanahan",
+  "oc": "Kyle Shanahan",
+  "play_caller": "Kyle Shanahan",
+  "oc_confidence": "verified",
+  "oc_note": "No official OC after Mike McDaniel's departure; HC Kyle Shanahan was de facto OC and play-caller (Chris Foerster run game coordinator)"
+ },
+ "2022|CIN": {
+  "hc": "Zac Taylor",
+  "oc": "Brian Callahan",
+  "play_caller": "Zac Taylor",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Zac Taylor called plays; Callahan was a non-calling OC"
+ },
+ "2022|PIT": {
+  "hc": "Mike Tomlin",
+  "oc": "Matt Canada",
+  "play_caller": "Matt Canada",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2022|DET": {
+  "hc": "Dan Campbell",
+  "oc": "Ben Johnson",
+  "play_caller": "Ben Johnson",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2022|PHI": {
+  "hc": "Nick Sirianni",
+  "oc": "Shane Steichen",
+  "play_caller": "Shane Steichen",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2022|HOU": {
+  "hc": "Lovie Smith",
+  "oc": "Pep Hamilton",
+  "play_caller": "Pep Hamilton",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2022|IND": {
+  "hc": "Frank Reich",
+  "oc": "Marcus Brady",
+  "play_caller": "Frank Reich",
+  "oc_confidence": "verified",
+  "oc_note": "Brady was a non-calling OC and was fired after Week 8; HC Frank Reich called plays for the first 9 games, and after Reich was fired, pass game specialist Parks Frazier called plays for the final 8 games under interim HC Jeff Saturday (no successor was given the OC title)"
+ },
+ "2022|MIA": {
+  "hc": "Mike McDaniel",
+  "oc": "Frank Smith",
+  "play_caller": "Mike McDaniel",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Mike McDaniel called plays; Smith was a non-calling OC"
+ },
+ "2022|NE": {
+  "hc": "Bill Belichick",
+  "oc": "Matt Patricia",
+  "play_caller": "Matt Patricia",
+  "oc_confidence": "verified",
+  "oc_note": "Patriots named no official OC in 2022; Patricia (senior football advisor/OL coach) was the de facto OC and primary play-caller, with Joe Judge assisting"
+ },
+ "2022|NYJ": {
+  "hc": "Robert Saleh",
+  "oc": "Mike LaFleur",
+  "play_caller": "Mike LaFleur",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2022|BAL": {
+  "hc": "John Harbaugh",
+  "oc": "Greg Roman",
+  "play_caller": "Greg Roman",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2022|WAS": {
+  "hc": "Ron Rivera",
+  "oc": "Scott Turner",
+  "play_caller": "Scott Turner",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2022|JAX": {
+  "hc": "Doug Pederson",
+  "oc": "Press Taylor",
+  "play_caller": "Doug Pederson / Press Taylor",
+  "oc_confidence": "verified",
+  "oc_note": "Play-calling was split by half all season: HC Doug Pederson called first halves and OC Press Taylor called second halves"
+ },
+ "2022|ARI": {
+  "hc": "Kliff Kingsbury",
+  "oc": "Kliff Kingsbury",
+  "play_caller": "Kliff Kingsbury",
+  "oc_confidence": "verified",
+  "oc_note": "OC position listed as vacant on 2022 staff trackers; HC Kliff Kingsbury called plays (Sean Kugler run game coordinator until his November firing)"
+ },
+ "2022|KC": {
+  "hc": "Andy Reid",
+  "oc": "Eric Bieniemy",
+  "play_caller": "Andy Reid",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Andy Reid called plays; Bieniemy was a non-calling OC"
+ },
+ "2022|LAC": {
+  "hc": "Brandon Staley",
+  "oc": "Joe Lombardi",
+  "play_caller": "Joe Lombardi",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2022|LV": {
+  "hc": "Josh McDaniels",
+  "oc": "Mick Lombardi",
+  "play_caller": "Josh McDaniels",
+  "oc_confidence": "verified",
+  "oc_note": "Lombardi served as a non-play-calling OC; HC Josh McDaniels called plays"
+ },
+ "2022|MIN": {
+  "hc": "Kevin O'Connell",
+  "oc": "Wes Phillips",
+  "play_caller": "Kevin O'Connell",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Kevin O'Connell called plays; Phillips was a non-calling OC"
+ },
+ "2022|GB": {
+  "hc": "Matt LaFleur",
+  "oc": "Adam Stenavich",
+  "play_caller": "Matt LaFleur",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Matt LaFleur called plays; Stenavich was a non-calling OC"
+ },
+ "2022|TEN": {
+  "hc": "Mike Vrabel",
+  "oc": "Todd Downing",
+  "play_caller": "Todd Downing",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2022|NYG": {
+  "hc": "Brian Daboll",
+  "oc": "Mike Kafka",
+  "play_caller": "Mike Kafka",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Brian Daboll gave play-calling to OC Mike Kafka"
+ },
+ "2022|DAL": {
+  "hc": "Mike McCarthy",
+  "oc": "Kellen Moore",
+  "play_caller": "Kellen Moore",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2022|TB": {
+  "hc": "Todd Bowles",
+  "oc": "Byron Leftwich",
+  "play_caller": "Byron Leftwich",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2022|SEA": {
+  "hc": "Pete Carroll",
+  "oc": "Shane Waldron",
+  "play_caller": "Shane Waldron",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2022|DEN": {
+  "hc": "Nathaniel Hackett",
+  "oc": "Justin Outten",
+  "play_caller": "Nathaniel Hackett",
+  "oc_confidence": "verified",
+  "oc_note": "HC Nathaniel Hackett called plays for the first 10 weeks, ceded play-calling to QB coach Klint Kubiak for 6 games, and OC Justin Outten called the final 2 games under interim HC Jerry Rosburg"
+ },
+ "2023|KC": {
+  "hc": "Andy Reid",
+  "oc": "Matt Nagy",
+  "play_caller": "Andy Reid",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Andy Reid called plays; Nagy was a non-calling OC"
+ },
+ "2023|DET": {
+  "hc": "Dan Campbell",
+  "oc": "Ben Johnson",
+  "play_caller": "Ben Johnson",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2023|ATL": {
+  "hc": "Arthur Smith",
+  "oc": "Dave Ragone",
+  "play_caller": "Arthur Smith",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Arthur Smith called plays; Ragone was a non-calling OC"
+ },
+ "2023|CAR": {
+  "hc": "Frank Reich",
+  "oc": "Thomas Brown",
+  "play_caller": "Thomas Brown",
+  "oc_confidence": "verified",
+  "oc_note": "Brown held the OC title all season; play-calling rotated: HC Frank Reich called the first 6 games, Brown called the next 3, Reich took it back for 2, and Brown called the final 6 after Reich was fired"
+ },
+ "2023|BAL": {
+  "hc": "John Harbaugh",
+  "oc": "Todd Monken",
+  "play_caller": "Todd Monken",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2023|HOU": {
+  "hc": "DeMeco Ryans",
+  "oc": "Bobby Slowik",
+  "play_caller": "Bobby Slowik",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2023|CLE": {
+  "hc": "Kevin Stefanski",
+  "oc": "Alex Van Pelt",
+  "play_caller": "Kevin Stefanski",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Kevin Stefanski called plays; Van Pelt was a non-calling OC"
+ },
+ "2023|CIN": {
+  "hc": "Zac Taylor",
+  "oc": "Brian Callahan",
+  "play_caller": "Zac Taylor",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Zac Taylor called plays; Callahan was a non-calling OC"
+ },
+ "2023|IND": {
+  "hc": "Shane Steichen",
+  "oc": "Jim Bob Cooter",
+  "play_caller": "Shane Steichen",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Shane Steichen called plays; Cooter was a non-calling OC"
+ },
+ "2023|JAX": {
+  "hc": "Doug Pederson",
+  "oc": "Press Taylor",
+  "play_caller": "Press Taylor",
+  "oc_confidence": "verified",
+  "oc_note": "HC Doug Pederson handed full-time play-calling to OC Press Taylor in 2023"
+ },
+ "2023|MIN": {
+  "hc": "Kevin O'Connell",
+  "oc": "Wes Phillips",
+  "play_caller": "Kevin O'Connell",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Kevin O'Connell called plays; Phillips was a non-calling OC"
+ },
+ "2023|TB": {
+  "hc": "Todd Bowles",
+  "oc": "Dave Canales",
+  "play_caller": "Dave Canales",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2023|NO": {
+  "hc": "Dennis Allen",
+  "oc": "Pete Carmichael Jr.",
+  "play_caller": "Pete Carmichael Jr.",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2023|TEN": {
+  "hc": "Mike Vrabel",
+  "oc": "Tim Kelly",
+  "play_caller": "Tim Kelly",
+  "oc_confidence": "knowledge",
+  "oc_note": "Kelly was promoted from pass game coordinator to OC for 2023 and called plays"
+ },
+ "2023|PIT": {
+  "hc": "Mike Tomlin",
+  "oc": "Matt Canada",
+  "play_caller": "Matt Canada",
+  "oc_confidence": "verified",
+  "oc_note": "Canada fired after Week 11; RB coach Eddie Faulkner served as interim OC (game planning) and QB coach Mike Sullivan called plays for the final 7 games"
+ },
+ "2023|SF": {
+  "hc": "Kyle Shanahan",
+  "oc": "Kyle Shanahan",
+  "play_caller": "Kyle Shanahan",
+  "oc_confidence": "verified",
+  "oc_note": "No official OC; HC Kyle Shanahan was de facto OC and play-caller (Klay Kubiak performed much of the OC role without the title)"
+ },
+ "2023|WAS": {
+  "hc": "Ron Rivera",
+  "oc": "Eric Bieniemy",
+  "play_caller": "Eric Bieniemy",
+  "oc_confidence": "knowledge",
+  "oc_note": "Bieniemy (also assistant HC) called plays under Ron Rivera"
+ },
+ "2023|ARI": {
+  "hc": "Jonathan Gannon",
+  "oc": "Drew Petzing",
+  "play_caller": "Drew Petzing",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2023|CHI": {
+  "hc": "Matt Eberflus",
+  "oc": "Luke Getsy",
+  "play_caller": "Luke Getsy",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2023|GB": {
+  "hc": "Matt LaFleur",
+  "oc": "Adam Stenavich",
+  "play_caller": "Matt LaFleur",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Matt LaFleur called plays; Stenavich was a non-calling OC"
+ },
+ "2023|DEN": {
+  "hc": "Sean Payton",
+  "oc": "Joe Lombardi",
+  "play_caller": "Sean Payton",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Sean Payton called plays; Lombardi was a non-calling OC"
+ },
+ "2023|LV": {
+  "hc": "Antonio Pierce",
+  "oc": "Mick Lombardi",
+  "play_caller": "Bo Hardegree",
+  "oc_confidence": "verified",
+  "oc_note": "Lombardi was a non-calling OC under HC/play-caller Josh McDaniels (first 8 games); both were fired at midseason and QB coach Bo Hardegree was promoted to interim OC and called plays for the final 9 games under interim HC Antonio Pierce"
+ },
+ "2023|LAC": {
+  "hc": "Brandon Staley",
+  "oc": "Kellen Moore",
+  "play_caller": "Kellen Moore",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2023|MIA": {
+  "hc": "Mike McDaniel",
+  "oc": "Frank Smith",
+  "play_caller": "Mike McDaniel",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Mike McDaniel called plays; Smith was a non-calling OC"
+ },
+ "2023|NE": {
+  "hc": "Bill Belichick",
+  "oc": "Bill O'Brien",
+  "play_caller": "Bill O'Brien",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2023|PHI": {
+  "hc": "Nick Sirianni",
+  "oc": "Brian Johnson",
+  "play_caller": "Brian Johnson",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2023|SEA": {
+  "hc": "Pete Carroll",
+  "oc": "Shane Waldron",
+  "play_caller": "Shane Waldron",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2023|LA": {
+  "hc": "Sean McVay",
+  "oc": "Mike LaFleur",
+  "play_caller": "Sean McVay",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Sean McVay called plays; LaFleur was a non-calling OC"
+ },
+ "2023|NYG": {
+  "hc": "Brian Daboll",
+  "oc": "Mike Kafka",
+  "play_caller": "Mike Kafka",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2023|DAL": {
+  "hc": "Mike McCarthy",
+  "oc": "Brian Schottenheimer",
+  "play_caller": "Mike McCarthy",
+  "oc_confidence": "verified",
+  "oc_note": "HC Mike McCarthy took over play-calling in 2023; Schottenheimer was a non-calling OC"
+ },
+ "2023|NYJ": {
+  "hc": "Robert Saleh",
+  "oc": "Nathaniel Hackett",
+  "play_caller": "Nathaniel Hackett",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2023|BUF": {
+  "hc": "Sean McDermott",
+  "oc": "Ken Dorsey",
+  "play_caller": "Ken Dorsey",
+  "oc_confidence": "verified",
+  "oc_note": "Dorsey fired after Week 10; QB coach Joe Brady took over as interim OC and play-caller for the rest of the season (9 games including playoffs)"
+ },
+ "2024|KC": {
+  "hc": "Andy Reid",
+  "oc": "Matt Nagy",
+  "play_caller": "Andy Reid",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Andy Reid called plays; Nagy was a non-calling OC"
+ },
+ "2024|BAL": {
+  "hc": "John Harbaugh",
+  "oc": "Todd Monken",
+  "play_caller": "Todd Monken",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2024|PHI": {
+  "hc": "Nick Sirianni",
+  "oc": "Kellen Moore",
+  "play_caller": "Kellen Moore",
+  "oc_confidence": "verified",
+  "oc_note": null
+ },
+ "2024|GB": {
+  "hc": "Matt LaFleur",
+  "oc": "Adam Stenavich",
+  "play_caller": "Matt LaFleur",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Matt LaFleur called plays; Stenavich was a non-calling OC"
+ },
+ "2024|ATL": {
+  "hc": "Raheem Morris",
+  "oc": "Zac Robinson",
+  "play_caller": "Zac Robinson",
+  "oc_confidence": "verified",
+  "oc_note": null
+ },
+ "2024|PIT": {
+  "hc": "Mike Tomlin",
+  "oc": "Arthur Smith",
+  "play_caller": "Arthur Smith",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2024|BUF": {
+  "hc": "Sean McDermott",
+  "oc": "Joe Brady",
+  "play_caller": "Joe Brady",
+  "oc_confidence": "knowledge",
+  "oc_note": "Brady had the interim tag removed and served as full-time OC/play-caller"
+ },
+ "2024|ARI": {
+  "hc": "Jonathan Gannon",
+  "oc": "Drew Petzing",
+  "play_caller": "Drew Petzing",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2024|CHI": {
+  "hc": "Matt Eberflus",
+  "oc": "Shane Waldron",
+  "play_caller": "Shane Waldron",
+  "oc_confidence": "verified",
+  "oc_note": "Waldron fired after Week 10 (9 games); pass game coordinator Thomas Brown was promoted to OC and called plays for the final 8 games, finishing the season as interim HC"
+ },
+ "2024|TEN": {
+  "hc": "Brian Callahan",
+  "oc": "Nick Holz",
+  "play_caller": "Brian Callahan",
+  "oc_confidence": "verified",
+  "oc_note": "HC Brian Callahan called plays in his first season as a play-caller; Holz was a non-calling OC"
+ },
+ "2024|CIN": {
+  "hc": "Zac Taylor",
+  "oc": "Dan Pitcher",
+  "play_caller": "Zac Taylor",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Zac Taylor called plays; Pitcher was a non-calling OC"
+ },
+ "2024|NE": {
+  "hc": "Jerod Mayo",
+  "oc": "Alex Van Pelt",
+  "play_caller": "Alex Van Pelt",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2024|IND": {
+  "hc": "Shane Steichen",
+  "oc": "Jim Bob Cooter",
+  "play_caller": "Shane Steichen",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Shane Steichen called plays; Cooter was a non-calling OC"
+ },
+ "2024|HOU": {
+  "hc": "DeMeco Ryans",
+  "oc": "Bobby Slowik",
+  "play_caller": "Bobby Slowik",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2024|MIA": {
+  "hc": "Mike McDaniel",
+  "oc": "Frank Smith",
+  "play_caller": "Mike McDaniel",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Mike McDaniel called plays; Smith was a non-calling OC"
+ },
+ "2024|JAX": {
+  "hc": "Doug Pederson",
+  "oc": "Press Taylor",
+  "play_caller": "Press Taylor",
+  "oc_confidence": "verified",
+  "oc_note": "Taylor remained the full-time play-caller in 2024 despite offseason speculation HC Doug Pederson would take it back"
+ },
+ "2024|NO": {
+  "hc": "Dennis Allen",
+  "oc": "Klint Kubiak",
+  "play_caller": "Klint Kubiak",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2024|CAR": {
+  "hc": "Dave Canales",
+  "oc": "Brad Idzik",
+  "play_caller": "Dave Canales",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Dave Canales called plays; Idzik was a non-calling OC"
+ },
+ "2024|NYG": {
+  "hc": "Brian Daboll",
+  "oc": "Mike Kafka",
+  "play_caller": "Brian Daboll",
+  "oc_confidence": "verified",
+  "oc_note": "HC Brian Daboll took over play-calling in 2024; OC Mike Kafka retained the title in a reduced role"
+ },
+ "2024|MIN": {
+  "hc": "Kevin O'Connell",
+  "oc": "Wes Phillips",
+  "play_caller": "Kevin O'Connell",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Kevin O'Connell called plays; Phillips was a non-calling OC"
+ },
+ "2024|LAC": {
+  "hc": "Jim Harbaugh",
+  "oc": "Greg Roman",
+  "play_caller": "Greg Roman",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2024|LV": {
+  "hc": "Antonio Pierce",
+  "oc": "Luke Getsy",
+  "play_caller": "Luke Getsy",
+  "oc_confidence": "verified",
+  "oc_note": "Getsy fired after Week 9; pass game coordinator Scott Turner was promoted to interim OC and called plays for the final 8 games"
+ },
+ "2024|SEA": {
+  "hc": "Mike Macdonald",
+  "oc": "Ryan Grubb",
+  "play_caller": "Ryan Grubb",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2024|DEN": {
+  "hc": "Sean Payton",
+  "oc": "Joe Lombardi",
+  "play_caller": "Sean Payton",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Sean Payton called plays; Lombardi was a non-calling OC"
+ },
+ "2024|CLE": {
+  "hc": "Kevin Stefanski",
+  "oc": "Ken Dorsey",
+  "play_caller": "Ken Dorsey",
+  "oc_confidence": "verified",
+  "oc_note": "HC Kevin Stefanski called plays for the first 7 games, then handed play-calling to OC Ken Dorsey from Week 8 on (final 10 games)"
+ },
+ "2024|DAL": {
+  "hc": "Mike McCarthy",
+  "oc": "Brian Schottenheimer",
+  "play_caller": "Mike McCarthy",
+  "oc_confidence": "verified",
+  "oc_note": "HC Mike McCarthy called plays; Schottenheimer was a non-calling OC"
+ },
+ "2024|TB": {
+  "hc": "Todd Bowles",
+  "oc": "Liam Coen",
+  "play_caller": "Liam Coen",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2024|WAS": {
+  "hc": "Dan Quinn",
+  "oc": "Kliff Kingsbury",
+  "play_caller": "Kliff Kingsbury",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2024|DET": {
+  "hc": "Dan Campbell",
+  "oc": "Ben Johnson",
+  "play_caller": "Ben Johnson",
+  "oc_confidence": "knowledge",
+  "oc_note": null
+ },
+ "2024|LA": {
+  "hc": "Sean McVay",
+  "oc": "Mike LaFleur",
+  "play_caller": "Sean McVay",
+  "oc_confidence": "knowledge",
+  "oc_note": "HC Sean McVay called plays; LaFleur was a non-calling OC"
+ },
+ "2024|SF": {
+  "hc": "Kyle Shanahan",
+  "oc": "Kyle Shanahan",
+  "play_caller": "Kyle Shanahan",
+  "oc_confidence": "verified",
+  "oc_note": "No official OC; HC Kyle Shanahan was de facto OC and play-caller (Klay Kubiak served as offensive passing game specialist, performing the OC role without the title)"
+ },
+ "2024|NYJ": {
+  "hc": "Robert Saleh",
+  "oc": "Nathaniel Hackett",
+  "play_caller": "Todd Downing",
+  "oc_confidence": "verified",
+  "oc_note": "Hackett kept the OC title all season but was stripped of play-calling after Week 5; QB coach/pass game coordinator Todd Downing called plays for the final 12 games"
+ },
+ "2025|PHI": {
+  "hc": "Nick Sirianni",
+  "oc": "Kevin Patullo",
+  "play_caller": "Kevin Patullo",
+  "oc_confidence": "verified",
+  "oc_note": null
+ },
+ "2025|DAL": {
+  "hc": "Brian Schottenheimer",
+  "oc": "Klayton Adams",
+  "play_caller": "Brian Schottenheimer",
+  "oc_confidence": "verified",
+  "oc_note": "HC Brian Schottenheimer called plays; Adams was a non-calling OC"
+ },
+ "2025|LAC": {
+  "hc": "Jim Harbaugh",
+  "oc": "Greg Roman",
+  "play_caller": "Greg Roman",
+  "oc_confidence": "verified",
+  "oc_note": null
+ },
+ "2025|KC": {
+  "hc": "Andy Reid",
+  "oc": "Matt Nagy",
+  "play_caller": "Andy Reid",
+  "oc_confidence": "verified",
+  "oc_note": "HC Andy Reid called plays; Nagy was a non-calling OC"
+ },
+ "2025|ATL": {
+  "hc": "Raheem Morris",
+  "oc": "Zac Robinson",
+  "play_caller": "Zac Robinson",
+  "oc_confidence": "verified",
+  "oc_note": null
+ },
+ "2025|TB": {
+  "hc": "Todd Bowles",
+  "oc": "Josh Grizzard",
+  "play_caller": "Josh Grizzard",
+  "oc_confidence": "verified",
+  "oc_note": null
+ },
+ "2025|CLE": {
+  "hc": "Kevin Stefanski",
+  "oc": "Tommy Rees",
+  "play_caller": "Tommy Rees",
+  "oc_confidence": "verified",
+  "oc_note": "HC Kevin Stefanski called plays for the first 8 games, then handed play-calling to OC Tommy Rees from Week 10 on (final 9 games)"
+ },
+ "2025|CIN": {
+  "hc": "Zac Taylor",
+  "oc": "Dan Pitcher",
+  "play_caller": "Zac Taylor",
+  "oc_confidence": "verified",
+  "oc_note": "HC Zac Taylor called plays; Pitcher was a non-calling OC"
+ },
+ "2025|IND": {
+  "hc": "Shane Steichen",
+  "oc": "Jim Bob Cooter",
+  "play_caller": "Shane Steichen",
+  "oc_confidence": "verified",
+  "oc_note": "HC Shane Steichen called plays; Cooter was a non-calling OC"
+ },
+ "2025|MIA": {
+  "hc": "Mike McDaniel",
+  "oc": "Frank Smith",
+  "play_caller": "Mike McDaniel",
+  "oc_confidence": "verified",
+  "oc_note": "HC Mike McDaniel called plays; Smith was a non-calling OC"
+ },
+ "2025|JAX": {
+  "hc": "Liam Coen",
+  "oc": "Grant Udinski",
+  "play_caller": "Liam Coen",
+  "oc_confidence": "verified",
+  "oc_note": "HC Liam Coen called plays; Udinski was a non-calling OC"
+ },
+ "2025|CAR": {
+  "hc": "Dave Canales",
+  "oc": "Brad Idzik",
+  "play_caller": "Dave Canales",
+  "oc_confidence": "verified",
+  "oc_note": "HC Dave Canales called plays; Idzik was a non-calling OC"
+ },
+ "2025|NE": {
+  "hc": "Mike Vrabel",
+  "oc": "Josh McDaniels",
+  "play_caller": "Josh McDaniels",
+  "oc_confidence": "verified",
+  "oc_note": null
+ },
+ "2025|LV": {
+  "hc": "Pete Carroll",
+  "oc": "Chip Kelly",
+  "play_caller": "Chip Kelly",
+  "oc_confidence": "verified",
+  "oc_note": "Kelly fired on Nov 23 after Week 12; QB coach Greg Olson took over as interim OC and play-caller for the final 6 games"
+ },
+ "2025|NO": {
+  "hc": "Kellen Moore",
+  "oc": "Doug Nussmeier",
+  "play_caller": "Kellen Moore",
+  "oc_confidence": "verified",
+  "oc_note": "HC Kellen Moore called plays; Nussmeier was a non-calling OC"
+ },
+ "2025|ARI": {
+  "hc": "Jonathan Gannon",
+  "oc": "Drew Petzing",
+  "play_caller": "Drew Petzing",
+  "oc_confidence": "verified",
+  "oc_note": null
+ },
+ "2025|NYJ": {
+  "hc": "Aaron Glenn",
+  "oc": "Tanner Engstrand",
+  "play_caller": "Tanner Engstrand",
+  "oc_confidence": "verified",
+  "oc_note": null
+ },
+ "2025|PIT": {
+  "hc": "Mike Tomlin",
+  "oc": "Arthur Smith",
+  "play_caller": "Arthur Smith",
+  "oc_confidence": "verified",
+  "oc_note": null
+ },
+ "2025|WAS": {
+  "hc": "Dan Quinn",
+  "oc": "Kliff Kingsbury",
+  "play_caller": "Kliff Kingsbury",
+  "oc_confidence": "verified",
+  "oc_note": null
+ },
+ "2025|NYG": {
+  "hc": "Brian Daboll",
+  "oc": "Mike Kafka",
+  "play_caller": "Mike Kafka",
+  "oc_confidence": "verified",
+  "oc_note": "Kafka resumed play-calling in 2025 and kept it after HC Brian Daboll was fired in Week 10, finishing the season as interim HC"
+ },
+ "2025|DEN": {
+  "hc": "Sean Payton",
+  "oc": "Joe Lombardi",
+  "play_caller": "Sean Payton",
+  "oc_confidence": "verified",
+  "oc_note": "HC Sean Payton called plays; Lombardi was a non-calling OC"
+ },
+ "2025|TEN": {
+  "hc": "Brian Callahan",
+  "oc": "Nick Holz",
+  "play_caller": "Bo Hardegree",
+  "oc_confidence": "verified",
+  "oc_note": "HC Brian Callahan called plays for the first 3 games, then ceded play-calling to QB coach Bo Hardegree for the rest of the season (Callahan was fired in Week 7 and Mike McCoy finished as interim HC); OC Nick Holz never held play-calling duties"
+ },
+ "2025|SEA": {
+  "hc": "Mike Macdonald",
+  "oc": "Klint Kubiak",
+  "play_caller": "Klint Kubiak",
+  "oc_confidence": "verified",
+  "oc_note": null
+ },
+ "2025|SF": {
+  "hc": "Kyle Shanahan",
+  "oc": "Klay Kubiak",
+  "play_caller": "Kyle Shanahan",
+  "oc_confidence": "verified",
+  "oc_note": "Kubiak received the OC title in 2025 (the first titled 49ers OC since 2021); HC Kyle Shanahan remained the play-caller"
+ },
+ "2025|GB": {
+  "hc": "Matt LaFleur",
+  "oc": "Adam Stenavich",
+  "play_caller": "Matt LaFleur",
+  "oc_confidence": "verified",
+  "oc_note": "HC Matt LaFleur called plays; Stenavich was a non-calling OC"
+ },
+ "2025|DET": {
+  "hc": "Dan Campbell",
+  "oc": "John Morton",
+  "play_caller": "Dan Campbell",
+  "oc_confidence": "verified",
+  "oc_note": "OC John Morton called plays for the first 8 games; HC Dan Campbell took over play-calling at midseason for the rest of the year"
+ },
+ "2025|LA": {
+  "hc": "Sean McVay",
+  "oc": "Mike LaFleur",
+  "play_caller": "Sean McVay",
+  "oc_confidence": "verified",
+  "oc_note": "HC Sean McVay called plays; LaFleur was a non-calling OC"
+ },
+ "2025|HOU": {
+  "hc": "DeMeco Ryans",
+  "oc": "Nick Caley",
+  "play_caller": "Nick Caley",
+  "oc_confidence": "verified",
+  "oc_note": null
+ },
+ "2025|BUF": {
+  "hc": "Sean McDermott",
+  "oc": "Joe Brady",
+  "play_caller": "Joe Brady",
+  "oc_confidence": "verified",
+  "oc_note": null
+ },
+ "2025|BAL": {
+  "hc": "John Harbaugh",
+  "oc": "Todd Monken",
+  "play_caller": "Todd Monken",
+  "oc_confidence": "verified",
+  "oc_note": null
+ },
+ "2025|CHI": {
+  "hc": "Ben Johnson",
+  "oc": "Declan Doyle",
+  "play_caller": "Ben Johnson",
+  "oc_confidence": "verified",
+  "oc_note": "HC Ben Johnson called plays; Doyle was a non-calling OC"
+ },
+ "2025|MIN": {
+  "hc": "Kevin O'Connell",
+  "oc": "Wes Phillips",
+  "play_caller": "Kevin O'Connell",
+  "oc_confidence": "verified",
+  "oc_note": "HC Kevin O'Connell called plays; Phillips was a non-calling OC"
+ }
+}
