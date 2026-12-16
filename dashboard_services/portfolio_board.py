@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import logging
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
@@ -557,7 +558,8 @@ def playoff_posture_for(alive=None, title_pct=None):
     return ("Alive", "contend")
 
 
-def playoff_state_for_ctx(ctx: dict, platform: str, roster_id) -> Dict[str, object]:
+def playoff_state_for_ctx(ctx: dict, platform: str, roster_id,
+                          account_id=None) -> Dict[str, object]:
     """{playoffs_started, alive, title_pct} for one league, warm-only.
 
     Mirrors odds_for_ctx: every read is the block=False warm-cache
@@ -566,6 +568,13 @@ def playoff_state_for_ctx(ctx: dict, platform: str, roster_id) -> Dict[str, obje
     the real winners bracket when it determines one; otherwise from
     the championship sim's title row (an exact 0 is an eliminated
     team); otherwise unknown.
+
+    ``account_id`` is the league owner's account, passed by session-less
+    callers (portfolio summary builds run on a background thread pool).
+    For ESPN it is bound around the bracket fetch so the owner's stored
+    cookies resolve: without it a private ESPN league's bracket read
+    fails anonymous-only and alive silently devolves to the title
+    fallback.
     """
     out: Dict[str, object] = {
         "playoffs_started": False, "alive": None, "title_pct": None,
@@ -608,16 +617,74 @@ def playoff_state_for_ctx(ctx: dict, platform: str, roster_id) -> Dict[str, obje
         try:
             from dashboard_services.platform_api import get_bracket
             from utils.standings import bracket_alive_rids
-            wb = get_bracket(
-                str(platform or "sleeper"),
-                str(ctx.get("resolved_league_id") or ctx.get("league_id") or ""),
-                "winners", int(ctx.get("season") or 0),
-            ) or []
+            _scope = nullcontext()
+            if str(platform or "").lower() == "espn" and account_id:
+                from dashboard_services.providers.espn_api import (
+                    espn_account_scope,
+                )
+                _scope = espn_account_scope(account_id)
+            with _scope:
+                wb = get_bracket(
+                    str(platform or "sleeper"),
+                    str(ctx.get("resolved_league_id") or ctx.get("league_id") or ""),
+                    "winners", int(ctx.get("season") or 0),
+                ) or []
             alive_set = bracket_alive_rids(wb)
             if alive_set is not None:
                 out["alive"] = rid in alive_set
         except Exception:
             pass
+        if out["alive"] is None:
+            # Deterministic elimination, ahead of the title fallback:
+            # once the regular season is complete, the viewer's own
+            # final state settles it -- a 0.0 playoff pct on their sim
+            # row, or a final seed outside the playoff field, means out.
+            # A championship-sim row can be staler than the completed
+            # regular-season sim, and its leftover title pct must never
+            # resurrect an eliminated team.
+            mine = next(
+                (r for r in rows
+                 if str((r or {}).get("roster_id")) == rid),
+                None,
+            )
+            season_complete = bool(
+                (rows[0] or {}).get("is_complete")
+                or (pws and int(ctx.get("current_week") or 0) >= pws)
+            )
+            if mine is not None and season_complete:
+                try:
+                    _ppct = float(mine.get("playoff_pct"))
+                except (TypeError, ValueError):
+                    _ppct = None
+                if _ppct is not None and _ppct <= 0:
+                    out["alive"] = False
+                else:
+                    seed = None
+                    _smap = ctx.get("standings_map") or {}
+                    _entry = _smap.get(rid)
+                    if _entry is None and rid.isdigit():
+                        _entry = _smap.get(int(rid))
+                    if isinstance(_entry, dict):
+                        seed = _entry.get("seed")
+                    elif _entry is not None:
+                        seed = _entry
+                    try:
+                        seed = int(seed) if seed is not None else None
+                    except (TypeError, ValueError):
+                        seed = None
+                    pteams = 0
+                    for src in ((ctx.get("_league_rules") or {}), settings):
+                        try:
+                            pteams = int(
+                                src.get("playoff_teams")
+                                or src.get("playoff_team_count") or 0
+                            )
+                        except (TypeError, ValueError):
+                            pteams = 0
+                        if pteams:
+                            break
+                    if seed and pteams and seed > pteams:
+                        out["alive"] = False
         if out["alive"] is None and out["title_pct"] is not None:
             out["alive"] = bool(out["title_pct"] > 0)
         return out
