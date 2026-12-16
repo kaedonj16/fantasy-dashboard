@@ -42703,8 +42703,25 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
         delete card.dataset.lwResult;
         delete card.dataset.lwWeek;
       }
+      // Playoff fields ride along so updatePlayoffPicture can recount
+      // the header line + stage over every card as summaries land
+      // (the server line only covered warm leagues at first paint).
+      if ('playoffs_started' in data) {
+        card.dataset.playoffStarted = data.playoffs_started ? 'true' : 'false';
+      }
+      if ('playoff_alive' in data) {
+        card.dataset.playoffAlive = data.playoff_alive === true ? 'true'
+          : data.playoff_alive === false ? 'false' : '';
+      }
+      if ('playoff_race' in data) {
+        card.dataset.playoffRace = data.playoff_race ? 'true' : 'false';
+      }
+      if ('championship_week' in data) {
+        card.dataset.championshipWeek = data.championship_week ? 'true' : 'false';
+      }
       updateAggregateRecord();
       updateLastWeekRecord();
+      updatePlayoffPicture();
       // Standings sort reads data-rank off the cards, which only exists
       // once summaries land: re-apply the sort as each card hydrates so
       // the order corrects itself instead of waiting for a manual change.
@@ -42810,6 +42827,125 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
     agg.classList.remove('color-win', 'color-loss');
     pfStatSplit(agg, 'data-portfolio-lw-split', 'data-portfolio-lw-ctx',
       w, l, t, w + ' of ' + (w + l + t) + ' won');
+  }
+  // Recompute the header playoff-picture line, the Leagues cell
+  // context, and the summary card's playoff stage as cards hydrate.
+  // Mirror of playoff_picture_counts / playoff_header_line /
+  // playoff_stage_for in dashboard_services/portfolio_board.py; the
+  // two must stay word-for-word in step. Counts run over EVERY
+  // summary card: the server-rendered line only covered the leagues
+  // warm at first paint, which is how it once read "1 of 1" beside a
+  // Leagues cell of 11. Cards without a landed summary count as
+  // unknown, and while anything is unknown the line phrases its
+  // counts plainly instead of claiming an "of N" completeness it
+  // does not have yet.
+  function pfPictureSegments(c) {
+    var segs = [];
+    if (c.inN) {
+      segs.push(c.unknown
+        ? 'In the playoffs in ' + c.inN + ' league' + (c.inN !== 1 ? 's' : '')
+        : 'In the playoffs in ' + c.inN + ' of ' + c.total + ' leagues');
+    }
+    if (c.alive) segs.push(c.alive + ' still alive');
+    if (c.out) segs.push(c.out + ' eliminated');
+    return segs;
+  }
+  function updatePlayoffPicture() {
+    var lineEl = document.querySelector('[data-portfolio-playoff-line]');
+    var cardEl = document.querySelector('[data-portfolio-stage]');
+    if (!lineEl && !cardEl) return;
+    var cards = document.querySelectorAll('.pf-lg-card[data-summary-card]');
+    var total = cards.length;
+    var countEl = document.querySelector('[data-portfolio-league-count]');
+    if (countEl) {
+      var parsed = parseInt(countEl.textContent || '', 10);
+      if (Number.isFinite(parsed) && parsed > 0) total = parsed;
+    }
+    var c = { inN: 0, out: 0, alive: 0, unknown: 0, total: total };
+    var title = 0, anyRace = false, anyStarted = false;
+    for (var i = 0; i < cards.length; i++) {
+      var d = cards[i].dataset;
+      var started = d.playoffStarted;
+      if (started === 'true') {
+        anyStarted = true;
+        if (d.playoffAlive === 'true') {
+          c.inN++;
+          if (d.championshipWeek === 'true') title++;
+        } else if (d.playoffAlive === 'false') c.out++;
+        else c.unknown++;
+      } else if (started === 'false') {
+        c.alive++;
+        if (d.playoffRace === 'true') anyRace = true;
+      } else {
+        c.unknown++;
+      }
+    }
+    if (total > cards.length) c.unknown += total - cards.length;
+    var decided = c.inN + c.out;
+    var stage = title ? 'championship'
+      : anyStarted ? 'playoffs' : anyRace ? 'race' : 'regular';
+    // Stage gate (mirror of playoff_header_line): at the Playoff
+    // race stage the ONLY escalation is the chip, no status line;
+    // the counts line first appears at the Playoffs stage.
+    var line = '';
+    if (stage === 'regular' || stage === 'race') decided = 0;
+    if (stage === 'championship' && title) {
+      var lead = c.unknown
+        ? 'Playing for the title in ' + title + ' league' + (title !== 1 ? 's' : '')
+        : 'Playing for the title in ' + title + ' of ' + total + ' leagues';
+      var rest = [];
+      if (c.alive) rest.push(c.alive + ' still alive');
+      if (c.out) rest.push(c.out + ' eliminated');
+      line = [lead].concat(rest).join(' · ');
+    } else if (decided) {
+      line = pfPictureSegments(c).join(' · ');
+    }
+    var chipLabel = stage === 'championship' ? 'Championship Week'
+      : stage === 'playoffs' ? 'Playoffs'
+      : stage === 'race' ? 'Playoff race' : '';
+    var sig = line + '|' + chipLabel + '|' + stage + '|' + c.inN;
+    if (updatePlayoffPicture._sig === sig) return;
+    updatePlayoffPicture._sig = sig;
+    // The chip lives in the title row beside "My Leagues" (not in
+    // this line): the area under Signed in holds only the status
+    // line, or nothing at the race stage.
+    var chip = document.querySelector('[data-portfolio-stage-chip]');
+    if (chip) {
+      chip.textContent = chipLabel;
+      chip.hidden = !chipLabel;
+      // Playoffs stage chip is navy; race and championship chips
+      // stay sky (the championship chip sits on the navy band).
+      chip.classList.toggle('pf-stage-chip--navy', stage === 'playoffs');
+    }
+    // Championship Week: the header row becomes the navy band, but
+    // only with an alive title run (mirror of the server render).
+    var headEl = document.querySelector('[data-portfolio-summary-head]');
+    if (headEl) {
+      headEl.classList.toggle('pf-summary-head--champ',
+        stage === 'championship' && title > 0);
+    }
+    if (lineEl) {
+      var textEl = lineEl.querySelector('[data-portfolio-playoff-text]');
+      if (textEl) textEl.textContent = line;
+      lineEl.hidden = !line;
+    }
+    // The Leagues cell context never carries the in-the-playoffs
+    // count: the header status line already states it from the
+    // Playoffs stage on, and at the race stage no playoff counts
+    // appear in any cell (Kaedon, Dec 16). The element stays, empty,
+    // so the shared cell template keeps its alignment.
+    var lgCtx = document.querySelector('[data-portfolio-league-ctx]');
+    if (lgCtx) lgCtx.textContent = '';
+    if (cardEl) {
+      cardEl.setAttribute('data-portfolio-stage', stage);
+      // The accent bar needs an alive league in the playoffs; an
+      // eliminated-only portfolio keeps the chip but stays calm, and
+      // Championship Week strengthens the bar only with a title run.
+      cardEl.classList.toggle('pf-summary-card--championship',
+        stage === 'championship' && title > 0);
+      cardEl.classList.toggle('pf-summary-card--playoffs',
+        stage === 'playoffs' && c.inN > 0);
+    }
   }
 
   // Score/result band only: your score vs opponent (with projected
@@ -43409,6 +43545,26 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
       if (r._tag === 'W') w++; else if (r._tag === 'L') l++;
     });
     if (tile) tile.textContent = rows.length ? (w + '-' + l) : '—';
+    // This Week (proj) carries the same split bar + context as the
+    // Record cell (shared .pf-stat template): green share of the
+    // projected W-L, toss-ups counting in the denominator like ties.
+    var pStat = tile && tile.closest ? tile.closest('.pf-stat') : null;
+    var pSplit = pStat ? pStat.querySelector('[data-portfolio-proj-split]') : null;
+    var pCtx = pStat ? pStat.querySelector('[data-portfolio-proj-ctx]') : null;
+    if (pSplit && pCtx) {
+      var pTies = rows.length - w - l;
+      var pTotal = w + l + pTies;
+      if (rows.length && pTotal) {
+        pSplit.hidden = false;
+        var pFill = pSplit.firstElementChild;
+        if (pFill) pFill.style.width = (100 * w / pTotal).toFixed(1) + '%';
+        pCtx.hidden = false;
+        pCtx.textContent = (100 * w / pTotal).toFixed(1) + '% proj win rate';
+      } else {
+        pSplit.hidden = true;
+        pCtx.hidden = true;
+      }
+    }
     if (box) {
       if (!rows.length) {
         box.innerHTML = '<div class="pf-receipts-empty">Scores are still loading.</div>';

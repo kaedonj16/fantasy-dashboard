@@ -597,6 +597,8 @@ def page_portfolio():
                 playoffs_started=bool(_pstate.get("playoffs_started")),
                 playoff_alive=_pstate.get("alive"),
                 title_odds_pct=_pstate.get("title_pct"),
+                playoff_race=bool(_pstate.get("race")),
+                championship_week=bool(_pstate.get("championship_week")),
             )
         except Exception:
             logger.debug("portfolio inline odds attach failed", exc_info=True)
