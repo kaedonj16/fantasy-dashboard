@@ -2415,6 +2415,16 @@ function wvLoadCandidates() {{
 // reload all land on the same evaluation. League changes rebuild the page
 // server-side, so stale guests never survive into another league.
 // (wvGuests / wvGuestParam are declared with the Lab state above.)
+// HTML escaper for the guest UI (search results, chips, guest rows).
+// This helper was called from the guest search/chips/compare code since
+// the guests build but never defined: every search-result render threw a
+// ReferenceError inside the fetch handler, so the results dropdown never
+// unhid and the search looked dead. Keep the definition next to its users.
+function wvEsc(s) {{
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}}
 function wvSyncGuestUrl() {{
   try {{
     var u = new URL(window.location.href);
