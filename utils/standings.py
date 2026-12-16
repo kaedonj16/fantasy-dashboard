@@ -998,6 +998,166 @@ def build_full_bracket(
     return matches
 
 
+def complete_bracket_with_games(
+    seed_roster_ids: Sequence[Any],
+    actual_games: Sequence[dict],
+) -> Optional[List[Dict[str, Any]]]:
+    """Overlay actually-served games onto the full projected bracket.
+
+    Platforms that materialize their bracket round by round (ESPN posts
+    each round only once the previous one finishes; Fleaflicker / MFL
+    scoreboards carry only the weeks already scheduled) serve just the
+    early rounds mid-playoffs. Rendering those games alone mislabels
+    them -- a lone served round reads as "Finals" however early it is --
+    and drops the byes and later rounds entirely. This merge keeps the
+    served games (their real teams and recorded winners) and projects
+    only the rounds the platform has not posted yet, wired with
+    ``{"w": match_id}`` links off the served ones, the shape
+    ``build_full_bracket`` already projects when no games exist at all.
+
+    ``actual_games`` must be winners-bracket games only, every
+    participant a member of the seeded field. Returns None when the
+    served games contradict the standard bracket structure (a served
+    game in a covered round whose pairing matches no bracket slot --
+    e.g. a reseeding league): the caller then serves the actual games
+    alone rather than a scaffold that disagrees with them.
+    """
+    seeds: List[int] = []
+    for raw in seed_roster_ids or []:
+        try:
+            seeds.append(int(raw))
+        except (TypeError, ValueError):
+            continue
+    if len(seeds) < 2:
+        return None
+    scaffold = build_full_bracket(seeds)
+    if not scaffold:
+        return None
+
+    games: List[dict] = []
+    for g in actual_games or []:
+        if not isinstance(g, dict) or g.get("r") is None:
+            continue
+        try:
+            t1 = int(g.get("t1")) if g.get("t1") is not None else None
+        except (TypeError, ValueError):
+            t1 = None
+        try:
+            t2 = int(g.get("t2")) if g.get("t2") is not None else None
+        except (TypeError, ValueError):
+            t2 = None
+        if t1 is None or t2 is None:
+            continue
+        games.append({"r": g.get("r"), "m": g.get("m"), "t1": t1,
+                      "t2": t2, "w": g.get("w"), "l": g.get("l")})
+    if not games:
+        return None
+    by_round: Dict[Any, List[dict]] = defaultdict(list)
+    for g in games:
+        by_round[g["r"]].append(g)
+
+    used: set = set()
+    resolved_winner: Dict[Any, Any] = {}
+
+    def _side_team(match, side):
+        rid = match.get(side)
+        if rid is not None:
+            return rid
+        fs = match.get(f"{side}_from")
+        if isinstance(fs, dict) and fs.get("w") is not None:
+            return resolved_winner.get(fs["w"])
+        return None
+
+    rounds = sorted({m.get("r") for m in scaffold})
+    for r in rounds:
+        round_games = by_round.get(r, [])
+        round_matches = [m for m in scaffold if m.get("r") == r]
+        if r == rounds[0] and round_games:
+            # First round: prefer participant-set matching (the
+            # canonical seed pairs). Division-based brackets pair
+            # differently though (Fleaflicker 92916 serves 1v8, 2v7,
+            # 3v4, 5v6 in seed order), so when the sets do not line
+            # up, substitute the served games positionally -- a
+            # bracket feed lists its first round in bracket order --
+            # and later rounds still wire off the real games.
+            def _overlay(match, found):
+                used.add(id(found))
+                match["t1"] = found["t1"]
+                match["t2"] = found["t2"]
+                match["w"] = found["w"]
+                match["l"] = found["l"]
+                match.pop("projected", None)
+                match["derived"] = True
+                resolved_winner[match["m"]] = found["w"]
+
+            matched_all = True
+            for match in round_matches:
+                p1 = _side_team(match, "t1")
+                p2 = _side_team(match, "t2")
+                found = None
+                if p1 is not None and p2 is not None:
+                    for g in round_games:
+                        if id(g) not in used \
+                                and {g["t1"], g["t2"]} == {p1, p2}:
+                            found = g
+                            break
+                if found is None:
+                    matched_all = False
+                    break
+                _overlay(match, found)
+            if matched_all:
+                continue
+            if len(round_games) != len(round_matches):
+                return None
+            used.clear()
+            resolved_winner.clear()
+            for match, found in zip(round_matches, round_games):
+                _overlay(match, found)
+            continue
+        for match in round_matches:
+            p1 = _side_team(match, "t1")
+            p2 = _side_team(match, "t2")
+            if p1 is not None and p2 is not None:
+                found = None
+                for g in round_games:
+                    if id(g) not in used and {g["t1"], g["t2"]} == {p1, p2}:
+                        found = g
+                        break
+                if found is not None:
+                    used.add(id(found))
+                    match["t1"] = found["t1"]
+                    match["t2"] = found["t2"]
+                    match["w"] = found["w"]
+                    match["l"] = found["l"]
+                    match.pop("projected", None)
+                    match["derived"] = True
+                    resolved_winner[match["m"]] = found["w"]
+                    continue
+                if round_games:
+                    # The platform serves this round but pairs these
+                    # teams elsewhere: its bracket is not the standard
+                    # structure (reseeding). Trust its games alone.
+                    return None
+                # Round not posted yet: project it with the resolved
+                # participants filled in.
+                match["t1"] = p1
+                match["t2"] = p2
+                resolved_winner[match["m"]] = None
+            else:
+                if p1 is not None:
+                    match["t1"] = p1
+                if p2 is not None:
+                    match["t2"] = p2
+                resolved_winner[match["m"]] = None
+    leftovers = [g for g in games if id(g) not in used]
+    if leftovers:
+        # A served game matched no bracket slot (wrong field size, a
+        # pairing the standard structure cannot hold): serve the
+        # platform's games alone rather than dropping real games.
+        return None
+    return sorted(scaffold, key=lambda m: (m.get("r"), m.get("m")))
+
+
 def bracket_round_name(round_no, total_rounds) -> str:
     """Name a bracket round from the bracket's own shape: the last
     round is the Final, the one before it the Semifinal, then the
@@ -1208,6 +1368,75 @@ def bracket_next_step(bracket, roster_id) -> Optional[Dict[str, Any]]:
     return out
 
 
+def _infer_field(
+    seed_ids: List[int],
+    actual: List[Dict[str, Any]],
+    stated_playoff_teams: Any,
+) -> List[int]:
+    """The playoff field (a prefix of the seed order), inferred from
+    the served first-round games, or [] when no size qualifies.
+
+    A size qualifies when no first-round game crosses its boundary
+    (one team in, one out) and the games inside it number exactly the
+    standard first-round game count for that field size -- the field
+    minus its byes, halved. The stated size is preferred when it
+    qualifies (it is the resolved format on leagues that have one);
+    otherwise the smallest qualifying size is used. No qualifier
+    returns [] and the caller keeps the unpruned games: pruning by a
+    guessed field could drop real winners games, which is worse than
+    serving consolation games alongside them.
+    """
+    if len(seed_ids) < 2 or not actual:
+        return []
+    pos = {rid: i for i, rid in enumerate(seed_ids)}
+    first_round = min(g.get("r") for g in actual if g.get("r") is not None)
+    games = []
+    for g in actual:
+        if g.get("r") != first_round:
+            continue
+        try:
+            a, b = int(g.get("t1")), int(g.get("t2"))
+        except (TypeError, ValueError):
+            continue
+        if a in pos and b in pos:
+            games.append((pos[a], pos[b]))
+    if not games:
+        return []
+    import math
+    qualifying = []
+    for f in range(2, len(seed_ids) + 1):
+        inside = 0
+        crossed = False
+        for ia, ib in games:
+            ina, inb = ia < f, ib < f
+            if ina != inb:
+                crossed = True
+                break
+            if ina:
+                inside += 1
+        if crossed:
+            continue
+        size = 1 << int(math.ceil(math.log2(f)))
+        playing = f - (size - f)  # field minus its byes
+        if playing >= 2 and playing % 2 == 0 and inside == playing // 2:
+            qualifying.append(f)
+    if not qualifying:
+        return []
+    try:
+        stated = int(stated_playoff_teams or 0)
+    except (TypeError, ValueError):
+        stated = 0
+    if stated in qualifying:
+        return seed_ids[:stated]
+    # Otherwise the smallest qualifying size: a larger one can only
+    # also qualify when nothing outside the true field was served
+    # (no consolation games to exclude), and the true field is the
+    # smallest prefix the served games respect -- a smaller false
+    # positive would need a first-round game pairing two top seeds
+    # against each other, which no bracket format does.
+    return seed_ids[:qualifying[0]]
+
+
 def derive_or_project_bracket(
     *,
     matchups_by_week: Optional[Dict[Any, Sequence[dict]]] = None,
@@ -1229,7 +1458,53 @@ def derive_or_project_bracket(
         seed_order=seed_roster_ids,
     )
     if actual:
-        return actual
+        # Providers schedule EVERY team during playoff weeks on some
+        # platforms (Fleaflicker consolation games), so the raw
+        # derivation can read the whole league as the playoff field --
+        # the structural filter in _winners_bracket_only only prunes
+        # once a completed final identifies the winners chain, which
+        # is exactly what does not exist yet when the bracket is first
+        # served. Prune by the field instead, but infer the field
+        # structurally: the stated playoff size is NOT trusted on its
+        # own (Fleaflicker/MFL adapters default it to 6 unverified --
+        # pruning 92916 by 6 would drop real quarterfinals, since its
+        # true field is 8). A field size is believed only when the
+        # served first-round games respect it: no game crosses the
+        # prefix boundary in seed order, and the games inside it are
+        # exactly the standard first-round count for that field (the
+        # rest got byes). The stated size wins when it qualifies;
+        # otherwise the smallest qualifying size is used; with none,
+        # the games pass through unpruned, as before.
+        seed_ids: List[int] = []
+        for raw in seed_roster_ids or []:
+            try:
+                seed_ids.append(int(raw))
+            except (TypeError, ValueError):
+                continue
+        field = _infer_field(seed_ids, actual, playoff_teams)
+        if field:
+            field_set = set(field)
+            seed_set = set(seed_ids)
+
+            def _is_consolation(g):
+                for side in ("t1", "t2"):
+                    try:
+                        rid = int(g.get(side))
+                    except (TypeError, ValueError):
+                        continue
+                    if rid in seed_set and rid not in field_set:
+                        return True
+                return False
+
+            pruned = [g for g in actual if not _is_consolation(g)]
+            if pruned:
+                merged = complete_bracket_with_games(field, pruned)
+                return merged if merged is not None else pruned
+            # Every served game was a consolation game: fall through
+            # to the projection below rather than serving them as the
+            # winners bracket.
+        else:
+            return actual
     if str(kind or "winners").lower() != "winners":
         return []
     # seed_roster_ids arrives in standings order and may hold the whole
