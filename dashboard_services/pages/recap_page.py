@@ -102,19 +102,11 @@ def _usernames_by_roster_id(users: list[dict], rosters: list[dict]) -> dict[str,
     back to display_name. Rosters with no resolvable username are left out
     so callers can fall back to the team name.
     """
-    users = users or []
-    user_by_id = {u.get("user_id"): u for u in users}
-    out: dict[str, str] = {}
-    for roster in rosters or []:
-        roster = roster or {}
-        rid = str(roster.get("roster_id"))
-        u = user_by_id.get(roster.get("owner_id"))
-        if u is None:
-            u = next((x for x in users if str(x.get("roster_id")) == rid), None)
-        uname = (u or {}).get("username") or (u or {}).get("display_name") or ""
-        if uname:
-            out[rid] = uname
-    return out
+    # Roster-first, unique-owner-only resolution (shared helper): a
+    # provider can stamp one owner guid on every roster (Yahoo), so an
+    # owner_id match is trusted only when that id is unique in the league.
+    from dashboard_services.roster_resolve import manager_by_roster_id
+    return manager_by_roster_id(users or [], rosters or [])
 
 
 def _top_performers_by_roster(matchups: list[dict]) -> dict[str, list[dict]]:

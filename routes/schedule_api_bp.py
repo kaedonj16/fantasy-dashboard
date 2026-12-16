@@ -220,11 +220,12 @@ def api_schedule_rankings():
             try:
                 ctx = get_league_ctx_light(platform, league_id, season)
                 _sched_scoring = ctx.get("raw_scoring_settings") or {}
-                users_by_id = {str(u.get("user_id")): u for u in (ctx.get("users") or [])}
+                # Roster's own metadata.team_name first, user resolved
+                # roster-first / unique-owner-only (shared Yahoo guid
+                # collapses a user_id-keyed dict onto one team).
+                from dashboard_services.roster_resolve import team_name_for_roster
                 for r in (ctx.get("rosters") or []):
-                    owner = users_by_id.get(str(r.get("owner_id"))) or {}
-                    meta = owner.get("metadata") or {}
-                    tname = meta.get("team_name") or owner.get("display_name") or owner.get("username")
+                    tname = team_name_for_roster(r, ctx.get("users") or [])
                     for pid in (r.get("players") or []):
                         roster_pids.add(str(pid))
                         if tname:
