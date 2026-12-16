@@ -3339,7 +3339,10 @@ def _wrapped_row_html(k, n, v, deco="", is_top=False, mgr="", vnote="",
 def _wrapped_face_row_html(k, n, v, img="", is_top=False) -> str:
     """One Weekly Wrapped position-leader row with a real player headshot:
     a clean cutout with no disc behind it (the initial letter is only the
-    image-failure fallback, covered the moment the photo loads). The top
+    loading/failure fallback: the photo hides it onload, because headshots
+    are transparent PNGs and the letter would otherwise show through
+    around the neck and shoulders; onerror removes the img, bringing the
+    initial back). The top
     scorer is crowned on the photo itself: solid gold crown worn on the
     head, soft gold halo centered behind the headshot only, both absolutely
     positioned so the row geometry matches every other performer row."""
@@ -3350,7 +3353,9 @@ def _wrapped_face_row_html(k, n, v, img="", is_top=False) -> str:
     _face += f"<span class='wrapped-face-init' aria-hidden='true'>{_init}</span>"
     if img:
         _face += (f"<img class='wrapped-face-img' src='{_esc(str(img))}' alt='' "
-                  "loading='lazy' decoding='async' onerror='this.remove()'>")
+                  "loading='lazy' decoding='async' "
+                  "onload=\"if(this.previousElementSibling)this.previousElementSibling.style.display='none'\" "
+                  "onerror='this.remove()'>")
     if is_top:
         # Inline SVG, not the fa-crown icon: the site's PNG icon layer
         # recolors .fa-crown with a dark rust filter chain that overrides
@@ -4406,7 +4411,9 @@ def _wrapped_overlay_markup(slides: list, share_data: dict | None = None,
             _hero_face += f"<span class='wrapped-face-init' aria-hidden='true'>{_init}</span>"
             if _h.get("img"):
                 _hero_face += (f"<img class='wrapped-hero-img' src='{_esc(str(_h['img']))}' alt='' "
-                               "loading='lazy' decoding='async' onerror='this.remove()'>")
+                               "loading='lazy' decoding='async' "
+                               "onload=\"if(this.previousElementSibling)this.previousElementSibling.style.display='none'\" "
+                               "onerror='this.remove()'>")
             # Inline SVG, not the fa-crown font icon: the site's PNG icon
             # layer recolors the font crown rust (the Weekly parity fix);
             # the SVG takes the deck's gold fill directly, same as the
