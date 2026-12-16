@@ -60442,6 +60442,8 @@ body.td-lock .br-asst-bubble {
 .td-t-core { background: #22c55e; }
 .td-t-hold { background: #64748b; }
 .td-t-sell { background: #ef4444; }
+.td-t-upgrade { background: #38bdf8; }
+.td-t-downgrade { background: #122d4b; }
 .td-t-stash { background: #0d9488; }
 .td-t-sleeper { background: #06b6d4; }
 .td-t-breakout { background: #8b5cf6; }

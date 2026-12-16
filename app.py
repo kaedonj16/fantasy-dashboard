@@ -46244,6 +46244,39 @@ def _server_roster_intel_adp(
                 }
             elif info is not None:
                 out[str(pid)] = {"adp_rank": info}
+        # resolve_market_adp returns overall ADP only ({id: float}) -- no
+        # pos_rank and no position -- so on this server-fallback path every
+        # market leg in _signal (Sleeper, market Sell High) saw fc_prk=999
+        # and stayed dead. Derive positional ranks by ordering players by
+        # ADP within their position (positions from the players index).
+        # A player whose position is unknown keeps no pos_rank: the market
+        # leg stays fail-closed for him rather than inventing a rank.
+        _need_pos = [pid for pid, e in out.items() if not e.get("pos_rank")]
+        if _need_pos:
+            try:
+                _pidx = get_players_index_global() or {}
+            except Exception:
+                _pidx = {}
+            _by_pos: dict = {}
+            for pid in _need_pos:
+                _meta = _pidx.get(pid) or {}
+                _pos = str(
+                    _meta.get("pos") or _meta.get("position") or ""
+                ).upper()
+                if _pos and out[pid].get("adp_rank") is not None:
+                    out[pid]["position"] = _pos
+                    _by_pos.setdefault(_pos, []).append(pid)
+
+            def _adp_sort_key(p):
+                try:
+                    return (float(out[p]["adp_rank"]), p)
+                except (TypeError, ValueError):
+                    return (float("inf"), p)
+
+            for _pids in _by_pos.values():
+                _pids.sort(key=_adp_sort_key)
+                for _i, _pid in enumerate(_pids, 1):
+                    out[_pid]["pos_rank"] = _i
         return out
     except Exception:
         logger.debug("suppressed exception", exc_info=True)
@@ -46342,23 +46375,68 @@ def _api_roster_intel_compute(ctx, league_type, viewer_rid_raw, fc_adp, season: 
             "team": row.get("team") or "",
         }
 
-    # Bulk-fetch breakout scores + years_exp for all rostered players
+    # Bulk-fetch breakout scores + years_exp for all rostered players.
+    # Source years_exp from the indexes the league ctx already carries:
+    # the slim players index stores it as "exp" (the full Sleeper-shaped
+    # index / players map as "years_exp"), and a model value row may carry
+    # either field. The player_values DB query is only a fallback for ids
+    # still unknown -- on its own it returned nothing usable in production
+    # (years_exp was None for every rostered player), which silently
+    # killed the rookie leg of "Stash". Missing everywhere stays unknown,
+    # and _signal treats unknown as NOT a rookie (never as a veteran
+    # discount either -- the leg simply does not fire).
     all_rostered = [str(pid) for r in rosters for pid in (r.get("players") or [])]
     years_exp_map: dict = {}
-    from dashboard_services.db import get_conn
-    try:
-        with get_conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT player_id, years_exp FROM player_values WHERE player_id = ANY(%s)",
-                    (all_rostered,),
-                )
-                for row in cur.fetchall():
-                    row = dict(row)
-                    if row.get("years_exp") is not None:
-                        years_exp_map[str(row["player_id"])] = int(row["years_exp"])
-    except Exception:
-        logger.debug("suppressed exception", exc_info=True)
+
+    def _coerce_exp(raw):
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            return None
+
+    _exp_sources = []
+    for _src in (ctx.get("players_index"), ctx.get("players")):
+        if isinstance(_src, dict):
+            _exp_sources.append(_src)
+    for _pid in all_rostered:
+        _ye = None
+        for _src in _exp_sources:
+            _meta = _src.get(_pid)
+            if isinstance(_meta, dict):
+                _ye = _coerce_exp(_meta.get("years_exp"))
+                if _ye is None:
+                    _ye = _coerce_exp(_meta.get("exp"))
+            if _ye is not None:
+                break
+        if _ye is not None:
+            years_exp_map[_pid] = _ye
+    for _row in model_value_table:
+        if not isinstance(_row, dict):
+            continue
+        _pid = str(_row.get("id") or "")
+        if not _pid or _pid in years_exp_map:
+            continue
+        _ye = _coerce_exp(_row.get("years_exp"))
+        if _ye is None:
+            _ye = _coerce_exp(_row.get("exp"))
+        if _ye is not None:
+            years_exp_map[_pid] = _ye
+    _exp_missing = [p for p in all_rostered if p not in years_exp_map]
+    if _exp_missing:
+        from dashboard_services.db import get_conn
+        try:
+            with get_conn() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT player_id, years_exp FROM player_values WHERE player_id = ANY(%s)",
+                        (_exp_missing,),
+                    )
+                    for row in cur.fetchall():
+                        row = dict(row)
+                        if row.get("years_exp") is not None:
+                            years_exp_map[str(row["player_id"])] = int(row["years_exp"])
+        except Exception:
+            logger.debug("suppressed exception", exc_info=True)
 
     # Breakout candidates - use the SAME source as the Breakout Engine page so the
     # "Breakout" signal here is consistent with what shows up there.
@@ -46395,7 +46473,7 @@ def _api_roster_intel_compute(ctx, league_type, viewer_rid_raw, fc_adp, season: 
         for _i, (_pid, _rv) in enumerate(_lst, 1):
             redraft_prk_by_id[_pid] = _i
 
-    def _signal(pid: str, info: dict, redraft: bool = False) -> str:
+    def _signal(pid: str, info: dict, redraft: bool = False, surplus: bool = False) -> str:
         # Signal off positional RANK (position-relative, scale-free) rather than
         # flat value cutoffs, using the per-position tiers derived below from the
         # league's starting slots + team count. In redraft, age is irrelevant and
@@ -46409,7 +46487,10 @@ def _api_roster_intel_compute(ctx, league_type, viewer_rid_raw, fc_adp, season: 
         young = age > 0 and age <= 24
         # A dynasty "stash" is a young/rookie upside player you keep on the bench
         # rather than cut -- so below-replacement depth should never auto-cut them.
-        rookie = int(years_exp_map.get(pid) or 99) <= 1
+        # NB: `or 99` here would read years_exp=0 (a true rookie) as
+        # missing, so test the stored value explicitly.
+        _yexp = years_exp_map.get(pid)
+        rookie = _yexp is not None and int(_yexp) <= 1
         stashable = (not redraft) and (young or rookie)
         prk = int(info.get("pos_rank") or 999)
         elite = elite_n.get(pos, 5)
@@ -46447,17 +46528,71 @@ def _api_roster_intel_compute(ctx, league_type, viewer_rid_raw, fc_adp, season: 
         if past_prime and prk > startable:
             return "Hold" if productive else "Cut"
 
-        # Elite, in-window starter -- a keeper.
-        if prk <= elite and not past_prime:
-            return "Core"
+        # Second signal for an aging Sell High: well past prime, a real
+        # 7-day rank spike to sell into, or the market pricing him well
+        # above our model. Age alone is not a sell window -- an elite RB
+        # at 26.1 against a prime line of 26, with a flat rank change and
+        # no market gap, was flipping Core -> Sell High on a tenth of a
+        # year of age.
+        sell_second = (
+            age >= prime + 2
+            or rank_chg >= 5
+            or (mkt_gap is not None and mkt_gap >= 5)
+        )
 
-        # Sell windows
-        if past_prime and prk <= startable:
-            return "Sell High"  # aging starter still holding value
+        # Price-driven Sell High windows run first: the market pricing
+        # him well above our model, or a stud spiking -- sell the hype
+        # now, before any keep/package/downgrade tag.
         if market_on and mkt_gap is not None and mkt_gap >= 5 and prk <= startable and not young:
             return "Sell High"  # market over ours -- sell the hype
         if not past_prime and not young and prk <= elite and rank_chg >= 10:
             return "Sell High"  # stud spiking -- sell into momentum
+
+        # Upgrade -- a starter-caliber player who does not start for YOU:
+        # his value is locked on your bench, so he is the package piece in
+        # a 2-for-1 to upgrade a starting slot. Past-prime surplus is not
+        # a package piece other managers want, and a young/rookie surplus
+        # player is a stash, not a chip; both fall through to the
+        # Sell High / Hold / Cut logic instead.
+        if surplus and not past_prime and not stashable and prk <= startable:
+            return "Upgrade"
+
+        # Downgrade -- dynasty value far ahead of actual production: sell
+        # the value, buy the same production cheaper, pocket the
+        # difference. HARD GUARDRAIL (Kaedon): never tag a high-potential
+        # player here -- a young player's value IS his potential, and
+        # "downgrading" him into an old producer is bad dynasty advice.
+        # So no Downgrade for Core-tier value (prk <= elite), for
+        # Breakout Engine players, or for anyone more than 2 years under
+        # his position prime. Missing age falls back to years_exp:
+        # exp <= 3 is potential territory, exp == 4 is unknown (no
+        # Downgrade), only exp >= 5 can fire (at the pre-prime gap, since
+        # past-prime cannot be proven without an age). A player surging
+        # up the ranks (rank_chg >= 10) is not a downgrade candidate, and
+        # missing production (no redraft rank) never fires.
+        if not redraft and elite < prk <= startable and rd_prk < 999 and rank_chg < 10:
+            if pid in breakout_pids:
+                _dg_blocked = True
+            elif age > 0:
+                _dg_blocked = age < prime - 2
+            else:
+                _dg_blocked = not (_yexp is not None and int(_yexp) >= 5)
+            if not _dg_blocked:
+                _dg_gap_need = (8 if past_prime else 15) if pos in ("RB", "WR") else (4 if past_prime else 8)
+                if rd_prk - prk >= _dg_gap_need:
+                    return "Downgrade"
+
+        # Aging Sell High runs AFTER Downgrade on purpose: when an older
+        # starter's production gap qualifies, Downgrade is the more
+        # specific sell (it names the return -- the same production,
+        # cheaper). Age as a second signal alone still lands here.
+        if past_prime and prk <= startable and sell_second:
+            return "Sell High"  # aging starter still holding value + a reason to sell now
+
+        # Elite starter -- a keeper. A barely-past-prime elite player
+        # with no second sell signal stays Core.
+        if prk <= elite and (not past_prime or not sell_second):
+            return "Core"
 
         # Breakout -- only if the player appears on the actual Breakout Engine page.
         if not past_prime and pid in breakout_pids and prk <= depth:
@@ -46515,16 +46650,14 @@ def _api_roster_intel_compute(ctx, league_type, viewer_rid_raw, fc_adp, season: 
             base += float(slot_counts.get("SUPER_FLEX", 0) or slot_counts.get("SUPERFLEX", 0) or 0)
         return base
 
-    # Rosterable depth anchored to what's ACTUALLY rostered at each position in
-    # this specific league (not a fixed multiple of starting slots). A player who
-    # ranks worse than the deepest rostered player at his position is below
-    # replacement level; anything at or above that line is rosterable here. This
-    # self-adjusts to shallow redraft vs. deep-bench dynasty leagues.
-    rostered_ct: dict = {p: 0 for p in POSITIONS}
-    for _pmap in pos_vals.values():
-        for _pos in POSITIONS:
-            rostered_ct[_pos] += len(_pmap.get(_pos, []))
-
+    # Rosterable depth = the leaguewide startable tier plus a bench margin
+    # of full roster rounds: two extra rounds at the deep positions
+    # (RB/WR), one at the shallow ones (QB/TE). It is deliberately NOT
+    # anchored to how many players happen to be rostered at the position:
+    # the old rostered-count anchor put the line at ~RB70/WR80 in a 10-team
+    # league, beyond nearly every rostered player's rank, so the
+    # below-replacement branch that produces Stash/Cut almost never fired
+    # and most of a real league's players collapsed into "Hold".
     startable_lg: dict = {}  # leaguewide startable count per position
     elite_n: dict = {}  # top "untouchable" tier
     depth_n: dict = {}  # rosterable depth; beyond this is below replacement
@@ -46534,10 +46667,10 @@ def _api_roster_intel_compute(ctx, league_type, viewer_rid_raw, fc_adp, season: 
         need_perteam[_pos] = max(1, round(_spt))
         _s = max(1, round(_spt * num_teams))
         startable_lg[_pos] = _s
-        elite_n[_pos] = max(3, round(_s * 0.30))
-        # Below replacement = worse than the deepest rostered player in the
-        # league (never tighter than one bench round past the startable tier).
-        depth_n[_pos] = max(_s + num_teams, rostered_ct.get(_pos, 0))
+        elite_n[_pos] = max(3, round(_s * 0.40))
+        # Below replacement = worse than startable + the bench margin.
+        _margin = num_teams * (2 if _pos in ("RB", "WR") else 1)
+        depth_n[_pos] = _s + _margin
 
     # Rank teams per position by weighted strength (1 = best), matching teams page
     pos_ranks: dict = {}  # {rid: {pos: rank}}
@@ -46545,6 +46678,37 @@ def _api_roster_intel_compute(ctx, league_type, viewer_rid_raw, fc_adp, season: 
         sorted_rids = sorted(pos_strength, key=lambda r: pos_strength[r][pos], reverse=True)
         for rank, rid in enumerate(sorted_rids, 1):
             pos_ranks.setdefault(rid, {})[pos] = rank
+
+    # Starting group for a roster, from the league's actual slots: direct
+    # starters per position by value, then FLEX from the remaining
+    # RB/WR/TE pool by value, then SUPER_FLEX from the remaining
+    # QB/RB/WR/TE pool. Anyone rostered outside the group is surplus --
+    # the raw material for the "Upgrade" package tag in _signal.
+    def _starting_pids(roster) -> set:
+        _pool = []
+        for _pid in (roster.get("players") or []):
+            _pid = str(_pid)
+            _info = values_by_id.get(_pid)
+            if _info and _info["position"] in POSITIONS:
+                _pool.append((_pid, _info))
+        _pool.sort(key=lambda t: (-(t[1]["value"] or 0), t[0]))
+        _starters: set = set()
+
+        def _fill(positions, count):
+            _left = int(count or 0)
+            for _pid, _info in _pool:
+                if _left <= 0:
+                    break
+                if _pid in _starters or _info["position"] not in positions:
+                    continue
+                _starters.add(_pid)
+                _left -= 1
+
+        for _pos in POSITIONS:
+            _fill((_pos,), slot_counts.get(_pos, 0))
+        _fill(("RB", "WR", "TE"), slot_counts.get("FLEX", 0))
+        _fill(tuple(POSITIONS), slot_counts.get("SUPER_FLEX", 0) or slot_counts.get("SUPERFLEX", 0))
+        return _starters
 
     # ── Build response for the viewer's team only ─────────────────────────────
     if not viewer_rid_raw:
@@ -46558,6 +46722,7 @@ def _api_roster_intel_compute(ctx, league_type, viewer_rid_raw, fc_adp, season: 
         if rid not in target_rids:
             continue
         team_name = roster_map.get(rid, f"Roster {rid}")
+        _starters = _starting_pids(roster)
         positions_data: dict = {}
 
         for pos in POSITIONS:
@@ -46569,7 +46734,7 @@ def _api_roster_intel_compute(ctx, league_type, viewer_rid_raw, fc_adp, season: 
                 if not info or info["position"] != pos:
                     continue
                 name = info["name"] or (players_index.get(pid) or {}).get("name") or f"Player {pid}"
-                sig = _signal(pid, info, is_redraft)
+                sig = _signal(pid, info, is_redraft, surplus=(pid not in _starters))
                 _fc = fc_adp.get(pid) or {}
                 _int_pos_rk = info.get("pos_rank")
                 # The FC feed the client sends is dynasty ADP, so drop the market
