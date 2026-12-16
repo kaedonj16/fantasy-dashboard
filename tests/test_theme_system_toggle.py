@@ -106,11 +106,41 @@ def test_app_js_tri_state_core():
 
 
 def test_app_js_live_os_listener_only_for_system():
-    fn = APP_JS[APP_JS.index("const onSchemeChange"):]
-    fn = fn[:fn.index("};") + 2]
+    fn = APP_JS[APP_JS.index("function onSystemSchemeMaybeChanged()"):]
+    fn = fn[:fn.index("\n  }") + 4]
     assert "getThemePreference() !== 'system'" in fn
     assert "applyThemeChange()" in fn
-    assert "addEventListener('change', onSchemeChange)" in APP_JS
+    assert "borrowedDark !== null" in fn
+    # The matchMedia listener and every foreground trigger share the
+    # one re-resolution function.
+    assert "addEventListener('change', onSystemSchemeMaybeChanged)" in APP_JS
+    assert "window.addEventListener('pageshow', onSystemSchemeMaybeChanged)" in APP_JS
+    assert "window.addEventListener('focus', onSystemSchemeMaybeChanged)" in APP_JS
+
+
+def test_app_js_foreground_reresolution_wiring():
+    # iOS drops the matchMedia change event for backgrounded PWAs, so
+    # visibilitychange -> visible must re-resolve through the same path.
+    seg = APP_JS[APP_JS.index("(function initDarkMode()"):]
+    seg = seg[:seg.index("})();") + 5]
+    assert "document.addEventListener('visibilitychange'" in seg
+    vis = seg[seg.index("document.addEventListener('visibilitychange'"):]
+    vis = vis[:vis.index("});") + 3]
+    assert "visibilityState !== 'visible'" in vis
+    assert "onSystemSchemeMaybeChanged()" in vis
+    # No polling timers were introduced to paper over the missed event.
+    assert "setInterval" not in seg
+
+
+def test_app_js_delegated_picker_binding():
+    # Exactly one guarded document-level delegated click listener.
+    assert "document.__brThemePrefDelegated" in APP_JS
+    assert APP_JS.count("__brThemePrefDelegated") >= 2  # guard check + set
+    assert "target.closest('[data-theme-pref]')" in APP_JS
+    # The per-element handler marks + stops the event, and the delegated
+    # handler honours the mark, so a handled tap never applies twice.
+    assert "e.__brThemePrefHandled = true" in APP_JS
+    assert "if (e && e.__brThemePrefHandled) return" in APP_JS
 
 
 def test_app_js_picker_binding_and_labels():
@@ -227,6 +257,192 @@ console.log('theme runtime ok');
                             text=True, timeout=60)
     assert result.returncode == 0, result.stderr or result.stdout
     assert "theme runtime ok" in result.stdout
+
+
+@needs_node
+def test_theme_foreground_reresolution_and_delegation():
+    """iOS hardening: foreground re-resolution + delegated picker taps.
+
+    (a) OS flip with NO matchMedia change event, then
+        visibilitychange->visible re-resolves;
+    (b) pageshow (bfcache or plain) re-resolves;
+    (c) foreground triggers under an explicit preference do nothing;
+    (d) a delegated click on a fresh, never-bound [data-theme-pref]
+        node sets the preference, exactly once;
+    (e) a borrowed (ScoreZone) theme blocks foreground re-resolution
+        and is never persisted.
+    """
+    prelude = r"""
+function ClassList() { this.set = new Set(); }
+ClassList.prototype.add = function (c) { this.set.add(c); };
+ClassList.prototype.remove = function (c) { this.set.delete(c); };
+ClassList.prototype.toggle = function (c, on) {
+  if (on === undefined) on = !this.set.has(c);
+  if (on) this.set.add(c); else this.set.delete(c);
+};
+function El(prefValue) {
+  this.attrs = {}; this.style = {}; this.classList = new ClassList();
+  this.listeners = {};
+  if (prefValue) this.attrs['data-theme-pref'] = prefValue;
+}
+El.prototype.setAttribute = function (k, v) { this.attrs[k] = String(v); };
+El.prototype.getAttribute = function (k) {
+  return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null;
+};
+El.prototype.removeAttribute = function (k) { delete this.attrs[k]; };
+El.prototype.addEventListener = function (t, fn) {
+  (this.listeners[t] = this.listeners[t] || []).push(fn);
+};
+El.prototype.closest = function (sel) {
+  return this.getAttribute('data-theme-pref') ? this : null;
+};
+El.prototype.fire = function (t, ev) {
+  (this.listeners[t] || []).slice().forEach(function (fn) { fn(ev); });
+};
+
+var rootEl = new El();
+var store = {};
+var writeCount = 0;
+var localStorage = {
+  getItem: function (k) {
+    return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null;
+  },
+  setItem: function (k, v) { writeCount++; store[k] = String(v); },
+};
+var schemeListeners = [];
+var schemeMq = { matches: false, addEventListener: function (t, fn) {
+  if (t === 'change') schemeListeners.push(fn);
+} };
+var docListeners = {};
+var winListeners = {};
+var boundOpt = new El('dark');
+var document = {
+  documentElement: rootEl,
+  readyState: 'complete',
+  body: null,
+  visibilityState: 'visible',
+  hidden: false,
+  getElementById: function () { return null; },
+  querySelectorAll: function (sel) {
+    return sel === '[data-theme-pref]' ? [boundOpt] : [];
+  },
+  addEventListener: function (t, fn) {
+    (docListeners[t] = docListeners[t] || []).push(fn);
+  },
+};
+var window = {
+  matchMedia: function (q) {
+    if (q.indexOf('prefers-color-scheme') !== -1) return schemeMq;
+    return { matches: true, addEventListener: function () {} };
+  },
+  addEventListener: function (t, fn) {
+    (winListeners[t] = winListeners[t] || []).push(fn);
+  },
+};
+function MutationObserver() {}
+MutationObserver.prototype.observe = function () {};
+function ok(v, m) { if (!v) throw new Error(m); }
+function fireDoc(t, ev) {
+  (docListeners[t] || []).slice().forEach(function (fn) { fn(ev || {}); });
+}
+function fireWin(t, ev) {
+  (winListeners[t] || []).slice().forEach(function (fn) { fn(ev || {}); });
+}
+function isDark() { return rootEl.getAttribute('data-theme') === 'dark'; }
+"""
+    asserts = r"""
+;
+// Default System + light OS paints light, and all triggers are wired.
+ok(window.getThemePreference() === 'system', 'default preference is system');
+ok(!isDark(), 'system + light OS paints light');
+ok((docListeners['visibilitychange'] || []).length === 1, 'visibilitychange bound');
+ok((winListeners['pageshow'] || []).length === 1, 'pageshow bound');
+ok((winListeners['focus'] || []).length === 1, 'focus bound');
+ok((docListeners['click'] || []).length === 1, 'exactly one delegated click listener');
+
+// (a) OS flip with NO scheme change event: nothing moves until the
+// page returns to the foreground, then visibilitychange re-resolves.
+schemeMq.matches = true;
+ok(!isDark(), 'no scheme event yet: still light');
+document.visibilityState = 'visible';
+fireDoc('visibilitychange');
+ok(isDark(), '(a) visibilitychange->visible re-resolves to dark');
+schemeMq.matches = false;
+document.visibilityState = 'hidden';
+fireDoc('visibilitychange');
+ok(isDark(), 'visibilitychange while hidden does not re-resolve');
+document.visibilityState = 'visible';
+fireDoc('visibilitychange');
+ok(!isDark(), '(a) visible again re-resolves to light');
+
+// (b) pageshow re-resolves, persisted (bfcache) and plain alike.
+schemeMq.matches = true;
+fireWin('pageshow', { persisted: true });
+ok(isDark(), '(b) pageshow persisted re-resolves to dark');
+schemeMq.matches = false;
+fireWin('pageshow', { persisted: false });
+ok(!isDark(), '(b) plain pageshow re-resolves to light');
+schemeMq.matches = true;
+fireWin('focus');
+ok(isDark(), 'focus re-resolves to dark');
+
+// (c) Explicit preferences ignore every foreground trigger.
+window.setThemePreference('dark');
+schemeMq.matches = false;
+fireDoc('visibilitychange'); fireWin('pageshow', { persisted: true }); fireWin('focus');
+ok(isDark(), '(c) explicit dark ignores foreground triggers');
+window.setThemePreference('light');
+schemeMq.matches = true;
+fireDoc('visibilitychange'); fireWin('pageshow', { persisted: true }); fireWin('focus');
+ok(!isDark(), '(c) explicit light ignores foreground triggers');
+
+// (e) A borrowed theme blocks foreground re-resolution and persists
+// nothing: System resolving light, ScoreZone borrowing dark.
+schemeMq.matches = false;
+window.setThemePreference('system');
+ok(!isDark(), 'system back to light before borrow');
+window.brBorrowTheme(true);
+ok(isDark(), 'borrow paints dark');
+var writesAtBorrow = writeCount;
+fireDoc('visibilitychange'); fireWin('pageshow', { persisted: true }); fireWin('focus');
+schemeListeners.forEach(function (fn) { fn(); });
+ok(isDark(), '(e) borrowed theme blocks foreground + scheme re-resolution');
+ok(store.theme === 'system', '(e) borrow never writes the preference');
+ok(writeCount === writesAtBorrow, '(e) no persistence writes while borrowed');
+window.brBorrowTheme(false);
+ok(!isDark(), 'hand-back restores resolved light');
+
+// (d) Delegated click: a fresh node that was never per-element bound
+// (querySelectorAll never returned it) still sets the preference.
+var freshOpt = new El('light');
+ok(!freshOpt.__themePrefInitialized, 'fresh node was never bound');
+window.setThemePreference('dark');
+var writesBefore = writeCount;
+fireDoc('click', { target: freshOpt });
+ok(window.getThemePreference() === 'light', '(d) delegated click sets preference');
+ok(writeCount === writesBefore + 1, '(d) delegated click applied exactly once');
+
+// Double-handling: the per-element bound option marks + stops its
+// event; even if that event still reached the document listener, the
+// mark makes the delegated handler a no-op.
+window.setThemePreference('system');
+writesBefore = writeCount;
+var ev = { target: boundOpt, stopped: false,
+           stopPropagation: function () { this.stopped = true; } };
+boundOpt.fire('click', ev);
+ok(ev.stopped === true, 'per-element handler stopPropagation()s');
+ok(ev.__brThemePrefHandled === true, 'per-element handler marks the event');
+ok(window.getThemePreference() === 'dark', 'per-element handler sets dark');
+ok(writeCount === writesBefore + 1, 'per-element handler applied once');
+fireDoc('click', ev);
+ok(writeCount === writesBefore + 1, 'delegated handler does not double-apply');
+console.log('theme foreground ok');
+"""
+    harness = prelude + _init_dark_mode_src() + asserts
+    result = subprocess.run([NODE, "-e", harness], capture_output=True,
+                            text=True, timeout=60)
+    assert result.returncode == 0, result.stderr or result.stdout
+    assert "theme foreground ok" in result.stdout
 
 
 # ── Settings picker markup ───────────────────────────────────────────────────
