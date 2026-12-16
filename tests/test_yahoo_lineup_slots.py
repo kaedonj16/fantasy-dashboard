@@ -87,7 +87,10 @@ def test_split_wrapper_returns_same_starter_order(crosswalk):
                         "104", "107", "106", "BUF"]
 
 
-def test_split_all_bn_fallback_has_no_claimed_slots(monkeypatch):
+def test_split_all_bn_roster_is_an_empty_lineup(monkeypatch):
+    """All-BN means the team set no starters: BN is an explicit bench
+    assignment, so nothing is promoted (regression: league 1307110
+    Week 15, an empty team was shown with a full invented lineup)."""
     import dashboard_services.api as api
     ids = {str(10000 + i): {"yahoo_id": str(i)} for i in range(12)}
     monkeypatch.setattr(api, "get_nfl_players", lambda: ids)
@@ -100,6 +103,7 @@ def test_split_all_bn_fallback_has_no_claimed_slots(monkeypatch):
         ], {"selected_position": {"position": "BN"}}])
     players, starters, slots, reserve = yahoo_api._split_yahoo_lineup_detailed(rows)
     yahoo_api._yahoo_id_to_canonical.cache_clear()
-    assert starters == players[:9]
-    assert slots == [""] * 9
+    assert len(players) == 12
+    assert starters == []
+    assert slots == []
     assert reserve == []

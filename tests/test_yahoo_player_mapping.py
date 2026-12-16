@@ -48,7 +48,9 @@ def test_split_yahoo_lineup_keeps_bench_out_of_reserve(monkeypatch):
     assert bench_ids == ["22222", "33333"]
 
 
-def test_split_yahoo_lineup_all_bn_still_fills_starters(monkeypatch):
+def test_split_yahoo_lineup_all_bn_is_an_empty_lineup(monkeypatch):
+    """An all-BN roster is a team that set no lineup; bench players must
+    not be promoted to starters (league 1307110 Week 15 regression)."""
     import dashboard_services.api as api
     ids = {str(10000 + i): {"yahoo_id": str(i)} for i in range(12)}
     monkeypatch.setattr(api, "get_nfl_players", lambda: ids)
@@ -62,7 +64,7 @@ def test_split_yahoo_lineup_all_bn_still_fills_starters(monkeypatch):
     players, starters, reserve = yahoo_api._split_yahoo_lineup(rows)
     yahoo_api._yahoo_id_to_canonical.cache_clear()
     assert len(players) == 12
-    assert starters == players[:9]
+    assert starters == []
     assert reserve == []
 
 
