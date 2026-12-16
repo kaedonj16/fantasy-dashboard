@@ -377,7 +377,8 @@ window.showPaywall = function showPaywall(feature, opts) {
     'weekly-recap': 'Weekly Recap',
     'draft-cheat-sheet': 'Custom Draft Board',
     'draft-trends-scout': 'Trend Scout',
-    'draft-analyzer': 'Draft Deep Dive Analyzer'
+    'draft-analyzer': 'Draft Deep Dive Analyzer',
+    'autopilot': 'Autopilot'
   };
 
   // Dynamic PRO-gated metric/preset keys resolve to the metric name + its
@@ -396,7 +397,8 @@ window.showPaywall = function showPaywall(feature, opts) {
     'weekly-recap': 'Unlock the premium AI storyline; scores and other recap sections remain free.',
     'draft-cheat-sheet': 'Save a custom draft board that follows you into the Draft Room.',
     'draft-trends-scout': 'Spot historical ranking and ADP movement before your draft.',
-    'draft-analyzer': 'Review draft decisions against the players who were still available.'
+    'draft-analyzer': 'Review draft decisions against the players who were still available.',
+    'autopilot': 'Autopilot sets your ESPN lineup for you from the site start/sit scores, in the mode you pick per league.'
   };
   const featureBenefit = (_resolved && _resolved.benefit) || featureBenefits[feature] || 'Unlock more decision support for your fantasy teams.';
   const previewLine = opts.count != null

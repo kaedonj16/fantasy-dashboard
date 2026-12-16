@@ -50,6 +50,23 @@ def build_standings_body(ctx: dict) -> str:
         ctx, power_rankings=_pr_teams, prev_power_ranks=_prev_power_ranks)
     week_bar = _standings_week_selector(ctx, _standings_available_weeks(ctx))
 
+    # Playoff Path discovery banner: only in the exact window where the
+    # Playoff Path tab itself renders (panels['path_live']). Uses the
+    # clinch banner's classes so it reads as the same component family;
+    # its button activates the Path tab (app.js activatePlayoffPath).
+    _path_banner_html = ""
+    if panels.get("path_live"):
+        _path_banner_html = (
+            '<div class="clinch-banner path-banner">'
+            '<span class="clinch-banner-main">'
+            '<span class="clinch-banner-title">Playoff Path is live for the final stretch</span>'
+            '<span class="clinch-banner-sub">What you need, who to root for, and how each game moves your odds</span>'
+            '</span>'
+            '<button type="button" class="clinch-banner-btn" '
+            'onclick="activatePlayoffPath(this)">View Playoff Path</button>'
+            '</div>'
+        )
+
     # Playoff mode: the page opens on League Outlook (whose power card
     # defaults to the Playoff Picture when a bracket exists) instead of
     # the regular-season table, which now carries its Final tag.
@@ -76,8 +93,11 @@ def build_standings_body(ctx: dict) -> str:
              scenarios payload carries a live clinch object (exact
              window, at least one team able to clinch or be eliminated
              this week); app.js fills it and owns the modal. The
-             standings table itself is untouched. -->
-        <div data-clinch-banner data-platform="{_html.escape(str(ctx.get('platform') or ''), quote=True)}" data-league-id="{_html.escape(str(ctx.get('league_id') or ''), quote=True)}" data-season="{_html.escape(str(ctx.get('season') or ''), quote=True)}"></div>
+             standings table itself is untouched. The Path discovery
+             banner (server-rendered below when the Path tab is live)
+             shares this slot: the clinch banner inserts above it, so
+             the two stack instead of overwriting. -->
+        <div data-clinch-banner data-platform="{_html.escape(str(ctx.get('platform') or ''), quote=True)}" data-league-id="{_html.escape(str(ctx.get('league_id') or ''), quote=True)}" data-season="{_html.escape(str(ctx.get('season') or ''), quote=True)}">{_path_banner_html}</div>
         <div class="card">
           <div class="card-tabs">
             <div class="tab-strip">

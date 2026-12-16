@@ -5294,6 +5294,7 @@ _NAV_ICON_PATHS = {
              "a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z'/>"
              "<circle cx='12' cy='12' r='3'/>"),
     "search": "<circle cx='11' cy='11' r='8'/><path d='m21 21-4.3-4.3'/>",
+    "lock": "<rect width='18' height='11' x='3' y='11' rx='2' ry='2'/><path d='M7 11V7a5 5 0 0 1 10 0v4'/>",
     "menu": "<path d='M4 6h16'/><path d='M4 12h16'/><path d='M4 18h16'/>",
     "logout": "<path d='M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4'/><path d='m16 17 5-5-5-5'/><path d='M21 12H9'/>",
     "sparkles": ("<path d='M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936"
@@ -5696,20 +5697,36 @@ def _mobile_nav(active: str, league_id, platform, season) -> str:
         if not _bb_sheet:
             # The Lab is a Start/Sit mode: best-ball leagues have neither.
             rows.append(_sl("lineup-lab", "Lineup Lab"))
+        # Autopilot gate, resolved once: usable ESPN leagues under
+        # autopilot_access only (PRO + usable league). When the gate
+        # fails, a LOCKED discovery row takes the Play slot right here
+        # (after Lineup Lab, before Opponent Scout); its tap opens the
+        # paywall flow and never navigates to /autopilot. The real row
+        # below still renders in its existing end-of-panel position when
+        # the gate passes. Exactly one of the two renders, never both.
+        _ap_visible_m = False
+        try:
+            from dashboard_services.autopilot_preview import autopilot_surface_visible as _ap_fn_m
+            _ap_visible_m = bool(_ap_fn_m(platform, league_id, season))
+        except Exception:
+            _ap_visible_m = False
+        if not _ap_visible_m:
+            rows.append(
+                "<button type='button' class='br-sheet-link br-sheet-locked' "
+                "onclick=\"if(typeof showPaywall==='function')showPaywall('autopilot')\">"
+                f"{_nav_icon('lock', size=20)}"
+                "<span class='br-sheet-locked-main'><span>Autopilot</span>"
+                "<span class='br-sheet-sub'>Sets your ESPN lineup for you</span></span>"
+                "<span class='br-sheet-pro'>PRO</span></button>"
+            )
         rows += [
             _sl("scout", "Opponent Scout"), _sl("schedule", "Schedule Rankings"),
             _grp("Review"),
             _sl("recap", "Weekly Recap", badge_html=_recap_dot_in),
             _sl("optimal", "Lineup Efficiency"),
         ]
-        # Autopilot: usable ESPN leagues under autopilot_access only
-        # (PRO + usable league); every other league shows nothing.
-        try:
-            from dashboard_services.autopilot_preview import autopilot_surface_visible as _ap_visible_m
-            if _ap_visible_m(platform, league_id, season):
-                rows.append(_sl("autopilot", "Autopilot", pro=True))
-        except Exception:
-            pass
+        if _ap_visible_m:
+            rows.append(_sl("autopilot", "Autopilot", pro=True))
         weekly_html = _sec("Weekly", rows)
 
     # Quick: the fast pages one tap from the root, no category drill-down.
@@ -5750,6 +5767,7 @@ def _mobile_nav(active: str, league_id, platform, season) -> str:
     if show_keeper_tool:  # keeper-capable leagues only
         _draft_rows.append(_sl("keeper", "Keeper Assistant"))
     _draft_rows.append(_sl("draft-history", "Draft History"))
+    _draft_rows.append(_sl("draft-recap", "Draft Recap"))
     _draft_rows.append(_sl("draft-database", "Draft Database"))
     draft_html = _sec("Draft", _draft_rows)
 
@@ -6057,6 +6075,7 @@ def _mobile_nav_guest(active: str) -> str:
         _gl("/draft", "Draft Room", "draft"),
         _gl("/draft/cheat-sheet", "Cheat Sheet", "draft-cheat-sheet"),
         _gl("/draft/history", "Draft History", "draft-history"),
+        _gl("/draft/recap", "Draft Recap", "draft-recap"),
         _gl("/draft-database", "Draft Database", "draft-database"),
     ])
     learn_html = _sec("Learn", [
@@ -6733,8 +6752,9 @@ def build_nav(league_id: Optional[str], active: str, platform: str, season: int)
                 ("Draft Room", "/draft", "draft"),
                 ("Cheat Sheet", "/draft/cheat-sheet", "draft-cheat-sheet"),
                 ("Draft History", "/draft/history", "draft-history"),
+                ("Draft Recap", "/draft/recap", "draft-recap"),
                 ("Draft Database", "/draft-database", "draft-database"),
-            ], ["draft", "draft-cheat-sheet", "draft-history", "draft-database"], "draftNavDropdown"),
+            ], ["draft", "draft-cheat-sheet", "draft-history", "draft-recap", "draft-database"], "draftNavDropdown"),
             simple_dropdown("Learn", [
                 ("Strategy Guides", "/guides", "guides"),
                 ("Glossary", "/glossary", "glossary"),
@@ -6907,7 +6927,16 @@ def build_nav(league_id: Optional[str], active: str, platform: str, season: int)
                 continue
             disabled = item_tuple[3] if len(item_tuple) > 3 else False
             href_suffix = item_tuple[4] if len(item_tuple) > 4 else ""
-            if disabled:
+            if isinstance(endpoint, str) and endpoint.startswith("paywall:"):
+                # Locked discovery item: visible to everyone, but the tap
+                # opens the paywall flow instead of navigating anywhere.
+                _pw_feature = endpoint.split(":", 1)[1]
+                item_html += (
+                    f"<button type='button' class='nav-pill-dropdown-item nav-locked-item' "
+                    f"onclick=\"if(typeof showPaywall==='function')showPaywall('{_pw_feature}')\">"
+                    f"{item_label}</button>"
+                )
+            elif disabled:
                 item_html += (
                     f"<span class='nav-pill-dropdown-item disabled'>"
                     f"{item_label} <span style='font-size:11px;margin-left:4px;'>Soon</span>"
@@ -7000,17 +7029,28 @@ def build_nav(league_id: Optional[str], active: str, platform: str, season: int)
                 ("Lineup Lab", "league_pages.page_waivers", "lineup-lab", False, "?tab=lab"))
         # Autopilot: in Play, directly after Lineup Lab, whose lineup it
         # executes. Usable ESPN leagues under autopilot_access only (PRO
-        # + usable league); the gate fails closed, so no other viewer or
-        # league sees the item.
+        # + usable league); the gate fails closed for the real item.
+        # Everyone else now gets a LOCKED discovery item in the same slot
+        # (Kaedon, 2026-12-16 discovery fixes): it never navigates to
+        # /autopilot, its tap opens the paywall flow. Exactly one of the
+        # two renders, never both.
         # (Kaedon, 2026-11-24: no top-level Autopilot pill of its own.)
+        _ap_visible_w = False
         try:
-            from dashboard_services.autopilot_preview import autopilot_surface_visible as _ap_visible_w
-            if _ap_visible_w(platform, league_id, season):
-                _weekly_items.append(
-                    ("Autopilot <span class='nav-pro-badge'>PRO</span>",
-                     "league_pages.page_autopilot", "autopilot", False))
+            from dashboard_services.autopilot_preview import autopilot_surface_visible as _ap_fn_w
+            _ap_visible_w = bool(_ap_fn_w(platform, league_id, season))
         except Exception:
-            pass
+            _ap_visible_w = False
+        if _ap_visible_w:
+            _weekly_items.append(
+                ("Autopilot <span class='nav-pro-badge'>PRO</span>",
+                 "league_pages.page_autopilot", "autopilot", False))
+        else:
+            _weekly_items.append(
+                ("<i class='fa-solid fa-lock nav-locked-icon' aria-hidden='true'></i>"
+                 "Autopilot <span class='nav-pro-badge'>PRO</span>"
+                 "<span class='nav-locked-sub'>Sets your ESPN lineup for you</span>",
+                 "paywall:autopilot", "autopilot-locked", False))
         _weekly_items += [
             ("Opponent Scout", "page_weekly", "scout", False, "?tab=scout"),
             ("Schedule Rankings", "page_schedule", "schedule", False),
@@ -7056,9 +7096,10 @@ def build_nav(league_id: Optional[str], active: str, platform: str, season: int)
     if _nav_show_keeper(platform, league_id, season):
         _draft_items.append(("Keeper Assistant", "tool_pages.page_keeper", "keeper", False))
     _draft_items.append(("Draft History", "tool_pages.page_draft_history", "draft-history", False))
+    _draft_items.append(("Draft Recap", "tool_pages.page_draft_recap", "draft-recap", False))
     _draft_items.append(("Draft Database", "draft_db.page_draft_database", "draft-database", False))
     nav_pills.append(nav_pill_dropdown("Draft", _draft_items,
-                                       ["draft", "draft-cheat-sheet", "draft-history", "keeper", "draft-database"], "draftNavDropdown"))
+                                       ["draft", "draft-cheat-sheet", "draft-history", "keeper", "draft-recap", "draft-database"], "draftNavDropdown"))
     # Research is the league-agnostic research home (the old Stats dropdown,
     # renamed): NFL team data and the player research engines. The league's
     # own history pages moved into the League dropdown's History group.
@@ -12260,6 +12301,15 @@ def _render_season_review_card(ctx: dict, viewer_roster_id, df_weekly, team_stat
                 "finish_rank"] else f"Finished {_ord_str(r['finish_rank'])}"
             stats.append(_stat("Deserved Seed", _ord_str(r["expected_seed"]), _seed_sub))
 
+        _sr_base = {"platform": ctx.get("platform", "sleeper"),
+                    "season": ctx.get("current_season") or ctx.get("season"),
+                    "league_id": ctx.get("league_id", "")}
+        _sr_links = (
+            f'<div class="sr-links">'
+            f'<a class="sr-link" href="{url_for("league_pages.page_history", **_sr_base)}">League History</a>'
+            f'<a class="sr-link" href="{url_for("page_awards", **_sr_base)}">Awards</a>'
+            f'</div>'
+        )
         return f"""
         <section class="os-card sr-card">
           <div class="os-section-head">
@@ -12269,6 +12319,7 @@ def _render_season_review_card(ctx: dict, viewer_roster_id, df_weekly, team_stat
             </div>
           </div>
           <div class="sr-grid">{''.join(stats)}</div>
+          {_sr_links}
         </section>"""
     except Exception:
         logger.debug("season review card failed", exc_info=True)
@@ -14107,6 +14158,7 @@ def _standings_panels(ctx: dict, power_rankings=None, prev_power_ranks=None) -> 
         "tiles": tiles_html,
         "shares": shares_html,
         "playoffs_started": _po_started_st,
+        "path_live": _path_live,
     }
 
 
@@ -16496,6 +16548,62 @@ def _render_next_steps_queue(
         except Exception:
             logger.debug("next-steps FO fallback failed", exc_info=True)
     if not actions:
+        # Discovery row (2026-12-16): the all-set state used to teach
+        # nothing. It now carries ONE discovery row in the queue's own
+        # item template: Opponent Scout when the viewer has a matchup
+        # this week, Front Office otherwise. Dismissal and CTA clicks
+        # are recorded client-side in localStorage under a key scoped
+        # to season + week + feature (see initDiscoveryRows in app.js),
+        # so a dismissed or visited row stays gone for that week.
+        _disc_html = ""
+        try:
+            _disc_season = int(ctx.get("current_season") or season or 0)
+            _disc_week = int(current_week or 0)
+            _disc_base = {"platform": ctx.get("platform", "sleeper"),
+                          "season": _disc_season,
+                          "league_id": ctx.get("league_id", "")}
+            _opp_name = ""
+            _mbw = ctx.get("matchups_by_week") or {}
+            for _m in _mbw.get(_disc_week, []) or _mbw.get(str(_disc_week), []) or []:
+                _sides = [(_m.get("left") or {}), (_m.get("right") or {})]
+                _rids = [str(_s.get("roster_id", "")) for _s in _sides]
+                if str(viewer_roster_id) in _rids:
+                    _opp_rid = _rids[1 - _rids.index(str(viewer_roster_id))]
+                    _opp_name = str((ctx.get("roster_map") or {}).get(_opp_rid) or "")
+                    break
+            if _opp_name:
+                _disc_feature = "scout"
+                _disc_tag = "Opponent Scout"
+                _disc_action = f"Scout your matchup against {html.escape(_opp_name)}"
+                _disc_why = "Where their defense is soft, and who to start against them."
+                _disc_cta_label = "View Scout"
+                _disc_cta_url = (url_for("page_weekly", **_disc_base) + "?tab=scout")
+            else:
+                _disc_feature = "front-office"
+                _disc_tag = "Front Office"
+                _disc_action = "Get your Front Office report"
+                _disc_why = "Roster, trade targets, and standings analysis for your team."
+                _disc_cta_label = "Open Front Office"
+                _disc_cta_url = (url_for("page_dashboard", **_disc_base)
+                                  + "#os-jump-report-card")
+            _disc_key = f"ns-discovery:{_disc_season}:{_disc_week}:{_disc_feature}"
+            _disc_html = (
+                f'<div class="ns-item ns-discovery" data-discovery-key="{_disc_key}">'
+                f'<div class="ns-priority low"></div>'
+                f'<div class="ns-body">'
+                f'<div class="ns-tag">{_disc_tag}</div>'
+                f'<div class="ns-action">{_disc_action}</div>'
+                f'<div class="ns-why">{html.escape(_disc_why)}</div>'
+                f'<a class="ns-cta" href="{html.escape(_disc_cta_url, quote=True)}" '
+                f'data-discovery-cta>{_disc_cta_label}</a>'
+                f'</div>'
+                f'<button type="button" class="ns-item-dismiss" data-dismiss-discovery '
+                f'aria-label="Dismiss suggestion">&times;</button>'
+                f'</div>'
+            )
+        except Exception:
+            logger.debug("next-steps discovery row failed", exc_info=True)
+            _disc_html = ""
         return f"""
         <section class="os-card os-action-card ns-card" data-action-card="nextsteps">
           <div class="os-section-head">
@@ -16515,6 +16623,7 @@ def _render_next_steps_queue(
               <div class="ns-empty-sub">No urgent actions right now.</div>
             </div>
           </div>
+          {_disc_html}
           {bench_note_html}
         </section>"""
 
@@ -29309,6 +29418,22 @@ def api_weekly_week():
             str((m.get("right") or {}).get("roster_id", "")),
         )
         return _api_rzm_html if str(_api_vid) in _rids else ""
+    # Cross-links row rides the same re-render for the same reason.
+    _api_xlinks_html = ""
+    try:
+        from dashboard_services.pages.weekly_hub_page import hub_xlinks_html
+        if not ctx.get("offseason_mode"):
+            _api_xlinks_html = hub_xlinks_html(platform, league_id, season)
+    except Exception:
+        _api_xlinks_html = ""
+    def _api_xlinks_for_matchup(m):
+        if not _api_xlinks_html or not _api_vid:
+            return ""
+        _rids = (
+            str((m.get("left") or {}).get("roster_id", "")),
+            str((m.get("right") or {}).get("roster_id", "")),
+        )
+        return _api_xlinks_html if str(_api_vid) in _rids else ""
     matchups = sorted(
         matchups_by_week.get(week, []) or [],
         key=lambda m: 0 if _api_vid and _api_vid in (str((m.get("left") or {}).get("roster_id", "")),
@@ -29406,6 +29531,7 @@ def api_weekly_week():
             roster_positions=ctx.get("roster_positions") or [],
             league_id=ctx.get("resolved_league_id") or league_id,
             rzm_hub_html=_api_rzm_for_matchup(m),
+            hub_links_html=_api_xlinks_for_matchup(m),
             div_by_rid=_api_div_by_rid,
             live_week_stats=_api_live_week_stats,
             platform=platform,
@@ -52486,15 +52612,21 @@ def build_portfolio_body(
         _rooting_today = bool(_games_scheduled_today(season, current_week))
     except Exception:
         _rooting_today = False
+    # Rooting Guide renders OPEN by default on game days (2026-12-16
+    # discovery fixes): it is the one insights row whose value expires
+    # with the slate, so it should not sit collapsed behind a tap. The
+    # accordion script below hydrates it on load via __pfLoadSection;
+    # a manual close still works for the session. Other rows stay
+    # collapsed exactly as before.
     nfl_html = (
         (
-            "<div class='pf-acc' id='pfSecRooting'>"
-            "<button type='button' class='pf-acc-h' data-pf-acc='pfSecRooting' aria-expanded='false'>"
+            "<div class='pf-acc open' id='pfSecRooting'>"
+            "<button type='button' class='pf-acc-h' data-pf-acc='pfSecRooting' aria-expanded='true'>"
             "<span class='pf-acc-name'>Rooting Guide</span>"
             "<span class='pf-acc-sub'>your starters, game by game</span>"
             "<span class='pf-upd' data-rooting-upd></span>"
             "<span class='pf-acc-chev'>▾</span></button>"
-            "<div class='pf-acc-b' id='pfRootingBody' hidden>"
+            "<div class='pf-acc-b' id='pfRootingBody'>"
             "<div class='pf-ins-loading'>Loading your games…</div>"
             "</div></div>"
         ) if _rooting_today else ""
@@ -52782,6 +52914,14 @@ def build_portfolio_body(
         "document.querySelectorAll('[data-pf-acc]').forEach(function(btn){"
         "btn.addEventListener('click',function(){"
         "_pfToggle(btn.getAttribute('data-pf-acc'));});});"
+        # Rooting Guide ships open on game days: start its hydration on
+        # load (immediately, and again on DOMContentLoaded in case the
+        # app bundle's __pfLoadSection was not ready yet; the loader
+        # itself is once-only, so the second call is a no-op).
+        "var _rgSec=document.getElementById('pfSecRooting');"
+        "if(_rgSec&&_rgSec.classList.contains('open')){"
+        "var _rgLoad=function(){if(window.__pfLoadSection)window.__pfLoadSection('pfSecRooting');};"
+        "_rgLoad();document.addEventListener('DOMContentLoaded',_rgLoad);}"
         "})();</script>"
     )
     # Constrain to a centered column so the page doesn't stretch edge-to-edge on

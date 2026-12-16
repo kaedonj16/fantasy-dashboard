@@ -9687,22 +9687,39 @@ function initClinchBanner(root = document) {
         if (!clinch || !clinch.show) return;
         slot._clinch = clinch;
         const c = clinch.counts || {};
+        // (insertion below uses afterbegin so a server-rendered Playoff
+        // Path banner already in this slot stacks underneath, not lost)
         const parts = [];
         if (c.can_clinch) parts.push(`${c.can_clinch} team${c.can_clinch === 1 ? '' : 's'} can clinch a berth`);
         if (c.bye_race) parts.push(`${c.bye_race} in the bye race`);
         if (c.can_be_eliminated) parts.push(`${c.can_be_eliminated} can be eliminated`);
         if (c.already_clinched) parts.push(`${c.already_clinched} already clinched`);
-        slot.innerHTML = `<div class="clinch-banner">
+        slot.insertAdjacentHTML('afterbegin', `<div class="clinch-banner">
           <span class="clinch-banner-trophy" aria-hidden="true">${CLINCH_TROPHY_SVG}</span>
           <span class="clinch-banner-main">
             <span class="clinch-banner-title">Clinch scenarios</span>
             <span class="clinch-banner-sub">Week ${clinch.week}${parts.length ? ' · ' + parts.join(' · ') : ''}</span>
           </span>
           <button type="button" class="clinch-banner-btn" onclick="openClinchModal(this)">View scenarios</button>
-        </div>`;
+        </div>`);
         normalizeClickableAccessibility(slot);
       });
   });
+}
+
+// Playoff Path discovery banner action: switch to the League Outlook
+// section first (the mobile section switch; harmless on desktop where
+// both sections show), then activate the Playoff Path tab itself, which
+// also kicks off its lazy load. Safe to click repeatedly.
+function activatePlayoffPath(btn) {
+  const wrap = btn.closest('.std-rework');
+  if (!wrap) return;
+  const segBtns = wrap.querySelectorAll('.st-sec-btn');
+  if (segBtns.length > 1 && typeof switchStandingsSection === 'function') {
+    switchStandingsSection(segBtns[1], 'power');
+  }
+  const tab = wrap.querySelector('.tab-btn[data-tab="playoff-path"]');
+  if (tab) tab.click();
 }
 
 function openClinchModal(btn) {
@@ -15958,7 +15975,8 @@ window.initTradePage = function initTradePage(root = document) {
 
     // Auto-open the Trade Hub when arriving via ?tab=suggestions or ?tab=hub link
     const _hubTabParam = new URLSearchParams(window.location.search).get("tab");
-    if (_hubTabParam === "suggestions" || _hubTabParam === "hub") {
+    if (_hubTabParam === "suggestions" || _hubTabParam === "hub"
+        || new URLSearchParams(window.location.search).has("subtab")) {
       switchTab("suggestions");
     }
 
@@ -17593,7 +17611,16 @@ window.initTradePage = function initTradePage(root = document) {
       if (v === "strategy") return "suggestions";
       return ["suggestions", "targets", "market", "saved"].includes(v) ? v : "suggestions";
     }
-    let _activeSubtab    = _hubStoredSubtab();
+    // URL spelling for each sub-tab id (the shareable form). "market" is
+    // spelled "market-intel" in URLs so /trade-intel style links read
+    // naturally; both spellings parse back to the same sub-tab.
+    const _HUB_SUBTAB_URL = { suggestions: "suggestions", targets: "targets", market: "market-intel", saved: "saved" };
+    function _hubUrlSubtab() {
+      const v = new URLSearchParams(window.location.search).get("subtab") || "";
+      if (v === "market-intel" || v === "market") return "market";
+      return ["suggestions", "targets", "saved"].includes(v) ? v : null;
+    }
+    let _activeSubtab    = _hubUrlSubtab() || _hubStoredSubtab();
     let _activeArchetype = localStorage.getItem("sugg-archetype") || "";
     let _strategyData    = [];
     let _strategyFilter  = null;
@@ -17633,6 +17660,19 @@ window.initTradePage = function initTradePage(root = document) {
     function _setSuggSubtab(tab) {
       _activeSubtab = tab;
       localStorage.setItem("sugg-subtab", tab);
+      // Keep the sub-tab in the URL (replaceState, no reload) so hub
+      // views are shareable and refresh-safe: ?tab=hub&subtab=<id>.
+      // Only while the hub itself is on screen: a calculator visit must
+      // not grow a subtab param for a tab the user never opened.
+      try {
+        const _su = new URL(window.location.href);
+        const _hubOpen = (suggTab && suggTab.style.display !== "none")
+          || _su.searchParams.has("subtab");
+        if (_hubOpen && _su.searchParams.get("subtab") !== _HUB_SUBTAB_URL[tab]) {
+          _su.searchParams.set("subtab", _HUB_SUBTAB_URL[tab]);
+          history.replaceState(null, "", _su);
+        }
+      } catch (e) { /* URL/history unavailable: sub-tab still switches */ }
       const panels = { suggestions: suggPanel, targets: targetsPanel, market: marketPanel, saved: savedPanel };
       Object.keys(panels).forEach(k => {
         const el = panels[k];
@@ -17753,8 +17793,9 @@ window.initTradePage = function initTradePage(root = document) {
     if (leagueInputEl2) leagueInputEl2.addEventListener("change", _onContextChangePatch);
     if (seasonInputEl2) seasonInputEl2.addEventListener("change", _onContextChangePatch);
 
-    // Restore sub-tab on load
-    setTimeout(() => { _setSuggSubtab(_hubStoredSubtab()); }, 0);
+    // Restore sub-tab on load: an explicit ?subtab= in the URL wins over
+    // the stored preference; without one, localStorage behavior is as before.
+    setTimeout(() => { _setSuggSubtab(_hubUrlSubtab() || _hubStoredSubtab()); }, 0);
 
     // Deep link from the Front Office report's Potential trade targets:
     // ?build=<player_id>&name=<player_name> opens the Targets sub-tab
@@ -20136,9 +20177,38 @@ function initRecapPage(root = document) {
 // Master Initializer
 // ------------------------------------------------------------
 
+// Next Steps discovery row (all-set state only): the server renders one
+// row with a data-discovery-key scoped to season + week + feature. A
+// dismissal or a CTA click stores that key in localStorage; rows whose
+// key is stored never render visibly again that week.
+function initDiscoveryRows(root = document) {
+  (root || document).querySelectorAll('[data-discovery-key]').forEach(row => {
+    try {
+      if (window.localStorage.getItem(row.getAttribute('data-discovery-key'))) {
+        row.style.display = 'none';
+      }
+    } catch (e) { /* storage unavailable: row simply stays visible */ }
+  });
+}
+if (!window._discoveryRowsBound) {
+  window._discoveryRowsBound = true;
+  document.addEventListener('click', function (event) {
+    const dismiss = event.target.closest('[data-dismiss-discovery]');
+    const cta = event.target.closest('[data-discovery-cta]');
+    const btn = dismiss || cta;
+    if (!btn) return;
+    const row = btn.closest('[data-discovery-key]');
+    if (!row) return;
+    try { window.localStorage.setItem(row.getAttribute('data-discovery-key'), '1'); } catch (e) {}
+    if (dismiss) row.style.display = 'none';
+  });
+  document.addEventListener('DOMContentLoaded', function () { initDiscoveryRows(document); });
+}
+
 window.initPageRoot = function initPageRoot(root = document) {
   // Per-page coach marks re-check after every soft-nav swap.
   setTimeout(function () { if (window.FeatureOnboarding) window.FeatureOnboarding.check(); }, 700);
+  if (typeof initDiscoveryRows === 'function') initDiscoveryRows(root);
   initManagerPills(root);
   initCardTabs(root);
   // Unread alert dots (Weekly Recap / Breakouts): re-evaluate on every swap.
@@ -37447,6 +37517,11 @@ function setupFunAwardsGrid() {
     { label: 'Breakout Engine', keywords: ['breakout'], path: '/breakouts', icon: 'fa-fire' },
     { label: 'Compare Players', keywords: ['compare'], path: '/compare', icon: 'fa-scale-balanced' },
     { label: 'Advanced Metrics', keywords: ['metrics', 'advanced'], path: '/metrics', icon: 'fa-chart-bar' },
+    { label: 'Autopilot', keywords: ['autopilot', 'auto', 'automatic', 'espn'], path: '/autopilot', icon: 'fa-wand-magic-sparkles' },
+    { label: 'Front Office', keywords: ['front', 'office', 'report', 'gm', 'memo'], path: '/dashboard', suffix: '#os-jump-report-card', icon: 'fa-briefcase' },
+    { label: 'Draft Database', keywords: ['draft', 'database', 'data'], path: '/draft-database', icon: 'fa-database' },
+    { label: 'NFL Team Rankings', keywords: ['nfl', 'team', 'rankings', 'teams'], path: '/nfl-teams', icon: 'fa-shield' },
+    { label: 'Strategy Guides', keywords: ['strategy', 'guides', 'guide', 'learn'], path: '/guides', icon: 'fa-book-open', abs: true },
   ];
 
   function setup() {

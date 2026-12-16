@@ -345,13 +345,13 @@ from dashboard_services.pages.trade_intel_page import _TI_SOURCE_NOTE
 @trade_bp.route("/<platform>/<int:season>/<league_id>/trade-intel")
 def page_trade_intel(platform: str, season: int, league_id: str):
     """Trade Intel now lives in the Trade Hub (Market Intel tab)."""
-    return redirect(f"/{platform}/{season}/{league_id}/trade?tab=suggestions", code=302)
+    return redirect(f"/{platform}/{season}/{league_id}/trade?tab=hub&subtab=market-intel", code=302)
 
 
 @trade_bp.route("/trade-intel")
 def page_trade_intel_guest():
     """Trade Intel now lives in the Trade Hub (Market Intel tab)."""
-    return redirect("/trade?tab=suggestions", code=302)
+    return redirect("/trade?tab=hub&subtab=market-intel", code=302)
 
 
 # ── Trade Database ─────────────────────────────────────────────────────────────

@@ -42,6 +42,31 @@ def scorezone_moments_hub_html(platform: str, league_id: str, season, week=None)
     )
 
 
+def hub_xlinks_html(platform: str, league_id: str, season, include_scout: bool = True) -> str:
+    """Matchup slide cross-links row (discovery fix): one hairline row
+    under the win-probability bar of the viewer's own slide, linking to
+    Opponent Scout and Schedule Rankings. Schedule Rankings is an NFL
+    player-level tool, so its reason line stays player-level."""
+    base = (f"/{_html.escape(str(platform), quote=True)}"
+            f"/{_html.escape(str(season), quote=True)}"
+            f"/{_html.escape(str(league_id), quote=True)}")
+    scout_link = ""
+    if include_scout:
+        scout_link = (
+            f'<a class="m-xlink" href="{base}/weekly?tab=scout">'
+            '<span class="m-xlink-title">Scout this matchup</span>'
+            '<span class="m-xlink-sub">Where their defense is soft</span></a>'
+        )
+    return (
+        '<div class="m-xlinks" data-hub-xlinks>'
+        + scout_link
+        + f'<a class="m-xlink" href="{base}/schedule">'
+        '<span class="m-xlink-title">Schedule Rankings</span>'
+        '<span class="m-xlink-sub">Your players with the softest schedules ahead</span></a>'
+        '</div>'
+    )
+
+
 def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
     """Weekly Hub body.
 
@@ -272,6 +297,23 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
             str((m.get("right") or {}).get("roster_id", "")),
         )
         return _rzm_hub_html if str(_hub_vid) in _rids else ""
+
+    # Cross-links row: same gating as the Moments launcher (matchup
+    # preview on, not offseason, viewer's own slide only). The Scout
+    # link rides only when a viewer is resolved, which is the Scout
+    # tab's own sign-in gate; in generic bodies the row is parked in a
+    # holder and the client moves it under the viewer's slide.
+    _xlinks_html = ""
+    if _show_matchup_preview and not offseason_mode:
+        _xlinks_html = hub_xlinks_html(platform, league_id, season)
+    def _xlinks_html_for_matchup(m):
+        if not _xlinks_html or not _hub_vid:
+            return ""
+        _rids = (
+            str((m.get("left") or {}).get("roster_id", "")),
+            str((m.get("right") or {}).get("roster_id", "")),
+        )
+        return _xlinks_html if str(_hub_vid) in _rids else ""
     slides = [
         render_matchup_slide(
             season,
@@ -292,6 +334,7 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
             div_records=_hub_div_records,
             league_id=_gotw_lid,
             rzm_hub_html=_rzm_html_for_matchup(m),
+            hub_links_html=_xlinks_html_for_matchup(m),
             div_by_rid=_hub_div_by_rid,
             streaks=_hub_streaks,
             live_week_stats=_hub_live_week_stats,
@@ -535,12 +578,20 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
             f'<div data-rzm-hub-holder hidden>{_rzm_hub_html}</div>'
             if generic and _rzm_hub_html else ""
         )
+        # Same parking pattern for the cross-links row: no slide carries
+        # it server-side in a cached generic body; the client moves it
+        # under the viewer's own slide, after the win bar.
+        _xlinks_holder = (
+            f'<div data-hub-xlinks-holder hidden>{_xlinks_html}</div>'
+            if generic and _xlinks_html else ""
+        )
         _wk_matchups_panel = f"""
             <div class="tab-panel active" data-tab="matchups">
               <div class="matchups-shell">
                 {_ls_tabs_html}
                 {_ls_embedded_json}
                 {_rzm_holder}
+                {_xlinks_holder}
                 <div id="weeklyMatchupsContainer">
                   {matchup_html}
                 </div>
@@ -1192,6 +1243,13 @@ def _hub_generic_script(platform, season, league_id) -> str:
         var dots = mySlide.querySelector('.m-dots');
         if (dots) dots.insertAdjacentElement('afterend', hub);
         else mySlide.insertBefore(hub, mySlide.firstChild);
+      }}
+      var xl = document.querySelector('[data-hub-xlinks-holder] [data-hub-xlinks]');
+      if (xl) {{
+        var winBar = mySlide.querySelector('.m-head .m-win-bar');
+        if (winBar) winBar.insertAdjacentElement('afterend', xl);
+        else if (dots) dots.insertAdjacentElement('beforebegin', xl);
+        else mySlide.insertBefore(xl, mySlide.firstChild);
       }}
     }}
   }}

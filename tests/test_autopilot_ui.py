@@ -732,4 +732,9 @@ def test_nav_item_for_both_usable_leagues_only(_nav_env, monkeypatch):
         assert menu and "Autopilot" in menu.group(0), league_id
     with app.app.test_request_context("/sleeper/2026/123456789/dashboard"):
         html = app.build_nav("123456789", "dashboard", "sleeper", 2026)
-    assert "Autopilot" not in html
+    # Discovery fix (2026-12-16): a gate-closed league no longer hides
+    # Autopilot entirely; it renders the LOCKED item (paywall button,
+    # never a link to /autopilot) in the same Play slot.
+    menu = re.search(r"id='weeklyNavMenu'.*?</div>", html, re.S)
+    assert menu and "showPaywall('autopilot')" in menu.group(0)
+    assert "/autopilot" not in menu.group(0)
