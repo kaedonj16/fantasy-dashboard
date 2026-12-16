@@ -127,7 +127,7 @@ PLAYERS_ORDER = [
     "Player Rankings", "Top Movers", "Compare Players", "Prospect Rankings",
 ]
 
-RESEARCH_ORDER = ["NFL Team Rankings", "Advanced Metrics", "Breakout Engine"]
+RESEARCH_ORDER = ["NFL Team Rankings", "Advanced Metrics", "Breakout Engine", "Strategy Guides"]
 
 LEAGUE_DESKTOP = [
     ("item", "Standings"), ("item", "Teams"), ("item", "Activity"),
@@ -210,7 +210,7 @@ def test_sheet_league_history_group(nav_env):
 
 
 def test_research_pages_light_research_pill_in_league_nav(nav_env):
-    for active in ("nfl-teams", "advanced-metrics", "breakouts"):
+    for active in ("nfl-teams", "advanced-metrics", "breakouts", "guides"):
         html = _league_nav(nav_env, active=active)
         assert "class='nav-pill active' id='researchNavBtn'" in html
         assert "class='nav-pill active' id='playersNavBtn'" not in html

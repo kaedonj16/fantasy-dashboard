@@ -5377,6 +5377,7 @@ _NAV_PAGE_META = {
     "advanced-metrics": ("bars2", "league_pages.page_advanced_metrics", ""),
     "nfl-teams": ("shield", "league_pages.page_nfl_teams", ""),
     "breakouts": ("radar", "page_breakouts", ""),
+    "guides": ("news", "public.guides_index", ""),
     "prospects": ("award", "page_prospects", ""),
     "impact-tracker": ("pulse", "page_impact_tracker", ""),
     "draft-history": ("history", "tool_pages.page_draft_history", ""),
@@ -5755,6 +5756,7 @@ def _mobile_nav(active: str, league_id, platform, season) -> str:
     research_html = _sec("Research", [
         _sl("nfl-teams", "NFL Team Rankings"), _sl("advanced-metrics", "Advanced Metrics"),
         _sl("breakouts", "Breakout Engine", pro=True, badge_html=_bo_dot_in),
+        _sl("guides", "Strategy Guides"),
     ])
 
     portfolio_link = ""
@@ -5794,7 +5796,7 @@ def _mobile_nav(active: str, league_id, platform, season) -> str:
         "League": {"standings", "teams", "activity", "league_health", "awards", "graphs", "history"},
         "Players": {"players", "compare", "top-movers", "prospects", "impact-tracker"},
         "Draft": {"draft", "draft-cheat-sheet", "keeper", "draft-history", "draft-recap", "draft-database"},
-        "Research": {"nfl-teams", "advanced-metrics", "breakouts"},
+        "Research": {"nfl-teams", "advanced-metrics", "breakouts", "guides"},
     }
     # Category rows are two-line: the section's representative icon, the
     # label, and a muted sublabel naming what's inside. When the current
@@ -5806,7 +5808,7 @@ def _mobile_nav(active: str, league_id, platform, season) -> str:
         "League": ("standings", "Standings, Teams, Activity"),
         "Players": ("players", "Rankings, Compare, Top Movers"),
         "Draft": ("draft", "Draft Room, Cheat Sheet, History"),
-        "Research": ("nfl-teams", "NFL Team Rankings, Advanced Metrics, Breakout Engine"),
+        "Research": ("nfl-teams", "NFL Team Rankings, Advanced Metrics, Breakout Engine, Guides"),
     }
     _cat_labels = {
         "weekly": "Matchups", "scorezone": "ScoreZone",
@@ -5825,13 +5827,14 @@ def _mobile_nav(active: str, league_id, platform, season) -> str:
         "keeper": "Keeper Assistant", "draft-history": "Draft History",
         "draft-recap": "Draft Recap", "awards": "Awards", "graphs": "Graphs",
         "history": "League History", "nfl-teams": "NFL Team Rankings",
+        "guides": "Strategy Guides",
     }
     # Sublabel items are shortened forms of some panel labels; map a current
     # label back to its sublabel item so it is not repeated after the lead.
     _cat_alias = {
         "Trade Calculator": "Calculator", "Trade Hub": "Hub",
         "Trade Database": "Database", "Player Rankings": "Rankings",
-        "Compare Players": "Compare",
+        "Compare Players": "Compare", "Strategy Guides": "Guides",
     }
 
     def _category_row(label):
@@ -6048,6 +6051,7 @@ def _mobile_nav_guest(active: str) -> str:
         _gl("/nfl-teams", "NFL Team Rankings", "nfl-teams"),
         _gl("/metrics", "Advanced Metrics", "advanced-metrics"),
         _gl("/breakouts", "Breakout Engine", "breakouts", pro=True),
+        _gl("/guides", "Strategy Guides", "guides"),
     ])
     draft_html = _sec("Draft", [
         _gl("/draft", "Draft Room", "draft"),
@@ -6078,6 +6082,8 @@ def _mobile_nav_guest(active: str) -> str:
     guest_groups = {
         "Trades": {"trade", "trade-suggestions", "trade-database"},
         "Players": {"players", "compare", "top-movers", "prospects"},
+        # Guides is linked from the Research panel too, but its canonical
+        # guest category is Learn, so only Learn claims it as current.
         "Research": {"nfl-teams", "advanced-metrics", "breakouts"},
         "Draft": {"draft", "draft-cheat-sheet", "draft-history", "draft-recap", "draft-database"},
         "Learn": {"guides", "glossary", "faq", "about", "contact", "support", "pricing"},
@@ -6087,7 +6093,7 @@ def _mobile_nav_guest(active: str) -> str:
     _guest_cat_meta = {
         "Trades": ("trade", "Calculator, Hub, Database"),
         "Players": ("players", "Rankings, Compare, Top Movers"),
-        "Research": ("nfl-teams", "NFL Team Rankings, Advanced Metrics, Breakout Engine"),
+        "Research": ("nfl-teams", "NFL Team Rankings, Advanced Metrics, Breakout Engine, Guides"),
         "Draft": ("draft", "Draft Room, Cheat Sheet, History"),
         "Learn": ("guides", "Guides, Glossary, FAQ"),
     }
@@ -6718,7 +6724,10 @@ def build_nav(league_id: Optional[str], active: str, platform: str, season: int)
                 ("NFL Team Rankings", "/nfl-teams", "nfl-teams"),
                 ("Advanced Metrics", "/metrics", "advanced-metrics"),
                 (f"Breakout Engine <span class='nav-pro-badge'>PRO</span>{_bo_new_badge}{_bo_dot_in}", "/breakouts", "breakouts"),
-            ], ["nfl-teams", "advanced-metrics", "breakouts"], "researchNavDropdown",
+                # Guides' canonical guest parent is Learn (exactly one pill
+                # may light), so this discovery link carries its own key.
+                ("Strategy Guides", "/guides", "guides-research"),
+            ], ["nfl-teams", "advanced-metrics", "breakouts", "guides-research"], "researchNavDropdown",
                 btn_badge_html=_bo_dot),
             simple_dropdown("Draft", [
                 ("Draft Room", "/draft", "draft"),
@@ -7057,7 +7066,8 @@ def build_nav(league_id: Optional[str], active: str, platform: str, season: int)
         ("NFL Team Rankings", "league_pages.page_nfl_teams", "nfl-teams", False),
         ("Advanced Metrics", "league_pages.page_advanced_metrics", "advanced-metrics", False),
         (f"Breakout Engine <span class='nav-pro-badge'>PRO</span>{_bo_new_badge}{_bo_dot_in}", "page_breakouts", "breakouts", False),
-    ], ["nfl-teams", "advanced-metrics", "breakouts"], "researchNavDropdown",
+        ("Strategy Guides", "public.guides_index", "guides", False),
+    ], ["nfl-teams", "advanced-metrics", "breakouts", "guides"], "researchNavDropdown",
         btn_badge_html=_bo_dot))
     if session.get("viewer_username") or session.get("account_id"):
         _portfolio_cls = "nav-pill active" if active == "portfolio" else "nav-pill"
