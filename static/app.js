@@ -42721,6 +42721,28 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
   // via renderSummary, so the bar goes stale without this. Sums across cards
   // with summaryGood=true (fresh data), falling back to server-rendered
   // data-wins/data-losses/data-ties for not-yet-hydrated cards.
+  // Shared split bar + context line for the Record / Last Week summary
+  // cells (2026-12-16): the value stays navy, the win/loss read lives in
+  // the bar (green fill = win share over a loss-tinted track) and the
+  // context text. One helper serves both cells; no data hides both pieces.
+  function pfStatSplit(valueEl, splitAttr, ctxAttr, w, l, t, ctxText) {
+    var stat = valueEl.closest ? valueEl.closest('.pf-stat') : null;
+    if (!stat) return;
+    var split = stat.querySelector('[' + splitAttr + ']');
+    var ctx = stat.querySelector('[' + ctxAttr + ']');
+    var total = w + l + t;
+    if (!total) {
+      if (split) split.hidden = true;
+      if (ctx) ctx.hidden = true;
+      return;
+    }
+    if (split) {
+      split.hidden = false;
+      var fill = split.firstElementChild;
+      if (fill) fill.style.width = (100 * w / total).toFixed(1) + '%';
+    }
+    if (ctx) { ctx.hidden = false; ctx.textContent = ctxText; }
+  }
   function updateAggregateRecord() {
     var agg = document.querySelector('[data-portfolio-agg-record]');
     if (!agg) return;
@@ -42742,9 +42764,13 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
     agg.dataset.wins = String(wins);
     agg.dataset.losses = String(losses);
     agg.dataset.ties = String(ties);
+    // Value stays navy (2026-12-16): no color-win/color-loss on the
+    // number; the split bar + win-rate line carry the read instead.
     agg.classList.remove('color-win', 'color-loss');
-    if (wins > losses) agg.classList.add('color-win');
-    else if (losses > wins) agg.classList.add('color-loss');
+    var recTotal = wins + losses + ties;
+    pfStatSplit(agg, 'data-portfolio-agg-split', 'data-portfolio-agg-ctx',
+      wins, losses, ties,
+      recTotal ? (100 * wins / recTotal).toFixed(1) + '% win rate' : '');
   }
   // Recompute the "Last Week" W-L-T in the portfolio summary bar as cards
   // hydrate. Mirrors updateAggregateRecord: the server-rendered total only
@@ -42780,9 +42806,10 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
     if (agg._pfLw === lwStr) return;
     agg._pfLw = lwStr;
     agg.textContent = lwStr;
+    // Value stays navy (2026-12-16), same shared template as Record.
     agg.classList.remove('color-win', 'color-loss');
-    if (w > l) agg.classList.add('color-win');
-    else if (l > w) agg.classList.add('color-loss');
+    pfStatSplit(agg, 'data-portfolio-lw-split', 'data-portfolio-lw-ctx',
+      w, l, t, w + ' of ' + (w + l + t) + ' won');
   }
 
   // Score/result band only: your score vs opponent (with projected
