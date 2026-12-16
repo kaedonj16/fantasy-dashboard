@@ -175,11 +175,12 @@ def _drop_indexes(conn, indexes, apply: bool) -> None:
             print(f"  would run: DROP INDEX CONCURRENTLY IF EXISTS {name}")
 
 
-def _batched_delete(conn, label: str, delete_sql: str, params: tuple, apply: bool) -> int:
+def _batched_delete(conn, label: str, delete_sql: str, params: tuple) -> int:
     """Run a DELETE ... WHERE <cond> AND <pk> IN (SELECT ... LIMIT n) loop.
 
     delete_sql must contain a single %s for the batch limit inside a
-    sub-select on the table's key. Commits per batch.
+    sub-select on the table's key. Commits per batch. Callers only invoke
+    this on their apply path, so there is no dry-run mode here.
     """
     total = 0
     while True:
