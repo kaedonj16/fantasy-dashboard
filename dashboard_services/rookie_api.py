@@ -2161,6 +2161,16 @@ _SEASON_COLS = (
     "dominator_rating", "market_share_yards", "market_share_tds",
     "yds_per_carry", "yds_per_reception", "yds_per_attempt",
     "completion_pct", "td_int_ratio",
+    # The model's per-season production price reads these (the
+    # grading assembly loads them all): team_pass_yards selects the
+    # pass-share dominator branch over the stored-dominator fallback,
+    # sagarin_team_rating adjusts that share, and the room_*
+    # aggregates carry the room multiplier. Without them the modal's
+    # priced-season price silently diverged from the grade's own
+    # price for the same season (Harris 2025: 67.4 displayed vs
+    # 62.97 graded on the same basis, 2026-12-16 audit).
+    "team_pass_yards", "sagarin_team_rating",
+    "room_games", "room_mate_all_yds", "room_mate_rec_yds",
 )
 
 
