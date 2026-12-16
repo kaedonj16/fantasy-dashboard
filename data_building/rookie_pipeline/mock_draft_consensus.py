@@ -20,6 +20,21 @@ def _slug(name: str) -> str:
     return re.sub(r"[^A-Z0-9]+", "_", name.upper().replace(".", "")).strip("_")
 
 
+def player_id_for(draft_year: int, player_name: str) -> str:
+    """The canonical prospect id minted from a name: ROOKIE_<YEAR>_<SLUG>.
+
+    Every writer of prospect-keyed rows (mock entries, consensus,
+    seed fallback) mints ids here so the form lives in exactly one
+    place. NOTE: a minted id is a candidate key, not a guarantee —
+    a class whose prospect store was seeded from a file carrying a
+    different id dialect (the 2027 seed file's lowercase ids) stores
+    those players under the seed's form, so writers that persist
+    rows must resolve minted ids against the store first
+    (pipeline._resolve_stored_player_id) or the row silently joins
+    to nobody."""
+    return f"ROOKIE_{int(draft_year)}_{_slug(player_name)}"
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Position-adjusted draft capital scoring
 # ─────────────────────────────────────────────────────────────────────────────
@@ -140,7 +155,7 @@ def build_mock_draft_consensus_from_scraped(
         if not player_name:
             continue
 
-        player_id = f"ROOKIE_{draft_year}_{_slug(player_name)}"
+        player_id = player_id_for(draft_year, player_name)
         pick_num = pick_data.get("projected_pick", 999)
         mock_date = pick_data.get("mock_date", date.today().isoformat())
         source_label = pick_data.get("analyst_name") or pick_data.get("source") or f"mock_{mock_date}"

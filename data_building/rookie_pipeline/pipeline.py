@@ -21,7 +21,6 @@ import logging
 import os
 from datetime import date, timedelta
 from typing import Any, Dict, List, Optional, Set, Tuple
-from data_building.rookie_pipeline.mock_draft_consensus import _slug
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1106,17 +1105,32 @@ def upsert_mock_entries_from_scraped(scraped_picks: List[Dict], draft_year: int,
         draft_year: Draft year
         conn: Database connection
     """
+    from .mock_draft_consensus import player_id_for
+
     saved = 0
     skipped = 0
 
     with conn.cursor() as cur:
+        # Resolve minted ids to the store's own id per player: the
+        # EXISTS gate below compares exact strings, and a class
+        # seeded in another id dialect (2027's lowercase seed ids)
+        # otherwise has every entry silently skipped.
+        try:
+            resolve = _stored_id_resolver(cur, draft_year)
+        except Exception as exc:
+            print(f"[pipeline] Mock entry id resolution unavailable - "
+                  f"{type(exc).__name__}: {exc}; using minted ids")
+            resolve = lambda pid: pid  # noqa: E731
         for pick in scraped_picks:
             player_name = pick.get("player_name", "").strip()
             if not player_name:
                 continue
 
-            # Generate player_id
-            player_id = f"ROOKIE_{draft_year}_{_slug(player_name)}"
+            # Generate player_id, resolved to the stored form
+            player_id = resolve(player_id_for(draft_year, player_name))
+            if player_id is None:
+                skipped += 1
+                continue
 
             try:
                 # Use savepoint to allow rollback on individual errors
@@ -1182,6 +1196,7 @@ def upsert_mock_entries(draft_year: int, conn) -> int:
     scraped_picks.extend(pfn_picks)
 
     # Convert scraped picks to entry format with player_ids
+    from .mock_draft_consensus import player_id_for
     scraped_entries = []
     for pick in scraped_picks:
         player_name = pick.get("player_name", "").strip()
@@ -1189,7 +1204,7 @@ def upsert_mock_entries(draft_year: int, conn) -> int:
             continue
 
         # Generate player_id using same format as prospects
-        player_id = f"ROOKIE_{draft_year}_{_slug(player_name)}"
+        player_id = player_id_for(draft_year, player_name)
 
         scraped_entries.append({
             "player_id": player_id,
@@ -1209,7 +1224,22 @@ def upsert_mock_entries(draft_year: int, conn) -> int:
     skipped = 0
 
     with conn.cursor() as cur:
+        # Resolve minted ids to the store's own id per player: the
+        # EXISTS gate below compares exact strings, and a class
+        # seeded in another id dialect (2027's lowercase seed ids)
+        # otherwise has every entry silently skipped.
+        try:
+            resolve = _stored_id_resolver(cur, draft_year)
+        except Exception as exc:
+            print(f"[pipeline] Mock entry id resolution unavailable - "
+                  f"{type(exc).__name__}: {exc}; using minted ids")
+            resolve = lambda pid: pid  # noqa: E731
         for e in all_entries:
+            stored_pid = resolve(e["player_id"])
+            if stored_pid is None:
+                skipped += 1
+                continue
+            e = {**e, "player_id": stored_pid}
             try:
                 cur.execute(
                     """
@@ -1437,6 +1467,62 @@ def load_actual_picks_from_db(draft_year: int, conn) -> Dict[str, Dict[str, Any]
     return result
 
 
+def _stored_id_resolver(cur, draft_year: int):
+    """Resolve candidate player_ids to the prospect store's own id
+    for that player, for one draft class.
+
+    The store's id dialect is whatever the player's original writer
+    used: the 2027 seed class carries the bundled seed file's
+    lowercase ids, while intake/discovery write the canonical
+    uppercase mint. A candidate matching a stored id exactly wins;
+    otherwise a case-insensitive match on the full id resolves to
+    the stored form; anything else resolves to None (no such
+    player). Writers of prospect-keyed rows (mock entries,
+    consensus) resolve through this so a row can never be persisted
+    under an id that joins to nobody — the failure mode that
+    silently dropped every scraped mock entry for the 2027 seed
+    class (its EXISTS gate compared the uppercase mint against
+    lowercase stored ids and skipped every one)."""
+    import re
+    cur.execute(
+        "SELECT player_id FROM rookie_prospects WHERE draft_class_year = %s",
+        (draft_year,))
+    exact = set()
+    folded = {}
+    squashed = {}
+    squashed_collisions = set()
+    for row in cur.fetchall():
+        pid = row["player_id"] if isinstance(row, dict) else row[0]
+        if not pid:
+            continue
+        exact.add(pid)
+        folded.setdefault(str(pid).lower(), pid)
+        # Punctuation-insensitive fold: the seed dialect also drops
+        # apostrophes the canonical slug splits on (the seed stores
+        # 'treydez_green'; the mint produces 'TREY_DEZ_GREEN'). A
+        # squashed key that two stored ids share is dropped from
+        # the map rather than resolved arbitrarily.
+        key = re.sub(r"[^a-z0-9]", "", str(pid).lower())
+        if key in squashed and squashed[key] != pid:
+            squashed_collisions.add(key)
+        else:
+            squashed[key] = pid
+    for key in squashed_collisions:
+        squashed.pop(key, None)
+
+    def resolve(player_id):
+        if not player_id:
+            return None
+        if player_id in exact:
+            return player_id
+        hit = folded.get(str(player_id).lower())
+        if hit:
+            return hit
+        return squashed.get(re.sub(r"[^a-z0-9]", "", str(player_id).lower()))
+
+    return resolve
+
+
 def build_seed_consensus(prospects: List[Dict]) -> Dict[str, Dict]:
     """
     Fallback draft-capital consensus from the bundled seed's projected picks.
@@ -1444,12 +1530,28 @@ def build_seed_consensus(prospects: List[Dict]) -> Dict[str, Dict]:
     DB-built consensus always wins; this only fills gaps. Marked clearly as
     seed-derived with low confidence.
     """
-    from .mock_draft_consensus import pick_to_draft_capital_score
+    from .mock_draft_consensus import pick_to_draft_capital_score, player_id_for
     consensus: Dict[str, Dict] = {}
     for p in prospects:
         pick = p.get("projected_pick")
-        pid = p.get("player_id")
-        if not pick or not pid:
+        if not pick:
+            continue
+        # Mint the key from name + class year; never trust the seed
+        # file's stored player_id verbatim. The file's id dialect is
+        # its own (the 2027 seed writes lowercase ids), and a copied
+        # key unjoins the moment the file's dialect and the prospect
+        # store's diverge. The minted key is resolved to the store's
+        # own id before scoring and persisting
+        # (build_consensus_from_db_entries / upsert_mock_consensus).
+        pid = None
+        if p.get("name") and p.get("draft_class_year"):
+            try:
+                pid = player_id_for(int(p["draft_class_year"]), p["name"])
+            except (TypeError, ValueError):
+                pid = None
+        if not pid:
+            pid = (p.get("player_id") or "").strip() or None
+        if not pid:
             continue
         try:
             pick = int(pick)
@@ -1611,6 +1713,30 @@ def build_consensus_from_db_entries(draft_year: int, conn) -> Dict[str, Dict]:
         except Exception as exc:
             print(f"[pipeline] Seed consensus fallback failed - {type(exc).__name__}: {exc}")
 
+    # ── Step 4: resolve every key to the prospect store's own id ──
+    # Entry-derived and actual-pick keys already carry stored ids
+    # (they come from a join / the prospects table), so they pass
+    # through untouched; seed-fallback keys were minted from names
+    # and may sit in the other id dialect. A minted key whose
+    # resolved form is already present loses (real data — entries
+    # or actual picks — outranks the seed fallback). An
+    # unresolvable key is left in place here; upsert_mock_consensus
+    # drops it with a warning rather than persisting a row that
+    # joins to nobody.
+    try:
+        with conn.cursor() as cur:
+            resolve = _stored_id_resolver(cur, draft_year)
+        remapped: Dict[str, Dict] = {}
+        for pid, entry in consensus_map.items():
+            stored = resolve(pid)
+            if stored is None or stored == pid:
+                remapped.setdefault(pid, entry)
+            elif stored not in consensus_map and stored not in remapped:
+                remapped[stored] = entry
+        consensus_map = remapped
+    except Exception as exc:
+        print(f"[pipeline] Consensus id resolution failed - {type(exc).__name__}: {exc}")
+
     return consensus_map
 
 
@@ -1626,7 +1752,25 @@ def upsert_mock_consensus(consensus_map: Dict[str, Dict], draft_year: int, conn)
     saved = 0
     skipped = 0
     with conn.cursor() as cur:
+        # Final write guard: persist every row under the prospect
+        # store's own id for that player, and drop any key that
+        # resolves to no stored prospect. A consensus row under an
+        # unresolved id joins to nobody and silently suppresses the
+        # player's projected pick everywhere it is displayed.
+        try:
+            resolve = _stored_id_resolver(cur, draft_year)
+        except Exception as exc:
+            print(f"[pipeline] Consensus id resolution unavailable - "
+                  f"{type(exc).__name__}: {exc}; writing keys as given")
+            resolve = lambda pid: pid  # noqa: E731
         for pid, c in consensus_map.items():
+            stored_pid = resolve(pid)
+            if stored_pid is None:
+                print(f"[pipeline] Dropping consensus for {pid}: no matching "
+                      f"prospect in the {draft_year} store")
+                skipped += 1
+                continue
+            pid = stored_pid
             try:
                 cur.execute("SAVEPOINT save_consensus")
                 cur.execute(
