@@ -8367,13 +8367,19 @@ def render_page(
         session["last_platform"] = platform
         session["last_season"] = season
         if session.get("account_id"):
-            try:
-                from dashboard_services.accounts import set_last_active_league
-                set_last_active_league(
-                    int(session["account_id"]), str(platform), str(league_id), int(season),
-                )
-            except Exception:
-                logger.warning("[account] could not record last active league", exc_info=True)
+            # The DB record only changes when the league does: once this
+            # session has recorded a league, repeat views of pages in the
+            # same league skip the (SELECT + UPDATE) write entirely.
+            _active_league_key = f"{platform}:{league_id}:{season}"
+            if session.get("_last_active_league_key") != _active_league_key:
+                try:
+                    from dashboard_services.accounts import set_last_active_league
+                    if set_last_active_league(
+                        int(session["account_id"]), str(platform), str(league_id), int(season),
+                    ):
+                        session["_last_active_league_key"] = _active_league_key
+                except Exception:
+                    logger.warning("[account] could not record last active league", exc_info=True)
     # For public pages (no league context), inherit the session's last league so
     # SIGNED-IN visitors keep their league nav. A logged-out visitor gets the
     # guest nav even if the session still remembers a league from a public/shared
@@ -8435,6 +8441,17 @@ def render_page(
     _use_lite = (bool(kwargs.get("lite_js"))
                  and not _session_signed_in()
                  and bool(_FEATURES_JS_FILE))
+    # Opt-in exception to the rule above (lite_signed_in): a page that
+    # passes it gets the lite shell for signed-in readers too. Only the
+    # guides do -- a guide page needs nothing from the full bundle (its
+    # only script, poll voting, is a self-contained inline block) and
+    # the features half lazy-loads on demand exactly as it does for
+    # guests. Every other lite_js page keeps the historic rule:
+    # signed-in means the full app bundle.
+    if (not _use_lite and _session_signed_in()
+            and bool(kwargs.get("lite_js"))
+            and bool(kwargs.get("lite_signed_in"))):
+        _use_lite = bool(_FEATURES_JS_FILE)
     _page_js_file = _PUBLIC_JS_FILE if _use_lite else _APP_JS_FILE
     _page_js_v = _PUBLIC_JS_V if _use_lite else _APP_JS_V
     # Logged-out lite_js SEO shells (rankings, compare, player, etc.) get

@@ -61,12 +61,13 @@ def _seo_origin() -> str:
 
 def _render(title: str, league_id: Optional[str], active: str, body: str,
             platform: Optional[str] = None, season: Optional[int] = None,
-            description: str = "", canonical: Optional[str] = None) -> str:
+            description: str = "", canonical: Optional[str] = None,
+            lite_signed_in: bool = False) -> str:
     # Late import avoids circular dependency at module load time.
     from app import render_page
     return render_page(title, league_id, active, body, platform, season,
                        description=description, canonical=canonical,
-                       lite_js=True)
+                       lite_js=True, lite_signed_in=lite_signed_in)
 
 
 # ── Weekly-email unsubscribe (signed, no login) ───────────────────────────────
@@ -1194,6 +1195,25 @@ def _guides_base(platform, season, league_id):
     return ""
 
 
+# Targets a guide links to that exist ONLY unscoped (routes/seo_pages_bp.py
+# registers no league variants of the trade value chart or the rankings
+# pages). Prefixing one with the league base 404s for in-app readers, so
+# guide links to them render bare in both contexts. Every other tool a
+# guide links to (trade calculator, glossary, metrics, prospects) has a
+# scoped variant and keeps the reader's league context.
+_UNSCOPED_ONLY_GUIDE_TARGETS = ("/dynasty-trade-value-chart",)
+
+
+def _guide_link(base: str, path: str) -> str:
+    """Href for a guide's link to a tool/board page: league-prefix the
+    path only when the target actually has a league-scoped route."""
+    if not base:
+        return path
+    if path in _UNSCOPED_ONLY_GUIDE_TARGETS or path.startswith("/rankings/"):
+        return path
+    return f"{base}{path}"
+
+
 def _guide_date_long(iso_date: str) -> str:
     """'2026-10-02' -> 'Oct 2, 2026' for guide date lines."""
     from datetime import datetime
@@ -1478,23 +1498,41 @@ html:has(.guide-article-page){scroll-behavior:smooth;}
 # conditional-request support and deploy-scale lifetimes instead. The gate
 # is the header render_page already set: only a response it deemed publicly
 # cacheable (fully anonymous, no league chrome, no soft-nav payload) is
-# upgraded, so signed-in and league-scoped variants keep their no-store.
+# upgraded to the public lifetimes.
+#
+# The personalised variants (signed-in and/or league-scoped) used to keep
+# render_page's no-store, so every in-app visit re-downloaded the full
+# document. They now get the same content-hash ETag under a private,
+# no-cache policy instead: the browser may store the page in its own
+# cache but must revalidate, and because the ETag hashes the exact bytes
+# served, a revalidation answers 304 only when the document (chrome and
+# all) is byte-identical. Shared caches never store a private response.
 
 def _cacheable_guide_response(resp):
     try:
         cc = resp.headers.get("Cache-Control", "")
     except AttributeError:
         return resp
-    if not cc.startswith("public"):
-        return resp
-    resp.set_etag(hashlib.sha256(resp.get_data()).hexdigest())
-    resp.headers["Cache-Control"] = (
-        "public, max-age=3600, stale-while-revalidate=86400"
-    )
-    resp.headers["CDN-Cache-Control"] = (
-        "public, max-age=86400, stale-while-revalidate=604800"
-    )
-    return resp.make_conditional(request)
+    if cc.startswith("public"):
+        resp.set_etag(hashlib.sha256(resp.get_data()).hexdigest())
+        resp.headers["Cache-Control"] = (
+            "public, max-age=3600, stale-while-revalidate=86400"
+        )
+        resp.headers["CDN-Cache-Control"] = (
+            "public, max-age=86400, stale-while-revalidate=604800"
+        )
+        return resp.make_conditional(request)
+    if getattr(resp, "status_code", None) == 200:
+        try:
+            data = resp.get_data()
+        except Exception:
+            return resp
+        if data:
+            resp.set_etag(hashlib.sha256(data).hexdigest())
+            resp.headers["Cache-Control"] = "private, no-cache"
+            resp.headers.pop("Pragma", None)
+            return resp.make_conditional(request)
+    return resp
 
 
 _GUIDE_PHOTO_RE = re.compile(
@@ -1645,10 +1683,10 @@ def guides_index(platform: Optional[str] = None, season: Optional[int] = None,
                 copying a generic cheat sheet. These are full articles, not tool captions.
               </p>
               <p style="margin-top:8px;">
-                Pair them with live <a href="{base}/rankings/dynasty">dynasty rankings</a>, the
-                <a href="{base}/dynasty-trade-value-chart">trade value chart</a>, and the
-                <a href="{base}/trade">trade calculator</a>. Keep the
-                <a href="{base}/glossary">glossary</a> handy for any unfamiliar terms. No
+                Pair them with live <a href="{_guide_link(base, '/rankings/dynasty')}">dynasty rankings</a>, the
+                <a href="{_guide_link(base, '/dynasty-trade-value-chart')}">trade value chart</a>, and the
+                <a href="{_guide_link(base, '/trade')}">trade calculator</a>. Keep the
+                <a href="{_guide_link(base, '/glossary')}">glossary</a> handy for any unfamiliar terms. No
                 account is required to read the guides or use the public rankings.
               </p>
             </div>
@@ -1662,6 +1700,7 @@ def guides_index(platform: Optional[str] = None, season: Optional[int] = None,
         "Dynasty Fantasy Football Guides", league_id or None, "guides", body, platform, season,
         description="Free original dynasty fantasy football guides covering trade value, "
                     "Superflex, advanced metrics, rebuilds, startups, and the waiver wire.",
+        lite_signed_in=True,
     ))
 
 
@@ -1847,19 +1886,22 @@ def guide_page(slug: str, platform: Optional[str] = None, season: Optional[int] 
     _tool_href, _tool_label = guide_tool_link(slug)
     # Playoff-window guides also point at the in-season decision board:
     # the checklist's own steps are waiver and start/sit moves, so its
-    # footer carries that board next to its paired ROS pairing.
+    # footer carries that board next to its paired ROS pairing. The
+    # waivers board exists only inside a league (there is no unscoped
+    # /waivers route), so the line renders only in league context; the
+    # paired ROS CTA above is the public reader's next step.
     _extra_tool_line = ""
-    if slug == "fantasy-playoff-checklist":
-        _extra_tool_line = """
+    if slug == "fantasy-playoff-checklist" and base:
+        _extra_tool_line = f"""
               <p class="guide-cta-line">
                 For this week's moves, open the
-                <a href="/waivers?tab=startsit">waivers and start/sit board</a>.
+                <a href="{base}/waivers?tab=startsit">waivers and start/sit board</a>.
               </p>"""
     cta_html = f"""
             <div class="guide-cta">
               <p class="guide-cta-title">Put this to work</p>
               <p class="guide-cta-line">
-                See the live <a href="{base}{_tool_href}">{_tool_label}</a>.
+                See the live <a href="{_guide_link(base, _tool_href)}">{_tool_label}</a>.
               </p>{_extra_tool_line}
               <p class="guide-cta-line">
                 <a href="/pro-trial/start">Try PRO free for 7 days</a>, no card required.
@@ -1972,6 +2014,7 @@ def guide_page(slug: str, platform: Optional[str] = None, season: Optional[int] 
     return _cacheable_guide_response(_render(
         f"{g['title']} | BR Fantasy", league_id or None, "guides", body,
         platform, season, description=g.get("summary") or "",
+        lite_signed_in=True,
     ))
 
 
