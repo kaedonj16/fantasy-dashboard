@@ -251,28 +251,9 @@ def api_schedule_rankings():
                     float(_p.get("value_sf") or 0),
                 )
 
-        # Depth-chart cap: keep only the top N at this position per NFL team
-        # (ranked by model value), plus any rostered players. Removes the long
-        # tail of backups that share an identical schedule row.
-        _POS_CAP = {"QB": 2, "RB": 3, "WR": 3, "TE": 2}
-        cap = _POS_CAP.get(position)
-        keep_pids: set = set(roster_pids)
-        if cap:
-            from collections import defaultdict as _dd_team
-            by_team: dict = _dd_team(list)
-            for _pid, _info in players_idx.items():
-                if (_info.get("pos") or "").upper() != position:
-                    continue
-                _team = _norm_sched_team(_info.get("team"))
-                if not _team or _team == "FA":
-                    continue
-                by_team[_team].append((str(_pid), value_by_pid.get(str(_pid), 0.0)))
-            for _team, _lst in by_team.items():
-                _lst.sort(key=lambda x: -x[1])
-                for _pid, _ in _lst[:cap]:
-                    keep_pids.add(_pid)
-
-        # Load per-player actual points (completed weeks) and projections (future weeks)
+        # Load per-player actual points (completed weeks) and projections
+        # (future weeks) BEFORE the cap: who is actually playing in the
+        # window is the primary teammate ordering (see window_pts below).
         player_pts_actual: dict = {}
         weeks_with_stats: set  = set()
         for w in weeks:
@@ -305,6 +286,40 @@ def api_schedule_rankings():
                         player_pts_proj.setdefault(str(_pid), {})[w] = round(_v, 1)
         except Exception:
             logger.debug("suppressed exception", exc_info=True)
+
+        # Starter signal: total points (actual + projected) across the
+        # requested window. The player actually holding the schedule fronts
+        # his team's rows; model value only breaks ties among players who
+        # are all playing (or all not). Value alone put a released QB
+        # (Rodgers, PIT) on top while he was rostered, then a 0-value
+        # backup (Howard) ahead of the actual starter (Rudolph) once both
+        # starters and backups sat at value 0.
+        window_pts_by_pid: dict = {}
+        for _src in (player_pts_actual, player_pts_proj):
+            for _pid, _wk in _src.items():
+                window_pts_by_pid[_pid] = window_pts_by_pid.get(_pid, 0.0) + sum(_wk.values())
+
+        # Depth-chart cap: keep only the top N at this position per NFL team
+        # (starter first, then model value), plus any rostered players.
+        # Removes the long tail of backups that share an identical schedule
+        # row, without ever capping out the actual starter.
+        _POS_CAP = {"QB": 2, "RB": 3, "WR": 3, "TE": 2}
+        cap = _POS_CAP.get(position)
+        keep_pids: set = set(roster_pids)
+        if cap:
+            from collections import defaultdict as _dd_team
+            by_team: dict = _dd_team(list)
+            for _pid, _info in players_idx.items():
+                if (_info.get("pos") or "").upper() != position:
+                    continue
+                _team = _norm_sched_team(_info.get("team"))
+                if not _team or _team == "FA":
+                    continue
+                by_team[_team].append((str(_pid), value_by_pid.get(str(_pid), 0.0)))
+            for _team, _lst in by_team.items():
+                _lst.sort(key=lambda x: (-window_pts_by_pid.get(x[0], 0.0), -x[1]))
+                for _pid, _ in _lst[:cap]:
+                    keep_pids.add(_pid)
 
         results = []
         for pid, info in players_idx.items():
@@ -393,21 +408,20 @@ def api_schedule_rankings():
             row["sos_total"] = team_sos_total
             row["ease_score"] = round(team_ease_scores[row["team"]], 1) if row["team"] in team_ease_scores else None
 
-        # Sort by ease first, then group teammates together under the best player
-        # on that team.  Rank #1 = the most valuable player with the easiest
-        # schedule; teammates follow immediately after.
+        # Sort by ease first, then group teammates together under the player
+        # actually holding that team's schedule.  Rank #1 = the playing
+        # player with the easiest schedule; teammates follow immediately
+        # after, starter first (window points, then model value).
         _team_max_ease: dict = {}
-        _team_max_val:  dict = {}
         for r in results:
             t = r["team"]
             if r["ease_score"] is not None and r["ease_score"] > _team_max_ease.get(t, -1):
                 _team_max_ease[t] = r["ease_score"]
-            if r["value"] > _team_max_val.get(t, -1):
-                _team_max_val[t] = r["value"]
         results.sort(key=lambda x: (
             -_team_max_ease.get(x["team"], 0.0),  # teams with easiest schedule first
             x["team"],                             # tie-break: keep same team together
-            -x["value"],                           # within team: most valuable first
+            -window_pts_by_pid.get(x["pid"], 0.0),  # within team: starter first
+            -x["value"],                           # then most valuable first
         ))
         return jsonify({
             "weeks":       weeks,
