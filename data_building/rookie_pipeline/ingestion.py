@@ -3214,9 +3214,73 @@ _SKILL_POSITIONS = {"QB", "RB", "WR", "TE"}
 # name where CFBD files the short form. Exact-key matches only -
 # "mississippi" is the University of Mississippi (Ole Miss);
 # "mississippi state" is a different school and a different key.
+#
+# The pairs below were derived from the 2026-12-16 census of every
+# archive class's rebuild inputs (2016-2025): each nflverse college
+# string was compared against the CFBD team spellings on the stored
+# season lines of that school's drafted players, and a pair was
+# admitted only where the two spellings demonstrably denote one
+# school (the formal string's players carry their lines under the
+# short string, across multiple players and seasons). The safety
+# rule is absolute: an alias may equate two spellings of ONE school,
+# never two schools. Standing counterexample: CFBD misfiles a few
+# New Mexico State athletes under "New Mexico" - no alias bridges
+# "new mexico state" to "new mexico", because those are two
+# different schools and the attendance guard must keep rejecting
+# the misfiled rows. The same rule keeps "miami" (Florida) apart
+# from "miami oh", and "northwestern state" apart from
+# "northwestern".
 _SCHOOL_KEY_ALIASES = {
     "southern mississippi": "southern miss",
     "mississippi": "ole miss",
+    # Formal name -> acronym/short form CFBD files.
+    "louisiana state": "lsu",
+    "texas christian": "tcu",
+    "southern california": "usc",
+    "brigham young": "byu",
+    "north carolina state": "nc state",
+    "central florida": "ucf",
+    "southern methodist": "smu",
+    "alabama birmingham": "uab",
+    "texas san antonio": "utsa",
+    "texas el paso": "utep",
+    "nevada las vegas": "unlv",
+    "connecticut": "uconn",
+    "tennessee martin": "ut martin",
+    "louisiana monroe": "ul monroe",
+    # Formal name -> the name form CFBD files.
+    "louisiana lafayette": "louisiana",
+    "appalachian state": "app state",
+    "miami fla": "miami",
+    "miami o": "miami oh",
+    "miami ohio": "miami oh",
+    "northwestern state louisiana": "northwestern state",
+    "northwestern state la": "northwestern state",
+    "north carolina charlotte": "charlotte",
+    "ohio u": "ohio",
+    "southeast missouri": "southeast missouri state",
+    "monmouth n j": "monmouth",
+    "southeastern louisiana": "se louisiana",
+    "albany n y": "ualbany",
+    "albany": "ualbany",
+    "bowling green state": "bowling green",
+    "nicholls state": "nicholls",
+    "stephen f austin st": "stephen f austin",
+    "central connecticut state": "central connecticut",
+    "grambling state": "grambling",
+    "cal poly s l o": "cal poly",
+    "california davis": "uc davis",
+    "sam houston state": "sam houston",
+    "prairie view": "prairie view a and m",
+    "middle tennessee state": "middle tennessee",
+    # Diacritic / punctuation artifacts of the CFBD spelling:
+    # "San José State" keys with the accented vowel split out, and
+    # "Hawai'i" with the apostrophe split out.
+    "san jose state": "san jos state",
+    "hawaii": "hawai i",
+    # The nflverse roster CSV carries two schools HTML-escaped.
+    "florida a and amp m": "florida a and m",
+    "william and amp mary": "william and mary",
 }
 
 
