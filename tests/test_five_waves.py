@@ -25,7 +25,7 @@ def test_schedule_idp_and_wednesday_copy():
     # Unified page-head: the explainer prose is gone; the sub is the
     # season context line only.
     assert "Ratings rebuild on Wednesdays in-season" not in sched
-    assert '<p class="page-head-sub">{season} season</p>' in sched
+    assert '<p class="page-head-sub">__SEASON__ season</p>' in sched
 
 
 def test_keeper_mfl_banner():
