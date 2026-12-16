@@ -25929,6 +25929,22 @@ def _collect_all_season_data(platform: str, league_id: str, season: int):
         if df.empty or "owner" not in df.columns:
             continue
 
+        # roster_id → user_id for this season. Yahoo stamps the fetching
+        # caller's GUID as every roster's owner_id, so an owner id shared by
+        # multiple rosters in this season keys roster-distinctly instead
+        # (see dashboard_services.historical_identity); unique owner ids keep
+        # the raw provider id, so normal cross-season aggregation is unchanged.
+        season_rosters = ctx.get("rosters") or []
+        roster_map = ctx.get("roster_map") or {}
+        from dashboard_services.historical_identity import roster_owner_keys, shared_owner_ids
+        _season_shared_uids = shared_owner_ids(season_rosters)
+        roster_to_uid: dict[str, str] = roster_owner_keys(season_rosters)
+        # team_name → user_id reverse lookup (for championship mapping)
+        name_to_uid: dict[str, str] = {
+            roster_map.get(str(r["roster_id"]), ""): roster_to_uid.get(str(r["roster_id"]), "")
+            for r in season_rosters
+        }
+
         # Build user_id → display_name for this season (later seasons overwrite earlier)
         season_users = ctx.get("users") or []
         season_team_by_uid: dict[str, str] = {}
@@ -25944,22 +25960,33 @@ def _collect_all_season_data(platform: str, league_id: str, season: int):
                     or u.get("username")
                     or uid
             )
-            user_id_to_name[uid] = name
-            if metadata.get("team_name"):
-                season_team_by_uid[uid] = str(metadata["team_name"])
-
-        # roster_id → user_id for this season
-        season_rosters = ctx.get("rosters") or []
-        roster_map = ctx.get("roster_map") or {}
-        roster_to_uid: dict[str, str] = {
-            str(r["roster_id"]): str(r.get("owner_id") or "")
-            for r in season_rosters
-        }
-        # team_name → user_id reverse lookup (for championship mapping)
-        name_to_uid: dict[str, str] = {
-            roster_map.get(str(r["roster_id"]), ""): str(r.get("owner_id") or "")
-            for r in season_rosters
-        }
+            if uid in _season_shared_uids:
+                # This user row's id is the shared caller GUID, not this
+                # team's owner. Attribute the row to its own roster's key
+                # (Yahoo user rows carry their roster_id); a row that cannot
+                # be tied to a roster must not claim the shared id.
+                _u_key = roster_to_uid.get(str(u.get("roster_id") or ""))
+                if not _u_key:
+                    continue
+                user_id_to_name[_u_key] = name
+                if metadata.get("team_name"):
+                    season_team_by_uid[_u_key] = str(metadata["team_name"])
+            else:
+                user_id_to_name[uid] = name
+                if metadata.get("team_name"):
+                    season_team_by_uid[uid] = str(metadata["team_name"])
+        # Shared-id rosters whose user row could not be tied back still need
+        # their own team name on their own key, from the roster itself.
+        for r in season_rosters:
+            _r_key = roster_to_uid.get(str(r["roster_id"]), "")
+            if _r_key and _r_key in season_team_by_uid:
+                continue
+            if str(r.get("owner_id") or "") not in _season_shared_uids:
+                continue
+            _r_team = roster_map.get(str(r["roster_id"])) or (r.get("metadata") or {}).get("team_name")
+            if _r_team:
+                season_team_by_uid[_r_key] = str(_r_team)
+                user_id_to_name.setdefault(_r_key, str(_r_team))
 
         # df_weekly has roster_id column - use it as the stable team key.
         # Team names can collide in larger leagues, which can hide/merge users.
