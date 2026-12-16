@@ -30024,9 +30024,18 @@ function openCompareSearch(player1Data) {
 
   const input = document.getElementById('comparePlayerInput');
   const resultsBox = document.getElementById('compareSearchResults');
+  // Player 1 arrives as the modal's slim payload (no start/sit block), so
+  // every compare opened from here upgrades it to the full payload first.
+  const _openCompare = (p2, selfCompare) => {
+    if (_cmpNeedsFullDetails(player1Data)) {
+      body.innerHTML = '<div class="player-modal-loading"><div class="loading-spinner"></div><div>Loading comparison...</div></div>';
+    }
+    _cmpEnsureFullDetails(player1Data)
+      .then(p1 => openComparisonView(p1, selfCompare ? Object.assign({}, p1) : p2));
+  };
   // Compare the player against a different season of himself.
   document.getElementById('compareSelfBtn')?.addEventListener('click', () => {
-    openComparisonView(player1Data, Object.assign({}, player1Data));
+    _openCompare(null, true);
   });
   // Preload the tier averages so they can be offered as compare opponents here
   // too (Avg WR1/WR2, ...), not just on the standalone /compare page.
@@ -30039,7 +30048,7 @@ function openCompareSearch(player1Data) {
       body.innerHTML = '<div class="player-modal-loading"><div class="loading-spinner"></div><div>Loading comparison...</div></div>';
       Promise.resolve(_baselinesReady).then(() => {
         const b = _cmpBaselineById[String(avgId)];
-        if (b) openComparisonView(player1Data, b);
+        if (b) _openCompare(b);
         else body.innerHTML = '<div class="player-modal-loading"><div style="color:#ef4444;">Tier average unavailable</div></div>';
       }).catch(() => {
         body.innerHTML = '<div class="player-modal-loading"><div style="color:#ef4444;">Failed to load tier average</div></div>';
@@ -30085,14 +30094,14 @@ function openCompareSearch(player1Data) {
         // Tier averages are already loaded - open directly, no player fetch.
         if (item.dataset.baseline === '1') {
           const b = _cmpBaselineById[String(pid)];
-          if (b) openComparisonView(player1Data, b);
+          if (b) _openCompare(b);
           return;
         }
         // Show loading state
         body.innerHTML = '<div class="player-modal-loading"><div class="loading-spinner"></div><div>Loading comparison...</div></div>';
         fetch(_cmpPlayerDetailsUrl(pid))
           .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-          .then(p2Data => openComparisonView(player1Data, p2Data))
+          .then(p2Data => _openCompare(p2Data))
           .catch(() => {
             body.innerHTML = '<div class="player-modal-loading"><div style="color:#ef4444;">Failed to load player data</div></div>';
           });
@@ -30320,6 +30329,25 @@ function _cmpPlayerDetailsUrl(pid) {
     if (season) extra += '&season=' + encodeURIComponent(season);
   }
   return '/api/player-details/' + encodeURIComponent(pid) + '?' + params + extra;
+}
+// The player modal opens its player with the slim payload, which leaves the
+// start/sit block (stats.start_sit / start_score) empty by design. A compare
+// opened from the modal reuses that object as player 1, so its Start/Sit tab
+// rendered all dashes while player 2 (fetched full) showed everything. These
+// helpers upgrade a slim player object to the full compare payload; on any
+// failure they resolve to the original object so the comparison still opens.
+function _cmpNeedsFullDetails(p) {
+  if (!p || !p.player_id) return false;
+  if (typeof _cmpIsBaseline === 'function' && _cmpIsBaseline(p.player_id)) return false;
+  const st = p.stats || {};
+  return st.start_sit == null || st.start_score == null;
+}
+function _cmpEnsureFullDetails(p) {
+  if (!_cmpNeedsFullDetails(p)) return Promise.resolve(p);
+  return fetch(_cmpPlayerDetailsUrl(p.player_id))
+    .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then(full => (full && full.stats ? full : p))
+    .catch(() => p);
 }
 function _cmpPlayersSearchUrl(q) {
   return '/api/players?q=' + encodeURIComponent(q) + '&limit=20&' + _cmpLeagueParams();
