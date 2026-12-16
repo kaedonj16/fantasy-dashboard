@@ -340,35 +340,48 @@ function prSetSortKey(key) {
   prPage = 1;
   prFlipRender();
 }
-// Sliding-pill sort (Teams page .teams-mode-toggle mechanism): the thumb
-// measures the active button, exactly like _modeThumb on the Teams page.
-function prSortThumb() {
-  var wrap = document.getElementById('prSortToggle');
-  if (!wrap) return;
-  var thumb = wrap.querySelector('.teams-mode-thumb');
-  var btn = wrap.querySelector('button.on');
-  if (!thumb) return;
-  if (!btn) { thumb.style.width = '0px'; return; }
-  // Measure the active button (the _modeThumb mechanism from the Teams
-  // page) with rect math instead of offsetWidth/offsetLeft: the offset
-  // values are integer-rounded, which left the thumb up to 0.45px off
-  // the button on fractional layouts.
-  var wr = wrap.getBoundingClientRect();
-  var br = btn.getBoundingClientRect();
-  var borderL = parseFloat(getComputedStyle(wrap).borderLeftWidth) || 0;
-  thumb.style.width = br.width + 'px';
-  thumb.style.transform = 'translateX(' + (br.left - wr.left - borderL) + 'px)';
-  wrap.classList.add('js-thumb');
-}
+// Sort chip (compact controls, Kaedon 2026-12-16): one chip in the
+// unified chip row carries the active sort; its picker menu carries the
+// five sorts the old sliding pill had. The chip label and the menu's
+// active option mirror prSortKey, including the ADP / Name sorts that
+// only the column headers (and the hidden #prSort select) can pick.
+var PR_SORT_CHIP_LABELS = {
+  value: 'Value', ppg: 'PPG', total_pts: 'Total Points', age: 'Age',
+  pos_rank: 'Pos Rank', adp: 'ADP', name: 'Name (A-Z)',
+  ros_total: 'ROS Total', ros_ppg: 'ROS PPG'
+};
 function prSyncSortToggle() {
-  var wrap = document.getElementById('prSortToggle');
-  if (!wrap) return;
-  wrap.querySelectorAll('button').forEach(function(b) {
+  var label = document.getElementById('prSortChipLabel');
+  if (label) label.textContent = PR_SORT_CHIP_LABELS[prSortKey] || 'Value';
+  document.querySelectorAll('#prSortMenu .pr-sort-opt').forEach(function(b) {
     var on = b.getAttribute('data-sortkey') === prSortKey;
-    b.classList.toggle('on', on);
-    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-checked', on ? 'true' : 'false');
   });
-  prSortThumb();
+}
+// Sort picker menu: opening it closes the Legend / Settings panels,
+// the same mutual exclusion those two keep with each other.
+function prToggleSortMenu(force) {
+  var menu = document.getElementById('prSortMenu');
+  var chip = document.getElementById('prSortChip');
+  if (!menu || !chip) return;
+  var show = (typeof force === 'boolean') ? force : menu.style.display !== 'flex';
+  menu.style.display = show ? 'flex' : 'none';
+  chip.setAttribute('aria-expanded', show ? 'true' : 'false');
+  if (show) {
+    var lp = document.getElementById('prLegendPanel');
+    var lb = document.getElementById('prLegendBtn');
+    if (lp) lp.style.display = 'none';
+    if (lb) lb.classList.remove('active');
+    var sp = document.getElementById('prSettingsPanel');
+    var sb = document.getElementById('prSettingsBtn');
+    if (sp) sp.style.display = 'none';
+    if (sb) sb.classList.remove('active');
+  }
+}
+function prPickSort(key) {
+  prToggleSortMenu(false);
+  prSetSortKey(key);
 }
 // Header format segments (Dynasty / Redraft + 1QB / SF in Row 1) mirror the
 // same state the Settings panel toggles carry.
@@ -401,6 +414,7 @@ function prToggleLegend() {
     var sb = document.getElementById('prSettingsBtn');
     if (sp) sp.style.display = 'none';
     if (sb) sb.classList.remove('active');
+    prToggleSortMenu(false);
   }
 }
 // Headshot fallback chain: ESPN combiner (hi-res) -> raw ESPN URL -> Sleeper
@@ -529,7 +543,7 @@ function prUpdateSortHeaders() {
   var header = document.getElementById('prTableHeader');
   if (!header || header.dataset.adpMode === '1') return;
   // The reworked header carries Player / PPG / Total Points / Value
-  // columns; Age and Pos Rank sorts live on the sliding pill, which carries
+  // columns; Age and Pos Rank sorts live on the Sort chip's menu, which carries
   // their active state, so they get no column arrow.
   var col = null;
   if (prSortKey === 'name') col = 'player';
@@ -1156,6 +1170,7 @@ function prToggleSettings() {
   } else {
     panel.style.display = 'block';
     btn.classList.add('active');
+    prToggleSortMenu(false);
     const lp = document.getElementById('prLegendPanel');
     const lb = document.getElementById('prLegendBtn');
     if (lp) lp.style.display = 'none';
@@ -1253,23 +1268,16 @@ function prSetScoringType(type) {
   const rosWinSection = document.getElementById('prRosWindowSection');
   if (rosWinSection) rosWinSection.style.display = type === 'ros' ? '' : 'none';
   if (type === 'ros') prSyncRosWindowUI();
-  // Sort pill: ROS is a plain ranked list, the ranking IS the order, so
-  // the whole sort bar (pill, label and divider) is hidden in ROS mode
-  // — no Value / PPG / Total / Age and no Pos Rank either (Kaedon,
+  // Sort chip: ROS is a plain ranked list, the ranking IS the order,
+  // so the Sort chip (and its divider) is hidden in ROS mode — no
+  // Value / PPG / Total / Age and no Pos Rank either (Kaedon,
   // 2026-11-22: the lone Pos Rank pill left a big empty bar). Dynasty /
-  // Redraft keep their sort bar exactly as it was.
-  var _sortToggleEl = document.getElementById('prSortToggle');
-  if (_sortToggleEl) _sortToggleEl.style.display = type === 'ros' ? 'none' : '';
-  var _sortLabelEl = document.getElementById('prSortLabel');
-  if (_sortLabelEl) _sortLabelEl.style.display = type === 'ros' ? 'none' : '';
+  // Redraft keep the chip exactly as it was.
+  var _sortChipEl = document.getElementById('prSortChip');
+  if (_sortChipEl) _sortChipEl.style.display = type === 'ros' ? 'none' : '';
   var _vdivEl = document.querySelector('.pr-head-row2 .pr-vdiv');
   if (_vdivEl) _vdivEl.style.display = type === 'ros' ? 'none' : '';
-  document.querySelectorAll('#prSortToggle button').forEach(function(b) {
-    const k = b.getAttribute('data-sortkey');
-    if (k === 'ros_total' || k === 'ros_ppg') b.style.display = type === 'ros' ? '' : 'none';
-    else if (type === 'ros') b.style.display = 'none';
-    else b.style.display = '';
-  });
+  if (type === 'ros') prToggleSortMenu(false);
   // Default sort per mode: ROS opens on ROS Total; leaving ROS with a ROS
   // sort active falls back to Value.
   if (type === 'ros' && prSortKey !== 'ros_total' && prSortKey !== 'ros_ppg'
@@ -1343,21 +1351,18 @@ function prSetSize(size) {
   prRender();
 }
 
-// Multi-select position toggle
+// Multi-select position toggle. There is no All chip (compact
+// controls, Kaedon 2026-12-16): an empty filter set shows every
+// position, and tapping an active chip again removes it.
 function prTogglePos(pos) {
-  if (pos === 'ALL') {
-    prPosFilters.clear();
+  if (prPosFilters.has(pos)) {
+    prPosFilters.delete(pos);
   } else {
-    if (prPosFilters.has(pos)) {
-      prPosFilters.delete(pos);
-    } else {
-      prPosFilters.add(pos);
-    }
+    prPosFilters.add(pos);
   }
   // Sync button states
   document.querySelectorAll('.pos-pill').forEach(b => {
-    const p = b.getAttribute('data-pos');
-    const on = (p === 'ALL') ? (prPosFilters.size === 0) : prPosFilters.has(p);
+    const on = prPosFilters.has(b.getAttribute('data-pos'));
     b.classList.toggle('active', on);
     b.setAttribute('aria-pressed', on ? 'true' : 'false');
   });
@@ -3475,11 +3480,6 @@ if (prScoringType === 'redraft') {
 }
 prSyncHeaderSegs();
 prSyncSortToggle();
-if (!window.__prSortThumbBound) {
-  window.__prSortThumbBound = true;
-  window.addEventListener('resize', prSortThumb);
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(prSortThumb);
-}
 prLoadData();
 
 // Pull-to-refresh (PWA): the core controller in app.js calls

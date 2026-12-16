@@ -80,7 +80,9 @@ def test_metrics_page_block_floors_chips_and_pills():
 def test_players_page_block_floors_segmented_and_sort():
     text = _read("dashboard_services/pages/players_page.py")
     block = _coarse_block(text, "Hit-area floor (44px rule")
-    for sel in (".pr-segbtn", ".pr-sort-toggle button", "#prCountRow button"):
+    # The sort control is the Sort chip since the compact-controls
+    # rework (2026-12-16); the position chips share its floor.
+    for sel in (".pr-segbtn", ".pr-sort-chip", ".pr-head-row2 .pos-pill", "#prCountRow button"):
         assert sel in block, sel
 
 

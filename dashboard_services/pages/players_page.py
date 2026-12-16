@@ -12,13 +12,17 @@ def build_players_shell() -> str:
     <div class="card central">
       <div class="card-body" style="padding-top:0;">
 
-        <!-- Controls: merged header rows (approved rework). Row 1 pairs the
-             title with the Dynasty / Redraft / ROS toggle and search;
-             Row 2 pairs the sliding-pill sort with the position pills and
-             Legend / Settings pinned right (the Settings button opens the
-             panel holding league format, league size and TE premium). On
-             phones the stack collapses to title row, search, full-width
-             sort pill, position pills, Settings row, count. -->
+        <!-- Controls: merged header rows. Row 1 pairs the title with the
+             Dynasty / Redraft / ROS toggle and search; Row 2 is ONE
+             unified chip row (position chips, a divider, and a single
+             Sort chip whose menu carries the five sorts); Row 3 is the
+             slim utility line: league context left, Legend / Settings
+             right (the Settings button opens the panel holding league
+             format, league size and TE premium). Compact controls
+             approved by Kaedon 2026-12-16 (mock: player-rankings
+             compact controls). On phones the stack collapses to title,
+             full-width mode segment, search, chip row, utility line,
+             count. -->
         <div class="filter-controls-container">
           <!-- Row 1: title, format toggles, search -->
           <div class="filter-row filter-row-primary pr-head-row1">
@@ -64,27 +68,32 @@ def build_players_shell() -> str:
             <span class="pr-cat-snapshot" id="prCatSnapshot"></span>
           </div>
 
-          <!-- Row 2: sliding-pill sort, position filters, Legend / Settings -->
+          <!-- Row 2: one unified chip row: position chips, a divider,
+               and a single Sort chip whose menu carries the five sorts.
+               There is NO All chip (Kaedon, 2026-12-16: "get rid of
+               'all' and clean it up"): no position selected means every
+               position shows, and tapping the active chip again clears
+               it. -->
           <div class="filter-row filter-row-secondary pr-head-row2">
-            <span class="pr-grouplab" id="prSortLabel">Sort</span>
-            <div class="teams-mode-toggle pr-sort-toggle" role="group" aria-label="Sort by" id="prSortToggle">
-              <span class="teams-mode-thumb" aria-hidden="true"></span>
-              <button type="button" class="on" data-sortkey="value" aria-pressed="true" onclick="prSetSortKey('value')">Value</button>
-              <button type="button" data-sortkey="ppg" aria-pressed="false" onclick="prSetSortKey('ppg')">PPG</button>
-              <button type="button" data-sortkey="total_pts" aria-pressed="false" onclick="prSetSortKey('total_pts')"><span class="pr-sort-full">Total Points</span><span class="pr-sort-short">Total</span></button>
-              <button type="button" data-sortkey="age" aria-pressed="false" onclick="prSetSortKey('age')">Age</button>
-              <button type="button" data-sortkey="pos_rank" aria-pressed="false" onclick="prSetSortKey('pos_rank')">Pos Rank</button>
-
-            </div>
-            <span class="pr-vdiv" aria-hidden="true"></span>
             <!-- Position filters -->
             <div class="otc-day-filters filter-positions br-chip-pop" role="group" aria-label="Filter by position">
-              <button type="button" class="otc-day-filter pos-pill active" data-pos="ALL" aria-pressed="true" onclick="prTogglePos('ALL')">All</button>
               <button type="button" class="otc-day-filter pos-pill" data-pos="QB" aria-pressed="false" onclick="prTogglePos('QB')">QB</button>
               <button type="button" class="otc-day-filter pos-pill" data-pos="RB" aria-pressed="false" onclick="prTogglePos('RB')">RB</button>
               <button type="button" class="otc-day-filter pos-pill" data-pos="WR" aria-pressed="false" onclick="prTogglePos('WR')">WR</button>
               <button type="button" class="otc-day-filter pos-pill" data-pos="TE" aria-pressed="false" onclick="prTogglePos('TE')">TE</button>
               <button type="button" class="otc-day-filter pos-pill" data-pos="PICK" aria-pressed="false" onclick="prTogglePos('PICK')">Picks</button>
+            </div>
+            <span class="pr-vdiv" aria-hidden="true"></span>
+            <!-- Sort chip + picker menu (the menu anchors to this row's
+                 right edge). The five sorts the old sliding pill carried;
+                 ADP / Name stay reachable from the column headers. -->
+            <button type="button" class="pr-sort-chip" id="prSortChip" aria-haspopup="true" aria-expanded="false" onclick="prToggleSortMenu()">Sort: <span id="prSortChipLabel">Value</span> <span class="pr-sort-caret" aria-hidden="true">&#x25BE;</span></button>
+            <div id="prSortMenu" class="pr-sort-menu" style="display:none;" role="menu" aria-label="Sort by">
+              <button type="button" class="pr-sort-opt active" data-sortkey="value" role="menuitemradio" aria-checked="true" onclick="prPickSort('value')">Value</button>
+              <button type="button" class="pr-sort-opt" data-sortkey="ppg" role="menuitemradio" aria-checked="false" onclick="prPickSort('ppg')">PPG</button>
+              <button type="button" class="pr-sort-opt" data-sortkey="total_pts" role="menuitemradio" aria-checked="false" onclick="prPickSort('total_pts')">Total Points</button>
+              <button type="button" class="pr-sort-opt" data-sortkey="age" role="menuitemradio" aria-checked="false" onclick="prPickSort('age')">Age</button>
+              <button type="button" class="pr-sort-opt" data-sortkey="pos_rank" role="menuitemradio" aria-checked="false" onclick="prPickSort('pos_rank')">Pos Rank</button>
             </div>
             <!-- ADP source: only appears when sorting by ADP (per-source
                  columns replace it whenever the server sends them). -->
@@ -93,7 +102,7 @@ def build_players_shell() -> str:
               <select id="prAdpSource" onchange="prReloadAdpSource()"></select>
             </div>
             <!-- Hidden sort select: kept as the sync target for column-header
-                 clicks and the ADP / Name sorts the pill does not carry. -->
+                 clicks and the ADP / Name sorts the Sort menu does not carry. -->
             <div class="filter-sort" style="display:none;">
               <label class="filter-label" for="prSort">Sort by</label>
               <select id="prSort" onchange="prSetSortKey(this.value)">
@@ -106,7 +115,18 @@ def build_players_shell() -> str:
                 <option value="name">Name (A-Z)</option>
               </select>
             </div>
-            <span class="pr-pinright">
+          </div>
+
+          <!-- Row 3: slim utility line: the active league's context on
+               the left, Legend / Settings grouped on the right (compact
+               controls, Kaedon 2026-12-16). -->
+          <div class="filter-row pr-util-row">
+            <!-- Current-settings summary: the active league's format,
+                 size and scoring basis at a glance (approved ROS mock,
+                 Kaedon 2026-11-22). Filled by updateSettingsIndicator()
+                 in rankings.js. -->
+            <span id="prSettingsSummary" class="pr-settings-summary"></span>
+            <span class="pr-util-actions">
               <span style="position:relative;">
                 <button id="prLegendBtn" class="filter-settings-btn" onclick="prToggleLegend()" type="button">Legend</button>
                 <div id="prLegendPanel" class="filter-settings-panel" style="display:none;">
@@ -130,11 +150,6 @@ def build_players_shell() -> str:
                   </div>
                 </div>
               </span>
-              <!-- Current-settings summary: the active league's format,
-                   size and scoring basis at a glance, next to the
-                   Settings button (approved ROS mock, Kaedon 2026-11-22).
-                   Filled by updateSettingsIndicator() in rankings.js. -->
-              <span id="prSettingsSummary" class="pr-settings-summary"></span>
               <!-- Settings button -->
               <span style="position:relative;">
               <button id="prSettingsBtn" class="filter-settings-btn" onclick="prToggleSettings()">
@@ -730,7 +745,7 @@ def build_players_shell() -> str:
         gap: 3px;
         padding: 3px;
         border: 1px solid var(--border);
-        border-radius: 10px;
+        border-radius: var(--radius-pill);
         background: var(--bg-alt, #f4f6f8);
         flex: none;
       }
@@ -742,30 +757,78 @@ def build_players_shell() -> str:
         font-size: 12.5px;
         font-weight: 700;
         padding: 6px 12px;
-        border-radius: 7px;
+        border-radius: 6px;
         cursor: pointer;
         white-space: nowrap;
       }
       .pr-segbtn.active { background: var(--accent); color: #fff; }
       .pr-seg-sm .pr-segbtn { padding: 6px 10px; font-size: 12px; }
-      .pr-head-row2 { justify-content: flex-start; gap: 6px; flex-wrap: wrap; }
-      .pr-head-row2 .filter-positions { gap: 4px; }
+      /* Row 2 (compact controls, Kaedon 2026-12-16): ONE chip row.
+         Position chips and the Sort chip share the boxier
+         var(--radius-pill) (8px) chip style; the row is the anchor
+         for the Sort menu, which hangs off its right edge. */
+      .pr-head-row2 { justify-content: flex-start; gap: 6px; flex-wrap: wrap; position: relative; }
+      .pr-head-row2 .filter-positions { gap: 4px; flex-wrap: nowrap; }
+      .pr-head-row2 .pos-pill { min-height: 36px; padding: 6px 13px; font-size: 13px; }
       .pr-head-row2 .pr-vdiv { margin: 0; }
-      .pr-grouplab {
-        font-size: 10.5px;
-        font-weight: 700;
-        letter-spacing: 0.05em;
-        text-transform: uppercase;
-        color: var(--text-muted);
-        margin-right: 1px;
-      }
-      /* Sliding-pill sort: the Teams page .teams-mode-toggle /
-         .teams-mode-thumb treatment from dashboard.css, verbatim mechanism
-         (thumb positioned by prSortThumb in rankings.js). */
-      .pr-sort-toggle { flex: none; }
-      .pr-sort-short { display: none; }
       .pr-vdiv { width: 1px; height: 22px; background: var(--border); margin: 0 3px; flex: none; }
-      .pr-pinright { margin-left: auto; display: flex; gap: 8px; flex: none; align-items: flex-start; }
+      .pr-sort-chip {
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        min-height: 36px;
+        padding: 6px 12px;
+        border-radius: var(--radius-pill);
+        border: 1px solid var(--border);
+        background: var(--card-bg);
+        color: var(--text-muted);
+        font: inherit;
+        font-size: 13px;
+        font-weight: 600;
+        white-space: nowrap;
+        cursor: pointer;
+      }
+      .pr-sort-chip #prSortChipLabel { color: var(--accent); font-weight: 800; }
+      .pr-sort-chip:hover { border-color: var(--accent); }
+      .pr-sort-caret { font-size: 10px; line-height: 1; }
+      .pr-sort-menu {
+        position: absolute;
+        right: 0;
+        top: calc(100% + 6px);
+        z-index: 1000;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 168px;
+        padding: 5px;
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        box-shadow: 0 8px 24px rgba(0,0,0,0.15);
+      }
+      .pr-sort-opt {
+        border: 0;
+        background: transparent;
+        color: var(--text-muted);
+        font: inherit;
+        font-size: 13.5px;
+        font-weight: 600;
+        text-align: left;
+        padding: 8px 10px;
+        border-radius: 6px;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      .pr-sort-opt:hover { background: var(--accent-soft); }
+      .pr-sort-opt.active { background: var(--accent-soft); color: var(--accent); font-weight: 800; }
+      /* Row 3: the slim utility line. League context on the left,
+         Legend / Settings grouped on the right, slimmer buttons than
+         the old pinned-right group. */
+      .pr-util-row { justify-content: space-between; gap: 10px; padding-top: 0; flex-wrap: nowrap; }
+      .pr-util-row .pr-settings-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+      .pr-util-actions { display: flex; gap: 8px; flex: none; align-items: flex-start; }
+      .pr-util-row .filter-settings-btn { padding: 5px 12px; font-size: 12.5px; min-height: 32px; }
       .pr-legend-tiers { display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; font-weight: 600; color: var(--text); }
       .pr-legend-tiers i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; }
       .pr-legend-note { font-size: 12.5px; line-height: 1.55; color: var(--text-muted); margin: 0; }
@@ -992,8 +1055,8 @@ def build_players_shell() -> str:
         .filter-label {
           white-space: nowrap;
         }
-        /* Row 2 at tablet widths: sort pill + position pills wrap as one
-           group, Legend / Settings stay pinned right. */
+        /* Row 2 at tablet widths: the chip row wraps as one group;
+           Legend / Settings live on their own utility line below. */
         .filter-row-secondary {
           flex-wrap: wrap;
           gap: 8px;
@@ -1104,10 +1167,11 @@ def build_players_shell() -> str:
         .pr-rank-delta { font-size: 10px; }
         .pr-ppg { font-size: 14px; }
         .pr-value { font-size: 15px; }
-        /* Phone control stack (approved rework): title row, search,
-           full-width sliding sort pill with equal segments, one nowrap
-           row of six equal-flex position pills, then the count line.
-           The Settings / Legend buttons stay visible on phones
+        /* Phone control stack (compact controls, Kaedon 2026-12-16):
+           title, full-width mode segment with three equal segments,
+           search, ONE nowrap chip row (five equal-flex position chips
+           plus the Sort chip), the slim utility line, then the count
+           line. The Settings / Legend buttons stay visible on phones
            (Kaedon, 2026-11-22: he could not find league settings at
            all when the whole pinned-right group was hidden). */
         .pr-head-row1 .page-head-title { font-size: 20px; }
@@ -1117,7 +1181,9 @@ def build_players_shell() -> str:
            cannot fit one line next to the scoring segment either way. */
         .pr-head-row1 { display: flex; flex-wrap: wrap; gap: 8px; }
         .pr-titleblock .page-head-sub { white-space: normal; overflow: visible; text-overflow: clip; }
-        .pr-titleblock { flex: 1 1 auto; }
+        .pr-titleblock { flex: 1 1 100%; }
+        .pr-head-row1 .pr-seg { order: 2; flex: 1 1 100%; }
+        .pr-head-row1 .pr-segbtn { flex: 1; }
         .pr-head-row1 .filter-search {
           order: 3;
           flex: 1 1 100%;
@@ -1125,8 +1191,9 @@ def build_players_shell() -> str:
           margin-left: 0;
         }
         .filter-row-secondary { flex-wrap: wrap; gap: 8px; }
-        .pr-grouplab, .pr-vdiv { display: none; }
-        .pr-pinright { display: flex; flex: 1 1 100%; justify-content: flex-end; margin-left: 0; }
+        .pr-head-row2 { flex-wrap: nowrap; gap: 6px; }
+        .pr-vdiv { display: none; }
+        .pr-sort-chip { min-height: 40px; padding: 6px 9px; font-size: 12.5px; }
         /* ROS plain list on phones: the Exp. Games cell is hidden at
            this width (its number already rides the row's meta line),
            so the ROS grid collapses to rank | player. The photo + name
@@ -1140,12 +1207,8 @@ def build_players_shell() -> str:
         }
         #prTableScroll.pr-ros-plain #prTotalHeader { display: none !important; }
         #prTableScroll.pr-ros-plain .pr-name { justify-content: flex-start; }
-        .pr-sort-toggle { flex: 1 1 100%; }
-        .pr-sort-toggle button { flex: 1; padding: 7px 0; font-size: 12px; }
-        .pr-sort-full { display: none; }
-        .pr-sort-short { display: inline; }
-        .filter-positions { flex: 1 1 100%; flex-wrap: nowrap; overflow: visible; }
-        .filter-positions .pos-pill { flex: 1; min-height: 40px; }
+        .filter-positions { flex: 1 1 auto; flex-wrap: nowrap; overflow: visible; min-width: 0; }
+        .filter-positions .pos-pill { flex: 1 1 0; min-width: 0; min-height: 40px; padding-left: 2px; padding-right: 2px; }
         /* ADP-source view on phones: compact header labels so "Sleeper" /
            "BR Fantasy" / "Consensus" read clearly in the scrollable pane. */
         #prTableHeader.pr-adp-mode .pr-adp-head {
@@ -1175,17 +1238,18 @@ def build_players_shell() -> str:
          26-28px tall. */
       @media (pointer: coarse) {
         .pr-segbtn { min-height: 44px; }
-        .pr-sort-toggle button { min-height: 44px; }
+        .pr-sort-chip { min-height: 44px; }
+        .pr-head-row2 .pos-pill { min-height: 44px; }
         #prCountRow button { min-height: 44px; }
       }
       /* By Category view (monthly value-category snapshot): one shared
          card template, sticky category titles, 3 cards per row on
-         desktop, 2 on tablet, 1 on phones. In category mode the sort
-         pill has no meaning; search and position pills keep working. */
+         desktop, 2 on tablet, 1 on phones. In category mode the Sort
+         chip has no meaning; search and position chips keep working. */
       .pr-view-row { justify-content: flex-start; gap: 10px; padding-top: 2px; }
       .pr-cat-snapshot { font-size: 12px; font-weight: 600; color: var(--text-muted); }
-      .pr-cat-mode #prSortLabel,
-      .pr-cat-mode #prSortToggle,
+      .pr-cat-mode #prSortChip,
+      .pr-cat-mode #prSortMenu,
       .pr-cat-mode .pr-vdiv { display: none !important; }
       .pr-cat-section { margin-bottom: 26px; }
       .pr-cat-head {

@@ -9,7 +9,10 @@ PPG | Value on a tighter grid, the rank delta inline to the RIGHT of the
 rank number (replacing the stacked-under delta), a flush headshot in the
 player cell, and a phone control stack of title row, search, full-width
 sliding sort pill, one nowrap row of six equal-flex position pills and
-the count line (no settings/tags row).
+the count line (no settings/tags row). The 2026-12-16 compact-controls
+rework then replaced that stack again: full-width mode segment, one
+nowrap chip row (five position chips + Sort chip), and a slim utility
+line carrying Legend / Settings.
 """
 import pathlib
 
@@ -49,24 +52,27 @@ def test_rank_delta_is_inline_right_of_the_rank_number():
 
 
 def test_phone_control_stack_keeps_the_settings_button():
-    # Full-width sliding sort pill with equal segments; the Total Points
-    # button reads "Total" on phones via the short label span.
-    assert ".pr-sort-toggle { flex: 1 1 100%; }" in PAGE
-    assert ".pr-sort-toggle button { flex: 1; padding: 7px 0; font-size: 12px; }" in PAGE
-    assert ".pr-sort-full { display: none; }" in PAGE
-    assert '<span class="pr-sort-short">Total</span>' in PAGE
-    # Sort label / divider are gone from the phone stack, but the
-    # Settings / Legend row stays visible (Kaedon, 2026-11-22: he could
-    # not find the league settings on the phone page at all).
-    assert ".pr-grouplab, .pr-vdiv { display: none; }" in PAGE
-    assert ".pr-pinright { display: flex; flex: 1 1 100%;" in PAGE
+    # Compact controls (Kaedon, 2026-12-16): the Dynasty / Redraft /
+    # ROS segment goes full width with three equal segments, and the
+    # chip row is ONE nowrap row: five equal-flex position chips plus
+    # the Sort chip, divider hidden.
+    assert ".pr-head-row1 .pr-seg { order: 2; flex: 1 1 100%; }" in PAGE
+    assert ".pr-head-row1 .pr-segbtn { flex: 1; }" in PAGE
+    assert ".pr-head-row2 { flex-wrap: nowrap; gap: 6px; }" in PAGE
+    assert ".pr-vdiv { display: none; }" in PAGE
+    assert ".filter-positions { flex: 1 1 auto; flex-wrap: nowrap; overflow: visible; min-width: 0; }" in PAGE
+    assert ".filter-positions .pos-pill { flex: 1 1 0; min-width: 0; min-height: 40px;" in PAGE
+    # The old sliding sort pill is gone from the phone stack.
+    assert ".pr-sort-toggle" not in PAGE
+    # The slim utility line keeps Legend / Settings visible on phones
+    # (Kaedon, 2026-11-22: he could not find the league settings on the
+    # phone page at all when the pinned-right group was hidden).
+    assert 'class="filter-row pr-util-row"' in PAGE
+    assert 'id="prSettingsBtn"' in PAGE
     # No inline league-format segment anywhere on the page: 1QB / SF
     # lives inside the Settings panel (id="prFormatSection").
     assert 'id="prFormatSeg"' not in PAGE
     assert 'id="prFormatSection"' in PAGE
-    # One nowrap row of six equal-flex position pills.
-    assert ".filter-positions { flex: 1 1 100%; flex-wrap: nowrap; overflow: visible; }" in PAGE
-    assert ".filter-positions .pos-pill { flex: 1; min-height: 40px; }" in PAGE
     # The old active-settings tags row is gone from the shell entirely.
     assert 'id="prActiveSettings"' not in PAGE
 

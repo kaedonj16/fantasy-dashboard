@@ -45582,9 +45582,10 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
     if (document.querySelector('.pf-lg-card')) {
       return 'portfolio';
     }
-    // Teams page. Scope to the page root id: the Rankings page reuses the
-    // .teams-mode-toggle component for its sort control (#prSortToggle),
-    // so the bare class matches there too and fired this tour on Rankings.
+    // Teams page. Scope to the page root id, never the bare
+    // .teams-mode-toggle class: the Rankings page used to reuse that
+    // component for its sort control, so the bare class matched there
+    // too and fired this tour on Rankings.
     if (document.getElementById('teamsPageLayout')) {
       return 'teams';
     }
