@@ -107,6 +107,11 @@ def build_projections_by_week(*args, **kwargs):
     from app import build_projections_by_week as _fn
     return _fn(*args, **kwargs)
 
+
+def start_score_pool_scores(*args, **kwargs):
+    from app import start_score_pool_scores as _fn
+    return _fn(*args, **kwargs)
+
 def _games_scheduled_today(*args, **kwargs):
     from app import _games_scheduled_today as _fn
     return _fn(*args, **kwargs)
@@ -1299,10 +1304,16 @@ def api_portfolio_actions():
                 except Exception:
                     logger.debug("[portfolio-actions] lineup scan failed",
                                  exc_info=True)
-            # Bench-swap parity (Part C): the Start-X-over-Y alerts the push
-            # reminders and the league dashboard Next Steps produce. Same solver,
-            # same thresholds (min_gain 2.0, max 2 per league), locked players
-            # excluded from both sides. Best-effort like every other sub-scan.
+            # Bench-swap parity (Part C): the Start-X-over-Y alerts the
+            # league dashboard Next Steps produces, on the same math:
+            # the solver runs on the blended start score (the pool from
+            # start_score_pool_scores under this league's own scoring
+            # settings, exactly as Next Steps / Start/Sit / Autopilot /
+            # Lineup Lab rank it) with the score path's 0.5 min_gain.
+            # Raw projections are only the fail-open fallback when the
+            # pool cannot score anyone (min_gain 2.0, projection copy).
+            # Max 2 per league, locked players excluded from both sides.
+            # Best-effort like every other sub-scan.
             if in_season and starters:
                 try:
                     proj_map = {}
@@ -1366,10 +1377,49 @@ def api_portfolio_actions():
                             if str((nfl_players.get(_pid) or {}).get("team") or "").upper()
                             in locked_teams
                         }
+                        # Rank the solver on the league's blended start
+                        # score, not raw projections (mirrors Next Steps
+                        # in app.py _next_steps_lineup_actions): the
+                        # projection-only solver contradicted the boards
+                        # (Week 13: it said start Judkins, proj 11.5 /
+                        # score 10.94, over Gordon, proj 9.7 / score
+                        # 11.35). The pool's by_pid values ARE that score
+                        # under this league's own scoring settings;
+                        # players the pool does not score (K/DEF, a
+                        # missing bundle) keep their projection in the
+                        # map, and a pool failure leaves the whole map
+                        # projection-based (fail-open).
+                        value_map = dict(proj_map)
+                        score_by_pid = {}
+                        try:
+                            _pool = start_score_pool_scores(
+                                lg_season, week,
+                                lctx.get("raw_scoring_settings")
+                                or lctx.get("scoring_settings"),
+                            ) or {}
+                            if _pool.get("kind") == "score":
+                                for _spid, _sval in (
+                                        _pool.get("by_pid") or {}).items():
+                                    try:
+                                        score_by_pid[str(_spid)] = float(_sval)
+                                    except (TypeError, ValueError):
+                                        continue
+                        except Exception:
+                            score_by_pid = {}
+                        if score_by_pid:
+                            for _pid in eligible:
+                                if _pid in score_by_pid:
+                                    value_map[_pid] = score_by_pid[_pid]
+                        _score_driven = bool(score_by_pid)
+                        # On the score scale the solver's 2.0-point bar
+                        # is wrong: start scores compress projection
+                        # gaps, and a score edge under 0.5 is a coin
+                        # flip, not a nudge (Next Steps' floor).
                         swaps = projection_upgrades(
-                            starters, eligible, proj_map, pos_map,
+                            starters, eligible, value_map, pos_map,
                             lctx.get("roster_positions") or [],
-                            min_gain=2.0, max_swaps=2,
+                            min_gain=0.5 if _score_driven else 2.0,
+                            max_swaps=2,
                             injury_status=inj_map_swap,
                             locked_pids=locked_pids,
                         )
@@ -1385,19 +1435,40 @@ def api_portfolio_actions():
                                 _out_proj = float(proj_map.get(_out) or 0)
                             except (TypeError, ValueError):
                                 _in_proj = _out_proj = 0.0
-                            _gain = float(_sw.get("gain") or (_in_proj - _out_proj))
-                            # Severity: a 2pt gain is a real but modest nudge
-                            # (0.7); a 5pt+ gain is top priority (1.0).
+                            try:
+                                _in_val = float(value_map.get(_in) or 0)
+                                _out_val = float(value_map.get(_out) or 0)
+                            except (TypeError, ValueError):
+                                _in_val = _out_val = 0.0
+                            _gain = float(_sw.get("gain") or (_in_val - _out_val))
+                            # Severity: the existing formula, applied to
+                            # the gain the solver actually used (start
+                            # score on the score path, projected points
+                            # on the fallback).
                             _sev = min(1.0, 0.5 + _gain / 10.0)
+                            # Copy must match the math that made the
+                            # call: when both sides carry a pool start
+                            # score the decision was score-driven, so
+                            # quote the scores, never a projected-points
+                            # gain the projections don't support.
+                            _both_scored = _in in score_by_pid and _out in score_by_pid
+                            if _both_scored:
+                                _detail = (
+                                    f"{_in_name}'s start score is "
+                                    f"{score_by_pid[_in]:.1f} vs "
+                                    f"{_out_name}'s {score_by_pid[_out]:.1f}"
+                                )
+                            else:
+                                _detail = (
+                                    f"{_in_name} projects {_in_proj:.1f} "
+                                    f"vs {_out_name}'s {_out_proj:.1f}"
+                                )
                             _act = make_action(
                                 kind="lineup",
                                 platform=plat, season=lg_season, league_id=lid,
                                 league_name=league_name,
                                 title=f"Start {_in_name} over {_out_name}",
-                                detail=(
-                                    f"{_in_name} projects {_in_proj:.1f} "
-                                    f"vs {_out_name}'s {_out_proj:.1f}"
-                                ),
+                                detail=_detail,
                                 href=(
                                     f"/{plat}/{int(lg_season)}/{lid}"
                                     "/waivers?tab=startsit"
@@ -1406,13 +1477,22 @@ def api_portfolio_actions():
                                 dismiss_key=f"swap:{_out}>{_in}",
                             )
                             # Board (v25): Done verification reads the lineup
-                            # back; evidence carries the projection rows.
+                            # back; evidence carries the rows behind the
+                            # call (start scores on the score path,
+                            # projections on the fallback).
                             _act["verify"] = {"type": "swap", "in": _in, "out": _out}
-                            _act["evidence"] = [
-                                {"k": "Start", "v": f"{_in_name} · proj {_in_proj:.1f}"},
-                                {"k": "Bench", "v": f"{_out_name} · proj {_out_proj:.1f}"},
-                                {"k": "Gain", "v": f"+{_gain:.1f} projected pts"},
-                            ]
+                            if _both_scored:
+                                _act["evidence"] = [
+                                    {"k": "Start", "v": f"{_in_name} · start score {score_by_pid[_in]:.1f}"},
+                                    {"k": "Bench", "v": f"{_out_name} · start score {score_by_pid[_out]:.1f}"},
+                                    {"k": "Gain", "v": f"+{_gain:.1f} start score"},
+                                ]
+                            else:
+                                _act["evidence"] = [
+                                    {"k": "Start", "v": f"{_in_name} · proj {_in_proj:.1f}"},
+                                    {"k": "Bench", "v": f"{_out_name} · proj {_out_proj:.1f}"},
+                                    {"k": "Gain", "v": f"+{_gain:.1f} projected pts"},
+                                ]
                             _teams = {
                                 str((nfl_players.get(_p) or {}).get("team") or "").upper()
                                 for _p in (_in, _out)
