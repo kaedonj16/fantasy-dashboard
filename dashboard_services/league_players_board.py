@@ -320,7 +320,7 @@ RANKINGS_PLAYER_KEYS = (
     "adp_by_source",
     "sf_rank_change_7d", "rank_change_7d",
     "pos_rank_label", "sf_pos_rank_label", "pos_rank", "sf_pos_rank",
-    "search_name", "is_rookie",
+    "search_name", "is_rookie", "years_exp",
     "ppg", "total_pts", "ppg_raw", "total_pts_raw",
     "ppg_rank", "total_pts_rank", "ppg_ovr_rank", "total_pts_ovr_rank",
     "ppg_season",

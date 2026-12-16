@@ -47,11 +47,11 @@ def test_slim_keeps_exactly_the_board_fields():
     row = slim_rankings_player(_fat_player())
     for key in ("id", "name", "team", "position", "bDay", "espnHeadshot",
                 "value", "sf_value", "ppg", "total_pts", "rank_change_7d",
-                "adp_by_source"):
+                "adp_by_source", "years_exp"):
         assert key in row
     for key in ("historical", "projection", "proj_ppg_by", "vorp",
                 "sf_vorp", "model_value", "calibration_source",
-                "last_updated", "bye_week", "years_exp", "prospect_score"):
+                "last_updated", "bye_week", "prospect_score"):
         assert key not in row
     assert set(row) <= set(RANKINGS_PLAYER_KEYS)
 

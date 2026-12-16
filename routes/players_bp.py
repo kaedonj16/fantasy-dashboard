@@ -678,6 +678,24 @@ def api_player_metric_ranks(player_id: str):
 
 # ── /api/player-value-history/<player_id> ─────────────────────────────────────
 
+@players_bp.route("/api/value-categories")
+def api_value_categories():
+    """The current monthly value-category snapshot for the Player
+    Rankings By Category view: {snapshot_date, categories} with
+    categories mapping asset id (players and draft picks) to one of
+    the twelve category names. Fails closed: when no snapshot exists
+    the payload is empty and the page hides the view entirely."""
+    from dashboard_services.value_categories import get_value_categories
+
+    snap = get_value_categories() or {}
+    return jsonify(
+        {
+            "snapshot_date": snap.get("snapshot_date"),
+            "categories": snap.get("categories") or {},
+        }
+    )
+
+
 @players_bp.route("/api/player-value-history/<player_id>")
 def api_player_value_history(player_id: str):
     try:

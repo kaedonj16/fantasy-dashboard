@@ -1285,6 +1285,11 @@ function prSetScoringType(type) {
   prSyncSortToggle();
   prSyncHeaderSegs();
   updateSettingsIndicator();
+  // Value categories are a dynasty classification: leaving dynasty
+  // returns to the Rankings view, and the view toggle only shows in
+  // dynasty mode with a snapshot loaded.
+  if (type !== 'dynasty' && prViewMode === 'categories') prSetViewMode('rankings');
+  else prSyncViewToggle();
   prPage = 1;
   if (prLoaded) prRender();
 }
@@ -1609,10 +1614,215 @@ function prFetchRoleLabels() {
     .catch(() => {});
 }
 
+// ── By Category view (monthly value-category snapshot) ─────────────────
+// Categories are a frozen monthly snapshot served by /api/value-categories
+// (dashboard_services.value_categories); the values on the cards stay live
+// (prGetValue, selected format). One category per player for both formats.
+// Fail closed: without a snapshot the view toggle never appears.
+var PR_CATEGORY_ORDER = ['Blue Chip', 'Centerpiece', 'On the Rise', 'Next Wave',
+  'Locked-In Starter', 'Final Window', 'Fading Star', 'Fading Asset',
+  'Reliable Depth', 'Next Man Up', 'Stash', 'Roster Fringe'];
+var prViewMode = 'rankings';
+var prCategories = null;       // {assetId: category} once a snapshot loads
+var prCategoriesDate = '';
+var prCategoriesRequested = false;
+
+function prFetchCategories() {
+  if (prCategoriesRequested) return;
+  prCategoriesRequested = true;
+  fetch('/api/value-categories', { cache: 'no-store' })
+    .then(r => (r && r.ok) ? r.json() : null)
+    .then(d => {
+      if (d && d.categories && Object.keys(d.categories).length) {
+        prCategories = d.categories;
+        prCategoriesDate = d.snapshot_date || '';
+        prSyncViewToggle();
+        if (prViewMode === 'categories') prRender();
+      }
+    })
+    .catch(() => {});
+}
+
+function prSyncViewToggle() {
+  var row = document.getElementById('prViewToggleRow');
+  if (!row) return;
+  var show = !!prCategories && prScoringType === 'dynasty';
+  row.style.display = show ? 'flex' : 'none';
+  var snap = document.getElementById('prCatSnapshot');
+  if (snap) {
+    snap.textContent = (show && prViewMode === 'categories' && prCategoriesDate)
+      ? 'Snapshot ' + prCategoriesDate : '';
+  }
+}
+
+function prSetViewMode(mode) {
+  prViewMode = (mode === 'categories' && prCategories) ? 'categories' : 'rankings';
+  document.querySelectorAll('#prViewSeg .pr-segbtn').forEach(btn => {
+    btn.classList.toggle('active', btn.getAttribute('data-view') === prViewMode);
+  });
+  var cc = document.querySelector('.filter-controls-container');
+  if (cc) cc.classList.toggle('pr-cat-mode', prViewMode === 'categories');
+  prSyncViewToggle();
+  prPage = 1;
+  prRender();
+}
+
+// Card headshot fallback chain: ESPN combiner -> raw ESPN -> Sleeper CDN ->
+// hidden. No initials disc on category cards (the mock's rule): a player
+// with no photo keeps an empty flush panel.
+function prCatImgFallback(img) {
+  var fb = (img.getAttribute('data-fb') || '').split('|').filter(Boolean);
+  if (fb.length) {
+    img.setAttribute('data-fb', fb.slice(1).join('|'));
+    img.src = fb[0];
+  } else {
+    img.style.display = 'none';
+  }
+}
+window.prCatImgFallback = prCatImgFallback;
+
+// One shared card template for the By Category view: flush headshot,
+// production position-badge colors, team, true fractional age, jersey
+// (when the row carries one) and experience, and the live dynasty value
+// for the selected format. Picks get the ticket treatment and no modal.
+function prCategoryCardHTML(p) {
+  var val = '<div class="pr-cat-value"><div class="pr-cat-value-num">'
+    + prFormatValue(prGetValue(p)) + '</div>'
+    + '<div class="pr-cat-value-lab">Value</div></div>';
+  if (p.position === 'PICK') {
+    return '<div class="pr-cat-card">'
+      + '<span class="pr-cat-photo"><span class="pr-cat-pickicon">'
+      + '<i class="fa-solid fa-ticket"></i></span></span>'
+      + '<span class="pr-cat-main"><span class="pr-cat-name">'
+      + (p.name || 'Unknown') + '</span>'
+      + '<span class="pr-cat-meta"><span class="pr-cat-pospick">PICK</span></span></span>'
+      + val + '</div>';
+  }
+  var espn = String(p.espnHeadshot || '');
+  var sleeper = p.id ? ('https://sleepercdn.com/content/nfl/players/thumb/'
+    + encodeURIComponent(p.id) + '.jpg') : '';
+  var hi = espn ? prHiResHeadshot(espn, 160) : '';
+  var src = hi || sleeper;
+  var fb = [];
+  if (hi && espn && hi !== espn) fb.push(espn);
+  if (sleeper && sleeper !== src) fb.push(sleeper);
+  var photo = src
+    ? '<img class="pr-cat-hs" src="' + src + '" data-fb="' + fb.join('|')
+      + '" onerror="prCatImgFallback(this)" alt="" loading="lazy" decoding="async">'
+    : '';
+  var meta = ['<span class="ql-pospill ql-pos-' + p.position + '">'
+    + p.position + '</span>'];
+  if (p.team && p.team !== '–') meta.push('<span>' + p.team + '</span>');
+  if (p.age != null) meta.push('<span>' + Number(p.age).toFixed(1) + ' yrs</span>');
+  if (p.jersey != null && p.jersey !== '') meta.push('<span>#' + p.jersey + '</span>');
+  if (p.years_exp != null) {
+    var ye = Number(p.years_exp);
+    meta.push('<span>' + (ye === 0 ? 'Rookie'
+      : ye + ' yr' + (ye !== 1 ? 's' : '') + ' exp') + '</span>');
+  }
+  return '<div class="pr-cat-card player-clickable" data-catpid="' + p.id + '">'
+    + '<span class="pr-cat-photo">' + photo + '</span>'
+    + '<span class="pr-cat-main"><span class="pr-cat-name">'
+    + (p.name || 'Unknown') + '</span>'
+    + '<span class="pr-cat-meta">' + meta.join('') + '</span></span>'
+    + val + '</div>';
+}
+
+function prRenderCategories() {
+  const list = document.getElementById('prList');
+  const empty = document.getElementById('prEmpty');
+  const count = document.getElementById('prCount');
+  const countRow = document.getElementById('prCountRow');
+  const header = document.getElementById('prTableHeader');
+  header.style.display = 'none';
+  const isDrafted = p => p.is_rookie && p.team && p.team !== 'FA';
+  // Only snapshot-classified assets appear; an unclassified player is
+  // absent from this view, never bucketed by a guess.
+  let players = prAllPlayers.filter(p => prCategories[String(p.id)]);
+  if (prPosFilters.has('ROOKIE')) {
+    players = players.filter(p => p.is_rookie);
+  } else if (prPosFilters.size > 0) {
+    players = players.filter(p => prPosFilters.has(p.position)
+      && (!p.is_rookie || isDrafted(p)));
+  } else {
+    players = players.filter(p => !p.is_rookie || isDrafted(p));
+  }
+  if (prSearchQuery.length > 0) {
+    players = players
+      .map(p => ({
+        p,
+        score: Math.max(prFuzzyScore(p.name, prSearchQuery),
+                        prFuzzyScore(p.search_name, prSearchQuery))
+      }))
+      .filter(x => x.score > 0)
+      .sort((a, b) => b.score !== a.score ? b.score - a.score
+        : prGetValue(b.p) - prGetValue(a.p))
+      .map(x => x.p);
+  }
+  window.prFilteredPlayers = players;
+  if (!players.length) {
+    list.innerHTML = '';
+    empty.style.display = 'block';
+    if (countRow) countRow.style.display = 'none';
+    prRenderPagination(0, 0);
+    return;
+  }
+  empty.style.display = 'none';
+  if (countRow) countRow.style.display = 'flex';
+  count.textContent = 'Showing ' + players.length
+    + ' categorized players and picks';
+  const byCat = {};
+  const byId = {};
+  players.forEach(p => {
+    byId[String(p.id)] = p;
+    (byCat[prCategories[String(p.id)]] = byCat[prCategories[String(p.id)]]
+      || []).push(p);
+  });
+  // Sections in the settled category order; any category the snapshot
+  // carries that the order list does not know still renders after them
+  // rather than silently dropping its players.
+  const orderedCats = PR_CATEGORY_ORDER.filter(c => byCat[c]);
+  Object.keys(byCat).forEach(c => {
+    if (!PR_CATEGORY_ORDER.includes(c)) orderedCats.push(c);
+  });
+  let html = '';
+  orderedCats.forEach(cat => {
+    const grp = byCat[cat];
+    grp.sort((a, b) => prGetValue(b) - prGetValue(a));
+    html += '<section class="pr-cat-section"><div class="pr-cat-head">'
+      + '<span class="pr-cat-title">' + cat + '</span>'
+      + '<span class="pr-cat-count">' + grp.length + '</span></div>'
+      + '<div class="pr-cat-grid">'
+      + grp.map(prCategoryCardHTML).join('') + '</div></section>';
+  });
+  list.innerHTML = html;
+  list.querySelectorAll('[data-catpid]').forEach(el => {
+    const p = byId[el.getAttribute('data-catpid')];
+    if (!p) return;
+    el.onclick = function(e) {
+      e.stopPropagation();
+      const _drafted = p.is_rookie && p.team && p.team !== 'FA';
+      if (p.is_rookie && !_drafted) {
+        if (typeof rkOpenModal === 'function') rkOpenModal(p);
+        else openProspectModal(p.id, p.name || 'Unknown');
+      } else {
+        openPlayerModal(p.id, p.name || 'Unknown');
+      }
+    };
+  });
+  prRenderPagination(0, 0);
+}
+
 function prRender() {
   if (!prLoaded) return;
   prFetchRoleLabels();
+  prFetchCategories();
   prQlHide();  // a re-render replaces the rows; any open quick-look is stale
+  if (prViewMode === 'categories' && prScoringType === 'dynasty'
+      && prCategories) {
+    prRenderCategories();
+    return;
+  }
   const sortBy = prSortKey;
   prSyncAdpSourceUI(sortBy);
 
