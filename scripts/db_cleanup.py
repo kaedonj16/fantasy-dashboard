@@ -116,6 +116,21 @@ PHASE_INDEXES = [
 ARCHIVE_MAX_SEASON = 2023
 
 
+def _end_open_transaction(conn) -> None:
+    """End any open transaction so autocommit can be flipped on.
+
+    CONCURRENTLY DDL cannot run inside a transaction, but a pooled
+    get_conn() connection is already inside one after the size/count
+    SELECTs above, and psycopg refuses to change autocommit
+    mid-transaction. The work so far in these phases is read-only
+    lookups, so committing is safe.
+    """
+    try:
+        conn.commit()
+    except Exception:
+        conn.rollback()
+
+
 def _first(row):
     """First column of a fetchone() row, dict_row- or tuple-shaped."""
     if row is None:
@@ -150,6 +165,7 @@ def _drop_indexes(conn, indexes, apply: bool) -> None:
         print(f"  {name} on {table}: {_mb(size)} MB live (audit {audit_mb} MB) — {evidence}")
         if apply:
             # DROP INDEX CONCURRENTLY cannot run inside a transaction.
+            _end_open_transaction(conn)
             conn.autocommit = True
             with conn.cursor() as cur:
                 cur.execute("SET statement_timeout = '0'")
@@ -329,6 +345,7 @@ def phase3_vacuum(conn, apply: bool, locking_ok: bool) -> None:
     if not apply:
         print("  would run: VACUUM FULL redzone_plays")
         return
+    _end_open_transaction(conn)
     conn.autocommit = True
     with conn.cursor() as cur:
         cur.execute("SET statement_timeout = '0'")
@@ -381,6 +398,7 @@ def phase_indexes(conn, apply: bool) -> None:
     for name, ddl in PHASE_INDEXES:
         print(f"  {name}: {ddl}")
         if apply:
+            _end_open_transaction(conn)
             conn.autocommit = True
             with conn.cursor() as cur:
                 cur.execute("SET statement_timeout = '0'")

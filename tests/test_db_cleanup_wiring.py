@@ -141,3 +141,64 @@ def test_ops_script_phase1_lists_all_audit_indexes():
     }
     conditional = {name for name, _t, _mb, _e in mod.PHASE1_CONDITIONAL_INDEXES}
     assert conditional == {"idx_draft_adp_picks_draft"}
+
+
+class _TxnCursor:
+    def __init__(self, conn):
+        self._conn = conn
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def execute(self, sql, params=None):
+        self._conn.executed.append(sql)
+        # Any statement opens a transaction on a non-autocommit conn.
+        if not self._conn._autocommit:
+            self._conn.in_transaction = True
+
+    def fetchone(self):
+        return (1048576,)
+
+
+class _TxnConn:
+    """Fake pooled connection: like psycopg, flipping autocommit while a
+    transaction is open raises."""
+
+    def __init__(self):
+        self._autocommit = False
+        self.in_transaction = False
+        self.executed = []
+        self.commits = 0
+
+    @property
+    def autocommit(self):
+        return self._autocommit
+
+    @autocommit.setter
+    def autocommit(self, value):
+        if value and self.in_transaction:
+            raise RuntimeError("can't change autocommit: connection in transaction")
+        self._autocommit = value
+
+    def cursor(self):
+        return _TxnCursor(self)
+
+    def commit(self):
+        self.commits += 1
+        self.in_transaction = False
+
+    def rollback(self):
+        self.in_transaction = False
+
+
+def test_ops_script_phase1_apply_ends_open_transaction_before_autocommit():
+    mod = _load_script("db_cleanup")
+    conn = _TxnConn()
+    mod._drop_indexes(conn, [("idx_fake", "some_table", 1, "scan 0")], apply=True)
+    assert conn.commits >= 1
+    assert conn.autocommit is True
+    assert any("DROP INDEX CONCURRENTLY IF EXISTS idx_fake" in sql
+               for sql in conn.executed)
