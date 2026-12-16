@@ -46666,10 +46666,31 @@ def _api_roster_intel_compute(ctx, league_type, viewer_rid_raw, fc_adp, season: 
             or (mkt_gap is not None and mkt_gap >= 5)
         )
 
+        # Market Sell High guard (Kaedon): the required market gap scales
+        # with how much potential the player carries, mirroring the
+        # Downgrade guardrail below. Elite value or potential territory
+        # (more than 2 years under his prime; missing age counts as
+        # potential only when years_exp <= 3, same as Downgrade) needs a
+        # genuine 15-spot market overpay -- a 5-to-11 spot gap on a young
+        # or elite player is the market liking a high-potential asset,
+        # not a sell window, and live it was preempting Upgrade/Core
+        # (a WR23 at 24.1 with a gap of 11 tagged Sell High over
+        # Upgrade). Past-prime players keep the 5-spot bar (the aging
+        # leg below would catch a 5+ gap anyway); prime-age non-elite
+        # starters need 8.
+        if past_prime:
+            _mkt_gap_need = 5
+        elif prk <= elite or (age > 0 and age < prime - 2) or (
+            age <= 0 and _yexp is not None and int(_yexp) <= 3
+        ):
+            _mkt_gap_need = 15
+        else:
+            _mkt_gap_need = 8
+
         # Price-driven Sell High windows run first: the market pricing
         # him well above our model, or a stud spiking -- sell the hype
         # now, before any keep/package/downgrade tag.
-        if market_on and mkt_gap is not None and mkt_gap >= 5 and prk <= startable and not young:
+        if market_on and mkt_gap is not None and mkt_gap >= _mkt_gap_need and prk <= startable and not young:
             return "Sell High"  # market over ours -- sell the hype
         if not past_prime and not young and prk <= elite and rank_chg >= 10:
             return "Sell High"  # stud spiking -- sell into momentum
