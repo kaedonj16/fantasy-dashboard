@@ -1,6 +1,8 @@
 # dashboard_services/espn_api.py
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import hashlib
 import json
 import os
@@ -461,6 +463,59 @@ def _is_espn_access_denied(exc: Exception) -> bool:
     )
 
 
+# Account whose stored ESPN credentials a session-less caller has bound
+# for the loads inside one scoped block. Portfolio summaries are built on
+# a ThreadPoolExecutor ("pf-refresh") with no Flask session, so the
+# session-bound resolution below can never see the league owner's cookies
+# there and private ESPN leagues fail anonymous-only. A ContextVar keeps
+# concurrent builds for different accounts from crossing credentials.
+_bound_espn_account_id: contextvars.ContextVar = contextvars.ContextVar(
+    "bound_espn_account_id", default=None,
+)
+
+
+@contextlib.contextmanager
+def espn_account_scope(account_id):
+    """Bind one account's stored ESPN credentials to loads in this block.
+
+    Consulted only when no request session resolves credentials first, so
+    request-path behavior is unchanged. Restores the previous binding on
+    exit.
+    """
+    try:
+        aid = int(account_id) if account_id else None
+    except (TypeError, ValueError):
+        aid = None
+    token = _bound_espn_account_id.set(aid)
+    try:
+        yield
+    finally:
+        _bound_espn_account_id.reset(token)
+
+
+def _stored_creds_for_account(
+    account_id, league_id: str, season: int,
+) -> Tuple[Optional[str], Optional[str]]:
+    """(espn_s2, swid) stored for one account: this league's row first,
+    then any ESPN login on the same account -- the session path's
+    preference order in _resolve_espn_request_creds."""
+    try:
+        from dashboard_services.accounts import (
+            get_any_espn_account_credentials, get_espn_league_credentials,
+        )
+        stored = get_espn_league_credentials(account_id, league_id, season) or {}
+        espn_s2, swid = stored.get("espn_s2"), stored.get("swid")
+        if not (espn_s2 and swid):
+            any_creds = get_any_espn_account_credentials(account_id) or {}
+            espn_s2, swid = any_creds.get("espn_s2"), any_creds.get("swid")
+    except Exception:
+        return None, None
+    if espn_s2 or swid:
+        espn_s2 = _clean_secret(espn_s2 or "") or None
+        swid = _normalize_swid(swid or "") or None
+    return espn_s2, swid
+
+
 def _has_bound_espn_credentials(league_id: str, season: int) -> bool:
     """True when this request already has cookies bound to THIS league.
 
@@ -471,24 +526,31 @@ def _has_bound_espn_credentials(league_id: str, season: int) -> bool:
     """
     try:
         from flask import has_request_context, session
-        if not has_request_context():
-            return False
-        if session.get("account_id"):
-            from dashboard_services.accounts import get_espn_league_credentials
-            stored = get_espn_league_credentials(
-                session["account_id"], league_id, season,
-            ) or {}
-            if stored.get("espn_s2") and stored.get("swid"):
-                return True
-        if session.get("pending_provider_connection_token"):
-            from dashboard_services.accounts import peek_private_espn_connection
-            staged = peek_private_espn_connection(
-                session["pending_provider_connection_token"], league_id, season,
-            ) or {}
-            if staged.get("espn_s2") and staged.get("swid"):
-                return True
+        if has_request_context():
+            if session.get("account_id"):
+                from dashboard_services.accounts import get_espn_league_credentials
+                stored = get_espn_league_credentials(
+                    session["account_id"], league_id, season,
+                ) or {}
+                if stored.get("espn_s2") and stored.get("swid"):
+                    return True
+            if session.get("pending_provider_connection_token"):
+                from dashboard_services.accounts import peek_private_espn_connection
+                staged = peek_private_espn_connection(
+                    session["pending_provider_connection_token"], league_id, season,
+                ) or {}
+                if staged.get("espn_s2") and staged.get("swid"):
+                    return True
     except Exception:
-        return False
+        pass
+    # Session-less callers (portfolio summary builds) bind the league
+    # owner's account with espn_account_scope; its stored cookies are
+    # bound to this league the same way.
+    aid = _bound_espn_account_id.get()
+    if aid:
+        b_s2, b_swid = _stored_creds_for_account(aid, league_id, season)
+        if b_s2 and b_swid:
+            return True
     return False
 
 
@@ -525,6 +587,22 @@ def _resolve_espn_request_creds(
         # Database/configuration trouble must not expose credentials and the
         # original ESPN access-denied result remains the useful outcome.
         pass
+    # No session account resolved credentials (background thread, or a
+    # session without an account): use the account a session-less caller
+    # bound for this block, when it has stored cookies for the league.
+    try:
+        from flask import has_request_context, session
+        _session_account = (
+            session.get("account_id") if has_request_context() else None
+        )
+    except Exception:
+        _session_account = None
+    if not _session_account:
+        aid = _bound_espn_account_id.get()
+        if aid:
+            b_s2, b_swid = _stored_creds_for_account(aid, league_id, season)
+            if b_s2 and b_swid:
+                espn_s2, swid = b_s2, b_swid
     # Match ESPNFantasyClient / connect_league: OneID and some pasted cookies
     # return an unbraced SWID that ESPN rejects on later espn-api League() loads
     # even though the lighter connect_league HTTP check succeeded.

@@ -348,7 +348,8 @@ def build_league_summary(account_id, membership, context_loader):
         # regular-season odds saturate at 100 for every playoff team).
         # This drives the existing posture pill only — no odds stat is
         # added to the card.
-        _pstate = playoff_state_for_ctx(ctx, platform, rid)
+        _pstate = playoff_state_for_ctx(ctx, platform, rid,
+                                        account_id=account_id)
         if _pstate.get("playoffs_started"):
             _pposture = playoff_posture_for(
                 alive=_pstate.get("alive"),
