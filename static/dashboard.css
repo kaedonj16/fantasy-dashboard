@@ -1942,36 +1942,42 @@ ul {
     color: var(--text-muted);
 }
 
-/* Dark Mode switch (the row is a role=switch button; the visual state is
-   driven by :root[data-theme], so it can never drift from the theme). */
-.settings-switch {
-    margin-left: auto;
-    flex: none;
-    width: 36px;
-    height: 20px;
-    border-radius: 20px;
-    background: var(--border);
-    position: relative;
-    transition: background 0.15s ease;
+/* Theme picker (the settings row is a radiogroup; the active option is
+   marked by initDarkMode from the stored preference, so it can never
+   drift from the theme actually applied). */
+.settings-theme-picker {
+    flex-wrap: wrap;
+    cursor: default;
 }
 
-.settings-switch-thumb {
-    position: absolute;
-    top: 2px;
-    left: 2px;
-    width: 16px;
-    height: 16px;
-    border-radius: 50%;
-    background: #fff;
-    transition: left 0.15s ease;
+.settings-theme-options {
+    display: flex;
+    gap: 4px;
+    width: 100%;
 }
 
-:root[data-theme="dark"] .settings-switch {
-    background: var(--accent);
+.settings-theme-option {
+    flex: 1;
+    padding: 6px 8px;
+    background: var(--bg-alt);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    color: var(--text-muted);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
-:root[data-theme="dark"] .settings-switch-thumb {
-    left: 18px;
+.settings-theme-option:hover {
+    border-color: var(--accent);
+    color: var(--text);
+}
+
+.settings-theme-option.is-active {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent);
 }
 
 .settings-dropdown {

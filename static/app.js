@@ -8606,11 +8606,38 @@ function bindOnce(el, key, type, handler, options) {
 // Dark Mode Toggle
 // ------------------------------------------------------------
 (function initDarkMode() {
-  // Apply saved theme immediately to prevent flash
-  const savedTheme = localStorage.getItem('theme');
-  if (savedTheme === 'dark') {
-    document.documentElement.setAttribute('data-theme', 'dark');
+  // Tri-state preference: 'system' | 'light' | 'dark', stored in
+  // localStorage 'theme'. Missing/invalid values default to 'system';
+  // existing explicit 'light'/'dark' saves keep ruling as before.
+  const THEME_PREFS = ['system', 'light', 'dark'];
+  const THEME_LABELS = { system: 'System', light: 'Light', dark: 'Dark' };
+  let borrowedDark = null; // ScoreZone borrow (brBorrowTheme); not a preference
+
+  function getThemePreference() {
+    let saved = null;
+    try { saved = localStorage.getItem('theme'); } catch (e) {}
+    return THEME_PREFS.indexOf(saved) !== -1 ? saved : 'system';
   }
+
+  function systemDark() {
+    try {
+      return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    } catch (e) { return false; }
+  }
+
+  function resolvedDark(pref) {
+    const p = pref || getThemePreference();
+    return p === 'dark' || (p === 'system' && systemDark());
+  }
+
+  function applyResolvedTheme() {
+    const root = document.documentElement;
+    if (resolvedDark()) root.setAttribute('data-theme', 'dark');
+    else root.removeAttribute('data-theme');
+  }
+
+  // Apply the resolved theme immediately to prevent flash
+  applyResolvedTheme();
 
   // Keep the PWA status-bar color matched to the app's actual theme (the top
   // nav's background), so the OS chrome and the app read as one surface.
@@ -8656,27 +8683,27 @@ function bindOnce(el, key, type, handler, options) {
     }, 360);
   }
 
-  function toggleDarkMode() {
-    const root = document.documentElement;
-    const currentTheme = root.getAttribute('data-theme');
-    const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
-
+  function applyThemeChange() {
     _themeFade();
-
-    if (newTheme === 'dark') {
-      root.setAttribute('data-theme', 'dark');
-      localStorage.setItem('theme', 'dark');
-    } else {
-      root.removeAttribute('data-theme');
-      localStorage.setItem('theme', 'light');
-    }
-
-    // Update toggle button icons
+    applyResolvedTheme();
     updateThemeIcons();
     syncThemeColor();
-
-    // Update existing Plotly charts to match new theme
     updatePlotlyChartsTheme();
+  }
+
+  function setThemePreference(mode) {
+    if (THEME_PREFS.indexOf(mode) === -1) return;
+    borrowedDark = null; // an explicit pick ends any borrowed surface theme
+    try { localStorage.setItem('theme', mode); } catch (e) {}
+    applyThemeChange();
+  }
+
+  // Cycle Light -> Dark -> System -> Light (the old binary toggle's name
+  // is kept: settings markup and other callers still call toggleDarkMode).
+  function toggleDarkMode() {
+    const order = ['light', 'dark', 'system'];
+    const next = order[(order.indexOf(getThemePreference()) + 1) % order.length];
+    setThemePreference(next);
   }
 
   // Borrow a theme for one view WITHOUT persisting it. ScoreZone's live
@@ -8686,10 +8713,14 @@ function bindOnce(el, key, type, handler, options) {
   // global choice is untouched and the next full page load re-applies it.
   window.brBorrowTheme = function(dark) {
     var rootEl = document.documentElement;
+    // Borrowing dark paints dark; handing it back restores the user's
+    // own RESOLVED theme (which may itself be dark under System).
+    var targetDark = dark ? true : resolvedDark();
+    borrowedDark = dark ? true : null;
     var isDark = rootEl.getAttribute('data-theme') === 'dark';
-    if (isDark === !!dark) return;
+    if (isDark === targetDark) return;
     _themeFade();
-    if (dark) rootEl.setAttribute('data-theme', 'dark');
+    if (targetDark) rootEl.setAttribute('data-theme', 'dark');
     else rootEl.removeAttribute('data-theme');
     updateThemeIcons();
     syncThemeColor();
@@ -8751,21 +8782,37 @@ function bindOnce(el, key, type, handler, options) {
   }
 
   function updateThemeIcons() {
-    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
-    const lightIcons = document.querySelectorAll('.theme-icon.light-icon');
-    const darkIcons = document.querySelectorAll('.theme-icon.dark-icon');
-
-    lightIcons.forEach(icon => {
-      icon.style.display = isDark ? 'none' : 'inline';
+    const pref = getThemePreference();
+    // Icons name the current PREFERENCE: sun for Light, moon for Dark,
+    // monitor for System. Exactly one of the three shows.
+    document.querySelectorAll('.theme-icon.light-icon').forEach(icon => {
+      icon.style.display = pref === 'light' ? 'inline' : 'none';
     });
-    darkIcons.forEach(icon => {
-      icon.style.display = isDark ? 'inline' : 'none';
+    document.querySelectorAll('.theme-icon.dark-icon').forEach(icon => {
+      icon.style.display = pref === 'dark' ? 'inline' : 'none';
+    });
+    document.querySelectorAll('.theme-icon.system-icon').forEach(icon => {
+      icon.style.display = pref === 'system' ? 'inline' : 'none';
     });
 
-    // Dark Mode is a switch row now: the label stays "Dark Mode" and the
-    // switch state (CSS :root[data-theme] + this aria) carries the value.
-    const themeSwitch = document.getElementById('settingsDarkModeBtn');
-    if (themeSwitch) themeSwitch.setAttribute('aria-checked', isDark ? 'true' : 'false');
+    document.querySelectorAll('.theme-text').forEach(text => {
+      text.textContent = 'Theme: ' + THEME_LABELS[pref];
+    });
+
+    // The settings picker marks the active preference on its options.
+    document.querySelectorAll('[data-theme-pref]').forEach(opt => {
+      const active = opt.getAttribute('data-theme-pref') === pref;
+      opt.setAttribute('aria-checked', active ? 'true' : 'false');
+      opt.classList.toggle('is-active', active);
+    });
+
+    // The top-nav cycle button names the current mode.
+    const toggleBtn = document.getElementById('darkModeToggle');
+    if (toggleBtn) {
+      const label = 'Theme: ' + THEME_LABELS[pref];
+      toggleBtn.setAttribute('title', label);
+      toggleBtn.setAttribute('aria-label', label);
+    }
   }
 
   // Bind toggle button
@@ -8777,14 +8824,20 @@ function bindOnce(el, key, type, handler, options) {
       updateThemeIcons();
     }
     
-    // Also bind settings dropdown button
-    const settingsBtn = document.getElementById('settingsDarkModeBtn');
-    if (settingsBtn && !settingsBtn.__darkModeInitialized) {
-      settingsBtn.addEventListener('click', (e) => {
+    // Settings picker: each option button sets its preference explicitly.
+    // The container (kept id settingsDarkModeBtn) is a radiogroup, not a
+    // toggle, so clicks are bound per option, once per button.
+    document.querySelectorAll('[data-theme-pref]').forEach(opt => {
+      if (opt.__themePrefInitialized) return;
+      opt.addEventListener('click', (e) => {
         e.stopPropagation();
-        toggleDarkMode();
+        setThemePreference(opt.getAttribute('data-theme-pref'));
       });
-      settingsBtn.__darkModeInitialized = true;
+      opt.__themePrefInitialized = true;
+    });
+    const settingsPicker = document.getElementById('settingsDarkModeBtn');
+    if (settingsPicker && !settingsPicker.__darkModeInitialized) {
+      settingsPicker.__darkModeInitialized = true;
       updateThemeIcons();
     }
   }
@@ -8805,8 +8858,23 @@ function bindOnce(el, key, type, handler, options) {
     observer.observe(document.body, { childList: true, subtree: true });
   }
 
-  // Expose toggleDarkMode globally for settings dropdown
+  // Live OS changes re-apply only under the System preference, and never
+  // while a surface (ScoreZone) is borrowing a theme.
+  try {
+    const schemeQuery = window.matchMedia('(prefers-color-scheme: dark)');
+    const onSchemeChange = function() {
+      if (borrowedDark !== null) return;
+      if (getThemePreference() !== 'system') return;
+      applyThemeChange();
+    };
+    if (schemeQuery.addEventListener) schemeQuery.addEventListener('change', onSchemeChange);
+    else if (schemeQuery.addListener) schemeQuery.addListener(onSchemeChange);
+  } catch (e) {}
+
+  // Expose theme controls globally for the settings dropdown and tests
   window.toggleDarkMode = toggleDarkMode;
+  window.setThemePreference = setThemePreference;
+  window.getThemePreference = getThemePreference;
 })();
 
 // ------------------------------------------------------------
