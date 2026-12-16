@@ -202,6 +202,57 @@ def test_signal_out_is_unavailable_with_zero_probability():
     assert signals[0]["play_probability"] == 0.0
 
 
+# The ESPN wire comment is full multi-sentence prose. It is mined for the
+# practice designation, but it must never land in the signal detail: the
+# modal renders detail as the one-line play-probability summary, so the
+# comment turned it into a wall of text (Gibbs screenshot, 2026-12-16).
+_LONG_COMMENT = (
+    "Gibbs was a full participant in practice Friday. After Gibbs was "
+    "inactive for Sunday's victory over the Titans, Campbell said "
+    "following the game that the Lions' main goal was to get the running "
+    "back ready for Week 15, and it appears that remains the case two "
+    "days later. Next up for the Lions is a Sunday night matchup with "
+    "the Vikings, so fantasy managers may not fully know Gibbs' "
+    "availability until after most Week 15 games have been played."
+)
+
+
+def test_signal_detail_excludes_wire_comment_questionable():
+    espn = parse_espn_injuries(_payload(_espn_entry(
+        "Jahmyr Gibbs", "Questionable", body="Ankle",
+        comment=_LONG_COMMENT, team_abbr="DET")))["jahmyr gibbs"]
+    signals = derive_signals(espn, None)
+    assert signals[0]["play_probability"] == 0.90  # practice still mined
+    assert signals[0]["detail"] == (
+        "Questionable (ankle) this week. Full practice (per ESPN injuries).")
+    assert "Titans" not in signals[0]["detail"]
+    assert "Campbell" not in signals[0]["detail"]
+
+
+def test_signal_detail_excludes_wire_comment_unavailable():
+    espn = parse_espn_injuries(_payload(_espn_entry(
+        "Jahmyr Gibbs", "Out", body="Ankle",
+        comment=_LONG_COMMENT, team_abbr="DET")))["jahmyr gibbs"]
+    signals = derive_signals(espn, None)
+    assert signals[0]["detail"] == (
+        "Out (ankle). ESPN lists a return date of 2026-10-25.")
+    assert "Titans" not in signals[0]["detail"]
+
+
+def test_signal_detail_excludes_wire_comment_practice_only():
+    espn_rec = {
+        "status": "Day-To-Day", "body_part": "Ankle",
+        "comment": "Gibbs was limited in practice Friday. " + _LONG_COMMENT,
+        "return_date": "", "published": "", "age": "", "team": "DET",
+    }
+    signals = derive_signals(espn_rec, None)
+    assert signals[0]["kind"] == "practice"
+    assert signals[0]["detail"] == (
+        "Limited in practice this week (per ESPN injuries).")
+    assert "Titans" not in signals[0]["detail"]
+    assert "Campbell" not in signals[0]["detail"]
+
+
 def test_signal_ir_from_sleeper_only():
     signals = derive_signals(None, _sleeper(status="Injured Reserve", body="ACL"))
     assert signals[0]["kind"] == "unavailable"

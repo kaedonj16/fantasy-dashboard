@@ -291,13 +291,17 @@ def derive_signals(espn_rec: Optional[dict], sleeper_rec: Optional[dict]) -> lis
     prob = play_probability(status, practice)
     s_up = status.upper()
 
+    # Detail is a short summary line (status + practice + return date).
+    # The ESPN wire comment is never appended: it is full multi-sentence
+    # prose, and the modal renders detail as the play-probability line
+    # (Start/Sit uses it as the chip note), so the comment turned that
+    # line into a wall of text duplicating the headlines below it. The
+    # comment is still mined for the practice designation above.
     if s_up in _UNAVAILABLE or prob == 0.0:
         label = _UNAVAILABLE.get(s_up, status.title())
         detail = f"{label}{body_txt}."
         if espn_rec and espn_rec.get("return_date"):
             detail += f" ESPN lists a return date of {espn_rec['return_date']}."
-        if espn_rec and espn_rec.get("comment"):
-            detail += f" {espn_rec['comment']}"
         return [{
             "kind": "unavailable", "label": label, "tone": "bad",
             "detail": detail.strip(), "source": src_label,
@@ -310,8 +314,6 @@ def derive_signals(espn_rec: Optional[dict], sleeper_rec: Optional[dict]) -> lis
         bits = [f"{'Doubtful' if is_doubt else 'Questionable'}{body_txt} this week."]
         if practice:
             bits.append(f"{_PRACTICE_LABEL[practice]} (per {practice_source}).")
-        if espn_rec and espn_rec.get("comment"):
-            bits.append(espn_rec["comment"])
         return [{
             "kind": "doubtful" if is_doubt else "questionable",
             "label": label, "tone": "bad" if is_doubt else "warn",
@@ -325,8 +327,7 @@ def derive_signals(espn_rec: Optional[dict], sleeper_rec: Optional[dict]) -> lis
             "kind": "practice",
             "label": _PRACTICE_LABEL[practice] + body_txt,
             "tone": "warn" if practice == "dnp" else "info",
-            "detail": f"{_PRACTICE_LABEL[practice]} this week (per {practice_source})."
-                      f"{(' ' + espn_rec['comment']) if espn_rec and espn_rec.get('comment') else ''}",
+            "detail": f"{_PRACTICE_LABEL[practice]} this week (per {practice_source}).",
             "source": practice_source or src_label,
             "published": published, "age": age, "play_probability": None,
         }]
