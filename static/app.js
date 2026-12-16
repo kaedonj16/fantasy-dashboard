@@ -8830,6 +8830,10 @@ function bindOnce(el, key, type, handler, options) {
     document.querySelectorAll('[data-theme-pref]').forEach(opt => {
       if (opt.__themePrefInitialized) return;
       opt.addEventListener('click', (e) => {
+        // Mark the event before stopping it: the document-level delegated
+        // picker listener below checks this flag, so a tap handled here can
+        // never be applied a second time if it still bubbles to document.
+        e.__brThemePrefHandled = true;
         e.stopPropagation();
         setThemePreference(opt.getAttribute('data-theme-pref'));
       });
@@ -8858,17 +8862,65 @@ function bindOnce(el, key, type, handler, options) {
     observer.observe(document.body, { childList: true, subtree: true });
   }
 
-  // Live OS changes re-apply only under the System preference, and never
-  // while a surface (ScoreZone) is borrowing a theme.
+  // One shared re-resolution path for every "the OS scheme may have
+  // changed" signal. It re-applies only under the System preference, and
+  // never while a surface (ScoreZone) is borrowing a theme.
+  function onSystemSchemeMaybeChanged() {
+    if (borrowedDark !== null) return;
+    if (getThemePreference() !== 'system') return;
+    applyThemeChange();
+  }
+
+  // Live OS changes: iOS delivers this reliably only while the page is in
+  // the foreground, which is why the foreground triggers below also exist.
   try {
     const schemeQuery = window.matchMedia('(prefers-color-scheme: dark)');
-    const onSchemeChange = function() {
-      if (borrowedDark !== null) return;
-      if (getThemePreference() !== 'system') return;
-      applyThemeChange();
-    };
-    if (schemeQuery.addEventListener) schemeQuery.addEventListener('change', onSchemeChange);
-    else if (schemeQuery.addListener) schemeQuery.addListener(onSchemeChange);
+    if (schemeQuery.addEventListener) schemeQuery.addEventListener('change', onSystemSchemeMaybeChanged);
+    else if (schemeQuery.addListener) schemeQuery.addListener(onSystemSchemeMaybeChanged);
+  } catch (e) {}
+
+  // Foreground re-resolution: iOS frequently never delivers the matchMedia
+  // 'change' event to a PWA/webview that was backgrounded while the user
+  // flipped Appearance in Settings, and a standalone webview can hold a
+  // stale scheme. Re-resolve on every return to the foreground instead.
+  // No polling: these are event-driven only.
+  try {
+    document.addEventListener('visibilitychange', function() {
+      if (document.visibilityState) {
+        if (document.visibilityState !== 'visible') return;
+      } else if (document.hidden) return;
+      onSystemSchemeMaybeChanged();
+    });
+  } catch (e) {}
+  try {
+    if (window.addEventListener) {
+      // pageshow covers bfcache restores (e.persisted), which may not fire
+      // visibilitychange at all; focus covers desktop/tab returns.
+      window.addEventListener('pageshow', onSystemSchemeMaybeChanged);
+      window.addEventListener('focus', onSystemSchemeMaybeChanged);
+    }
+  } catch (e) {}
+
+  // Delegated picker binding: ONE document-level click listener (bound
+  // once) for [data-theme-pref] options. Per-element listeners above are
+  // lost when the settings menu node is cloned or re-rendered; delegation
+  // survives that because it reads the clicked option at event time.
+  // Double-handling is impossible: the per-element handler marks the
+  // event (__brThemePrefHandled) and stopPropagation()s it, so a tap it
+  // handled never applies again here.
+  try {
+    if (!document.__brThemePrefDelegated) {
+      document.__brThemePrefDelegated = true;
+      document.addEventListener('click', function(e) {
+        if (e && e.__brThemePrefHandled) return;
+        const target = e && e.target;
+        if (!target) return;
+        let opt = null;
+        if (target.closest) opt = target.closest('[data-theme-pref]');
+        else if (target.getAttribute && target.getAttribute('data-theme-pref')) opt = target;
+        if (opt) setThemePreference(opt.getAttribute('data-theme-pref'));
+      });
+    }
   } catch (e) {}
 
   // Expose theme controls globally for the settings dropdown and tests
