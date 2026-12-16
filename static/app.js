@@ -27825,8 +27825,11 @@ var rcfDraftYear = null;
                   c.actual_pick ? 'Pick ' + c.actual_pick : null,
                   c.school].filter(Boolean).join(' · ');
       var hs = c.headshot || c.headshot_url || '';
-      var av = '<span class="rc-comp-av"><i>' + rcfEsc(rcfInitials(c.name)) + '</i>' +
-        (hs ? '<img src="' + rcfEsc(hs) + '" alt="" loading="lazy" decoding="async" width="42" height="42" onerror="this.remove()">' : '') + '</span>';
+      // Initials are the fallback only: a transparent headshot PNG
+      // over them lets the letters show through behind the player.
+      var av = '<span class="rc-comp-av">' +
+        (hs ? '<img src="' + rcfEsc(hs) + '" alt="" loading="lazy" decoding="async" width="42" height="42" onerror="this.remove()">'
+            : '<i>' + rcfEsc(rcfInitials(c.name)) + '</i>') + '</span>';
       var sim = c.similarity ? '<span class="rc-comp-sim"><b>' + c.similarity + '%</b> match</span>' : '';
       var why = (c.closest || []).map(function(p) {
         return p.label + ' ' + p.prospect + '/' + p.comp;
@@ -29071,9 +29074,9 @@ var rcfDraftYear = null;
     var r = (side && side.row) || {};
     var d = (side && side.detail) || {};
     var hs = r.espnHeadshot || r.headshot_url || d.espnHeadshot || d.headshot_url || '';
-    return '<span class="rc-comp-av rc-cmp-av"><i>' +
-      rcfEsc(rcfRcInitials(r.name || '')) + '</i>' +
-      (hs ? '<img src="' + rcfEsc(hs) + '" alt="" loading="lazy" decoding="async" width="64" height="64" onerror="this.remove()">' : '') + '</span>';
+    return '<span class="rc-comp-av rc-cmp-av">' +
+      (hs ? '<img src="' + rcfEsc(hs) + '" alt="" loading="lazy" decoding="async" width="64" height="64" onerror="this.remove()">'
+          : '<i>' + rcfEsc(rcfRcInitials(r.name || '')) + '</i>') + '</span>';
   }
 
   function rcfCmpFaceSide(side) {
@@ -32770,12 +32773,14 @@ function _cmpRoleMapHTML(d, small) {
   const mode = st.mapMode[pid] || 'primary';
   const thinN = Math.round(_cmpRoleNum(tm.volume) || 0);
   const thinNote = tm.thin ? '<div class="compare-roles-thinnote">Thin volume: ' + thinN + ' ' + (kind === 'passing' ? (thinN === 1 ? 'attempt' : 'attempts') : (thinN === 1 ? 'target' : 'targets')) + ' in this window</div>' : '';
+  // The mode toggle rides the header row, top right, level with
+  // the map title; the sub line and summary strip follow under it.
+  var modeToggle = '<div class="compare-trends-mode compare-roles-mapmode">' + modeBtns.map(b =>
+      '<button type="button" class="compare-trends-mode-btn' + (mode === b[0] ? ' is-active' : '') + '" onclick="cmpRoleSetMapMode(\'' + pid + '\',\'' + b[0] + '\')">' + b[1] + '</button>').join('') + '</div>';
   return '<div class="compare-roles-mapwrap' + (small ? ' compare-roles-mapwrap-sm' : '') + (tm.thin ? ' compare-roles-thin' : '') + '">'
-    + '<div class="compare-roles-maphead"><span class="compare-roles-sub">' + (kind === 'passing' ? 'Throw map' : 'Target map') + '</span></div>'
+    + '<div class="compare-roles-maphead"><span class="compare-roles-sub">' + (kind === 'passing' ? 'Throw map' : 'Target map') + '</span>' + modeToggle + '</div>'
     + '<div class="compare-roles-mapsub">% of ' + (kind === 'passing' ? 'attempts' : 'targets') + ' by zone, throw location, incompletions included</div>'
     + thinNote
-    + '<div class="compare-trends-mode compare-roles-mapmode">' + modeBtns.map(b =>
-      '<button type="button" class="compare-trends-mode-btn' + (mode === b[0] ? ' is-active' : '') + '" onclick="cmpRoleSetMapMode(\'' + pid + '\',\'' + b[0] + '\')">' + b[1] + '</button>').join('') + '</div>'
     + _cmpRoleSummaryHTML(stats)
     + '<div class="compare-roles-mapbox"><div class="zmap-wrap"><div class="zmap" data-rolemap="' + pid + '">' + _zmapTargetHTML(d) + '</div></div>'
     + '<div class="compare-roles-legend">Dot marker: touchdowns ' + (kind === 'passing' ? 'thrown' : 'caught') + ' from that zone, the number is the count. Circled 20+: a ' + (kind === 'passing' ? 'throw' : 'catch') + ' of 20+ yards came from that zone.</div>'
