@@ -624,6 +624,23 @@ def test_waivers_page_guest_wiring():
     assert "unavailable_reason" in body
 
 
+def test_waivers_page_guest_helpers_all_defined():
+    # Regression (Kaedon 2026-12-16: "the search here doesnt work"): the
+    # guest search/chips/compare code called wvEsc(...) since the guests
+    # build, but wvEsc was never defined anywhere. Every search-result
+    # render threw a ReferenceError inside the fetch handler, so the
+    # results dropdown never unhid. Guard the whole class: every wv*
+    # helper the page script calls must be defined in the page script.
+    import re
+
+    from dashboard_services.pages.waivers_page import build_waivers_body
+    body = build_waivers_body("sleeper", 2026, "league1", {})
+    assert "function wvEsc(" in body
+    defined = set(re.findall(r"function\s+(wv\w+)\s*\(", body))
+    called = set(re.findall(r"\b(wv\w+)\s*\(", body))
+    assert called - defined == set()
+
+
 def test_player_modal_strip_wiring():
     from pathlib import Path
     src = Path("static/player_modal.js").read_text()
