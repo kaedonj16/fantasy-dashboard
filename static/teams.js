@@ -506,6 +506,8 @@
             'Core': 'td-t-core',
             'Hold': 'td-t-hold',
             'Sell High': 'td-t-sell',
+            'Upgrade': 'td-t-upgrade',
+            'Downgrade': 'td-t-downgrade',
             'Stash': 'td-t-stash',
             'Sleeper': 'td-t-sleeper',
             'Breakout': 'td-t-breakout',
