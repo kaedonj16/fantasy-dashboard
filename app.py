@@ -3387,6 +3387,7 @@ BASE_HTML = """
           <a href="{faq_url}">FAQ</a>
           <a href="{support_url}">Support the site</a>
           <a href="{yt_url}" target="_blank" rel="noopener">YouTube</a>
+          <a href="{x_url}" target="_blank" rel="noopener">X / Twitter</a>
           <a href="{contact_url}">Contact</a>
         </div>
         <div class="site-footer-note">
@@ -8298,7 +8299,7 @@ def _site_json_ld() -> str:
             "logo": f"{base}/static/BR_Logo.png?v=6c0c4828",
             "sameAs": [
                 "https://youtube.com/@hoodiekj",
-                "https://x.com/hoodiekj",
+                "https://x.com/brfantasyhq",
             ],
             "email": "admin@brfantasy.com",
             "description": (
@@ -8631,6 +8632,7 @@ def render_page(
         support_url=f"/{platform}/{season}/{league_id}/support" if (league_id and platform and season) else "/support",
         contact_url=f"/{platform}/{season}/{league_id}/contact" if (league_id and platform and season) else "/contact",
         yt_url="https://youtube.com/@hoodiekj",
+        x_url="https://x.com/brfantasyhq",
         app_js_file=_page_js_file,
         sentry_js="" if _soft_nav else _SENTRY_JS_SNIPPET,
         plotly_loader="" if _soft_nav else _PLOTLY_LOADER,

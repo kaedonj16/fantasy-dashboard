@@ -108,8 +108,17 @@ def test_footer_links_core_tools_and_pricing(offline_client):
     html = _html(offline_client, "/prospects")
     footer = html.split('class="site-footer-links"', 1)[1].split("</div>", 1)[0]
     for href in ('href="/rankings/dynasty"', 'href="/trade"',
-                 'href="/prospects"', 'href="/pricing"'):
+                 'href="/prospects"', 'href="/pricing"',
+                 'href="https://x.com/brfantasyhq"'):
         assert href in footer, href
+
+
+def test_contact_page_directs_errors_and_suggestions_to_brfantasyhq(offline_client):
+    html = _html(offline_client, "/contact")
+    assert "https://x.com/brfantasyhq" in html
+    assert "@brfantasyhq" in html
+    assert "errors, corrections, and suggestions should go" in html
+    assert "https://x.com/hoodiekj" not in html
 
 
 def test_public_nav_links_pricing_contact_support(offline_client):
