@@ -194,6 +194,44 @@ class _TxnConn:
         self.in_transaction = False
 
 
+class _BatchCursor:
+    def __init__(self, rowcount):
+        self.rowcount = 0
+        self._next_rowcount = rowcount
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def execute(self, sql, params=None):
+        self.rowcount = self._next_rowcount
+
+
+class _BatchConn:
+    def __init__(self, rowcount):
+        self._cursor = _BatchCursor(rowcount)
+        self.commits = 0
+
+    def cursor(self):
+        return self._cursor
+
+    def commit(self):
+        self.commits += 1
+
+
+def test_ops_script_batched_delete_matches_its_call_sites():
+    mod = _load_script("db_cleanup")
+    # Every call site passes (conn, label, sql, params); a stray unused
+    # parameter in the signature broke --phase2 --apply with a TypeError.
+    assert "apply" not in inspect.signature(mod._batched_delete).parameters
+    conn = _BatchConn(rowcount=3)
+    total = mod._batched_delete(conn, "fake", "DELETE FROM t WHERE id IN (SELECT id FROM t LIMIT %s)", ())
+    assert total == 3
+    assert conn.commits == 1
+
+
 def test_ops_script_phase1_apply_ends_open_transaction_before_autocommit():
     mod = _load_script("db_cleanup")
     conn = _TxnConn()
