@@ -130,3 +130,12 @@ def test_band_spacer_splits_so_ease_hiding_cannot_shift_the_band():
     css = Path("static/dashboard.css").read_text()
     assert ".srk-band .srk-band-pin" in css
     assert ".schedule-card .srk-ease-cell" in css
+
+
+def test_header_season_is_substituted_not_a_literal_placeholder():
+    # The shell is a plain string (not an f-string): "{season}" rendered
+    # verbatim in the page subtitle. It must use the __SEASON__ token,
+    # replaced with the real season like __SOURCE_COPY__.
+    assert "{season} season" not in SOURCE
+    assert "__SEASON__ season" in SOURCE
+    assert 'shell.replace("__SEASON__", str(season))' in SOURCE
