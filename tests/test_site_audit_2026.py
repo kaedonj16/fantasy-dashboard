@@ -185,7 +185,11 @@ def test_rankings_honors_q_and_aria():
     assert ".get('q')" in RANKINGS or '.get("q")' in RANKINGS
     assert "aria-pressed" in RANKINGS
     assert 'aria-label="Search players"' in PLAYERS
-    assert 'aria-pressed="true"' in PLAYERS
+    # The active sort is exposed in the shell: the Sort chip's menu
+    # marks the current option aria-checked (compact controls,
+    # 2026-12-16; the sliding pill's aria-pressed button before that).
+    assert 'aria-checked="true"' in PLAYERS
+    assert 'aria-pressed="false"' in PLAYERS
 
 
 def test_text_subtle_contrast_and_paywall_css_versioned():

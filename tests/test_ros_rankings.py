@@ -2272,8 +2272,9 @@ def test_players_shell_ros_no_sort_bar_and_settings_button():
     assert 'id="prSettingsPanel"' in shell
     # The Settings row stays visible on phones (it used to be hidden
     # with the whole pinned-right group, which is why league settings
-    # could not be found).
-    assert ".pr-pinright { display: flex; flex: 1 1 100%;" in shell
+    # could not be found). Since the compact-controls rework
+    # (2026-12-16) it is the slim utility line under the chip row.
+    assert 'class="filter-row pr-util-row"' in shell
     # Phone ROS rows: two tracks, Exp. Games header gone, player group
     # anchored at the start of the player track — never centered.
     assert ("#prTableScroll.pr-ros-plain .pr-name { justify-content: flex-start; }"
@@ -2287,10 +2288,10 @@ def test_players_shell_ros_no_sort_bar_and_settings_button():
     assert 'id="prSettingsSummary"' in shell
     assert "prSettingsSummary" in js
     assert "' team</b> &middot; <b>'" in js
-    # JS hides the whole sort bar in ROS mode and no longer exempts
+    # JS hides the Sort chip in ROS mode and no longer exempts
     # Pos Rank from the ROS sort reset.
-    assert "_sortToggleEl.style.display = type === 'ros' ? 'none' : '';" in js
-    assert "_sortLabelEl.style.display = type === 'ros' ? 'none' : '';" in js
+    assert "_sortChipEl.style.display = type === 'ros' ? 'none' : '';" in js
+    assert "if (type === 'ros') prToggleSortMenu(false);" in js
     assert "prSortKey !== 'pos_rank'" not in js
     # The panel toggles sync from the active league's defaults on load
     # (prSyncHeaderSegs runs at init and on every settings change).

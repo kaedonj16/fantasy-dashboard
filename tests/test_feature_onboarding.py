@@ -205,19 +205,23 @@ def test_teams_page_renders_fob_targets(offline_client):
 
 def test_teams_tour_scoped_to_teams_page_not_rankings_sort_toggle():
     """Regression for the bug Kaedon hit on the live site: the Rankings
-    rework reuses the Teams sliding-pill component for its sort control
+    rework reused the Teams sliding-pill component for its sort control
     (class 'teams-mode-toggle pr-sort-toggle', #prSortToggle), so the
-    bare class exists on the Rankings page. Teams detection and steps
+    bare class existed on the Rankings page. Teams detection and steps
     must scope to the Teams page root, or the Teams tour fires on
-    Rankings (it did, 2026-10-30)."""
+    Rankings (it did, 2026-10-30). The compact-controls rework
+    (2026-12-16) removed the collision at the source: the Rankings sort
+    control is now a Sort chip, and the page no longer carries the
+    shared class at all. The scoping stays as the guard."""
     fob = FOB
     # Detection keys off the Teams page root id, never the shared class.
     assert "getElementById('teamsPageLayout')" in fob
     assert "#teamsPageLayout .teams-mode-toggle" in fob
     assert "#teamsPageLayout .team-strength-card" in fob
-    # The collision is real in the current rankings markup.
+    # The collision is gone from the current rankings markup.
     players = (ROOT / "dashboard_services" / "pages" / "players_page.py").read_text()
-    assert "teams-mode-toggle pr-sort-toggle" in players
+    assert "teams-mode-toggle pr-sort-toggle" not in players
+    assert 'id="prSortChip"' in players
     assert 'id="teamsPageLayout"' in (ROOT / "dashboard_services" / "pages" / "teams_page.py").read_text()
 
 

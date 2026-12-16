@@ -38,6 +38,16 @@ def test_shell_carries_the_view_toggle_hidden_by_default():
     assert "position: sticky" in shell
 
 
+def test_category_mode_hides_the_sort_chip_not_the_position_chips():
+    # Compact controls (2026-12-16): the Sort chip replaced the sliding
+    # sort pill, so the category-mode hide rule names the chip (and its
+    # menu); the position chips stay live in category mode.
+    shell = build_players_shell()
+    assert ".pr-cat-mode #prSortChip," in shell
+    assert ".pr-cat-mode #prSortMenu," in shell
+    assert "#prSortToggle" not in shell
+
+
 def test_rankings_js_renders_categories_from_the_snapshot_endpoint():
     assert "fetch('/api/value-categories'" in RANKINGS_JS
     assert "function prSetViewMode(mode)" in RANKINGS_JS

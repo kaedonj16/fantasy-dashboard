@@ -1,8 +1,10 @@
 """Player Rankings rework (approved mock rounds 1-5, 2026-10-30).
 
-Presentation only: merged header rows, a sliding-pill sort, a headshot
-cell with the modal treatment, age in the subline, and one centered
-numeric grid. No values, sorting logic, filter logic or data change.
+Presentation only: merged header rows, a sliding-pill sort (replaced by
+the unified chip row + Sort chip in the 2026-12-16 compact-controls
+rework, pinned below), a headshot cell with the modal treatment, age in
+the subline, and one centered numeric grid. No values, sorting logic,
+filter logic or data change.
 The rankings payload already carries bDay + espnHeadshot (stamped from
 the players index server side); rankings.js used to drop espnHeadshot in
 its whitelist map, so the row renderer never saw it.
@@ -27,26 +29,35 @@ def test_header_row1_title_format_toggles_and_search():
     assert 'id="prSearch"' in PAGE
 
 
-def test_header_row2_sliding_sort_pill_and_live_position_pills():
-    # Sliding pill: Teams page toggle classes + thumb, five sort options.
-    assert 'class="teams-mode-toggle pr-sort-toggle"' in PAGE
-    assert '<span class="teams-mode-thumb" aria-hidden="true"></span>' in PAGE
+def test_header_row2_unified_chip_row_and_sort_chip():
+    # Compact controls (Kaedon, 2026-12-16): Row 2 is ONE unified chip
+    # row: position chips, a divider, and a single Sort chip whose
+    # picker menu carries the five sorts the sliding pill used to.
+    assert 'id="prSortChip"' in PAGE
+    assert 'id="prSortChipLabel"' in PAGE
+    assert 'id="prSortMenu"' in PAGE
     for key, label in [("value", "Value"), ("ppg", "PPG"), ("age", "Age"), ("pos_rank", "Pos Rank")]:
         assert f'data-sortkey="{key}"' in PAGE, key
         assert f">{label}</button>" in PAGE, label
     assert 'data-sortkey="total_pts"' in PAGE
-    assert '<span class="pr-sort-full">Total Points</span>' in PAGE
-    # The thumb measures the active button, like _modeThumb on Teams.
-    assert "thumb.style.width = br.width + 'px';" in JS
-    assert "thumb.style.transform = 'translateX(' + (br.left - wr.left - borderL) + 'px)';" in JS
+    assert '>Total Points</button>' in PAGE
     assert "function prSyncSortToggle()" in JS
-    # Position filter pills exactly as live: canonical classes, untouched.
-    assert 'class="otc-day-filter pos-pill active" data-pos="ALL"' in PAGE
+    assert "function prToggleSortMenu(force)" in JS
+    assert "function prPickSort(key)" in JS
+    # The sliding pill and its measuring thumb are gone from this page.
+    assert "pr-sort-toggle" not in PAGE
+    assert "prSortThumb" not in JS
+    # Position filter chips: canonical classes, and NO All chip — an
+    # empty filter set shows every position.
+    assert 'data-pos="ALL"' not in PAGE
+    assert 'class="otc-day-filter pos-pill" data-pos="QB"' in PAGE
     assert 'class="otc-day-filter pos-pill" data-pos="PICK"' in PAGE
-    # Legend / Settings pinned right on desktop.
+    # Legend / Settings sit on the slim utility line with the summary.
     assert 'id="prLegendBtn"' in PAGE
     assert 'id="prSettingsBtn"' in PAGE
-    assert 'class="pr-pinright"' in PAGE
+    assert 'class="filter-row pr-util-row"' in PAGE
+    assert 'id="prSettingsSummary"' in PAGE
+    assert 'class="pr-pinright"' not in PAGE
 
 
 def test_desktop_grid_one_track_set_and_centered_numerics():
