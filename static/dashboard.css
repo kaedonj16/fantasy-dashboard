@@ -36527,17 +36527,34 @@ table.mid-table {
    bottom borders into an arc. */
 .rc-gamelog-chev { margin-left: auto; font-size: 16px; line-height: 1; color: var(--text-muted); transition: transform 0.18s var(--ease-out); }
 
-/* Game Log seasons: stacked year rows in the site game log's
-   pattern - every season starts behind its own year head. The table mirrors the standard log's frozen
+/* Game Log seasons: each season is one contained item - the year
+   head and its table share a single bordered surface, so an
+   expanded table reads as the item's body instead of a second
+   component parked under the row. The head's hairline lands only
+   while open (it is the divider between head and table); closed,
+   the container border closes the box on its own. The table mirrors the standard log's frozen
    pane: the Opponent column sticks at the left edge of the
    scroll wrap so names never clip mid-scroll on a phone. */
-.rc-gamelog-year { margin-bottom: 14px; }
+.rc-gamelog-year { border: 1px solid var(--border); border-radius: 12px; background: var(--bg); overflow: hidden; margin-bottom: 10px; }
 .rc-gamelog-year:last-child { margin-bottom: 2px; }
-.rc-gamelog-year-head { display: flex; align-items: baseline; gap: 10px; width: 100%; background: none; border: none; border-bottom: 1px solid var(--border); border-radius: 0; padding: 0 0 6px; margin: 0 0 10px; cursor: pointer; font: inherit; text-align: left; }
+.rc-gamelog-year-head { display: flex; align-items: baseline; gap: 10px; width: 100%; background: none; border: none; border-radius: 0; padding: 11px 12px; margin: 0; cursor: pointer; font: inherit; text-align: left; }
+.rc-gamelog-year.open .rc-gamelog-year-head { border-bottom: 1px solid var(--border); }
 .rc-gamelog-year-title { font-size: 12px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--text); white-space: nowrap; }
 .rc-gamelog-year-meta { font-size: 10px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--text-subtle); }
-.rc-gamelog-year-head .rc-gamelog-chev { font-size: 14px; }
+.rc-gamelog-year-head .rc-gamelog-chev { font-size: 14px; transition-duration: .22s; }
 .rc-gamelog-year-head[aria-expanded="true"] .rc-gamelog-chev { transform: rotate(90deg); }
+/* Open/close: the body is a 0fr/1fr grid (the site's win-prob /
+   receipt pattern) so the item grows and shrinks in place; the
+   inner wrap clips the table while the track animates and leaves
+   it fully shown at rest. */
+.rc-gamelog-year-body { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .22s var(--ease-out); }
+.rc-gamelog-year-body[hidden] { display: none; }
+.rc-gamelog-year.open .rc-gamelog-year-body { grid-template-rows: 1fr; }
+.rc-gamelog-year-body-in { overflow: hidden; min-height: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .rc-gamelog-year-body { transition: none; }
+  .rc-gamelog-year-head .rc-gamelog-chev { transition: none; }
+}
 .rc-gamelog-table tr.grp th { text-align: center; font-size: 10px; letter-spacing: .14em; color: var(--text); background: none; border-bottom: none; padding-bottom: 0; }
 .rc-gamelog-table tr.grp th:first-child { background: none; }
 .rc-gamelog-table th:first-child, .rc-gamelog-table td:first-child { position: sticky; left: 0; z-index: 1; }
