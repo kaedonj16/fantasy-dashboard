@@ -146,6 +146,95 @@ def test_update_keeps_team_when_sleeper_blank(tmp_path, monkeypatch):
     assert written["100"]["team"] == "DAL"
 
 
+def test_update_clears_team_when_sleeper_lists_no_team(tmp_path, monkeypatch):
+    """A player present in the Sleeper feed with team=None is a free agent.
+
+    Real shape captured from the live Sleeper feed 2026-12-16: Aaron
+    Rodgers (id 96), released by Pittsburgh on 2026-11-25, comes back as
+    team=None / status Active while the index still carried PIT, so he
+    kept rendering as Pittsburgh's QB on Schedule Rankings.
+    """
+    index_path = tmp_path / "players_index.json"
+    index_path.write_text(json.dumps({
+        "96": {"name": "Aaron Rodgers", "team": "PIT", "byeWeek": 5, "pos": "QB"},
+        "4972": {"name": "Mason Rudolph", "team": "PIT", "byeWeek": 5, "pos": "QB"},
+    }), encoding="utf-8")
+    monkeypatch.setattr(up, "_bye_by_team", lambda: {"PIT": 5})
+
+    result = up.update_player_teams_from_sleeper(
+        index_path,
+        write=True,
+        sleeper_players={
+            "96": {"full_name": "Aaron Rodgers", "first_name": "Aaron",
+                   "last_name": "Rodgers", "team": None, "status": "Active",
+                   "position": "QB"},
+            "4972": {"full_name": "Mason Rudolph", "team": "PIT"},
+        },
+    )
+    assert result["changed_count"] == 1
+    assert result["changed_players"][0]["sleeper_id"] == "96"
+    assert result["changed_players"][0]["old_team"] == "PIT"
+    assert result["changed_players"][0]["new_team"] == ""
+
+    written = json.loads(index_path.read_text(encoding="utf-8"))
+    assert written["96"]["team"] == ""  # FA — schedule rankings skip him
+    assert written["4972"]["team"] == "PIT"
+
+
+def test_update_keeps_team_when_blank_record_has_no_identity(tmp_path, monkeypatch):
+    """A malformed Sleeper record (no name at all) is not trusted as a release."""
+    index_path = tmp_path / "players_index.json"
+    index_path.write_text(json.dumps({
+        "100": {"name": "Real Player", "team": "DAL", "pos": "WR"},
+    }), encoding="utf-8")
+    monkeypatch.setattr(up, "_bye_by_team", lambda: {})
+
+    result = up.update_player_teams_from_sleeper(
+        index_path,
+        write=True,
+        sleeper_players={"100": {"team": None}},
+    )
+    assert result["changed_count"] == 0
+    written = json.loads(index_path.read_text(encoding="utf-8"))
+    assert written["100"]["team"] == "DAL"
+
+
+def test_refresh_current_nfl_teams_upserts_fa_to_db(tmp_path, monkeypatch):
+    """The daily refresh (defaults) writes the FA clearing into the shared
+    player_current_team overlay, which is what the web service reads."""
+    players = tmp_path / "players_index.json"
+    relevant = tmp_path / "players_index_relevant.json"
+    payload = {
+        "96": {"name": "Aaron Rodgers", "team": "PIT", "pos": "QB", "byeWeek": 5},
+    }
+    players.write_text(json.dumps(payload), encoding="utf-8")
+    relevant.write_text(json.dumps(payload), encoding="utf-8")
+
+    monkeypatch.setattr(up, "path_players_index", lambda: str(players))
+    monkeypatch.setattr(up, "path_relevant_index", lambda: str(relevant))
+    monkeypatch.setattr(up, "_bye_by_team", lambda: {"PIT": 5})
+    monkeypatch.setattr(
+        up,
+        "fetch_sleeper_players",
+        lambda: {"96": {"full_name": "Aaron Rodgers", "team": None,
+                        "status": "Active"}},
+    )
+
+    upserts = {}
+    values = {}
+    monkeypatch.setattr(up, "upsert_current_teams",
+                        lambda teams: (upserts.update(teams), len(teams))[1])
+    monkeypatch.setattr(up, "update_player_values_teams",
+                        lambda teams: (values.update(teams), len(teams))[1])
+
+    summary = up.refresh_current_nfl_teams(write_files=True, write_db=True)
+
+    assert summary["changed_count"] == 1
+    assert upserts["96"] == ""
+    assert values == {"96": ""}
+    assert json.loads(players.read_text())["96"]["team"] == ""
+
+
 def test_refresh_current_nfl_teams_upserts_db(tmp_path, monkeypatch):
     players = tmp_path / "players_index.json"
     relevant = tmp_path / "players_index_relevant.json"

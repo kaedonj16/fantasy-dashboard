@@ -110,7 +110,15 @@ def _apply_teams_to_index(
         old_team = normalize_nfl_team(existing.get("team"))
         new_team_raw = fresh.get("team")
         if new_team_raw is None or str(new_team_raw).strip() == "":
+            # Present in the Sleeper feed with no team means released / a
+            # free agent (e.g. Aaron Rodgers, PIT -> FA, Nov 2026): clear
+            # the team so the release sticks everywhere the index feeds.
+            # Players ABSENT from the feed never reach here (the
+            # ``fresh`` check above keeps their team), and a malformed
+            # record with no identity is not trusted as a release.
             if keep_missing_team:
+                continue
+            if not (fresh.get("full_name") or fresh.get("first_name")):
                 continue
             new_team = ""
         else:
@@ -139,11 +147,15 @@ def update_player_teams_from_sleeper(
     player_index_path: Union[str, Path],
     *,
     write: bool = True,
-    keep_missing_team: bool = True,
+    keep_missing_team: bool = False,
     sleeper_players: Optional[dict] = None,
 ) -> dict[str, Any]:
     """
     Update the `team` field in an existing player index using Sleeper data.
+
+    ``keep_missing_team=False`` (the default) clears the team of a player
+    Sleeper lists with no team, i.e. a release / free agency. Players
+    absent from the Sleeper feed entirely always keep their indexed team.
 
     Returns:
       {
@@ -186,7 +198,7 @@ def update_player_teams_from_sleeper(
 
 def refresh_current_nfl_teams(
     *,
-    keep_missing_team: bool = True,
+    keep_missing_team: bool = False,
     write_files: bool = True,
     write_db: bool = True,
 ) -> dict[str, Any]:
