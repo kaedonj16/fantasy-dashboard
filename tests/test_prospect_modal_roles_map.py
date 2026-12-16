@@ -341,3 +341,36 @@ function _cmpRoleState() { return { mapMode: {}, selZone: {} }; }
                         detail)
         assert out["sectionDisplay"] == "none"
         assert out["html"] == ""
+
+
+class TestCompAvatarAndMapToggle:
+    """Kaedon, 2026-12-16: no initials behind the comparables
+    headshots (a transparent PNG let the letters show through,
+    e.g. "ME" behind Mike Evans), and the Targets/Receptions
+    toggle sits top right on the Target Map header row."""
+
+    def test_comp_avatar_renders_initials_only_without_a_headshot(self):
+        for region in _both_regions("function rkRcRenderComps",
+                                    "function rkRcOpenCompCompare"):
+            assert 'rc-comp-av"><i>' not in region
+            assert "(hs ? '<img src=\"" in region
+            assert ": '<i>' +" in region
+
+    def test_both_comp_copies_stay_byte_consistent(self):
+        app = _read("static/app.js")
+        page = _read("static/prospects.js")
+        a, b = _normalize_pair(
+            _function_source(app, "rcfRcRenderComps"),
+            _function_source(page, "rkRcRenderComps"))
+        assert a == b
+
+    def test_map_toggle_rides_the_header_row(self):
+        src = _read("static/app.js")
+        fn = _function_source(src, "_cmpRoleMapHTML")
+        # The toggle markup is built once (modeToggle) and placed
+        # inside the header row, before the sub line renders.
+        assert "compare-roles-mapmode" in fn
+        head = fn.index("compare-roles-maphead")
+        placed = fn.index("modeToggle + '</div>'", head)
+        sub = fn.index("compare-roles-mapsub")
+        assert head < placed < sub

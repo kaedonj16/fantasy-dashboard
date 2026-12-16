@@ -861,8 +861,11 @@
                   c.actual_pick ? 'Pick ' + c.actual_pick : null,
                   c.school].filter(Boolean).join(' · ');
       var hs = c.headshot || c.headshot_url || '';
-      var av = '<span class="rc-comp-av"><i>' + rkEsc(rkInitials(c.name)) + '</i>' +
-        (hs ? '<img src="' + rkEsc(hs) + '" alt="" loading="lazy" decoding="async" width="42" height="42" onerror="this.remove()">' : '') + '</span>';
+      // Initials are the fallback only: a transparent headshot PNG
+      // over them lets the letters show through behind the player.
+      var av = '<span class="rc-comp-av">' +
+        (hs ? '<img src="' + rkEsc(hs) + '" alt="" loading="lazy" decoding="async" width="42" height="42" onerror="this.remove()">'
+            : '<i>' + rkEsc(rkInitials(c.name)) + '</i>') + '</span>';
       var sim = c.similarity ? '<span class="rc-comp-sim"><b>' + c.similarity + '%</b> match</span>' : '';
       var why = (c.closest || []).map(function(p) {
         return p.label + ' ' + p.prospect + '/' + p.comp;
@@ -993,9 +996,9 @@
     var r = (side && side.row) || {};
     var d = (side && side.detail) || {};
     var hs = r.espnHeadshot || r.headshot_url || d.espnHeadshot || d.headshot_url || '';
-    return '<span class="rc-comp-av rc-cmp-av"><i>' +
-      rkEsc(rkRcInitials(r.name || '')) + '</i>' +
-      (hs ? '<img src="' + rkEsc(hs) + '" alt="" loading="lazy" decoding="async" width="64" height="64" onerror="this.remove()">' : '') + '</span>';
+    return '<span class="rc-comp-av rc-cmp-av">' +
+      (hs ? '<img src="' + rkEsc(hs) + '" alt="" loading="lazy" decoding="async" width="64" height="64" onerror="this.remove()">'
+          : '<i>' + rkEsc(rkRcInitials(r.name || '')) + '</i>') + '</span>';
   }
 
   function rkCmpFaceSide(side) {
