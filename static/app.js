@@ -26836,11 +26836,13 @@ function _slvInitials(name) {
     .map(function (w) { return w[0] || ''; }).join('').toUpperCase() || '?';
 }
 
-// 36px avatar disc: initials underneath, photo laid over the top when one
-// exists (a failed photo removes itself and the initials show through).
+// 36px avatar disc: initials are the loading/failure fallback only.
+// The photo hides them onload (headshots are transparent PNGs, so the
+// letters would otherwise show through around the neck and shoulders);
+// a failed photo removes itself and the initials come back.
 function _slvAvatar(name, imgUrl) {
   const img = imgUrl
-    ? '<img class="slv-av-img" src="' + _wlEsc(imgUrl) + '" alt="" onerror="this.remove()">'
+    ? '<img class="slv-av-img" src="' + _wlEsc(imgUrl) + '" alt="" onload="if(this.previousElementSibling)this.previousElementSibling.style.display=\'none\'" onerror="this.remove()">'
     : '';
   return '<span class="slv-av"><span class="slv-av-init">' + _wlEsc(_slvInitials(name)) + '</span>' + img + '</span>';
 }

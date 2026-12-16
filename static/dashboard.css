@@ -34435,7 +34435,9 @@ table.mid-table {
     opacity: .6;
 }
 
-/* 36px avatar disc: initials under, photo over (photo removes itself on error). */
+/* 36px avatar disc: initials are the fallback only, hidden by the photo
+   onload (transparent headshots let them show through); a failed photo
+   removes itself and the initials return. */
 .slv-av {
     position: relative;
     flex-shrink: 0;
