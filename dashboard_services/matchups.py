@@ -1417,7 +1417,7 @@ def build_matchup_preview(
             idx = min(week_offset, len(rounds_present) - 1)
             current_round = rounds_present[idx]
 
-            def _build_round_matchups(bracket_list: List[dict]) -> List[dict]:
+            def _build_round_matchups(bracket_list: List[dict], bracket_kind: str) -> List[dict]:
                 # Feeder results scoped to THIS bracket list: the winners
                 # and losers brackets both number their matches from 1, so
                 # one shared result map keyed by match id alone lets a
@@ -1482,14 +1482,22 @@ def build_matchup_preview(
 
                     out_matches.append({
                         "matchup_id": mid,
+                        # Bracket provenance for tag rendering (League
+                        # Scores cards): which bracket this game belongs
+                        # to, its round, and its placement when the
+                        # provider records one (Sleeper's ``p`` on
+                        # placement games, e.g. 3rd/5th Place).
+                        "bracket": bracket_kind,
+                        "bracket_round": current_round,
+                        "placement": _to_int(b.get("p")),
                         "left": left,
                         "right": right,
                     })
                 return out_matches
 
             playoff_out: List[dict] = []
-            playoff_out.extend(_build_round_matchups(winners_bracket))
-            playoff_out.extend(_build_round_matchups(losers_bracket))
+            playoff_out.extend(_build_round_matchups(winners_bracket, "winners"))
+            playoff_out.extend(_build_round_matchups(losers_bracket, "losers"))
 
             # In playoffs we want all games we can render. No capping.
             return playoff_out
@@ -4709,7 +4717,111 @@ def render_matchup_slide(
     """
 
 
-def build_league_scores_list(matchups, viewer_rid, status_by_pid, proj_map, proj_lookup=None, frac_lookup=None, margin_lookup=None, league_id=None, season=None, week=None):
+def _ordinal(n: int) -> str:
+    if 10 <= n % 100 <= 20:
+        suffix = "th"
+    else:
+        suffix = {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n}{suffix}"
+
+
+def matchup_bracket_tag(matchup) -> Optional[str]:
+    """Bracket/context tag for one preview matchup, or None.
+
+    Reads the bracket provenance ``build_matchup_preview`` stamps on
+    playoff-week matchups (``bracket`` / ``bracket_round`` / ``placement``
+    from the provider's winners/losers brackets). Winners-bracket games
+    read "Playoffs Rd N", losers-bracket games "Toilet Bowl Rd N", and a
+    recorded placement (the site's own bracket naming, e.g. Sleeper's
+    ``p``) reads "3rd Place" instead. Regular-season matchups and any
+    matchup without bracket data get no tag -- never a guessed one.
+    """
+    if not isinstance(matchup, dict):
+        return None
+    kind = matchup.get("bracket")
+    if kind not in ("winners", "losers"):
+        return None
+    placement = matchup.get("placement")
+    if isinstance(placement, int) and not isinstance(placement, bool) and placement > 1:
+        return f"{_ordinal(placement)} Place"
+    rnd = matchup.get("bracket_round")
+    if not isinstance(rnd, int) or isinstance(rnd, bool) or rnd < 1:
+        return None
+    return f"Playoffs Rd {rnd}" if kind == "winners" else f"Toilet Bowl Rd {rnd}"
+
+
+def league_scores_seed_map(rosters, div_by_rid=None, div_records=None):
+    """``{str(roster_id): 1-based playoff seed}`` from roster settings.
+
+    Uses the site's own seed order (``assign_playoff_seeds``: division
+    winners ahead of wild cards, then wins, division win%, PF, PA) -- the
+    same order the standings and Playoff Picture use. Returns {} when the
+    roster data cannot support seeds, so callers stamp nothing rather
+    than a guessed seed.
+    """
+    try:
+        from utils.standings import assign_playoff_seeds
+    except Exception:
+        return {}
+    teams: List[dict] = []
+    rids: List[str] = []
+    for r in rosters or []:
+        if not isinstance(r, dict):
+            continue
+        rid = r.get("roster_id")
+        if rid is None:
+            continue
+        s = r.get("settings") or {}
+
+        def _f(key):
+            try:
+                return float(s.get(key) or 0)
+            except (TypeError, ValueError):
+                return 0.0
+
+        div = 0
+        for key in (rid, str(rid)):
+            try:
+                div = int((div_by_rid or {}).get(key) or 0)
+            except (TypeError, ValueError):
+                div = 0
+            if div:
+                break
+        if not div:
+            try:
+                div = int(s.get("division") or 0)
+            except (TypeError, ValueError):
+                div = 0
+        drec = None
+        if div_records:
+            for key in (rid, str(rid)):
+                drec = div_records.get(key)
+                if drec is not None:
+                    break
+            if drec is None:
+                try:
+                    drec = div_records.get(int(rid))
+                except (TypeError, ValueError):
+                    drec = None
+        teams.append({
+            "wins": _f("wins"),
+            "ties": _f("ties"),
+            "pf": _f("fpts") + _f("fpts_decimal") / 100.0,
+            "pa": _f("fpts_against") + _f("fpts_against_decimal") / 100.0,
+            "division": div,
+            "div_record": drec,
+        })
+        rids.append(str(rid))
+    if len(teams) < 2:
+        return {}
+    try:
+        seeds = assign_playoff_seeds(teams)
+    except Exception:
+        return {}
+    return {rid: int(seed) for rid, seed in zip(rids, seeds) if seed}
+
+
+def build_league_scores_list(matchups, viewer_rid, status_by_pid, proj_map, proj_lookup=None, frac_lookup=None, margin_lookup=None, league_id=None, season=None, week=None, gotw_flags=None, div_by_rid=None, seed_by_rid=None):
     """Build the League Scores payload from already-computed matchup data.
 
     The Weekly Hub carousel and the League Scores tab show the same numbers
@@ -4729,12 +4841,27 @@ def build_league_scores_list(matchups, viewer_rid, status_by_pid, proj_map, proj
             team, status_by_pid, proj_map,
             proj_lookup=proj_lookup, frac_lookup=frac_lookup,
         )
+        rid = str(team.get("roster_id") or "")
+        seed = None
+        if seed_by_rid:
+            seed = seed_by_rid.get(rid)
+            if seed is None:
+                try:
+                    seed = seed_by_rid.get(int(rid))
+                except (TypeError, ValueError):
+                    seed = None
         return {
             "name": team.get("name") or "",
             "avatar": team.get("avatar") or "",
-            "roster_id": str(team.get("roster_id") or ""),
+            "roster_id": rid,
             "score": round(float(actual or 0.0), 1),
             "proj": round(float(proj or 0.0), 1),
+            # Card meta the preview team blocks already carry: season
+            # record and standings rank, plus the caller's playoff seed
+            # in playoff weeks. Absent data stays absent (None / "").
+            "record": team.get("record") or "",
+            "rank": team.get("rank"),
+            "seed": int(seed) if seed else None,
         }
 
     def _status_label(pids):
@@ -4751,7 +4878,7 @@ def build_league_scores_list(matchups, viewer_rid, status_by_pid, proj_map, proj
         return "pre"
 
     out = []
-    for m in matchups or []:
+    for _idx, m in enumerate(matchups or []):
         left = m.get("left") or {}
         right = m.get("right") or {}
         left_side = _side(left)
@@ -4785,12 +4912,29 @@ def build_league_scores_list(matchups, viewer_rid, status_by_pid, proj_map, proj
             pids += [p.get("pid") for p in (right.get("starters") or []) if p]
         is_you = (str(left.get("roster_id") or "") == str(viewer_rid or "")
                   or str(right.get("roster_id") or "") == str(viewer_rid or ""))
+        # Card tags: bracket context from the matchup's own bracket
+        # provenance, GOTW only from the caller's flags (the site's
+        # actual pick, aligned with the input order), Div game only
+        # when the caller's division map puts both teams in one
+        # division. Every tag is absent when its data is absent.
+        is_div_game = False
+        if div_by_rid and right_side:
+            try:
+                from utils.standings import is_division_game as _is_div_game
+                is_div_game = bool(_is_div_game(
+                    left.get("roster_id"), right.get("roster_id"), div_by_rid,
+                ))
+            except Exception:
+                is_div_game = False
         out.append({
             "left": left_side,
             "right": right_side,
             "win_prob": win_prob,
             "status": _status_label(pids),
             "is_you": is_you,
+            "bracket_tag": matchup_bracket_tag(m),
+            "is_gotw": bool(gotw_flags[_idx]) if gotw_flags and _idx < len(gotw_flags) else False,
+            "is_div_game": is_div_game,
         })
 
     # Viewer's matchup first, then by total points descending.

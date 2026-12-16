@@ -477,6 +477,21 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
                 team_game_lookup or {},
                 scoring_settings=ctx.get("raw_scoring_settings") or ctx.get("scoring_settings"),
             )
+            # Card tags for the League Scores list: GOTW from the same
+            # flags the slides use, Div game from the hub's division map,
+            # and playoff seeds (playoff weeks only) from the site's
+            # seed order over the ctx rosters.
+            _ls_seed_by_rid = None
+            try:
+                _ls_pws = int((_league_for_preview.get("settings") or {}).get("playoff_week_start") or 0)
+                if _ls_pws and int(default_week) >= _ls_pws:
+                    from dashboard_services.matchups import league_scores_seed_map
+                    _ls_seed_by_rid = league_scores_seed_map(
+                        rosters, div_by_rid=_hub_div_by_rid,
+                        div_records=_hub_div_records,
+                    ) or None
+            except Exception:
+                _ls_seed_by_rid = None
             _ls_payload = build_league_scores_list(
                 default_matchups, _hub_vid, _ls_statuses, _ls_proj_map,
                 proj_lookup=_ls_pid_proj, frac_lookup=_ls_frac,
@@ -485,6 +500,8 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
                     slide_shared_lookups(season, default_week)[2],
                 ),
                 league_id=str(league_id), season=season, week=default_week,
+                gotw_flags=_gotw_flags, div_by_rid=_hub_div_by_rid,
+                seed_by_rid=_ls_seed_by_rid,
             )
             _ls_embedded_json = (
                 '<script type="application/json" id="ls-embedded-data">'
