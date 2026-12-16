@@ -590,6 +590,17 @@ def _merge_with_format_guarantees(merged, per_format_rows,
     return result[:batch_size]
 
 
+# Recrawl floor (2026-12-16 DB audit): league-season rows from before
+# 2025 are never selected for RE-crawl. Their trades are already ingested
+# and old leagues only occasionally record a late trade, while the
+# pre-2025 rows were ~730k crawl-enabled rows inflating every recrawl
+# pass and the rate of new trade/asset/user rows. First crawls are NOT
+# filtered: the never-crawled ("new") picks still drain prior-season
+# ancestors FIFO, exactly as designed. To recrawl an old season on
+# purpose, lower this floor deliberately.
+RECRAWL_MIN_SEASON = 2025
+
+
 def _leagues_to_crawl(batch_size: int = 500, crawl_mode: str = "new", recrawl_days: int = 7) -> list[dict]:
     """Return leagues based on crawl mode.
 
@@ -640,6 +651,7 @@ def _leagues_to_crawl(batch_size: int = 500, crawl_mode: str = "new", recrawl_da
                   AND last_crawled_week IS NOT NULL
                   AND (last_crawled_at IS NULL OR last_crawled_at < NOW() - INTERVAL '%s days')
                   AND league_type IN (0, 1, 2)
+                  AND season >= %s
                 ORDER BY last_crawled_at ASC NULLS FIRST
                 LIMIT %s
             """
@@ -655,15 +667,16 @@ def _leagues_to_crawl(batch_size: int = 500, crawl_mode: str = "new", recrawl_da
                   AND (last_crawled_at IS NULL OR last_crawled_at < NOW() - INTERVAL '%s days')
                   AND (total_trades > 0 OR last_crawled_at IS NULL OR last_crawled_at < NOW() - INTERVAL '14 days')
                   AND league_type IN (0, 1, 2)
+                  AND season >= %s
                 ORDER BY last_trade_at DESC NULLS LAST,
                          last_crawled_at ASC NULLS FIRST
                 LIMIT %s
             """
             reserve_rows = conn.execute(
-                reserve_query, (recrawl_days, _reserve_size(batch_size))
+                reserve_query, (recrawl_days, RECRAWL_MIN_SEASON, _reserve_size(batch_size))
             ).fetchall()
             velocity_rows = conn.execute(
-                velocity_query, (recrawl_days, batch_size)
+                velocity_query, (recrawl_days, RECRAWL_MIN_SEASON, batch_size)
             ).fetchall()
             return _merge_crawl_batches(velocity_rows, reserve_rows, batch_size)
 
@@ -689,6 +702,7 @@ def _leagues_to_crawl(batch_size: int = 500, crawl_mode: str = "new", recrawl_da
               AND league_type IN (0, 1, 2)
               AND last_crawled_week IS NOT NULL
               AND (last_crawled_at IS NULL OR last_crawled_at < NOW() - make_interval(days => %s))
+              AND season >= %s
             ORDER BY last_crawled_at ASC NULLS FIRST
             LIMIT %s
         """
@@ -702,6 +716,7 @@ def _leagues_to_crawl(batch_size: int = 500, crawl_mode: str = "new", recrawl_da
                 OR last_crawled_at IS NULL
                 OR last_crawled_at < NOW() - make_interval(days => %s)
               )
+              AND (last_crawled_week IS NULL OR season >= %s)
             ORDER BY last_trade_at DESC NULLS LAST,
                      (last_crawled_week IS NULL) DESC,
                      last_crawled_at ASC NULLS FIRST,
@@ -724,6 +739,7 @@ def _leagues_to_crawl(batch_size: int = 500, crawl_mode: str = "new", recrawl_da
                 OR last_crawled_at IS NULL
                 OR last_crawled_at < NOW() - make_interval(days => %s)
               )
+              AND (last_crawled_week IS NULL OR season >= %s)
             ORDER BY last_trade_at DESC NULLS LAST,
                      (last_crawled_week IS NULL) DESC,
                      last_crawled_at ASC NULLS FIRST,
@@ -734,17 +750,17 @@ def _leagues_to_crawl(batch_size: int = 500, crawl_mode: str = "new", recrawl_da
             new_query, (_new_reserve_size(batch_size),)
         ).fetchall()
         reserve_rows = conn.execute(
-            reserve_query, (recrawl_days, _reserve_size(batch_size))
+            reserve_query, (recrawl_days, RECRAWL_MIN_SEASON, _reserve_size(batch_size))
         ).fetchall()
         per_format_rows = {}
         for fmt in (int(LeagueType.REDRAFT), int(LeagueType.KEEPER),
                     int(LeagueType.DYNASTY)):
             per_format_rows[fmt] = conn.execute(
                 format_velocity_query,
-                (fmt, recrawl_days, _format_guarantee_size(batch_size)),
+                (fmt, recrawl_days, RECRAWL_MIN_SEASON, _format_guarantee_size(batch_size)),
             ).fetchall()
         velocity_rows = conn.execute(
-            velocity_query, (recrawl_days, batch_size)
+            velocity_query, (recrawl_days, RECRAWL_MIN_SEASON, batch_size)
         ).fetchall()
         merged = _merge_crawl_batches(
             velocity_rows, reserve_rows, batch_size, new_rows=new_rows)

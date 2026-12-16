@@ -786,3 +786,26 @@ def test_big_play_watermark_is_independent(store_db):
     rs.set_big_play_watermark(222.0)
     assert rs.get_big_play_watermark() == pytest.approx(222.0)
     assert rs.get_watermark() == pytest.approx(111.0)
+
+
+def test_maybe_prune_plays_14d_and_daily_throttle(store_db):
+    conn, now = store_db
+    rs.upsert_plays(2026, "g", [_play("old", 1)])
+    now[0] += 15 * 86400
+    rs.upsert_plays(2026, "g", [_play("new", 2)])
+    # First call prunes at the 14-day retention: only the old play goes.
+    assert rs.maybe_prune_plays(now=now[0]) == 1
+    assert set(conn.plays) == {(2026, "g", "new", "")}
+    # A second call inside the daily interval is throttled even when
+    # another play has aged past retention in the meantime.
+    now[0] += 15 * 86400
+    rs.upsert_plays(2026, "g", [_play("newer", 3)])
+    assert rs.maybe_prune_plays(now=now[0] - 15 * 86400 + 3600) == 0
+    assert (2026, "g", "new", "") in conn.plays
+    # After the interval, the prune runs again.
+    assert rs.maybe_prune_plays(now=now[0] + 90000) == 1
+    assert set(conn.plays) == {(2026, "g", "newer", "")}
+
+
+def test_maybe_prune_plays_retention_is_14_days():
+    assert rs.PLAY_RETENTION_DAYS == 14
