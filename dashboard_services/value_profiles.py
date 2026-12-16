@@ -2291,15 +2291,21 @@ def _production_injury_data(pool, seasons):
     import os as _os
     from datetime import datetime as _dt
 
-    from data_building.breakout_engine.reconstruction import _download_csv
+    from data_building.breakout_engine.reconstruction import (
+        INJURIES_URL, _download_csv)
     from utils.data_cache import path_week_schedule
     from utils.nfl import canon_team
 
     PRI, CUR = seasons
     report_rows, roster_rows = [], []
     for season in seasons:
+        # INJURIES_URL is the nflverse-data release the breakout engine
+        # and nfl_game_data read; the old nflverse/nfldata repo path
+        # 404s, which silently emptied the report arm of the injury
+        # reconstruction (roster-only records, understated missed
+        # weeks) in any environment without a warm download cache.
         ipath = _download_csv(
-            f"https://github.com/nflverse/nfldata/releases/download/injuries/injuries_{season}.csv",
+            INJURIES_URL.format(season=season),
             f"nflverse_injuries_{season}.csv", max_age_hours=24 * 7)
         if ipath and _os.path.exists(ipath):
             with open(ipath, newline="", encoding="utf-8") as fh:
