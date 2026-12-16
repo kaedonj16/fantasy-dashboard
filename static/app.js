@@ -43454,6 +43454,8 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
   var COLLAPSED = {};      // groupKey -> true
   var COMPLETED_OPEN = false;  // "Show completed" section expanded
   var CAP_EXPANDED = false;    // height cap lifted (in-session only)
+  var FROZEN_GROUP_ORDER = null;  // group keys in first-sorted order for FROZEN_GROUP_BOARD
+  var FROZEN_GROUP_BOARD = null;  // the BOARD object FROZEN_GROUP_ORDER belongs to
   var started = false;
   var startedCard = null;  // the #pfMovesCard element `started` belongs to
 
@@ -43671,9 +43673,17 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
 
   // Groups order by their highest-priority OPEN move (the board's
   // global rank, restricted to moves neither dismissed nor done), so
-  // the next thing to do sits at the top and groups re-sort live as
-  // moves are completed or undone. Groups with no open move sink
-  // below, keeping their relative order.
+  // the next thing to do sits at the top -- but ONLY on the first
+  // render for a given BOARD payload. That order is then frozen in
+  // FROZEN_GROUP_ORDER: Done, Undo, dismiss, hide/collapse and
+  // bye-move re-renders within the same board must NOT re-sort the
+  // leagues (clicking Done on a league's top/last open move used to
+  // make the league jump or sink). A fresh board payload (a new
+  // BOARD object from a load/retry/rescan) resets the freeze via
+  // the FROZEN_GROUP_BOARD identity check, so a reload may compute
+  // the order again from the new data. Groups not in the frozen
+  // list (e.g. a bye-move creating a new group mid-session) append
+  // after the frozen groups, in their computed order.
   function sortedGroups(groups) {
     function topOpenRank(g) {
       var best = null;
@@ -43685,7 +43695,7 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
       });
       return best;
     }
-    return groups.map(function (g, i) { return { g: g, i: i, top: topOpenRank(g) }; })
+    var computed = groups.map(function (g, i) { return { g: g, i: i, top: topOpenRank(g) }; })
       .sort(function (a, b) {
         if (a.top === null && b.top === null) return a.i - b.i;
         if (a.top === null) return 1;
@@ -43693,6 +43703,25 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
         return (a.top - b.top) || (a.i - b.i);
       })
       .map(function (x) { return x.g; });
+    if (FROZEN_GROUP_BOARD !== BOARD) {
+      FROZEN_GROUP_BOARD = BOARD;
+      FROZEN_GROUP_ORDER = null;
+    }
+    if (!FROZEN_GROUP_ORDER) {
+      FROZEN_GROUP_ORDER = computed.map(function (g) { return g.key; });
+      return computed;
+    }
+    var frozenIdx = {};
+    FROZEN_GROUP_ORDER.forEach(function (k, idx) { frozenIdx[k] = idx; });
+    var computedIdx = {};
+    computed.forEach(function (g, idx) { computedIdx[g.key] = idx; });
+    return groups.slice().sort(function (a, b) {
+      var ai = (a.key in frozenIdx) ? frozenIdx[a.key]
+        : FROZEN_GROUP_ORDER.length + (computedIdx[a.key] || 0);
+      var bi = (b.key in frozenIdx) ? frozenIdx[b.key]
+        : FROZEN_GROUP_ORDER.length + (computedIdx[b.key] || 0);
+      return ai - bi;
+    });
   }
 
   // Render-time annotations: _localRank numbers each open move within

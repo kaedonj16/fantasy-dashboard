@@ -124,6 +124,10 @@ def test_group_resort_and_annotations():
     assert "function sortedGroups(groups)" in board
     assert "function topOpenRank(g)" in board
     assert "sortedGroups(mergedGroups())" in board
+    # The topOpenRank order is only the INITIAL order: it is frozen
+    # for the lifetime of a BOARD payload (see the frozen-order test
+    # below), never a live re-sort on Done/Undo.
+    assert "groups re-sort live" not in board
     assert "function annotateBoardMoves(groups)" in board
     assert "mv._localRank = local" in board
     assert "openRanked.slice(0, 3)" in board
@@ -134,6 +138,43 @@ def test_group_resort_and_annotations():
     assert "mv._localRank != null ? mv._localRank : ''" in move
     assert "inCompleted ? (mv.rank || '')" in move
     assert "pf-top-tag" in move and "Top priority" in move
+
+
+def test_group_order_frozen_on_done_rerenders():
+    """League order freezes at first render for a BOARD payload.
+
+    Regression: sortedGroups() used to re-sort live by top OPEN rank
+    on every renderBoard(), so clicking Done on a league's top (or
+    last) open move changed its rank and the league jumped/sank.
+    """
+    board = _board_js()
+    # The freeze state exists and is keyed to the BOARD object.
+    assert "var FROZEN_GROUP_ORDER = null" in board
+    assert "var FROZEN_GROUP_BOARD = null" in board
+    fn = board[board.index("function sortedGroups(groups)"):]
+    fn = fn[:fn.index("function annotateBoardMoves")]
+    # Initial computation still uses the top-open-rank ordering.
+    assert "function topOpenRank(g)" in fn
+    assert "var computed = groups.map" in fn
+    # A new BOARD object resets the freeze; the same BOARD keeps it.
+    assert "if (FROZEN_GROUP_BOARD !== BOARD)" in fn
+    assert "FROZEN_GROUP_BOARD = BOARD" in fn
+    assert "FROZEN_GROUP_ORDER = null" in fn
+    # First sorted order is captured, later renders sort by it.
+    assert "FROZEN_GROUP_ORDER = computed.map(function (g) { return g.key; })" in fn
+    assert "var frozenIdx = {}" in fn
+    assert "(a.key in frozenIdx) ? frozenIdx[a.key]" in fn
+    assert "(b.key in frozenIdx) ? frozenIdx[b.key]" in fn
+    # Groups absent from the frozen list append after, in computed order.
+    assert "FROZEN_GROUP_ORDER.length + (computedIdx[a.key] || 0)" in fn
+    assert "FROZEN_GROUP_ORDER.length + (computedIdx[b.key] || 0)" in fn
+    # A fresh payload is the only reset path: BOARD is (re)assigned
+    # only in the fetch handler, not in the Done/Undo flows.
+    assert "BOARD = res.d || {}" in board
+    done_fn = board[board.index("function setDone(g, mv)"):]
+    done_fn = done_fn[:done_fn.index("function clearDone")]
+    assert "BOARD =" not in done_fn
+    assert "FROZEN_GROUP_ORDER" not in done_fn
 
 
 def test_facts_chips_and_progress_bar_and_cap():
