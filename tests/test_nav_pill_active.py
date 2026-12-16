@@ -95,6 +95,7 @@ LEAGUE_DROPDOWN_CASES = [
     ("players", "playersNavBtn"), ("compare", "playersNavBtn"),
     ("top-movers", "playersNavBtn"), ("advanced-metrics", "researchNavBtn"),
     ("nfl-teams", "researchNavBtn"), ("breakouts", "researchNavBtn"),
+    ("guides", "researchNavBtn"),
     ("prospects", "playersNavBtn"),
     ("trade", "tradesNavBtn"), ("trade-database", "tradesNavBtn"),
     ("standings", "teamsNavBtn"), ("teams", "teamsNavBtn"),

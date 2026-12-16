@@ -109,7 +109,7 @@ def test_nav_entries_in_all_sheets_and_dropdowns():
         # League and guest sheets: NFL Team Rankings lives in Research, and
         # the old Stats league pages live in League's key set.
         '"Players": {"players", "compare", "top-movers", "prospects"}',
-        '"Research": {"nfl-teams", "advanced-metrics", "breakouts"}',
+        '"Research": {"nfl-teams", "advanced-metrics", "breakouts", "guides"}',
         '"League": {"standings", "teams", "activity", "league_health", "awards", "graphs", "history"}',
     ):
         assert grp in APP_SRC
