@@ -79,6 +79,13 @@ def _commissioner_history_layer(platform, league_id, season, lookback=3):
 
             name_by_uid = {u.get("user_id"): (u.get("display_name") or u.get("username") or u.get("user_id"))
                            for u in users}
+            # An owner id shared by multiple rosters in one season (Yahoo
+            # stamps the fetching caller's GUID on every roster) cannot key
+            # an owner: key those rosters distinctly and label from the
+            # roster's own team name. Unique ids keep the raw user_id.
+            from dashboard_services.historical_identity import roster_owner_keys, shared_owner_ids
+            _owner_keys = roster_owner_keys(rosters)
+            _shared_uids = shared_owner_ids(rosters)
             season_moves = 0
             inactive_owners = 0
             for r in rosters:
@@ -86,14 +93,19 @@ def _commissioner_history_layer(platform, league_id, season, lookback=3):
                 uid = r.get("owner_id")
                 if not uid:
                     continue
+                owner_key = _owner_keys.get(rid, str(uid))
                 st = r.get("settings") or {}
                 games = int(st.get("wins") or 0) + int(st.get("losses") or 0)
                 mv = moves_by_rid.get(rid, 0)
                 season_moves += mv
                 inactive = mv == 0 and games > 3
                 inactive_owners += 1 if inactive else 0
-                o = owners.setdefault(uid, {"name": "Unknown", "seasons_present": 0, "inactive_seasons": 0})
-                o["name"] = name_by_uid.get(uid, o["name"])
+                o = owners.setdefault(owner_key, {"name": "Unknown", "seasons_present": 0, "inactive_seasons": 0})
+                if str(uid) in _shared_uids:
+                    o["name"] = ((r.get("metadata") or {}).get("team_name")
+                                 or name_by_uid.get(uid, o["name"]))
+                else:
+                    o["name"] = name_by_uid.get(uid, o["name"])
                 o["seasons_present"] += 1
                 o["inactive_seasons"] += 1 if inactive else 0
 
@@ -301,12 +313,20 @@ def build_commissioner_body(ctx):
     val_by_pid = {str(p.get("id") or ""): float(p.get(val_key) or p.get("value") or 0)
                   for p in model_vals if p.get("id")}
 
+    # Owner label per roster. An owner id shared by multiple rosters
+    # (Yahoo's caller GUID) must not stamp one user's name on every team:
+    # shared-id rosters take the user row carrying their own roster_id.
+    from dashboard_services.historical_identity import shared_owner_ids as _shared_owner_ids
+    _shared_uids_body = _shared_owner_ids(rosters)
     owner_by_rid = {}
     for u in users:
         uid = u.get("user_id")
         name = u.get("display_name") or u.get("username") or uid
         for r in rosters:
-            if r.get("owner_id") == uid:
+            if str(uid) in _shared_uids_body:
+                if u.get("roster_id") is not None and str(u.get("roster_id")) == str(r.get("roster_id")):
+                    owner_by_rid[str(r.get("roster_id"))] = name
+            elif r.get("owner_id") == uid:
                 owner_by_rid[str(r.get("roster_id"))] = name
 
     # ── 1. Fetch full-season transactions for real activity data ──────────
@@ -692,7 +712,8 @@ def build_commissioner_body(ctx):
     try:
         layer = _commissioner_history_layer(platform, league_id, season)
         if layer:
-            rid_to_uid = {str(r.get("roster_id")): r.get("owner_id") for r in rosters}
+            from dashboard_services.historical_identity import roster_owner_keys as _roster_owner_keys
+            rid_to_uid = _roster_owner_keys(rosters)
             inactive_uids_now = {
                 rid_to_uid.get(r["rid"]) for r in roster_infos
                 if r["inactive"] and rid_to_uid.get(r["rid"])
