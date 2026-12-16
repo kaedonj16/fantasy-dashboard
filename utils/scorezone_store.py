@@ -773,6 +773,76 @@ def prune_plays(retention_days: int = 7) -> int:
         return 0
 
 
+# Retention enforced by the poll cron (see scripts/scorezone_poll.py).
+# 14 days, not the historical 7: the win-% graph rebuild reads the
+# just-completed week's plays, and 14 days always covers the current and
+# previous game weeks. The 2026-12-16 DB audit found the old 7-day prune
+# (called only from the in-app leader loop) never fired in production --
+# Weeks 3-14 were all still stored, ~580 MB -- because collection moved
+# to the scorezone-store-poll cron while the prune stayed behind in a
+# loop that no longer holds leadership.
+PLAY_RETENTION_DAYS = 14
+_PRUNE_STATE_KEY = "redzone_plays_prune_last_at"
+_PRUNE_MIN_INTERVAL_S = 86400.0
+
+
+def _get_prune_last_at() -> float:
+    from dashboard_services.db import get_conn
+
+    try:
+        with get_conn() as conn:
+            row = conn.execute(
+                "SELECT value FROM app_state WHERE key = %s", (_PRUNE_STATE_KEY,)
+            ).fetchone()
+    except Exception:
+        return 0.0
+    if not row:
+        return 0.0
+    try:
+        return float((row["value"] if isinstance(row, dict) else row[0]) or 0)
+    except Exception:
+        return 0.0
+
+
+def _set_prune_last_at(ts: float) -> None:
+    from dashboard_services.db import get_conn
+
+    try:
+        with get_conn() as conn:
+            conn.execute(
+                """INSERT INTO app_state (key, value) VALUES (%s, %s)
+                   ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value""",
+                (_PRUNE_STATE_KEY, str(float(ts))),
+            )
+            conn.commit()
+    except Exception as exc:
+        logger.warning("[scorezone-store] prune stamp write failed: %s", exc)
+
+
+def maybe_prune_plays(
+    retention_days: int = PLAY_RETENTION_DAYS,
+    *,
+    now: float | None = None,
+    min_interval_s: float = _PRUNE_MIN_INTERVAL_S,
+) -> int:
+    """Prune at most once per ``min_interval_s`` across all processes.
+
+    The poll cron fires every minute and each run is a fresh process, so
+    the throttle lives in app_state, not in memory. The stamp is written
+    BEFORE the delete runs: a crashed prune then waits out the interval
+    instead of retrying (and re-scanning) every minute. Fail-soft like
+    ``prune_plays`` -- returns rows deleted, 0 when throttled or failed.
+    """
+    now = time.time() if now is None else float(now)
+    try:
+        if now - _get_prune_last_at() < float(min_interval_s):
+            return 0
+    except Exception:
+        return 0
+    _set_prune_last_at(now)
+    return prune_plays(retention_days)
+
+
 def discover_live_games(current_week: int | None = None) -> list[dict]:
     """League-agnostic live/final game discovery via the ESPN scoreboard.
 
@@ -1102,7 +1172,7 @@ def _leader_loop(poll_interval: float = 15.0, idle_interval: float = 60.0) -> No
                     now = time.time()
                     if now >= prune_at:
                         try:
-                            prune_plays()
+                            prune_plays(PLAY_RETENTION_DAYS)
                         except Exception:
                             pass
                         prune_at = now + 86400

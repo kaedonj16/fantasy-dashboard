@@ -75,6 +75,7 @@ CRON_STEPS = (
     "build_value_profiles",
     "push_digest_flush",
     "churn_reduction_scan",
+    "db_maintenance",
 )
 
 
@@ -1714,6 +1715,21 @@ from utils.churn import run_daily_scan
 summary = run_daily_scan()
 print(f"[cron] Churn scan: {summary}")
 """, "churn_reduction_scan")
+
+    # ------------------------------------------------------------------ #
+    # Step 14: Database retention maintenance (2026-12-16 audit)        #
+    # Weekly thinning of old value-history snapshots, rookie snapshot   #
+    # prune, analytics 90-day prune, prior-season injury snapshot       #
+    # purge, stale injury_last_seen_* app_state keys. Every pass is     #
+    # fail-soft and reports rows deleted; redzone_plays retention is    #
+    # handled by the scorezone-store-poll cron, not here.               #
+    # ------------------------------------------------------------------ #
+    _run_step(f"""
+from dotenv import load_dotenv; load_dotenv()
+from dashboard_services.db_maintenance import run_daily_maintenance
+summary = run_daily_maintenance(season={season}, week={week})
+print(f"[cron] DB maintenance: {{summary}}")
+""", "db_maintenance")
 
     print(f"[cron] Daily run completed - Season {season}, Week {week}")
 

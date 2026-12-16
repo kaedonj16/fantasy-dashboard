@@ -78,7 +78,7 @@ def main() -> int:
     from psycopg.rows import dict_row
 
     from dashboard_services.db import get_database_url
-    from utils.scorezone_store import _LEADER_LOCK_KEY, poll_once
+    from utils.scorezone_store import _LEADER_LOCK_KEY, maybe_prune_plays, poll_once
 
     try:
         conn = psycopg.connect(get_database_url(), row_factory=dict_row)
@@ -99,6 +99,18 @@ def main() -> int:
             logger.info("[scorezone-poll] lock held elsewhere; skipping this run")
             return 0
         acquired = True
+        # Retention lives here, not in the in-app leader loop: collection
+        # moved to this cron, and the 2026-12-16 DB audit found the old
+        # leader-loop prune never fired in production (Weeks 3-14 of
+        # plays still stored). maybe_prune_plays throttles itself to
+        # once a day via app_state and fails soft, so calling it on
+        # every run is cheap and safe.
+        try:
+            pruned = maybe_prune_plays()
+            if pruned:
+                logger.info("[scorezone-poll] pruned %s old plays", pruned)
+        except Exception as exc:
+            logger.warning("[scorezone-poll] prune failed: %s", exc)
         try:
             stats, polls = run_poll_loop(poll_once)
         except Exception as exc:

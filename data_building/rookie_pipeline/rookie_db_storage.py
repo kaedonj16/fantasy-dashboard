@@ -334,6 +334,18 @@ def save_rookie_evaluation_to_db(
             )
             run_rows = 1
 
+    # Retention (2026-12-16 DB audit): the snapshots table held a full
+    # daily copy of every profile (246 days) while the only reader uses
+    # the latest snapshot per player. Prune behind the writer so the
+    # table stays bounded at latest-per-player + the last 14 days.
+    # Fail-soft: the maintenance helper never raises.
+    try:
+        from dashboard_services.db_maintenance import prune_rookie_profile_snapshots
+
+        prune_rookie_profile_snapshots()
+    except Exception:
+        pass
+
     return {
         "db_metrics_rows": metrics_rows,
         "db_profiles_rows": profile_rows,
