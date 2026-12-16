@@ -229,12 +229,11 @@ def init_value_history_db() -> None:
                 ON player_value_history (as_of_date, value DESC)
                 """
             )
-            cur.execute(
-                """
-                CREATE INDEX IF NOT EXISTS idx_player_value_history_date_sf_value
-                ON player_value_history (as_of_date, sf_value DESC)
-                """
-            )
+            # NOTE: no (as_of_date, sf_value DESC) index here on purpose.
+            # idx_player_value_history_date_sf_value had a cumulative scan
+            # count of 0 in production and was dropped in the 2026-12-16 DB
+            # cleanup (PR #3707); recreating it from module init silently
+            # undid that drop. Do not re-add it without query-plan evidence.
             cur.execute(
                 """
                 CREATE INDEX IF NOT EXISTS idx_player_value_history_player_position
