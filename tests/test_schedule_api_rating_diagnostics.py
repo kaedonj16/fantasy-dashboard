@@ -51,3 +51,70 @@ def test_schedule_rankings_uses_same_values_and_reports_source(monkeypatch):
     assert payload["rankings"][0]["sos_rank"] == 1
     assert payload["rankings"][0]["ease_score"] == 50.0
     assert payload["rankings"][0]["adjusted_avg_percent"] is None
+
+
+def _pit_qb_client(monkeypatch, values, projections):
+    """PIT QB room shaped like production 2026-12-16: the starter fronts
+    the team only if the endpoint looks at who is playing."""
+    client = _client(monkeypatch)
+    monkeypatch.setattr(schedule_routes, "get_players_index_global", lambda: {
+        "12511": {"name": "Will Howard", "pos": "QB", "team": "PIT"},
+        "9999": {"name": "Valued Backup", "pos": "QB", "team": "PIT"},
+        "4972": {"name": "Mason Rudolph", "pos": "QB", "team": "PIT"},
+    })
+    monkeypatch.setattr(schedule_routes, "get_model_value_table_cached", lambda: values)
+    monkeypatch.setattr(schedule_routes, "_matchup_rank_table", lambda *_a, **_k: (
+        {"BUF": 1}, 1,
+        {"BUF": {"rank_value": 90.0, "multiplier": None, "fpts": 25}}, True))
+    monkeypatch.setattr("utils.utils.load_week_schedule", lambda *_a: [
+        {"home": "PIT", "away": "BUF"}])
+    monkeypatch.setattr("utils.utils.load_week_projection", lambda *_a: projections)
+    monkeypatch.setattr(
+        "utils.fantasy_scoring.weekly_projection_points",
+        lambda proj, pid, *_a: float((proj.get(str(pid)) or {}).get("pts") or 0))
+    return client
+
+
+def test_schedule_rankings_starter_kept_and_fronts_team(monkeypatch):
+    # Production shape: Rudolph and Howard both value 0, a third QB holds
+    # all the model value, and only Rudolph (the actual starter since
+    # Week 12) has a projection. Value-only ordering capped Rudolph out
+    # entirely; starter-first keeps him and puts him first.
+    client = _pit_qb_client(
+        monkeypatch,
+        values=[{"id": "9999", "value": 500.0}],
+        projections={"4972": {"pts": 18.0}},
+    )
+    payload = client.get(
+        "/api/schedule-rankings?season=2099&week_start=16&week_end=16&position=QB"
+    ).get_json()
+    names = [r["name"] for r in payload["rankings"]]
+    assert names == ["Mason Rudolph", "Valued Backup"]
+
+
+def test_schedule_rankings_starter_before_higher_value_backup(monkeypatch):
+    # No cap pressure (QB cap is 2, room is 2 after the valued third QB is
+    # left out of this room): the starter still fronts the team even when
+    # the backup carries far more model value.
+    client = _client(monkeypatch)
+    monkeypatch.setattr(schedule_routes, "get_players_index_global", lambda: {
+        "12511": {"name": "Will Howard", "pos": "QB", "team": "PIT"},
+        "4972": {"name": "Mason Rudolph", "pos": "QB", "team": "PIT"},
+    })
+    monkeypatch.setattr(schedule_routes, "get_model_value_table_cached",
+                        lambda: [{"id": "12511", "value": 900.0}])
+    monkeypatch.setattr(schedule_routes, "_matchup_rank_table", lambda *_a, **_k: (
+        {"BUF": 1}, 1,
+        {"BUF": {"rank_value": 90.0, "multiplier": None, "fpts": 25}}, True))
+    monkeypatch.setattr("utils.utils.load_week_schedule", lambda *_a: [
+        {"home": "PIT", "away": "BUF"}])
+    monkeypatch.setattr("utils.utils.load_week_projection",
+                        lambda *_a: {"4972": {"pts": 18.0}})
+    monkeypatch.setattr(
+        "utils.fantasy_scoring.weekly_projection_points",
+        lambda proj, pid, *_a: float((proj.get(str(pid)) or {}).get("pts") or 0))
+    payload = client.get(
+        "/api/schedule-rankings?season=2099&week_start=16&week_end=16&position=QB"
+    ).get_json()
+    names = [r["name"] for r in payload["rankings"]]
+    assert names == ["Mason Rudolph", "Will Howard"]
