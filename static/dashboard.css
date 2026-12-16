@@ -25355,9 +25355,14 @@ ins.adsbygoogle[data-ad-status="unfilled"] {
     max-width: 86px;
 }
 /* The corner sits one level above the frozen column headers so the
-   group labels pass under it when scrolled. */
+   group labels pass under it when scrolled. It paints var(--card) with
+   the group row's underline, like the group-header cells it sits
+   beside (Kaedon, 2026-12-16): the old var(--bg-alt) with no bottom
+   border left a disjoint gray block whose underline stopped at the
+   pane edge. var(--card) is opaque, so labels still hide under it. */
 .game-log-table thead tr.grp th:first-child {
-    background: var(--bg-alt);
+    background: var(--card);
+    border-bottom: 1px solid var(--border);
     z-index: 4;
 }
 .game-log-table thead tr.cols th:nth-child(-n+2) {
@@ -25527,13 +25532,28 @@ td.t-g, td.t-o, td.t-r { font-weight: 700; }
    for the frozen cells, the table's card background showing through the
    transparent scrolling cells), which reads identically at rest and
    stays opaque in the pane. */
-.gl-adv td.gl-w1 { color: #22c55e; background-image: linear-gradient(#22c55e18, #22c55e18) !important; font-weight: 700; }
-.gl-adv td.gl-w2 { color: #84cc16; background-image: linear-gradient(#84cc1618, #84cc1618) !important; font-weight: 700; }
-.gl-adv td.gl-w3 { color: #f59e0b; background-image: linear-gradient(#f59e0b18, #f59e0b18) !important; font-weight: 700; }
-.gl-adv td.gl-w4 { color: #ef4444; background-image: linear-gradient(#ef444418, #ef444418) !important; font-weight: 700; }
+.gl-adv td.gl-w1 { color: #22c55e; background-image: linear-gradient(#22c55e18, #22c55e18) !important; }
+.gl-adv td.gl-w2 { color: #84cc16; background-image: linear-gradient(#84cc1618, #84cc1618) !important; }
+.gl-adv td.gl-w3 { color: #f59e0b; background-image: linear-gradient(#f59e0b18, #f59e0b18) !important; }
+.gl-adv td.gl-w4 { color: #ef4444; background-image: linear-gradient(#ef444418, #ef444418) !important; }
 .gl-adv td.game-log-table-pts.gl-w1 { color: #22c55e !important; }
 .gl-adv td.game-log-table-pts.gl-w3 { color: #f59e0b !important; }
 .gl-adv td.game-log-table-pts.gl-w4 { color: #ef4444 !important; }
+
+/* One font treatment for every game-log body cell (Kaedon, 2026-12-16:
+   the font looked "off" because washed cells rendered 700 while their
+   unwashed neighbours rendered 400, so the same 13px read as two
+   different fonts down a column). Every td is 600 with tabular figures;
+   a wash now differs only in color + tint, never in weight or size, so
+   washed and unwashed cells (ADOT / WOPR never wash) are identical
+   apart from color. The old td.t-g/.t-o/.t-r bold rule is neutralized
+   in this scope for any cell that still carries a tier class. The
+   totals footer's own 700 rule outranks this one and is unchanged. */
+.gl-adv td {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+.gl-adv td.t-g, .gl-adv td.t-o, .gl-adv td.t-r { font-weight: 600; }
 
 /* Explicit per-column widths, carried by a glc-<key> class the renderer
    stamps on every header, body and totals cell of a column. Auto table
@@ -25572,7 +25592,7 @@ td.t-g, td.t-o, td.t-r { font-weight: 700; }
 .gl-adv td.glc-tspct, .gl-adv th.glc-tspct { width: 46px; }
 .gl-adv td.glc-adot, .gl-adv th.glc-adot { width: 50px; }
 .gl-adv td.glc-rztar, .gl-adv th.glc-rztar { width: 54px; }
-.gl-adv td.glc-wopr, .gl-adv th.glc-wopr { width: 50px; }
+.gl-adv td.glc-wopr, .gl-adv th.glc-wopr { width: 58px; }
 .gl-adv td[class*="glc-"], .gl-adv th[class*="glc-"] { max-width: 88px; }
 
 /* Deep (advanced) columns stay hidden until the section's Detailed
@@ -25580,6 +25600,20 @@ td.t-g, td.t-o, td.t-r { font-weight: 700; }
    in step (data-cs-all / data-cs-core, flipped by glSetDetailed). */
 .game-log-table:not(.gl-show-detail) .gl-deep {
     display: none;
+}
+/* On the fixed-layout .gl-adv tables the hiding instead happens at
+   the COLUMN (the override below restores the cells, and the colgroup
+   rule collapses the deep cols): verified in Chromium that a
+   display:none cell in a fixed-layout colgroup table knocks every
+   later core column in its group out of its col (an RB's Rushing TD
+   and Receiving Rec/Yd/TD rendered at 0 width with Detailed off). A
+   collapsed column keeps the grid assignment intact and hides its
+   cells' contents. */
+.game-log-table.gl-adv:not(.gl-show-detail) .gl-deep {
+    display: table-cell;
+}
+.gl-adv:not(.gl-show-detail) col.glcol-deep {
+    visibility: collapse;
 }
 
 /* Game Logs header control cluster: the Detailed toggle sits
@@ -25612,9 +25646,37 @@ td.t-g, td.t-o, td.t-r { font-weight: 700; }
     position: relative;
 }
 .gl-adv {
-    /* No min-width floor: the table sizes to its content. A floor here
-       spread the columns apart regardless of their padding. */
+    /* Fixed layout, full width (Kaedon's approved mock, 2026-12-16:
+       the exact-width version left a dead white strip down the right
+       side of the card whenever Detailed was off). The old auto layout
+       let the browser negotiate column widths, which stretched or
+       squeezed columns unevenly and re-spaced them on every toggle.
+       Fixed layout at width:100% with the renderer's colgroup (below)
+       instead: frozen cols are pixels, stat cols are percentages
+       proportional to the glc weights, renormalized per Detailed
+       state, so the table fills its wrap flush in both views with the
+       columns always in the same proportions to each other. */
+    table-layout: fixed;
+    width: 100%;
     min-width: 0;
+}
+/* Colgroup sizing for the fixed layout. The renderer's colgroup leads
+   every game-log table: the two frozen cols are the pane's pinned
+   pixels (44px Date + 86px Opp, matching the sticky rules below), and
+   each stat col carries its percentage width inline (data-pct-on /
+   data-pct-off hold the two states for the toggle). Deep cols are
+   stamped 0% while Detailed is off and collapse at the col level
+   (see the .gl-deep rules below), so they take zero space. */
+.gl-adv col.glcol-date { width: 44px; }
+.gl-adv col.glcol-opp { width: 86px; }
+/* Phones: the percentage columns would squeeze to ~15px, so below the
+   tablet breakpoint the table instead keeps its pinned proportions
+   (the renderer stamps each table's two state sums as --glmin-on /
+   --glmin-off: 130px of frozen pane + the stat weights) and scrolls
+   inside its wrap with the frozen pane first, as it always has. */
+@media (max-width: 768px) {
+    .gl-adv { min-width: var(--glmin-off, 0); }
+    .gl-adv.gl-show-detail { min-width: var(--glmin-on, 0); }
 }
 .gl-adv thead tr.grp th {
     padding: 4px 4px 0;
@@ -25623,13 +25685,17 @@ td.t-g, td.t-o, td.t-r { font-weight: 700; }
 .gl-adv thead th.grp-h {
     font-size: 11px;
     text-transform: uppercase;
-    letter-spacing: 0.07em;
+    /* Group and column headers share one letter-spacing (group was
+       0.07em, columns inherited 0.025em, so the two header rows read
+       in different tracking). */
+    letter-spacing: 0.05em;
     color: var(--text-muted);
     text-align: center;
     border-bottom: 1px solid var(--border);
 }
 .gl-adv thead tr.cols th {
     padding: 2px 4px 5px;
+    letter-spacing: 0.05em;
 }
 .gl-adv td.sec-start,
 .gl-adv th.sec-start {
@@ -25657,7 +25723,9 @@ td.t-g, td.t-o, td.t-r { font-weight: 700; }
 }
 .gl-dnp {
     color: #9ca3af;
-    font-size: 11px;
+    /* Full cell size like every other game-log cell (was 11px, which
+       made DNP rows read in a smaller font than the rest of the table). */
+    font-size: 13px;
     font-weight: 600;
 }
 .gl-tfoot-note {
@@ -29734,7 +29802,7 @@ tr.team-clickable {
         bottom: 0;
         left: 130px;
         width: 46px;
-        background: var(--bg-alt);
+        background: var(--card);
         background-image: linear-gradient(to left, var(--border) 0 1px, transparent 1px);
         background-repeat: no-repeat;
     }
