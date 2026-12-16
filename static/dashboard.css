@@ -1180,7 +1180,7 @@ ul {
     /* Cancel the global `button { margin-top: 4px }`, which pushed the dropdown
      (<button>) pills a few px below the plain <a> pills. */
     margin: 0;
-    padding: 6px 14px;
+    padding: 6px 8px;
     border-radius: var(--radius);
     text-decoration: none;
     /* The dropdown pills are <button>s, which otherwise fall back to the UA font
@@ -2763,7 +2763,10 @@ html[data-theme="dark"] img[src*="discord-brands-solid.png"] {
 .top-nav {
     display: grid;
     grid-template-columns: auto 1fr auto;
-    gap: 20px;
+    /* 6px column gap: the center column's pills are right-aligned and the
+       right column is the utility cluster, so this gap is the visible space
+       between the last pill and the search icon. */
+    gap: 6px;
     align-items: center;
     /* Pad past the notch / status bar in a standalone PWA (viewport-fit=cover),
      while keeping the normal padding in a browser tab where the insets are 0. */
@@ -3157,7 +3160,7 @@ html[data-theme="dark"] img[src*="discord-brands-solid.png"] {
 .nav-pills-container {
     position: relative; /* anchors the absolutely-positioned .nav-pill-ind */
     display: flex;
-    gap: 8px;
+    gap: 2px;
     flex-wrap: wrap;
     justify-content: flex-end;
     align-items: center; /* center pills so the CSS-centered indicator aligns regardless of row height */
@@ -3176,12 +3179,12 @@ html[data-theme="dark"] img[src*="discord-brands-solid.png"] {
 .nav-utility-bar {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 2px;
 }
 
 .utility-icon-btn {
-    width: 36px;
-    height: 36px;
+    width: 32px;
+    height: 32px;
     border-radius: 8px;
     border: none;
     background: transparent;
