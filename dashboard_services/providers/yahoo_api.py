@@ -2017,7 +2017,6 @@ def _split_yahoo_lineup_detailed(
     players: List[str] = []
     starter_rows: List[tuple] = []
     reserve: List[str] = []
-    fallback_starters: List[str] = []
     for rp in raw_players:
         canon, sel_pos = _yahoo_player_canonical(rp)
         if not canon:
@@ -2027,22 +2026,16 @@ def _split_yahoo_lineup_detailed(
         if slot in _YAHOO_IR_SLOTS:
             reserve.append(canon)
         elif slot in _YAHOO_BENCH_SLOTS:
-            # Some Yahoo preseason/offseason responses mark the entire roster
-            # BN.  Preserve the historical lineup fallback for ordinary
-            # players, but never promote a defense explicitly reported on the
-            # bench (Yahoo defense mapping is intentionally team based).
-            p_meta, _ = _flatten_yahoo_player(rp)
-            raw_pos = p_meta.get("display_position") or ""
-            if _yahoo_pos(str(raw_pos).split(",")[0]) != "DEF":
-                fallback_starters.append(canon)
+            # BN/NA is an explicit bench assignment, never a starter. A
+            # team that set no lineup has every player at BN; promoting
+            # the first nine bench players here invented a lineup for
+            # that team on the Matchups page (Yahoo league 1307110,
+            # Week 15: an empty team showed a full lineup and its bench
+            # points as its score). Bench players stay on ``players``
+            # only, so an all-BN roster yields an empty starter list.
             continue
         else:
             starter_rows.append((canon, _YAHOO_SLOT.get(slot, slot)))
-    if not starter_rows and fallback_starters:
-        # No slot information at all (all-BN response): keep the historical
-        # fallback and leave the slots blank so consumers assign by player
-        # position instead of trusting row order.
-        starter_rows = [(pid, "") for pid in fallback_starters[:9]]
     starter_rows.sort(key=lambda row: _YAHOO_SLOT_RANK.get(row[1], 7))
     starters = [pid for pid, _slot in starter_rows]
     starters_slots = [slot for _pid, slot in starter_rows]
