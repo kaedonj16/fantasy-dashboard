@@ -241,9 +241,10 @@ def test_redraft_league_has_no_toggle(app_stub):
 
 
 def test_teams_shell_merged_rows(app_stub):
-    """Option B header: row 1 = page tabs + mode toggle, row 2 = sort
-    chips + Legend. The "Sort by:" label and the sliding-tab treatment
-    are gone; the sort buttons keep their data-sort chip contract."""
+    """Option B header: row 1 = page tabs + mode toggle, row 2 = one
+    Sort chip + Legend. The "Sort by:" label and the sliding-tab
+    treatment are gone; the sort menu options keep the data-sort
+    contract the old sort chips carried."""
     from dashboard_services.pages.teams_page import build_teams_body
 
     html_out = build_teams_body(_fixture_ctx(league_type=2))
@@ -251,21 +252,24 @@ def test_teams_shell_merged_rows(app_stub):
     i_ptabs = html_out.index('<nav class="teams-ptabs"')
     i_toggle = html_out.index('<div class="teams-mode-toggle"')
     i_row2 = html_out.index('<div class="teams-head-row2">')
-    i_sort = html_out.index('<div class="teams-sort-tabs">')
+    i_sort = html_out.index('<span class="teams-sort-wrap">')
     i_legend = html_out.index('id="windowLegendWrap"')
     # Row 1 holds the tabs, then the toggle; row 2 holds sort, then Legend.
     assert i_row1 < i_ptabs < i_toggle < i_row2
     assert i_row2 < i_sort < i_legend
-    # No text label, but the script's status span stays in the DOM.
+    # No text label; the Sort chip's label span carries the active sort.
     assert "Sort by:" not in html_out
-    assert 'id="teamsSortLabel"' in html_out
+    assert 'id="teamsSortChip"' in html_out
+    assert 'id="teamsSortChipLabel"' in html_out
+    assert 'id="teamsSortMenu"' in html_out
+    assert "teams-sort-btn" not in html_out
     # Chips are plain buttons: no slide-tabs hook, no otc-main-tab class.
     assert "data-br-slide-tabs" not in html_out
     assert "otc-main-tab" not in html_out
     assert '<div class="teams-topbar">' not in html_out
-    assert 'class="teams-sort-btn" data-sort="posindex"' in html_out
-    assert 'class="teams-sort-btn" data-sort="grade"' in html_out
-    assert 'class="teams-sort-btn" data-sort="archetype">Archetype</button>' in html_out
+    assert 'class="teams-sort-opt" data-sort="posindex"' in html_out
+    assert 'class="teams-sort-opt" data-sort="grade"' in html_out
+    assert 'class="teams-sort-opt" data-sort="archetype" role="menuitemradio" aria-checked="false">Archetype</button>' in html_out
     # Styles for both rows ship in the stylesheet.
     assert ".teams-head-row1" in CSS
     assert ".teams-head-row2" in CSS
@@ -274,7 +278,7 @@ def test_teams_shell_merged_rows(app_stub):
     html_out = build_teams_body(_fixture_ctx(league_type=0))
     assert '<div class="teams-head-row1">' in html_out
     assert '<div class="teams-head-row2">' in html_out
-    assert 'class="teams-sort-btn" data-sort="archetype">Odds</button>' in html_out
+    assert 'class="teams-sort-opt" data-sort="archetype" role="menuitemradio" aria-checked="false">Odds</button>' in html_out
 
 
 def test_drawer_position_totals_use_mode_values(app_stub):

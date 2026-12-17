@@ -5,7 +5,12 @@ SOURCE = Path("dashboard_services/pages/schedule_page.py").read_text()
 
 
 def test_range_presets_and_manual_sync_are_derived_from_ranges():
-    assert 'class="sched-presets" role="group" aria-label="Schedule range presets"' in SOURCE
+    assert 'class="sched-view-toggle sched-presets" role="group" aria-label="Schedule range presets"' in SOURCE
+    # Presets are the shared League / My Team component: they carry
+    # sched-view-btn and no distinct preset styling of their own.
+    assert 'class="sched-view-btn sched-preset-btn"' in SOURCE
+    css = Path("static/dashboard.css").read_text()
+    assert ".sched-preset-btn {\n    padding" not in css
     assert 'id="schedRosPreset"' in SOURCE
     assert "applyPreset(CFG.startWeek, CFG.playoffEnd)" in SOURCE
     assert "applyPreset(1, CFG.maxWeek)" in SOURCE
@@ -16,12 +21,17 @@ def test_range_presets_and_manual_sync_are_derived_from_ranges():
     assert "for (var w = 1; w <= CFG.maxWeek; w++)" in SOURCE
 
 
-def test_mobile_range_presets_have_a_dedicated_wrapping_row():
+def test_mobile_range_row_stays_on_one_line():
+    # The preset segment and the slim week selects share one row at
+    # phone widths: no wrap, segment buttons shrink their padding, and
+    # the week selects sit off to the right of the segment.
     css = Path("static/dashboard.css").read_text()
     assert ".sched-presets" in css
-    assert "grid-template-columns: repeat(3, minmax(0, 1fr));" in css
-    assert "flex: 0 0 100%;" in css
+    assert ".sched-presets .sched-view-btn" in css
     assert ".sched-week-range .sched-select" in css
+    assert ".sched-week-selects" in css
+    phone = css.split("@media (max-width: 640px)", 1)[1]
+    assert ".sched-week-range {\n        gap: 6px;\n        flex-wrap: nowrap;" in phone
 
 
 def test_tooltips_explain_metric_seasons_weights_and_not_projection():
@@ -39,7 +49,10 @@ def test_unavailable_values_are_not_rendered_as_zero():
 def test_scope_toggle_and_position_pills():
     assert 'data-view="league"' in SOURCE
     assert 'data-view="myteam"' in SOURCE
-    assert 'data-pos="all"' in SOURCE
+    # No All pill: tapping the active pill clears it, and no selection
+    # means all positions.
+    assert 'data-pos="all"' not in SOURCE
+    assert "rankPos = (pos === rankPos) ? 'all' : pos;" in SOURCE
     assert 'data-pos="QB"' in SOURCE
     # The custom player list is gone: no search/add input, no bye banner.
     assert "schedAddInput" not in SOURCE

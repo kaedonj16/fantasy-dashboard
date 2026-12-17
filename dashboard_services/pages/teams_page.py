@@ -1258,7 +1258,7 @@ def build_teams_body(ctx: dict) -> str:
     # dashboard.css (.teams-ptabs / .teams-pview).
     # Merged-rows header: row 1 pairs the tab strip with the Dynasty /
     # This Season toggle (CSS hides the toggle on the VALUE / SCHEDULE
-    # views via [data-active-tab]); row 2 pairs the sort chips with the
+    # views via [data-active-tab]); row 2 pairs the Sort chip with the
     # Legend pinned right, inside the TEAMS view.
     return f"""
     <div class="teams-page" id="teamsPageLayout" data-active-tab="teams">
@@ -1274,12 +1274,14 @@ def build_teams_body(ctx: dict) -> str:
       <section class="teams-pview on" id="v-teams" role="tabpanel">
         <div class="teams-head-row2">
           <div class="teams-sort-bar">
-            <div class="teams-sort-tabs">
-              <button class="teams-sort-btn" data-sort="posindex">Positional Index</button>
-              <button class="teams-sort-btn" data-sort="grade">Team Grade</button>
-              <button class="teams-sort-btn" data-sort="archetype">{_sort_archetype_label}</button>
-            </div>
-            <span id="teamsSortLabel" style="font-size:11px;color:var(--text-muted);margin-left:10px;opacity:0;transition:opacity .2s;"></span>
+            <span class="teams-sort-wrap">
+              <button type="button" class="teams-sort-chip" id="teamsSortChip" aria-haspopup="true" aria-expanded="false">Sort<span id="teamsSortChipLabel"></span> <span class="teams-sort-caret" aria-hidden="true">&#x25BE;</span></button>
+              <div id="teamsSortMenu" class="teams-sort-menu" style="display:none;" role="menu" aria-label="Sort by">
+                <button type="button" class="teams-sort-opt" data-sort="posindex" role="menuitemradio" aria-checked="false">Positional Index</button>
+                <button type="button" class="teams-sort-opt" data-sort="grade" role="menuitemradio" aria-checked="false">Team Grade</button>
+                <button type="button" class="teams-sort-opt" data-sort="archetype" role="menuitemradio" aria-checked="false">{_sort_archetype_label}</button>
+              </div>
+            </span>
           </div>
           {_window_legend_html}
           {_redraft_legend_html}
@@ -1354,10 +1356,26 @@ def build_teams_body(ctx: dict) -> str:
         }});
       }}
       function _setSortLabel(text) {{
-        var lbl = document.getElementById('teamsSortLabel');
+        var lbl = document.getElementById('teamsSortChipLabel');
         if (!lbl) return;
-        lbl.textContent = text ? ('Sorted by ' + text) : '';
-        lbl.style.opacity = text ? '1' : '0';
+        lbl.textContent = text ? (': ' + text) : '';
+      }}
+      function _syncSortOpts() {{
+        document.querySelectorAll('.teams-sort-opt').forEach(function(btn) {{
+          var on = btn.dataset.sort === _sortKey;
+          btn.classList.toggle('active', on);
+          btn.setAttribute('aria-checked', on ? 'true' : 'false');
+        }});
+        var chip = document.getElementById('teamsSortChip');
+        if (chip) chip.setAttribute('data-sortkey', _sortKey || '');
+      }}
+      function _toggleSortMenu(force) {{
+        var menu = document.getElementById('teamsSortMenu');
+        var chip = document.getElementById('teamsSortChip');
+        if (!menu || !chip) return;
+        var show = (typeof force === 'boolean') ? force : menu.style.display !== 'flex';
+        menu.style.display = show ? 'flex' : 'none';
+        chip.setAttribute('aria-expanded', show ? 'true' : 'false');
       }}
       function _reduceMotion() {{
         return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -1407,8 +1425,8 @@ def build_teams_body(ctx: dict) -> str:
           cards.forEach(function(c) {{ grid.appendChild(c); }});
           floatViewer();
         }});
-        document.querySelectorAll('.teams-sort-btn').forEach(function(btn) {{ btn.classList.remove('active'); }});
         _sortKey = '';
+        _syncSortOpts();
         _setSortLabel('');
       }}
       var _sortKeyLabels = {{ posindex: 'Positional Index', grade: 'Team Grade', archetype: '{_sort_archetype_label}' }};
@@ -1431,15 +1449,19 @@ def build_teams_body(ctx: dict) -> str:
           }});
           cards.forEach(function(c) {{ grid.appendChild(c); }});
         }});
-        document.querySelectorAll('.teams-sort-btn').forEach(function(btn) {{
-          btn.classList.toggle('active', btn.dataset.sort === key);
-        }});
+        _syncSortOpts();
         var _lbl = _sortKeyLabels[key] || key;
         if (key === 'archetype' && _valueMode === 'redraft') _lbl = 'Odds';
         _setSortLabel(_lbl);
       }}
-      document.querySelectorAll('.teams-sort-btn').forEach(function(btn) {{
-        btn.addEventListener('click', function() {{ sortTeams(btn.dataset.sort); }});
+      document.querySelectorAll('.teams-sort-opt').forEach(function(btn) {{
+        btn.addEventListener('click', function() {{ _toggleSortMenu(false); sortTeams(btn.dataset.sort); }});
+      }});
+      var _sortChip = document.getElementById('teamsSortChip');
+      if (_sortChip) _sortChip.addEventListener('click', function(e) {{ e.stopPropagation(); _toggleSortMenu(); }});
+      document.addEventListener('click', function(e) {{
+        var wrap = document.querySelector('.teams-sort-wrap');
+        if (wrap && !wrap.contains(e.target)) _toggleSortMenu(false);
       }});
       // Default: float the viewer's card to the top using the session-injected _viewerRid
       (function() {{
@@ -1506,7 +1528,7 @@ def build_teams_body(ctx: dict) -> str:
           var rl = document.getElementById('windowLegendWrapRedraft');
           if (dl) dl.style.display = next === 'dynasty' ? '' : 'none';
           if (rl) rl.style.display = next === 'redraft' ? '' : 'none';
-          var archBtn = document.querySelector('.teams-sort-btn[data-sort="archetype"]');
+          var archBtn = document.querySelector('.teams-sort-opt[data-sort="archetype"]');
           if (archBtn) archBtn.textContent = next === 'redraft' ? 'Odds' : '{_sort_archetype_label}';
           if (_sortKey === 'archetype') _setSortLabel(next === 'redraft' ? 'Odds' : '{_sort_archetype_label}');
           var drawer = document.getElementById('teamDrawer');

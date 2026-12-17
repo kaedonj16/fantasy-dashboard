@@ -312,8 +312,15 @@ def test_trade_intel_embedded_key_collapse_and_modal_split():
 
     full = build_trade_intel_body(platform="sleeper", season=2026, league_id="x",
                                   has_premium=True, embedded=False)
-    # Standalone gets none of the embedded markup or script.
-    assert 'id="tiKeyToggle"' not in full
+    # Standalone gets no hub-only modal split, but the Legend text item
+    # and its collapsible key panel are shared by both renders now.
     assert 'id="tiTradesSplit"' not in full
-    assert "window.toggleTIKey" not in full
-    assert "ti-key-collapsible" not in full.split("<style>")[0]
+    assert 'id="tiKeyToggle"' in full
+    assert "window.toggleTIKey" in full
+    assert "ti-key-collapsible" in full.split("<style>")[0]
+    # No All position chip on either render: no selection means all.
+    assert 'data-pos="ALL"' not in full
+    assert 'data-pos="ALL"' not in embedded
+    # League format lives in the Settings panel, not on the chip row.
+    assert 'id="tiSettingsPanel"' in full
+    assert 'id="tiLeagueTypeBar"' in full.split('id="tiSettingsPanel"')[1]

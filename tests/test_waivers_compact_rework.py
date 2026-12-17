@@ -120,5 +120,16 @@ def test_guest_search_input_padding_outranks_global_input_rule(body):
     # on top of the "Compare a player" placeholder. The page rule now uses
     # a higher-specificity selector that keeps the 38px icon gutter.
     assert ".wv-guest-search input.wv-guest-input" in body
-    assert "padding: 12px 12px 12px 38px" in body
+    assert "height: 36px; padding: 8px 12px 8px 38px" in body
     assert "\n.wv-guest-input {" not in body
+
+
+def test_no_all_pos_pill_and_compact_residuals(body):
+    # Uniform compact controls: no ALL position pill (no pill selected
+    # means every position shows; tapping the active pill clears it),
+    # horizon pills use the site radius token, never 999px.
+    assert 'data-pos="ALL"' not in body
+    assert "if (pos === wvCurrentPos) pos = 'ALL';" in body
+    horizon = body[body.index(".wv-horizon-btn {"):body.index(".wv-horizon-btn.active")]
+    assert "border-radius: var(--radius-pill);" in horizon
+    assert "999px" not in horizon

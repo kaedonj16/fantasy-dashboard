@@ -589,6 +589,12 @@ def test_page_carries_class_strength_view():
     # The positional strength section rides below the heat map in
     # its own scroller: Class + QB/RB/WR/TE header over the map host.
     assert 'id="csPosMap"' in body
+    # Class Strength filters: position chips with no All chip (no chip
+    # selected means every position shows); the format stays a segment.
+    assert 'id="csPosSeg"' in body
+    assert 'data-pos="ALL"' not in body
+    assert 'class="otc-day-filter" data-pos="QB"' in body
+    assert 'id="csFmtSeg"' in body
     assert "Positional Strength" in body
     assert "Mean Grade of Top 12" not in body
     assert "Each cell averages" not in body

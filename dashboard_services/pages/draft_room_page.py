@@ -614,7 +614,7 @@ _DRAFT_ROOM_HTML = r"""
                  the current sort; renderBA reads it. -->
             <div class="dr-sortsel" id="drBaSortUI">
               <button type="button" class="dr-sortsel-btn" id="drBaSortBtn" data-val="ps" aria-haspopup="listbox" aria-expanded="false">
-                <span id="drBaSortLbl">Recommendation Rank</span>
+                Sort: <span id="drBaSortLbl">Recommendation Rank</span>
                 <svg class="dr-sortsel-caret" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
               </button>
               <div class="dr-sortsel-menu" id="drBaSortMenu" role="listbox" hidden>
@@ -629,7 +629,6 @@ _DRAFT_ROOM_HTML = r"""
             <button class="dr-help-btn" id="drHelpBtn" type="button" aria-label="What do these terms mean?" title="What do these terms mean?">?</button>
           </div>
           <div class="otc-day-filters dr-pos-filters" id="drPosFilters">
-            <button class="otc-day-filter dr-pos active" data-pos="ALL">All</button>
             <button class="otc-day-filter dr-pos" data-pos="QB">QB</button>
             <button class="otc-day-filter dr-pos" data-pos="RB">RB</button>
             <button class="otc-day-filter dr-pos" data-pos="WR">WR</button>

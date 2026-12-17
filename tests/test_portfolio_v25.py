@@ -72,7 +72,11 @@ def test_leagues_header_and_sort_share_one_line():
     html = _render([_league()])
     # Title and sort live in the same header row, not stacked rows.
     assert "card-header pf-leagues-head'><h2>My Leagues</h2>" in html
-    assert "<div class='pf-sortbar'><label for='pfSortSel'>Sort</label>" in html
+    assert "<div class='pf-sortbar'><span class='pf-sort-wrap'>" in html
+    assert "id='pfSortChip'" in html and "id='pfSortMenu'" in html
+    assert "<label for='pfSortSel'>Sort</label>" not in html
+    # The boxed select survives only as the hidden sync target.
+    assert "<select id='pfSortSel' class='pf-sort-sel' hidden>" in html
     assert ".pf-leagues-head{flex-wrap:nowrap;}" in html
     assert ".pf-sortbar{display:flex;align-items:center;gap:8px;flex:0 0 auto;}" in html
     assert "justify-content:flex-end;padding:10px 2px 0" not in html

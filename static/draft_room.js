@@ -376,14 +376,14 @@ if (typeof window !== 'undefined') {
   var posFilter = {};      // multi-select set of positions ({} = All)
   function _posIsAll(){ for (var _k in posFilter){ if (posFilter.hasOwnProperty(_k)) return false; } return true; }
   function _posMatches(pos){ return _posIsAll() || !!posFilter[String(pos || '').toUpperCase()]; }
-  // Reflect the posFilter set on the pills: each selected position gets .active,
-  // and "All" is active only when nothing is selected.
+  // Reflect the posFilter set on the pills: each selected position gets
+  // .active. There is no All pill: an empty set means every position
+  // shows, and toggling the selected pills off returns to it.
   function _syncPosPills(){
-    var all = _posIsAll();
     var host = document.getElementById('drPosFilters'); if (!host) return;
     host.querySelectorAll('.dr-pos').forEach(function(x){
       var p = x.getAttribute('data-pos');
-      x.classList.toggle('active', p === 'ALL' ? all : !!posFilter[String(p).toUpperCase()]);
+      x.classList.toggle('active', !!posFilter[String(p).toUpperCase()]);
     });
   }
   var justPick = null;     // pick # filled this render (for the pop-in animation)
@@ -10439,12 +10439,8 @@ if (typeof window !== 'undefined') {
   document.getElementById('drPosFilters').addEventListener('click', function(e){
     var b = e.target.closest('.dr-pos'); if (!b) return;
     var pos = b.getAttribute('data-pos');
-    if (pos === 'ALL'){
-      posFilter = {};                       // clear the set -> show everything
-    } else {
-      var key = String(pos).toUpperCase();
-      if (posFilter[key]) delete posFilter[key]; else posFilter[key] = true;  // toggle
-    }
+    var key = String(pos).toUpperCase();
+    if (posFilter[key]) delete posFilter[key]; else posFilter[key] = true;  // toggle; empty set = all positions
     _syncPosPills();
     renderBA();
   });

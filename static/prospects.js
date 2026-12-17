@@ -3591,9 +3591,13 @@
     state.cmp = null;
     state.sortHm = null;
     state.sortPm = null;
-    state.pos = pos;
+    // No All chip: no chip selected means every position shows, and
+    // tapping the active chip again clears it back to ALL.
+    state.pos = pos === state.pos ? "ALL" : pos;
     document.querySelectorAll("#csPosSeg button").forEach(function (x) {
-      x.classList.toggle("on", x.dataset.pos === pos);
+      var on = x.dataset.pos === state.pos;
+      x.classList.toggle("active", on);
+      x.setAttribute("aria-pressed", on ? "true" : "false");
     });
     render();
   };
