@@ -160,6 +160,99 @@ def test_armed_touchcancel_fires_and_vetoes_are_recorded():
     assert "diagnostics name each touchstart veto" in harness
 
 
+def test_more_sheet_is_named_and_touchstarts_inside_sheets_are_vetoed():
+    # Regression (2026-12-16): pull-to-refresh fired from inside the
+    # mobile More sheet (pulling in it, swiping down to dismiss it).
+    # Root cause: modalOpen()'s selector named '.br-more-sheet.open',
+    # a class the sheet never carries — the sheet is #brMoreSheet with
+    # classes 'br-sheet open' (app.py renders it, sheetOpen() checks
+    # the 'open' class, and the scroll-lock module's overlay list has
+    # used '#brMoreSheet.open' all along). The gate therefore never
+    # saw the More sheet. Two independent guards now cover it: the
+    # selector names the sheet by id, and a touch that STARTS inside
+    # any sheet/modal is vetoed by ancestry (sheetTarget), which
+    # needs no selector at all.
+    start = APP_JS.index("/* br-ptr:start */")
+    end = APP_JS.index("/* br-ptr:end */")
+    block = APP_JS[start:end]
+    assert "#brMoreSheet.open" in block
+    assert "#brSearchScreen.open" in block
+    assert "function sheetTarget(node)" in block
+    assert "if (sheetTarget(e.target)) { veto('sheet-target'); return; }" in block
+    assert "'br-sheet'" in block
+    # The sheet veto sits with the other touchstart gates, before the
+    # candidate is created.
+    assert block.index("veto('sheet-target')") < block.index("candidate = true;")
+    # The harness drives the sheet cases (its querySelectorAll is
+    # selector-blind, so the ancestry veto is what it exercises).
+    harness = (ROOT / "tests" / "pull_to_refresh_harness.mjs").read_text(
+        encoding="utf-8")
+    assert "pull starting inside open More sheet = no gesture" in harness
+    assert "swipe-down-to-dismiss inside More sheet = no refresh" in harness
+    assert "closed More sheet in DOM = pull still refreshes" in harness
+
+
+def test_eligibility_is_captured_at_touchstart_never_reearned():
+    # Regression (2026-12-16): a scroll that reaches the top in the
+    # same motion could arm a refresh. Two holes: blockedTarget()'s
+    # ancestor walk stopped 14 levels up, so a scroller above deep
+    # card DOM was never seen at touchstart; and nothing watched the
+    # touch's own scroller DURING the gesture, so a gesture that
+    # scrolled an inner list down and back to its top accumulated
+    # pull distance on the way back down. Now: the walk is unbounded,
+    # the nearest scrollable ancestor is captured at touchstart, and
+    # touchmove kills the gesture if that scroller has scrolled.
+    start = APP_JS.index("/* br-ptr:start */")
+    end = APP_JS.index("/* br-ptr:end */")
+    block = APP_JS[start:end]
+    hard = block[block.index("function blockedTarget"):block.index(
+        "function hScrollerTarget")]
+    assert "depth < 14" not in hard
+    assert "depth++" not in hard
+    assert "function innerScrollerOf(node)" in block
+    assert "innerScroller = innerScrollerOf(e.target);" in block
+    assert "if (innerScroller && innerScroller.scrollTop > 0)" in block
+    assert "veto('scrolled-mid')" in block
+    # Threshold and direction proof are eligibility-neutral and stay.
+    assert "var THRESHOLD = 60;" in block
+    assert "var SLOP = 10;" in block
+    harness = (ROOT / "tests" / "pull_to_refresh_harness.mjs").read_text(
+        encoding="utf-8")
+    assert "one-motion scroll-up-to-top (deep inner scroller) = no refresh" in harness
+    assert "inner scroller scrolls mid-gesture = gesture dead, no refresh" in harness
+    assert "scroll-up-to-top = no refresh, fresh pull at top = refresh" in harness
+
+
+def test_more_sheet_overscroll_is_contained():
+    # A pull inside the More sheet must not chain through to the page
+    # behind it: the sheet and its scrolling panels contain their
+    # overscroll (the same contain the body already carries).
+    sheet = DASHBOARD_CSS.index(".br-sheet {", DASHBOARD_CSS.index(
+        "@media (max-width: 768px)"))
+    block = DASHBOARD_CSS[sheet:sheet + 1400]
+    assert "overscroll-behavior-y: contain;" in block
+    panel = DASHBOARD_CSS.index(".br-sheet-panel {")
+    assert "overscroll-behavior-y: contain;" in DASHBOARD_CSS[panel:panel + 400]
+
+
+def test_game_sheet_ptr_latches_its_touchstart_top_capture():
+    # The game-sheet controller applies the same rule inside the
+    # sheet: at-top is captured and latched at touchstart, so a
+    # gesture that begins with the sheet body scrolled can never
+    # become a pull when the body reaches the top mid-gesture.
+    start = APP_JS.index("/* gs-ptr:start */")
+    end = APP_JS.index("/* gs-ptr:end */")
+    block = APP_JS[start:end]
+    assert "var startAtTop = false;" in block
+    assert "startAtTop = true;" in block
+    assert "if (!startAtTop)" in block
+    assert "var THRESHOLD = 60;" in block
+    harness = (ROOT / "tests" / "game_sheet_events_harness.mjs").read_text(
+        encoding="utf-8")
+    assert "gs scroll-up-to-top in one motion = no fetch, fresh pull fires" in harness
+    assert "gs scroller scrolls mid-gesture = no fetch" in harness
+
+
 # ── ScoreZone hook ────────────────────────────────────────────────────────────
 def test_scorezone_manual_refresh_returns_its_promise():
     assert "return _refreshUserStream({ manual: true })" in SCOREZONE_JS
