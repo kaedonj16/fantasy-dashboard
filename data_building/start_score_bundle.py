@@ -36,8 +36,9 @@ for the week, cached for a few minutes, and silently keeps the batch value
 whenever the live feed is unavailable or has no line for the player.
 
 Form/usage inputs follow the 2026-10 rating rework: only PLAYED weeks count
-(participation: ``gp`` >= 1 or an offensive snap count present; a
-participated week with no production counts as a 0.0 game), recent form is the last 3 played weeks,
+(participation in the player's unit -- see ``_row_is_played_week``; a
+participated week with no production counts as a 0.0 game, a
+special-teams-only week does not count at all), recent form is the last 3 played weeks,
 and usage is the absolute per-game delta of opportunities (RB) or targets
 (WR/TE). ``derive_start_sit_inputs`` is the one derivation behind both this
 bundle and the Start/Sit page's live fallback.
@@ -94,6 +95,65 @@ INJURY_EXIT_SNAP_SHARE = 0.25
 #: stretch -- the room is contested and the lead filter is not
 #: derived for the pair (see derive_start_sit_inputs).
 CONTESTED_ROOM_MIN_LEAD_ABSENCE = 3
+
+#: Participation evidence for the played-week rule when a stat row
+#: carries no offensive snap count (see ``_row_is_played_week``): the
+#: counting stats of the player's own unit. Special-teams-only
+#: markers (``st_snp``, kick / punt returns) are deliberately absent:
+#: they are exactly the bookkeeping the rule exists to reject.
+_PARTICIPATION_EVIDENCE_KEYS = (
+    # Offense: a pass, a carry, a target, a catch.
+    "pass_att", "rush_att", "rec_tgt", "rec",
+    # Kicking: a kick attempted is participation for a kicker, whose
+    # rows never carry ``off_snp``.
+    "fgm", "fga", "xpm", "xpa",
+    # Defense: a team defense's rows never carry ``off_snp`` either;
+    # its counting stats are its participation.
+    "def_snp", "sack", "int", "tkl_solo", "pts_allow", "yds_allow",
+)
+
+
+def _row_is_played_week(st) -> bool:
+    """Whether one weekly stat row is a game the player actually
+    played, for the start/sit rating's form windows (see
+    derive_start_sit_inputs).
+
+    Participation means participation in the unit the rating scores:
+    a week where the player dressed but took zero offensive snaps --
+    a special-teams-only week -- is not a game in an offensive
+    player's form, however the feed books it. Sleeper stamps ``gp``
+    = 1 on those rows anyway (Sean Tucker's 2026 Weeks 11 and 13:
+    gp 1, special-teams snaps only, no ``off_snp`` key at all), so
+    ``gp`` alone is not evidence he played offense.
+
+    The rule, in order:
+
+    * ``off_snp`` present: it decides -- the week counts iff he took
+      at least one offensive snap. (The feed omits the key when the
+      count is zero rather than printing 0; an explicit 0 is honored
+      the same way.)
+    * ``off_snp`` absent (no snap data for the week): fall back to
+      evidence -- the week counts only when the row records a
+      counting stat of the player's own unit (see
+      ``_PARTICIPATION_EVIDENCE_KEYS``). No evidence, no game: the
+      fallback fails toward not counting, because counting
+      bookkeeping rows as games is the failure that buries players.
+    """
+    if not isinstance(st, dict):
+        return False
+    off = st.get("off_snp")
+    if off is not None:
+        try:
+            return float(off) > 0
+        except (TypeError, ValueError):
+            pass  # unreadable snap value: fall through to evidence
+    for key in _PARTICIPATION_EVIDENCE_KEYS:
+        try:
+            if float(st.get(key) or 0) > 0:
+                return True
+        except (TypeError, ValueError):
+            continue
+    return False
 
 _TABLE_READY = False
 
@@ -345,13 +405,18 @@ def derive_start_sit_inputs(season: int, scoring_settings: dict) -> Dict[str, di
     """Per-player form/usage inputs for the start/sit rating, derived from
     the cached weekly stat files under ``scoring_settings``.
 
-    A week counts as PLAYED when the player actually participated:
-    ``gp`` >= 1 or an offensive snap count (``off_snp``) present. A
-    participated week with no production — Sleeper emits no points line
-    (``pts_ppr``) for it at all — is a real 0.0 game: it scores 0.0 with
-    ``week_stat_points`` and enters every average as 0.0, with 0 usage.
-    Rows with neither participation marker are did-not-play /
-    bookkeeping rows and never enter any average. Points are scored with
+    A week counts as PLAYED when the player actually participated
+    in his unit (see ``_row_is_played_week``): an offensive snap
+    count, when the row carries one, decides; otherwise a counting
+    stat of his own unit is the evidence. A participated week with
+    no production — Sleeper emits no points line (``pts_ppr``) for
+    it at all — is a real 0.0 game: it scores 0.0 with
+    ``week_stat_points`` and enters every average as 0.0, with 0
+    usage. A special-teams-only week (``gp`` stamped, zero offensive
+    snaps, no offensive stat) is NOT a played week: he never took
+    the field for the unit being rated, so the week enters no
+    average, no form window and not the cap's evidence window.
+    Bookkeeping rows never enter any average either. Points are scored with
     ``week_stat_points`` (the same scorer the Start/Sit page's live path
     uses), recent form is the last 3 played weeks, and the usage delta
     is the absolute per-game change of the position's volume metric (see
@@ -469,34 +534,28 @@ def derive_start_sit_inputs(season: int, scoring_settings: dict) -> Dict[str, di
             for pid, st in payload.items():
                 if not isinstance(st, dict):
                     continue
-                # Snap shares for the role-trend factor, on the trend's
-                # own played rule (game participation), independent of
-                # the points line below. A played week whose share
-                # cannot be computed does not enter the window.
-                try:
-                    _gp = st.get("gp")
-                    if ((_gp is not None and float(_gp) >= 1)
-                            or "off_snp" in st):
-                        _off = st.get("off_snp")
-                        _tm = st.get("tm_off_snp")
-                        if _off is not None and _tm:
+                # Snap shares for the role-trend factor, on the same
+                # played rule as the points line below (see
+                # _row_is_played_week), independent of the points line
+                # itself. A played week whose share cannot be computed
+                # does not enter the window.
+                if _row_is_played_week(st):
+                    _off = st.get("off_snp")
+                    _tm = st.get("tm_off_snp")
+                    if _off is not None and _tm:
+                        try:
                             played_shares.setdefault(str(pid), []).append(
                                 float(_off) / float(_tm))
                             played_share_weeks.setdefault(
                                 str(pid), []).append(wnum)
-                except (TypeError, ValueError):
-                    pass
-                # Played-week rule (participation): gp >= 1 or an
-                # offensive snap count present. A participated week with
-                # no points line scores 0.0 below and counts as a game;
-                # a row with neither marker is a did-not-play row.
-                try:
-                    _played_week = float(st.get("gp") or 0) >= 1 \
-                        or st.get("off_snp") is not None
-                except (TypeError, ValueError):
-                    _played_week = st.get("off_snp") is not None
-                if not _played_week:
-                    continue  # did not play (no gp, no snaps)
+                        except (TypeError, ValueError):
+                            pass
+                # Played-week rule (participation in his unit, see
+                # _row_is_played_week): a participated week with no
+                # points line scores 0.0 below and counts as a game; a
+                # special-teams-only or bookkeeping row never counts.
+                if not _row_is_played_week(st):
+                    continue  # did not play (no offensive snaps/evidence)
                 pid = str(pid)
                 _team = teams.get(pid) or ""
                 if _team:

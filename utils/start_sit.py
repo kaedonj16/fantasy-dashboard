@@ -528,9 +528,10 @@ def form_usage_inputs(played_points, played_usage=None) -> dict:
     """Derive the rating's form/usage inputs from PLAYED weeks only.
 
     ``played_points`` is the player's fantasy points for each played week,
-    chronological (callers include a week when the player participated:
-    ``gp`` >= 1 or a snap count present; a no-production week enters as
-    0.0). ``played_usage`` is the aligned per-week usage metric (see
+    chronological (callers include a week when the player actually
+    participated in his unit -- an offensive snap or a counting stat
+    of his unit, never a special-teams-only week; a no-production
+    week enters as 0.0). ``played_usage`` is the aligned per-week usage metric (see
     :func:`usage_value_from_stats`); entries may be None.
 
     Returns season PPG (all played weeks), recent PPG (last 3 played
@@ -593,7 +594,8 @@ def lead_filtered_last4_ppg(played_points, played_weeks, lead_played_weeks,
 
 
 def lead_adjusted_last4_ppg(last4_ppg, last4_ppg_lead, lead_pid,
-                            lead_status=None, lead_on_bye=False):
+                            lead_status=None, lead_on_bye=False,
+                            lead_released=False):
     """The last-4 PPG a ranked pool should feed the rating for a player.
 
     Kaedon's handcuff rule (2026-11-19): when the lead at a player's
@@ -607,10 +609,16 @@ def lead_adjusted_last4_ppg(last4_ppg, last4_ppg_lead, lead_pid,
     PUP / NFI) or on bye, the injury-replacement world is the real one
     and the raw ``last4_ppg`` stands. No identified lead, or no
     filtered value derived, also leaves the raw value untouched.
+
+    ``lead_released`` (the feed-priced replacement world, see
+    :func:`feed_priced_replacement`) stands the filter down the same
+    way: the feed has already priced the lead out of the week and
+    handed the role over, so the replacement world is the priced-in
+    one even though the lead's injury tag never reached Out.
     """
     if not lead_pid or last4_ppg_lead is None:
         return last4_ppg
-    if lead_on_bye or start_sit_pool_excluded(lead_status):
+    if lead_released or lead_on_bye or start_sit_pool_excluded(lead_status):
         return last4_ppg
     return last4_ppg_lead
 
@@ -628,7 +636,7 @@ def lead_adjusted_score_inputs(proj_pts, recent_ppg, season_ppg,
                                season_ppg_lead=None, recent_ppg_lead=None,
                                usage_delta_lead=None, snap_trend_lead=None,
                                lead_pid=None, lead_status=None,
-                               lead_on_bye=False):
+                               lead_on_bye=False, lead_released=False):
     """The rating inputs a ranked pool should feed the scorer for a
     non-lead player, extending :func:`lead_adjusted_last4_ppg`'s rule
     to the rest of the inputs (Kaedon, 2026-11-19).
@@ -651,7 +659,10 @@ def lead_adjusted_score_inputs(proj_pts, recent_ppg, season_ppg,
     When the lead is out / excluded (IR / Out / PUP / NFI) or on
     bye, the injury-replacement world is the real one and every raw
     input stands. No identified lead, or no shared-games derivation
-    at all, also leaves the inputs untouched. Returns the tuple
+    at all, also leaves the inputs untouched. ``lead_released`` (the
+    feed-priced replacement world, see
+    :func:`feed_priced_replacement`) stands the rule down the same
+    way as an excluded lead. Returns the tuple
     ``(proj_pts, recent_ppg, season_ppg, usage_delta, snap_trend)``.
     """
     raw = (proj_pts, recent_ppg, season_ppg, usage_delta, snap_trend)
@@ -660,7 +671,7 @@ def lead_adjusted_score_inputs(proj_pts, recent_ppg, season_ppg,
     if (season_ppg_lead is None and recent_ppg_lead is None
             and usage_delta_lead is None and snap_trend_lead is None):
         return raw
-    if lead_on_bye or start_sit_pool_excluded(lead_status):
+    if lead_released or lead_on_bye or start_sit_pool_excluded(lead_status):
         return raw
     proj = proj_pts
     if season_ppg_lead is not None:
@@ -680,6 +691,71 @@ def lead_adjusted_score_inputs(proj_pts, recent_ppg, season_ppg,
     )
 
 
+def feed_priced_replacement(proj_pts, lead_proj_pts, lead_season_ppg):
+    """True when the projection feed has already priced the room's
+    lead out of this week and handed his role to this player
+    (Kaedon, 2026-12-17).
+
+    The lead rule and the projection cap both judge a non-lead
+    player against the world where his room lead plays: the rule
+    blends his projection toward what he scores alongside the lead
+    and swaps his form to the shared games, and the cap cuts a
+    projection his demonstrated workload cannot support. Both are
+    right while the lead is merely Questionable -- a tag is not news
+    the feed has acted on. But when the feed publishes NO line at
+    all for the lead this week while pricing the backup at a
+    starter's level, the feed has already moved the role: the
+    starter's-absence world the two rules discount for is the
+    priced-in world, and applying them anyway buries the
+    replacement under his old handcuff workload (Week 15, 2026: the
+    TB room's lead carried no projection line at all while his
+    backup was priced as the starter -- 13.4 projected carries;
+    capped against a 5-game handcuff sample and blended toward his
+    shared-games average, the backup scored below the pool floor
+    and the board shipped with no TB RB at all).
+
+    The test is deliberately narrow, and every leg fails closed:
+
+    * the lead must have NO projection line for the week (``None``
+      or non-positive -- the value a bundle carries when the feed
+      publishes nothing for him). A lead with any line at all,
+      Questionable or not, keeps the current rules exactly: the
+      Emmett Johnson case (his lead active WITH a line) is
+      untouched;
+    * the lead must have a demonstrated per-game level
+      (``lead_season_ppg`` > 0): with no level there is nothing to
+      measure the handover against;
+    * the player's own projection must reach ``PROJ_CAP_RATIO`` of
+      the lead's season PPG -- the module's one credibility ratio,
+      reused: the share of a projection the cap treats as the line
+      between supported and outlier is the share of the lead's
+      demonstrated scoring the feed must be pricing the backup at
+      before his line counts as the room's starter line. A backup
+      priced below that share is a part-share replacement, still a
+      handcuff for scoring purposes.
+
+    Callers that score a player against his room compute this once
+    per player from the RAW (pre-cap) projection and the lead's
+    loaded bundle / projection-map line, and pass the result to
+    :func:`cap_projection`, :func:`lead_adjusted_last4_ppg` and
+    :func:`lead_adjusted_score_inputs` as ``lead_released``.
+    """
+    if lead_proj_pts is not None:
+        try:
+            if float(lead_proj_pts) > 0:
+                return False
+        except (TypeError, ValueError):
+            return False
+    try:
+        proj = float(proj_pts or 0)
+        lead_ppg = float(lead_season_ppg or 0)
+    except (TypeError, ValueError):
+        return False
+    if proj <= 0 or lead_ppg <= 0:
+        return False
+    return proj >= PROJ_CAP_RATIO * lead_ppg
+
+
 #: Projection sanity cap (Kaedon, 2026-11-20): when a player's
 #: expected points on his recent workload fall below this ratio of
 #: his projection, the projection is capped at exp / PROJ_CAP_RATIO
@@ -687,7 +763,7 @@ def lead_adjusted_score_inputs(proj_pts, recent_ppg, season_ppg,
 PROJ_CAP_RATIO = 0.70
 
 
-def cap_projection(proj_pts, exp_last4_ppg):
+def cap_projection(proj_pts, exp_last4_ppg, *, lead_released=False):
     """Cap an outlier projection against expected-points evidence.
 
     ``exp_last4_ppg`` is the player's expected PPG over his last 4
@@ -711,7 +787,16 @@ def cap_projection(proj_pts, exp_last4_ppg):
     touched 7.5% of player-weeks, the repeat names being exactly
     that class. The adjustment is scoring-internal everywhere it
     applies: displayed projection lines stay raw.
+
+    ``lead_released`` (the feed-priced replacement world, see
+    :func:`feed_priced_replacement`) is the mirror failure: the
+    projection IS the news -- the feed moved the room's role to
+    this player -- so the gap between the line and his old backup
+    workload is the role change itself, not a stale line, and there
+    is nothing to cap against. The projection stands raw.
     """
+    if lead_released:
+        return proj_pts
     if exp_last4_ppg is None:
         return proj_pts
     try:
@@ -796,10 +881,11 @@ def snap_share_trend(snap_shares) -> Optional[float]:
 
     ``snap_shares`` is the chronological list of weekly snap shares
     (offense snaps / team offense snaps) for played weeks only; callers
-    count a week as played when the stat row shows game participation
-    (``gp`` >= 1 or a snap count present), independent of the points
-    line the form/usage derivation keys on, and a played week whose
-    share cannot be computed does not enter the window. Returns None
+    count a week as played on the derivation's participation rule
+    (offensive participation -- a special-teams-only week is not a
+    played week), independent of the points line the form/usage
+    derivation keys on, and a played week whose share cannot be
+    computed does not enter the window. Returns None
     with fewer than 4 played weeks carrying a share: no trend is
     claimed off a partial window.
     """

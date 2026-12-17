@@ -4342,6 +4342,7 @@ def start_score_pool_scores(season, week, scoring_settings=None) -> dict:
             from utils.start_sit_score import (
                 cap_projection as _pool_cap,
                 return_adjusted_projection as _pool_return,
+                feed_priced_replacement as _pool_released,
                 lead_adjusted_last4_ppg as _pool_lead_adj,
                 lead_adjusted_score_inputs as _pool_lead_inputs,
                 start_sit_pool_excluded as _pool_excluded,
@@ -4398,22 +4399,11 @@ def start_score_pool_scores(season, week, scoring_settings=None) -> dict:
                 _p_season = bundle.get("season_ppg") or 0.0
                 _p_usage = bundle.get("usage_delta")
                 _p_trend = bundle.get("snap_trend")
-                # Projection sanity cap (2026-11-20): an outlier
-                # projection -- one far above what the player's last-4
-                # workload was worth in the site's expected-points
-                # model -- is capped before scoring; the bundle's
-                # displayed proj_pts stays raw. Applied to the raw
-                # projection, ahead of the lead adjustments below.
-                _p_proj = _pool_cap(_p_proj, bundle.get("exp_last4_ppg"))
-                # First-game-back discount (2026-11-20): a player
-                # returning from a multi-week absence is shaded on
-                # the capped projection (the cap's trigger above
-                # still judges the raw line); the bundle's displayed
-                # proj_pts stays raw. See utils.start_sit
-                # .return_adjusted_projection.
-                _p_proj = _pool_return(
-                    _p_proj, bundle.get("absence_weeks"))
                 _lead_pid = bundle.get("lead_pid")
+                _lead_bundle: dict = {}
+                _lead_status = None
+                _lead_bye = False
+                _p_released = False
                 if _lead_pid:
                     _lead_bundle = bundles.get(str(_lead_pid)) or {}
                     _lead_meta = index.get(str(_lead_pid))
@@ -4424,10 +4414,37 @@ def start_score_pool_scores(season, week, scoring_settings=None) -> dict:
                     _lead_bye = (bool(_lead_bundle.get("on_bye"))
                                  if _lead_bundle
                                  else bool(bundle.get("on_bye")))
+                    # Feed-priced replacement (2026-12-17): the feed
+                    # publishes no line at all for the lead while
+                    # pricing this player as the room's starter, so
+                    # the replacement world is the priced-in one and
+                    # the cap and lead adjustments below stand down
+                    # (see utils.start_sit.feed_priced_replacement).
+                    _p_released = _pool_released(
+                        _p_proj, _lead_bundle.get("proj_pts"),
+                        _lead_bundle.get("season_ppg"))
+                # Projection sanity cap (2026-11-20): an outlier
+                # projection -- one far above what the player's last-4
+                # workload was worth in the site's expected-points
+                # model -- is capped before scoring; the bundle's
+                # displayed proj_pts stays raw. Applied to the raw
+                # projection, ahead of the lead adjustments below.
+                _p_proj = _pool_cap(_p_proj, bundle.get("exp_last4_ppg"),
+                                    lead_released=_p_released)
+                # First-game-back discount (2026-11-20): a player
+                # returning from a multi-week absence is shaded on
+                # the capped projection (the cap's trigger above
+                # still judges the raw line); the bundle's displayed
+                # proj_pts stays raw. See utils.start_sit
+                # .return_adjusted_projection.
+                _p_proj = _pool_return(
+                    _p_proj, bundle.get("absence_weeks"))
+                if _lead_pid:
                     _p_last4 = _pool_lead_adj(
                         _p_last4, bundle.get("last4_ppg_lead"), _lead_pid,
                         lead_status=_lead_status,
-                        lead_on_bye=_lead_bye)
+                        lead_on_bye=_lead_bye,
+                        lead_released=_p_released)
                     # Same rule for the rest of the inputs: while the
                     # lead is active the projection blends toward what
                     # the player scores alongside him, and form / usage
@@ -4442,7 +4459,8 @@ def start_score_pool_scores(season, week, scoring_settings=None) -> dict:
                         usage_delta_lead=bundle.get("usage_delta_lead"),
                         snap_trend_lead=bundle.get("snap_trend_lead"),
                         lead_pid=_lead_pid, lead_status=_lead_status,
-                        lead_on_bye=_lead_bye)
+                        lead_on_bye=_lead_bye,
+                        lead_released=_p_released)
                 try:
                     _p_def_rank, _p_def_total = _pool_def_rank(
                         pos, bundle.get("opponent"))
@@ -4683,6 +4701,7 @@ def build_start_sit_pool_export(season, week):
         cap_projection as _export_cap,
         return_adjusted_projection as _export_return,
         compute_start_score,
+        feed_priced_replacement as _export_released,
         lead_adjusted_last4_ppg as _export_lead_adj,
         lead_adjusted_score_inputs as _export_lead_inputs,
         start_sit_pool_excluded as _export_excluded,
@@ -4746,16 +4765,11 @@ def build_start_sit_pool_export(season, week):
         _e_season = b.get("season_ppg") or 0.0
         _e_usage = b.get("usage_delta")
         _e_trend = b.get("snap_trend")
-        # Projection sanity cap (2026-11-20): identical to
-        # start_score_pool_scores -- the scoring projection is capped
-        # against the bundle's expected-points evidence; the exported
-        # "proj" field below stays the raw bundle value.
-        _e_proj = _export_cap(_e_proj, b.get("exp_last4_ppg"))
-        # First-game-back discount (2026-11-20): identical to
-        # start_score_pool_scores -- the capped projection is shaded
-        # for a returning player; the exported "proj" stays raw.
-        _e_proj = _export_return(_e_proj, b.get("absence_weeks"))
         _lead_pid = b.get("lead_pid")
+        _lead_bundle: dict = {}
+        _lead_status = None
+        _lead_bye = False
+        _e_released = False
         if _lead_pid:
             _lead_bundle = bundles.get(str(_lead_pid)) or {}
             _lead_meta = index.get(str(_lead_pid)) or {}
@@ -4766,10 +4780,31 @@ def build_start_sit_pool_export(season, week):
             _lead_bye = (bool(_lead_bundle.get("on_bye"))
                          if _lead_bundle
                          else bool(b.get("on_bye")))
+            # Feed-priced replacement (2026-12-17): identical to
+            # start_score_pool_scores -- the feed publishes no line
+            # at all for the lead while pricing this player as the
+            # room's starter, so the cap and lead adjustments below
+            # stand down (see utils.start_sit
+            # .feed_priced_replacement).
+            _e_released = _export_released(
+                _e_proj, _lead_bundle.get("proj_pts"),
+                _lead_bundle.get("season_ppg"))
+        # Projection sanity cap (2026-11-20): identical to
+        # start_score_pool_scores -- the scoring projection is capped
+        # against the bundle's expected-points evidence; the exported
+        # "proj" field below stays the raw bundle value.
+        _e_proj = _export_cap(_e_proj, b.get("exp_last4_ppg"),
+                              lead_released=_e_released)
+        # First-game-back discount (2026-11-20): identical to
+        # start_score_pool_scores -- the capped projection is shaded
+        # for a returning player; the exported "proj" stays raw.
+        _e_proj = _export_return(_e_proj, b.get("absence_weeks"))
+        if _lead_pid:
             _e_last4 = _export_lead_adj(
                 _e_last4, b.get("last4_ppg_lead"), _lead_pid,
                 lead_status=_lead_status,
-                lead_on_bye=_lead_bye)
+                lead_on_bye=_lead_bye,
+                lead_released=_e_released)
             # Same rule for the rest of the inputs, identical to
             # start_score_pool_scores (see lead_adjusted_score_inputs).
             (_e_proj, _e_recent, _e_season, _e_usage,
@@ -4780,7 +4815,8 @@ def build_start_sit_pool_export(season, week):
                 usage_delta_lead=b.get("usage_delta_lead"),
                 snap_trend_lead=b.get("snap_trend_lead"),
                 lead_pid=_lead_pid, lead_status=_lead_status,
-                lead_on_bye=_lead_bye)
+                lead_on_bye=_lead_bye,
+                lead_released=_e_released)
         try:
             _def_rank, _def_total = _export_def_rank(
                 pos, b.get("opponent"))
@@ -20001,7 +20037,40 @@ def _startsit_compare_extras(pid, pos, team, season, week, scoring_settings, *,
         from data_building.start_score_bundle import (
             derive_start_sit_inputs as _derive_ss_extras,
         )
-        _din = (_derive_ss_extras(int(season), scoring_settings) or {}).get(str(pid)) or {}
+        _din_all = _derive_ss_extras(int(season), scoring_settings) or {}
+        _din = _din_all.get(str(pid)) or {}
+        # Feed-priced replacement (2026-12-17): when the feed
+        # publishes no line at all for the room lead while pricing
+        # this player as the room's starter, the cap and the lead
+        # adjustments below stand down, exactly as the ranked pools
+        # do (see utils.start_sit.feed_priced_replacement). The
+        # caller's own projection came from the week's projection
+        # map, so the lead's line -- or its absence -- is read from
+        # the same map, and his demonstrated level from his
+        # derivation entry. An unreadable or empty map fails closed:
+        # no release.
+        _lead_released = False
+        if _din.get("lead_pid"):
+            _lead_line = None
+            _lead_map_ok = False
+            try:
+                from utils.utils import load_week_projection as _lwp_ex
+                from utils.fantasy_scoring import (
+                    weekly_projection_points as _wpp_ex)
+                _lead_map = _lwp_ex(int(season), int(week)) or {}
+                if _lead_map:
+                    _lead_map_ok = True
+                    _lead_line = _wpp_ex(
+                        _lead_map, str(_din["lead_pid"]),
+                        scoring_settings, pos)
+            except Exception:
+                _lead_map_ok = False
+            if _lead_map_ok:
+                from utils.start_sit_score import (
+                    feed_priced_replacement as _released_ex)
+                _lead_entry = _din_all.get(str(_din["lead_pid"])) or {}
+                _lead_released = _released_ex(
+                    proj_pts, _lead_line, _lead_entry.get("season_ppg"))
         # Projection sanity cap (2026-11-20): the modal's start score
         # caps an outlier projection against the derivation's
         # expected-points evidence, exactly as the ranked pools do;
@@ -20011,7 +20080,8 @@ def _startsit_compare_extras(pid, pos, team, season, week, scoring_settings, *,
         from utils.start_sit_score import cap_projection as _cap_proj
         from utils.start_sit_score import (
             return_adjusted_projection as _return_proj)
-        _scoring_proj = _cap_proj(proj_pts, _din.get("exp_last4_ppg"))
+        _scoring_proj = _cap_proj(proj_pts, _din.get("exp_last4_ppg"),
+                                  lead_released=_lead_released)
         # First-game-back discount (2026-11-20): the modal's start
         # score shades a returning player's capped projection by the
         # derivation's absence count, exactly as the ranked pools do;
@@ -20036,7 +20106,8 @@ def _startsit_compare_extras(pid, pos, team, season, week, scoring_settings, *,
                 _din["last4_ppg"], _din["last4_ppg_lead"], _din["lead_pid"],
                 lead_status=_live_injury_status_map().get(
                     str(_din["lead_pid"])),
-                lead_on_bye=on_bye), 1)
+                lead_on_bye=on_bye,
+                lead_released=_lead_released), 1)
         # Lead-adjusted score inputs for the modal's start score (the
         # displayed lines stay raw): the same extension the ranked
         # pools apply -- the projection blends toward what the player
@@ -20059,7 +20130,8 @@ def _startsit_compare_extras(pid, pos, team, season, week, scoring_settings, *,
                 lead_pid=_din["lead_pid"],
                 lead_status=_live_injury_status_map().get(
                     str(_din["lead_pid"])),
-                lead_on_bye=on_bye)
+                lead_on_bye=on_bye,
+                lead_released=_lead_released)
             out["form_proj_pts"] = _fp
             out["form_recent_ppg"] = _fr
             out["form_season_ppg"] = _fs
@@ -20880,9 +20952,9 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
         # re-multiplied -- weekly proj already reflects the opponent. Weather and
         # Vegas are applied here because projection feeds usually omit them.
         from utils.start_sit_score import (
-            cap_projection, compute_start_score, lead_adjusted_last4_ppg,
-            lead_adjusted_score_inputs, likely_range,
-            return_adjusted_projection)
+            cap_projection, compute_start_score, feed_priced_replacement,
+            lead_adjusted_last4_ppg, lead_adjusted_score_inputs,
+            likely_range, return_adjusted_projection)
         if _bun is not None:
             _ut_ss = {"delta": _bun.get("usage_delta"),
                       "season_avg": _bun.get("usage_season_avg")}
@@ -20916,13 +20988,36 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
         _adj_usage, _adj_trend = usage_delta, _snap_trend_ss
         _lead_src = _bun if _bun is not None else (
             _ss_derived.get(pid) or _ss_derived.get(str(pid)) or {})
+        # Feed-priced replacement (2026-12-17): when the feed
+        # publishes no line at all for the room lead while pricing
+        # this player as the room's starter, the cap and the lead
+        # adjustments below stand down, as in the pools (see
+        # utils.start_sit.feed_priced_replacement). The lead's line
+        # and level come from the same source as this row's inputs:
+        # his bundle on the bundle path, the week's projection map
+        # and his derivation entry on the fallback path. A lead whose
+        # bundle / entry cannot be found fails closed (no release).
+        _lead_released = False
+        if _lead_src.get("lead_pid"):
+            _lead_pid_ss = str(_lead_src["lead_pid"])
+            if _bun is not None:
+                _lead_bun_ss = _ss_bundles.get(_lead_pid_ss) or {}
+                _lead_proj_ss = _lead_bun_ss.get("proj_pts")
+                _lead_ppg_ss = _lead_bun_ss.get("season_ppg")
+            else:
+                _lead_proj_ss = _lookup_proj(_lead_pid_ss, pos)
+                _lead_ppg_ss = (_ss_derived.get(_lead_pid_ss)
+                                or {}).get("season_ppg")
+            _lead_released = feed_priced_replacement(
+                proj_pts, _lead_proj_ss, _lead_ppg_ss)
         # Projection sanity cap (2026-11-20): cap the score's
         # projection input against the expected-points evidence from
         # the same bundle / derivation as every other input here; the
         # row's displayed projection stays raw. Runs on the raw
         # projection, ahead of the lead adjustments, as in the pools.
         _adj_proj = cap_projection(
-            _adj_proj, _lead_src.get("exp_last4_ppg"))
+            _adj_proj, _lead_src.get("exp_last4_ppg"),
+            lead_released=_lead_released)
         # First-game-back discount (2026-11-20): shade the capped
         # projection for a player returning from a multi-week
         # absence, from the same bundle / derivation as the cap
@@ -20937,7 +21032,8 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
                 last4_ppg, _lead_src.get("last4_ppg_lead"),
                 _lead_src["lead_pid"],
                 lead_status=_lead_status,
-                lead_on_bye=on_bye)
+                lead_on_bye=on_bye,
+                lead_released=_lead_released)
             # Same rule for the rest of the inputs (projection blend
             # + shared-games form / usage / snap trend); the row's
             # displayed lines stay the raw values, only the score's
@@ -20951,7 +21047,8 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
                 snap_trend_lead=_lead_src.get("snap_trend_lead"),
                 lead_pid=_lead_src["lead_pid"],
                 lead_status=_lead_status,
-                lead_on_bye=on_bye)
+                lead_on_bye=on_bye,
+                lead_released=_lead_released)
         # The bundle path never resolves consistency; keep it per-row so a
         # bundle row can never inherit the previous player's value.
         _cons = None

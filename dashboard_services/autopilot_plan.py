@@ -177,6 +177,7 @@ def _player_score(canon_pid: str, bundles: Dict[str, dict], season: int,
     from utils.start_sit_score import (
         cap_projection,
         compute_start_score,
+        feed_priced_replacement,
         lead_adjusted_last4_ppg,
         lead_adjusted_score_inputs,
         return_adjusted_projection,
@@ -190,7 +191,28 @@ def _player_score(canon_pid: str, bundles: Dict[str, dict], season: int,
     if start_sit_pool_excluded(status):
         return {"score": 0.0, "pos": pos, "excluded": True}
 
-    proj = cap_projection(bundle.get("proj_pts") or 0.0, bundle.get("exp_last4_ppg"))
+    lead_pid = bundle.get("lead_pid")
+    lead_bundle: Dict[str, Any] = {}
+    lead_status = None
+    lead_bye = False
+    released = False
+    if lead_pid:
+        lead_bundle = bundles.get(str(lead_pid)) or {}
+        lead_status = lead_bundle.get("injury_status")
+        lead_bye = (bool(lead_bundle.get("on_bye")) if lead_bundle
+                    else bool(bundle.get("on_bye")))
+        # Feed-priced replacement (2026-12-17): pool-identical with
+        # the ranked pools -- the feed publishes no line at all for
+        # the lead while pricing this player as the room's starter,
+        # so the cap and lead adjustments stand down (see
+        # utils.start_sit.feed_priced_replacement).
+        released = feed_priced_replacement(
+            bundle.get("proj_pts") or 0.0, lead_bundle.get("proj_pts"),
+            lead_bundle.get("season_ppg"))
+
+    proj = cap_projection(bundle.get("proj_pts") or 0.0,
+                          bundle.get("exp_last4_ppg"),
+                          lead_released=released)
     proj = return_adjusted_projection(proj, bundle.get("absence_weeks"))
     last4 = bundle.get("last4_ppg")
     recent = bundle.get("recent_ppg") or 0.0
@@ -198,22 +220,19 @@ def _player_score(canon_pid: str, bundles: Dict[str, dict], season: int,
     usage = bundle.get("usage_delta")
     trend = bundle.get("snap_trend")
 
-    lead_pid = bundle.get("lead_pid")
     if lead_pid:
-        lead_bundle = bundles.get(str(lead_pid)) or {}
-        lead_status = lead_bundle.get("injury_status")
-        lead_bye = (bool(lead_bundle.get("on_bye")) if lead_bundle
-                    else bool(bundle.get("on_bye")))
         last4 = lead_adjusted_last4_ppg(
             last4, bundle.get("last4_ppg_lead"), lead_pid,
-            lead_status=lead_status, lead_on_bye=lead_bye)
+            lead_status=lead_status, lead_on_bye=lead_bye,
+            lead_released=released)
         (proj, recent, season_ppg, usage, trend) = lead_adjusted_score_inputs(
             proj, recent, season_ppg, usage, trend,
             season_ppg_lead=bundle.get("season_ppg_lead"),
             recent_ppg_lead=bundle.get("recent_ppg_lead"),
             usage_delta_lead=bundle.get("usage_delta_lead"),
             snap_trend_lead=bundle.get("snap_trend_lead"),
-            lead_pid=lead_pid, lead_status=lead_status, lead_on_bye=lead_bye)
+            lead_pid=lead_pid, lead_status=lead_status, lead_on_bye=lead_bye,
+            lead_released=released)
 
     def_rank, def_total = _def_rank(season, pos, bundle.get("opponent"))
     try:
