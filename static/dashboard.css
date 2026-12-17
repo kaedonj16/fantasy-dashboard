@@ -10104,6 +10104,21 @@ select:focus {
     transform: translateY(0);
 }
 
+/* While open the list is portaled to <body> (custom_selects.js), so it
+   escapes transformed / overflow-clipped ancestors like the mobile
+   .br-sheet; the portaled list must therefore clear the open sheet,
+   which sits at calc(var(--z-notif-toast) + 2). */
+.csd-list.csd-list-portaled {
+    z-index: calc(var(--z-notif-toast) + 3);
+}
+
+/* A portaled list is no longer a .settings-dropdown descendant, so the
+   settings option-wrapping rule rides along as a class instead. */
+.csd-list.csd-list-settings .csd-option {
+    white-space: normal;
+    word-break: break-word;
+}
+
 .csd-option {
     padding: 8px 14px;
     font-size: 13px;
