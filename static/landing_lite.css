@@ -1745,6 +1745,15 @@ input[type="search"] {
     pointer-events: auto;
 }
 
+.csd-list.csd-list-portaled {
+    z-index: calc(var(--z-notif-toast, 99998) + 3);
+}
+
+.csd-list.csd-list-settings .csd-option {
+    white-space: normal;
+    word-break: break-word;
+}
+
 .csd-option {
     padding: 8px 14px;
     font-size: var(--fs-sm);

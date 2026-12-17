@@ -15,6 +15,33 @@ def test_custom_select_accessibility_contract_is_shared():
     assert "__brCustomSelectInstalled" in standalone
     assert "__brCustomSelectInstalled" in bundled
 
+def test_custom_select_list_portals_to_body_while_open():
+    # The open list is position:fixed, but a transformed ancestor (the
+    # mobile .br-sheet) becomes its containing block and overflow
+    # ancestors clip it, so open() must portal the list to <body> and
+    # close() must restore it into its wrap. All three enhancer copies
+    # (standalone, bundled, Film Room's inline port) share the logic.
+    for source in (text("static/custom_selects.js"), text("static/app.js"),
+                   text("dashboard_services/pages/film_room_page.py")):
+        assert "function portalList()" in source
+        assert "document.body.appendChild(list)" in source
+        assert "list.classList.add('csd-list-portaled')" in source
+        assert "function restoreList()" in source
+        assert "wrap.insertBefore(list,error)" in source
+        assert "csd-list-settings" in source
+    # The portaled list must clear the open sheet (z-index
+    # calc(var(--z-notif-toast) + 2)) and keep settings option wrapping.
+    dashboard = text("static/dashboard.css")
+    assert ".csd-list.csd-list-portaled" in dashboard
+    assert "z-index: calc(var(--z-notif-toast) + 3);" in dashboard
+    assert ".csd-list.csd-list-settings .csd-option" in dashboard
+    # Film Room's close-on-scroll handler reads the list off the wrap:
+    # a portaled list is no longer a wrap descendant for querySelector.
+    film = text("dashboard_services/pages/film_room_page.py")
+    assert "wrap._csdList=list" in film
+    assert "openWrap._csdList" in film
+    assert ".csd-list.csd-list-portaled" in film
+
 def test_scorezone_polling_preserves_mounted_controls_and_recovers():
     js = text("static/scorezone.js")
     assert "if (wasLoading) _render(); else _partialUpdate();" in js

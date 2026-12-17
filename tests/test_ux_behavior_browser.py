@@ -38,6 +38,71 @@ def test_required_custom_select_reports_error_and_focuses_visible_control():
         browser.close(); pw.stop()
 
 
+def test_opening_league_select_list_portals_out_of_mobile_sheet():
+    # Regression: inside the open .br-sheet (transform: translateY(0))
+    # the fixed-position .csd-list used viewport coordinates against
+    # the sheet as its containing block, landing far below the trigger
+    # and clipped by the sheet's overflow ancestors. While open the
+    # list must live on <body>, sit 4px under the trigger, stay fully
+    # in the viewport, and return to its wrap on pick.
+    pw, browser, page = _browser_page()
+    try:
+        page.set_viewport_size({"width": 390, "height": 844})
+        css = (ROOT / "static/dashboard.css").read_text(encoding="utf-8")
+        options = "".join(
+            f"<option value='{i}'>{name}</option>" for i, name in enumerate([
+                "Ask every time", "League of Greatness", "Josh Allen's Twitter",
+                "blackedraw", "KC fantasy-yearly", "The Gridiron",
+                "Revenge of the Picks",
+                "A Very Long League Name That Should Wrap On Mobile"]))
+        page.set_content(f'''<style>{css}</style>
+          <div class="br-sheet-scrim open"></div>
+          <div class="br-sheet open"><div class="br-sheet-grip"></div>
+            <div class="br-sheet-panels"><div class="br-sheet-panel">
+              <div class="br-sheet-group">
+                <div id="settingsDropdown" class="settings-dropdown">
+                  <div class="settings-opening-row">
+                    <label class="settings-menu-label" for="openingLeagueSelect">Opening league</label>
+                    <select id="openingLeagueSelect" class="opening-league-select">{options}</select>
+                  </div>
+                </div>
+              </div>
+            </div></div>
+          </div>''')
+        page.add_script_tag(path=str(ROOT / "static/custom_selects.js"))
+        page.wait_for_timeout(600)  # let the sheet group-in animation settle
+        page.click('.csd-trigger')
+        page.wait_for_timeout(300)
+        result = page.evaluate("""() => {
+          const t = document.querySelector('.csd-trigger').getBoundingClientRect();
+          const l = document.querySelector('.csd-list');
+          const r = l.getBoundingClientRect();
+          return {parent: l.parentNode.tagName, gap: r.top - t.bottom,
+                  top: r.top, bottom: r.bottom, left: r.left, right: r.right,
+                  z: Number(getComputedStyle(l).zIndex),
+                  wrap: getComputedStyle(l.querySelector('.csd-option')).whiteSpace};
+        }""")
+        assert result["parent"] == "BODY"
+        assert 0 <= result["gap"] <= 8
+        assert result["top"] >= 0 and result["bottom"] <= 844
+        assert result["left"] >= 0 and result["right"] <= 390
+        # Above the open sheet's calc(var(--z-notif-toast) + 2) = 100000.
+        assert result["z"] > 100000
+        assert result["wrap"] == "normal"
+        page.click('.csd-option[data-value="1"]')
+        page.wait_for_timeout(300)
+        after = page.evaluate("""() => {
+          const l = document.querySelector('.csd-list');
+          return {value: document.getElementById('openingLeagueSelect').value,
+                  parentClass: l.parentNode.className, display: l.style.display};
+        }""")
+        assert after["value"] == "1"
+        assert after["parentClass"] == "csd-wrap"
+        assert after["display"] == "none"
+    finally:
+        browser.close(); pw.stop()
+
+
 def test_rb_role_table_fits_narrow_viewport_and_keeps_core_metrics():
     pw, browser, page = _browser_page()
     try:
