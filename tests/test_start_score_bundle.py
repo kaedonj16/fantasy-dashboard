@@ -152,6 +152,119 @@ def test_derive_start_sit_inputs_played_weeks(tmp_path, monkeypatch):
     ssb._DERIVE_CACHE.clear()
 
 
+@pytest.mark.parametrize("row,want", [
+    # Snaps present: they decide.
+    ({"gp": 1, "off_snp": 40, "rush_att": 8}, True),
+    ({"gp": 1, "off_snp": 3}, True),          # played, zero production
+    ({"gp": 1, "off_snp": 0, "st_snp": 8}, False),   # explicit zero
+    # The Sean Tucker shape (2026 Weeks 11/13): gp stamped, special-
+    # teams snaps and returns only, the feed omits off_snp entirely.
+    ({"gp": 1, "st_snp": 8, "kr": 3, "kr_yd": 88}, False),
+    ({"gp": 1, "st_snp": 1}, False),
+    # Snap data missing: evidence of his own unit's work decides.
+    ({"gp": 1, "rush_att": 5, "rush_yd": 60}, True),
+    ({"gp": 1, "rec_tgt": 2}, True),
+    ({"gp": 1, "xpm": 2, "xpa": 2}, True),    # kicker: no off_snp ever
+    ({"gp": 1, "sack": 2.0, "pts_allow": 9.0}, True),  # team defense
+    ({"gp": 1, "off_snp": "junk", "rush_att": 2}, True),   # junk -> evidence
+    ({"gp": 1, "off_snp": "junk"}, False),
+    # Pure bookkeeping: never a game.
+    ({"gms_active": 1.0, "pos_rank_ppr": 999.0}, False),
+    ({"gp": 1}, False),
+    ({}, False),
+])
+def test_row_is_played_week(row, want):
+    assert ssb._row_is_played_week(row) is want
+
+
+def test_derive_excludes_special_teams_only_weeks(tmp_path, monkeypatch):
+    """A special-teams-only week is not a played game (Kaedon,
+    2026-12-17): the player dressed and the feed stamps gp=1, but he
+    took zero offensive snaps, so the week must enter no form window,
+    no season average and not the cap's last-4 window. Sean Tucker's
+    2026 is the case: ST-only Weeks 11/13 sat in his last-4 as 0.0
+    games and, with the projection cap judging that window, buried a
+    starter-priced Week 15 line. Weeks with offensive snaps and zero
+    production still count as 0.0 games, and a week whose snap data
+    is missing still counts on offensive evidence."""
+    from utils.fantasy_scoring import week_stat_points
+
+    season = 2026
+    scoring = dict(ssb.VARIANT_SCORING["ppr"])
+    rb = "201"
+    rows = {
+        1: {rb: {"position": "RB", "gp": 1, "off_snp": 40, "tm_off_snp": 60,
+                 "rush_att": 8, "rec_tgt": 2, "rush_yd": 100,
+                 "rec": 0, "rec_yd": 0}},
+        2: {rb: {"position": "RB", "gp": 1, "off_snp": 35, "tm_off_snp": 60,
+                 "rush_att": 10, "rec_tgt": 4, "rush_yd": 200,
+                 "rec": 0, "rec_yd": 0}},
+        # ST-only: gp stamped, returns and ST snaps, no off_snp key.
+        3: {rb: {"position": "RB", "gp": 1, "st_snp": 8, "tm_off_snp": 60,
+                 "tm_st_snp": 25, "kr": 3, "kr_yd": 88}},
+        4: {rb: {"position": "RB", "gp": 1, "off_snp": 8, "tm_off_snp": 60,
+                 "rush_att": 4, "rec_tgt": 1, "rush_yd": 20,
+                 "rec": 1, "rec_yd": 9}},
+        # ST-only with an explicit zero snap count.
+        5: {rb: {"position": "RB", "gp": 1, "off_snp": 0, "tm_off_snp": 60,
+                 "st_snp": 5}},
+        # No snap data at all, but real offensive work: counts.
+        6: {rb: {"position": "RB", "gp": 1, "rush_att": 5, "rec_tgt": 0,
+                 "rush_yd": 60, "rec": 0, "rec_yd": 0}},
+        # Played (20 snaps), zero production: a real 0.0 game.
+        7: {rb: {"position": "RB", "gp": 1, "off_snp": 20, "tm_off_snp": 60}},
+    }
+    for w, payload in rows.items():
+        _write_stat_file(tmp_path, season, w, payload)
+    monkeypatch.setattr(ssb, "_stat_files",
+                        lambda s: [str(tmp_path / f"sleeper_stats_s{s}_w{w}.json")
+                                   for w in (1, 2, 3, 4, 5, 6, 7)])
+    monkeypatch.setattr("utils.utils.load_players_index",
+                        lambda: {rb: {"pos": "RB", "team": "TB"}})
+    ssb._DERIVE_CACHE.clear()
+
+    out = ssb.derive_start_sit_inputs(season, scoring)
+    inp = out[rb]
+    played = [week_stat_points(rows[w][rb], scoring, "")
+              for w in (1, 2, 4, 6, 7)]
+    assert played[-1] == 0.0  # the no-production week is a real 0.0
+    assert inp["played_games"] == 5  # weeks 3 and 5 never happened
+    assert inp["season_ppg"] == pytest.approx(sum(played) / 5)
+    assert inp["recent_ppg"] == pytest.approx(sum(played[-3:]) / 3)
+    assert inp["last4_ppg"] == pytest.approx(sum(played[-4:]) / 4)
+    # Usage runs on the same played sample: 10, 14, 5, 5, 0.
+    assert inp["usage_season_avg"] == pytest.approx(34 / 5)
+    ssb._DERIVE_CACHE.clear()
+
+
+def test_derive_kicker_weeks_count_on_kicking_evidence(tmp_path, monkeypatch):
+    """Kicker rows never carry off_snp; their played weeks stand on
+    kicking evidence, and a bookkeeping / no-kick week still does not
+    count. Guards the snap fallback from emptying non-snap units."""
+    season = 2026
+    scoring = dict(ssb.VARIANT_SCORING["ppr"])
+    pk = "301"
+    rows = {
+        1: {pk: {"position": "PK", "gp": 1, "xpm": 2, "xpa": 2,
+                 "fgm": 1, "fga": 1}},
+        2: {pk: {"position": "PK", "gms_active": 1.0,
+                 "pos_rank_ppr": 999.0}},
+        3: {pk: {"position": "PK", "gp": 1, "st_snp": 10}},
+    }
+    for w, payload in rows.items():
+        _write_stat_file(tmp_path, season, w, payload)
+    monkeypatch.setattr(ssb, "_stat_files",
+                        lambda s: [str(tmp_path / f"sleeper_stats_s{s}_w{w}.json")
+                                   for w in (1, 2, 3)])
+    monkeypatch.setattr("utils.utils.load_players_index",
+                        lambda: {pk: {"pos": "PK", "team": "DAL"}})
+    ssb._DERIVE_CACHE.clear()
+
+    out = ssb.derive_start_sit_inputs(season, scoring)
+    assert out[pk]["played_games"] == 1
+    ssb._DERIVE_CACHE.clear()
+
+
 # ---------------------------------------------------------------------------
 # Fake DB + build
 # ---------------------------------------------------------------------------
