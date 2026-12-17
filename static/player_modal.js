@@ -544,6 +544,16 @@ function _pmRenderValueHistoryChart(data) {
       // zeroes. The line renderer treats null as a gap, but the summary
       // below used to turn nulls into 0 and draw a flat line at 0.
       const _vhHasPoint = _vhSeries.some(d => d && ((d.value_1qb ?? d.value) != null || d.value_sf != null));
+      // While the deferred payload is still in flight (data-vh-pending) or
+      // its failure is on screen (data-vh-failed), an empty series means
+      // "not arrived / not loaded", not "no history": never paint the
+      // empty note over the loading state or the retryable error. The
+      // deferred settle path clears both flags before drawing for real.
+      if (_vhDiv && (!_vhSeries.length || !_vhHasPoint)
+          && (_vhDiv.getAttribute('data-vh-pending') === '1'
+            || _vhDiv.getAttribute('data-vh-failed') === '1')) {
+        return;
+      }
       if (_vhDiv && (!_vhSeries.length || !_vhHasPoint)) {
         // The active format has no history points yet (redraft tracking
         // only began in late October 2026): show the block with an honest
@@ -561,6 +571,8 @@ function _pmRenderValueHistoryChart(data) {
       if (_vhHasPoint) {
         const chartDiv = document.getElementById('playerValueChart');
         if (chartDiv) {
+          chartDiv.removeAttribute('data-vh-pending');
+          chartDiv.removeAttribute('data-vh-failed');
           chartDiv.innerHTML = '';  // clears a prior thin-state note
           const fullHistory = _vhSeries;
           const formatDateLabel = (dateStr) => {
@@ -1651,13 +1663,20 @@ function openPlayerModal(playerId, playerName, opts) {
             <button type="button" class="pm-trades-toggle-btn${pmScoringFormat === 'std' ? ' active' : ''}" data-format="std" role="tab" aria-selected="${pmScoringFormat === 'std'}">STD</button>
           </div>
         </div>`;
-      // Value History block (main column, below Recent Form).
-      const _valueHistoryBlockHTML = function() { return hasChart ? `
+      // Value History block (main column, below Recent Form). The series
+      // rides the deferred payload, so at first paint its arrival is
+      // pending, not absent: unless the core payload already carries a
+      // chart, the block renders immediately with a loading state, and
+      // the deferred settle path replaces it with the chart, the honest
+      // empty note, or a retryable error (see _pmVhLoadFailed below).
+      const _vhPending = !hasChart;
+      const _vhLoadingHTML = '<div class="loading-state-msg"><div class="loading-spinner" aria-hidden="true"></div><span>Loading value history…</span></div>';
+      const _valueHistoryBlockHTML = function(force) { return (hasChart || _vhPending || force) ? `
           <div class="pm-ov-value">
           <hr class="pm-section-divider">
           <div class="pm-section-header"><span class="pm-section-label" id="pmValueHistoryLabel">${pmScoringType === 'redraft' ? 'Redraft Value History' : 'Dynasty Value History'}</span></div>
           <div class="pm-vh-summary" id="pmVhSummary" aria-live="polite"></div>
-          <div class="player-modal-chart-container" id="playerValueChart" style="min-height:200px;"></div>
+          <div class="player-modal-chart-container" id="playerValueChart" style="min-height:200px;"${hasChart ? '' : ' data-vh-pending="1"'}>${hasChart ? '' : _vhLoadingHTML}</div>
           </div>
         ` : ''; };
       const valueHistoryBlock = _valueHistoryBlockHTML();
@@ -2228,8 +2247,22 @@ function openPlayerModal(playerId, playerName, opts) {
       // + trend, the prospect profile, the breakout flag, playoff SoS, tab
       // eligibility, and the per-player-weeks hero correction. When it
       // lands, patch the open modal in place. A missing/failed payload
-      // leaves the core render exactly as-is: sections simply stay
-      // absent (no placeholders, no error cards).
+      // leaves the other deferred sections absent as before, but Value
+      // History is the exception: its block is already on screen with a
+      // loading state, so a failure lands on a retryable error there
+      // (see _pmVhLoadFailed below) instead of a silent dead end.
+      function _pmEnsureVhBlock() {
+        var existing = document.getElementById('playerValueChart');
+        if (existing) return existing;
+        hasChart = true;
+        var _mainCol = document.querySelector('.pm-ov-main');
+        var _adpEl = document.getElementById('pmAdpBlock');
+        if (!_mainCol || !_adpEl) return null;
+        var _wrap = document.createElement('div');
+        _wrap.innerHTML = _valueHistoryBlockHTML(true);
+        if (_wrap.firstElementChild) _mainCol.insertBefore(_wrap.firstElementChild, _adpEl);
+        return document.getElementById('playerValueChart');
+      }
       function _pmPatchDeferred(dfd) {
         if (dfd.stats) data.stats = Object.assign({}, data.stats || {}, dfd.stats);
         data.value_history = dfd.value_history || [];
@@ -2273,18 +2306,20 @@ function openPlayerModal(playerId, playerName, opts) {
         // trade against dynasty values.
         var _vhAny = (Array.isArray(dfd.value_history) && dfd.value_history.length)
           || (Array.isArray(dfd.value_history_redraft) && dfd.value_history_redraft.length);
+        // The deferred payload has settled: the block is no longer
+        // pending or failed, whatever it was showing.
+        var _vhSettledDiv = document.getElementById('playerValueChart');
+        if (_vhSettledDiv) {
+          _vhSettledDiv.removeAttribute('data-vh-pending');
+          _vhSettledDiv.removeAttribute('data-vh-failed');
+        }
         if (_vhAny) {
           try { window.__pmVH = { pid: String(playerId), hist: Array.isArray(dfd.value_history) ? dfd.value_history : [] }; } catch (e) {}
-          if (!document.getElementById('playerValueChart')) {
-            hasChart = true;
-            var _mainCol = document.querySelector('.pm-ov-main');
-            var _adpEl = document.getElementById('pmAdpBlock');
-            if (_mainCol && _adpEl) {
-              var _wrap = document.createElement('div');
-              _wrap.innerHTML = _valueHistoryBlockHTML();
-              if (_wrap.firstElementChild) _mainCol.insertBefore(_wrap.firstElementChild, _adpEl);
-            }
-          }
+          _pmEnsureVhBlock();
+          _pmRenderValueHistoryChart(data);
+        } else if (_vhSettledDiv) {
+          // Settled with no history in either format: the renderer now
+          // replaces the loading state with its honest empty note.
           _pmRenderValueHistoryChart(data);
         }
 
@@ -2344,6 +2379,53 @@ function openPlayerModal(playerId, playerName, opts) {
           else if (!boardEligible) tabBreakout.style.display = 'none';
         }
       }
+      // Value History failure + retry: the deferred payload is the only
+      // source of the chart data, and its cold build can outlast both of
+      // its automatic attempts (30s timeout + one quiet retry, after
+      // which _pmSmallFetch resolves null). That used to leave no block
+      // on screen at all and no way back short of reopening the modal.
+      // Now the block's loading state lands here, on the shared compact
+      // error + Retry, and Retry re-runs just the deferred fetch in
+      // place with a fresh cache key (a null result is cached under the
+      // original key, so reusing it would hand back the same failure).
+      let _vhManualRetries = 0;
+      function _pmVhLoadFailed() {
+        if (!overlay.isConnected || overlay.dataset.closed === '1'
+            || document.querySelector('.player-modal-overlay') !== overlay
+            || overlay.dataset.playerId !== String(playerId)) return;
+        const chartDiv = _pmEnsureVhBlock();
+        if (!chartDiv) return;
+        chartDiv.removeAttribute('data-vh-pending');
+        chartDiv.setAttribute('data-vh-failed', '1');
+        chartDiv.style.height = '';
+        const _vhSum = document.getElementById('pmVhSummary');
+        if (_vhSum) { _vhSum.innerHTML = ''; _vhSum.style.display = 'none'; }
+        if (window.brErrorState) {
+          window.brErrorState(chartDiv, 'Could not load value history.', _pmRetryVhDeferred, { compact: true });
+        } else {
+          chartDiv.innerHTML = '<div class="pm-vh-note" style="padding:10px 0;font-size:13px;color:var(--text-muted);">Could not load value history. <button type="button" class="pm-vh-retry">Retry</button></div>';
+          const _retryBtn = chartDiv.querySelector('.pm-vh-retry');
+          if (_retryBtn) _retryBtn.addEventListener('click', _pmRetryVhDeferred);
+        }
+      }
+      function _pmRetryVhDeferred() {
+        const chartDiv = _pmEnsureVhBlock();
+        if (!chartDiv) return;
+        chartDiv.removeAttribute('data-vh-failed');
+        chartDiv.setAttribute('data-vh-pending', '1');
+        chartDiv.style.height = '';
+        chartDiv.innerHTML = _vhLoadingHTML;
+        _vhManualRetries++;
+        _pmSmallFetch(_deferredKey + ':manual' + _vhManualRetries,
+          _detailsDescriptor.url + '&deferred=1', 30000)
+          .then(function (dfd) {
+            if (!overlay.isConnected || overlay.dataset.closed === '1'
+                || document.querySelector('.player-modal-overlay') !== overlay
+                || overlay.dataset.playerId !== String(playerId)) return;
+            if (!dfd || dfd.error) { _pmVhLoadFailed(); return; }
+            try { _pmPatchDeferred(dfd); } catch (e) { _pmVhLoadFailed(); }
+          });
+      }
       // Breakout tab reveal shared by the flags fetch and the deferred
       // patch: show the tab when either source reports a real call, and
       // when this open explicitly requested the Breakout tab (a board
@@ -2376,13 +2458,17 @@ function openPlayerModal(playerId, playerName, opts) {
       if (_deferredPromise) {
         _deferredPromise.then(function(dfd) {
           try {
-            if (!dfd || dfd.error) return;
             if (!overlay.isConnected || overlay.dataset.closed === '1'
                 || document.querySelector('.player-modal-overlay') !== overlay
                 || overlay.dataset.playerId !== String(playerId)) return;
+            // A failed deferred payload is silent for its other sections,
+            // but Value History's block is already on screen waiting on
+            // it: land it on the retryable error instead of leaving the
+            // loading state (or nothing) forever.
+            if (!dfd || dfd.error) { _pmVhLoadFailed(); return; }
             _pmPatchDeferred(dfd);
-          } catch (e) { /* deferred sections are best-effort */ }
-        }).catch(function() { /* deferred failure leaves the core render as-is */ });
+          } catch (e) { _pmVhLoadFailed(); }
+        }).catch(function() { _pmVhLoadFailed(); });
       }
     })
     .catch(err => {
