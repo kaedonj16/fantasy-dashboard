@@ -135,6 +135,13 @@ def offline_client(monkeypatch):
         return {}
 
     monkeypatch.setattr(api, "fetch_json", _fake_fetch_json)
+    # get_nfl_state is @ttl_cache(ttl=900) process-wide: a state an earlier
+    # test cached (e.g. a regular-season state fetched through its own
+    # fetch_json stub) would be served instead of this fixture's offseason
+    # stub, and the offseason state fetched here would likewise leak into
+    # later tests. Clear on setup AND teardown so the stub is the only
+    # source while this fixture is active and nothing outlives it.
+    api.get_nfl_state.clear_cache()
     # Game data is not Sleeper: fetch_json doesn't cover these. HTTP 401 used to
     # raise out of get_nfl_games_for_week_raw and add seconds to every page.
     monkeypatch.setattr(api, "get_nfl_games_for_week_raw", lambda *a, **k: [])
@@ -155,4 +162,7 @@ def offline_client(monkeypatch):
     monkeypatch.setattr(app, "_regular_season_week_with_games", lambda *a, **k: None)
     app.app.config["TESTING"] = True
     with app.app.test_client() as client:
-        yield client
+        try:
+            yield client
+        finally:
+            api.get_nfl_state.clear_cache()
