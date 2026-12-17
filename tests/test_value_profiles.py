@@ -602,10 +602,10 @@ def test_profile_panel_styled_and_playoff_always_lands_under_it():
     for name, hex_ in {
         "Blue Chip": "#0284c7", "Centerpiece": "#2563eb",
         "On the Rise": "#059669", "Next Wave": "#0891b2",
-        "Locked-In Starter": "#0d9488", "Final Window": "#d97706",
-        "Fading Star": "#dc2626", "Fading Asset": "#e11d48",
-        "Reliable Depth": "#65a30d", "Next Man Up": "#7c3aed",
-        "Stash": "#4f46e5", "Roster Fringe": "#6b7280",
+        "Locked-In Starter": "#122d4b", "Final Window": "#d97706",
+        "Fading Star": "#dc2626", "Fading Asset": "#881337",
+        "Reliable Depth": "#64748b", "Next Man Up": "#7c3aed",
+        "Stash": "#c026d3", "Roster Fringe": "#9ca3af",
     }.items():
         assert f"'{name}': '{hex_}'" in modal_js, name
     assert "pm-ov-profile pm-ov-colored" in modal_js

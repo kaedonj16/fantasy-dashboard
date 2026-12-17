@@ -1737,14 +1737,14 @@ function openPlayerModal(playerId, playerName, opts) {
       const _VP_COLORS = {
         'Blue Chip': '#0284c7', 'Centerpiece': '#2563eb',
         'On the Rise': '#059669', 'Next Wave': '#0891b2',
-        'Locked-In Starter': '#0d9488', 'Final Window': '#d97706',
-        'Fading Star': '#dc2626', 'Fading Asset': '#e11d48',
-        'Reliable Depth': '#65a30d', 'Next Man Up': '#7c3aed',
-        'Stash': '#4f46e5', 'Roster Fringe': '#6b7280',
+        'Locked-In Starter': '#122d4b', 'Final Window': '#d97706',
+        'Fading Star': '#dc2626', 'Fading Asset': '#881337',
+        'Reliable Depth': '#64748b', 'Next Man Up': '#7c3aed',
+        'Stash': '#c026d3', 'Roster Fringe': '#9ca3af',
         'Cornerstone': '#0284c7', 'Prime Core': '#2563eb',
         'Core Priced': '#2563eb', 'Rising Mid': '#059669',
         'Win-Now Vet': '#d97706', 'Bridge': '#d97706',
-        'Steady Piece': '#65a30d', 'Roster Depth': '#65a30d'
+        'Steady Piece': '#64748b', 'Roster Depth': '#64748b'
       };
       const _vpProfile = (function() {
         const _all = data.value_profiles || {};
