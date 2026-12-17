@@ -2656,6 +2656,16 @@ function prLoadData() {
   var _prIndPromise = fetch('/api/player-indicators?league_type=1qb&league_size=10')
     .then(function(r) { return r.json(); })
     .catch(function() { return null; });
+  // Role labels and value categories are likewise independent of the
+  // players payload, but they were only kicked off from prRender --
+  // i.e. after the payload landed -- so the row labels (Workhorse,
+  // Alpha WR1, ...) arrived a full round trip behind the rows and the
+  // board visibly rebuilt itself a second time. Start both now; each
+  // fetch is once-per-page guarded, and prRender's own calls become
+  // no-ops. Their completions re-render only when prLoaded, so an early
+  // landing cannot paint over the SSR rows.
+  prFetchRoleLabels();
+  prFetchCategories();
   var loading = document.getElementById('prLoading');
   var list = document.getElementById('prList');
   // The /players route SSR-fills #prList and hides #prLoading. Unhiding the
