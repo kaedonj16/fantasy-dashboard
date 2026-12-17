@@ -206,6 +206,30 @@ def overmarket_capped(
     return value
 
 
+def identity_checked_value(value: float, source_position, player_position) -> float:
+    """Zero a name-matched market read whose position disagrees.
+
+    Name-matched sources (KeepTradeCut, DynastyProcess) carry no player
+    id, so a value can only attach to a pool record when the identity
+    agrees beyond the name. When the source row's position is known and
+    differs from the pool record's position, the read belongs to a
+    DIFFERENT player who shares the name — the Antonio Williams case
+    (Dec 2026): the Commanders rookie WR's KTC/DP reads attached by name
+    to the journeyman RB of the same name (the only other record), the
+    blend renormalized onto that stolen read, and the over-market
+    guardrail then saw the stolen read as the player's own market
+    coverage and passed a 567.3 board value (RB8) for a player with no
+    team and no production. An unknown position on either side cannot
+    disagree, so the read stands (the sources used here always publish
+    a position; this only keeps the helper total for partial rows).
+    """
+    src = str(source_position or "").strip().upper()
+    mine = str(player_position or "").strip().upper()
+    if src and mine and src != mine:
+        return 0.0
+    return float(value or 0.0)
+
+
 def blend_wls_value(market_value: float, wls_value, backing,
                     *, k: float = 6.0) -> float:
     """Confidence-weighted blend of a market value toward a WLS trade value.
