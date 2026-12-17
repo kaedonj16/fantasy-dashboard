@@ -14,7 +14,7 @@ import re
 import sys
 import threading
 import time
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
 from datetime import date, datetime, timezone, timedelta
 from flask import (
     Flask,
@@ -33648,6 +33648,27 @@ def api_sparklines():
     return resp
 
 
+# Server-side response cache for /api/player-quicklook. The hover card's
+# per-player compute (value-history slice + schedule walk + matchup rank
+# table) measured 4.4s on a first hover in production, and the only
+# caching was the browser's private max-age=300, so every worker re-ran
+# the compute for every user. Keys are (player_id, model-value ts, full
+# sorted query string): the model ts makes a values refresh invalidate
+# entries naturally, and the full query string means two formats /
+# league sizes can never receive each other's body. The trend half of
+# the payload is daily-value data (already fenced by the model ts); the
+# next-matchup half is weekly data, so the 10-minute TTL only has to
+# bound intra-week changes (a game going final, a flexed kickoff).
+# Bounded LRU: a crawler walking every player id evicts old entries
+# instead of growing the dict without limit. Responses where either
+# zone's compute raised (the handler's empty/null fallback) are never
+# stored, so a transient failure cannot stick for the TTL.
+_QUICKLOOK_CACHE: "OrderedDict[tuple, tuple]" = OrderedDict()
+_QUICKLOOK_CACHE_LOCK = threading.Lock()
+_QUICKLOOK_CACHE_TTL = 600.0
+_QUICKLOOK_CACHE_MAX = 512
+
+
 @app.route("/api/player-quicklook/<player_id>")
 def api_player_quicklook(player_id: str):
     """Hover quick-look data for one rankings row: the 30-day value trend
@@ -33670,6 +33691,11 @@ def api_player_quicklook(player_id: str):
 
     Anything unavailable comes back null/empty, never invented: the card
     hides a zone it has no honest data for.
+
+    Successful responses are cached server-side for 10 minutes
+    (_QUICKLOOK_CACHE), keyed on the player, the model-value timestamp
+    and the full query string; fallback responses built from a failed
+    zone compute are never cached.
     """
     try:
         from dashboard_services.quicklook import (
@@ -33677,6 +33703,37 @@ def api_player_quicklook(player_id: str):
             pct_change_7d,
             tier_for_rank,
         )
+
+        # ── Server-side response cache (see _QUICKLOOK_CACHE above) ───
+        try:
+            get_model_value_table_cached()
+            _ql_model_ts = _MODEL_VALUE_CACHE_TS
+        except Exception:
+            _ql_model_ts = None
+        _ql_key = None
+        if _ql_model_ts:
+            _ql_key = (
+                str(player_id),
+                _ql_model_ts,
+                tuple(sorted(request.args.items(multi=True))),
+            )
+            with _QUICKLOOK_CACHE_LOCK:
+                _ql_hit = _QUICKLOOK_CACHE.get(_ql_key)
+                if (
+                    _ql_hit is not None
+                    and time.time() - _ql_hit[0] >= _QUICKLOOK_CACHE_TTL
+                ):
+                    del _QUICKLOOK_CACHE[_ql_key]
+                    _ql_hit = None
+                if _ql_hit is not None:
+                    _QUICKLOOK_CACHE.move_to_end(_ql_key)
+            if _ql_hit is not None:
+                resp = jsonify(_ql_hit[1])
+                resp.headers["Cache-Control"] = "private, max-age=300"
+                return resp
+        # A response built from a failed zone compute is the handler's
+        # empty/null fallback; it must not stick in the cache.
+        _ql_cacheable = True
 
         league_type = "sf" if request.args.get("league_type") == "sf" else "1qb"
         try:
@@ -33720,6 +33777,7 @@ def api_player_quicklook(player_id: str):
         except Exception:
             logger.debug("[quicklook] history failed", exc_info=True)
             history, pct_7d = [], None
+            _ql_cacheable = False
 
         # ── Next matchup ───────────────────────────────────────────────
         nxt = None
@@ -33783,6 +33841,7 @@ def api_player_quicklook(player_id: str):
                         logger.debug(
                             "[quicklook] kickoff lookup failed", exc_info=True
                         )
+                        _ql_cacheable = False
                     nxt = {
                         "week": int(game_row.get("week") or 0),
                         "opp": opp,
@@ -33822,11 +33881,20 @@ def api_player_quicklook(player_id: str):
                             logger.debug(
                                 "[quicklook] matchup rank failed", exc_info=True
                             )
+                            _ql_cacheable = False
         except Exception:
             logger.debug("[quicklook] next matchup failed", exc_info=True)
             nxt = None
+            _ql_cacheable = False
 
-        resp = jsonify({"history": history, "pct_7d": pct_7d, "next": nxt})
+        payload = {"history": history, "pct_7d": pct_7d, "next": nxt}
+        if _ql_key is not None and _ql_cacheable:
+            with _QUICKLOOK_CACHE_LOCK:
+                _QUICKLOOK_CACHE[_ql_key] = (time.time(), payload)
+                _QUICKLOOK_CACHE.move_to_end(_ql_key)
+                while len(_QUICKLOOK_CACHE) > _QUICKLOOK_CACHE_MAX:
+                    _QUICKLOOK_CACHE.popitem(last=False)
+        resp = jsonify(payload)
         resp.headers["Cache-Control"] = "private, max-age=300"
         return resp
     except Exception as e:
