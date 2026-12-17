@@ -23,11 +23,11 @@ ROOT = Path(__file__).resolve().parents[1]
 PM = (ROOT / "static" / "player_modal.js").read_text(encoding="utf-8")
 APPJS = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
 
-_DEFAULT_SCORING = {
-    "pass_yd": 0.04, "pass_td": 4.0, "pass_int": -2.0,
-    "rush_yd": 0.1, "rush_td": 6.0,
-    "rec": 1.0, "rec_yd": 0.1, "rec_td": 6.0, "fum_lost": -2.0,
-}
+# The handler's own default scoring (now including kicker/defense keys),
+# referenced rather than copied: a stale copy seeds a cache key the handler
+# never computes, turning the intended hit into a miss. The guard under
+# test is that a hit skips eligibility, not the scoring values themselves.
+_DEFAULT_SCORING = appmod._DEFAULT_MODAL_SCORING
 
 
 def _fn_body(src: str, name: str) -> str:

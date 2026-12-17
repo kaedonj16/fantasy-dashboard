@@ -12866,6 +12866,10 @@ window.initTradePage = function initTradePage(root = document) {
           } else {
             if (typeof openProspectModal === 'function') openProspectModal(p.id, p.name || "Unknown");
           }
+        } else if (p.position === "PICK") {
+          if (typeof window.openPickModal === "function") {
+            window.openPickModal(p.id, p.name || "Unknown");
+          }
         } else {
           if (typeof openPlayerModal === 'function') {
             openPlayerModal(p.id, p.name || "Unknown");
@@ -13916,9 +13920,21 @@ window.initTradePage = function initTradePage(root = document) {
       leftWrap.className = "otc-chip-main";
 
       const nameEl = document.createElement("div");
-      nameEl.className = "otc-chip-name";
+      nameEl.className = "otc-chip-name player-clickable";
       nameEl.textContent = pk.display || pk.id || "Pick";
       nameEl.title = pk.display || pk.id || "Pick";
+      // Pick chips open the pick modal (value, history, class ladder,
+      // recent trades), mirroring how player chip names open the player
+      // modal.
+      if (pk.id) {
+        nameEl.style.cursor = "pointer";
+        nameEl.onclick = (e) => {
+          e.stopPropagation();
+          if (typeof window.openPickModal === "function") {
+            window.openPickModal(pk.id, pk.display || "Pick");
+          }
+        };
+      }
 
       const metaEl = document.createElement("div");
       metaEl.className = "otc-chip-meta";

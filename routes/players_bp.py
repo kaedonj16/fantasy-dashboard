@@ -695,6 +695,134 @@ def api_value_categories():
     )
 
 
+@players_bp.route("/api/pick-details/<pick_id>")
+def api_pick_details(pick_id: str):
+    """Draft-pick modal payload: current 1QB/SF values from the pick value
+    table, the pick-class ladder for the same season + round, and recent
+    Trade DB trades involving that season + round of picks.
+
+    A pick id is a class asset ("2027_1_mid", "2027_1_early", "2026_1_01"):
+    there is no single owner, so no owner/via/became data exists here.
+    """
+    import re as _re
+
+    m = _re.match(r"^(\d{4})_(\d+)_([a-z0-9]+)$", str(pick_id or "").strip().lower())
+    if not m:
+        return jsonify({"error": "bad pick id"}), 400
+    pick_season, pick_round, third = int(m.group(1)), int(m.group(2)), m.group(3)
+
+    from dashboard_services.picks import load_pick_value_table
+
+    table_1qb = load_pick_value_table(10, is_sf=False) or {}
+    table_sf = load_pick_value_table(10, is_sf=True) or {}
+
+    _ord = {1: "1st", 2: "2nd", 3: "3rd"}
+
+    def _pick_name(pid: str) -> str:
+        mm = _re.match(r"^(\d{4})_(\d+)_([a-z0-9]+)$", str(pid))
+        if not mm:
+            return str(pid)
+        _s, _r, _t = int(mm.group(1)), int(mm.group(2)), mm.group(3)
+        _base = f"{_s} {_ord.get(_r, str(_r) + 'th')}"
+        if _t in ("early", "mid", "late"):
+            return f"{_base} ({_t.capitalize()})"
+        if _t.isdigit():
+            return f"{_s} {_r}.{int(_t):02d}"
+        return _base
+
+    prefix = f"{pick_season}_{pick_round}_"
+    ladder = []
+    for pid in table_1qb:
+        if not str(pid).startswith(prefix):
+            continue
+        ladder.append({
+            "id": str(pid),
+            "name": _pick_name(str(pid)),
+            "value": table_1qb.get(pid),
+            "sf_value": table_sf.get(pid),
+            "is_current": str(pid) == str(pick_id),
+        })
+    ladder.sort(key=lambda r: -(r["value"] or 0))
+
+    trades = []
+    try:
+        from dashboard_services.db import get_conn
+        from utils.utils import load_players_index
+
+        players_map = load_players_index() or {}
+        with get_conn() as conn:
+            trade_rows = conn.execute(
+                """
+                SELECT t.id, t.transaction_id, t.created_at
+                FROM trade_intel_trades t
+                WHERE EXISTS (
+                    SELECT 1 FROM trade_intel_assets a
+                    WHERE a.trade_id = t.id AND a.asset_type = 'pick'
+                      AND a.pick_season = %s AND a.pick_round = %s
+                )
+                ORDER BY t.created_at DESC NULLS LAST, t.id DESC
+                LIMIT 6
+                """,
+                (pick_season, pick_round),
+            ).fetchall()
+            if trade_rows:
+                _tids = [r["id"] for r in trade_rows]
+                asset_rows = conn.execute(
+                    """
+                    SELECT trade_id, side, asset_type, player_id,
+                           pick_season, pick_round, pick_order, pick_slot
+                    FROM trade_intel_assets
+                    WHERE trade_id = ANY(%s)
+                    ORDER BY trade_id, side, id
+                    """,
+                    (_tids,),
+                ).fetchall()
+
+        def _describe(a) -> dict:
+            if a["asset_type"] == "player":
+                info = players_map.get(a["player_id"]) or {}
+                return {"type": "player", "name": info.get("name") or a["player_id"],
+                        "position": info.get("pos") or "?"}
+            _s = str(a["pick_season"]) if a["pick_season"] else "?"
+            _r = str(a["pick_round"]) if a["pick_round"] else "?"
+            if a["pick_slot"]:
+                _name = f"{_s} Pick {_r}.{str(a['pick_slot']).zfill(2)}"
+            else:
+                _order = a["pick_order"] or ""
+                _name = f"{_s} Round {_r}" + (f" ({_order})" if _order else "")
+            return {"type": "pick", "name": _name}
+
+        _by_trade: dict = {}
+        for a in asset_rows:
+            _by_trade.setdefault(a["trade_id"], {"a": [], "b": []})
+            _by_trade[a["trade_id"]][a["side"]].append(_describe(a))
+        for r in trade_rows:
+            _sides = _by_trade.get(r["id"], {"a": [], "b": []})
+            if not _sides["a"] or not _sides["b"]:
+                continue
+            _date = None
+            if r["created_at"]:
+                try:
+                    _date = r["created_at"].strftime("%m/%d/%y")
+                except Exception:
+                    _date = str(r["created_at"])[:10]
+            trades.append({"date": _date, "side_a": _sides["a"], "side_b": _sides["b"]})
+    except Exception:
+        logger.debug("[api_pick_details] trades lookup failed", exc_info=True)
+        trades = []
+
+    return jsonify({
+        "id": str(pick_id),
+        "name": _pick_name(str(pick_id)),
+        "season": pick_season,
+        "round": pick_round,
+        "value": table_1qb.get(str(pick_id)),
+        "sf_value": table_sf.get(str(pick_id)),
+        "ladder": ladder,
+        "trades": trades,
+    })
+
+
 @players_bp.route("/api/player-value-history/<player_id>")
 def api_player_value_history(player_id: str):
     try:

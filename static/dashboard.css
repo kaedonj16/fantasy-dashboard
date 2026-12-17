@@ -38592,6 +38592,224 @@ button:disabled {
     font-weight: 500;
 }
 
+/* ── Kicker / Defense / Draft Pick modals ──────────────────────────────────
+   Defense header identity: the two-tone brTeamBadge rendered as a
+   rectangle in the headshot slot (never an NFL/ESPN logo). */
+.pm-def-badge {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+}
+
+.pm-def-badge .team-badge {
+    width: 104px;
+    height: 78px;
+    font-size: 26px;
+}
+
+/* NFL Rankings tab: the /nfl-teams page .nt-* grammar, shared with the
+   defense modal (the page keeps its own scoped copy). */
+.nt-psec h3 {
+    font-size: 13px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-muted);
+    margin: 18px 0 6px;
+}
+
+.nt-psec:first-child h3 {
+    margin-top: 4px;
+}
+
+.nt-rbadge {
+    display: inline-block;
+    min-width: 32px;
+    text-align: center;
+    font-size: 11px;
+    font-weight: 800;
+    padding: 2px 6px;
+    border-radius: 99px;
+    background: var(--row);
+    color: var(--text-muted);
+}
+
+.nt-rbadge.nt-gold {
+    background: color-mix(in srgb, var(--gold) 16%, transparent);
+    color: var(--gold);
+}
+
+.nt-rbadge.nt-tier-g {
+    background: color-mix(in srgb, var(--win) 15%, transparent);
+    color: var(--win);
+}
+
+.nt-rbadge.nt-tier-b {
+    background: color-mix(in srgb, var(--loss) 15%, transparent);
+    color: var(--loss);
+}
+
+.nt-erow {
+    display: grid;
+    grid-template-columns: 150px 1fr 44px;
+    gap: 10px;
+    align-items: center;
+    padding: 7px 0;
+    border-top: 1px solid var(--border);
+}
+
+.nt-erow:first-of-type {
+    border-top: 0;
+}
+
+.nt-elab {
+    font-size: 13px;
+}
+
+.nt-eval {
+    display: block;
+    font-size: 11px;
+    color: var(--text-muted);
+}
+
+.nt-bar {
+    height: 8px;
+    background: rgba(128, 128, 128, 0.18);
+    border-radius: 4px;
+    overflow: hidden;
+}
+
+.nt-bar i {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+    border-radius: 4px;
+}
+
+.nt-erk {
+    font-size: 13px;
+    font-weight: 700;
+    text-align: right;
+}
+
+.nt-fine {
+    font-size: 11px;
+    color: var(--text-muted);
+    line-height: 1.45;
+}
+
+.nt-def4 {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+    margin: 6px 0 10px;
+}
+
+.nt-def4cell {
+    text-align: center;
+    min-width: 0;
+    background: var(--card-soft);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 12px 8px 10px;
+}
+
+.nt-def4pos {
+    font-size: 11px;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    margin-bottom: 2px;
+    white-space: nowrap;
+}
+
+.nt-def4val {
+    font-size: 18px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.2;
+}
+
+.nt-def4cell .nt-rbadge {
+    margin-top: 4px;
+}
+
+@media (max-width: 640px) {
+    .nt-def4 {
+        grid-template-columns: repeat(2, 1fr);
+    }
+
+    .nt-erow {
+        grid-template-columns: 118px 1fr 44px;
+    }
+}
+
+.pm-nfl-link {
+    display: inline-block;
+    margin-top: 16px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--accent);
+    text-decoration: none;
+}
+
+.pm-nfl-link:hover {
+    text-decoration: underline;
+}
+
+/* Draft pick modal: the ticket treatment from the category page, centered
+   in the headshot slot with no background fill and no border. */
+.pm-pick-ticket {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: none;
+    border: none;
+}
+
+.pm-pick-ticket-icon {
+    color: #122d4b;
+    font-size: 64px;
+    line-height: 1;
+}
+
+.pm-pick-ladder-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px 12px;
+    border-top: 1px solid var(--border);
+    font-size: 13px;
+}
+
+.pm-pick-ladder-row:first-child {
+    border-top: 0;
+}
+
+.pm-pick-ladder-row.is-current {
+    background: var(--card-soft);
+    font-weight: 700;
+}
+
+.pm-pick-ladder-val {
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+}
+
+.pm-pick-asset {
+    font-size: 13px;
+    font-weight: 600;
+    padding: 2px 0;
+}
+
+.pm-pick-asset-pos {
+    color: var(--text-muted);
+    font-weight: 500;
+    font-size: 11px;
+}
+
 .pm-trade-body {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);

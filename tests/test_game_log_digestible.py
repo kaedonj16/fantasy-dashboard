@@ -130,7 +130,7 @@ def rank_env(monkeypatch):
         "a4": None,                              # played, zero line -> 0.0
         "q1": {"pass_yd": 300, "pass_td": 2},    # 20.0
         "q2": {"pass_yd": 100},                  # 4.0
-        "k1": {"rush_yd": 500},                  # K: never ranked
+        "k1": {"rush_yd": 500},                  # K: ranked in the K pool
     }
     calls = {"n": 0}
 
@@ -151,7 +151,9 @@ def test_finish_ranks_order_ties_and_pools(rank_env):
     # Independent expectation, hand-scored from the fixture stats with
     # SCORING's rates (0.1/rush yd, 6/rush TD, 0.04/pass yd, 4/pass TD):
     # RB pool 16.0 / 16.0 / 5.0 / 0.0 -> competition ranks 1, 1, 3, 4.
-    assert ranks == {"a1": 1, "a2": 1, "a3": 3, "a4": 4, "q1": 1, "q2": 2}
+    # The lone kicker is rank 1 of the K pool (K/PK finishes are ranked
+    # alongside the skill positions since the kicker modal shipped).
+    assert ranks == {"a1": 1, "a2": 1, "a3": 3, "a4": 4, "q1": 1, "q2": 2, "k1": 1}
 
 
 def test_finish_ranks_cached_per_scoring(rank_env):

@@ -30607,6 +30607,15 @@ _GAMELOG_STAT_KEYS = (
     "pass_yd", "pass_td", "pass_int", "pass_att", "pass_cmp",
     "rush_att", "rush_yd", "rush_td",
     "rec", "rec_tgt", "rec_yd", "rec_td", "fum_lost",
+    # Kicker/defense keys, kept in the parse-once week index so the K and
+    # DEF finish-rank pools score on the same fields the game log shows.
+    "fgm", "fga", "fgm_0_19", "fgm_20_29", "fgm_30_39",
+    "fgm_40_49", "fgm_50_59", "fgm_50p", "fgm_60p",
+    "fgmiss", "fgmiss_20_29", "fgmiss_30_39",
+    "fgmiss_40_49", "fgmiss_50_59", "fgmiss_50p",
+    "fgmiss_60p", "xpm", "xpa", "xpmiss", "fgm_lng",
+    "pts_allow", "yds_allow", "sack", "int", "fum_rec",
+    "def_td", "def_st_td", "safe", "blk_kick", "ff",
 )
 _WEEK_STAT_INDEX: Dict[Tuple[int, int], Tuple[float, Dict[str, Optional[dict]]]] = {}
 _WEEK_STAT_INDEX_LOCK = threading.Lock()
@@ -38461,22 +38470,22 @@ def api_player_details(player_id: str):
             player_meta = players_index_full.get(player_id, {})
 
         # DEF/DST: Sleeper ids are team abbreviations (SF, WAS, …) and are not
-        # in players_index. Synthesize a minimal meta so the modal can show the
-        # team logo instead of 404ing.
+        # in players_index. Synthesize a minimal meta so the modal opens
+        # instead of 404ing. Identity is the site's two-tone brTeamBadge,
+        # rendered by the client for DEF: never hand the modal an NFL/ESPN
+        # logo as a headshot.
         if not player_meta:
             # Do not import canon_team here -- a conditional import would make
             # it local for the whole handler and UnboundLocalError when this
             # DEF branch is skipped (found players).
-            from utils.utils import def_team_logo_urls
             _def_team = canon_team(player_id) or str(player_id or "").strip().upper()
             _ti = load_teams_index() or {}
             if _def_team and _def_team in _ti:
-                _local, _espn = def_team_logo_urls(_def_team)
                 player_meta = {
                     "name": f"{_def_team} D/ST",
                     "pos": "DEF",
                     "team": _def_team,
-                    "espnHeadshot": _espn or _local,
+                    "espnHeadshot": "",
                 }
             else:
                 _pd_build_finish(_pd_build_key, _pd_build_ev)
@@ -39557,6 +39566,28 @@ _GAME_LOGS_CACHE_TTL = 300  # seconds
 # set; entries evict oldest-first when exceeded.
 _GAME_LOGS_CACHE_MAX = 500  # entries; evict oldest when exceeded
 
+# Default scoring for the modal game-log feeds when no league is given:
+# standard Sleeper scoring, including kicker/defense. Bucket keys only:
+# scoring fgm/fgm_50p or the per-bucket fgmiss_* keys as well would
+# double-count (fgm_50p already includes the 50-59 and 60+ makes). One
+# shared copy for api_player_game_logs and api_player_recent_form so the
+# two feeds (and their cache keys) can never drift apart; callers copy it
+# with dict(...) before use.
+_DEFAULT_MODAL_SCORING = {
+    "pass_yd": 0.04, "pass_td": 4.0, "pass_int": -2.0,
+    "rush_yd": 0.1, "rush_td": 6.0, "rec": 1.0,
+    "rec_yd": 0.1, "rec_td": 6.0, "fum_lost": -2.0,
+    "fgm_0_19": 3, "fgm_20_29": 3, "fgm_30_39": 3, "fgm_40_49": 4,
+    "fgm_50_59": 5, "fgm_60p": 5, "xpm": 1, "fgmiss": -1,
+    "xpmiss": -1,
+    "sack": 1, "int": 2, "fum_rec": 2, "def_td": 6, "def_st_td": 6,
+    "safe": 2, "blk_kick": 2, "ff": 1, "def_st_ff": 1,
+    "def_st_fum_rec": 1, "def_2pt": 2,
+    "pts_allow_0": 10, "pts_allow_1_6": 7, "pts_allow_7_13": 4,
+    "pts_allow_14_20": 1, "pts_allow_21_27": 0,
+    "pts_allow_28_34": -1, "pts_allow_35p": -4,
+}
+
 
 def _game_logs_cache_key(player_id: str, season: int, scoring_settings: dict) -> str:
     try:
@@ -39599,10 +39630,23 @@ def _weekly_finish_ranks(season: int, week: int, scoring_settings: dict,
     ranks: Dict[str, int] = {}
     try:
         rows = _week_stat_index_rows(int(season), int(week))
+        # Kickers are indexed as PK; team defenses are keyed by team
+        # abbreviation instead of a player id, so they resolve through the
+        # teams index rather than the positions map.
+        _def_ids = None
         by_pos: Dict[str, list] = {}
         for pid, row in rows.items():
             pos = positions.get(str(pid)) or ""
-            if pos not in ("QB", "RB", "WR", "TE"):
+            if pos == "PK":
+                pos = "K"
+            elif pos not in ("QB", "RB", "WR", "TE", "K"):
+                if _def_ids is None:
+                    try:
+                        _def_ids = {str(t).upper() for t in (load_teams_index() or {})}
+                    except Exception:
+                        _def_ids = set()
+                pos = "DEF" if str(pid).upper() in _def_ids else ""
+            if pos not in ("QB", "RB", "WR", "TE", "K", "DEF"):
                 continue
             pts = 0.0 if row is None else round(_score_stats(row, scoring_settings), 2)
             by_pos.setdefault(pos, []).append((str(pid), pts))
@@ -39773,11 +39817,10 @@ def api_player_game_logs(player_id: str):
                 sync_league_globals(platform, league_id, season)
             scoring_settings = get_normalized_scoring_settings(platform)
         else:
-            scoring_settings = {
-                "pass_yd": 0.04, "pass_td": 4.0, "pass_int": -2.0,
-                "rush_yd": 0.1, "rush_td": 6.0, "rec": 1.0,
-                "rec_yd": 0.1, "rec_td": 6.0, "fum_lost": -2.0,
-            }
+            # Kicker/defense defaults in _DEFAULT_MODAL_SCORING were
+            # verified against Sleeper's own pts_std for every played
+            # 2026 K and DEF row.
+            scoring_settings = dict(_DEFAULT_MODAL_SCORING)
 
         # Serve a recent identical computation straight from cache, skipping
         # all the per-week file globbing/parsing below AND the eligibility
@@ -39804,6 +39847,16 @@ def api_player_game_logs(player_id: str):
             players_index_full = load_players_index() or {}
             player_meta = players_index_full.get(player_id) or {}
         player_team = canon_team(player_meta.get("team", "")) or player_meta.get("team", "")
+
+        # DEF/DST: team defenses are keyed by team abbreviation in the
+        # Sleeper week files and are not in the players index. Synthesize
+        # the meta so the schedule/opponent resolution and the finish-rank
+        # join below treat the id as that team's defense.
+        if not player_meta:
+            _def_team = canon_team(player_id) or str(player_id or "").strip().upper()
+            if _def_team and _def_team in (load_teams_index() or {}):
+                player_meta = {"pos": "DEF", "team": _def_team}
+                player_team = _def_team
 
         # Reuse the years cache
         global _PLAYER_DETAIL_YEARS_CACHE, _PLAYER_DETAIL_YEARS_CACHE_TS
@@ -39862,7 +39915,17 @@ def api_player_game_logs(player_id: str):
             def _stats_dict(s):
                 return {k: s.get(k) for k in
                         ["pass_yd", "pass_td", "pass_int", "pass_att", "pass_cmp", "rush_att", "rush_yd", "rush_td", "rec", "rec_tgt", "rec_yd",
-                         "rec_td", "fum_lost"]}
+                         "rec_td", "fum_lost",
+                         # Kicker (Sleeper keys; fgm_50p is the 50+ total and
+                         # already includes fgm_50_59 + fgm_60p).
+                         "fgm", "fga", "fgm_0_19", "fgm_20_29", "fgm_30_39",
+                         "fgm_40_49", "fgm_50_59", "fgm_50p", "fgm_60p",
+                         "fgmiss", "fgmiss_20_29", "fgmiss_30_39",
+                         "fgmiss_40_49", "fgmiss_50_59", "fgmiss_50p",
+                         "fgmiss_60p", "xpm", "xpa", "xpmiss", "fgm_lng",
+                         # Defense (rows keyed by team abbreviation).
+                         "pts_allow", "yds_allow", "sack", "int", "fum_rec",
+                         "def_td", "def_st_td", "safe", "blk_kick", "ff"]}
 
             if schedule_by_week:
                 # Full path: schedule available - include opponent and date.
@@ -40222,7 +40285,7 @@ def api_player_game_logs(player_id: str):
         # for that week (see _weekly_finish_ranks), so the Stats tab's
         # verdict block can lead with it. Bye / DNP / projection rows get
         # no rank: they have no finish. Best-effort like the joins above.
-        if _mpos in ("QB", "RB", "WR", "TE"):
+        if _mpos in ("QB", "RB", "WR", "TE", "K", "PK", "DEF", "DST"):
             try:
                 _positions = {
                     str(_pid): str(_meta.get("pos") or "").upper()
@@ -40300,11 +40363,7 @@ def api_player_recent_form(player_id: str):
                 sync_league_globals(platform, league_id, season)
             scoring_settings = get_normalized_scoring_settings(platform)
         else:
-            scoring_settings = {
-                "pass_yd": 0.04, "pass_td": 4.0, "pass_int": -2.0,
-                "rush_yd": 0.1, "rush_td": 6.0, "rec": 1.0,
-                "rec_yd": 0.1, "rec_td": 6.0, "fum_lost": -2.0,
-            }
+            scoring_settings = dict(_DEFAULT_MODAL_SCORING)
 
         # Serve a recent identical computation straight from cache, skipping
         # all the per-week file parsing below. The check sits after scoring
@@ -40354,8 +40413,17 @@ def api_player_recent_form(player_id: str):
 
             def _stats_dict(s):
                 return {k: s.get(k) for k in
-                        ["pass_yd", "pass_td", "pass_int", "pass_att", "rush_att", "rush_yd", "rush_td", "rec", "rec_tgt", "rec_yd",
-                         "rec_td", "fum_lost"]}
+                        ["pass_yd", "pass_td", "pass_int", "pass_att", "pass_cmp", "rush_att", "rush_yd", "rush_td", "rec", "rec_tgt", "rec_yd",
+                         "rec_td", "fum_lost",
+                         # Kicker/defense keys: same list as
+                         # api_player_game_logs so both feeds agree.
+                         "fgm", "fga", "fgm_0_19", "fgm_20_29", "fgm_30_39",
+                         "fgm_40_49", "fgm_50_59", "fgm_50p", "fgm_60p",
+                         "fgmiss", "fgmiss_20_29", "fgmiss_30_39",
+                         "fgmiss_40_49", "fgmiss_50_59", "fgmiss_50p",
+                         "fgmiss_60p", "xpm", "xpa", "xpmiss", "fgm_lng",
+                         "pts_allow", "yds_allow", "sack", "int", "fum_rec",
+                         "def_td", "def_st_td", "safe", "blk_kick", "ff"]}
 
             if schedule_by_week:
                 # Full path: schedule available - include opponent and date.
@@ -41758,6 +41826,99 @@ def api_defense_vs_position():
         return jsonify(clean_nan_for_json(payload))
     except Exception as e:
         logger.exception("[api_defense_vs_position] error")
+        return _api_err("Request failed", e)
+
+
+_DEF_RANKINGS_CACHE: Dict[str, tuple] = {}
+_DEF_RANKINGS_CACHE_TTL = 900  # seconds
+
+
+@app.route("/api/player-def-rankings/<team>")
+def api_player_def_rankings(team: str):
+    """Season-to-date defensive aggregates for the player modal's NFL
+    Rankings tab: points/yards allowed per game, sacks and takeaways with
+    ranks across all 32 teams, aggregated from the same Sleeper week files
+    the game logs use, plus the defense-vs-position block served by
+    /api/defense-vs-position. Values are null (never invented) when the
+    team has no played games yet.
+    """
+    try:
+        abbr = canon_team(team) or str(team or "").strip().upper()
+        season = int(request.args.get("season") or datetime.now().year)
+        _key = f"{abbr}:{season}"
+        _now = time.time()
+        _hit = _DEF_RANKINGS_CACHE.get(_key)
+        if _hit and _now - _hit[0] < _DEF_RANKINGS_CACHE_TTL:
+            return jsonify(_hit[1])
+        teams = sorted((load_teams_index() or {}).keys())
+        if abbr not in teams:
+            return jsonify({"error": "unknown team"}), 404
+        totals = {t: {"games": 0, "pts_allow": 0.0, "yds_allow": 0.0,
+                      "sack": 0.0, "takeaways": 0.0} for t in teams}
+        for _wk in range(1, 19):
+            _rows = _week_stat_index_rows(season, _wk)
+            if not _rows:
+                continue
+            for _t in teams:
+                _row = _rows.get(_t)
+                if not _row:
+                    continue
+                if _row.get("pts_allow") is None and _row.get("sack") is None:
+                    continue
+                _tt = totals[_t]
+                _tt["games"] += 1
+                _tt["pts_allow"] += float(_row.get("pts_allow") or 0)
+                _tt["yds_allow"] += float(_row.get("yds_allow") or 0)
+                _tt["sack"] += float(_row.get("sack") or 0)
+                _tt["takeaways"] += (float(_row.get("int") or 0)
+                                     + float(_row.get("fum_rec") or 0))
+
+        def _metric(metric: str, per_game: bool, lower_better: bool) -> dict:
+            _vals = []
+            for _t in teams:
+                _tt = totals[_t]
+                if _tt["games"] <= 0:
+                    continue
+                _v = _tt[metric] / _tt["games"] if per_game else _tt[metric]
+                _vals.append((_t, _v))
+            _vals.sort(key=lambda x: x[1], reverse=not lower_better)
+            _ranks: Dict[str, int] = {}
+            _prev = None
+            _rk = 0
+            for _i, (_t, _v) in enumerate(_vals):
+                if _prev is None or _v != _prev:
+                    _rk = _i + 1
+                    _prev = _v
+                _ranks[_t] = _rk
+            _mine = totals[abbr]
+            if _mine["games"] <= 0:
+                return {"value": None, "rank": None, "teams": len(_vals)}
+            _v = _mine[metric] / _mine["games"] if per_game else _mine[metric]
+            return {"value": round(_v, 1), "rank": _ranks.get(abbr),
+                    "teams": len(_vals)}
+
+        _vs = {}
+        try:
+            _table = _compute_defense_vs_position(season) or {}
+            _vs = (_table.get("teams") or {}).get(abbr) or {}
+        except Exception:
+            _vs = {}
+        payload = {
+            "team": abbr,
+            "season": season,
+            "games": totals[abbr]["games"],
+            "metrics": {
+                "pts_allow_pg": _metric("pts_allow", True, True),
+                "yds_allow_pg": _metric("yds_allow", True, True),
+                "sacks": _metric("sack", False, False),
+                "takeaways": _metric("takeaways", False, False),
+            },
+            "vs_position": _vs,
+        }
+        _DEF_RANKINGS_CACHE[_key] = (_now, payload)
+        return jsonify(payload)
+    except Exception as e:
+        logger.exception("[api_player_def_rankings] error")
         return _api_err("Request failed", e)
 
 

@@ -755,6 +755,270 @@ function _pmRenderValueHistoryChart(data) {
       }
 }
 
+// ── Draft Pick Modal ────────────────────────────────────────────────────────
+// Draft picks are class assets ("2027_1_mid"): several leagues hold one, so
+// there is no single holder to show. The modal carries the pick's value, its
+// value history, the pick-class ladder for the same season + round, and
+// recent Trade DB trades involving that class of pick. Pick clicks route
+// here explicitly; the player modal keeps rejecting pick ids.
+function _pickSwitchTab(tab, ev) {
+  if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+  const modal = document.getElementById('playerModal');
+  if (!modal) return;
+  modal.querySelectorAll('.pm-tab').forEach(t => {
+    const on = t.getAttribute('data-ptab') === tab;
+    t.classList.toggle('active', on);
+    t.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  modal.querySelectorAll('.pm-panel').forEach(p => p.classList.remove('pm-panel-active'));
+  const panel = document.getElementById('pm-pick-panel-' + tab);
+  if (panel) panel.classList.add('pm-panel-active');
+}
+
+function openPickModal(pickId, pickName) {
+  if (document.getElementById('playerModal')) {
+    closePlayerModal({ history: false, immediate: true, restoreFocus: false });
+  }
+  const overlay = document.createElement('div');
+  overlay.className = 'player-modal-overlay';
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) closePlayerModal();
+  });
+  const modal = document.createElement('div');
+  modal.className = 'player-modal';
+  modal.id = 'playerModal';
+  modal.setAttribute('role', 'dialog');
+  modal.setAttribute('aria-modal', 'true');
+  modal.setAttribute('aria-label', (pickName || 'Draft pick') + ': pick details');
+  modal.innerHTML = `
+    <div class="player-modal-header">
+      <div class="player-modal-headshot-container pm-pick-ticket">
+        <span class="pm-pick-ticket-icon"><i class="fa-solid fa-ticket"></i></span>
+      </div>
+      <div class="player-modal-title-section">
+        <div class="player-modal-title-text">
+          <h2 class="player-modal-name">${_pmEsc(pickName || 'Draft Pick')}</h2>
+          <div class="player-modal-meta"><span>Draft pick</span></div>
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+        <button class="player-modal-close" onclick="closePlayerModal()" aria-label="Close">×</button>
+      </div>
+    </div>
+    <div class="pm-tab-bar" role="tablist" aria-label="Pick details">
+      <button type="button" class="pm-tab active" role="tab" aria-selected="true" data-ptab="overview" onclick="_pickSwitchTab('overview', event)">Overview</button>
+      <button type="button" class="pm-tab" role="tab" aria-selected="false" data-ptab="trades" onclick="_pickSwitchTab('trades', event)">Trades</button>
+    </div>
+    <div class="player-modal-body" id="playerModalBody">
+      <div class="pm-panel pm-panel-active" id="pm-pick-panel-overview" role="tabpanel">
+        <div class="pm-loading">Loading pick…</div>
+      </div>
+      <div class="pm-panel" id="pm-pick-panel-trades" role="tabpanel">
+        <div class="pm-loading">Loading trades…</div>
+      </div>
+    </div>`;
+  overlay.appendChild(modal);
+  document.body.appendChild(overlay);
+  document.body.style.overflow = 'hidden';
+  overlay.dataset.playerId = String(pickId);
+
+  const overview = modal.querySelector('#pm-pick-panel-overview');
+  const tradesPanel = modal.querySelector('#pm-pick-panel-trades');
+  const _fmtV = (v) => (v == null || isNaN(+v)) ? '-'
+    : (Math.round(+v * 10) / 10).toLocaleString('en-US');
+  const _parseD = (s) => {
+    const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null;
+  };
+  const _dateLbl = (s) => {
+    const d = _parseD(s);
+    if (!d) return '';
+    const mn = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return mn[d.getMonth()] + ' ' + d.getDate();
+  };
+
+  let _detail = null;
+  let _history = [];
+  let _ladderFmt = '1qb';
+
+  function _renderPickChart(rangeDays) {
+    const chartDiv = document.getElementById('pmPickValueChart');
+    const sumEl = document.getElementById('pmPickVhSummary');
+    if (!chartDiv) return;
+    const pts = _history.filter(d => d && ((d.value_1qb ?? d.value) != null || d.value_sf != null));
+    if (!pts.length || !window.BRValueChart) {
+      chartDiv.innerHTML = '<div class="pm-vh-note" style="padding:10px 0;font-size:13px;color:var(--text-muted);">No value history for this pick yet.</div>';
+      if (sumEl) sumEl.innerHTML = '';
+      return;
+    }
+    const latestD = _parseD(pts[pts.length - 1].as_of_date);
+    let sub = pts;
+    if (isFinite(rangeDays) && latestD) {
+      const cutoff = latestD.getTime() - rangeDays * 86400000;
+      const f = pts.filter(d => { const dd = _parseD(d.as_of_date); return dd && dd.getTime() >= cutoff; });
+      if (f.length) sub = f;
+    }
+    const y1 = sub.map(d => (d.value_1qb ?? d.value) != null ? Number(d.value_1qb ?? d.value) : null);
+    const ysf = sub.map(d => d.value_sf != null ? Number(d.value_sf) : null);
+    const dual = y1.some((v, i) => v != null && ysf[i] != null && Math.abs(v - ysf[i]) > 1);
+    const series = [{ name: dual ? '1QB' : 'Value', values: y1, color: window.BRValueChart.heroColor, width: 3, hero: true }];
+    if (dual) series.push({ name: 'SF', values: ysf, color: window.BRValueChart.sky, width: 1.5, dash: '8 5' });
+    const vals = y1.filter(v => v != null);
+    if (sumEl) {
+      if (vals.length >= 2) {
+        const first = vals[0], last = vals[vals.length - 1];
+        const diff = last - first;
+        const pct = first ? (diff / first) * 100 : 0;
+        const dir = pct > 0.5 ? 'up' : pct < -0.5 ? 'down' : 'flat';
+        const arrow = dir === 'up' ? '▲' : dir === 'down' ? '▼' : '→';
+        const sign = diff > 0 ? '+' : diff < 0 ? '−' : '';
+        sumEl.innerHTML = '<div class="pm-vh-now"><span class="pm-vh-now-lbl">' + (dual ? '1QB value' : 'Value')
+          + '</span><span class="pm-vh-now-val">' + _fmtV(last) + '</span></div>'
+          + '<div class="pm-vh-move"><div class="pm-vh-move-row"><span class="pm-vh-delta ' + dir + '">'
+          + arrow + ' ' + sign + _fmtV(Math.abs(diff)) + ' · ' + sign + Math.abs(pct).toFixed(1) + '%</span></div></div>';
+      } else {
+        sumEl.innerHTML = '';
+      }
+    }
+    const isMobile = window.innerWidth <= 768;
+    const chartHeight = isMobile ? 200 : 250;
+    chartDiv.style.height = chartHeight + 'px';
+    chartDiv.innerHTML = '';
+    window.BRValueChart.render(chartDiv, {
+      height: chartHeight,
+      labels: sub.map(d => _dateLbl(d.as_of_date)),
+      series,
+      band: dual,
+      peakLow: true,
+      fmtVal: (v) => _fmtV(v),
+    });
+  }
+
+  function _renderPickOverview() {
+    if (!_detail || !overview) return;
+    const d = _detail;
+    const nameEl = modal.querySelector('.player-modal-name');
+    if (nameEl && d.name) nameEl.textContent = d.name;
+    const pts = _history.filter(x => x && (x.value_1qb ?? x.value) != null);
+    const v1 = pts.length ? Number(pts[pts.length - 1].value_1qb ?? pts[pts.length - 1].value) : d.value;
+    const vsf = (() => {
+      const sp = _history.filter(x => x && x.value_sf != null);
+      return sp.length ? Number(sp[sp.length - 1].value_sf) : d.sf_value;
+    })();
+    let chg30 = null, peak = null;
+    if (pts.length) {
+      peak = Math.max.apply(null, pts.map(x => Number(x.value_1qb ?? x.value)));
+      const latestD = _parseD(pts[pts.length - 1].as_of_date);
+      if (latestD && pts.length >= 2) {
+        const cutoff = latestD.getTime() - 30 * 86400000;
+        const base = pts.filter(x => { const dd = _parseD(x.as_of_date); return dd && dd.getTime() <= cutoff; });
+        const b = base.length ? Number(base[base.length - 1].value_1qb ?? base[base.length - 1].value) : Number(pts[0].value_1qb ?? pts[0].value);
+        if (b) chg30 = ((v1 - b) / b) * 100;
+      }
+    }
+    const chg30Txt = chg30 == null ? '-'
+      : (chg30 > 0 ? '+' : chg30 < 0 ? '−' : '') + Math.abs(chg30).toFixed(1) + '%';
+    const hero = '<div class="pm-hero-row">'
+      + '<div class="pm-hero-stat pm-hero-primary"><div class="pm-hero-label">Value</div>'
+      + '<div class="pm-hero-val">' + _fmtV(v1 != null ? v1 : d.value) + '</div>'
+      + '<div class="pm-hero-sub">1QB</div></div>'
+      + '<div class="pm-hero-stat"><div class="pm-hero-label">SF Value</div>'
+      + '<div class="pm-hero-val">' + _fmtV(vsf != null ? vsf : d.sf_value) + '</div>'
+      + '<div class="pm-hero-sub">Superflex</div></div>'
+      + '<div class="pm-hero-stat"><div class="pm-hero-label">30D Change</div>'
+      + '<div class="pm-hero-val">' + chg30Txt + '</div>'
+      + '<div class="pm-hero-sub">1QB value</div></div>'
+      + '<div class="pm-hero-stat"><div class="pm-hero-label">Peak</div>'
+      + '<div class="pm-hero-val">' + _fmtV(peak != null ? peak : (v1 != null ? v1 : d.value)) + '</div>'
+      + '<div class="pm-hero-sub">Tracked history</div></div>'
+      + '</div>';
+    const ranges = [['7D', 7], ['30D', 30], ['90D', 90], ['All', Infinity]];
+    const chartBlock = '<div class="player-modal-section">'
+      + '<div class="pm-section-header"><span class="pm-section-label">Value History</span></div>'
+      + '<div class="pm-vh-summary" id="pmPickVhSummary" aria-live="polite"></div>'
+      + '<div class="otc-day-filters pvc-range-bar" id="pmPickRangeBar">'
+      + ranges.map(([lbl, days]) => '<button type="button" class="otc-day-filter pvc-range-btn' + (!isFinite(days) ? ' is-active' : '') + '" data-days="' + days + '">' + lbl + '</button>').join('')
+      + '</div>'
+      + '<div id="pmPickValueChart"></div></div>';
+    const ladderRows = (d.ladder || []).map(r => {
+      const val = _ladderFmt === 'sf' ? r.sf_value : r.value;
+      return '<div class="pm-pick-ladder-row' + (r.is_current ? ' is-current' : '') + '">'
+        + '<span class="pm-pick-ladder-name">' + _pmEsc(r.name) + '</span>'
+        + '<span class="pm-pick-ladder-val">' + _fmtV(val) + '</span></div>';
+    }).join('');
+    const ladder = '<div class="player-modal-section">'
+      + '<div class="pm-section-header"><span class="pm-section-label">Pick Class · ' + d.season + ' Round ' + d.round + '</span>'
+      + '<div class="otc-day-filters pvc-range-bar" id="pmPickLadderToggle">'
+      + '<button type="button" class="otc-day-filter pvc-range-btn is-active" data-fmt="1qb">1QB</button>'
+      + '<button type="button" class="otc-day-filter pvc-range-btn" data-fmt="sf">SF</button></div></div>'
+      + '<div id="pmPickLadder">' + (ladderRows || '<div class="pm-loading">No ladder values for this class.</div>') + '</div></div>';
+    overview.innerHTML = hero + '<hr class="pm-section-divider">' + chartBlock + ladder;
+    const bar = document.getElementById('pmPickRangeBar');
+    if (bar) bar.addEventListener('click', (e) => {
+      const b = e.target.closest('.pvc-range-btn');
+      if (!b) return;
+      bar.querySelectorAll('.pvc-range-btn').forEach(x => x.classList.toggle('is-active', x === b));
+      _renderPickChart(parseFloat(b.getAttribute('data-days')));
+    });
+    const tog = document.getElementById('pmPickLadderToggle');
+    if (tog) tog.addEventListener('click', (e) => {
+      const b = e.target.closest('.pvc-range-btn');
+      if (!b) return;
+      _ladderFmt = b.getAttribute('data-fmt');
+      tog.querySelectorAll('.pvc-range-btn').forEach(x => x.classList.toggle('is-active', x === b));
+      const lad = document.getElementById('pmPickLadder');
+      if (lad && _detail) {
+        lad.innerHTML = (_detail.ladder || []).map(r => {
+          const val = _ladderFmt === 'sf' ? r.sf_value : r.value;
+          return '<div class="pm-pick-ladder-row' + (r.is_current ? ' is-current' : '') + '">'
+            + '<span class="pm-pick-ladder-name">' + _pmEsc(r.name) + '</span>'
+            + '<span class="pm-pick-ladder-val">' + _fmtV(val) + '</span></div>';
+        }).join('');
+      }
+    });
+    _renderPickChart(Infinity);
+  }
+
+  function _renderPickTrades() {
+    if (!tradesPanel || !_detail) return;
+    const trades = _detail.trades || [];
+    if (!trades.length) {
+      tradesPanel.innerHTML = '<div class="pm-loading">No recent trades for this pick class.</div>';
+      return;
+    }
+    const asset = (a) => '<div class="pm-pick-asset">' + _pmEsc(a.name)
+      + (a.position ? ' <span class="pm-pick-asset-pos">' + _pmEsc(a.position) + '</span>' : '') + '</div>';
+    tradesPanel.innerHTML = '<div class="player-modal-section">'
+      + '<div class="pm-section-header"><span class="pm-section-label">Recent Trades · '
+      + _detail.season + ' Round ' + _detail.round + ' picks</span></div>'
+      + trades.map(t => '<div class="pm-trade-card"><div class="pm-trade-head"><div class="pm-trade-head-main">'
+        + '<span class="pm-trade-date">' + _pmEsc(t.date || '') + '</span></div></div>'
+        + '<div class="pm-trade-body"><div class="pm-trade-col">' + (t.side_a || []).map(asset).join('') + '</div>'
+        + '<div class="pm-trade-swap">⇄</div>'
+        + '<div class="pm-trade-col">' + (t.side_b || []).map(asset).join('') + '</div></div></div>').join('')
+      + '</div>';
+  }
+
+  Promise.all([
+    _pmFetch('/api/pick-details/' + encodeURIComponent(pickId), 15000)
+      .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }),
+    _pmFetch('/api/player-value-history/' + encodeURIComponent(pickId) + '?days=365&league_type=1qb', 15000)
+      .then(r => (r.ok ? r.json() : { history: [] }))
+      .catch(() => ({ history: [] })),
+  ]).then(([d, h]) => {
+    if (!modal.isConnected) return;
+    _detail = d;
+    _history = (h && h.history) || [];
+    _renderPickOverview();
+    _renderPickTrades();
+  }).catch(() => {
+    if (!modal.isConnected) return;
+    if (overview) overview.innerHTML = '<div class="pm-loading">Pick details unavailable right now.</div>';
+    if (tradesPanel) tradesPanel.innerHTML = '';
+  });
+}
+window.openPickModal = openPickModal;
+
 function openPlayerModal(playerId, playerName, opts) {
   opts = opts || {};
   if (!opts.teamNavigation) {
@@ -1130,9 +1394,20 @@ function openPlayerModal(playerId, playerName, opts) {
         }
       } catch (e) { /* watchlist store optional */ }
 
-      // Update headshot
+      // Update headshot. Defenses never render an NFL/ESPN logo: the
+      // identity slot shows the site's two-tone brTeamBadge instead. A
+      // kicker with no ESPN headshot falls back to his team's badge too.
       const headshotEl = document.getElementById('playerModalHeadshot');
-      if (headshotEl && data.espnHeadshot) {
+      const _posU = String(data.position || '').toUpperCase();
+      const _isDefId = _posU === 'DEF' || _posU === 'DST';
+      const _isKickId = _posU === 'K' || _posU === 'PK';
+      if ((_isDefId || (_isKickId && !data.espnHeadshot)) && data.team
+          && typeof window.brTeamBadge === 'function') {
+        const _badge = document.createElement('span');
+        _badge.className = 'pm-def-badge';
+        _badge.innerHTML = window.brTeamBadge(data.team, 'lg');
+        if (headshotEl) headshotEl.replaceWith(_badge);
+      } else if (headshotEl && data.espnHeadshot) {
         headshotEl.dataset.raw = data.espnHeadshot;
         headshotEl.onerror = function () {
           if (this.dataset.raw && this.src !== this.dataset.raw) { this.src = this.dataset.raw; }
@@ -2047,6 +2322,7 @@ function openPlayerModal(playerId, playerName, opts) {
       pmTabBar.dataset.pmSeason = season;
       pmTabBar.dataset.pmPlayerName = data.name || playerName || '';
       pmTabBar.dataset.pmPosition = data.position || '';
+      pmTabBar.dataset.pmTeam = data.team || '';
       pmTabBar.dataset.pmPpgRank = (data.stats && data.stats.ppg_rank != null) ? String(data.stats.ppg_rank) : '';
       // Belt-and-braces: the meta render above already ran, so if the
       // role payload was noted while this callback was still running
@@ -2101,6 +2377,49 @@ function openPlayerModal(playerId, playerName, opts) {
       }
       const breakoutPanel = document.getElementById('pm-panel-breakout');
       if (breakoutPanel) breakoutPanel._breakoutData = resolvedBreakoutData;
+
+      // ── Kicker / Defense tab set ─────────────────────────────────────────
+      // Kickers get Overview + Game Logs only; defenses add the NFL
+      // Rankings tab. Every skill-only tab (Team, Advanced, Rookie,
+      // Breakout, Trades, Live) is hidden outright for both.
+      const _kdPos = String(data.position || '').toUpperCase();
+      const _isKd = _kdPos === 'K' || _kdPos === 'PK' || _kdPos === 'DEF' || _kdPos === 'DST';
+      if (pmTabBar) {
+        const _oldNflBtn = pmTabBar.querySelector('.pm-tab[data-tab="nflrankings"]');
+        if (_oldNflBtn) _oldNflBtn.remove();
+        const _oldNflPanel = document.getElementById('pm-panel-nflrankings');
+        if (_oldNflPanel) _oldNflPanel.remove();
+      }
+      if (_isKd && pmTabBar) {
+        pmTabBar.querySelectorAll('.pm-tab').forEach(_t => {
+          const _tn = _t.getAttribute('data-tab');
+          if (_tn !== 'overview' && _tn !== 'stats') {
+            _t.style.display = 'none';
+            _t.disabled = true;
+          }
+        });
+        if (_kdPos === 'DEF' || _kdPos === 'DST') {
+          const _nflBtn = document.createElement('button');
+          _nflBtn.type = 'button';
+          _nflBtn.className = 'pm-tab';
+          _nflBtn.setAttribute('role', 'tab');
+          _nflBtn.setAttribute('aria-selected', 'false');
+          _nflBtn.dataset.tab = 'nflrankings';
+          _nflBtn.textContent = 'NFL Rankings';
+          _nflBtn.onclick = function(e) { pmSwitchTab('nflrankings', e); };
+          const _statsBtn = pmTabBar.querySelector('.pm-tab[data-tab="stats"]');
+          if (_statsBtn) pmTabBar.insertBefore(_nflBtn, _statsBtn);
+          else pmTabBar.appendChild(_nflBtn);
+          const _statsPanel = document.getElementById('pm-panel-stats');
+          const _nflPanel = document.createElement('div');
+          _nflPanel.className = 'pm-panel';
+          _nflPanel.id = 'pm-panel-nflrankings';
+          _nflPanel.setAttribute('role', 'tabpanel');
+          if (_statsPanel && _statsPanel.parentElement) {
+            _statsPanel.parentElement.insertBefore(_nflPanel, _statsPanel);
+          }
+        }
+      }
 
       // Must be set before pmSwitchTab is called so the metrics lazy-load check works
       if (pmTabBar) pmTabBar.dataset.pmHasMetrics = hasMetrics ? '1' : '';
@@ -3548,6 +3867,69 @@ document.addEventListener('click', function (e) {
   _pmWlNoteEdit(btn.getAttribute('data-pm-note'));
 });
 
+// ── NFL Rankings tab (defenses) ─────────────────────────────────────────────
+// Same .nt-* grammar as the /nfl-teams page: ranked rows with a percentile
+// bar and rank badge, then the Defense vs Position block with that page's
+// ease coloring. Data comes from /api/player-def-rankings/<team>.
+function _pmDefRankBadge(rank) {
+  if (!rank) return '<span class="nt-rbadge">N/A</span>';
+  const tier = rank <= 10 ? ' nt-tier-g' : (rank >= 23 ? ' nt-tier-b' : '');
+  return '<span class="nt-rbadge' + tier + '">#' + rank + '</span>';
+}
+
+function _pmRenderDefRankings(j, team, season) {
+  const EASE_FG = { 1: '#22c55e', 2: '#84cc16', 3: '#f59e0b', 4: '#ef4444' };
+  const EASE_BG = { 1: '#22c55e18', 2: '#84cc1618', 3: '#f59e0b18', 4: '#ef444418' };
+  const easeTier = (rank, total) => {
+    if (!rank || !total) return 0;
+    const pct = rank / total;
+    return pct <= 0.25 ? 1 : pct <= 0.50 ? 2 : pct <= 0.75 ? 3 : 4;
+  };
+  const rows = [
+    ['Points Allowed / Game', j.metrics && j.metrics.pts_allow_pg],
+    ['Yards Allowed / Game', j.metrics && j.metrics.yds_allow_pg],
+    ['Sacks', j.metrics && j.metrics.sacks],
+    ['Takeaways', j.metrics && j.metrics.takeaways],
+  ];
+  let h = '<section class="nt-psec"><h3>Team Defense</h3>';
+  rows.forEach(([label, m]) => {
+    m = m || {};
+    const w = m.rank ? Math.max(4, Math.round((33 - m.rank) / 32 * 100)) : 4;
+    const val = m.value != null ? Number(m.value).toFixed(1) : 'N/A';
+    h += '<div class="nt-erow"><div class="nt-elab">' + label
+      + '<span class="nt-eval">' + val + '</span></div>'
+      + '<div class="nt-bar"><i style="width:' + w + '%"></i></div>'
+      + '<div class="nt-erk">' + _pmDefRankBadge(m.rank) + '</div></div>';
+  });
+  h += '<p class="nt-fine">Season to date · ' + (j.games || 0) + ' games · Ranks out of 32.</p></section>';
+  const vp = j.vs_position || {};
+  let cells = '';
+  ['QB', 'RB', 'WR', 'TE'].forEach(p => {
+    const c = vp[p];
+    if (!c || c.fpts_ppr_pg == null) return;
+    const tier = easeTier(c.rank, c.total);
+    const fg = tier ? EASE_FG[tier] : 'inherit';
+    const bg = tier ? EASE_BG[tier] : null;
+    const badge = c.rank
+      ? '<span class="nt-rbadge"' + (bg ? ' style="background:' + bg + ';color:' + fg + '"' : '') + '>#' + c.rank + '</span>'
+      : '';
+    cells += '<div class="nt-def4cell"><div class="nt-def4pos">vs ' + p + '</div>'
+      + '<div class="nt-def4val"><b style="color:' + fg + '">' + Number(c.fpts_ppr_pg).toFixed(1) + '</b></div>'
+      + '<div class="nt-fine">FPTS/G</div><div>' + badge + '</div></div>';
+  });
+  h += '<section class="nt-psec"><h3>Defense vs Position</h3>';
+  if (cells) {
+    h += '<div class="nt-def4">' + cells + '</div>'
+      + '<p class="nt-fine">Fantasy points allowed per game (PPR). Rank 1 = most allowed = easiest matchup. Only completed games count.</p>';
+  } else {
+    h += '<p class="nt-fine">Defensive matchup data is not available for this team and season.</p>';
+  }
+  h += '</section>';
+  h += '<a class="pm-nfl-link" href="/nfl-teams?team=' + encodeURIComponent(team)
+    + '&season=' + encodeURIComponent(season) + '">Open ' + team + ' on NFL Team Rankings</a>';
+  return h;
+}
+
 // ── Player Modal Tab Switching (global) ──────────────────────────────────────
 function pmSwitchTab(tab, clickEvent) {
   // A few dashboard surfaces use delegated player-row click handlers. Keep a
@@ -3622,6 +4004,19 @@ function pmSwitchTab(tab, clickEvent) {
     const match = path.match(/\/(sleeper|espn|yahoo|mfl)\/(\d+)\/([^\/]+)/);
     const leagueIdForMetrics = match ? match[3] : null;
     loadAdvancedMetrics(playerId, leagueIdForMetrics, 'auto');
+  }
+
+  // ── Lazy-load NFL Rankings tab (defenses) ────────────────────────────────
+  if (tab === 'nflrankings' && panel && !panel.dataset.loaded) {
+    panel.dataset.loaded = '1';
+    const _defTeam = (pmTabBar.dataset.pmTeam || '').toUpperCase();
+    panel.innerHTML = '<div class="pm-loading">Loading rankings…</div>';
+    _pmFetch(`/api/player-def-rankings/${encodeURIComponent(_defTeam)}?season=${encodeURIComponent(season)}`, 15000)
+      .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(j => { panel.innerHTML = _pmRenderDefRankings(j, _defTeam, season); })
+      .catch(() => {
+        panel.innerHTML = '<div class="pm-loading">Rankings unavailable right now.</div>';
+      });
   }
 
   // ── Lazy-load Breakout tab ───────────────────────────────────────────────
@@ -5933,6 +6328,75 @@ function _buildStatsHTML(game_logs_by_year, skipHeader, positionHint, seasonTeam
   const _USE = [
     _C('wopr', 'WOPR', _aGet('wopr'), (v) => v.toFixed(2), 'wopr', 'avg', 'adv', true),
   ];
+  // Kicker columns: made/att pairs by distance bucket, from the real
+  // Sleeper keys (fgm_<bucket> makes, fgmiss_<bucket> misses). fgm_50p is
+  // the 50+ total and already includes the 50-59 and 60+ makes. There is
+  // no fgmiss_0_19 key, so the 0-19 attempts are what is left of FGA
+  // after the other buckets; when any input is missing the column shows
+  // makes only rather than an invented attempt count.
+  const _pairCol = (k, h, madeFn, attFn) => {
+    const nums = (g) => {
+      const s = g.stats || {};
+      const m = madeFn(s);
+      if (m == null) return null;
+      return [m, attFn ? attFn(s, m) : null];
+    };
+    const col = _C(k, h,
+      (g) => { const p = nums(g); return p ? (p[1] == null ? String(p[0]) : p[0] + '/' + p[1]) : null; },
+      (v) => String(v), '', 'pair');
+    col.raw = nums;
+    return col;
+  };
+  const _bAtt = (mk, msk) => (s) => {
+    const m = _num(s[mk]), ms = _num(s[msk]);
+    return (m == null || ms == null) ? null : m + ms;
+  };
+  const _made50 = (s) => {
+    const t = _num(s.fgm_50p);
+    if (t != null) return t;
+    const a = _num(s.fgm_50_59), b = _num(s.fgm_60p);
+    return (a == null && b == null) ? null : (a || 0) + (b || 0);
+  };
+  const _att50 = (s, m) => {
+    const ms = _num(s.fgmiss_50p);
+    if (ms != null) return m + ms;
+    const a = _bAtt('fgm_50_59', 'fgmiss_50_59')(s);
+    const b = _bAtt('fgm_60p', 'fgmiss_60p')(s);
+    return (a == null || b == null) ? null : a + b;
+  };
+  const _KICK = [
+    _C('fgm', 'FGM', _sGet('fgm'), _r0, '', 'sum'),
+    _C('fga', 'FGA', _sGet('fga'), _r0, '', 'sum'),
+    _pairCol('fg0', '0-19', (s) => _num(s.fgm_0_19), (s, m) => {
+      const fga = _num(s.fga);
+      if (fga == null) return null;
+      const parts = [_bAtt('fgm_20_29', 'fgmiss_20_29')(s), _bAtt('fgm_30_39', 'fgmiss_30_39')(s),
+        _bAtt('fgm_40_49', 'fgmiss_40_49')(s), _att50(s, _made50(s) || 0)];
+      return parts.some((p) => p == null) ? null : fga - parts.reduce((a, b) => a + b, 0);
+    }),
+    _pairCol('fg20', '20-29', (s) => _num(s.fgm_20_29), (s, m) => { const a = _bAtt('fgm_20_29', 'fgmiss_20_29')(s); return a; }),
+    _pairCol('fg30', '30-39', (s) => _num(s.fgm_30_39), (s, m) => { const a = _bAtt('fgm_30_39', 'fgmiss_30_39')(s); return a; }),
+    _pairCol('fg40', '40-49', (s) => _num(s.fgm_40_49), (s, m) => { const a = _bAtt('fgm_40_49', 'fgmiss_40_49')(s); return a; }),
+    _pairCol('fg50', '50+', _made50, _att50),
+    _C('xpm', 'XPM', _sGet('xpm'), _r0, '', 'sum'),
+    _C('xpa', 'XPA', _sGet('xpa'), _r0, '', 'sum'),
+    _C('fglng', 'Long', _sGet('fgm_lng'), _r0, '', 'max'),
+  ];
+  // Defense columns: Sleeper team-defense keys (rows keyed by team
+  // abbreviation). Def TD counts return TDs (def_td) plus special-teams
+  // return TDs (def_st_td), the two Sleeper touchdown keys for a D/ST.
+  const _DEF = [
+    _C('dpa', 'PA', _sGet('pts_allow'), _r0, '', 'sum'),
+    _C('dsack', 'Sack', _sGet('sack'), _r0, '', 'sum'),
+    _C('dint', 'INT', _sGet('int'), _r0, '', 'sum'),
+    _C('dfr', 'FR', _sGet('fum_rec'), _r0, '', 'sum'),
+    _C('dtd', 'TD', (g) => {
+      const s = g.stats || {};
+      const a = _num(s.def_td), b = _num(s.def_st_td);
+      return (a == null && b == null) ? null : (a || 0) + (b || 0);
+    }, _r0, '', 'sum'),
+    _C('dsfty', 'Sfty', _sGet('safe'), _r0, '', 'sum'),
+  ];
   const _RUSH_COMPACT = ['car', 'ryd', 'rypa', 'rtd'];
   const _RATE_BASE = { rypa: ['rush_yd', 'rush_att'], ypt: ['rec_yd', 'rec_tgt'], pypa: ['pass_yd', 'pass_att'] };
 
@@ -5947,7 +6411,10 @@ function _buildStatsHTML(game_logs_by_year, skipHeader, positionHint, seasonTeam
     patt: 40, pcmp: 40, pyd: 46, pypa: 46, ptd: 34, pint: 38,
     car: 38, ryd: 46, rypa: 50, carpct: 46, rtd: 34, btk: 40, rzcar: 54, ybc: 46,
     tar: 38, rec: 38, recyd: 46, rectd: 34, ypt: 50, tspct: 46, adot: 50, rztar: 54,
-    wopr: 58 };
+    wopr: 58,
+    fgm: 38, fga: 38, fg0: 48, fg20: 52, fg30: 52, fg40: 52, fg50: 48,
+    xpm: 38, xpa: 38, fglng: 44,
+    dpa: 44, dsack: 44, dint: 38, dfr: 38, dtd: 34, dsfty: 42 };
 
   // Sectioned column groups for one season. A column shows only when at least
   // one real game has a value for it, so seasons without advanced rows render
@@ -5964,6 +6431,14 @@ function _buildStatsHTML(game_logs_by_year, skipHeader, positionHint, seasonTeam
     const groups = [];
     const fant = _vis(_FANT);
     if (fant.length) groups.push({ label: 'Fantasy', cols: fant });
+    if (POS === 'K' || POS === 'PK') {
+      const cols = _vis(_KICK);
+      if (cols.length) groups.push({ label: 'Kicking', cols });
+    }
+    if (POS === 'DEF' || POS === 'DST') {
+      const cols = _vis(_DEF);
+      if (cols.length) groups.push({ label: 'Defense', cols });
+    }
     if (hasPass || POS === 'QB') {
       const cols = _vis(_PASS);
       if (cols.length) groups.push({ label: 'Passing', cols });
@@ -5987,6 +6462,14 @@ function _buildStatsHTML(game_logs_by_year, skipHeader, positionHint, seasonTeam
       // excluded too: a projection has no finish to rank.
       const _nf = (cols) => cols.filter((c) => c.src !== 'adv' && c.k !== 'rank');
       groups.push({ label: 'Fantasy', cols: _nf(_FANT) });
+      if (POS === 'K' || POS === 'PK') {
+        groups.push({ label: 'Kicking', cols: _nf(_KICK) });
+        return groups;
+      }
+      if (POS === 'DEF' || POS === 'DST') {
+        groups.push({ label: 'Defense', cols: _nf(_DEF) });
+        return groups;
+      }
       const rushC = _nf(_RUSH.filter((c) => _RUSH_COMPACT.includes(c.k)));
       if (POS === 'QB') {
         groups.push({ label: 'Passing', cols: _nf(_PASS) });
@@ -6005,11 +6488,14 @@ function _buildStatsHTML(game_logs_by_year, skipHeader, positionHint, seasonTeam
   // Season aggregates over real (played, non-projection) games.
   const _SUM_S = { car: 'rush_att', ryd: 'rush_yd', rtd: 'rush_td', tar: 'rec_tgt', rec: 'rec',
                    recyd: 'rec_yd', rectd: 'rec_td', patt: 'pass_att', pyd: 'pass_yd',
-                   ptd: 'pass_td', pint: 'pass_int' };
+                   ptd: 'pass_td', pint: 'pass_int',
+                   fgm: 'fgm', fga: 'fga', xpm: 'xpm', xpa: 'xpa',
+                   dpa: 'pts_allow', dsack: 'sack', dint: 'int', dfr: 'fum_rec',
+                   dtd: 'def_td', dstd: 'def_st_td', dsfty: 'safe' };
   const _SUM_A = { xfp: 'xfp', btk: 'btk', rzcar: 'rz_carries', rztar: 'rz_targets' };
   const _AVG_A = { snp: 'snap_pct', carp: 'carry_share', tsp: 'target_share', adot: 'adot', wopr: 'wopr' };
   const _seasonAgg = (realGames) => {
-    const agg = { n: 0, pts: 0, ybcW: 0, ybcC: 0 };
+    const agg = { n: 0, pts: 0, ybcW: 0, ybcC: 0, fgLng: 0 };
     Object.keys(_SUM_S).forEach((k) => { agg[k] = 0; });
     Object.keys(_SUM_A).forEach((k) => { agg[k] = 0; });
     Object.keys(_AVG_A).forEach((k) => { agg[k] = []; });
@@ -6025,6 +6511,8 @@ function _buildStatsHTML(game_logs_by_year, skipHeader, positionHint, seasonTeam
       });
       const ybc = _num(a.ybc), car = _num(s.rush_att);
       if (ybc != null && car) { agg.ybcW += ybc * car; agg.ybcC += car; }
+      const _lng = _num(s.fgm_lng);
+      if (_lng != null && _lng > agg.fgLng) agg.fgLng = _lng;
     });
     return agg;
   };
@@ -6040,6 +6528,8 @@ function _buildStatsHTML(game_logs_by_year, skipHeader, positionHint, seasonTeam
     wopr: _mean(agg.wopr),
     ybc: agg.ybcC ? agg.ybcW / agg.ybcC : null,
     td: agg.rtd + agg.rectd,
+    fgpct: agg.fga ? (agg.fgm / agg.fga) * 100 : null,
+    dtdAll: (agg.dtd || 0) + (agg.dstd || 0),
   });
 
   // Mini-stat strip spec per position. Each item:
@@ -6056,6 +6546,26 @@ function _buildStatsHTML(game_logs_by_year, skipHeader, positionHint, seasonTeam
       ['TD', 'td', pa(agg.ptd), agg.ptd, _r1, _r0],
       ['INT', 'int', pa(agg.pint), agg.pint, _r1, _r0],
       ['SNP%', 'snpPct', d.snp, d.snp, _r0, _r0],
+    ];
+    if (POS === 'K' || POS === 'PK') return [
+      ['G', '', n, n, _r0, _r0],
+      ['Pts', 'pts', pa(agg.pts), agg.pts, _r1, (v) => fmtPts(v)],
+      ['FGM', '', pa(agg.fgm), agg.fgm, _r0, _r0],
+      ['FGA', '', pa(agg.fga), agg.fga, _r0, _r0],
+      ['FG%', '', d.fgpct, d.fgpct, (v) => Math.round(v) + '%', (v) => Math.round(v) + '%'],
+      ['XPM', '', pa(agg.xpm), agg.xpm, _r0, _r0],
+      ['XPA', '', pa(agg.xpa), agg.xpa, _r0, _r0],
+      ['Long', '', agg.fgLng || null, agg.fgLng || null, _r0, _r0],
+    ];
+    if (POS === 'DEF' || POS === 'DST') return [
+      ['G', '', n, n, _r0, _r0],
+      ['Pts', 'pts', pa(agg.pts), agg.pts, _r1, (v) => fmtPts(v)],
+      ['PA', '', pa(agg.dpa), agg.dpa, _r0, _r0],
+      ['Sack', '', pa(agg.dsack), agg.dsack, _r0, _r0],
+      ['INT', '', pa(agg.dint), agg.dint, _r0, _r0],
+      ['FR', '', pa(agg.dfr), agg.dfr, _r0, _r0],
+      ['TD', '', pa(d.dtdAll), d.dtdAll, _r0, _r0],
+      ['Sfty', '', pa(agg.dsfty), agg.dsfty, _r0, _r0],
     ];
     if (POS === 'RB') return [
       ['G', '', n, n, _r0, _r0],
@@ -6079,6 +6589,8 @@ function _buildStatsHTML(game_logs_by_year, skipHeader, positionHint, seasonTeam
     ];
   };
   const _stripLabels = () => {
+    if (POS === 'K' || POS === 'PK') return ['G', 'Pts', 'FGM', 'FGA', 'FG%', 'XPM', 'XPA', 'Long'];
+    if (POS === 'DEF' || POS === 'DST') return ['G', 'Pts', 'PA', 'Sack', 'INT', 'FR', 'TD', 'Sfty'];
     if (POS === 'QB') return ['G', 'Pts', 'Att', 'Yd', 'Y/A', 'TD', 'INT', 'SNP%'];
     if (POS === 'RB') return ['G', 'Pts', 'Car', 'Yd', 'Yd/A', 'TD', 'BTK', 'SNP%'];
     return ['G', 'Pts', 'Tar', 'Rec', 'Yd', 'YPT', 'TD', 'SNP%'];
@@ -6096,6 +6608,20 @@ function _buildStatsHTML(game_logs_by_year, skipHeader, positionHint, seasonTeam
   // meaningful season total and render a dash.
   const _totFor = (col, realGames) => {
     if (col.agg === 'none') return null;
+    if (col.agg === 'pair') {
+      // Made/att pairs total only over games whose attempts are known, so
+      // the season pair never mixes a partial attempt count.
+      let m = 0, a = 0, any = false;
+      realGames.forEach((g) => {
+        const p = col.raw && col.raw(g);
+        if (p && p[1] != null) { m += p[0]; a += p[1]; any = true; }
+      });
+      return any ? m + '/' + a : null;
+    }
+    if (col.agg === 'max') {
+      const vals = realGames.map((g) => col.get(g)).filter((v) => v != null);
+      return vals.length ? Math.max.apply(null, vals) : null;
+    }
     if (col.agg === 'rate') {
       const base = _RATE_BASE[col.k] || [];
       let nn = 0, dd = 0;
@@ -6208,7 +6734,9 @@ function _buildStatsHTML(game_logs_by_year, skipHeader, positionHint, seasonTeam
       const realGames = gameLogs.filter((g) => {
         if (g.is_bye || g.is_projection) return false;
         const s = g.stats || {};
-        return s.pass_yd != null || s.rush_att != null || s.rec != null || s.rec_tgt != null;
+        return s.pass_yd != null || s.rush_att != null || s.rec != null || s.rec_tgt != null
+          || s.fgm != null || s.xpm != null || s.fgm_0_19 != null
+          || s.pts_allow != null || s.sack != null;
       });
       let projTotalPts = 0, projGames = 0;
       gameLogs.forEach((g) => {
@@ -6303,7 +6831,9 @@ function _buildStatsHTML(game_logs_by_year, skipHeader, positionHint, seasonTeam
         const isBye = game.is_bye === true;
         const s = game.stats || {};
         const hasAnyStats = !isBye && (
-          s.pass_yd != null || s.rush_att != null || s.rec != null || s.rec_tgt != null);
+          s.pass_yd != null || s.rush_att != null || s.rec != null || s.rec_tgt != null
+          || s.fgm != null || s.xpm != null || s.fgm_0_19 != null
+          || s.pts_allow != null || s.sack != null);
         const rowClass = isBye ? 'game-log-table-row game-log-bye'
           : hasAnyStats ? 'game-log-table-row' : 'game-log-table-row game-log-no-stats';
         const ptsStep = hasAnyStats && game.fantasy_pts != null ? _glWashStep('pts', game.fantasy_pts) : 0;
