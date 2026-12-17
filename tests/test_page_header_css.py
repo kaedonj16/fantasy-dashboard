@@ -32,13 +32,14 @@ def test_rookies_title_suppresses_global_h1_bar_and_export_button_is_styled():
 
 
 def test_rookies_mobile_controls_are_compact():
-    """Phone controls regression (Kaedon's 2026-12-02 screenshot): the
-    position pills rendered as 44px square tiles stranded left, the
-    redundant class tag took a centered row of its own, Class/Sort
-    stacked label-over-select like form fields, and Export wrapped
-    under the subtitle. The page-local mobile rules must keep: pills
-    as one even segmented row, no tag row, inline select labels, and
-    Export pinned to the title row."""
+    """Phone controls regression (Kaedon's 2026-12-02 screenshot, then
+    the 2026-12-16 compact rework on the Player Rankings template):
+    the position pills rendered as 44px square tiles stranded left,
+    the redundant class tag took a centered row of its own, and
+    Class/Sort stacked label-over-select like form fields. The compact
+    stack must keep: no tag row, position chips sharing ONE row with
+    the Sort chip, the slim class line, and the 40px phone heights
+    (44px only under the coarse-pointer floor)."""
     from dashboard_services.pages.rookies_page import build_prospects_body
 
     body = build_prospects_body(False)
@@ -48,10 +49,54 @@ def test_rookies_mobile_controls_are_compact():
     assert "rkActiveSettings" not in body
     assert "active-setting" not in body
     assert ".filter-sort { min-width: 0; flex-direction: row;" in body
-    assert "#prospectsCard .filter-sort .csd-wrap { flex: 1; min-width: 0; }" in body
     assert ".filter-positions .pos-pill { flex: 1 1 0; min-width: 0;" in body
     assert "#prospectsCard .card-header { flex-wrap: nowrap !important; }" in body
-    assert ".filter-search input { height: 44px; }" in body
+    assert ".filter-search input { height: 40px; }" in body
+    # One chip row: position chips + the single Sort chip (Rankings
+    # .pr-sort-chip geometry), and no All position chip.
+    assert 'id="rkSortChip"' in body
+    assert 'id="rkSortMenu"' in body
+    # (The Class strength panel keeps its own All segment; the board's
+    # position row must not.)
+    assert 'onclick="rkTogglePos(\'ALL\')"' not in body
+    assert 'pos-pill active' not in body
+    assert ".rk-sort-chip { flex: none;" in body
+    assert "min-height: 36px; padding: 6px 12px; " \
+           "border-radius: var(--radius-pill);" in body
+    # Slim line carries the class selector (a real select, CSD
+    # enhanced) and the Featured / All toggle as text controls.
+    assert 'class="rk-slim-line"' in body
+    assert 'id="rkClass"' in body
+    assert 'class="rk-slim-toggle view-pill active"' in body
+
+
+def test_rookies_export_icon_uses_current_color():
+    """Export moved to the count line (Rankings pattern) and its icon
+    is an inline SVG in currentColor: the old download-solid.png is a
+    black glyph and was invisible on the dark card (Kaedon,
+    2026-12-16)."""
+    from dashboard_services.pages.rookies_page import build_prospects_body
+
+    body = build_prospects_body(False)
+    assert "download-solid.png" not in body
+    assert 'class="rk-count-row"' in body
+    assert 'stroke="currentColor"' in body
+    assert 'onclick="rkExportCSV()"' in body
+
+
+def test_rookies_sort_chip_and_no_all_chip_js():
+    """The Sort chip JS mirrors Rankings: rkPickSort closes the menu
+    and sets the key, the hidden #rkSort select stays the sync target,
+    the chip label syncs, and rkTogglePos treats an empty filter set
+    as all positions (no All chip to toggle)."""
+    js = _read("static/prospects.js")
+    assert "function rkToggleSortMenu(force)" in js
+    assert "function rkPickSort(key)" in js
+    assert "function rkSyncSortChip()" in js
+    assert "RK_SORT_LABELS" in js
+    block = js.split("function rkTogglePos(pos)")[1].split("\n  }")[0]
+    assert "p === 'ALL' ? rkPosFilters.size === 0" not in block
+    assert "aria-pressed" in block
 
 
 def test_prospect_modal_sticky_header_carries_a_close_button():

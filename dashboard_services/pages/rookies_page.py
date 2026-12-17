@@ -457,7 +457,6 @@ def build_prospects_body(is_admin: bool = False) -> str:
         <span id="rkPausedAsOf"></span>.
       </div>
     </div>
-    <button type="button" class="btn btn-ghost btn-sm" onclick="rkExportCSV()" title="Export CSV" aria-label="Export CSV"><img src="/static/images/download-solid.png" alt="" style="width:14px;height:14px;vertical-align:-2px;opacity:.75;"> Export</button>
   </div>
 
   <!-- View switch: Players board | Class strength -->
@@ -471,9 +470,15 @@ def build_prospects_body(is_admin: bool = False) -> str:
   <!-- Rankings panel -->
   <div id="rk-panel-rankings" class="card-body" style="padding-top:0;">
 
-    <!-- Controls -->
+    <!-- Controls: compact stack, the Player Rankings template
+         (Kaedon, 2026-12-16): a shorter search, ONE chip row carrying
+         the position chips and a single Sort chip, then one slim
+         line for the class selector and the Featured / All toggle.
+         There is NO All position chip: no chip selected means every
+         position shows, and tapping the active chip again clears it,
+         exactly as Rankings. -->
     <div class="filter-controls-container">
-      <!-- Row 1: Search + pills -->
+      <!-- Row 1: Search -->
       <div class="filter-row filter-row-primary">
         <div class="filter-search">
           <input id="rookieSearch" type="text" placeholder="Search prospects…" autocomplete="off">
@@ -483,42 +488,65 @@ def build_prospects_body(is_admin: bool = False) -> str:
                    background:none;border:none;cursor:pointer;color:var(--text-muted);
                    font-size:15px;padding:2px;">&#x2715;</button>
         </div>
-        <div class="otc-day-filters filter-positions">
-          <button class="otc-day-filter pos-pill active" data-pos="ALL" onclick="rkTogglePos('ALL')">All</button>
-          <button class="otc-day-filter pos-pill" data-pos="QB"  onclick="rkTogglePos('QB')">QB</button>
-          <button class="otc-day-filter pos-pill" data-pos="RB"  onclick="rkTogglePos('RB')">RB</button>
-          <button class="otc-day-filter pos-pill" data-pos="WR"  onclick="rkTogglePos('WR')">WR</button>
-          <button class="otc-day-filter pos-pill" data-pos="TE"  onclick="rkTogglePos('TE')">TE</button>
+      </div>
+
+      <!-- Row 2: one unified chip row: position chips, a divider, and
+           a single Sort chip whose menu carries every sort the old
+           select offered. -->
+      <div class="filter-row filter-row-secondary rk-chip-row">
+        <div class="otc-day-filters filter-positions" role="group" aria-label="Filter by position">
+          <button type="button" class="otc-day-filter pos-pill" data-pos="QB" aria-pressed="false" onclick="rkTogglePos('QB')">QB</button>
+          <button type="button" class="otc-day-filter pos-pill" data-pos="RB" aria-pressed="false" onclick="rkTogglePos('RB')">RB</button>
+          <button type="button" class="otc-day-filter pos-pill" data-pos="WR" aria-pressed="false" onclick="rkTogglePos('WR')">WR</button>
+          <button type="button" class="otc-day-filter pos-pill" data-pos="TE" aria-pressed="false" onclick="rkTogglePos('TE')">TE</button>
+        </div>
+        <span class="rk-vdiv" aria-hidden="true"></span>
+        <button type="button" class="rk-sort-chip" id="rkSortChip" aria-haspopup="true" aria-expanded="false" onclick="rkToggleSortMenu()">Sort: <span id="rkSortChipLabel">Rank</span> <span class="rk-sort-caret" aria-hidden="true">&#x25BE;</span></button>
+        <div id="rkSortMenu" class="rk-sort-menu" style="display:none;" role="menu" aria-label="Sort by">
+          <button type="button" class="rk-sort-opt active" data-sortkey="rank" role="menuitemradio" aria-checked="true" onclick="rkPickSort('rank')">Rank</button>
+          <button type="button" class="rk-sort-opt" data-sortkey="val_sf" role="menuitemradio" aria-checked="false" onclick="rkPickSort('val_sf')">Value (SF)</button>
+          <button type="button" class="rk-sort-opt" data-sortkey="val_1qb" role="menuitemradio" aria-checked="false" onclick="rkPickSort('val_1qb')">Value (1QB)</button>
+          <button type="button" class="rk-sort-opt" data-sortkey="adp_sf" role="menuitemradio" aria-checked="false" onclick="rkPickSort('adp_sf')">ADP (SF)</button>
+          <button type="button" class="rk-sort-opt" data-sortkey="adp_1qb" role="menuitemradio" aria-checked="false" onclick="rkPickSort('adp_1qb')">ADP (1QB)</button>
+          <button type="button" class="rk-sort-opt" data-sortkey="grade" role="menuitemradio" aria-checked="false" onclick="rkPickSort('grade')">Grade</button>
+          <button type="button" class="rk-sort-opt" data-sortkey="prod" role="menuitemradio" aria-checked="false" onclick="rkPickSort('prod')">Production %</button>
+          <button type="button" class="rk-sort-opt" data-sortkey="eff" role="menuitemradio" aria-checked="false" onclick="rkPickSort('eff')">Efficiency %</button>
+          <button type="button" class="rk-sort-opt" data-sortkey="brk" role="menuitemradio" aria-checked="false" onclick="rkPickSort('brk')">Breakout %</button>
+          <button type="button" class="rk-sort-opt" data-sortkey="name" role="menuitemradio" aria-checked="false" onclick="rkPickSort('name')">Name</button>
+        </div>
+        <!-- Hidden sort select: kept as the sync target for the Sort
+             chip, the column-header clicks, and the market-column
+             pruning in rkSyncMarketColumns. -->
+        <div class="filter-sort" style="display:none;">
+          <label class="filter-label" for="rkSort">Sort</label>
+          <select id="rkSort" onchange="rkSetSortKey(this.value)">
+            <option value="rank">Rank</option>
+            <option value="val_sf">Value (SF)</option>
+            <option value="val_1qb">Value (1QB)</option>
+            <option value="adp_sf">ADP (SF)</option>
+            <option value="adp_1qb">ADP (1QB)</option>
+            <option value="grade">Grade</option>
+            <option value="prod">Production %</option>
+            <option value="eff">Efficiency %</option>
+            <option value="brk">Breakout %</option>
+            <option value="name">Name</option>
+          </select>
         </div>
       </div>
 
-      <!-- Row 2: View + class + sort -->
-      <div class="filter-row filter-row-secondary">
-        <div class="otc-day-filters filter-views">
-          <button class="otc-day-filter view-pill active" data-view="featured" onclick="rkSetView('featured')">Featured</button>
-          <button class="otc-day-filter view-pill" data-view="all" onclick="rkSetView('all')">All prospects</button>
-        </div>
-        <div class="filter-sort-group">
-          <div class="filter-sort">
-            <label class="filter-label" for="rkClass">Class</label>
-            <select id="rkClass" onchange="rkSetClass(this.value)"><!--RK_CLASS_OPTIONS--></select>
-          </div>
-          <div class="filter-sort">
-            <label class="filter-label" for="rkSort">Sort</label>
-            <select id="rkSort" onchange="rkSetSortKey(this.value)">
-              <option value="rank">Rank</option>
-              <option value="val_sf">Value (SF)</option>
-              <option value="val_1qb">Value (1QB)</option>
-              <option value="adp_sf">ADP (SF)</option>
-              <option value="adp_1qb">ADP (1QB)</option>
-              <option value="grade">Grade</option>
-              <option value="prod">Production %</option>
-              <option value="eff">Efficiency %</option>
-              <option value="brk">Breakout %</option>
-              <option value="name">Name</option>
-            </select>
-          </div>
-        </div>
+      <!-- Slim line: class selector and the Featured / All toggle as
+           small muted text controls, no boxes (the Rankings utility
+           line treatment). -->
+      <div class="rk-slim-line">
+        <span class="rk-slim-class filter-sort">
+          <label class="filter-label" for="rkClass">Class:</label>
+          <select id="rkClass" onchange="rkSetClass(this.value)"><!--RK_CLASS_OPTIONS--></select>
+        </span>
+        <span class="rk-slim-views" role="group" aria-label="Board view">
+          <button type="button" class="rk-slim-toggle view-pill active" data-view="featured" aria-pressed="true" onclick="rkSetView('featured')">Featured</button>
+          <span class="rk-slim-dot" aria-hidden="true">&middot;</span>
+          <button type="button" class="rk-slim-toggle view-pill" data-view="all" aria-pressed="false" onclick="rkSetView('all')">All prospects</button>
+        </span>
       </div>
     </div>
 
@@ -527,8 +555,14 @@ def build_prospects_body(is_admin: bool = False) -> str:
       Past classes graded with the current model. Not the board as it stood on draft day.
     </div>
 
-    <!-- Count -->
-    <div id="rkCount" style="display:none;"></div>
+    <!-- Count + Export: one line, the Rankings count-row pattern.
+         Export is small text with an inline SVG icon in currentColor
+         (the old PNG glyph is solid black, invisible on the dark
+         card). -->
+    <div class="rk-count-row">
+      <div id="rkCount" style="display:none;"></div>
+      <button type="button" class="btn btn-ghost btn-sm rk-export-btn" onclick="rkExportCSV()" title="Export CSV" aria-label="Export CSV"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M4 19h16"/></svg> Export</button>
+    </div>
 
     <!-- Column header (native board grammar; shown by rkRender) -->
     <div id="rkTableHeader" class="pr-grid-row" style="display:none">
@@ -658,25 +692,77 @@ def build_prospects_body(is_admin: bool = False) -> str:
   /* Export is the only .btn on this page and dashboard.css defines no
      .btn/.btn-ghost/.btn-sm at all, so it fell back to the UA button
      padding (1px 6px, 22px tall) in the global accent fill. Give it real
-     ghost-button geometry, scoped to this card. */
-  #prospectsCard .btn-ghost { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; min-height: 32px; background: transparent; border: 1px solid var(--border); border-radius: 8px; color: var(--text-muted); font-size: 13px; font-weight: 600; line-height: 1; white-space: nowrap; }
+     ghost-button geometry, scoped to this card. It now sits on the
+     count line (the Rankings count-row pattern), not the title row. */
+  #prospectsCard .btn-ghost { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; min-height: 32px; background: transparent; border: 1px solid var(--border); border-radius: 8px; color: var(--text-muted); font-size: 12.5px; font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer; font-family: inherit; }
   #prospectsCard .btn-ghost:hover { color: var(--text); border-color: var(--accent); }
+  #prospectsCard .btn-ghost svg { flex: none; }
 
-  /* ===== Filter controls: players-board two-row bar ===== */
-  .filter-controls-container { display: flex; flex-direction: column; gap: 10px; padding: 14px 0 12px; border-bottom: 1px solid var(--border); margin-bottom: 10px; }
+  /* ===== View switch: smaller segmented, full width (the Rankings
+     .pr-seg geometry: 3px inset, 6px 12px buttons at 12.5px, 6px
+     inner radius, var(--radius-pill) outer radius) ===== */
+  #prospectsCard .cs-viewbar { padding: 10px 0 0; }
+  #prospectsCard .cs-viewbar .cs-seg { display: flex; width: 100%; box-sizing: border-box; padding: 3px; gap: 3px; border: 1px solid var(--border); border-radius: var(--radius-pill); background: var(--bg-alt, #f4f6f8); }
+  #prospectsCard .cs-viewbar .cs-seg button { flex: 1; padding: 6px 12px; font-size: 12.5px; border-radius: 6px; }
+
+  /* ===== Filter controls: compact stack (Rankings template) ===== */
+  .filter-controls-container { display: flex; flex-direction: column; gap: 8px; padding: 12px 0 10px; border-bottom: 1px solid var(--border); margin-bottom: 10px; }
   .filter-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: space-between; }
   .filter-row-primary { gap: 12px; }
-  .filter-row-secondary { padding-top: 2px; flex-wrap: nowrap; align-items: center; justify-content: flex-end; }
-  .filter-views { margin-right: auto; }
   .filter-search { position: relative; flex: 1; min-width: 200px; }
   .filter-search input { width: 100%; height: 36px; padding: 8px 32px 8px 34px; border-radius: 8px; border: 1px solid var(--border); background: var(--card-bg); color: var(--text); font-size: 13px; outline: none; box-sizing: border-box; font-family: inherit; }
   .filter-search .mag { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--text-muted); font-size: 13px; pointer-events: none; }
+  /* Row 2 (compact controls, Kaedon 2026-12-16): ONE chip row.
+     Position chips and the Sort chip share the boxier
+     var(--radius-pill) (8px) chip style copied from Rankings
+     .pr-head-row2 / .pr-sort-chip; the row is the anchor for the
+     Sort menu, which hangs off its right edge. */
+  .filter-row-secondary { padding-top: 0; flex-wrap: nowrap; align-items: center; justify-content: flex-start; }
+  .rk-chip-row { position: relative; gap: 6px; }
+  .rk-chip-row .filter-positions { gap: 4px; flex-wrap: nowrap; }
+  .rk-chip-row .pos-pill { min-height: 36px; padding: 6px 13px; font-size: 13px; }
+  .rk-vdiv { width: 1px; height: 22px; background: var(--border); margin: 0 3px; flex: none; }
+  .rk-sort-chip { flex: none; display: inline-flex; align-items: center; gap: 5px; min-height: 36px; padding: 6px 12px; border-radius: var(--radius-pill); border: 1px solid var(--border); background: var(--card-bg); color: var(--text-muted); font: inherit; font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+  .rk-sort-chip #rkSortChipLabel { color: var(--accent); font-weight: 800; }
+  .rk-sort-chip:hover { border-color: var(--accent); }
+  .rk-sort-caret { font-size: 10px; line-height: 1; }
+  .rk-sort-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 1000; display: flex; flex-direction: column; gap: 2px; min-width: 168px; padding: 5px; background: var(--card); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,0.15); }
+  .rk-sort-opt { border: 0; background: transparent; color: var(--text-muted); font: inherit; font-size: 13.5px; font-weight: 600; text-align: left; padding: 8px 10px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+  .rk-sort-opt:hover { background: var(--accent-soft); }
+  .rk-sort-opt.active { background: var(--accent-soft); color: var(--accent); font-weight: 800; }
   .filter-positions { display: flex; gap: 6px; flex-wrap: wrap; }
-  .filter-sort-group { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
   .filter-sort { display: flex; align-items: center; gap: 8px; }
   .filter-label { font-size: 11px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: .04em; }
   .filter-sort select { padding: 7px 30px 7px 11px; border-radius: 9px; border: 1px solid var(--border); background: var(--card-bg); color: var(--text); font-size: 13px; font-weight: 600; cursor: pointer; outline: none; min-height: 36px; min-width: 128px; font-family: inherit; -webkit-appearance: none; appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 11px center; }
   .filter-sort select:hover { border-color: var(--accent); }
+  /* Slim line: the class selector and Featured / All toggle as small
+     muted text controls, no boxes (Rankings utility line). The class
+     select keeps its real <select> (CSD enhanced), restyled flat:
+     transparent, no border, accent value. */
+  .rk-slim-line { display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; font-size: 12.5px; color: var(--text-muted); }
+  .rk-slim-class { gap: 5px; }
+  .rk-slim-class .filter-label { text-transform: none; letter-spacing: 0; font-size: 12.5px; font-weight: 600; }
+  .rk-slim-class select { min-height: 0; min-width: 0; padding: 2px 18px 2px 2px; border: 0; border-radius: 6px; background-color: transparent; color: var(--accent); font-size: 12.5px; font-weight: 800; background-position: right 2px center; }
+  .rk-slim-class .csd-wrap { min-width: 0; }
+  .rk-slim-class .csd-trigger { border: 0; background: transparent; color: var(--accent); font-size: 12.5px; font-weight: 800; padding: 2px 4px; min-height: 0; box-shadow: none; }
+  .rk-slim-views { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
+  .rk-slim-toggle { border: 0; background: none; padding: 2px 0; font: inherit; font-size: 12.5px; font-weight: 600; color: var(--text-muted); cursor: pointer; }
+  .rk-slim-toggle.active { color: var(--accent); font-weight: 800; }
+  .rk-slim-dot { color: var(--text-subtle); }
+  /* Count row: Showing count left, Export right (Rankings pattern). */
+  .rk-count-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 10px; }
+  .rk-count-row #rkCount { margin: 0; }
+  /* Desktop: the old bar fit search + pills on one line, so the
+     compact stack pairs search and the chip row on one line too
+     (the slim line under it), keeping the desktop stack at least
+     as short as the bar it replaces. */
+  @media (min-width: 769px) {
+    .filter-controls-container { display: grid; grid-template-columns: minmax(220px, 360px) minmax(0, 1fr); grid-template-areas: "search chips" "slim slim"; column-gap: 14px; align-items: center; }
+    .filter-row-primary { grid-area: search; }
+    .rk-chip-row { grid-area: chips; }
+    .rk-slim-line { grid-area: slim; }
+    .filter-search { min-width: 0; }
+  }
 
   /* ===== Board: pr-grid rows ===== */
   #rkCount { font-size: 13px; color: var(--text-muted); margin: 0 0 10px; }
@@ -746,19 +832,15 @@ def build_prospects_body(is_admin: bool = False) -> str:
     .m-early { font-size: 11px; }
     .filter-row-primary { flex-direction: column; align-items: stretch; }
     .filter-search { max-width: 100%; }
-    /* One consistent 44px control height across the whole bar on
-       phones (the coarse-pointer floors already push the selects and
-       CSD triggers there; the search field was the odd one out). */
-    .filter-search input { height: 44px; }
-    .filter-positions { justify-content: flex-start; gap: 6px; }
-    .filter-row-secondary { flex-wrap: wrap; gap: 8px; }
-    .filter-sort-group { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); gap: 10px; width: 100%; }
-    /* Label inline with its select, not stacked above it: the stacked
-       form-field look cost ~23px per column and made the two selects
-       read as unrelated inputs instead of one sort row. */
+    /* Compact phone heights, the Rankings phone chip row: search and
+       chips at 40px (44px only under the coarse-pointer floor). */
+    .filter-search input { height: 40px; }
+    .rk-chip-row { flex-wrap: nowrap; gap: 6px; }
+    .rk-chip-row .filter-positions { flex: 1 1 0; min-width: 0; flex-wrap: nowrap; justify-content: flex-start; gap: 4px; }
+    .rk-chip-row .pos-pill { flex: 1 1 0; min-width: 0; min-height: 40px; padding-left: 2px; padding-right: 2px; }
+    .rk-vdiv { display: none; }
+    .rk-sort-chip { min-height: 40px; padding: 6px 9px; font-size: 12.5px; }
     .filter-sort { min-width: 0; flex-direction: row; align-items: center; gap: 6px; }
-    .filter-sort select { flex: 1; width: auto; min-width: 0; }
-    #prospectsCard .filter-sort .csd-wrap { flex: 1; min-width: 0; }
     /* board: the breakout column yields first, like Age on the players board
        (scoped to #prospectsCard: dashboard.css carries global players-board
        .pr-grid-row phone rules that must not leak into this board) */
@@ -773,12 +855,9 @@ def build_prospects_body(is_admin: bool = False) -> str:
     .filter-controls-container { gap: 8px; padding: 10px 0; }
     .filter-row-primary { flex-direction: column; align-items: stretch; gap: 8px; }
     .filter-search { min-width: 0; }
-    /* Position pills as one even segmented row: at their natural
-       width the short labels (QB/RB/WR/TE) plus the 44px coarse
-       floors rendered as five near-square tiles stranded on the
-       left of the row. Equal flex widths fill the row and read as
-       a single control. */
-    .filter-positions { flex-wrap: nowrap; width: 100%; min-width: 0; align-items: center; }
+    /* Position chips share their row with the Sort chip: equal flex
+       widths fill what the Sort chip leaves, so neither strands. */
+    .filter-positions { flex-wrap: nowrap; min-width: 0; align-items: center; }
     .filter-positions .pos-pill { flex: 1 1 0; min-width: 0; padding-left: 4px; padding-right: 4px; }
     #prospectsCard .pr-grid-row { grid-template-columns: 64px minmax(0,1fr) 50px 50px 80px 80px 56px !important; column-gap: 0; }
     .m-early { display: none; }
@@ -792,6 +871,16 @@ def build_prospects_body(is_admin: bool = False) -> str:
     .pr-prod, #rkProdHeader { display: none !important; }
     .pr-adp, #rkAdpHeader { display: none !important; }
     .pr-wl-star { font-size: 11px; margin-left: 4px; }
+  }
+
+  /* Hit-area floor (44px rule): coarse pointers only, the same
+     floor Rankings applies to its segment, chips and count button. */
+  @media (pointer: coarse) {
+    #prospectsCard .cs-viewbar .cs-seg button { min-height: 44px; }
+    .rk-sort-chip { min-height: 44px; }
+    .rk-chip-row .pos-pill { min-height: 44px; }
+    .rk-count-row .btn-ghost { min-height: 44px; }
+    .rk-slim-toggle { min-height: 44px; display: inline-flex; align-items: center; }
   }
 
   /* Market columns with no data anywhere in the loaded class hide

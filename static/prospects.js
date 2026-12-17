@@ -180,6 +180,15 @@
         o.disabled = !!hide;
       });
     }
+    // The Sort chip menu prunes with the select: a sort whose
+    // column is hidden is not offered there either.
+    document.querySelectorAll('.rk-sort-opt').forEach(function(b) {
+      var k = b.getAttribute('data-sortkey');
+      var hide = (RK_MARKET_FIELDS[k] &&
+                  ((k.indexOf('val') === 0 && !hasVal) ||
+                   (k.indexOf('adp') === 0 && !hasAdp)));
+      b.style.display = hide ? 'none' : '';
+    });
     if (RK_MARKET_FIELDS[rkSortKey] &&
         ((rkSortKey.indexOf('val') === 0 && !hasVal) ||
          (rkSortKey.indexOf('adp') === 0 && !hasAdp))) {
@@ -187,6 +196,7 @@
       rkSortDir = RK_SORT_DIRS.rank || 'asc';
       if (sel) sel.value = 'rank';
     }
+    rkSyncSortChip();
   }
 
   // One board row (native pr-grid grammar): rank + movement triangles,
@@ -459,19 +469,53 @@
     setTimeout(function() { URL.revokeObjectURL(a.href); }, 1000);
   }
 
+  // Sort chip (Rankings compact controls, Kaedon 2026-12-16): one
+  // chip on the position row, its menu carries every sort. The
+  // hidden #rkSort select stays the sync target for the chip, the
+  // column headers and the market-column pruning.
+  var RK_SORT_LABELS = { rank: 'Rank', val_sf: 'Value (SF)',
+    val_1qb: 'Value (1QB)', adp_sf: 'ADP (SF)', adp_1qb: 'ADP (1QB)',
+    grade: 'Grade', prod: 'Production %', eff: 'Efficiency %',
+    brk: 'Breakout %', name: 'Name' };
+  function rkSyncSortChip() {
+    var lbl = document.getElementById('rkSortChipLabel');
+    if (lbl) lbl.textContent = RK_SORT_LABELS[rkSortKey] || 'Rank';
+    document.querySelectorAll('.rk-sort-opt').forEach(function(b) {
+      var on = b.getAttribute('data-sortkey') === rkSortKey;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-checked', on ? 'true' : 'false');
+    });
+  }
+  function rkToggleSortMenu(force) {
+    var menu = document.getElementById('rkSortMenu');
+    var chip = document.getElementById('rkSortChip');
+    if (!menu || !chip) return;
+    var show = (typeof force === 'boolean') ? force : menu.style.display !== 'flex';
+    menu.style.display = show ? 'flex' : 'none';
+    chip.setAttribute('aria-expanded', show ? 'true' : 'false');
+  }
+  function rkPickSort(key) {
+    rkToggleSortMenu(false);
+    rkSetSortKey(key);
+  }
+
   function rkSetSortKey(key) {
     rkSortKey = key;
     rkSortDir = RK_SORT_DIRS[key] || 'desc';
+    var sel = document.getElementById('rkSort');
+    if (sel) sel.value = rkSortKey;
+    rkSyncSortChip();
     rkRender();
   }
   // Clickable column headers: clicking the active key flips direction,
-  // clicking a new key takes its default direction. The dropdown is kept
-  // in sync so both controls always agree.
+  // clicking a new key takes its default direction. The hidden select
+  // and the Sort chip are kept in sync so all controls always agree.
   function rkHeaderSort(key) {
     if (rkSortKey === key) rkSortDir = (rkSortDir === 'desc' ? 'asc' : 'desc');
     else { rkSortKey = key; rkSortDir = RK_SORT_DIRS[key] || 'desc'; }
     var sel = document.getElementById('rkSort');
     if (sel) sel.value = rkSortKey;
+    rkSyncSortChip();
     rkRender();
   }
 
@@ -518,6 +562,9 @@
   }
 
   function rkTogglePos(pos) {
+    // No All chip (Rankings compact controls, Kaedon 2026-12-16):
+    // an empty filter set means every position shows, and tapping
+    // the active chip again clears it back to that state.
     if (pos === 'ALL') {
       rkPosFilters.clear();
     } else {
@@ -525,8 +572,9 @@
       else rkPosFilters.add(pos);
     }
     document.querySelectorAll('.pos-pill').forEach(function(b) {
-      var p = b.getAttribute('data-pos');
-      b.classList.toggle('active', p === 'ALL' ? rkPosFilters.size === 0 : rkPosFilters.has(p));
+      var on = rkPosFilters.has(b.getAttribute('data-pos'));
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
     rkRender();
   }
@@ -538,7 +586,9 @@
     rkFeaturedOnly = view !== 'all';
     var want = rkFeaturedOnly ? 'featured' : 'all';
     document.querySelectorAll('.view-pill').forEach(function(b) {
-      b.classList.toggle('active', b.getAttribute('data-view') === want);
+      var on = b.getAttribute('data-view') === want;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
     rkRender();
   }
@@ -2468,6 +2518,14 @@
   // soft-nav roots; this explicit call covers the prospects root
   // itself, following the house pattern for page-owned selects.
   if (window.initCustomSelects) window.initCustomSelects(document.getElementById('prospectsCard'));
+
+  // Sort menu: a click anywhere outside the chip / menu closes it.
+  document.addEventListener('click', function(e) {
+    var menu = document.getElementById('rkSortMenu');
+    if (!menu || menu.style.display !== 'flex') return;
+    if (e.target.closest && (e.target.closest('#rkSortMenu') || e.target.closest('#rkSortChip'))) return;
+    rkToggleSortMenu(false);
+  });
 
   (function() {
     var inp = document.getElementById('rookieSearch');
