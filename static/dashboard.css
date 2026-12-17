@@ -25757,6 +25757,16 @@ td.t-g, td.t-o, td.t-r { font-weight: 700; }
 .gl-adv:not(.gl-show-detail) col.glcol-deep {
     visibility: collapse;
 }
+/* Exception to the table-cell override above: an all-deep GROUP header
+   (Usage, WOPR only) must actually hide while Detailed is off. Kept as
+   a table-cell it sits over a 0-width collapsed column and its centered
+   text overflows both ways, painting "USAGE" over the tail of the
+   Receiving header ("RECEIV USAGE" on an RB). Usage is always the last
+   group, so display:none on this one header cell shifts no other
+   header; the column/body cells keep the collapsed-column treatment. */
+.game-log-table.gl-adv:not(.gl-show-detail) thead tr.grp th.gl-deep {
+    display: none;
+}
 
 /* Game Logs header control cluster: the Detailed toggle sits
    immediately before the Averages/Totals pill, both centered on the

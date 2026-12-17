@@ -6221,7 +6221,10 @@ function _buildStatsHTML(game_logs_by_year, skipHeader, positionHint, seasonTeam
       let tfoot = '';
       if (isProjection) {
         const span = Math.max(allCols.length - 1, 1);
-        const coreSpan = Math.max(allCols.filter((c) => !c.deep).length - 1, 1);
+        // Same rule as the group headers: deep columns collapse to 0
+        // width (they are not removed), so the note spans every column
+        // in both Detailed states.
+        const coreSpan = span;
         tfoot = `
           <tfoot>
             <tr class="game-log-table-total game-log-proj-row">
@@ -6275,13 +6278,24 @@ function _buildStatsHTML(game_logs_by_year, skipHeader, positionHint, seasonTeam
                       const core = gr.cols.filter((c) => !c.deep).length;
                       const all = gr.cols.length;
                       const hasDeep = all > core;
-                      // An all-deep group (Usage) hides its header with its
-                      // columns while Detailed is off; its colspan is moot
-                      // then, so it keeps the full span.
-                      const cs = core === 0 ? all : (window._glDetailed ? all : core);
-                      const attrs = hasDeep ? ` data-cs-all="${all}" data-cs-core="${core}"` : '';
+                      // The header always spans ALL of the group's columns,
+                      // in both Detailed states. On this fixed-layout table
+                      // the deep columns are not removed while Detailed is
+                      // off, they collapse to 0 width, so spanning them adds
+                      // no width. Spanning only the core count misaligns
+                      // every group whose deep columns are interleaved with
+                      // core ones (RB Rushing: Car% sits between Yd/A and
+                      // TD, so a core-only span covered Car/Yd/Yd/A/Car%,
+                      // pushed Receiving one column left onto the rushing
+                      // TD, and left the all-deep Usage header's text
+                      // overflowing over Receiving's tail: "RECEIV USAGE").
+                      // An all-deep group (Usage) still carries gl-deep so
+                      // its header hides while Detailed is off (dashboard.css
+                      // scopes that hide to the grp row; Usage is the last
+                      // group, so removing its header shifts nothing).
+                      const attrs = hasDeep ? ` data-cs-all="${all}" data-cs-core="${all}"` : '';
                       const cls = 'grp-h' + (hasDeep && core === 0 && !window._glDetailed ? ' gl-deep' : '');
-                      return `<th colspan="${cs}" class="${cls}"${attrs}>${gr.label}</th>`;
+                      return `<th colspan="${all}" class="${cls}"${attrs}>${gr.label}</th>`;
                     }).join('')}
                   </tr>
                   <tr class="cols">
