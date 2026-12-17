@@ -5,6 +5,25 @@ Big things only (Kaedon, 2026-12-01): an entry is for a new feature, a
 new surface, or a major rework. Small fixes, tweaks, polish and bug
 fixes get NO entry, even when they are user-visible. When in doubt,
 leave it out.
+
+Release tiers (Kaedon, 2026-12-16): every entry is one of three tiers,
+and the tier decides how loudly it ships.
+
+- launch: a legit big launch, a new feature or surface (the Impact
+  Tracker / War Room class). Set "tier": "launch". This is the ONLY
+  tier that sends a push, and the only tier that gets the center-screen
+  launch popup (once per user). If two features launch the same day,
+  they ship as ONE launch entry: one push, one popup. Use "title" for
+  the popup headline (e.g. "Impact Tracker is live", or "Impact
+  Tracker and War Room are live" for a bundle) and, for a bundle, a
+  "features" list of {"name", "desc", "link"} dicts, one per feature,
+  so the popup can link to each one. A single launch needs no
+  "features": the popup uses the entry's own text and link.
+- update: a notable change that is not a launch (a nav reorg, playoff
+  mode switching on). This is the default when "tier" is absent: a
+  bell entry only, no push, no popup.
+- small: fixes and polish. No entry at all (the big-things-only rule
+  above); never add one just to mark a tier.
 """
 
 CHANGELOG = [

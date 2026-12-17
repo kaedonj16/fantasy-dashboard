@@ -54384,7 +54384,14 @@ _CHANGELOG_CLAIM_TTL_S = 600
 
 
 def _notify_changelog_on_startup():
-    """Send a push notification when a new changelog entry is deployed.
+    """Send a push notification when a new LAUNCH changelog entry deploys.
+
+    Only launch-tier entries push (see the tier rules in
+    dashboard_services/changelog.py): updates and everything else are
+    bell-only, so a nav reorg never sends a push. A non-launch top
+    entry returns before any DB state is touched, so it cannot burn
+    the settled marker or the claim for a launch entry that ships
+    after it.
 
     Stores the last-notified entry's content key (see
     _changelog_entry_key) in the DB so this fires at most once per
@@ -54403,6 +54410,17 @@ def _notify_changelog_on_startup():
         if not latest_date:
             return
         latest_key = _changelog_entry_key(latest)
+
+        # Launch tier only: a non-launch top entry gets no push, and
+        # returning here (before the marker/claim reads below) means it
+        # also cannot consume the dedupe state a later launch needs.
+        if latest.get("tier") != "launch":
+            logger.info(
+                "[changelog-push] latest entry is not a launch; no push "
+                "for entry %s (%s)",
+                latest_date, latest_key,
+            )
+            return
 
         from dashboard_services.db import get_conn
         with get_conn() as conn:
@@ -54522,7 +54540,17 @@ def _notify_changelog_on_startup():
         # the old "BR Fantasy: New" rendered as "BR Fantasy: New from BR Fantasy".
         tag_labels = {"feature": "New feature", "new": "What's new", "fix": "Fix", "update": "Update"}
         title = tag_labels.get(tag, "Update")
-        if ":" in text:
+        # An explicit title on the entry wins over the colon rule below
+        # (mirroring _entryHeadline in static/app.js). The push body
+        # stays the full text, unless the text literally opens with
+        # "<title>:", in which case the body is what follows it.
+        explicit_title = (latest.get("title") or "").strip()
+        if explicit_title:
+            title = explicit_title
+            if text.startswith(explicit_title + ":"):
+                text = text[len(explicit_title) + 1:].strip()
+                text = text[:1].upper() + text[1:]  # body reads as its own sentence
+        elif ":" in text:
             head, rest = text.split(":", 1)
             head = head.strip()
             # A real headline is short and not itself a full sentence.
