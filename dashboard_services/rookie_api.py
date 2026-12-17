@@ -2535,42 +2535,57 @@ def _pbp_aggregate_rows(agg, position, season):
     """Usage / air-vs-YAC / chunk rows from one season's stored
     play-by-play aggregates.  Shares use the team denominators the
     derivation stored (named roster players only, the same
-    discipline as target share)."""
+    discipline as target share).
+
+    Rows are position-scoped (Kaedon 2026-12-17): a metric renders
+    only when the position structurally does that job.  The carry
+    family (red-zone / third-down / script carry shares, carries
+    inside the 5) belongs to RB and QB - designed runs and sneaks
+    are a real QB job, the same read the advanced set makes with
+    its QB rushing rows - and never to WR/TE, whose designed runs
+    are a gadget, not a share of the team's carries (a WR modal
+    showed "0% Third-down carry share" before this gate).  The
+    target family (target shares, air yards, YAC) belongs to
+    RB/WR/TE and never to QB, who is not a receiving option.  A
+    real 0% inside a position's own family still renders: the gate
+    is the job, not the value."""
     pos = (position or "").upper()
     rows = []
+    can_carry = pos in ("RB", "QB")
+    can_receive = pos in ("RB", "WR", "TE")
 
     def _int(key):
         return int(agg.get(key) or 0)
 
-    if _int("team_tgt_rz") >= 8:
+    if can_receive and _int("team_tgt_rz") >= 8:
         rows.append({
             "label": "Red-zone target share",
             "value": _pbp_pct(_int("tgt_rz"), _int("team_tgt_rz")),
             "detail": f"{_int('tgt_rz')} of {_int('team_tgt_rz')} team "
                       f"targets inside the 20 · {season}",
         })
-    if _int("team_car_rz") >= 8:
+    if can_carry and _int("team_car_rz") >= 8:
         rows.append({
             "label": "Red-zone carry share",
             "value": _pbp_pct(_int("car_rz"), _int("team_car_rz")),
             "detail": f"{_int('car_rz')} of {_int('team_car_rz')} team "
                       f"carries inside the 20 · {season}",
         })
-    if _int("plays_carries") >= 10:
+    if can_carry and _int("plays_carries") >= 10:
         rows.append({
             "label": "Carries inside the 5",
             "value": str(_int("car_inside5")),
             "detail": f"carries from inside the 5 · {_int('car_rz')} "
                       f"red-zone carries · {season}",
         })
-    if _int("team_tgt_3rd") >= 8:
+    if can_receive and _int("team_tgt_3rd") >= 8:
         rows.append({
             "label": "Third-down target share",
             "value": _pbp_pct(_int("tgt_3rd"), _int("team_tgt_3rd")),
             "detail": f"{_int('tgt_3rd')} of {_int('team_tgt_3rd')} "
                       f"team targets on third down · {season}",
         })
-    if _int("team_car_3rd") >= 8:
+    if can_carry and _int("team_car_3rd") >= 8:
         rows.append({
             "label": "Third-down carry share",
             "value": _pbp_pct(_int("car_3rd"), _int("team_car_3rd")),
@@ -2578,7 +2593,7 @@ def _pbp_aggregate_rows(agg, position, season):
                       f"team carries on third down · {season}",
         })
     tgt_script = _int("tgt_lead") + _int("tgt_trail")
-    if tgt_script >= 10:
+    if can_receive and tgt_script >= 10:
         rows.append({
             "label": "Targets while trailing",
             "value": _pbp_pct(_int("tgt_trail"), tgt_script),
@@ -2586,7 +2601,7 @@ def _pbp_aggregate_rows(agg, position, season):
                       f"with his team trailing · {season}",
         })
     car_script = _int("car_lead") + _int("car_trail")
-    if car_script >= 10:
+    if can_carry and car_script >= 10:
         rows.append({
             "label": "Carries while trailing",
             "value": _pbp_pct(_int("car_trail"), car_script),
@@ -2594,7 +2609,7 @@ def _pbp_aggregate_rows(agg, position, season):
                       f"with his team trailing · {season}",
         })
     classified = _int("air_classified")
-    if classified >= 10:
+    if can_receive and classified >= 10:
         air_yds = _int("air_yards")
         rec_yds = _int("air_rec_yards")
         rows.append({
