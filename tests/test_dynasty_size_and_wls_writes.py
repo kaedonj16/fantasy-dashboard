@@ -148,7 +148,7 @@ def test_save_writes_sizes_and_upsert_never_nulls_them(monkeypatch):
 # ── 3. Serving returns the size values ──────────────────────────────────
 
 def test_load_current_values_returns_size_values(monkeypatch):
-    import dashboard_services.player_value_history as pvh
+    import data_building.player_value_history as pvh
 
     db_row = {
         "id": "111", "value": 900.0, "sf_value": 950.0,

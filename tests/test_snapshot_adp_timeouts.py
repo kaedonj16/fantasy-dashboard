@@ -10,7 +10,11 @@ run's FAILED STEPS were down to two, both cancelled by that 60s cap:
    ever-growing player_value_history table. The snapshot now runs
    through _snapshot_conn (SET LOCAL timeout, transaction-scoped) and
    reads/writes in _SNAPSHOT_BATCH-sized batches -- per-player
-   independent, so batching returns identical rows.
+   independent, so batching returns identical rows. (The
+   dashboard_services copy of the writer pinned here was deleted in the
+   2026-12-16 consolidation; the canonical data_building writer's
+   timeout/batching tests live in
+   tests/test_model_snapshot_timeout_data_building.py.)
 
 2. draft_adp_crawl -> compute_adp: the full-corpus INSERT..SELECT had
    outgrown even the 10-minute SET LOCAL it carried since Oct 2026.
@@ -21,7 +25,6 @@ run's FAILED STEPS were down to two, both cancelled by that 60s cap:
 Fakes mirror the real psycopg3 API: executemany lives only on cursors.
 """
 from contextlib import contextmanager
-from datetime import date
 
 import pytest
 
@@ -88,78 +91,12 @@ class _FakeConn:
         return {"n": self.count}
 
 
-# ── 1. record_model_value_snapshot ──────────────────────────────────────
-
-_PLAYERS = [
-    {"id": "p1", "name": "Alpha", "position": "RB", "team": "DET", "value": 200.0},
-    {"id": "p2", "name": "Bravo", "position": "WR", "team": "MIA", "value": 50.0},
-    {"id": "p3", "name": "Charl", "position": "QB", "team": "BUF", "value": 100.1},
-    {"id": "p4", "name": "Delta", "position": "TE", "team": "KC", "value": 100.0},
-    {"id": "p5", "name": "Echo", "position": "RB", "team": "SF", "value": 90.0},
-]
-_PREV = {"p1": 100.0, "p3": 100.0, "p4": 200.0, "p5": 80.0}
-# Default EMA (alpha 0.70): p1 170.0, p2 50.0 (no prev), p4 130.0, p5 87.0.
-# p3 blends to 100.07, a 0.07% change < the 0.5% floor -> skipped.
-_EXPECTED_ROWS = [
-    ("2026-12-01", "p1", "Alpha", "RB", "DET", 170.0, "model"),
-    ("2026-12-01", "p2", "Bravo", "WR", "MIA", 50.0, "model"),
-    ("2026-12-01", "p4", "Delta", "TE", "KC", 130.0, "model"),
-    ("2026-12-01", "p5", "Echo", "RB", "SF", 87.0, "model"),
-]
-
-
-def _run_snapshot(monkeypatch, pvh, batch):
-    """Run record_model_value_snapshot against fresh fakes; return
-    (n_written, read_conn, write_conn)."""
-    monkeypatch.setattr(pvh, "init_value_history_db", lambda: None)
-    monkeypatch.setattr(pvh, "_SNAPSHOT_BATCH", batch)
-    read_conn = _FakeConn(prev_values=_PREV)
-    write_conn = _FakeConn()
-    conns = iter([read_conn, write_conn])
-
-    @contextmanager
-    def fake_get_conn(*args, **kwargs):
-        yield next(conns)
-
-    monkeypatch.setattr(pvh, "get_conn", fake_get_conn)
-    n = pvh.record_model_value_snapshot(_PLAYERS, as_of=date(2026, 12, 1))
-    return n, read_conn, write_conn
-
-
-def test_snapshot_arms_timeout_and_batches_reads_and_writes(monkeypatch):
-    import dashboard_services.player_value_history as pvh
-
-    n, read_conn, write_conn = _run_snapshot(monkeypatch, pvh, batch=2)
-    assert n == 4
-
-    # Both transactions open with the SET LOCAL batch timeout.
-    for conn in (read_conn, write_conn):
-        first_sql = conn.statements[0][0]
-        assert first_sql.startswith("SET LOCAL statement_timeout")
-        assert str(pvh._SNAPSHOT_STATEMENT_TIMEOUT_MS) in first_sql
-
-    # Prev-value read: 5 players at batch 2 -> 3 bounded DISTINCT ON queries.
-    reads = [(s, p) for s, p in read_conn.statements if "DISTINCT ON" in s]
-    assert [len(p[1]) for _, p in reads] == [2, 2, 1]
-
-    # Writes: 4 rows at batch 2 -> 2 executemany calls, exact expected rows.
-    assert [len(seq) for _, seq in write_conn.executemany_calls] == [2, 2]
-    written = [row for _, seq in write_conn.executemany_calls for row in seq]
-    assert written == _EXPECTED_ROWS
-
-
-def test_snapshot_chunked_matches_unchunked(monkeypatch):
-    """Batching must not change a single written row."""
-    import dashboard_services.player_value_history as pvh
-
-    n_small, _, write_small = _run_snapshot(monkeypatch, pvh, batch=2)
-    n_big, _, write_big = _run_snapshot(monkeypatch, pvh, batch=250)
-    assert n_small == n_big == 4
-    rows_small = [r for _, seq in write_small.executemany_calls for r in seq]
-    rows_big = [r for _, seq in write_big.executemany_calls for r in seq]
-    assert rows_small == rows_big == _EXPECTED_ROWS
-    # Unchunked: exactly one read query and one executemany call.
-    assert len(write_big.executemany_calls) == 1
+# ── 1. record_model_value_snapshot ──────────────────────────────────
+# The dashboard_services copy of the snapshot writer was deleted in the
+# 2026-12-16 consolidation (zero production callers; the canonical
+# data_building writer is the only one that runs). Its timeout/batching
+# behavior is pinned for the canonical module in
+# tests/test_model_snapshot_timeout_data_building.py.
 
 
 # ── 2. compute_adp segmentation ─────────────────────────────────────────

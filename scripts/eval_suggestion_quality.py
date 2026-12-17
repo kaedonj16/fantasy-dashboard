@@ -160,7 +160,16 @@ def ensure_offline() -> None:
     # ctx; pick slot labels are cosmetic).
     import app
     app.build_historical_pick_slot_map = lambda **k: {}
-    import dashboard_services.player_value_history as _pvh
+    # Stub the CANONICAL module (2026-12-16 consolidation):
+    # dashboard_services.player_value_history no longer owns this reader,
+    # it delegates to data_building.player_value_history, and every
+    # production caller resolves through that delegation at call time --
+    # so stubbing the canonical attribute neutralizes all of them.
+    # (Stubbing the dashboard_services re-export, as this used to do,
+    # permanently shadowed the delegation in long-lived processes such
+    # as the test suite and broke the re-export identity the
+    # consolidation pins.)
+    import data_building.player_value_history as _pvh
     _pvh.load_current_values_from_db = lambda: []
     # build_ppg_map fetches Sleeper projections over the network; without it
     # the engine falls back to value-based lineup scoring, which is what we want

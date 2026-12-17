@@ -229,13 +229,10 @@ _TEAM_ABBR_ALIASES = {
 }
 
 
-def _safe_float(v) -> Optional[float]:
-    if v is None or v == "":
-        return None
-    try:
-        return float(v)
-    except (TypeError, ValueError):
-        return None
+# Canonical None-contract (missing/unparseable stays blank, never 0.0).
+# One deliberate alignment vs the private copy this replaces: NaN now drops
+# to None (the copy let NaN pass through).
+from utils.core import safe_float_or_none as _safe_float
 
 
 def _safe_int(v) -> Optional[int]:

@@ -51,7 +51,7 @@ PICK_TABLE = {
 @pytest.fixture
 def env(monkeypatch):
     import app as appmod
-    import dashboard_services.player_value_history as pvh
+    import data_building.player_value_history as pvh
 
     # api_trade_eval prefers the DB value source; feed it the fixture
     # table so the get_model_value_table_cached fallback is never needed.

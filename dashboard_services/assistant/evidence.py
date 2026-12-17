@@ -2917,7 +2917,7 @@ def _trend_delta_pct(pid):
     """30-day value trend (percent) for one player, or None. The same
     history read build_buy_sell_hold runs for its subject."""
     try:
-        from dashboard_services.player_value_history import get_player_value_history
+        from data_building.player_value_history import get_player_value_history
         hist = get_player_value_history(str(pid), days=30) or []
     except Exception:
         return None
@@ -2967,7 +2967,7 @@ def build_buy_sell_hold(bundle, entities, player_ids) -> tuple[dict, list[str]]:
         tools.append("model_value_table")
     # Value trend
     try:
-        from dashboard_services.player_value_history import get_player_value_history
+        from data_building.player_value_history import get_player_value_history
         hist = get_player_value_history(str(pid), days=30) or []
         tools.append("player_value_history.get_player_value_history")
         vals = []

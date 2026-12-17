@@ -336,12 +336,9 @@ def correlation_pairs(
 # Internals
 # ---------------------------------------------------------------------------
 
-def _safe_float(v: Any, default: float = 0.0) -> float:
-    try:
-        f = float(v)
-        return f if math.isfinite(f) else default
-    except (TypeError, ValueError):
-        return default
+# Canonical finite contract (NaN/+/-Inf -> default): this copy was exactly
+# utils.core.safe_float_finite, so the swap is behavior-identical.
+from utils.core import safe_float_finite as _safe_float
 
 
 def _fallback_profile(pid: str, pos: str, mean: float, reason: str) -> dict:

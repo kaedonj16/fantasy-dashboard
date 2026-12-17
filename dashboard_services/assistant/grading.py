@@ -85,7 +85,7 @@ def get_nfl_state(*args, **kwargs):
 
 
 def get_player_value_history(*args, **kwargs):
-    from dashboard_services.player_value_history import get_player_value_history as _fn
+    from data_building.player_value_history import get_player_value_history as _fn
     return _fn(*args, **kwargs)
 
 

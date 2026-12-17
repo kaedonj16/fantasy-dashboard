@@ -22,8 +22,26 @@ _ARCHES = ("contending", "rebuilding", "consolidate", "distribute")
 
 @pytest.fixture(scope="module")
 def report():
+    # ensure_offline() (called by evaluate) stubs three module attributes
+    # with plain assignments that are never restored by the script -- in a
+    # standalone run the process exits, but in the suite they would leak
+    # into every later test (the load_current_values_from_db stub broke
+    # test_value_history_consolidation's re-export identity assertion in
+    # full-suite runs). Snapshot and restore all three around the eval.
+    import app as _app
+    import data_building.player_value_history as _pvh
+    import data_building.simulate_playoff_odds as _spo
+    _saved = (
+        _app.build_historical_pick_slot_map,
+        _pvh.load_current_values_from_db,
+        _spo.build_ppg_map,
+    )
     # 20 random 12-team leagues x 4 archetypes = 80 suggestion runs (~15s).
-    return evaluate(n_leagues=20, seed=7)
+    result = evaluate(n_leagues=20, seed=7)
+    (_app.build_historical_pick_slot_map,
+     _pvh.load_current_values_from_db,
+     _spo.build_ppg_map) = _saved
+    return result
 
 
 def test_every_archetype_produces_suggestions(report):

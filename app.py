@@ -31073,7 +31073,7 @@ def api_trade_outcome():
     Compare the value delta of a past trade vs current values.
     Expects: {assets_received: [{id, name}], assets_sent: [{id, name}], trade_date: 'YYYY-MM-DD'}
     """
-    from dashboard_services.player_value_history import get_player_value_history
+    from data_building.player_value_history import get_player_value_history
 
     payload = request.get_json(force=True)
     assets_received = payload.get("assets_received") or []
@@ -31177,6 +31177,12 @@ def api_trade_outcome():
             best_val = None
             best_diff = float("inf")
             for snap in history:
+                # Canonical reader keeps gap dates with value=None (a date
+                # with no value in the requested series). A gap row must
+                # never win "closest snapshot": float(None or 0) would price
+                # the trade at 0 and block a real snapshot farther away.
+                if snap.get("value") is None:
+                    continue
                 snap_date_str = str(snap.get("as_of_date") or "")[:10]
                 if not snap_date_str:
                     continue
@@ -31453,7 +31459,7 @@ def api_trade_eval():
     # Use DB as primary source (same as api_league_players) so chip values and
     # team totals always draw from the same number.  Fall back to JSON if DB unavailable.
     try:
-        from dashboard_services import player_value_history as _pvh
+        from data_building import player_value_history as _pvh
         _db_table = _pvh.load_current_values_from_db()
         if _db_table:
             value_table = _db_table
