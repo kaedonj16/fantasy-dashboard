@@ -34,6 +34,7 @@ from dashboard_services import film_room as fr
 from dashboard_services import scouting_auth as sa
 from dashboard_services.admin_auth import (
     clear_admin_session, is_admin, mark_admin_session)
+from dashboard_services.pages.admin_portal import THEME_BOOT_SCRIPT
 from extensions import limiter
 
 logger = logging.getLogger(__name__)
@@ -97,6 +98,11 @@ label{display:block;font-size:13px;font-weight:700;margin:0 0 6px}
 input{width:100%;font:inherit;font-size:14px;padding:9px 10px;border:1px solid #cbd5e1;border-radius:8px;margin-bottom:14px}
 button{width:100%;font:inherit;font-size:14px;font-weight:700;color:#fff;background:#122d4b;border:0;border-radius:8px;padding:10px;cursor:pointer}
 .err{background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;border-radius:8px;padding:9px 11px;font-size:13px;margin-bottom:14px}
+html[data-theme="dark"] body{background:#030304;color:#e5e7eb}
+html[data-theme="dark"] .card{background:#101012;border-color:#26262b}
+html[data-theme="dark"] .sub{color:#94a3b8}
+html[data-theme="dark"] input{background:#0a0a0b;border-color:#334155;color:#e5e7eb}
+html[data-theme="dark"] .err{background:#3f1d20;border-color:#7f1d1d;color:#fca5a5}
 """
 
 
@@ -111,6 +117,7 @@ def _login_page(error: str = "") -> str:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Prospect Scouting · sign in</title>
+{THEME_BOOT_SCRIPT}
 <style>{_LOGIN_STYLE}</style>
 </head>
 <body>
