@@ -5741,7 +5741,6 @@ def _mobile_nav(active: str, league_id, platform, season) -> str:
             rows.append(
                 "<button type='button' class='br-sheet-link br-sheet-locked' "
                 "onclick=\"if(typeof showPaywall==='function')showPaywall('autopilot')\">"
-                f"{_nav_icon('lock', size=20)}"
                 "<span class='br-sheet-locked-main'><span>Autopilot</span>"
                 "<span class='br-sheet-sub'>Sets your ESPN lineup for you</span></span>"
                 "<span class='br-sheet-pro'>PRO</span></button>"
@@ -7074,9 +7073,10 @@ def build_nav(league_id: Optional[str], active: str, platform: str, season: int)
                  "league_pages.page_autopilot", "autopilot", False))
         else:
             _weekly_items.append(
-                ("<i class='fa-solid fa-lock nav-locked-icon' aria-hidden='true'></i>"
-                 "Autopilot <span class='nav-pro-badge'>PRO</span>"
-                 "<span class='nav-locked-sub'>Sets your ESPN lineup for you</span>",
+                ("<span class='nav-locked-main'>"
+                 "<span class='nav-locked-title'>Autopilot <span class='nav-pro-badge'>PRO</span></span>"
+                 "<span class='nav-locked-sub'>Sets your ESPN lineup for you</span>"
+                 "</span>",
                  "paywall:autopilot", "autopilot-locked", False))
         _weekly_items += [
             ("Opponent Scout", "page_weekly", "scout", False, "?tab=scout"),

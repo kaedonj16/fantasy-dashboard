@@ -66,8 +66,27 @@ def test_locked_autopilot_desktop_when_gate_closed(nav_env, monkeypatch):
     assert "Sets your ESPN lineup for you" in menu
     assert "nav-locked-item" in menu
     assert "/autopilot" not in menu
+    # Composition: title + badge and the subline stack inside one wrapper,
+    # so the flex dropdown row cannot lay the subline out inline.
+    assert "nav-locked-main" in menu
+    assert "nav-locked-title" in menu
+    assert "fa-lock" not in menu
+    assert menu.index("nav-locked-title") < menu.index("Sets your ESPN lineup")
     # Position: after Lineup Lab, before Opponent Scout.
     assert menu.index("Lineup Lab") < menu.index("Sets your ESPN lineup") < menu.index("Opponent Scout")
+
+
+def test_locked_autopilot_row_css_stacks_subline():
+    css = (ROOT / "static" / "dashboard.css").read_text(encoding="utf-8")
+    main_rule = re.search(r"\.nav-locked-main \{([^}]*)\}", css).group(1)
+    assert "flex-direction: column" in main_rule
+    assert "border-radius: 999px" not in css
+    # No lock icon, and the locked row renders muted (Kaedon, 2026-12-17,
+    # restored as the final pick after tint/note variants were rejected).
+    item_rule = re.search(r"\.nav-locked-item \{([^}]*)\}", css).group(1)
+    assert "color: var(--text-muted)" in item_rule
+    assert ".nav-locked-icon" not in css
+    assert ".nav-locked-note" not in css
 
 
 def test_real_autopilot_only_when_gate_open(nav_env, monkeypatch):
