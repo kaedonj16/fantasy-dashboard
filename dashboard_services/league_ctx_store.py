@@ -31,7 +31,13 @@ from typing import Optional
 
 logger = logging.getLogger(__name__)
 
-ENVELOPE_VERSION = 1
+# v2 (Phase 2 incremental refresh): the envelope also carries per-section
+# freshness stamps (section_ts / section_deps) so a hydrating worker knows
+# which sections of the ctx are due for a section refresh instead of
+# treating the whole ctx as one age. v1 envelopes fail validation in
+# parse_envelope and fall through to a build -- the existing fail-soft
+# behaviour for any version mismatch.
+ENVELOPE_VERSION = 2
 DEFAULT_MAX_BYTES = 16 * 1024 * 1024
 
 _LOGGED_ONCE: set = set()
@@ -83,13 +89,17 @@ def _redis_client():
         return None
 
 
-def dump_envelope(generation: int, built_at: float, ctx_slice: dict) -> Optional[bytes]:
+def dump_envelope(generation: int, built_at: float, ctx_slice: dict,
+                  section_ts: Optional[dict] = None,
+                  section_deps: Optional[dict] = None) -> Optional[bytes]:
     """Pickle the envelope, or None when unpicklable / over the size cap."""
     envelope = {
         "v": ENVELOPE_VERSION,
         "generation": int(generation or 0),
         "built_at": float(built_at or 0),
         "ctx": ctx_slice,
+        "section_ts": dict(section_ts or {}),
+        "section_deps": dict(section_deps or {}),
     }
     try:
         blob = pickle.dumps(envelope, protocol=4)
@@ -123,6 +133,14 @@ def parse_envelope(raw) -> Optional[dict]:
         return None
     if not isinstance(envelope.get("ctx"), dict):
         return None
+    # Section stamps are optional in shape (older writers of this version
+    # may omit them) but must be dicts when present; normalize absence to
+    # empty dicts so readers never have to None-check.
+    for _k in ("section_ts", "section_deps"):
+        if envelope.get(_k) is None:
+            envelope[_k] = {}
+        elif not isinstance(envelope.get(_k), dict):
+            return None
     try:
         float(envelope.get("built_at") or 0)
         int(envelope.get("generation") or 0)

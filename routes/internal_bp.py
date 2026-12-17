@@ -388,6 +388,11 @@ def api_league_freshness():
         "cache_ts": int(snap.get("ts_ms") or 0),
         "building": bool(snap.get("building")),
         "generation": int(snap.get("generation") or 0),
+        # Phase 2: per-section build stamps (ms since epoch) when this
+        # worker holds the entry. Additive only -- the auto-refresh
+        # probe's cache_ts/building logic is unchanged, so no client
+        # change is required to consume it.
+        "sections": snap.get("sections") or {},
     })
 
 
