@@ -172,7 +172,7 @@ def test_drive_bar_dark_chrome_scoped_to_dark_theme():
     dark_track = re.search(
         r':root\[data-theme="dark"\]\s+\.mb-fld-track\s*\{([^}]+)\}', css)
     assert dark_track, "dark drive-bar track rule missing"
-    assert "#1e293b" in dark_track.group(1)
+    assert "#16161a" in dark_track.group(1)
     # S1 has no red-zone element: the class is gone from the stylesheet.
     assert ".mb-fld-rz" not in css
     track = re.search(r"\.mb-fld-track\s*\{([^}]+)\}", css)
