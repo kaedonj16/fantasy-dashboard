@@ -185,7 +185,7 @@ def test_pro_and_get_cards_have_depth_again():
                 " { background: rgba(234, 179, 8, 0.22); }") in css
         get_ic = css[css.index(".ld-get-sec .ld-get-ic {"):]
         get_ic = get_ic[:get_ic.index("}")]
-        assert "width: 34px" in get_ic
+        assert "width: 28px" in get_ic
         assert "color: #0369a1" in get_ic
 
 
