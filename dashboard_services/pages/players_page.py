@@ -942,7 +942,7 @@ def build_players_shell() -> str:
         font-size: 11px; font-weight: 800; padding: 2.5px 8px;
         border-radius: var(--radius-pill);
       }
-      .ql-pospill.ql-pos-QB { background: var(--brand-blue); color: #fff; }
+      .ql-pospill.ql-pos-QB { background: #3b82f6; color: #fff; }
       .ql-pospill.ql-pos-RB { background: #22c55e; color: #fff; }
       .ql-pospill.ql-pos-WR { background: #f59e0b; color: #fff; }
       .ql-pospill.ql-pos-TE { background: #8b5cf6; color: #fff; }

@@ -184,7 +184,7 @@ def test_quicklook_pos_pill_uses_site_pos_badge_palette():
     # use the site-wide .pos-badge palette instead of the generic
     # accent tint every position shared.
     assert "ql-pospill ql-pos-' + prQlEsc(p.position || '')" in RANKINGS_JS
-    for cls, bg in (("QB", "var(--brand-blue)"), ("RB", "#22c55e"),
+    for cls, bg in (("QB", "#3b82f6"), ("RB", "#22c55e"),
                     ("WR", "#f59e0b"), ("TE", "#8b5cf6"),
                     ("K", "#c92c68")):
         assert f".ql-pospill.ql-pos-{cls} {{ background: {bg}; color: #fff; }}" in PLAYERS_PAGE

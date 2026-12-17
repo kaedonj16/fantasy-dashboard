@@ -333,10 +333,10 @@ def test_pos_badges_have_color_css(page):
 
 def test_pos_badge_colors_match_site_pos_badge_palette(page):
     # Site-wide .pos-badge palette (static/dashboard.css, matchups page):
-    # QB brand blue, RB green, WR amber, TE purple, FLEX teal, K pink,
+    # QB bright blue, RB green, WR amber, TE purple, FLEX teal, K pink,
     # DEF slate, white text. The Lab chips must use the same colors.
     expected = {
-        "qb": "background: var(--brand-blue); color: #fff;",
+        "qb": "background: #3b82f6; color: #fff;",
         "rb": "background: #22c55e; color: #fff;",
         "wr": "background: #f59e0b; color: #fff;",
         "te": "background: #8b5cf6; color: #fff;",
