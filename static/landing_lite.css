@@ -108,23 +108,23 @@
 
 :root[data-theme="dark"] {
     --bg: #030304;
-    --bg-alt: #050506;
-    --card: #0a0a0b;
-    --card-soft: #101012;
-    --raised: #16161a;
-    --row: #080809;
+    --bg-alt: #09090b;
+    --card: #141417;
+    --card-soft: #1b1b21;
+    --raised: #232329;
+    --row: #0d0d10;
     --text: #f4f4f5;
     --text-muted: #a1a1aa;
     --text-subtle: #83838c;
-    --border: #232328;
-    --grid: #232328;
+    --border: #30303a;
+    --grid: #30303a;
     --accent: #38bdf8;
     --on-accent: #0a0a0b;
-    --accent-soft: #0e0e11;
-    --accent-soft-2: #101012;
-    --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.35);
-    --shadow-md: 0 8px 20px rgba(0, 0, 0, 0.45);
-    --shadow-lg: 0 16px 36px rgba(0, 0, 0, 0.55);
+    --accent-soft: #17171c;
+    --accent-soft-2: #1b1b21;
+    --shadow-sm: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 2px 8px rgba(0, 0, 0, 0.35);
+    --shadow-md: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 8px 20px rgba(0, 0, 0, 0.45);
+    --shadow-lg: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 16px 36px rgba(0, 0, 0, 0.55);
     --card-bg: var(--card);
     --surface: var(--card);
 }
