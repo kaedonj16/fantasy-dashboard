@@ -60,6 +60,9 @@ def test_indicator_fill_covers_full_tab():
     assert "width: 100%" in pill
     assert "height: 100%" in pill
     assert "border-radius: 14px" in pill
+    # No bottom border / underline on the selected tab.
+    assert "box-shadow" not in pill
+    assert "border-bottom" not in pill
 
 
 def test_alert_dots_unified():

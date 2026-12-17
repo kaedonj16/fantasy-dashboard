@@ -55352,7 +55352,6 @@ a, button, [role="button"], [role="tab"], summary, label,
         border-radius: 14px;
         background: var(--accent-soft);
         background: color-mix(in srgb, var(--text) 10%, transparent);
-        box-shadow: inset 0 -2px 0 var(--accent);
     }
 
     /* Reserve space so the fixed bar never covers the last of the content. */
