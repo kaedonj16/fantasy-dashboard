@@ -3262,17 +3262,21 @@ html[data-theme="dark"] img[src*="discord-brands-solid.png"] {
     width: 100%;
 }
 
-/* Styled like the league switcher select in the same dropdown, so the
-   CSD trigger copies the same metrics (an unstyled select would hand
-   the trigger the UA defaults instead). */
+/* Matches the site's standard select look (the .csd-trigger base), so
+   the CSD trigger copies the same metrics every other select hands it
+   (an unstyled select would hand the trigger the UA defaults instead).
+   The old one-off metrics (var(--bg) fill, radius-sm, 8px padding)
+   matched only the hidden native league-switcher select, so this
+   control rendered unlike every visible select on the site. */
 .opening-league-select {
     width: 100%;
-    padding: 8px 12px;
+    padding: 6px 10px 6px 12px;
     font-size: 13px;
-    background: var(--bg);
+    font-weight: 500;
+    background: var(--card-bg);
     color: var(--text);
     border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius);
     cursor: pointer;
 }
 

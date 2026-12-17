@@ -84,6 +84,20 @@ def test_rookies_export_icon_uses_current_color():
     assert 'onclick="rkExportCSV()"' in body
 
 
+def test_players_export_icon_uses_current_color():
+    """Same fix as Prospects, on the Player Rankings count row: the
+    download-solid.png glyph is solid black (no theme filter covers
+    it), so it rendered black in light mode and invisible on the
+    dark card. The icon is an inline SVG in currentColor instead."""
+    from dashboard_services.pages.players_page import build_players_shell
+
+    body = build_players_shell()
+    assert "download-solid.png" not in body
+    assert 'id="prCountRow"' in body
+    assert 'stroke="currentColor"' in body
+    assert 'onclick="prExportCSV()"' in body
+
+
 def test_rookies_sort_chip_and_no_all_chip_js():
     """The Sort chip JS mirrors Rankings: rkPickSort closes the menu
     and sets the key, the hidden #rkSort select stays the sync target,

@@ -719,14 +719,18 @@ def test_opening_select_fit_matches_the_settings_menu():
     row_rule = css[row_at:css.index("}", row_at)]
     assert "padding: 12px 16px" in row_rule
     assert "border-bottom: 0.5px solid var(--border)" in row_rule
-    # The select itself is styled like the league switcher select in
-    # the same dropdown, so the CSD trigger copies the same metrics
-    # (an unstyled select hands the trigger the UA defaults instead).
+    # The select itself carries the site's standard select metrics
+    # (the .csd-trigger base), so the CSD trigger copies the same
+    # metrics every other select hands it (an unstyled select hands
+    # the trigger the UA defaults instead). It used to carry one-off
+    # metrics copied from the hidden native league-switcher select,
+    # so it rendered unlike every visible select on the site.
     sel_at = css.index(".opening-league-select {")
     sel_rule = css[sel_at:css.index("}", sel_at)]
     assert "width: 100%" in sel_rule
-    assert "padding: 8px 12px" in sel_rule
+    assert "padding: 6px 10px 6px 12px" in sel_rule
     assert "font-size: 13px" in sel_rule
+    assert "font-weight: 500" in sel_rule
     assert "border: 1px solid var(--border)" in sel_rule
-    assert "border-radius: var(--radius-sm)" in sel_rule
-    assert "background: var(--bg)" in sel_rule
+    assert "border-radius: var(--radius)" in sel_rule
+    assert "background: var(--card-bg)" in sel_rule

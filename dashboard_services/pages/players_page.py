@@ -233,14 +233,16 @@ def build_players_shell() -> str:
         </div>
 
         <!-- Player count + CSV export (one row, per the approved mobile mock;
-             app.py's SSR pass swaps this exact string to reveal the row) -->
+             app.py's SSR pass swaps this exact string to reveal the row).
+             Icon is an inline SVG in currentColor, same as Prospects: the
+             old PNG glyph is solid black in both themes. -->
         <div id="prCountRow" style="display:none;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
           <span id="prCount" style="font-size:13px;color:var(--text-muted);"></span>
           <button type="button" onclick="prExportCSV()" title="Download current list as CSV"
             style="padding:5px 10px;border-radius:8px;border:1px solid var(--border);
                    background:var(--surface);color:var(--text);font-size:12px;font-weight:600;
                    cursor:pointer;display:flex;align-items:center;gap:6px;white-space:nowrap;">
-            <img src="/static/images/download-solid.png" style="width:12px;height:12px;vertical-align:middle;opacity:0.8;" alt="" aria-hidden="true"> Export CSV
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M4 19h16"/></svg> Export CSV
           </button>
         </div>
 
