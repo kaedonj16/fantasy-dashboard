@@ -195,3 +195,23 @@ def test_gamelog_js_merged_concise_summary_card():
     css = (ROOT / "static" / "dashboard.css").read_text()
     assert ".gl-sum-card" in css
     assert "grid-template-columns: repeat(6, 1fr)" in css
+
+
+def test_gamelog_group_headers_span_all_columns_in_both_states():
+    # RB regression (2026-12-17 screenshot): Rushing's deep Car% column is
+    # interleaved between Yd/A and TD, so a core-only group colspan covered
+    # Car/Yd/Yd/A/Car% instead of Car/Yd/Yd/A/TD, shifted Receiving one
+    # column left onto the rushing TD, and the all-deep Usage header's
+    # text overflowed over Receiving's tail ("RECEIV USAGE"). Deep columns
+    # collapse to 0 width on this fixed-layout table, so group headers
+    # (and the projection footer's note) span every column in both states.
+    js = _new_gamelog_js()
+    assert 'data-cs-all="${all}" data-cs-core="${all}"' in js
+    assert 'colspan="${all}"' in js
+    assert "window._glDetailed ? all : core" not in js
+    assert "const coreSpan = span;" in js
+    css = (ROOT / "static" / "dashboard.css").read_text()
+    # The all-deep group header (Usage) actually hides while Detailed is
+    # off, scoped to the grp row so column/body cells keep the
+    # collapsed-column treatment that keeps the fixed layout aligned.
+    assert ".game-log-table.gl-adv:not(.gl-show-detail) thead tr.grp th.gl-deep" in css

@@ -331,11 +331,17 @@ def test_rb_detailed_toggle_states():
     assert '<th colspan="4" class="grp-h">Fantasy</th>' in off
     assert '<th colspan="4" class="grp-h">Fantasy</th>' in on
     assert "grp-pill" not in off and "grp-pill" not in on
-    assert [g[0] for g in grp_off] == [2, 4, 4, 4, 1]
+    # Group headers span ALL of their columns in both states: the deep
+    # columns collapse to 0 width while Detailed is off (they are not
+    # removed), so a core-only span misaligned every group whose deep
+    # columns interleave with core ones (RB Rushing: Car% sits between
+    # Yd/A and TD; the old [2, 4, 4, 4, 1] off-state spans pushed
+    # Receiving onto the rushing TD and overflowed Usage over it).
+    assert [g[0] for g in grp_off] == [2, 4, 8, 8, 1]
     assert [g[0] for g in grp_on] == [2, 4, 8, 8, 1]
-    # Rushing header carries the swap values; the all-deep Usage header
-    # hides with its columns while Detailed is off.
-    assert 'data-cs-all="8"' in grp_off[2][2] and 'data-cs-core="4"' in grp_off[2][2]
+    # Rushing header carries the (now state-identical) swap values; the
+    # all-deep Usage header hides with its columns while Detailed is off.
+    assert 'data-cs-all="8"' in grp_off[2][2] and 'data-cs-core="8"' in grp_off[2][2]
     assert "gl-deep" in grp_off[4][1]
     assert "gl-deep" not in grp_on[4][1]
     # A deep body cell (Car%) is stamped gl-deep in both states.
