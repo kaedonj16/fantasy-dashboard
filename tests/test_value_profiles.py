@@ -7,7 +7,7 @@ prototype's verdicts (v2.5, plus the v2.6 established-level waiver:
 Purdy's pop is Backed, not Hollow; Golden, the deteriorating-elite
 control, keeps his v2.5 diagnosis): Kelce and Kittle are Win-Now Vets, Chase
 Brown is a Fading Star with Cliff Edge, Drake Maye earns no Cliff
-Edge, the Cornerstone set is exactly the prototype's eleven, the
+Edge, the Blue Chip set is exactly the prototype's eleven, the
 expanded primary taxonomy (Fading Asset / Rising Mid / Bridge /
 Steady Piece / Stash / Core Priced / Roster Depth / Roster Fringe)
 lands on its panel cases, the displayed traits are the value-side
@@ -28,7 +28,7 @@ from dashboard_services import value_profiles as vp
 FIXTURE = os.path.join(os.path.dirname(__file__), "fixtures",
                        "value_profiles", "features_fixture.json")
 
-CORNERSTONES = ["Jahmyr Gibbs", "Bijan Robinson", "Jaxon Smith-Njigba",
+BLUE_CHIPS = ["Jahmyr Gibbs", "Bijan Robinson", "Jaxon Smith-Njigba",
                 "Ja'Marr Chase", "Amon-Ra St. Brown", "Puka Nacua",
                 "CeeDee Lamb", "Brock Bowers", "Trey McBride",
                 "Josh Allen", "Joe Burrow"]
@@ -96,15 +96,15 @@ def test_maye_has_no_cliff_edge(fixture):
     assert "Cliff Edge" not in also
 
 
-def test_cornerstone_set_is_stable(fixture):
-    got = {name for name in CORNERSTONES
-           if _verdict(fixture, name)[0] == "Cornerstone"}
-    assert got == set(CORNERSTONES)
+def test_blue_chip_set_is_stable(fixture):
+    got = {name for name in BLUE_CHIPS
+           if _verdict(fixture, name)[0] == "Blue Chip"}
+    assert got == set(BLUE_CHIPS)
 
 
 def test_mccaffrey_is_core_priced_with_cliff_edge(fixture):
     # v2.5: McCaffrey's price sits in the core band (89th percentile)
-    # without Cornerstone/Prime Core certification — Core Priced names
+    # without Blue Chip/Prime Core certification — Core Priced names
     # the price; Cliff Edge still carries the risk read.
     primary, trait, _also = _verdict(fixture, "Christian McCaffrey")
     assert primary == "Core Priced"
@@ -431,6 +431,10 @@ def test_profiles_loader_reads_dict_rows(monkeypatch):
     import dashboard_services.db as db
 
     rows = [
+        # The stored 1qb row deliberately carries the legacy
+        # "Cornerstone" string: pre-rename rows stay in the table
+        # until the next compute run, and the shared read layer must
+        # surface them as "Blue Chip" (asserted below).
         {"player_id": "4242", "format": "1qb",
          "primary_profile": "Cornerstone", "primary_why": "elite and young",
          "trait": "Backed Pop", "trait_why": "pop with support",
@@ -456,7 +460,7 @@ def test_profiles_loader_reads_dict_rows(monkeypatch):
         vp._PROFILES_CACHE["ts"] = 0.0
     assert set(out) == {"4242", "7777"}
     one_qb = out["4242"]["1qb"]
-    assert one_qb["primary"] == "Cornerstone"
+    assert one_qb["primary"] == "Blue Chip"
     assert one_qb["primary_why"] == "elite and young"
     assert one_qb["trait"] == "Backed Pop"
     assert one_qb["trait_why"] == "pop with support"
@@ -468,6 +472,15 @@ def test_profiles_loader_reads_dict_rows(monkeypatch):
     assert sf["set_and_forget"] is False
     # A stored row with no labels at all still maps to a None entry.
     assert out["7777"] == {"1qb": None, "sf": None}
+
+
+def test_display_primary_label_maps_only_the_legacy_name():
+    # The one shared rename: legacy stored "Cornerstone" displays as
+    # "Blue Chip"; every other label (and None) passes through.
+    assert vp.display_primary_label("Cornerstone") == "Blue Chip"
+    assert vp.display_primary_label("Blue Chip") == "Blue Chip"
+    assert vp.display_primary_label("Prime Core") == "Prime Core"
+    assert vp.display_primary_label(None) is None
 
 
 def test_changelog_entry_present():
@@ -488,18 +501,23 @@ def test_display_hooks_present():
     with open(os.path.join(root, "dashboard_services", "pages", "players_page.py")) as fh:
         page = fh.read()
     assert ".pr-vp-label" not in page
-    # Player modal: Kaedon's final placement call (variant D from the
-    # mock, modified) -- the profile renders as label/value body rows
-    # in the Overview rail (shared pm-ov-kv grammar), profile and trait
-    # joined on the SAME line, plus a Profile (SF) row only when the
-    # Superflex names differ. No under-hero block remains. Descriptor
-    # names only: the reason strings stay in the payload but are never
-    # rendered, and no why-text hook remains.
+    # Player modal (Kaedon unification, 2026-12-17): profiles and
+    # categories are the same thing and categories win, so the modal
+    # renders a Category row (shared pm-ov-kv grammar, panel class
+    # unchanged) from the player-details payload's value_category,
+    # the monthly snapshot name, with the trait (a separate
+    # descriptor) joined on the SAME line. One category for both
+    # formats: no Superflex row. No category, no panel: the modal
+    # never falls back to the old profile primaries, whose payload
+    # (value_profiles) is no longer read here at all.
     with open(os.path.join(root, "static", "player_modal.js")) as fh:
         modal_js = fh.read()
-    assert "value_profiles" in modal_js
+    assert "value_category" in modal_js and "value_trait" in modal_js
+    assert "value_profiles" not in modal_js
     assert "pm-ov-profile" in modal_js and "pm-ov-kv" in modal_js
-    assert "Profile (SF)" in modal_js and "_sfDiffers" in modal_js
+    assert "<span>Category</span>" in modal_js
+    assert "if (!_cat) return '';" in modal_js
+    assert "Profile (SF)" not in modal_js and "_sfDiffers" not in modal_js
     assert "pm-vp" not in modal_js
     assert "primary_why" not in modal_js and "trait_why" not in modal_js
     with open(os.path.join(root, "static", "dashboard.css")) as fh:
@@ -510,14 +528,14 @@ def test_display_hooks_present():
     assert "999px" not in css.split(".pm-ov-profile .pm-ov-kv:first-child")[1].split("}")[0]
 
 
-# Every label the classifier can display: the 14 primaries classify()
-# can return and the 9 traits in classify_trait's displayed precedence.
-# Set-and-Forget is earned but never displayed, so it is excluded.
-VP_PRIMARY_LABELS = {"Cornerstone", "Prime Core", "On the Rise",
-                     "Next Wave", "Win-Now Vet", "Fading Star",
-                     "Fading Asset", "Rising Mid", "Bridge",
-                     "Steady Piece", "Stash", "Core Priced",
-                     "Roster Depth", "Roster Fringe"}
+# Every label the modal can display (Kaedon unification, 2026-12-17):
+# the 12 categories from value_categories.CATEGORY_ORDER and the 9
+# traits in classify_trait's displayed precedence. The old profile
+# primaries are no longer a display taxonomy. Set-and-Forget is
+# earned but never displayed, so it is excluded.
+from dashboard_services.value_categories import CATEGORY_ORDER
+
+VP_CATEGORY_LABELS = set(CATEGORY_ORDER)
 VP_TRAIT_LABELS = {"Cliff Edge", "Backed Pop", "Hollow Pop",
                    "Injury Dip", "Uninsulated", "TD-Priced",
                    "Priced Behind", "Roster Trap", "Whipsaw"}
@@ -535,16 +553,19 @@ def test_profile_tooltip_definitions_cover_every_displayable_label(fixture):
     with open(os.path.join(root, "static", "player_modal.js")) as fh:
         modal_js = fh.read()
     defs = _vp_defs(modal_js)
-    # One static definition per displayable label, no more, no fewer.
-    assert set(defs) == VP_PRIMARY_LABELS | VP_TRAIT_LABELS
+    # One static definition per displayable label, no more, no fewer:
+    # the 12 categories plus the 9 traits. Old profile primaries
+    # (Prime Core, Win-Now Vet, ...) have no definitions anymore
+    # because the modal never renders them.
+    assert set(defs) == VP_CATEGORY_LABELS | VP_TRAIT_LABELS
     assert "Set-and-Forget" not in defs
-    # Every label the production classifier actually displays on the
-    # fixture pool has a definition (the tooltip can never come up
-    # empty for a rendered name).
+    # Every trait the production classifier displays on the fixture
+    # pool has a definition (the tooltip can never come up empty for
+    # a rendered trait).
     for _name, (_feat, row) in fixture.items():
-        for label in (row["expect_primary"], row["expect_trait"]):
-            if label:
-                assert label in defs, label
+        label = row["expect_trait"]
+        if label:
+            assert label in defs, label
     for label, text in defs.items():
         # One short descriptive sentence: market-value framing, no
         # em dashes, no prediction language.
@@ -568,9 +589,10 @@ def test_profile_tooltip_wiring_uses_shared_bubble():
     assert 'tabindex="0"' in modal_js
     vp_block = modal_js.split("const _VP_DEFS", 1)[1].split("})();", 1)[0]
     assert "_why" not in vp_block and ".reason" not in vp_block
-    # The SF row goes through the same row builder, so it carries the
-    # same tooltip behavior by construction.
-    assert "_row('Profile (SF)', _sf)" in modal_js
+    # One row only (unification): the category and the trait render
+    # through the same _name builder, so both carry the same tooltip
+    # behavior by construction.
+    assert "[_cat, _trait].filter(Boolean).map(_name)" in modal_js
     with open(os.path.join(root, "static", "dashboard.css")) as fh:
         css = fh.read()
     # Quiet affordance on the tappable names; the bubble itself is the
@@ -602,10 +624,10 @@ def test_profile_panel_styled_and_playoff_always_lands_under_it():
     for name, hex_ in {
         "Blue Chip": "#0284c7", "Centerpiece": "#2563eb",
         "On the Rise": "#059669", "Next Wave": "#0891b2",
-        "Locked-In Starter": "#0d9488", "Final Window": "#d97706",
-        "Fading Star": "#dc2626", "Fading Asset": "#e11d48",
-        "Reliable Depth": "#65a30d", "Next Man Up": "#7c3aed",
-        "Stash": "#4f46e5", "Roster Fringe": "#6b7280",
+        "Locked-In Starter": "#122d4b", "Final Window": "#d97706",
+        "Fading Star": "#dc2626", "Fading Asset": "#881337",
+        "Reliable Depth": "#64748b", "Next Man Up": "#7c3aed",
+        "Stash": "#c026d3", "Roster Fringe": "#9ca3af",
     }.items():
         assert f"'{name}': '{hex_}'" in modal_js, name
     assert "pm-ov-profile pm-ov-colored" in modal_js

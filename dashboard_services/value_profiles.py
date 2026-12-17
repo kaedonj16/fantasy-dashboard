@@ -5,7 +5,7 @@ value-movement patterns, production, role quality/efficiency and the
 injury record. No predictive forecasting (dropped by Kaedon as
 untrustworthy). Two descriptors per player at most:
 
-  Primary profile (one of): Cornerstone, Prime Core, On the Rise,
+  Primary profile (one of): Blue Chip, Prime Core, On the Rise,
     Next Wave, Win-Now Vet, Fading Star, Fading Asset, Rising Mid,
     Bridge, Stash, Steady Piece, Core Priced, Roster Depth,
     Roster Fringe. Kaedon's rule (v2.5): every player with value > 0
@@ -1016,7 +1016,7 @@ def composites(feats):
 
 
 # ------------------------------------------------------- classification
-AGE_RUNWAY = {"QB": 30.9, "RB": 25.9, "WR": 27.9, "TE": 28.9}     # Cornerstone gate
+AGE_RUNWAY = {"QB": 30.9, "RB": 25.9, "WR": 27.9, "TE": 28.9}     # Blue Chip gate
 AGE_PAST_PRIME = {"QB": 32.5, "RB": 27.5, "WR": 29.5, "TE": 29.5}  # Win-Now Vet gate
 AGE_CLIFF = {"QB": 34.5, "RB": 28.5, "WR": 30.5, "TE": 30.5}       # Cliff Edge risk A
 AGE_WAVE = {"QB": 28.9, "RB": 25.9, "WR": 26.9, "TE": 27.9}        # Next Wave gate
@@ -1157,7 +1157,7 @@ def classify(f):
         reasons["why"] = why
         return "Fading Star", reasons
 
-    # --- Cornerstone ---
+    # --- Blue Chip ---
     if (vr is not None and vr <= 5 and f["sustain_top6"] is not None and f["sustain_top6"] >= 0.75
             and f["sustain_top12"] is not None and f["sustain_top12"] >= 0.90
             and pr is not None and pr <= (6 if pos == "TE" else 8)
@@ -1166,7 +1166,7 @@ def classify(f):
             and age is not None and age <= AGE_RUNWAY[pos] and f["hist_days"] >= 150):
         reasons["why"] = (f"value rank #{vr}, top-6 in {f['sustain_top6']*100:.0f}% of last 180d, "
                           f"PPG rank #{pr}, snap {snap_cur:.0f}%, age {age}")
-        return "Cornerstone", reasons
+        return "Blue Chip", reasons
 
     # --- Win-Now Vet (production-first; production-vs-value gap drives) ---
     # Production is the headline evidence, measured on the healthy
@@ -1462,7 +1462,7 @@ def classify(f):
     # v2.4 left unlabeled found the largest single shape was a PRICE
     # shape, not a trajectory shape: 28 of the 65 sit at or above the
     # 76th value percentile — the band the core tiers price in — while
-    # missing Cornerstone/Prime Core certification on a named leg
+    # missing Blue Chip/Prime Core certification on a named leg
     # (sustain, near-high, production rank, prime-window age) or on
     # evidence (an injury season that leaves nothing to certify with).
     # This tier names that price, and only that price: a market-value
@@ -1472,7 +1472,7 @@ def classify(f):
     # order-independent.
     if vpct is not None and vpct >= 76:
         reasons["why"] = (f"priced in the core band ({_ord(vpct)}-percentile value) without "
-                          f"Cornerstone/Prime Core certification; the market prices him as a "
+                          f"Blue Chip/Prime Core certification; the market prices him as a "
                           f"core asset — the label names the price, not a certified standing")
         return "Core Priced", reasons
 
@@ -1553,7 +1553,7 @@ def classify_trait(f, primary):
     # essentially absent (< 25% of the B floor), B and C are
     # UNMEASURABLE rather than negative — there, age past the cliff +
     # a severe availability record (D with >= 15 missed games) still
-    # earns, and the reason says so. A sustaining Cornerstone needs the
+    # earns, and the reason says so. A sustaining Blue Chip needs the
     # FULL stack (A+B+C).
     # B-extreme: near-unanimous healthy decay (>= 6 families) that is
     # deep (<= -15) on a full starter workload (>= 200 healthy opps)
@@ -1605,7 +1605,7 @@ def classify_trait(f, primary):
                  and (f.get("fam_decay_h_n") or 0) >= 6
                  and f.get("eff_decay_h") is not None and f["eff_decay_h"] <= -15
                  and (f.get("season_opp_h") or 0) >= 200)
-    if primary == "Cornerstone":
+    if primary == "Blue Chip":
         ok = catA and catB and catC
     else:
         unmeasurable = (f.get("season_opp_h") or 0) < 0.25 * opp_min
@@ -1615,7 +1615,7 @@ def classify_trait(f, primary):
             or (catA and severe_avail and unmeasurable)
     if ok:
         why = "; ".join(cats)
-        if primary != "Cornerstone" and not (catB or catC):
+        if primary != "Blue Chip" and not (catB or catC):
             why += (" | availability-anchored: no healthy sample exists to measure on-field "
                     "decline (healthy opportunities below a quarter of the decline floor), "
                     "so B/C are unmeasurable, not absent")
@@ -2027,6 +2027,28 @@ def run_pool(pool, payload_by_id, raw, inj_data, *, value_key="value_1qb"):
     return results, coverage, latest
 
 
+# ------------------------------------------------------- label renames
+# Dec 2026 rename (Kaedon): the top primary profile was renamed
+# "Cornerstone" -> "Blue Chip" to match the value_categories taxonomy
+# (the Dec 15 rename had only landed in that separate system). Stored
+# rows written before the rename still carry the legacy string until
+# the next compute run replaces the table, so get_value_profiles()
+# maps it at this one shared read layer for the consumers that still
+# read profile primaries (team labels; the modal and the rankings
+# payloads now surface the category snapshot as their primary, and
+# read only the trait from here). Consumers that can receive a raw
+# stored primary without this layer (team_labels groups) also accept
+# the legacy string during the transition.
+PRIMARY_LABEL_RENAMES = {"Cornerstone": "Blue Chip"}
+
+
+def display_primary_label(primary):
+    """Map a stored or computed primary profile to its display label."""
+    if primary is None:
+        return None
+    return PRIMARY_LABEL_RENAMES.get(primary, primary)
+
+
 # ------------------------------------------------------- storage
 _PROFILES_TABLE = "player_value_profiles"
 _CACHE_TTL = 300.0
@@ -2134,7 +2156,8 @@ def get_value_profiles():
                 except Exception:
                     also = []
             entry = {
-                "primary": primary, "primary_why": pwhy, "trait": trait,
+                "primary": display_primary_label(primary),
+                "primary_why": pwhy, "trait": trait,
                 "trait_why": twhy, "also_earned_traits": also or [],
                 "set_and_forget": bool(saf),
             }

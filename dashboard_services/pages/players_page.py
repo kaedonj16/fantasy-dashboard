@@ -72,7 +72,13 @@ def build_players_shell() -> str:
               <button type="button" class="pr-segbtn active" data-view="rankings" onclick="prSetViewMode('rankings')">Rankings</button>
               <button type="button" class="pr-segbtn" data-view="categories" onclick="prSetViewMode('categories')">By Category</button>
             </div>
-            <span class="pr-cat-snapshot" id="prCatSnapshot"></span>
+            <!-- The one snapshot date element (Kaedon, 2026-12-17):
+                 a small muted subscript in the toggle row, reading
+                 "Categories as of Dec 16, 2026". rankings.js fills it
+                 only in category mode when a snapshot date exists and
+                 the snapshot is non-empty; never a placeholder date,
+                 and no second date element anywhere on the page. -->
+            <span class="pr-cat-snapshot" id="prCatSnapshot" style="display:none;"></span>
           </div>
 
           <!-- Row 2: one unified chip row: position chips, a divider,
@@ -1272,7 +1278,7 @@ def build_players_shell() -> str:
          desktop, 2 on tablet, 1 on phones. In category mode the Sort
          chip has no meaning; search and position chips keep working. */
       .pr-view-row { justify-content: flex-start; gap: 10px; padding-top: 2px; }
-      .pr-cat-snapshot { font-size: 12px; font-weight: 600; color: var(--text-muted); }
+      .pr-cat-snapshot { font-size: 11.5px; font-weight: 500; color: var(--text-muted); align-self: flex-end; padding-bottom: 4px; }
       .pr-cat-mode #prSortChip,
       .pr-cat-mode #prSortMenu,
       .pr-cat-mode .pr-vdiv { display: none !important; }
@@ -1291,6 +1297,17 @@ def build_players_shell() -> str:
       }
       .pr-cat-title { font-size: 17px; font-weight: 800; color: var(--text); letter-spacing: -0.01em; }
       .pr-cat-count { font-size: 12.5px; font-weight: 700; color: var(--text-muted); }
+      /* Category colors (Kaedon, 2026-12-17): the shared .cat-fill-*
+         palette in dashboard.css paints the section header solid in
+         its category color; the title and count ride white on it.
+         The filled head is a rounded bar (Kaedon design call): the
+         site radius token and restored horizontal padding, never a
+         flush boxy block. Sticky behavior unchanged, cards
+         unchanged. One palette for every surface, no per-section
+         inline styles. */
+      .pr-cat-head[class*="cat-fill-"] { border-radius: var(--radius); padding: 10px 12px 8px; }
+      .pr-cat-head[class*="cat-fill-"] .pr-cat-title,
+      .pr-cat-head[class*="cat-fill-"] .pr-cat-count { color: #fff; }
       .pr-cat-grid {
         display: grid;
         grid-template-columns: repeat(3, minmax(0, 1fr));

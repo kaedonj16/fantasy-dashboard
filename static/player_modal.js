@@ -1692,31 +1692,32 @@ function openPlayerModal(playerId, playerName, opts) {
           </div>
         ` : '';
 
-      // Value Profile rows (Overview rail, first panel): label/value
-      // rows in the shared pm-ov-kv grammar. The Profile row's value is
-      // the descriptor names only, profile then trait, middot-joined,
-      // from the player-details payload (reason strings stay in the
-      // payload, undisplayed). A Profile (SF) row is added only when
-      // the Superflex names differ from the 1QB names. Players with no
-      // profile render no panel. Each name is a shared [data-tooltip]
-      // trigger (the modal's Recent Form / ADP-dot grammar: tabindex +
-      // data-tooltip + aria-label) carrying the static one-line
-      // definition of that label, so the terms explain themselves on
-      // tap/hover/focus without rendering anything new by default.
+      // Value Category row (Overview rail, first panel): a label/value
+      // row in the shared pm-ov-kv grammar. The Category row's value is
+      // the player's category from the monthly value_categories
+      // snapshot (the player-details payload's value_category, the
+      // same snapshot behind the By Category view), then the trait, a
+      // separate descriptor from the daily profiles compute,
+      // middot-joined. One category for both formats, so there is no
+      // Superflex row. No category in the snapshot, no panel: the
+      // modal never falls back to the old profile taxonomy. Each name
+      // is a shared [data-tooltip] trigger (the modal's Recent Form /
+      // ADP-dot grammar: tabindex + data-tooltip + aria-label)
+      // carrying the static one-line definition of that label, so the
+      // terms explain themselves on tap/hover/focus without rendering
+      // anything new by default.
       const _VP_DEFS = {
-        'Cornerstone': 'Top dynasty value at his position, held there for months; the most entrenched price in the pool.',
-        'Prime Core': 'A top-tier price at his position that has held steady, with prime-age years still ahead of it.',
-        'On the Rise': 'His price has climbed over the last 90 days, with production and role trends backing the move.',
+        'Blue Chip': 'The most insulated tier in the pool: elite value and production, with years of runway ahead.',
+        'Centerpiece': 'A franchise core piece: top-tier value with strong insulation, one step below Blue Chip.',
+        'On the Rise': 'A young asset whose value is climbing on production and role, with insulation building behind it.',
         'Next Wave': 'A young player\'s price carried by draft pedigree and situation, ahead of any real production.',
-        'Win-Now Vet': 'Top production right now, priced below younger players producing the same.',
+        'Locked-In Starter': 'A secure starter: real production and a stable price, without the insulation of the core tiers.',
+        'Final Window': 'An elite older producer in his last window: top production now, with age closing the runway.',
         'Fading Star': 'Was priced among the elite at his position; the price has fallen hard, and the production underneath it fell too.',
         'Fading Asset': 'A starter-level price in steady decline, with production sliding alongside it.',
-        'Rising Mid': 'A mid-tier price that is climbing with some backing, just not enough yet for the top riser tier.',
-        'Bridge': 'Starter-level production right now at a price that treats him as a short-term fill-in, not a long-term asset.',
-        'Steady Piece': 'A mid-tier price that barely moves, backed by usable flex-level production.',
+        'Reliable Depth': 'Dependable depth: a stable, usable asset priced below the starter tiers.',
+        'Next Man Up': 'The next man up: a backup one injury away from a real role, priced on that path.',
         'Stash': 'A young player\'s price held up by draft pedigree and situation while he waits for a real role.',
-        'Core Priced': 'A top-tier price at his position without the track record the certified elite tiers require.',
-        'Roster Depth': 'A mid-tier price with no clear rise or fall behind it, holding a real roster spot at a real price.',
         'Roster Fringe': 'The bottom of the rosterable pool: a low price that still holds a roster spot.',
         'Cliff Edge': 'Stacked risk under the price: age, declining play, a shrinking role, or repeated missed time.',
         'Backed Pop': 'A sharp price jump that production and role trends actually support.',
@@ -1729,52 +1730,51 @@ function openPlayerModal(playerId, playerName, opts) {
         'Whipsaw': 'One of the most volatile prices at his position, swinging hard in both directions.'
       };
       // Category colors: one palette shared with the By Category view
-      // on Player Rankings (same hex per category on both surfaces).
-      // The panel takes its primary's color as a full fill. Legacy
-      // profile-taxonomy names map onto the same hexes so the panel
-      // colors correctly until the modal source is unified onto the
-      // category snapshot.
+      // on Player Rankings (same hex per category on both surfaces,
+      // the final list Kaedon approved in the mock, identical to the
+      // --cat-* tokens in dashboard.css). The panel takes its
+      // category's color as a full fill. Legacy profile-taxonomy
+      // names keep their band hexes as an interim fallback only;
+      // the modal's color key is the category now.
       const _VP_COLORS = {
         'Blue Chip': '#0284c7', 'Centerpiece': '#2563eb',
         'On the Rise': '#059669', 'Next Wave': '#0891b2',
-        'Locked-In Starter': '#0d9488', 'Final Window': '#d97706',
-        'Fading Star': '#dc2626', 'Fading Asset': '#e11d48',
-        'Reliable Depth': '#65a30d', 'Next Man Up': '#7c3aed',
-        'Stash': '#4f46e5', 'Roster Fringe': '#6b7280',
+        'Locked-In Starter': '#122d4b', 'Final Window': '#d97706',
+        'Fading Star': '#dc2626', 'Fading Asset': '#881337',
+        'Reliable Depth': '#64748b', 'Next Man Up': '#7c3aed',
+        'Stash': '#c026d3', 'Roster Fringe': '#9ca3af',
         'Cornerstone': '#0284c7', 'Prime Core': '#2563eb',
         'Core Priced': '#2563eb', 'Rising Mid': '#059669',
         'Win-Now Vet': '#d97706', 'Bridge': '#d97706',
-        'Steady Piece': '#65a30d', 'Roster Depth': '#65a30d'
+        'Steady Piece': '#64748b', 'Roster Depth': '#64748b'
       };
       const _vpProfile = (function() {
-        const _all = data.value_profiles || {};
-        const _one = _all['1qb'], _sf = _all['sf'];
-        const _has = (e) => !!(e && (e.primary || e.trait));
-        if (!_has(_one) && !_has(_sf)) return '';
+        // Category first, trait second: the category is the only
+        // primary the modal shows now, and without one there is no
+        // panel at all (no fallback to the old profile primaries,
+        // and a trait never renders under a Category label alone).
+        const _cat = data.value_category || '';
+        if (!_cat) return '';
+        const _trait = data.value_trait || '';
         const _name = (n) => {
           const _def = _VP_DEFS[n];
           if (!_def) return `<span class="pm-prof-name">${_pmEsc(n)}</span>`;
           return `<span class="pm-prof-name" tabindex="0" data-tooltip="${_pmEsc(_def)}" aria-label="${_pmEsc(n + '. ' + _def)}">${_pmEsc(n)}</span>`;
         };
-        const _row = (label, e) => {
-          const _names = [e.primary, e.trait].filter(Boolean).map(_name).join(' · ');
-          return `<div class="pm-ov-kv"><span>${label}</span><b>${_names}</b></div>`;
-        };
-        let _rows = _has(_one) ? _row('Profile', _one) : '';
-        const _sfDiffers = _has(_sf) && (!_one
-          || _sf.primary !== _one.primary || _sf.trait !== _one.trait);
-        if (_sfDiffers) _rows += _row('Profile (SF)', _sf);
-        if (!_rows) return '';
-        const _primary = (_one && _one.primary) || (_sf && _sf.primary) || null;
-        const _color = _primary ? _VP_COLORS[_primary] : null;
-        if (!_color) return `<div class="pm-ov-profile">${_rows}</div>`;
-        return `<div class="pm-ov-profile pm-ov-colored" style="--vpc:${_color}">${_rows}</div>`;
+        const _names = [_cat, _trait].filter(Boolean).map(_name).join(' · ');
+        if (!_names) return '';
+        const _row = `<div class="pm-ov-kv"><span>Category</span><b>${_names}</b></div>`;
+        // Panel coloring (PR #3766, merged): the panel fills with
+        // the category's shared palette color when it has one.
+        const _color = _VP_COLORS[_cat] || null;
+        if (!_color) return `<div class="pm-ov-profile">${_row}</div>`;
+        return `<div class="pm-ov-profile pm-ov-colored" style="--vpc:${_color}">${_row}</div>`;
       })();
 
       // Two-column Overview body (mock layout): start/sit strip, scoring
       // toggles and the hero row stay full width above the columns. Main
       // column: Recent Form, Value History, ADP. Right rail:
-      // Profile, Playoff Schedule, Role, In this league, Availability, Recent News.
+      // Category, Playoff Schedule, Role, In this league, Availability, Recent News.
       // Every section keeps its existing id and render path; the lazy
       // loaders find them by id. On phone the columns flatten (CSS order)
       // to: hero, Recent Form, Value History, Profile, Playoff, Role, ADP,
