@@ -63,7 +63,9 @@ def test_refresh_league_drops_draft_grades_cache():
     assert "league_id" in fn
     # ESPN cache bust must be scoped to the destination league — a global
     # clear_espn_league_caches() wiped every room on the worker.
-    assert "clear_espn_league_caches(league_id, season)" in fn
+    # Phase 1: box scores are additionally scoped to the weeks the
+    # rebuild will re-fetch (weeks=None when no ctx stash exists).
+    assert "clear_espn_league_caches(league_id, season, weeks=_refetch_weeks)" in fn
     assert "clear_espn_league_caches()" not in fn
 
 

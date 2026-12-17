@@ -11,7 +11,7 @@ import threading
 import time
 import uuid
 from functools import lru_cache
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from espn_api.football import League
 from espn_api.football.box_score import BoxScore
@@ -1794,7 +1794,8 @@ _draft_meta_lock = threading.Lock()
 _DRAFT_META_TTL = 300  # 5 minutes -- the scheduled draft date barely changes.
 
 
-def clear_espn_league_caches(league_id: Optional[str] = None, season: Optional[int] = None) -> None:
+def clear_espn_league_caches(league_id: Optional[str] = None, season: Optional[int] = None,
+                             weeks: Optional[Iterable[int]] = None) -> None:
     """Drop cached ESPN League / draft-meta objects so the next fetch is live.
 
     Call from refresh-league / full page refresh after a draft completes so Teams
@@ -1803,6 +1804,12 @@ def clear_espn_league_caches(league_id: Optional[str] = None, season: Optional[i
     When ``league_id`` (and optionally ``season``) is provided, only that
     league's entries are evicted -- switching leagues used to wipe every ESPN
     cache on the worker and force a cold rebuild of unrelated leagues.
+
+    ``weeks`` (Phase 1 incremental refresh): when given, box-score entries
+    are evicted only for those weeks -- the weeks a rebuild will actually
+    re-fetch. Finalized weeks are reused from the ctx stash, so evicting
+    their box scores buys nothing. League / globals / draft-meta entries
+    are still evicted in full: the rebuild re-fetches the league core.
     """
     with _public_league_lock:
         if league_id is None:
@@ -1864,9 +1871,11 @@ def clear_espn_league_caches(league_id: Optional[str] = None, season: Optional[i
             _box_score_cache.clear()
         else:
             lid = str(league_id)
+            week_set = None if weeks is None else {int(w) for w in weeks}
             drop = [
                 key for key in _box_score_cache
                 if str(key[1]) == lid and (season is None or int(key[0]) == int(season))
+                and (week_set is None or int(key[2]) in week_set)
             ]
             for key in drop:
                 _box_score_cache.pop(key, None)

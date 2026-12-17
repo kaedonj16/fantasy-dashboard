@@ -8995,10 +8995,17 @@ def _league_ctx_core_settings(platform, league, resolved_league_id, season):
             league_settings, total_rosters)
 
 
-def build_league_context(platform: str, league_id: str, season: int) -> dict:
+def build_league_context(platform: str, league_id: str, season: int,
+                         cached_raw_by_week: dict | None = None,
+                         cached_finalized_through: int = 0) -> dict:
     """
     Fetch all core data for a league once and reuse across pages.
     Platform-agnostic. Cached at the route level.
+
+    ``cached_raw_by_week`` / ``cached_finalized_through`` are the previous
+    ctx's finalized-week stash (Phase 1 incremental refresh): build_tables
+    reuses those raw matchup rows instead of re-fetching weeks that were
+    already final at the previous build. Missing stash = full fetch.
 
     Offseason-safe behavior:
     - Offseason mode only applies to the CURRENT season while the NFL is in offseason.
@@ -9204,6 +9211,23 @@ def build_league_context(platform: str, league_id: str, season: int) -> dict:
         platform, league, resolved_league_id, season)
 
     # Core computed tables
+    if cached_raw_by_week is None:
+        # Stash fallback: the cache path calls build_league_context with
+        # the historic 3 args (fixed-signature wrappers depend on it), so
+        # pull the previous build's finalized-week stash from the cache
+        # entry ourselves -- the entry is only replaced after this build
+        # returns. Missing entry/stash = full fetch, as before.
+        try:
+            _prev_entry = DASHBOARD_CACHE.get(_cache_key(platform, season, league_id))
+            _prev_ctx2 = (_prev_entry or {}).get("ctx") or {}
+            if _prev_ctx2.get("_raw_matchups_by_week"):
+                cached_raw_by_week = _prev_ctx2["_raw_matchups_by_week"]
+                cached_finalized_through = (
+                    _prev_ctx2.get("_raw_matchups_finalized_through") or 0)
+        except Exception:
+            logger.debug("[build_league_context] stash lookup failed",
+                         exc_info=True)
+    _bt_out: dict = {}
     if offseason_mode:
         df_weekly = pd.DataFrame()
         team_stats = pd.DataFrame()
@@ -9217,6 +9241,9 @@ def build_league_context(platform: str, league_id: str, season: int) -> dict:
             season=season,
             platform=platform,
             league_settings=league_settings,
+            cached_raw_by_week=cached_raw_by_week,
+            cached_finalized_through=cached_finalized_through,
+            build_out=_bt_out,
         )
 
     # Always build roster_map from current rosters/users so offseason pages work
@@ -9314,6 +9341,19 @@ def build_league_context(platform: str, league_id: str, season: int) -> dict:
         "roster_map": roster_map,
         "injury_df": injury_df,
         "activity_df": activity_df,
+        # Phase 1 incremental-refresh stash: raw per-week provider rows
+        # plus the watermark through which they were finalized at THIS
+        # build. The next rebuild (and the section refresh) reuses the
+        # finalized weeks instead of re-fetching them. The previews
+        # build_tables derived from the same rows ride along (when the
+        # in-season build ran) so ensure_weekly_bits reuses them instead
+        # of rebuilding every week's preview a second time.
+        "_raw_matchups_by_week": _bt_out.get("raw_by_week") or {},
+        "_raw_matchups_finalized_through": int(_bt_out.get("finalized_through") or 0),
+        **(
+            {"matchups_by_week": _bt_out["matchups_by_week"]}
+            if _bt_out.get("matchups_by_week") is not None else {}
+        ),
         "standings_map": standings_map,
         "picks_by_roster": picks_by_roster,
         "draft_capital_available": draft_capital_available,
@@ -10355,15 +10395,25 @@ def ensure_weekly_bits(ctx: dict) -> None:
             teams_index,
         )
 
-    matchups_by_week = build_matchups_by_week(
-        league_id,
-        range(1, weeks + 1),
-        roster_map,
-        players,
-        viewed_season,
-        platform,
-        league_settings=ctx.get("league_settings"),
-    )
+    # Phase 1 dedupe: build_tables already built previews from the same
+    # raw rows during the league build and stashed them on the ctx.
+    # Reuse them when they cover every week this call would build;
+    # otherwise (light ctx, historical week beyond the preview range)
+    # build them here exactly as before.
+    _existing_previews = ctx.get("matchups_by_week")
+    if _existing_previews and all(
+            w in _existing_previews for w in range(1, weeks + 1)):
+        matchups_by_week = _existing_previews
+    else:
+        matchups_by_week = build_matchups_by_week(
+            league_id,
+            range(1, weeks + 1),
+            roster_map,
+            players,
+            viewed_season,
+            platform,
+            league_settings=ctx.get("league_settings"),
+        )
 
     proj_by_roster = compute_team_projections_for_weeks(
         matchups_by_week,
@@ -10717,7 +10767,11 @@ def refresh_league_ctx_section(platform: str, league_id: str, page: str, season:
     if platform == "espn":
         try:
             from dashboard_services.providers.espn_api import clear_espn_league_caches
-            clear_espn_league_caches(resolved_league_id, viewed_season)
+            # Phase 1: box scores are evicted only for weeks the rebuild
+            # will re-fetch (finalized weeks come from the ctx stash).
+            clear_espn_league_caches(
+                resolved_league_id, viewed_season,
+                weeks=_nonfinal_matchup_weeks(ctx))
         except Exception:
             logger.debug("suppressed exception", exc_info=True)
 
@@ -10791,6 +10845,7 @@ def refresh_league_ctx_section(platform: str, league_id: str, page: str, season:
         logger.debug("suppressed exception", exc_info=True)
 
     # ---------- Standings / dashboard / weekly core tables ----------
+    _section_bt_out: dict = {}
     if full or page in ("standings", "dashboard", "weekly"):
         if offseason_mode:
             ctx["df_weekly"] = pd.DataFrame()
@@ -10806,7 +10861,17 @@ def refresh_league_ctx_section(platform: str, league_id: str, page: str, season:
                 season=viewed_season,
                 platform=platform,
                 league_settings=ctx.get("league_settings"),
+                cached_raw_by_week=ctx.get("_raw_matchups_by_week"),
+                cached_finalized_through=(
+                    ctx.get("_raw_matchups_finalized_through") or 0),
+                build_out=_section_bt_out,
             )
+            # Restash for the next rebuild, and let the weekly block
+            # below reuse these previews instead of rebuilding them.
+            if _section_bt_out.get("raw_by_week") is not None:
+                ctx["_raw_matchups_by_week"] = _section_bt_out["raw_by_week"]
+                ctx["_raw_matchups_finalized_through"] = int(
+                    _section_bt_out.get("finalized_through") or 0)
 
             # Prefer fresh roster_map from build_tables if returned
             if isinstance(fresh_roster_map, dict) and fresh_roster_map:
@@ -10832,10 +10897,17 @@ def refresh_league_ctx_section(platform: str, league_id: str, page: str, season:
                 ctx["standings_map"] = {}
 
     # ---------- Activity / injuries ----------
+    # Phase 1: only an Activity-page refresh builds activity/injury
+    # inline -- that page renders from them immediately. A dashboard or
+    # full refresh no longer pays the ~15-17-call transactions sweep for
+    # sections the dashboard never displays: both are reset to the
+    # pending marker (None) and filled in the background, exactly like
+    # the cold build's deferral; consumers call ensure_activity_bits /
+    # ensure_injury_bits or report the pending state, never read None
+    # as empty. (The core block above already cleared the activity
+    # provider caches, so the fill reads fresh transactions.)
     _injury_df = None
-    if full or page in ("activity", "dashboard"):
-        clear_activity_cache_for_league(resolved_league_id)
-
+    if page == "activity":
         # Build injury report first so activity can include injury rows
         _injury_df = build_injury_report(
             resolved_league_id,
@@ -10886,10 +10958,18 @@ def refresh_league_ctx_section(platform: str, league_id: str, page: str, season:
             "America/New_York",
             False,
         )
+    elif full or page == "dashboard":
+        ctx["activity_df"] = None
+        ctx["injury_df"] = None
+        _fill_activity_section_async(platform, resolved_league_id, viewed_season)
 
     # ---------- Weekly / dashboard projections & matchups ----------
     if full or page in ("weekly", "dashboard"):
-        clear_weekly_cache_for_league(resolved_league_id)
+        # Phase 1: matchup payloads are evicted only for weeks the
+        # rebuild will re-fetch (finalized weeks come from the ctx
+        # stash via the standings block's build_tables above).
+        clear_weekly_cache_for_league(
+            resolved_league_id, matchup_weeks=_nonfinal_matchup_weeks(ctx))
 
         if offseason_mode:
             ctx["proj_by_week"] = build_projections_by_week(viewed_season, 18, ctx.get("raw_scoring_settings"))
@@ -10955,15 +11035,24 @@ def refresh_league_ctx_section(platform: str, league_id: str, page: str, season:
                     teams_index,
                 )
 
-            ctx["matchups_by_week"] = build_matchups_by_week(
-                resolved_league_id,
-                range(1, weeks + 1),
-                roster_map,
-                players,
-                viewed_season,
-                platform,
-                league_settings=ctx.get("league_settings"),
-            )
+            # Phase 1 dedupe: the standings block's build_tables just
+            # built previews from the same raw rows -- reuse them when
+            # they cover the full range instead of rebuilding every
+            # week's preview a second time.
+            _bt_previews = _section_bt_out.get("matchups_by_week")
+            if _bt_previews and all(
+                    w in _bt_previews for w in range(1, weeks + 1)):
+                ctx["matchups_by_week"] = _bt_previews
+            else:
+                ctx["matchups_by_week"] = build_matchups_by_week(
+                    resolved_league_id,
+                    range(1, weeks + 1),
+                    roster_map,
+                    players,
+                    viewed_season,
+                    platform,
+                    league_settings=ctx.get("league_settings"),
+                )
 
             proj_by_roster = compute_team_projections_for_weeks(
                 ctx["matchups_by_week"],
@@ -18041,6 +18130,28 @@ def _league_ctx_refresh_players(ctx: dict) -> dict:
     return ctx
 
 
+def _nonfinal_matchup_weeks(ctx) -> list | None:
+    """Weeks a rebuild will actually re-fetch, given a previous ctx.
+
+    Phase 1 incremental refresh: weeks at/below the ctx's
+    ``_raw_matchups_finalized_through`` watermark are reused from the
+    stash, so only the weeks after it need their provider payloads
+    evicted. Returns None when the ctx carries no usable watermark --
+    callers then evict every week (the pre-Phase-1 behaviour), so a
+    missing stash can never leave a stale week behind.
+    """
+    if not ctx:
+        return None
+    through = ctx.get("_raw_matchups_finalized_through")
+    if through is None:
+        return None
+    try:
+        through = int(through)
+    except (TypeError, ValueError):
+        return None
+    return list(range(through + 1, 19))
+
+
 def _league_ctx_redis_store(platform, season, league_id, ctx, built_at, generation) -> None:
     """Best-effort: persist a freshly built ctx for sibling workers."""
     try:
@@ -18776,16 +18887,22 @@ def _get_league_ctx_from_cache_impl(
             if redis_ctx is not None:
                 return redis_ctx
             # Clear provider payloads only after both lock layers are owned.
+            # Phase 1: evict matchup payloads only for the weeks the
+            # rebuild will re-fetch (finalized weeks are reused from the
+            # previous ctx's stash); without a stash this clears all weeks.
+            _prev_ctx = (stale_entry or {}).get("ctx") or {}
+            _refetch_weeks = _nonfinal_matchup_weeks(_prev_ctx)
             if platform == "sleeper":
                 try:
                     from utils.utils import clear_league_provider_cache_for_league
-                    clear_league_provider_cache_for_league(league_id)
+                    clear_league_provider_cache_for_league(
+                        league_id, matchup_weeks=_refetch_weeks)
                 except Exception:
                     logger.debug("[refresh] Sleeper provider cache clear failed", exc_info=True)
             elif platform == "espn":
                 try:
                     from dashboard_services.providers.espn_api import clear_espn_league_caches
-                    clear_espn_league_caches(league_id, season)
+                    clear_espn_league_caches(league_id, season, weeks=_refetch_weeks)
                 except Exception:
                     logger.debug("[refresh] ESPN provider cache clear failed", exc_info=True)
             rss_before = None
@@ -18829,6 +18946,12 @@ def _get_league_ctx_from_cache_impl(
                         return _stamp_viewer(old)
                     return {}
                 try:
+                    # Keep the historic 3-arg call: build_league_context
+                    # is wrapped by fixed-signature callables (portfolio
+                    # scan, cron wrappers, test stubs) that extra args --
+                    # positional OR keyword -- would break. The stash is
+                    # pulled from the previous cache entry inside
+                    # build_league_context itself.
                     ctx = build_league_context(platform, league_id, season)
                 finally:
                     _LEAGUE_BUILD_SEM.release()
