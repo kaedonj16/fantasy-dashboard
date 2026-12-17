@@ -29389,22 +29389,6 @@ def api_weekly_week():
             str((m.get("right") or {}).get("roster_id", "")),
         )
         return _api_rzm_html if str(_api_vid) in _rids else ""
-    # Cross-links row rides the same re-render for the same reason.
-    _api_xlinks_html = ""
-    try:
-        from dashboard_services.pages.weekly_hub_page import hub_xlinks_html
-        if not ctx.get("offseason_mode"):
-            _api_xlinks_html = hub_xlinks_html(platform, league_id, season)
-    except Exception:
-        _api_xlinks_html = ""
-    def _api_xlinks_for_matchup(m):
-        if not _api_xlinks_html or not _api_vid:
-            return ""
-        _rids = (
-            str((m.get("left") or {}).get("roster_id", "")),
-            str((m.get("right") or {}).get("roster_id", "")),
-        )
-        return _api_xlinks_html if str(_api_vid) in _rids else ""
     matchups = sorted(
         matchups_by_week.get(week, []) or [],
         key=lambda m: 0 if _api_vid and _api_vid in (str((m.get("left") or {}).get("roster_id", "")),
@@ -29502,7 +29486,6 @@ def api_weekly_week():
             roster_positions=ctx.get("roster_positions") or [],
             league_id=ctx.get("resolved_league_id") or league_id,
             rzm_hub_html=_api_rzm_for_matchup(m),
-            hub_links_html=_api_xlinks_for_matchup(m),
             div_by_rid=_api_div_by_rid,
             live_week_stats=_api_live_week_stats,
             platform=platform,

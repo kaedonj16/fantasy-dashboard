@@ -278,22 +278,24 @@ def test_season_review_card_links(nav_env):
     assert "/sleeper/2026/L/awards" in card
 
 
-# ── 9. Matchup slide cross-links ─────────────────────────────────────
+# ── 9. Matchup slide cross-links (removed 2026-12-17) ──────────────
+# Kaedon did not like the Scout / Schedule Rankings buttons on the
+# matchup slide, so the cross-links row is gone entirely: no builder,
+# no holder, no slide placement. The Scout tab and the Schedule
+# Rankings page themselves are untouched.
 
-def test_hub_xlinks_html_builder():
-    from dashboard_services.pages.weekly_hub_page import hub_xlinks_html
+def test_hub_xlinks_builder_removed():
+    import dashboard_services.pages.weekly_hub_page as hub
 
-    row = hub_xlinks_html("sleeper", "L", 2026)
-    assert "/sleeper/2026/L/weekly?tab=scout" in row
-    assert "/sleeper/2026/L/schedule" in row
-    assert "Where their defense is soft" in row
-    assert "Your players with the softest schedules ahead" in row
-    no_scout = hub_xlinks_html("sleeper", "L", 2026, include_scout=False)
-    assert "tab=scout" not in no_scout
-    assert "/schedule" in no_scout
+    assert not hasattr(hub, "hub_xlinks_html")
+    src = (ROOT / "dashboard_services" / "pages" / "weekly_hub_page.py").read_text(encoding="utf-8")
+    assert "Scout this matchup" not in src
+    assert "data-hub-xlinks" not in src
+    app_src = (ROOT / "app.py").read_text(encoding="utf-8")
+    assert "hub_xlinks_html" not in app_src
 
 
-def test_matchup_slide_places_xlinks_under_win_bar():
+def test_matchup_slide_renders_no_xlinks():
     from dashboard_services.matchups import render_matchup_slide
 
     matchup = {
@@ -302,14 +304,6 @@ def test_matchup_slide_places_xlinks_under_win_bar():
     }
     html = render_matchup_slide(
         "2026", matchup, 4, 3, {}, {}, {}, {}, {},
-        hub_links_html='<div class="m-xlinks" data-hub-xlinks>XL</div>',
     )
-    assert "data-hub-xlinks" in html
-    assert html.index("m-win-bar") < html.index("data-hub-xlinks")
-
-
-def test_hub_xlinks_gating_source_contract():
-    src = (ROOT / "dashboard_services" / "pages" / "weekly_hub_page.py").read_text(encoding="utf-8")
-    assert "_show_matchup_preview and not offseason_mode" in src
-    assert "data-hub-xlinks-holder" in src
-    assert "_xlinks_html_for_matchup" in src
+    assert "m-xlinks" not in html
+    assert "Scout this matchup" not in html
