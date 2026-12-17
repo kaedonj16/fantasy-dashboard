@@ -54,7 +54,7 @@ from dashboard_services.db import get_conn
 from dashboard_services.picks import load_pick_value_table
 from data_building.trade_intel._helpers import _decay_weight
 from data_building.trade_intel.league_types import LeagueType, calibration_mode
-from data_building.value_guardrails import HEADROOM_CAP_RATIO, ema_anchor_scale
+from data_building.value_guardrails import HEADROOM_CAP_RATIO, ema_anchor_scale, joint_clamp_pair
 from data_building.value_model_training import _load_state, _save_state
 
 logger = logging.getLogger(__name__)
@@ -107,18 +107,16 @@ ANCHOR_BASKET_N    = 5     # anchor the top-N basket MEAN (not a single #1) to M
 TRADES_LOOKBACK_DAYS = 120 # only load trades from the last N days; decay is
                            # exponential (half-life 21d, floor 0.02 at the window edge)
 MIN_REDRAFT_NATIVE_TRADES = int(os.environ.get("MIN_REDRAFT_NATIVE_TRADES", "500"))
-# max fractional day-over-day change in a calibrated value. 0.10 = ±10%/day, so a
-# player mid-re-rating tops out near +95%/week. Raised from ±2%/day on
-# 2026-10-16 (Kaedon's call): at 2%/day the board took ~7 weeks to converge to
-# the fresh market blend after a shock (an injured player's stale price drained
-# at the max legal speed for ~51 days), while 10%/day still bounds any single
-# run's swing. The displayed value is COALESCE(calibrated, raw) - i.e. the
-# calibrated track is what shows whenever it exists - so capping the calibrated
-# daily move directly bounds how far a player's shown value can swing per run.
-# Kept in lock-step with the model board's _MAX_DAILY_MOVE via the SAME env
-# override: VALUE_MOVE_CAP_OVERRIDE bypasses both clamps for a one-off board
-# reset (set e.g. "50" ≈ unclamped for one run, then unset to resume the normal
-# 10%/day smoothing).
+# Max fractional day-over-day change for the PICK values written by this
+# module (see _write_pick_values). 0.10 = ±10%/day. PLAYER values are no
+# longer clamped here: since 2026-12-16 the model board's clamp in
+# value_model_training is the single player clamp (breaker-aware and
+# applied jointly across 1QB/SF), and a second clamp in this write layer
+# capped every served move twice. Picks keep a clamp in this module
+# because the pick file feeds back as the model build's pick table, where
+# an unclamped step compounds day over day. Reads the same env override as
+# the board clamp: VALUE_MOVE_CAP_OVERRIDE bypasses it for a one-off reset
+# (set e.g. "50" ≈ unclamped for one run, then unset).
 DAILY_MOVE_CAP     = float(os.environ.get("VALUE_MOVE_CAP_OVERRIDE", "0.10"))
 
 # ---------------------------------------------------------------------------
@@ -857,7 +855,11 @@ def _band_pick_values(values, priors, has_real_prior, min_lift, max_lift):
 
 
 def _clamp_to_prev(new_val, prev_val):
-    """Bound a new calibrated value to ±DAILY_MOVE_CAP of its previous value.
+    """Bound a new PICK value to ±DAILY_MOVE_CAP of its previous value.
+
+    Player values are NOT clamped in this module anymore (the model board
+    clamp is the single player clamp); this remains only as the fallback
+    for pick keys that exist in just one format in _write_pick_values.
 
     Returns new_val unchanged when there is no usable history (first run / new
     player), so values can still establish freely but can't swing day to day.
@@ -894,8 +896,9 @@ def _write_calibrated(rows: list[dict], league_size: int = 10) -> int:
 
     Writes are chunked into _WRITE_BATCH-row transactions: one transaction
     spanning the whole ~2k-row player set holds locks (and one failure
-    rolls back everything) on the small production Postgres. The math,
-    clamp and columns are unchanged — only the transaction grain moved.
+    rolls back everything) on the small production Postgres. Values are
+    written unclamped: the model board's day-over-day clamp is the single
+    player clamp (see the clamp section in value_model_training).
     """
     if not rows:
         return 0
@@ -915,13 +918,21 @@ def _write_calibrated(rows: list[dict], league_size: int = 10) -> int:
                 "ALTER TABLE player_values "
                 "ADD COLUMN IF NOT EXISTS calibration_newest_trade_age_days NUMERIC"
             )
-            prev = _prev_values(conn, col_1qb, col_sf, [r["player_id"] for r in batch])
+            conn.execute(
+                "ALTER TABLE player_values "
+                "ADD COLUMN IF NOT EXISTS calibration_backing_native NUMERIC, "
+                "ADD COLUMN IF NOT EXISTS calibration_backing_native_sf NUMERIC"
+            )
             for r in batch:
-                p1, psf = prev.get(str(r["player_id"]), (None, None))
+                # No day-over-day clamp here anymore (2026-12-16): the
+                # model board clamp is the single player clamp, applied
+                # jointly across formats with the event breaker. Writing
+                # unclamped calibrated values also stops the two stacked
+                # clamps from capping a served move twice.
                 params: dict = {
                     "player_id": r["player_id"],
-                    "v1":  _clamp_to_prev(r["calibrated_value_1qb"], p1),
-                    "vsf": _clamp_to_prev(r["calibrated_value_sf"], psf),
+                    "v1":  r["calibrated_value_1qb"],
+                    "vsf": r["calibrated_value_sf"],
                 }
                 extra = ""
                 if league_size == 10:
@@ -929,11 +940,19 @@ def _write_calibrated(rows: list[dict], league_size: int = 10) -> int:
                              ", calibration_source = %(calibration_source)s"
                              ", calibration_backing = %(calibration_backing)s"
                              ", calibration_backing_sf = %(calibration_backing_sf)s"
+                             ", calibration_backing_native = %(calibration_backing_native)s"
+                             ", calibration_backing_native_sf = %(calibration_backing_native_sf)s"
                              ", calibration_newest_trade_age_days = %(newest_trade_age_days)s")
                     params["calibration_weight"] = r["calibration_weight"]
                     params["calibration_source"] = r["calibration_source"]
                     params["calibration_backing"] = r.get("calibration_backing", 0.0)
                     params["calibration_backing_sf"] = r.get("calibration_backing_sf", 0.0)
+                    # Native-segment backing (no borrowed tiers), persisted
+                    # for the board clamp's event breaker: the blended
+                    # backing above includes discounted borrowed trades
+                    # and would overstate a player's own-segment evidence.
+                    params["calibration_backing_native"] = r.get("calibration_backing_native", 0.0)
+                    params["calibration_backing_native_sf"] = r.get("calibration_backing_native_sf", 0.0)
                     params["newest_trade_age_days"] = r.get("newest_trade_age_days")
                 conn.execute(
                     f"""
@@ -963,9 +982,7 @@ def _write_redraft_values(
     for start in range(0, len(rows), _WRITE_BATCH):
         batch = rows[start:start + _WRITE_BATCH]
         with _wls_conn() as conn:
-            prev = _prev_values(conn, col_1qb, col_sf, [r["player_id"] for r in batch])
             for r in batch:
-                p1, psf = prev.get(str(r["player_id"]), (None, None))
                 assignments = []
                 if write_1qb:
                     assignments.append(f"{col_1qb} = %(v1)s")
@@ -976,8 +993,10 @@ def _write_redraft_values(
                     "WHERE player_id = %(player_id)s",
                     {
                         "player_id": r["player_id"],
-                        "v1":  _clamp_to_prev(r["redraft_value_1qb"], p1),
-                        "vsf": _clamp_to_prev(r["redraft_value_sf"], psf),
+                        # Unclamped, same as the dynasty writer: the model
+                        # board clamp is the single player clamp.
+                        "v1":  r["redraft_value_1qb"],
+                        "vsf": r["redraft_value_sf"],
                     },
                 )
         written += len(batch)
@@ -999,24 +1018,68 @@ def _read_prev_pick_values() -> tuple[dict, dict]:
     return {}, {}
 
 
+def _pick_scale_change(values: dict, prev: dict) -> bool:
+    """True when a pick dict's move vs its previous file is a uniform
+    scale change rather than per-pick repricing: at least 4 shared keys,
+    the median ratio moves by more than DAILY_MOVE_CAP, and at least 80%
+    of shared keys sit within ±3% of that median ratio. A table-wide
+    rescale (anchor/scale correction) is not noise to damp — clamping it
+    at 10%/day left half the buckets laddering at exactly -10.00% while
+    sibling buckets jumped free (2026-12-16 audit) — so scale changes are
+    exempt from the pick clamp. Genuinely mixed moves are not exempt.
+    """
+    ratios = []
+    for k, v in values.items():
+        p = prev.get(k)
+        if p and float(p) > 0 and v is not None and float(v) > 0:
+            ratios.append(float(v) / float(p))
+    if len(ratios) < 4:
+        return False
+    ratios.sort()
+    median = ratios[len(ratios) // 2]
+    if abs(median - 1.0) <= DAILY_MOVE_CAP:
+        return False
+    near = sum(1 for r in ratios if abs(r / median - 1.0) <= 0.03)
+    return near / len(ratios) >= 0.8
+
+
 def _write_pick_values(pick_values_1qb: dict[str, float], pick_values_sf: dict[str, float]) -> None:
     """
     Write WLS-derived pick values to a JSON file consumed by load_pick_value_table().
     Keys are in load_pick_value_table() format: '{year}_{rd}_{bucket}'.
 
     Each value is clamped to ±DAILY_MOVE_CAP vs the value in the file
-    being overwritten — the same _clamp_to_prev the calibrated player
-    writes use. This file feeds back as the model build's pick table, so
-    an unclamped step here compounds day over day; player writes were
-    clamped all along and pick writes were not, which is how 1QB bucket
-    picks ran ~+19%/day for a week in December 2026. Keys with no
-    previous value pass through unclamped.
+    being overwritten. This file feeds back as the model build's pick
+    table, so an unclamped step here compounds day over day; player
+    writes were clamped all along and pick writes were not, which is how
+    1QB bucket picks ran ~+19%/day for a week in December 2026. Keys with
+    no previous value pass through unclamped.
+
+    Two refinements (2026-12-16): the clamp is applied JOINTLY across
+    formats (joint_clamp_pair: when either format's move exceeds the cap,
+    both are scaled by the same factor, so the clamp cannot flip a pick
+    between 1QB and SF), and a uniform table-wide scale change is exempt
+    (see _pick_scale_change) instead of laddering at the cap for days.
     """
     prev_1qb, prev_sf = _read_prev_pick_values()
-    clamped_1qb = {k: _clamp_to_prev(v, prev_1qb.get(k))
-                   for k, v in pick_values_1qb.items()}
-    clamped_sf = {k: _clamp_to_prev(v, prev_sf.get(k))
-                  for k, v in pick_values_sf.items()}
+    exempt_1qb = _pick_scale_change(pick_values_1qb, prev_1qb)
+    exempt_sf = _pick_scale_change(pick_values_sf, prev_sf)
+    clamped_1qb: dict = {}
+    clamped_sf: dict = {}
+    for k in set(pick_values_1qb) | set(pick_values_sf):
+        v1 = pick_values_1qb.get(k)
+        vsf = pick_values_sf.get(k)
+        if v1 is not None and vsf is not None \
+                and prev_1qb.get(k) and prev_sf.get(k):
+            n1, nsf = joint_clamp_pair(
+                v1, prev_1qb[k], vsf, prev_sf[k], DAILY_MOVE_CAP)
+            clamped_1qb[k] = round(float(n1), 2) if not exempt_1qb else v1
+            clamped_sf[k] = round(float(nsf), 2) if not exempt_sf else vsf
+        else:
+            if v1 is not None:
+                clamped_1qb[k] = v1 if exempt_1qb else _clamp_to_prev(v1, prev_1qb.get(k))
+            if vsf is not None:
+                clamped_sf[k] = vsf if exempt_sf else _clamp_to_prev(vsf, prev_sf.get(k))
 
     today = date.today().isoformat()
     payload = {"date": today, "1qb": clamped_1qb, "sf": clamped_sf}
@@ -1372,9 +1435,8 @@ def run_trade_value_model(
     # guard's earned-flip test and the persisted newest_trade_age_days
     # diagnostic - since 2026-12-01 they no longer scale values (the old
     # freshness shrink double-counted age already priced into the decay
-    # weights). The flip guard runs before rows are written, so the daily
-    # move clamp in _write_calibrated/_write_redraft_values still bounds
-    # the final day-over-day step.
+    # weights). Rows are written unclamped; the model board's clamp is the
+    # single day-over-day bound on the served value.
     ages_1qb: list = []
     ages_sf: list = []
     if n_pl > 0:
@@ -1410,6 +1472,8 @@ def run_trade_value_model(
                 "calibration_source":    "trade_wls",
                 "calibration_backing":    round(float(backing_1qb[i]), 4) if i < len(backing_1qb) else 0.0,
                 "calibration_backing_sf": round(float(sf_backing[i]), 4) if i < len(sf_backing) else 0.0,
+                "calibration_backing_native":    round(float(backing_1qb_native[i]), 4) if i < len(backing_1qb_native) else 0.0,
+                "calibration_backing_native_sf": round(float(backing_sf_native[i]), 4) if i < len(backing_sf_native) else 0.0,
                 # Diagnostic for the history snapshot: age of this player's
                 # newest native 1QB-segment trade (None = no dated trade).
                 "newest_trade_age_days":  (round(float(ages_1qb[i]), 1)

@@ -17,7 +17,7 @@ from dashboard_services.api import get_nfl_state
 from dashboard_services.picks import is_dead_pick, load_pick_value_table
 from data_building.external_data.player_history import load_player_history_df, build_player_history_features
 from data_building.external_data.player_investment import load_player_investment_context
-from data_building.value_guardrails import basket_mean, blend_wls_value, ema_anchor_scale, headroom_capped, overmarket_capped, qb_te_fc_capped, quantile_map_to_reference, scarcity_curve_correct, sf_nonqb_floor
+from data_building.value_guardrails import basket_mean, blend_wls_value, breaker_cap, ema_anchor_scale, headroom_capped, joint_clamp_pair, move_directions_agree, overmarket_capped, qb_te_fc_capped, quantile_map_to_reference, scarcity_curve_correct, sf_nonqb_floor
 from utils.paths import DATA_DIR
 from utils.utils import load_teams_index, bucket_for_slot, normalize_name, load_players_index, load_model_value_table
 from utils.coerce import safe_int as _safe_int
@@ -204,7 +204,7 @@ def _load_prev_board_from_db() -> dict[str, dict]:
             _prev_date = str(_row["d"])
             _rows = _conn.execute(
                 """
-                SELECT player_id, value, sf_value,
+                SELECT player_id, value, sf_value, team,
                        value_8, value_12, value_14,
                        sf_value_8, sf_value_12, sf_value_14
                 FROM player_value_history
@@ -223,6 +223,10 @@ def _load_prev_board_from_db() -> dict[str, dict]:
                 "sf_value_8":  float(_r["sf_value_8"]  or 0),
                 "sf_value_12": float(_r["sf_value_12"] or 0),
                 "sf_value_14": float(_r["sf_value_14"] or 0),
+                # Yesterday's NFL team, for the move-cap event breaker's
+                # team-change signal (trade / FA signing since the last
+                # snapshot). May be absent on older history rows.
+                "team":        str(_r["team"] or ""),
             }
         print(f"[rewrite_value_table] prev board from DB: {len(result)} players (as_of={_prev_date})")
         return result
@@ -912,8 +916,10 @@ def _daily_move_cap() -> float:
     at 2%/day the board took weeks to converge to the fresh market blend
     after a shock). VALUE_MOVE_CAP_OVERRIDE lets a one-off run bypass the
     clamp for an intentional board reset (set e.g. "50" ≈ unclamped for one
-    run, then unset). Kept in lock-step with
-    trade_value_model.DAILY_MOVE_CAP, which reads the same env var.
+    run, then unset). Since 2026-12-16 this is the ONLY player-value clamp:
+    the WLS write layer no longer clamps calibrated values (two 10% clamps
+    in series capped a move twice). The pick clamp in trade_value_model
+    still reads the same env var for its own track.
     """
     return float(os.environ.get("VALUE_MOVE_CAP_OVERRIDE", "0.10"))
 
@@ -923,6 +929,26 @@ def _clamp_board_value(cur: float, old: float, cap: float) -> float:
     _lo = old * (1.0 - cap)
     _hi = old * (1.0 + cap)
     return round(min(max(float(cur), _lo), _hi), 1)
+
+
+def _load_ir_pids() -> set:
+    """Player ids with an IR / season-ending designation in the ESPN injury
+    cache the pipeline already maintains (dashboard_services.injury_return,
+    refreshed daily by cron). Disk cache only, stale allowed: this feeds
+    the move-cap event breaker, so a day-old designation is fine and a
+    fetch must never block or fail the board build. Empty on any problem.
+    """
+    try:
+        from dashboard_services.injury_return import _load_disk
+        rows = _load_disk(allow_stale=True) or {}
+    except Exception:
+        return set()
+    out = set()
+    for pid, row in rows.items():
+        status = str((row or {}).get("status") or "").upper()
+        if "INJURED RESERVE" in status or status == "IR" or "SEASON" in status:
+            out.add(str(pid))
+    return out
 
 
 def rewrite_value_table_with_model() -> Path:
@@ -973,6 +999,43 @@ def rewrite_value_table_with_model() -> Path:
     except Exception as _wls_err:
         print(f"[rewrite_value_table] WLS load skipped: {_wls_err}")
 
+    # Native-segment backing + newest native trade age, for the move-cap
+    # event breaker (signal (c) in value_guardrails.breaker_cap). Separate
+    # best-effort load: the native columns are written by the WLS run and
+    # may not exist until its first post-2026-12-16 run; absence just means
+    # the trade-evidence breaker cannot fire yet.
+    wls_backing_native: dict[str, float] = {}
+    wls_backing_native_sf: dict[str, float] = {}
+    wls_newest_age: dict[str, float] = {}
+    try:
+        from dashboard_services.db import get_conn as _get_conn2
+        with _get_conn2() as _conn2:
+            _nat_rows = _conn2.execute(
+                "SELECT player_id, calibration_backing_native, "
+                "       calibration_backing_native_sf, "
+                "       calibration_newest_trade_age_days "
+                "FROM player_values"
+            ).fetchall()
+        for _r in _nat_rows:
+            _pid = str(_r["player_id"])
+            if _r["calibration_backing_native"] is not None:
+                wls_backing_native[_pid] = max(0.0, float(_r["calibration_backing_native"]))
+            if _r["calibration_backing_native_sf"] is not None:
+                wls_backing_native_sf[_pid] = max(0.0, float(_r["calibration_backing_native_sf"]))
+            if _r["calibration_newest_trade_age_days"] is not None:
+                wls_newest_age[_pid] = float(_r["calibration_newest_trade_age_days"])
+        print(f"[rewrite_value_table] WLS native backing for "
+              f"{len(wls_backing_native)} players (move-cap breaker)")
+    except Exception as _nat_err:
+        print(f"[rewrite_value_table] WLS native backing load skipped: {_nat_err}")
+
+    # Event-breaker hard signals resolved once per run: IR / season-ending
+    # designations from the ESPN injury cache. The team-change signal is
+    # resolved per player in the build loop (current team vs yesterday's
+    # snapshot team in _prev_board).
+    _ir_pids = _load_ir_pids()
+    _breaker_pids: set = set()
+
     # Previous board values (for the ±10% per-player day-over-day move clamp).
     # Primary source: player_value_history DB (durable across Render's ephemeral
     # cron containers). Fallback: model_values.json (local dev / DB unavailable).
@@ -1005,10 +1068,10 @@ def rewrite_value_table_with_model() -> Path:
     # Max day-over-day move per player (the only smoothing on this board).
     # ±10%/day: a player mid-re-rating converges to the fresh blend in ~a week
     # instead of the ~7 weeks ±2%/day took after a shock, while still bounding
-    # any single day's swing. Kept in lock-step with
-    # trade_value_model.DAILY_MOVE_CAP so the model board and the served
-    # calibrated track move at the same rate. VALUE_MOVE_CAP_OVERRIDE (read by
-    # _daily_move_cap) bypasses the clamp for a one-off reset run.
+    # any single day's swing. Since 2026-12-16 the served calibrated track
+    # is written unclamped by the WLS layer and blends into this board, so
+    # this clamp is the single cap on the served value. VALUE_MOVE_CAP_OVERRIDE
+    # (read by _daily_move_cap) bypasses the clamp for a one-off reset run.
     _MAX_DAILY_MOVE = _daily_move_cap()
 
     # CRITICAL FIX: Load vendor values to use directly when available
@@ -1290,6 +1353,7 @@ def rewrite_value_table_with_model() -> Path:
         # ~pure WLS; thin/none → keep the vendor blend. WLS may only adjust a
         # market price: with no vendor value it is NOT adopted outright
         # (see blend_wls_value — the outright adoption was the phantom leak).
+        _vendor_1qb = final_value  # pre-WLS vendor blend, for the breaker
         final_value = blend_wls_value(
             final_value, wls_1qb_values.get(pid), wls_backing.get(pid, 0.0),
             k=_WLS_BLEND_K)
@@ -1319,6 +1383,7 @@ def rewrite_value_table_with_model() -> Path:
         # Confidence-weighted WLS blend (SF): same idea as the 1QB blend, using the
         # SF-specific trade backing so the SF board is market-driven too. Same
         # no-outright-adoption rule as 1QB.
+        _vendor_sf = sf_value  # pre-WLS vendor blend, for the breaker
         sf_value = blend_wls_value(
             sf_value, wls_sf_values.get(pid), wls_backing_sf.get(pid, 0.0),
             k=_WLS_BLEND_K)
@@ -1335,6 +1400,44 @@ def rewrite_value_table_with_model() -> Path:
         # value (which inverts the market and inflates the SF board).
         if position != "QB":
             sf_value = sf_nonqb_floor(sf_value, final_value)
+
+        # ── Move-cap event breaker (see value_guardrails.breaker_cap) ──
+        # Hard signals: (a) IR / season-ending designation, (b) NFL team
+        # change since yesterday's snapshot (trade / FA signing), or
+        # (c) native trade backing >= 10 with a fresh native trade and the
+        # uncapped move agreeing in direction across the vendor blend and
+        # both WLS format solves (all measured vs yesterday's board).
+        _prev_a = _prev_board.get(pid) or {}
+        _hard = pid in _ir_pids
+        if not _hard and _prev_a:
+            try:
+                from data_building.external_data.player_current_team import (
+                    normalize_nfl_team as _norm_team,
+                )
+            except Exception:
+                def _norm_team(t):
+                    return str(t or "").strip().upper()
+            _old_team = _norm_team(_prev_a.get("team"))
+            _new_team = _norm_team(player.get("team") or p_team)
+            _hard = bool(_old_team and _new_team and _old_team != _new_team)
+        if not _hard and _prev_a:
+            _pv = float(_prev_a.get("value") or 0)
+            _psf = float(_prev_a.get("sf_value") or 0)
+            _w1 = wls_1qb_values.get(pid)
+            _wsf = wls_sf_values.get(pid)
+            if _pv > 0 and _psf > 0 and _w1 is not None and _wsf is not None:
+                _agree = move_directions_agree(
+                    _vendor_1qb - _pv, _vendor_sf - _psf,
+                    float(_w1) - _pv, float(_wsf) - _psf)
+                _nat = max(wls_backing_native.get(pid, 0.0),
+                           wls_backing_native_sf.get(pid, 0.0))
+                if breaker_cap(
+                        _MAX_DAILY_MOVE, native_backing=_nat,
+                        newest_trade_age_days=wls_newest_age.get(pid),
+                        directions_agree=_agree) > _MAX_DAILY_MOVE:
+                    _hard = True
+        if _hard:
+            _breaker_pids.add(pid)
 
         _mkt_refs[pid] = (fc_val, sec_val, fc_sf_by_sid.get(pid, 0.0))
 
@@ -1571,28 +1674,49 @@ def rewrite_value_table_with_model() -> Path:
                     if _a.get(_k) is not None:
                         _a[_k] = round(float(_a[_k]) * _ratio, 1)
 
-    # ── Per-player ±10% day-over-day move clamp ──────────────────────────────
-    # A player's value may move at most ±10% vs. yesterday's stored value; within
-    # that band it moves freely. Prevents a single hot trade from swinging the
-    # board overnight; the anchor-scale EMA above damps board-wide scale drift,
-    # this clamp bounds each player's own step. New players (no prior) are
-    # left as-is.
+    # ── Per-player day-over-day move clamp (joint-format, breaker-aware) ──
+    # A player's value may move at most ±10% vs. yesterday's stored value;
+    # within that band it moves freely. Prevents a single hot trade from
+    # swinging the board overnight; the anchor-scale EMA above damps
+    # board-wide scale drift, this clamp bounds each player's own step.
+    # New players (no prior) are left as-is. This is the ONLY player clamp
+    # (the WLS write layer no longer clamps, so a move is never capped
+    # twice). Two refinements from the 2026-12-16 WLS audit:
+    #   * Joint-format: each (1QB, SF) key pair is clamped together via
+    #     joint_clamp_pair — when either format's move exceeds the cap,
+    #     both are scaled by the same factor, so the clamp cannot create
+    #     a 1QB-vs-SF positional flip. Size variants pair up the same way.
+    #   * Event breaker: players in _breaker_pids (hard signal resolved in
+    #     the build loop) get breaker_cap's 50% cap for this run.
     if _prev_board:
-        _clamp_keys = _1qb_keys + _sf_keys
+        _clamp_pairs = list(zip(_1qb_keys, _sf_keys))
         for _a in cleaned_assets:
             _pid = str(_a.get("id") or "")
             _prev = _prev_board.get(_pid)
             if not _prev:
                 continue
-            for _k in _clamp_keys:
-                _cur = _a.get(_k)
-                _old = _prev.get(_k)
-                if _cur is None or _old is None:
-                    continue
-                _old = float(_old)
-                if _old <= 0:
-                    continue
-                _a[_k] = _clamp_board_value(_cur, _old, _MAX_DAILY_MOVE)
+            _cap = breaker_cap(_MAX_DAILY_MOVE, hard_signal=_pid in _breaker_pids)
+            for _k1, _ksf in _clamp_pairs:
+                _cur1, _cursf = _a.get(_k1), _a.get(_ksf)
+                _old1, _oldsf = _prev.get(_k1), _prev.get(_ksf)
+                if _cur1 is not None and _cursf is not None \
+                        and _old1 and _oldsf \
+                        and float(_old1) > 0 and float(_oldsf) > 0:
+                    _n1, _nsf = joint_clamp_pair(
+                        _cur1, _old1, _cursf, _oldsf, _cap)
+                    _a[_k1] = round(float(_n1), 1)
+                    _a[_ksf] = round(float(_nsf), 1)
+                else:
+                    # Only one format has usable history: clamp that one
+                    # on its own (the pre-joint behavior for that format).
+                    for _k, _cur, _old in ((_k1, _cur1, _old1),
+                                           (_ksf, _cursf, _oldsf)):
+                        if _cur is None or _old is None:
+                            continue
+                        _old = float(_old)
+                        if _old <= 0:
+                            continue
+                        _a[_k] = _clamp_board_value(_cur, _old, _cap)
 
     # ── Final market-sanity pass (after anchor + clamp) ─────────────────────
     # The clamp's baseline is yesterday's stored history, which the calibrated
