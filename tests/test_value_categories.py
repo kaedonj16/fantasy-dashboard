@@ -142,10 +142,32 @@ def test_category_counts_match_the_settled_snapshot(classified):
     #   too (On the Rise -> Centerpiece).
     # Stribling stays Stash (an undrafted no-production price is
     # not premium capital), and Klare / Delp stay Stash.
+    # Kaedon's questionable-label rulings (Dec 2026), one mover:
+    # - Fading Asset gains a steep-decline path: a chg90 at or
+    #   beyond -40 relaxes the insulation ceiling by 2 (58 ->
+    #   60), because a price in freefall is itself decline
+    #   evidence. Marvin Harrison Jr. (insulation 59.2, chg90
+    #   -48, per-game production declining) was stranded one
+    #   point above the bar in Reliable Depth; he moves to
+    #   Fading Asset. Simulated over the full fixture before
+    #   adoption: he is the ONLY mover -- Lamar Jackson sits in
+    #   the relaxed window on price but his per-game production
+    #   holds (not declining, stays Locked-In Starter), and
+    #   Hampton's insulation (66) is far above the relaxed
+    #   ceiling (stays Next Wave; Kaedon: trust the flashes).
+    # - On the Rise's consistency read now looks at prior-season
+    #   PPG LEVEL (ppg_pri_h percentile), not just season count:
+    #   a main-leg riser whose prior season already produced in
+    #   the top quartile at his position is proven and takes
+    #   Centerpiece's production path. NO fixture mover: the
+    #   prototype rows carry no ppg_pri_h, so the prior level
+    #   reads unknown here; Young and Mayer stay On the Rise
+    #   (in production their prior per-game level was low, which
+    #   is the right-reason read the synthetic pins cover).
     assert counts == {
         "Blue Chip": 13, "Centerpiece": 33, "On the Rise": 13,
         "Next Wave": 9, "Locked-In Starter": 18, "Final Window": 9,
-        "Fading Star": 7, "Fading Asset": 30, "Reliable Depth": 42,
+        "Fading Star": 7, "Fading Asset": 31, "Reliable Depth": 41,
         "Next Man Up": 16, "Stash": 28, "Roster Fringe": 46,
     }
     assert set(counts) == set(vc.CATEGORY_ORDER)
@@ -398,6 +420,100 @@ def test_fading_asset_rank_cap_is_position_scaled():
              starter_seasons_prior=2)
     got = _classify(_fillers() + others + [t])
     assert got["Target"] == "Fading Asset"
+
+
+def test_fading_asset_steep_decline_relaxes_the_insulation_bar():
+    # The Harrison Jr. shape (Kaedon ruling, Dec 2026): insulation
+    # 59.5 -- a point and a half above Fading Asset's 58 bar --
+    # with the price in freefall (chg90 -48) and per-game
+    # production declining. A price falling that hard IS decline
+    # evidence, so the steep-decline path relaxes the ceiling to
+    # 60 and the label lands. (The WR ballast sets his pool
+    # percentiles; his age keeps him out of Fading Star, whose
+    # 25.5 floor he is under, exactly as on the verified fixture.)
+    others = []
+    for i, (ppg, h) in enumerate([(20.0, 15.0), (20.0, 15.0),
+                                  (5.0, 15.0), (5.0, 15.0)]):
+        others.append(_row(id=f"w{i}", name=f"W{i}", age=28.0,
+                           value=10.0, value_sf=10.0, value_rank=90,
+                           ppg=ppg, ppg_rank=90, ppg26_h=h))
+    base = dict(position="WR", age=24.3, value=204.0, value_rank=40,
+                ppg=7.0, ppg_rank=71, ppg26_h=5.4, roleq_pct=50.0,
+                chg180=-53.6, off_peak=-53.8, fam_decay_n=2,
+                starter_seasons_prior=2)
+    got = _classify(_fillers() + others + [_row(chg90=-48.0, **base)])
+    assert got["Target"] == "Fading Asset"
+    # The same player with a merely bad quarter (chg90 -20, no
+    # freefall) keeps the standard bar: 59.5 is above 58, so he
+    # stays Reliable Depth -- the relaxation is earned by the
+    # steepness, not granted to every dip.
+    got = _classify(_fillers() + others + [_row(chg90=-20.0, **base)])
+    assert got["Target"] == "Reliable Depth"
+    # And the relaxation is capped: insulation 63.5 in the same
+    # freefall is a held price, not a fading asset.
+    got = _classify(_fillers() + others
+                    + [_row(**{**base, "chg90": -48.0,
+                               "roleq_pct": 70.0})])
+    assert got["Target"] == "Reliable Depth"
+
+
+def test_fading_asset_steep_path_spares_a_flashing_producer():
+    # The Hampton guard (Kaedon: trust the flashes): a young back
+    # inside the relaxed window on insulation (59.6) with an even
+    # steeper price dip (chg90 -48) and a declining fallback read,
+    # but a VERIFIED current producer (10 games, PPG rank 34) with
+    # a live flash signal. The producer guard keeps Fading Asset
+    # off him and Next Wave claims him. (The RB ballast below his
+    # healthy PPG keeps Centerpiece's youth leg, which reads a
+    # top-12 healthy rank in a thin pool, from claiming him
+    # first; on the verified fixture his healthy rank is deep.)
+    rb_others = [_row(id=f"r{i}", name=f"R{i}", position="RB",
+                      age=28.0, value=10.0, value_sf=10.0,
+                      value_rank=90, ppg=5.0, ppg_rank=90,
+                      ppg26_h=14.0) for i in range(10)]
+    t = _row(position="RB", age=24.4, value=412.0, value_rank=13,
+             ppg=10.1, ppg_rank=34, ppg26_h=10.07, recent_cur_h=13.0,
+             ppg_cur_h=10.0, roleq_pct=50.0, chg90=-48.0,
+             chg180=-37.0, off_peak=-41.0, fam_decay_n=4,
+             starter_seasons_prior=1, ppg_games=10)
+    got = _classify(_fillers(10) + rb_others + [t])
+    assert got["Target"] == "Next Wave"
+
+
+def test_on_the_rise_reads_prior_season_level_not_season_count():
+    # Kaedon ruling (Dec 2026): the Rise-vs-Centerpiece
+    # consistency read looks at the PPG LEVEL of the earlier
+    # seasons, not the count. The riser shape is identical in
+    # all three runs (three prior starter seasons, price
+    # climbing, producing now); only the prior-season PPG level
+    # (ppg_pri_h, ranked within the WR pool) changes.
+    riser = dict(position="WR", age=25.0, value=300.0, value_rank=15,
+                 ppg=21.0, ppg_rank=20, chg90=30.0, roleq_pct=60.0,
+                 starter_seasons_prior=3)
+    # Prior season at the TOP of the position (his 19.0 prior
+    # healthy PPG leads the ballast): he was already producing
+    # at this level, so he is proven -- Centerpiece's production
+    # path, not a breakout in progress.
+    hi = [_row(id=f"h{i}", name=f"H{i}", age=28.0, value=10.0,
+               value_sf=10.0, value_rank=90, ppg=20.0, ppg_rank=90,
+               ppg_pri_h=v)
+          for i, v in enumerate([10.0, 11.0, 12.0, 13.0])]
+    got = _classify(_fillers() + hi + [_row(ppg_pri_h=19.0, **riser)])
+    assert got["Target"] == "Centerpiece"
+    # Prior seasons at a LOW level (his 6.0 trails the ballast):
+    # the Young / Mayer shape -- three prior starter seasons
+    # change nothing, because none of them was at this level.
+    # On the Rise, for the right reason.
+    lo = [_row(id=f"l{i}", name=f"L{i}", age=28.0, value=10.0,
+               value_sf=10.0, value_rank=90, ppg=20.0, ppg_rank=90,
+               ppg_pri_h=v)
+          for i, v in enumerate([15.0, 16.0, 17.0, 18.0])]
+    got = _classify(_fillers() + lo + [_row(ppg_pri_h=6.0, **riser)])
+    assert got["Target"] == "On the Rise"
+    # No prior-season data at all (the prototype rows' shape):
+    # unknown level reads as unproven, On the Rise stands.
+    got = _classify(_fillers() + lo + [_row(**riser)])
+    assert got["Target"] == "On the Rise"
 
 
 def test_decline_is_judged_on_performance_not_missed_games():

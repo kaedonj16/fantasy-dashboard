@@ -107,6 +107,32 @@ _FA_VR_CAP = {"QB": 40, "TE": 50, "RB": 65, "WR": 80}
 # On the Rise reads chg90 as a signal only when the value 90 days
 # ago was a real price; a % move off a near-zero base is noise.
 _CHG90_MIN_BASE = 25.0
+# Fading Asset's steep-decline path (Kaedon ruling, Dec 2026): a
+# price in freefall (chg90 at or beyond this) is itself decline
+# evidence, so the insulation ceiling relaxes by a couple of
+# points on that path -- insulation is a blend whose age and
+# stability legs can hold a genuinely fading player a point or
+# two above the standard bar while his price falls out from
+# under him (the Harrison Jr. shape: insulation 59 against the
+# 58 bar, chg90 -48, per-game production declining). Simulated
+# over the verified fixture before adoption: the relaxed window
+# (insulation 58-60, chg90 <= -40, every other Fading Asset leg
+# unchanged, the performance-decline test included) catches
+# Harrison Jr. and no one else -- Lamar Jackson sits in the
+# window on price but his per-game production holds, so the
+# decline test keeps him out, and Hampton's insulation (66) is
+# far above the relaxed ceiling.
+_FA_STEEP_CHG90 = -40.0
+_FA_STEEP_INS_RELAX = 2.0
+# On the Rise's prior-level bar (Kaedon ruling, Dec 2026): a
+# riser whose PRIOR season already produced at this percentile
+# of his position (healthy-sample PPG, within position) is not
+# breaking out -- he is proven -- and reads on Centerpiece's
+# production path instead. The prior LEVEL is the read, never
+# the season count: prior seasons at a low level are exactly
+# what On the Rise means (the Young / Mayer shape: three prior
+# starter seasons each, all at a low per-game level).
+_RISE_PRIOR_PCT = 75.0
 # Fading Star's positional value-rank ceiling, scaled like Fading
 # Asset's: a flat 30 was reachable only at QB/TE.
 _FS_VR_CAP = {"QB": 30, "TE": 30, "RB": 45, "WR": 45}
@@ -313,7 +339,10 @@ def _assign_category(r, season_key):
     # depth, not a fading asset, whatever his price did: the Fading
     # Asset legs below are for players whose production faded too.
     producer = games is not None and games >= 6 and pr_known and pr <= 55
-    if (pr_known and chg90 < -8 and ins < 58 and vr <= _FA_VR_CAP[pos]
+    fa_ins_cap = 58 + (_FA_STEEP_INS_RELAX
+                       if chg90 <= _FA_STEEP_CHG90 else 0)
+    if (pr_known and chg90 < -8 and ins < fa_ins_cap
+            and vr <= _FA_VR_CAP[pos]
             and not producer and declining
             and not r.get("_nmu_behind_elite")):
         return "Fading Asset"
@@ -326,6 +355,25 @@ def _assign_category(r, season_key):
         # player ranked 39-75 at his position previously had NO
         # upward category available (Rise capped at vr 28, Next Wave
         # at 38, Reliable Depth at 50), however good his recent form.
+        # Prior-season LEVEL (Kaedon ruling, Dec 2026): On the Rise
+        # means the breakout is new, so the consistency read looks
+        # at what his earlier seasons actually produced, not just
+        # how many of them there were. A main-leg riser whose
+        # prior season already produced in the top quartile at his
+        # position (the _pri_pct read on ppg_pri_h, plumbed from
+        # run_pool by _production_rows) and who is still producing
+        # now has a track record AT this level: he is proven, not
+        # rising, and takes Centerpiece's production path (inside
+        # Centerpiece's own age cap). Prior seasons at a LOW level
+        # leave the label alone however many there are (Young and
+        # Mayer carry three prior starter seasons each, all at a
+        # low per-game level: On the Rise is the right read, for
+        # the right reason). Unknown prior level (the Dec 11
+        # prototype rows carry no ppg_pri_h) reads as unproven.
+        if (ins >= 58 and vr <= 28 and age <= _CP_AGE[pos]
+                and pr <= 40 and not declining
+                and (r.get("_pri_pct") or 0) >= _RISE_PRIOR_PCT):
+            return "Centerpiece"
         return "On the Rise"
     # Next Wave (Kaedon definition, Dec 2026): a young player who
     # HAS played in the NFL and shown potential in limited play --
@@ -427,9 +475,9 @@ def compute_player_categories(rows, *, season_key="2026"):
     """Classify prototype-shaped player rows into value categories.
 
     Each row carries the feature fields the gates read (name, position,
-    team, age, value, value_rank, ppg, ppg_rank, ppg26_h, roleq_pct,
-    starter_seasons_prior, chg90, chg180, off_peak, fam_decay_n,
-    inj_detail) plus value_sf for the best-of rank. Returns one dict
+    team, age, value, value_rank, ppg, ppg_rank, ppg26_h, ppg_pri_h,
+    roleq_pct, starter_seasons_prior, chg90, chg180, off_peak,
+    fam_decay_n, inj_detail) plus value_sf for the best-of rank. Returns one dict
     per row: {id, name, position, team, category, insulation}.
     """
     rows = [dict(r) for r in rows]
@@ -453,9 +501,23 @@ def compute_player_categories(rows, *, season_key="2026"):
         for i, x in enumerate(sh):
             x["_hppg_rank"] = i + 1
             x["_hppg_pct"] = 100 * (1 - i / max(1, len(sh) - 1))
+        # Prior-season level: rank / percentile of the prior
+        # season's healthy-sample PPG (ppg_pri_h, plumbed from
+        # run_pool by _production_rows; the same quantity
+        # value_profiles ranks as prod_rank_pri_h over its pool).
+        # On the Rise's consistency read uses it to tell a first
+        # breakout from a proven producer. Rows carrying no
+        # ppg_pri_h (the Dec 11 prototype rows) read as unknown.
+        sp = sorted([x for x in lst if x.get("ppg_pri_h")],
+                    key=lambda x: -x["ppg_pri_h"])
+        for i, x in enumerate(sp):
+            x["_pri_rank"] = i + 1
+            x["_pri_pct"] = 100 * (1 - i / max(1, len(sp) - 1))
     for r in rows:
         r.setdefault("_hppg_rank", None)
         r.setdefault("_hppg_pct", None)
+        r.setdefault("_pri_rank", None)
+        r.setdefault("_pri_pct", None)
     # Next Man Up leg, position-general (Dec 2026 audit): the #2 by
     # value at his position on his team, behind a #1 whose positional
     # value rank is top-10. The old leg evaluated RBs only, so no
