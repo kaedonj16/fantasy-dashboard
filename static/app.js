@@ -29163,6 +29163,39 @@ var rcfDraftYear = null;
     rcfMiniObserver.observe(hero);
   }
 
+  // Rail fit: the sticky rail's CSS cap (90vh - 44px) is sized for
+  // its stuck position under the mini header, but the rail starts
+  // below the report header, so at rest its box hangs that far past
+  // the modal's bottom edge and the rail's own scroll cannot bring
+  // its end into view until the body scrolls. Fit the cap to the
+  // window the rail actually has: the modal's bottom edge minus
+  // the rail's top, wherever the body scroll currently puts it
+  // (the stuck top, 44px, once the header has scrolled away).
+  var rcfRailFit = null;
+
+  function rcfRcSetupRailFit() {
+    var content = document.getElementById('rkModalContent');
+    var rail = content ? content.querySelector('.rc-rail') : null;
+    if (rcfRailFit) {
+      rcfRailFit.content.removeEventListener('scroll', rcfRailFit.fn);
+      window.removeEventListener('resize', rcfRailFit.fn);
+      rcfRailFit = null;
+    }
+    if (!content || !rail) return;
+    var fn = function() {
+      if (!window.matchMedia('(min-width: 1025px)').matches) {
+        rail.style.maxHeight = '';
+        return;
+      }
+      var top = Math.max(44, rail.offsetTop - content.scrollTop);
+      rail.style.maxHeight = Math.max(0, content.clientHeight - top) + 'px';
+    };
+    rcfRailFit = { content: content, fn: fn };
+    content.addEventListener('scroll', fn, { passive: true });
+    window.addEventListener('resize', fn);
+    fn();
+  }
+
   function rcfSaveWatch() {
     try { localStorage.setItem('rkWatchlistV1', JSON.stringify(Object.keys(rcfWatch))); } catch (e) {}
   }
@@ -29385,6 +29418,7 @@ var rcfDraftYear = null;
     }
     content.scrollTop = 0;
     rcfRcSetupMini();
+    rcfRcSetupRailFit();
 
     modal.style.display = 'flex';
     document.body.style.overflow = 'hidden';

@@ -36652,7 +36652,12 @@ table.mid-table {
    reports. A rail taller than the modal gets its own scroll instead
    of dragging the whole card with it. The sticky top clears the
    44px mini header that slides over the modal top on scroll. The
-   phone layout (max-width: 1024px) dissolves the rail entirely, so
+   cap below is the stuck-position size; because the rail starts
+   below the report header, the renderers' rail-fit pass
+   (rk/rcfRcSetupRailFit) tightens it inline to the window the
+   rail actually has at the current body scroll, so the rail's
+   end is reachable without scrolling the body first. The phone
+   layout (max-width: 1024px) dissolves the rail entirely, so
    none of this applies there. */
 @media (min-width: 1025px) {
   .rc-rail { position: sticky; top: 44px; align-self: start; max-height: calc(90vh - 44px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
@@ -36921,6 +36926,13 @@ table.mid-table {
    grade-meta cell grammar (label over value, hairline splits).
    As the rail's first child it drops the panel's top margin. */
 .rc-rail > .rc-panel:first-child { margin-top: 0; }
+/* The reset above keys on :first-child, but a panel with no data
+   is hidden in place (display:none), not removed: for a player
+   with no Market read, Class Standing is the first VISIBLE panel
+   yet still carried the 18px panel margin, so the rail's content
+   started 18px below the main column's first section. When the
+   first panel is the hidden one, the next panel takes the reset. */
+.rc-rail > .rc-panel:first-child[style*="none"] + .rc-panel { margin-top: 0; }
 .rc-mkt-grid { display: grid; grid-template-columns: 1fr 1fr; }
 .rc-mkt-grid .rc-gm-stat { padding: 10px 0 11px; min-width: 0; }
 .rc-mkt-grid .rc-gm-stat:nth-child(odd) { padding-right: 18px; }
