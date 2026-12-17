@@ -485,18 +485,6 @@ def _ensure_tables() -> bool:
         return False
 
 
-def _row_payload(row) -> dict:
-    if not row:
-        return {}
-    d = dict(row)
-    payload = d.get("payload")
-    if isinstance(payload, str):
-        try:
-            payload = json.loads(payload)
-        except Exception:
-            payload = {}
-    return payload if isinstance(payload, dict) else {}
-
 
 def save_snapshot(snapshot: dict, source: str = "page_view") -> bool:
     """Persist one snapshot. Returns False when a grade already locks it."""

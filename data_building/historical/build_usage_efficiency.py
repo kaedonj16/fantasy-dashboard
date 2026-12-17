@@ -105,7 +105,6 @@ def _load_id_crosswalk() -> tuple[dict[str, str], dict[str, str]]:
 
 
 def _ngs_from_frame(df, gsis_map: dict[str, str], mapping: tuple[tuple[str, str], ...], season: int) -> dict[str, dict]:
-    import pandas as pd
 
     if df is None or getattr(df, "empty", True):
         return {}

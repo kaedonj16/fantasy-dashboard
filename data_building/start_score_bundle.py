@@ -887,7 +887,7 @@ def build_start_score_bundles(season: int = None, week: int = None) -> dict:
     from dashboard_services.team_play_volume import load_team_play_volume
     from data_building.fetch_projections import PROJ_VARIANTS
     from data_building.weekly_metrics import get_usage_trends
-    from utils.consistency import BLEND_FULL_SEASON, blended_consistency_profile
+    from utils.consistency import blended_consistency_profile
     from utils.fantasy_scoring import weekly_projection_points
     from utils.game_conditions import build_week_conditions
     from utils.league_scoring import stamp_scoring_aliases

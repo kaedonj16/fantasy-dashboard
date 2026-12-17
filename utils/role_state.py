@@ -37,7 +37,6 @@ from typing import Any, Optional
 from utils.waivers import (
     WEEK_BYE,
     WEEK_OUT,
-    WEEK_PLAYING,
     WEEK_ZERO,
     build_depth_index,
     classify_projection_week,

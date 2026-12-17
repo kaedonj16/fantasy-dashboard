@@ -7,11 +7,10 @@ and extracts average pick positions by position (QB, WR, RB, TE).
 from __future__ import annotations
 
 import logging
-import re
 import time
 import warnings
 from datetime import date
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 # Suppress urllib3 SSL warning about LibreSSL
 warnings.filterwarnings(

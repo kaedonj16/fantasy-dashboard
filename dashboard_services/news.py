@@ -206,16 +206,6 @@ async def _async_fetch_general() -> tuple[list, Optional[str]]:
         return [], SRC_ESPN
 
 
-async def _async_batch_athletes(espn_ids: list[str]) -> dict[str, list]:
-    """Fetch news for multiple ESPN athlete IDs concurrently."""
-    import httpx
-    if not espn_ids:
-        return {}
-    async with httpx.AsyncClient() as client:
-        tasks = [_async_fetch_athlete(client, eid) for eid in espn_ids]
-        pairs = await asyncio.gather(*tasks)
-    return dict(pairs)
-
 
 def _parse_reddit_children(children: list, require_substr: Optional[str] = None) -> list:
     """Apply the "verified, not just random people" filter to Reddit listing

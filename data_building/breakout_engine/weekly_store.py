@@ -220,18 +220,6 @@ def _result_row(result: Dict[str, Any], season: int, as_of_week: int, as_of_date
     }
 
 
-def save_weekly_scores(
-    season: int,
-    as_of_week: int,
-    results: List[Dict[str, Any]],
-    as_of_date: Optional[date] = None,
-) -> int:
-    """Backward-compatible entry point using the atomic publisher."""
-    return publish_weekly_snapshot(
-        season, as_of_week, results, mode="weekly", as_of_date=as_of_date,
-        detail={"source": "legacy_save_weekly_scores"},
-    )
-
 
 def publish_weekly_snapshot(
     season: int,

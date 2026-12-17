@@ -82,14 +82,9 @@ build_value_profiles, after the calibrated history snapshot).
 """
 from __future__ import annotations
 
-import csv
-import json
 import logging
 import math
-import os
-import time
 from datetime import date, timedelta
-from typing import Optional
 
 logger = logging.getLogger(__name__)
 
@@ -2287,7 +2282,6 @@ def _production_injury_data(pool, seasons):
     the crosswalk is built from the roster files' own sleeper_id column
     with the production GSIS->Sleeper map as backfill."""
     import csv as _csv
-    import glob as _glob
     import os as _os
     from datetime import datetime as _dt
 

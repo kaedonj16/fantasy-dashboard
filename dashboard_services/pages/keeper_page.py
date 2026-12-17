@@ -15,7 +15,6 @@ otherwise the $ field stays editable.
 """
 from __future__ import annotations
 
-import json
 import logging
 from typing import Any, Dict, List, Optional
 
@@ -164,10 +163,6 @@ def _espn_drafted_round_map(league_id: str, season: int) -> Dict[str, int]:
     """player_id -> drafted round for an ESPN league."""
     return _espn_draft_maps(league_id, season)[0]
 
-
-def _espn_years_kept_map(league_id: str, season: int) -> Dict[str, int]:
-    """player_id -> 1 if ESPN marked the pick as a keeper, else 0."""
-    return _espn_draft_maps(league_id, season)[1]
 
 
 def _yahoo_drafted_round_map(league_id: str, season: int) -> Dict[str, int]:

@@ -20,7 +20,6 @@ from typing import Any, Iterable, Mapping, Optional, Sequence
 
 from dashboard_services.historical.definitions import (
     AGE_BUCKETS,
-    CONFIDENCE_LOW,
     RELIABLE_SEASON_FLOOR,
     SKILL_POSITIONS,
     age_bucket,

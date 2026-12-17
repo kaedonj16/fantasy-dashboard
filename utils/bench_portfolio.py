@@ -29,7 +29,7 @@ empty portfolio and callers keep their previous order.
 """
 from __future__ import annotations
 
-from typing import Any, Callable, Optional
+from typing import Callable, Optional
 
 _ONE_AWAY = 30
 _TWO_AWAY = 10

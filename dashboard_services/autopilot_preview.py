@@ -74,16 +74,6 @@ def autopilot_page_visible(platform, league_id) -> bool:
     return autopilot_preview_allowed()
 
 
-def autopilot_indicator_mode(platform, league_id):
-    """Sample Autopilot mode label for status indicators, or None.
-
-    Used by the Portfolio card badge, the league dashboard header chip, and
-    the /api/my-leagues payload. None means: render no indicator.
-    """
-    if autopilot_page_visible(platform, league_id):
-        return SAMPLE_MODE_LABEL
-    return None
-
 
 # ---------------------------------------------------------------------------
 # Real access seam (backend).

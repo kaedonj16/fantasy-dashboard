@@ -5,7 +5,6 @@ import json
 import logging
 import re
 
-from dashboard_services.ai.client import AIUnavailableError, AIRateLimitError
 from dashboard_services.assistant import ROUTER_PROMPT_VERSION
 from dashboard_services.assistant.model import call_model_json
 

@@ -19,7 +19,7 @@ from data_building.external_data.player_history import load_player_history_df, b
 from data_building.external_data.player_investment import load_player_investment_context
 from data_building.value_guardrails import basket_mean, blend_wls_value, ema_anchor_scale, headroom_capped, overmarket_capped, qb_te_fc_capped, quantile_map_to_reference, scarcity_curve_correct, sf_nonqb_floor
 from utils.paths import DATA_DIR
-from utils.utils import load_teams_index, bucket_for_slot, normalize_name, load_players_index, load_model_value_table
+from utils.utils import load_teams_index, normalize_name, load_players_index, load_model_value_table
 from utils.coerce import safe_int as _safe_int
 
 # ------------------------------------------------
@@ -61,39 +61,6 @@ _BASKET_EMA_ALPHA       = 0.15   # basket tracks genuine tier drift over ~2 week
 _HEADROOM_EMA_ALPHA     = 0.04   # headroom is near-fixed: a #1 pulling away just
                                  # rides the 999.9 cap rather than compressing all
 
-
-def _load_persisted_scale() -> float:
-    """Return the last smoothed 1QB normalization scale.
-
-    Prefers the durable Postgres store (survives deploys and is shared by the
-    web + cron services); falls back to the ephemeral file cache only when the
-    DB is unavailable (local dev / outage). Returns 0.0 when no prior scale
-    exists, which signals the caller to use today's raw scale unsmoothed.
-    """
-    try:
-        from dashboard_services.db import get_conn
-        with get_conn() as conn:
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS pipeline_state (
-                    key TEXT PRIMARY KEY,
-                    value DOUBLE PRECISION,
-                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-                )
-                """
-            )
-            row = conn.execute(
-                "SELECT value FROM pipeline_state WHERE key = %s",
-                (_SCALE_STATE_KEY,),
-            ).fetchone()
-        if row and row.get("value"):
-            return float(row["value"])
-    except Exception:
-        logging.getLogger(__name__).debug("suppressed exception", exc_info=True)
-    try:
-        return float(json.loads(_SCALE_CACHE_PATH.read_text()).get("scale", 0) or 0)
-    except Exception:
-        return 0.0
 
 
 def _persist_scale(scale: float) -> None:
@@ -231,21 +198,6 @@ def _load_prev_board_from_db() -> dict[str, dict]:
         return {}
 
 
-def reset_basket_state() -> None:
-    """Reset basket/headroom pipeline state to 0 so the next model run uses the raw basket.
-
-    Call this before build_daily_model_values() when historical DB state is
-    contaminated (e.g. from old max-anchor runs that stored basket ≈ 999.9).
-    After the reset, _load_state returns 0.0, which makes the basket-smoothing
-    code skip EMA blending and use only the current run's raw basket — giving
-    an immediate correct _1qb_scale instead of waiting weeks for EMA decay.
-    """
-    _save_state(_BASKET_STATE_KEY, 0.0)
-    _save_state(_HEADROOM_STATE_KEY, 0.0)
-    _save_state(_ANCHOR_SCALE_1QB_STATE_KEY, 0.0)
-    _save_state(_ANCHOR_SCALE_SF_STATE_KEY, 0.0)
-    print("[value_model] Basket/headroom pipeline state reset to 0 — next run uses raw basket")
-
 
 FANTASYCALC_URL = (
     "https://api.fantasycalc.com/values/current"
@@ -365,7 +317,6 @@ def load_advanced_metrics_df() -> pd.DataFrame:
     Falls back to empty dataframe if metrics aren't available.
     """
     try:
-        from data_building.advanced_metrics import get_player_metrics
         from dashboard_services.db import get_conn
 
         with get_conn() as conn:

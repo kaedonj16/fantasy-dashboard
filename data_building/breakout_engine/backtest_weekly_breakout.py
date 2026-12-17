@@ -45,7 +45,7 @@ import os
 from typing import Any, Dict, List, Optional, Tuple
 
 from data_building.breakout_engine.weekly_breakout import (
-    score_player, split_windows, _mean_present, WATCHLIST_MIN_SCORE,
+    score_player, split_windows, _mean_present,
 )
 
 

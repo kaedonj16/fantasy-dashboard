@@ -501,13 +501,6 @@ def _add_rookie_eval_columns(conn) -> None:
     """)
 
 
-def _extract_metric_value(metrics: Dict, metric_name: str):
-    """Safely pull the scalar value from a metric payload dict."""
-    entry = metrics.get(metric_name)
-    if not isinstance(entry, dict):
-        return None
-    return entry.get("value")
-
 
 def calculate_receiving_metrics(usage: Dict[str, float]) -> Dict[str, Optional[float]]:
     """Calculate receiving efficiency metrics."""
@@ -2107,7 +2100,6 @@ def import_air_yards_from_stats_csv(season: int) -> int:
     import_air_yards(), which pulls fresh from nfl_data_py and only falls back
     here.
     """
-    import os
     import csv
     from pathlib import Path
     from utils.paths import CACHE_DIR
@@ -3605,29 +3597,6 @@ def init_weekly_advanced_metrics_db() -> None:
             )
     _weekly_adv_ready = True
 
-
-def get_player_weekly_advanced_metrics(
-    player_id: str, season: int, week: int
-) -> Dict[str, Any]:
-    """Return the stored advanced-metric values for one player/season/week.
-
-    Weight columns are excluded; only the displayable metric values are returned.
-    """
-    init_weekly_advanced_metrics_db()
-    col_list = ", ".join(WEEKLY_ADV_METRIC_COLS)
-    with get_conn() as conn:
-        row = conn.execute(
-            f"SELECT position, {col_list} FROM player_weekly_advanced_metrics "
-            "WHERE player_id = %s AND season = %s AND week = %s",
-            (str(player_id), int(season), int(week)),
-        ).fetchone()
-    if not row:
-        return {}
-    d = dict(row)
-    out = {k: (float(v) if v is not None else None) for k, v in d.items() if k != "position"}
-    out = {k: v for k, v in out.items() if v is not None}
-    out["position"] = d.get("position")
-    return out
 
 
 def get_player_weekly_adv_series(player_id: str, season: int) -> List[Dict[str, Any]]:

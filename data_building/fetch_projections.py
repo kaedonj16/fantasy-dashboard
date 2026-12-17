@@ -362,9 +362,6 @@ def fetch_sleeper_season_projections(
 # Sleeper weekly projections (in-season)
 # ---------------------------------------------------------------------------
 
-def _sleeper_proj_cache_path(year: int, week: int) -> Path:
-    return _CACHE_DIR / f"sleeper_proj_{year}_w{week:02d}.json"
-
 
 # Variant name -> (reception points, has TE-premium layer, has 6pt pass TD).
 # Mirrors utils.proj_variant.pick_proj_variant's full 3 x 2 x 2 cross.

@@ -27,7 +27,6 @@ Design principles:
 from __future__ import annotations
 
 import logging
-import math
 from collections import defaultdict
 
 from dashboard_services.db import get_conn

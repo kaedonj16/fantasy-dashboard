@@ -7,7 +7,7 @@ from __future__ import annotations
 
 def build_schedule_body(ctx):
     from app import (  # noqa: E402  (lazy: avoids a circular import at module load)
-        datetime, logger,
+        datetime,
     )
 
     import json as _json

@@ -2717,10 +2717,6 @@ def fetch_cfbd_games_played(draft_year: int,
     return result
 
 
-def _get_current_year():
-    from datetime import date as _d
-    return _d.today().year
-
 
 # Name mapping: {cfbd_name: desired_display_name}
 CFBD_NAME_MAPPINGS = {

@@ -24,7 +24,6 @@ from dashboard_services.historical.seasons import (
     row_appeared,
 )
 from data_building.external_data.player_history import (
-    load_player_history_df,
     save_combined_player_history_df,
     save_player_history_df,
     usage_rows_json_path_for_season,
@@ -235,10 +234,6 @@ def rebuild_historical_warehouse(
     coverage["rows"] = featured
     return coverage
 
-
-def load_canonical_history(season: Optional[int] = None):
-    """Request-path reader: precomputed parquet only, never scans usage JSON."""
-    return load_player_history_df(season)
 
 
 if __name__ == "__main__":

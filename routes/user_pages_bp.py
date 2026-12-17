@@ -16,7 +16,6 @@ fetched when a request is actually served.
 from __future__ import annotations
 
 import copy
-import html
 import logging
 import os
 import re
@@ -3847,9 +3846,6 @@ def _pf_light_cache_key():
         return None
     return (account_id or f"viewer:{viewer_user_id}", season, week)
 
-
-def _pf_scan_total(league_inputs):
-    return sum(1 for lg in league_inputs if str(lg.get("league_id") or ""))
 
 
 def _pf_resolve_league(lg, base):

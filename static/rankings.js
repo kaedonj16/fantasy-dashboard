@@ -1149,9 +1149,7 @@ function prIsBreakout(id) {
   return prIndicators.breakouts && prIndicators.breakouts.includes(String(id));
 }
 
-function prIsElite(id) {
-  return prIndicators.elites && prIndicators.elites.includes(String(id));
-}
+
 
 function prIsProspect(id) {
   return prIndicators.prospects && prIndicators.prospects.includes(String(id));
@@ -1379,13 +1377,7 @@ function prClearSearch() {
 }
 
 // Build overall rank map keyed by player id (ranked by current value)
-function prBuildRankMap() {
-  const ranked = prAllPlayers
-    .filter(p => p.position !== 'PICK')
-    .slice()
-    .sort((a, b) => prGetValue(b) - prGetValue(a));
-  return new Map(ranked.map((p, i) => [String(p.id), i + 1]));
-}
+
 
 // Map sort key → { header label, cell value function }
 // ADP for the current scoring mode (redraft vs dynasty/startup) and league type

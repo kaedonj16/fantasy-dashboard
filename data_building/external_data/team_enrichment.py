@@ -2,7 +2,6 @@
 
 import concurrent.futures
 import json
-import os
 from pathlib import Path
 from typing import Dict, Optional
 
@@ -77,10 +76,6 @@ TEAMRANKINGS_TO_ABBR: Dict[str, str] = {
     "Washington": "WAS",
 }
 
-
-def _save_teams_index_raw(teams_index: Dict[str, dict]):
-    with Path(path_teams_index()).open("w", encoding="utf-8") as f:
-        json.dump(teams_index, f, ensure_ascii=False, indent=2)
 
 
 def _to_float(value) -> float:

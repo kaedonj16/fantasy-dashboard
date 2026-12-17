@@ -410,15 +410,6 @@ def sort_team_stats(team_stats: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def _team_name_from_roster_id(roster_map: Dict[str, str], roster_id: Any) -> str:
-    if roster_id is None:
-        return "-"
-    return (
-            roster_map.get(str(roster_id))
-            or roster_map.get(roster_id)
-            or f"Roster {roster_id}"
-    )
-
 
 def _filtered_season_df(df_weekly: pd.DataFrame) -> pd.DataFrame:
     if df_weekly is None or df_weekly.empty:

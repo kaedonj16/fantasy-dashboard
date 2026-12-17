@@ -350,7 +350,6 @@ different stat profiles of QB / RB / WR / TE.
 """
 from __future__ import annotations
 
-import math
 from typing import Any, Dict, List, Optional
 
 
@@ -494,9 +493,6 @@ _PROD_VOLUME_KEYS: Dict[str, tuple] = {
     "TE": ("receiving_yards", "receptions", "targets"),
 }
 
-
-def _has_volume(seasons: List[Dict], keys: tuple) -> bool:
-    return any(_safe(s.get(k)) > 0 for s in seasons for k in keys)
 
 
 def _has_recorded_volume(seasons: List[Dict], keys: tuple) -> bool:
@@ -1246,21 +1242,6 @@ def _eval_metric_value(eval_metrics: Optional[Dict], name: str, min_confidence: 
         return None
     return entry.get("value")
 
-
-def _eval_metric_percent(
-    eval_metrics: Optional[Dict],
-    name: str,
-    min_confidence: float = 0.0,
-) -> Optional[float]:
-    """
-    Read an eval metric and normalize to 0-100 percent scale.
-    Accepts either [0,1] rates or already-scaled percentages.
-    """
-    val = _eval_metric_value(eval_metrics, name, min_confidence=min_confidence)
-    if val is None:
-        return None
-    f = _safe(val, default=0.0)
-    return f * 100.0 if 0.0 <= f <= 1.0 else f
 
 
 def _rb_receiving_share_credit(seasons: List[Dict]) -> float:

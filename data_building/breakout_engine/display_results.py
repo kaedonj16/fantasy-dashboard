@@ -12,7 +12,7 @@ Shows top candidates grouped by position with:
 import argparse
 import os
 from datetime import date
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional
 
 # Ensure DATABASE_URL is set
 if "DATABASE_URL" not in os.environ:

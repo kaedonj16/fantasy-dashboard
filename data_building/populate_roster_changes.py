@@ -387,7 +387,6 @@ def _fetch_draft_picks_from_db(season: int) -> List[Dict]:
     (players with draft_year == season and exp <= 1).
     """
     from dashboard_services.db import get_conn
-    from utils.utils import load_players_index
 
     picks: List[Dict] = []
 

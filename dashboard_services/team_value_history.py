@@ -10,7 +10,7 @@ Best-effort: a failure returns an empty series and never breaks the modal.
 
 Mirrors dashboard_services.playoff_odds_history (the weekly-snapshot pattern).
 """
-from typing import Dict, List, Optional
+from typing import Dict, Optional
 
 
 def get_conn():

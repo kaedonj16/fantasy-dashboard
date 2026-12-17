@@ -25,9 +25,7 @@ from dashboard_services.subscriptions import (
     find_active_personal_plan,
     get_pro_league_slots,
     has_any_user_league_subscription,
-    has_premium_access,
     has_premium_for_viewer,
-    has_user_league_subscription,
     set_pro_league_slots,
     slot_cap_for_plan,
 )
@@ -483,16 +481,6 @@ def _normalize_interval(value) -> str:
     interval = str(value or "year").strip().lower()
     return interval if interval in _BILLING_INTERVALS else "year"
 
-
-def _price_env_name(plan: str, interval: str) -> str:
-    """Env var holding the dashboard Price ID for a plan + interval.
-
-    New-catalog vars first, legacy vars second (resume flow for sessions
-    staged before the cutover). Empty when the plan is unknown.
-    """
-    if _normalize_interval(interval) == "month":
-        return _MONTHLY_PRICE_ENV.get(plan, "") or _LEGACY_MONTHLY_PRICE_ENV.get(plan, "")
-    return _ANNUAL_PRICE_ENV.get(plan, "") or _LEGACY_ANNUAL_PRICE_ENV.get(plan, "")
 
 
 def _annual_price_id(plan: str) -> str:
@@ -2819,38 +2807,6 @@ def _cancel_owned_sub(user_id: str, sub_id: str) -> dict | None:
             return row
     return None
 
-
-@billing_bp.route("/api/pause-subscription", methods=["POST"])
-def api_pause_subscription():
-    """Pause PRO for 2 months (Stripe pause_collection, auto-resumes)."""
-    from utils import churn as _churn
-
-    user_id = _checkout_user_id()
-    if not user_id:
-        return jsonify({"error": "Not logged in"}), 401
-    data = request.get_json(silent=True) or {}
-    sub_id = str(data.get("stripe_subscription_id") or "").strip()
-    owned = _cancel_owned_sub(user_id, sub_id)
-    if not owned:
-        return jsonify({"error": "Subscription not found for your account."}), 404
-
-    result = _churn.pause_subscription(sub_id, months=_churn.PAUSE_MONTHS)
-    if not result.get("ok"):
-        return jsonify({"error": result.get("error") or "Could not pause."}), 502
-
-    account_id = None
-    if user_id.startswith("acct:"):
-        try:
-            account_id = int(user_id.split(":", 1)[1])
-        except (TypeError, ValueError):
-            account_id = None
-    _churn.record_event(account_id, "pause_accepted", {
-        "sub_id": sub_id,
-        "plan": owned.get("plan"),
-        "reason": str(data.get("reason") or "")[:40] or None,
-        "resumes_at": result.get("resumes_at"),
-    })
-    return jsonify({"ok": True, "resumes_at": result.get("resumes_at")})
 
 
 @billing_bp.route("/api/cancel-subscription", methods=["POST"])

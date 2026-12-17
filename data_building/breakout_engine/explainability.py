@@ -5,7 +5,6 @@ Generates human-readable explanations for why a player has a certain breakout sc
 Includes key reasons, directional trends, and contextual summaries.
 """
 
-from typing import Optional
 
 from .config import *
 from .db_helpers import get_previous_breakout_score

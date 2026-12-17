@@ -11,7 +11,6 @@ import logging
 import os
 import threading
 import time
-from datetime import date
 from typing import Any, Dict, List, Optional
 
 from flask import Blueprint, jsonify, request
@@ -2238,7 +2237,7 @@ def get_breakout_candidate_detail(player_id: str, season: Optional[int] = None) 
     # raw component bars instead), and rank is omitted if the query fails.
     try:
         from data_building.breakout_engine.multitask_predictions import (
-            hit_probability_contributions, _HIT_MODEL_FEATURES,
+            hit_probability_contributions,
         )
         feats = {
             "opportunity_opened_score":  float(candidate.get('opportunity_opened_score') or 0),
@@ -3173,13 +3172,6 @@ def player_detail(player_id):
         logger.warning("breakout_api: candidate detail failed for %s", player_id, exc_info=True)
         return jsonify(membership)
 
-
-@breakout_bp.route('/statistics')
-@premium_required
-def statistics():
-    """Get aggregate breakout statistics."""
-    season = request.args.get('season', type=int)
-    return jsonify(get_breakout_statistics(season))
 
 
 @breakout_bp.route('/team/<team>')

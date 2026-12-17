@@ -12,8 +12,7 @@ import logging
 import re
 import threading
 import time
-from datetime import date, datetime, timedelta
-from pathlib import Path
+from datetime import date, datetime
 from typing import Any, Dict, Optional
 from urllib.error import HTTPError
 

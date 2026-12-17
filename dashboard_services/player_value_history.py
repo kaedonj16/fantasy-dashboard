@@ -6,7 +6,6 @@ import time
 from contextlib import contextmanager
 from datetime import date, timedelta
 from typing import Optional, Iterable
-import numpy as np
 
 from dashboard_services.db import get_conn
 
@@ -926,8 +925,7 @@ def _get_top_movers_from_db(
 def _get_top_movers_from_parquet(days: int, limit: int) -> dict:
     """Get movers from parquet files when database is not available."""
     from pathlib import Path
-    import pandas as pd
-    from datetime import datetime, timedelta
+    from datetime import datetime
     
     # Load players index for name lookups
     from utils.utils import load_players_index

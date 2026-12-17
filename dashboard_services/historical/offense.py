@@ -23,7 +23,6 @@ from dashboard_services.historical.definitions import (
     TRENDS_OFFENSE_RANGES,
     normalize_team_abbr,
     offense_rank_bucket,
-    trends_offense_range,
     _optional_float,
     _optional_int,
 )
@@ -497,30 +496,6 @@ def lookup_team_projected_offense_rank(
     return season_offense_rank_for(ranks, team, year)
 
 
-def offense_band_display(rank: Any) -> str:
-    rec = trends_offense_range(rank)
-    return rec[1] if rec else ""
-
-
-def merge_offense_lookups(
-    parts: Sequence[tuple[Mapping[int, Mapping[str, int]], Mapping[str, Mapping[str, str]]]],
-) -> tuple[dict[int, dict[str, int]], dict[str, dict[str, str]]]:
-    ranks: dict[int, dict[str, int]] = {}
-    teams: dict[str, dict[str, str]] = {}
-    for part_ranks, part_teams in parts:
-        for season, table in (part_ranks or {}).items():
-            year = _optional_int(season)
-            if year is None or not isinstance(table, Mapping):
-                continue
-            ranks[year] = {str(team): int(rank) for team, rank in table.items()}
-        for pid, by_year in (part_teams or {}).items():
-            if not isinstance(by_year, Mapping):
-                continue
-            dest = teams.setdefault(str(pid), {})
-            for year, team in by_year.items():
-                if team:
-                    dest[str(year)] = str(team)
-    return ranks, teams
 
 
 def _table_payload(ranks_by_season: Mapping[Any, Mapping[str, int]]) -> dict[str, dict[str, int]]:

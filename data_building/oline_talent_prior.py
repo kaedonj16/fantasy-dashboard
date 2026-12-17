@@ -723,20 +723,6 @@ def _otc_nick_to_code():
     return out
 
 
-def _otc_team(name, nick_map=None):
-    t = _norm_team(name)
-    if t and len(t) <= 3:
-        return t
-    nick_map = nick_map if nick_map is not None else _otc_nick_to_code()
-    raw = str(name or "").strip()
-    if not raw:
-        return ""
-    upper = raw.upper()
-    if upper in nick_map:
-        return nick_map[upper]
-    last = upper.rsplit(" ", 1)[-1]
-    return nick_map.get(last, "")
-
 
 def _load_injuries(year, pd, nfl=None):
     if nfl is not None:

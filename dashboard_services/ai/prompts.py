@@ -1,7 +1,6 @@
 import json
 import os
 import re
-from typing import Generator
 
 from dashboard_services.ai.client import clean_ai_text, get_ai_client
 from dashboard_services.ai.prose import scrub_ai_prose_field_names, scrub_ai_result_strings

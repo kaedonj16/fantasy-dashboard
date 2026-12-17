@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import logging
 import os
-from datetime import date, timedelta
+from datetime import date
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 
@@ -1590,7 +1590,6 @@ def build_consensus_from_db_entries(draft_year: int, conn) -> Dict[str, Dict]:
     Returns {} if no data exists at all.
     """
     from .mock_draft_consensus import pick_to_draft_capital_score
-    import json, math
 
     # ── Step 1: build mock consensus from stored entries ──────────────────────
     with conn.cursor() as cur:
@@ -2433,31 +2432,6 @@ def _merge_duplicate_prospects(duplicates: List[Dict[str, Any]]) -> Dict[str, An
     return merged
 
 
-def _filter_active_nfl_players(prospects: List[Dict], draft_year: int) -> List[Dict]:
-    """
-    Remove any prospect who was already drafted in a PREVIOUS draft class.
-
-    For the target draft year, we DON'T filter prospects from that class.
-    We only filter veterans who were drafted 2+ years before the target year.
-
-    The goal is to allow seed data for the current/upcoming draft class to work
-    while removing players from much older classes.
-
-    Logic:
-    - Don't filter at all for now - rely on seed data to be accurate
-    - Sleeper may have speculative data (years_exp=0 or 1) for upcoming draft
-    - Better to have duplicates than miss prospects
-
-    Name comparison strips generational suffixes (Jr./Sr./II/III) and
-    punctuation so 'Harold Fannin Jr.' matches 'Harold Fannin Jr'.
-
-    Failures are non-fatal - the full list is returned unchanged.
-    """
-    # For now, disable filtering completely to allow seed data through
-    # The seed data should be curated to only include relevant prospects
-    print(f"[pipeline] Keeping all {len(prospects)} prospects from seed data (filter disabled)")
-    return prospects
-
 
 def _drop_placeholder_seasons(seasons):
     """v3.8 (M1): remove placeholder season rows - a stored season with
@@ -2881,7 +2855,6 @@ def run_rookie_pipeline_staged(
         fetch_sportradar_prospects,
         fetch_local_combine_csv,
     )
-    from .sagarin import get_team_rating as _sagarin_get_team_rating
     from .mock_draft_scraper import scrape_consensus_mock_draft, scrape_individual_mocks
     from .prospect_model import active_season_year_for_run
     from .value_translation import translate_all

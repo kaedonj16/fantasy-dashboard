@@ -683,21 +683,7 @@ function addPremiumBadge(element) {
 /**
  * Lock a feature behind paywall
  */
-async function protectFeature(featureName, userId, leagueId, callbackIfPremium) {
-  const hasPremium = await checkPremiumAccess(userId, leagueId);
 
-  if (hasPremium) {
-    // User has premium - execute callback
-    if (callbackIfPremium) {
-      callbackIfPremium();
-    }
-  } else {
-    // Show paywall
-    showPaywall(featureName);
-  }
-
-  return hasPremium;
-}
 
 /**
  * Self-contained Google subscribe gate. Sleeper username is not enough to pay.

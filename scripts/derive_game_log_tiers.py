@@ -64,7 +64,6 @@ import glob
 import json
 import math
 import os
-import sys
 
 BOOKKEEPING_KEYS = frozenset({
     "gms_active",

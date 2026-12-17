@@ -249,10 +249,6 @@ def resolve_phrase(text: str) -> dict | None:
     return None
 
 
-def resolve_hint(hint: str) -> dict | None:
-    """resolve_phrase for a router metric_hint (already extracted text)."""
-    return resolve_phrase(hint)
-
 
 def neighbors_for(text: str) -> list[str]:
     """Sensible semantic neighbors for a decline: the stats of the family

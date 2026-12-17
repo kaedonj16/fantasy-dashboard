@@ -11,12 +11,9 @@ from typing import Dict, Any, Iterable, Tuple, Optional, List, Union
 
 import numpy as np
 import pandas as pd
-import requests
 
 from dashboard_services.api import (
-    avatar_url,
     get_nfl_state,
-    avatar_from_users,
     team_avatar,
 )
 from dashboard_services.display_names import public_owner_label
@@ -24,7 +21,6 @@ from dashboard_services.matchups import build_matchup_preview
 from dashboard_services.platform_api import get_matchups, get_transactions as platform_get_transactions
 from dashboard_services.players import build_roster_display_maps
 from dashboard_services.providers.base import ProviderUnavailableError
-from dashboard_services.team_crest import team_crest_data_uri
 from utils.utils import safe_owner_name
 
 logger = logging.getLogger(__name__)

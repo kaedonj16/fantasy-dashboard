@@ -28,10 +28,8 @@ League size adjustments (like the existing value model):
 """
 from __future__ import annotations
 
-import math
 from typing import Any, Dict, List, Optional, Tuple
 
-from .prospect_model import POSITION_FANTASY_MULT, POSITION_FANTASY_MULT_SF
 
 
 # ─────────────────────────────────────────────────────────────────────────────

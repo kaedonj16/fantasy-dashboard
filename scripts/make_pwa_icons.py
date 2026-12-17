@@ -41,12 +41,10 @@ TARGETS = (
     ("app-icon-192-maskable.png", 192, 0.70),
     ("app-icon-512.png", 512, 0.90),
     ("app-icon-512-maskable.png", 512, 0.70),
-    # Legacy apple-touch / manifest names. icon-512x512.png stays untouched:
-    # it is the flat source art other tooling derives from.
-    ("icon-180x180.png", 180, 0.90),
-    ("icon-192x192.png", 192, 0.90),
-    ("icon-192x192-maskable.png", 192, 0.70),
-    ("icon-512x512-maskable.png", 512, 0.70),
+    # The legacy icon-*x*.png duplicates of the app-icon set were removed in
+    # the code-audit cleanup (byte-identical, referenced nowhere).
+    # icon-512x512.png stays untouched: it is the flat source art other
+    # tooling derives from.
 )
 
 

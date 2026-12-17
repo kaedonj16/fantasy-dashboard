@@ -11025,10 +11025,7 @@ window.resetMatchupCarousels = function (root) {
 window.brandPlotlyFont = 'Archivo, InterVariable, Inter, system-ui, -apple-system, sans-serif';
 // Categorical series palette, assigned in fixed order. Ordered for adjacent-hue
 // separation so a multi-line chart (e.g. league standings) stays distinguishable.
-window.brandPlotlyColorway = [
-  '#3b82f6', '#f59e0b', '#16a34a', '#ef4444', '#8b5cf6', '#06b6d4',
-  '#ec4899', '#84cc16', '#f97316', '#6366f1', '#14b8a6', '#eab308'
-];
+
 // Theme-aware axis/grid/hover colors so every chart matches light AND dark,
 // instead of Plotly's built-in plotly_white/plotly_dark templates.
 window.brandPlotlyTheme = function () {
@@ -11041,15 +11038,7 @@ window.brandPlotlyTheme = function () {
     hoverBorder: dark ? '#334155' : '#e5e7eb',
   };
 };
-window.brandPlotlyLayout = function (extra) {
-  return Object.assign({
-    font: { family: window.brandPlotlyFont, size: 12.5, color: '#7c8798' },
-    paper_bgcolor: 'rgba(0,0,0,0)',
-    plot_bgcolor: 'rgba(0,0,0,0)',
-    hoverlabel: { bgcolor: '#ffffff', bordercolor: '#e5e7eb', font: { family: window.brandPlotlyFont, size: 12, color: '#334155' } },
-    legend: { font: { family: window.brandPlotlyFont, size: 11.5 }, bgcolor: 'rgba(0,0,0,0)', borderwidth: 0 },
-  }, extra || {});
-};
+
 
 // ── BRValueChart: hand-built SVG value-history chart ───────────────────────
 // Canonical renderer for the VALUE HISTORY charts only (player modal,
@@ -15612,43 +15601,7 @@ window.initTradePage = function initTradePage(root = document) {
   }
 
   // Load a suggested package into the trade calculator
-  function _loadPackageIntoCalc(targetPlayer, sendAssets) {
-    // Clear both sides
-    state.sideAPlayers.length = 0;
-    state.sideBPlayers.length = 0;
-    state.sideAPicks.length   = 0;
-    state.sideBPicks.length   = 0;
-
-    // Side A = viewer gets = target player
-    state.sideAPlayers.push(targetPlayer);
-
-    // Side B = viewer sends = package
-    sendAssets.forEach(asset => {
-      if (asset.is_pick) {
-        const yr    = String(asset.pick_season || "").replace(/\D/g, "");
-        const rd    = String(asset.pick_round  || "").replace(/\D/g, "");
-        const slot  = asset.pick_slot ? String(asset.pick_slot).replace(/\D/g, "").padStart(2, "0") : null;
-        const order = String(asset.pick_order || "").toLowerCase().replace(/[^a-z]/g, "") || "mid";
-        const pickId = asset.pick_id || (yr && rd ? `${yr}_${rd}_${slot || order}` : null);
-        const pickObj = pickId ? allPlayers.find(p => p.id === pickId) : null;
-        state.sideBPicks.push({ id: pickObj ? pickObj.id : (pickId || asset.name), display: asset.name });
-      } else {
-        state.sideBPlayers.push(asset);
-      }
-    });
-
-    saveState();
-    renderChips("A");
-    renderChips("B");
-    syncEmptyState("A");
-    syncEmptyState("B");
-    forceViewerSideA();
-    analyzeTrade();
-
-    // Scroll calculator into view
-    const calcEl = root.querySelector(".otc-main") || root.querySelector("#tradeCalcCard");
-    if (calcEl) calcEl.scrollIntoView({ behavior: "smooth", block: "start" });
-  }
+  
 
   // Sample trade for guests: pre-load Ja'Marr Chase for Ashton Jeanty + 2027 1st
   // so visitors see the calculator's value before typing anything.
@@ -22898,11 +22851,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   // Format date (e.g., "2026-03-26" -> "Mar 26")
-  function formatDate(dateStr) {
-    const date = new Date(dateStr);
-    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    return `${months[date.getMonth()]} ${date.getDate()}`;
-  }
+  
 
   // Mobile floating panel: dim the page behind it while it is open
   // (the .br-sheet-scrim pattern; CSS lives with the panel's mobile
@@ -24078,7 +24027,7 @@ function toggleNavDropdown(e, wrapperId) {
 }
 
 // Legacy alias kept in case any rendered HTML still calls it
-function togglePlayersNav(e) { toggleNavDropdown(e, 'playersNavDropdown'); }
+
 
 document.addEventListener('DOMContentLoaded', function() {
   // Close all nav dropdowns when clicking outside
@@ -27697,11 +27646,7 @@ var rcfDraftYear = null;
 
 
   var RCF_TAG_CLASS = { elite: 'tag-elite', great: 'tag-great', good: 'tag-good', average: 'tag-average', day3: 'tag-day3' };
-  function rcfTagChip(tag, mini) {
-    if (!tag || !tag.label) return '';
-    return '<span class="tag-chip' + (mini ? ' tag-mini' : '') + ' ' +
-      (RCF_TAG_CLASS[tag.band] || '') + '">' + rcfEsc(tag.label) + '</span>';
-  }
+  
 
   function rcfPosRankLabel(r) {
     return (r.position && r.position_rank) ? String(r.position).toUpperCase() + r.position_rank : '';
@@ -29689,12 +29634,7 @@ function openProspectModal(playerId, playerName) {
 
 let _playerListCache = null;
 
-function _cmpFuzzyScore(name, query) {
-  // Delegates to the shared brNameMatch matcher. (The compare pickers
-  // themselves search through the server compare-list endpoint, whose
-  // ?q= filter runs the Python mirror of the same matcher.)
-  return (typeof brScorePlayerName === 'function') ? brScorePlayerName(name, query) : 0;
-}
+
 
 // ── Standalone /compare page ──────────────────────────────────────────────────
 // A first-class front door for the comparison view: two pickers + deep-linkable
@@ -30466,40 +30406,7 @@ function _computeSeasonStats(p) {
   };
 }
 
-function _buildComparePPGRow(p1, p2) {
-  const s1 = _computeSeasonStats(p1);
-  const s2 = _computeSeasonStats(p2);
-  if (!s1.total && !s2.total) return '';
 
-  const season = s1.season || s2.season || '';
-
-  function cell(val, label) {
-    return `<div class="compare-pts-cell">
-      <div class="compare-pts-val">${val !== null ? val : '–'}</div>
-      <div class="compare-pts-label">${label}</div>
-    </div>`;
-  }
-
-  return `
-    <div class="compare-pts-row">
-      <div class="compare-pts-player">
-        <div class="compare-pts-stats">
-          ${cell(s1.ppg, 'PPG')}
-          ${cell(s1.total, 'Total Pts')}
-        </div>
-        ${s1.games ? `<div class="compare-pts-meta">${season} · ${s1.games}g</div>` : ''}
-      </div>
-      <div class="compare-pts-divider"></div>
-      <div class="compare-pts-player compare-pts-player-right">
-        <div class="compare-pts-stats">
-          ${cell(s2.ppg, 'PPG')}
-          ${cell(s2.total, 'Total Pts')}
-        </div>
-        ${s2.games ? `<div class="compare-pts-meta">${season} · ${s2.games}g</div>` : ''}
-      </div>
-    </div>
-  `;
-}
 
 
 // Compare surfaces follow the viewer's league type the same way pos rank does
@@ -31680,27 +31587,8 @@ function cmpSetSeason(which, season) {
   _cmpSides[which].range = 'full';   // week ranges are season-specific
   cmpRenderMetrics();
 }
-function cmpSetRange(which, range) {
-  _cmpSides[which].range = range;
-  if (range === 'custom') {
-    if (!_cmpSides[which].wkStart) _cmpSides[which].wkStart = 1;
-    if (!_cmpSides[which].wkEnd) _cmpSides[which].wkEnd = 18;
-  }
-  cmpRenderMetrics();
-}
-function cmpSetCustom(which, start, end) {
-  const side = _cmpSides[which];
-  // #4: clamp inputs to weeks the player actually has data for, and keep
-  // start <= end so we never produce an empty or backwards range silently.
-  const weeks = _cmpWeeklyCache[side.pid + '_' + side.season] || [];
-  const maxWk = weeks.length ? Math.max(...weeks.map(w => Number(w.week) || 0)) : 18;
-  const clamp = v => Math.min(maxWk, Math.max(1, Math.round(Number(v) || 1)));
-  if (start !== null) side.wkStart = clamp(start);
-  if (end !== null) side.wkEnd = clamp(end);
-  if (side.wkStart > side.wkEnd) { const t = side.wkStart; side.wkStart = side.wkEnd; side.wkEnd = t; }
-  side.range = 'custom';
-  cmpRenderMetrics();
-}
+
+
 
 // Init the week-bar drag interactions for both compare sides after a re-render.
 function _cmpInitWkBars() {
@@ -34160,13 +34048,7 @@ function initGlobalPlayerModals() {
 }
 
 // Helper function to make any element open player modal
-function makePlayerClickable(element, playerId, playerName) {
-  element.dataset.playerId = playerId;
-  element.dataset.playerName = playerName;
-  element.style.cursor = 'pointer';
-  element.classList.add('player-clickable');
-  _makeKeyboardActionable(element, playerName ? ('Open ' + playerName) : 'Open player');
-}
+
 
 // ============================================
 // Team Modal Functions
@@ -35006,91 +34888,7 @@ function isRookie(playerId) {
 // BREAKOUT MODAL
 // =============================================================================
 
-function openBreakoutModal(playerId, playerName) {
-  // Remove any existing breakout modal
-  const existing = document.getElementById('bkModalOverlay');
-  if (existing) existing.remove();
 
-  const displayName = playerName || 'Breakout Profile';
-
-  const overlay = document.createElement('div');
-  overlay.id = 'bkModalOverlay';
-  overlay.className = 'player-modal-overlay';
-  overlay.addEventListener('click', (e) => {
-    if (e.target === overlay) closeBkModal();
-  });
-
-  const modal = document.createElement('div');
-  modal.className = 'player-modal';
-  modal.id = 'bkModal';
-  modal.innerHTML = `
-    <div class="player-modal-header">
-      <div class="player-modal-title-section">
-        <div class="player-modal-headshot-container">
-          <img class="player-modal-headshot" id="bkModalHeadshot" src="" alt="${displayName}" />
-        </div>
-        <div class="player-modal-title-text">
-          <h2 class="player-modal-name" id="bkModalName">${displayName}</h2>
-          <div class="player-modal-meta" id="bkModalMeta">
-            <div class="loading-spinner" style="width:16px;height:16px;"></div>
-          </div>
-        </div>
-      </div>
-      <button class="player-modal-close" onclick="closeBkModal()" aria-label="Close">×</button>
-    </div>
-    <div class="player-modal-body" id="bkModalBody">
-      <div class="player-modal-loading">
-        <div class="loading-spinner"></div>
-        <div>Loading breakout data...</div>
-      </div>
-    </div>
-  `;
-
-  overlay.appendChild(modal);
-  document.body.appendChild(overlay);
-  document.body.style.overflow = 'hidden';
-
-  // Extract season/league/platform from URL (/<platform>/<season>/<league_id>/...)
-  const pathParts = window.location.pathname.split('/').filter(p => p);
-  const season = pathParts[1] || new Date().getFullYear();
-  const _bkPlatform = (pathParts[0] === 'sleeper' || pathParts[0] === 'espn') ? pathParts[0] : 'sleeper';
-  const _bkLeague = pathParts[2] || '';
-
-  fetch(`/api/breakout/player/${playerId}?season=${season}&league_id=${encodeURIComponent(_bkLeague)}&platform=${encodeURIComponent(_bkPlatform)}`)
-    .then(res => {
-      if (!res.ok) {
-        console.error('Breakout API request failed:', res.status, res.statusText);
-        document.getElementById('bkModalBody').innerHTML = `
-          <div class="player-modal-loading">
-            <div style="color:#ef4444;">Failed to load breakout data (${res.status})</div>
-            <div style="font-size:13px;color:var(--text-muted);">Please try again later.</div>
-          </div>
-        `;
-        return;
-      }
-      return res.json();
-    })
-    .then(data => {
-      if (!data) return;
-      if (data.error) {
-        document.getElementById('bkModalBody').innerHTML = `
-          <div class="player-modal-loading">
-            <div style="color:#ef4444;font-weight:500;">No breakout data available</div>
-            <div style="font-size:13px;color:var(--text-muted);">This player doesn't have a breakout analysis for the current season.</div>
-          </div>
-        `;
-        return;
-      }
-      _renderBkModalContent(data, playerId);
-    })
-    .catch(() => {
-      document.getElementById('bkModalBody').innerHTML = `
-        <div class="player-modal-loading">
-          <div style="color:#ef4444;">Failed to load breakout data</div>
-        </div>
-      `;
-    });
-}
 
 function closeBkModal() {
   const overlay = document.getElementById('bkModalOverlay');
@@ -35331,12 +35129,7 @@ function _tmEsc(s) {
   });
 }
 
-function _tmLineupHtml(lineup) {
-  if (!Array.isArray(lineup) || !lineup.length) return '<div class="team-modal-empty">Historical lineup unavailable</div>';
-  return lineup.map(p => `<div class="tm-lineup-player${p.player_id ? ' player-clickable' : ''}"${p.player_id ? ` data-player-id="${_tmEsc(p.player_id)}" data-player-name="${_tmEsc(p.name)}"` : ''}>` +
-    `<span class="tm-lineup-slot">${_tmEsc(p.slot || p.position || '—')}</span><span>${_tmEsc(p.name)}</span>` +
-    `<strong>${_tmPoints(p.points)}</strong></div>`).join('');
-}
+
 
 function _tmMatchupDetailHtml(w) {
   const left = Array.isArray(w.team_lineup) ? w.team_lineup : [];
@@ -37457,54 +37250,7 @@ document.addEventListener('click', function (e) {
 });
 
 // ── Pick value modal ──────────────────────────────────────────────────────────
-function showPickModal(el) {
-  var raw = el.getAttribute('data-pick');
-  if (!raw) return;
-  var pick;
-  try { pick = JSON.parse(raw.replace(/&quot;/g, '"')); } catch(e) { return; }
 
-  var label  = pick.label  || 'Draft Pick';
-  var value  = pick.value  || 0;
-  var tiers  = pick.tiers  || {};
-  var rnd    = pick.round  || 0;
-  var season = pick.season || '';
-
-  var suffix = rnd === 1 ? '1st' : rnd === 2 ? '2nd' : rnd === 3 ? '3rd' : rnd + 'th';
-  var roundName = season + ' ' + suffix + ' Round';
-
-  var maxTier = Math.max(tiers.early || 0, tiers.mid || 0, tiers.late || 0, 1);
-  function bar(tierVal, tierName) {
-    if (!tierVal) return '';
-    var pct = Math.round(tierVal / maxTier * 100);
-    var cls = tierName === 'early' ? 'analytics-bar-neg' : tierName === 'late' ? 'analytics-bar-pos' : 'analytics-bar-mid';
-    return '<div class="analytics-bar-row" style="margin:4px 0">' +
-      '<span class="analytics-bar-name" style="width:48px;text-transform:capitalize">' + tierName + '</span>' +
-      '<div class="analytics-bar-track"><div class="analytics-bar-fill ' + cls + '" style="width:' + pct + '%"></div></div>' +
-      '<span class="analytics-bar-val">' + tierVal.toFixed(1) + '</span>' +
-    '</div>';
-  }
-
-  var tiersHtml = bar(tiers.early, 'early') + bar(tiers.mid, 'mid') + bar(tiers.late, 'late');
-  var currentVal = value > 0 ? '<div style="margin:8px 0;font-size:14px;color:var(--text-muted)">Current value: <strong>' + value.toFixed(1) + '</strong></div>' : '';
-
-  var html = '<div id="pickModalOverlay" style="position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9000;display:flex;align-items:center;justify-content:center" onclick="if(event.target===this)closePickModal()">' +
-    '<div style="background:var(--card-bg,#1e293b);border-radius:12px;padding:24px;max-width:380px;width:92%;box-shadow:0 8px 32px rgba(0,0,0,.4)">' +
-      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">' +
-        '<h3 style="margin:0;font-size:16px">' + label + '</h3>' +
-        '<button onclick="closePickModal()" style="background:none;border:none;cursor:pointer;font-size:20px;color:var(--text-muted)">&times;</button>' +
-      '</div>' +
-      currentVal +
-      '<div style="margin-top:12px">' +
-        '<div style="font-size:12px;color:var(--text-muted);margin-bottom:6px;text-transform:uppercase;letter-spacing:.05em">' + roundName + ' - Value by tier</div>' +
-        tiersHtml +
-      '</div>' +
-      (tiersHtml ? '' : '<p style="color:var(--text-muted);font-size:13px">No value data available for this pick.</p>') +
-    '</div>' +
-  '</div>';
-
-  document.body.insertAdjacentHTML('beforeend', html);
-  document.body.style.overflow = 'hidden';
-}
 
 function closePickModal() {
   var overlay = document.getElementById('pickModalOverlay');
@@ -37512,10 +37258,7 @@ function closePickModal() {
   document.body.style.overflow = '';
 }
 
-function toggleAnalyticsDraftTeam(header) {
-  const teamElement = header.parentElement;
-  teamElement.classList.toggle('collapsed');
-}
+
 
 function setupFunAwardsGrid() {
   const funAwardsGrid = document.querySelector('.fun-awards-grid');
@@ -42147,485 +41890,7 @@ window.brClip = (function () {
    ~7% sky fill, Fritsch-Carlson monotone curve through the true points.
    Only key plays (>=5% swing, cap 8) carry diamond markers; every other
    point is reachable by scrubbing. All detail lives in the popover. */
-window.brWinGraph = (function () {
-  'use strict';
-  var SEEN_KEY = 'br-wpg-opened';
-  var SKY = '#38bdf8';
-  var NAVY = '#122d4b';
-  var W = 640, H = 190, PADL = 6, PADR = 6, PADT = 12, PADB = 8;
-  var _fetchCache = {};
 
-  function esc(s) {
-    if (window.BRValueChart && window.BRValueChart.esc) return window.BRValueChart.esc(s);
-    return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
-      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
-    });
-  }
-
-  function seen() {
-    try { return !!localStorage.getItem(SEEN_KEY); } catch (e) { return false; }
-  }
-  function markSeen() {
-    try { localStorage.setItem(SEEN_KEY, '1'); } catch (e) { /* private mode */ }
-    document.querySelectorAll('[data-wpg]').forEach(function (el) {
-      el.classList.add('m-wpg--seen');
-    });
-  }
-
-  function fetchGraph(el) {
-    var key = [el.dataset.platform, el.dataset.leagueId, el.dataset.season,
-      el.dataset.week, el.dataset.leftRid, el.dataset.rightRid].join('|');
-    if (_fetchCache[key]) return _fetchCache[key];
-    var url = '/api/matchups/win-graph?platform=' + encodeURIComponent(el.dataset.platform || '')
-      + '&league_id=' + encodeURIComponent(el.dataset.leagueId || '')
-      + '&season=' + encodeURIComponent(el.dataset.season || '')
-      + '&week=' + encodeURIComponent(el.dataset.week || '')
-      + '&left_rid=' + encodeURIComponent(el.dataset.leftRid || '')
-      + '&right_rid=' + encodeURIComponent(el.dataset.rightRid || '');
-    var fetcher = window.brFetchWithTimeout || window.fetch;
-    var p = fetcher(url, { cache: 'no-store', credentials: 'same-origin' }, 20000)
-      .then(function (r) { return r.json().catch(function () { return {}; }); })
-      .then(function (body) {
-        if (body && body.pending) {
-          // Cold league ctx: one retry after a warm-up beat.
-          return new Promise(function (resolve) { setTimeout(resolve, 3000); })
-            .then(function () {
-              return fetcher(url, { cache: 'no-store', credentials: 'same-origin' }, 20000)
-                .then(function (r) { return r.json().catch(function () { return {}; }); });
-            });
-        }
-        return body || {};
-      })
-      .catch(function () { return { available: false }; });
-    _fetchCache[key] = p;
-    return p;
-  }
-
-  function xPix(x) { return PADL + (x / 6) * (W - PADL - PADR); }
-  function yPix(prob) { return PADT + (1 - prob) * (H - PADT - PADB); }
-
-  // Fritsch-Carlson monotone tangents (same rule as BRValueChart).
-  function monoPath(pts) {
-    if (!pts || pts.length < 2) return '';
-    var xs = pts.map(function (p) { return p.x; });
-    var ys = pts.map(function (p) { return p.y; });
-    var n = xs.length, d = [], m = [], i, a, b, s, t;
-    for (i = 0; i < n - 1; i++) d.push((ys[i + 1] - ys[i]) / (xs[i + 1] - xs[i]));
-    m.push(d[0]);
-    for (i = 1; i < n - 1; i++) m.push((d[i - 1] + d[i]) / 2);
-    m.push(d[n - 2]);
-    for (i = 1; i < n - 1; i++) {
-      if (d[i - 1] === 0 || d[i] === 0 || (d[i - 1] < 0) !== (d[i] < 0)) m[i] = 0;
-    }
-    for (i = 0; i < n - 1; i++) {
-      if (d[i] === 0) { m[i] = 0; m[i + 1] = 0; continue; }
-      a = m[i] / d[i]; b = m[i + 1] / d[i]; s = a * a + b * b;
-      if (s > 9) { t = 3 / Math.sqrt(s); m[i] = t * a * d[i]; m[i + 1] = t * b * d[i]; }
-    }
-    function n2(v) { return Math.round(v * 100) / 100; }
-    var out = 'M' + n2(xs[0]) + ',' + n2(ys[0]);
-    for (i = 0; i < n - 1; i++) {
-      var dx = (xs[i + 1] - xs[i]) / 3;
-      out += 'C' + n2(xs[i] + dx) + ',' + n2(ys[i] + m[i] * dx) + ' '
-        + n2(xs[i + 1] - dx) + ',' + n2(ys[i + 1] - m[i + 1] * dx) + ' '
-        + n2(xs[i + 1]) + ',' + n2(ys[i + 1]);
-    }
-    return out;
-  }
-
-  function fmtTime(ts) {
-    if (!ts) return 'Pregame';
-    try {
-      return new Date(ts * 1000).toLocaleString('en-US', {
-        timeZone: 'America/New_York', weekday: 'short',
-        hour: 'numeric', minute: '2-digit',
-      });
-    } catch (e) { return ''; }
-  }
-  function pct(prob) { return Math.round(prob * 100) + '%'; }
-
-  function renderChart(el, st) {
-    var chart = el.querySelector('.m-wpg-chart');
-    if (!chart) return;
-    var pts = [];
-    st.data.points.forEach(function (p) {
-      var px = { x: xPix(p.x), y: yPix(p.left_prob), src: p };
-      if (pts.length && Math.abs(pts[pts.length - 1].x - px.x) < 0.01) {
-        pts[pts.length - 1] = px;
-      } else {
-        pts.push(px);
-      }
-    });
-    st.pix = pts;
-    var parts = [];
-    [0.25, 0.5, 0.75].forEach(function (g) {
-      var y = yPix(g);
-      parts.push('<line x1="' + PADL + '" x2="' + (W - PADR) + '" y1="' + y + '" y2="' + y
-        + '" stroke="' + SKY + '" stroke-opacity="' + (g === 0.5 ? 0.45 : 0.3)
-        + '" stroke-width="1" stroke-dasharray="3 5"/>');
-    });
-    for (var wI = 1; wI < 6; wI++) {
-      var vx = xPix(wI);
-      parts.push('<line x1="' + vx + '" x2="' + vx + '" y1="' + PADT + '" y2="' + (H - PADB)
-        + '" stroke="rgba(100,116,139,0.16)" stroke-width="1"/>');
-    }
-    var line = monoPath(pts);
-    var base = H - PADB;
-    parts.push('<path d="' + line + 'L' + xPix(6) + ',' + base + 'L' + xPix(0) + ',' + base
-      + 'Z" fill="' + SKY + '" fill-opacity="0.07" stroke="none"/>');
-    parts.push('<path class="m-wpg-line" d="' + line + '" fill="none" stroke="' + SKY
-      + '" stroke-width="2.4" stroke-linecap="round"/>');
-    pts.forEach(function (p, i) {
-      if (!p.src.key) return;
-      var d = '0,-6.5 5,0 0,6.5 -5,0';
-      parts.push('<g class="m-wpg-keymark" data-wpg-key="' + i + '" style="animation-delay:'
-        + (0.25 + i * 0.05) + 's">'
-        + '<polygon points="' + d + '" transform="translate(' + p.x + ',' + p.y + ') scale(1.45)" fill="#ffffff"/>'
-        + '<polygon points="' + d + '" transform="translate(' + p.x + ',' + p.y + ')" fill="' + SKY
-        + '" stroke="' + NAVY + '" stroke-width="1.2"/></g>');
-    });
-    parts.push('<line class="m-wpg-scrubline" x1="0" x2="0" y1="' + PADT + '" y2="' + base
-      + '" stroke="' + NAVY + '" stroke-opacity="0.45" stroke-width="1" visibility="hidden"/>');
-    parts.push('<circle class="m-wpg-scrubdot" r="4" fill="' + NAVY + '" stroke="#ffffff" '
-      + 'stroke-width="1.6" visibility="hidden"/>');
-    parts.push('<rect class="m-wpg-hit" x="0" y="0" width="' + W + '" height="' + H
-      + '" fill="transparent"/>');
-    chart.innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" '
-      + 'aria-label="Win probability graph">' + parts.join('') + '</svg>';
-    st.svg = chart.querySelector('svg');
-    wireScrub(el, st);
-    // Draw-in: dash the line from full length to zero.
-    var lineEl = chart.querySelector('.m-wpg-line');
-    if (lineEl && lineEl.getTotalLength) {
-      try {
-        var len = lineEl.getTotalLength();
-        lineEl.style.strokeDasharray = String(len);
-        lineEl.style.strokeDashoffset = String(len);
-        requestAnimationFrame(function () {
-          lineEl.style.transition = 'stroke-dashoffset 0.9s ease';
-          lineEl.style.strokeDashoffset = '0';
-        });
-      } catch (e) { /* draw-in is decoration only */ }
-    }
-    updateLegend(el, st, pts.length ? pts[pts.length - 1].src : null);
-  }
-
-  function updateLegend(el, st, point) {
-    if (!point || !st.data) return;
-    var lPct = el.querySelector('[data-wpg-leg-l]');
-    var rPct = el.querySelector('[data-wpg-leg-r]');
-    var lName = el.querySelector('[data-wpg-leg-name-l]');
-    var rName = el.querySelector('[data-wpg-leg-name-r]');
-    if (lPct) lPct.textContent = pct(point.left_prob);
-    if (rPct) rPct.textContent = pct(1 - point.left_prob);
-    if (lName) lName.textContent = st.data.teams.left.name || '';
-    if (rName) rName.textContent = st.data.teams.right.name || '';
-  }
-
-  function hidePop(el, st) {
-    var pop = el.querySelector('.m-wpg-pop');
-    if (pop) pop.hidden = true;
-    st.pinned = null;
-    var stage = el.querySelector('.m-wpg-stage');
-    var ride = stage && stage.querySelector('.m-wpg-ride');
-    if (ride) ride.remove();
-    if (st.svg) {
-      var sl = st.svg.querySelector('.m-wpg-scrubline');
-      var sd = st.svg.querySelector('.m-wpg-scrubdot');
-      if (sl) sl.setAttribute('visibility', 'hidden');
-      if (sd) sd.setAttribute('visibility', 'hidden');
-    }
-    if (st.data && st.pix && st.pix.length) {
-      updateLegend(el, st, st.pix[st.pix.length - 1].src);
-    }
-  }
-
-  function showPop(el, st, pixPoint) {
-    var pop = el.querySelector('.m-wpg-pop');
-    var stage = el.querySelector('.m-wpg-stage');
-    if (!pop || !stage || !pixPoint) return;
-    var p = pixPoint.src;
-    var teams = st.data.teams;
-    var lp = Math.round(p.left_prob * 100);
-    var rp = 100 - lp;
-    var rows = '';
-    var key = p.key || null;
-    rows += '<div class="m-wpg-pop-time">' + esc(fmtTime(p.ts)) + '</div>';
-    rows += '<div class="m-wpg-pop-row"><span>' + esc(teams.left.name) + '</span>'
-      + '<span class="m-wpg-pop-pct' + (key && key.side === 'left' ? ' is-boost' : '')
-      + '">' + lp + '%</span></div>';
-    rows += '<div class="m-wpg-pop-row"><span>' + esc(teams.right.name) + '</span>'
-      + '<span class="m-wpg-pop-pct' + (key && key.side === 'right' ? ' is-boost' : '')
-      + '">' + rp + '%</span></div>';
-    rows += '<div class="m-wpg-pop-score">' + Number(p.left_pts).toFixed(2)
-      + ' · ' + Number(p.right_pts).toFixed(2) + '</div>';
-    if (key) {
-      var teamName = key.side === 'left' ? teams.left.name : teams.right.name;
-      var text = String(key.text || '');
-      var suffix = ', +' + Number(key.pts).toFixed(2) + ' points for ' + teamName;
-      rows += '<div class="m-wpg-pop-hero">'
-        + (key.headshot
-          ? '<div class="m-wpg-pop-bust"><img src="' + esc(key.headshot) + '" alt="" '
-            + 'onerror="this.parentNode.style.display=\'none\'"></div>'
-          : '')
-        + '<div class="m-wpg-pop-play"><div class="m-wpg-pop-name">' + esc(key.name)
-        + '</div><div class="m-wpg-pop-text">' + esc(text + suffix) + '</div></div></div>';
-    }
-    pop.innerHTML = rows;
-    pop.className = 'm-wpg-pop' + (key ? ' m-wpg-pop--key' : '');
-    pop.hidden = false;
-    // Position: clamp inside the stage; tail lands on the point in px.
-    var stageW = stage.clientWidth;
-    var stageH = stage.clientHeight;
-    var scaleX = stageW / W;
-    var scaleY = stageH / H;
-    var pxX = pixPoint.x * scaleX;
-    var pxY = pixPoint.y * scaleY;
-    var popW = pop.offsetWidth;
-    var popH = pop.offsetHeight;
-    var left = Math.max(4, Math.min(pxX - popW / 2, stageW - popW - 4));
-    var tailX = Math.max(14, Math.min(pxX - left, popW - 14));
-    pop.style.setProperty('--tail-x', tailX + 'px');
-    pop.style.left = left + 'px';
-    var below = pxY < popH + 26;
-    pop.classList.toggle('m-wpg-pop--below', below);
-    if (below) {
-      pop.style.top = (pxY + 14) + 'px';
-      pop.style.bottom = 'auto';
-    } else {
-      pop.style.bottom = (stageH - pxY + 14) + 'px';
-      pop.style.top = 'auto';
-    }
-    // Ride chip: both percentages at the scrub line.
-    var ride = stage.querySelector('.m-wpg-ride');
-    if (!ride) {
-      ride = document.createElement('div');
-      ride.className = 'm-wpg-ride';
-      stage.appendChild(ride);
-    }
-    ride.textContent = lp + '% · ' + rp + '%';
-    ride.style.left = Math.max(30, Math.min(pxX, stageW - 30)) + 'px';
-    if (st.svg) {
-      var sl = st.svg.querySelector('.m-wpg-scrubline');
-      var sd = st.svg.querySelector('.m-wpg-scrubdot');
-      if (sl) {
-        sl.setAttribute('x1', pixPoint.x); sl.setAttribute('x2', pixPoint.x);
-        sl.setAttribute('visibility', 'visible');
-      }
-      if (sd) {
-        sd.setAttribute('cx', pixPoint.x); sd.setAttribute('cy', pixPoint.y);
-        sd.setAttribute('visibility', 'visible');
-      }
-    }
-    updateLegend(el, st, p);
-    st.pinned = pixPoint;
-  }
-
-  function nearestPix(st, clientX) {
-    if (!st.svg || !st.pix || !st.pix.length) return null;
-    var rect = st.svg.getBoundingClientRect();
-    var x = (clientX - rect.left) / rect.width * W;
-    var best = null, bestD = Infinity;
-    st.pix.forEach(function (p) {
-      var d = Math.abs(p.x - x);
-      if (d < bestD) { bestD = d; best = p; }
-    });
-    return best;
-  }
-
-  function wireScrub(el, st) {
-    var svg = st.svg;
-    if (!svg || svg.dataset.wpgWired) return;
-    svg.dataset.wpgWired = '1';
-    var hit = svg.querySelector('.m-wpg-hit');
-    if (!hit) return;
-    var scrubbing = false, moved = false, downX = 0;
-    hit.addEventListener('pointerdown', function (ev) {
-      scrubbing = true; moved = false; downX = ev.clientX;
-      try { hit.setPointerCapture(ev.pointerId); } catch (e) { /* noop */ }
-      var p = nearestPix(st, ev.clientX);
-      if (p) showPop(el, st, p);
-      ev.preventDefault();
-    });
-    hit.addEventListener('pointermove', function (ev) {
-      if (!scrubbing) return;
-      if (Math.abs(ev.clientX - downX) > 4) moved = true;
-      var p = nearestPix(st, ev.clientX);
-      if (p) showPop(el, st, p);
-    });
-    function endScrub(ev) {
-      if (!scrubbing) return;
-      scrubbing = false;
-      // A plain tap on the graph while a popover is pinned dismisses it
-      // instead of re-pinning (the popover must never get stuck).
-      if (!moved && st.pinned && st._tapArmed) {
-        hidePop(el, st);
-        st._tapArmed = false;
-      } else {
-        st._tapArmed = true;
-      }
-    }
-    hit.addEventListener('pointerup', endScrub);
-    hit.addEventListener('pointercancel', endScrub);
-  }
-
-  function deadComponent(el) {
-    // No graph for this matchup: strip the affordance, keep the plain bar.
-    var hint = el.querySelector('.m-wpg-hint');
-    var chev = el.querySelector('.m-wpg-chev');
-    if (hint) hint.remove();
-    if (chev) chev.remove();
-    el.removeAttribute('data-wpg');
-    el.classList.remove('m-wpg');
-    var bar = el.querySelector('.m-win-bar');
-    if (bar) bar.style.cursor = 'default';
-  }
-
-  function openGraph(el, st) {
-    el.classList.add('is-open');
-    var panel = el.querySelector('.m-wpg-panel');
-    if (panel) panel.hidden = false;
-    if (!st.rendered) {
-      renderChart(el, st);
-      st.rendered = true;
-    }
-    markSeen();
-  }
-
-  function closeGraph(el) {
-    el.classList.remove('is-open');
-    var st = el._wpg;
-    if (st) hidePop(el, st);
-  }
-
-  function ensureData(el, st, then) {
-    if (st.data) { then(true); return; }
-    if (st.dead) { then(false); return; }
-    fetchGraph(el).then(function (body) {
-      if (body && body.available && body.points && body.points.length > 1) {
-        st.data = body;
-        then(true);
-      } else {
-        st.dead = true;
-        then(false);
-      }
-    });
-  }
-
-  function fillFinalBar(el, body) {
-    var last = body.points[body.points.length - 1];
-    var lp = Math.round(last.left_prob * 100);
-    var rp = 100 - lp;
-    var green = '#22c55e';
-    var fade = 'rgba(148,163,184,0.35)';
-    var lBar = lp >= rp ? green : fade;
-    var rBar = rp > lp ? green : fade;
-    var pctL = el.querySelector('[data-wpg-pct-l]');
-    var pctR = el.querySelector('[data-wpg-pct-r]');
-    var track = el.querySelector('[data-wpg-track]');
-    if (pctL) {
-      pctL.textContent = lp + '%';
-      pctL.style.color = lp >= rp ? green : 'var(--text-muted)';
-    }
-    if (pctR) {
-      pctR.textContent = rp + '%';
-      pctR.style.color = rp > lp ? green : 'var(--text-muted)';
-    }
-    if (track) {
-      track.style.background = 'linear-gradient(to right,' + lBar + ' ' + lp
-        + '%,' + rBar + ' ' + lp + '%)';
-    }
-    var bar = el.querySelector('.m-win-bar');
-    if (bar) {
-      bar.setAttribute('aria-label', 'Win probability: '
-        + (body.teams.left.name || 'left team') + ' ' + lp + ' percent, '
-        + (body.teams.right.name || 'right team') + ' ' + rp + ' percent');
-    }
-  }
-
-  function initComponent(el) {
-    if (el._wpg) return;
-    var st = el._wpg = { data: null, dead: false, rendered: false, pix: null, pinned: null };
-    if (seen()) el.classList.add('m-wpg--seen');
-    var panel = el.querySelector('.m-wpg-panel');
-    if (panel && !el.classList.contains('m-wpg--final')) {
-      // Live components: the grid-rows CSS owns the collapse; unhide the
-      // panel up front so the transition can run on first open.
-      panel.hidden = false;
-    }
-    if (el.classList.contains('m-wpg--final')) {
-      // The component itself starts display:none, which an
-      // IntersectionObserver can never see intersect, so watch the slide
-      // that contains it instead.
-      var watch = el.closest('.m-slide') || el.parentElement || el;
-      var io = new IntersectionObserver(function (entries) {
-        entries.forEach(function (entry) {
-          if (!entry.isIntersecting) return;
-          io.disconnect();
-          ensureData(el, st, function (ok) {
-            if (!ok) { el.remove(); return; }
-            fillFinalBar(el, st.data);
-            var p2 = el.querySelector('.m-wpg-panel');
-            if (p2) p2.hidden = false;
-            el.hidden = false;
-          });
-        });
-      }, { threshold: 0.15 });
-      io.observe(watch);
-    }
-  }
-
-  function initAll(root) {
-    (root || document).querySelectorAll('[data-wpg]').forEach(initComponent);
-  }
-
-  document.addEventListener('click', function (ev) {
-    var bar = ev.target.closest ? ev.target.closest('[data-wpg] .m-win-bar') : null;
-    if (!bar) return;
-    var el = bar.closest('[data-wpg]');
-    if (!el || !el._wpg) return;
-    var st = el._wpg;
-    if (el.classList.contains('is-open')) { closeGraph(el); return; }
-    ensureData(el, st, function (ok) {
-      if (!ok) {
-        if (el.classList.contains('m-wpg--final')) el.remove();
-        else deadComponent(el);
-        return;
-      }
-      openGraph(el, st);
-    });
-  });
-
-  // Tapping anywhere outside a stage dismisses its popover.
-  document.addEventListener('pointerdown', function (ev) {
-    document.querySelectorAll('[data-wpg].is-open').forEach(function (el) {
-      var stage = el.querySelector('.m-wpg-stage');
-      if (stage && ev.target && !stage.contains(ev.target) && el._wpg) {
-        hidePop(el, el._wpg);
-        el._wpg._tapArmed = false;
-      }
-    });
-  }, true);
-
-  if (typeof MutationObserver !== 'undefined') {
-    new MutationObserver(function (muts) {
-      muts.forEach(function (mu) {
-        mu.addedNodes.forEach(function (node) {
-          if (node.nodeType !== 1) return;
-          if (node.matches && node.matches('[data-wpg]')) initComponent(node);
-          if (node.querySelectorAll) initAll(node);
-        });
-      });
-    }).observe(document.documentElement, { childList: true, subtree: true });
-  }
-
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', function () { initAll(); });
-  } else {
-    initAll();
-  }
-  return { initAll: initAll };
-})();
 
 /* ── Shared ScoreZone Moments (portfolio cards + weekly hub) ───────────────────
    The moments modal machinery is shared so the weekly hub (matchup page) can
@@ -42677,15 +41942,7 @@ window.brRzm = (function () {
     if (!parts.length) return '?';
     return (parts[0].charAt(0) + (parts.length > 1 ? parts[parts.length - 1].charAt(0) : '')).toUpperCase();
   }
-  function headshotUrl(play) {
-    var pid = play.pid != null ? String(play.pid) : '';
-    if (!pid) return '';
-    if (window.brPlayerThumbUrl) {
-      // Handles DEF/DST (team crest) and normal players via the shared helper.
-      return window.brPlayerThumbUrl({ pos: play.pos, pid: pid, team: play.team }) || '';
-    }
-    return 'https://sleepercdn.com/content/nfl/players/thumb/' + encodeURIComponent(pid) + '.jpg';
-  }
+  
   function rzmPlayPts(play) {
     // Standard PPR fantasy points for the modal pill (display only).
     var sl = play.stat_line || {};

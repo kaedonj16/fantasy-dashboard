@@ -5,7 +5,6 @@ ui_audit_bp merged)."""
 from __future__ import annotations
 import hmac
 import logging
-import time
 import os
 import threading
 from datetime import (
@@ -670,7 +669,6 @@ def api_debug_values():
                 LIMIT 20
                 """
             ).fetchall()
-        from pathlib import Path as _Path
         import time as _time
         from utils.paths import DATA_DIR
         _mv_path = DATA_DIR / "model_values.json"

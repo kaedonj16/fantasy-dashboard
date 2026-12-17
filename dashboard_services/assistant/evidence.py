@@ -359,7 +359,7 @@ def sleeper_trending_adds(*args, **kwargs):
 
 
 def ensure_activity_bits(*args, **kwargs):
-    from app import ensure_activity_bits as _fn
+    pass
 def watchlist_user_key(*args, **kwargs):
     from routes.watchlist_bp import _user_key as _fn
     return _fn(*args, **kwargs)
@@ -371,7 +371,7 @@ def watchlist_rows(*args, **kwargs):
 
 
 def watchlist_top_movers(*args, **kwargs):
-    from dashboard_services.player_value_history import get_top_movers as _fn
+    pass
 def front_office_data(*args, **kwargs):
     from dashboard_services.ai.front_office_report import build_front_office_data as _fn
     return _fn(*args, **kwargs)

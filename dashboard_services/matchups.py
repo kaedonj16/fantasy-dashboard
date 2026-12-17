@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import logging
 import html
-import json
 import os
 import re
 import threading
@@ -11,10 +10,9 @@ from collections import OrderedDict
 from datetime import datetime, date, timedelta
 from zoneinfo import ZoneInfo
 from itertools import zip_longest
-from pathlib import Path
 from typing import Dict, List, Any, Optional
 
-from dashboard_services.api import avatar_from_users, team_avatar, get_nfl_scores_for_date, build_team_game_lookup, \
+from dashboard_services.api import team_avatar, get_nfl_scores_for_date, build_team_game_lookup, \
     get_league_settings
 from dashboard_services.platform_api import (
     get_league,
@@ -24,7 +22,6 @@ from dashboard_services.platform_api import (
     get_bracket
 )
 from utils.utils import (
-    write_json,
     load_week_schedule,
     load_teams_index,
     load_week_stats,

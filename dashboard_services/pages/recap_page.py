@@ -14,15 +14,6 @@ from dashboard_services.power_score import power_index
 logger = logging.getLogger(__name__)
 
 
-def _rank_movement(current: list[dict], prior: list[dict]) -> dict[str, int]:
-    """Return places gained by roster, using only two already-capped snapshots."""
-    old = {str(row["rid"]): rank for rank, row in enumerate(prior, 1)}
-    return {
-        str(row["rid"]): old[str(row["rid"])] - rank
-        for rank, row in enumerate(current, 1)
-        if str(row["rid"]) in old
-    }
-
 
 def _power_teams_from_team_stats(team_stats, owner_to_rid: dict) -> list[dict]:
     """Power rankings exactly as the standings week view renders them.

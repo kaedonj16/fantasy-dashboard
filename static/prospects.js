@@ -52,11 +52,7 @@
   var RK_TAG_CLASS = { elite: 'tag-elite', great: 'tag-great', good: 'tag-good', average: 'tag-average', day3: 'tag-day3' };
   var RK_BAND_COLORS = { elite: 'var(--accent)', great: '#0ea5e9', good: '#122d4b', average: '#64748b', day3: '#64748b' };
   var RK_BAND_SHORT = { elite: 'Elite', great: 'Great', good: 'Good', average: 'Average', day3: 'Day 3' };
-  function rkTagChip(tag, mini) {
-    if (!tag || !tag.label) return '';
-    return '<span class="tag-chip' + (mini ? ' tag-mini' : '') + ' ' +
-      (RK_TAG_CLASS[tag.band] || '') + '">' + rkEsc(tag.label) + '</span>';
-  }
+  
   function rkPosRankLabel(r) {
     return (r.position && r.position_rank) ? String(r.position).toUpperCase() + r.position_rank : '';
   }
@@ -613,12 +609,7 @@
   // breakdown, numbered scouting notes). Every value renders only
   // when the API returns it; a section with no data is omitted, never
   // filled with a placeholder.
-  function rkFmtNum(v) {
-    if (v == null || v === '') return '-';
-    var n = Number(v);
-    if (isNaN(n)) return '-';
-    return n >= 1000 ? n.toLocaleString() : String(Math.round(n));
-  }
+  
 
   function rkOrdinal(n) {
     var s = ['th', 'st', 'nd', 'rd'], v = n % 100;
