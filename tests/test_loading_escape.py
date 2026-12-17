@@ -57,7 +57,10 @@ def test_do_refresh_uses_timed_fetch():
 
 def test_league_switcher_never_blocks_forever():
     start = APP_JS.index("function navigateToLeague(leagueId")
-    block = APP_JS[start: start + 2800]
+    # Slice to the function's end (the league-chip section that follows
+    # it), not a fixed char window: the SW shell-clear added to the
+    # switch pushed the 12s fallback past the old 2800-char window.
+    block = APP_JS[start: APP_JS.index("// Top-bar league chip", start)]
     assert "setTimeout(go, 12000)" in block
     # ESPN switches must not wait on refresh-league (that was the slow path).
     assert "=== 'espn'" in block or '=== "espn"' in block

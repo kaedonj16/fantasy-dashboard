@@ -23660,12 +23660,56 @@ document.addEventListener('DOMContentLoaded', function() {
       const pageParts = pathParts.slice(3);
       const currentPage = pageParts.length ? pageParts.join('/') : 'dashboard';
       const dest = '/' + destPlatform + '/' + destSeason + '/' + leagueId + '/' + currentPage;
-      const go = function () { window.location.href = dest; };
+      // The service worker paints league pages from its stable page cache
+      // (no expiry) once the network misses a 3.5s timeout, and a switch
+      // expires the destination server-side first, so the cold rebuild
+      // always loses that race: the user lands on the snapshot from their
+      // last visit to that league, which can be days old, and stays there
+      // when the fresh copy stale-serves (same build stamp, no swap).
+      // Drop the destination's cached shell and arm the SW bypass-cache
+      // for its URL before navigating, so a switch can only paint fresh
+      // network HTML (an uncached league navigation gets the SW's 60s
+      // league timeout). Bounded: never delays the switch past ~900ms.
+      function clearDestShell() {
+        var destUrl = dest;
+        try { destUrl = new URL(dest, window.location.href).href; } catch (_) {}
+        var del = Promise.resolve().then(function () {
+          if (!('caches' in window)) return null;
+          return caches.keys().then(function (keys) {
+            return Promise.all(keys.map(function (k) {
+              return caches.open(k).then(function (c) { return c.delete(destUrl); }).catch(function () { return false; });
+            }));
+          });
+        }).catch(function () { return null; });
+        var bypass = new Promise(function (resolve) {
+          var done = false;
+          function finish() { if (!done) { done = true; resolve(); } }
+          setTimeout(finish, 400);
+          try {
+            if (!navigator.serviceWorker || !navigator.serviceWorker.controller) { finish(); return; }
+            var ch = new MessageChannel();
+            ch.port1.onmessage = finish;
+            navigator.serviceWorker.controller.postMessage(
+              { type: 'bypass-cache', url: destUrl }, [ch.port2]);
+          } catch (_) { finish(); }
+        });
+        return Promise.race([
+          Promise.all([del, bypass]),
+          new Promise(function (r) { setTimeout(r, 900); }),
+        ]);
+      }
+      var went = false;
+      const go = function () {
+        if (went) return;
+        went = true;
+        clearDestShell().then(function () { window.location.href = dest; });
+      };
       // ESPN is never prewarmed. Waiting on /api/refresh-league delayed the
       // landing page (up to 12s if the POST hung) and busted ESPN's
       // anonymous-denied cache, so every switch paid a doomed ESPN 401
-      // before League() could succeed. Navigate immediately; roster-freshness
-      // polling expires a stale 12h context if rosters actually changed.
+      // before League() could succeed. Navigate right away (after the
+      // shell clear above); roster-freshness polling expires a stale 12h
+      // context if rosters actually changed.
       if (String(destPlatform).toLowerCase() === 'espn') {
         go();
         return;
