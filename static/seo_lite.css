@@ -93,7 +93,8 @@
     --card-bg: var(--card);
     --surface: var(--card);
     --accent-soft-2: #eef4fb;
-    --brand-blue: #3b82f6;
+    --raised: #eef4fb;
+    --brand-blue: #122d4b;
     --z-chrome: 9999;
     --ease-glide: cubic-bezier(.32, .72, 0, 1);
     --ease-soft: cubic-bezier(.22, 1, .36, 1);
@@ -101,21 +102,25 @@
 }
 
 :root[data-theme="dark"] {
-    --bg: #020617;
-    --bg-alt: #060d1f;
-    --card: #0f172a;
-    --card-soft: #111827;
-    --row: #0b1220;
-    --text: #e5e7eb;
-    --text-muted: #cbd5e1;
-    --text-subtle: #94a3b8;
-    --border: #1f2937;
-    --grid: #1f2937;
+    --bg: #030304;
+    --bg-alt: #050506;
+    --card: #0a0a0b;
+    --card-soft: #101012;
+    --raised: #16161a;
+    --row: #080809;
+    --text: #f4f4f5;
+    --text-muted: #a1a1aa;
+    --text-subtle: #83838c;
+    --border: #232328;
+    --grid: #232328;
     --accent: #38bdf8;
-    --accent-strong: #0b1220;
-    --on-accent: #0f172a;
-    --accent-soft: #162032;
-    --accent-soft-2: #152235;
+    --accent-strong: #16161a;
+    --on-accent: #0a0a0b;
+    --accent-soft: #0e0e11;
+    --accent-soft-2: #101012;
+    --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.35);
+    --shadow-md: 0 8px 20px rgba(0, 0, 0, 0.45);
+    --shadow-lg: 0 16px 36px rgba(0, 0, 0, 0.55);
     --card-bg: var(--card);
     --surface: var(--card);
 }
@@ -491,7 +496,7 @@ html[data-theme="dark"] .fp-discord-icon {
     letter-spacing: 0.4px;
     text-transform: uppercase;
     color: #fff;
-    background: linear-gradient(135deg, #122d4b 0%, #2563eb 100%);
+    background: linear-gradient(135deg, #122d4b 0%, #1e3a5f 100%);
     border-radius: 6px;
     vertical-align: middle;
     line-height: 14px;
@@ -993,7 +998,8 @@ table, .standings-table {
         height: 100%;
         border-radius: 16px;
         background: var(--accent-soft);
-        background: color-mix(in srgb, var(--accent) 16%, transparent);
+        background: color-mix(in srgb, var(--text) 10%, transparent);
+        box-shadow: inset 0 -2px 0 var(--accent);
     }
 
     .br-more-tab.active {
@@ -1289,7 +1295,7 @@ table, .standings-table {
         letter-spacing: .04em;
         text-transform: uppercase;
         color: #fff;
-        background: linear-gradient(135deg, #122d4b 0%, #2563eb 100%);
+        background: linear-gradient(135deg, #122d4b 0%, #1e3a5f 100%);
         padding: 2px 6px;
         border-radius: 5px;
     }
@@ -4141,12 +4147,12 @@ h2.static-section-title:first-child {
 }
 .bo-wk-link:focus-visible,
 .bo-rail-row.bo-row-link:focus-visible {
-    outline: 2px solid #3b82f6;
+    outline: 2px solid var(--accent);
     outline-offset: 1px;
 }
 .bo-show-all {
     font-size: 12px;
-    color: #3b82f6;
+    color: var(--accent);
     font-weight: 600;
     text-align: center;
     padding: 8px;
@@ -4677,7 +4683,7 @@ strong + .player-badge,
     color: var(--text);
     cursor: pointer;
 }
-.am-chip-editor-check input { margin: 0; accent-color: var(--accent, #2563eb); }
+.am-chip-editor-check input { margin: 0; accent-color: var(--accent, #122d4b); }
 .am-chip-editor-seasons { display: flex; flex-direction: column; gap: 6px; }
 .am-chip-editor-note { margin: 0; font-size: 11px; font-weight: 500; color: var(--text-muted); }
 .am-chip-editor-actions { display: flex; gap: 8px; justify-content: flex-end; }
