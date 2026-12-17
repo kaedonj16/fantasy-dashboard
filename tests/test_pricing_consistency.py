@@ -42,7 +42,8 @@ def _plan_cards(html: str):
 
 def test_home_pro_block_prices_starter_honestly():
     block = _home_pro_block()
-    assert "all PRO tools for 1 league" in block
+    assert "PRO tools for 1 league" in block
+    assert "The cross-league weekly digest needs All-Pro or Hall of Fame coverage." in block
     assert "all PRO tools, every league" not in block
     assert "every league" not in block
 
@@ -50,7 +51,7 @@ def test_home_pro_block_prices_starter_honestly():
 def test_guest_home_renders_honest_pro_line(offline_client):
     html = offline_client.get("/").get_data(as_text=True)
     assert "all PRO tools, every league" not in html
-    assert "all PRO tools for 1 league" in html
+    assert "PRO tools for 1 league" in html
 
 
 # ── Find 3a: home PRO block links to /pricing ───────────────────────────────

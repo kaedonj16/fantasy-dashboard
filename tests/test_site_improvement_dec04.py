@@ -51,7 +51,7 @@ def test_homepage_trust_line_is_scoped():
     body = _form_body()
     assert (
         "Free for your first league. Read-only by default. "
-        "Lineups change only if you turn on Autopilot."
+        "Lineups change only if you turn on Autopilot on an ESPN league."
     ) in body
 
 
@@ -60,11 +60,11 @@ def test_homepage_card_footers_are_scoped():
     assert "Read-only by default · Free for your first league" in body
     assert (
         "We only read your league. Nothing changes on your host site "
-        "unless you turn on Autopilot."
+        "unless you turn on Autopilot on an ESPN league."
     ) in body
     assert (
         "Read-only by default either way. BR Fantasy touches lineups, "
-        "rosters or waivers only if you turn on Autopilot."
+        "rosters or waivers only if you turn on Autopilot on an ESPN league."
     ) in body
 
 

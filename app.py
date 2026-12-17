@@ -2652,7 +2652,7 @@ FORM_BODY = """
               <button type="button" class="smart-plat-chip" data-smart-platform="fleaflicker">Fleaflicker</button>
             </div>
           </div>
-          <p class="smart-trust">Free for your first league. Read-only by default. Lineups change only if you turn on Autopilot.</p>
+          <p class="smart-trust">Free for your first league. Read-only by default. Lineups change only if you turn on Autopilot on an ESPN league.</p>
           {% if not session.get('account_id') %}
           <div class="smart-returning">
             <span>Returning? Sign in with Google to load your saved leagues.</span>
@@ -2883,7 +2883,7 @@ FORM_BODY = """
           </div>
           <div id="fleaError" class="error-message" style="display:none;"></div>
         </div>
-          <div class="ld-cardfoot">We only read your league. Nothing changes on your host site unless you turn on Autopilot.</div>
+          <div class="ld-cardfoot">We only read your league. Nothing changes on your host site unless you turn on Autopilot on an ESPN league.</div>
         </div>
         <div class="ld-connect-col ld-col-finish">
           <div class="home-step-item ld-col-head" id="hintStep3">
@@ -2986,7 +2986,7 @@ FORM_BODY = """
 <p class="hint" id="sleeperHint">
           Pick a league, then <strong>Continue with Google</strong> to save it across devices, or continue without an account for a quick look.
         </p>
-          <div class="ld-cardfoot">Read-only by default either way. BR Fantasy touches lineups, rosters or waivers only if you turn on Autopilot.</div>
+          <div class="ld-cardfoot">Read-only by default either way. BR Fantasy touches lineups, rosters or waivers only if you turn on Autopilot on an ESPN league.</div>
         </div>
         </div>
         </div><!-- /connectPage2 -->
@@ -3009,9 +3009,13 @@ FORM_BODY = """
 <section class="ld-sec ld-get-sec" aria-label="What you get">
   <div class="ld-card">
     <h2 class="ld-sec-h">What you get</h2>
-    <div class="ld-strip"><span class="ld-get-ic"><svg class="nav-svg-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 17.5 3 6V3h3l11.5 11.5"/><path d="M13 19l6-6"/><path d="M16 16l4 4"/><path d="M19 21l2-2"/><path d="M14.5 6.5 18 3h3v3l-3.5 3.5"/><path d="M5 14l4 4"/><path d="M7 17l-3 3"/><path d="M3 19l2 2"/></svg></span><div class="ld-strip-main"><strong>Matchup board</strong><span>Your game this week, projected live, with the points you need to win.</span></div></div>
-    <div class="ld-strip"><span class="ld-get-ic"><svg class="nav-svg-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/></svg></span><div class="ld-strip-main"><strong>Start/Sit for your roster</strong><span>Every close call on your bench, ranked with the matchup behind it.</span></div></div>
-    <div class="ld-strip"><span class="ld-get-ic"><svg class="nav-svg-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg></span><div class="ld-strip-main"><strong>Trade values for your players</strong><span>Every player on your roster, priced and graded before you send an offer.</span></div></div>
+    <div class="ld-strip"><span class="ld-get-ic"><svg class="nav-svg-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 17.5 3 6V3h3l11.5 11.5"/><path d="M13 19l6-6"/><path d="M16 16l4 4"/><path d="M19 21l2-2"/><path d="M14.5 6.5 18 3h3v3l-3.5 3.5"/><path d="M5 14l4 4"/><path d="M7 17l-3 3"/><path d="M3 19l2 2"/></svg></span><div class="ld-strip-main"><strong>Matchup Board</strong><span>Your game, projected live, with the points you need to win.</span></div></div>
+    <div class="ld-strip"><span class="ld-get-ic"><svg class="nav-svg-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></span><div class="ld-strip-main"><strong>ScoreZone</strong><span>Every game that matters, live. Your players scored as it happens.</span></div></div>
+    <div class="ld-strip"><span class="ld-get-ic"><svg class="nav-svg-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/></svg></span><div class="ld-strip-main"><strong>Start/Sit + Waivers</strong><span>Every close call ranked, plus the top pickups for your roster.</span></div></div>
+    <div class="ld-strip"><span class="ld-get-ic"><svg class="nav-svg-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg></span><div class="ld-strip-main"><strong>Trade Values</strong><span>Every player priced and graded before you send an offer.</span></div></div>
+    <div class="ld-strip"><span class="ld-get-ic"><svg class="nav-svg-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="7" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg></span><div class="ld-strip-main"><strong>Front Office Report</strong><span>A weekly GM memo on your roster needs and next moves.</span></div></div>
+    <div class="ld-strip"><span class="ld-get-ic"><svg class="nav-svg-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg></span><div class="ld-strip-main"><strong>Autopilot <em class="ld-get-pro-tag">PRO</em></strong><span>Sets your ESPN lineup and works waivers for you.</span></div></div>
+    <p class="ld-get-plus-line">Plus: Roster Intel, Prospect Rankings, Opponent Scout, Schedule Rankings, Lineup Lab, Rooting Guide, Playoff Path, Weekly Wrapped</p>
   </div>
 </section>
   {% endif %}
@@ -3037,6 +3041,11 @@ FORM_BODY = """
                 <p class="home-pro-lead"><strong>From $10 a year.</strong> PRO unlocks roster-aware analysis built for your league, not generic advice. Pick a plan, connect your league, done.</p>
               </header>
               <ul class="home-pro-benefits">
+                <li>
+                  <span class="home-pro-benefit-icon" aria-hidden="true"><i class="fa-solid fa-gear"></i></span>
+                  <strong>Autopilot</strong>
+                  <span>Sets your ESPN lineup from the start/sit scores and works waiver pickups for bye and injury coverage gaps, in the mode you pick per league: Off, Approve, or Auto</span>
+                </li>
                 <li>
                   <span class="home-pro-benefit-icon" aria-hidden="true"><i class="fa-solid fa-scale-balanced"></i></span>
                   <strong>Trade Strategy</strong>
@@ -3082,7 +3091,7 @@ FORM_BODY = """
                 <button type="button" class="home-pro-open-btn" data-home-pro-open>Get PRO</button>
                 <span class="home-pro-cta-note">$10/year. Cancel anytime. A Google account is required to subscribe.</span>
               </div>
-            <p class="home-pro-plans-line">$10/year covers all PRO tools for 1 league. <a class="ld-pro-pricing-link" href="/pro-trial/start?next=/">Try PRO free for 7 days</a>, no card required. <a class="ld-pro-pricing-link" href="/pricing">See all plans and pricing</a></p>
+            <p class="home-pro-plans-line">$10/year covers PRO tools for 1 league. The cross-league weekly digest needs All-Pro or Hall of Fame coverage. <a class="ld-pro-pricing-link" href="/pro-trial/start?next=/">Try PRO free for 7 days</a>, no card required. <a class="ld-pro-pricing-link" href="/pricing">See all plans and pricing</a></p>
   </div>
   </section>
 
@@ -3093,7 +3102,7 @@ FORM_BODY = """
 
 
 <section class="faq">
-  <h2 class="ld-sec-h">Two quick answers</h2>
+  <h2 class="ld-sec-h">Quick answers</h2>
   <details class="faq-item">
     <summary>Is it really read-only?</summary>
     <p>Yes, by default. BR Fantasy reads your league to build your boards. The one exception is Autopilot, an opt-in PRO feature that sets your ESPN lineup for you in the mode you choose per league (Off, Approve, or Auto), with a kill switch. With Autopilot off, it never sets lineups, makes moves, or changes anything on your platform.</p>
@@ -3101,6 +3110,18 @@ FORM_BODY = """
   <details class="faq-item">
     <summary>What if I do not have my league link?</summary>
     <p>Type your Sleeper username and we will list your leagues, or pick your platform from the small chips in the connect panel and paste your league ID instead.</p>
+  </details>
+  <details class="faq-item">
+    <summary>What does PRO add?</summary>
+    <p>Autopilot for ESPN leagues, Trade Strategy and Trade Intelligence, the Breakout Engine, Playoff Impact simulations, the Front Office Report, the premium Weekly Recap storyline, and the draft tools: Custom Draft Board, Trend Scout, and Draft Grades.</p>
+  </details>
+  <details class="faq-item">
+    <summary>What does PRO cost? Is there a free trial?</summary>
+    <p>Starter is $10 a year for PRO in 1 league. All-Pro is $30 a year for up to 5 leagues, and Hall of Fame is $50 a year for every league you play. Monthly billing is available on every plan. You can try PRO free for 7 days, no card required, one trial per account.</p>
+  </details>
+  <details class="faq-item">
+    <summary>Which platforms are supported?</summary>
+    <p>Sleeper, ESPN, Yahoo, MFL, and Fleaflicker. Autopilot is the one exception: it runs on ESPN leagues, where it can set lineups and work waivers in the mode you pick.</p>
   </details>
 </section>
 

@@ -437,7 +437,7 @@ window.showPaywall = function showPaywall(feature, opts) {
         <div class="paywall-pricing">${proPlanCards()}</div>
         <p class="paywall-auth-note"><i class="fa-brands fa-google" aria-hidden="true"></i> Google sign-in is required at checkout.</p>
         <details class="paywall-more"><summary>See other PRO tools</summary>
-          <p>Trade Intel, Breakout Engine, Front Office Report, premium weekly recap storyline, playoff-impact simulations, Custom Draft Board, Trend Scout, and Draft Deep Dive.</p>
+          <p>Trade Intel, Breakout Engine, Front Office Report, premium weekly recap storyline, playoff-impact simulations, Custom Draft Board, Trend Scout, Draft Deep Dive, and Autopilot (ESPN).</p>
         </details>
         <a class="paywall-full-pricing" href="/pricing">Compare plans and see sample previews</a>        </div>
       </div>
@@ -1423,6 +1423,10 @@ function openHomeProModal() {
       </div>
       <div class="paywall-body">
         <div id="homeProStepPlan" class="home-pro-step">
+          <a class="home-pro-trial-cta" href="/pro-trial/start?next=/">Try PRO free for 7 days</a>
+          <p class="home-pro-trial-note">Full PRO access. No card required. One trial per account.</p>
+          <h3>What PRO includes</h3>
+          <ul class="home-pro-benefits home-pro-modal-benefits"><li><span class="home-pro-benefit-icon" aria-hidden="true"><i class="fa-solid fa-gear"></i></span><strong>Autopilot</strong><span>Sets your ESPN lineup and works waivers for bye and injury gaps, in the mode you pick</span></li><li><span class="home-pro-benefit-icon" aria-hidden="true"><i class="fa-solid fa-scale-balanced"></i></span><strong>Trade Strategy</strong><span>See exactly how each trade shifts your playoff odds before you send it</span></li><li><span class="home-pro-benefit-icon" aria-hidden="true"><i class="fa-solid fa-chart-line"></i></span><strong>Trade Intelligence</strong><span>Buy low and sell high on live market values from real trades</span></li><li><span class="home-pro-benefit-icon" aria-hidden="true"><i class="fa-solid fa-fire"></i></span><strong>Breakout Engine</strong><span>Next week's breakouts, flagged before your league notices</span></li><li><span class="home-pro-benefit-icon" aria-hidden="true"><i class="fa-solid fa-trophy"></i></span><strong>Playoff Impact</strong><span>Week-by-week simulations of your path to the playoffs</span></li><li><span class="home-pro-benefit-icon" aria-hidden="true"><i class="fa-solid fa-chart-bar"></i></span><strong>Front Office Report</strong><span>A weekly GM memo on your roster needs and next moves</span></li><li><span class="home-pro-benefit-icon" aria-hidden="true"><i class="fa-solid fa-newspaper"></i></span><strong>Weekly Recap</strong><span>What happened in your league, written for managers. Only the AI storyline is PRO; the rest stays free</span></li><li><span class="home-pro-benefit-icon" aria-hidden="true"><i class="fa-solid fa-clipboard-list"></i></span><strong>Custom Draft Board</strong><span>Your board, your values, with a live overlay on draft day</span></li><li><span class="home-pro-benefit-icon" aria-hidden="true"><i class="fa-solid fa-magnifying-glass-chart"></i></span><strong>Draft Grades</strong><span>Grade every pick and see how the class actually landed</span></li></ul>
           <h3>Choose a plan</h3>
           <p class="home-pro-plan-note">A Google account is required to subscribe. After checkout, assign your PRO leagues from the Your PRO card on the pricing page. You can change it anytime.</p>
           <div class="paywall-pricing">${proPlanCards({ dataPlan: true })}</div>

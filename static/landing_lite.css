@@ -4940,13 +4940,17 @@ html:has(.home-page) { scroll-behavior: smooth; }
   .home-page .ld-main-row { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
 }
 /* What you get: rows are their own cards, tinted site-icon chips. */
-.ld-get-sec .ld-card { background: transparent; border: 0; border-radius: 0; padding: 0; box-shadow: none; }
-.ld-get-sec .ld-sec-h { font-size: 21px; margin: 0 0 10px; }
-.ld-get-sec .ld-strip { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 13px 14px; margin-bottom: 8px; gap: 12px; align-items: flex-start; box-shadow: 0 1px 3px rgba(18, 45, 75, 0.07); }
-.ld-get-sec .ld-get-ic { background: rgba(2, 132, 199, .14); width: 34px; height: 34px; border-radius: var(--radius-sm); margin-top: 0; color: #0369a1; }
+.ld-get-sec .ld-card { background: transparent; border: 0; border-radius: 0; padding: 0; box-shadow: none; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ld-get-sec .ld-sec-h { font-size: 21px; margin: 0 0 2px; grid-column: 1 / -1; }
+.ld-get-sec .ld-strip { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 11px; margin-bottom: 0; gap: 9px; align-items: flex-start; box-shadow: 0 1px 3px rgba(18, 45, 75, 0.07); }
+.ld-get-sec .ld-get-ic { background: rgba(2, 132, 199, .14); width: 28px; height: 28px; border-radius: var(--radius-sm); margin-top: 0; color: #0369a1; }
+.ld-get-sec .ld-get-ic svg { width: 16px; height: 16px; }
 [data-theme="dark"] .ld-get-sec .ld-get-ic { background: rgba(56, 189, 248, .14); color: #38bdf8; }
-.ld-get-sec .ld-strip-main strong { font-size: 15px; }
-.ld-get-sec .ld-strip-main span { font-size: 13px; line-height: 1.45; }
+.ld-get-sec .ld-strip-main strong { font-size: 14px; }
+.ld-get-sec .ld-strip-main span { font-size: 12px; line-height: 1.35; }
+.ld-get-pro-tag { font-style: normal; font-size: 10px; font-weight: 800; letter-spacing: .06em; color: #0369a1; background: rgba(56, 189, 248, .16); border: 1px solid rgba(56, 189, 248, .45); border-radius: 6px; padding: 1px 5px; vertical-align: 2px; margin-left: 6px; }
+[data-theme="dark"] .ld-get-pro-tag { color: #38bdf8; }
+.ld-get-plus-line { grid-column: 1 / -1; font-size: 12px; color: var(--text-muted); line-height: 1.5; margin: 4px 0 0; }
 @media (min-width: 1025px) {
   .ld-get-sec .ld-card { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
   .ld-get-sec .ld-sec-h { grid-column: 1 / -1; margin-bottom: 0; }
