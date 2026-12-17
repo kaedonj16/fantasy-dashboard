@@ -100,7 +100,7 @@ def build_waivers_body(platform: str, season: int, league_id: str, ctx: dict) ->
 .wv-lab-pos { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; padding: 3px 8px; border-radius: 20px; font-size: 11px; font-weight: 800; }
 /* Pos chip hues match the site-wide .pos-badge palette (matchups page):
    QB brand blue, RB green, WR amber, TE purple, FLEX teal, K pink, DEF slate. */
-.wv-lab-pos.qb { background: var(--brand-blue); color: #fff; }
+.wv-lab-pos.qb { background: #3b82f6; color: #fff; }
 .wv-lab-pos.rb { background: #22c55e; color: #fff; }
 .wv-lab-pos.wr { background: #f59e0b; color: #fff; }
 .wv-lab-pos.te { background: #8b5cf6; color: #fff; }

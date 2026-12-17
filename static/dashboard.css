@@ -3469,7 +3469,7 @@ html[data-theme="dark"] img[src*="discord-brands-solid.png"] {
 }
 
 .nav-search-pos-qb {
-    background: var(--brand-blue);
+    background: #3b82f6;
     color: #fff;
 }
 
@@ -19612,7 +19612,7 @@ html[data-theme="dark"] .podium .bar {
 }
 
 .pos-badge.QB {
-    background: var(--brand-blue);
+    background: #3b82f6;
 }
 
 .pos-badge.RB {
@@ -58984,7 +58984,7 @@ body:has(.home-hero) { background: var(--bg); color: var(--text); font-family: -
 .hp-mb .mb-pj { display: block; font-size: 11px; font-weight: 600; color: var(--text-muted); }
 .hp-mb .mb-pos { display: flex; align-items: center; justify-content: center; }
 .hp-mb .pos-badge { height: 25px; width: 36px; padding: 1px 6px; text-align: center; border-radius: var(--radius-sm); font-size: 13px; font-weight: 700; color: #ffffff; align-content: center; }
-.hp-mb .pos-badge.QB { background: var(--brand-blue); }
+.hp-mb .pos-badge.QB { background: #3b82f6; }
 .hp-mb .pos-badge.RB { background: #22c55e; }
 .hp-mb .pos-badge.WR { background: #f59e0b; }
 .hp-mb .mb-pos .pos-badge { width: 34px; height: 20px; font-size: 11px; padding: 1px 4px; }

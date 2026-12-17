@@ -193,6 +193,49 @@ def test_drive_bar_dark_chrome_scoped_to_dark_theme():
         assert "box-shadow" not in rule.group(1)
 
 
+def test_qb_position_chip_stays_bright_blue():
+    """The QB position chip is a data color, not brand chrome: #3b82f6 in
+    both themes, matching the bright RB/WR/TE badge solids.
+
+    Regression (2026-12-17): the --brand-blue token sweep (1654771d9)
+    silently swapped the chip to var(--brand-blue) navy #122d4b, leaving QB
+    the only dark position badge. Kaedon ordered it restored; pin the hex
+    on every QB chip rule so a future token sweep can't navy it again.
+    """
+    css = _css()
+    for selector in (
+        r"\.pos-badge\.QB",
+        r"\.nav-search-pos-qb",
+        r"\.hp-mb \.pos-badge\.QB",
+    ):
+        rule = re.search(selector + r"\s*\{([^}]+)\}", css)
+        assert rule, selector + " rule missing"
+        assert "background: #3b82f6" in rule.group(1), (
+            selector + " must stay bright blue #3b82f6, got: " + rule.group(1)
+        )
+        assert "var(--brand-blue)" not in rule.group(1), (
+            selector + " must not use var(--brand-blue) (navy)"
+        )
+    # Sibling QB chip families that carry their CSS inside page modules:
+    # Lineup Lab (waivers page) and the rankings quick-look pill (players
+    # page). Same pin: bright blue, never the navy brand token.
+    root = os.path.join(os.path.dirname(__file__), "..")
+    for rel, selector in (
+        ("dashboard_services/pages/waivers_page.py", r"\.wv-lab-pos\.qb"),
+        ("dashboard_services/pages/players_page.py", r"\.ql-pospill\.ql-pos-QB"),
+    ):
+        with open(os.path.join(root, rel), encoding="utf-8") as fh:
+            page = fh.read()
+        rule = re.search(selector + r"\s*\{([^}]+)\}", page)
+        assert rule, selector + " rule missing in " + rel
+        assert "background: #3b82f6" in rule.group(1), (
+            selector + " must stay bright blue #3b82f6, got: " + rule.group(1)
+        )
+        assert "var(--brand-blue)" not in rule.group(1), (
+            selector + " must not use var(--brand-blue) (navy)"
+        )
+
+
 def test_rz_sync_bar_styles_exist():
     """Regression: the visit-reconcile "updating" bar must exist as a fixed
     top bar with an .on state, an indeterminate creep animation, and a
