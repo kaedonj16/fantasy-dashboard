@@ -419,7 +419,6 @@ def test_weekly_points_build_once_and_deferred_correction(env, monkeypatch, tmp_
     league-wide build serves two players whose own completed weeks
     differ; only the deferred payload pays a per-player rebuild, and
     only for the player whose weeks differ."""
-    import builtins
     import json as _json
 
     from utils.projections import score_stats
@@ -438,19 +437,23 @@ def test_weekly_points_build_once_and_deferred_correction(env, monkeypatch, tmp_
         (stats_dir / f"sleeper_stats_s2026_w{wk}.json").write_text(
             _json.dumps(rows))
 
+    # Count parses through the shared JSON reader the weekly-points
+    # loader now routes through (utils.data_cache.read_json, imported
+    # into app's namespace); it replaced the loader's inline open() when
+    # the stat files gained transparent .json.gz storage.
     opens = []
-    real_open = builtins.open
+    real_read_json = appmod.read_json
 
-    def _counting_open(file, *a, **k):
-        name = str(file)
+    def _counting_read_json(path, *a, **k):
+        name = str(path)
         if "sleeper_stats_s2026_w" in name:
             opens.append(name.rsplit("_w", 1)[-1].split(".")[0])
-        return real_open(file, *a, **k)
+        return real_read_json(path, *a, **k)
 
     monkeypatch.setattr(appmod, "CACHE_DIR", str(tmp_path))
     monkeypatch.setattr(appmod, "_ensure_sleeper_week_files",
                         lambda season: None)
-    monkeypatch.setattr(appmod, "open", _counting_open, raising=False)
+    monkeypatch.setattr(appmod, "read_json", _counting_read_json)
     # Restore the real loader (the fixture replaced it with a stub).
     monkeypatch.setattr(appmod, "_load_season_weekly_points", env.real_wp)
     import utils.season_qualification as sq

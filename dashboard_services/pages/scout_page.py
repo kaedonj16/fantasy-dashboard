@@ -123,14 +123,14 @@ def _season_weekly_points(season: int, scoring: dict) -> dict:
 
     out: dict = {}
     try:
+        from utils.data_cache import glob_json_files, read_json
         from utils.fantasy_scoring import score_stats, stat_row_is_appearance
         # scout_page.py -> dashboard_services/pages/ -> repo root is parents[2].
         base = Path(__file__).resolve().parents[2] / "cache" / "sleeper_stats"
         pattern = os.path.join(str(base), f"sleeper_stats_s{int(season)}_w*.json")
-        for wf in glob.glob(pattern):
+        for wf in glob_json_files(pattern):
             try:
-                with open(wf) as f:
-                    week_stats = json.load(f)
+                week_stats = read_json(wf)
             except Exception:
                 continue
             if not isinstance(week_stats, dict):

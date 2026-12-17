@@ -152,15 +152,18 @@ def test_custom_scoring_points_parity(week_files):
 
 
 def test_each_file_parsed_once_across_players(week_files, monkeypatch):
-    """The second player's lookup performs zero JSON parses (the perf win)."""
-    real_load = json.load
+    """The second player's lookup performs zero parses (the perf win)."""
+    # Parses are counted at the read_json loader boundary: the index parses
+    # through utils.data_cache.read_json (which json.loads-es raw bytes so it
+    # can sniff gzip content), so a json.load counter sees nothing.
+    real_read_json = appmod.read_json
     calls = []
 
-    def counting(handle, *a, **k):
-        calls.append(1)
-        return real_load(handle, *a, **k)
+    def counting(path, *a, **k):
+        calls.append(path)
+        return real_read_json(path, *a, **k)
 
-    monkeypatch.setattr(json, "load", counting)
+    monkeypatch.setattr(appmod, "read_json", counting)
     first = appmod._sleeper_stats_by_week("101", 2024)
     assert len(calls) == 2  # one parse per week file of the season
     calls.clear()

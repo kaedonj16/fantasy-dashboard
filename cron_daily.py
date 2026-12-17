@@ -1024,7 +1024,7 @@ active = current_season - 1 if season_type == "off" else current_season
 
 # Seasons the game logs render = the seasons with cached weekly stat files.
 seasons = set()
-for f in glob.glob(os.path.join("cache", "sleeper_stats", "sleeper_stats_s*_w*.json")):
+for f in glob.glob(os.path.join("cache", "sleeper_stats", "sleeper_stats_s*_w*.json")) + glob.glob(os.path.join("cache", "sleeper_stats", "sleeper_stats_s*_w*.json.gz")):
     m = re.search(r"sleeper_stats_s(\\d{4})_w", os.path.basename(f))
     if m:
         seasons.add(int(m.group(1)))
