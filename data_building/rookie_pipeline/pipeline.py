@@ -277,7 +277,8 @@ def _score_prospects(
     # PROSPECT_MARKET_BLEND is explicitly set off. Fail-soft.
     from .market_blend import apply_market
     m = apply_market(scores, prospects, draft_year)
-    print(f"[pipeline] Market layer: {m['matched']} matched, "
+    print(f"[pipeline] Market layer: {m['matched']} matched "
+          f"({m.get('consensus', 0)} via mock consensus), "
           f"{m['below_board']} below board, {m['blended']} blended "
           f"(enabled={m['enabled']})"
           + (f", error={m['error']}" if m["error"] else ""))
@@ -1529,6 +1530,13 @@ def build_seed_consensus(prospects: List[Dict]) -> Dict[str, Dict]:
     Used when no mock data exists (e.g. Sportradar trial, no Playwright).
     DB-built consensus always wins; this only fills gaps. Marked clearly as
     seed-derived with low confidence.
+
+    Model 3.29: seed entries are RUN-LOCAL ONLY. They carry
+    num_mocks_used = 0, and upsert_mock_consensus never persists
+    them: a player with no real mock entries gets NO consensus row,
+    so a seed pick can never be displayed as a projection or priced
+    as a market read (market_blend.latest_consensus_picks filters
+    to entry-backed rows for the same reason).
     """
     from .mock_draft_consensus import pick_to_draft_capital_score, player_id_for
     consensus: Dict[str, Dict] = {}
@@ -1698,6 +1706,9 @@ def build_consensus_from_db_entries(draft_year: int, conn) -> Dict[str, Dict]:
     # ── Step 3: seed fallback (pre-draft only) ─────────────────────────────
     # When no mock data exists (no Playwright, Sportradar trial), fill gaps
     # from the bundled seed's consensus projected picks. DB entries win.
+    # The fill is run-local (notes/context only): seed entries carry
+    # num_mocks_used = 0 and upsert_mock_consensus drops them, so no
+    # seed pick is ever persisted as a consensus row (model 3.29).
     if not is_draft_complete(draft_year, conn):
         try:
             from .ingestion import get_seed_prospects
@@ -1750,6 +1761,7 @@ def upsert_mock_consensus(consensus_map: Dict[str, Dict], draft_year: int, conn)
 
     saved = 0
     skipped = 0
+    skipped_seed = 0
     with conn.cursor() as cur:
         # Final write guard: persist every row under the prospect
         # store's own id for that player, and drop any key that
@@ -1763,6 +1775,15 @@ def upsert_mock_consensus(consensus_map: Dict[str, Dict], draft_year: int, conn)
                   f"{type(exc).__name__}: {exc}; writing keys as given")
             resolve = lambda pid: pid  # noqa: E731
         for pid, c in consensus_map.items():
+            # Model 3.29: a seed-fallback entry (no mock entries
+            # behind it, and not an actual pick) is never persisted:
+            # a player with no entries gets NO consensus row, so a
+            # seed pick can never be displayed or priced as a market
+            # read. Actual-pick overlays carry is_actual_pick=True
+            # and persist regardless of their mock count.
+            if not c.get("is_actual_pick") and not (c.get("num_mocks_used") or 0):
+                skipped_seed += 1
+                continue
             stored_pid = resolve(pid)
             if stored_pid is None:
                 print(f"[pipeline] Dropping consensus for {pid}: no matching "
@@ -1818,6 +1839,9 @@ def upsert_mock_consensus(consensus_map: Dict[str, Dict], draft_year: int, conn)
 
     if skipped:
         print(f"[pipeline] Skipped {skipped} consensus entries (see errors above)")
+    if skipped_seed:
+        print(f"[pipeline] Skipped {skipped_seed} seed-only consensus "
+              f"entries (never persisted, model 3.29)")
     return saved
 
 

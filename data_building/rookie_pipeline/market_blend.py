@@ -50,6 +50,18 @@ quietly costing a player his points. Every score row still gets
 the market fields (talent_score, market_pick, market_sources,
 projected_draft_capital_score) for display.
 
+Since model 3.29 (Kaedon, 2026-12-17: "make it use the mocks and
+grade based on that") a live pre-draft class prices FIRST off the
+entry-backed mock consensus: a player with a consensus pick built
+from real mock entries (rookie_mock_draft_consensus,
+num_mocks_used > 0) is priced at that pick, and the board geomean
+above is the read only for players with no entry-backed pick.
+Same curve, same weights, same cap either way — only the implied
+pick's source changes. Seed-fallback picks (num_mocks_used = 0)
+are never a market read and never price anyone. Draft-complete
+classes are untouched: latest_consensus_picks returns nothing for
+them and realized capital (apply_realized_market) owns the class.
+
 Changing the weights is a grading change: bump
 prospect_model.MODEL_VERSION in the same commit.
 """
@@ -151,10 +163,61 @@ def market_pick(by_source: Dict[str, Dict[str, Any]]) -> Optional[Dict]:
     return {"pick": round(g, 1), "sources": picks}
 
 
+def latest_consensus_picks(draft_year: int) -> Dict[str, float]:
+    """{player_id: projected_pick} from the entry-backed mock
+    consensus for a live pre-draft class (model 3.29).
+
+    Only rows built from real mock entries count
+    (num_mocks_used > 0): a seed-fallback row is not a market read
+    and is never returned. A draft-complete class returns {} —
+    realized capital owns those classes (the same signals
+    pipeline.is_draft_complete checks: a recorded draft date has
+    passed, the class carries draft_confirmed rows, or the calendar
+    is past the class's draft window). Fail-soft: any database
+    problem returns {} and the board read proceeds alone.
+    """
+    from datetime import date
+    try:
+        if date.today() > date(int(draft_year), 4, 28):
+            return {}
+        from dashboard_services.db import get_conn
+        out: Dict[str, float] = {}
+        with get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT 1 FROM rookie_prospects "
+                    "WHERE draft_class_year = %s AND draft_confirmed "
+                    "LIMIT 1",
+                    (int(draft_year),))
+                if cur.fetchone():
+                    return {}
+                cur.execute(
+                    """
+                    SELECT player_id, projected_pick
+                    FROM rookie_mock_draft_consensus
+                    WHERE draft_class_year = %s
+                      AND num_mocks_used > 0
+                      AND projected_pick IS NOT NULL
+                    """,
+                    (int(draft_year),))
+                rows = cur.fetchall()
+        for r in rows:
+            pid = r["player_id"] if isinstance(r, dict) else r[0]
+            pick = r["projected_pick"] if isinstance(r, dict) else r[1]
+            try:
+                out[pid] = float(pick)
+            except (TypeError, ValueError):
+                continue
+        return out
+    except Exception:
+        return {}
+
+
 def apply_market(scores: List[Dict[str, Any]],
                  prospects: List[Dict[str, Any]],
                  draft_year: Optional[int],
-                 load_market: Optional[Callable[[int], Dict]] = None
+                 load_market: Optional[Callable[[int], Dict]] = None,
+                 load_consensus: Optional[Callable[[int], Dict]] = None
                  ) -> Dict[str, Any]:
     """Attach market fields to each score row; blend unless disabled.
 
@@ -162,6 +225,7 @@ def apply_market(scores: List[Dict[str, Any]],
     it was (talent grade) and reports it.
     """
     summary = {"matched": 0, "blended": 0, "below_board": 0,
+               "consensus": 0,
                "unmatched_high": [], "enabled": blend_enabled(),
                "error": None}
     if not scores or not draft_year:
@@ -174,6 +238,15 @@ def apply_market(scores: List[Dict[str, Any]],
     except Exception as e:  # no table yet, no DB, etc.
         summary["error"] = f"{type(e).__name__}: {e}"
         return summary
+    # Model 3.29: the entry-backed consensus read sits alongside the
+    # board read. Fail-soft separately: a consensus problem must
+    # never take the board read down with it.
+    try:
+        if load_consensus is None:
+            load_consensus = latest_consensus_picks
+        consensus = load_consensus(int(draft_year)) or {}
+    except Exception:
+        consensus = {}
 
     by_id = {p.get("player_id"): p for p in prospects}
     index = _MarketIndex(market)
@@ -188,17 +261,29 @@ def apply_market(scores: List[Dict[str, Any]],
         if pos not in MARKET_WEIGHTS:
             continue
         s["market_realized"] = False
-        mp = market_pick(index.lookup(p))
-        if mp is None and deep_fresh:
-            mp = {"pick": BELOW_BOARD_PICK,
-                  "sources": {"below_board": BELOW_BOARD_PICK}}
-            summary["below_board"] += 1
-            if talent is not None and float(talent) >= 70:
-                summary["unmatched_high"].append(
-                    f"{p.get('name')} ({pos}, {p.get('school')}) "
-                    f"{float(talent):.1f}")
-        elif mp is not None:
+        # Consensus first (3.29): an entry-backed consensus pick IS
+        # the implied pick when one exists — including for a player
+        # no board lists, who must not fall to the below-board price
+        # while real mocks project him. The board read is the
+        # fallback for everyone else, unchanged.
+        cpick = consensus.get(s.get("player_id"))
+        if cpick:
+            mp = {"pick": round(float(cpick), 1),
+                  "sources": {"mock_consensus": float(cpick)}}
             summary["matched"] += 1
+            summary["consensus"] += 1
+        else:
+            mp = market_pick(index.lookup(p))
+            if mp is None and deep_fresh:
+                mp = {"pick": BELOW_BOARD_PICK,
+                      "sources": {"below_board": BELOW_BOARD_PICK}}
+                summary["below_board"] += 1
+                if talent is not None and float(talent) >= 70:
+                    summary["unmatched_high"].append(
+                        f"{p.get('name')} ({pos}, {p.get('school')}) "
+                        f"{float(talent):.1f}")
+            elif mp is not None:
+                summary["matched"] += 1
         if mp is None:
             continue
         s["market_pick"] = mp["pick"]

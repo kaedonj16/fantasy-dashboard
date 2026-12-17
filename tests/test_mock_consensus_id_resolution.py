@@ -127,11 +127,15 @@ class _FakeConn:
 
 
 def _consensus_entry(**over):
+    # Entry-backed (num_mocks_used > 0): these tests pin ID
+    # resolution at the write, and since model 3.29 a seed-only
+    # entry (0 mocks, not an actual pick) is never persisted at
+    # all — see test_prospect_v329.py for that gate.
     entry = {
         "projected_round": 1, "projected_pick": 2,
         "projected_pick_low": 2, "projected_pick_high": 2,
-        "projected_draft_capital_score": 90.0, "num_mocks_used": 0,
-        "consensus_confidence": 40.0, "mock_sources": ["seed_consensus"],
+        "projected_draft_capital_score": 90.0, "num_mocks_used": 3,
+        "consensus_confidence": 80.0, "mock_sources": ["cbs", "pfn"],
     }
     entry.update(over)
     return entry

@@ -66,7 +66,7 @@ _spec.loader.exec_module(refpop)
 
 class TestVersion:
     def test_model_version_is_324(self):
-        assert pm.MODEL_VERSION == "3.28"
+        assert pm.MODEL_VERSION == "3.29"
 
 
 def _one(player_id, name, pos, talent):
