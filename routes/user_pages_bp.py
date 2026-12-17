@@ -1386,9 +1386,9 @@ def api_portfolio_actions():
                         # score 10.94, over Gordon, proj 9.7 / score
                         # 11.35). The pool's by_pid values ARE that score
                         # under this league's own scoring settings;
-                        # players the pool does not score (K/DEF, a
-                        # missing bundle) keep their projection in the
-                        # map, and a pool failure leaves the whole map
+                        # players the pool does not score (a missing
+                        # bundle) keep their projection in the map,
+                        # and a pool failure leaves the whole map
                         # projection-based (fail-open).
                         value_map = dict(proj_map)
                         score_by_pid = {}

@@ -174,6 +174,105 @@ def test_locked_starter_excluded_on_score_path(monkeypatch):
     assert actions == []
 
 
+# ── DEF: the Week 15, 2026 Fleaflicker case ─────────────────────────
+# Next Steps said start Washington D/ST (proj 6.3) over Seattle (proj
+# 5.0) because the pool never scored DEF, so both sides fell back to
+# raw projections — while the Lab's start score ranked Seattle higher.
+# The pool now scores K/DEF, so these pin the same score-over-projection
+# behavior for a defense that the RB tests above pin for skill players.
+#
+# The scores below are the TRIMMED K/DEF scores (2026-12-17 audit):
+# projection x the inverted opponent-total Vegas leg, nothing else.
+# The generic formula's form blend could manufacture a big inversion
+# (Seattle 5.0 -> 6.4 over Washington 6.3); the trim cannot — the leg
+# moves a defense at most +4% / -6%, so it only flips NEAR-TIED
+# projections. The fixture is exactly that shape: Seattle projects
+# 12.0 against the week's lowest opponent total (x1.04 -> 12.48) and
+# Washington projects 12.3 against the highest (x0.94 -> 11.56).
+
+DEF_PLAYERS = {
+    "sea_dst": ("Seattle Seahawks", "SEA"),
+    "was_dst": ("Washington Commanders", "WAS"),
+}
+DEF_PROJ = {"sea_dst": 12.0, "was_dst": 12.3}
+DEF_SCORE = {"sea_dst": 12.48, "was_dst": 11.56}
+
+
+def _run_def(monkeypatch, *, proj, scores, starters):
+    full = {
+        pid: {
+            "full_name": name, "team": team, "position": "DEF",
+            "injury_status": "",
+        }
+        for pid, (name, team) in DEF_PLAYERS.items()
+    }
+    monkeypatch.setattr(app_module, "get_players_global", lambda: full)
+    monkeypatch.setattr(
+        app_module, "load_week_schedule",
+        lambda season, week: [
+            {"home": "SEA", "away": "WAS", "gameTime_epoch": NOW + 3600},
+        ],
+    )
+    if scores is None:
+        pool = {"kind": None, "by_pos": {}, "by_pid": {}}
+    else:
+        pool = {"kind": "score", "by_pos": {}, "by_pid": dict(scores)}
+    monkeypatch.setattr(
+        app_module, "start_score_pool_scores", lambda *a, **k: pool)
+    ctx = {
+        "platform": "sleeper",
+        "league_id": "L1",
+        "current_season": 2026,
+        "current_week": 15,
+        "rosters": [{
+            "roster_id": 1,
+            "starters": list(starters),
+            "players": list(DEF_PLAYERS),
+            "reserve": [],
+            "taxi": [],
+        }],
+        "players_map": {
+            pid: {"name": name, "team": team, "pos": "DEF"}
+            for pid, (name, team) in DEF_PLAYERS.items()
+        },
+        "roster_positions": ["DEF", "BN", "BN"],
+        "proj_by_week": {15: {"projections": dict(proj)}},
+    }
+    with app_module.app.test_request_context("/"):
+        return app_module._next_steps_lineup_actions(ctx, 1)
+
+
+def test_def_score_order_beats_projection_order_no_swap(monkeypatch):
+    # The trimmed shape: Washington out-projects Seattle 12.3 to 12.0,
+    # but the opponent-total leg lifts Seattle's score above
+    # Washington's (12.48 vs 11.56) and Seattle is already starting.
+    # No Washington-over-Seattle action.
+    actions = _run_def(
+        monkeypatch, proj=DEF_PROJ, scores=DEF_SCORE,
+        starters=["sea_dst"],
+    )
+    assert actions == []
+
+
+def test_def_genuine_score_upgrade_surfaces_with_score_copy(monkeypatch):
+    # Reverse: Washington is starting. Seattle's score edge (12.48 vs
+    # 11.56, a 0.92 gap — clear of the 0.5 coin-flip floor) fires the
+    # swap even though Seattle projects LESS, and the copy quotes the
+    # start scores, not projected points.
+    actions = _run_def(
+        monkeypatch, proj=DEF_PROJ, scores=DEF_SCORE,
+        starters=["was_dst"],
+    )
+    assert len(actions) == 1
+    a = actions[0]
+    assert a["action"] == "Start Seattle Seahawks over Washington Commanders"
+    assert a["why"] == (
+        "Seattle Seahawks's start score is 12.5 vs "
+        "Washington Commanders's 11.6."
+    )
+    assert a["impact"] == "+0.9 start score"
+
+
 def test_injured_bench_player_never_the_in_side_on_score_path(monkeypatch):
     # Hurt owns the pool's top score but is listed Out: he is excluded
     # from the "in" side, so no swap is suggested.
