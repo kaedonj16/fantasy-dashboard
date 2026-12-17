@@ -11133,16 +11133,20 @@ def refresh_league_ctx_section(platform: str, league_id: str, page: str, season:
         # Keep the shared table fresh so the trade calc reflects newest values
         ctx["model_value_table"] = ctx.get("model_value_table") or list(get_model_value_table_cached() or [])
 
-        # also refresh global model-value API cache used by /api/trade-eval
+        # also refresh global model-value API cache used by /api/trade-eval,
+        # but only for a non-empty table: writing an empty table with a
+        # fresh timestamp would poison the global cache for its whole TTL
+        # (every value reader then sees no values until it expires).
         global _MODEL_VALUE_CACHE, _MODEL_VALUE_CACHE_TS
-        _MODEL_VALUE_CACHE = ctx["model_value_table"]
-        _MODEL_VALUE_CACHE_TS = time.time()
-        # Keep the modal's rank sidecar warm for the new table object so the
-        # next modal open doesn't pay the one-time build cost.
-        try:
-            _model_value_sidecar()
-        except Exception:
-            logger.debug("[refresh] sidecar build skipped", exc_info=True)
+        if ctx["model_value_table"]:
+            _MODEL_VALUE_CACHE = ctx["model_value_table"]
+            _MODEL_VALUE_CACHE_TS = time.time()
+            # Keep the modal's rank sidecar warm for the new table object so the
+            # next modal open doesn't pay the one-time build cost.
+            try:
+                _model_value_sidecar()
+            except Exception:
+                logger.debug("[refresh] sidecar build skipped", exc_info=True)
 
     # ---------- Offseason dashboard refresh ----------
     if (full or page == "dashboard") and offseason_mode:

@@ -291,6 +291,37 @@ def test_activity_section_refresh_still_builds_activity_inline(monkeypatch):
     assert calls["fill_kicks"] == []
 
 
+def test_section_refresh_empty_value_table_does_not_poison_global_cache(monkeypatch):
+    """Regression: a full section refresh whose ctx model_value_table is
+    empty must NOT write it into the global _MODEL_VALUE_CACHE or stamp
+    a fresh _MODEL_VALUE_CACHE_TS -- in production that poisons every
+    value reader for the cache's 15-min TTL (dynasty rankings 503,
+    empty player index). A non-empty table still writes through."""
+    appmod, ctx, calls = _section_setup(monkeypatch)
+    sidecar_calls = []
+    monkeypatch.setattr(appmod, "_model_value_sidecar", lambda: sidecar_calls.append(1))
+
+    sentinel = [{"player_id": "keep-me", "value": 42}]
+    appmod._MODEL_VALUE_CACHE = sentinel
+    appmod._MODEL_VALUE_CACHE_TS = 12345.0
+
+    # _section_setup stubs get_model_value_table_cached to [] -> the
+    # refreshed ctx table is empty.
+    appmod.refresh_league_ctx_section("sleeper", "Lsec", "dashboard", 2026, full=True)
+    assert appmod._MODEL_VALUE_CACHE is sentinel
+    assert appmod._MODEL_VALUE_CACHE_TS == 12345.0
+    assert sidecar_calls == []
+
+    # Non-empty table still writes through with a fresh timestamp.
+    fresh_table = [{"player_id": "p1_0", "value": 7}]
+    monkeypatch.setattr(
+        appmod, "get_model_value_table_cached", lambda *a, **k: list(fresh_table))
+    appmod.refresh_league_ctx_section("sleeper", "Lsec", "dashboard", 2026, full=True)
+    assert appmod._MODEL_VALUE_CACHE == fresh_table
+    assert appmod._MODEL_VALUE_CACHE_TS > 12345.0
+    assert sidecar_calls == [1]
+
+
 # ── ensure_weekly_bits: previews built once ────────────────────────────
 
 def _weekly_ctx(monkeypatch, previews):
