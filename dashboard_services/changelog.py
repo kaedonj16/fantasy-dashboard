@@ -36,6 +36,10 @@ and the tier decides how loudly it ships.
   the feature lives inside another surface instead of at its own
   page (the Win % Graph lives in Matchups, so its button reads
   "View in Matchups").
+  The entry's "link" (and each bundle feature's "link") must point
+  at the exact surface where the feature lives (a deep link to that
+  view), never a parent landing page: the Win % Graph link is
+  "/weekly" (the Matchups view), not "/dashboard".
   A launch entry may also carry "live_at" (an ISO timestamp with a
   UTC offset): a timed launch. Until live_at the entry is invisible
   everywhere: no push (the notifier skips it before touching any
@@ -64,7 +68,7 @@ CHANGELOG = [
         "tier": "launch",
         "title": "Win % Graph is live",
         "text": "Tap the win bar on any live matchup to open a graph of your win odds, moving play by play all game.",
-        "link": "/dashboard",
+        "link": "/weekly",
         "cta": "View in Matchups",
         "live_at": "2026-12-20T11:30:00-05:00",
         "image": "/static/images/win-graph-launch.webp",
