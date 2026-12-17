@@ -22593,9 +22593,10 @@ document.addEventListener("DOMContentLoaded", () => {
   // Three tabs over one inbox: the account's sent alerts newest first, with
   // the changelog folded in as an item type. ScoreZone holds the live
   // game alerts (TDs + close games); Autopilot holds Autopilot events
-  // only; Updates holds everything else, changelog included. A changelog entry whose headline matches a
-  // recorded changelog inbox item is skipped (the inbox item is the same
-  // alert, with a real read state).
+  // only; Updates holds everything else, changelog included. A changelog
+  // entry that a recorded changelog inbox item already carries is
+  // skipped via _changelogInboxDup (the inbox item is the same alert,
+  // with a real read state).
   const _NI_SCOREZONE_TYPES = new Set(["redzone_scores", "close_game"]);
 
   function _niTabFor(type) {
@@ -22663,19 +22664,64 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   // Mirror of the push-title rule in app.py's changelog notifier: a short
-  // colon head is the headline, the rest is the body.
+  // colon head is the headline, the rest is the body. The head limit is
+  // 80 chars (real heads run 41-69 chars; the 2026-12-15 playoff-mode
+  // head is 68). With no usable head, the title is the entry's tag label
+  // and the full text is the body -- never the full text as the title
+  // (that rendered one entry as a giant bold paragraph in the bell).
+  const _ENTRY_TAG_LABELS = { feature: "New feature", new: "What's new", fix: "Fix", update: "Update" };
   function _entryHeadline(entry) {
     const text = entry.text || "";
     const idx = text.indexOf(":");
     if (idx > 0) {
       const head = text.slice(0, idx).trim();
-      if (head.length <= 40 && !/[.!?]/.test(head)) {
+      if (head.length <= 80 && !/[.!?]/.test(head)) {
         let rest = text.slice(idx + 1).trim();
         if (rest) rest = rest.charAt(0).toUpperCase() + rest.slice(1);
         return { title: head, body: rest };
       }
     }
-    return { title: text, body: "" };
+    return { title: _ENTRY_TAG_LABELS[entry.tag] || "Update", body: text };
+  }
+
+  function _niNorm(s) {
+    return String(s == null ? "" : s).toLowerCase().replace(/\s+/g, " ").trim().replace(/(\.\.\.|…)+$/, "").trim();
+  }
+
+  // Does a recorded changelog inbox item already carry this entry? The
+  // exact-headline check alone missed production items: the push that
+  // recorded them used the generic tag label as its title ("Update")
+  // when the head exceeded the old 40-char limit, and its body is the
+  // entry text truncated to 120 chars. So also match on normalized
+  // prefixes: the inbox body, or its "title: body" reconstruction, as a
+  // prefix of the entry text (and the entry's headline reconstruction
+  // as a prefix of the inbox item's), which covers truncated bodies in
+  // either direction.
+  function _changelogInboxDup(entry, hb, inbox) {
+    const entryN = _niNorm(entry && entry.text);
+    const titleN = _niNorm(hb && hb.title);
+    const bodyN = _niNorm(hb && hb.body);
+    const reconN = _niNorm(hb && hb.body ? hb.title + ": " + hb.body : (hb && hb.title) || "");
+    return (inbox || []).some(function (it) {
+      if (!it || it.type !== "changelog") return false;
+      const itTitleN = _niNorm(it.title);
+      const itBodyN = _niNorm(it.body);
+      const itFullN = _niNorm((it.title || "") + ": " + (it.body || ""));
+      // Exact title match counts only with a compatible body: since
+      // colon-less entries now title by tag label, two distinct entries
+      // can share a title ("New feature") and must not swallow each
+      // other. A title-only inbox item (no body) still matches on the
+      // title alone, as the old headline check did.
+      if (itTitleN && titleN && itTitleN === titleN &&
+          (!itBodyN || !bodyN || itBodyN === bodyN ||
+           bodyN.startsWith(itBodyN) || itBodyN.startsWith(bodyN))) return true;
+      if (itBodyN.length >= 25 && entryN.startsWith(itBodyN)) return true;
+      if (itFullN.length >= 25 && entryN.startsWith(itFullN)) return true;
+      if (reconN.length >= 25 && itFullN.startsWith(reconN)) return true;
+      if (itFullN.length >= 25 && reconN.startsWith(itFullN)) return true;
+      if (itBodyN.length >= 25 && bodyN && (bodyN.startsWith(itBodyN) || itBodyN.startsWith(bodyN))) return true;
+      return false;
+    });
   }
 
   function _niItemHtml(o) {
@@ -22701,9 +22747,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const leaguePrefix = isLoggedIn ? `/${pathParts[0]}/${pathParts[1]}/${pathParts[2]}` : '';
 
     const items = [];
-    const inboxHeads = new Set();
     inboxItems.forEach(it => {
-      if (it.type === "changelog") inboxHeads.add((it.title || "").trim());
       const meta = (it.league_name || (it.type === "changelog" ? "Site update" : "All leagues"))
         + " · " + _niTime(it.created_at);
       items.push({
@@ -22718,7 +22762,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const lastSeen = localStorage.getItem("changelog_last_seen") || "";
     changelogData.slice(0, 5).forEach(entry => {
       const hb = _entryHeadline(entry);
-      if (inboxHeads.has(hb.title.trim())) return;
+      if (_changelogInboxDup(entry, hb, inboxItems)) return;
       let link = entry.link || "#";
       // If logged in and link starts with /, prepend league context -- except
       // for global-only pages ("/", /portfolio, /top-movers), which 404 when
@@ -22731,7 +22775,10 @@ document.addEventListener("DOMContentLoaded", () => {
         link = leaguePrefix + link;
       }
       items.push({
-        ts: Date.parse(entry.date) || 0,
+        // Noon, matching the displayed meta time below: sorting on the
+        // date's midnight UTC put a "Tue 12:00 PM" entry below that
+        // morning's 9 AM inbox items.
+        ts: Date.parse(entry.date + "T12:00:00") || 0,
         tab: "updates",
         inbox: false,
         read: !(entry.date > lastSeen),

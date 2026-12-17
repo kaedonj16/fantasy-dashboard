@@ -54505,7 +54505,11 @@ def _notify_changelog_on_startup():
             head, rest = text.split(":", 1)
             head = head.strip()
             # A real headline is short and not itself a full sentence.
-            if 0 < len(head) <= 40 and not any(p in head for p in ".!?"):
+            # (80 chars, mirroring _entryHeadline in static/app.js: real
+            # heads run 41-69 chars, e.g. the 2026-12-15 playoff-mode
+            # entry at 68, and at 40 they fell back to the generic tag
+            # label as the push title.)
+            if 0 < len(head) <= 80 and not any(p in head for p in ".!?"):
                 title = head
                 text = rest.strip()
                 text = text[:1].upper() + text[1:]  # body reads as its own sentence
