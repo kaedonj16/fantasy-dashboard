@@ -25,7 +25,9 @@ def test_player_details_does_not_import_canon_team_locally():
     body = _player_details_src()
     assert "player_team = canon_team(" in body
     assert "from utils.utils import canon_team" not in body
-    assert "from utils.utils import def_team_logo_urls" in body
+    # Defenses render the site badge, never an NFL/ESPN logo: the handler
+    # no longer pulls logo URLs for the DEF stub at all.
+    assert "from utils.utils import def_team_logo_urls" not in body
 
 
 def test_api_player_details_known_player_uses_canon_team(monkeypatch):

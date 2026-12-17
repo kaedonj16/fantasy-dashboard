@@ -59,8 +59,17 @@ def test_face_html_and_league_players_attach_def_logos():
     assert "def_team_logo_urls" in face
     assert 'pos == "DEF"' in face
 
+    # League-players DEF rows still carry the team logo for nav search /
+    # compare surfaces.
     assert '"espnHeadshot": _logo' in app
-    assert "Synthesize a minimal meta so the modal can show the" in app
+    # Player-details DEF stub: identity is the site's two-tone brTeamBadge,
+    # never the real NFL/ESPN logo as a headshot (Kaedon's ruling), so the
+    # synthesized meta hands the modal an empty headshot.
+    details = app.split("def api_player_details", 1)[1].split("\ndef ", 1)[0]
+    assert "Synthesize a minimal meta so the modal opens" in details
+    assert "two-tone brTeamBadge" in details
+    assert '"espnHeadshot": "",' in details
+    assert "def_team_logo_urls" not in details
 
 
 def test_draft_room_and_extension_cover_def_logos():

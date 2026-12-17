@@ -2172,9 +2172,18 @@ function prRender() {
     row.className = 'pr-player-row pr-grid-row';
     row.setAttribute('data-flip-key', 'p' + p.id);
     row.dataset.pid = String(p.id);
-    // Draft picks aren't real players (no player/prospect modal to open), so the
-    // row isn't clickable for them.
+    // Draft picks aren't real players, but they have their own pick modal
+    // (value, value history, class ladder, recent trades).
     const isPick = p.position === 'PICK';
+    if (isPick) {
+      row.style.cursor = 'pointer';
+      row.onclick = function(e) {
+        e.stopPropagation();
+        if (typeof window.openPickModal === 'function') {
+          window.openPickModal(p.id, p.name || 'Unknown');
+        }
+      };
+    }
     if (!isPick) {
       const _draftedWarm = p.is_rookie && p.team && p.team !== 'FA';
       if (!p.is_rookie || _draftedWarm) row.dataset.pmWarmId = String(p.id);

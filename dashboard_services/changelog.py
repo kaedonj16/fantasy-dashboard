@@ -78,6 +78,13 @@ CHANGELOG = [
         "image_still": "/static/images/win-graph-launch-poster.png"
     },
     {
+        "date": "2026-12-17",
+        "tag": "update",
+        "title": "Kicker, defense and draft pick modals",
+        "text": "Kickers and defenses now open full player modals with their own game logs and weekly ranks, and defenses add an NFL Rankings tab. Draft picks open a pick modal with value history, the pick class ladder, and recent trades.",
+        "link": "/players"
+    },
+    {
         "date": "2026-12-15",
         "tag": "update",
         "text": "Once your league's playoffs start, the site switches to playoff mode: headline odds become Title Odds from the championship sim, Playoff Path becomes your bracket path, and a team on a bye sees the game that decides its next opponent instead of an empty matchup slot. Anywhere title odds are not available, Playoff Odds stay in place.",

@@ -223,5 +223,5 @@ def test_index_keys_match_endpoint_stats_dict():
         re.DOTALL,
     )
     assert m, "endpoint _stats_dict key list not found"
-    endpoint_keys = set(re.findall(r'"([a-z_]+)"', m.group(1)))
+    endpoint_keys = set(re.findall(r'"([a-z0-9_]+)"', m.group(1)))
     assert endpoint_keys == set(appmod._GAMELOG_STAT_KEYS)
