@@ -29,8 +29,11 @@ and the tier decides how loudly it ships.
   Standing rule (Kaedon, 2026-12-17): every launch-tier entry should
   carry such a demo visual, captured from the real feature in use
   (real data, dummy team names in place of real usernames, an
-  unhurried interaction with readable holds that closes back to its
-  start), and any UI in the capture must match its approved mock.
+  unhurried interaction with readable holds). The demo loops
+  continuously for as long as the popup is open (an animated WebP
+  carries loop count 0, i.e. infinite), and it closes back to its
+  start so the loop is seamless. Any UI in the capture must match
+  its approved mock.
   A launch entry may also carry "cta": the label on the popup's
   primary button. It defaults to "Open <feature name>"; set it when
   the feature lives inside another surface instead of at its own

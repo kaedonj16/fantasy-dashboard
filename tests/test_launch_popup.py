@@ -252,6 +252,16 @@ def test_launch_image_is_opt_in_and_points_at_a_real_asset():
     assert entry["image_still"] == "/static/images/win-graph-launch-poster.png"
     webp = _ROOT / "static" / "images" / "win-graph-launch.webp"
     assert webp.is_file() and 0 < webp.stat().st_size < 900 * 1024
+    # The demo loops for as long as the popup is open: the ANIM
+    # chunk's loop count must be 0 (infinite), never a finite play
+    # count. ANIM payload: 4 bytes background color + uint16 loop.
+    import struct
+    raw = webp.read_bytes()
+    anim_at = raw.index(b"ANIM")
+    anim_size = struct.unpack("<I", raw[anim_at + 4:anim_at + 8])[0]
+    assert anim_size == 6
+    loop_count = struct.unpack("<H", raw[anim_at + 12:anim_at + 14])[0]
+    assert loop_count == 0
     poster = _ROOT / "static" / "images" / "win-graph-launch-poster.png"
     assert poster.is_file() and poster.stat().st_size > 0
 
