@@ -24205,8 +24205,48 @@ def _build_tour_mock_df_weekly() -> pd.DataFrame:
 # lives in dashboard_services/pages/graphs_page.py).
 
 
-def _rankings_ssr_content(limit: int = 150):
-    """Server-render the top-N dynasty rankings as real HTML rows + JSON-LD.
+def _ssr_rank_value(p: dict, scoring_type: str = "dynasty",
+                    is_sf: bool = False, league_size: int = 10) -> float:
+    """The value rankings.js will show for this player on first render.
+
+    Mirrors prGetValue in static/rankings.js (minus the TE-premium boost,
+    which the client applies from the league's scoring settings on top):
+    redraft reads the size-invariant redraft columns, dynasty reads the
+    size-specific dynasty column for the league's format. The SSR table
+    must rank and price by THIS value, not always by the 1QB dynasty
+    `value` column: on a redraft league's page the old SSR painted dynasty
+    numbers (McCaffrey 514) that sat on screen until the payload landed
+    and the board flipped to redraft numbers (McCaffrey 1,028) with a
+    different order -- a minute of wrong board, then a visible reshuffle
+    (Kaedon, 2026-12-17).
+    """
+    def _num(*keys):
+        for k in keys:
+            v = p.get(k)
+            if v in (None, ""):
+                continue
+            try:
+                return float(v)
+            except (TypeError, ValueError):
+                continue
+        return 0.0
+
+    if scoring_type == "redraft":
+        if is_sf:
+            return _num("redraft_value_sf", "redraft_value_1qb")
+        return _num("redraft_value_1qb")
+    if is_sf:
+        if league_size and int(league_size) != 10:
+            return _num(f"sf_value_{int(league_size)}", "sf_value", "value")
+        return _num("sf_value", "value")
+    if league_size and int(league_size) != 10:
+        return _num(f"value_{int(league_size)}", "value")
+    return _num("value")
+
+
+def _rankings_ssr_content(limit: int = 150, scoring_type: str = "dynasty",
+                          is_sf: bool = False, league_size: int = 10):
+    """Server-render the top-N rankings as real HTML rows + JSON-LD.
 
     The rankings table is otherwise hydrated entirely client-side (rankings.js
     fetches /api/league-players and fills #prList), so crawlers and the initial
@@ -24214,13 +24254,13 @@ def _rankings_ssr_content(limit: int = 150):
     AdSense as thin, low-value content on our most SEO-targeted pages
     (/dynasty-trade-value-chart, /rankings/dynasty*). Emitting the top players as
     real markup gives an indexable, content-rich table and a faster first paint.
-    rankings.js then does list.innerHTML='' and re-renders #prList identically,
-    so there is no visible flash on hydration.
+    rankings.js then does list.innerHTML='' and re-renders #prList, so the SSR
+    rows must already carry the values and order the client will render for
+    this page's format (see _ssr_rank_value): the public pages default to
+    1QB / dynasty / 10-team, league pages pass their league's format.
 
-    Uses the default public view (1QB / dynasty / 10-team = the `value` column),
-    which is exactly what the client renders on first load. Returns
-    (rows_html, jsonld_html); both are '' if the value table is unavailable, in
-    which case the page falls back to the spinner-only shell.
+    Returns (rows_html, jsonld_html); both are '' if the value table is
+    unavailable, in which case the page falls back to the spinner-only shell.
     """
     try:
         payload = _build_league_players_payload()
@@ -24231,13 +24271,17 @@ def _rankings_ssr_content(limit: int = 150):
 
     # Real NFL players only: exclude draft picks and not-yet-drafted rookies,
     # which carry no standalone content value and clutter the indexable table.
+    # The eligibility value is the format's own (a player can hold a dynasty
+    # value but no redraft value, and vice versa).
     ranked = [
         p for p in players
         if str(p.get("position") or "").upper() in ("QB", "RB", "WR", "TE")
-           and float(p.get("value") or 0) > 0
+           and _ssr_rank_value(p, scoring_type, is_sf, league_size) > 0
            and not (p.get("is_rookie") and str(p.get("team") or "") in ("", "FA"))
     ]
-    ranked.sort(key=lambda p: float(p.get("value") or 0), reverse=True)
+    ranked.sort(
+        key=lambda p: _ssr_rank_value(p, scoring_type, is_sf, league_size),
+        reverse=True)
     ranked = ranked[:limit]
     if not ranked:
         return "", ""
@@ -24261,16 +24305,27 @@ def _rankings_ssr_content(limit: int = 150):
         '<span style="text-align:center;">Total Points</span>'
         '<span style="text-align:center;">Value</span></div>'
     )
+    # Positional ranks for THIS format, counted down the value-sorted
+    # list (the same basis the client's prPosRankMap recomputes at
+    # hydration). The payload's pos_rank_label is the 1QB dynasty rank;
+    # printing it beside redraft / SF values would mislabel every row.
+    _pos_counts: dict = {}
+    for p in ranked:
+        _pos = str(p.get("position") or "").upper()
+        _pos_counts[_pos] = _pos_counts.get(_pos, 0) + 1
+        p["_ssr_pos_rank"] = _pos_counts[_pos]
     for i, p in enumerate(ranked, 1):
         name = html.escape(str(p.get("name") or "Unknown"))
         team = html.escape(str(p.get("team") or "–"))
-        pos_rank = html.escape(str(p.get("pos_rank_label") or p.get("position") or ""))
+        _pos = str(p.get("position") or "").upper()
+        pos_rank = html.escape(
+            f"{_pos}{p['_ssr_pos_rank']}" if _pos else str(p.get("position") or ""))
         _age_v = p.get("age")
         try:
             age = f"{float(_age_v):.1f}" if _age_v not in (None, "") else "–"
         except (TypeError, ValueError):
             age = "–"
-        _val_v = float(p.get("value") or 0)
+        _val_v = _ssr_rank_value(p, scoring_type, is_sf, league_size)
         val = f"{_val_v:.1f}" if _val_v > 0 else "-"
         # Subline (pos rank + team), mirroring rankings.js: the team
         # segment drops out when there is no team to show; the age rides
@@ -24361,7 +24416,8 @@ def _rankings_ssr_content(limit: int = 150):
     ld = {
         "@context": "https://schema.org",
         "@type": "ItemList",
-        "name": "Dynasty Fantasy Football Trade Value Rankings",
+        "name": ("Redraft Fantasy Football Rankings" if scoring_type == "redraft"
+                 else "Dynasty Fantasy Football Trade Value Rankings"),
         "itemListElement": items,
     }
     # Escape '<' so a player name can never break out of the ld+json <script>.
@@ -24482,10 +24538,35 @@ def page_players(platform: str = None, season: int = None, league_id: str = None
     from dashboard_services.pages.players_page import build_players_shell
     body_html = build_players_shell()
 
+    # The format the client will render first (rankings.js seeds its
+    # scoring type / format / size from the league context, the same
+    # sources render_page stamps into __brctx). The SSR rows below must
+    # use that format: painting the public default (1QB dynasty) on a
+    # redraft or Superflex league's page left wrong values and order on
+    # screen until the payload landed and flipped the board.
+    _ssr_st, _ssr_sf, _ssr_size = "dynasty", False, 10
+    if platform and league_id and season:
+        try:
+            _ssr_ctx = get_league_ctx_from_cache(platform, league_id, season) or {}
+            _ssr_st = "redraft" if _league_is_redraft(_ssr_ctx) else "dynasty"
+        except Exception:
+            _ssr_st = ("redraft" if str(platform).strip().lower() == "espn"
+                       else "dynasty")
+        try:
+            _ssr_meta = _league_chrome_meta(
+                platform, league_id, season,
+                _nfl_offseason_mode(get_nfl_state() or {}, season))
+            _ssr_sf = bool(_ssr_meta.get("sf"))
+            if int(_ssr_meta.get("size") or 0) >= 2:
+                _ssr_size = int(_ssr_meta["size"])
+        except Exception:
+            logger.debug("players SSR league format failed", exc_info=True)
+
     # Server-render the top players so crawlers / the first paint see a real,
     # content-rich table instead of a "Loading players…" spinner. rankings.js
     # wipes and re-renders #prList on load, so this is a no-flash first paint.
-    _ssr_rows, _ssr_jsonld = _rankings_ssr_content()
+    _ssr_rows, _ssr_jsonld = _rankings_ssr_content(
+        scoring_type=_ssr_st, is_sf=_ssr_sf, league_size=_ssr_size)
     if _ssr_rows:
         body_html = body_html.replace(
             '<div id="prList"></div>',
@@ -24507,10 +24588,13 @@ def page_players(platform: str = None, season: int = None, league_id: str = None
             '<div id="prCountRow" style="display:none;',
             '<div id="prCountRow" style="display:flex;',
         )
+        _ssr_count_label = (
+            'Top redraft players by value' if _ssr_st == "redraft"
+            else 'Top dynasty players by trade value')
         body_html = body_html.replace(
             '<span id="prCount" style="font-size:13px;color:var(--text-muted);"></span>',
             '<span id="prCount" style="font-size:13px;color:var(--text-muted);">'
-            'Top dynasty players by trade value</span>',
+            + _ssr_count_label + '</span>',
         )
         body_html += "\n" + _ssr_jsonld
 

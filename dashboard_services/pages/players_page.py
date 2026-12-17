@@ -999,13 +999,14 @@ def build_players_shell() -> str:
       .ql-col-games .ql-game { flex: 1; display: flex; flex-direction: column; justify-content: center; }
       /* Next matchup zone */
       .ql-next-panel {
-        flex: 1; display: flex; flex-direction: column;
+        flex: 1; display: flex; flex-direction: column; min-width: 0;
         background: var(--surface); border: 1px solid var(--border);
         border-radius: var(--radius-sm, 8px); padding: 11px 12px;
       }
       .ql-next-head { display: flex; align-items: center; gap: 10px; }
+      .ql-next-id { min-width: 0; }
       .ql-next-vs { font-size: 15.5px; font-weight: 800; color: var(--text); line-height: 1.15; }
-      .ql-next-when { font-size: 11px; color: var(--text-muted); font-weight: 600; margin-top: 2px; white-space: nowrap; }
+      .ql-next-when { font-size: 11px; color: var(--text-muted); font-weight: 600; margin-top: 2px; white-space: normal; }
       .ql-next-bye { font-size: 11.5px; color: var(--text-muted); font-weight: 600; margin-top: 8px; }
       .ql-next-stat { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
       .ql-next-num { font-size: 20px; font-weight: 800; color: var(--text); line-height: 1; }
