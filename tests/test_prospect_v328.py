@@ -39,7 +39,7 @@ from rookie_pipeline import prospect_model as pm  # noqa: E402
 # ── version ─────────────────────────────────────────────────────
 
 def test_model_version_is_328():
-    assert pm.MODEL_VERSION == "3.28"
+    assert pm.MODEL_VERSION == "3.29"
 
 
 # ── interaction: exact priced-blend arithmetic ──────────────────

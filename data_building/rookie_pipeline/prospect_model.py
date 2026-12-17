@@ -354,7 +354,7 @@ from typing import Any, Dict, List, Optional
 
 
 # Grading-model version. Bump on ANY change to scoring logic or weights.
-MODEL_VERSION = "3.28"
+MODEL_VERSION = "3.29"
 
 
 def active_season_year_for_run(today=None) -> Optional[int]:
