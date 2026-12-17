@@ -120,6 +120,16 @@ def test_category_palette_is_one_shared_token_set():
     assert "border-radius: var(--radius);" in head_rule
     assert "padding: 10px 12px 8px;" in head_rule
     assert "999px" not in head_rule
+    # The filled bar carries no bottom border, and the base head rule
+    # must NOT paint a background: this page's style block lands after
+    # dashboard.css, so an equal-specificity background on .pr-cat-head
+    # beat the .cat-fill-* fill and left white text on a white bar
+    # (blank heads, Kaedon screenshot 2026-12-17). The card-bg sticky
+    # backdrop is scoped to unfilled heads only.
+    assert "border-bottom: none;" in head_rule
+    base_rule = shell.split(".pr-cat-head {", 1)[1].split("}", 1)[0]
+    assert "background:" not in base_rule
+    assert '.pr-cat-head:not([class*="cat-fill-"]) { background: var(--card-bg); }' in shell
     # Banned pill radius never rides along in the shared stylesheet.
     assert "border-radius: 999px" not in dashboard_css
 

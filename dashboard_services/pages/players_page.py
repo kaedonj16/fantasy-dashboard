@@ -1291,10 +1291,16 @@ def build_players_shell() -> str:
         align-items: baseline;
         gap: 8px;
         padding: 10px 2px 8px;
-        background: var(--card-bg);
         border-bottom: 2px solid var(--accent);
         margin-bottom: 10px;
       }
+      /* The card-bg sticky backdrop applies ONLY to unfilled heads.
+         On a filled head this page's later, equal-specificity
+         background beat dashboard.css's .cat-fill-* background, so
+         the bar painted card-bg white while the filled-head rule
+         below painted the title/count white: a blank white bar
+         (Kaedon's screenshot, 2026-12-17). */
+      .pr-cat-head:not([class*="cat-fill-"]) { background: var(--card-bg); }
       .pr-cat-title { font-size: 17px; font-weight: 800; color: var(--text); letter-spacing: -0.01em; }
       .pr-cat-count { font-size: 12.5px; font-weight: 700; color: var(--text-muted); }
       /* Category colors (Kaedon, 2026-12-17): the shared .cat-fill-*
@@ -1302,10 +1308,12 @@ def build_players_shell() -> str:
          its category color; the title and count ride white on it.
          The filled head is a rounded bar (Kaedon design call): the
          site radius token and restored horizontal padding, never a
-         flush boxy block. Sticky behavior unchanged, cards
+         flush boxy block. The filled bar carries no bottom border:
+         the base head's accent underline was the only thing visible
+         under the blank bar. Sticky behavior unchanged, cards
          unchanged. One palette for every surface, no per-section
          inline styles. */
-      .pr-cat-head[class*="cat-fill-"] { border-radius: var(--radius); padding: 10px 12px 8px; }
+      .pr-cat-head[class*="cat-fill-"] { border-radius: var(--radius); padding: 10px 12px 8px; border-bottom: none; }
       .pr-cat-head[class*="cat-fill-"] .pr-cat-title,
       .pr-cat-head[class*="cat-fill-"] .pr-cat-count { color: #fff; }
       .pr-cat-grid {
