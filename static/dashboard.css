@@ -989,6 +989,9 @@ ul {
     overflow-x: hidden;
     display: flex;
     flex-direction: column;
+    /* The one hub spacing rhythm: panels in a column sit exactly this
+       far apart, set by the gap alone (see the margin reset below). */
+    gap: 16px;
 }
 
 .os-col-fill {
@@ -11708,6 +11711,39 @@ select:focus {
     font-size: 13px;
     font-weight: 600;
     color: var(--text);
+}
+
+/* One spacing rhythm for every hub panel stack (in-season + offseason):
+   the layout/column flex gap is the ONLY space between panels. Each
+   panel family used to add its own bottom margin on top of the gap
+   (hero 16px, .os-card 18px, action queue 4px, and 0 for a rail's
+   :last-child, whose DOM parent is its rail, not the visual stack),
+   so the visible gap depended on which two panels happened to be
+   neighbours: 12px after Injury Watch, 28px after the matchup,
+   30px after Usage Risers/Fallers and Front Office. Zero the margins
+   inside .os-layout and let the single 16px gap (grid, columns, and
+   the phone stack all use it) space everything evenly. Margins these
+   classes carry outside .os-layout (other pages) are untouched. */
+.os-layout .os-card,
+.os-layout .os-hero-card,
+.os-layout .os-hero-strip,
+.os-layout .os-side-plain,
+.os-layout .os-matchup-preview,
+.os-layout .os-action-queue,
+.os-layout .os-sidebar-shell,
+.os-layout .weekly-rz-cta {
+    margin-bottom: 0;
+}
+
+/* A Next Steps queue whose only card was dismissed (the card gets an
+   inline display:none) is a zero-height stack item: left in the flow it
+   still consumed the flex gaps on both sides, opening a double-size
+   hole between the matchup and the Tools card. An empty queue takes
+   no slot at all. */
+.os-layout .os-action-queue:empty,
+.os-layout .os-action-queue:has(> .os-card[style*="display: none"]):not(:has(> .os-card:not([style*="display: none"]))),
+.os-layout .os-action-queue:has(> .os-card[style*="display:none"]):not(:has(> .os-card:not([style*="display:none"]))) {
+    display: none;
 }
 
 .os-hero-footer {
@@ -61477,7 +61513,10 @@ body.td-lock .br-asst-bubble {
      item of .os-layout (flex-column at <=1280px), then reorder
      into the approved mobile flow. */
   .os-layout {
-    gap: 12px;
+    /* Same 16px as the desktop grid and the column stacks: with the
+       panel bottom margins zeroed in .os-layout, this gap alone sets
+       the space between every pair of panels in the phone stack. */
+    gap: 16px;
     /* Override the desktop grid's align-items: start, which would
        shrink-to-fit cards in the mobile flex column. */
     align-items: stretch;
