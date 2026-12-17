@@ -34,6 +34,7 @@ def _dashboard_cache():
 import html
 import json
 from dashboard_services.admin_auth import ADMIN_SESSION_KEY, _configured_password, is_admin, mark_admin_session
+from dashboard_services.pages.admin_portal import THEME_BOOT_SCRIPT
 
 logger = logging.getLogger(__name__)
 
@@ -1043,6 +1044,15 @@ _LOGIN_STYLE = """
           margin-bottom: 14px; }
   .note { background: #fff8e6; border: 1px solid #f0d98c; border-radius: 8px;
           padding: 10px 12px; font-size: 13px; margin-bottom: 14px; }
+  html[data-theme="dark"] body { background: #030304; color: #e5e7eb; }
+  html[data-theme="dark"] .card { background: #101012; border-color: #26262b; }
+  html[data-theme="dark"] .sub { color: #94a3b8; }
+  html[data-theme="dark"] input[type=password] { background: #0a0a0b;
+      border-color: #334155; color: #e5e7eb; }
+  html[data-theme="dark"] .error { background: #3f1d20; border-color: #7f1d1d;
+      color: #fca5a5; }
+  html[data-theme="dark"] .note { background: #292207; border-color: #713f12;
+      color: #fde68a; }
 """
 
 
@@ -1069,6 +1079,7 @@ def _login_page(error="", password_configured=True):
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Admin login</title>
+%s
 <style>%s</style>
 </head>
 <body>
@@ -1078,7 +1089,7 @@ def _login_page(error="", password_configured=True):
   %s%s
 </div></div>
 </body>
-</html>""" % (_LOGIN_STYLE, error_html, form)
+</html>""" % (THEME_BOOT_SCRIPT, _LOGIN_STYLE, error_html, form)
 
 
 @internal_bp.route("/admin/login", methods=["GET"])
@@ -1136,6 +1147,9 @@ _HUB_STYLE = """
   .hub-card { flex: 1 1 240px; background: #fff; border: 1px solid #e3e6ec;
               border-radius: 12px; padding: 22px; font-size: 17px;
               font-weight: 700; color: #122d4b; text-decoration: none; }
+  html[data-theme="dark"] body { background: #030304; color: #e5e7eb; }
+  html[data-theme="dark"] .hub-card { background: #101012;
+      border-color: #26262b; color: #e2e8f0; }
 """
 
 
@@ -1151,6 +1165,7 @@ def _hub_page() -> str:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Admin</title>
+%s
 <style>%s</style>
 </head>
 <body>
@@ -1160,7 +1175,7 @@ def _hub_page() -> str:
   <a class="hub-card" href="/admin/scouting">Prospect Scouting</a>
 </div>
 </body>
-</html>""" % (_HUB_STYLE, header)
+</html>""" % (THEME_BOOT_SCRIPT, _HUB_STYLE, header)
 
 
 @internal_bp.route("/admin")
@@ -2255,9 +2270,8 @@ def admin_analytics():
         '<meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         '<title>Product Analytics</title>'
-        '<script>(function(){try{if(localStorage.getItem("theme")==="dark")'
-        '{document.documentElement.setAttribute("data-theme","dark");}}catch(e){}})();</script>'
-        '<link rel="stylesheet" href="/static/dashboard.css">'
+        + THEME_BOOT_SCRIPT
+        + '<link rel="stylesheet" href="/static/dashboard.css">'
         '<style>' + _ANX_CSS + '</style></head>'
         '<body class="anx"><div class="anx-wrap">'
         + _admin_portal_header()
