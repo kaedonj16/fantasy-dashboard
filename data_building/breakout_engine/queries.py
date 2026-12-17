@@ -5,7 +5,6 @@ These functions query pre-calculated breakout scores from the database
 instead of recalculating them on every request.
 """
 
-from datetime import date
 from typing import List, Dict, Optional
 
 from dashboard_services.db import get_conn

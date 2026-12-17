@@ -273,17 +273,3 @@ def nearest_names(name: str, *, index=None, limit: int = 2) -> list[str]:
     return out
 
 
-def resolve_names(names, *, index=None, roster_player_ids=None, footprint_ids=None) -> dict:
-    """Resolve a list; returns {resolved: {name: result}, first_ambiguous, any_missing}."""
-    out = {}
-    ambiguous = None
-    missing = []
-    for n in names or []:
-        r = resolve_player(n, index=index, roster_player_ids=roster_player_ids,
-                           footprint_ids=footprint_ids)
-        out[n] = r
-        if r["status"] == "ambiguous" and ambiguous is None:
-            ambiguous = r
-        if r["status"] == "missing":
-            missing.append(n)
-    return {"resolved": out, "ambiguous": ambiguous, "missing": missing}

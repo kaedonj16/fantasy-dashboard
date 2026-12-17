@@ -12,7 +12,6 @@ app so this module stays free of circular imports at registration time.
 """
 from __future__ import annotations
 
-import json
 import os
 
 from flask import Blueprint, jsonify, request

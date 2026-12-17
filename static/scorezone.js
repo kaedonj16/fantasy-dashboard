@@ -987,30 +987,7 @@
     return Math.max(fromPlatform, fromLine);
   }
 
-  function _calcBreakdown(pos, bd, scoring) {
-    var rows = [], total = 0;
-    function row(label, val, key) {
-      var rate = parseFloat(scoring[key] || 0);
-      if (!val || !rate) return;
-      var pts = parseFloat((val * rate).toFixed(2));
-      total += pts;
-      rows.push({ label: label, val: val, pts: pts });
-    }
-    if (pos === 'QB') {
-      row('Pass Yds', bd.pass_yds || 0, 'pass_yd');
-      row('Pass TDs', bd.pass_tds || 0, 'pass_td');
-      row('INTs',     bd.ints     || 0, 'pass_int');
-      row('Rush Yds', bd.rush_yds || 0, 'rush_yd');
-      row('Rush TDs', bd.rush_tds || 0, 'rush_td');
-    } else {
-      row('Rush Yds', bd.rush_yds   || 0, 'rush_yd');
-      row('Rush TDs', bd.rush_tds   || 0, 'rush_td');
-      row('Rec',      bd.receptions || 0, 'rec');
-      row('Rec Yds',  bd.rec_yds    || 0, 'rec_yd');
-      row('Rec TDs',  bd.rec_tds    || 0, 'rec_td');
-    }
-    return { rows: rows, total: parseFloat(total.toFixed(2)) };
-  }
+  
 
   // ── Seed snapshots ───────────────────────────────────────────────────────────
   function _seedPrevStats(data) {
@@ -1415,14 +1392,7 @@
     if (!off) return false; // can't tell own 20 from opponent's -- don't guess
     return _canonTeam(m[1]) !== off;
   }
-  function _impactLine(ev) {
-    var bits = [];
-    if (ev.pts) bits.push((ev.pts > 0 ? '+' : '') + _fmt(ev.pts) + ' pts');
-    if (ev.mine && ev.kind === 'td') bits.push('your roster');
-    else if (ev.opp && ev.kind === 'td') bits.push('vs your matchup');
-    else if (ev.mine) bits.push('your starter');
-    return bits.join(' · ');
-  }
+  
   function _describe(d, pos) {
     // Prefer play-by-play wording over bulk box-score shorthand
     // (e.g. "Throws a 66-yard touchdown pass" vs "66 yd TD pass").
@@ -4773,98 +4743,9 @@
     return _sideCounts(matchup).upcoming;
   }
 
-  function _renderHero() {
-    var mine = _myMatchups();
-    if (!mine.length) {
-      return '<div class="rz-no-matchup">Log in to a league to track your matchup live.<br><br>'
-        + '<a href="?demo=1" style="color:var(--rz-red);font-weight:700;font-size:13px;">View Demo</a></div>';
-    }
-    var myMatchup = mine[0], oppMatchup = _oppOf(myMatchup);
-    var myPts = parseFloat(myMatchup.points || 0), oppPts = parseFloat(oppMatchup ? oppMatchup.points || 0 : 0);
-    var myProj = myMatchup.projected_pts != null ? parseFloat(myMatchup.projected_pts) : null;
-    var oppProj = oppMatchup && oppMatchup.projected_pts != null ? parseFloat(oppMatchup.projected_pts) : null;
-    var total = myPts + oppPts, winning = myPts >= oppPts, diff = Math.abs(myPts - oppPts).toFixed(1);
-    var myName = _ownerName(myMatchup.roster_id) || 'My Team';
-    var oppName = oppMatchup ? (_ownerName(oppMatchup.roster_id) || 'Opponent') : 'Opponent';
-    var fillPct = total > 0 ? Math.min(Math.max((myPts / total) * 100, 5), 95) : 50;
-    var liveCnt = 0;
-    [myMatchup, oppMatchup].forEach(function(m) {
-      if (!m) return;
-      (m.starters || []).forEach(function(pid) { if (_gameStatus(pid).type === 'live') liveCnt++; });
-    });
-    var myLeft = _playersLeft(myMatchup), oppLeft = _playersLeft(oppMatchup);
-    var isClose = liveCnt > 0 && parseFloat(diff) < 5;
-    var meta = [];
-    if (winning && diff > 0) meta.push('<span class="accent win">+' + diff + ' lead</span>');
-    else if (!winning && diff > 0) meta.push('<span class="accent lose">Trailing ' + diff + '</span>');
-    else meta.push('<span class="accent">Tied</span>');
-    if (liveCnt > 0) meta.push(liveCnt + ' live');
-    return (
-      '<div class="rz-hero' + (isClose ? ' rz-close-game' : '') + '">'
-      + '<div class="rz-hero-label">Your Matchup  •  Week ' + (_state.week || '') + (isClose ? '  •  <span class="rz-close-label">Close game</span>' : '') + '</div>'
-      + '<div class="rz-hero-scores">'
-      + '<div class="rz-hero-side left' + (!winning ? ' losing' : '') + '">'
-      +   '<div class="rz-hero-tname">' + myName + '</div>'
-      +   '<div class="rz-hero-pts">' + _fmt(myPts) + '</div>'
-      +   (myProj != null ? '<div class="rz-proj-score">Proj ' + _fmt(myProj) + '</div>' : '')
-      +   (myLeft > 0 ? '<div class="rz-players-left">' + myLeft + ' left</div>' : '')
-      + '</div>'
-      + '<div class="rz-hero-vs">vs</div>'
-      + '<div class="rz-hero-side right">'
-      +   '<div class="rz-hero-tname" style="text-align:right">' + oppName + '</div>'
-      +   '<div class="rz-hero-pts" style="text-align:right">' + _fmt(oppPts) + '</div>'
-      +   (oppProj != null ? '<div class="rz-proj-score" style="text-align:right">Proj ' + _fmt(oppProj) + '</div>' : '')
-      +   (oppLeft > 0 ? '<div class="rz-players-left" style="text-align:right">' + oppLeft + ' left</div>' : '')
-      + '</div>'
-      + '</div>'
-      + '<div class="rz-adv-wrap"><div class="rz-adv-bar"><div class="rz-adv-fill ' + (winning ? 'winning' : 'losing') + '" style="width:' + fillPct + '%"></div></div></div>'
-      + '<div class="rz-hero-meta">' + meta.join('  •  ') + '</div>'
-      + '</div>'
-    );
-  }
+  
 
-  function _renderLeagueOthers() {
-    // Every OTHER matchup in this league (viewer's own is shown as the hero).
-    var groups = {};
-    (_state.matchups || []).forEach(function(m) {
-      var mid = String(m.matchup_id);
-      (groups[mid] = groups[mid] || []).push(m);
-    });
-    var mine = _myMatchups();
-    var myMid = mine[0] ? String(mine[0].matchup_id) : null;
-    var rows = '';
-    Object.keys(groups).sort().forEach(function(mid) {
-      if (mid === myMid) return;
-      var pair = groups[mid], a = pair[0], b = pair[1];
-      if (!b) return;
-      var ptsA = parseFloat(a.points || 0), ptsB = parseFloat(b.points || 0), aLead = ptsA >= ptsB;
-      var ms = _matchupState(a, b);
-      var anyLive = ms.state === 'live';
-      var isClose = anyLive && Math.abs(ptsA - ptsB) < 5;
-      var lbMid = ms.state === 'live'
-        ? '<span class="rz-lb-live">LIVE</span>'
-        : ms.state === 'toplay'
-          ? '<span class="rz-lb-toplay">' + ms.toPlayA + '<span class="rz-mc-to-play-divider">|</span>' + ms.toPlayB + '</span>'
-          : ms.state === 'final'
-            ? '<span class="rz-lb-final">FINAL</span>'
-            : '<span class="rz-lb-final">–</span>';
-      rows += (
-        '<div class="rz-lb-row' + (isClose ? ' close' : '') + '">'
-        + '<div class="rz-lb-team' + (aLead ? ' lead' : '') + '">'
-        +   '<span class="rz-lb-name">' + (_ownerName(a.roster_id) || 'Team') + '</span>'
-        +   '<span class="rz-lb-score">' + _fmt(ptsA) + '</span>'
-        + '</div>'
-        + '<div class="rz-lb-mid">' + lbMid + '</div>'
-        + '<div class="rz-lb-team right' + (!aLead ? ' lead' : '') + '">'
-        +   '<span class="rz-lb-score">' + _fmt(ptsB) + '</span>'
-        +   '<span class="rz-lb-name">' + (_ownerName(b.roster_id) || 'Team') + '</span>'
-        + '</div>'
-        + '</div>'
-      );
-    });
-    if (!rows) return '';
-    return '<div class="rz-league-board"><div class="rz-lb-title">Around the League</div>' + rows + '</div>';
-  }
+  
 
   // Wrap the matchup cards in a horizontal scroller with prev/next arrows so
   // the strip is navigable on desktop (mouse, no h-scroll gesture) as well as

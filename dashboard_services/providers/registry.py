@@ -42,5 +42,3 @@ def get_provider_capabilities(platform: str) -> frozenset[str]:
     return get_provider(platform).metadata.capabilities
 
 
-def get_provider_metadata():
-    return tuple(get_provider(key).metadata for key in sorted(provider_keys()))

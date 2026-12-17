@@ -17,7 +17,6 @@ from flask import (
     Blueprint,
     jsonify,
     request,
-    session,
 )
 
 from dashboard_services.api import get_nfl_state
@@ -398,17 +397,6 @@ def _starting_role_signals(ctx, rosters, rid, candidate_pids,
                      exc_info=True)
         return {}
 
-
-def _dropped_starter_bypass_ids(ctx, rosters, rid, dropped_pids,
-                                players_index, season) -> set:
-    """Wave 1 name kept for compatibility: the dropped path into the
-    single starting-role mechanism (see ``_starting_role_signals``)."""
-    if not dropped_pids:
-        return set()
-    signals = _starting_role_signals(
-        ctx, rosters, rid, set(dropped_pids), players_index, season,
-        dropped_pids=set(dropped_pids))
-    return {pid for pid, sig in signals.items() if sig.get("via_drop")}
 
 
 @waiver_bp.route("/api/waiver-candidates")
@@ -2587,34 +2575,3 @@ def load_do_not_drop(account_id, platform: str, league_id: str) -> set:
         return set()
 
 
-@waiver_bp.route("/api/waiver-do-not-drop", methods=["GET", "POST"])
-def api_waiver_do_not_drop():
-    platform = (request.args.get("platform") or "sleeper").strip().lower()
-    league_id = (request.args.get("league_id") or "").strip()
-    account_id = session.get("account_id")
-    key = _scope_key(account_id, platform, league_id)
-    if not key:
-        # Guests keep the list client-side; server no-ops cleanly.
-        return jsonify({"ok": True, "synced": False, "pids": []})
-
-    _init_table()
-    try:
-        if request.method == "GET":
-            return jsonify({"ok": True, "synced": True, "pids": _load(key)})
-
-        body = request.get_json(silent=True) or {}
-        pid = str(body.get("player_id") or "").strip()
-        action = str(body.get("action") or "add").strip().lower()
-        if not pid:
-            return jsonify({"ok": False, "error": "player_id required"}), 400
-        pids = _load(key)
-        if action == "remove":
-            pids = [p for p in pids if p != pid]
-        else:
-            if pid not in pids:
-                pids.append(pid)
-        saved = _save(key, pids)
-        return jsonify({"ok": True, "synced": True, "pids": saved})
-    except Exception as exc:
-        logger.warning("[waiver-prefs] error: %s", exc)
-        return jsonify({"ok": False, "synced": False, "pids": []}), 500

@@ -22,7 +22,6 @@ from dashboard_services.historical.comps import (
 from dashboard_services.historical.career_path import apply_career_path_history
 from dashboard_services.historical.definitions import (
     ABSOLUTE_BUST_OUTSIDE,
-    ADP_OVERALL_BUCKETS,
     ADOT_BUCKETS,
     AGE_BUCKETS,
     CAREER_STAGE_ORDER,
@@ -37,7 +36,6 @@ from dashboard_services.historical.definitions import (
     DRAFT_CAPITAL_DAY_3,
     TRENDS_ROUND1_PICK_RANGES,
     TRENDS_OFFENSE_RANGES,
-    PRIOR_FINISH_BUCKETS,
     RYOE_BUCKETS,
     SKILL_POSITIONS,
     SNAP_PCT_BUCKETS,

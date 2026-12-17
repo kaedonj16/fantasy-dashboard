@@ -466,7 +466,6 @@ identically server-side on either surface. Colors use CSS custom properties with
 literal fallbacks so they adapt to light/dark themes.
 """
 
-import html
 
 # CVD-safe reinforcement colors (position is the primary encoding).
 _LUCK = "#f59e0b"    # amber: luckier than scoring earned

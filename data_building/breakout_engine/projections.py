@@ -6,7 +6,6 @@ based on role changes and previous usage.
 """
 
 import json
-import os
 from typing import Dict, Any, Optional
 
 from dashboard_services.ai.client import get_ai_client, ai_enabled

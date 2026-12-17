@@ -15,32 +15,10 @@ from __future__ import annotations
 
 
 # --- imports carried over from utils/utils.py ---
-import glob
 import json
-import os
-import re
-import threading as _threading
 import requests
-import time
-import traceback
-import uuid
-from contextlib import contextmanager as _contextmanager
-from bs4 import BeautifulSoup
-from collections import OrderedDict as _OrderedDict, defaultdict
-from datetime import date, datetime, timezone
-from pathlib import Path
-from typing import Dict, Optional, Any, Callable, List, Iterable, TYPE_CHECKING
-from dashboard_services.api import (
-    _fetch_league,
-    get_nfl_games_for_week_raw,
-    get_transactions,
-    get_rosters,
-    get_users,
-    get_traded_picks,
-    get_nfl_state,
-    get_nfl_players, fetch_team_game_logs_html, fetch_espn_boxscore, get_matchups,
-)
-from dashboard_services.display_names import team_label_from_user, username_from_user
+from datetime import date
+from typing import Dict, Optional, Any, Callable, List, Iterable
 
 
 # ======================================================================

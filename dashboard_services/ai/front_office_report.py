@@ -41,7 +41,6 @@ from dashboard_services.ai.context_builders import (
     ctx_scoring_type,
 )
 from dashboard_services.ai.prompts import (
-    build_front_office_prompt_payload,
     generate_front_office_report_result,
     normalize_trade_scoring_type,
 )

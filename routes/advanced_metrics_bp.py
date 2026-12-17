@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import logging
 import threading
-import time
 from datetime import datetime
 
 from flask import (
@@ -666,132 +665,6 @@ def api_advanced_metrics_config():
     return resp
 
 
-@advanced_metrics_bp.route("/api/advanced-metrics/top-role-players")
-def api_top_role_players():
-    """
-    Get players with highest role scores (usage + efficiency composite).
-
-    Query params:
-        position: Filter by position (QB/RB/WR/TE) or omit for all
-        limit: Max number of players (default 50)
-
-    Returns:
-        [
-            {
-                "player_id": "123",
-                "position": "RB",
-                "role_score": 78.5,
-                "snap_share": 0.82,
-                "opportunity_share": 18.3,
-                ...
-            },
-            ...
-        ]
-    """
-    try:
-        global _ROLE_PLAYERS_CACHE, _ROLE_PLAYERS_CACHE_TS
-        from data_building.advanced_metrics import get_top_role_players
-
-        position = request.args.get("position")
-        if position:
-            position = position.upper().strip()
-            if position not in ("QB", "RB", "WR", "TE"):
-                position = None
-
-        try:
-            limit = int(request.args.get("limit", 50))
-            limit = max(1, min(limit, 200))  # Clamp between 1-200
-        except (TypeError, ValueError):
-            limit = 50
-
-        cache_key = (position, limit)
-        now = time.time()
-        if cache_key in _ROLE_PLAYERS_CACHE and now - _ROLE_PLAYERS_CACHE_TS.get(cache_key, 0) < _ADVANCED_METRICS_TTL:
-            return jsonify(_ROLE_PLAYERS_CACHE[cache_key])
-
-        players = get_top_role_players(position=position, limit=limit)
-
-        # Clean up internal fields
-        for player in players:
-            player.pop("id", None)
-            # Convert decimals to floats
-            for k, v in player.items():
-                if v is not None and k not in ("player_id", "position", "as_of_date"):
-                    player[k] = float(v)
-
-        _ROLE_PLAYERS_CACHE[cache_key] = players
-        _ROLE_PLAYERS_CACHE_TS[cache_key] = now
-        return jsonify(players)
-
-    except Exception as e:
-        logger.exception("[top-role-players] Error")
-        import traceback
-        traceback.print_exc()
-        return jsonify([])
-
-
-@advanced_metrics_bp.route("/api/advanced-metrics/breakout-candidates")
-def api_advanced_metrics_breakout_candidates():
-    """
-    Get breakout candidates using multi-factor analysis.
-
-    Query params:
-        lookback_days: Days to analyze trends (default 14)
-        min_games: Minimum games played (default 2)
-
-    Returns:
-        [
-            {
-                "player_id": "456",
-                "name": "Player Name",
-                "position": "WR",
-                "age": 23.5,
-                "breakout_score": 67.3,
-                "score_components": {
-                    "snap_increase": 15.2,
-                    "opportunity_increase": 22.5,
-                    "efficiency_gains": 12.1,
-                    ...
-                },
-                "value_delta": 125.0
-            },
-            ...
-        ]
-    """
-    try:
-        global _BREAKOUT_CACHE, _BREAKOUT_CACHE_TS
-        from data_building.advanced_metrics import detect_breakout_candidates
-
-        try:
-            lookback_days = int(request.args.get("lookback_days", 14))
-            lookback_days = max(7, min(lookback_days, 90))  # Clamp 7-90 days
-        except (TypeError, ValueError):
-            lookback_days = 14
-
-        try:
-            min_games = int(request.args.get("min_games", 2))
-            min_games = max(1, min(min_games, 10))
-        except (TypeError, ValueError):
-            min_games = 2
-
-        now = time.time()
-        if _BREAKOUT_CACHE is not None and now - _BREAKOUT_CACHE_TS < _ADVANCED_METRICS_TTL:
-            return jsonify(_BREAKOUT_CACHE)
-
-        candidates = detect_breakout_candidates(
-            lookback_days=lookback_days,
-            min_games=min_games,
-        )
-
-        _BREAKOUT_CACHE = candidates
-        _BREAKOUT_CACHE_TS = now
-        return jsonify(candidates)
-
-    except Exception as e:
-        logger.exception("[breakout-candidates] Error")
-        import traceback
-        traceback.print_exc()
-        return jsonify([])
 
 
 # ────────────────────────────────────────────────────────────────────────────
@@ -968,6 +841,7 @@ def api_offseason_breakout_candidates():
         import traceback
         traceback.print_exc()
         return jsonify({"candidates": [], "count": 0, "data_available": False})
+
 
 
 @advanced_metrics_bp.route("/api/calculate-breakout-scores")

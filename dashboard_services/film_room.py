@@ -1573,11 +1573,6 @@ def _resolve_pilot_entries(cur,
     return resolved
 
 
-def _pilot_resolved_refs(cur) -> set[str]:
-    entries = _pilot_entries(cur)
-    return {p["player_ref"]
-            for p in _resolve_pilot_entries(cur, entries) if p}
-
 
 #: Resolved pilot refs, cached by the seed rows' own content. The
 #: resolution is ~2 queries per entry (live, then archive), and the

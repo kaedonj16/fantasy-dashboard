@@ -3,7 +3,7 @@ from __future__ import annotations
 import threading
 from typing import Dict, List, Optional
 
-from .api import avatar_from_users, team_avatar
+from .api import team_avatar
 from .display_names import public_owner_label
 from .platform_api import get_users, get_rosters
 

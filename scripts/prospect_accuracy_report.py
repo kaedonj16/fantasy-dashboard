@@ -35,7 +35,6 @@ from data_building.rookie_pipeline.historical_calibration import (
     _NFLVERSE_BASE,
     _NFLVERSE_ROSTER,
     _calc_ppr_points,
-    _safe_float,
 )
 
 # ─────────────────────────────────────────────────────────────────────────────

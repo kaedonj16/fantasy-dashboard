@@ -35,7 +35,7 @@ unit-tested directly.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 # --- Scoring constants (full-PPR family; only the reception bonus varies) ------
 # These mirror the constants the Advanced Metrics page already bakes into its
@@ -552,20 +552,6 @@ def _merge_components(weeks: Dict[int, Dict[str, float]]) -> Dict[str, float]:
     return total
 
 
-def build_expected_points_for_season(season: int) -> Dict[str, Dict[str, float]]:
-    """Return {sleeper_id: {season-total xFP columns}} for a season.
-
-    These are season totals, not per-game values; per-game surfaces divide
-    by games played at serve time.
-    """
-    return build_expected_points_both(season)[0]
-
-
-def build_expected_points_weekly_for_season(
-    season: int,
-) -> Dict[Tuple[str, int], Dict[str, float]]:
-    """Return {(sleeper_id, week): {that week's xFP total columns}} for a season."""
-    return build_expected_points_both(season)[1]
 
 
 def build_expected_points_both(

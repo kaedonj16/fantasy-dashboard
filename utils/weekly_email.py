@@ -566,17 +566,6 @@ def _canonical_standing(platform: str, league_id: str, season: int, roster_id: s
     return int(rank), wins, losses
 
 
-def _load_movers_and_index() -> tuple[dict, dict]:
-    """The 7-day movers board and the players index are recipient-independent."""
-    try:
-        from dashboard_services.player_value_history import get_top_movers
-        from utils.data_cache import load_players_index
-        return (get_top_movers(days=7, limit=2000) or {}), (load_players_index() or {})
-    except Exception:
-        return {}, {}
-
-
-
 
 def choose_subject(
     league_name: str,

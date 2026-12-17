@@ -15,11 +15,8 @@ import os
 from datetime import date
 from typing import Any, Dict, List, Tuple, Optional
 
-from dashboard_services.service import age_from_bday
-from data_building.breakout_engine import BreakoutEngine
-from data_building.breakout_engine.db_helpers import get_all_players_with_opportunity
 from data_building.external_data.player_history import usage_rows_json_path_for_season
-from utils.utils import load_players_index, load_usage_table, read_json
+from utils.utils import load_usage_table, read_json
 from utils.coerce import safe_float as _safe_float
 
 # Ensure DATABASE_URL is set

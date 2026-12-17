@@ -22,7 +22,6 @@ from datetime import date, datetime
 from flask import Blueprint, jsonify, request, session
 
 from dashboard_services.api import get_nfl_state
-from dashboard_services.subscriptions import has_premium_access
 from data_building.player_value_history import get_player_value_history
 
 logger = logging.getLogger(__name__)

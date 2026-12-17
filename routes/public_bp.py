@@ -7,7 +7,6 @@ Also handles the league-context variants: /<platform>/<season>/<league_id>/...
 from __future__ import annotations
 
 import hashlib
-import logging
 import os
 import re
 from pathlib import Path
@@ -932,7 +931,7 @@ def oline_rankings_page(season: Optional[int] = None):
     degrades to an explanatory empty state before the first build."""
     import json as _json
     from datetime import datetime as _dt
-    from app import _oline_rank_table as _table, _load_oline_ratings as _load
+    from app import _oline_rank_table as _table
 
     metric = (request.args.get("metric") or "composite").strip()
     if metric not in ("composite", "pass_block", "run_block"):

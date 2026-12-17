@@ -67,7 +67,7 @@ swap group.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional, Sequence, Set
+from typing import Any, Dict, List, Optional, Set
 
 from dashboard_services import autopilot_store as store
 from dashboard_services.providers import espn_writes

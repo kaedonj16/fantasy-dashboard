@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import logging
 import json
-import threading
 
 from dashboard_services.ai.cache import load_cached_ai_text, save_cached_ai_text
 from dashboard_services.ai.client import clean_ai_text
@@ -493,39 +491,6 @@ def _fallback_recap(history_ctx: dict, roster_id: str) -> str:
     </div>
     """
 
-
-def get_league_season_summary(history_ctx: dict, season: int) -> str:
-    """Return cached AI subtitle immediately; trigger generation in background if missing."""
-    league = history_ctx.get("league", {})
-    league_id = league.get('league_id', 'unknown')
-    cache_key = f"league_summary_{league_id}_{season}"
-
-    cached = load_cached_ai_text(cache_key)
-    if cached:
-        return cached
-
-    fallback = _fallback_league_summary(history_ctx, season)
-
-    if not ai_available():
-        return fallback
-
-    # Generate in background so the page renders immediately with fallback
-    def _bg_generate(ctx_snapshot, cache_key_inner, season_inner):
-        try:
-            summary = ctx_snapshot.get("summary", {})
-            payload = _build_league_summary_payload(ctx_snapshot, season_inner)
-            result = _generate_league_summary_ai(payload)
-            save_cached_ai_text(cache_key_inner, result)
-        except Exception:
-            logging.getLogger(__name__).debug("suppressed exception", exc_info=True)
-
-    threading.Thread(
-        target=_bg_generate,
-        args=(history_ctx, cache_key, season),
-        daemon=True,
-    ).start()
-
-    return fallback
 
 
 def _build_league_summary_payload(history_ctx: dict, season: int) -> dict:

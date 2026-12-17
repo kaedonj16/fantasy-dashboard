@@ -71,7 +71,7 @@ def call_model_json(system: str, user: str, schema: dict, name: str, *, timeout_
     global _last_usage
     started = time.time()
     try:
-        from openai import APIConnectionError, APIStatusError, RateLimitError
+        from openai import RateLimitError
     except Exception:  # pragma: no cover - openai always present with client
         RateLimitError = ()  # type: ignore
     try:

@@ -873,19 +873,6 @@ def card_summary(res, base):
     }
 
 
-def resolve_cards(base):
-    """(cards, scanned) for every resolvable league, sequentially."""
-    cards = []
-    scanned = 0
-    for lg in base["league_inputs"][:MAX_LEAGUES]:
-        res = resolve_league(lg, base)
-        if res is None:
-            continue
-        scanned += 1
-        cards.append(card_summary(res, base))
-        res = None
-    return cards, scanned
-
 
 def holdings_rows(cards, base):
     """Player Holdings rows across leagues, aggregated exactly the

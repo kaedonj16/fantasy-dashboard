@@ -999,46 +999,6 @@ def _safe_str(v, default: str = "") -> str:
     return str(v).strip() or default
 
 
-def _format_pick_display(pk: str) -> str:
-    """
-    Converts:
-      2026_1_04 -> 2026 1.04
-      2026_1_early -> 2026 Early 1st
-      fallback -> original string
-    """
-    raw = _safe_str(pk)
-    if not raw:
-        return ""
-
-    parts = raw.split("_")
-    if len(parts) == 3:
-        year, rnd, slot = parts
-        if slot.isdigit():
-            return f"{year} {rnd}.{slot.zfill(2)}"
-        bucket_label = slot.capitalize()
-        suffix = {1: "1st", 2: "2nd", 3: "3rd"}.get(_safe_int(rnd), f"{rnd}th")
-        return f"{year} {suffix} ({bucket_label})"
-
-    if len(parts) == 2:
-        year, rnd = parts
-        suffix = {1: "1st", 2: "2nd", 3: "3rd"}.get(_safe_int(rnd), f"{rnd}th")
-        return f"{year} {suffix} (Mid)"
-
-    return raw
-
-
-def _top_position_edges(position_strength: dict[str, dict]) -> tuple[str, str]:
-    if not position_strength:
-        return "Unknown", "Unknown"
-
-    scored = []
-    for pos, meta in position_strength.items():
-        scored.append((pos, _safe_float(meta.get("top_3_sum")), _safe_float(meta.get("best"))))
-
-    scored.sort(key=lambda x: (x[1], x[2]), reverse=True)
-    best = scored[0][0]
-    worst = scored[-1][0]
-    return best, worst
 
 
 # ──────────────────────────────────────────────────────────────────────────────

@@ -12,7 +12,7 @@ Provides:
 import argparse
 import os
 from collections import defaultdict
-from typing import Dict, List, Optional
+from typing import Dict
 
 # Ensure DATABASE_URL is set
 if "DATABASE_URL" not in os.environ:

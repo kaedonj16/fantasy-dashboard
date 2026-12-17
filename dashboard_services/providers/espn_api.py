@@ -2384,13 +2384,6 @@ def _raw_espn_msettings(lg) -> dict:
     return payload if isinstance(payload, dict) else {}
 
 
-def _raw_espn_scoring_items(lg) -> List[dict]:
-    """Fetch mSettings scoringItems from the already credential-scoped league."""
-    payload = _raw_espn_msettings(lg)
-    items = (((payload.get("settings") or {}).get("scoringSettings") or {})
-             .get("scoringItems") or [])
-    return items if isinstance(items, list) else []
-
 
 def get_league_globals(season: int, league_id: str) -> Dict[str, Any]:
     """

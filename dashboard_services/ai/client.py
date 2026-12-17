@@ -1,10 +1,9 @@
 from __future__ import annotations
 
 import os
-import time
 import logging
 
-from openai import OpenAI, RateLimitError, APIConnectionError, APIStatusError
+from openai import OpenAI
 
 logger = logging.getLogger(__name__)
 

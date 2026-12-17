@@ -278,7 +278,7 @@
           linkSetMsg('',''); renderTeamPick(box,'yahoo',d.league_id,d.season,d.name,d.teams||[],d.my_team_id);
         }).catch(function(){ linkSetMsg('Network error.','err'); });
       };
-      window.linkMflPreview=function(){ linkMflConnect(); };
+      
       var mflMethod='public';
       window.setMflMethod=function(method){
         mflMethod=(method==='private')?'private':'public';

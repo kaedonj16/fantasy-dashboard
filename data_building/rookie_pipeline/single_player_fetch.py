@@ -2,11 +2,11 @@
 Utility to fetch CFBD college stats for a single player.
 Useful for updating specific players without re-fetching the entire draft class.
 """
-from typing import Dict, List, Optional
+from typing import Dict, List
 
 from utils.utils import normalize_name
 from .ingestion import (
-    CFBD_KEY, _cfbd_get, _safe_int, _safe, _build_cfbd_season,
+    CFBD_KEY, _cfbd_get, _safe, _build_cfbd_season,
     fetch_cfbd_games_played
 )
 

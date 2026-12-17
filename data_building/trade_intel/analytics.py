@@ -976,14 +976,12 @@ def run_trade_model(
     try:
         from data_building.trade_intel.trade_pattern_model import (
             MODEL_PATH,
-            train          as _train,
             train_bucketed as _train_bucketed,
             save_model     as _save,
         )
     except ImportError:
         from trade_pattern_model import (
             MODEL_PATH,
-            train          as _train,
             train_bucketed as _train_bucketed,
             save_model     as _save,
         )

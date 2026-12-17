@@ -10,6 +10,9 @@ cache/sportsgameodds/
 # FantasyPros season dumps are unused; point projections come from Sleeper only
 cache/fp_projections_*.json
 
+# Empty SQLite placeholder committed by accident (untracked in code-audit cleanup)
+cache/fantasy_dashboard.db
+
 # Generated data files
 data/engine_values.csv
 data/usage_table.json

@@ -4,7 +4,6 @@ import logging
 import time
 from pathlib import Path
 
-from dashboard_services.ai.cache import build_ai_cache_key, load_cached_ai_text, save_cached_ai_text
 from dashboard_services.api import get_nfl_state
 from data_building.external_data.sleeper_usage import write_usage_table_snapshot
 from data_building.external_data.team_enrichment import (
@@ -20,7 +19,6 @@ from utils.utils import (
     get_live_game_ids_for_today,
     load_week_schedule,
     build_and_save_week_stats_for_league, )
-from utils.coerce import safe_float as _safe_float
 
 
 def build_daily_data(season: int, week: int, force: bool = False):
@@ -37,8 +35,6 @@ def build_daily_data(season: int, week: int, force: bool = False):
     """
     from data_building.external_data.external_values_scraper import (
         scrape_all_vendor_values,
-        load_fantasycalc_api_values,
-        load_dynastyprocess_values,
     )
     nfl_state = get_nfl_state() or {}
     season_type = (nfl_state.get("season_type") or "").lower()
@@ -436,66 +432,6 @@ def sync_history_to_player_values() -> int:
     print(f"[sync_history_to_player_values] Updated {updated} player rows in player_values")
     return updated
 
-
-def build_daily_market_pulse_for_league_type(league_type: str = "1qb"):
-    """
-    Build market pulse for a specific league type.
-
-    Args:
-        league_type: "1qb" or "sf" (superflex)
-
-    Returns:
-        HTML string with market pulse for the specified league type
-    """
-    value_table = load_model_value_table() or []
-
-    if league_type == "sf":
-        # Build top assets for Superflex
-        top_assets = sorted(
-            [
-                {
-                    "name": p.get("name"),
-                    "position": p.get("position"),
-                    "team": p.get("team"),
-                    "value": _safe_float(p.get("sf_value")),
-                }
-                for p in value_table
-                if isinstance(p, dict) and str(p.get("position") or "").upper() in {"QB", "RB", "WR", "TE"}
-            ],
-            key=lambda x: x["value"],
-            reverse=True,
-        )[:15]
-
-        html = "<div class='ai-copy'><p><strong>Daily market pulse (Superflex):</strong> Elite QBs dominate the top of the market. Build around a QB1 or acquire multiple QB2s to remain competitive.</p></div>"
-        payload = {"top_assets": top_assets, "league_type": "superflex"}
-        cache_key = build_ai_cache_key("daily_market_pulse_sf", payload, "v1")
-    else:
-        # Build top assets for 1QB
-        top_assets = sorted(
-            [
-                {
-                    "name": p.get("name"),
-                    "position": p.get("position"),
-                    "team": p.get("team"),
-                    "value": _safe_float(p.get("value")),
-                }
-                for p in value_table
-                if isinstance(p, dict) and str(p.get("position") or "").upper() in {"QB", "RB", "WR", "TE"}
-            ],
-            key=lambda x: x["value"],
-            reverse=True,
-        )[:15]
-
-        html = "<div class='ai-copy'><p><strong>Daily market pulse (1QB):</strong> Elite value remains concentrated at the top of the board. Monitor shifting tiers around your weakest position group before forcing trades.</p></div>"
-        payload = {"top_assets": top_assets, "league_type": "1qb"}
-        cache_key = build_ai_cache_key("daily_market_pulse_1qb", payload, "v1")
-
-    cached = load_cached_ai_text(cache_key)
-    if cached:
-        return cached
-
-    save_cached_ai_text(cache_key, html)
-    return html
 
 
 if __name__ == "__main__":

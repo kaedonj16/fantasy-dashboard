@@ -33,12 +33,10 @@ from data_building.rookie_pipeline.historical_calibration import (
     _NFLVERSE_BASE,
     _NFLVERSE_COMBINE,
     _NFLVERSE_DRAFT_PICKS,
-    _safe_float,
     _calc_ppr_points,
 )
 from data_building.rookie_pipeline.prospect_model import score_all_prospects
 from data_building.rookie_pipeline.mock_draft_consensus import (
-    build_mock_draft_consensus,
     pick_to_draft_capital_score,
 )
 from data_building.rookie_pipeline.ingestion import (

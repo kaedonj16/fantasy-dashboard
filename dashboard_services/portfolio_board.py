@@ -26,7 +26,7 @@ from __future__ import annotations
 import json
 import logging
 from contextlib import nullcontext
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Dict, List, Optional
 
 logger = logging.getLogger(__name__)

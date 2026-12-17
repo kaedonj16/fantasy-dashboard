@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 import html
-import logging
 from datetime import datetime
-from typing import Dict, List
+from typing import Dict
 from urllib.parse import quote_plus
 from zoneinfo import ZoneInfo
 
@@ -204,81 +203,6 @@ _INJ_ACCENT = {
     "QUESTIONABLE": "var(--inj-q)",
 }
 
-
-def render_injury_accordion(df_inj: pd.DataFrame) -> str:
-    if df_inj.empty:
-        return ""
-
-    parts: List[str] = [
-        "<div class='card injury-overview' data-section='activity'>"
-        "<h2>Team Injury Overview</h2>"
-        "<div class='inj-list'>"
-    ]
-
-    for team, g in df_inj.groupby("Team"):
-        injury_count = len(g)
-        rows: List[str] = []
-        for _, r in g.iterrows():
-            status_raw = str(r.get("Injury") or r.get("Status") or "").strip()
-            sev_class  = _INJ_SEV_CLASS.get(status_raw.upper(), "player-badge-inj-note")
-            accent     = _INJ_ACCENT.get(status_raw.upper(), "var(--text-muted)")
-            label      = status_raw or "Note"
-
-            player    = r["Player"]
-            player_id = r.get("PlayerID") or ""
-            nfl       = r["NFL"]
-            pos       = r["Pos"]
-            body      = r.get("Body") or ""
-
-            last_upd = r.get("Last Updated")
-            upd_str  = ""
-            if last_upd is not None and not isinstance(last_upd, float):
-                try:
-                    upd_str = f"{last_upd.month}/{last_upd.day}"
-                except Exception:
-                    logging.getLogger(__name__).debug("suppressed exception", exc_info=True)
-
-            meta = " · ".join(p for p in [nfl, pos, body] if p)
-
-            rows.append(
-                f"<div class='inj-row' style='--inj-accent:{accent}'>"
-                f"  <span class='inj-accent-bar' aria-hidden='true'></span>"
-                f"  <div class='inj-left'>"
-                f"    <span class='inj-pname player-clickable' style='cursor:pointer'"
-                f"      data-player-id='{player_id}' data-player-name='{player}'>{player}</span>"
-                f"    <div class='inj-meta'>{meta}</div>"
-                f"  </div>"
-                f"  <div class='inj-right'>"
-                f"    <span class='player-badge {sev_class}'>"
-                f"<i class='fa-solid fa-triangle-exclamation' aria-hidden='true'></i> {label}</span>"
-                + (f"<span class='inj-upd'>{upd_str}</span>" if upd_str else "")
-                + f"  </div>"
-                f"</div>"
-            )
-
-        worst = g["Injury"].str.upper().map(
-            lambda s: {"IR": 0, "OUT": 1, "DOUBTFUL": 2, "QUESTIONABLE": 3}.get(s, 9)
-        ).min()
-        badge_class = (
-            "inj-badge-ir"  if worst == 0 else
-            "inj-badge-out" if worst == 1 else
-            "inj-badge-dbt" if worst == 2 else
-            "inj-badge-q"   if worst == 3 else
-            "inj-badge-note"
-        )
-
-        parts.append(
-            f"<details class='inj-acc'>"
-            f"  <summary>"
-            f"    <span class='inj-team'>{team}</span>"
-            f"    <span class='inj-badge {badge_class}'>{injury_count}</span>"
-            f"  </summary>"
-            f"  <div class='inj-body'>{''.join(rows)}</div>"
-            f"</details>"
-        )
-
-    parts.append("</div></div>")
-    return "".join(parts)
 
 
 # Injury-status -> (dot color class, filter keyword the Activity injury filter

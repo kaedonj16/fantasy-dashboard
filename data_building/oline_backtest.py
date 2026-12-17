@@ -34,11 +34,8 @@ from datetime import datetime, timezone
 from utils.paths import CACHE_DIR
 from data_building.oline_ratings import (
     _prep_season, _load_pbp_year, _season_run_metrics, _season_pass_metrics,
-    _regress_to_prior, _residualize, _percentile_index,
     grade_indices, _apply_talent_to_priors, _mix_prior, _shrink_priors,
-    RUN_PRIOR_K, PASS_PRIOR_K, PRESSURE_WEIGHT, SACK_WEIGHT,
-    PASS_BLOCK_WEIGHT, RUN_BLOCK_WEIGHT, RUN_LY_WEIGHT, RUN_SUCCESS_WEIGHT,
-    TALENT_PRIOR_W, TALENT_W_CONTINUITY, TALENT_W_DRAFT, TALENT_W_VETERAN,
+    PASS_BLOCK_WEIGHT, RUN_BLOCK_WEIGHT, TALENT_PRIOR_W, TALENT_W_CONTINUITY, TALENT_W_DRAFT, TALENT_W_VETERAN,
     RECENCY_HALF_LIFE, PRIOR_Y2_WEIGHT, RUN_STUFF_WEIGHT, PASS_RUSHERS_RESID,
     AVAILABILITY_SHRINK, K_MULT,
 )
@@ -456,10 +453,6 @@ def sweep_talent_prior(seasons, early_week=4, save=True,
         print(f"[oline_backtest] talent sweep report -> {path}")
     return report
 
-
-def run_talent_prior_backtest(seasons, early_week=4, save=True):
-    """Convenience: sweep, then evaluate the tuned constants vs w=0."""
-    return sweep_talent_prior(seasons, early_week=early_week, save=save)
 
 
 def sweep_results_pipeline(seasons, early_week=4, save=True, grid=None):

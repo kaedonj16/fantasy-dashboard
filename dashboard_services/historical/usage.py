@@ -234,34 +234,6 @@ def last_season_volume_from_outcome(row: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-def attach_prior_usage_features(rows: Sequence[Mapping[str, Any]]) -> list[dict]:
-    """Attach previous-season usage using only seasons strictly before each row.
-
-    Scoring-independent. Safe to call after ``attach_prior_career_features``.
-    """
-    by_player: dict[str, list] = {}
-    passthrough = []
-    for row in rows:
-        pid = str(row.get("sleeper_id") or row.get("player_id") or "")
-        if not pid:
-            passthrough.append(dict(row))
-            continue
-        by_player.setdefault(pid, []).append(dict(row))
-    out: list[dict] = []
-    for career in by_player.values():
-        ordered = sorted(career, key=lambda r: int(r.get("season") or 0))
-        for i, row in enumerate(ordered):
-            prior = [
-                r for r in ordered[:i]
-                if int(r.get("season") or 0) < int(row.get("season") or 0)
-            ]
-            featured = dict(row)
-            featured.update(prior_usage_features(prior[-1] if prior else None))
-            out.append(featured)
-    out.extend(passthrough)
-    out.sort(key=lambda r: (int(r.get("season") or 0), str(r.get("sleeper_id") or "")))
-    return out
-
 
 # ---------------------------------------------------------------------------
 # Prior-usage hit rates (previous season → this-season finish)

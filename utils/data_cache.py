@@ -9,22 +9,18 @@ from __future__ import annotations
 
 
 # --- imports carried over from utils/utils.py ---
-import glob
 import json
 import logging as _logging
 import os
-import re
 import threading as _threading
-import requests
 import time
 import traceback
 import uuid
 from contextlib import contextmanager as _contextmanager
-from bs4 import BeautifulSoup
-from collections import OrderedDict as _OrderedDict, defaultdict
-from datetime import date, datetime, timezone
+from collections import OrderedDict as _OrderedDict
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, Optional, Any, Callable, List, Iterable, TYPE_CHECKING
+from typing import Dict, Optional, Any, Callable, List
 from dashboard_services.api import (
     _fetch_league,
     get_nfl_games_for_week_raw,
@@ -33,9 +29,8 @@ from dashboard_services.api import (
     get_users,
     get_traded_picks,
     get_nfl_state,
-    get_nfl_players, fetch_team_game_logs_html, fetch_espn_boxscore, get_matchups,
+    get_nfl_players, get_matchups,
 )
-from dashboard_services.display_names import team_label_from_user, username_from_user
 
 _data_cache_logger = _logging.getLogger(__name__)
 
@@ -528,7 +523,6 @@ def load_week_sched(season: int, week: int) -> Optional[Dict]:
     return canonicalize_schedule(read_json(path_week_schedule(season, week)))
 
 # --- utils/utils.py L589 ---
-    from utils.nfl import canonicalize_schedule
 def load_week_schedule(season: int, w: int):
     """
     Load schedule for (season, week), fetching and caching if needed.
@@ -651,7 +645,6 @@ def save_week_projections(season: int, week: int, proj_map: dict) -> None:
     except Exception:
         pass
 
-    from utils.nfl import canonicalize_schedule
 # --- utils/utils.py L683 ---
 def save_week_schedule(season: int, week: int, data: List[Dict]) -> None:
     from utils.nfl import canonicalize_schedule

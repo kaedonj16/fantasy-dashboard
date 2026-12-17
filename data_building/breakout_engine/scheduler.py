@@ -17,7 +17,6 @@ import argparse
 import os
 import time
 from datetime import date, datetime, timedelta
-from typing import Optional
 
 from dashboard_services.api import get_nfl_state
 from data_building.breakout_engine.calculate_breakouts_with_real_data import main as calculate_breakouts

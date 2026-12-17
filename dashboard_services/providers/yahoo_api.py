@@ -1700,10 +1700,6 @@ def _yahoo_co_owner_ids(team_list: List) -> List[str]:
     return out
 
 
-def _team_managers(team_list: List) -> List[Dict[str, Any]]:
-    """Normalize Yahoo ``managers`` nodes to ``[{"manager": ...}, ...]``."""
-    return [{"manager": m} for m in _yahoo_manager_entries(team_list)]
-
 
 def _roster_players_block(roster_block: Any) -> Dict[str, Any]:
     """Locate the ``players`` collection inside a Yahoo roster blob.

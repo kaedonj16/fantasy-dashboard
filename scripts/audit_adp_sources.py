@@ -38,7 +38,7 @@ def _fmt_count(m) -> int:
 def audit(season: int, live: bool) -> dict:
     from dashboard_services import adp_service as A
     from dashboard_services.adp_formats import (
-        AdpFormat, SOURCE_CAPABILITIES, classify_match,
+        AdpFormat, SOURCE_CAPABILITIES,
     )
 
     report: dict = {"season": season, "live": live,

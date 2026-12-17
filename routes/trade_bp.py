@@ -339,7 +339,6 @@ def page_trade(platform: Optional[str] = None, season: Optional[int] = None,
 
 # ── Trade Intelligence ─────────────────────────────────────────────────────────
 
-from dashboard_services.pages.trade_intel_page import _TI_SOURCE_NOTE
 
 
 @trade_bp.route("/<platform>/<int:season>/<league_id>/trade-intel")

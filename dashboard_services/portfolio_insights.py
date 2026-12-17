@@ -120,9 +120,6 @@ def bye_row(league: dict) -> dict:
     return base
 
 
-def bye_watch_rows(leagues) -> List[dict]:
-    return [bye_row(lg) for lg in leagues or []]
-
 
 # ── Rooting Guide ────────────────────────────────────────────────────────────
 

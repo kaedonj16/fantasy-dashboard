@@ -26,7 +26,6 @@ from dashboard_services.historical.finish_rates import (
     filter_era,
     filter_position,
     is_tier_hit,
-    make_rate,
     make_share,
     positional_finish,
     position_baseline,

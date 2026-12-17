@@ -2,7 +2,6 @@
 plus the historical Lineup Lab (completed weeks) as the History view."""
 from __future__ import annotations
 
-import html
 import logging
 from datetime import datetime
 from flask import request

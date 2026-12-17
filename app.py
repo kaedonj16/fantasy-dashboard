@@ -23,7 +23,6 @@ from flask import (
     url_for,
     jsonify,
     session,
-    send_file,
     make_response,
     Response,
     stream_with_context,
@@ -41,7 +40,6 @@ except ImportError:
     Compress = None
 from dashboard_services.ai.front_office_report import get_front_office_report
 from dashboard_services.ai.renderer import (
-    get_team_gm_memo,
     get_power_rankings_html,
     get_trade_suggestions_html,
     get_roster_grade,
@@ -127,7 +125,6 @@ from dashboard_services.service import (
     pill,
     playoff_bracket,
     render_dashboard_teams_sidebar,
-    render_teams_sidebar,
     render_top_three,
     seed_top6_from_team_stats,
 )
@@ -146,7 +143,6 @@ from utils.utils import (
     get_week_projections_cached,
     load_idp_index,
     load_model_value_table,
-    read_json_cached,
     load_players_index,
     load_teams_index,
     load_usage_table,
@@ -161,7 +157,6 @@ from utils.utils import (
 from utils.lineup_slots import (
     count_lineup_slots as _count_lineup_slots,
     is_superflex_lineup as _is_superflex_lineup,
-    starter_need_counts as _starter_need_counts,
     start_sit_pos as _start_sit_pos,
     start_sit_groups as _start_sit_groups,
 )
@@ -4859,10 +4854,6 @@ def run_daily_data_async(season: int, week: int, owner: str = "web") -> bool:
     thread.start()
     return True
 
-
-def _weeks_hash(weeks):
-    raw = ",".join(str(w) for w in weeks)
-    return hashlib.sha1(raw.encode()).hexdigest()[:10]
 
 
 _HISTORY_SEASONS_CACHE: dict = {}
@@ -11460,7 +11451,7 @@ def render_standings(team_stats, length, all_play: dict = None,
     # Division records (vs same-division opponents) from the same weekly frame
     # the table is built on, so the week selector's "through week N" view stays
     # exact. Shown as "2-1 (2-0)" only when divisions are active.
-    from utils.standings_divisions import division_records, format_record_html, format_record
+    from utils.standings_divisions import division_records, format_record_html
     _div_records = division_records(detailed_df, _div_by_rid) if _use_div else {}
 
     # Recent form: last 5 game results per owner (oldest -> newest) for the
@@ -14326,14 +14317,6 @@ from dashboard_services.pages.standings_page import build_standings_body  # noqa
 
 from utils.waiver_score import (  # noqa: E402
     WEIGHTS,
-    build_depth_index as _build_depth_index,
-    depth_analysis_for_player as _depth_analysis_for_player,
-    need_multiplier as _need_multiplier,
-    positional_need_scores as _positional_need_scores,
-    replacement_levels as _replacement_levels,
-    scarcity_multiplier as _scarcity_multiplier,
-    strip_bye_weeks as _strip_bye_weeks,
-    weeks_out_from_projections as _weeks_out_from_projections,
 )
 
 
@@ -17459,7 +17442,6 @@ HISTORICAL_PICK_SLOT_CACHE: Dict[Tuple[str, str, int], Dict[int, int]] = {}
 # unit-tested without the pandas/DB stack.
 from utils.pick_slots import (  # noqa: E402
     compute_pick_slots as _pk_compute_pick_slots,
-    pick_label as _pk_pick_label,
     placements_from_bracket as _pk_placements_from_bracket,
     slots_from_regular_season as _pk_slots_from_regular_season,
 )
@@ -17654,26 +17636,6 @@ def resolve_exact_pick_slot(
 
     return slot_map.get(orig_owner)
 
-
-def format_pick_display_label(
-        platform: str,
-        root_league_id: str,
-        current_season: int,
-        pick: dict,
-) -> str:
-    year = _safe_int(pick.get("season"), 0)
-    rnd = _safe_int(pick.get("round"), 0)
-
-    if not year or not rnd:
-        return "Pick"
-
-    exact_slot = resolve_exact_pick_slot(
-        platform=platform,
-        root_league_id=root_league_id,
-        current_season=current_season,
-        pick=pick,
-    )
-    return _pk_pick_label(year, rnd, exact_slot)
 
 
 # ── TE premium scoring helpers ───────────────────────────────────────────────
@@ -22336,7 +22298,7 @@ def _scorezone_collect(platform, league_id, season, week):
     """Build the raw per-league ScoreZone pieces (no top-level wrapper)."""
     from dashboard_services.api import (
         get_nfl_scores_for_date, build_team_game_lookup,
-        get_nfl_players, get_normalized_scoring_settings, get_league,
+        get_nfl_players, get_normalized_scoring_settings,
     )
     from dashboard_services.platform_api import (
         get_matchups as _pm, get_rosters as _pr, get_users as _pu,
@@ -25788,21 +25750,6 @@ def get_player_slug_index() -> dict:
     return _PLAYER_SLUG_CACHE
 
 
-def get_top_player_slugs(limit: int = 300) -> list:
-    """Slugs of the top players by dynasty value, for the sitemap's per-player
-    URLs. Submitting every slug floods the sitemap with thousands of thin pages
-    Google then reports as "Discovered - currently not indexed"; the top slice
-    is the set with real content and search demand."""
-    from dashboard_services.pages.player_page import build_slug_index
-    tbl = [
-        r for r in (get_model_value_table_cached() or [])
-        if isinstance(r, dict)
-           and str(r.get("position") or "").upper() in {"QB", "RB", "WR", "TE"}
-           and float(r.get("value") or 0) > 0
-    ]
-    tbl.sort(key=lambda r: float(r.get("value") or 0), reverse=True)
-    return sorted(build_slug_index(tbl[: max(1, int(limit))]).keys())
-
 
 # ── Player value pages + guest breakouts/prospects ───────────────────────────
 # /player/<slug>[/trade-value], /breakouts and /prospects (guest) are served by
@@ -28827,8 +28774,9 @@ def _build_next_week_ctx(
     }
 
 
-from dashboard_services.pages.recap_page import build_recap_body  # noqa: E402
 
+
+from dashboard_services.pages.recap_page import build_recap_body  # noqa: E402
 
 # /<...>/recap is served by routes/league_pages_bp.py (its /recap/og.png image route stays below).
 
@@ -29054,6 +29002,7 @@ def recap_og_image(platform: str, season: int, league_id: str):
         "Cache-Control": "public, max-age=3600",
         "X-Content-Type-Options": "nosniff",
     }
+
 
 from dashboard_services.pages.commissioner_page import (  # noqa: E402
     build_commissioner_body,
@@ -35672,106 +35621,6 @@ def api_league_players():
     # Projection rows vary by scoring fingerprint and schema version. Do not let
     # a CDN/browser retain a pre-contract or differently scored player payload.
     return _finish(payload, board_cacheable=not _ppg_overlaid)
-    # SEASON (Sleeper's projections API is season-keyed; the crawl fallback too),
-    # not today's. We overlay onto a COPY so the shared memoized payload -- which
-    # carries current-season ADP -- is never mutated. Player value stays current
-    # (no historical value snapshots exist), so only the ADP term is point-in-time.
-    _cur_season = int((get_nfl_state() or {}).get("season") or datetime.now().year)
-    _season_arg = request.args.get("season")
-    try:
-        _want_season = int(_season_arg) if _season_arg else _cur_season
-    except (TypeError, ValueError):
-        _want_season = _cur_season
-
-    # Explicit ADP source selector (rankings / draft room dropdowns). "auto"
-    # (or absent) keeps the memoized default attach; any real source overlays
-    # onto a copy so one user's choice never leaks into the shared pool.
-    from dashboard_services.adp_service import ADP_SOURCE_LABELS
-    _adp_source = (request.args.get("adp_source") or "").strip().lower()
-    if _adp_source not in ADP_SOURCE_LABELS:
-        _adp_source = ""
-
-    if _want_season != _cur_season:
-        _players = [dict(_p) for _p in (payload.get("players") or [])]
-        if _want_season > _cur_season and (request.args.get("era") or "") == "forward":
-            # Forward-facing startup (Draft Room 2027 era): see the twin branch
-            # in the other league-players route.
-            _adp_sources, _fwd = _attach_forward_startup_adp(_players, _want_season, _cur_season)
-            payload = dict(payload)
-            payload["players"] = _players
-            payload["adp_sources"] = _adp_sources
-            payload["adp_season"] = _want_season
-            payload["forward_adp"] = _fwd
-            if _fwd.get("available"):
-                payload["adp_source_options"] = dict(payload.get("adp_source_options") or {})
-                payload["adp_source_options"]["startup"] = [
-                    {"value": _fwd["source"], "label": _fwd["label"]}]
-            return _league_players_response(payload)
-        _adp_sources = _attach_adp_to_players(_players, _want_season, clear_first=True, sleeper_only=True)
-        payload = dict(payload)
-        payload["players"] = _players
-        payload["adp_sources"] = _adp_sources
-        payload["adp_season"] = _want_season
-        return _league_players_response(payload)
-
-    if _adp_source:
-        _lg = (request.args.get("league_id") or session.get("last_league_id") or "").strip()
-        _plat = (request.args.get("platform") or session.get("last_platform") or "").strip().lower()
-        _tok = None
-        if _adp_source in ("yahoo", "consensus") and _plat == "yahoo" and _lg:
-            try:
-                from dashboard_services.providers.yahoo_api import get_league_token
-                _tok = get_league_token(_lg, _cur_season)
-            except Exception:
-                _tok = None
-        _players = [dict(_p) for _p in (payload.get("players") or [])]
-        _adp_sources = _attach_adp_from_source(_players, _cur_season, _adp_source,
-                                               league_id=_lg or None, token=_tok)
-        payload = dict(payload)
-        payload["players"] = _players
-        payload["adp_sources"] = _adp_sources
-        payload["adp_source"] = _adp_source
-        return _league_players_response(payload)
-
-    # Yahoo ADP column (redraft-only): for a viewer in a connected Yahoo league,
-    # overlay Yahoo's league-format-aware ADP (needs a league id + token) in place
-    # of the tokenless global Yahoo column the base payload already carries.
-    # Overlaid on a copy so it never leaks into the shared memoized payload, and
-    # inserted BEFORE consensus so consensus stays the last column.
-    _lg = (request.args.get("league_id") or session.get("last_league_id") or "").strip()
-    _plat = (request.args.get("platform") or session.get("last_platform") or "").strip().lower()
-    if _plat == "yahoo" and _lg and payload.get("adp_columns"):
-        try:
-            from dashboard_services.providers.yahoo_api import get_league_token
-            _ytok = get_league_token(_lg, _cur_season)
-        except Exception:
-            _ytok = None
-        if _ytok:
-            # Copy players AND their adp_by_source dict so attaching Yahoo doesn't
-            # mutate the shared cache (only a new 'yahoo' key is added to the copy).
-            _players = [{**_p, "adp_by_source": dict(_p.get("adp_by_source") or {})}
-                        for _p in (payload.get("players") or [])]
-            # Rebuild consensus alongside the league-specific Yahoo column. The
-            # cached consensus used tokenless global Yahoo; resolving both here
-            # makes the displayed consensus use every source available to this
-            # viewer, including the connected league's Yahoo data.
-            _ycols = _attach_all_adp_sources(_players, _cur_season, ["yahoo", "consensus"],
-                                             league_id=_lg, token=_ytok)
-            if _ycols:
-                _cols = list(payload.get("adp_columns") or [])
-                _cons = [c for c in _ycols if c.get("value") == "consensus"]
-                _yahoo = [c for c in _ycols if c.get("value") == "yahoo"]
-                # Drop the global Yahoo column too, so the league-token Yahoo
-                # column replaces it rather than showing two "Yahoo" columns.
-                _rest = [c for c in _cols if c.get("value") not in ("consensus", "yahoo")]
-                payload = dict(payload)
-                payload["players"] = _players
-                payload["adp_columns"] = _rest + _yahoo + _cons
-                return _league_players_response(payload)
-
-    # Projection rows vary by scoring fingerprint and schema version. Do not let
-    # a CDN/browser retain a pre-contract or differently scored player payload.
-    return _league_players_response(payload)
 
 
 @app.route("/api/teams")
@@ -37368,12 +37217,7 @@ def _player_details_deferred_from_core(player_id, season, platform, league_id,
 def api_player_details(player_id: str):
     """Get comprehensive player details for modal display."""
     try:
-        from utils.utils import load_relevant_index, load_model_value_table
-        from dashboard_services.platform_api import sync_league_globals
-        import json
-        import os
-        import glob
-        import re
+        from utils.utils import load_relevant_index
 
         # First modal open in this process kicks the background warm of the
         # modal's league-independent caches (players feed, week conditions,
@@ -40383,7 +40227,7 @@ def _player_team_ppg_rank(player_id: str, position: str, season: int):
 def api_player_team(player_id: str):
     """Team context for the player modal Team tab (ranks, depth chart, usage)."""
     try:
-        from utils.utils import load_relevant_index, load_teams_index, load_usage_table
+        from utils.utils import load_relevant_index, load_teams_index
         from utils.nfl_teams import get_team_full_name
         from utils.player_team_schedule import build_team_schedule, resolve_team_for_season
 
@@ -40831,39 +40675,6 @@ def api_defense_vs_position():
         return _api_err("Request failed", e)
 
 
-@app.route("/api/usage-table-status")
-def api_usage_table_status():
-    """Deploy observability: does this web container have a usage table?
-
-    The table is gitignored and the disk is ephemeral, so it must be rebuilt
-    on-container after every deploy (scripts/post_deploy.py). Without it,
-    depth charts silently fall back to the stale usage embedded in the
-    committed player index. This endpoint makes that visible.
-    """
-    import os
-    import time
-    try:
-        from utils.utils import load_usage_table, path_usage_table
-    except Exception as e:
-        return jsonify({"ok": False, "error": f"import failed: {e}"})
-    table_path = path_usage_table()
-    exists = os.path.exists(table_path)
-    rows = 0
-    table = load_usage_table() if exists else None
-    if isinstance(table, dict):
-        rows = len(table)
-    elif isinstance(table, list):
-        rows = len(table)
-    return jsonify({
-        "ok": True,
-        "exists": exists,
-        "rows": rows,
-        "mtime": (
-            time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(os.path.getmtime(table_path)))
-            if exists else None
-        ),
-    })
-
 
 @app.route("/api/team-rb-usage")
 def api_team_rb_usage():
@@ -40937,7 +40748,7 @@ def api_nfl_team_details():
 
         from utils.nfl_teams import get_team_full_name
         from utils.player_team_schedule import build_team_schedule
-        from utils.utils import load_relevant_index, load_usage_table
+        from utils.utils import load_relevant_index
 
         offense = _compute_team_offense_ranks(season)
         teams_index = offense.get("teams_index") or {}
@@ -41255,7 +41066,7 @@ _TEAM_DETAILS_TTL = 120
 def api_team_details(roster_id: str):
     """Get comprehensive team details for modal display."""
     try:
-        from utils.utils import load_players_index, load_model_value_table
+        from utils.utils import load_players_index
         from dashboard_services.api import get_nfl_state
 
         # Get league context
@@ -46297,6 +46108,7 @@ def api_trade_intel_similar_trades():
         return jsonify({"error": "Internal error"}), 500
 
 
+
 @app.route("/api/trade-intel/run-crawl", methods=["POST"])
 @limiter.limit("2 per hour")
 def api_trade_intel_run_crawl():
@@ -48181,7 +47993,6 @@ def api_trade_intel_player_packages(player_id: str):
 
         from dashboard_services.ai.context_builders import (
             calculate_roster_grade as _calc_grade,
-            detect_team_direction as _detect_direction,
         )
 
         def _roster_grade(roster: dict) -> dict:
@@ -49740,7 +49551,6 @@ def api_trade_intel_player_send_packages(player_id: str):
 
         picks_by_roster = {} if _league_is_redraft(ctx) else (ctx.get("picks_by_roster") or {})
 
-        from utils.format import ordinal as _ordinal
 
         def _rival_picks(rid: str) -> list:
             raw = picks_by_roster.get(str(rid)) or picks_by_roster.get(rid) or []
@@ -50148,422 +49958,9 @@ def api_trade_intel_player_send_packages(player_id: str):
         return jsonify({"error": "Failed to build send packages"}), 500
 
 
-@app.route("/api/trade-ideas-for-target", methods=["POST"])
-@limiter.limit("20 per minute")
-def api_trade_ideas_for_target():
-    """
-    Given a specific target player, return packages the viewer could send to acquire them.
-    Packages are value-matched (85–115% of target value) and never include absurd multi-star sends.
-    """
-    payload = request.get_json(force=True)
-    league_id = str(payload.get("league_id") or "").strip()
-    season = int(payload.get("season") or datetime.now().year)
-    platform = str(payload.get("platform") or "sleeper").strip()
-    viewer_roster_id = str(payload.get("viewer_roster_id") or "").strip()
-    target_player_id = str(payload.get("target_player_id") or "").strip()
-    league_type = str(payload.get("league_type") or "1qb").strip()
-
-    if not league_id or not viewer_roster_id or not target_player_id:
-        return jsonify({"error": "Missing required parameters"}), 400
-
-    user_id = session.get("viewer_username")
-    if not has_premium_for_viewer(user_id, session.get("viewer_user_id"), league_id, platform, season):
-        return jsonify({"paywall": True, "error": "Premium required"}), 403
-
-    try:
-        from utils.utils import load_model_value_table
-        ctx = get_league_ctx_from_cache(platform, league_id, season)
-
-        if _league_is_redraft(ctx):
-            val_key = "redraft_value_sf" if league_type == "sf" else "redraft_value_1qb"
-        else:
-            val_key = "sf_value" if league_type == "sf" else "value"
-        value_table = list(get_model_value_table_cached() or [])
-        values_by_id = {}
-        for p in value_table:
-            pid = str(p.get("id") or "")
-            if pid:
-                values_by_id[pid] = {
-                    "name": p.get("name", ""),
-                    "position": str(p.get("position") or "").upper(),
-                    "value": float(p.get(val_key) or p.get("value") or 0),
-                    "sf_value": float(p.get("sf_value") or p.get("value") or 0),
-                    "pos_rank": int(p.get("pos_rank") or 99),
-                    "pos_rank_label": p.get("pos_rank_label") or "",
-                    "team": p.get("team") or "",
-                    "age": p.get("age"),
-                    "rank_change_7d": p.get("rank_change_7d"),
-                }
-
-        # Enrich with market momentum from trade_intel_player_stats
-        try:
-            from dashboard_services.db import get_conn as _gc
-            with _gc() as _conn:
-                _trend_col = "market_trend_sf" if league_type == "sf" else "market_trend_1qb"
-                _mkt_rows = _conn.execute(
-                    f"SELECT player_id, buy_sell_ratio, {_trend_col} AS market_trend "
-                    "FROM trade_intel_player_stats WHERE trade_count > 0 AND league_format = 'all'"
-                ).fetchall()
-            for _r in _mkt_rows:
-                _pid = str(_r["player_id"])
-                if _pid in values_by_id:
-                    values_by_id[_pid]["buy_sell_ratio"] = float(_r["buy_sell_ratio"] or 1.0)
-                    values_by_id[_pid]["market_trend"] = round(float(_r["market_trend"] or 0.0) * _market_scale(), 1)
-        except Exception:
-            logger.debug("suppressed exception", exc_info=True)
-
-        target_info = values_by_id.get(target_player_id)
-        if not target_info:
-            return jsonify({"error": "Target player not found in value table"}), 404
-
-        target_value = target_info["value"]
-
-        # Dynasty premium: elite young skill-position players command a real-market overpay.
-        # QBs in 1QB leagues are valued by current production, not aging curve, so they
-        # get no premium. Only RB/WR/TE (and QBs in SF) warrant dynasty markup.
-        #
-        #   age_factor  = e^(-0.25 * max(0, age - 22))  → 1.0 @ 22, ~0.37 @ 26, 0 @ 30+
-        #   rank_factor = e^(-0.12 * max(0, rank - 1))  → 1.0 @ rank 1, ~0.30 @ rank 10
-        #   premium     = 1 + age_factor * rank_factor * 0.25
-        #                 max ~1.25 (age 22, rank 1), fades to 1.0 for old/deep players
-        import math as _math
-        def _dynasty_premium(info: dict) -> float:
-            pos = info.get("position", "")
-            if pos in ("PICK", "K", "DEF"):
-                return 1.0
-            # QBs don't carry dynasty premium in 1QB - their value tracks production
-            if pos == "QB" and league_type == "1qb":
-                return 1.0
-            age = float(info.get("age") or 99)
-            pos_rank = int(info.get("pos_rank") or 99)
-            if age >= 30:
-                return 1.0
-            age_factor = _math.exp(-0.25 * max(0.0, age - 22))
-            rank_factor = _math.exp(-0.12 * max(0.0, pos_rank - 1))
-            return round(1.0 + age_factor * rank_factor * 0.15, 3)
-
-        premium = _dynasty_premium(target_info)
-        effective_target = target_value * premium  # what you actually need to send
-
-        rosters = ctx.get("rosters") or []
-        roster_map = ctx.get("roster_map") or {}
-        picks_by_roster = {} if _league_is_redraft(ctx) else (ctx.get("picks_by_roster") or {})
-        _cur_yr = season
-
-        # Find which roster owns the target
-        target_owner_rid = None
-        for r in rosters:
-            if target_player_id in [str(p) for p in (r.get("players") or [])]:
-                target_owner_rid = str(r.get("roster_id"))
-                break
-        if not target_owner_rid:
-            return jsonify({"error": "Target player not on any roster"}), 404
-
-        target_owner_name = roster_map.get(target_owner_rid, "Unknown")
-
-        # Viewer's roster - players with value ≥50, sorted desc
-        viewer_roster_obj = next(
-            (r for r in rosters if str(r.get("roster_id")) == viewer_roster_id), None
-        )
-        if not viewer_roster_obj:
-            return jsonify({"error": "Viewer roster not found"}), 404
-
-        viewer_players = sorted(
-            [
-                {
-                    "player_id": pid,
-                    "name": values_by_id[pid]["name"],
-                    "position": values_by_id[pid]["position"],
-                    "value": values_by_id[pid]["value"],
-                    "pos_rank_label": values_by_id[pid]["pos_rank_label"],
-                    "age": values_by_id[pid].get("age"),
-                    "rank_change_7d": values_by_id[pid].get("rank_change_7d"),
-                    "market_trend": values_by_id[pid].get("market_trend"),
-                    "buy_sell_ratio": values_by_id[pid].get("buy_sell_ratio"),
-                }
-                for pid in [str(p) for p in (viewer_roster_obj.get("players") or [])]
-                if pid in values_by_id and values_by_id[pid]["value"] >= 50
-            ],
-            key=lambda x: x["value"],
-            reverse=True,
-        )
-
-        # Viewer's picks (current + next season only) - use real values from value table
-        pick_val_lookup = {
-            str(p.get("id") or ""): float(p.get("value") or 0)
-            for p in value_table
-            if str(p.get("position") or "").upper() == "PICK"
-        }
-
-        def _resolve_pick(p: dict) -> dict:
-            """Return {name, pick_id, value, is_pick} for a pick, resolving exact slot when possible.
-
-            Accepts both picks_by_roster dicts (original_owner key) and raw Sleeper
-            draft_picks dicts (roster_id = original team).
-            """
-            yr = int(p.get("season") or _cur_yr)
-            rnd = int(p.get("round") or 4)
-            # draft_picks from Sleeper use roster_id for original team;
-            # picks_by_roster uses original_owner
-            original_owner = p.get("roster_id") or p.get("original_owner")
-
-            slot = None
-            if original_owner:
-                slot = resolve_exact_pick_slot(
-                    platform, league_id, season,
-                    {"season": yr, "round": rnd, "previous_owner_id": int(original_owner)},
-                )
-
-            if slot is not None:
-                label = f"{yr} {rnd}.{slot:02d}"
-                bucket = "early" if slot <= 4 else "mid" if slot <= 8 else "late"
-                # Prefer exact slot key (both zero-padded-round and plain), then bucket fallback
-                val_keys = [
-                    f"{yr}_{rnd:02d}_{slot:02d}",
-                    f"{yr}_{rnd}_{slot:02d}",
-                    f"{yr}_{rnd}_{bucket}",
-                    f"{yr}_{rnd}",
-                ]
-            else:
-                bucket = "mid"
-                sfx = {1: "st", 2: "nd", 3: "rd"}.get(rnd, "th")
-                label = f"{yr} {rnd}{sfx} (Mid)"
-                val_keys = [f"{yr}_{rnd}_early", f"{yr}_{rnd}_mid", f"{yr}_{rnd}_late", f"{yr}_{rnd}"]
-
-            # Use whichever key is actually in the table so pick_id is always parseable
-            pick_id = next((k for k in val_keys if k in pick_val_lookup), val_keys[0])
-            value = pick_val_lookup.get(pick_id)
-            if value is None:
-                # Calibrated hierarchy over the same lookup (bucket ->
-                # round average -> nearest season; this is an estimate
-                # surface). A pick no calibrated step can price stays
-                # 0.0 and is filtered out of the viewer's pick list
-                # below - never a flat per-round constant.
-                from dashboard_services.trade_hub import (
-                    calibrated_pick_value as _cpv_pick,
-                )
-                value = _cpv_pick(
-                    pick_val_lookup, yr, rnd, slot=slot, bucket=bucket,
-                    nearest_season=True,
-                ) or 0.0
-
-            return {"name": label, "pick_id": pick_id, "value": value, "is_pick": True}
-
-        # Build the viewer's pick list from picks_by_roster (which accounts for
-        # traded picks), then remove any picks that the traded list shows the viewer
-        # no longer owns. This handles the case where build_picks_by_roster missed
-        # a multi-hop trade.
-        traded_list = ctx.get("traded") or []
-        viewer_rid_int = int(viewer_roster_id)
-        # Set of (season, round) the viewer has traded away to someone else
-        traded_away = {
-            (int(tp.get("season", 0)), int(tp.get("round", 0)))
-            for tp in traded_list
-            if (int(tp.get("roster_id", -1)) == viewer_rid_int
-                and int(tp.get("owner_id", -1)) != viewer_rid_int)
-        }
-        viewer_picks = sorted(
-            [
-                _rp for _rp in (
-                    _resolve_pick(p)
-                    for p in picks_by_roster.get(viewer_roster_id, [])
-                    if (int(p.get("season", 0)) <= _cur_yr + 1
-                        and (int(p.get("season", 0)), int(p.get("round", 0))) not in traded_away)
-                )
-                # Unpriced picks (no calibrated value) are excluded from
-                # suggestion packages rather than carried at an invented
-                # or zero value.
-                if float(_rp.get("value") or 0) > 0
-            ],
-            key=lambda x: x["value"],
-            reverse=True,
-        )
-
-        # Match packages against effective_target (face value × dynasty premium).
-        # Tight band so suggestions don't overshoot what the market actually demands.
-        lo = effective_target * 0.93
-        hi = effective_target * 1.06
-        packages = []
-        seen = set()
-
-        def _key(*assets):
-            return tuple(sorted(a.get("player_id") or a.get("name", "") for a in assets))
-
-        def _tier(v: float) -> int:
-            if v >= 800: return 1
-            if v >= 500: return 2
-            if v >= 300: return 3
-            if v >= 200: return 4
-            if v >= 130: return 5
-            if v >= 80:  return 6
-            if v >= 40:  return 7
-            return 8
-
-        target_tier = _tier(effective_target)
-        # Anchor floors: lead player must be this fraction of target value.
-        # 2-for-1: 75% - near-equal piece + sweetener
-        # 3-for-1: 65% - strong piece + two contributors
-        # player+pick: 65% - strong piece + pick
-        ANCHOR_2 = effective_target * 0.75
-        ANCHOR_3 = effective_target * 0.65
-
-        # Per-tier minimum value for non-anchor (secondary/tertiary) assets.
-        # The add-on must be one tier above what the target tier alone would imply,
-        # making elite players progressively harder to acquire via multi-player deals.
-        # T1 target → secondary ≥ T3 (300)
-        # T2 target → secondary ≥ T4 (200)
-        # T3 target → secondary ≥ T5 (130)
-        # T4 target → secondary ≥ T6 (80)
-        # T5+        → secondary ≥ T7 (40)
-        _secondary_floor = {1: 300, 2: 200, 3: 130, 4: 80}.get(target_tier, 40)
-        secondary_min = _secondary_floor
-        # Tertiary (3rd player) drops one tier below secondary
-        _tertiary_floor = {1: 200, 2: 130, 3: 80, 4: 40}.get(target_tier, 40)
-        tertiary_min = _tertiary_floor
-
-        # 1-for-1: single player in range
-        for p in viewer_players:
-            if lo <= p["value"] <= hi:
-                k = _key(p)
-                if k not in seen:
-                    seen.add(k)
-                    packages.append({"type": "1-for-1", "send": [p],
-                                     "send_value": p["value"],
-                                     "_delta": abs(p["value"] - effective_target)})
-
-        # 2-for-1: anchor ≥ 75% of target, secondary meets tier-scaled floor
-        for i, p1 in enumerate(viewer_players):
-            if p1["value"] < ANCHOR_2:
-                break
-            if p1["value"] > effective_target * 0.93:
-                continue  # close enough for 1-for-1
-            for p2 in viewer_players[i + 1:]:
-                if p2["value"] < secondary_min:
-                    break
-                combined = p1["value"] + p2["value"]
-                if combined > hi:
-                    continue
-                if combined >= lo:
-                    k = _key(p1, p2)
-                    if k not in seen:
-                        seen.add(k)
-                        packages.append({"type": "2-for-1", "send": [p1, p2],
-                                         "send_value": combined,
-                                         "_delta": abs(combined - effective_target)})
-                    break
-
-        # 3-for-1: anchor ≥ 65% of target, p2 ≥ secondary_min, p3 ≥ tertiary_min
-        for i, p1 in enumerate(viewer_players):
-            if p1["value"] < ANCHOR_3:
-                break
-            if p1["value"] >= ANCHOR_2:
-                continue  # 2-for-1 territory
-            for j, p2 in enumerate(viewer_players[i + 1:], i + 1):
-                if p2["value"] < secondary_min:
-                    break
-                for p3 in viewer_players[j + 1:]:
-                    if p3["value"] < tertiary_min:
-                        break
-                    combined = p1["value"] + p2["value"] + p3["value"]
-                    if combined > hi:
-                        continue
-                    if combined >= lo:
-                        k = _key(p1, p2, p3)
-                        if k not in seen:
-                            seen.add(k)
-                            packages.append({"type": "3-for-1", "send": [p1, p2, p3],
-                                             "send_value": combined,
-                                             "_delta": abs(combined - effective_target)})
-                        break
-                else:
-                    continue
-                break
-
-        # Player + pick: player ≥ 65% of target, pick value meets secondary_min
-        for p in viewer_players:
-            if p["value"] < ANCHOR_3:
-                break
-            if p["value"] > effective_target * 0.93:
-                continue  # close enough for 1-for-1
-            for pick in viewer_picks:
-                if pick["value"] < secondary_min:
-                    continue
-                combined = p["value"] + pick["value"]
-                if lo <= combined <= hi:
-                    k = _key(p, {"player_id": pick["name"]})
-                    if k not in seen:
-                        seen.add(k)
-                        packages.append({"type": "player + pick", "send": [p, pick],
-                                         "send_value": combined,
-                                         "_delta": abs(combined - effective_target)})
-                    break
-
-        packages.sort(key=lambda x: (x["_delta"], len(x["send"])))
-        for pkg in packages:
-            del pkg["_delta"]
-
-        # Include full player fields needed by the trade calculator
-        target_calc = {
-            "id": target_player_id,
-            "name": target_info["name"],
-            "position": target_info["position"],
-            "team": target_info["team"],
-            "value": round(target_value, 1),
-            "sf_value": round(target_info["sf_value"], 1),
-            "pos_rank_label": target_info["pos_rank_label"],
-            "sf_pos_rank_label": target_info["pos_rank_label"],
-        }
-
-        def _enrich_pkg_assets(pkg_list: list) -> None:
-            for pkg in pkg_list:
-                for asset in pkg["send"]:
-                    if not asset.get("is_pick"):
-                        info = values_by_id.get(asset.get("player_id") or "")
-                        if info:
-                            asset.update({
-                                "id": asset["player_id"],
-                                "position": info["position"],
-                                "team": info["team"],
-                                "sf_value": round(info.get("sf_value", info["value"]), 1),
-                                "pos_rank_label": info["pos_rank_label"],
-                                "sf_pos_rank_label": info["pos_rank_label"],
-                            })
-
-        _enrich_pkg_assets(packages)
-
-        # Real trade packages: what people with similar rosters actually sent
-        roster_positions = ctx.get("roster_positions") or []
-        _rp_list = [str(s).upper() for s in (roster_positions if isinstance(roster_positions, list) else [])]
-        _is_sf = _is_superflex_lineup(roster_positions)
-
-        real_result = _real_trade_packages_for_target(
-            target_player_id=target_player_id,
-            is_sf=_is_sf,
-            num_teams=len(rosters) or 12,
-            viewer_players=viewer_players,
-            viewer_picks=viewer_picks,
-            values_by_id=values_by_id,
-        )
-        _enrich_pkg_assets(real_result["packages"])
-
-        return jsonify({
-            "success": True,
-            "target": target_calc,
-            "owner": target_owner_name,
-            "packages": packages[:4],
-            "real_packages": real_result["packages"],
-            "total_real_trades": real_result["total_real_trades"],
-            "target_value": round(target_value, 1),
-            "effective_target": round(effective_target, 1),
-            "premium": round(premium, 2),
-        })
-
-    except Exception as e:
-        logger.exception("[api-trade-ideas-for-target] Error: %s", e)
-        return jsonify({"success": False, "error": "Internal error"}), 500
-
 
 _POS_CLS_MAP = {"QB": "QB", "RB": "RB", "WR": "WR", "TE": "TE"}
+
 
 
 def _portfolio_movers_card(holdings: list, pos_colors: dict) -> str:

@@ -444,9 +444,7 @@ if (typeof window !== 'undefined') {
   function extRelayUrl(){
     return extPlatformKey() === 'yahoo' ? '/api/draft/yahoo-relay' : '/api/draft/espn-relay';
   }
-  function extDraftHostLabel(){
-    return extPlatformKey() === 'yahoo' ? 'Yahoo' : 'ESPN';
-  }
+  
   function _espnExtensionRecentlyActive(){
     return !!(_espnRelayActive || (_espnExtLastSeen && (Date.now() - _espnExtLastSeen < 120000)));
   }
@@ -888,11 +886,7 @@ if (typeof window !== 'undefined') {
   }
 
   // ── Setup ────────────────────────────────────────────────────────────────
-  function _defaultRounds(typeVal){
-    if (typeVal === 'rookie')  return String(cfg.numRoundsRookie  || 3);
-    if (typeVal === 'startup') return String(cfg.numRoundsStartup || 15);
-    return '15';
-  }
+  
   // Drafted ids the overlay should cross off -- same set that drops players out
   // of best-available (includes keepers), not only cells already on the board.
   function cheatDraftedIds(){
@@ -1965,15 +1959,7 @@ if (typeof window !== 'undefined') {
       return rawAdpBySource(kp, src);
     }, p && p.id);
   }
-  function resolvedAdp(p, source){
-    var Core = window.DraftBoardCore;
-    if (Core && Core.resolveAdp) return Core.resolveAdp(p, source || adpSource,
-      state.type === 'redraft' ? 'redraft' : 'dynasty', !!state.sf);
-    var selected = adpBySource(p, source || adpSource), consensus = adpBySource(p, 'consensus');
-    return { selectedAdp: selected != null ? selected : (consensus != null ? consensus : adpOf(p)),
-      consensusAdp: consensus != null ? consensus : (selected != null ? selected : adpOf(p)),
-      selectedSource: source || adpSource || 'consensus' };
-  }
+  
   // Consensus ADP (blended Sleeper/BR/ESPN/MFL/Yahoo), independent of the
   // ADP-source display dropdown. Used by Deep Dive's Value vs ADP chart so a
   // BR Fantasy or Sleeper-only board still plots against the market, and as the
@@ -4399,9 +4385,7 @@ if (typeof window !== 'undefined') {
     if (w1.score > base + 0.15) return w1.level;
     return '';
   }
-  function byeConflict(p){
-    return byeConflictLevel(p) ? 2 : 0;
-  }
+  
 
   // ── Player comparison ───────────────────────────────────────────────────────
   function toggleCompare(id){
@@ -5086,37 +5070,7 @@ if (typeof window !== 'undefined') {
   }
   function alertBanners(){ return runBanner() + cliffBanner(); }
 
-  function renderRec(){
-    if (!hasOwned()){ listInto(emptyNote('Set your pick slot', 'Choose your draft slot to get personalized recommendations.')); return; }
-    var counts = myPosCounts();
-    var pool = availablePool().slice();
-    if (!pool.length){ listInto(emptyNote('No players available', 'Everyone matching this filter has already been drafted.', _DR_SEARCH_ICON)); return; }
-    var maxVal = 0; pool.forEach(function(p){ var v = valOf(p); if (v > maxVal) maxVal = v; });
-    pool.forEach(function(p){ p._ps = pickScore(p, maxVal, counts); });
-    prepareNextPickValues(pool);
-    pool.forEach(function(p){ p._ds = liveDecisionScore(p, counts); });
-    pool.sort(function(a, b){ return (b._ds || 0) - (a._ds || 0) || (b._ps || 0) - (a._ps || 0); });
-    var html = balanceAlert() + alertBanners();
-    // Assistant looks across your whole draft capital: a player you can likely
-    // get at a later owned pick is flagged so you can spend this pick elsewhere.
-    var nextPick = nextOwnedAfterCurrent();
-    for (var i = 0; i < Math.min(pool.length, 50); i++){
-      var p = pool[i];
-      var opts = { reason: pickReason(p, counts, { rank: i + 1 }), rank: i + 1 };
-      if (nextPick){
-        var wp = availProb(p, nextPick);
-        if (wp != null){
-          // Always surface the odds this player is still there at your next pick.
-          // A strong likelihood gets the explicit "can wait" nudge; otherwise just
-          // show the survival % (avoids printing the same number twice).
-          if (wp >= 55) opts.wait = { pn: nextPick, prob: wp };
-          else opts.availAt = { pn: nextPick, prob: wp };
-        }
-      }
-      html += playerRowHtml(p, opts);
-    }
-    listInto(html);
-  }
+  
 
   // ── My Team (roster slots) ──────────────────────────────────────────────────
   function lineupSlots(){
@@ -9584,25 +9538,7 @@ if (typeof window !== 'undefined') {
     var r = Math.floor((pn - 1) / teams) + 1, p = (pn - 1) % teams + 1;
     return r + '.' + (p < 10 ? '0' : '') + p;
   }
-  function _parsePickNums(s){
-    // Accepts overall pick numbers ("22") and round.pick ("2.10"), separated
-    // by commas, spaces, or slashes - the iOS numeric keypad has no comma, so
-    // any reasonable separator must work.
-    var teams = state.teams || 12;
-    return String(s || '').split(/[,\s\/;]+/)
-      .map(function(t){
-        t = t.trim();
-        if (!t) return NaN;
-        var m = t.match(/^(\d{1,2})\.(\d{1,2})$/);
-        if (m){
-          var r = parseInt(m[1], 10), p = parseInt(m[2], 10);
-          if (r >= 1 && p >= 1 && p <= teams) return (r - 1) * teams + p;
-          return NaN;
-        }
-        return parseInt(t, 10);
-      })
-      .filter(function(n){ return n >= 1 && n <= 600; });
-  }
+  
   function drPickTradeOpen(){
     var m = document.getElementById('drModal');
     var msg = document.getElementById('drModalMsg');

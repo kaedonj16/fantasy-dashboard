@@ -6542,17 +6542,7 @@ window.glSetAvgTot = function (mode, el) {
   });
 };
 
-function getRoleGrade(roleScore) {
-  // Calibrated for role_score v2 (absolute "% of an elite role"): only true
-  // alphas/bellcows reach Elite, solid weekly starters land Good/Great, and the
-  // long tail of depth players is Limited.
-  if (roleScore >= 90) return 'Elite';      // true alpha / bellcow
-  if (roleScore >= 75) return 'Great';      // clear feature role
-  if (roleScore >= 60) return 'Good';       // solid starter
-  if (roleScore >= 45) return 'Average';    // rotational starter / flex
-  if (roleScore >= 30) return 'Below Avg';  // committee / depth
-  return 'Limited';
-}
+
 
 const _advMetricsCache = new Map();
 const _advRanksCache = new Map(); // session cache for player-metric-ranks responses
@@ -8321,18 +8311,7 @@ function advShowInfoTip(e) {
   _advPositionTip(tip, e.currentTarget);
 }
 
-function cmpToggleSection(wrapId, headerEl) {
-  const wrap = document.getElementById(wrapId);
-  if (!wrap) return;
-  const collapsed = wrap.style.display === 'none';
-  wrap.style.display = collapsed ? '' : 'none';
-  const chev = headerEl ? headerEl.querySelector('.pm-collapse-chevron') : null;
-  if (chev) chev.innerHTML = collapsed ? '&#9662;' : '&#9656;';
-  const hint = headerEl ? headerEl.querySelector('.pm-collapse-hint') : null;
-  if (hint) hint.textContent = collapsed ? 'click to collapse' : 'click to expand';
-  // Keep the hint visible while a section is collapsed so it's discoverable
-  if (hint) hint.style.opacity = collapsed ? '' : '0.8';
-}
+
 
 function pmWtRender(wrap, position) {
   var allWeeks = wrap._weeklyData || [];

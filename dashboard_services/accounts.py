@@ -478,14 +478,6 @@ def consume_private_provider_connection(token: str) -> Optional[dict]:
     }
 
 
-def consume_private_espn_connection(token: str) -> Optional[dict]:
-    """ESPN-compatible consume; drops the provider key for historical callers."""
-    pending = consume_private_provider_connection(token)
-    if not pending:
-        return None
-    pending.pop("provider", None)
-    return pending
-
 
 def peek_private_provider_connection(
     token: str, provider: str, league_id: str, season: int,

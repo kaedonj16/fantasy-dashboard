@@ -7,7 +7,6 @@ attributes, and javascript: URLs. Keeps the small tag set used by
 from __future__ import annotations
 
 from html.parser import HTMLParser
-from typing import Iterable
 from urllib.parse import urlparse
 
 # Tags the AI renderer / fallbacks emit. Anything else is dropped (contents kept).
@@ -191,5 +190,3 @@ def sanitize_ai_html(raw: str | None) -> str:
     return parser.result()
 
 
-def sanitize_ai_html_fragments(parts: Iterable[str | None]) -> str:
-    return "".join(sanitize_ai_html(p) for p in parts)

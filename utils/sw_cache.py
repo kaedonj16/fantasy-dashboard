@@ -78,7 +78,6 @@ ASSET_FILES = (
     "critical-home.css",
     "offline.html",
     "manifest.json",
-    "analytics_labels.js",
     "cheat_sheet.js",
     "custom_selects.js",
     "draft_board_core.js",

@@ -8,15 +8,11 @@ from dashboard_services.providers.base import (
     BRACKET, DRAFT_RESULTS, UnsupportedCapabilityError,
 )
 from dashboard_services.providers.registry import (
-    get_provider, get_provider_capabilities, normalize_platform,
+    get_provider,
 )
 
 logger = logging.getLogger(__name__)
 
-
-def norm_platform(platform: str) -> str:
-    """Retain the legacy blank-to-Sleeper behavior; explicit unknowns fail."""
-    return normalize_platform(platform)
 
 
 def _yahoo_token(league_id: str = "", season: int = 0) -> str:

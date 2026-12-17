@@ -109,7 +109,7 @@ def record_daily_and_movement(
     if not odds:
         return {}
     try:
-        from datetime import date, timezone, datetime
+        from datetime import timezone, datetime
         _ensure_daily_table()
         today = datetime.now(timezone.utc).date().isoformat()
 

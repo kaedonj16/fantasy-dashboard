@@ -24,6 +24,3 @@ def load_feed():
     return feed
 
 
-def has_calls():
-    feed = load_feed()
-    return bool(feed and feed["events"])

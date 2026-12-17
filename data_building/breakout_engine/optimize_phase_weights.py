@@ -31,7 +31,6 @@ import json
 import math
 import os
 import re
-import sys
 from copy import deepcopy
 from datetime import date
 from typing import Dict, List, Optional, Tuple
@@ -56,8 +55,6 @@ except ImportError:
     HAS_SKLEARN = False
 
 from .backtest_breakout_model import (
-    run_backtest,
-    BacktestRecord,
     _load_historical_fantasy_rankings,
     _label_breakouts,
     _build_candidate_player_list,
