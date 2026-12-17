@@ -54495,13 +54495,24 @@ def _notify_changelog_on_startup():
         tag = latest.get("tag", "update")
         text = latest.get("text", "")
         link = latest.get("link", "/")
-        # Title: prefer the entry's own headline (the short label before the first
-        # colon, e.g. "Even It Out") over a generic tag word. iOS already shows
+        # Title: prefer the entry's explicit title, then its own headline (the
+        # short label before the first colon, e.g. "Even It Out"), over a
+        # generic tag word. iOS already shows
         # "… from BR Fantasy" under the app name, so the title must NOT repeat it --
         # the old "BR Fantasy: New" rendered as "BR Fantasy: New from BR Fantasy".
         tag_labels = {"feature": "New feature", "new": "What's new", "fix": "Fix", "update": "Update"}
         title = tag_labels.get(tag, "Update")
-        if ":" in text:
+        # An explicit title on the entry wins over the colon rule below
+        # (mirroring _entryHeadline in static/app.js). The push body
+        # stays the full text, unless the text literally opens with
+        # "<title>:", in which case the body is what follows it.
+        explicit_title = (latest.get("title") or "").strip()
+        if explicit_title:
+            title = explicit_title
+            if text.startswith(explicit_title + ":"):
+                text = text[len(explicit_title) + 1:].strip()
+                text = text[:1].upper() + text[1:]  # body reads as its own sentence
+        elif ":" in text:
             head, rest = text.split(":", 1)
             head = head.strip()
             # A real headline is short and not itself a full sentence.

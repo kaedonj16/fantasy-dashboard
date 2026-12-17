@@ -23,12 +23,14 @@ CHANGELOG = [
     {
         "date": "2026-12-14",
         "tag": "feature",
+        "title": "Autopilot gets its own bell tab",
         "text": "Autopilot now has its own tab in the notification bell, next to Updates and ScoreZone, and its own section in Notification Settings where Autopilot Alerts can be turned off in one place.",
         "link": "/autopilot"
     },
     {
         "date": "2026-12-12",
         "tag": "feature",
+        "title": "Value labels for every team",
         "text": "Teams pages now carry a value label for every team (like Contender, Rebuilder, or Aging Core, with a trait when one is earned), built from what the roster's dynasty value actually sits in. Tap a label to see the numbers behind it, and the full set is explained in the page legend.",
         "link": "/teams"
     },
@@ -47,12 +49,14 @@ CHANGELOG = [
     {
         "date": "2026-12-11",
         "tag": "update",
+        "title": "Recent Form stats in the card header",
         "text": "Recent Form in player modals now puts the last 5 average, high and low right in the card header. Hover or tap those stats for the total, the median, and the week and opponent of the high and low games.",
         "link": "/players"
     },
     {
         "date": "2026-12-11",
         "tag": "update",
+        "title": "Draft Room assistant rail collapses",
         "text": "The Draft Room assistant rail now collapses and expands with a smooth animation, and the board's team headers are slimmer, so the board gets more room with one click.",
         "link": "/draft"
     },
@@ -65,6 +69,7 @@ CHANGELOG = [
     {
         "date": "2026-12-11",
         "tag": "update",
+        "title": "Draft Database boards, cleaner layout",
         "text": "Draft Database boards got a cleaner, denser layout and their pick grades were corrected: boards graded before the current grading model now show the current grades, so an elite season taken in the first round reads as the steal it was.",
         "link": "/draft-database"
     },
@@ -125,6 +130,7 @@ CHANGELOG = [
     {
         "date": "2026-12-08",
         "tag": "feature",
+        "title": "Weekly Recap adds the Playoff Picture",
         "text": "The Weekly Recap now carries the Playoff Picture from Weekly Wrapped, and its Up Next preview adds the Game of the Week stakes, form and season series.",
         "link": "/weekly"
     },
@@ -137,6 +143,7 @@ CHANGELOG = [
     {
         "date": "2026-12-07",
         "tag": "feature",
+        "title": "League picker with a default league",
         "text": "Opening the site now asks which league you want to view. Set a default league and opening goes straight to it every time.",
         "link": "/"
     },
@@ -149,6 +156,7 @@ CHANGELOG = [
     {
         "date": "2026-12-05",
         "tag": "update",
+        "title": "Homepage shows the live trade count",
         "text": "The homepage now shows the live count of real trades behind the trade values.",
         "link": "/"
     },

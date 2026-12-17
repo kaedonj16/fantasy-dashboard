@@ -22663,8 +22663,9 @@ document.addEventListener("DOMContentLoaded", () => {
     return months[d.getMonth()] + " " + d.getDate();
   }
 
-  // Mirror of the push-title rule in app.py's changelog notifier: a short
-  // colon head is the headline, the rest is the body. The head limit is
+  // Mirror of the push-title rule in app.py's changelog notifier: an
+  // explicit entry title wins; otherwise a short colon head is the
+  // headline and the rest is the body. The head limit is
   // 80 chars (real heads run 41-69 chars; the 2026-12-15 playoff-mode
   // head is 68). With no usable head, the title is the entry's tag label
   // and the full text is the body -- never the full text as the title
@@ -22672,6 +22673,19 @@ document.addEventListener("DOMContentLoaded", () => {
   const _ENTRY_TAG_LABELS = { feature: "New feature", new: "What's new", fix: "Fix", update: "Update" };
   function _entryHeadline(entry) {
     const text = entry.text || "";
+    // An explicit title on the entry wins over the colon rule below
+    // (mirrors the push-title rule in app.py). The body is the full
+    // text, unless the text literally opens with "<title>:", in which
+    // case the body is what follows it.
+    const explicit = (entry.title || "").trim();
+    if (explicit) {
+      let body = text;
+      if (text.startsWith(explicit + ":")) {
+        body = text.slice(explicit.length + 1).trim();
+        if (body) body = body.charAt(0).toUpperCase() + body.slice(1);
+      }
+      return { title: explicit, body: body };
+    }
     const idx = text.indexOf(":");
     if (idx > 0) {
       const head = text.slice(0, idx).trim();
