@@ -4657,7 +4657,7 @@ input[type="search"] {
 .ld-btn:hover { transform: translateY(-1px); box-shadow: 0 8px 18px rgba(18,45,75,.16); }
 .ld-btn-royal { background: #122d4b; }
 .ld-btn-sky { background: #0284c7; }
-:root[data-theme="dark"] .ld-btn-navy { background: #0369a1; }
+:root[data-theme="dark"] .ld-btn-navy { background: #122d4b; }
 .ld-hero-note { font-size: 13px; color: var(--text-muted); margin: 0; }
 .ld-hero-note strong { color: #16a34a; }
 .ld-board-wrap { min-width: 0; display: flex; }
@@ -4715,7 +4715,7 @@ html[data-theme="dark"] .hp-mb-strip-wk { background: rgba(2, 132, 199, .18); bo
 .ld-demo-verdict.lose { background: rgba(239,68,68,.07); border: 1px solid rgba(239,68,68,.32); }
 .ld-demo-foot { display: flex; align-items: center; gap: 14px; margin-top: 14px; flex-wrap: wrap; }
 .ld-mini-btn { background: #122d4b; color: #fff; border: 0; font: inherit; font-weight: 700; font-size: 13px; padding: 9px 16px; border-radius: 8px; cursor: pointer; }
-:root[data-theme="dark"] .ld-mini-btn { background: #0369a1; }
+:root[data-theme="dark"] .ld-mini-btn { background: #122d4b; }
 .ld-demo-note { font-size: 12px; color: var(--text-muted); line-height: 1.5; flex: 1; min-width: 220px; }
 
 /* quote */
@@ -4917,7 +4917,7 @@ html:has(.home-page) { scroll-behavior: smooth; }
 .ld-sticky-connect { position: fixed; left: 12px; right: 12px; bottom: calc(76px + env(safe-area-inset-bottom, 0px)); z-index: 60; display: none; }
 .ld-sticky-connect[hidden] { display: none !important; }
 .ld-sticky-connect-btn { display: block; text-align: center; background: #122d4b; color: #fff; font-weight: 800; font-size: 15px; padding: 14px 18px; border-radius: 12px; text-decoration: none; box-shadow: 0 12px 28px rgba(18,45,75,.35); }
-:root[data-theme="dark"] .ld-sticky-connect-btn { background: #0369a1; }
+:root[data-theme="dark"] .ld-sticky-connect-btn { background: #122d4b; }
 @media (max-width: 1024px) { .ld-sticky-connect { display: block; } .ld-sticky-connect[hidden] { display: none !important; } }
 /* ── Home reimagine: full-page parity pass ──
    The sections around the connect card take the approved mock's grammar:
