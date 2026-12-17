@@ -161,16 +161,22 @@ function fetch(url, opts) {
     harness += "var cases = " + json.dumps(_CASES) + ";\n"
     harness += r"""
 var bad = [];
-cases.forEach(function (c) {
+// navigateToLeague now clears the destination's SW page-cache shell
+// before navigating (async, bounded), so the href lands a tick later:
+// run the cases sequentially and let each navigation settle first.
+(async function () {
+for (var ci = 0; ci < cases.length; ci++) {
+  var c = cases[ci];
   fetches = [];
   locationHref = null;
   window.location.pathname = c.from;
   window.location.href = '';
   navigateToLeague(c.to[0], c.to[1], c.to[2]);
+  await new Promise(function (r) { setTimeout(r, 30); });
   if (c.want_refresh) {
     if (fetches.length !== 1 || fetches[0].url !== '/api/refresh-league') {
       bad.push(c.from + ' missing refresh-league fetch');
-      return;
+      continue;
     }
     var body = JSON.parse(fetches[0].opts.body);
     if (String(body.league_id) !== String(c.want_league)) {
@@ -185,7 +191,7 @@ cases.forEach(function (c) {
   if (window.location.href !== c.want_dest) {
     bad.push(c.from + ' dest=' + window.location.href + ' want ' + c.want_dest);
   }
-});
+}
 // Same-league is a no-op (no fetch, no navigation).
 fetches = [];
 window.location.pathname = '/sleeper/2026/aaa/draft';
@@ -196,6 +202,7 @@ if (fetches.length || window.location.href) {
 }
 if (bad.length) { console.error(bad.join('\n')); process.exit(1); }
 process.exit(0);
+})();
 """
     with tempfile.TemporaryDirectory() as td:
         fp = os.path.join(td, "league_switch_check.js")
