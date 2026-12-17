@@ -9,6 +9,8 @@ from __future__ import annotations
 
 
 # --- imports carried over from utils/utils.py ---
+import glob
+import gzip
 import json
 import logging as _logging
 import os
@@ -221,12 +223,55 @@ def path_dynastyprocess_values() -> str:
     return os.path.join(DATA_DIR, "dynastyprocess_values.csv")
 
 # --- utils/utils.py L320 ---
+_GZIP_MAGIC = b"\x1f\x8b"
+
+
 def read_json(path: str) -> Optional[dict]:
+    """Parse a JSON file, transparently handling gzip storage.
+
+    Sniffs the first two bytes of the content: a gzipped file (the shipped
+    historical Sleeper weekly stats are stored as .json.gz) decompresses
+    in memory; a plain file parses exactly as before. The sniff is by
+    content, not extension, so the sleeper_stats directory -- shipped
+    .json.gz next to runtime-written plain .json -- reads correctly in
+    its mixed state. One open per read, same as the plain path always was.
+    """
     try:
-        with open(path, "r", encoding="utf-8") as f:
-            return json.load(f)
+        with open(path, "rb") as f:
+            raw = f.read()
     except FileNotFoundError:
         return None
+    if raw[:2] == _GZIP_MAGIC:
+        raw = gzip.decompress(raw)
+    return json.loads(raw)
+
+
+def resolve_json_path(path: str) -> str:
+    """Existing-file variant of a .json path: plain first, then .json.gz.
+
+    Readers that build the plain path for a shipped historical cache file
+    resolve through here so both storage formats work. Returns the plain
+    path unchanged when neither variant exists, so callers keep their
+    existing missing-file handling.
+    """
+    p = str(path)
+    if os.path.exists(p) or not p.endswith(".json"):
+        return p
+    gz = p + ".gz"
+    return gz if os.path.exists(gz) else p
+
+
+def glob_json_files(pattern: str) -> list:
+    """glob() for JSON files, matching both .json and .json.gz variants.
+
+    Plain matches come first (a runtime-written plain file wins over a
+    shipped gzipped one for first-match callers), gzipped matches follow.
+    Patterns not ending in .json behave exactly like glob.glob.
+    """
+    files = glob.glob(pattern)
+    if pattern.endswith(".json"):
+        files += glob.glob(pattern + ".gz")
+    return files
 
 # --- utils/utils.py L332 ---
 try:

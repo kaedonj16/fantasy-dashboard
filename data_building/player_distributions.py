@@ -115,13 +115,13 @@ def _week_files(season: int) -> Dict[str, List[dict]]:
         return hit[1]
     out: Dict[str, List[dict]] = {}
     try:
+        from utils.data_cache import glob_json_files, read_json
         pattern = os.path.join(
             str(CACHE_DIR), "sleeper_stats", f"sleeper_stats_s{int(season)}_w*.json"
         )
-        for path in sorted(glob.glob(pattern)):
+        for path in sorted(glob_json_files(pattern)):
             try:
-                with open(path) as fh:
-                    weekly = json.load(fh) or {}
+                weekly = read_json(path) or {}
             except Exception:
                 continue
             for pid, row in weekly.items():

@@ -9,7 +9,7 @@ from typing import Any, Dict, List
 
 import requests
 
-from utils.utils import load_relevant_index, write_json, read_json
+from utils.utils import load_relevant_index, write_json, read_json, resolve_json_path
 
 SLEEPER_BASE = "https://api.sleeper.app"
 SLEEPER_STATS_BASE = "https://api.sleeper.com"  # or .com depending on your system
@@ -55,24 +55,28 @@ def fetch_week_stats(season: int, week: int, force: bool = False) -> Dict[str, A
     """
     cache_path = Path(_week_cache_path(season, week))
     cache_path.parent.mkdir(parents=True, exist_ok=True)
+    # Shipped historical weeks are stored gzipped (.json.gz); the writer
+    # below keeps producing plain .json for runtime-fetched weeks. Read
+    # whichever variant exists; writes always target the plain path.
+    read_path = Path(resolve_json_path(str(cache_path)))
 
     # 1) Load: a non-empty cache wins; an empty-but-fresh cache is kept to avoid
     #    hammering Sleeper for weeks with no games yet. Empty + stale falls
     #    through to a refetch so real stats land once the games are played.
     #    force=True skips the read so the in-progress week always refetches.
-    if not force and cache_path.exists():
+    if not force and read_path.exists():
         try:
-            data = read_json(str(cache_path))
+            data = read_json(str(read_path))
             if isinstance(data, dict):
-                if data or _is_cache_fresh(str(cache_path)):
+                if data or _is_cache_fresh(str(read_path)):
                     return data
-                print(f"[sleeper_bulk_stats] Empty stale cache {cache_path.name}; refetching...")
+                print(f"[sleeper_bulk_stats] Empty stale cache {read_path.name}; refetching...")
             else:
-                print(f"[sleeper_bulk_stats] Existing file is not a dict ({type(data)}): {cache_path.name}. Refetching...")
+                print(f"[sleeper_bulk_stats] Existing file is not a dict ({type(data)}): {read_path.name}. Refetching...")
         except json.JSONDecodeError as e:
-            print(f"[sleeper_bulk_stats] Corrupt JSON at {cache_path.name}: {e}. Refetching...")
+            print(f"[sleeper_bulk_stats] Corrupt JSON at {read_path.name}: {e}. Refetching...")
         except Exception as e:
-            print(f"[sleeper_bulk_stats] Error reading {cache_path.name}: {e}. Refetching...")
+            print(f"[sleeper_bulk_stats] Error reading {read_path.name}: {e}. Refetching...")
 
     # 2) Fetch if missing / bad
     url = f"{SLEEPER_BASE}/v1/stats/nfl/regular/{season}/{week}"

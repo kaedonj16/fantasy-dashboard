@@ -1805,7 +1805,8 @@ def _build_ros_map(season: int, start_week: int, updated: str) -> Optional[dict]
         team_week_rushes: Dict[Tuple[str, int], float] = {}
         team_week_rb_room: Dict[Tuple[str, int], float] = {}
         team_week_points: Dict[Tuple[str, int], float] = {}
-        stat_paths: List[str] = sorted(_glob.glob(os.path.join(
+        from utils.data_cache import glob_json_files, read_json
+        stat_paths: List[str] = sorted(glob_json_files(os.path.join(
             CACHE_DIR, "sleeper_stats", f"sleeper_stats_s{season}_w*.json")))
         for path in stat_paths:
             try:
@@ -1816,8 +1817,7 @@ def _build_ros_map(season: int, start_week: int, updated: str) -> Optional[dict]
             if yr == season and week >= start_week:
                 continue  # only completed weeks carry played stats
             try:
-                with open(path) as fh:
-                    rows = _json.load(fh)
+                rows = read_json(path)
             except Exception:
                 continue
             if not isinstance(rows, dict):

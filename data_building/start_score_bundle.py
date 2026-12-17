@@ -197,9 +197,10 @@ def _sleeper_stats_week_num(path: str) -> int:
 
 
 def _stat_files(season: int) -> List[str]:
+    from utils.data_cache import glob_json_files
     from utils.paths import CACHE_DIR
     pattern = os.path.join(CACHE_DIR, "sleeper_stats", f"sleeper_stats_s{int(season)}_w*.json")
-    return sorted(glob.glob(pattern), key=_sleeper_stats_week_num)
+    return sorted(glob_json_files(pattern), key=_sleeper_stats_week_num)
 
 
 def _variant_week_points(season: int, scoring: dict):
@@ -220,6 +221,7 @@ def _variant_week_points(season: int, scoring: dict):
 
     Never raises; returns empty maps on failure.
     """
+    from utils.data_cache import read_json
     from utils.fantasy_scoring import (
         score_stats, stat_row_is_appearance, week_stat_points,
     )
@@ -236,8 +238,7 @@ def _variant_week_points(season: int, scoring: dict):
         last_idx = list(range(max(0, len(files) - 4), len(files)))
         for widx, wf in enumerate(files):
             try:
-                with open(wf) as f:
-                    wdata = json.load(f)
+                wdata = read_json(wf)
             except Exception:
                 continue
             if not isinstance(wdata, dict):

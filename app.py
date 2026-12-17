@@ -141,8 +141,12 @@ from utils.utils import (
     fetch_week_projections,
     get_live_game_ids_for_today,
     get_week_projections_cached,
+    glob_json_files,
     load_idp_index,
     load_model_value_table,
+    read_json,
+    read_json_cached,
+    resolve_json_path,
     load_players_index,
     load_teams_index,
     load_usage_table,
@@ -19096,7 +19100,7 @@ def _load_season_weekly_points(season: int, scoring_settings: dict,
     # and kick the fill in the background; the modal warm path runs the
     # synchronous ensure so steady-state opens never see the gap.
     pattern = os.path.join(CACHE_DIR, "sleeper_stats", f"sleeper_stats_s{season}_w*.json")
-    files = glob.glob(pattern)
+    files = glob_json_files(pattern)
     newest = max((os.path.getmtime(p) for p in files), default=0.0)
     if hit and time.time() - hit[0] < _WEEKLY_PTS_TTL and newest <= hit[0]:
         return hit[1]
@@ -19115,8 +19119,7 @@ def _load_season_weekly_points(season: int, scoring_settings: dict,
             if _sleeper_stats_week_num(wf) not in effective_weeks:
                 continue
             try:
-                with open(wf) as f:
-                    week_stats = json.load(f)
+                week_stats = read_json(wf)
             except Exception:
                 continue
             if not isinstance(week_stats, dict):
@@ -19159,7 +19162,7 @@ def _load_season_snap_totals(season: int) -> dict:
     key = (int(season), completed_weeks)
     hit = _SNAP_TOTALS_CACHE.get(key)
     pattern = os.path.join(CACHE_DIR, "sleeper_stats", f"sleeper_stats_s{season}_w*.json")
-    files = glob.glob(pattern)
+    files = glob_json_files(pattern)
     newest = max((os.path.getmtime(p) for p in files), default=0.0)
     if hit and time.time() - hit[0] < _WEEKLY_PTS_TTL and newest <= hit[0]:
         return hit[1]
@@ -19171,8 +19174,7 @@ def _load_season_snap_totals(season: int) -> dict:
             if _sleeper_stats_week_num(wf) not in completed_weeks:
                 continue
             try:
-                with open(wf) as f:
-                    week_stats = json.load(f)
+                week_stats = read_json(wf)
             except Exception:
                 continue
             if not isinstance(week_stats, dict):
@@ -19257,7 +19259,7 @@ def _season_weekstat_points(season: int, scoring_settings: dict, pos: str = ""):
         te_flag = "TE" if str(pos or "").upper() == "TE" else ""
         key = (int(season), sig, te_flag)
         pattern = os.path.join(CACHE_DIR, "sleeper_stats", f"sleeper_stats_s{int(season)}_w*.json")
-        files = sorted(glob.glob(pattern), key=_sleeper_stats_week_num)
+        files = sorted(glob_json_files(pattern), key=_sleeper_stats_week_num)
         newest = max((os.path.getmtime(p) for p in files), default=0.0)
         now = time.time()
         hit = _WEEKSTAT_PTS_CACHE.get(key)
@@ -19268,8 +19270,7 @@ def _season_weekstat_points(season: int, scoring_settings: dict, pos: str = ""):
         per_pid: dict = {}
         for widx, wf in enumerate(files):
             try:
-                with open(wf) as f:
-                    wdata = json.load(f)
+                wdata = read_json(wf)
             except Exception:
                 continue
             if not isinstance(wdata, dict):
@@ -27397,7 +27398,7 @@ def _compute_fpts_against(season: int, scoring_settings=None, completed_through_
             pid_to_info[str(pid)] = (team, pos)
 
     # Weekly stats files: sleeper_stats_s{year}_w{week}_*.json
-    stat_files = sorted(_glob.glob(
+    stat_files = sorted(glob_json_files(
         os.path.join(CACHE_DIR, "sleeper_stats", f"sleeper_stats_s{season}_w*.json")
     ))
 
@@ -27440,7 +27441,7 @@ def _compute_fpts_against(season: int, scoring_settings=None, completed_through_
                     games_played[away].add((week, home))
 
             # Load stats
-            stats_data = json.load(open(stat_file, encoding="utf-8"))
+            stats_data = read_json(stat_file)
             if not isinstance(stats_data, dict):
                 continue
 
@@ -29895,11 +29896,11 @@ def _sleeper_week_cache_populated(season_year: int, week: int) -> bool:
     """
     try:
         return os.path.getsize(
-            os.path.join(
+            resolve_json_path(os.path.join(
                 CACHE_DIR,
                 "sleeper_stats",
                 f"sleeper_stats_s{int(season_year)}_w{int(week)}.json",
-            )
+            ))
         ) > 2
     except OSError:
         return False
@@ -30076,9 +30077,9 @@ def _week_stat_index_rows(season: int, week: int) -> Dict[str, Optional[dict]]:
     """
     season = int(season)
     week = int(week)
-    path = os.path.join(
+    path = resolve_json_path(os.path.join(
         CACHE_DIR, "sleeper_stats", f"sleeper_stats_s{season}_w{week}.json"
-    )
+    ))
     try:
         mtime = os.path.getmtime(path)
     except OSError:
@@ -30093,8 +30094,7 @@ def _week_stat_index_rows(season: int, week: int) -> Dict[str, Optional[dict]]:
             return hit[1]
         rows: Dict[str, Optional[dict]] = {}
         try:
-            with open(path) as handle:
-                weekly = json.load(handle) or {}
+            weekly = read_json(path) or {}
             _intern = sys.intern
             for pid, s in weekly.items():
                 if not isinstance(s, dict):
@@ -30138,7 +30138,7 @@ def _sleeper_stats_by_week(player_id: str, season_year: int) -> dict:
         CACHE_DIR, "sleeper_stats", f"sleeper_stats_s{season}_w*.json"
     )
     weeks: list = []
-    for path in glob.glob(pattern):
+    for path in glob_json_files(pattern):
         match = re.match(r"sleeper_stats_s\d+_w(\d+)", os.path.basename(path))
         if not match:
             continue
@@ -33257,9 +33257,9 @@ def _lp_weekly_signature() -> tuple:
             sizes = []
             for w in completed:
                 try:
-                    sizes.append(os.path.getsize(os.path.join(
+                    sizes.append(os.path.getsize(resolve_json_path(os.path.join(
                         CACHE_DIR, "sleeper_stats",
-                        f"sleeper_stats_s{season}_w{w}.json")))
+                        f"sleeper_stats_s{season}_w{w}.json"))))
                 except OSError:
                     sizes.append(-1)
             sig = (season, completed, live_week, finals, tuple(sizes))
@@ -33898,7 +33898,7 @@ def _league_ppg_map_cached(season: int, positions: dict, scoring_settings: dict)
         ).hexdigest()[:10]
         key = (int(season), sig)
         pattern = os.path.join(CACHE_DIR, "sleeper_stats", f"sleeper_stats_s{int(season)}_w*.json")
-        newest = max((os.path.getmtime(p) for p in glob.glob(pattern)), default=0.0)
+        newest = max((os.path.getmtime(p) for p in glob_json_files(pattern)), default=0.0)
         now = time.time()
         hit = _LEAGUE_PPG_MAP_CACHE.get(key)
         if hit and now - hit[0] < _WEEKLY_PTS_TTL and newest <= hit[0]:
@@ -38726,7 +38726,7 @@ def api_player_game_logs(player_id: str):
         # (its actuals with it) until something else fetches those weeks.
         _ensure_sleeper_week_files(season)
         if not _PLAYER_DETAIL_YEARS_CACHE or now - _PLAYER_DETAIL_YEARS_CACHE_TS > _PLAYER_DETAIL_YEARS_TTL:
-            stats_files = glob.glob(os.path.join(CACHE_DIR, "sleeper_stats", "sleeper_stats_*.json"))
+            stats_files = glob_json_files(os.path.join(CACHE_DIR, "sleeper_stats", "sleeper_stats_*.json"))
             _fresh_years: set = set()
             for sf in stats_files:
                 bn = os.path.basename(sf)
@@ -39566,10 +39566,9 @@ def _sleeper_team_week_rows(season: int, week: int) -> dict:
         pattern = os.path.join(
             CACHE_DIR, "sleeper_stats", f"sleeper_stats_s{int(season)}_w{int(week)}.json"
         )
-        for path in _glob.glob(pattern):
+        for path in glob_json_files(pattern):
             try:
-                with open(path, encoding="utf-8") as handle:
-                    weekly = _json.load(handle) or {}
+                weekly = read_json(path) or {}
             except Exception:
                 continue
             for key, row in weekly.items():
@@ -39788,14 +39787,13 @@ def _write_def_vs_pos_disk(season: int, fingerprint: str, payload: dict) -> None
 def _def_vs_pos_week_stats(season: int, week: int) -> dict:
     """{player_id: stat_row} for one Sleeper weekly file; {} when missing."""
     try:
-        path = os.path.join(
+        path = resolve_json_path(os.path.join(
             CACHE_DIR, "sleeper_stats",
             f"sleeper_stats_s{int(season)}_w{int(week)}.json",
-        )
+        ))
         if not os.path.exists(path):
             return {}
-        with open(path, encoding="utf-8") as handle:
-            data = json.load(handle)
+        data = read_json(path)
         return data if isinstance(data, dict) else {}
     except Exception:
         logger.debug("defense-vs-position week stats read failed", exc_info=True)

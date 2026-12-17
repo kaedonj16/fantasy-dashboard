@@ -257,12 +257,13 @@ def api_schedule_rankings():
         player_pts_actual: dict = {}
         weeks_with_stats: set  = set()
         for w in weeks:
-            sfiles = _glob.glob(os.path.join(CACHE_DIR, "sleeper_stats", f"sleeper_stats_s{season}_w{w}*.json"))
+            from utils.data_cache import glob_json_files, read_json
+            sfiles = glob_json_files(os.path.join(CACHE_DIR, "sleeper_stats", f"sleeper_stats_s{season}_w{w}*.json"))
             if not sfiles:
                 continue
             weeks_with_stats.add(w)
             try:
-                sd = json.load(open(sfiles[0]))
+                sd = read_json(sfiles[0])
                 if isinstance(sd, dict):
                     for _pid, _stats in sd.items():
                         _pts = float(_stats.get("pts_ppr") or 0)

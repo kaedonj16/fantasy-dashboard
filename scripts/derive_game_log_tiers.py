@@ -61,6 +61,7 @@ from __future__ import annotations
 
 import argparse
 import glob
+import gzip
 import json
 import math
 import os
@@ -192,14 +193,21 @@ def build_pools(cache):
 
     files = []
     for season in SEASONS:
+        # Shipped seasons are stored as .json.gz; runtime seasons are plain.
         files += sorted(glob.glob(os.path.join(
             cache, "sleeper_stats", f"sleeper_stats_s{season}_w*.json")))
+        files += sorted(glob.glob(os.path.join(
+            cache, "sleeper_stats", f"sleeper_stats_s{season}_w*.json.gz")))
     if not files:
         raise SystemExit(f"no sleeper week files under {cache}/sleeper_stats")
 
     for path in files:
-        with open(path) as f:
-            week = json.load(f) or {}
+        if path.endswith(".gz"):
+            with gzip.open(path, "rt", encoding="utf-8") as f:
+                week = json.load(f) or {}
+        else:
+            with open(path) as f:
+                week = json.load(f) or {}
         for pid, row in week.items():
             pid = str(pid)
             pos = pos_of.get(pid)

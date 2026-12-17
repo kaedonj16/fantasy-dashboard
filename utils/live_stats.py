@@ -375,15 +375,21 @@ def sleeper_week_stats_path(season: int, week: int) -> Optional[str]:
     non-dated ``sleeper_stats_s{Y}_w{W}.json`` into cache/sleeper_stats/; some
     backfills also leave a dated ``..._w{W}_{date}.json``. Prefer the freshest.
     """
-    from utils.data_cache import CACHE_DIR
+    from utils.data_cache import CACHE_DIR, resolve_json_path
     stats_dir = CACHE_DIR / "sleeper_stats"
     candidates = list(glob.glob(str(stats_dir / f"sleeper_stats_s{int(season)}_w{int(week)}_*.json")))
+    candidates += list(glob.glob(str(stats_dir / f"sleeper_stats_s{int(season)}_w{int(week)}_*.json.gz")))
     non_dated = stats_dir / f"sleeper_stats_s{int(season)}_w{int(week)}.json"
     if non_dated.exists():
         candidates.append(str(non_dated))
+    # Shipped historical weeks are stored gzipped (.json.gz).
+    non_dated_gz = stats_dir / f"sleeper_stats_s{int(season)}_w{int(week)}.json.gz"
+    if non_dated_gz.exists():
+        candidates.append(str(non_dated_gz))
     if not candidates:
         legacy = CACHE_DIR / f"sleeper_stats_s{int(season)}_w{int(week)}.json"
-        return str(legacy) if legacy.exists() else None
+        resolved = resolve_json_path(str(legacy))
+        return resolved if os.path.exists(resolved) else None
     return max(candidates, key=os.path.getmtime)
 
 # --- utils/utils.py L2375 ---

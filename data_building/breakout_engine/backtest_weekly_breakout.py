@@ -421,14 +421,14 @@ def load_cached_season_series(season: int) -> Tuple[Dict[str, List[Dict]], Dict[
     This makes measurement runnable in CI/development without production DB
     credentials. It intentionally reports routes/red-zone usage as unavailable.
     """
+    from utils.data_cache import glob_json_files, read_json
     from utils.utils import load_players_index
     players = load_players_index() or {}
     series, meta = {}, {}
     pattern = os.path.join("cache", "sleeper_stats", f"sleeper_stats_s{int(season)}_w*.json")
-    for path in sorted(glob.glob(pattern), key=lambda p: int(p.rsplit("_w", 1)[1].split(".")[0])):
+    for path in sorted(glob_json_files(pattern), key=lambda p: int(p.rsplit("_w", 1)[1].split(".")[0])):
         week = int(path.rsplit("_w", 1)[1].split(".")[0])
-        with open(path, encoding="utf-8") as fh:
-            stats = json.load(fh) or {}
+        stats = read_json(path) or {}
         team_targets = {}
         for pid, st in stats.items():
             pm = players.get(str(pid)) or {}
