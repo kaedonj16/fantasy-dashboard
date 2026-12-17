@@ -246,7 +246,7 @@ def test_select_key_points_below_threshold_marks_nothing():
 
 # ── slide rendering ─────────────────────────────────────────────────────────
 
-def _slide(monkeypatch, week, proj_week, **kw):
+def _slide(monkeypatch, week, proj_week, statuses=None, **kw):
     from dashboard_services import matchups as mmod
     monkeypatch.setattr(mmod, "load_teams_index", lambda: {})
     monkeypatch.setattr(mmod, "build_offense_rankings", lambda *_: {})
@@ -263,7 +263,7 @@ def _slide(monkeypatch, week, proj_week, **kw):
 
     matchup = {"left": team("Left", "1", 120.0), "right": team("Right", "2", 100.0)}
     return mmod.render_matchup_slide(
-        "2026", matchup, week, proj_week, {}, {}, {}, {}, {}, **kw)
+        "2026", matchup, week, proj_week, statuses or {}, {}, {}, {}, {}, **kw)
 
 
 def test_completed_week_slide_ships_graph_not_turning_points(monkeypatch):
@@ -275,11 +275,23 @@ def test_completed_week_slide_ships_graph_not_turning_points(monkeypatch):
 
 
 def test_live_week_slide_bar_carries_graph_affordance(monkeypatch):
-    html = _slide(monkeypatch, 5, 4, league_id="L1", platform="sleeper")
+    # A starter in progress means captured plays can exist: the graph
+    # affordance shows.
+    html = _slide(monkeypatch, 5, 4, statuses={"1q": "in_progress"},
+                  league_id="L1", platform="sleeper")
     assert "m-win-bar" in html
     assert "data-wpg" in html
     assert "Win % graph" in html
     assert 'data-left-rid="1"' in html and 'data-right-rid="2"' in html
+
+
+def test_pregame_slide_hides_win_graph_until_available(monkeypatch):
+    # No starter has started, so no plays can have been captured: the
+    # slide keeps the plain win bar with no graph hint or component.
+    html = _slide(monkeypatch, 5, 4, league_id="L1", platform="sleeper")
+    assert "m-win-bar" in html
+    assert "Win % graph" not in html
+    assert "data-wpg" not in html
 
 
 def test_slide_without_platform_keeps_plain_bar(monkeypatch):

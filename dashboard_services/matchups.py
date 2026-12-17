@@ -3229,6 +3229,10 @@ def playoff_need_line(viewer_pts, opp_pts, viewer_left_names,
 # the client fetches the series on first expand and removes the component
 # when the endpoint says no graph exists (outside the Thu-Tue window, or
 # no captured plays), so a slide never shows a graph that has no data.
+# On live/projection weeks the shell itself is gated on availability: it
+# renders only once a starter in the matchup has started (captured plays
+# can exist), so a pregame slide shows the plain win bar with no
+# "Win % graph" hint at all.
 
 _WPG_WINDOW_LABELS = ("Pregame", "Thu night", "Sun 1 PM", "Sun 4 PM", "Sun night", "Mon night")
 
@@ -3303,7 +3307,6 @@ def render_matchup_slide(
         div_records: dict = None,
         league_id: Optional[str] = None,
         rzm_hub_html: str = "",
-        hub_links_html: str = "",
         div_by_rid: Optional[dict] = None,
         streaks: Optional[dict] = None,
         live_week_stats: Optional[dict] = None,
@@ -4391,7 +4394,25 @@ def render_matchup_slide(
             track_bg = f"linear-gradient(to right,{l_bar} {lp}%,{r_bar} {lp}%)"
             _wp_lname = str(m['left'].get('name') or 'left team').replace('"', '')
             _wp_rname = str(m['right'].get('name') or 'right team').replace('"', '')
-            _wpg_on = bool(league_id and platform and not compact)
+            # Hide the Win % graph until it is available: the graph is
+            # rebuilt from captured ScoreZone plays, so before any starter
+            # in this matchup has started there is no line to show and
+            # the bar stays plain (no hint, no chevron, no component).
+            def _wpg_started(_p):
+                _pid = (_p or {}).get("pid")
+                if _pid is None:
+                    return False
+                _st = _status_by_pid.get(_pid)
+                if _st is None:
+                    _st = _status_by_pid.get(str(_pid))
+                return _st in (STATUS_IN_PROGRESS, STATUS_FINAL)
+            _wpg_available = any(
+                _wpg_started(_p)
+                for _side in ("left", "right")
+                for _p in ((m.get(_side) or {}).get("starters") or [])
+                if _p
+            )
+            _wpg_on = bool(league_id and platform and not compact and _wpg_available)
             _wpg_hint = _WPG_HINT_HTML if _wpg_on else ""
             win_bar_html = f"""<div class="m-win-bar" role="img" aria-label="Win probability: {_wp_lname} {lp} percent, {_wp_rname} {rp} percent">
   <span class="m-wp-pct" style="color:{l_col};">{lp}%</span>
@@ -4698,7 +4719,6 @@ def render_matchup_slide(
           {_espn_avatar(m['right'])}
         </div>
         {win_bar_html}
-        {hub_links_html}
         {need_html}
         <div class="m-espn-teams">
           {_espn_team_info(m['left'], 'left')}

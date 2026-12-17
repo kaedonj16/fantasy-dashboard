@@ -59631,32 +59631,6 @@ table.rz-bs-table.rz-bs-teamcmp tr.rz-bs-teamcmp-bar td:last-child { padding-lef
 /* ── ScoreZone Moments (matchup page) ─────────────────────────────────────────
    Compact row under the win probability bar; opens a ScoreZone-styled modal. */
 .rzm-row { margin-top: 10px; }
-/* Matchup slide cross-links (discovery fix, 2026-12-16): one hairline
-   row under the win bar on the viewer's own slide only. */
-.m-xlinks {
-    display: flex;
-    gap: 22px;
-    flex-wrap: wrap;
-    margin-top: 8px;
-    padding-top: 8px;
-    border-top: 1px solid var(--border);
-}
-.m-xlink {
-    display: inline-flex;
-    align-items: baseline;
-    gap: 7px;
-    text-decoration: none;
-}
-.m-xlink-title {
-    font-size: 13px;
-    font-weight: 700;
-    color: var(--accent);
-}
-.m-xlink-sub {
-    font-size: 12px;
-    color: var(--text-subtle);
-}
-.m-xlink:hover .m-xlink-title { text-decoration: underline; }
 /* ── League Scores tab ─────────────────────────────────────────────────── */
 .ls-tabs { display: flex; gap: 4px; margin-bottom: 10px; background: var(--card-soft); border-radius: var(--radius-pill); padding: 3px; }
 .ls-tab { flex: 1; border: 0; background: transparent; color: var(--text-muted); font-size: 13px; font-weight: 600; padding: 7px 12px; border-radius: calc(var(--radius-pill) - 3px); cursor: pointer; } /* concentric: .ls-tabs --radius-pill shell, 3px inset */
