@@ -17,7 +17,7 @@ from dashboard_services.api import get_nfl_state
 from dashboard_services.picks import is_dead_pick, load_pick_value_table
 from data_building.external_data.player_history import load_player_history_df, build_player_history_features
 from data_building.external_data.player_investment import load_player_investment_context
-from data_building.value_guardrails import basket_mean, blend_wls_value, breaker_cap, ema_anchor_scale, headroom_capped, joint_clamp_pair, move_directions_agree, overmarket_capped, qb_te_fc_capped, quantile_map_to_reference, scarcity_curve_correct, sf_nonqb_floor
+from data_building.value_guardrails import basket_mean, blend_wls_value, breaker_cap, ema_anchor_scale, headroom_capped, identity_checked_value, joint_clamp_pair, move_directions_agree, overmarket_capped, qb_te_fc_capped, quantile_map_to_reference, scarcity_curve_correct, sf_nonqb_floor
 from utils.paths import DATA_DIR
 from utils.utils import load_teams_index, normalize_name, load_players_index, load_model_value_table
 from utils.coerce import safe_int as _safe_int
@@ -661,8 +661,8 @@ def market_match_key(name, team) -> tuple[str, str]:
     return (normalize_name(str(name or "")), team_key)
 
 
-def market_map_lookup(value_map: dict, key) -> float:
-    """Look a player up in a name+team keyed market map.
+def market_map_matched_key(value_map: dict, key):
+    """The map key a (name, team) lookup resolves to, or None.
 
     Exact key first. When the team leg misses (a mid-season trade one
     source has registered and the other has not), fall back to the name
@@ -670,10 +670,37 @@ def market_map_lookup(value_map: dict, key) -> float:
     name (Josh Allen the QB vs Josh Allen the LB) never guesses.
     """
     if key in value_map:
-        return float(value_map[key])
+        return key
     name = key[0]
-    vals = [v for (n, _t), v in value_map.items() if n == name]
-    return float(vals[0]) if len(vals) == 1 else 0.0
+    keys = [k for k in value_map if k[0] == name]
+    return keys[0] if len(keys) == 1 else None
+
+
+def market_map_lookup(value_map: dict, key) -> float:
+    """Look a player up in a name+team keyed market map (see
+    market_map_matched_key for the matching rules)."""
+    matched = market_map_matched_key(value_map, key)
+    return float(value_map[matched]) if matched is not None else 0.0
+
+
+def market_map_lookup_checked(value_map: dict, pos_map: dict, key,
+                              player_position) -> float:
+    """market_map_lookup with an identity check on the matched row.
+
+    ``pos_map`` carries the source row's position per map key. A matched
+    read whose source position disagrees with the pool record's position
+    belongs to a different player who shares the name (the name-only
+    fallback cannot see the pool-side duplicate: the map holds ONE
+    Antonio Williams, the Commanders WR, while the pool also holds the
+    journeyman RB of the same name) and is rejected — see
+    identity_checked_value in value_guardrails.
+    """
+    matched = market_map_matched_key(value_map, key)
+    if matched is None:
+        return 0.0
+    return identity_checked_value(
+        float(value_map[matched]), (pos_map or {}).get(matched),
+        player_position)
 
 
 def second_source_pick(ktc_norm: float, dp_norm: float) -> tuple[float, bool]:
@@ -1175,6 +1202,10 @@ def rewrite_value_table_with_model() -> Path:
     # Canonical-keyed DP maps for both formats (see market_match_key: the
     # old exact name+team match silently missed suffixed names and JAC).
     dp_1qb_map: dict[tuple[str, str], float] = {}
+    # Source positions per match key, for the identity check on
+    # name-matched reads (market_map_lookup_checked): a same-name row at
+    # a different position is a different player, not coverage.
+    dp_pos_map: dict[tuple[str, str], str] = {}
     try:
         dp_raw = pd.read_csv(DATA_DIR / "dynastyprocess_values.csv")
         dp_df_full = dp_raw.copy()  # Populate dp_df_full with the actual data
@@ -1183,6 +1214,10 @@ def rewrite_value_table_with_model() -> Path:
                 key = market_match_key(row.get("player", ""), row.get("team", ""))
                 if not key[0]:
                     continue
+                if "pos" in dp_raw.columns:
+                    _dpos = str(row.get("pos") or "").strip().upper()
+                    if _dpos:
+                        dp_pos_map.setdefault(key, _dpos)
                 if "value_2qb" in dp_raw.columns:
                     val_2qb = row.get("value_2qb")
                     if pd.notna(val_2qb) and float(val_2qb) > 0:
@@ -1199,6 +1234,7 @@ def rewrite_value_table_with_model() -> Path:
     # older than 48h, in which case every player falls back to DP below.
     ktc_1qb_map: dict[tuple[str, str], float] = {}
     ktc_sf_map: dict[tuple[str, str], float] = {}
+    ktc_pos_map: dict[tuple[str, str], str] = {}
     try:
         from data_building.external_data.external_values_scraper import (
             load_keeptradecut_values,
@@ -1208,6 +1244,9 @@ def rewrite_value_table_with_model() -> Path:
             _key = market_match_key(_r.get("name", ""), _r.get("team", ""))
             if not _key[0]:
                 continue
+            _kpos = str(_r.get("position") or "").strip().upper()
+            if _kpos:
+                ktc_pos_map.setdefault(_key, _kpos)
             try:
                 _v1 = float(_r.get("value_1qb_blend") or 0)
             except (TypeError, ValueError):
@@ -1254,8 +1293,9 @@ def rewrite_value_table_with_model() -> Path:
     ktc_1qb_qmap = _quantile_map_dict(ktc_1qb_map, _fc_ref_1qb)
     dp_1qb_qmap = _quantile_map_dict(dp_1qb_map, _fc_ref_1qb)
 
-    def _ktc_1qb_norm(key) -> float:
-        return market_map_lookup(ktc_1qb_qmap, key)
+    def _ktc_1qb_norm(key, position=None) -> float:
+        return market_map_lookup_checked(ktc_1qb_qmap, ktc_pos_map, key,
+                                         position)
 
     # DynastyProcess staleness: halve DP's 1QB blend weight when the loaded
     # scrape is more than DP_STALE_DAYS old (see dp_effective_weight). This
@@ -1306,7 +1346,10 @@ def rewrite_value_table_with_model() -> Path:
         _key = market_match_key(p_name, p_team)
         # DP's read for this player, quantile-mapped onto the FC
         # distribution (see the second-source normalization block above).
-        dp_norm = market_map_lookup(dp_1qb_qmap, _key)
+        # Identity-checked: a same-name DP row at another position is a
+        # different player and counts as no coverage.
+        dp_norm = market_map_lookup_checked(dp_1qb_qmap, dp_pos_map, _key,
+                                            player_position)
 
         fc_val  = vendor_values.get(pid, 0.0)
         # Market-consensus blend: FantasyCalc + second source (KTC, DP
@@ -1317,8 +1360,8 @@ def rewrite_value_table_with_model() -> Path:
         # quantile-mapped DP read at DP's staleness-aware weight.
         # Neither source covering the player means no signal: value 0.
         final_value, sec_val = market_blend_value(
-            fc_val, _ktc_1qb_norm(_key), dp_norm, dp_weight=_DP_WEIGHT,
-            position=player_position)
+            fc_val, _ktc_1qb_norm(_key, player_position), dp_norm,
+            dp_weight=_DP_WEIGHT, position=player_position)
         # The pure 1QB market blend, before WLS / guardrails move the
         # 1QB value: this is the base the SF prior is built from.
         _market_blend_1qb = final_value

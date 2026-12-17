@@ -28,7 +28,9 @@ EITHER track qualifies, but only the qualifying track is corrected; the
 other keeps its served value (with calibrations still nulled, so the
 phantom track can't re-enter through the calibrated columns). The SF
 consensus is max(FC-SF, DP-2QB) — DP's real superflex price, not its 1QB
-price. Draft picks are NEVER in the cohort: pick rows carry a NULL
+price. DP coverage is identity-checked (dp_coverage): DP matches by name
+only, so a same-name row at a different position is a different player
+and counts as no coverage. Draft picks are NEVER in the cohort: pick rows carry a NULL
 position in player_values (ids like PICK_2028_2_late), and their values
 come from the pick value table, not the player markets.
 
@@ -75,6 +77,26 @@ def is_pick_row(player_id, position) -> bool:
     if str(position or "").upper() == "PICK":
         return True
     return bool(_PICK_ID_RE.match(str(player_id or "")))
+
+
+def dp_coverage(dp_by_name: dict, normalized_name: str, position) -> dict:
+    """The DynastyProcess row that may price THIS player, or {}.
+
+    DP is matched by name only (it publishes no player id), so the row
+    counts as this player's market coverage only when the identity
+    agrees beyond the name: a DP row whose position differs from the
+    player_values row's position belongs to a different player who
+    shares the name — the Antonio Williams case (Dec 2026), where the
+    Commanders rookie WR's DP row stood as "coverage" behind the
+    journeyman RB's phantom 567. An unknown position on either side
+    cannot disagree, so the row stands.
+    """
+    row = dp_by_name.get(normalized_name) or {}
+    src_pos = str(row.get("pos") or "").strip().upper()
+    mine = str(position or "").strip().upper()
+    if row and src_pos and mine and src_pos != mine:
+        return {}
+    return row
 
 
 def minmax_norm(raw: float, lo: float, hi: float) -> float:
@@ -186,7 +208,7 @@ def find_cohort() -> list[dict]:
             continue
         meta = index.get(pid) or {}
         name = meta.get("name") or pid
-        dp = dp_by_name.get(normalize_name(name)) or {}
+        dp = dp_coverage(dp_by_name, normalize_name(name), r["position"])
 
         fc_n = minmax_norm(float((fc_by_sid.get(pid) or {}).get("value") or 0), fc_lo, fc_hi)
         dp_n = minmax_norm(float(dp.get("value_1qb") or 0), dp_lo, dp_hi)
