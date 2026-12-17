@@ -1707,16 +1707,16 @@ function openPlayerModal(playerId, playerName, opts) {
       // terms explain themselves on tap/hover/focus without rendering
       // anything new by default.
       const _VP_DEFS = {
-        'Blue Chip': 'The most insulated tier in the pool: elite value and production, with years of runway ahead.',
-        'Centerpiece': 'A franchise core piece: top-tier value with strong insulation, one step below Blue Chip.',
-        'On the Rise': 'A young asset whose value is climbing on production and role, with insulation building behind it.',
-        'Next Wave': 'A young player\'s price carried by draft pedigree and situation, ahead of any real production.',
+        'Blue Chip': 'The best of the best at his position: so insulated that one down or injured season does not cost him his top tier.',
+        'Centerpiece': 'A core piece you build around: near the top of his position every year, consistent and highly secure, one step below Blue Chip.',
+        'On the Rise': 'Producing at a high level right now, with his value climbing with it: pedigree insulates the price, but he has not done it long enough to be a core piece yet.',
+        'Next Wave': 'A young player showing flashes in real play, spike games and a rising role, without the breakout yet: priced to rise.',
         'Locked-In Starter': 'A secure starter: real production and a stable price, without the insulation of the core tiers.',
         'Final Window': 'An elite older producer in his last window: top production now, with age closing the runway.',
         'Fading Star': 'Was priced among the elite at his position; the price has fallen hard, and the production underneath it fell too.',
         'Fading Asset': 'A starter-level price in steady decline, with production sliding alongside it.',
         'Reliable Depth': 'Dependable depth: a stable, usable asset priced below the starter tiers.',
-        'Next Man Up': 'The next man up: a backup one injury away from a real role, priced on that path.',
+        'Next Man Up': 'The clear second option behind an elite starter at his position: one injury away from a featured role.',
         'Stash': 'A young player\'s price held up by draft pedigree and situation while he waits for a real role.',
         'Roster Fringe': 'The bottom of the rosterable pool: a low price that still holds a roster spot.',
         'Cliff Edge': 'Stacked risk under the price: age, declining play, a shrinking role, or repeated missed time.',

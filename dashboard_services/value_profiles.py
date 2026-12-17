@@ -434,11 +434,24 @@ def build_features(pool, raw, payload_by_id, inj_data, *, value_key="value_1qb")
     rank_at = {p["id"]: {} for p in pool}
     for d in sampled:
         for pos in POSITIONS:
-            ranked = sorted([(locf[p["id"]][d], p["id"]) for p in pool
-                             if p["position"] == pos and locf[p["id"]][d] is not None],
-                            reverse=True)
-            for i, (_, pid) in enumerate(ranked):
-                rank_at[pid][d] = i + 1
+            # Ties on the LOCF value break on the player's CURRENT
+            # value, then name, then id -- never on the id alone.
+            # Sorting (value, id) tuples descending handed the top
+            # tied rank to the largest id, so a 0-value player whose
+            # id is "9999" won a top-28 positional rank over every
+            # other player tied at ~0 (the Will Levis path into the
+            # value categories' On the Rise gate, Dec 2026 audit).
+            members = [p for p in pool
+                       if p["position"] == pos
+                       and locf[p["id"]][d] is not None]
+            ranked = sorted(
+                members,
+                key=lambda p: (locf[p["id"]][d],
+                               fnum(p.get("value")) or 0.0,
+                               str(p.get("name") or ""), str(p["id"])),
+                reverse=True)
+            for i, p in enumerate(ranked):
+                rank_at[p["id"]][d] = i + 1
 
     y, m, dd = map(int, latest.split("-"))
     latest_date = date(y, m, dd)
@@ -744,6 +757,7 @@ def build_features(pool, raw, payload_by_id, inj_data, *, value_key="value_1qb")
             ppg_pct=ppg_pct.get(pid), ppg=fnum(p.get("ppg")),
             ppg_games=fnum(p.get("ppg_games")),
             hist_days=hist_days, chg30=chg(v30), chg90=chg(v90), chg180=chg(v180),
+            val_90d_ago=v90,
             peak=peak, off_peak=(100.0 * (cur - peak) / peak) if (peak and cur is not None) else None,
             vol180=std(wpcts), best_rank=min(ranks180) if ranks180 else None,
             sustain_top6=(sum(1 for r in ranks180 if r <= 6) / len(ranks180)) if ranks180 else None,
@@ -1834,7 +1848,26 @@ def classify_trait(f, primary):
     _chg = f.get("chg90")
     _hi = f.get("chg90_hi") if f.get("chg90_hi") is not None else 30.0
     _lo = f.get("chg90_lo") if f.get("chg90_lo") is not None else -30.0
-    if _chg is not None and _chg >= max(_hi, 30.0):
+    # Epsilon guard (Dec 2026 audit): the move traits below read a
+    # PERCENTAGE, and a percentage off a near-zero base manufactures
+    # a "pop" out of noise -- at displayed value 0, Will Levis
+    # carried Hollow Pop and Tommy Tremble Backed Pop, and 11
+    # zero-value players carried traits. A move trait requires a
+    # real displayed value (>= 10, the categories' floor) AND a
+    # real ABSOLUTE move (>= 25 points), not just a percentage.
+    # The absolute move prefers the exported 90-day-ago value and
+    # derives from the percentage when that field is absent.
+    _cur_val = f.get("value") or 0
+    _v90 = f.get("val_90d_ago")
+    if _v90 is not None:
+        _abs_move = abs(_cur_val - _v90)
+    elif _chg is not None and (100 + _chg) > 0:
+        _abs_move = abs(_cur_val * _chg / (100 + _chg))
+    else:
+        _abs_move = None
+    _move_ok = (_cur_val >= 10 and _abs_move is not None
+                and _abs_move >= 25)
+    if _chg is not None and _chg >= max(_hi, 30.0) and _move_ok:
         _tback = sum(1 for t in (f.get("xfp_tr"), f.get("wopr_tr"), f.get("ppg_tr"))
                      if t is not None and t >= 10) \
             + (1 if f.get("snap_tr") is not None and f["snap_tr"] >= 4 else 0)
@@ -1888,7 +1921,7 @@ def classify_trait(f, primary):
                            f"value +{_chg:.0f}% in 90d, a sharp move at {pos} (pool p90 "
                            f"{_hi:+.0f}%), without support: " + "; ".join(_why_not) +
                            ", the price ran without the support"))
-    elif _chg is not None and _chg <= min(_lo, -30.0):
+    elif _chg is not None and _chg <= min(_lo, -30.0) and _move_ok:
         _circ = bool(f.get("val_inj_explained"))
         _det = ((f.get("eff_decay_h") is not None and f["eff_decay_h"] <= -10)
                 or (f.get("ppg_decay_h") is not None and f["ppg_decay_h"] <= -15)
@@ -1927,6 +1960,7 @@ def classify_trait(f, primary):
     if f.get("opp_h_pct") is not None and f["opp_h_pct"] < 50:
         _frag.append(f"opportunity volume only at the {_ord(f['opp_h_pct'])} percentile")
     if (f.get("value_pct") is not None and f["value_pct"] >= 60
+            and (f.get("value") or 0) >= 10
             and cap_score(f.get("draft_pick")) <= 60
             and f.get("snap_h") is not None and f["snap_h"] < _feat_line
             and (f.get("games") or 0) >= 4 and _frag):
@@ -1992,6 +2026,7 @@ def run_pool(pool, payload_by_id, raw, inj_data, *, value_key="value_1qb"):
             id=f["id"], name=f["name"], position=f["position"], team=f["team"], age=f["age"],
             value=f["value"], value_rank=f["value_rank"], ppg_rank=f["ppg_rank"], ppg=f["ppg"],
             chg30=f["chg30"], chg90=f["chg90"], chg180=f["chg180"], off_peak=f["off_peak"],
+            val_90d_ago=f.get("val_90d_ago"),
             eff_pct=f.get("eff_pct"), eff_decay=f["eff_decay"], roleq_pct=f.get("roleq_pct"),
             starter_seasons_prior=f.get("starter_seasons_prior"),
             fam_decay_n=f.get("fam_decay_n"), fam_both_n=f.get("fam_both_n"),

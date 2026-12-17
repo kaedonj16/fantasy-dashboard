@@ -18,9 +18,11 @@ format changes values and order, never the category. This
 supersedes the per-format pooling of PR #3592 for the primary
 category.
 
-The twelve categories, in display order: Blue Chip, Centerpiece,
-On the Rise, Next Wave, Locked-In Starter, Final Window, Fading Star,
-Fading Asset, Reliable Depth, Next Man Up, Stash, Roster Fringe.
+The twelve categories, in display order (descending category value,
+per the Dec 2026 audit's median-value ranking): Blue Chip,
+Centerpiece, Locked-In Starter, Next Wave, On the Rise, Final Window,
+Fading Star, Reliable Depth, Fading Asset, Stash, Next Man Up,
+Roster Fringe.
 
 The classifier is a faithful port of the validated prototype
 (~/workspace/value-profiles-v1, formula_v7 -> insulation_v9): a
@@ -38,7 +40,15 @@ Production inputs reuse the value-profiles plumbing
 players by dynasty value (Kaedon ruling, 2026-12-16): every
 percentile and rank leg, in run_pool's composites and in this
 classifier, is computed over that 500-player pool, the population
-the gates read as their universe. Each row's SF value is attached
+the gates read as their universe. The Dec 2026 audit added a VALUE
+FLOOR on top of the slice (POOL_MIN_VALUE): a player enters the
+classified pool only if his calibrated value -- the number the site
+serves -- reaches the floor in at least one format. The first
+post-top-500 live snapshot classified 495 players of whom 234
+carried a displayed value of 0, admitted on raw epsilon values
+(0.03 passes a > 0 test while the calibrated value rounds to 0);
+the floor is applied to the pool BEFORE run_pool so every rank
+and percentile is computed over the floored pool only. Each row's SF value is attached
 for the best-of rank; the healthy-sample PPG is the run's
 ppg_cur_h, the same documented substitution the profiles module
 makes for payload PPG. starter_seasons_prior is replaced with a
@@ -74,9 +84,9 @@ logger = logging.getLogger(__name__)
 POSITIONS = ("QB", "RB", "WR", "TE")
 
 CATEGORY_ORDER = (
-    "Blue Chip", "Centerpiece", "On the Rise", "Next Wave",
-    "Locked-In Starter", "Final Window", "Fading Star", "Fading Asset",
-    "Reliable Depth", "Next Man Up", "Stash", "Roster Fringe",
+    "Blue Chip", "Centerpiece", "Locked-In Starter", "Next Wave",
+    "On the Rise", "Final Window", "Fading Star", "Reliable Depth",
+    "Fading Asset", "Stash", "Next Man Up", "Roster Fringe",
 )
 
 _AGE_CAP = {"RB": 29, "WR": 31, "TE": 32, "QB": 36}
@@ -84,6 +94,126 @@ _FW_AGE = {"RB": 28.5, "WR": 30, "TE": 31, "QB": 34}
 _CP_AGE = {"RB": 27.5, "WR": 29.5, "TE": 30.5, "QB": 32}
 _AGE_CURVES = {"RB": (22, 26, 30), "WR": (22, 28, 32),
                "TE": (23, 29, 34), "QB": (23, 32, 38)}
+# Next Man Up: the #2's minimum positional value rank, by position
+# (TE is a thin pool, so its band is shallower: a TE20 sitting behind
+# the TE1 is the same one-injury-away profile as an RB40 handcuff).
+_NMU_MIN_VR = {"RB": 35, "WR": 35, "TE": 15, "QB": 20}
+# Fading Asset: the positional value-rank ceiling, scaled to how
+# deep each position's valued pool runs. A flat 40 was nearly free
+# at QB/TE (~40 deep) but a wall at RB/WR (75-100+ deep), because a
+# declining RB/WR's rank falls past 40 together with his value --
+# the label structurally caught only QBs and TEs.
+_FA_VR_CAP = {"QB": 40, "TE": 50, "RB": 65, "WR": 80}
+# On the Rise reads chg90 as a signal only when the value 90 days
+# ago was a real price; a % move off a near-zero base is noise.
+_CHG90_MIN_BASE = 25.0
+# Fading Asset's steep-decline path (Kaedon ruling, Dec 2026): a
+# price in freefall (chg90 at or beyond this) is itself decline
+# evidence, so the insulation ceiling relaxes by a couple of
+# points on that path -- insulation is a blend whose age and
+# stability legs can hold a genuinely fading player a point or
+# two above the standard bar while his price falls out from
+# under him (the Harrison Jr. shape: insulation 59 against the
+# 58 bar, chg90 -48, per-game production declining). Simulated
+# over the verified fixture before adoption: the relaxed window
+# (insulation 58-60, chg90 <= -40, every other Fading Asset leg
+# unchanged, the performance-decline test included) catches
+# Harrison Jr. and no one else -- Lamar Jackson sits in the
+# window on price but his per-game production holds, so the
+# decline test keeps him out, and Hampton's insulation (66) is
+# far above the relaxed ceiling.
+_FA_STEEP_CHG90 = -40.0
+_FA_STEEP_INS_RELAX = 2.0
+# On the Rise's prior-level bar (Kaedon ruling, Dec 2026): a
+# riser whose PRIOR season already produced at this percentile
+# of his position (healthy-sample PPG, within position) is not
+# breaking out -- he is proven -- and reads on Centerpiece's
+# production path instead. The prior LEVEL is the read, never
+# the season count: prior seasons at a low level are exactly
+# what On the Rise means (the Young / Mayer shape: three prior
+# starter seasons each, all at a low per-game level).
+_RISE_PRIOR_PCT = 75.0
+# Fading Star's positional value-rank ceiling, scaled like Fading
+# Asset's: a flat 30 was reachable only at QB/TE.
+_FS_VR_CAP = {"QB": 30, "TE": 30, "RB": 45, "WR": 45}
+# Locked-In Starter's production bound: a starter-tier PPG rank
+# for the position (roughly the 12-team starter pool, flex-deep
+# at RB/WR), or a top-90 best-of overall value rank.
+_LIS_PR_CAP = {"QB": 18, "RB": 36, "WR": 54, "TE": 18}
+
+
+def _flash(r):
+    """Shown-potential signal for Next Wave: the player has flashed
+    in real snaps. Any one of: healthy-sample PPG at least 25%
+    above his season PPG with a real level (>= 6), a top-40%
+    role-quality percentile (usage/advanced-metrics standing), or
+    recent healthy PPG running at least 20% above his season
+    healthy PPG (production rows carry the recent-form fields;
+    prototype rows do not, and read as no signal on that leg)."""
+    h, p = r.get("ppg26_h"), r.get("ppg")
+    if h is not None and p and h >= p * 1.25 and h >= 6:
+        return True
+    if (r.get("roleq_pct") or 0) >= 60:
+        return True
+    rc, pc = r.get("recent_cur_h"), r.get("ppg_cur_h")
+    if rc is not None and pc and rc >= pc * 1.2 and rc >= 6:
+        return True
+    return False
+
+
+def _perf_declining(r):
+    """The performance-decline test (Kaedon ruling, Dec 2026):
+    decline is judged on PERFORMANCE in games played, never on
+    missed games or value drop alone. A star whose per-game
+    production holds up while he is hurt is NOT declining, however
+    far his price fell; a player whose per-game production
+    collapsed in the games he played IS, however many he missed.
+
+    Primary input is ppg_decay_h: healthy-sample PPG vs the prior
+    season's healthy-sample PPG, plumbed from run_pool. The Dec 11
+    prototype rows carry no ppg_decay_h, so they fall back to the
+    healthy-sample PPG percentile (a healthy sample that is no
+    longer starter-level at the position, with trend-family decay
+    present), with an injury rescue: a healthy-sample PPG far
+    above his raw PPG is a player whose per-game level holds when
+    he plays (the Lamar Jackson shape: 20.4 healthy vs 15.8 raw)."""
+    d = r.get("ppg_decay_h")
+    if d is not None:
+        return d <= -12
+    pct = r.get("_hppg_pct")
+    if pct is None:
+        pct = r.get("_ppg_pct")
+    if pct is None or pct >= 62 or (r.get("fam_decay_n") or 0) < 1:
+        return False
+    hppg, ppg = r.get("ppg26_h"), r.get("ppg")
+    if hppg is not None and ppg and hppg >= ppg * 1.15:
+        return False
+    return True
+
+
+def _ppg_games(r):
+    """Current-season PPG games for a row, from whichever games
+    field the row's source carries (production rows: the payload's
+    ppg_games, plumbed by _production_rows; run_pool's games counts
+    as fallbacks). None when the row carries no games evidence at
+    all (the Dec 11 prototype rows), which the gates treat as
+    'unknown', never as 0."""
+    for key in ("ppg_games", "games_raw", "games_h"):
+        v = r.get(key)
+        if v is not None:
+            return v
+    return None
+
+
+def _rise_chg90(r):
+    """chg90 as the On the Rise legs may read it: suppressed to 0
+    (no signal) when the 90-day-ago base value is known to be below
+    _CHG90_MIN_BASE, so a +900% print off an epsilon base cannot
+    qualify anyone. Unknown base (prototype rows) = unsuppressed."""
+    base = r.get("val_90d_ago")
+    if base is not None and base < _CHG90_MIN_BASE:
+        return 0
+    return r.get("chg90") or 0
 
 
 # ------------------------------------------------------- classifier core
@@ -113,9 +243,18 @@ def _assign_category(r, season_key):
     # detail; never a cumulative multi-season field.
     missed = len((((r.get("inj_detail") or {}).get(season_key) or {})
                   .get("missed")) or [])
+    games = _ppg_games(r)
     if pr_known and seasons >= 3 and (
-            (age >= _FW_AGE[pos] and pr <= 15)
-            or (age >= 32.5 and seasons >= 8 and pr <= 22 and pos != "QB")):
+            (age >= _FW_AGE[pos] and (pr <= 15 or r["_ppg_pct"] >= 82))
+            or (age >= 32.5 and seasons >= 8 and pos != "QB"
+                and (pr <= 22 or r["_ppg_pct"] >= 65))):
+        # The production leg reads the within-position PPG
+        # PERCENTILE alongside the absolute rank: rank 15 means a
+        # different thing in a 40-man TE pool than a 105-man WR
+        # pool, and a WR at rank 20-21 with a top-20% PPG (the
+        # Evans shape) is the same Final Window producer as a
+        # TE at rank 12. Thresholds set so the verified members
+        # stay and the rank-16 RB (Pollard shape) stays out.
         return "Final Window"
     realized = seasons >= 2 or (seasons >= 1 and ins >= 84 and vr <= 5)
     prod_ok = (pr_known and pr <= 6) or (
@@ -124,30 +263,208 @@ def _assign_category(r, season_key):
     if (ins >= 83 and r["_bovr"] <= 24 and age <= _AGE_CAP[pos]
             and realized and prod_ok):
         return "Blue Chip"
+    # Centerpiece's loosest band (best-of rank 36-45) carries the
+    # highest insulation bar, 80: at 78 it admitted ~5 excess
+    # players on the live pool (Dec 2026 audit). 80 is the strongest
+    # bar the verified Dec 11 reproduction survives -- its three
+    # band members sit at 81.6 / 82.7 / 85.3, and any bar above ~81
+    # or a rank cap at 40 drops two of them (see PR notes).
+    # Pedigree path (Kaedon correction, Dec 2026): for a YOUNG
+    # player, value carries real weight. Premium draft capital is
+    # insulation in itself -- a top-of-the-draft player is priced
+    # on predicted potential, and that price is protected by the
+    # capital his team sank into him -- so a first-season player
+    # with NO track record can still be a core asset. The leg
+    # reads the stored draft capital when the row carries it
+    # (build_features' draft_pick, plumbed through run_pool).
+    # Known capital must be premium (top-10 class): a known
+    # mid-round pick makes no pedigree claim, and known premium
+    # capital needs nothing behind it -- the capital IS the
+    # insulation. Rows carrying no capital field (the Dec 11
+    # prototype rows) stand on the top-of-board price instead --
+    # a top-55 overall price with a top-25 positional rank, at
+    # 24 or younger, IS the market pricing premium pedigree --
+    # but the stand-in price needs at least a measured production
+    # print behind it: a price with NO games and NO capital on
+    # record (the Levis shape) is a Hollow Pop, not a core asset.
+    # And a real-sample bust line (PPG rank beyond 60 over 6+
+    # games) voids the claim: that is shown production, not
+    # potential.
+    draft_pick = r.get("draft_pick")
+    pedigree = (
+        seasons == 0 and age < 25 and r["_bovr"] <= 55 and vr <= 25
+        and ins >= 58
+        and ((draft_pick is not None and draft_pick <= 10)
+             or (draft_pick is None and pr_known))
+        and not (games is not None and games >= 6
+                 and pr_known and pr > 60))
     if age <= _CP_AGE[pos] and (
-            (ins >= 78 and r["_bovr"] <= 45)
+            (ins >= 80 and r["_bovr"] <= 45)
             or (ins >= 75 and r["_bovr"] <= 35)
             or (ins >= 72 and r["_bovr"] <= 25)
-            or (age < 25 and r["_bovr"] <= 50 and pr_known and pr <= 12)):
+            or (age < 25 and r["_bovr"] <= 50 and pr_known
+                and (pr <= 15 or (r.get("_hppg_rank") is not None
+                                  and r["_hppg_rank"] <= 12)))
+            or pedigree):
+        # The youth leg's production bar is PPG rank <= 15, or a
+        # top-12 HEALTHY-sample PPG rank: the raw rank alone was a
+        # cliff that kept a TE3-value player out at raw rank 16
+        # while his healthy-sample rank was 12 (Loveland shape).
+        # The price/insulation bands carry NO prior-season bar
+        # (Kaedon correction, Dec 2026, reversing the definition
+        # audit's seasons >= 1 line): the bands read the market's
+        # verdict, and for a young player a premium price is not
+        # a technicality awaiting a track record, it is the
+        # asset -- high predicted potential, insulated by draft
+        # capital. A season-count gate on a price band misreads
+        # what the band measures and demoted exactly the premium
+        # rookies (the Tate class) the label exists to hold.
+        # Season counts still gate the PRODUCTION paths (Blue
+        # Chip's realized-ceiling leg above); they do not gate
+        # the pedigree paths here.
         return "Centerpiece"
+    # Peak reads the established level when the row carries one
+    # (run_pool's est_level, built over the full stored history),
+    # not just the off-peak window: career peaks predate the
+    # window for the veteran decliners this label exists for.
     peak = ((r.get("value") or 0) / (1 + off / 100)) if off > -100 else 0
+    peak = max(peak, r.get("est_level") or 0)
+    declining = _perf_declining(r)
     if (pr_known and peak >= 300 and off <= -25 and chg180 <= -15
-            and (r.get("fam_decay_n") or 0) >= 2 and ins < 72 and vr <= 30
-            and age >= 25.5 and seasons >= 2 and missed < 3):
+            and (r.get("fam_decay_n") or 0) >= 2 and ins < 72
+            and vr <= _FS_VR_CAP[pos]
+            and age >= 25.5 and seasons >= 2 and declining):
         return "Fading Star"
-    if pr_known and chg90 < -8 and ins < 58 and vr <= 40 and missed < 3:
+    # A verified current producer (top-55 PPG rank over 6+ games) is
+    # depth, not a fading asset, whatever his price did: the Fading
+    # Asset legs below are for players whose production faded too.
+    producer = games is not None and games >= 6 and pr_known and pr <= 55
+    fa_ins_cap = 58 + (_FA_STEEP_INS_RELAX
+                       if chg90 <= _FA_STEEP_CHG90 else 0)
+    if (pr_known and chg90 < -8 and ins < fa_ins_cap
+            and vr <= _FA_VR_CAP[pos]
+            and not producer and declining
+            and not r.get("_nmu_behind_elite")):
         return "Fading Asset"
     rise_cap = 29 if pos == "QB" else 27
-    if age <= rise_cap and ins >= 58 and vr <= 28 and chg90 > 5:
+    chg90_rise = _rise_chg90(r)
+    if pr_known and chg90_rise > 5 and age <= rise_cap and (
+            (ins >= 58 and vr <= 28)
+            or (39 <= vr <= 60 and pr <= 40)):
+        # The second leg is the dead-zone path: a producing, rising
+        # player ranked 39-75 at his position previously had NO
+        # upward category available (Rise capped at vr 28, Next Wave
+        # at 38, Reliable Depth at 50), however good his recent form.
+        # Prior-season LEVEL (Kaedon ruling, Dec 2026): On the Rise
+        # means the breakout is new, so the consistency read looks
+        # at what his earlier seasons actually produced, not just
+        # how many of them there were. A main-leg riser whose
+        # prior season already produced in the top quartile at his
+        # position (the _pri_pct read on ppg_pri_h, plumbed from
+        # run_pool by _production_rows) and who is still producing
+        # now has a track record AT this level: he is proven, not
+        # rising, and takes Centerpiece's production path (inside
+        # Centerpiece's own age cap). Prior seasons at a LOW level
+        # leave the label alone however many there are (Young and
+        # Mayer carry three prior starter seasons each, all at a
+        # low per-game level: On the Rise is the right read, for
+        # the right reason). Unknown prior level (the Dec 11
+        # prototype rows carry no ppg_pri_h) reads as unproven.
+        if (ins >= 58 and vr <= 28 and age <= _CP_AGE[pos]
+                and pr <= 40 and not declining
+                and (r.get("_pri_pct") or 0) >= _RISE_PRIOR_PCT):
+            return "Centerpiece"
         return "On the Rise"
-    if age <= 24.5 and vr <= 38 and seasons <= 2 and ((not pr_known) or pr > 15):
+    # Next Wave (Kaedon definition, Dec 2026): a young player who
+    # HAS played in the NFL and shown potential in limited play --
+    # flashes in usage, spike games, a rising role -- without the
+    # big breakout yet. Missing production is a FAIL, not a pass:
+    # a zero-game player cannot be Next Wave (he falls through to
+    # Stash or Roster Fringe on his own merits). The flash leg
+    # reads the signals the rows carry: a healthy-sample PPG at
+    # least 25% above his season PPG (the boom games are in the
+    # healthy sample), a top-40% role-quality percentile, or --
+    # production rows only -- recent healthy PPG running 20%+
+    # above his season healthy PPG. And the bust exclusion: a
+    # PPG rank beyond 60 over a real sample (>= 6 games; unknown
+    # games on the prototype rows reads as the sample the rank
+    # came from) has shown what he is for now.
+    nw_blocked = (not pr_known) or (
+        pr > 60 and (games is None or games >= 6))
+    if (age <= 24.5 and vr <= 38 and seasons <= 2 and pr > 15
+            and not nw_blocked and _flash(r)):
         return "Next Wave"
-    if (vr <= 24 and ins >= 45) or (vr <= 30 and ins >= 70):
+    # Locked-In Starter additionally requires real production
+    # (Dec 2026 audit): a starter-tier PPG rank for the position
+    # or a top-90 best-of value rank, a minimum-games sanity
+    # (a 3-game sample locks in nothing), and no performance
+    # decline -- a player passing the decline test is never
+    # "locked in", however his price ranks. The best-of-rank
+    # alternative is a PRICE door and carries no prior-season
+    # requirement (Kaedon correction, Dec 2026, reversing the
+    # definition audit's season bar): an elite price on a young
+    # player is the market pricing premium pedigree and
+    # predicted potential, and gating it on seasons demoted a
+    # top-3 pick priced top-15 overall (the Love shape) all the
+    # way to Stash, which misread the price entirely. (On the
+    # verified fixture the restored Centerpiece pedigree path
+    # claims Love first; this door is where his shape lands
+    # when the pedigree insulation bar is not met.)
+    lis_prod = pr_known and (pr <= _LIS_PR_CAP[pos]
+                             or r["_bovr"] <= 90)
+    if ((vr <= 24 and ins >= 45) or (vr <= 30 and ins >= 70)) \
+            and lis_prod and not declining \
+            and (games is None or games >= 4):
         return "Locked-In Starter"
-    if (pos == "RB" and r.get("_rb2_behind_elite") and vr >= 35
-            and ins < 62 and age <= 29):
+    if (r.get("_nmu_behind_elite") and (r.get("value") or 0) > 0
+            and vr >= _NMU_MIN_VR[pos] and ins < 75 and age <= 29):
         return "Next Man Up"
-    if vr <= 50 and ins >= 38:
+    # Reliable Depth requires evidence of reliability: real games
+    # this season, a prior starter season, or a starter-level value
+    # CORROBORATED by a measured, non-zero PPG. A price alone is
+    # not a track record (Kaedon follow-up, Dec 2026): the value
+    # alternative used to stand on its own, which admitted a
+    # ~1-game player whose only credential was a 150+ price next
+    # to a 0.0 PPG line (the Stribling shape). The value arm now
+    # needs the production print too; a producing player whose
+    # rank field is missing (the Dart shape: 13.7 PPG, no rank)
+    # still qualifies on it. Insulation's floors alone score ~57
+    # against this gate's 38 bar with zero production, which put
+    # ~1-game players (and 18 zero-value players in the live
+    # snapshot) in a category whose name asserts a track record.
+    # When the row carries no games evidence at all (the Dec 11
+    # prototype rows), a known PPG rank is itself the production
+    # evidence. Young players failing the leg fall through to
+    # Stash below instead.
+    track = ((games is not None and games >= 4) or seasons >= 1
+             or ((r.get("value") or 0) >= 150
+                 and (r.get("ppg") or 0) > 0)
+             or (games is None and pr_known))
+    if ins >= 38 and r["_bovr"] > 40 and (
+            (vr <= 50 and track and (not pr_known or pr <= 75))
+            or (vr <= 75 and pr_known and pr <= 55
+                and games is not None and games >= 6)):
+        # The second leg is the production override: the vr <= 50
+        # cliff dumped verified producers (a WR51 at 9.7 PPG missed
+        # by one spot) into Roster Fringe alongside zero-value
+        # players. Production-verified depth reaches to vr 75.
+        # The main leg's PPG-rank ceiling is the definition
+        # audit's usability line (Dec 2026): "dependable, usable
+        # depth" cannot describe a player ranked beyond 75th at
+        # his position in PPG (the 1.0-PPG TE shape: a pedigree
+        # price with no usable production). He falls through to
+        # Stash, whose definition is exactly a pedigree price
+        # waiting on a role. Unknown rank (the Dart shape) is
+        # not penalized; the track leg already vetted him.
+        # The best-of-rank ceiling is the same audit's price
+        # line: the definition says "priced BELOW the starter
+        # tiers", and a top-40 overall price is a core-asset
+        # price, not depth. (The rookie RB priced 14th overall
+        # who first exposed this line is claimed by Centerpiece's
+        # pedigree path above since Kaedon's correction; the
+        # ceiling still keeps any other core-asset price that
+        # falls this far out of a depth label.) Every other
+        # member sits at 46 or deeper.
         return "Reliable Depth"
     if age <= 25.5 and vr <= 75:
         return "Stash"
@@ -158,9 +475,9 @@ def compute_player_categories(rows, *, season_key="2026"):
     """Classify prototype-shaped player rows into value categories.
 
     Each row carries the feature fields the gates read (name, position,
-    team, age, value, value_rank, ppg, ppg_rank, ppg26_h, roleq_pct,
-    starter_seasons_prior, chg90, chg180, off_peak, fam_decay_n,
-    inj_detail) plus value_sf for the best-of rank. Returns one dict
+    team, age, value, value_rank, ppg, ppg_rank, ppg26_h, ppg_pri_h,
+    roleq_pct, starter_seasons_prior, chg90, chg180, off_peak,
+    fam_decay_n, inj_detail) plus value_sf for the best-of rank. Returns one dict
     per row: {id, name, position, team, category, insulation}.
     """
     rows = [dict(r) for r in rows]
@@ -183,20 +500,43 @@ def compute_player_categories(rows, *, season_key="2026"):
                     key=lambda x: -x["ppg26_h"])
         for i, x in enumerate(sh):
             x["_hppg_rank"] = i + 1
+            x["_hppg_pct"] = 100 * (1 - i / max(1, len(sh) - 1))
+        # Prior-season level: rank / percentile of the prior
+        # season's healthy-sample PPG (ppg_pri_h, plumbed from
+        # run_pool by _production_rows; the same quantity
+        # value_profiles ranks as prod_rank_pri_h over its pool).
+        # On the Rise's consistency read uses it to tell a first
+        # breakout from a proven producer. Rows carrying no
+        # ppg_pri_h (the Dec 11 prototype rows) read as unknown.
+        sp = sorted([x for x in lst if x.get("ppg_pri_h")],
+                    key=lambda x: -x["ppg_pri_h"])
+        for i, x in enumerate(sp):
+            x["_pri_rank"] = i + 1
+            x["_pri_pct"] = 100 * (1 - i / max(1, len(sp) - 1))
     for r in rows:
         r.setdefault("_hppg_rank", None)
-    # Next Man Up leg: the RB2 by value on a team whose RB1 is a
-    # top-10 value-rank back.
-    rb_by_team = {}
+        r.setdefault("_hppg_pct", None)
+        r.setdefault("_pri_rank", None)
+        r.setdefault("_pri_pct", None)
+    # Next Man Up leg, position-general (Dec 2026 audit): the #2 by
+    # value at his position on his team, behind a #1 whose positional
+    # value rank is top-10. The old leg evaluated RBs only, so no
+    # WR/TE could ever carry the label (a TE2 behind the TE1 is the
+    # same one-injury-away profile as an RB2 behind a top-10 back),
+    # and it sorted on the classifier's raw pool values, which let
+    # zero-value and even teamless backs win the leg. Teamless rows
+    # never group, so they can never be flagged.
+    by_team_pos = {}
     for r in rows:
-        if r["position"] == "RB":
-            rb_by_team.setdefault(r.get("team"), []).append(r)
-    for lst in rb_by_team.values():
+        if r.get("team"):
+            by_team_pos.setdefault((r["position"], r["team"]),
+                                   []).append(r)
+    for lst in by_team_pos.values():
         lst.sort(key=lambda x: -(x.get("value") or 0))
         if len(lst) > 1 and (lst[0].get("value_rank") or 999) <= 10:
-            lst[1]["_rb2_behind_elite"] = True
+            lst[1]["_nmu_behind_elite"] = True
     for r in rows:
-        r.setdefault("_rb2_behind_elite", False)
+        r.setdefault("_nmu_behind_elite", False)
     for r in rows:
         a = _age_score(r["position"], r["age"])
         stab = max(0, min(100, 100 + (r.get("off_peak") or 0) * 1.6
@@ -331,6 +671,17 @@ def compute_pick_categories(picks, player_category_by_name):
 # dynasty-relevant assets.
 POOL_SIZE = 500
 
+# The value floor (Dec 2026 audit): a player enters the classified
+# pool only if his calibrated value -- the number the site serves --
+# reaches this in at least one format (1QB or SF). Pool entry
+# otherwise tests raw model values at full float precision, so a
+# raw 0.03 admitted players whose served value is 0.0; 234 of the
+# 495 players in the Dec 17 live snapshot carried a displayed
+# value of 0, and the zero-value tail actively corrupted other
+# categories (both bad On the Rise labels, 4 of 5 Next Man Up
+# labels, 18 Reliable Depth labels, 2 Final Window labels).
+POOL_MIN_VALUE = 10.0
+
 
 def _career_starter_seasons(cur_season, positions_by_id):
     """{player_id: prior starter seasons} counted with composites'
@@ -399,11 +750,18 @@ def _production_rows():
     from dashboard_services import value_profiles as vp
 
     pools, payloads, raw, inj_data, seasons = vp.build_production_inputs()
+    sf_map = vp._sf_current_values()
     pool = sorted(pools["1qb"],
                   key=lambda r: -(r.get("value") or 0))[:POOL_SIZE]
+    # The floor is applied BEFORE run_pool, so run_pool's ranks and
+    # percentiles -- and every leg in this classifier -- are computed
+    # over the floored pool only.
+    pool = [r for r in pool
+            if max(r.get("value") or 0,
+                   (sf_map.get(str(r.get("id"))) or {}).get("value_sf")
+                   or 0) >= POOL_MIN_VALUE]
     results, _coverage, _latest = vp.run_pool(
         pool, payloads["1qb"], raw, inj_data, value_key="value_1qb")
-    sf_map = vp._sf_current_values()
     career = _career_starter_seasons(
         seasons[1], {str(r.get("id")): r.get("position")
                      for r in results or []})
@@ -416,9 +774,43 @@ def _production_rows():
         row = dict(r)
         row["ppg26_h"] = r.get("ppg_cur_h")
         row["value_sf"] = (sf_map.get(str(r.get("id"))) or {}).get("value_sf")
+        # The payload's PPG games: the Reliable Depth track-record
+        # and production-override legs read real games evidence,
+        # which run_pool's result rows do not carry.
+        row["ppg_games"] = (payloads["1qb"].get(str(r.get("id")))
+                            or {}).get("ppg_games")
+        # The performance-decline test's inputs (healthy-sample PPG
+        # decay vs the prior season, and the established level the
+        # Fading Star peak leg reads), both carried by run_pool's
+        # result rows but not previously plumbed through.
+        row["ppg_decay_h"] = r.get("ppg_decay_h")
+        row["ppg_pri_h"] = r.get("ppg_pri_h")
+        row["est_level"] = r.get("est_level")
         if str(r.get("id")) in career:
             row["starter_seasons_prior"] = career[str(r.get("id"))]
         rows.append(row)
+    # One source of truth for age (Dec 2026 audit): the gates must
+    # read the same age the site displays. The stored player_values
+    # age can sit a season behind the displayed age (which the app
+    # computes from the player's birthday at request time), which
+    # put players in age-capped categories their displayed age
+    # already exceeded. Recompute from the birthday, exactly as
+    # the payload does (age_from_bday, falling back to the stored
+    # age), so a snapshot's gates and the page agree as of the
+    # snapshot date.
+    try:
+        from dashboard_services.service import age_from_bday
+        from utils.utils import load_players_index
+
+        players_index = load_players_index() or {}
+        for row in rows:
+            pdata = players_index.get(str(row.get("id"))) or {}
+            if pdata.get("bDay"):
+                fresh = age_from_bday(pdata["bDay"])
+                if fresh is not None:
+                    row["age"] = fresh
+    except Exception:
+        pass
     return rows, str(seasons[1]), skipped
 
 

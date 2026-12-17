@@ -1621,9 +1621,13 @@ function prFetchRoleLabels() {
 // belongs. Without a snapshot the category view itself fails closed
 // to an honest empty state (prRenderCategoriesEmpty), never a
 // guessed bucketing.
-var PR_CATEGORY_ORDER = ['Blue Chip', 'Centerpiece', 'On the Rise', 'Next Wave',
-  'Locked-In Starter', 'Final Window', 'Fading Star', 'Fading Asset',
-  'Reliable Depth', 'Next Man Up', 'Stash', 'Roster Fringe'];
+// Display order is descending category value (the Dec 2026 audit's
+// median-value ranking of the snapshot): most valuable category at
+// the top, least valuable at the bottom. Mirrors CATEGORY_ORDER in
+// dashboard_services/value_categories.py -- keep the two in sync.
+var PR_CATEGORY_ORDER = ['Blue Chip', 'Centerpiece', 'Locked-In Starter', 'Next Wave',
+  'On the Rise', 'Final Window', 'Fading Star', 'Reliable Depth',
+  'Fading Asset', 'Stash', 'Next Man Up', 'Roster Fringe'];
 // Category name -> shared palette slug (the .cat-fill-* classes and
 // --cat-* tokens in dashboard.css: one color per category, shared
 // with the player modal's Category panel).
