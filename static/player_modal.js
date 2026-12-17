@@ -1709,6 +1709,24 @@ function openPlayerModal(playerId, playerName, opts) {
         'Roster Trap': 'A flat mid-tier price that barely moves, so the roster spot earns nothing.',
         'Whipsaw': 'One of the most volatile prices at his position, swinging hard in both directions.'
       };
+      // Category colors: one palette shared with the By Category view
+      // on Player Rankings (same hex per category on both surfaces).
+      // The panel takes its primary's color as a full fill. Legacy
+      // profile-taxonomy names map onto the same hexes so the panel
+      // colors correctly until the modal source is unified onto the
+      // category snapshot.
+      const _VP_COLORS = {
+        'Blue Chip': '#0284c7', 'Centerpiece': '#2563eb',
+        'On the Rise': '#059669', 'Next Wave': '#0891b2',
+        'Locked-In Starter': '#0d9488', 'Final Window': '#d97706',
+        'Fading Star': '#dc2626', 'Fading Asset': '#e11d48',
+        'Reliable Depth': '#65a30d', 'Next Man Up': '#7c3aed',
+        'Stash': '#4f46e5', 'Roster Fringe': '#6b7280',
+        'Cornerstone': '#0284c7', 'Prime Core': '#2563eb',
+        'Core Priced': '#2563eb', 'Rising Mid': '#059669',
+        'Win-Now Vet': '#d97706', 'Bridge': '#d97706',
+        'Steady Piece': '#65a30d', 'Roster Depth': '#65a30d'
+      };
       const _vpProfile = (function() {
         const _all = data.value_profiles || {};
         const _one = _all['1qb'], _sf = _all['sf'];
@@ -1728,7 +1746,10 @@ function openPlayerModal(playerId, playerName, opts) {
           || _sf.primary !== _one.primary || _sf.trait !== _one.trait);
         if (_sfDiffers) _rows += _row('Profile (SF)', _sf);
         if (!_rows) return '';
-        return `<div class="pm-ov-profile">${_rows}</div>`;
+        const _primary = (_one && _one.primary) || (_sf && _sf.primary) || null;
+        const _color = _primary ? _VP_COLORS[_primary] : null;
+        if (!_color) return `<div class="pm-ov-profile">${_rows}</div>`;
+        return `<div class="pm-ov-profile pm-ov-colored" style="--vpc:${_color}">${_rows}</div>`;
       })();
 
       // Two-column Overview body (mock layout): start/sit strip, scoring
@@ -2288,11 +2309,19 @@ function openPlayerModal(playerId, playerName, opts) {
           _pmRenderValueHistoryChart(data);
         }
 
-        // Playoff schedule card: the rail's first card when present.
+        // Playoff schedule card: always lands directly under the
+        // Profile panel, matching the synchronous render order, so
+        // its position never depends on whether the SoS arrived with
+        // the core payload or in this deferred one. With no Profile
+        // panel it is the rail's first card.
         if (dfd.playoff_sos && !document.querySelector('.pm-ov-playoff')) {
           var _railEl = document.querySelector('.pm-ov-rail');
           var _pcHtml = _buildPlayoffCard(dfd.playoff_sos);
-          if (_railEl && _pcHtml) _railEl.insertAdjacentHTML('afterbegin', _pcHtml);
+          if (_railEl && _pcHtml) {
+            var _profEl = _railEl.querySelector('.pm-ov-profile');
+            if (_profEl) _profEl.insertAdjacentHTML('afterend', _pcHtml);
+            else _railEl.insertAdjacentHTML('afterbegin', _pcHtml);
+          }
         }
 
         // Metrics tab eligibility: the deferred payload is the definite

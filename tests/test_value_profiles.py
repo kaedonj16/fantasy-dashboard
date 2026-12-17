@@ -577,3 +577,54 @@ def test_profile_tooltip_wiring_uses_shared_bubble():
     # shared .br-tip engine in app.js, not a one-off style here.
     assert ".pm-prof-name[data-tooltip]" in css
     assert ".pm-vp" not in css
+
+
+def test_profile_panel_styled_and_playoff_always_lands_under_it():
+    root = os.path.join(os.path.dirname(__file__), "..")
+    with open(os.path.join(root, "static", "player_modal.js")) as fh:
+        modal_js = fh.read()
+    with open(os.path.join(root, "static", "dashboard.css")) as fh:
+        css = fh.read()
+    # Styled row (2026-12-17): section-label style row label and a
+    # larger heavier value. The shared rail panel treatment itself
+    # is untouched for uncolored panels.
+    assert ".pm-ov-profile .pm-ov-kv > span {" in css
+    assert "text-transform: uppercase; color: var(--text); }" in css
+    assert ".pm-ov-profile .pm-ov-kv b { font-size: 15px; font-weight: 800; color: var(--accent); }" in css
+    # The name spans carry the generic .pm-ov-kv span muted color, so
+    # the accent has to be reasserted on the names themselves.
+    assert ".pm-ov-profile .pm-prof-name { color: var(--accent); }" in css
+    # Category colors: the panel fills with its primary's category
+    # color (one palette shared with the By Category view), text
+    # turns white, and the names keep their dotted tooltip underline
+    # in white so they stay hoverable on the color.
+    assert "const _VP_COLORS = {" in modal_js
+    for name, hex_ in {
+        "Blue Chip": "#0284c7", "Centerpiece": "#2563eb",
+        "On the Rise": "#059669", "Next Wave": "#0891b2",
+        "Locked-In Starter": "#0d9488", "Final Window": "#d97706",
+        "Fading Star": "#dc2626", "Fading Asset": "#e11d48",
+        "Reliable Depth": "#65a30d", "Next Man Up": "#7c3aed",
+        "Stash": "#4f46e5", "Roster Fringe": "#6b7280",
+    }.items():
+        assert f"'{name}': '{hex_}'" in modal_js, name
+    assert "pm-ov-profile pm-ov-colored" in modal_js
+    assert 'style="--vpc:${_color}"' in modal_js
+    assert ".pm-ov-rail .pm-ov-profile.pm-ov-colored { background: var(--vpc); border-color: transparent; }" in css
+    assert ".pm-ov-colored .pm-ov-kv b { color: #fff; }" in css
+    assert ".pm-ov-colored .pm-prof-name { color: #fff; }" in css
+    assert ".pm-ov-colored .pm-prof-name[data-tooltip] { text-decoration-color: rgba(255, 255, 255, 0.75); }" in css
+    # Synchronous render: Profile sits above the Playoff card in the rail.
+    ov = modal_js[modal_js.find('<div class="pm-ov-rail">'):]
+    assert ov.find('${_vpProfile}') < ov.find('${playoffCard}')
+    # Deferred render: when the playoff SoS arrives after first paint,
+    # the card inserts directly AFTER the Profile panel, never at the
+    # top of the rail, so the Profile/Playoff order is identical on
+    # both paths. The afterbegin fallback remains only for players
+    # with no Profile panel.
+    patch = modal_js[modal_js.find("function _pmPatchDeferred"):]
+    patch = patch[:patch.find("Metrics tab eligibility")]
+    assert "_profEl.insertAdjacentHTML('afterend', _pcHtml)" in patch
+    assert "_railEl.insertAdjacentHTML('afterbegin', _pcHtml)" in patch
+    assert patch.find("_profEl.insertAdjacentHTML('afterend'") < patch.find(
+        "_railEl.insertAdjacentHTML('afterbegin'")

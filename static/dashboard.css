@@ -27749,6 +27749,23 @@ a.pm-avail-row:hover { background: var(--card); }
 .pm-ov-role .pm-section-header + .pm-ov-kv,
 .pm-pair-usage .pm-section-header + .pm-ov-kv { border-top: none; }
 .pm-ov-profile .pm-ov-kv:first-child { border-top: none; }
+/* Profile panel styling (2026-12-17): the bare label/value row read
+   bland between the Playoff and Role cards. The row label takes the
+   section-label style its neighbours use and the value runs a step
+   larger and heavier; when the primary maps to a category color
+   (pm-ov-colored, --vpc set inline from the shared category palette
+   in player_modal.js) the whole panel fills with that color and the
+   row text turns white, names keeping their dotted tooltip underline
+   in white. Still one row per format, no new content. */
+.pm-ov-profile .pm-ov-kv > span { font-size: 11px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text); }
+.pm-ov-profile .pm-ov-kv b { font-size: 15px; font-weight: 800; color: var(--accent); }
+.pm-ov-profile .pm-prof-name { color: var(--accent); }
+.pm-ov-rail .pm-ov-profile.pm-ov-colored { background: var(--vpc); border-color: transparent; }
+.pm-ov-colored .pm-ov-kv { border-top-color: rgba(255, 255, 255, 0.35); }
+.pm-ov-colored .pm-ov-kv > span { color: rgba(255, 255, 255, 0.85); }
+.pm-ov-colored .pm-ov-kv b { color: #fff; }
+.pm-ov-colored .pm-prof-name { color: #fff; }
+.pm-ov-colored .pm-prof-name[data-tooltip] { text-decoration-color: rgba(255, 255, 255, 0.75); }
 /* Profile label names carry a [data-tooltip] definition (shared bubble
    engine); the dotted underline is the quiet affordance. */
 .pm-ov-profile .pm-prof-name[data-tooltip] { text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
