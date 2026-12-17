@@ -40,14 +40,17 @@ def test_home_platform_buttons_label_yahoo_and_mfl():
 
 def test_paywall_and_pricing_explain_pro_and_plan_coverage():
     billing = (ROOT / "routes" / "billing_bp.py").read_text(encoding="utf-8")
+    # These pin the rendered "What PRO includes" groups in _pricing_body()
+    # (the single source for PRO feature copy since the unused _PRO_FEATURES
+    # list was removed in the PR 2 pitch-copy sweep).
     locked = [
-        "Roster-based trade suggestions",
-        "Trade Intel feed &amp; history",
-        "AI trade analysis &amp; counters",
+        "Roster-based suggestions",
+        "Trade Intel",
+        "AI trade analysis and counters",
         "Breakout Engine",
-        "Playoff-impact simulations",
+        "playoff-impact simulations",
         "Front Office Report",
-        "Premium AI weekly recap storyline",
+        "premium AI weekly recap storyline",
         "Custom Draft Board",
         "Trend Scout",
         "Draft Grades",
