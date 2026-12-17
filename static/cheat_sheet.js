@@ -1952,6 +1952,8 @@ if (typeof window !== 'undefined') {
         if (!boardSort) foot = 'Showing the board sorted by ' + (SORT_LABEL[state.sortKey] || state.sortKey) + '. Rk is still the VOR rank. Click VOR or Rk to restore the default order.';
         if (state.pickSlot && boardSort) foot += ' Proj Pick lines mark slot ' + state.pickSlot + ' snake windows.';
         $('csBoardFoot').textContent = foot;
+        var countEl = $('csCount');
+        if (countEl) countEl.textContent = shown ? ('Showing ' + shown + ' player' + (shown === 1 ? '' : 's')) : '';
     }
 
     function renderPos(dyn) {
@@ -2795,6 +2797,12 @@ if (typeof window !== 'undefined') {
         if (legend) legend.style.display = hideBoardChrome ? 'none' : '';
         var fb = $('csFilterbar');
         if (fb) fb.style.display = hideBoardChrome ? 'none' : '';
+        // The search lives in the header row now, not the filter bar;
+        // it is board chrome too, so it follows the same hide rule.
+        var searchEl2 = $('csSearch');
+        if (searchEl2) searchEl2.style.display = hideBoardChrome ? 'none' : '';
+        var countRow = document.querySelector('.cs-count-row');
+        if (countRow) countRow.style.display = hideBoardChrome ? 'none' : '';
         if (tab === 'trends') {
             setTrendsNavOffset();
             loadTrends();
@@ -4122,13 +4130,37 @@ if (typeof window !== 'undefined') {
         });
         document.querySelectorAll('#csPosF button').forEach(function (b) {
             b.addEventListener('click', function () {
+                // No All chip (Rankings template): no chip selected means
+                // every position shows, and tapping the active chip again
+                // clears it back to that state.
+                var pos = b.getAttribute('data-pos');
+                state.posFilter = (state.posFilter === pos) ? 'ALL' : pos;
                 document.querySelectorAll('#csPosF button').forEach(function (x) {
-                    x.setAttribute('aria-pressed', String(x === b));
+                    x.setAttribute('aria-pressed', String(x.getAttribute('data-pos') === state.posFilter));
                 });
-                state.posFilter = b.getAttribute('data-pos');
                 render();
             });
         });
+
+        // Settings panel: holds the PPR / TE Premium / Passing TDs
+        // selects (ids and change handlers unchanged).
+        var settingsBtn = $('csSettingsBtn');
+        var settingsPanel = $('csSettingsPanel');
+        if (settingsBtn && settingsPanel) {
+            settingsBtn.addEventListener('click', function (e) {
+                e.stopPropagation();
+                var open = settingsPanel.hidden;
+                settingsPanel.hidden = !open;
+                settingsBtn.setAttribute('aria-expanded', String(open));
+            });
+            settingsPanel.addEventListener('click', function (e) { e.stopPropagation(); });
+            document.addEventListener('click', function () {
+                if (!settingsPanel.hidden) {
+                    settingsPanel.hidden = true;
+                    settingsBtn.setAttribute('aria-expanded', 'false');
+                }
+            });
+        }
 
         document.addEventListener('click', function (e) {
             var histBtn = e.target.closest('.cs-hist-btn');

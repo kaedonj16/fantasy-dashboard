@@ -57,38 +57,41 @@ def build_schedule_body(ctx):
         </div>
       </div>
 
-      <!-- Shared controls: week range, position pills and sort order -->
+      <!-- Shared controls: one range row (preset segment left, slim week
+           selects right on the same row), then position pills and sort -->
       <div class="sched-controls sched-shared-controls">
         <div class="sched-week-range">
-          <span class="sched-ctrl-label">Weeks</span>
-          <select id="schedWkStart" class="sched-select"></select>
-          <span class="sched-ctrl-sep">to</span>
-          <select id="schedWkEnd" class="sched-select"></select>
-          <div class="sched-presets" role="group" aria-label="Schedule range presets">
-            <button type="button" class="sched-preset-btn" id="schedRosPreset"
-              title="Current NFL week through the last playoff week">ROS</button>
-            <button type="button" class="sched-preset-btn" id="schedFullPreset"
+          <div class="sched-view-toggle sched-presets" role="group" aria-label="Schedule range presets">
+            <button type="button" class="sched-view-btn sched-preset-btn" id="schedFullPreset"
               title="Show Weeks 1 through 18">Full Season</button>
-            <button type="button" class="sched-preset-btn" id="schedPlayoffPreset"
+            <button type="button" class="sched-view-btn sched-preset-btn" id="schedRosPreset"
+              title="Current NFL week through the last playoff week">ROS</button>
+            <button type="button" class="sched-view-btn sched-preset-btn" id="schedPlayoffPreset"
               title="Jump to this league's fantasy playoff weeks">Playoffs</button>
+          </div>
+          <div class="sched-week-selects">
+            <select id="schedWkStart" class="sched-select" aria-label="First week"></select>
+            <span class="sched-ctrl-sep">to</span>
+            <select id="schedWkEnd" class="sched-select" aria-label="Last week"></select>
           </div>
         </div>
 
         <div class="sched-rank-controls" id="schedRankControls">
           <div class="otc-day-filters sched-pos-pills" id="schedRankPosPills">
-            <button class="otc-day-filter sched-rank-pos" data-pos="all">All</button>
             <button class="otc-day-filter sched-rank-pos active" data-pos="QB">QB</button>
             <button class="otc-day-filter sched-rank-pos" data-pos="RB">RB</button>
             <button class="otc-day-filter sched-rank-pos" data-pos="WR">WR</button>
             <button class="otc-day-filter sched-rank-pos" data-pos="TE">TE</button>
           </div>
-          <button class="sched-sort-btn" id="schedRankSort">
-            Easiest First <i class="fa-solid fa-arrow-up-short-wide" aria-hidden="true"></i>
+          <button class="pr-sort-chip sched-sort-btn" id="schedRankSort">
+            Sort: Easiest <i class="fa-solid fa-arrow-up-short-wide" aria-hidden="true"></i>
           </button>
+          <button type="button" class="sched-legend-btn" aria-expanded="false"
+            onclick="var p=document.getElementById('schedLegendPanel');var o=p.style.display==='none';p.style.display=o?'flex':'none';this.setAttribute('aria-expanded',o?'true':'false');">Legend</button>
         </div>
       </div>
 
-      <div class="sched-legend">
+      <div class="sched-legend" id="schedLegendPanel" style="display:none;">
         <span><span class="sched-chip" style="background:#22c55e;"></span>Elite (top 25%)</span>
         <span><span class="sched-chip" style="background:#84cc16;"></span>Good</span>
         <span><span class="sched-chip" style="background:#f59e0b;"></span>Tough</span>
@@ -399,8 +402,16 @@ def build_schedule_body(ctx):
       function buildView(results) {
         var weeks = (results[0].pd.main.weeks) || [];
         var sections = [];
-        if (currentView === 'league') {
+        if (currentView === 'league' && rankPos !== 'all') {
           sections = [{ label: null, note: '', models: leagueModels(results[0].pd) }];
+        } else if (currentView === 'league') {
+          sections = [];
+          results.forEach(function(res) {
+            var models = leagueModels(res.pd);
+            if (models.length) {
+              sections.push({ label: res.pos, note: models.length + (models.length === 1 ? ' team' : ' teams'), models: models });
+            }
+          });
         } else if (rankPos === 'all') {
           var order = {};
           addedPids.forEach(function(p, i) { order[p] = i; });
@@ -437,9 +448,7 @@ def build_schedule_body(ctx):
         var seq = ++renderSeq;
         var loading = '<div class="loading-state-msg"><div class="loading-spinner" aria-hidden="true"></div><span>Loading rankings…</span></div>';
         gridEl.innerHTML = loading;
-        var positions = (currentView === 'myteam' && rankPos === 'all')
-          ? POSITIONS
-          : [rankPos === 'all' ? 'QB' : rankPos];
+        var positions = rankPos === 'all' ? POSITIONS : [rankPos];
         Promise.all(positions.map(function(pos) {
           return posData(pos).then(function(pd) { return { pos: pos, pd: pd }; });
         })).then(function(results) {
@@ -468,15 +477,15 @@ def build_schedule_body(ctx):
       }
 
       function syncChrome() {
-        document.querySelectorAll('.sched-view-btn').forEach(function(b) {
+        document.querySelectorAll('#schedViewToggle .sched-view-btn').forEach(function(b) {
           b.classList.toggle('active', b.getAttribute('data-view') === currentView);
         });
         document.querySelectorAll('.sched-rank-pos').forEach(function(b) {
           b.classList.toggle('active', b.getAttribute('data-pos') === rankPos);
         });
         sortBtn.innerHTML = (hardFirst
-          ? 'Hardest First <i class="fa-solid fa-arrow-down-short-wide" aria-hidden="true"></i>'
-          : 'Easiest First <i class="fa-solid fa-arrow-up-short-wide" aria-hidden="true"></i>')
+          ? 'Sort: Hardest <i class="fa-solid fa-arrow-down-short-wide" aria-hidden="true"></i>'
+          : 'Sort: Easiest <i class="fa-solid fa-arrow-up-short-wide" aria-hidden="true"></i>')
           + (sortWeek != null ? ' &middot; Wk ' + sortWeek : '');
         var note = document.getElementById('srkScopeNote');
         if (note) note.textContent = currentView === 'league'
@@ -526,21 +535,20 @@ def build_schedule_body(ctx):
         onRangeChange();
       });
 
-      // View toggle: League resets an All selection back to a single position.
       document.getElementById('schedViewToggle').addEventListener('click', function(e) {
         var btn = e.target.closest ? e.target.closest('.sched-view-btn') : null;
         if (!btn) return;
         currentView = btn.getAttribute('data-view');
-        if (currentView === 'league' && rankPos === 'all') rankPos = 'QB';
         render();
       });
 
-      // Position pills: All only exists for My Team, so it flips scope too.
+      // Position pills: no All pill; tapping the active pill clears it,
+      // and no selection means all positions.
       document.getElementById('schedRankPosPills').addEventListener('click', function(e) {
         var btn = e.target.closest ? e.target.closest('.sched-rank-pos') : null;
         if (!btn) return;
-        rankPos = btn.getAttribute('data-pos');
-        if (rankPos === 'all') currentView = 'myteam';
+        var pos = btn.getAttribute('data-pos');
+        rankPos = (pos === rankPos) ? 'all' : pos;
         render();
       });
 

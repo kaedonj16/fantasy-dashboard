@@ -162,14 +162,24 @@ def test_command_strip_structure():
     assert 'id="amSearchRow"' not in body
 
 
-def test_positions_are_a_segmented_control():
+def test_positions_are_compact_chips_without_all():
+    # Uniform compact controls (Rankings template): position chips at
+    # 36px, NO All chip (no chip selected = all positions; tapping the
+    # active chip clears it), plus one Sort chip in the same row.
     body = _body(_html())
     tag = _tag(body, "amPositions")
-    assert "am-segmented" in tag, "#amPositions must read as one segmented unit"
-    for pos in ("ALL", "QB", "RB", "WR", "TE"):
+    assert "am-segmented" not in tag, "#amPositions is a chip row now, not a segmented bar"
+    assert 'data-pos="ALL"' not in body, "the All chip is gone"
+    for pos in ("QB", "RB", "WR", "TE"):
         assert f'data-pos="{pos}"' in body, f"position {pos} missing"
-    # The existing active-class toggling contract is untouched.
-    assert 'class="otc-day-filter am-pos active" data-pos="ALL"' in body
+        assert f'class="otc-day-filter pos-pill" data-pos="{pos}" aria-pressed="false"' in body
+    # No chip starts active: the default view is every position.
+    assert "pos-pill active" not in body
+    # The Sort chip and its two direction options share the row.
+    assert 'id="amSortChip"' in body
+    assert 'id="amSortMenu"' in body
+    assert "amPickSort('desc')" in body
+    assert "amPickSort('asc')" in body
 
 
 def test_sheet_groups_every_secondary_control():

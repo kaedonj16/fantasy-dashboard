@@ -14223,7 +14223,7 @@ def _standings_week_selector(ctx: dict, weeks: list) -> str:
     league_js = json.dumps(str(ctx["league_id"]))
     return f"""
     <div class="standings-week-bar">
-      <label for="standingsWeek" class="standings-week-label">Standings through</label>
+      <label for="standingsWeek" class="standings-week-label">Through</label>
       <select id="standingsWeek" class="search standings-week-select">{opts}</select>
     </div>
     <script>
@@ -51282,8 +51282,16 @@ def build_portfolio_body(
         ".pf-leagues-head{flex-wrap:nowrap;}"
         ".pf-leagues-head h2{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}"
         ".pf-sortbar{display:flex;align-items:center;gap:8px;flex:0 0 auto;}"
-        ".pf-sortbar label{font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--text-subtle);white-space:nowrap;}"
         ".pf-sort-sel{border:1px solid var(--grid);background:var(--card);color:var(--text);border-radius:8px;padding:6px 28px 6px 10px;font-size:13px;font-weight:700;max-width:52vw;}"
+        ".pf-sort-wrap{position:relative;display:inline-flex;}"
+        ".pf-sort-chip{flex:none;display:inline-flex;align-items:center;gap:5px;min-height:36px;padding:6px 12px;border-radius:var(--radius-pill);border:1px solid var(--border);background:var(--card-bg);color:var(--text-muted);font:inherit;font-size:13px;font-weight:600;white-space:nowrap;cursor:pointer;}"
+        ".pf-sort-chip #pfSortChipLabel{color:var(--accent);font-weight:800;}"
+        ".pf-sort-chip:hover{border-color:var(--accent);}"
+        ".pf-sort-caret{font-size:10px;line-height:1;}"
+        ".pf-sort-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:1000;display:flex;flex-direction:column;gap:2px;min-width:168px;padding:5px;background:var(--card);border:1px solid var(--border);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,0.15);}"
+        ".pf-sort-opt{border:0;background:transparent;color:var(--text-muted);font:inherit;font-size:13.5px;font-weight:600;text-align:left;padding:8px 10px;border-radius:6px;cursor:pointer;white-space:nowrap;}"
+        ".pf-sort-opt:hover{background:var(--accent-soft);}"
+        ".pf-sort-opt.active{background:var(--accent-soft);color:var(--accent);font-weight:800;}"
         ".pf-lg-card[data-href]{cursor:pointer;}"
         ".pf-lg-vrow{display:inline-flex;align-items:baseline;gap:5px;}"
         # Phone section tabs: the section cards need a scroll margin equal
@@ -52416,8 +52424,14 @@ def build_portfolio_body(
         "</style>"
         f"<div class='card'>"
         f"<div class='card-header pf-leagues-head'><h2>My Leagues</h2>"
-        "<div class='pf-sortbar'><label for='pfSortSel'>Sort</label>"
-        "<select id='pfSortSel' class='pf-sort-sel'>"
+        "<div class='pf-sortbar'><span class='pf-sort-wrap'>"
+        "<button type='button' class='pf-sort-chip' id='pfSortChip' aria-haspopup='true' aria-expanded='false'>Sort: <span id='pfSortChipLabel'>Urgency</span> <span class='pf-sort-caret' aria-hidden='true'>&#x25BE;</span></button>"
+        "<div id='pfSortMenu' class='pf-sort-menu' style='display:none;' role='menu' aria-label='Sort by'>"
+        "<button type='button' class='pf-sort-opt active' data-sortkey='urgency' role='menuitemradio' aria-checked='true'>Urgency</button>"
+        "<button type='button' class='pf-sort-opt' data-sortkey='record' role='menuitemradio' aria-checked='false'>Record</button>"
+        "<button type='button' class='pf-sort-opt' data-sortkey='standings' role='menuitemradio' aria-checked='false'>Standings</button>"
+        "</div></span>"
+        "<select id='pfSortSel' class='pf-sort-sel' hidden>"
         "<option value='urgency'>Urgency</option>"
         "<option value='record'>Record</option>"
         "<option value='standings'>Standings</option>"
@@ -52494,7 +52508,21 @@ def build_portfolio_body(
         "if(e.target.closest('a,button,input,select,textarea'))return;"
         "var card=e.target.closest('.pf-lg-card');if(!card)return;"
         "var href=card.getAttribute('data-href');if(href)window.location.href=href;});"
-        "if(sel)sel.addEventListener('change',function(){sortMode=sel.value;render();});"
+        "if(sel)sel.addEventListener('change',function(){sortMode=sel.value;render();pfSyncSortChip();});"
+        "var pfChip=document.getElementById('pfSortChip'),pfMenu=document.getElementById('pfSortMenu'),pfChipLbl=document.getElementById('pfSortChipLabel');"
+        "var PF_SORT_LBL={urgency:'Urgency',record:'Record',standings:'Standings'};"
+        "function pfSyncSortChip(){if(pfChipLbl)pfChipLbl.textContent=PF_SORT_LBL[sortMode]||'Urgency';"
+        "if(pfMenu)pfMenu.querySelectorAll('.pf-sort-opt').forEach(function(b){var on=b.getAttribute('data-sortkey')===sortMode;"
+        "b.classList.toggle('active',on);b.setAttribute('aria-checked',on?'true':'false');});}"
+        "function pfToggleSortMenu(force){if(!pfMenu||!pfChip)return;"
+        "var show=(typeof force==='boolean')?force:pfMenu.style.display!=='flex';"
+        "pfMenu.style.display=show?'flex':'none';pfChip.setAttribute('aria-expanded',show?'true':'false');}"
+        "if(pfChip)pfChip.addEventListener('click',function(e){e.stopPropagation();pfToggleSortMenu();});"
+        "if(pfMenu)pfMenu.addEventListener('click',function(e){var b=e.target.closest('.pf-sort-opt');if(!b)return;"
+        "pfToggleSortMenu(false);if(sel){sel.value=b.getAttribute('data-sortkey');sel.dispatchEvent(new Event('change'));}});"
+        "document.addEventListener('click',function(e){var w=document.querySelector('.pf-sort-wrap');"
+        "if(w&&!w.contains(e.target))pfToggleSortMenu(false);});"
+        "pfSyncSortChip();"
         "render();})();</script>"
         # One page-scoped owner manages hydration, refresh, polling and cleanup.
         "<script>/* Portfolio cards are started by initPageRoot after deferred helpers load. */</script>"

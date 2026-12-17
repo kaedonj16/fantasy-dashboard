@@ -339,7 +339,10 @@ def test_cheat_sheet_proj_pick_uses_custom_select_dropdown():
     assert "custom_selects" in embed
     assert "window.initCustomSelects" in csd
     assert "if (window.initCustomSelects) window.initCustomSelects" in sheet
-    assert ".cs-filterbar .cs-src, .cs-filterbar .csd-wrap { flex: 0 0 auto; min-width: 168px; }" in body
+    # Uniform compact controls: the pick slot is a slim flat text
+    # select (Prospects class-select treatment), not a wide boxed one.
+    assert ".cs-slim-slot .csd-trigger { border: 0; background: transparent;" in body
+    assert ".cs-filterbar .cs-src, .cs-filterbar .csd-wrap { flex: 0 0 auto; min-width: 168px; }" not in body
     assert ".cs-wrap .csd-trigger { font-size: 13px; font-weight: 700;" in body
     assert "sel.parentNode.querySelector('.csd-value')" in sheet
 

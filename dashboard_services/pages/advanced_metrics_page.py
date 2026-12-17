@@ -460,19 +460,27 @@ def build_advanced_metrics_body(
           <select id="amMetric" style="display:none">__METRIC_OPTIONS__</select>
         </div>
 
-        <!-- Positions: one segmented control. JS toggles .active on the buttons.
-             The row also hosts the + Metric wrap at its right end, and the
+        <!-- Positions: one 36px chip row (Rankings template). There is
+             NO All chip: no chip selected means every position shows,
+             and tapping the active chip again clears it. JS toggles
+             .active on the buttons. The row also hosts the Sort chip
+             and the + Metric wrap at its right end, and the
              compare bar lands in the host directly under the row. Both
              controls live in these hosts at every width (they moved out of
              the filter sheet), so adding a comparison metric never needs
              the sheet on desktop either. -->
         <div class="am-pos-row" id="amPosRow">
-          <div id="amPositions" class="otc-day-filters am-positions am-segmented" role="group" aria-label="Positions">
-            <button class="otc-day-filter am-pos active" data-pos="ALL">All</button>
-            <button class="otc-day-filter am-pos" data-pos="QB">QB</button>
-            <button class="otc-day-filter am-pos" data-pos="RB">RB</button>
-            <button class="otc-day-filter am-pos" data-pos="WR">WR</button>
-            <button class="otc-day-filter am-pos" data-pos="TE">TE</button>
+          <div id="amPositions" class="otc-day-filters filter-positions" role="group" aria-label="Positions">
+            <button type="button" class="otc-day-filter pos-pill" data-pos="QB" aria-pressed="false">QB</button>
+            <button type="button" class="otc-day-filter pos-pill" data-pos="RB" aria-pressed="false">RB</button>
+            <button type="button" class="otc-day-filter pos-pill" data-pos="WR" aria-pressed="false">WR</button>
+            <button type="button" class="otc-day-filter pos-pill" data-pos="TE" aria-pressed="false">TE</button>
+          </div>
+          <span class="am-vdiv" aria-hidden="true"></span>
+          <button type="button" class="am-sort-chip" id="amSortChip" aria-haspopup="true" aria-expanded="false" onclick="amToggleSortMenu()">Sort: <span id="amSortChipLabel">High &rarr; Low</span> <span class="am-sort-caret" aria-hidden="true">&#x25BE;</span></button>
+          <div id="amSortMenu" class="am-sort-menu" style="display:none;" role="menu" aria-label="Sort by">
+            <button type="button" class="am-sort-opt active" data-sortdir="desc" role="menuitemradio" aria-checked="true" onclick="amPickSort('desc')">High &rarr; Low</button>
+            <button type="button" class="am-sort-opt" data-sortdir="asc" role="menuitemradio" aria-checked="false" onclick="amPickSort('asc')">Low &rarr; High</button>
           </div>
           <div id="amAddStatHost" class="am-add-stat-host">
             <div id="amAddStatWrap" style="position:relative;flex-shrink:0;">
@@ -696,6 +704,14 @@ def build_advanced_metrics_body(
         <div id="amWeekNote" class="am-week-note" style="display:none;">
           <svg width="13" height="13" viewBox="0 0 14 14" fill="none" style="flex-shrink:0;opacity:.7"><circle cx="7" cy="7" r="6" stroke="currentColor" stroke-width="1.4"/><path d="M7 6.5v3M7 4.5h.01" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
           <span id="amWeekNoteText">Full Season Only: this metric doesn't support week filtering.</span>
+        </div>
+
+        <div class="am-count-row">
+          <span id="amCount"></span>
+          <span class="am-count-actions">
+            <button type="button" class="am-text-action" onclick="document.getElementById('amLegendBtn').click()">Glossary</button>
+            <button type="button" class="am-text-action" onclick="document.getElementById('amExportBtn').click()">CSV Export</button>
+          </span>
         </div>
 
         <div class="am-table-wrap">
@@ -2074,12 +2090,37 @@ def build_advanced_metrics_body(
       .am-add-stat-host #amAddStatBtn { height:100%; }
       /* Context line: tappable summary of the current filter state. */
       .am-context-line {
-        display:flex; align-items:center; justify-content:space-between; gap:8px;
-        width:100%; margin:0 0 8px; padding:7px 10px;
-        border:1px solid var(--border); border-radius:10px; background:var(--card);
-        color:var(--text-muted); font-size:13px; font-weight:600; cursor:pointer;
+        display:flex; align-items:center; gap:8px;
+        width:100%; margin:0 0 8px; padding:2px 0;
+        border:0; border-radius:0; background:transparent;
+        color:var(--text-muted); font-size:12.5px; font-weight:600; cursor:pointer; text-align:left;
       }
-      .am-context-line:hover { border-color:var(--accent,#2563eb); color:var(--text); }
+      .am-context-line:hover { color:var(--text); }
+      /* Chip row (Rankings template): 36px position chips, a divider,
+         and one Sort chip whose menu carries the sort directions; the
+         row anchors the menu. Values copied from the Rankings /
+         Prospects .pr-sort-chip / .rk-sort-chip rules. */
+      .am-pos-row { position:relative; }
+      .am-pos-row .filter-positions { gap:4px; flex-wrap:nowrap; }
+      .am-pos-row .pos-pill { min-height:36px; padding:6px 13px; font-size:13px; }
+      .am-vdiv { width:1px; height:22px; background:var(--border); margin:0 3px; flex:none; align-self:center; }
+      .am-sort-chip { flex:none; display:inline-flex; align-items:center; gap:5px; min-height:36px; padding:6px 12px; border-radius:var(--radius-pill); border:1px solid var(--border); background:var(--card-bg); color:var(--text-muted); font:inherit; font-size:13px; font-weight:600; white-space:nowrap; cursor:pointer; }
+      .am-sort-chip #amSortChipLabel { color:var(--accent); font-weight:800; }
+      .am-sort-chip:hover { border-color:var(--accent); }
+      .am-sort-caret { font-size:10px; line-height:1; }
+      .am-sort-menu { position:absolute; right:0; top:calc(100% + 6px); z-index:1000; display:flex; flex-direction:column; gap:2px; min-width:168px; padding:5px; background:var(--card); border:1px solid var(--border); border-radius:10px; box-shadow:0 8px 24px rgba(0,0,0,0.15); }
+      .am-sort-opt { border:0; background:transparent; color:var(--text-muted); font:inherit; font-size:13.5px; font-weight:600; text-align:left; padding:8px 10px; border-radius:6px; cursor:pointer; white-space:nowrap; }
+      .am-sort-opt:hover { background:var(--accent-soft); }
+      .am-sort-opt.active { background:var(--accent-soft); color:var(--accent); font-weight:800; }
+      /* Count line (Rankings pattern): Showing count left, Glossary /
+         CSV Export as small text actions right. The actions forward to
+         the overflow-menu buttons, so the menu stays the single
+         handler owner. */
+      .am-count-row { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:0 0 8px; }
+      #amCount { font-size:13px; color:var(--text-muted); }
+      .am-count-actions { display:flex; gap:8px; flex:none; }
+      .am-text-action { display:inline-flex; align-items:center; gap:6px; padding:5px 10px; min-height:32px; background:transparent; border:1px solid var(--border); border-radius:8px; color:var(--text-muted); font-size:12.5px; font-weight:600; line-height:1; white-space:nowrap; cursor:pointer; font-family:inherit; }
+      .am-text-action:hover { color:var(--text); border-color:var(--accent); }
       #amContextLineText { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
       .am-context-chev { flex-shrink:0; }
       /* Movers slim bar: the summary counts are always the bar's text;
@@ -3851,7 +3892,38 @@ _AM_JS = r"""
   }
   function updateSortBtn() {
     sortBtn.innerHTML = state.sortDir === 'desc' ? 'High &rarr; Low' : 'Low &rarr; High';
+    const chipLbl = document.getElementById('amSortChipLabel');
+    if (chipLbl) chipLbl.textContent = state.sortDir === 'desc' ? 'High \u2192 Low' : 'Low \u2192 High';
+    document.querySelectorAll('.am-sort-opt').forEach(function(b) {
+      const on = b.getAttribute('data-sortdir') === state.sortDir;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-checked', on ? 'true' : 'false');
+    });
   }
+  // Sort chip + menu (Rankings pattern): the chip carries the current
+  // direction; picking a menu option sets it directly. The sheet's
+  // #amSortBtn stays as the toggle control and stays in sync through
+  // updateSortBtn().
+  window.amToggleSortMenu = function(force) {
+    const menu = document.getElementById('amSortMenu');
+    const chip = document.getElementById('amSortChip');
+    if (!menu || !chip) return;
+    const show = (typeof force === 'boolean') ? force : menu.style.display !== 'flex';
+    menu.style.display = show ? 'flex' : 'none';
+    chip.setAttribute('aria-expanded', show ? 'true' : 'false');
+  };
+  window.amPickSort = function(dir) {
+    window.amToggleSortMenu(false);
+    state.sortBy = state.metric;
+    state.sortDir = dir === 'asc' ? 'asc' : 'desc'; state.page = 0;
+    updateSortBtn(); updateSortHeaders(); amUpdateContextLine(); _persistAmView(); render();
+  };
+  document.addEventListener('click', function(e) {
+    const menu = document.getElementById('amSortMenu');
+    if (!menu || menu.style.display !== 'flex') return;
+    if (e.target.closest('#amSortMenu') || e.target.closest('#amSortChip')) return;
+    window.amToggleSortMenu(false);
+  });
   function updateSortHeaders() {
     const ths = [
       { el: document.querySelector('#amTable thead th.am-player'), col: 'name' },
@@ -4196,11 +4268,11 @@ _AM_JS = r"""
     const sel = _posList();
     posWrap.querySelectorAll('[data-pos]').forEach(b => {
       const p = b.dataset.pos;
-      const ok = p === 'ALL' || rel.has(p);
+      const ok = rel.has(p);
       b.disabled = !ok;
       b.style.opacity = ok ? '' : '0.35';
       b.style.cursor = ok ? 'pointer' : 'not-allowed';
-      const on = p === 'ALL' ? !sel.length : sel.indexOf(p) >= 0;
+      const on = sel.indexOf(p) >= 0;
       b.classList.toggle('active', on);
       b.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
@@ -4605,6 +4677,8 @@ _AM_JS = r"""
 
     // Pagination: clamp current page then slice.
     const total = displayRows.length;
+    const countEl = document.getElementById('amCount');
+    if (countEl) countEl.textContent = total ? ('Showing ' + total + ' player' + (total === 1 ? '' : 's')) : '';
     const maxPage = Math.max(0, Math.ceil(total / PAGE_SIZE) - 1);
     if (state.page > maxPage) state.page = maxPage;
     const start = state.page * PAGE_SIZE;
@@ -6787,15 +6861,13 @@ _AM_JS = r"""
   posWrap.addEventListener('click', e => {
     const b = e.target.closest('[data-pos]');
     if (!b || b.disabled) return;
-    // Toggle membership: several positions can be on at once (RB + WR);
-    // turning the last one off returns to All, as does the All button.
-    if (b.dataset.pos === 'ALL') _setPositions([]);
-    else {
-      const cur = _posList();
-      const i = cur.indexOf(b.dataset.pos);
-      if (i >= 0) cur.splice(i, 1); else cur.push(b.dataset.pos);
-      _setPositions(cur);
-    }
+    // No All chip (Rankings template): toggle membership; several
+    // positions can be on at once (RB + WR), and turning the last one
+    // off returns to All (no chip selected = every position shows).
+    const cur = _posList();
+    const i = cur.indexOf(b.dataset.pos);
+    if (i >= 0) cur.splice(i, 1); else cur.push(b.dataset.pos);
+    _setPositions(cur);
     state.page = 0;
     updatePosButtons(); syncURL(); render();
   });

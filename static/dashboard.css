@@ -39795,70 +39795,86 @@ button:disabled {
     padding: 0;
 }
 
+/* One range row: the preset segment (the shared .sched-view-toggle /
+   .sched-view-btn component, same as League / My Team) on the left and
+   the slim week selects off to the right on the same row. */
 .sched-week-range {
     display: flex;
     align-items: center;
     gap: 8px;
     min-width: 0;
+    flex: 1 1 100%;
 }
 
-.sched-presets {
+.sched-week-selects {
+    margin-left: auto;
     display: flex;
     align-items: center;
     gap: 8px;
-}
-
-.sched-ctrl-label {
-    font-size: 13px;
-    font-weight: 700;
-    color: var(--text-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+    flex: none;
 }
 
 .sched-ctrl-sep {
-    font-size: 13px;
+    font-size: 12.5px;
     color: var(--text-muted);
 }
 
+/* Flattened slim text select (the Prospects .rk-slim-class select). */
 .sched-select {
-    padding: 6px 10px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background: var(--card);
-    color: var(--text);
-    font-size: 13px;
-    font-weight: 600;
+    min-height: 0;
+    min-width: 0;
+    padding: 2px 18px 2px 2px;
+    border: 0;
+    border-radius: 6px;
+    background-color: transparent;
+    color: var(--accent);
+    font-size: 12.5px;
+    font-weight: 800;
     cursor: pointer;
 }
 
-.sched-preset-btn {
-    padding: 6px 12px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background: var(--card);
-    color: var(--text-muted);
-    font-size: 13px;
-    font-weight: 600;
-    cursor: pointer;
-    white-space: nowrap;
-    transition: border-color .15s ease, background .15s ease, color .15s ease;
+.sched-week-range .csd-wrap {
+    min-width: 0;
 }
 
-.sched-preset-btn:hover {
-    border-color: var(--accent);
-    color: var(--text);
+.sched-week-range .csd-trigger {
+    border: 0;
+    background: transparent;
+    color: var(--accent);
+    font-size: 12.5px;
+    font-weight: 800;
+    padding: 2px 4px;
+    min-height: 0;
+    box-shadow: none;
 }
 
-.sched-preset-btn.active {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--on-accent);
-}
-
+/* Preset buttons carry no styling of their own: .sched-view-btn (the
+   League / My Team component) styles them; this hook only dims a
+   disabled preset. */
 .sched-preset-btn:disabled {
     opacity: .45;
     cursor: not-allowed;
+}
+
+/* Slim Legend text button (the .filter-settings-btn sizing from the
+   rankings utility group), opening the legend panel. */
+.sched-legend-btn {
+    padding: 5px 12px;
+    min-height: 32px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--card-bg);
+    color: var(--text);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.sched-legend-btn:hover {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent);
 }
 
 .sched-info {
@@ -40261,38 +40277,34 @@ button:disabled {
         margin-bottom: 10px;
     }
 
+    /* Range row stays on one line at phone widths: the preset segment
+       shrinks its padding and the slim week selects sit right of it,
+       never wrapping or clipping. */
     .sched-week-range {
         gap: 6px;
-        flex-wrap: wrap;
+        flex-wrap: nowrap;
         width: 100%;
     }
 
     .sched-week-range .sched-select {
-        flex: 1 1 0;
         min-width: 0;
+    }
+
+    .sched-week-selects {
+        gap: 4px;
     }
 
     .sched-presets {
-        display: grid;
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-        gap: 6px;
-        flex: 0 0 100%;
-        width: 100%;
+        flex: none;
     }
 
-    .sched-presets .sched-preset-btn {
-        width: 100%;
-        min-width: 0;
-        padding-inline: 8px;
-    }
-
-    .sched-ctrl-label {
+    .sched-ctrl-sep {
         font-size: 11px;
     }
 
     .sched-select {
-        font-size: 13px;
-        padding: 5px 8px;
+        font-size: 11px;
+        padding: 2px 14px 2px 0;
     }
 
     .sched-add {
@@ -40557,6 +40569,19 @@ button:disabled {
     font-weight: 600;
 }
 
+/* Phone: both sched-view toggles (League / My Team and the range
+   presets) shrink together, same padding and size. Kept after the
+   base .sched-view-btn rule so the concentric-radius test anchors
+   on the base rule first. */
+@media (max-width: 640px) {
+    .sched-presets .sched-view-btn,
+    #schedViewToggle .sched-view-btn {
+        min-width: 0;
+        padding: 6px 6px;
+        font-size: 11px;
+    }
+}
+
 /* ── Rankings controls ───────────────────────────────────────────────────── */
 .sched-rank-controls {
     display: flex;
@@ -40572,25 +40597,27 @@ button:disabled {
     flex-wrap: wrap;
 }
 
+/* The standard Sort chip (.pr-sort-chip values): the button also
+   carries the pr-sort-chip class. */
 .sched-sort-btn {
     margin-left: auto;
+    min-height: 36px;
     padding: 6px 12px;
-    border-radius: var(--radius);
+    border-radius: var(--radius-pill);
     border: 1px solid var(--border);
     background: var(--card-bg);
-    color: var(--text);
+    color: var(--text-muted);
     font-size: 13px;
     font-weight: 600;
     cursor: pointer;
     display: flex;
     align-items: center;
-    gap: 6px;
-    transition: background 0.12s;
+    gap: 5px;
     white-space: nowrap;
 }
 
 .sched-sort-btn:hover {
-    background: var(--accent-soft);
+    border-color: var(--accent);
 }
 
 /* ── Rank medals & numbers ───────────────────────────────────────────────── */
@@ -41200,6 +41227,86 @@ button:disabled {
     margin-bottom: 0;
 }
 
+/* Sort chip + menu: the Rankings .pr-sort-chip pattern (same geometry,
+   values and menu treatment), scoped to the Teams row. The wrap is the
+   menu anchor; the chip label carries the active sort. */
+.teams-sort-wrap {
+    position: relative;
+    display: inline-flex;
+}
+
+.teams-sort-chip {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 36px;
+    padding: 6px 12px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border);
+    background: var(--card-bg);
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.teams-sort-chip #teamsSortChipLabel {
+    color: var(--accent);
+    font-weight: 800;
+}
+
+.teams-sort-chip:hover {
+    border-color: var(--accent);
+}
+
+.teams-sort-caret {
+    font-size: 10px;
+    line-height: 1;
+}
+
+.teams-sort-menu {
+    position: absolute;
+    left: 0;
+    top: calc(100% + 6px);
+    z-index: 1000;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 168px;
+    padding: 5px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.15);
+}
+
+.teams-sort-opt {
+    border: 0;
+    background: transparent;
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 13.5px;
+    font-weight: 600;
+    text-align: left;
+    padding: 8px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.teams-sort-opt:hover {
+    background: var(--accent-soft);
+}
+
+.teams-sort-opt.active {
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 800;
+}
+
 /* Phones: row 1 goes text-style so the tabs and the full "This Season"
    label fit side by side at 390px. */
 @media (max-width: 640px) {
@@ -41235,11 +41342,13 @@ button:disabled {
     display: flex;
     align-items: center;
     gap: 6px;
-    background: var(--card);
-    border: 1px solid var(--border);
+    background: transparent;
+    border: 1px solid transparent;
     border-radius: var(--radius);
-    padding: 5px 10px;
-    font-size: 13px;
+    padding: 5px 12px;
+    min-height: 32px;
+    font-size: 12.5px;
+    font-weight: 600;
     color: var(--text-muted);
     cursor: pointer;
     white-space: nowrap;
@@ -41248,7 +41357,8 @@ button:disabled {
 }
 
 .window-legend-toggle:hover {
-    background: var(--row);
+    background: var(--accent-soft);
+    color: var(--accent);
 }
 
 .wl-chevron {
@@ -46519,6 +46629,34 @@ a.rz-demo-link:hover {
     gap: 8px;
 }
 
+/* Flattened slim text select (the Prospects .rk-slim-class select). */
+.weekly-hub .week-selector select#hubWeek {
+    min-height: 0;
+    min-width: 0;
+    padding: 2px 18px 2px 2px;
+    border: 0;
+    border-radius: 6px;
+    background-color: transparent;
+    color: var(--accent);
+    font-size: 12.5px;
+    font-weight: 800;
+}
+
+.weekly-hub .week-selector .csd-wrap {
+    min-width: 0;
+}
+
+.weekly-hub .week-selector .csd-trigger {
+    border: 0;
+    background: transparent;
+    color: var(--accent);
+    font-size: 12.5px;
+    font-weight: 800;
+    padding: 2px 4px;
+    min-height: 0;
+    box-shadow: none;
+}
+
 .weekly-rz-btn {
     display: inline-flex;
     align-items: center;
@@ -50498,31 +50636,53 @@ table.rz-bs-table tr[data-pid]:not([data-pid=""]) td.rz-bs-pname { cursor: point
     }
 }
 
-/* Standings week-selector bar (mirrors the Matchups hub week picker). */
+/* Standings week selector: a slim text select on the page header line
+   (the Prospects .rk-slim-class select treatment), no card bar. */
 .standings-week-bar {
     display: flex;
     align-items: center;
-    flex-wrap: wrap;
-    gap: 10px;
-    margin: 0 0 14px;
-    padding: 12px 16px;
-    background: var(--card);
+    gap: 5px;
+    margin: 0;
+    padding: 0;
+    background: transparent;
     border: none;
-    border-radius: var(--radius);
+    font-size: 12.5px;
+    color: var(--text-muted);
 }
 
 .standings-week-label {
-    font-size: 13px;
-    font-weight: 800;
-    letter-spacing: .04em;
-    text-transform: uppercase;
-    color: var(--text);
+    font-size: 12.5px;
+    font-weight: 600;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--text-muted);
 }
 
 .standings-week-select {
-    min-width: 140px;
-    font-weight: 700;
-    border: 1px solid var(--accent);
+    min-height: 0;
+    min-width: 0;
+    padding: 2px 18px 2px 2px;
+    border: 0;
+    border-radius: 6px;
+    background-color: transparent;
+    color: var(--accent);
+    font-size: 12.5px;
+    font-weight: 800;
+}
+
+.standings-week-bar .csd-wrap {
+    min-width: 0;
+}
+
+.standings-week-bar .csd-trigger {
+    border: 0;
+    background: transparent;
+    color: var(--accent);
+    font-size: 12.5px;
+    font-weight: 800;
+    padding: 2px 4px;
+    min-height: 0;
+    box-shadow: none;
 }
 
 .st-week-loading {
@@ -50532,13 +50692,8 @@ table.rz-bs-table tr[data-pid]:not([data-pid=""]) td.rz-bs-pname { cursor: point
 }
 
 @media (max-width: 640px) {
-    /* Slimmer phone week card (header-slim round 2): tighter padding and
-       gaps; the explainer line under the selector was later removed
-       entirely, so the card is just the title and the week selector. */
     .standings-week-bar {
-        padding: 6px 12px;
         gap: 4px 6px;
-        margin-bottom: 10px;
     }
 }
 

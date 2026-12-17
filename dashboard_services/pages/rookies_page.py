@@ -610,12 +610,11 @@ def build_prospects_body(is_admin: bool = False) -> str:
   <!-- Class strength panel (data: /api/prospects/class-strength) -->
   <div id="rk-panel-class" class="card-body" style="display:none;padding-top:14px;">
     <div class="cs-filters">
-      <div class="cs-seg" id="csPosSeg">
-        <button type="button" data-pos="ALL" class="on" onclick="csSetPos('ALL')">All</button>
-        <button type="button" data-pos="QB" onclick="csSetPos('QB')">QB</button>
-        <button type="button" data-pos="RB" onclick="csSetPos('RB')">RB</button>
-        <button type="button" data-pos="WR" onclick="csSetPos('WR')">WR</button>
-        <button type="button" data-pos="TE" onclick="csSetPos('TE')">TE</button>
+      <div class="otc-day-filters cs-pos-chips" id="csPosSeg" role="group" aria-label="Filter by position">
+        <button type="button" class="otc-day-filter" data-pos="QB" aria-pressed="false" onclick="csSetPos('QB')">QB</button>
+        <button type="button" class="otc-day-filter" data-pos="RB" aria-pressed="false" onclick="csSetPos('RB')">RB</button>
+        <button type="button" class="otc-day-filter" data-pos="WR" aria-pressed="false" onclick="csSetPos('WR')">WR</button>
+        <button type="button" class="otc-day-filter" data-pos="TE" aria-pressed="false" onclick="csSetPos('TE')">TE</button>
       </div>
       <div class="cs-seg cs-seg-fmt" id="csFmtSeg">
         <button type="button" data-fmt="1QB" class="on" onclick="csSetFmt('1QB')">1QB</button>
@@ -704,6 +703,11 @@ def build_prospects_body(is_admin: bool = False) -> str:
   #prospectsCard .cs-viewbar { padding: 10px 0 0; }
   #prospectsCard .cs-viewbar .cs-seg { display: flex; width: 100%; box-sizing: border-box; padding: 3px; gap: 3px; border: 1px solid var(--border); border-radius: var(--radius-pill); background: var(--bg-alt, #f4f6f8); }
   #prospectsCard .cs-viewbar .cs-seg button { flex: 1; padding: 6px 12px; font-size: 12.5px; border-radius: 6px; }
+  /* Class Strength filters: the 1QB / SF segment takes the same small
+     .pr-seg geometry as the view switch above (not full width); the
+     position filter is the board's chip row (no All chip). */
+  #prospectsCard .cs-filters .cs-seg { display: inline-flex; padding: 3px; gap: 3px; border: 1px solid var(--border); border-radius: var(--radius-pill); background: var(--bg-alt, #f4f6f8); }
+  #prospectsCard .cs-filters .cs-seg button { padding: 6px 12px; font-size: 12.5px; border-radius: 6px; }
 
   /* ===== Filter controls: compact stack (Rankings template) ===== */
   .filter-controls-container { display: flex; flex-direction: column; gap: 8px; padding: 12px 0 10px; border-bottom: 1px solid var(--border); margin-bottom: 10px; }
@@ -877,6 +881,7 @@ def build_prospects_body(is_admin: bool = False) -> str:
      floor Rankings applies to its segment, chips and count button. */
   @media (pointer: coarse) {
     #prospectsCard .cs-viewbar .cs-seg button { min-height: 44px; }
+    #prospectsCard .cs-filters .cs-seg button { min-height: 44px; }
     .rk-sort-chip { min-height: 44px; }
     .rk-chip-row .pos-pill { min-height: 44px; }
     .rk-count-row .btn-ghost { min-height: 44px; }

@@ -80,14 +80,17 @@ def test_control_labels_removed_with_aria_names():
 
 def test_row1_is_one_clean_row_on_desktop():
     # Command-bar rework: the strip (title + actions) sits above a full-width
-    # metric picker; positions follow as one segmented control.
+    # metric picker; positions follow as one compact chip row.
     html = _html()
     body = html.split("<style>")[0]
     css = _desktop_min_width_block(_desktop_css(html))
     assert ".am-cmdbar {" in css
     assert "#amMetricBtn { width:100%; min-width:0; }" in css
     assert 'id="amPositions"' in body
-    assert "am-segmented" in body
+    # Uniform compact controls: positions are a 36px chip row with no
+    # All chip, not the old segmented bar.
+    assert "am-segmented" not in body.split('id="amPositions"')[1].split(">")[0]
+    assert 'data-pos="ALL"' not in body
 
 
 def test_row2_has_solid_buttons_divider_and_no_custom_echo():

@@ -181,8 +181,11 @@ _CHEAT_HTML = r"""
   .cs-cgroup.cs-score { gap: 5px; }
   .cs-cgroup.cs-score .cs-src, .cs-cgroup.cs-score .csd-wrap { min-width: 0; }
   .cs-clabel { font-family: var(--cs-mono); font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--cs-ink-faint); }
-  .cs-seg { display: inline-flex; padding: 3px; gap: 2px; background: var(--cs-surface-2); border: 1px solid var(--cs-line); border-radius: 10px; }
-  .cs-seg button { font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; border: 0; background: transparent; color: var(--cs-ink-soft); padding: 5px 11px; border-radius: 7px; }
+  /* Compact segment geometry: the Rankings .pr-seg values (3px inset,
+     6px 12px buttons at 12.5px, 6px inner radius, var(--radius-pill)
+     shell), applied to this page's existing .cs-seg. */
+  .cs-seg { display: inline-flex; padding: 3px; gap: 3px; background: var(--cs-surface-2); border: 1px solid var(--cs-line); border-radius: var(--radius-pill); }
+  .cs-seg button { font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; border: 0; background: transparent; color: var(--cs-ink-soft); padding: 6px 12px; border-radius: 6px; }
   .cs-seg button[aria-pressed="true"] { background: var(--cs-accent); color: #fff; }
   .cs-seg.mode button[aria-pressed="true"] { background: var(--cs-ink); color: var(--cs-surface); }
   .cs-btn { font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; background: var(--cs-surface); color: var(--cs-ink-soft); border: 1px solid var(--cs-line); border-radius: 9px; padding: 7px 11px; }
@@ -200,6 +203,27 @@ _CHEAT_HTML = r"""
      the end of the controls, de-emphasized so a busy row still reads cleanly. */
   .cs-btn-reset { color: var(--cs-ink-faint); }
   .cs-btn-reset:hover { color: var(--cs-accent); border-color: var(--cs-accent); }
+
+  /* Settings panel: the Rankings/Players settings-panel pattern
+     (absolute panel under its button, labeled sections inside). The
+     three scoring selects live here, keeping their ids/handlers. */
+  .cs-settings-wrap { position: relative; display: inline-flex; }
+  .cs-settings-panel { position: absolute; top: calc(100% + 8px); right: 0; z-index: 1000; min-width: 260px; padding: 16px; background: var(--cs-surface); border: 1px solid var(--cs-line); border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,0.15); display: flex; flex-direction: column; gap: 12px; }
+  .cs-settings-panel[hidden] { display: none; }
+  .cs-settings-panel .cs-cgroup { justify-content: space-between; gap: 12px; }
+  /* Slim pick-slot select: the Prospects class-select treatment
+     (flat, borderless, accent value) instead of a wide boxed select. */
+  .cs-slim-slot { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--cs-ink-soft); margin-left: auto; }
+  .cs-slim-slot .cs-clabel { font-family: inherit; text-transform: none; letter-spacing: 0; font-size: 12.5px; font-weight: 600; color: var(--cs-ink-soft); }
+  .cs-slim-slot .cs-src { min-height: 0; min-width: 0; padding: 2px 18px 2px 2px; border: 0; border-radius: 6px; background-color: transparent; color: var(--cs-accent); font-size: 12.5px; font-weight: 800; }
+  .cs-slim-slot .csd-wrap { min-width: 0; }
+  .cs-slim-slot .csd-trigger { border: 0; background: transparent; color: var(--cs-accent); font-size: 12.5px; font-weight: 800; padding: 2px 4px; min-height: 0; box-shadow: none; }
+  /* Showing count line (Rankings count-row pattern): count left,
+     CSV / Print as small text actions right. */
+  .cs-count-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 10px; }
+  #csCount { font-size: 13px; color: var(--cs-ink-soft); }
+  .cs-count-actions { display: flex; gap: 8px; flex: none; }
+  .cs-text-btn { padding: 5px 10px; font-size: 12px; border-radius: 8px; }
 
   /* ── Custom draft board (pro): overrides on top of the model board ────────── */
   /* The edit column is hidden until Edit board is on. */
@@ -668,7 +692,7 @@ _CHEAT_HTML = r"""
 
   /* Filter bar: instant name search + position filter over the whole board. */
   .cs-filterbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 0 12px; }
-  .cs-filterbar .cs-src, .cs-filterbar .csd-wrap { flex: 0 0 auto; min-width: 168px; }
+  .cs-filterbar .cs-posf button { min-height: 36px; padding: 6px 13px; font-size: 13px; }
   .cs-search { flex: 1 1 200px; min-width: 140px; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--cs-line); background: var(--cs-surface); color: var(--cs-ink); font: inherit; font-size: 13px; outline: none; }
   .cs-search:focus { border-color: var(--cs-accent); }
   .cs-posf { display: inline-flex; gap: 6px; flex-wrap: wrap; }
@@ -699,14 +723,14 @@ _CHEAT_HTML = r"""
     .cs-top > :first-child { flex: 0 0 auto; min-width: 0; width: 100%; }
     .cs-controls { align-items: stretch; width: 100%; margin-top: 0; gap: 10px; }
     .cs-ctrl-row { justify-content: flex-start; }
-    /* Mode and QB toggles share a clean two-column row, each filling its half. */
+    /* Mode and QB toggles share a clean two-column row, each filling its half;
+       the search drops to its own full-width line under them. */
     .cs-ctrl-row:first-child { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
     .cs-ctrl-row:first-child .cs-cgroup { display: flex; }
     .cs-ctrl-row:first-child .cs-seg { flex: 1; }
     .cs-ctrl-row:first-child .cs-seg button { flex: 1; }
-    .cs-scoring-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; width: 100%; }
-    .cs-scoring-row .cs-cgroup { display: flex; flex-direction: column; align-items: stretch; gap: 4px; min-width: 0; }
-    .cs-scoring-row .cs-src, .cs-scoring-row .csd-wrap { width: 100%; min-width: 0; }
+    .cs-ctrl-row:first-child .cs-search { grid-column: 1 / -1; width: 100%; min-width: 0; }
+    .cs-settings-panel { min-width: min(260px, calc(100vw - 24px)); }
     /* Actions wrap inside the viewport. The ADP selector gets a full row while
        visible actions form balanced, thumb-friendly cells underneath. */
     .cs-ctrl-row.cs-actions-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; width: 100%; }
@@ -759,7 +783,6 @@ _CHEAT_HTML = r"""
     /* Bigger edit-board tap targets so the grip/arrows/pin are thumb-friendly. */
     .cs-ovbtns { gap: 5px; }
     .cs-ovbtn { width: 34px; height: 34px; font-size: 15px; border-radius: 8px; }
-    .cs-filterbar .cs-src, .cs-filterbar .csd-wrap { width: 100%; min-width: 0; }
     .cs-hist-modal { align-items: center; justify-content: center; padding: max(12px, env(safe-area-inset-top)) 10px max(12px, env(safe-area-inset-bottom)); }
     .cs-hist-card { width: 100%; max-width: 100%; max-height: min(88dvh, calc(100vh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 12px)); border-radius: 14px; margin: 0; padding: 14px 14px 16px; }
     .cs-hist-banner-num { font-size: 46px; }
@@ -778,7 +801,7 @@ _CHEAT_HTML = r"""
   }
   @media print {
     .cs-hist-modal, .cs-hist-btn { display: none !important; }
-    .cs-controls, .cs-tabs, .cs-backlink, .cs-needs, .cs-filterbar, #csPrintBtn, #csValBtn, #csClearBtn, #csEditBtn, #csResetBoardBtn { display: none !important; }
+    .cs-controls, .cs-tabs, .cs-backlink, .cs-needs, .cs-filterbar, .cs-count-row, #csPrintBtn, #csValBtn, #csClearBtn, #csEditBtn, #csResetBoardBtn { display: none !important; }
     /* Never print the edit column even if edit mode is left on. */
     .cs-edit-th, .cs-board.editing .cs-edit-th, .cs-edit-cell, .cs-board.editing .cs-edit-cell { display: none !important; }
     /* Only the active tab prints; the JS leaves the other panels .hidden. */
@@ -823,28 +846,7 @@ _CHEAT_HTML = r"""
             <button data-qb="SF" aria-pressed="false">Superflex</button>
           </div>
         </div>
-      </div>
-      <div class="cs-ctrl-row cs-scoring-row">
-        <div class="cs-cgroup cs-score"><span class="cs-clabel">PPR</span>
-          <select class="cs-src" id="csPpr" aria-label="Reception scoring" title="Projected PPG uses this reception scoring (full, half, or standard).">
-            <option value="1" selected>Full PPR</option>
-            <option value="0.5">Half PPR</option>
-            <option value="0">Standard</option>
-          </select>
-        </div>
-        <div class="cs-cgroup cs-score"><span class="cs-clabel">TE Premium</span>
-          <select class="cs-src" id="csTep" aria-label="Tight end premium" title="Projected PPG for tight ends includes this TE premium.">
-            <option value="0" selected>None</option>
-            <option value="0.5">+0.5 PPR</option>
-            <option value="1">+1.0 PPR</option>
-          </select>
-        </div>
-        <div class="cs-cgroup cs-score"><span class="cs-clabel">Passing TDs</span>
-          <select class="cs-src" id="csPassTd" aria-label="Points per passing touchdown" title="Adjusts quarterback projected PPG">
-            <option value="4" selected>4 points</option>
-            <option value="6">6 points</option>
-          </select>
-        </div>
+        <input type="search" class="cs-search" id="csSearch" placeholder="Search players&hellip;" autocomplete="off" aria-label="Search players">
       </div>
       <div class="cs-ctrl-row cs-actions-row">
         <select class="cs-src" id="csAdpSrc" aria-label="ADP source" style="display:none;"></select>
@@ -853,8 +855,31 @@ _CHEAT_HTML = r"""
         <button class="cs-btn" id="csConnectLive" style="display:none;">Connect live draft</button>
         <button class="cs-btn" id="csEditBtn" aria-pressed="false" style="display:none;" title="Make this your board: reorder, pin or mute players (Pro)">Edit board</button>
         <button class="cs-btn" id="csValBtn" aria-pressed="false">Values only</button>
-        <button class="cs-btn" id="csCsvBtn">CSV</button>
-        <button class="cs-btn" id="csPrintBtn">Print</button>
+        <span class="cs-settings-wrap">
+          <button class="cs-btn" id="csSettingsBtn" aria-expanded="false" aria-haspopup="true">Settings</button>
+          <div class="cs-settings-panel" id="csSettingsPanel" hidden>
+            <div class="cs-cgroup cs-score"><span class="cs-clabel">PPR</span>
+              <select class="cs-src" id="csPpr" aria-label="Reception scoring" title="Projected PPG uses this reception scoring (full, half, or standard).">
+                <option value="1" selected>Full PPR</option>
+                <option value="0.5">Half PPR</option>
+                <option value="0">Standard</option>
+              </select>
+            </div>
+            <div class="cs-cgroup cs-score"><span class="cs-clabel">TE Premium</span>
+              <select class="cs-src" id="csTep" aria-label="Tight end premium" title="Projected PPG for tight ends includes this TE premium.">
+                <option value="0" selected>None</option>
+                <option value="0.5">+0.5 PPR</option>
+                <option value="1">+1.0 PPR</option>
+              </select>
+            </div>
+            <div class="cs-cgroup cs-score"><span class="cs-clabel">Passing TDs</span>
+              <select class="cs-src" id="csPassTd" aria-label="Points per passing touchdown" title="Adjusts quarterback projected PPG">
+                <option value="4" selected>4 points</option>
+                <option value="6">6 points</option>
+              </select>
+            </div>
+          </div>
+        </span>
         <button class="cs-btn cs-btn-reset" id="csClearBtn" style="display:none;">Clear marks</button>
         <button class="cs-btn cs-btn-reset" id="csResetBoardBtn" style="display:none;">Reset board</button>
       </div>
@@ -872,15 +897,24 @@ _CHEAT_HTML = r"""
   <div class="cs-legend" id="csLegend"></div>
 
   <div class="cs-filterbar" id="csFilterbar">
-    <input type="search" class="cs-search" id="csSearch" placeholder="Search players&hellip;" autocomplete="off" aria-label="Search players">
     <div class="otc-day-filters cs-posf" id="csPosF" role="group" aria-label="Filter by position">
-      <button type="button" class="otc-day-filter" data-pos="ALL" aria-pressed="true">All</button>
       <button type="button" class="otc-day-filter" data-pos="QB" aria-pressed="false">QB</button>
       <button type="button" class="otc-day-filter" data-pos="RB" aria-pressed="false">RB</button>
       <button type="button" class="otc-day-filter" data-pos="WR" aria-pressed="false">WR</button>
       <button type="button" class="otc-day-filter" data-pos="TE" aria-pressed="false">TE</button>
     </div>
-    <select class="cs-src" id="csPickSlot" aria-label="Projected pick slot"></select>
+    <span class="cs-slim-slot">
+      <span class="cs-clabel">Pick slot:</span>
+      <select class="cs-src" id="csPickSlot" aria-label="Projected pick slot"></select>
+    </span>
+  </div>
+
+  <div class="cs-count-row">
+    <span id="csCount"></span>
+    <span class="cs-count-actions">
+      <button class="cs-btn cs-text-btn" id="csCsvBtn">CSV</button>
+      <button class="cs-btn cs-text-btn" id="csPrintBtn">Print</button>
+    </span>
   </div>
 
   <section class="cs-board" id="cs-panel-board">

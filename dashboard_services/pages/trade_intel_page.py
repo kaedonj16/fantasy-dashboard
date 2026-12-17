@@ -33,23 +33,29 @@ def build_trade_intel_body(
     """
     _has_premium_str = "true" if has_premium else "false"
     league_id = league_id or ""
-    # Embedded (Trade Hub) only: the Key toggle behind the collapsed
-    # one-line legend summary on mobile. Never rendered standalone.
-    _ti_embedded_script = (
-        """
+    # Legend / Settings panel toggles: the Legend text item opens the
+    # (hidden) .ti-key panel and the Settings text item opens the panel
+    # holding the league format, on both the standalone page and the
+    # embedded hub render.
+    _ti_embedded_script = """
     <script>
     window.toggleTIKey = function() {
-      var key = document.querySelector('.ti-embed .ti-key-collapsible');
+      var key = document.querySelector('.ti-key-collapsible');
       var btn = document.getElementById('tiKeyToggle');
       if (!key) return;
       var open = key.classList.toggle('is-open');
       if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
     };
+    window.toggleTISettings = function() {
+      var panel = document.getElementById('tiSettingsPanel');
+      var btn = document.getElementById('tiSettingsBtn');
+      if (!panel) return;
+      var open = panel.style.display !== 'block';
+      panel.style.display = open ? 'block' : 'none';
+      if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    };
     </script>
     """
-        if embedded
-        else ""
-    )
     if embedded:
         open_html = (
             '<div class="ti-embed">'
@@ -84,20 +90,29 @@ def build_trade_intel_body(
             <input id="tiSearchInput" type="text" autocomplete="off" placeholder="Search player…" class="tdb-search">
           </div>
           <div class="otc-day-filters ti-pos-filters">
-            <button class="otc-day-filter ti-pos active" data-pos="ALL" onclick="filterTI('ALL')">All</button>
             <button class="otc-day-filter ti-pos" data-pos="QB"  onclick="filterTI('QB')">QB</button>
             <button class="otc-day-filter ti-pos" data-pos="RB"  onclick="filterTI('RB')">RB</button>
             <button class="otc-day-filter ti-pos" data-pos="WR"  onclick="filterTI('WR')">WR</button>
             <button class="otc-day-filter ti-pos" data-pos="TE"  onclick="filterTI('TE')">TE</button>
           </div>
-          <div class="otc-day-filters ti-lf-bar" style="margin:0;" id="tiLeagueTypeBar">
-            <button class="otc-day-filter ti-lf-btn {'active' if league_type != 'sf' else ''}" data-lf="1qb" onclick="switchTILeagueType('1qb')">1QB</button>
-            <button class="otc-day-filter ti-lf-btn {'active' if league_type == 'sf' else ''}" data-lf="sf"  onclick="switchTILeagueType('sf')">SF</button>
-          </div>
+          <span class="ti-util-group">
+            <button type="button" class="filter-settings-btn" id="tiKeyToggle" onclick="toggleTIKey()" aria-expanded="false">Legend</button>
+            <span style="position:relative;">
+              <button type="button" class="filter-settings-btn" id="tiSettingsBtn" onclick="toggleTISettings()" aria-expanded="false">Settings</button>
+              <div id="tiSettingsPanel" class="filter-settings-panel" style="display:none;">
+                <div class="settings-section">
+                  <span class="settings-section-label">League Format</span>
+                  <div class="settings-toggle-group" id="tiLeagueTypeBar">
+                    <button class="settings-toggle ti-lf-btn {'active' if league_type != 'sf' else ''}" data-lf="1qb" onclick="switchTILeagueType('1qb')">1QB</button>
+                    <button class="settings-toggle ti-lf-btn {'active' if league_type == 'sf' else ''}" data-lf="sf"  onclick="switchTILeagueType('sf')">SF</button>
+                  </div>
+                </div>
+              </div>
+            </span>
+          </span>
         </div>
 
-        {'<div class="ti-key-toggle-row"><span><span class="ti-key-label">Market</span> Real Trade-weighted Median Value</span><button type="button" class="ti-key-toggle" id="tiKeyToggle" onclick="toggleTIKey()" aria-expanded="false">Key</button></div>' if embedded else ''}
-        <div class="ti-key{' ti-key-collapsible' if embedded else ''}">
+        <div class="ti-key ti-key-collapsible">
           <div class="ti-key-item">
             <span class="ti-key-swatch" style="background:#3b82f6;opacity:.7;border-radius:3px;"></span>
             <span><span class="ti-key-label">Market</span> Real Trade-weighted Median Value</span>
@@ -214,6 +229,76 @@ def build_trade_intel_body(
         display: flex;
         gap: 6px;
       }}
+      /* Utility group on the chip row's line, right-aligned: Legend and
+         Settings as slim text buttons (the Player Rankings
+         .filter-settings-btn at its .pr-util-group sizing) with the
+         league format inside the Settings panel. */
+      .ti-util-group {{ margin-left: auto; display: flex; align-items: center; gap: 8px; flex: none; }}
+      .filter-settings-btn {{
+        padding: 5px 12px;
+        min-height: 32px;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        background: var(--card-bg);
+        color: var(--text);
+        font-size: 12.5px;
+        font-weight: 600;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        white-space: nowrap;
+        transition: transform 0.12s ease,opacity 0.12s ease,background-color 0.12s ease,color 0.12s ease,border-color 0.12s ease,box-shadow 0.12s ease;
+      }}
+      .filter-settings-btn:hover {{
+        background: var(--accent-soft);
+        border-color: var(--accent);
+        color: var(--accent);
+      }}
+      .filter-settings-panel {{
+        position: absolute;
+        top: 100%;
+        right: 0;
+        margin-top: 8px;
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        box-shadow: 0 8px 24px rgba(0,0,0,0.15);
+        padding: 16px;
+        min-width: 260px;
+        z-index: 1000;
+      }}
+      .settings-section {{ margin-bottom: 16px; }}
+      .settings-section:last-of-type {{ margin-bottom: 0; }}
+      .settings-section-label {{
+        display: block;
+        font-size: 11px;
+        font-weight: 700;
+        color: var(--text-muted);
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        margin-bottom: 8px;
+      }}
+      .settings-toggle-group {{ display: flex; gap: 6px; }}
+      .settings-toggle {{
+        flex: 1;
+        padding: 8px 12px;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        background: var(--card-bg);
+        color: var(--text-muted);
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: transform 0.12s ease,opacity 0.12s ease,background-color 0.12s ease,color 0.12s ease,border-color 0.12s ease,box-shadow 0.12s ease;
+      }}
+      .settings-toggle.active {{
+        background: var(--accent);
+        color: #fff;
+        border-color: var(--accent);
+      }}
+      .ti-key-collapsible {{ display: none; }}
+      .ti-key-collapsible.is-open {{ display: grid; }}
       .ti-grid {{
         display: grid;
         grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
@@ -303,8 +388,8 @@ def build_trade_intel_body(
         display: flex;
         justify-content: space-between;
         align-items: center;
-        margin: 20px 0;
-        padding: 12px 0;
+        margin: 8px 0;
+        padding: 8px 0;
         border-top: 1px solid var(--border);
       }}
       .ti-pagination-info {{
@@ -314,17 +399,17 @@ def build_trade_intel_body(
       .ti-pagination-controls {{
         display: flex;
         align-items: center;
-        gap: 12px;
+        gap: 8px;
       }}
       .ti-pagination-btn {{
-        padding: 6px 12px;
+        padding: 5px 10px;
         border: 1px solid var(--border);
-        border-radius: 6px;
-        background: var(--card);
+        border-radius: 8px;
+        background: var(--surface);
         color: var(--text);
         cursor: pointer;
-        font-size: 13px;
-        font-weight: 500;
+        font-size: 12px;
+        font-weight: 600;
         transition: transform .15s ease,opacity .15s ease,background-color .15s ease,color .15s ease,border-color .15s ease,box-shadow .15s ease;
         display: flex;
         align-items: center;
@@ -343,14 +428,14 @@ def build_trade_intel_body(
         gap: 4px;
       }}
       .ti-page-number {{
-        padding: 4px 8px;
+        padding: 5px 10px;
         border: 1px solid var(--border);
-        border-radius: 4px;
-        background: var(--card);
+        border-radius: 8px;
+        background: var(--surface);
         color: var(--text);
         cursor: pointer;
-        font-size: 13px;
-        font-weight: 500;
+        font-size: 12px;
+        font-weight: 600;
         min-width: 28px;
         text-align: center;
       }}
@@ -574,9 +659,11 @@ def build_trade_intel_body(
         renderTI();
       }};
 
+      // No All chip: no selection means all positions, and tapping the
+      // active chip clears it back to all.
       window.filterTI = function(pos) {{
-        currentPos = pos;
-        document.querySelectorAll('.ti-pos').forEach(b => b.classList.toggle('active', b.dataset.pos === pos));
+        currentPos = (pos === currentPos) ? 'ALL' : pos;
+        document.querySelectorAll('.ti-pos').forEach(b => b.classList.toggle('active', b.dataset.pos === currentPos));
         loadTIPage(currentPage);
       }};
 
