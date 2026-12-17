@@ -365,11 +365,15 @@ def test_build_matchup_graph_none_when_store_empty():
 
 # ── endpoint ────────────────────────────────────────────────────────────────
 
-def _win_graph_client(monkeypatch, plays):
+def _win_graph_client(monkeypatch, plays, players_index=None):
     from flask import Flask
 
     import routes.user_pages_bp as bp
 
+    if players_index is None:
+        players_index = {
+            "LWR": {"espnHeadshot": "https://a.espncdn.com/i/headshots/nfl/players/full/999.png"},
+        }
     monkeypatch.setattr(
         bp, "get_nfl_state",
         lambda *a, **k: {"season_type": "reg", "season": 2026, "week": 4, "leg": 4},
@@ -379,9 +383,7 @@ def _win_graph_client(monkeypatch, plays):
         lambda *a, **k: {
             "resolved_league_id": "L1",
             "raw_scoring_settings": SCORING,
-            "players_index": {
-                "LWR": {"espnHeadshot": "https://a.espncdn.com/i/headshots/nfl/players/full/999.png"},
-            },
+            "players_index": players_index,
         },
     )
 
@@ -451,3 +453,59 @@ def test_endpoint_requires_sign_in(monkeypatch):
         sess.clear()
     body = client.get(_URL).get_json()
     assert body["available"] is False
+
+
+def test_endpoint_headshot_built_from_espn_id_only(monkeypatch):
+    # The canonical players index carries an espnID for most players but
+    # no stored espnHeadshot string (Parker Washington, Sleeper pid 9487,
+    # is one: espnID 4432620, no URL). The endpoint must still build the
+    # headshot URL, or the key-play popover renders without a bust.
+    client = _win_graph_client(
+        monkeypatch, _comeback_plays(),
+        players_index={"LWR": {"espnID": "4432620"}},
+    )
+    body = client.get(_URL).get_json()
+    keys = [p["key"] for p in body["points"] if p.get("key")]
+    bomb = [k for k in keys if k["name"] == "Left WR"][0]
+    assert bomb["headshot"] == (
+        "https://a.espncdn.com/i/headshots/nfl/players/full/4432620.png"
+    )
+
+
+# ── client renderer: popover visibility ───────────────────────────────
+
+from pathlib import Path as _Path
+
+_ROOT = _Path(__file__).resolve().parents[1]
+
+
+def _css_rule(css, selector):
+    i = css.index(selector + " {")
+    return css[i:css.index("}", i)]
+
+
+def test_popover_overflows_panel_once_expand_settles():
+    js = (_ROOT / "static" / "app.js").read_text(encoding="utf-8")
+    css = (_ROOT / "static" / "dashboard.css").read_text(encoding="utf-8")
+    # JS marks the component settled when the expand transition ends...
+    assert "m-wpg--settled" in js
+    assert "grid-template-rows" in js
+    # ...and only then may the popover paint outside the panel inner,
+    # whose overflow:hidden (needed by the expand animation) otherwise
+    # clips the bottom of a key popover taller than the chart stage.
+    rule = _css_rule(css, ".m-wpg--settled .m-wpg-panel-in")
+    assert "overflow: visible" in rule
+
+
+def test_key_popover_grows_with_content():
+    import re
+
+    css = (_ROOT / "static" / "dashboard.css").read_text(encoding="utf-8")
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    rules = re.findall(r"\.m-wpg-pop--key \{(.*?)\}", css, re.S)
+    # No height at all on the key popover (desktop or mobile): it is
+    # pure content height, matching the approved mock. A fixed height
+    # made long play text spill past the card's bottom edge, and a
+    # min-height floor left dead space under short content.
+    for r in rules:
+        assert "height:" not in r

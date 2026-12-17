@@ -17,6 +17,15 @@ node-extracted behavior tests for the seen key, the headline split,
 link resolution, and the popup's CTA structure (single launch: one
 primary button, no feature-row link; bundle: per-feature links, no
 shared button).
+
+Timed launches (2026-12-17): a launch entry may carry "live_at".
+Until it passes, the entry is invisible everywhere (no push, no
+popup, no folded bell entry) and no dedupe/seen state is consumed on
+either side; the hourly scheduler re-runs the notifier so the push
+lands within an hour of live_at. The Win % Graph entry (top of the
+changelog, live Sun 2026-12-20 11:30 AM ET) is the first one.
+?launch_preview=1 forces its popup for signed-in testing, and preview
+dismissals never write launch_popup_seen.
 """
 from __future__ import annotations
 
@@ -206,20 +215,108 @@ def test_non_launch_top_entry_does_not_block_a_later_launch(notify):
         app._changelog_entry_key(LAUNCH_ENTRY)
 
 
-def test_system_ships_dormant_no_launch_entries():
-    # No existing entry is flagged launch, so deploying this system
-    # fires no push and no popup until a real launch entry is added.
+def test_win_pct_graph_is_the_only_launch_entry_and_it_is_timed():
+    # The Win % Graph launch (2026-12-17) is the one live launch entry:
+    # top of the list, launch tier, and gated by a live_at on Sunday
+    # Dec 20, 2026 at 11:30 AM ET, before the 1 PM slate (the graph
+    # only exists once games start). Any future launch entry must be
+    # added deliberately, not by accident.
     import dashboard_services.changelog as changelog_mod
-    assert all(e.get("tier") != "launch" for e in changelog_mod.CHANGELOG)
+    launches = [e for e in changelog_mod.CHANGELOG
+                if e.get("tier") == "launch"]
+    assert len(launches) == 1
+    entry = launches[0]
+    assert changelog_mod.CHANGELOG[0] == entry
+    assert entry["date"] == "2026-12-20"
+    assert entry["title"] == "Win % Graph is live"
+    assert entry["live_at"] == "2026-12-20T11:30:00-05:00"
+    assert entry["link"] == "/dashboard"  # where the win bar renders
+    assert entry["cta"] == "View in Matchups"  # the graph lives in Matchups
     src = _read("dashboard_services/changelog.py")
     assert '"tier": "launch"' in src  # tier rules documented for authors
+    assert "launch_preview" in src  # ...including the preview test hook
+
+
+def test_launch_image_is_opt_in_and_points_at_a_real_asset():
+    # The popup visual renders only for entries that opt in with an
+    # "image" field. Exactly one entry carries one (the Win % Graph):
+    # an animated WebP of the real graph, kept under the size budget,
+    # plus a still poster frame for reduced-motion users. Both must
+    # point at real shipped static assets, not paths that 404.
+    import dashboard_services.changelog as changelog_mod
+    with_image = [e for e in changelog_mod.CHANGELOG if e.get("image")]
+    assert len(with_image) == 1
+    entry = with_image[0]
+    assert entry["title"] == "Win % Graph is live"
+    assert entry["image"] == "/static/images/win-graph-launch.webp"
+    assert entry["image_still"] == "/static/images/win-graph-launch-poster.png"
+    webp = _ROOT / "static" / "images" / "win-graph-launch.webp"
+    assert webp.is_file() and 0 < webp.stat().st_size < 900 * 1024
+    poster = _ROOT / "static" / "images" / "win-graph-launch-poster.png"
+    assert poster.is_file() and poster.stat().st_size > 0
+
+
+# ── Timed launches (live_at) ─────────────────────────────────────────
+
+def _timed_launch_entry(moment):
+    entry = dict(LAUNCH_ENTRY)
+    entry["live_at"] = moment.isoformat()
+    return entry
+
+
+def test_live_at_in_future_no_push_no_marker_no_claim(notify, caplog):
+    from datetime import datetime, timedelta, timezone
+    future = datetime.now(timezone.utc) + timedelta(days=2)
+    _set_changelog(notify, [_timed_launch_entry(future)])
+    with caplog.at_level(logging.INFO):
+        notify["app"]._notify_changelog_on_startup()
+    assert notify["calls"] == []
+    # Skipped before any DB state: no settled marker, no claim, so the
+    # push still fires once live_at passes.
+    assert notify["store"] == {}
+    assert any("[changelog-push] launch entry not live until"
+               in r.message for r in caplog.records)
+
+
+def test_live_at_in_past_pushes_exactly_once(notify):
+    from datetime import datetime, timedelta, timezone
+    past = datetime.now(timezone.utc) - timedelta(days=2)
+    entry = _timed_launch_entry(past)
+    _set_changelog(notify, [entry])
+    app = notify["app"]
+    # Boot run + repeated scheduler-style runs: still one push.
+    app._notify_changelog_on_startup()
+    app._notify_changelog_on_startup()
+    app._notify_changelog_on_startup()
+    assert len(notify["calls"]) == 1
+    assert notify["store"]["changelog_last_pushed"] == \
+        app._changelog_entry_key(entry)
+    assert "changelog_push_claim" not in notify["store"]
+
+
+def test_live_at_unparseable_does_not_gate_the_launch(notify):
+    entry = dict(LAUNCH_ENTRY)
+    entry["live_at"] = "not-a-timestamp"
+    _set_changelog(notify, [entry])
+    notify["app"]._notify_changelog_on_startup()
+    assert len(notify["calls"]) == 1
+
+
+def test_scheduler_reruns_changelog_notifier():
+    # The hourly scheduler pass is what makes a timed launch push
+    # within an hour of live_at instead of waiting for an app boot.
+    # Dedupe is the notifier's own marker + claim (proven by
+    # test_live_at_in_past_pushes_exactly_once calling it repeatedly).
+    src = _read("app.py")
+    sched = src[src.index("def _start_notification_scheduler"):]
+    assert "_notify_changelog_on_startup()" in sched
 
 
 # ── Popup source pins ─────────────────────────────────────────────────
 
 def test_popup_wiring_pins():
     js = _read("static/app.js")
-    assert "function _showLaunchPopup(entry)" in js
+    assert "function _showLaunchPopup(entry, opts)" in js
     assert "function _launchPopupKey(entry)" in js
     assert '"launch_popup_seen"' in js
     # Launch entries take the popup; everything else keeps the toast.
@@ -245,6 +342,38 @@ def test_popup_css_pins():
     # The pill radius is banned site-wide and contract-tested.
     assert "border-radius: 999px" not in css
     assert "border-radius:999px" not in css
+    # Kaedon, 2026-12-17: no border frame around the popup card; it
+    # sits on the scrim with only its shadow for separation. (The
+    # feature-row divider border-top is internal and stays.)
+    card = re.search(r"\.launch-popup \{([^}]*)\}", css)
+    assert card, "launch-popup card rule missing"
+    assert "border:" not in card.group(1)
+    assert "box-shadow:" in card.group(1)
+    # The opt-in screenshot: shared radius, no border frame either.
+    img = re.search(r"\.launch-popup-image \{([^}]*)\}", css)
+    assert img, "launch-popup-image rule missing"
+    assert "border-radius: var(--radius)" in img.group(1)
+    assert "border:" not in img.group(1)
+
+
+def test_live_at_and_preview_pins():
+    js = _read("static/app.js")
+    # Gate helpers exist and the trigger uses them.
+    assert "function _entryNotLiveYet(entry)" in js
+    assert "function _launchPreviewRequested()" in js
+    assert '"launch_preview"' in js
+    assert "_showLaunchPopup(latestEntry, { preview: true })" in js
+    # The folded bell entry is gated on the same helper.
+    assert "if (_entryNotLiveYet(entry)) return;" in js
+    # Preview never consumes the seen key: the only write of
+    # launch_popup_seen in the popup sits behind the !preview guard.
+    assert "if (!preview) {" in js
+    # Server side: the notifier gates on live_at before any DB access
+    # (the gate text precedes the first get_conn use in the function).
+    app_src = _read("app.py")
+    fn = app_src[app_src.index("def _notify_changelog_on_startup"):]
+    assert "launch entry not live until" in fn
+    assert fn.index("launch entry not live until") < fn.index("get_conn")
 
 
 # ── Popup behavior (node, extracted functions) ────────────────────────
@@ -335,6 +464,44 @@ ok((html.match(/launch-popup-cta/g) || []).length === 1, 'exactly one CTA');
 ok(html.indexOf('launch-popup-feature-link') === -1, 'single launch row is not a link');
 ok(html.indexOf('Open Impact Tracker') !== -1, 'CTA names the feature');
 ok(html.indexOf('Maybe later') !== -1, 'dismiss present');
+ok(html.indexOf('launch-popup-image') === -1, 'no screenshot without the image opt-in');
+
+// Single launch WITH the image opt-in: the screenshot renders with
+// its static path verbatim (never league-prefixed like a link).
+// (Doubled percent signs here are escapes for the Python string
+// formatting that assembles this harness.)
+_showLaunchPopup({ date: '2026-12-20', tier: 'launch', tag: 'feature',
+  title: 'Win %% Graph is live',
+  text: 'Tap the win bar on any live matchup to open the graph.',
+  link: '/dashboard', cta: 'View in Matchups',
+  image: '/static/images/win-graph-launch.webp',
+  image_still: '/static/images/win-graph-launch-poster.png' });
+html = lastEl.innerHTML;
+ok(html.indexOf('launch-popup-image') !== -1, 'screenshot renders when opted in');
+ok(html.indexOf('src="/static/images/win-graph-launch.webp"') !== -1, 'webp src verbatim, not league-prefixed');
+ok((html.match(/launch-popup-cta/g) || []).length === 1, 'still exactly one CTA with a screenshot');
+ok(html.indexOf('View in Matchups') !== -1, 'entry cta overrides the button label');
+ok(html.indexOf('Open Win %% Graph') === -1, 'default Open label not used when cta is set');
+
+// Reduced motion: the still poster replaces the WebP when the entry
+// carries image_still.
+window.matchMedia = function (q) { return { matches: true, media: q }; };
+_showLaunchPopup({ date: '2026-12-20', tier: 'launch', tag: 'feature',
+  title: 'Win %% Graph is live',
+  text: 'Tap the win bar on any live matchup to open the graph.',
+  link: '/dashboard', image: '/static/images/win-graph-launch.webp',
+  image_still: '/static/images/win-graph-launch-poster.png' });
+html = lastEl.innerHTML;
+ok(html.indexOf('src="/static/images/win-graph-launch-poster.png"') !== -1, 'reduced motion swaps in the still poster');
+window.matchMedia = function (q) { return { matches: false, media: q }; };
+_showLaunchPopup({ date: '2026-12-20', tier: 'launch', tag: 'feature',
+  title: 'Win %% Graph is live',
+  text: 'Tap the win bar on any live matchup to open the graph.',
+  link: '/dashboard', image: '/static/images/win-graph-launch.webp',
+  image_still: '/static/images/win-graph-launch-poster.png' });
+html = lastEl.innerHTML;
+ok(html.indexOf('src="/static/images/win-graph-launch.webp"') !== -1, 'motion allowed keeps the webp');
+delete window.matchMedia;
 
 // Bundled launch popup: per-feature links, NO shared CTA button.
 _showLaunchPopup({ date: '2026-12-20', tier: 'launch', tag: 'feature',
@@ -355,3 +522,101 @@ console.log('launch popup logic ok');
         ["node", "-e", harness], capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stderr or result.stdout
     assert "launch popup logic ok" in result.stdout
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
+def test_launch_live_at_and_preview_js_behavior():
+    js = _read("static/app.js")
+    fns = "\n".join(_function_source(js, name) for name in (
+        "_launchPopupKey", "_launchLiveAtMs", "_entryNotLiveYet",
+        "_launchPreviewRequested", "_launchEsc", "_launchResolveLink",
+        "_launchHeadline", "_showLaunchPopup",
+    ))
+    harness = """
+var store = {};
+var localStorage = {
+  getItem: function (k) { return k in store ? store[k] : null; },
+  setItem: function (k, v) { store[k] = String(v); }
+};
+var window = {
+  __brctx: { is_logged_in: true },
+  location: { pathname: '/sleeper/2026/123/dashboard', search: '' }
+};
+function El() {
+  this.innerHTML = '';
+  this.className = '';
+  this.parentNode = null;
+  this._q = {};
+  this._lastAnchors = [];
+  var self = this;
+  this.classList = { add: function () {}, remove: function () {} };
+  this.addEventListener = function () {};
+  this.querySelector = function (sel) {
+    if (!self._q[sel]) {
+      self._q[sel] = { _fn: null,
+        addEventListener: function (t, fn) { this._fn = fn; } };
+    }
+    return self._q[sel];
+  };
+  this.querySelectorAll = function () {
+    var a = { _fn: null, addEventListener: function (t, fn) { this._fn = fn; } };
+    self._lastAnchors = [a];
+    return self._lastAnchors;
+  };
+}
+var lastEl = null;
+var document = {
+  querySelector: function () { return null; },
+  createElement: function () { lastEl = new El(); return lastEl; },
+  body: { appendChild: function () {} },
+  addEventListener: function () {},
+  removeEventListener: function () {}
+};
+function requestAnimationFrame(fn) { fn(); }
+function ok(v, m) { if (!v) throw new Error(m); }
+%s
+
+// live_at gate: future gates, past / absent / unparseable do not.
+var HOUR = 3600 * 1000;
+ok(_entryNotLiveYet({ live_at: new Date(Date.now() + HOUR).toISOString() }) === true, 'future live_at gates');
+ok(_entryNotLiveYet({ live_at: new Date(Date.now() - HOUR).toISOString() }) === false, 'past live_at is live');
+ok(_entryNotLiveYet({}) === false, 'no live_at is live');
+ok(_entryNotLiveYet({ live_at: 'not a date' }) === false, 'bad live_at is live');
+
+// The preview param is exactly launch_preview=1.
+ok(_launchPreviewRequested() === false, 'no param, no preview');
+window.location.search = '?launch_preview=1';
+ok(_launchPreviewRequested() === true, 'launch_preview=1 previews');
+window.location.search = '?launch_preview=0';
+ok(_launchPreviewRequested() === false, 'launch_preview=0 does not preview');
+window.location.search = '';
+
+var entry = { date: '2026-12-20', tier: 'launch', tag: 'feature',
+  title: 'Win %% Graph is live',
+  text: 'Tap the win bar on any live matchup to open a graph of your win odds, moving play by play all game.',
+  link: '/dashboard', cta: 'View in Matchups',
+  live_at: '2026-12-20T11:30:00-05:00' };
+
+// Preview: renders the real popup, but Maybe later does NOT consume
+// the seen key...
+_showLaunchPopup(entry, { preview: true });
+ok(lastEl.innerHTML.indexOf('Win %% Graph is live') !== -1, 'preview shows the title');
+ok(lastEl.innerHTML.indexOf('View in Matchups') !== -1, 'preview shows the entry cta');
+lastEl._q['.launch-popup-later']._fn();
+ok(!('launch_popup_seen' in store), 'preview dismissal writes no seen key');
+// ...and neither does following its CTA, so it can be re-tested and
+// the real Sunday showing still fires.
+_showLaunchPopup(entry, { preview: true });
+lastEl._lastAnchors[0]._fn();
+ok(!('launch_popup_seen' in store), 'preview CTA writes no seen key');
+
+// The real showing: Maybe later consumes the seen key, once.
+_showLaunchPopup(entry);
+lastEl._q['.launch-popup-later']._fn();
+ok(store.launch_popup_seen === _launchPopupKey(entry), 'real dismissal marks seen');
+console.log('launch live_at/preview logic ok');
+""" % fns
+    result = subprocess.run(
+        ["node", "-e", harness], capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr or result.stdout
+    assert "launch live_at/preview logic ok" in result.stdout
