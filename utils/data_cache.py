@@ -1033,18 +1033,70 @@ def clear_activity_cache_for_league(league_id: str) -> None:
 
     _clear_func_cache_for_league(get_rosters, "get_rosters", league_id)
 
+def _clear_matchups_cache_for_league(league_id: str, weeks=None) -> None:
+    """Evict a league's cached get_matchups payloads.
+
+    ``weeks=None`` evicts every week (the legacy behaviour). With a week
+    list, only those weeks are evicted -- Phase 1 incremental refresh:
+    finalized weeks are reused from the ctx stash and never re-fetched,
+    so evicting their payloads buys nothing; the non-final weeks the
+    rebuild WILL re-fetch must be evicted so it reads them fresh.
+    Cache keys are (func_name, frozen_args, frozen_kwargs) with
+    get_matchups called as (league_id, week).
+    """
+    if weeks is None:
+        _clear_func_cache_for_league(get_matchups, "get_matchups", league_id)
+        return
+    func = get_matchups
+    if not hasattr(func, "_cache"):
+        return
+    week_set = {int(w) for w in weeks}
+    cache = func._cache
+    cache_lock = getattr(func, "_cache_lock", _threading.Lock())
+    league_id = str(league_id)
+    with cache_lock:
+        cache_keys = list(cache.keys())
+    keys_to_del = []
+    for key in cache_keys:
+        try:
+            func_name, args, kwargs = key
+        except ValueError:
+            continue
+        if func_name != "get_matchups" or not args:
+            continue
+        if str(args[0]) != league_id or len(args) < 2:
+            continue
+        try:
+            if int(args[1]) in week_set:
+                keys_to_del.append(key)
+        except (TypeError, ValueError):
+            continue
+    with cache_lock:
+        for k in keys_to_del:
+            cache.pop(k, None)
+
+
 # --- utils/utils.py L1978 ---
-def clear_league_provider_cache_for_league(league_id: str) -> None:
-    """Evict only cached Sleeper payloads that feed a league-context rebuild."""
+def clear_league_provider_cache_for_league(league_id: str, matchup_weeks=None) -> None:
+    """Evict only cached Sleeper payloads that feed a league-context rebuild.
+
+    ``matchup_weeks`` (Phase 1): when given, get_matchups payloads are
+    evicted only for those weeks -- the weeks the rebuild will actually
+    re-fetch. get_transactions stays in the list even though the cold
+    build itself never fetches transactions: activity is deferred and
+    filled lazily, and on the refresh-league path nothing else clears
+    the transactions cache before that fill, so dropping it here would
+    let an explicit Refresh serve up-to-TTL-stale activity afterwards.
+    """
     for func, name in (
         (_fetch_league, "_fetch_league"),
         (get_users, "get_users"),
         (get_rosters, "get_rosters"),
-        (get_matchups, "get_matchups"),
         (get_transactions, "get_transactions"),
         (get_traded_picks, "get_traded_picks"),
     ):
         _clear_func_cache_for_league(func, name, league_id)
+    _clear_matchups_cache_for_league(league_id, matchup_weeks)
 
 # --- utils/utils.py L1991 ---
 def clear_teams_cache_for_league(league_id: str) -> None:
@@ -1056,7 +1108,7 @@ def clear_teams_cache_for_league(league_id: str) -> None:
         traceback.print_exc()
 
 # --- utils/utils.py L2000 ---
-def clear_weekly_cache_for_league(league_id: str) -> None:
+def clear_weekly_cache_for_league(league_id: str, matchup_weeks=None) -> None:
     # Weekly page touches NFL state, players, users, rosters.
     # If you later make them per-league, you can reuse _clear_func_cache_for_league.
     try:
@@ -1067,7 +1119,7 @@ def clear_weekly_cache_for_league(league_id: str) -> None:
         get_nfl_players.clear_cache()
         _clear_func_cache_for_league(get_users, "get_users", league_id)
         _clear_func_cache_for_league(get_rosters, "get_rosters", league_id)
-        _clear_func_cache_for_league(get_matchups, "get_matchups", league_id)
+        _clear_matchups_cache_for_league(league_id, matchup_weeks)
     except Exception as e:
         print("clear_weekly_cache_for_league RAISED EXCEPTION:", repr(e))
         traceback.print_exc()

@@ -70,6 +70,10 @@ def _league_cache_ts_ms(*a, **k):
     from app import _league_cache_ts_ms as _fn
     return _fn(*a, **k)
 
+def _nonfinal_matchup_weeks(*a, **k):
+    from app import _nonfinal_matchup_weeks as _fn
+    return _fn(*a, **k)
+
 def _league_freshness_snapshot(*a, **k):
     from app import _league_freshness_snapshot as _fn
     return _fn(*a, **k)
@@ -248,10 +252,16 @@ def api_refresh_league():
         logger.debug("suppressed exception", exc_info=True)
     # Clear this worker's provider payloads immediately. Sibling workers do the
     # same just before rebuilding when they observe the shared bust marker.
+    # Phase 1: matchup payloads are evicted only for the weeks the rebuild
+    # will re-fetch, per the cached ctx's finalized-week watermark (no
+    # cached ctx / no watermark = evict every week, as before).
+    _cached_ctx = (_dc.get(key) or {}).get("ctx") if key in _dc else None
+    _refetch_weeks = _nonfinal_matchup_weeks(_cached_ctx)
     if platform == "sleeper":
         try:
             from utils.utils import clear_league_provider_cache_for_league
-            clear_league_provider_cache_for_league(league_id)
+            clear_league_provider_cache_for_league(
+                league_id, matchup_weeks=_refetch_weeks)
         except Exception:
             logger.debug("suppressed exception", exc_info=True)
     # Also remove /tmp files so other gunicorn workers don't serve stale HTML
@@ -276,7 +286,7 @@ def api_refresh_league():
     if platform == "espn":
         try:
             from dashboard_services.providers.espn_api import clear_espn_league_caches
-            clear_espn_league_caches(league_id, season)
+            clear_espn_league_caches(league_id, season, weeks=_refetch_weeks)
         except Exception:
             logger.debug("suppressed exception", exc_info=True)
     # Draft grades are peer-relative to this league. Drop cached grade payloads

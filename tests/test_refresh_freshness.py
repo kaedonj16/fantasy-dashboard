@@ -479,9 +479,12 @@ def test_refresh_league_touches_cross_worker_bust():
 def test_context_rebuild_clears_platform_specific_provider_cache():
     fn = APP_PY[APP_PY.index("def get_league_ctx_from_cache") : APP_PY.index("# /api/trade-count")]
     assert 'platform == "sleeper"' in fn
-    assert "clear_league_provider_cache_for_league(league_id)" in fn
+    # Phase 1: matchup payloads are evicted only for the weeks the rebuild
+    # will re-fetch (finalized weeks are reused from the previous ctx).
+    assert "clear_league_provider_cache_for_league(" in fn
+    assert "matchup_weeks=_refetch_weeks" in fn
     assert 'platform == "espn"' in fn
-    assert "clear_espn_league_caches(league_id, season)" in fn
+    assert "clear_espn_league_caches(league_id, season, weeks=_refetch_weeks)" in fn
 
 
 def test_league_ctx_cache_valid_respects_bust_and_ttl(tmp_path, monkeypatch):

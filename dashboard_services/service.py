@@ -737,9 +737,26 @@ def build_tables(
         rosters: list[dict],
         season,
         platform,
-        league_settings: dict | None = None
+        league_settings: dict | None = None,
+        cached_raw_by_week: dict | None = None,
+        cached_finalized_through: int = 0,
+        build_out: dict | None = None
 ) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, str]]:
-    """Fetch and process league data into DataFrames."""
+    """Fetch and process league data into DataFrames.
+
+    Incremental-refresh reuse (Phase 1): finalized weeks are immutable, so
+    when the caller supplies the previous build's raw provider rows
+    (``cached_raw_by_week``) plus the watermark through which those rows
+    were finalized at their build time (``cached_finalized_through``),
+    weeks at or below the watermark are reused instead of re-fetched --
+    only the current week (and any week that was not yet final at the
+    previous build) hits the provider. ``build_out``, when given, is
+    populated with this build's ``raw_by_week``, the ``matchups_by_week``
+    previews derived from it, and the new ``finalized_through`` watermark
+    so the caller can stash them on the ctx for the next rebuild. Any
+    missing/short cache falls back to the full fetch; reuse never fails
+    the build.
+    """
 
     user_by_id = {u["user_id"]: u for u in users}
 
@@ -801,12 +818,27 @@ def build_tables(
             )
             return week, []
 
+    # Finalized-week reuse: seed raw_by_week from the previous build's
+    # stash for weeks that were already final then, and fetch only the
+    # rest. A cached week is trusted only at/below the watermark the
+    # previous build stamped, so a week that was live at that build is
+    # always re-fetched once (its rows may have been incomplete).
     raw_by_week: dict[int, list] = {}
-    with ThreadPoolExecutor(max_workers=min(len(weeks_to_fetch), 8)) as pool:
-        futures = {pool.submit(_fetch_raw_week, w): w for w in weeks_to_fetch}
-        for fut in as_completed(futures):
-            _w, _rows = fut.result()
-            raw_by_week[_w] = _rows
+    try:
+        _reuse_through = int(cached_finalized_through or 0)
+    except (TypeError, ValueError):
+        _reuse_through = 0
+    if cached_raw_by_week:
+        for _w in weeks_to_fetch:
+            if _w <= _reuse_through and _w in cached_raw_by_week:
+                raw_by_week[_w] = cached_raw_by_week[_w]
+    _weeks_to_fetch_now = [w for w in weeks_to_fetch if w not in raw_by_week]
+    if _weeks_to_fetch_now:
+        with ThreadPoolExecutor(max_workers=min(len(_weeks_to_fetch_now), 8)) as pool:
+            futures = {pool.submit(_fetch_raw_week, w): w for w in _weeks_to_fetch_now}
+            for fut in as_completed(futures):
+                _w, _rows = fut.result()
+                raw_by_week[_w] = _rows
 
     # Playoff start for the weekly frame, resolved from explicit/ctx
     # settings or the league object -- never ambient thread state alone
@@ -823,6 +855,14 @@ def build_tables(
         league_id, range(1, preview_end + 1), roster_map, players, season,
         platform, raw_by_week=raw_by_week, league_settings=_preview_settings,
     )
+
+    if build_out is not None:
+        # Hand the caller this build's raw rows + previews so the ctx can
+        # stash them: the next rebuild reuses the finalized weeks' rows
+        # (above) and surfaces that need previews (ensure_weekly_bits)
+        # reuse these instead of rebuilding them.
+        build_out["raw_by_week"] = raw_by_week
+        build_out["matchups_by_week"] = matchups_by_week
 
     # precompute owner_avatar using user_by_id only (no extra scan over users)
     owner_avatar: dict[str, Union[str, None]] = {}
@@ -893,6 +933,16 @@ def build_tables(
 
     finalized_mask = df_weekly["finalized"] == True
     df_finalized = df_weekly[finalized_mask].copy()
+
+    if build_out is not None:
+        # Watermark for the NEXT build's reuse, using the same finalized
+        # rule as the frame above: a past season (or an "off" state) is
+        # final through every fetched week; otherwise weeks before the
+        # current leg are final.
+        if season < live_season or state_season_type == "off":
+            build_out["finalized_through"] = max(weeks_to_fetch) if weeks_to_fetch else 0
+        else:
+            build_out["finalized_through"] = max(0, current_leg - 1)
 
     # SOS Past is "games already played": use the last *finalized* week, not
     # the max week in df_weekly (which includes the in-progress current week).
