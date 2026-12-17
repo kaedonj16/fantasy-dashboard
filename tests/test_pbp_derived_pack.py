@@ -879,6 +879,10 @@ class TestPbpPayload:
             else [{"season": 2026, "games_played": 11}], position)
 
     def test_rows_built_from_counted_aggregates(self, monkeypatch):
+        # The fixture player is a WR (the _payload default): he
+        # gets the target family and none of the carry family
+        # (position scope, Kaedon 2026-12-17 - the full per-position
+        # matrix is pinned in TestPositionScope below).
         log_rows = [{"season": 2026, "games": _log_lines()}]
         block, rows = self._payload(monkeypatch, [_agg_row()], log_rows)
         assert block["season"] == 2026
@@ -888,12 +892,12 @@ class TestPbpPayload:
         assert by_label["Red-zone target share"]["value"] == "24%"
         assert by_label["Red-zone target share"]["detail"] == (
             "13 of 54 team targets inside the 20 · 2026")
-        assert by_label["Red-zone carry share"]["value"] == "10%"
-        assert by_label["Carries inside the 5"]["value"] == "2"
+        assert "Red-zone carry share" not in by_label
+        assert "Carries inside the 5" not in by_label
         assert by_label["Third-down target share"]["value"] == "25%"
-        assert by_label["Third-down carry share"]["value"] == "7%"
+        assert "Third-down carry share" not in by_label
         assert by_label["Targets while trailing"]["value"] == "43%"
-        assert by_label["Carries while trailing"]["value"] == "50%"
+        assert "Carries while trailing" not in by_label
         # Air 420 on 60 charted catches = 7.0; YAC 360/60 = 6.0,
         # 360 of 780 yards after the catch = 46%.
         assert by_label["Air yards per catch"]["value"] == "7.0"
@@ -944,6 +948,64 @@ class TestPbpPayload:
         assert by_label["Boom games"]["value"] == "40%"
         assert "300+ passing yards or 3+ passing TDs" in (
             by_label["Boom games"]["detail"])
+
+
+class TestPositionScope:
+    """Position scope for the play-by-play rows (Kaedon 2026-12-17):
+    the carry family renders only for RB/QB, the target family only
+    for RB/WR/TE.  The aggregate fixture clears every volume gate,
+    so any missing row below is missing because of position alone."""
+
+    CARRY = {"Red-zone carry share", "Carries inside the 5",
+             "Third-down carry share", "Carries while trailing"}
+    TARGET = {"Red-zone target share", "Third-down target share",
+              "Targets while trailing", "Air yards per catch",
+              "YAC per reception"}
+
+    def _labels(self, monkeypatch, position):
+        import dashboard_services.db as db
+        from dashboard_services.rookie_api import _pbp_derived_payload
+
+        conn = _PbpApiConn([_agg_row()], [])
+        monkeypatch.setattr(db, "get_conn", lambda *a, **k: conn)
+        _block, rows = _pbp_derived_payload(
+            "ROOKIE_2027_x", [{"season": 2026, "games_played": 11}],
+            position)
+        return {r["label"] for r in rows}
+
+    def test_wr_gets_targets_never_carries(self, monkeypatch):
+        labels = self._labels(monkeypatch, "WR")
+        assert self.TARGET <= labels
+        assert not (self.CARRY & labels)
+
+    def test_te_gets_targets_never_carries(self, monkeypatch):
+        labels = self._labels(monkeypatch, "TE")
+        assert self.TARGET <= labels
+        assert not (self.CARRY & labels)
+
+    def test_rb_gets_both_families(self, monkeypatch):
+        labels = self._labels(monkeypatch, "RB")
+        assert self.TARGET <= labels
+        assert self.CARRY <= labels
+        # The RB carry values are the counted ones, unchanged.
+        import dashboard_services.db as db
+        from dashboard_services.rookie_api import _pbp_derived_payload
+
+        conn = _PbpApiConn([_agg_row()], [])
+        monkeypatch.setattr(db, "get_conn", lambda *a, **k: conn)
+        _block, rows = _pbp_derived_payload(
+            "ROOKIE_2027_x", [{"season": 2026, "games_played": 11}],
+            "RB")
+        by_label = {r["label"]: r for r in rows}
+        assert by_label["Red-zone carry share"]["value"] == "10%"
+        assert by_label["Carries inside the 5"]["value"] == "2"
+        assert by_label["Third-down carry share"]["value"] == "7%"
+        assert by_label["Carries while trailing"]["value"] == "50%"
+
+    def test_qb_gets_carries_never_targets(self, monkeypatch):
+        labels = self._labels(monkeypatch, "QB")
+        assert self.CARRY <= labels
+        assert not (self.TARGET & labels)
 
 
 class TestSurfaces:
