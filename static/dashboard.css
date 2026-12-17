@@ -54794,7 +54794,7 @@ a, button, [role="button"], [role="tab"], summary, label,
 /* Mobile More uses the desktop taxonomy as lightweight drill-down panels. */
 @media (max-width: 768px) {
     .br-sheet-panels { position: relative; overflow: hidden; flex: 1; min-height: 0; }
-    .br-sheet-panel { height: 100%; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; padding-bottom: calc(20px + env(safe-area-inset-bottom)); box-sizing: border-box; }
+    .br-sheet-panel { height: 100%; overflow-y: auto; overflow-x: hidden; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; padding-bottom: calc(20px + env(safe-area-inset-bottom)); box-sizing: border-box; }
     .br-sheet-panel[hidden] { display: none !important; }
     .br-sheet-root-title {
         margin: 14px 28px 4px; font-size: 13px; line-height: 28px;
@@ -55149,6 +55149,8 @@ a, button, [role="button"], [role="tab"], summary, label,
         border-top: 1px solid var(--border);
         box-shadow: 0 -8px 30px -12px rgba(0, 0, 0, .4);
         transform: translateY(103%);
+        /* A pull inside the sheet never chains to the page behind it. */
+        overscroll-behavior-y: contain;
         /* visibility:hidden keeps it off-screen even before the transform computes,
        so the sheet never flashes on a page load or navigation. */
         visibility: hidden;

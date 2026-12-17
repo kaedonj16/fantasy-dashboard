@@ -25843,6 +25843,7 @@ if (typeof window !== 'undefined') {
   var el = null;
   var finishTimer = null;
   var activeId = null;   // identifier of the one touch this gesture tracks
+  var innerScroller = null; // nearest scrollable ancestor, captured at touchstart
   var chipShown = false; // the chip is on screen (pull or refreshing pin)
   var modalOwned = false; // this run showed the shared refresh modal
 
@@ -25933,7 +25934,8 @@ if (typeof window !== 'undefined') {
     var sel =
       '.player-modal-overlay, .for-modal-overlay, .team-modal-overlay,' +
       ' .rzm-modal-overlay, .modal-overlay, .modal.open, .sheet.open,' +
-      ' .rz-bs-sheet.open, .br-more-sheet.open, [data-br-modal-open="true"],' +
+      ' .rz-bs-sheet.open, .br-more-sheet.open, #brMoreSheet.open,' +
+      ' #brSearchScreen.open, [data-br-modal-open="true"],' +
       ' .br-refresh-modal-overlay, #brRefreshOverlay';
     try {
       var els = null;
@@ -25950,11 +25952,60 @@ if (typeof window !== 'undefined') {
     } catch (e) { return false; }
   }
 
+  // A touch that STARTS inside a sheet or modal is that sheet's
+  // gesture, never a page pull — however the sheet is dismissed or
+  // scrolled. modalOpen() above samples the document for a VISIBLE
+  // open overlay, but its selector named '.br-more-sheet.open' for
+  // the More sheet, a class that sheet never carries (it is
+  // #brMoreSheet, classes 'br-sheet open'), so the gate never saw it
+  // and a pull or swipe-to-dismiss that began inside the sheet armed
+  // against the page behind it (Kaedon, 2026-12-16). The ancestry
+  // test needs no selector and no visibility sample: a real touch
+  // can only land inside an overlay that is on screen, so starting
+  // inside one is conclusive on its own.
+  var SHEET_TOKENS = [
+    'br-sheet', 'rz-bs-sheet', 'nt-sheet', 'br-asst-popup',
+    'player-modal-overlay', 'team-modal-overlay', 'for-modal-overlay',
+    'rzm-modal-overlay', 'modal-overlay', 'signin-modal-overlay',
+    'scm-overlay', 'sub-welcome-overlay'
+  ];
+  function sheetTarget(node) {
+    while (node && node !== document) {
+      if (node.id === 'brMoreSheet' || node.id === 'brSearchScreen' ||
+          node.id === 'brRefreshOverlay') return true;
+      var cls = '';
+      try { cls = typeof node.className === 'string' ? node.className : ''; } catch (e) { cls = ''; }
+      if (cls) {
+        var parts = cls.split(/\s+/);
+        for (var i = 0; i < parts.length; i++) {
+          if (SHEET_TOKENS.indexOf(parts[i]) >= 0) return true;
+        }
+      }
+      node = node.parentElement || node.parentNode;
+    }
+    return false;
+  }
+
+  // The nearest vertically scrollable ancestor of the touch target
+  // (the element native scrolling would move for this gesture), or
+  // null. Captured ONCE at touchstart: eligibility is a touchstart
+  // fact, never re-earned mid-gesture.
+  function innerScrollerOf(node) {
+    while (node && node !== document) {
+      if (node.scrollHeight > node.clientHeight + 4) return node;
+      node = node.parentElement || node.parentNode;
+    }
+    return null;
+  }
+
   // A pull that starts on something with its own scrolling / dragging /
-  // editing is not a page pull.
+  // editing is not a page pull. The walk runs the FULL ancestor chain:
+  // it used to stop 14 levels up, so a scroller above deep card DOM
+  // was never seen, the touch became a candidate while that scroller
+  // was still scrolled, and the drag that scrolled it back to its top
+  // armed a refresh on release (Kaedon, 2026-12-16).
   function blockedTarget(node) {
-    var depth = 0;
-    while (node && node !== document && depth < 14) {
+    while (node && node !== document) {
       var tag = node.tagName ? String(node.tagName).toUpperCase() : '';
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'CANVAS') return true;
       if (node.isContentEditable) return true;
@@ -25964,7 +26015,6 @@ if (typeof window !== 'undefined') {
       // Inner scroller that can still scroll up: the gesture belongs to it.
       if (node.scrollTop > 0 && node.scrollHeight > node.clientHeight + 4) return true;
       node = node.parentElement || node.parentNode;
-      depth++;
     }
     return false;
   }
@@ -26043,13 +26093,22 @@ if (typeof window !== 'undefined') {
     candidate = false;
     deferredH = false;
     decided = false;
+    innerScroller = null;
     pull = 0;
     diag.starts++;
     if (refreshing) { veto('refreshing'); return; }
     if (!ptrHook()) { veto('no-hook'); return; } // no hook, no gesture
+    // Eligibility is captured HERE, at touchstart, and never
+    // re-earned mid-gesture: the page (and the touch's own inner
+    // scroller) must already be at the very top. A gesture that
+    // scrolls up and only reaches the top in the same motion is a
+    // scroll, not a pull — refreshing takes a fresh pull that starts
+    // at the top.
     if (pageScrollY() > 0) { veto('scrolled'); return; } // not at the very top
     if (modalOpen()) { veto('modal'); return; }
+    if (sheetTarget(e.target)) { veto('sheet-target'); return; }
     if (blockedTarget(e.target)) { veto('blocked-target'); return; }
+    innerScroller = innerScrollerOf(e.target);
     var t = touchPoint(e);
     if (!t) { veto('no-touch'); return; }
     startX = t.clientX;
@@ -26065,6 +26124,11 @@ if (typeof window !== 'undefined') {
   document.addEventListener('touchmove', function (e) {
     if (!candidate || refreshing) return;
     if (pageScrollY() > 0) { candidate = false; deferredH = false; veto('scrolled-mid'); retract(); return; }
+    // The touch's own scroller moved during this gesture: the
+    // gesture scrolled, so it is dead even if the scroller is back
+    // at its top by the time the finger releases — at-top was a
+    // touchstart capture, and this gesture spent it scrolling.
+    if (innerScroller && innerScroller.scrollTop > 0) { candidate = false; deferredH = false; veto('scrolled-mid'); retract(); return; }
     var t = touchPoint(e);
     if (deferredH) {
       if (!t) return;
@@ -26196,6 +26260,7 @@ if (typeof window !== 'undefined') {
     candidate = false;
     deferredH = false;
     decided = false;
+    innerScroller = null;
     activeId = null;
     pull = 0;
     if (!wasCandidate) {
@@ -26222,6 +26287,7 @@ if (typeof window !== 'undefined') {
     candidate = false;
     deferredH = false;
     decided = false;
+    innerScroller = null;
     activeId = null;
     pull = 0;
     if (!wasCandidate) {
@@ -41353,6 +41419,7 @@ window.__brSzLiveCache = (function () {
     var startX = 0;
     var startY = 0;
     var pull = 0;
+    var startAtTop = false; // scroller was at its top at touchstart (latched)
     var waitTimer = null;
 
     function setH(h) { wrap.style.height = h + 'px'; }
@@ -41397,6 +41464,7 @@ window.__brSzLiveCache = (function () {
       candidate = false;
       claimed = false;
       pull = 0;
+      startAtTop = false;
       if (busy) return;
       if (!cfg.enabled()) return;
       if (e.touches && e.touches.length !== 1) return;
@@ -41405,10 +41473,16 @@ window.__brSzLiveCache = (function () {
       if (!t) return;
       startX = t.clientX;
       startY = t.clientY;
+      // Eligibility is this touchstart capture, latched for the whole
+      // gesture: a gesture that begins scrolled and only reaches the
+      // top mid-motion is a scroll, not a pull, and never becomes a
+      // candidate later in the same touch.
+      startAtTop = true;
       candidate = true;
     }
     function onMove(e) {
       if (!candidate || busy) return;
+      if (!startAtTop) { candidate = false; claimed = false; pull = 0; collapse(); return; }
       if (!cfg.enabled()) { candidate = false; claimed = false; pull = 0; collapse(); return; }
       // The panel scrolled: native scroll owns the rest of this touch.
       if (scroller.scrollTop > 0) {
@@ -41445,6 +41519,7 @@ window.__brSzLiveCache = (function () {
       var go = claimed && pull >= THRESHOLD;
       claimed = false;
       pull = 0;
+      startAtTop = false;
       if (busy) return;
       if (go) startRefresh();
       else collapse();
@@ -41453,6 +41528,7 @@ window.__brSzLiveCache = (function () {
       candidate = false;
       claimed = false;
       pull = 0;
+      startAtTop = false;
       if (!busy) collapse();
     }
     panel.addEventListener('touchstart', onStart, { passive: true });
@@ -41469,6 +41545,7 @@ window.__brSzLiveCache = (function () {
       candidate = false;
       claimed = false;
       pull = 0;
+      startAtTop = false;
     };
   };
   /* gs-ptr:end */

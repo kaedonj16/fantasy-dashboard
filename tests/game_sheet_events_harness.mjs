@@ -441,6 +441,42 @@ function makePtrWorld(mode) {
   console.log('ok - armed drift fires, push-back below half disarms');
 }
 
+// K. One-motion scroll-up-to-top: the gesture BEGINS with the sheet
+//    body scrolled, reaches the top mid-gesture, and keeps travelling
+//    past the threshold. At-top is a touchstart capture, so that
+//    gesture is ineligible for its whole life; the NEXT gesture, which
+//    genuinely starts at the top, still refreshes (no latch).
+{
+  const w = makePtrWorld('new');
+  w.scroller.scrollTop = 300;
+  w.panel.fire('touchstart', ptrTouch(100, 10));
+  w.scroller.scrollTop = 0; // body reaches its top mid-gesture
+  w.panel.fire('touchmove', ptrTouch(100, 150));
+  w.panel.fire('touchend', ptrTouch(100, 150));
+  assert.equal(w.calls.get, 0, 'scroll-up-to-top in one motion: no fetch');
+  assert.equal(w.wrap.style.height, undefined, 'scroll-up-to-top: indicator never sized');
+  w.pull(140); // fresh pull, starts at the top
+  assert.equal(w.calls.get, 1, 'fresh pull at top: one fetch');
+  w.release();
+  console.log('ok - gs scroll-up-to-top in one motion = no fetch, fresh pull fires');
+}
+
+// L. The scroller scrolls MID-gesture (down, then back to its top):
+//    the gesture is handed back the moment the scroller moves and
+//    never re-earns eligibility when the top comes back.
+{
+  const w = makePtrWorld('new');
+  w.panel.fire('touchstart', ptrTouch(100, 100));
+  w.panel.fire('touchmove', ptrTouch(100, 40)); // finger up: panel scrolls
+  w.scroller.scrollTop = 150;
+  w.panel.fire('touchmove', ptrTouch(100, 130));
+  w.scroller.scrollTop = 0; // back at the top mid-gesture
+  w.panel.fire('touchmove', ptrTouch(100, 240)); // dy 140: would arm
+  w.panel.fire('touchend', ptrTouch(100, 240));
+  assert.equal(w.calls.get, 0, 'mid-gesture scroll: no fetch');
+  console.log('ok - gs scroller scrolls mid-gesture = no fetch');
+}
+
 // ── Swipe-down-to-dismiss ────────────────────────────────────────────
 // The sheet's drag (/* gs-drag:start */ block, extracted verbatim) is
 // the assistant sheet's grab-bar drag carried by cfg: the handle and

@@ -734,6 +734,171 @@ async function run() {
     console.log('ok - foreign-finger touchcancel = tracked gesture survives');
   }
 
+  // 29. Pull starting INSIDE the open More sheet: no refresh, no chip.
+  //     Regression (2026-12-16): modalOpen()'s selector named
+  //     '.br-more-sheet.open', a class the sheet never carries — the
+  //     sheet is #brMoreSheet with classes 'br-sheet open' (the
+  //     scroll-lock module's list has '#brMoreSheet.open'; this
+  //     controller's list never matched it), so the modal gate never
+  //     saw the More sheet at all, and a touch inside it was judged
+  //     purely as a page touch: at the sheet panel's top nothing
+  //     blocked it, the pull armed, and releasing refreshed the page
+  //     behind the sheet. The harness's querySelectorAll is
+  //     selector-blind (it returns doc._modal or nothing), so this
+  //     case models the real browser faithfully by leaving _modal
+  //     unset — the controller's selector genuinely matches nothing
+  //     for the sheet — and the fix's target-ancestry veto
+  //     (sheetTarget) is what must stop the gesture. The selector fix
+  //     itself is pinned by the Python contract tests.
+  {
+    const w = makeWorld();
+    let calls = 0;
+    w.win.brPageRefresh = () => { calls++; return Promise.resolve(); };
+    const sheet = new El('nav');
+    sheet.id = 'brMoreSheet';
+    sheet.className = 'br-sheet open';
+    const panel = new El('div');
+    panel.className = 'br-sheet-panel';
+    const child = new El('span');
+    sheet.appendChild(panel);
+    panel.appendChild(child);
+    w.pull(child, 140);
+    await flush();
+    assert.equal(calls, 0, 'more sheet pull: hook not called');
+    assert.equal(w.indicator(), null, 'more sheet pull: no indicator');
+    assert.equal(w.win.__brPtrDiag.lastVeto, 'sheet-target', 'more sheet pull: veto named');
+    console.log('ok - pull starting inside open More sheet = no gesture');
+  }
+
+  // 30. Swipe-down-to-dismiss inside the More sheet: the drag that
+  //     closes the sheet (down past the panel's top, in stages) must
+  //     not arm or fire a refresh at any point.
+  {
+    const w = makeWorld();
+    let calls = 0;
+    w.win.brPageRefresh = () => { calls++; return Promise.resolve(); };
+    const sheet = new El('nav');
+    sheet.id = 'brMoreSheet';
+    sheet.className = 'br-sheet open';
+    const grip = new El('div');
+    grip.className = 'br-sheet-grip';
+    sheet.appendChild(grip);
+    w.fire('touchstart', w.touch(grip, 100, 10));
+    w.fire('touchmove', w.touch(grip, 100, 40));
+    w.fire('touchmove', w.touch(grip, 100, 90));
+    assert.equal(w.indicator(), null, 'sheet dismiss drag: no indicator mid-drag');
+    w.fire('touchmove', w.touch(grip, 100, 160));
+    w.fire('touchend', w.touch(grip, 100, 160));
+    await flush();
+    assert.equal(calls, 0, 'sheet dismiss drag: hook not called');
+    assert.equal(w.indicator(), null, 'sheet dismiss drag: no indicator');
+    console.log('ok - swipe-down-to-dismiss inside More sheet = no refresh');
+  }
+
+  // 31. One-motion scroll-up-to-top inside a DEEP inner scroller: the
+  //     scroller sits more than 14 ancestors above the touch target
+  //     (deep card DOM), beyond blockedTarget()'s old walk, so the
+  //     touch became a candidate while the scroller was still
+  //     scrolled; the drag then scrolled it back to its top and kept
+  //     travelling, and the release fired a refresh for what was a
+  //     scroll. Eligibility is captured at touchstart (full ancestor
+  //     walk): a gesture that starts scrolled is dead for its whole
+  //     life, however it ends.
+  {
+    const w = makeWorld();
+    let calls = 0;
+    w.win.brPageRefresh = () => { calls++; return Promise.resolve(); };
+    const scroller = new El('div');
+    scroller.scrollTop = 300;
+    scroller.scrollHeight = 2000;
+    scroller.clientHeight = 400;
+    let node = scroller;
+    for (let i = 0; i < 16; i++) { const d = new El('div'); node.appendChild(d); node = d; }
+    const target = new El('span');
+    node.appendChild(target);
+    w.fire('touchstart', w.touch(target, 100, 10));
+    scroller.scrollTop = 120; // scrolling back up mid-gesture
+    w.fire('touchmove', w.touch(target, 100, 90));
+    scroller.scrollTop = 0; // reaches its top mid-gesture
+    w.fire('touchmove', w.touch(target, 100, 170));
+    w.fire('touchend', w.touch(target, 100, 170));
+    await flush();
+    assert.equal(calls, 0, 'deep scroller scroll-up: hook not called');
+    assert.equal(w.indicator(), null, 'deep scroller scroll-up: no indicator');
+    assert.equal(w.win.__brPtrDiag.lastVeto, 'blocked-target', 'deep scroller scroll-up: veto named');
+    console.log('ok - one-motion scroll-up-to-top (deep inner scroller) = no refresh');
+  }
+
+  // 32. One-motion scroll-up-to-top where the inner scroller only
+  //     scrolls MID-gesture: it was at its top at touchstart, the
+  //     gesture scrolls it down (finger up), back up to its top, and
+  //     continues into what would arm a pull. The scroller having
+  //     scrolled at all during the gesture kills it — at-top is a
+  //     touchstart capture, never re-earned mid-gesture.
+  {
+    const w = makeWorld();
+    let calls = 0;
+    w.win.brPageRefresh = () => { calls++; return Promise.resolve(); };
+    const scroller = new El('div');
+    scroller.scrollTop = 0;
+    scroller.scrollHeight = 2000;
+    scroller.clientHeight = 400;
+    const child = new El('span');
+    scroller.appendChild(child);
+    w.fire('touchstart', w.touch(child, 100, 100));
+    w.fire('touchmove', w.touch(child, 100, 40)); // finger up: scroller scrolls down
+    scroller.scrollTop = 200;
+    w.fire('touchmove', w.touch(child, 100, 120)); // finger back down, scroller still scrolled
+    scroller.scrollTop = 0; // scroller reaches its top mid-gesture
+    w.fire('touchmove', w.touch(child, 100, 240)); // dy 140 from start: would arm
+    w.fire('touchend', w.touch(child, 100, 240));
+    await flush();
+    assert.equal(calls, 0, 'mid-gesture scroll: hook not called');
+    assert.equal(w.win.__brPtrDiag.lastVeto, 'scrolled-mid', 'mid-gesture scroll: veto named');
+    console.log('ok - inner scroller scrolls mid-gesture = gesture dead, no refresh');
+  }
+
+  // 33. One-motion scroll-up-to-top on the PAGE scroller, then a
+  //     FRESH pull: the scrolled gesture is ineligible (it began
+  //     scrolled), and the next gesture that genuinely starts at the
+  //     top still refreshes — the capture is per-gesture, not a latch
+  //     that over-blocks the controller afterwards.
+  {
+    const w = makeWorld();
+    let calls = 0;
+    w.win.brPageRefresh = () => { calls++; return Promise.resolve(); };
+    const t = plainTarget();
+    w.win.scrollY = 300;
+    w.fire('touchstart', w.touch(t, 100, 10));
+    w.win.scrollY = 0; // page reaches the top mid-gesture
+    w.fire('touchmove', w.touch(t, 100, 150));
+    w.fire('touchend', w.touch(t, 100, 150));
+    await flush();
+    assert.equal(calls, 0, 'page scroll-up-to-top: hook not called');
+    w.pull(t, 140); // fresh pull, starts at the top
+    await flush();
+    assert.equal(calls, 1, 'fresh pull after scrolled gesture: hook called once');
+    console.log('ok - scroll-up-to-top = no refresh, fresh pull at top = refresh');
+  }
+
+  // 34. Closed More sheet in the DOM (visibility:hidden, no .open):
+  //     no block — the visibility rule from #3407 cuts both ways, and
+  //     a page pull outside the sheet still refreshes.
+  {
+    const w = makeWorld();
+    let calls = 0;
+    w.win.brPageRefresh = () => { calls++; return Promise.resolve(); };
+    const sheet = new El('nav');
+    sheet.id = 'brMoreSheet';
+    sheet.className = 'br-sheet';
+    sheet._visibility = 'hidden';
+    w.doc._modal = sheet;
+    w.pull(plainTarget(), 140);
+    await flush();
+    assert.equal(calls, 1, 'closed more sheet: hook called once');
+    console.log('ok - closed More sheet in DOM = pull still refreshes');
+  }
+
   console.log('\nALL PULL-TO-REFRESH HARNESS CHECKS PASSED');
 }
 
