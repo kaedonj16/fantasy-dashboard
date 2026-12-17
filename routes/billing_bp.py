@@ -823,23 +823,14 @@ def _pricing_faq_ld_json() -> str:
     )
 
 
-_PRO_FEATURES = [
-    ("fa-handshake", "Roster-based trade suggestions"),
-    ("fa-chart-line", "Trade Intel feed &amp; history"),
-    ("fa-wand-magic-sparkles", "AI trade analysis &amp; counters"),
-    ("fa-trophy", "Playoff-impact simulations"),
-    ("fa-fire", "Breakout Engine"),
-    ("fa-briefcase", "Front Office Report"),
-    ("fa-newspaper", "Premium AI weekly recap storyline"),
-    ("fa-layer-group", "Cross-league This week’s moves"),
-    ("fa-clipboard-list", "Custom Draft Board"),
-    ("fa-arrow-trend-up", "Trend Scout"),
-    ("fa-magnifying-glass-chart", "Draft Grades"),
-]
+# The rendered "What PRO includes" groups in _pricing_body() are the single
+# source for PRO feature copy. (A separate _PRO_FEATURES list lived here
+# unused and drifted from the rendered groups; it was removed so the two
+# cannot diverge again.)
 
 _FREE_FEATURES = [
     ("fa-hand-holding-dollar", "Trade calculator &amp; Sleeper comps"),
-    ("fa-bars", "Advanced Metrics"),
+    ("fa-bars", "Advanced Metrics (core set)"),
     ("fa-gem", "Auction Values"),
     ("fa-newspaper", "Live cheat-sheet overlay &amp; CSV"),
 ]
@@ -1376,7 +1367,10 @@ def _pricing_body(league_id: str | None = None, platform: str = "sleeper") -> st
           bill.style.display = 'block';
         }}
         var btn = document.getElementById('sub-return');
-        var showedInvite = showInvitePanel();
+        // The league invite panel is only accurate for legacy League plans
+        // (current plans are personal: league mates are not upgraded), so
+        // only show it when this subscription actually covers the league.
+        var showedInvite = leaguePlan ? showInvitePanel() : false;
         if (btn) btn.style.display = 'inline-block';
         var portalBtn = document.getElementById('sub-portal');
         if (portalBtn) {{

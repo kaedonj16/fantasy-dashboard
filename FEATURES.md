@@ -24,6 +24,7 @@ A full breakdown of every feature on the site, organized by the main navigation.
 - **Front Office Report (PRO)** — AI-generated report analyzing your roster, trade opportunities, and standings, personalized to your team. Both free and PRO users see a **Generate Report** control on the in-season and offseason hubs; free users hit the paywall, PRO users generate on click. The memo is never auto-served on page load.
 - **Since Your Last Visit** — Personalized digest of league activity (trades, waivers) plus your roster's value moves and new injuries since you were last on. Google-account visits consume the digest server-side, so it's a true one-time, cross-device notification; signed-out visitors get a local-browser fallback.
 - **Offseason Hub** — Offseason team snapshot, draft countdown, and Draft Capital Index.
+- **Offseason Impact Tracker** — Directional Stock Up / Stock Down / Balanced calls with reasons for players affected by offseason moves (signings, trades, draft). Direction only, never a numeric value delta.
 - **Waiver Wire Targets** — Top available adds ranked for your roster.
 - **League leader callouts** — Quick stat highlights for the league.
 - **League Bulletins** — Turned off on every platform (including Sleeper). The API always returns unavailable; the dashboard no longer renders a bulletins card.
@@ -43,6 +44,7 @@ A full breakdown of every feature on the site, organized by the main navigation.
 - **Trade Suggestions (PRO)** — Archetype-driven packages for all four team profiles (**Contending, Rebuilding, Consolidate, Distribute**); each runs a full post-trade playoff sim so the Win% / playoff-odds shifts reflect the real net effect. Consolidate only surfaces genuine trade-up packages.
 - **Trade Targets (PRO)** — Roster-fit targets for your gaps: players that upgrade the hole at a price you can pay, from teams that need your surplus, mixed across positions — not the top four names at a weak spot.
 - **Trade Intel (PRO)** — Market analytics with real trade frequency, market values, and momentum trends; shows how people actually acquire a given player, with packages loadable into the calculator in one click. Shown in nav on every platform (including Sleeper and Fleaflicker), with a note that comps are sourced from Sleeper dynasty trades.
+- **Market Intel** — Market-wide value and momentum view behind Trade Intel: which players the market is moving on, priced from real completed trades.
 - **Trade Database** — Browse real dynasty trades from thousands of leagues; search by single or multiple players per side, filter by league type, and see actual packages.
 - **Trade Outcome** — Historical value analysis of past trades (player value at trade date vs. current).
 
@@ -55,14 +57,18 @@ A full breakdown of every feature on the site, organized by the main navigation.
   - **Scorers** — Highest scorers for the week.
   - **Scout** — Opponent breakdown for your current-week matchup (regular season, signed-in).
   - **Lineup** — Best possible lineup vs. what was started.
-- **Redzone (live)** — Live red-zone / scoring tracker whose incremental polling keeps hero cards, roster/opponent totals, individual scoring, Top Performers, and the pinned matchup bar synchronized without remounting the page; hidden tabs are refreshed before they open. League-wide and your-team scopes. In the Weekly nav on every platform (Sleeper, ESPN, Yahoo, MFL, Fleaflicker) — providers canonicalize player ids to a common feed, and live stat lines come from Tank01 boxscores. Cross-league "My Leagues" uses the signed-in account portfolio on every platform (and still walks Sleeper leagues for a Sleeper-only session).
+- **ScoreZone (live)** — Live scoring tracker whose incremental polling keeps hero cards, roster/opponent totals, individual scoring, Top Performers, and the pinned matchup bar synchronized without remounting the page; hidden tabs are refreshed before they open. League-wide and your-team scopes. In the Weekly nav on every platform (Sleeper, ESPN, Yahoo, MFL, Fleaflicker) — providers canonicalize player ids to a common feed, and live stat lines come from Tank01 boxscores. Cross-league "My Leagues" uses the signed-in account portfolio on every platform (and still walks Sleeper leagues for a Sleeper-only session).
 - **Weekly Recap** — AI-written recap of the week with a shareable OG share image. The AI storyline is PRO; free users see an upgrade teaser. Sample/preview weeks are labeled as sample data, not your league’s results.
+- **Weekly Wrapped / Season Wrapped** — Shareable recap decks: the weekly edition after each week, and the full-season edition after the season ends.
+- **Autopilot (PRO)** — Opt-in lineup and waiver management for ESPN leagues: sets your lineup from the site's start/sit scores and works waiver pickups for bye and injury coverage gaps, in the mode you pick per league (Off, Approve, or Auto), with a kill switch and protected players.
+- **Rooting Guide** — NFL-level guide to which real NFL teams to root for in each game, based on the players you roster and face across your leagues.
 
 ---
 
 ## League
 
 - **Standings** — League standings and records, with Detailed Stats and Value Share tabs. The Standings power card also hosts **Power Rankings**, optional **Playoff Picture** (when the bracket is available), and **Playoff Odds**. Late in the season, Playoff Odds gains an **Outlook** column from deterministic clinch/elimination math (who has clinched, who is eliminated, who controls their own destiny, magic numbers, and "win-and-you're-in" swings — exact inside the final-weeks window; falls back to odds earlier). Division leagues seed division winners first, then wild cards.
+- **Playoff Path / Title Odds** — Week-by-week playoff path and title odds for every team, from the same simulation engine as Playoff Odds, with clinch and elimination scenarios late in the season.
 - **Teams** — Deep team analytics. The team grid shows **roster letter grades** and **competitive-window / archetype** labels (sortable on the grid). Sidebar / mobile tabs:
   - **Value (Beat the Market)** — 30-day value trends vs. league average with key-mover breakdowns and charts.
   - **Roster Intel** — Per-player signals: Core, Sell High, Buy Window, Breakout Hold, Monitor, Cut.
@@ -79,7 +85,7 @@ A full breakdown of every feature on the site, organized by the main navigation.
 - **Watchlist** — Star any player to a personal watchlist (local-first, synced to your account when signed in so it follows you across devices). Watched players surface **value-move and injury alerts** — flagged when a player moves past the value threshold over 7 days or picks up a real injury designation.
 - **Player Modals** — Detailed player view: PPG and season total with positional ranks, advanced metrics (snap share, role score, efficiency), career/per-season game logs, value history, live ESPN headlines, and a **Team** tab with position-aware role/competition, compact schedule preview, season results and team environment. Teammate links retain the inspected season, disclosures, expanded game, box-score selection, and scroll position and offer an in-modal return path without adding browser-history entries. The **Trades** tab toggles between **This League** (every season, real counterparties, picks resolved to drafted players) and the **Trade Database** (same free cross-league comps, also with pick→player resolution when drafts are complete).
 - **Player Comparison** — Compare any two players with position-specific stats and metrics.
-- **Advanced Metrics** — League-aware advanced-metrics leaderboard (snap share, role, efficiency, and related signals). Free on pricing; not paywalled.
+- **Advanced Metrics** — League-aware advanced-metrics leaderboard (snap share, role, efficiency, and related signals). The core set is free; the gated metric set (WOPR, Role Score, VORP, WAR, Points over Expected, and the trend metrics) is PRO.
 - **Prospect Rankings** — Full rookie evaluation: production, athleticism, draft capital, and dynasty value for the active class, plus historical player comps.
 - **Draft Room**: Live and mock draft board with best-available rankings, pick scoring, and post-draft grades. Run a mock for any format or connect to a live **Sleeper, ESPN, or Yahoo** draft (MFL live sync is unsupported). Custom Cheat Sheet board (pin, mute, reorder) follows PRO users into the Draft Room. **Deep Dive (PRO)** replays Decision Score against the historical remaining pool. Supports rookie, startup, and redraft leagues.
   - **Mock Draft simulator**: Run a full mock draft against simulated opponents from the draft room.
@@ -125,7 +131,7 @@ A full breakdown of every feature on the site, organized by the main navigation.
 ### UX reliability and accessibility
 - **Stable mobile navigation** — League docks retain the same seasonal destinations on primary and secondary pages; secondary pages mark **More** active and remain identified in its sheet. The compact league header truncates long names without hiding context.
 - **Accessible selects** — Styled selects preserve native form values and change events while exposing labels, required/disabled state, selected/disabled options, full keyboard navigation, type-ahead, and viewport-aware positioning.
-- **Recoverable live views** — Redzone polling patches the mounted interface, preserves feed reading position, offers a single **New plays** action, and distinguishes initial connection errors from cached stale data with Retry. Partial My Leagues cards remain visible and identify league failures.
+- **Recoverable live views** — ScoreZone polling patches the mounted interface, preserves feed reading position, offers a single **New plays** action, and distinguishes initial connection errors from cached stale data with Retry. Partial My Leagues cards remain visible and identify league failures.
 - **Shareable player modals** — Player and selected tab are represented in the URL; Back closes the modal, Forward/direct URLs restore it, and transient Breakout failures offer Retry rather than being cached as loaded.
 - **Clear onboarding** — Provider setup uses the consistent Platform → Connect → Choose team progression. Private ESPN setup promotes the shipped desktop extension workflow and keeps manual credentials under Advanced setup with an explicit mobile handoff.
 

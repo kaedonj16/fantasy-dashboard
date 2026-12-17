@@ -17,7 +17,7 @@ GUIDES = (ROOT / "routes" / "guides_content.py").read_text(encoding="utf-8")
 
 def test_terms_has_subscription_section():
     assert "Subscriptions" in PUBLIC_BP
-    assert "renews" in PUBLIC_BP and "automatically each year" in PUBLIC_BP
+    assert "renews" in PUBLIC_BP and "billed monthly or annually" in PUBLIC_BP
     assert "cancel anytime" in PUBLIC_BP
     assert "non-refundable" in PUBLIC_BP
 
@@ -50,7 +50,7 @@ def test_flagship_guide_lede_typo_fixed():
 
 def test_no_em_dashes_in_new_copy():
     for snippet in (
-        "renews automatically each year",
+        "billed monthly or annually",
         "Not affiliated with the NFL",
         "How does PRO billing work?",
         "17-game season",

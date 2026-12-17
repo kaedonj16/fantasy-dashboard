@@ -543,9 +543,11 @@ def support_page(platform: Optional[str] = None, season: Optional[int] = None,
 FAQ_SECTIONS = [
     ("General", [
         ("What is the BR Fantasy Dashboard?",
-         "It's a custom fantasy football dashboard that pulls in your league "
-         "data and turns it into power rankings, weekly summaries, matchup previews, "
-         "graphs, and more - all in one place."),
+         "It's a custom fantasy football dashboard for Sleeper, ESPN, Yahoo, MFL, "
+         "and Fleaflicker leagues. Connect your league and you get ScoreZone live "
+         "scoring, Start/Sit rankings for your roster, waiver targets, trade values "
+         "and Trade Intel, the Front Office Report, Weekly Wrapped recaps, dynasty "
+         "prospect grades, and power rankings, all built from your league's data."),
         ("What do I need to use it?",
          "BR Fantasy works with Sleeper, ESPN, Yahoo, MFL, and Fleaflicker leagues. "
          "Connect yours from the home screen: depending on the platform, paste your "
@@ -592,8 +594,11 @@ FAQ_SECTIONS = [
     ]),
     ("Premium / Ads / Support", [
         ("Is there a premium or ad-free mode?",
-         "Yes. Every plan is personal: PRO covers you in the leagues you unlock, "
-         "not your league mates. See the Pricing page for details on what's included."),
+         "Yes. PRO adds Autopilot (ESPN leagues), Trade Intel and AI trade "
+         "analysis, the Front Office Report, the Breakout Engine, and "
+         "playoff-impact simulations. Every plan is personal: PRO covers you in "
+         "the leagues you unlock, not your league mates. See the Pricing page "
+         "for details on what's included."),
         ("What is Autopilot?",
          "Autopilot is a PRO feature that sets your ESPN lineup for you using "
          "the site's start/sit scores, and it works waiver pickups for bye and "
@@ -819,9 +824,13 @@ def about_page(platform: Optional[str] = None, season: Optional[int] = None,
             <div class="static-section">
               <div class="static-section-title">Features</div>
               <ul style="margin-left:20px; font-size:15px; line-height:1.8;">
+                <li>ScoreZone live scoring for every game that matters</li>
+                <li>Start/Sit rankings and waiver targets for your roster</li>
+                <li>Autopilot lineup and waiver management for ESPN leagues (PRO)</li>
                 <li>Power rankings &amp; weekly performance scoring</li>
                 <li>Matchup previews with projected scores</li>
-                <li>Roster &amp; trade intelligence</li>
+                <li>Roster &amp; trade intelligence, with trade values and Trade Intel</li>
+                <li>Weekly Wrapped recaps and dynasty prospect grades</li>
                 <li>Dynasty breakout candidate rankings</li>
                 <li>Full standings, graphs, and historical data</li>
                 <li>Trade database powered by real league activity</li>
@@ -850,8 +859,9 @@ def about_page(platform: Optional[str] = None, season: Optional[int] = None,
             <div class="static-section">
               <div class="static-section-title">Supported Platforms</div>
               <p>
-                BR Fantasy works with <strong>Sleeper</strong>, <strong>ESPN</strong>, and
-                <strong>Yahoo</strong> leagues today, plus MFL and Fleaflicker. It supports dynasty, keeper, and redraft
+                BR Fantasy works with <strong>Sleeper</strong>, <strong>ESPN</strong>,
+                <strong>Yahoo</strong>, <strong>MFL</strong>, and <strong>Fleaflicker</strong>
+                leagues. It supports dynasty, keeper, and redraft
                 formats, in both single-quarterback and Superflex configurations, values and
                 tools adjust automatically to your league's settings.
               </p>
@@ -860,9 +870,11 @@ def about_page(platform: Optional[str] = None, season: Optional[int] = None,
             <div class="static-section">
               <div class="static-section-title">Free vs Premium</div>
               <p>
-                The core dashboards, rankings, and trade tools are free. Premium unlocks
-                AI-powered trade analysis, the breakout candidate engine, deeper advanced metrics,
-                and a trade intelligence database built from real league activity. See the
+                The core dashboards, ScoreZone, Start/Sit, rankings, and the trade
+                calculator are free. Premium unlocks Autopilot for ESPN leagues,
+                AI-powered trade analysis and Trade Intel, the Front Office Report,
+                the breakout candidate engine, playoff-impact simulations, and the
+                gated Advanced Metrics set. See the
                 <a href="/pricing">Pricing</a> page for details.
               </p>
             </div>
@@ -1127,14 +1139,17 @@ def terms_page(platform: Optional[str] = None, season: Optional[int] = None,
             <div class="static-section">
               <div class="static-section-title">Subscriptions</div>
               <p>
-                BR Fantasy PRO is billed once per year. Your subscription renews
-                automatically each year at the then-current price until you cancel.
-                You can cancel anytime through the subscription management link in
-                your account. Canceling stops future renewals, and your PRO access
-                continues until the end of the current annual term.
+                BR Fantasy PRO is billed monthly or annually, depending on the
+                interval you choose at checkout: $1.49, $4.49, or $7.49 per month,
+                or $10, $30, or $50 per year, depending on your plan. Your
+                subscription renews automatically at the then-current price for
+                the interval you chose until you cancel. You can cancel anytime
+                through the subscription management link in your account.
+                Canceling stops future renewals, and your PRO access continues
+                until the end of the current term.
               </p>
               <p>
-                Annual charges are non-refundable except as required by law. If you
+                Charges are non-refundable except as required by law. If you
                 cancel during a term, you keep PRO access for the remainder of that
                 term but are not refunded for it.
               </p>
