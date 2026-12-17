@@ -189,7 +189,7 @@ def persist_from_history(player_id: str, as_of, *, max_gap_days: int = 30) -> Op
     if hit is not None:
         return hit
     try:
-        from dashboard_services.player_value_history import get_player_value_history
+        from data_building.player_value_history import get_player_value_history
         history = get_player_value_history(pid, days=800) or []
     except Exception:
         logger.debug("trade_time_values history load failed", exc_info=True)

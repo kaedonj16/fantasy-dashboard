@@ -30,11 +30,10 @@ POSITIONS = ("QB", "RB", "WR", "TE")
 # (2026 1sts actually run 213.2-685.5 by slot). See calibrated_pick_value.
 
 
-def _safe_float(v: Any, default: float = 0.0) -> float:
-    try:
-        return float(v)
-    except (TypeError, ValueError):
-        return default
+# Canonical dashboard contract (NaN/Inf pass through, errors -> default).
+# utils.core.safe_float is behaviorally identical to the private copy this
+# replaces (verified across the full input battery, 2026-12-16 audit).
+from utils.core import safe_float as _safe_float
 
 
 def _safe_str(v: Any) -> str:

@@ -259,19 +259,6 @@ CORE_POSITIONS = {"QB", "RB", "WR", "TE"}
 # Small helpers
 # ------------------------------------------------
 
-def _safe_float(x, default: float = 0.0) -> float:
-    try:
-        if x is None:
-            return float(default)
-        if isinstance(x, str) and not x.strip():
-            return float(default)
-        if pd.isna(x):
-            return float(default)
-        return float(x)
-    except Exception:
-        return float(default)
-
-
 def _current_season_from_state() -> int:
     state = get_nfl_state() or {}
     season = state.get("season")

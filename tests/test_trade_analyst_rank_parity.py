@@ -47,7 +47,7 @@ _TABLE = [
 
 def _run_trade_eval(offline_client, monkeypatch, **overrides):
     import app
-    import dashboard_services.player_value_history as pvh
+    import data_building.player_value_history as pvh
 
     captured = {}
     # The endpoint's id map is a module-level cache keyed on the value

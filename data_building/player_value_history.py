@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import time
 from contextlib import contextmanager
 from datetime import date, timedelta
 from typing import Optional, Iterable
@@ -955,3 +956,414 @@ def _get_top_movers_uncached(
         "fallers": fallers,
     }
 
+
+# ---------------------------------------------------------------------------
+# Current-values / as-of readers (moved verbatim from
+# dashboard_services.player_value_history, 2026-12-16 consolidation).
+# This module is the canonical player_value_history: it is the reader the
+# player modal uses (app.py imports get_player_value_history from here)
+# and the only snapshot writer. dashboard_services re-exports these names
+# so its existing import paths keep working against this one
+# implementation.
+# ---------------------------------------------------------------------------
+
+# Memoize the (expensive) current-values build: a full player_values scan plus a
+# players-index load plus two passes of pick-hierarchy processing. The table is
+# refreshed once daily by cron, so a short TTL is safe and removes that work from
+# hot request paths (trade eval, trade suggestions, rookie rankings). Callers
+# mutate the rows they get back (e.g. FC-zeroing in get_model_value_table_cached
+# sets p["value"]=0), so every call is handed an isolated copy of flat scalar
+# dicts -- never the cached originals -- preserving the "fresh list per call"
+# semantics the direct DB build used to provide.
+_CURRENT_VALUES_CACHE: Optional[list] = None
+_CURRENT_VALUES_CACHE_TS: float = 0.0
+_CURRENT_VALUES_CACHE_TTL: float = 300.0  # seconds
+
+
+def clear_current_values_cache() -> None:
+    """Drop the memoized current-values table so the next call reloads from the
+    DB. Call after a cron run alongside the other value-cache flushes so freshly
+    rebuilt values are served immediately instead of waiting out the TTL."""
+    global _CURRENT_VALUES_CACHE, _CURRENT_VALUES_CACHE_TS
+    _CURRENT_VALUES_CACHE = None
+    _CURRENT_VALUES_CACHE_TS = 0.0
+
+
+def get_values_as_of(
+        as_of_date: str,
+        *,
+        source: str = "model",
+        league_type: str = "1qb",
+        league_size: int = 10,
+) -> dict:
+    """{player_id: value} from the most recent daily snapshot on or before
+    ``as_of_date`` -- i.e. what every player was worth as of that date. Used to
+    value a reconstructed past roster with the values that actually applied then.
+    Returns {} when no snapshot exists at/*before* the date."""
+    try:
+        init_value_history_db()
+        col = _value_col(league_type, league_size)
+        with get_conn() as conn:
+            row = conn.execute(
+                "SELECT MAX(as_of_date) AS d FROM player_value_history "
+                "WHERE source = %s AND as_of_date <= %s",
+                (source, as_of_date),
+            ).fetchone()
+            snap = row and row["d"]
+            if not snap:
+                return {}
+            rows = conn.execute(
+                f"SELECT player_id, COALESCE({col}, value) AS value "
+                f"FROM player_value_history WHERE source = %s AND as_of_date = %s",
+                (source, str(snap)),
+            ).fetchall()
+        out: dict = {}
+        for r in (rows or []):
+            try:
+                v = float(r["value"])
+            except (TypeError, ValueError):
+                continue
+            if v > 0:
+                out[str(r["player_id"])] = v
+        return out
+    except Exception:
+        import logging
+        logging.getLogger(__name__).debug(
+            "player_value_history: get_values_as_of failed", exc_info=True)
+        return {}
+
+
+def load_latest_value_snapshot(source: str = "model") -> list[dict]:
+    """
+    Load the most recent value snapshot from the database.
+    Returns a list of player dicts in the same format as the JSON file.
+    Includes computed fields like search_name and pos_rank.
+    """
+    from utils.utils import normalize_name
+
+    init_value_history_db()
+
+    latest_date = get_latest_snapshot_date(source=source)
+    if not latest_date:
+        return []
+
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT
+                player_id as id,
+                name,
+                position,
+                team,
+                value,
+                value_sf,
+                value_8,
+                value_12,
+                value_14,
+                sf_value_8,
+                sf_value_12,
+                sf_value_14
+            FROM player_value_history
+            WHERE source = %s
+              AND as_of_date = %s
+            ORDER BY value DESC
+            LIMIT 600
+            """,
+            (source, latest_date),
+        ).fetchall()
+
+    # Convert to dicts and add computed fields
+    players = []
+    for row in rows:
+        player = dict(row)
+        # Add search_name for fuzzy matching
+        player["search_name"] = normalize_name(player.get("name", ""))
+        players.append(player)
+
+    # Calculate position ranks
+    pos_to_indices = {}
+    for idx, player in enumerate(players):
+        pos = str(player.get("position") or "").upper()
+        if not pos or pos == "PICK":
+            continue
+        pos_to_indices.setdefault(pos, []).append(idx)
+
+    # Standard position ranks (by value)
+    for pos, indices in pos_to_indices.items():
+        indices.sort(key=lambda i: float(players[i].get("value") or 0.0), reverse=True)
+        rank = 1
+        for i in indices:
+            players[i]["pos_rank"] = rank
+            players[i]["pos_rank_label"] = f"{pos}{rank}"
+            rank += 1
+
+    # Superflex position ranks (by sf_value)
+    sf_pos_to_indices = {}
+    for idx, player in enumerate(players):
+        pos = str(player.get("position") or "").upper()
+        if not pos or pos == "PICK":
+            continue
+        sf_pos_to_indices.setdefault(pos, []).append(idx)
+
+    for pos, indices in sf_pos_to_indices.items():
+        indices.sort(key=lambda i: float(players[i].get("sf_value") or 0.0), reverse=True)
+        rank = 1
+        for i in indices:
+            players[i]["sf_pos_rank"] = rank
+            players[i]["sf_pos_rank_label"] = f"{pos}{rank}"
+            rank += 1
+
+    # Enrich with age from players_index
+    try:
+        from utils.utils import load_players_index
+        from dashboard_services.service import age_from_bday
+        players_index = load_players_index() or {}
+        for player in players:
+            pid = str(player.get("id") or player.get("player_id") or "")
+            if pid and pid != "" and pid in players_index:
+                # Use age_from_bday function for consistent 1 decimal place precision
+                bday_str = players_index[pid].get("bDay")
+                player["age"] = age_from_bday(bday_str)
+            else:
+                player["age"] = None
+    except Exception as e:
+        logger.info(f"[load_latest_value_snapshot] Failed to enrich ages: {e}")
+        for player in players:
+            player["age"] = None
+
+    return players
+
+
+def load_current_values_from_db() -> list[dict]:
+    """
+    Load current player and pick values from the player_values table (one row per player/pick,
+    updated daily by cron_daily).  Falls back gracefully if the table doesn't
+    exist yet or the DB is unavailable.
+
+    Result is memoized for _CURRENT_VALUES_CACHE_TTL; each caller gets an
+    isolated copy (rows are mutated downstream), so this is a drop-in speedup
+    with the same semantics as the uncached build.
+
+    Size columns: only sizes 10/12 carry a maintained calibrated track —
+    cron runs the WLS calibration for league sizes 10 and 12 only, so the
+    calibrated_value_8 / calibrated_value_14 columns are frozen leftovers
+    from an old run and must NOT shadow the daily-rebuilt raw values
+    (they served months-stale numbers, e.g. a player at 717 in 8-team
+    while his live value was 379). Sizes 8/14 therefore read raw.
+    """
+    from utils.utils import normalize_name
+
+    global _CURRENT_VALUES_CACHE, _CURRENT_VALUES_CACHE_TS
+    cached = _CURRENT_VALUES_CACHE
+    if cached is not None and (time.time() - _CURRENT_VALUES_CACHE_TS) < _CURRENT_VALUES_CACHE_TTL:
+        return [dict(p) for p in cached]
+
+    try:
+        with get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT
+                        player_id  AS id,
+                        COALESCE(calibrated_value_1qb, value_1qb)           AS value,
+                        COALESCE(calibrated_value_sf, value_sf, value_1qb)  AS sf_value,
+                        value_1qb  AS model_value,
+                        value_sf   AS model_sf_value,
+                        value_8                                         AS value_8,
+                        COALESCE(calibrated_value_12,     value_12)     AS value_12,
+                        value_14                                        AS value_14,
+                        sf_value_8                                      AS sf_value_8,
+                        COALESCE(calibrated_sf_value_12,  sf_value_12)  AS sf_value_12,
+                        sf_value_14                                     AS sf_value_14,
+                        calibration_source,
+                        calibration_weight,
+                        position,
+                        pos_rank,
+                        pos_rank_label,
+                        sf_pos_rank,
+                        sf_pos_rank_label,
+                        age,
+                        team,
+                        years_exp,
+                        last_updated,
+                        rank_change_7d,
+                        pos_rank_change_7d,
+                        sf_rank_change_7d,
+                        sf_pos_rank_change_7d,
+                        redraft_value_1qb,
+                        redraft_value_sf
+                    FROM player_values
+                    WHERE value_1qb IS NOT NULL
+                      AND value_1qb > 0
+                      AND (position IS NULL OR position != 'PICK')
+                    ORDER BY value_1qb DESC NULLS LAST
+                    """
+                )
+                rows = cur.fetchall()
+    except Exception as e:
+        return []
+
+    if not rows:
+        return []
+
+    # Load players index for name matching
+    from utils.utils import load_players_index
+    players_index = load_players_index() or {}
+
+    # Pre-scan picks to build pick-type sets per (year, round).
+    # Hierarchy: slot picks (1.01) > bucket picks (Early/Mid/Late) > generic (2027_1)
+    _BUCKET_KWORDS = {"early", "mid", "late"}
+    _slot_yr_rnd: set = set()    # (yr, rnd) combos that have specific slot picks
+    _bucket_yr_rnd: set = set()  # (yr, rnd) combos that have bucket picks
+    for row in rows:
+        if str(dict(row).get("position") or "").upper() == "PICK":
+            _pid = str(dict(row).get("id") or "")
+            _pp = _pid.split("_")
+            if len(_pp) >= 3:
+                _key = (_pp[0], _pp[1])
+                if _pp[2].lower() in _BUCKET_KWORDS:
+                    _bucket_yr_rnd.add(_key)
+                else:
+                    try:
+                        int(_pp[2])
+                        _slot_yr_rnd.add(_key)
+                    except ValueError:
+                        logger.debug("suppressed exception", exc_info=True)
+
+    assets = []
+    for row in rows:
+        asset = dict(row)
+
+        # Enforce pick hierarchy: slot > bucket > generic
+        if str(asset.get("position") or "").upper() == "PICK":
+            _pid = str(asset.get("id") or "")
+            _pp = _pid.split("_")
+            if len(_pp) >= 2:
+                _yr_rnd_key = (_pp[0], _pp[1])
+                is_generic = len(_pp) == 2
+                is_bucket = len(_pp) >= 3 and _pp[2].lower() in _BUCKET_KWORDS
+                if _yr_rnd_key in _slot_yr_rnd:
+                    # Slot picks exist → drop bucket and generic
+                    if is_generic or is_bucket:
+                        continue
+                elif _yr_rnd_key in _bucket_yr_rnd:
+                    # Bucket picks exist but no slots → drop generic
+                    if is_generic:
+                        continue
+
+        # Skip players with no value
+        value = float(asset.get("value") or 0.0)
+        if value <= 0:
+            continue
+        
+                
+        # Add name from players index
+        player_id = str(asset.get("id"))
+        player_data = players_index.get(player_id)
+        if player_data:
+            asset["name"] = player_data.get("name")
+            asset["team"] = asset.get("team") or player_data.get("team")
+            
+            # Calculate age from birthday if age is not available, using the consistent age_from_bday function
+            if not asset.get("age"):
+                birthday = player_data.get("bDay")
+                if birthday:
+                    try:
+                        from dashboard_services.service import age_from_bday
+                        calculated_age = age_from_bday(birthday)
+                        asset["age"] = calculated_age if calculated_age is not None else player_data.get("age")
+                    except Exception:
+                        asset["age"] = player_data.get("age")
+                else:
+                    asset["age"] = player_data.get("age")
+            else:
+                # Ensure existing age is properly rounded to 1 decimal place for consistency
+                try:
+                    asset["age"] = round(float(asset["age"]), 1)
+                except Exception:
+                    logger.debug("suppressed exception", exc_info=True)
+        
+        # Normalise field names expected by the rest of the app
+        asset.setdefault("sf_value", asset.get("value") or 0.0)
+        
+        # Handle search_name differently for picks vs players
+        if str(asset.get("position") or "").upper() == "PICK":
+            # For picks, use the ID as search name (e.g., "2026_1_01")
+            asset["search_name"] = str(asset.get("id") or "")
+        else:
+            # For players, normalize the actual name
+            asset["search_name"] = normalize_name(str(asset.get("name") or asset.get("id") or ""))
+        
+        # Add league-size variants as the current value (no per-size data in player_values)
+        val    = float(asset.get("value")    or 0.0)
+        sf_val = float(asset.get("sf_value") or 0.0)
+        for sz in (8, 12, 14):
+            asset.setdefault(f"value_{sz}",    val)
+            asset.setdefault(f"sf_value_{sz}", sf_val)
+        
+        # Set name for picks if not present
+        if str(asset.get("position") or "").upper() == "PICK":
+            pick_id = str(asset.get("id") or "")
+            # Format pick ID: 2026_1_01 -> 2026 1.01, 2027_1_mid -> 2027 Mid 1st
+            if "_" in pick_id:
+                parts = pick_id.split("_")
+                if len(parts) >= 3:
+                    year = parts[0]
+                    round_num = parts[1]
+                    pick_num = parts[2]
+
+                    # Handle special pick designations
+                    _bucket_labels = {"early": "Early", "mid": "Mid", "late": "Late"}
+                    _blabel = _bucket_labels.get(pick_num.lower())
+                    if _blabel:
+                        _rnd_int = int(round_num)
+                        _sfx = {1: "st", 2: "nd", 3: "rd"}.get(_rnd_int, "th")
+                        asset["name"] = f"{year} {_rnd_int}{_sfx} ({_blabel})"
+                    else:
+                        # Regular pick number: 01 -> 1.01, 12 -> 1.12
+                        try:
+                            pick_int = int(pick_num)
+                            asset["name"] = f"{year} {round_num}.{pick_num.zfill(2)}"
+                        except ValueError:
+                            asset["name"] = f"{year} {round_num} {pick_num}"
+                else:
+                    asset["name"] = pick_id
+            else:
+                asset["name"] = pick_id
+        elif not asset.get("name"):
+            asset["name"] = str(asset.get("id") or "")
+            
+        assets.append(asset)
+
+    # Database already has correct position ranks based on calibrated values
+    # No recalculation needed - use the database values directly
+
+    _CURRENT_VALUES_CACHE = assets
+    _CURRENT_VALUES_CACHE_TS = time.time()
+    return [dict(p) for p in assets]
+
+
+def load_calibration_overrides() -> dict[str, dict]:
+    """
+    FC/DP market corrections are now applied directly in get_model_value_table_cached()
+    in app.py, where the loaded player values are already available for comparison.
+    This function is kept for the load_model_value_table() call path but returns
+    empty - the cache path handles corrections without needing an extra DB round-trip.
+    """
+    return {}
+
+
+def _value_col(league_type: str = "1qb", league_size: int = 10) -> str:
+    """Return the player_value_history column for a given league type/size."""
+    sf = league_type.lower() == "sf"
+    if sf:
+        return {8: "sf_value_8", 12: "sf_value_12", 14: "sf_value_14"}.get(league_size, "value_sf")
+    return {8: "value_8", 12: "value_12", 14: "value_14"}.get(league_size, "value")
+
+
+def _redraft_value_col(league_type: str = "1qb", league_size: int = 10) -> str:
+    """Return the player_value_history redraft column for a league type/size."""
+    sf = league_type.lower() == "sf"
+    if sf:
+        return {8: "redraft_sf_value_8", 12: "redraft_sf_value_12", 14: "redraft_sf_value_14"}.get(league_size, "redraft_sf_value")
+    return {8: "redraft_value_8", 12: "redraft_value_12", 14: "redraft_value_14"}.get(league_size, "redraft_value")

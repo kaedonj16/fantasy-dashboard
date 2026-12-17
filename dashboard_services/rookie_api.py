@@ -30,6 +30,7 @@ from flask import Blueprint, Response, current_app, jsonify, request
 
 from dashboard_services.admin_auth import admin_required
 from utils.core import ordinal as _ordinal
+from utils.core import safe_float_or_none as _safe_float
 
 log = logging.getLogger(__name__)
 
@@ -136,13 +137,6 @@ def _auto_link_unlinked(rows: list[dict[str, Any]]) -> None:
 
     except Exception as exc:
         log.debug("[rookie_api] _auto_link_unlinked error: %s", exc)
-
-
-def _safe_float(v, default=None):
-    try:
-        return float(v) if v is not None else default
-    except (TypeError, ValueError):
-        return default
 
 
 def _row_to_dict(row: dict) -> dict:
@@ -701,7 +695,7 @@ def _advanced_season_rows(seasons):
     played so partial seasons stay honest.
     """
     out = []
-    for s in sorted(seasons or [], key=lambda x: _safe_float(x.get("season"), 0) or 0):
+    for s in sorted(seasons or [], key=lambda x: _safe_float(x.get("season")) or 0):
         dom, ys, ts = _season_shares(s)
         gp = _safe_float(s.get("games_played"))
 
@@ -772,7 +766,7 @@ def _advanced_marks(seasons):
             0.65 * (sum(yss) / len(yss)) + 0.35 * (sum(tss) / len(tss)), 4)
     if tot_rec > 0:
         marks["career_yds_per_rec"] = round(tot_yds / tot_rec, 2)
-    latest = max(rows, key=lambda x: _safe_float(x.get("season"), 0) or 0)
+    latest = max(rows, key=lambda x: _safe_float(x.get("season")) or 0)
     try:
         marks["latest_season"] = int(latest.get("season"))
     except (TypeError, ValueError):
@@ -1306,7 +1300,7 @@ def _season_lines(position, seasons):
     dist = _season_rate_distributions(pos)
     lines = []
     for s in sorted(seasons or [],
-                    key=lambda x: _safe_float(x.get("season"), 0) or 0):
+                    key=lambda x: _safe_float(x.get("season")) or 0):
         gp = _safe_float(s.get("games_played"))
         rate = _season_primary_rate(pos, s)
         in_prog = is_in_season(s.get("season"), gp)

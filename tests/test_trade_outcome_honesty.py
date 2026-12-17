@@ -38,7 +38,7 @@ HISTORY = {
 def env(monkeypatch):
     import app as appmod
     import dashboard_services.picks as picks_mod
-    import dashboard_services.player_value_history as pvh
+    import data_building.player_value_history as pvh
     import dashboard_services.trade_time_values as ttv
 
     monkeypatch.setattr(

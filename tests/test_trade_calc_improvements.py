@@ -54,7 +54,7 @@ PICK_TABLE = {
 @pytest.fixture
 def env(monkeypatch):
     import app as appmod
-    import dashboard_services.player_value_history as pvh
+    import data_building.player_value_history as pvh
 
     monkeypatch.setattr(
         pvh, "load_current_values_from_db",
@@ -259,7 +259,7 @@ def _fit_ctx():
 
 @pytest.fixture
 def ctx_env(env, monkeypatch):
-    import dashboard_services.player_value_history as pvh
+    import data_building.player_value_history as pvh
 
     monkeypatch.setattr(
         pvh, "load_current_values_from_db",
@@ -296,7 +296,7 @@ def test_fit_context_components_hidden_without_premium(env, client, monkeypatch)
     monkeypatch.setattr(env, "has_premium_for_viewer", lambda *a, **k: False)
     monkeypatch.setattr(
         env, "get_league_ctx_from_cache", lambda **k: _fit_ctx())
-    import dashboard_services.player_value_history as pvh
+    import data_building.player_value_history as pvh
     monkeypatch.setattr(
         pvh, "load_current_values_from_db",
         lambda: [dict(r) for r in CTX_TABLE],

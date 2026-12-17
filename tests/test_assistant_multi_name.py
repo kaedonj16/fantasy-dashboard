@@ -91,7 +91,7 @@ def test_player_pack_single_name_has_no_also_named(base):
 
 
 def test_buy_sell_hold_pack_carries_also_named_with_trend(base, monkeypatch):
-    import dashboard_services.player_value_history as pvh
+    import data_building.player_value_history as pvh
     monkeypatch.setattr(
         pvh, "get_player_value_history",
         lambda pid, days=30: [{"value": 300.0}, {"value": 330.0}])
