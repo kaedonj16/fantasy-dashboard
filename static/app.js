@@ -22408,6 +22408,144 @@ function _showNotifToast(entry) {
   });
 }
 
+// ── Launch popup (launch-tier changelog entries only) ──────────────────
+// A launch entry replaces the corner toast with a center-screen popup,
+// shown once per user per entry. The seen key lives in localStorage
+// under launch_popup_seen and stores the entry's date + headline, so
+// editing a launch entry's copy re-shows it, exactly like the push
+// content key server-side. Dismissing (X, Maybe later, scrim) or
+// following a CTA marks it seen; merely showing it does not.
+function _launchPopupKey(entry) {
+  if (!entry) return "";
+  var head = entry.title || entry.text || "";
+  return (entry.date || "") + "|" + head.slice(0, 80);
+}
+
+function _launchEsc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) {
+    return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
+  });
+}
+
+// Resolve a changelog link with league context, mirroring the toast's
+// prefix logic plus buildPanel's global-path exception: global pages
+// (/, /portfolio, /top-movers) 404 when league-prefixed, so they pass
+// through untouched.
+function _launchResolveLink(link) {
+  if (!link || !link.startsWith('/')) return link;
+  var path = link.split("?", 1)[0].split("#", 1)[0].replace(/\/+$/, "") || "/";
+  if (path === "/" || path === "/portfolio" || path === "/top-movers"
+      || path.indexOf("/portfolio/") === 0 || path.indexOf("/top-movers/") === 0) {
+    return link;
+  }
+  var _ctx = window.__brctx || {};
+  var isLoggedIn = (_ctx.is_logged_in != null)
+    ? Boolean(_ctx.is_logged_in)
+    : (function() {
+        var pp = window.location.pathname.split('/').filter(function(p) { return p; });
+        return pp.length >= 3 && pp[0] && !isNaN(pp[1]);
+      })();
+  if (!isLoggedIn) return link;
+  var pp = window.location.pathname.split('/').filter(function(p) { return p; });
+  if (pp.length < 3) return link;
+  return '/' + pp[0] + '/' + pp[1] + '/' + pp[2] + link;
+}
+
+// Split an entry's text into headline + rest using the same colon rule
+// as the push title: a short head (<= 80 chars, no sentence punctuation)
+// is the headline, the rest is the description line.
+function _launchHeadline(entry) {
+  var text = entry.text || "";
+  var idx = text.indexOf(":");
+  if (idx > 0) {
+    var head = text.slice(0, idx).trim();
+    if (head.length <= 80 && !/[.!?]/.test(head)) {
+      var rest = text.slice(idx + 1).trim();
+      if (rest) rest = rest.charAt(0).toUpperCase() + rest.slice(1);
+      return { title: head, desc: rest };
+    }
+  }
+  return { title: "", desc: text };
+}
+
+function _showLaunchPopup(entry) {
+  if (!entry) return;
+  if (document.querySelector('.launch-popup-scrim')) return;
+
+  var features = Array.isArray(entry.features)
+    ? entry.features.filter(function (f) { return f && f.name; })
+    : [];
+  var bundled = features.length > 1;
+
+  var title, rowsHtml = "", ctaHtml = "";
+  if (bundled) {
+    // Bundle: one headline for the set, each feature row carries its
+    // own text link, and there is no shared bottom button.
+    title = entry.title
+      || (features.map(function (f) { return f.name; }).join(" and ") + " are live");
+    rowsHtml = features.map(function (f) {
+      var flink = _launchResolveLink(f.link || entry.link || null);
+      return '<div class="launch-popup-feature">' +
+          '<span class="launch-popup-feature-name">' + _launchEsc(f.name) + '</span>' +
+          (f.desc ? '<span class="launch-popup-feature-desc">' + _launchEsc(f.desc) + '</span>' : '') +
+          (flink ? '<a href="' + _launchEsc(flink) + '" class="launch-popup-feature-link">Open ' + _launchEsc(f.name) + ' &rsaquo;</a>' : '') +
+        '</div>';
+    }).join("");
+  } else {
+    // Single launch: the entry's own text/link. Exactly one CTA, the
+    // primary bottom button; the feature row is not a second link.
+    var one = features[0] || null;
+    var hb = _launchHeadline(entry);
+    title = entry.title || (one && one.name ? one.name + " is live" : hb.title) || "What's new";
+    var desc = (one && one.desc) || hb.desc;
+    var name = (one && one.name) || hb.title || title.replace(/ is live$/, "");
+    rowsHtml = '<div class="launch-popup-feature">' +
+        '<span class="launch-popup-feature-name">' + _launchEsc(name) + '</span>' +
+        (desc ? '<span class="launch-popup-feature-desc">' + _launchEsc(desc) + '</span>' : '') +
+      '</div>';
+    var link = _launchResolveLink((one && one.link) || entry.link || null);
+    if (link) {
+      ctaHtml = '<a href="' + _launchEsc(link) + '" class="launch-popup-cta">Open ' + _launchEsc(name) + '</a>';
+    }
+  }
+
+  var scrim = document.createElement('div');
+  scrim.className = 'launch-popup-scrim';
+  scrim.innerHTML =
+    '<div class="launch-popup" role="dialog" aria-modal="true" aria-label="New feature launch">' +
+      '<div class="launch-popup-hero">' +
+        '<span class="launch-popup-label"><i class="fa-solid fa-rocket"></i> Just launched</span>' +
+        '<span class="launch-popup-title">' + _launchEsc(title) + '</span>' +
+        '<button type="button" class="launch-popup-close" aria-label="Dismiss">&times;</button>' +
+      '</div>' +
+      '<div class="launch-popup-body">' + rowsHtml + '</div>' +
+      (ctaHtml ? '<div class="launch-popup-foot">' + ctaHtml + '</div>' : '') +
+      '<button type="button" class="launch-popup-later">Maybe later</button>' +
+    '</div>';
+
+  document.body.appendChild(scrim);
+  requestAnimationFrame(function() {
+    requestAnimationFrame(function() { scrim.classList.add('launch-popup-visible'); });
+  });
+
+  function markSeenAndDismiss() {
+    try { localStorage.setItem("launch_popup_seen", _launchPopupKey(entry)); } catch (_) {}
+    scrim.classList.remove('launch-popup-visible');
+    scrim.addEventListener('transitionend', function() { scrim.remove(); }, { once: true });
+    setTimeout(function() { if (scrim.parentNode) scrim.remove(); }, 400);
+    document.removeEventListener('keydown', onKey);
+  }
+  function onKey(e) { if (e.key === 'Escape') markSeenAndDismiss(); }
+
+  scrim.querySelector('.launch-popup-close').addEventListener('click', markSeenAndDismiss);
+  scrim.querySelector('.launch-popup-later').addEventListener('click', markSeenAndDismiss);
+  scrim.addEventListener('click', function (e) { if (e.target === scrim) markSeenAndDismiss(); });
+  scrim.querySelectorAll('a').forEach(function (a) {
+    a.addEventListener('click', markSeenAndDismiss);
+  });
+  document.addEventListener('keydown', onKey);
+}
+
 // Global function for the notification dot state. "hasNew" means ANY
 // unread: an unread inbox item or an unseen changelog entry (the caller in
 // the notification-center block computes the union). The dot lives on the
@@ -22573,12 +22711,23 @@ document.addEventListener("DOMContentLoaded", () => {
       // so the same entry still fires on the next page, and
       // changelog_last_seen is untouched either way: fully deferred,
       // never consumed.
+      // Launch-tier entries take the center popup instead of the toast:
+      // same gates (signed-in, unseen, no picker), but seen-once is
+      // keyed per entry (launch_popup_seen) and only consumed when the
+      // user dismisses or follows the popup, never by showing it.
       const pickerOpen = !!document.getElementById("lpBackdrop");
       if (changelogData.length > 0 && changelogUnseen() && isLoggedIn && !pickerOpen) {
-        const latestDate = changelogData[0].date;
-        if (localStorage.getItem("changelog_toast_last") !== latestDate) {
-          localStorage.setItem("changelog_toast_last", latestDate);
-          _showNotifToast(changelogData[0]);
+        const latestEntry = changelogData[0];
+        if (latestEntry.tier === "launch") {
+          if (localStorage.getItem("launch_popup_seen") !== _launchPopupKey(latestEntry)) {
+            _showLaunchPopup(latestEntry);
+          }
+        } else {
+          const latestDate = changelogData[0].date;
+          if (localStorage.getItem("changelog_toast_last") !== latestDate) {
+            localStorage.setItem("changelog_toast_last", latestDate);
+            _showNotifToast(changelogData[0]);
+          }
         }
       }
 

@@ -385,7 +385,11 @@ def notify(monkeypatch):
 
     monkeypatch.setattr(push_bp, "_push_broadcast", fake_broadcast)
     monkeypatch.setattr(changelog_mod, "CHANGELOG", [
-        {"date": "2026-12-15", "tag": "update", "text": PLAYOFF_TEXT, "link": "/"},
+        # tier launch: only launch entries push now (see
+        # tests/test_launch_popup.py); the push-title rule these tests
+        # exercise only runs on a broadcast.
+        {"date": "2026-12-15", "tag": "update", "tier": "launch",
+         "text": PLAYOFF_TEXT, "link": "/"},
     ])
 
     import app
@@ -407,7 +411,7 @@ def test_push_title_uses_68_char_headline(notify):
 
 def test_push_title_prefers_explicit_title(notify):
     notify["monkeypatch"].setattr(notify["changelog_mod"], "CHANGELOG", [
-        {"date": "2026-12-14", "tag": "feature",
+        {"date": "2026-12-14", "tag": "feature", "tier": "launch",
          "title": "Autopilot gets its own bell tab",
          "text": COLONLESS_TEXT, "link": "/autopilot"},
     ])
@@ -421,7 +425,7 @@ def test_push_title_prefers_explicit_title(notify):
 
 def test_push_title_explicit_title_beats_long_colon_head(notify):
     notify["monkeypatch"].setattr(notify["changelog_mod"], "CHANGELOG", [
-        {"date": "2026-12-11", "tag": "update",
+        {"date": "2026-12-11", "tag": "update", "tier": "launch",
          "title": "Draft Database boards, cleaner layout",
          "text": DRAFTDB_TEXT, "link": "/draft-database"},
     ])
@@ -436,7 +440,8 @@ def test_push_title_explicit_title_beats_long_colon_head(notify):
 
 def test_push_title_explicit_title_prefix_stripped(notify):
     notify["monkeypatch"].setattr(notify["changelog_mod"], "CHANGELOG", [
-        {"date": "2026-12-08", "tag": "update", "title": "Weekly Recap",
+        {"date": "2026-12-08", "tag": "update", "tier": "launch",
+         "title": "Weekly Recap",
          "text": "Weekly Recap: the rest of the entry follows.",
          "link": "/weekly"},
     ])
@@ -449,7 +454,8 @@ def test_push_title_explicit_title_prefix_stripped(notify):
 
 def test_push_title_colonless_falls_back_to_tag_label(notify):
     notify["monkeypatch"].setattr(notify["changelog_mod"], "CHANGELOG", [
-        {"date": "2026-12-14", "tag": "feature", "text": COLONLESS_TEXT, "link": "/"},
+        {"date": "2026-12-14", "tag": "feature", "tier": "launch",
+         "text": COLONLESS_TEXT, "link": "/"},
     ])
     notify["app"]._notify_changelog_on_startup()
     assert len(notify["calls"]) == 1

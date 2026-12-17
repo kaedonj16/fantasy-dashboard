@@ -35,6 +35,10 @@ pytest.importorskip("pandas")
 ASSISTANT_ENTRY = {
     "date": "2026-10-15",
     "tag": "new",
+    # Launch tier: only launch entries push now (see
+    # tests/test_launch_popup.py for the gating tests); the dedupe
+    # mechanics below are about launch pushes.
+    "tier": "launch",
     "text": "BR Assistant answers more of your questions: ask for a "
             "younger, older, or cheaper replacement for any player.",
     "link": "/",
@@ -42,6 +46,7 @@ ASSISTANT_ENTRY = {
 FIX_ENTRY = {
     "date": "2026-10-15",  # same calendar date, different entry
     "tag": "fix",
+    "tier": "launch",
     "text": "Fixed: the dashboard could ask signed-in managers to link "
             "their team again.",
     "link": "/",
