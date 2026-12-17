@@ -42144,8 +42144,485 @@ window.brClip = (function () {
    ~7% sky fill, Fritsch-Carlson monotone curve through the true points.
    Only key plays (>=5% swing, cap 8) carry diamond markers; every other
    point is reachable by scrubbing. All detail lives in the popover. */
+window.brWinGraph = (function () {
+  'use strict';
+  var SEEN_KEY = 'br-wpg-opened';
+  var SKY = '#38bdf8';
+  var NAVY = '#122d4b';
+  var W = 640, H = 190, PADL = 6, PADR = 6, PADT = 12, PADB = 8;
+  var _fetchCache = {};
 
+  function esc(s) {
+    if (window.BRValueChart && window.BRValueChart.esc) return window.BRValueChart.esc(s);
+    return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+    });
+  }
 
+  function seen() {
+    try { return !!localStorage.getItem(SEEN_KEY); } catch (e) { return false; }
+  }
+  function markSeen() {
+    try { localStorage.setItem(SEEN_KEY, '1'); } catch (e) { /* private mode */ }
+    document.querySelectorAll('[data-wpg]').forEach(function (el) {
+      el.classList.add('m-wpg--seen');
+    });
+  }
+
+  function fetchGraph(el) {
+    var key = [el.dataset.platform, el.dataset.leagueId, el.dataset.season,
+      el.dataset.week, el.dataset.leftRid, el.dataset.rightRid].join('|');
+    if (_fetchCache[key]) return _fetchCache[key];
+    var url = '/api/matchups/win-graph?platform=' + encodeURIComponent(el.dataset.platform || '')
+      + '&league_id=' + encodeURIComponent(el.dataset.leagueId || '')
+      + '&season=' + encodeURIComponent(el.dataset.season || '')
+      + '&week=' + encodeURIComponent(el.dataset.week || '')
+      + '&left_rid=' + encodeURIComponent(el.dataset.leftRid || '')
+      + '&right_rid=' + encodeURIComponent(el.dataset.rightRid || '');
+    var fetcher = window.brFetchWithTimeout || window.fetch;
+    var p = fetcher(url, { cache: 'no-store', credentials: 'same-origin' }, 20000)
+      .then(function (r) { return r.json().catch(function () { return {}; }); })
+      .then(function (body) {
+        if (body && body.pending) {
+          // Cold league ctx: one retry after a warm-up beat.
+          return new Promise(function (resolve) { setTimeout(resolve, 3000); })
+            .then(function () {
+              return fetcher(url, { cache: 'no-store', credentials: 'same-origin' }, 20000)
+                .then(function (r) { return r.json().catch(function () { return {}; }); });
+            });
+        }
+        return body || {};
+      })
+      .catch(function () { return { available: false }; });
+    _fetchCache[key] = p;
+    return p;
+  }
+
+  function xPix(x) { return PADL + (x / 6) * (W - PADL - PADR); }
+  function yPix(prob) { return PADT + (1 - prob) * (H - PADT - PADB); }
+
+  // Fritsch-Carlson monotone tangents (same rule as BRValueChart).
+  function monoPath(pts) {
+    if (!pts || pts.length < 2) return '';
+    var xs = pts.map(function (p) { return p.x; });
+    var ys = pts.map(function (p) { return p.y; });
+    var n = xs.length, d = [], m = [], i, a, b, s, t;
+    for (i = 0; i < n - 1; i++) d.push((ys[i + 1] - ys[i]) / (xs[i + 1] - xs[i]));
+    m.push(d[0]);
+    for (i = 1; i < n - 1; i++) m.push((d[i - 1] + d[i]) / 2);
+    m.push(d[n - 2]);
+    for (i = 1; i < n - 1; i++) {
+      if (d[i - 1] === 0 || d[i] === 0 || (d[i - 1] < 0) !== (d[i] < 0)) m[i] = 0;
+    }
+    for (i = 0; i < n - 1; i++) {
+      if (d[i] === 0) { m[i] = 0; m[i + 1] = 0; continue; }
+      a = m[i] / d[i]; b = m[i + 1] / d[i]; s = a * a + b * b;
+      if (s > 9) { t = 3 / Math.sqrt(s); m[i] = t * a * d[i]; m[i + 1] = t * b * d[i]; }
+    }
+    function n2(v) { return Math.round(v * 100) / 100; }
+    var out = 'M' + n2(xs[0]) + ',' + n2(ys[0]);
+    for (i = 0; i < n - 1; i++) {
+      var dx = (xs[i + 1] - xs[i]) / 3;
+      out += 'C' + n2(xs[i] + dx) + ',' + n2(ys[i] + m[i] * dx) + ' '
+        + n2(xs[i + 1] - dx) + ',' + n2(ys[i + 1] - m[i + 1] * dx) + ' '
+        + n2(xs[i + 1]) + ',' + n2(ys[i + 1]);
+    }
+    return out;
+  }
+
+  function fmtTime(ts) {
+    if (!ts) return 'Pregame';
+    try {
+      return new Date(ts * 1000).toLocaleString('en-US', {
+        timeZone: 'America/New_York', weekday: 'short',
+        hour: 'numeric', minute: '2-digit',
+      });
+    } catch (e) { return ''; }
+  }
+  function pct(prob) { return Math.round(prob * 100) + '%'; }
+
+  function renderChart(el, st) {
+    var chart = el.querySelector('.m-wpg-chart');
+    if (!chart) return;
+    var pts = [];
+    st.data.points.forEach(function (p) {
+      var px = { x: xPix(p.x), y: yPix(p.left_prob), src: p };
+      if (pts.length && Math.abs(pts[pts.length - 1].x - px.x) < 0.01) {
+        pts[pts.length - 1] = px;
+      } else {
+        pts.push(px);
+      }
+    });
+    st.pix = pts;
+    var parts = [];
+    [0.25, 0.5, 0.75].forEach(function (g) {
+      var y = yPix(g);
+      parts.push('<line x1="' + PADL + '" x2="' + (W - PADR) + '" y1="' + y + '" y2="' + y
+        + '" stroke="' + SKY + '" stroke-opacity="' + (g === 0.5 ? 0.45 : 0.3)
+        + '" stroke-width="1" stroke-dasharray="3 5"/>');
+    });
+    for (var wI = 1; wI < 6; wI++) {
+      var vx = xPix(wI);
+      parts.push('<line x1="' + vx + '" x2="' + vx + '" y1="' + PADT + '" y2="' + (H - PADB)
+        + '" stroke="rgba(100,116,139,0.16)" stroke-width="1"/>');
+    }
+    var line = monoPath(pts);
+    var base = H - PADB;
+    parts.push('<path d="' + line + 'L' + xPix(6) + ',' + base + 'L' + xPix(0) + ',' + base
+      + 'Z" fill="' + SKY + '" fill-opacity="0.07" stroke="none"/>');
+    parts.push('<path class="m-wpg-line" d="' + line + '" fill="none" stroke="' + SKY
+      + '" stroke-width="2.4" stroke-linecap="round"/>');
+    pts.forEach(function (p, i) {
+      if (!p.src.key) return;
+      var d = '0,-6.5 5,0 0,6.5 -5,0';
+      parts.push('<g class="m-wpg-keymark" data-wpg-key="' + i + '" style="animation-delay:'
+        + (0.25 + i * 0.05) + 's">'
+        + '<polygon points="' + d + '" transform="translate(' + p.x + ',' + p.y + ') scale(1.45)" fill="#ffffff"/>'
+        + '<polygon points="' + d + '" transform="translate(' + p.x + ',' + p.y + ')" fill="' + SKY
+        + '" stroke="' + NAVY + '" stroke-width="1.2"/></g>');
+    });
+    parts.push('<line class="m-wpg-scrubline" x1="0" x2="0" y1="' + PADT + '" y2="' + base
+      + '" stroke="' + NAVY + '" stroke-opacity="0.45" stroke-width="1" visibility="hidden"/>');
+    parts.push('<circle class="m-wpg-scrubdot" r="4" fill="' + NAVY + '" stroke="#ffffff" '
+      + 'stroke-width="1.6" visibility="hidden"/>');
+    parts.push('<rect class="m-wpg-hit" x="0" y="0" width="' + W + '" height="' + H
+      + '" fill="transparent"/>');
+    chart.innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" '
+      + 'aria-label="Win probability graph">' + parts.join('') + '</svg>';
+    st.svg = chart.querySelector('svg');
+    wireScrub(el, st);
+    // Draw-in: dash the line from full length to zero.
+    var lineEl = chart.querySelector('.m-wpg-line');
+    if (lineEl && lineEl.getTotalLength) {
+      try {
+        var len = lineEl.getTotalLength();
+        lineEl.style.strokeDasharray = String(len);
+        lineEl.style.strokeDashoffset = String(len);
+        requestAnimationFrame(function () {
+          lineEl.style.transition = 'stroke-dashoffset 0.9s ease';
+          lineEl.style.strokeDashoffset = '0';
+        });
+      } catch (e) { /* draw-in is decoration only */ }
+    }
+    updateLegend(el, st, pts.length ? pts[pts.length - 1].src : null);
+  }
+
+  function updateLegend(el, st, point) {
+    if (!point || !st.data) return;
+    var lPct = el.querySelector('[data-wpg-leg-l]');
+    var rPct = el.querySelector('[data-wpg-leg-r]');
+    var lName = el.querySelector('[data-wpg-leg-name-l]');
+    var rName = el.querySelector('[data-wpg-leg-name-r]');
+    if (lPct) lPct.textContent = pct(point.left_prob);
+    if (rPct) rPct.textContent = pct(1 - point.left_prob);
+    if (lName) lName.textContent = st.data.teams.left.name || '';
+    if (rName) rName.textContent = st.data.teams.right.name || '';
+  }
+
+  function hidePop(el, st) {
+    var pop = el.querySelector('.m-wpg-pop');
+    if (pop) pop.hidden = true;
+    st.pinned = null;
+    var stage = el.querySelector('.m-wpg-stage');
+    var ride = stage && stage.querySelector('.m-wpg-ride');
+    if (ride) ride.remove();
+    if (st.svg) {
+      var sl = st.svg.querySelector('.m-wpg-scrubline');
+      var sd = st.svg.querySelector('.m-wpg-scrubdot');
+      if (sl) sl.setAttribute('visibility', 'hidden');
+      if (sd) sd.setAttribute('visibility', 'hidden');
+    }
+    if (st.data && st.pix && st.pix.length) {
+      updateLegend(el, st, st.pix[st.pix.length - 1].src);
+    }
+  }
+
+  function showPop(el, st, pixPoint) {
+    var pop = el.querySelector('.m-wpg-pop');
+    var stage = el.querySelector('.m-wpg-stage');
+    if (!pop || !stage || !pixPoint) return;
+    var p = pixPoint.src;
+    var teams = st.data.teams;
+    var lp = Math.round(p.left_prob * 100);
+    var rp = 100 - lp;
+    var rows = '';
+    var key = p.key || null;
+    rows += '<div class="m-wpg-pop-time">' + esc(fmtTime(p.ts)) + '</div>';
+    rows += '<div class="m-wpg-pop-row"><span>' + esc(teams.left.name) + '</span>'
+      + '<span class="m-wpg-pop-pct' + (key && key.side === 'left' ? ' is-boost' : '')
+      + '">' + lp + '%</span></div>';
+    rows += '<div class="m-wpg-pop-row"><span>' + esc(teams.right.name) + '</span>'
+      + '<span class="m-wpg-pop-pct' + (key && key.side === 'right' ? ' is-boost' : '')
+      + '">' + rp + '%</span></div>';
+    rows += '<div class="m-wpg-pop-score">' + Number(p.left_pts).toFixed(2)
+      + ' · ' + Number(p.right_pts).toFixed(2) + '</div>';
+    if (key) {
+      var teamName = key.side === 'left' ? teams.left.name : teams.right.name;
+      var text = String(key.text || '');
+      var suffix = ', +' + Number(key.pts).toFixed(2) + ' points for ' + teamName;
+      rows += '<div class="m-wpg-pop-hero">'
+        + (key.headshot
+          ? '<div class="m-wpg-pop-bust"><img src="' + esc(key.headshot) + '" alt="" '
+            + 'onerror="this.parentNode.style.display=\'none\'"></div>'
+          : '')
+        + '<div class="m-wpg-pop-play"><div class="m-wpg-pop-name">' + esc(key.name)
+        + '</div><div class="m-wpg-pop-text">' + esc(text + suffix) + '</div></div></div>';
+    }
+    pop.innerHTML = rows;
+    pop.className = 'm-wpg-pop' + (key ? ' m-wpg-pop--key' : '');
+    pop.hidden = false;
+    // Position: clamp inside the stage; tail lands on the point in px.
+    var stageW = stage.clientWidth;
+    var stageH = stage.clientHeight;
+    var scaleX = stageW / W;
+    var scaleY = stageH / H;
+    var pxX = pixPoint.x * scaleX;
+    var pxY = pixPoint.y * scaleY;
+    var popW = pop.offsetWidth;
+    var popH = pop.offsetHeight;
+    var left = Math.max(4, Math.min(pxX - popW / 2, stageW - popW - 4));
+    var tailX = Math.max(14, Math.min(pxX - left, popW - 14));
+    pop.style.setProperty('--tail-x', tailX + 'px');
+    pop.style.left = left + 'px';
+    var below = pxY < popH + 26;
+    pop.classList.toggle('m-wpg-pop--below', below);
+    if (below) {
+      pop.style.top = (pxY + 14) + 'px';
+      pop.style.bottom = 'auto';
+    } else {
+      pop.style.bottom = (stageH - pxY + 14) + 'px';
+      pop.style.top = 'auto';
+    }
+    // Ride chip: both percentages at the scrub line.
+    var ride = stage.querySelector('.m-wpg-ride');
+    if (!ride) {
+      ride = document.createElement('div');
+      ride.className = 'm-wpg-ride';
+      stage.appendChild(ride);
+    }
+    ride.textContent = lp + '% · ' + rp + '%';
+    ride.style.left = Math.max(30, Math.min(pxX, stageW - 30)) + 'px';
+    if (st.svg) {
+      var sl = st.svg.querySelector('.m-wpg-scrubline');
+      var sd = st.svg.querySelector('.m-wpg-scrubdot');
+      if (sl) {
+        sl.setAttribute('x1', pixPoint.x); sl.setAttribute('x2', pixPoint.x);
+        sl.setAttribute('visibility', 'visible');
+      }
+      if (sd) {
+        sd.setAttribute('cx', pixPoint.x); sd.setAttribute('cy', pixPoint.y);
+        sd.setAttribute('visibility', 'visible');
+      }
+    }
+    updateLegend(el, st, p);
+    st.pinned = pixPoint;
+  }
+
+  function nearestPix(st, clientX) {
+    if (!st.svg || !st.pix || !st.pix.length) return null;
+    var rect = st.svg.getBoundingClientRect();
+    var x = (clientX - rect.left) / rect.width * W;
+    var best = null, bestD = Infinity;
+    st.pix.forEach(function (p) {
+      var d = Math.abs(p.x - x);
+      if (d < bestD) { bestD = d; best = p; }
+    });
+    return best;
+  }
+
+  function wireScrub(el, st) {
+    var svg = st.svg;
+    if (!svg || svg.dataset.wpgWired) return;
+    svg.dataset.wpgWired = '1';
+    var hit = svg.querySelector('.m-wpg-hit');
+    if (!hit) return;
+    var scrubbing = false, moved = false, downX = 0;
+    hit.addEventListener('pointerdown', function (ev) {
+      scrubbing = true; moved = false; downX = ev.clientX;
+      try { hit.setPointerCapture(ev.pointerId); } catch (e) { /* noop */ }
+      var p = nearestPix(st, ev.clientX);
+      if (p) showPop(el, st, p);
+      ev.preventDefault();
+    });
+    hit.addEventListener('pointermove', function (ev) {
+      if (!scrubbing) return;
+      if (Math.abs(ev.clientX - downX) > 4) moved = true;
+      var p = nearestPix(st, ev.clientX);
+      if (p) showPop(el, st, p);
+    });
+    function endScrub(ev) {
+      if (!scrubbing) return;
+      scrubbing = false;
+      // A plain tap on the graph while a popover is pinned dismisses it
+      // instead of re-pinning (the popover must never get stuck).
+      if (!moved && st.pinned && st._tapArmed) {
+        hidePop(el, st);
+        st._tapArmed = false;
+      } else {
+        st._tapArmed = true;
+      }
+    }
+    hit.addEventListener('pointerup', endScrub);
+    hit.addEventListener('pointercancel', endScrub);
+  }
+
+  function deadComponent(el) {
+    // No graph for this matchup: strip the affordance, keep the plain bar.
+    var hint = el.querySelector('.m-wpg-hint');
+    var chev = el.querySelector('.m-wpg-chev');
+    if (hint) hint.remove();
+    if (chev) chev.remove();
+    el.removeAttribute('data-wpg');
+    el.classList.remove('m-wpg');
+    var bar = el.querySelector('.m-win-bar');
+    if (bar) bar.style.cursor = 'default';
+  }
+
+  function openGraph(el, st) {
+    el.classList.add('is-open');
+    var panel = el.querySelector('.m-wpg-panel');
+    if (panel) panel.hidden = false;
+    if (!st.rendered) {
+      renderChart(el, st);
+      st.rendered = true;
+    }
+    markSeen();
+  }
+
+  function closeGraph(el) {
+    el.classList.remove('is-open');
+    var st = el._wpg;
+    if (st) hidePop(el, st);
+  }
+
+  function ensureData(el, st, then) {
+    if (st.data) { then(true); return; }
+    if (st.dead) { then(false); return; }
+    fetchGraph(el).then(function (body) {
+      if (body && body.available && body.points && body.points.length > 1) {
+        st.data = body;
+        then(true);
+      } else {
+        st.dead = true;
+        then(false);
+      }
+    });
+  }
+
+  function fillFinalBar(el, body) {
+    var last = body.points[body.points.length - 1];
+    var lp = Math.round(last.left_prob * 100);
+    var rp = 100 - lp;
+    var green = '#22c55e';
+    var fade = 'rgba(148,163,184,0.35)';
+    var lBar = lp >= rp ? green : fade;
+    var rBar = rp > lp ? green : fade;
+    var pctL = el.querySelector('[data-wpg-pct-l]');
+    var pctR = el.querySelector('[data-wpg-pct-r]');
+    var track = el.querySelector('[data-wpg-track]');
+    if (pctL) {
+      pctL.textContent = lp + '%';
+      pctL.style.color = lp >= rp ? green : 'var(--text-muted)';
+    }
+    if (pctR) {
+      pctR.textContent = rp + '%';
+      pctR.style.color = rp > lp ? green : 'var(--text-muted)';
+    }
+    if (track) {
+      track.style.background = 'linear-gradient(to right,' + lBar + ' ' + lp
+        + '%,' + rBar + ' ' + lp + '%)';
+    }
+    var bar = el.querySelector('.m-win-bar');
+    if (bar) {
+      bar.setAttribute('aria-label', 'Win probability: '
+        + (body.teams.left.name || 'left team') + ' ' + lp + ' percent, '
+        + (body.teams.right.name || 'right team') + ' ' + rp + ' percent');
+    }
+  }
+
+  function initComponent(el) {
+    if (el._wpg) return;
+    var st = el._wpg = { data: null, dead: false, rendered: false, pix: null, pinned: null };
+    if (seen()) el.classList.add('m-wpg--seen');
+    var panel = el.querySelector('.m-wpg-panel');
+    if (panel && !el.classList.contains('m-wpg--final')) {
+      // Live components: the grid-rows CSS owns the collapse; unhide the
+      // panel up front so the transition can run on first open.
+      panel.hidden = false;
+    }
+    if (el.classList.contains('m-wpg--final')) {
+      // The component itself starts display:none, which an
+      // IntersectionObserver can never see intersect, so watch the slide
+      // that contains it instead.
+      var watch = el.closest('.m-slide') || el.parentElement || el;
+      var io = new IntersectionObserver(function (entries) {
+        entries.forEach(function (entry) {
+          if (!entry.isIntersecting) return;
+          io.disconnect();
+          ensureData(el, st, function (ok) {
+            if (!ok) { el.remove(); return; }
+            fillFinalBar(el, st.data);
+            var p2 = el.querySelector('.m-wpg-panel');
+            if (p2) p2.hidden = false;
+            el.hidden = false;
+          });
+        });
+      }, { threshold: 0.15 });
+      io.observe(watch);
+    }
+  }
+
+  function initAll(root) {
+    (root || document).querySelectorAll('[data-wpg]').forEach(initComponent);
+  }
+
+  document.addEventListener('click', function (ev) {
+    var bar = ev.target.closest ? ev.target.closest('[data-wpg] .m-win-bar') : null;
+    if (!bar) return;
+    var el = bar.closest('[data-wpg]');
+    if (!el || !el._wpg) return;
+    var st = el._wpg;
+    if (el.classList.contains('is-open')) { closeGraph(el); return; }
+    ensureData(el, st, function (ok) {
+      if (!ok) {
+        if (el.classList.contains('m-wpg--final')) el.remove();
+        else deadComponent(el);
+        return;
+      }
+      openGraph(el, st);
+    });
+  });
+
+  // Tapping anywhere outside a stage dismisses its popover.
+  document.addEventListener('pointerdown', function (ev) {
+    document.querySelectorAll('[data-wpg].is-open').forEach(function (el) {
+      var stage = el.querySelector('.m-wpg-stage');
+      if (stage && ev.target && !stage.contains(ev.target) && el._wpg) {
+        hidePop(el, el._wpg);
+        el._wpg._tapArmed = false;
+      }
+    });
+  }, true);
+
+  if (typeof MutationObserver !== 'undefined') {
+    new MutationObserver(function (muts) {
+      muts.forEach(function (mu) {
+        mu.addedNodes.forEach(function (node) {
+          if (node.nodeType !== 1) return;
+          if (node.matches && node.matches('[data-wpg]')) initComponent(node);
+          if (node.querySelectorAll) initAll(node);
+        });
+      });
+    }).observe(document.documentElement, { childList: true, subtree: true });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function () { initAll(); });
+  } else {
+    initAll();
+  }
+  return { initAll: initAll };
+})();
 /* ── Shared ScoreZone Moments (portfolio cards + weekly hub) ───────────────────
    The moments modal machinery is shared so the weekly hub (matchup page) can
    offer the same moments without depending on portfolio markup. fetchMoments

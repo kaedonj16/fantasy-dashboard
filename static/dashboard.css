@@ -18777,25 +18777,33 @@ a.signed-home-league:hover {
 
 @media (max-width: 640px) {
     .m-wpg-pop {
-        width: 216px;
-        padding: 10px 11px;
+        width: 286px;
+        padding: 11px 12px;
     }
 
     .m-wpg-pop--key {
         height: 196px;
     }
 
-    .m-wpg-pop-row {
+    .m-wpg-pop-time {
         font-size: 12px;
     }
 
+    .m-wpg-pop-row {
+        font-size: 13.5px;
+    }
+
     .m-wpg-pop-pct {
-        font-size: 13px;
+        font-size: 13.5px;
         min-width: 38px;
     }
 
+    .m-wpg-pop-score {
+        font-size: 12px;
+    }
+
     .m-wpg-pop-bust {
-        width: 62px;
+        width: 66px;
     }
 
     .m-wpg-pop-bust img {
@@ -18807,7 +18815,7 @@ a.signed-home-league:hover {
     }
 
     .m-wpg-pop-text {
-        font-size: 12px;
+        font-size: 11.5px;
     }
 
     .m-wpg-leg-pct {
@@ -18828,6 +18836,12 @@ a.signed-home-league:hover {
         min-width: 0;
         overflow: hidden;
         text-overflow: ellipsis;
+    }
+}
+
+@media (max-width: 360px) {
+    .m-wpg-pop {
+        width: 272px;
     }
 }
 

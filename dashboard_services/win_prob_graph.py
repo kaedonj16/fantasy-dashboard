@@ -148,6 +148,85 @@ def _play_points(stat_line: Any, scoring_settings: dict, pos: str) -> float:
         return 0.0
 
 
+def _yds(value: Any) -> Optional[int]:
+    try:
+        return int(round(float(value)))
+    except (TypeError, ValueError):
+        return None
+
+
+def _yard_phrase(yds: Optional[int], noun: str) -> str:
+    """'16 Yard Touchdown Catch' / 'Touchdown Catch' when yards unknown."""
+    if yds is None:
+        return noun
+    return f"{yds} Yard {noun}"
+
+
+def short_play_text(stat_line: Any, is_td: bool = False) -> str:
+    """Succinct key-play label from the hero's own stat line, never the
+    raw booth narrative (Kaedon 2026-12-17: '16 yard touchdown catch',
+    not 'D Lawrence passes the ball deep right to ...'), in title case
+    (Kaedon 2026-12-17: 'use some caps in the sentences').
+
+    Built only from what the line actually records; a line that carries
+    nothing classifiable returns "" and the caller falls back to the raw
+    play text rather than inventing a description.
+    """
+    if not isinstance(stat_line, dict) or not stat_line:
+        return ""
+
+    def g(*keys: str) -> float:
+        for k in keys:
+            try:
+                v = float(stat_line.get(k) or 0)
+            except (TypeError, ValueError):
+                continue
+            if v:
+                return v
+        return 0.0
+
+    # Two-point conversions carry their own keys, never scrimmage yards.
+    if g("rec_2pt"):
+        return "Two-Point Conversion Catch"
+    if g("rush_2pt"):
+        return "Two-Point Conversion Run"
+    if g("pass_2pt"):
+        return "Two-Point Conversion Pass"
+    # Defensive scores / takeaways.
+    if g("def_td"):
+        if g("def_int"):
+            return "Interception Return Touchdown"
+        if g("fum_rec"):
+            return "Fumble Return Touchdown"
+        return "Defensive Touchdown"
+    if g("rec_td") or (is_td and g("rec", "rec_yds")):
+        return _yard_phrase(_yds(g("rec_yds")), "Touchdown Catch")
+    if g("rush_td") or (is_td and g("carries", "rush_yds")):
+        return _yard_phrase(_yds(g("rush_yds")), "Rushing Touchdown")
+    if g("pass_td"):
+        return _yard_phrase(_yds(g("pass_yds")), "Touchdown Pass")
+    if g("fgm"):
+        dist = _yds(g("fg_yds", "fg_long"))
+        return _yard_phrase(dist, "Field Goal") if dist else "Field Goal"
+    if g("xpm"):
+        return "Extra Point"
+    if g("def_int"):
+        return "Interception"
+    if g("fum_rec"):
+        return "Fumble Recovery"
+    if g("fum_lost"):
+        return "Fumble Lost"
+    if g("rec", "rec_yds"):
+        return _yard_phrase(_yds(g("rec_yds")), "Catch")
+    if g("carries", "rush_yds"):
+        return _yard_phrase(_yds(g("rush_yds")), "Run")
+    if g("pass_yds"):
+        return _yard_phrase(_yds(g("pass_yds")), "Pass")
+    if g("sacks"):
+        return "Sack"
+    return ""
+
+
 def _game_teams(game_id: str) -> tuple:
     """NFL team abbreviations encoded in a ScoreZone game id
     ("20260927_KC@BUF" -> ("KC", "BUF")); () when the id has another shape."""
@@ -387,7 +466,12 @@ def build_series(
                     "name": starters[pid]["name"],
                     "side": side_of[pid],
                     "pts": round(pts, 2),
-                    "text": slot["text"],
+                    # Succinct label from the hero's own line; the raw
+                    # booth text is only the fallback for a line that
+                    # carries nothing classifiable.
+                    "text": short_play_text(
+                        row.get("stat_line"), bool(row.get("is_td"))
+                    ) or slot["text"],
                 }
         prob = _prob(i)
         if prob is None:
