@@ -216,7 +216,7 @@ def test_key_play_is_top_scorer_on_the_play():
     # LWR scored 1 + 6.0 + 6 = 13.0 on the play, more than LQB's 6.4.
     assert key["pts"] == pytest.approx(13.0)
     assert key["side"] == "left"
-    assert key["text"] == "bomb TD"
+    assert key["text"] == "60 Yard Touchdown Catch"
 
 
 def test_select_key_points_threshold_and_cap():
@@ -242,6 +242,43 @@ def test_select_key_points_below_threshold_marks_nothing():
     points = [{"swing": 0.03, "seq_no": 0, "key": None, "_key_info": {"pid": "a"}}]
     assert wpg.select_key_points(points) == []
     assert points[0]["key"] is None
+
+
+# ── succinct key-play text ──────────────────────────────────────────────
+
+def test_short_play_text_is_succinct_not_booth_narrative():
+    s = wpg.short_play_text
+    # Kaedon's examples (2026-12-17): just what the play was.
+    assert s({"rec": 1, "rec_yds": 16, "rec_td": 1}, True) == "16 Yard Touchdown Catch"
+    assert s({"carries": 1, "rush_yds": 24, "rush_td": 1}, True) == "24 Yard Rushing Touchdown"
+    assert s({"pass_yds": 40, "pass_td": 1}, True) == "40 Yard Touchdown Pass"
+    # Non-TD swings keep the same shape, minus the touchdown.
+    assert s({"rec": 1, "rec_yds": 42}) == "42 Yard Catch"
+    assert s({"carries": 1, "rush_yds": 28}) == "28 Yard Run"
+    assert s({"pass_yds": 42}) == "42 Yard Pass"
+    # Kicks, conversions, defense.
+    assert s({"fgm": 1, "fg_yds": 38}) == "38 Yard Field Goal"
+    assert s({"rec_2pt": 1}) == "Two-Point Conversion Catch"
+    assert s({"def_td": 1, "def_int": 1}, True) == "Interception Return Touchdown"
+    assert s({"def_int": 1}) == "Interception"
+    assert s({"sacks": 1}) == "Sack"
+    # Nothing classifiable: no invented description.
+    assert s({}) == ""
+    assert s({"targets": 1}) == ""
+    assert s(None) == ""
+
+
+def test_win_graph_client_module_present():
+    # The server shell + endpoint are useless without the client module,
+    # which is self-initializing (nothing references it by name). Batch A
+    # cleanup #3731 removed it as "dead" for exactly that reason; this
+    # pin keeps a future cleanup from silently killing the graph again.
+    from pathlib import Path
+
+    src = Path("static/app.js").read_text(encoding="utf-8")
+    assert "window.brWinGraph" in src
+    assert "querySelectorAll('[data-wpg]')" in src
+    assert "/api/matchups/win-graph" in src
 
 
 # ── slide rendering ─────────────────────────────────────────────────────────
@@ -391,7 +428,7 @@ def test_endpoint_returns_series_with_key_play(monkeypatch):
     bomb = [k for k in keys if k["name"] == "Left WR"][0]
     assert bomb["side"] == "left"
     assert bomb["pts"] == pytest.approx(13.0)
-    assert bomb["text"] == "bomb TD"
+    assert bomb["text"] == "60 Yard Touchdown Catch"
     assert bomb["headshot"].endswith("/999.png")
 
 
