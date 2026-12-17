@@ -19,6 +19,14 @@ item (the recorded push inbox copy) and once as a giant bold paragraph
    while displaying entry.date + "T12:00:00" (noon), so a "Tue 12:00
    PM" entry sorted below that morning's inbox items.
 
+Follow-up (Kaedon, 2026-12-16: "fix the old entries too"): entries the
+colon rule still cannot headline (no colon, head over 80 chars, or a
+sentence head) carry an explicit "title" field, backfilled for the 25
+most recent entries. Both mirrors prefer entry.title when present; the
+body stays the full text unless the text literally opens with
+"<title>:". Only "title" lines were added to changelog.py: no text,
+date, tag or link changed, so no entry's push dedupe key moved.
+
 The JS logic is exercised by extracting the pure functions from
 static/app.js and running them under node (same pattern as
 tests/test_alert_dots.py); the app.py mirror is exercised through the
@@ -61,6 +69,17 @@ COLONLESS_TEXT = (
     "Updates and ScoreZone, and its own section in Notification Settings "
     "where Autopilot Alerts can be turned off in one place."
 )
+
+DRAFTDB_TEXT = (
+    "Draft Database boards got a cleaner, denser layout and their pick "
+    "grades were corrected: boards graded before the current grading "
+    "model now show the current grades, so an elite season taken in the "
+    "first round reads as the steal it was."
+)
+DRAFTDB_HEAD = DRAFTDB_TEXT.split(":", 1)[0].strip()
+assert len(DRAFTDB_HEAD) == 87  # over even the raised 80-char limit
+
+GENERIC_TAG_TITLES = {"New feature", "What's new", "Fix", "Update"}
 
 
 def _read(rel):
@@ -113,6 +132,46 @@ def test_real_playoff_entry_head_is_68_chars():
     head = entry["text"].split(":", 1)[0].strip()
     assert head == PLAYOFF_HEAD
     assert len(head) == 68
+
+
+def test_explicit_title_preferred_in_both_mirrors():
+    js = _read("static/app.js")
+    py = _read("app.py")
+    assert '(entry.title || "")' in js
+    assert 'latest.get("title")' in py
+
+
+def _resolved_title(entry):
+    """The headline rule, replicated: explicit title, else a parseable
+    colon head, else the generic tag-label fallback (None here)."""
+    explicit = (entry.get("title") or "").strip()
+    if explicit:
+        return explicit
+    text = entry.get("text", "")
+    idx = text.find(":")
+    if idx > 0:
+        head = text[:idx].strip()
+        if len(head) <= 80 and not re.search(r"[.!?]", head):
+            return head
+    return None
+
+
+def test_top25_entries_never_fall_back_to_generic_title():
+    """Every one of the 25 most recent real entries resolves to a real
+    title: a parseable colon headline or an explicit "title" field
+    (backfilled for the entries the colon rule cannot handle: no colon,
+    head over 80 chars, or a sentence head)."""
+    from dashboard_services.changelog import CHANGELOG
+
+    assert len(CHANGELOG) >= 25
+    for entry in CHANGELOG[:25]:
+        title = _resolved_title(entry)
+        assert title is not None, (
+            "entry %s (%s) falls back to the generic tag title"
+            % (entry["date"], entry["text"][:60]))
+        assert title not in GENERIC_TAG_TITLES
+        if (entry.get("title") or "").strip():
+            assert len(entry["title"]) <= 45, entry["title"]
 
 
 # ── JS headline + dedupe logic (node) ───────────────────────────────────────
@@ -205,6 +264,46 @@ ok(_changelogInboxDup(colonlessEntry, _entryHeadline(colonlessEntry), colonlessI
 ok(_changelogInboxDup(playoffEntry, _entryHeadline(playoffEntry), []) === false,
    "empty inbox must not dedupe");
 """ % (fns, PLAYOFF_TEXT, NAV_TEXT, COLONLESS_TEXT)
+    res = subprocess.run(["node", "-e", harness], capture_output=True, text=True, timeout=20)
+    assert res.returncode == 0, res.stderr or res.stdout
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
+def test_js_explicit_title_logic():
+    source = _read("static/app.js")
+    const_start = source.index("const _ENTRY_TAG_LABELS")
+    const_src = source[const_start:source.index(";", const_start) + 1]
+    fns = "\n".join([const_src, _function_source(source, "_entryHeadline")])
+    harness = """
+function ok(v, m) { if (!v) throw new Error(m); }
+%s
+
+var COLONLESS = %r;
+var DRAFTDB = %r;
+
+// Explicit title wins; the body is the FULL text (nothing stripped),
+// even though this entry's text contains a colon whose head is not
+// the title.
+var hb = _entryHeadline({ tag: "feature", title: "Autopilot gets its own bell tab",
+                          text: COLONLESS });
+ok(hb.title === "Autopilot gets its own bell tab",
+   "explicit title must be used, got: " + hb.title);
+ok(hb.body === COLONLESS, "explicit-title body must be the full text");
+
+hb = _entryHeadline({ tag: "update", title: "Draft Database boards, cleaner layout",
+                      text: DRAFTDB });
+ok(hb.title === "Draft Database boards, cleaner layout",
+   "explicit title must beat the 87-char colon head");
+ok(hb.body === DRAFTDB,
+   "head before the colon is not the title, so the body keeps the full text");
+
+// Only a literal "<title>:" opening is stripped from the body.
+hb = _entryHeadline({ tag: "update", title: "Weekly Recap",
+                      text: "Weekly Recap: the rest of the entry follows." });
+ok(hb.title === "Weekly Recap", "literal-prefix title failed");
+ok(hb.body === "The rest of the entry follows.",
+   "literal-prefix body must be the rest, capitalized");
+""" % (fns, COLONLESS_TEXT, DRAFTDB_TEXT)
     res = subprocess.run(["node", "-e", harness], capture_output=True, text=True, timeout=20)
     assert res.returncode == 0, res.stderr or res.stdout
 
@@ -304,6 +403,48 @@ def test_push_title_uses_68_char_headline(notify):
     assert call["title"] == PLAYOFF_HEAD
     # Body is the rest of the entry, capitalized, push-truncated.
     assert call["body"].startswith("Headline odds become Title Odds")
+
+
+def test_push_title_prefers_explicit_title(notify):
+    notify["monkeypatch"].setattr(notify["changelog_mod"], "CHANGELOG", [
+        {"date": "2026-12-14", "tag": "feature",
+         "title": "Autopilot gets its own bell tab",
+         "text": COLONLESS_TEXT, "link": "/autopilot"},
+    ])
+    notify["app"]._notify_changelog_on_startup()
+    assert len(notify["calls"]) == 1
+    call = notify["calls"][0]
+    assert call["title"] == "Autopilot gets its own bell tab"
+    # Body is the full text (push-truncated), nothing stripped.
+    assert call["body"].startswith("Autopilot now has its own tab")
+
+
+def test_push_title_explicit_title_beats_long_colon_head(notify):
+    notify["monkeypatch"].setattr(notify["changelog_mod"], "CHANGELOG", [
+        {"date": "2026-12-11", "tag": "update",
+         "title": "Draft Database boards, cleaner layout",
+         "text": DRAFTDB_TEXT, "link": "/draft-database"},
+    ])
+    notify["app"]._notify_changelog_on_startup()
+    assert len(notify["calls"]) == 1
+    call = notify["calls"][0]
+    assert call["title"] == "Draft Database boards, cleaner layout"
+    # The 87-char head before the colon is not the title, so the push
+    # body keeps the full text from the start.
+    assert call["body"].startswith("Draft Database boards got a cleaner")
+
+
+def test_push_title_explicit_title_prefix_stripped(notify):
+    notify["monkeypatch"].setattr(notify["changelog_mod"], "CHANGELOG", [
+        {"date": "2026-12-08", "tag": "update", "title": "Weekly Recap",
+         "text": "Weekly Recap: the rest of the entry follows.",
+         "link": "/weekly"},
+    ])
+    notify["app"]._notify_changelog_on_startup()
+    assert len(notify["calls"]) == 1
+    call = notify["calls"][0]
+    assert call["title"] == "Weekly Recap"
+    assert call["body"] == "The rest of the entry follows."
 
 
 def test_push_title_colonless_falls_back_to_tag_label(notify):
