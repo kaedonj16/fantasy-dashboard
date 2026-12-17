@@ -35852,12 +35852,15 @@ def _trade_league_players_response(payload: dict, *, overlay_key, is_sf: bool,
         except Exception:
             logger.debug("[api/league-players] trade delta fold-in skipped", exc_info=True)
         # Fold in indicator sets (rookies/breakouts/elites/prospects, cached 15m).
+        # Through the SWR accessor, not the raw compute: the trade view used
+        # to bypass the route cache and pay the full compute on every board
+        # build after a value refresh.
         indicator_sets = {}
         try:
             from datetime import datetime
             nfl_state = get_nfl_state() or {}
             season = int(nfl_state.get("season") or datetime.now().year)
-            indicator_sets = _compute_player_indicators(league_type, league_size, season) or {}
+            indicator_sets = _get_player_indicators_cached(league_type, league_size, season) or {}
         except Exception:
             logger.debug("[api/league-players] trade indicator fold-in skipped", exc_info=True)
         # The base payload only carries the stored espnHeadshot string;
@@ -36829,6 +36832,151 @@ def api_since_last_visit():
 
 
 _PLAYER_INDICATORS_CACHE: dict = {}  # (table_ts, league_type, league_size, season) -> (ts, payload)
+_PLAYER_INDICATORS_TTL = 900  # the route's historical 15-min freshness window
+
+# Last-good store for player-indicators stale-while-revalidate, keyed by
+# FORMAT ONLY -- (league_type, league_size, season) -> (table_ts, ts,
+# payload). The model-value timestamp is deliberately NOT part of this
+# key: when values refresh, the format's last-good payload is served
+# immediately while one background recompute swaps the fresh result in,
+# instead of the next request paying the full synchronous compute (the
+# ~10k-player index scan + breakout DB query + per-position sorts that
+# historically ran 74-83s). A format must NEVER be served another
+# format's last-good -- different league_type / league_size / season is
+# different data -- so the lookup below matches the format key exactly
+# and a format with no last-good of its own computes synchronously.
+_PLAYER_INDICATORS_LAST_GOOD: dict = {}
+_PLAYER_INDICATORS_COMPUTE_LOCK = threading.Lock()  # single-flight sync computes
+
+# Background recompute state: one recompute per format at a time, with a
+# short backoff after a failure so a broken compute (e.g. DB down) is not
+# re-kicked by every request in the stale window. Same SWR idiom as the
+# league-players payload / sparklines rebuild state (PR #3756).
+_INDICATORS_REBUILD_STATE: dict = {}  # fmt_key -> {"inflight": bool, "last_fail": float}
+_INDICATORS_REBUILD_STATE_LOCK = threading.Lock()
+_INDICATORS_REBUILD_FAIL_BACKOFF_S = 30.0
+
+
+def _indicators_store(fmt_key, table_ts, payload) -> None:
+    """Store a fresh indicators payload in both cache layers: the exact
+    (table_ts, format) cache and the format-keyed last-good store the
+    stale-while-revalidate path serves from."""
+    now = time.time()
+    _lru_cache_put(_PLAYER_INDICATORS_CACHE, (table_ts,) + fmt_key,
+                   (now, payload), 12)
+    _lru_cache_put(_PLAYER_INDICATORS_LAST_GOOD, fmt_key,
+                   (table_ts, now, payload), 12)
+
+
+def _indicators_background_recompute(fmt_key) -> None:
+    """Recompute one format's indicators and swap the fresh payload in.
+
+    Serialized with synchronous cold-start computes via the same compute
+    lock, re-checking after acquiring it: if the last-good already
+    matches the current value table and is inside the freshness window,
+    another compute already landed and there is nothing to do."""
+    league_type, league_size, season = fmt_key
+    with _PLAYER_INDICATORS_COMPUTE_LOCK:
+        get_model_value_table_cached()  # refresh _MODEL_VALUE_CACHE_TS if stale
+        last_good = _PLAYER_INDICATORS_LAST_GOOD.get(fmt_key)
+        if (last_good is not None and last_good[0] == _MODEL_VALUE_CACHE_TS
+                and time.time() - last_good[1] < _PLAYER_INDICATORS_TTL):
+            return  # a compute for the current table already landed
+        payload = _compute_player_indicators(league_type, league_size, season)
+        # Stamp with the table ts current after the compute (the compute
+        # refreshes it at its own start) so the entry is not born stale.
+        get_model_value_table_cached()
+        _indicators_store(fmt_key, _MODEL_VALUE_CACHE_TS, payload)
+
+
+def _indicators_kick_background_recompute(fmt_key) -> bool:
+    """Start the single background recompute for ``fmt_key`` if none is
+    running and the last attempt did not just fail. Returns True when
+    kicked. Never raises: a failed kick just means the next request in
+    the stale window retries."""
+    now = time.time()
+    with _INDICATORS_REBUILD_STATE_LOCK:
+        state = _INDICATORS_REBUILD_STATE.setdefault(
+            fmt_key, {"inflight": False, "last_fail": 0.0})
+        if state["inflight"]:
+            return False
+        if now - state["last_fail"] < _INDICATORS_REBUILD_FAIL_BACKOFF_S:
+            return False
+        state["inflight"] = True
+
+    def _run() -> None:
+        try:
+            _indicators_background_recompute(fmt_key)
+        except Exception:
+            with _INDICATORS_REBUILD_STATE_LOCK:
+                _INDICATORS_REBUILD_STATE[fmt_key]["last_fail"] = time.time()
+            logger.warning("[player-indicators] background recompute failed",
+                           exc_info=True)
+        finally:
+            with _INDICATORS_REBUILD_STATE_LOCK:
+                _INDICATORS_REBUILD_STATE[fmt_key]["inflight"] = False
+
+    try:
+        threading.Thread(
+            target=_run, daemon=True,
+            name=f"indicators-recompute-{fmt_key[0]}-{fmt_key[1]}-{fmt_key[2]}",
+        ).start()
+    except Exception:
+        with _INDICATORS_REBUILD_STATE_LOCK:
+            _INDICATORS_REBUILD_STATE[fmt_key]["inflight"] = False
+        logger.debug("[player-indicators] background recompute kick failed",
+                     exc_info=True)
+        return False
+    return True
+
+
+def _get_player_indicators_cached(league_type: str, league_size: int,
+                                  season: int) -> dict:
+    """Cached accessor for the player-indicators payload (SWR, per format).
+
+    Fresh path: an exact (table_ts, format) entry inside the 15-min
+    window, or a last-good stamped with the current table inside the
+    window (the exact entry may have been LRU-evicted). Stale path: the
+    value table moved or the window lapsed and this format has a
+    last-good -- serve it immediately and kick ONE background recompute.
+    Cold path: no last-good for THIS format (never another format's) --
+    compute synchronously, single-flight, with a post-lock re-check so a
+    thundering herd collapses to one compute. Compute exceptions
+    propagate to the caller, exactly as a direct
+    ``_compute_player_indicators`` call did.
+    """
+    fmt_key = (league_type, int(league_size), int(season))
+    get_model_value_table_cached()  # refresh _MODEL_VALUE_CACHE_TS if stale
+    table_ts = _MODEL_VALUE_CACHE_TS
+    now = time.time()
+    hit = _PLAYER_INDICATORS_CACHE.get((table_ts,) + fmt_key)
+    if hit and now - hit[0] < _PLAYER_INDICATORS_TTL:
+        return hit[1]
+    last_good = _PLAYER_INDICATORS_LAST_GOOD.get(fmt_key)
+    if last_good is not None:
+        _lru_cache_put(_PLAYER_INDICATORS_LAST_GOOD, fmt_key, last_good, 12)
+        if last_good[0] == table_ts and now - last_good[1] < _PLAYER_INDICATORS_TTL:
+            return last_good[2]
+        _indicators_kick_background_recompute(fmt_key)
+        return last_good[2]
+    # Cold start for this format: compute synchronously, single-flight.
+    with _PLAYER_INDICATORS_COMPUTE_LOCK:
+        # Re-check after acquiring the lock -- a sync compute or a
+        # background recompute may have landed while this call waited.
+        get_model_value_table_cached()
+        table_ts = _MODEL_VALUE_CACHE_TS
+        now = time.time()
+        hit = _PLAYER_INDICATORS_CACHE.get((table_ts,) + fmt_key)
+        if hit and now - hit[0] < _PLAYER_INDICATORS_TTL:
+            return hit[1]
+        last_good = _PLAYER_INDICATORS_LAST_GOOD.get(fmt_key)
+        if last_good is not None and last_good[0] == table_ts:
+            return last_good[2]
+        payload = _compute_player_indicators(
+            league_type, int(league_size), int(season))
+        _indicators_store(fmt_key, table_ts, payload)
+        return payload
+
 
 _VALUE_HISTORY_CACHE: dict = {}  # (player_id, days, league_type, league_size, scoring_type) -> (ts, rows)
 _VALUE_HISTORY_MAX = 256  # ~45KB/player; shared via Redis too (see _cached_value_history)
@@ -36925,6 +37073,11 @@ def api_player_indicators():
     table) -- not on the viewer's league -- so it is cached 15 min. The raw
     computation scans the 10k-player index, runs the breakout DB query with
     enrichment, and sorts per-position value pools on every call.
+
+    Served through _get_player_indicators_cached: stale-while-revalidate
+    with a per-format last-good, so a value-table refresh no longer makes
+    the next request pay the full compute synchronously (historically
+    74-83s on this endpoint).
     """
     try:
         from datetime import datetime
@@ -36939,15 +37092,7 @@ def api_player_indicators():
 
         nfl_state = get_nfl_state() or {}
         season = int(nfl_state.get("season") or datetime.now().year)
-        get_model_value_table_cached()  # refresh _MODEL_VALUE_CACHE_TS if stale
-        key = (_MODEL_VALUE_CACHE_TS, league_type, league_size, season)
-        now = time.time()
-        hit = _PLAYER_INDICATORS_CACHE.get(key)
-        if hit and now - hit[0] < 900:
-            return jsonify(hit[1])
-        payload = _compute_player_indicators(league_type, league_size, season)
-        # Bound the cache: keys multiply by table version x type x size x season.
-        _lru_cache_put(_PLAYER_INDICATORS_CACHE, key, (now, payload), 12)
+        payload = _get_player_indicators_cached(league_type, league_size, season)
         return jsonify(payload)
     except Exception as e:
         logger.info(f"[player-indicators] Error: {e}")
@@ -36955,7 +37100,8 @@ def api_player_indicators():
 
 
 def _compute_player_indicators(league_type: str, league_size: int, season: int) -> dict:
-    """Build the player-indicators payload (cached by the route above)."""
+    """Build the player-indicators payload (cached via
+    _get_player_indicators_cached; call that, not this, from request paths)."""
     from datetime import datetime
 
     current_season = int(season or datetime.now().year)
