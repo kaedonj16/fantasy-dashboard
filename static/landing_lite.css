@@ -2273,7 +2273,7 @@ input[type="search"] {
     appearance: none;
     border: 1px solid var(--accent);
     background: var(--accent);
-    color: #fff;
+    color: var(--on-accent);
     border-radius: var(--radius, 12px);
     padding: 8px 16px;
     font-size: 13px;
@@ -2349,7 +2349,7 @@ input[type="search"] {
 .fullscreen-loading-retry {
     background: var(--accent);
     border-color: var(--accent);
-    color: #fff;
+    color: var(--on-accent);
 }
 
 .fullscreen-loading-retry:hover {
@@ -4863,7 +4863,7 @@ html:has(.home-page) { scroll-behavior: smooth; }
 .ld-gal-tab-ic { display: block; height: 20px; margin-bottom: 4px; color: #0284c7; }
 .ld-gal-tab-ic svg { display: block; margin: 0 auto; }
 .ld-gal-tab-lb { display: block; font-size: 11px; font-weight: 800; letter-spacing: .01em; line-height: 1.15; }
-.ld-gal-tab.active { background: var(--text); border-color: var(--text); color: #fff; }
+.ld-gal-tab.active { background: var(--text); border-color: var(--text); color: var(--bg); }
 .ld-gal-tab.active .ld-gal-tab-ic { color: #7dd3fc; }
 .ld-get-ic { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; flex: 0 0 auto; border-radius: 12px; background: var(--bg-alt, #f1f5f9); color: #0284c7; }
 .ld-quote-head { margin-bottom: 12px; }
