@@ -230,7 +230,7 @@ def test_win_pct_graph_is_the_only_launch_entry_and_it_is_timed():
     assert entry["date"] == "2026-12-20"
     assert entry["title"] == "Win % Graph is live"
     assert entry["live_at"] == "2026-12-20T11:30:00-05:00"
-    assert entry["link"] == "/dashboard"  # where the win bar renders
+    assert entry["link"] == "/weekly"  # the Matchups view, where the graph lives
     assert entry["cta"] == "View in Matchups"  # the graph lives in Matchups
     src = _read("dashboard_services/changelog.py")
     assert '"tier": "launch"' in src  # tier rules documented for authors
@@ -468,6 +468,7 @@ ok(hb2.title === '' && hb2.desc === 'No colon in this entry text at all.', 'no-h
 
 // Link resolution: league-prefixed, global paths untouched.
 ok(_launchResolveLink('/impact-tracker') === '/sleeper/2026/123/impact-tracker', 'league prefix');
+ok(_launchResolveLink('/weekly') === '/sleeper/2026/123/weekly', 'weekly resolves to the league Matchups view');
 ok(_launchResolveLink('/') === '/', 'root stays global');
 ok(_launchResolveLink('/portfolio') === '/portfolio', 'portfolio stays global');
 ok(_launchResolveLink('/top-movers') === '/top-movers', 'top-movers stays global');
@@ -494,7 +495,7 @@ ok(html.indexOf('launch-popup-image') === -1, 'no screenshot without the image o
 _showLaunchPopup({ date: '2026-12-20', tier: 'launch', tag: 'feature',
   title: 'Win %% Graph is live',
   text: 'Tap the win bar on any live matchup to open the graph.',
-  link: '/dashboard', cta: 'View in Matchups',
+  link: '/weekly', cta: 'View in Matchups',
   image: '/static/images/win-graph-launch.webp',
   image_still: '/static/images/win-graph-launch-poster.png' });
 html = lastEl.innerHTML;
@@ -502,6 +503,7 @@ ok(html.indexOf('launch-popup-image') !== -1, 'screenshot renders when opted in'
 ok(html.indexOf('src="/static/images/win-graph-launch.webp"') !== -1, 'webp src verbatim, not league-prefixed');
 ok((html.match(/launch-popup-cta/g) || []).length === 1, 'still exactly one CTA with a screenshot');
 ok(html.indexOf('View in Matchups') !== -1, 'entry cta overrides the button label');
+ok(html.indexOf('href="/sleeper/2026/123/weekly"') !== -1, 'CTA href lands on the league Matchups view');
 ok(html.indexOf('Open Win %% Graph') === -1, 'default Open label not used when cta is set');
 
 // Reduced motion: the still poster replaces the WebP when the entry
@@ -510,7 +512,7 @@ window.matchMedia = function (q) { return { matches: true, media: q }; };
 _showLaunchPopup({ date: '2026-12-20', tier: 'launch', tag: 'feature',
   title: 'Win %% Graph is live',
   text: 'Tap the win bar on any live matchup to open the graph.',
-  link: '/dashboard', image: '/static/images/win-graph-launch.webp',
+  link: '/weekly', image: '/static/images/win-graph-launch.webp',
   image_still: '/static/images/win-graph-launch-poster.png' });
 html = lastEl.innerHTML;
 ok(html.indexOf('src="/static/images/win-graph-launch-poster.png"') !== -1, 'reduced motion swaps in the still poster');
@@ -518,7 +520,7 @@ window.matchMedia = function (q) { return { matches: false, media: q }; };
 _showLaunchPopup({ date: '2026-12-20', tier: 'launch', tag: 'feature',
   title: 'Win %% Graph is live',
   text: 'Tap the win bar on any live matchup to open the graph.',
-  link: '/dashboard', image: '/static/images/win-graph-launch.webp',
+  link: '/weekly', image: '/static/images/win-graph-launch.webp',
   image_still: '/static/images/win-graph-launch-poster.png' });
 html = lastEl.innerHTML;
 ok(html.indexOf('src="/static/images/win-graph-launch.webp"') !== -1, 'motion allowed keeps the webp');
@@ -615,7 +617,7 @@ window.location.search = '';
 var entry = { date: '2026-12-20', tier: 'launch', tag: 'feature',
   title: 'Win %% Graph is live',
   text: 'Tap the win bar on any live matchup to open a graph of your win odds, moving play by play all game.',
-  link: '/dashboard', cta: 'View in Matchups',
+  link: '/weekly', cta: 'View in Matchups',
   live_at: '2026-12-20T11:30:00-05:00' };
 
 // Preview: renders the real popup, but Maybe later does NOT consume
@@ -702,7 +704,7 @@ var futureISO = new Date(Date.now() + HOUR).toISOString();
 var pastISO = new Date(Date.now() - HOUR).toISOString();
 var pendingLaunch = { date: '2026-12-20', tier: 'launch', tag: 'feature',
   title: 'Win % Graph is live', text: 'Graph: win odds, play by play.',
-  link: '/dashboard', live_at: futureISO };
+  link: '/weekly', live_at: futureISO };
 var visibleUpdate = { date: '2026-12-16', tag: 'feature',
   title: 'Playoff mode', text: 'Playoff mode is on.' };
 
