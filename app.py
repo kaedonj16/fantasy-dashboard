@@ -3791,10 +3791,19 @@ def _league_freshness_snapshot(platform, season, league_id) -> dict:
     ts_ms = _league_cache_ts_ms(platform, season, league_id)
     building = False
     generation = 0
+    sections: dict = {}
     try:
         entry = DASHBOARD_CACHE.get(
             _cache_key(str(platform), int(season), str(league_id))) or {}
         building = bool(entry.get("force_refresh"))
+        # Phase 2: per-section build stamps (ms) from this worker's
+        # entry, so probe clients can see which sections are fresh
+        # instead of only the whole-ctx age. Informational: the probe's
+        # ts/building contract is unchanged and older clients ignore it.
+        sections = {
+            str(name): int(float(ts or 0) * 1000)
+            for name, ts in (entry.get("section_ts") or {}).items()
+        }
     except Exception:
         pass
     completed_at = 0.0
@@ -3819,7 +3828,8 @@ def _league_freshness_snapshot(platform, season, league_id) -> dict:
                 building = True
         except Exception:
             pass
-    return {"ts_ms": int(ts_ms or 0), "building": building, "generation": generation}
+    return {"ts_ms": int(ts_ms or 0), "building": building, "generation": generation,
+            "sections": sections}
 
 
 def get_page_html_from_cache(platform: str, season: int, league_id: str, page: str) -> Optional[str]:
@@ -10748,6 +10758,16 @@ def refresh_league_ctx_section(platform: str, league_id: str, page: str, season:
 
     ctx = entry["ctx"]
 
+    # Phase 2 dependency stamp: remember the roster signature this ctx
+    # was built against. If the core refetch below lands a different
+    # signature, the downstream sections (standings / weekly / scores)
+    # are force-rebuilt in this same call, whatever page asked -- a
+    # refresh must never leave new rosters mixed with old matchups.
+    _sig_before = _roster_sig(ctx)
+    _did_standings = False
+    _did_weekly = False
+    _did_activity = False
+
     viewed_season = int(ctx.get("season") or season)
     current_season = int(ctx.get("current_season") or viewed_season)
     current_week = int(ctx.get("current_week") or 0)
@@ -10801,6 +10821,12 @@ def refresh_league_ctx_section(platform: str, league_id: str, page: str, season:
     ctx["drafts"] = drafts
     ctx["latest_draft"] = latest_draft
 
+    # Roster-change cascade (Phase 2): the core block above always
+    # re-fetches rosters; if they actually changed, the standings and
+    # weekly blocks below run even when the requested page would not
+    # normally rebuild them.
+    _sig_changed = _roster_sig(ctx) != _sig_before
+
     players = ctx["players"]
     players_map = ctx["players_map"]
     players_index = ctx["players_index"]
@@ -10846,7 +10872,8 @@ def refresh_league_ctx_section(platform: str, league_id: str, page: str, season:
 
     # ---------- Standings / dashboard / weekly core tables ----------
     _section_bt_out: dict = {}
-    if full or page in ("standings", "dashboard", "weekly"):
+    if full or page in ("standings", "dashboard", "weekly") or _sig_changed:
+        _did_standings = True
         if offseason_mode:
             ctx["df_weekly"] = pd.DataFrame()
             ctx["team_stats"] = pd.DataFrame()
@@ -10908,6 +10935,7 @@ def refresh_league_ctx_section(platform: str, league_id: str, page: str, season:
     # provider caches, so the fill reads fresh transactions.)
     _injury_df = None
     if page == "activity":
+        _did_activity = True
         # Build injury report first so activity can include injury rows
         _injury_df = build_injury_report(
             resolved_league_id,
@@ -10964,7 +10992,8 @@ def refresh_league_ctx_section(platform: str, league_id: str, page: str, season:
         _fill_activity_section_async(platform, resolved_league_id, viewed_season)
 
     # ---------- Weekly / dashboard projections & matchups ----------
-    if full or page in ("weekly", "dashboard"):
+    if full or page in ("weekly", "dashboard") or _sig_changed:
+        _did_weekly = True
         # Phase 1: matchup payloads are evicted only for weeks the
         # rebuild will re-fetch (finalized weeks come from the ctx
         # stash via the standings block's build_tables above).
@@ -11168,6 +11197,35 @@ def refresh_league_ctx_section(platform: str, league_id: str, page: str, season:
         page_html.pop(page, None)
 
     entry["ts"] = time.time()
+    # Phase 2: stamp exactly the sections this call rebuilt (the core
+    # block always re-fetches league/users/rosters/traded/drafts), with
+    # the post-refresh roster signature + week as their dependencies,
+    # and bust just those sections cross-worker so sibling workers
+    # refresh the same sections instead of rebuilding everything.
+    _rebuilt_sections = ["core", "rosters"]
+    if _did_standings:
+        _rebuilt_sections += ["standings", "scores"]
+    if _did_weekly:
+        _rebuilt_sections += ["weekly", "scores"]
+    if _did_activity:
+        _rebuilt_sections.append("activity")
+    _stamp_entry_sections(entry, ctx, _rebuilt_sections, ts=entry["ts"])
+    if _did_standings or _did_weekly:
+        # Re-baseline the matchup probe against the rows this refresh
+        # just fetched, so the probe only fires on the NEXT change.
+        try:
+            _cur_raw = (ctx.get("_raw_matchups_by_week") or {}).get(
+                int(ctx.get("current_week") or 0))
+            if _cur_raw is not None:
+                entry["section_deps"]["scores"]["matchup_sig"] = _matchup_sig(_cur_raw)
+        except Exception:
+            pass
+    try:
+        from dashboard_services.league_singleflight import touch_section_bust
+        for _sec in _rebuilt_sections:
+            touch_section_bust(platform, season, league_id, _sec)
+    except Exception:
+        logger.debug("[section-refresh] section bust touch failed", exc_info=True)
     # The refresh rebuilt users/rosters in place on the shared cached ctx,
     # whose baked "viewer" may belong to the build context (or nobody).
     # Re-resolve for THIS request before the caller renders from it, the
@@ -18152,15 +18210,297 @@ def _nonfinal_matchup_weeks(ctx) -> list | None:
     return list(range(through + 1, 19))
 
 
-def _league_ctx_redis_store(platform, season, league_id, ctx, built_at, generation) -> None:
+# ── Phase 2: per-section freshness ─────────────────────────────────────
+# A league ctx is no longer one age. Each section carries a build stamp
+# (entry["section_ts"]) plus dependency stamps (entry["section_deps"]:
+# the roster signature + week it was built against). A section is DUE
+# when its TTL lapses, when a sibling worker busted just that section,
+# or when its dependencies moved (roster change / week rollover) -- and
+# only due sections are rebuilt, through refresh_league_ctx_section,
+# while the current ctx keeps serving (stale-while-revalidate).
+_CTX_SECTIONS = ("core", "rosters", "scores", "weekly", "standings", "activity")
+_SECTION_TTL_SCORES_LIVE_S = 120     # scores + current-week matchup, live windows
+_SECTION_TTL_SCORES_QUIET_S = 900    # same, outside live windows (~15 min)
+_SECTION_TTL_CORE_S = 86400          # users/settings/drafts/traded: ~static per season
+
+
+def _stamp_entry_sections(entry, ctx, sections, ts=None) -> None:
+    """Record that `sections` of the cached ctx were (re)built just now,
+    against the ctx's current roster signature + week."""
+    if not entry or not ctx:
+        return
+    now = float(ts if ts is not None else time.time())
+    sig = _roster_sig(ctx)
+    try:
+        week = int(ctx.get("current_week") or 0)
+    except (TypeError, ValueError):
+        week = 0
+    stamps = entry.setdefault("section_ts", {})
+    deps = entry.setdefault("section_deps", {})
+    for name in sections:
+        stamps[name] = now
+        dep = dict(deps.get(name) or {})
+        dep["roster_sig"] = sig
+        dep["week"] = week
+        deps[name] = dep
+
+
+def _sections_due(entry, ctx, now=None) -> list:
+    """Sections of a cached ctx that need a section refresh.
+
+    Pure/read-only (plus a fail-soft shared-bust read): callers decide
+    what to do with the answer. Rosters and activity are never TTL-due:
+    rosters are change-detected by the roster-freshness probe, activity
+    is deferred-filled. Past-week standings are never recomputed --
+    Phase 1's finalized-week reuse covers that inside the rebuild; the
+    standings section here tracks only the current week, via the scores
+    stamp and the dependency stamps.
+    """
+    if not entry or not ctx:
+        return []
+    now = float(now if now is not None else time.time())
+    stamps = entry.get("section_ts") or {}
+    deps = entry.get("section_deps") or {}
+    try:
+        cur_week = int(ctx.get("current_week") or 0)
+    except (TypeError, ValueError):
+        cur_week = 0
+    cur_sig = _roster_sig(ctx)
+    try:
+        scores_ttl = (
+            _SECTION_TTL_SCORES_LIVE_S if _is_nfl_live_window()
+            else _SECTION_TTL_SCORES_QUIET_S
+        )
+    except Exception:
+        scores_ttl = _SECTION_TTL_SCORES_QUIET_S
+    busts = {}
+    try:
+        from dashboard_services.league_singleflight import read_section_busts
+        busts = read_section_busts(
+            ctx.get("platform"), ctx.get("season"), ctx.get("resolved_league_id") or ctx.get("league_id")) or {}
+    except Exception:
+        busts = {}
+
+    def _dep_moved(name) -> bool:
+        dep = deps.get(name) or {}
+        if not dep:
+            return False  # never stamped -> the no-stamp check decides
+        return dep.get("roster_sig") != cur_sig or int(dep.get("week") or 0) != cur_week
+
+    due = []
+    for name in ("scores", "weekly", "standings", "core"):
+        stamp = float(stamps.get(name) or 0)
+        if stamp <= 0:
+            due.append(name)
+            continue
+        if busts.get(name, 0) > stamp:
+            due.append(name)
+            continue
+        if name in ("scores", "weekly", "standings") and _dep_moved(name):
+            due.append(name)
+            continue
+        if name in ("scores", "weekly") and now - stamp > scores_ttl:
+            due.append(name)
+            continue
+        if name == "standings" and float(stamps.get("scores") or 0) > stamp:
+            # Current-week points moved after standings were derived.
+            due.append(name)
+            continue
+        if name == "core" and now - stamp > _SECTION_TTL_CORE_S:
+            due.append(name)
+            continue
+    return due
+
+
+def _matchup_sig(rows) -> str:
+    """Signature of one week's raw matchup rows (who plays whom + points),
+    for the current-week change probe."""
+    import hashlib
+    parts = []
+    for m in sorted(rows or [], key=lambda r: (str(r.get("roster_id")), str(r.get("matchup_id")))):
+        parts.append(f"{m.get('roster_id')}:{m.get('matchup_id')}:{m.get('points')}")
+    return hashlib.md5("|".join(parts).encode("utf-8")).hexdigest()  # noqa: S324 (non-crypto)
+
+
+_SECTION_REFRESH_INFLIGHT: set = set()
+_SECTION_REFRESH_LOCK = threading.Lock()
+
+
+def _kick_section_refresh_async(platform: str, league_id: str, season: int, due) -> bool:
+    """Background-refresh only the due sections of a cached ctx.
+
+    Runs through refresh_league_ctx_section (which merges into the ctx
+    in place) under the existing single-flight machinery -- the
+    cross-worker league build lock plus _LEAGUE_BUILD_SEM -- so a
+    section refresh never races a full build or another section refresh
+    for the same league. Deduped per league; dropped kicks are un-marked
+    so a later read can re-kick. Returns True when a run was started.
+    """
+    due = [s for s in (due or []) if s in ("core", "scores", "weekly", "standings")]
+    if not due:
+        return False
+    key = _cache_key(platform, season, league_id)
+    with _SECTION_REFRESH_LOCK:
+        if key in _SECTION_REFRESH_INFLIGHT:
+            return False
+        _SECTION_REFRESH_INFLIGHT.add(key)
+    if not _BG_HEAVY_SEM.acquire(blocking=False):
+        with _SECTION_REFRESH_LOCK:
+            _SECTION_REFRESH_INFLIGHT.discard(key)
+        return False
+    page = "dashboard" if any(s in due for s in ("scores", "weekly", "standings")) else "teams"
+
+    def _run() -> None:
+        _prev = _heavy_job_start("slot")
+        try:
+            from dashboard_services.league_singleflight import LeagueBuildBusy, league_build_lock
+            try:
+                with league_build_lock(platform, season, league_id, timeout=20.0):
+                    if not _LEAGUE_BUILD_SEM.acquire(timeout=45):
+                        return
+                    try:
+                        refresh_league_ctx_section(platform, league_id, page, season)
+                    finally:
+                        _LEAGUE_BUILD_SEM.release()
+            except LeagueBuildBusy:
+                logger.debug("[section-refresh] build lock busy for %s/%s", platform, league_id)
+        except Exception:
+            logger.debug("[section-refresh] background refresh failed", exc_info=True)
+        finally:
+            _heavy_job_end("slot", _prev)
+            with _SECTION_REFRESH_LOCK:
+                _SECTION_REFRESH_INFLIGHT.discard(key)
+
+    try:
+        threading.Thread(
+            target=_run, name=f"section-refresh-{platform}-{league_id}", daemon=True,
+        ).start()
+        return True
+    except Exception:
+        _BG_HEAVY_SEM.release()
+        with _SECTION_REFRESH_LOCK:
+            _SECTION_REFRESH_INFLIGHT.discard(key)
+        return False
+
+
+def _maybe_refresh_due_sections(platform: str, league_id: str, season: int, key, entry, ctx) -> list:
+    """On a cached read, kick a background section refresh for any due
+    sections and return the due list. The current ctx keeps serving."""
+    try:
+        due = _sections_due(entry, ctx)
+    except Exception:
+        logger.debug("[section-refresh] due check failed", exc_info=True)
+        return []
+    if due:
+        _kick_section_refresh_async(platform, league_id, season, due)
+    return due
+
+
+_MATCHUP_FRESH_CHECK: dict = {}
+_MATCHUP_FRESH_BUILDING: set = set()
+
+
+def _maybe_check_matchup_freshness(platform: str, league_id: str, season: int,
+                                   key, ctx) -> None:
+    """Current-week matchup change probe, mirroring the roster probe.
+
+    Throttled to one probe per 90s per league, off the request path.
+    One cheap get_matchups call for the current week; if its signature
+    differs from the one stamped on the scores section, the scores /
+    weekly / standings sections are marked due (their stamps zeroed and
+    a per-section bust touched) and a section refresh is kicked. An
+    unchanged probe just re-baselines the stamp. Never blocks, never
+    expires the whole ctx, and a failed/empty probe changes nothing.
+    """
+    try:
+        if int(season) < datetime.now().year or ctx.get("offseason_mode"):
+            return
+        week = int(ctx.get("current_week") or 0)
+    except (TypeError, ValueError):
+        return
+    if week <= 0:
+        return
+    now = time.time()
+    with _LEAGUE_FRESH_LOCK:
+        if now - _MATCHUP_FRESH_CHECK.get(key, 0.0) < _LEAGUE_FRESH_INTERVAL:
+            return
+        if key in _MATCHUP_FRESH_BUILDING:
+            return
+        _MATCHUP_FRESH_CHECK[key] = now
+        _MATCHUP_FRESH_BUILDING.add(key)
+    if not _BG_HEAVY_SEM.acquire(blocking=False):
+        with _LEAGUE_FRESH_LOCK:
+            _MATCHUP_FRESH_BUILDING.discard(key)
+        return
+
+    def _run() -> None:
+        _prev = _heavy_job_start("slot")
+        try:
+            from dashboard_services.platform_api import get_matchups as _probe_matchups
+            rows = _probe_matchups(platform, league_id, week, season) or []
+            if not rows:
+                return
+            sig = _matchup_sig(rows)
+            entry = DASHBOARD_CACHE.get(key)
+            if not entry:
+                return
+            deps = entry.setdefault("section_deps", {})
+            dep = dict(deps.get("scores") or {})
+            known = dep.get("matchup_sig")
+            dep["matchup_sig"] = sig
+            deps["scores"] = dep
+            if known is None:
+                return  # first probe: baseline only
+            if known == sig:
+                return  # unchanged
+            stamps = entry.setdefault("section_ts", {})
+            for name in ("scores", "weekly", "standings"):
+                stamps[name] = 0.0
+            try:
+                from dashboard_services.league_singleflight import touch_section_bust
+                for name in ("scores", "weekly", "standings"):
+                    touch_section_bust(platform, season, league_id, name)
+            except Exception:
+                pass
+            logger.info("[freshness] current-week matchups changed for %s/%s/%s -- sections due",
+                        platform, season, league_id)
+            _kick_section_refresh_async(platform, league_id, season, ["scores", "weekly", "standings"])
+        except Exception:
+            logger.debug("[freshness] matchup check failed", exc_info=True)
+        finally:
+            _heavy_job_end("slot", _prev)
+            with _LEAGUE_FRESH_LOCK:
+                _MATCHUP_FRESH_BUILDING.discard(key)
+
+    try:
+        threading.Thread(
+            target=_run, name=f"matchup-fresh-{platform}-{league_id}", daemon=True,
+        ).start()
+    except Exception:
+        _BG_HEAVY_SEM.release()
+        with _LEAGUE_FRESH_LOCK:
+            _MATCHUP_FRESH_BUILDING.discard(key)
+
+
+def _league_ctx_redis_store(platform, season, league_id, ctx, built_at, generation,
+                            section_ts=None, section_deps=None) -> None:
     """Best-effort: persist a freshly built ctx for sibling workers."""
     try:
         from dashboard_services import league_ctx_store as _ctx_store
 
         if not _ctx_store.enabled():
             return
+        if section_ts is None or section_deps is None:
+            # Direct callers (tools/tests) may not have the entry at hand;
+            # fall back to this worker's cache entry for the league.
+            _ent = DASHBOARD_CACHE.get(_cache_key(platform, season, league_id)) or {}
+            if section_ts is None:
+                section_ts = _ent.get("section_ts")
+            if section_deps is None:
+                section_deps = _ent.get("section_deps")
         blob = _ctx_store.dump_envelope(
-            generation, built_at, _league_ctx_redis_slice(ctx)
+            generation, built_at, _league_ctx_redis_slice(ctx),
+            section_ts=section_ts, section_deps=section_deps,
         )
         if blob is None:
             return
@@ -18249,6 +18589,11 @@ def _league_ctx_redis_load(platform, league_id, season, *, allow_stale: bool = F
         with _DASHBOARD_CACHE_LOCK:
             _prune_dashboard_cache(keep=key)
             DASHBOARD_CACHE[key] = {"ctx": ctx, "ts": built_at, "page_html": {}}
+            # Phase 2: restore the building worker's per-section stamps so
+            # this worker's due-section checks start from the same truth.
+            if envelope.get("section_ts") or envelope.get("section_deps"):
+                DASHBOARD_CACHE[key]["section_ts"] = dict(envelope.get("section_ts") or {})
+                DASHBOARD_CACHE[key]["section_deps"] = dict(envelope.get("section_deps") or {})
         ctx["_cache_synced_at"] = datetime.fromtimestamp(built_at, timezone.utc).isoformat()
         ctx["_cache_stale"] = False
         ctx["viewer"] = get_viewer_session_for_league(
@@ -18737,6 +19082,11 @@ def _get_league_ctx_from_cache_impl(
             ctx.get("users") or [], ctx.get("rosters") or [], platform, league_id, season
         )
         _maybe_check_roster_freshness(platform, league_id, season, key, _roster_sig(ctx))
+        # Phase 2: per-section delta. A due section (TTL lapse, sibling
+        # section bust, dependency move) kicks a background section
+        # refresh; the current ctx keeps serving either way.
+        _maybe_check_matchup_freshness(platform, league_id, season, key, ctx)
+        _maybe_refresh_due_sections(platform, league_id, season, key, entry, ctx)
         _kick_modal_league_warm(platform, league_id, season, ctx)
         return ctx
 
@@ -18961,10 +19311,16 @@ def _get_league_ctx_from_cache_impl(
                 with _DASHBOARD_CACHE_LOCK:
                     _prune_dashboard_cache(keep=key)
                     DASHBOARD_CACHE[key] = {"ctx": ctx, "ts": built_at, "page_html": {}}
+                    # Phase 2: a full build refreshes every section.
+                    _stamp_entry_sections(
+                        DASHBOARD_CACHE[key], ctx, _CTX_SECTIONS, ts=built_at)
+                    _new_section_ts = dict(DASHBOARD_CACHE[key].get("section_ts") or {})
+                    _new_section_deps = dict(DASHBOARD_CACHE[key].get("section_deps") or {})
                 _gen = mark_success(platform, season, league_id)
                 _league_ctx_redis_store(
                     platform, season, league_id, ctx, built_at,
                     int((_gen or {}).get("generation") or 0),
+                    section_ts=_new_section_ts, section_deps=_new_section_deps,
                 )
                 rss_after = None
                 try:

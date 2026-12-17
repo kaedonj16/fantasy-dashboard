@@ -52,25 +52,74 @@ def _resource_stem(name):
     return os.path.join(tempfile.gettempdir(), f"br_resource_build_{digest}")
 
 
-def read_generation(platform, season, league_id):
+def _read_marker(platform, season, league_id):
     try:
         with open(_stem(platform, season, league_id) + ".json", encoding="utf-8") as fh:
             value = json.load(fh)
-        return {"generation": int(value.get("generation") or 0),
-                "completed_at": float(value.get("completed_at") or 0)}
+        if isinstance(value, dict):
+            return value
     except (OSError, ValueError, TypeError, json.JSONDecodeError):
-        return {"generation": 0, "completed_at": 0.0}
+        pass
+    return {}
 
 
-def mark_success(platform, season, league_id):
+def _write_marker(platform, season, league_id, value):
     path = _stem(platform, season, league_id) + ".json"
-    old = read_generation(platform, season, league_id)
-    value = {"generation": old["generation"] + 1, "completed_at": time.time()}
     tmp = f"{path}.{os.getpid()}.tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(value, fh, separators=(",", ":"))
     os.replace(tmp, path)
     return value
+
+
+def read_generation(platform, season, league_id):
+    value = _read_marker(platform, season, league_id)
+    if not value:
+        return {"generation": 0, "completed_at": 0.0}
+    return {"generation": int(value.get("generation") or 0),
+            "completed_at": float(value.get("completed_at") or 0)}
+
+
+def mark_success(platform, season, league_id):
+    old = _read_marker(platform, season, league_id)
+    value = {"generation": int(old.get("generation") or 0) + 1,
+             "completed_at": time.time(),
+             # Per-section busts live in the same marker; a full build must
+             # not erase them (a section refresh on another worker may have
+             # landed after this build started).
+             "section_busts": old.get("section_busts") or {}}
+    return _write_marker(platform, season, league_id, value)
+
+
+def read_section_busts(platform, season, league_id):
+    """{section: ts} of the last per-section bust for this league.
+
+    Phase 2: a section refresh on one worker touches ONLY that section's
+    bust, so sibling workers learn "scores moved" without the whole-ctx
+    generation bump that used to force every worker to rebuild
+    everything. Empty dict when no section was ever busted.
+    """
+    busts = _read_marker(platform, season, league_id).get("section_busts") or {}
+    if not isinstance(busts, dict):
+        return {}
+    out = {}
+    for name, ts in busts.items():
+        try:
+            out[str(name)] = float(ts or 0)
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def touch_section_bust(platform, season, league_id, section):
+    """Record that one section's data changed / was refreshed just now."""
+    old = _read_marker(platform, season, league_id)
+    busts = dict(old.get("section_busts") or {}) if isinstance(old.get("section_busts"), dict) else {}
+    busts[str(section)] = time.time()
+    value = {"generation": int(old.get("generation") or 0),
+             "completed_at": float(old.get("completed_at") or 0),
+             "section_busts": busts}
+    return _write_marker(platform, season, league_id, value)
 
 
 @contextlib.contextmanager
