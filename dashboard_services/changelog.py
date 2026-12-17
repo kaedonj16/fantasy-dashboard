@@ -19,6 +19,37 @@ and the tier decides how loudly it ships.
   "features" list of {"name", "desc", "link"} dicts, one per feature,
   so the popup can link to each one. A single launch needs no
   "features": the popup uses the entry's own text and link.
+  A launch entry may also carry "image": a path to a real capture of
+  the feature (a static asset under /static/images/), which the popup
+  shows between the feature line and the CTA. The capture may be
+  animated (a short WebP capture of the real UI); when it is, also carry
+  "image_still", a still frame of the same capture, which the popup
+  swaps in for reduced-motion users. Only entries that opt in show
+  one; bundles and launches without a good capture omit it.
+  Standing rule (Kaedon, 2026-12-17): every launch-tier entry should
+  carry such a demo visual, captured from the real feature in use
+  (real data, dummy team names in place of real usernames, an
+  unhurried interaction with readable holds that closes back to its
+  start), and any UI in the capture must match its approved mock.
+  A launch entry may also carry "cta": the label on the popup's
+  primary button. It defaults to "Open <feature name>"; set it when
+  the feature lives inside another surface instead of at its own
+  page (the Win % Graph lives in Matchups, so its button reads
+  "View in Matchups").
+  A launch entry may also carry "live_at" (an ISO timestamp with a
+  UTC offset): a timed launch. Until live_at the entry is invisible
+  everywhere: no push (the notifier skips it before touching any
+  marker or claim state), no popup, and no folded bell entry. Once
+  live_at passes it ships as a normal launch; the hourly notification
+  scheduler re-runs the notifier, so the push lands within an hour of
+  live_at without waiting for an app boot. Use live_at for features
+  that only work at a known moment (the Win % Graph only exists once
+  games start, so its launch is timed for Sunday 11:30 AM ET, ahead of
+  the 1 PM slate). To test a pending launch before it goes live, open
+  the site signed in with ?launch_preview=1 in the URL: the popup for
+  the not-yet-live launch entry shows immediately, and preview
+  dismissals never write the seen key, so it can be re-tested freely
+  and the real showing still fires at live_at.
 - update: a notable change that is not a launch (a nav reorg, playoff
   mode switching on). This is the default when "tier" is absent: a
   bell entry only, no push, no popup.
@@ -27,6 +58,18 @@ and the tier decides how loudly it ships.
 """
 
 CHANGELOG = [
+    {
+        "date": "2026-12-20",
+        "tag": "feature",
+        "tier": "launch",
+        "title": "Win % Graph is live",
+        "text": "Tap the win bar on any live matchup to open a graph of your win odds, moving play by play all game.",
+        "link": "/dashboard",
+        "cta": "View in Matchups",
+        "live_at": "2026-12-20T11:30:00-05:00",
+        "image": "/static/images/win-graph-launch.webp",
+        "image_still": "/static/images/win-graph-launch-poster.png"
+    },
     {
         "date": "2026-12-15",
         "tag": "update",

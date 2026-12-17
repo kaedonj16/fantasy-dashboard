@@ -22421,6 +22421,30 @@ function _launchPopupKey(entry) {
   return (entry.date || "") + "|" + head.slice(0, 80);
 }
 
+// Timed launches: a launch entry may carry a live_at timestamp. Until
+// it passes, the entry is invisible (no popup, no folded bell entry)
+// and no seen state is consumed for it. ?launch_preview=1 forces the
+// popup for a pending launch so it can be tested before it goes live;
+// the caller gates it to signed-in users, and preview dismissals never
+// write launch_popup_seen (see _showLaunchPopup's preview option), so
+// the real showing still fires at live_at.
+function _launchLiveAtMs(entry) {
+  if (!entry || !entry.live_at) return 0;
+  var t = Date.parse(entry.live_at);
+  return isNaN(t) ? 0 : t;
+}
+
+function _entryNotLiveYet(entry) {
+  var t = _launchLiveAtMs(entry);
+  return t > 0 && Date.now() < t;
+}
+
+function _launchPreviewRequested() {
+  try {
+    return new URLSearchParams(window.location.search).get("launch_preview") === "1";
+  } catch (_) { return false; }
+}
+
 function _launchEsc(s) {
   return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) {
     return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
@@ -22468,9 +22492,13 @@ function _launchHeadline(entry) {
   return { title: "", desc: text };
 }
 
-function _showLaunchPopup(entry) {
+function _showLaunchPopup(entry, opts) {
   if (!entry) return;
   if (document.querySelector('.launch-popup-scrim')) return;
+  // Preview mode (?launch_preview=1 on a not-yet-live launch): the
+  // popup renders identically, but dismissing or following it never
+  // writes the seen key, so it can be re-tested freely.
+  var preview = !!(opts && opts.preview);
 
   var features = Array.isArray(entry.features)
     ? entry.features.filter(function (f) { return f && f.name; })
@@ -22505,8 +22533,36 @@ function _showLaunchPopup(entry) {
       '</div>';
     var link = _launchResolveLink((one && one.link) || entry.link || null);
     if (link) {
-      ctaHtml = '<a href="' + _launchEsc(link) + '" class="launch-popup-cta">Open ' + _launchEsc(name) + '</a>';
+      // The button label defaults to "Open <feature>"; an entry can
+      // override it with "cta" when the feature lives inside another
+      // surface (the Win % Graph lives in Matchups, so its button
+      // reads "View in Matchups").
+      var ctaText = (typeof entry.cta === "string" && entry.cta)
+        ? entry.cta : "Open " + name;
+      ctaHtml = '<a href="' + _launchEsc(link) + '" class="launch-popup-cta">'
+        + _launchEsc(ctaText) + '</a>';
     }
+  }
+
+  // Optional launch screenshot: only entries that opt in with an
+  // "image" field show one. It is a static asset path, never resolved
+  // through the league-prefix link logic. The image may be animated
+  // (a GIF of the feature); entries that carry "image_still" swap in
+  // the still frame for reduced-motion users.
+  var imageHtml = "";
+  if (typeof entry.image === "string" && entry.image.charAt(0) === "/") {
+    var imgSrc = entry.image;
+    var reduceMotion = false;
+    try {
+      reduceMotion = !!(window.matchMedia &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    } catch (_) {}
+    if (reduceMotion && typeof entry.image_still === "string"
+        && entry.image_still.charAt(0) === "/") {
+      imgSrc = entry.image_still;
+    }
+    imageHtml = '<img class="launch-popup-image" src="' + _launchEsc(imgSrc) +
+      '" alt="' + _launchEsc(title) + '">';
   }
 
   var scrim = document.createElement('div');
@@ -22519,6 +22575,7 @@ function _showLaunchPopup(entry) {
         '<button type="button" class="launch-popup-close" aria-label="Dismiss">&times;</button>' +
       '</div>' +
       '<div class="launch-popup-body">' + rowsHtml + '</div>' +
+      imageHtml +
       (ctaHtml ? '<div class="launch-popup-foot">' + ctaHtml + '</div>' : '') +
       '<button type="button" class="launch-popup-later">Maybe later</button>' +
     '</div>';
@@ -22529,7 +22586,9 @@ function _showLaunchPopup(entry) {
   });
 
   function markSeenAndDismiss() {
-    try { localStorage.setItem("launch_popup_seen", _launchPopupKey(entry)); } catch (_) {}
+    if (!preview) {
+      try { localStorage.setItem("launch_popup_seen", _launchPopupKey(entry)); } catch (_) {}
+    }
     scrim.classList.remove('launch-popup-visible');
     scrim.addEventListener('transitionend', function() { scrim.remove(); }, { once: true });
     setTimeout(function() { if (scrim.parentNode) scrim.remove(); }, 400);
@@ -22658,7 +22717,26 @@ document.addEventListener("DOMContentLoaded", () => {
   function changelogUnseen() {
     if (!changelogData || changelogData.length === 0) return false;
     const lastSeen = localStorage.getItem("changelog_last_seen");
-    return !lastSeen || changelogData[0].date > lastSeen;
+    // Entries are newest-first, so the first entry is the check --
+    // except a not-yet-live timed launch, which is invisible and must
+    // not light the dot (or trigger the toast block) early; fall
+    // through to the newest visible entry instead.
+    for (const e of changelogData) {
+      if (_entryNotLiveYet(e)) continue;
+      return !lastSeen || e.date > lastSeen;
+    }
+    return false;
+  }
+
+  // The date "mark seen" actions stamp: the newest VISIBLE entry's.
+  // Stamping a pending timed launch's future date would mark its bell
+  // entry read before it ever appears.
+  function _newestVisibleChangelogDate() {
+    if (!changelogData) return null;
+    for (const e of changelogData) {
+      if (!_entryNotLiveYet(e)) return e.date;
+    }
+    return null;
   }
 
   // The bell dot is the union: unread inbox items OR an unseen changelog.
@@ -22714,12 +22792,23 @@ document.addEventListener("DOMContentLoaded", () => {
       // Launch-tier entries take the center popup instead of the toast:
       // same gates (signed-in, unseen, no picker), but seen-once is
       // keyed per entry (launch_popup_seen) and only consumed when the
-      // user dismisses or follows the popup, never by showing it.
+      // user dismisses or follows the popup, never by showing it. A
+      // launch entry whose live_at is still ahead stays hidden here
+      // too (the ?launch_preview=1 test hook is the only exception).
       const pickerOpen = !!document.getElementById("lpBackdrop");
       if (changelogData.length > 0 && changelogUnseen() && isLoggedIn && !pickerOpen) {
         const latestEntry = changelogData[0];
         if (latestEntry.tier === "launch") {
-          if (localStorage.getItem("launch_popup_seen") !== _launchPopupKey(latestEntry)) {
+          if (_entryNotLiveYet(latestEntry)) {
+            // Timed launch, still pending: invisible, and nothing is
+            // consumed. The one exception is the signed-in test hook:
+            // ?launch_preview=1 shows it now, in preview mode, so its
+            // dismissals never mark it seen and the real showing at
+            // live_at still fires.
+            if (_launchPreviewRequested()) {
+              _showLaunchPopup(latestEntry, { preview: true });
+            }
+          } else if (localStorage.getItem("launch_popup_seen") !== _launchPopupKey(latestEntry)) {
             _showLaunchPopup(latestEntry);
           }
         } else {
@@ -22924,6 +23013,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const lastSeen = localStorage.getItem("changelog_last_seen") || "";
     changelogData.slice(0, 5).forEach(entry => {
+      // Timed launch still pending: no folded bell entry yet either.
+      if (_entryNotLiveYet(entry)) return;
       const hb = _entryHeadline(entry);
       if (_changelogInboxDup(entry, hb, inboxItems)) return;
       let link = entry.link || "#";
@@ -23045,8 +23136,9 @@ document.addEventListener("DOMContentLoaded", () => {
   function markAllNotificationsRead() {
     inboxItems.forEach(it => { it.read = true; });
     inboxUnread = 0;
-    if (changelogData.length > 0) {
-      localStorage.setItem("changelog_last_seen", changelogData[0].date);
+    const seenDate = _newestVisibleChangelogDate();
+    if (seenDate) {
+      localStorage.setItem("changelog_last_seen", seenDate);
     }
     refreshNotifDot();
     buildPanel();
@@ -23111,8 +23203,9 @@ document.addEventListener("DOMContentLoaded", () => {
       // first, so this viewing still shows which entries were new). Inbox
       // items keep their own per-item read state until clicked or marked
       // all read.
-      if (changelogData && changelogData.length > 0) {
-        localStorage.setItem("changelog_last_seen", changelogData[0].date);
+      const seenDate = _newestVisibleChangelogDate();
+      if (seenDate) {
+        localStorage.setItem("changelog_last_seen", seenDate);
         refreshNotifDot();
       }
 
@@ -42521,10 +42614,26 @@ window.brWinGraph = (function () {
       st.rendered = true;
     }
     markSeen();
+    // Once the expand settles, the popover may overflow the panel: a key
+    // popover is taller than the chart stage, and the panel inner's
+    // overflow:hidden (which the grid-rows expand animation needs) would
+    // otherwise clip the popover's bottom. CSS keys the visible overflow
+    // off .m-wpg--settled; transitionend is the clean signal, the timeout
+    // covers transitions that never run (reduced motion, hidden ancestor).
+    var settle = function () { el.classList.add('m-wpg--settled'); };
+    if (panel) {
+      var onEnd = function (ev) {
+        if (ev.propertyName !== 'grid-template-rows') return;
+        panel.removeEventListener('transitionend', onEnd);
+        settle();
+      };
+      panel.addEventListener('transitionend', onEnd);
+    }
+    setTimeout(settle, 550);
   }
 
   function closeGraph(el) {
-    el.classList.remove('is-open');
+    el.classList.remove('is-open', 'm-wpg--settled');
     var st = el._wpg;
     if (st) hidePop(el, st);
   }

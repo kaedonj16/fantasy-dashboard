@@ -18567,6 +18567,15 @@ a.signed-home-league:hover {
     min-height: 0;
 }
 
+/* Once the expand transition settles (JS adds .m-wpg--settled), the
+   popover may overflow the panel: a key popover is taller than the chart
+   stage, so the collapse animation's overflow:hidden would clip its
+   bottom. In-flow content is unaffected; only the absolutely-positioned
+   popover paints outside. */
+.m-wpg--settled .m-wpg-panel-in {
+    overflow: visible;
+}
+
 .m-wpg-stage {
     position: relative;
     padding: 4px 12px 0;
@@ -18692,8 +18701,8 @@ a.signed-home-league:hover {
 }
 
 .m-wpg-pop--key {
-    height: 254px;
-    /* Key popover sits flush: the hero headshot meets the bottom edge. */
+    /* Key popover sits flush: the hero headshot meets the bottom edge.
+       No height: the card is pure content height so long play text grows it. */
     padding-bottom: 0;
 }
 
@@ -18786,10 +18795,6 @@ a.signed-home-league:hover {
     .m-wpg-pop {
         width: 286px;
         padding: 11px 12px;
-    }
-
-    .m-wpg-pop--key {
-        height: 196px;
     }
 
     .m-wpg-pop-time {
@@ -39615,7 +39620,6 @@ button:disabled {
 
 .launch-popup {
     background: var(--card);
-    border: 1px solid var(--border);
     border-radius: var(--radius);
     box-shadow: 0 24px 60px rgba(0, 0, 0, .35);
     width: min(420px, 100%);
@@ -39676,6 +39680,16 @@ button:disabled {
 .launch-popup-body {
     display: flex;
     flex-direction: column;
+}
+
+/* Optional launch visual (entries carrying "image"): a real capture
+   of the feature, shown between the feature line and the CTA. No
+   border frame, just the shared radius. */
+.launch-popup-image {
+    display: block;
+    width: calc(100% - 40px);
+    margin: 0 20px 14px;
+    border-radius: var(--radius);
 }
 
 .launch-popup-feature {

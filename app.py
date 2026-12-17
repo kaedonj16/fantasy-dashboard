@@ -55089,6 +55089,14 @@ def _notify_changelog_on_startup():
     the settled marker or the claim for a launch entry that ships
     after it.
 
+    A launch entry may carry a "live_at" ISO timestamp (a timed
+    launch): while it is still in the future this returns before any
+    DB state is touched, exactly like the non-launch case, so the
+    pending launch consumes no dedupe state. Once live_at passes, the
+    next call (an app boot, or the hourly notification scheduler,
+    which re-runs this notifier) pushes it exactly once through the
+    same marker + claim path.
+
     Stores the last-notified entry's content key (see
     _changelog_entry_key) in the DB so this fires at most once per
     changelog entry, even across restarts on the same deploy. The
@@ -55117,6 +55125,31 @@ def _notify_changelog_on_startup():
                 latest_date, latest_key,
             )
             return
+
+        # Timed launch: a launch entry with a live_at still in the
+        # future is not out yet (e.g. the Win % Graph, which only
+        # exists once games start). Skip BEFORE the marker/claim reads
+        # below so the pending launch burns no dedupe state; after
+        # live_at it pushes exactly once via the same claim path. An
+        # unparseable live_at never gates (treated as live) so a typo
+        # cannot silence a launch forever.
+        live_at = (latest.get("live_at") or "").strip()
+        if live_at:
+            from datetime import datetime, timezone
+            try:
+                live_dt = datetime.fromisoformat(live_at)
+                if live_dt.tzinfo is None:
+                    live_dt = live_dt.replace(tzinfo=timezone.utc)
+                not_live_yet = datetime.now(timezone.utc) < live_dt
+            except ValueError:
+                not_live_yet = False
+            if not_live_yet:
+                logger.info(
+                    "[changelog-push] launch entry not live until %s; "
+                    "no push for entry %s (%s)",
+                    live_at, latest_date, latest_key,
+                )
+                return
 
         from dashboard_services.db import get_conn
         with get_conn() as conn:
@@ -55335,6 +55368,14 @@ def _start_notification_scheduler():
                     last_hour = hour_key
                     from utils.push_notifications import run_hourly
                     run_hourly()  # lineup_lock self-gates to the pre-kickoff window
+                    # Timed launches: re-run the changelog notifier so a
+                    # launch entry whose live_at has passed pushes within
+                    # the hour instead of waiting for an app boot. The
+                    # notifier is idempotent (settled marker + atomic
+                    # pre-broadcast claim), so this pass overlapping an
+                    # import-time boot run or another worker can never
+                    # double-send.
+                    _notify_changelog_on_startup()
             except Exception as exc:
                 logger.warning("[notify-scheduler] %s", exc)
             _time.sleep(300)  # poll every 5 min; fire once per wall-clock hour
