@@ -46599,7 +46599,8 @@ def _api_roster_intel_compute(ctx, league_type, viewer_rid_raw, fc_adp, season: 
         for _i, (_pid, _rv) in enumerate(_lst, 1):
             redraft_prk_by_id[_pid] = _i
 
-    def _signal(pid: str, info: dict, redraft: bool = False, surplus: bool = False) -> str:
+    def _signal(pid: str, info: dict, redraft: bool = False, surplus: bool = False,
+                tctx: dict | None = None) -> str:
         # Signal off positional RANK (position-relative, scale-free) rather than
         # flat value cutoffs, using the per-position tiers derived below from the
         # league's starting slots + team count. In redraft, age is irrelevant and
@@ -46632,6 +46633,30 @@ def _api_roster_intel_compute(ctx, league_type, viewer_rid_raw, fc_adp, season: 
         # Positive = market (FC) ranks him ahead of our model; negative = we rank him higher.
         mkt_gap = (prk - fc_prk) if (prk < 999 and fc_prk < 999) else None
 
+        # Team context (built by the caller for the viewer's roster): how
+        # many startable bodies the team has at this position vs how many
+        # it starts, and the team's window from its record. A tag is a
+        # verdict relative to THAT team, not the player in a vacuum --
+        # but the context deliberately gates only the roster-management
+        # tags below (aging Sell High, Cut, Downgrade). Core,
+        # Sleeper, Breakout, Monitor and the market/spike Sell High legs
+        # are asset/market signals, true regardless of who owns the
+        # player, and Upgrade is already team-based via the surplus flag.
+        _tctx = tctx or {}
+        _win = _tctx.get("window")  # "contender"/"rebuilder"/"neutral", or None = no record on file
+        _have = (_tctx.get("startable_have") or {}).get(pos, 0)
+        _need = (_tctx.get("need") or {}).get(pos, 1)
+        # Cut protection: never cut a player his team still needs at the
+        # position -- the team is at or under its starter count in
+        # startable bodies and he is still inside the rosterable depth
+        # tier. (Every Cut leg below already requires prk > startable,
+        # so protection is measured against the depth tier; a
+        # startable-ranked player satisfies it trivially.)
+        _cut_protected = prk <= depth and _have <= _need
+
+        def _cut_or_hold() -> str:
+            return "Hold" if _cut_protected else "Cut"
+
         # Unknown positional rank (unranked / very deep): fall back to a raw floor,
         # but keep young dynasty stashes and weekly-production bodies rather than
         # dumping them.
@@ -46640,7 +46665,7 @@ def _api_roster_intel_compute(ctx, league_type, viewer_rid_raw, fc_adp, season: 
                 return "Stash"
             if productive:
                 return "Hold"
-            return "Cut" if val < 60 else "Hold"
+            return "Hold" if val >= 60 else _cut_or_hold()
 
         # Below replacement level in this league. In dynasty a young/rookie player
         # here is a stash to keep; a player who still produces in redraft is a
@@ -46648,11 +46673,11 @@ def _api_roster_intel_compute(ctx, league_type, viewer_rid_raw, fc_adp, season: 
         if prk > depth:
             if stashable:
                 return "Stash"
-            return "Hold" if productive else "Cut"
+            return "Hold" if productive else _cut_or_hold()
         # Aging body outside the startable tier (dynasty only): no dynasty future,
         # but keep him if he still produces weekly, otherwise drop.
         if past_prime and prk > startable:
-            return "Hold" if productive else "Cut"
+            return "Hold" if productive else _cut_or_hold()
 
         # Second signal for an aging Sell High: well past prime, a real
         # 7-day rank spike to sell into, or the market pricing him well
@@ -46724,7 +46749,15 @@ def _api_roster_intel_compute(ctx, league_type, viewer_rid_raw, fc_adp, season: 
                 _dg_blocked = age < prime - 2
             else:
                 _dg_blocked = not (_yexp is not None and int(_yexp) >= 5)
-            if not _dg_blocked:
+            # Team absorption: do not sell your only cover. At a Thin
+            # position (fewer startable bodies than the lineup starts) a
+            # team with a known non-rebuilding window holds instead; a
+            # rebuilder can always sell, and a team with no record on
+            # file keeps the pre-gate behavior (no window is invented).
+            _dg_team_blocked = (
+                _win is not None and _win != "rebuilder" and _have < _need
+            )
+            if not _dg_blocked and not _dg_team_blocked:
                 _dg_gap_need = (8 if past_prime else 15) if pos in ("RB", "WR") else (4 if past_prime else 8)
                 if rd_prk - prk >= _dg_gap_need:
                     return "Downgrade"
@@ -46734,7 +46767,12 @@ def _api_roster_intel_compute(ctx, league_type, viewer_rid_raw, fc_adp, season: 
         # specific sell (it names the return -- the same production,
         # cheaper). Age as a second signal alone still lands here.
         if past_prime and prk <= startable and sell_second:
-            return "Sell High"  # aging starter still holding value + a reason to sell now
+            # Window gate: a contender keeps an aging starter for the
+            # playoff run instead of selling him (he falls through to
+            # Hold below). He still sells at prime + 3, where even a
+            # contender's window outlasts his remaining shelf life.
+            if not (_win == "contender" and age < prime + 3):
+                return "Sell High"  # aging starter still holding value + a reason to sell now
 
         # Elite starter -- a keeper. A barely-past-prime elite player
         # with no second sell signal stays Core.
@@ -46870,6 +46908,42 @@ def _api_roster_intel_compute(ctx, league_type, viewer_rid_raw, fc_adp, season: 
             continue
         team_name = roster_map.get(rid, f"Roster {rid}")
         _starters = _starting_pids(roster)
+        # Team context for _signal's roster-management gates: per-position
+        # startable depth on THIS roster vs what the lineup starts, and
+        # the team window from its record (Sleeper roster settings
+        # wins/losses/ties). No record on file -> window stays None and
+        # every record-based gate is inert; nothing is invented.
+        _have_map: dict = {}
+        for _pos in POSITIONS:
+            _have_map[_pos] = sum(
+                1
+                for _pid in (roster.get("players") or [])
+                if (values_by_id.get(str(_pid)) or {}).get("position") == _pos
+                and int((values_by_id.get(str(_pid)) or {}).get("pos_rank") or 999)
+                <= startable_lg.get(_pos, 24)
+            )
+        _settings = roster.get("settings") or {}
+        try:
+            _w = int(_settings.get("wins") or 0)
+            _l = int(_settings.get("losses") or 0)
+            _t = int(_settings.get("ties") or 0)
+        except (TypeError, ValueError):
+            _w = _l = _t = 0
+        _games = _w + _l + _t
+        _win_pct = (_w / _games) if _games > 0 else None
+        if _win_pct is None:
+            _window = None
+        elif _win_pct >= 0.6:
+            _window = "contender"
+        elif _win_pct <= 0.4:
+            _window = "rebuilder"
+        else:
+            _window = "neutral"
+        _tctx = {
+            "window": _window,
+            "startable_have": _have_map,
+            "need": dict(need_perteam),
+        }
         positions_data: dict = {}
 
         for pos in POSITIONS:
@@ -46881,7 +46955,7 @@ def _api_roster_intel_compute(ctx, league_type, viewer_rid_raw, fc_adp, season: 
                 if not info or info["position"] != pos:
                     continue
                 name = info["name"] or (players_index.get(pid) or {}).get("name") or f"Player {pid}"
-                sig = _signal(pid, info, is_redraft, surplus=(pid not in _starters))
+                sig = _signal(pid, info, is_redraft, surplus=(pid not in _starters), tctx=_tctx)
                 _fc = fc_adp.get(pid) or {}
                 _int_pos_rk = info.get("pos_rank")
                 # The FC feed the client sends is dynasty ADP, so drop the market

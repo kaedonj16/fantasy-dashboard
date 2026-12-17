@@ -44,7 +44,7 @@ def _row(pid, pos, prk, age, value=100.0, rank_chg=0, redraft_value=None):
 
 
 def _compute(monkeypatch, viewer_players, rows, players_index=None, fc_adp=None,
-             breakout_ids=()):
+             breakout_ids=(), viewer_settings=None):
     """Run _api_roster_intel_compute for a 10-team dynasty 1QB league
     (starters QB/RB/RB/WR/WR/TE/FLEX/FLEX) and return {pid: player_dict}."""
     import dashboard_services.breakout_api as breakout_api
@@ -60,7 +60,10 @@ def _compute(monkeypatch, viewer_players, rows, players_index=None, fc_adp=None,
 
     monkeypatch.setattr(db_module, "get_conn", _no_db)
 
-    rosters = [{"roster_id": 1, "players": [p["id"] for p in viewer_players]}]
+    viewer_roster = {"roster_id": 1, "players": [p["id"] for p in viewer_players]}
+    if viewer_settings is not None:
+        viewer_roster["settings"] = viewer_settings
+    rosters = [viewer_roster]
     for rid in range(2, 11):
         rosters.append({"roster_id": rid, "players": []})
     ctx = {
@@ -415,6 +418,122 @@ def test_server_adp_fallback_derives_pos_rank(monkeypatch):
     assert out["p1"]["position"] == "RB"
     # Unknown position stays fail-closed: no invented pos_rank.
     assert "pos_rank" not in out["p4"]
+
+
+# ── Team context: the same player is a different verdict per team ──────
+# Window from the roster record: contender win_pct >= 0.6 (9-5),
+# rebuilder <= 0.4 (5-9), anything else or no record = gates inert.
+
+def test_aging_sell_high_suppressed_for_contender(monkeypatch):
+    """Same aging starter (RB15 at 28, prime + 2 second signal):
+    on a 9-5 contender he is a Hold for the playoff run; on a 5-9
+    rebuilder he is a Sell High; at prime + 3 (29) even the contender
+    sells."""
+    cand = _row("rb15w", "RB", 15, 28.0, value=350.0, rank_chg=0)
+    out = _compute(monkeypatch, [cand], [cand],
+                   viewer_settings={"wins": 9, "losses": 5, "ties": 0})
+    assert out["rb15w"]["signal"] == "Hold"
+
+    out = _compute(monkeypatch, [cand], [cand],
+                   viewer_settings={"wins": 5, "losses": 9, "ties": 0})
+    assert out["rb15w"]["signal"] == "Sell High"
+
+    older = _row("rb15w3", "RB", 15, 29.0, value=350.0, rank_chg=0)
+    out = _compute(monkeypatch, [older], [older],
+                   viewer_settings={"wins": 9, "losses": 5, "ties": 0})
+    assert out["rb15w3"]["signal"] == "Sell High"
+
+
+def test_below_depth_rookie_is_stash_even_for_contender_at_loaded_position(monkeypatch):
+    """Same below-depth rookie (WR55, exp 0) behind four startable WRs
+    (have 4 > need 3): Stash regardless of team window. A contender
+    does NOT cut him for a win-now bench spot -- Stash only exists in
+    dynasty (stashable requires not-redraft), and dynasty contenders
+    still roster prospects; win-now bench pressure is a redraft idea.
+    This pins the removed contender Stash-to-Cut gate against return."""
+    loaded = [
+        _row("wr1L", "WR", 1, 26.0, value=800.0),
+        _row("wr2L", "WR", 2, 26.0, value=750.0),
+        _row("wr10L", "WR", 10, 26.0, value=500.0),
+        _row("wr12L", "WR", 12, 26.0, value=450.0),
+    ]
+    rookie = _row("wr55L", "WR", 55, 26.0, value=90.0)
+    players = loaded + [rookie]
+    index = {"wr55L": {"name": "Player wr55L", "exp": 0}}
+
+    out = _compute(monkeypatch, players, players, players_index=index,
+                   viewer_settings={"wins": 9, "losses": 5, "ties": 0})
+    assert out["wr55L"]["signal"] == "Stash"
+
+    out = _compute(monkeypatch, players, players, players_index=index,
+                   viewer_settings={"wins": 5, "losses": 9, "ties": 0})
+    assert out["wr55L"]["signal"] == "Stash"
+
+    out = _compute(monkeypatch, players, players, players_index=index,
+                   viewer_settings={"wins": 7, "losses": 7, "ties": 0})
+    assert out["wr55L"]["signal"] == "Stash"
+
+
+def test_cut_protection_for_last_startable_at_position(monkeypatch):
+    """TE25 at 31 is a Cut case (past prime, outside startable, not
+    productive) -- but when he is his team's second TE behind one
+    startable (have 1 <= need 2) and still inside the depth tier, he
+    floors at Hold. With three startable TEs ahead of him, the
+    protection is gone and he is a Cut."""
+    te25 = _row("te25", "TE", 25, 31.0, value=200.0)
+    thin = [_row("te5", "TE", 5, 27.0, value=600.0), te25]
+    out = _compute(monkeypatch, thin, thin)
+    assert out["te25"]["signal"] == "Hold"
+
+    deep = [
+        _row("te5d", "TE", 5, 27.0, value=600.0),
+        _row("te10d", "TE", 10, 27.0, value=500.0),
+        _row("te12d", "TE", 12, 27.0, value=450.0),
+        te25,
+    ]
+    out = _compute(monkeypatch, deep, deep)
+    assert out["te25"]["signal"] == "Cut"
+
+
+def test_downgrade_needs_cover_at_thin_position(monkeypatch):
+    """Same Downgrade case (28yo WR18 producing like a WR33) on a
+    contender: as his team's only startable WR (have 1 < need 3) he is
+    a Hold -- you do not sell your only cover; with three startable
+    WRs around him, the Downgrade fires."""
+    cand = _row("wr18t", "WR", 18, 28.0, value=380.0, redraft_value=100.0)
+    rows = [cand] + _fillers("WR", 32)
+    out = _compute(monkeypatch, [cand], rows,
+                   viewer_settings={"wins": 9, "losses": 5, "ties": 0})
+    assert out["wr18t"]["signal"] == "Hold"
+
+    cover = [
+        _row("wr5t", "WR", 5, 26.0, value=700.0),
+        _row("wr12t", "WR", 12, 26.0, value=500.0),
+        _row("wr20t", "WR", 20, 26.0, value=420.0),
+        cand,
+    ]
+    out = _compute(monkeypatch, cover, cover + _fillers("WR", 32),
+                   viewer_settings={"wins": 9, "losses": 5, "ties": 0})
+    assert out["wr18t"]["signal"] == "Downgrade"
+
+
+def test_no_record_behaves_exactly_as_pre_gate(monkeypatch):
+    """No settings/record on the roster: no window is invented and the
+    record-based gates are inert -- the aging starter sells and the
+    Thin-position Downgrade case fires, exactly as before the gates.
+    A neutral 7-7 record also leaves the contender-only gate inert."""
+    cand = _row("rb15n", "RB", 15, 28.0, value=350.0, rank_chg=0)
+    out = _compute(monkeypatch, [cand], [cand])
+    assert out["rb15n"]["signal"] == "Sell High"
+
+    out = _compute(monkeypatch, [cand], [cand],
+                   viewer_settings={"wins": 7, "losses": 7, "ties": 0})
+    assert out["rb15n"]["signal"] == "Sell High"
+
+    dg = _row("wr18nr", "WR", 18, 28.0, value=380.0, redraft_value=100.0)
+    rows = [dg] + _fillers("WR", 32)
+    out = _compute(monkeypatch, [dg], rows)
+    assert out["wr18nr"]["signal"] == "Downgrade"
 
 
 # ── source-shape guards ─────────────────────────────────────────────────
