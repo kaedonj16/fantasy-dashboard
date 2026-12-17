@@ -39,10 +39,12 @@ Properties
 """
 from __future__ import annotations
 
+import csv
 import gc
 import json
 import logging
 import os
+import re
 from collections import defaultdict
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
@@ -54,7 +56,7 @@ from dashboard_services.db import get_conn
 from dashboard_services.picks import load_pick_value_table
 from data_building.trade_intel._helpers import _decay_weight
 from data_building.trade_intel.league_types import LeagueType, calibration_mode
-from data_building.value_guardrails import HEADROOM_CAP_RATIO, ema_anchor_scale
+from data_building.value_guardrails import HEADROOM_CAP_RATIO, SF_NONQB_FLOOR_RATIO, ema_anchor_scale, joint_clamp_pair
 from data_building.value_model_training import _load_state, _save_state
 
 logger = logging.getLogger(__name__)
@@ -107,18 +109,16 @@ ANCHOR_BASKET_N    = 5     # anchor the top-N basket MEAN (not a single #1) to M
 TRADES_LOOKBACK_DAYS = 120 # only load trades from the last N days; decay is
                            # exponential (half-life 21d, floor 0.02 at the window edge)
 MIN_REDRAFT_NATIVE_TRADES = int(os.environ.get("MIN_REDRAFT_NATIVE_TRADES", "500"))
-# max fractional day-over-day change in a calibrated value. 0.10 = ±10%/day, so a
-# player mid-re-rating tops out near +95%/week. Raised from ±2%/day on
-# 2026-10-16 (Kaedon's call): at 2%/day the board took ~7 weeks to converge to
-# the fresh market blend after a shock (an injured player's stale price drained
-# at the max legal speed for ~51 days), while 10%/day still bounds any single
-# run's swing. The displayed value is COALESCE(calibrated, raw) - i.e. the
-# calibrated track is what shows whenever it exists - so capping the calibrated
-# daily move directly bounds how far a player's shown value can swing per run.
-# Kept in lock-step with the model board's _MAX_DAILY_MOVE via the SAME env
-# override: VALUE_MOVE_CAP_OVERRIDE bypasses both clamps for a one-off board
-# reset (set e.g. "50" ≈ unclamped for one run, then unset to resume the normal
-# 10%/day smoothing).
+# Max fractional day-over-day change for the PICK values written by this
+# module (see _write_pick_values). 0.10 = ±10%/day. PLAYER values are no
+# longer clamped here: since 2026-12-16 the model board's clamp in
+# value_model_training is the single player clamp (breaker-aware and
+# applied jointly across 1QB/SF), and a second clamp in this write layer
+# capped every served move twice. Picks keep a clamp in this module
+# because the pick file feeds back as the model build's pick table, where
+# an unclamped step compounds day over day. Reads the same env override as
+# the board clamp: VALUE_MOVE_CAP_OVERRIDE bypasses it for a one-off reset
+# (set e.g. "50" ≈ unclamped for one run, then unset).
 DAILY_MOVE_CAP     = float(os.environ.get("VALUE_MOVE_CAP_OVERRIDE", "0.10"))
 
 # ---------------------------------------------------------------------------
@@ -141,6 +141,11 @@ DAILY_MOVE_CAP     = float(os.environ.get("VALUE_MOVE_CAP_OVERRIDE", "0.10"))
 #   2. Top flip guard - calibration may not invert two top-50 players whose
 #      priors are within FLIP_GUARD_MAX_GAP unless the flip is earned with
 #      real, fresh native backing.
+#   3. Cross-format flip guard (2026-12-16) - after both solves, an
+#      RB/WR/TE pair may not sit in reverse order in SF vs 1QB unless the
+#      SF inversion is wide (>= CROSS_FLIP_GUARD_MAX_GAP in both formats)
+#      and earned in the SF segment. The per-format guards each run inside
+#      one solve and can never see the two boards disagree.
 # The third 2026-10-29 guard, the freshness shrink, was REMOVED on
 # 2026-12-01: it multiplied the solved deviation by trade age even though
 # age is already priced into the decay weights (and into backing itself),
@@ -157,6 +162,12 @@ FLIP_GUARD_TOP_N       = 50    # only the top-N players by prior are flip-guarde
 FLIP_GUARD_MAX_GAP     = 0.01  # prior gap (relative to the higher prior) under 1%
 FLIP_GUARD_MIN_BACKING = 10.0  # native backing that can earn a flip
 FLIP_GUARD_MAX_TRADE_AGE_DAYS = 14  # ...with a native trade at most this old
+# Cross-format guard (2026-12-16): a same-position pair may not sit in one
+# order in 1QB and the reverse order in SF unless the SF flip is real -
+# a >=2% gap in BOTH formats, earned with fresh native SF backing. SF
+# should reprice QBs, not silently reshuffle RB/WR/TE.
+CROSS_FLIP_GUARD_MAX_GAP = 0.02  # gap (relative to the higher value) under 2%
+CROSS_FLIP_GUARD_POSITIONS = ("RB", "WR", "TE")  # QBs are exempt by design
 
 
 def _borrow_discount(*, same_sf: bool, same_size: bool) -> float | None:
@@ -228,6 +239,116 @@ def _apply_flip_guard(
                 continue
             out[i] = prior[i]
             out[j] = prior[j]
+    return out
+
+
+def _apply_cross_format_flip_guard(
+    cal_1qb: np.ndarray,
+    cal_sf: np.ndarray,
+    positions: list,
+    native_backing_sf: np.ndarray,
+    newest_age_days_sf: list,
+    *,
+    max_gap: float = CROSS_FLIP_GUARD_MAX_GAP,
+) -> np.ndarray:
+    """Revert unearned cross-format inversions in the SF player values.
+
+    The per-format guard above runs inside each solve separately, so it
+    can never see that the two boards disagree: a back can be RB6 in 1QB
+    and RB7 in SF for no football reason. This guard runs AFTER both
+    solves, per position (RB/WR/TE only - QBs may reorder freely in SF),
+    walking each position in its 1QB order. When a player's SF value
+    passes the player directly ahead of him in 1QB order, the inversion
+    is reverted UNLESS it is both wide and earned:
+
+      * wide: the pair's gap is >= `max_gap` in BOTH formats, and
+      * earned: the passing player has native SF backing >=
+        FLIP_GUARD_MIN_BACKING and a native SF trade at most
+        FLIP_GUARD_MAX_TRADE_AGE_DAYS old.
+
+    Reversion is the minimal adjustment that restores the 1QB order:
+    the passing player's SF value is set equal to the value of the
+    player he passed (a tie, never a push past him). No other value
+    moves, and the 1QB values are never touched. Checking only the
+    adjacent predecessor is enough: any non-adjacent inversion is a
+    chain of adjacent ones, and each link is judged on its own gap and
+    the passing player's own backing. An earned wide inversion stays
+    and becomes the reference the next player is judged against.
+    Player slice only; returns the adjusted SF array.
+    """
+    out = np.array(cal_sf, dtype=float)
+    ref = np.asarray(cal_1qb, dtype=float)
+    backing = np.asarray(native_backing_sf, dtype=float)
+    n = min(len(out), len(ref))
+    if n < 2:
+        return out
+    reverted = 0
+    for pos in CROSS_FLIP_GUARD_POSITIONS:
+        idxs = [i for i in range(n)
+                if str(positions[i] or "").upper() == pos
+                and ref[i] > 0 and out[i] > 0]
+        idxs.sort(key=lambda i: (-ref[i], i))
+        ref_idx: int | None = None
+        for idx in idxs:
+            if ref_idx is None:
+                ref_idx = idx
+                continue
+            if out[idx] <= out[ref_idx]:
+                ref_idx = idx
+                continue
+            # idx passes ref_idx in SF while trailing him in 1QB.
+            gap_1qb = (ref[ref_idx] - ref[idx]) / ref[ref_idx]
+            gap_sf = (out[idx] - out[ref_idx]) / out[idx]
+            age = (newest_age_days_sf[idx]
+                   if idx < len(newest_age_days_sf) else None)
+            earned = (
+                backing[idx] >= FLIP_GUARD_MIN_BACKING
+                and age is not None
+                and age <= FLIP_GUARD_MAX_TRADE_AGE_DAYS
+            )
+            if gap_1qb < max_gap or gap_sf < max_gap or not earned:
+                out[idx] = out[ref_idx]
+                reverted += 1
+            # Whether the inversion was reverted (tie at the reference
+            # value) or earned (idx keeps his higher value), idx is the
+            # adjacent predecessor the next player is judged against;
+            # out[ref_idx] already holds the right reference either way.
+            ref_idx = idx
+    if reverted:
+        logger.info(
+            "[trade_value_model] Cross-format flip guard reverted %d "
+            "SF inversion(s) vs the 1QB order", reverted)
+    return out
+
+
+def _apply_sf_nonqb_floor(
+    cal_1qb: np.ndarray,
+    cal_sf: np.ndarray,
+    positions: list,
+    *,
+    ratio: float = SF_NONQB_FLOOR_RATIO,
+) -> np.ndarray:
+    """Floor each non-QB's calibrated SF value at ``ratio`` x its 1QB value.
+
+    The model board applies this floor (value_guardrails.sf_nonqb_floor)
+    but the WLS calibrated track never did, so a thin SF solve could
+    crater a non-QB's calibrated SF value far below his 1QB value (the
+    tail collapse: ~110 in 1QB, ~30 in SF). Same shared ratio constant
+    as the board. QBs are exempt (their SF premium is the point of the
+    format), picks are not in this slice, and a 0 1QB value floors at 0.
+    The floor is monotone in the 1QB value, so it cannot create a
+    cross-format inversion the flip guard just removed. Player slice
+    only; returns the adjusted SF array.
+    """
+    out = np.array(cal_sf, dtype=float)
+    ref = np.asarray(cal_1qb, dtype=float)
+    n = min(len(out), len(ref), len(positions))
+    for i in range(n):
+        if str(positions[i] or "").upper() in ("QB", "PICK"):
+            continue
+        floor = ratio * ref[i]
+        if out[i] < floor:
+            out[i] = floor
     return out
 
 
@@ -857,7 +978,11 @@ def _band_pick_values(values, priors, has_real_prior, min_lift, max_lift):
 
 
 def _clamp_to_prev(new_val, prev_val):
-    """Bound a new calibrated value to ±DAILY_MOVE_CAP of its previous value.
+    """Bound a new PICK value to ±DAILY_MOVE_CAP of its previous value.
+
+    Player values are NOT clamped in this module anymore (the model board
+    clamp is the single player clamp); this remains only as the fallback
+    for pick keys that exist in just one format in _write_pick_values.
 
     Returns new_val unchanged when there is no usable history (first run / new
     player), so values can still establish freely but can't swing day to day.
@@ -894,8 +1019,9 @@ def _write_calibrated(rows: list[dict], league_size: int = 10) -> int:
 
     Writes are chunked into _WRITE_BATCH-row transactions: one transaction
     spanning the whole ~2k-row player set holds locks (and one failure
-    rolls back everything) on the small production Postgres. The math,
-    clamp and columns are unchanged — only the transaction grain moved.
+    rolls back everything) on the small production Postgres. Values are
+    written unclamped: the model board's day-over-day clamp is the single
+    player clamp (see the clamp section in value_model_training).
     """
     if not rows:
         return 0
@@ -915,13 +1041,21 @@ def _write_calibrated(rows: list[dict], league_size: int = 10) -> int:
                 "ALTER TABLE player_values "
                 "ADD COLUMN IF NOT EXISTS calibration_newest_trade_age_days NUMERIC"
             )
-            prev = _prev_values(conn, col_1qb, col_sf, [r["player_id"] for r in batch])
+            conn.execute(
+                "ALTER TABLE player_values "
+                "ADD COLUMN IF NOT EXISTS calibration_backing_native NUMERIC, "
+                "ADD COLUMN IF NOT EXISTS calibration_backing_native_sf NUMERIC"
+            )
             for r in batch:
-                p1, psf = prev.get(str(r["player_id"]), (None, None))
+                # No day-over-day clamp here anymore (2026-12-16): the
+                # model board clamp is the single player clamp, applied
+                # jointly across formats with the event breaker. Writing
+                # unclamped calibrated values also stops the two stacked
+                # clamps from capping a served move twice.
                 params: dict = {
                     "player_id": r["player_id"],
-                    "v1":  _clamp_to_prev(r["calibrated_value_1qb"], p1),
-                    "vsf": _clamp_to_prev(r["calibrated_value_sf"], psf),
+                    "v1":  r["calibrated_value_1qb"],
+                    "vsf": r["calibrated_value_sf"],
                 }
                 extra = ""
                 if league_size == 10:
@@ -929,11 +1063,19 @@ def _write_calibrated(rows: list[dict], league_size: int = 10) -> int:
                              ", calibration_source = %(calibration_source)s"
                              ", calibration_backing = %(calibration_backing)s"
                              ", calibration_backing_sf = %(calibration_backing_sf)s"
+                             ", calibration_backing_native = %(calibration_backing_native)s"
+                             ", calibration_backing_native_sf = %(calibration_backing_native_sf)s"
                              ", calibration_newest_trade_age_days = %(newest_trade_age_days)s")
                     params["calibration_weight"] = r["calibration_weight"]
                     params["calibration_source"] = r["calibration_source"]
                     params["calibration_backing"] = r.get("calibration_backing", 0.0)
                     params["calibration_backing_sf"] = r.get("calibration_backing_sf", 0.0)
+                    # Native-segment backing (no borrowed tiers), persisted
+                    # for the board clamp's event breaker: the blended
+                    # backing above includes discounted borrowed trades
+                    # and would overstate a player's own-segment evidence.
+                    params["calibration_backing_native"] = r.get("calibration_backing_native", 0.0)
+                    params["calibration_backing_native_sf"] = r.get("calibration_backing_native_sf", 0.0)
                     params["newest_trade_age_days"] = r.get("newest_trade_age_days")
                 conn.execute(
                     f"""
@@ -963,9 +1105,7 @@ def _write_redraft_values(
     for start in range(0, len(rows), _WRITE_BATCH):
         batch = rows[start:start + _WRITE_BATCH]
         with _wls_conn() as conn:
-            prev = _prev_values(conn, col_1qb, col_sf, [r["player_id"] for r in batch])
             for r in batch:
-                p1, psf = prev.get(str(r["player_id"]), (None, None))
                 assignments = []
                 if write_1qb:
                     assignments.append(f"{col_1qb} = %(v1)s")
@@ -976,8 +1116,10 @@ def _write_redraft_values(
                     "WHERE player_id = %(player_id)s",
                     {
                         "player_id": r["player_id"],
-                        "v1":  _clamp_to_prev(r["redraft_value_1qb"], p1),
-                        "vsf": _clamp_to_prev(r["redraft_value_sf"], psf),
+                        # Unclamped, same as the dynasty writer: the model
+                        # board clamp is the single player clamp.
+                        "v1":  r["redraft_value_1qb"],
+                        "vsf": r["redraft_value_sf"],
                     },
                 )
         written += len(batch)
@@ -999,24 +1141,68 @@ def _read_prev_pick_values() -> tuple[dict, dict]:
     return {}, {}
 
 
+def _pick_scale_change(values: dict, prev: dict) -> bool:
+    """True when a pick dict's move vs its previous file is a uniform
+    scale change rather than per-pick repricing: at least 4 shared keys,
+    the median ratio moves by more than DAILY_MOVE_CAP, and at least 80%
+    of shared keys sit within ±3% of that median ratio. A table-wide
+    rescale (anchor/scale correction) is not noise to damp — clamping it
+    at 10%/day left half the buckets laddering at exactly -10.00% while
+    sibling buckets jumped free (2026-12-16 audit) — so scale changes are
+    exempt from the pick clamp. Genuinely mixed moves are not exempt.
+    """
+    ratios = []
+    for k, v in values.items():
+        p = prev.get(k)
+        if p and float(p) > 0 and v is not None and float(v) > 0:
+            ratios.append(float(v) / float(p))
+    if len(ratios) < 4:
+        return False
+    ratios.sort()
+    median = ratios[len(ratios) // 2]
+    if abs(median - 1.0) <= DAILY_MOVE_CAP:
+        return False
+    near = sum(1 for r in ratios if abs(r / median - 1.0) <= 0.03)
+    return near / len(ratios) >= 0.8
+
+
 def _write_pick_values(pick_values_1qb: dict[str, float], pick_values_sf: dict[str, float]) -> None:
     """
     Write WLS-derived pick values to a JSON file consumed by load_pick_value_table().
     Keys are in load_pick_value_table() format: '{year}_{rd}_{bucket}'.
 
     Each value is clamped to ±DAILY_MOVE_CAP vs the value in the file
-    being overwritten — the same _clamp_to_prev the calibrated player
-    writes use. This file feeds back as the model build's pick table, so
-    an unclamped step here compounds day over day; player writes were
-    clamped all along and pick writes were not, which is how 1QB bucket
-    picks ran ~+19%/day for a week in December 2026. Keys with no
-    previous value pass through unclamped.
+    being overwritten. This file feeds back as the model build's pick
+    table, so an unclamped step here compounds day over day; player
+    writes were clamped all along and pick writes were not, which is how
+    1QB bucket picks ran ~+19%/day for a week in December 2026. Keys with
+    no previous value pass through unclamped.
+
+    Two refinements (2026-12-16): the clamp is applied JOINTLY across
+    formats (joint_clamp_pair: when either format's move exceeds the cap,
+    both are scaled by the same factor, so the clamp cannot flip a pick
+    between 1QB and SF), and a uniform table-wide scale change is exempt
+    (see _pick_scale_change) instead of laddering at the cap for days.
     """
     prev_1qb, prev_sf = _read_prev_pick_values()
-    clamped_1qb = {k: _clamp_to_prev(v, prev_1qb.get(k))
-                   for k, v in pick_values_1qb.items()}
-    clamped_sf = {k: _clamp_to_prev(v, prev_sf.get(k))
-                  for k, v in pick_values_sf.items()}
+    exempt_1qb = _pick_scale_change(pick_values_1qb, prev_1qb)
+    exempt_sf = _pick_scale_change(pick_values_sf, prev_sf)
+    clamped_1qb: dict = {}
+    clamped_sf: dict = {}
+    for k in set(pick_values_1qb) | set(pick_values_sf):
+        v1 = pick_values_1qb.get(k)
+        vsf = pick_values_sf.get(k)
+        if v1 is not None and vsf is not None \
+                and prev_1qb.get(k) and prev_sf.get(k):
+            n1, nsf = joint_clamp_pair(
+                v1, prev_1qb[k], vsf, prev_sf[k], DAILY_MOVE_CAP)
+            clamped_1qb[k] = round(float(n1), 2) if not exempt_1qb else v1
+            clamped_sf[k] = round(float(nsf), 2) if not exempt_sf else vsf
+        else:
+            if v1 is not None:
+                clamped_1qb[k] = v1 if exempt_1qb else _clamp_to_prev(v1, prev_1qb.get(k))
+            if vsf is not None:
+                clamped_sf[k] = vsf if exempt_sf else _clamp_to_prev(vsf, prev_sf.get(k))
 
     today = date.today().isoformat()
     payload = {"date": today, "1qb": clamped_1qb, "sf": clamped_sf}
@@ -1024,6 +1210,99 @@ def _write_pick_values(pick_values_1qb: dict[str, float], pick_values_sf: dict[s
     (DATA_DIR / "pick_values_wls_latest.json").write_text(json.dumps(payload, indent=2))
 
     logger.info("[trade_value_model] Wrote %d WLS pick values", len(clamped_1qb))
+
+
+# ---------------------------------------------------------------------------
+# DynastyProcess pick priors (2026-12-16)
+# ---------------------------------------------------------------------------
+# The pick-stats prior (load_pick_value_table(use_wls_overlay=False)) is
+# trade-derived but circular — analytics splits package value using the
+# pick table itself — and it cannot exist at all for round-5 buckets
+# (pick stats cap at round 4) or for thin buckets under the trade-count
+# gate. DynastyProcess publishes independent bucket values for BOTH
+# formats in the same CSV the player boards already read, so those are
+# the external prior for every bucket key DP publishes: the solve pulls
+# toward them and the [0.75, 1.25]x band binds against them. Keys DP
+# does not publish keep the existing pick-stats / floor behavior.
+
+_DP_PICK_NAME_RE = re.compile(
+    r"^(\d{4})\s+(Early|Mid|Late)\s+(\d+)(?:st|nd|rd|th)$", re.IGNORECASE)
+
+DYNASTYPROCESS_VALUES_PATH = DATA_DIR / "dynastyprocess_values.csv"
+
+
+def _load_dp_pick_priors(board_top_1qb: float, board_top_sf: float,
+                         path: Path | None = None) -> dict[str, dict[str, float]]:
+    """DP bucket values normalized onto the pick-table scale, per format.
+
+    Returns {"2027_1_early": {"1qb": v, "sf": v}, ...}. Normalization is
+    the codebase's external-pick pattern (see
+    dashboard_services.picks._load_fc_slot_pick_values): raw value x
+    (our board's top player value / DP's top player value), per format,
+    so a DP bucket lands on the same 0-999.9 scale as the rest of the
+    pick table. Keys DP does not publish are absent — never fabricated.
+    Returns {} when the CSV or either board top is unusable.
+    """
+    path = path or DYNASTYPROCESS_VALUES_PATH
+    if board_top_1qb <= 0 or board_top_sf <= 0 or not path.exists():
+        return {}
+    picks: dict[str, tuple[float, float]] = {}
+    top_1qb = top_sf = 0.0
+    try:
+        with path.open(newline="", encoding="utf-8") as fh:
+            for row in csv.DictReader(fh):
+                name = (row.get("player") or "").strip()
+                try:
+                    v1 = float(row.get("value_1qb") or 0)
+                    v2 = float(row.get("value_2qb") or 0)
+                except (TypeError, ValueError):
+                    continue
+                m = _DP_PICK_NAME_RE.match(name)
+                if m:
+                    key = f"{m.group(1)}_{int(m.group(3))}_{m.group(2).lower()}"
+                    picks[key] = (v1, v2)
+                else:
+                    top_1qb = max(top_1qb, v1)
+                    top_sf = max(top_sf, v2)
+    except Exception:
+        logger.warning("[trade_value_model] Failed to load DP pick priors",
+                       exc_info=True)
+        return {}
+    if top_1qb <= 0 or top_sf <= 0:
+        return {}
+    scale_1qb = board_top_1qb / top_1qb
+    scale_sf = board_top_sf / top_sf
+    out: dict[str, dict[str, float]] = {}
+    for key, (v1, v2) in picks.items():
+        entry: dict[str, float] = {}
+        if v1 > 0:
+            entry["1qb"] = round(v1 * scale_1qb, 2)
+        if v2 > 0:
+            entry["sf"] = round(v2 * scale_sf, 2)
+        if entry:
+            out[key] = entry
+    return out
+
+
+def _resolve_pick_prior(key: str, fmt: str, dp_pick_priors: dict,
+                        ext_pick_values: dict) -> float | None:
+    """Real external prior for one pick key/format, or None (floor-only).
+
+    DP bucket values win where DP publishes the key — an independent
+    market source, with actual 2QB values for SF instead of the old flat
+    x1.5. Everything else falls back to the pick-stats table exactly as
+    before, its SF axis at x1.5 of the format-agnostic table value.
+    """
+    # key format: "pick_{year}_{rd}_{bucket}" - strip prefix for lookup
+    lookup = key[len("pick_"):]  # e.g. "2026_1_early"
+    dp = dp_pick_priors.get(lookup)
+    if dp is not None and dp.get(fmt):
+        return float(dp[fmt])
+    val = ext_pick_values.get(lookup) or ext_pick_values.get(lookup.rsplit("_", 1)[0])
+    if not val:
+        return None
+    val = float(val)
+    return val * 1.5 if fmt == "sf" else val
 
 
 # ---------------------------------------------------------------------------
@@ -1134,23 +1413,38 @@ def run_trade_value_model(
         n_pl, len(pick_keys), N, has_1qb, has_sf,
     )
 
+    # DynastyProcess bucket priors: an independent external anchor for
+    # every bucket key DP publishes (both formats, every round it
+    # publishes — round 5 included, which pick stats can never price).
+    # Normalized against this run's own player-prior board tops.
+    try:
+        _board_top_1qb = max(float(p["value_1qb"]) for p in player_prior.values())
+        _board_top_sf = max(float(p["value_sf"]) for p in player_prior.values())
+        dp_pick_priors = _load_dp_pick_priors(_board_top_1qb, _board_top_sf)
+        if dp_pick_priors:
+            logger.info("[trade_value_model] Loaded %d DP pick bucket priors",
+                        len(dp_pick_priors))
+    except Exception as e:
+        logger.warning("[trade_value_model] Failed to load DP pick priors: %s", e)
+        dp_pick_priors = {}
+
     # Build prior vectors: player priors then pick priors
-    def _pick_prior_lookup(key: str) -> float | None:
-        # key format: "pick_{year}_{rd}_{bucket}" - strip prefix for lookup
-        lookup = key[len("pick_"):]  # e.g. "2026_1_early"
-        val = ext_pick_values.get(lookup) or ext_pick_values.get(lookup.rsplit("_", 1)[0])
-        return float(val) if val else None
+    def _pick_prior_lookup(key: str, fmt: str) -> float | None:
+        return _resolve_pick_prior(key, fmt, dp_pick_priors, ext_pick_values)
 
     def _pick_prior(key: str, fmt: str) -> float:
-        val = _pick_prior_lookup(key)
+        val = _pick_prior_lookup(key, fmt)
         return val if val is not None else 50.0  # 50-point floor if no external prior
 
-    # Which picks carry a REAL external prior (vs the 50-point floor).
-    # Only real-prior picks are banded to their prior after the solve;
-    # the external table is format-agnostic, so one flag per pick serves
-    # both axes (the SF prior is the same value x 1.5, applied below).
-    pick_has_real_prior = [_pick_prior_lookup(k) is not None
-                           for k in pick_keys]
+    # Which picks carry a REAL external prior (vs the 50-point floor),
+    # per format: a DP-published bucket is real-prior on both axes,
+    # while the pick-stats fallback's SF axis derives from the same
+    # table value. Only real-prior picks are banded to their prior
+    # after the solve.
+    pick_has_real_prior_1qb = [_pick_prior_lookup(k, "1qb") is not None
+                               for k in pick_keys]
+    pick_has_real_prior_sf = [_pick_prior_lookup(k, "sf") is not None
+                              for k in pick_keys]
 
     prior_1qb = np.array(
         [player_prior[pid]["value_1qb"] for pid in player_ids] +
@@ -1158,7 +1452,7 @@ def run_trade_value_model(
     )
     prior_sf = np.array(
         [player_prior[pid]["value_sf"] for pid in player_ids] +
-        [_pick_prior(k, "sf") * 1.5 for k in pick_keys]
+        [_pick_prior(k, "sf") for k in pick_keys]
     )
 
     # Log top 5 player priors
@@ -1278,10 +1572,10 @@ def run_trade_value_model(
     # asymmetry let 1QB bucket picks compound ~+19%/day for a week,
     # because the written pick file feeds back as the next run's prior.
     v_1qb_pos[n_pl:] = _band_pick_values(
-        v_1qb[n_pl:], prior_1qb[n_pl:], pick_has_real_prior,
+        v_1qb[n_pl:], prior_1qb[n_pl:], pick_has_real_prior_1qb,
         min_lift, max_lift)
     v_sf_pos[n_pl:] = _band_pick_values(
-        v_sf[n_pl:], prior_sf[n_pl:], pick_has_real_prior,
+        v_sf[n_pl:], prior_sf[n_pl:], pick_has_real_prior_sf,
         min_lift, max_lift)
 
     # Normalize by anchoring the top-N basket MEAN to MAX_VALUE (not a single #1
@@ -1372,9 +1666,8 @@ def run_trade_value_model(
     # guard's earned-flip test and the persisted newest_trade_age_days
     # diagnostic - since 2026-12-01 they no longer scale values (the old
     # freshness shrink double-counted age already priced into the decay
-    # weights). The flip guard runs before rows are written, so the daily
-    # move clamp in _write_calibrated/_write_redraft_values still bounds
-    # the final day-over-day step.
+    # weights). Rows are written unclamped; the model board's clamp is the
+    # single day-over-day bound on the served value.
     ages_1qb: list = []
     ages_sf: list = []
     if n_pl > 0:
@@ -1387,6 +1680,20 @@ def run_trade_value_model(
             v_1qb_norm[:n_pl], prior_1qb[:n_pl], backing_1qb_native, ages_1qb)
         v_sf_norm[:n_pl] = _apply_flip_guard(
             v_sf_norm[:n_pl], prior_sf[:n_pl], backing_sf_native, ages_sf)
+        # Cross-format guard: with both solves final, stop SF from
+        # silently reordering RB/WR/TE against the 1QB board (see
+        # _apply_cross_format_flip_guard). Runs before rows are built,
+        # so the daily move clamp in the writers still bounds the step.
+        _positions = [player_prior[pid].get("position") for pid in player_ids]
+        v_sf_norm[:n_pl] = _apply_cross_format_flip_guard(
+            v_1qb_norm[:n_pl], v_sf_norm[:n_pl], _positions,
+            backing_sf_native, ages_sf)
+        # Non-QB SF floor on the calibrated track (the board layer has
+        # always had one; this track did not): no non-QB's calibrated SF
+        # value ships below SF_NONQB_FLOOR_RATIO x his calibrated 1QB
+        # value. Runs after both guards, before rows are built.
+        v_sf_norm[:n_pl] = _apply_sf_nonqb_floor(
+            v_1qb_norm[:n_pl], v_sf_norm[:n_pl], _positions)
 
     # --- Player output ---
     out_rows = []
@@ -1410,6 +1717,8 @@ def run_trade_value_model(
                 "calibration_source":    "trade_wls",
                 "calibration_backing":    round(float(backing_1qb[i]), 4) if i < len(backing_1qb) else 0.0,
                 "calibration_backing_sf": round(float(sf_backing[i]), 4) if i < len(sf_backing) else 0.0,
+                "calibration_backing_native":    round(float(backing_1qb_native[i]), 4) if i < len(backing_1qb_native) else 0.0,
+                "calibration_backing_native_sf": round(float(backing_sf_native[i]), 4) if i < len(backing_sf_native) else 0.0,
                 # Diagnostic for the history snapshot: age of this player's
                 # newest native 1QB-segment trade (None = no dated trade).
                 "newest_trade_age_days":  (round(float(ages_1qb[i]), 1)

@@ -17,7 +17,7 @@ from dashboard_services.api import get_nfl_state
 from dashboard_services.picks import is_dead_pick, load_pick_value_table
 from data_building.external_data.player_history import load_player_history_df, build_player_history_features
 from data_building.external_data.player_investment import load_player_investment_context
-from data_building.value_guardrails import basket_mean, blend_wls_value, ema_anchor_scale, headroom_capped, overmarket_capped, qb_te_fc_capped, quantile_map_to_reference, scarcity_curve_correct, sf_nonqb_floor
+from data_building.value_guardrails import basket_mean, blend_wls_value, breaker_cap, ema_anchor_scale, headroom_capped, joint_clamp_pair, move_directions_agree, overmarket_capped, qb_te_fc_capped, quantile_map_to_reference, scarcity_curve_correct, sf_nonqb_floor
 from utils.paths import DATA_DIR
 from utils.utils import load_teams_index, bucket_for_slot, normalize_name, load_players_index, load_model_value_table
 from utils.coerce import safe_int as _safe_int
@@ -204,7 +204,7 @@ def _load_prev_board_from_db() -> dict[str, dict]:
             _prev_date = str(_row["d"])
             _rows = _conn.execute(
                 """
-                SELECT player_id, value, sf_value,
+                SELECT player_id, value, sf_value, team,
                        value_8, value_12, value_14,
                        sf_value_8, sf_value_12, sf_value_14
                 FROM player_value_history
@@ -223,6 +223,10 @@ def _load_prev_board_from_db() -> dict[str, dict]:
                 "sf_value_8":  float(_r["sf_value_8"]  or 0),
                 "sf_value_12": float(_r["sf_value_12"] or 0),
                 "sf_value_14": float(_r["sf_value_14"] or 0),
+                # Yesterday's NFL team, for the move-cap event breaker's
+                # team-change signal (trade / FA signing since the last
+                # snapshot). May be absent on older history rows.
+                "team":        str(_r["team"] or ""),
             }
         print(f"[rewrite_value_table] prev board from DB: {len(result)} players (as_of={_prev_date})")
         return result
@@ -799,21 +803,68 @@ def market_blend_value(fc_val: float, ktc_norm: float, dp_norm: float,
     return blended, sec_val
 
 
-def sf_market_blend_value(fc_for_sf: float, ktc_sf_norm: float,
-                          dp_2qb_norm: float) -> float:
-    """The Superflex market blend for one player: FC SF at 0.50 plus the
-    second source (KTC superflex, DP 2QB fallback) at 0.30, renormalized
-    over the sources that cover the player."""
-    sec_val, _from_ktc = second_source_pick(ktc_sf_norm, dp_2qb_norm)
-    weighted_sum = 0.0
-    total_weight = 0.0
-    if fc_for_sf and float(fc_for_sf) > 0:
-        weighted_sum += 0.50 * float(fc_for_sf)
-        total_weight += 0.50
-    if sec_val > 0:
-        weighted_sum += 0.30 * sec_val
-        total_weight += 0.30
-    return weighted_sum / total_weight if total_weight > 0 else 0.0
+# Minimum players with both an FC 1QB and an FC SF value before a
+# position's SF factor is trusted; below that the position falls back
+# to factor 1.0 (see sf_prior_value).
+SF_FACTOR_MIN_PLAYERS = 3
+
+
+def fc_sf_position_factors(fc_1qb_raw: dict, fc_sf_raw: dict) -> dict[str, float]:
+    """Per-position Superflex factors from FantasyCalc's own two boards.
+
+    ``fc_1qb_raw`` / ``fc_sf_raw`` map player_id -> (position, raw FC
+    value). FC's SF board is its 1QB board scaled by a per-position
+    factor (verified on the stored snapshot: QB ~1.85, RB ~0.91,
+    WR ~0.99, TE ~1.08, with zero non-QB reordering), so the factor for
+    a position is the median SF/1QB ratio over the players present on
+    both boards that run. Positions with fewer than
+    SF_FACTOR_MIN_PLAYERS paired players are omitted; callers fall
+    back to 1.0 for them.
+    """
+    import statistics
+
+    ratios: dict[str, list[float]] = {}
+    for pid, (pos, val_1qb) in (fc_1qb_raw or {}).items():
+        sf_entry = (fc_sf_raw or {}).get(pid)
+        if not sf_entry:
+            continue
+        pos_sf, val_sf = sf_entry
+        position = str(pos or pos_sf or "").strip().upper()
+        if not position:
+            continue
+        try:
+            v1, vsf = float(val_1qb), float(val_sf)
+        except (TypeError, ValueError):
+            continue
+        if v1 > 0 and vsf > 0:
+            ratios.setdefault(position, []).append(vsf / v1)
+    return {
+        pos: float(statistics.median(rs))
+        for pos, rs in ratios.items()
+        if len(rs) >= SF_FACTOR_MIN_PLAYERS and float(statistics.median(rs)) > 0
+    }
+
+
+def sf_prior_value(blend_1qb_value: float, position: str | None,
+                   factors: dict[str, float]) -> float:
+    """The Superflex prior for one player (Option A, 2026-12-16).
+
+    Built from the SAME 1QB market blend as the 1QB prior, scaled by
+    the player's per-position FC SF factor. Within a position every
+    player is multiplied by the same positive factor, so the SF
+    prior's within-position order is the 1QB prior's order by
+    construction; only QBs (and, mildly, TEs) change level, via their
+    factor. The old SF prior blended in the KTC-Superflex / DP-2QB
+    boards, whose independent non-QB order imported positional flips
+    that were never intended (the SF boards were adopted only for the
+    QB premium). A position missing from ``factors`` (no usable FC SF
+    data that run) falls back to factor 1.0: the player keeps his 1QB
+    blend value rather than being zeroed.
+    """
+    if not blend_1qb_value or float(blend_1qb_value) <= 0:
+        return 0.0
+    factor = (factors or {}).get(str(position or "").strip().upper(), 1.0)
+    return float(blend_1qb_value) * float(factor)
 
 
 def dp_effective_weight(dp_frame=None, *, today: date | None = None) -> tuple[float, Optional[date]]:
@@ -912,8 +963,10 @@ def _daily_move_cap() -> float:
     at 2%/day the board took weeks to converge to the fresh market blend
     after a shock). VALUE_MOVE_CAP_OVERRIDE lets a one-off run bypass the
     clamp for an intentional board reset (set e.g. "50" ≈ unclamped for one
-    run, then unset). Kept in lock-step with
-    trade_value_model.DAILY_MOVE_CAP, which reads the same env var.
+    run, then unset). Since 2026-12-16 this is the ONLY player-value clamp:
+    the WLS write layer no longer clamps calibrated values (two 10% clamps
+    in series capped a move twice). The pick clamp in trade_value_model
+    still reads the same env var for its own track.
     """
     return float(os.environ.get("VALUE_MOVE_CAP_OVERRIDE", "0.10"))
 
@@ -923,6 +976,26 @@ def _clamp_board_value(cur: float, old: float, cap: float) -> float:
     _lo = old * (1.0 - cap)
     _hi = old * (1.0 + cap)
     return round(min(max(float(cur), _lo), _hi), 1)
+
+
+def _load_ir_pids() -> set:
+    """Player ids with an IR / season-ending designation in the ESPN injury
+    cache the pipeline already maintains (dashboard_services.injury_return,
+    refreshed daily by cron). Disk cache only, stale allowed: this feeds
+    the move-cap event breaker, so a day-old designation is fine and a
+    fetch must never block or fail the board build. Empty on any problem.
+    """
+    try:
+        from dashboard_services.injury_return import _load_disk
+        rows = _load_disk(allow_stale=True) or {}
+    except Exception:
+        return set()
+    out = set()
+    for pid, row in rows.items():
+        status = str((row or {}).get("status") or "").upper()
+        if "INJURED RESERVE" in status or status == "IR" or "SEASON" in status:
+            out.add(str(pid))
+    return out
 
 
 def rewrite_value_table_with_model() -> Path:
@@ -973,6 +1046,43 @@ def rewrite_value_table_with_model() -> Path:
     except Exception as _wls_err:
         print(f"[rewrite_value_table] WLS load skipped: {_wls_err}")
 
+    # Native-segment backing + newest native trade age, for the move-cap
+    # event breaker (signal (c) in value_guardrails.breaker_cap). Separate
+    # best-effort load: the native columns are written by the WLS run and
+    # may not exist until its first post-2026-12-16 run; absence just means
+    # the trade-evidence breaker cannot fire yet.
+    wls_backing_native: dict[str, float] = {}
+    wls_backing_native_sf: dict[str, float] = {}
+    wls_newest_age: dict[str, float] = {}
+    try:
+        from dashboard_services.db import get_conn as _get_conn2
+        with _get_conn2() as _conn2:
+            _nat_rows = _conn2.execute(
+                "SELECT player_id, calibration_backing_native, "
+                "       calibration_backing_native_sf, "
+                "       calibration_newest_trade_age_days "
+                "FROM player_values"
+            ).fetchall()
+        for _r in _nat_rows:
+            _pid = str(_r["player_id"])
+            if _r["calibration_backing_native"] is not None:
+                wls_backing_native[_pid] = max(0.0, float(_r["calibration_backing_native"]))
+            if _r["calibration_backing_native_sf"] is not None:
+                wls_backing_native_sf[_pid] = max(0.0, float(_r["calibration_backing_native_sf"]))
+            if _r["calibration_newest_trade_age_days"] is not None:
+                wls_newest_age[_pid] = float(_r["calibration_newest_trade_age_days"])
+        print(f"[rewrite_value_table] WLS native backing for "
+              f"{len(wls_backing_native)} players (move-cap breaker)")
+    except Exception as _nat_err:
+        print(f"[rewrite_value_table] WLS native backing load skipped: {_nat_err}")
+
+    # Event-breaker hard signals resolved once per run: IR / season-ending
+    # designations from the ESPN injury cache. The team-change signal is
+    # resolved per player in the build loop (current team vs yesterday's
+    # snapshot team in _prev_board).
+    _ir_pids = _load_ir_pids()
+    _breaker_pids: set = set()
+
     # Previous board values (for the ±10% per-player day-over-day move clamp).
     # Primary source: player_value_history DB (durable across Render's ephemeral
     # cron containers). Fallback: model_values.json (local dev / DB unavailable).
@@ -1005,10 +1115,10 @@ def rewrite_value_table_with_model() -> Path:
     # Max day-over-day move per player (the only smoothing on this board).
     # ±10%/day: a player mid-re-rating converges to the fresh blend in ~a week
     # instead of the ~7 weeks ±2%/day took after a shock, while still bounding
-    # any single day's swing. Kept in lock-step with
-    # trade_value_model.DAILY_MOVE_CAP so the model board and the served
-    # calibrated track move at the same rate. VALUE_MOVE_CAP_OVERRIDE (read by
-    # _daily_move_cap) bypasses the clamp for a one-off reset run.
+    # any single day's swing. Since 2026-12-16 the served calibrated track
+    # is written unclamped by the WLS layer and blends into this board, so
+    # this clamp is the single cap on the served value. VALUE_MOVE_CAP_OVERRIDE
+    # (read by _daily_move_cap) bypasses the clamp for a one-off reset run.
     _MAX_DAILY_MOVE = _daily_move_cap()
 
     # CRITICAL FIX: Load vendor values to use directly when available
@@ -1017,6 +1127,11 @@ def rewrite_value_table_with_model() -> Path:
 
     # Build vendor value lookup for 1QB
     vendor_values: dict[str, float] = {}
+    # Raw (unnormalized) FC values by player, kept alongside the
+    # normalized lookup so the SF per-position factors below are
+    # measured on FC's own scale, not on two independently
+    # min-max-normalized scales.
+    fc_1qb_raw: dict[str, tuple] = {}
 
     # Get FC values normalized to a 0-999.9 scale (lowest FC player → 0, highest → 999.9)
     if not fc_df.empty and "fc_value" in fc_df.columns and "sleeper_id" in fc_df.columns:
@@ -1033,12 +1148,14 @@ def rewrite_value_table_with_model() -> Path:
                 # distribution: the second sources are quantile-mapped
                 # onto this scale below, not min-max stretched themselves.
                 vendor_values[pid] = (float(fc_val) - fc_min) / fc_range * 999.9
+                fc_1qb_raw[pid] = (row.get("position"), float(fc_val))
     else:
         print("[DEBUG] vendor_values section SKIPPED due to missing conditions")
 
     # Load FC SF (numQbs=2) values — gives QBs their proper SF market premium.
     # Min-max normalized to 0-999.9 (same scale as the 1QB FC values).
     fc_sf_by_sid: dict[str, float] = {}
+    fc_sf_raw_by_sid: dict[str, tuple] = {}
     try:
         from data_building.external_data.external_values_scraper import load_fantasycalc_sf_api_values
         _fc_sf_rows = load_fantasycalc_sf_api_values() or []
@@ -1053,14 +1170,24 @@ def rewrite_value_table_with_model() -> Path:
                     _v = _r.get("value")
                     if _sid and _v and float(_v) > 0:
                         fc_sf_by_sid[_sid] = (float(_v) - _fc_sf_min) / _fc_sf_range * 999.9
+                        fc_sf_raw_by_sid[_sid] = (_r.get("position"), float(_v))
             print(f"[rewrite_value_table] Loaded {len(fc_sf_by_sid)} FC SF values (numQbs=2)")
         else:
-            print("[rewrite_value_table] FC SF CSV missing — SF QB premium will use the second source only")
+            print("[rewrite_value_table] FC SF CSV missing — SF position factors fall back to 1.0")
     except Exception as _e:
         print(f"[rewrite_value_table] FC SF load failed: {_e}")
 
-    # Build Superflex vendor value lookup from FC SF + second source (KTC SF, DP 2QB fallback)
-    sf_vendor_values: dict[str, float] = {}
+    # Superflex prior (Option A): the SAME 1QB market blend, scaled per
+    # position by factors measured this run from FC's SF/1QB boards
+    # (see sf_prior_value). The SF prior is computed per player in the
+    # main loop below, off that player's own 1QB blend.
+    sf_pos_factors = fc_sf_position_factors(fc_1qb_raw, fc_sf_raw_by_sid)
+    print(f"[rewrite_value_table] FC SF position factors: "
+          f"{ {k: round(v, 3) for k, v in sorted(sf_pos_factors.items())} }")
+    for _pos in ("QB", "RB", "WR", "TE"):
+        if _pos not in sf_pos_factors:
+            print(f"[rewrite_value_table] No FC SF factor for {_pos} — "
+                  f"SF prior falls back to factor 1.0 for that position")
 
     # Per-league-size FantasyCalc values drive the market-based league-size curve
     # (value_n = base * FC@n / FC@10), replacing the retired usage engine. These
@@ -1177,7 +1304,6 @@ def rewrite_value_table_with_model() -> Path:
     # value_guardrails): a player's second-source read is the FC value at
     # his rank in that source, so only the source's ORDER carries across.
     _fc_ref_1qb = sorted(vendor_values.values(), reverse=True)
-    _fc_ref_sf = sorted(fc_sf_by_sid.values(), reverse=True)
 
     def _quantile_map_dict(raw_map: dict, reference: list[float]) -> dict:
         if not raw_map or not reference:
@@ -1189,41 +1315,9 @@ def rewrite_value_table_with_model() -> Path:
 
     ktc_1qb_qmap = _quantile_map_dict(ktc_1qb_map, _fc_ref_1qb)
     dp_1qb_qmap = _quantile_map_dict(dp_1qb_map, _fc_ref_1qb)
-    # If the FC SF file ever fails to load, the SF second sources map
-    # onto the 1QB FC distribution rather than dropping out entirely.
-    _fc_ref_sf_eff = _fc_ref_sf or _fc_ref_1qb
-    ktc_sf_qmap = _quantile_map_dict(ktc_sf_map, _fc_ref_sf_eff)
-    dp_2qb_qmap = _quantile_map_dict(dp_2qb_map, _fc_ref_sf_eff)
 
     def _ktc_1qb_norm(key) -> float:
         return market_map_lookup(ktc_1qb_qmap, key)
-
-    def _ktc_sf_norm(key) -> float:
-        return market_map_lookup(ktc_sf_qmap, key)
-
-    # Build sf_vendor_values for each player
-    players_index = load_players_index() or {}
-    for pid_key, meta in players_index.items():
-        pid = str(pid_key)
-        name = meta.get("name", "").strip()
-        team = meta.get("team", "").strip()
-
-        # Use FC SF (numQbs=2) as the primary vendor signal for SF blending.
-        # Falls back to 1QB FC only when SF CSV is unavailable.
-        fc_sf_norm = fc_sf_by_sid.get(pid, 0.0)
-        fc_for_sf  = fc_sf_norm if fc_sf_norm > 0 else vendor_values.get(pid, 0.0)
-
-        # Second source for SF: KTC superflex blend when KTC covers the
-        # player, else DP 2QB (both quantile-mapped onto the FC SF
-        # distribution above). The blend itself lives in
-        # sf_market_blend_value (FC SF directly encodes QB scarcity, so
-        # it stays the primary signal).
-        _key = market_match_key(name, team)
-        dp_2qb_norm = market_map_lookup(dp_2qb_qmap, _key)
-        sf_value = sf_market_blend_value(fc_for_sf, _ktc_sf_norm(_key), dp_2qb_norm)
-
-        if sf_value > 0:
-            sf_vendor_values[pid] = sf_value
 
     # DynastyProcess staleness: halve DP's 1QB blend weight when the loaded
     # scrape is more than DP_STALE_DAYS old (see dp_effective_weight). This
@@ -1240,10 +1334,13 @@ def rewrite_value_table_with_model() -> Path:
             df_by_id[pid] = row
 
     cleaned_assets: list[dict] = []
-    # Per-player external market refs (normalized FC / DP / FC-SF), retained so
-    # the guardrail can be re-applied AFTER the anchor + day-over-day clamp at
-    # the end of the build (see the final market-sanity pass below).
-    _mkt_refs: dict[str, tuple[float, float, float]] = {}
+    # Per-player external market refs (normalized FC / second source /
+    # FC-SF / SF second source), retained so the guardrail can be
+    # re-applied AFTER the anchor + day-over-day clamp at the end of the
+    # build (see the final market-sanity pass below). Since Option A the
+    # SF prior derives from the 1QB blend, so the SF second-source ref
+    # IS the 1QB leg's second-source value (see sf_sec_val below).
+    _mkt_refs: dict[str, tuple[float, float, float, float]] = {}
 
     for player in players:
         pid = str(player.get("id"))
@@ -1284,12 +1381,16 @@ def rewrite_value_table_with_model() -> Path:
         final_value, sec_val = market_blend_value(
             fc_val, _ktc_1qb_norm(_key), dp_norm, dp_weight=_DP_WEIGHT,
             position=player_position)
+        # The pure 1QB market blend, before WLS / guardrails move the
+        # 1QB value: this is the base the SF prior is built from.
+        _market_blend_1qb = final_value
 
         # Confidence-weighted WLS blend (1QB): lean on the trade market in
         # proportion to how much trade history backs this player. Heavy backing →
         # ~pure WLS; thin/none → keep the vendor blend. WLS may only adjust a
         # market price: with no vendor value it is NOT adopted outright
         # (see blend_wls_value — the outright adoption was the phantom leak).
+        _vendor_1qb = final_value  # pre-WLS vendor blend, for the breaker
         final_value = blend_wls_value(
             final_value, wls_1qb_values.get(pid), wls_backing.get(pid, 0.0),
             k=_WLS_BLEND_K)
@@ -1311,23 +1412,39 @@ def rewrite_value_table_with_model() -> Path:
         if player_position in ("QB", "TE"):
             final_value = qb_te_fc_capped(final_value, fc_val)
 
-        # Superflex value: the market vendor blend (FC SF + second source). The usage
-        # engine's former SF-primary role was removed — SF is now purely market-derived.
-        sf_value = sf_vendor_values.get(pid, 0.0)
+        # Superflex value: the same 1QB market blend, scaled by the
+        # player's per-position FC SF factor (Option A — see
+        # sf_prior_value). WLS blend and guardrails below then apply
+        # to SF exactly as before.
+        sf_value = sf_prior_value(_market_blend_1qb, player_position,
+                                  sf_pos_factors)
+        # The SF value's second-source support: Option A derives the SF
+        # prior from the 1QB blend, whose second leg is sec_val — so
+        # sec_val is the second market read standing behind the SF
+        # value too (used by the SF over-market cap here and in the
+        # final sanity pass via _mkt_refs).
+        sf_sec_val = sec_val
 
         position = player.get("position")
         # Confidence-weighted WLS blend (SF): same idea as the 1QB blend, using the
         # SF-specific trade backing so the SF board is market-driven too. Same
         # no-outright-adoption rule as 1QB.
+        _vendor_sf = sf_value  # pre-WLS vendor blend, for the breaker
         sf_value = blend_wls_value(
             sf_value, wls_sf_values.get(pid), wls_backing_sf.get(pid, 0.0),
             k=_WLS_BLEND_K)
-        # Over-market guardrail (SF), using the FC SF read only — DP's 1QB value
-        # understates SF QBs, so applying it here would wrongly tank QBs. Non-QBs
-        # are additionally floored to a fraction of the 1QB value just below.
+        # Over-market guardrail (SF). The second reference is the same
+        # second-source read that backs the 1QB blend (sf_sec_val):
+        # since Option A the SF prior is derived FROM that blend, so a
+        # player KTC/DP rates but FC SF misses must not be judged
+        # against FC SF alone (the Christian Kirk tail collapse: FC SF
+        # had no read, the hardcoded 0.0 second ref let the cap crush a
+        # legitimately priced SF value). The cap's consensus is max()
+        # of the refs, so the extra ref can only raise the bar the
+        # value must clear — it can never tank a player FC SF rates.
         if player_position != "PICK":
             sf_value = overmarket_capped(
-                sf_value, fc_sf_by_sid.get(pid, 0.0), 0.0,
+                sf_value, fc_sf_by_sid.get(pid, 0.0), sf_sec_val,
                 trigger=_OVERMARKET_TRIGGER, min_gap=_OVERMARKET_MIN_GAP)
         # Non-QBs are relatively LESS valuable in SF (QBs absorb value), so keep
         # the market SF blend — only floor at a fraction of the 1QB value as a
@@ -1336,7 +1453,46 @@ def rewrite_value_table_with_model() -> Path:
         if position != "QB":
             sf_value = sf_nonqb_floor(sf_value, final_value)
 
-        _mkt_refs[pid] = (fc_val, sec_val, fc_sf_by_sid.get(pid, 0.0))
+        # ── Move-cap event breaker (see value_guardrails.breaker_cap) ──
+        # Hard signals: (a) IR / season-ending designation, (b) NFL team
+        # change since yesterday's snapshot (trade / FA signing), or
+        # (c) native trade backing >= 10 with a fresh native trade and the
+        # uncapped move agreeing in direction across the vendor blend and
+        # both WLS format solves (all measured vs yesterday's board).
+        _prev_a = _prev_board.get(pid) or {}
+        _hard = pid in _ir_pids
+        if not _hard and _prev_a:
+            try:
+                from data_building.external_data.player_current_team import (
+                    normalize_nfl_team as _norm_team,
+                )
+            except Exception:
+                def _norm_team(t):
+                    return str(t or "").strip().upper()
+            _old_team = _norm_team(_prev_a.get("team"))
+            _new_team = _norm_team(player.get("team") or p_team)
+            _hard = bool(_old_team and _new_team and _old_team != _new_team)
+        if not _hard and _prev_a:
+            _pv = float(_prev_a.get("value") or 0)
+            _psf = float(_prev_a.get("sf_value") or 0)
+            _w1 = wls_1qb_values.get(pid)
+            _wsf = wls_sf_values.get(pid)
+            if _pv > 0 and _psf > 0 and _w1 is not None and _wsf is not None:
+                _agree = move_directions_agree(
+                    _vendor_1qb - _pv, _vendor_sf - _psf,
+                    float(_w1) - _pv, float(_wsf) - _psf)
+                _nat = max(wls_backing_native.get(pid, 0.0),
+                           wls_backing_native_sf.get(pid, 0.0))
+                if breaker_cap(
+                        _MAX_DAILY_MOVE, native_backing=_nat,
+                        newest_trade_age_days=wls_newest_age.get(pid),
+                        directions_agree=_agree) > _MAX_DAILY_MOVE:
+                    _hard = True
+        if _hard:
+            _breaker_pids.add(pid)
+
+        _mkt_refs[pid] = (fc_val, sec_val, fc_sf_by_sid.get(pid, 0.0),
+                          sf_sec_val)
 
         age = player.get("age")
         if age is None and row is not None:
@@ -1397,6 +1553,11 @@ def rewrite_value_table_with_model() -> Path:
         cleaned_assets.append(asset)
 
     pick_values = load_pick_value_table() or {}
+    # SF pick values come from the SF axis of the same table (the WLS
+    # SF solve, anchored on DynastyProcess 2QB bucket priors). Writing
+    # sf_value = value here used to serve every bucket at an SF/1QB
+    # ratio of exactly 1.00 regardless of what the SF solve produced.
+    pick_values_sf = load_pick_value_table(is_sf=True) or {}
 
     # Dead-pick cutoff: picks from the current season or earlier belong
     # to a completed draft (they are players now), so they never enter
@@ -1425,6 +1586,9 @@ def rewrite_value_table_with_model() -> Path:
 
     for key, val in pick_values.items():
         parts = key.split("_")
+        # SF value for this pick from the SF pick table; fall back to
+        # the 1QB value only when the SF table has no entry for the key.
+        val_sf = pick_values_sf.get(key, val)
 
         name = None
 
@@ -1475,7 +1639,7 @@ def rewrite_value_table_with_model() -> Path:
             "position": "PICK",
             "age": None,
             "value": float(val),
-            "sf_value": float(val),  # Picks have same value in 1QB and Superflex
+            "sf_value": float(val_sf),
             "search_name": normalize_name(name),
             "pos_rank": None,
             "pos_rank_label": None,
@@ -1488,7 +1652,7 @@ def rewrite_value_table_with_model() -> Path:
         for n in LEAGUE_SIZES:
             if n != 10:
                 pick_asset[f"value_{n}"] = float(val)
-                pick_asset[f"sf_value_{n}"] = float(val)
+                pick_asset[f"sf_value_{n}"] = float(val_sf)
         cleaned_assets.append(pick_asset)
 
     # ── Anchor each board so the TOP-5 average = 999.9 ───────────────────────
@@ -1571,28 +1735,49 @@ def rewrite_value_table_with_model() -> Path:
                     if _a.get(_k) is not None:
                         _a[_k] = round(float(_a[_k]) * _ratio, 1)
 
-    # ── Per-player ±10% day-over-day move clamp ──────────────────────────────
-    # A player's value may move at most ±10% vs. yesterday's stored value; within
-    # that band it moves freely. Prevents a single hot trade from swinging the
-    # board overnight; the anchor-scale EMA above damps board-wide scale drift,
-    # this clamp bounds each player's own step. New players (no prior) are
-    # left as-is.
+    # ── Per-player day-over-day move clamp (joint-format, breaker-aware) ──
+    # A player's value may move at most ±10% vs. yesterday's stored value;
+    # within that band it moves freely. Prevents a single hot trade from
+    # swinging the board overnight; the anchor-scale EMA above damps
+    # board-wide scale drift, this clamp bounds each player's own step.
+    # New players (no prior) are left as-is. This is the ONLY player clamp
+    # (the WLS write layer no longer clamps, so a move is never capped
+    # twice). Two refinements from the 2026-12-16 WLS audit:
+    #   * Joint-format: each (1QB, SF) key pair is clamped together via
+    #     joint_clamp_pair — when either format's move exceeds the cap,
+    #     both are scaled by the same factor, so the clamp cannot create
+    #     a 1QB-vs-SF positional flip. Size variants pair up the same way.
+    #   * Event breaker: players in _breaker_pids (hard signal resolved in
+    #     the build loop) get breaker_cap's 50% cap for this run.
     if _prev_board:
-        _clamp_keys = _1qb_keys + _sf_keys
+        _clamp_pairs = list(zip(_1qb_keys, _sf_keys))
         for _a in cleaned_assets:
             _pid = str(_a.get("id") or "")
             _prev = _prev_board.get(_pid)
             if not _prev:
                 continue
-            for _k in _clamp_keys:
-                _cur = _a.get(_k)
-                _old = _prev.get(_k)
-                if _cur is None or _old is None:
-                    continue
-                _old = float(_old)
-                if _old <= 0:
-                    continue
-                _a[_k] = _clamp_board_value(_cur, _old, _MAX_DAILY_MOVE)
+            _cap = breaker_cap(_MAX_DAILY_MOVE, hard_signal=_pid in _breaker_pids)
+            for _k1, _ksf in _clamp_pairs:
+                _cur1, _cursf = _a.get(_k1), _a.get(_ksf)
+                _old1, _oldsf = _prev.get(_k1), _prev.get(_ksf)
+                if _cur1 is not None and _cursf is not None \
+                        and _old1 and _oldsf \
+                        and float(_old1) > 0 and float(_oldsf) > 0:
+                    _n1, _nsf = joint_clamp_pair(
+                        _cur1, _old1, _cursf, _oldsf, _cap)
+                    _a[_k1] = round(float(_n1), 1)
+                    _a[_ksf] = round(float(_nsf), 1)
+                else:
+                    # Only one format has usable history: clamp that one
+                    # on its own (the pre-joint behavior for that format).
+                    for _k, _cur, _old in ((_k1, _cur1, _old1),
+                                           (_ksf, _cursf, _oldsf)):
+                        if _cur is None or _old is None:
+                            continue
+                        _old = float(_old)
+                        if _old <= 0:
+                            continue
+                        _a[_k] = _clamp_board_value(_cur, _old, _cap)
 
     # ── Final market-sanity pass (after anchor + clamp) ─────────────────────
     # The clamp's baseline is yesterday's stored history, which the calibrated
@@ -1618,10 +1803,10 @@ def rewrite_value_table_with_model() -> Path:
         _refs = _mkt_refs.get(str(_a.get("id") or ""))
         if _refs is None:
             continue
-        _fc_r, _dp_r, _fcsf_r = _refs
+        _fc_r, _dp_r, _fcsf_r, _sfsec_r = _refs
         for _base_key, _keys, _fc_x, _dp_x, _scale in (
             ("value", _1qb_keys, _fc_r, _dp_r, _1qb_scale),
-            ("sf_value", _sf_keys, _fcsf_r, 0.0, _sf_scale),
+            ("sf_value", _sf_keys, _fcsf_r, _sfsec_r, _sf_scale),
         ):
             _base = _a.get(_base_key)
             if _base is None or float(_base) <= 0:
@@ -1647,6 +1832,21 @@ def rewrite_value_table_with_model() -> Path:
                 for _k in _keys:
                     if _a.get(_k) is not None:
                         _a[_k] = round(float(_a[_k]) * _ratio, 1)
+
+    # ── Re-apply the non-QB SF floor AFTER the sanity pass ─────────────────
+    # The build loop floors each non-QB's SF value at 0.85x its 1QB value,
+    # but the sanity pass above runs after it and could cap a floored SF
+    # value back down (to 2.5x FC SF, or zero it when FC SF has no read)
+    # with nothing restoring the floor — the served tail collapse. The
+    # floor is the last word for non-QBs: re-apply it to the base SF
+    # value and every size variant, each against its own 1QB variant.
+    for _a in cleaned_assets:
+        if str(_a.get("position") or "").upper() in ("QB", "PICK", ""):
+            continue
+        for _k1, _ksf in zip(_1qb_keys, _sf_keys):
+            if _a.get(_ksf) is not None:
+                _a[_ksf] = round(sf_nonqb_floor(
+                    float(_a[_ksf]), float(_a.get(_k1) or 0.0)), 1)
 
     pos_to_indices: dict[str, list[int]] = {}
 
