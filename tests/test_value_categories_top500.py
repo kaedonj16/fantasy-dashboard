@@ -86,7 +86,15 @@ def test_top500_distribution_is_structurally_sane(classified500):
     assert 10 <= counts["Blue Chip"] <= 16
     assert 20 <= counts["Centerpiece"] <= 40
     assert counts["Final Window"] >= 8
-    assert 3 <= counts["Fading Star"] <= 8
+    # Fading Star's band drops to >= 1 after the Dec 2026
+    # performance-decline rule: the label now requires measured
+    # per-game decline, and this fixture's ballast rows carry no
+    # decay inputs at all (fam_decay_n 0, no ppg_decay_h), so the
+    # conservative fallback reads them as not-declining. The
+    # verified 264 run, whose rows carry real trend data, holds
+    # Fading Star at 7. Production rows carry ppg_decay_h, the
+    # primary test, so the live count is not bounded by this.
+    assert 1 <= counts["Fading Star"] <= 8
 
 
 # ------------------------------------------------------- pool slicing
@@ -120,6 +128,49 @@ def test_production_rows_classify_only_the_top_500(monkeypatch):
     assert values == sorted(values, reverse=True)
     assert values[0] == 599.0 and values[-1] == 100.0
     assert len(rows) == 500
+
+
+# ------------------------------------------------------- value floor
+def test_production_rows_apply_the_displayed_value_floor(monkeypatch):
+    """Dec 2026 audit: pool entry must require real displayed value.
+    Raw epsilon values (a served 0.0) admitted 234 zero-value
+    players into the Dec 17 live snapshot. The floor reads the
+    calibrated value in EITHER format, and applies before run_pool
+    so ranks are computed over the floored pool only."""
+    from dashboard_services import value_profiles as vp
+
+    pool = [
+        {"id": "a", "name": "A", "position": "RB", "team": "BUF",
+         "age": 25.0, "value": 1000.0},
+        {"id": "b", "name": "B", "position": "RB", "team": "BUF",
+         "age": 25.0, "value": 20.0},
+        {"id": "c", "name": "C", "position": "RB", "team": "BUF",
+         "age": 25.0, "value": 9.9},
+        {"id": "d", "name": "D", "position": "RB", "team": "BUF",
+         "age": 25.0, "value": 5.0},
+        {"id": "e", "name": "E", "position": "RB", "team": "BUF",
+         "age": 25.0, "value": 0.03},
+    ]
+    captured = {}
+
+    def fake_inputs():
+        return ({"1qb": pool, "sf": []}, {"1qb": {}}, {},
+                {"seasons": (2025, 2026)}, (2025, 2026))
+
+    def fake_run_pool(pool_, payload, raw, inj_data, *, value_key):
+        captured["pool"] = list(pool_)
+        return [dict(r, ppg_cur_h=10.0) for r in pool_], {}, None
+
+    monkeypatch.setattr(vp, "build_production_inputs", fake_inputs)
+    monkeypatch.setattr(vp, "run_pool", fake_run_pool)
+    # d is sub-floor in 1QB but carries a real SF value: he stays.
+    monkeypatch.setattr(vp, "_sf_current_values",
+                        lambda: {"d": {"value_sf": 50.0}})
+    monkeypatch.setattr(vc, "_career_starter_seasons", lambda *a: {})
+
+    rows, _season_key, _skipped = vc._production_rows()
+    assert [r["id"] for r in captured["pool"]] == ["a", "b", "d"]
+    assert [r["id"] for r in rows] == ["a", "b", "d"]
 
 
 # ------------------------------------------------------- career tenure
