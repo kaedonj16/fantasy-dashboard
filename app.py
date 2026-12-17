@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import glob
 import hashlib
 import hmac
@@ -33482,11 +33483,134 @@ _SPARKLINES_CACHE_TTL = 900.0
 _SPARKLINES_CACHE_LOCK = threading.Lock()
 
 
+def _sparklines_build() -> dict:
+    """The sparklines DB build: player_value_history joined with
+    player_values, rescaled so each series ends at the calibrated value the
+    rankings page displays. Raises on DB failure; callers decide
+    serve-stale vs error."""
+    from dashboard_services.db import get_conn
+    # DB column names in player_value_history (value_sf = base SF, 10-team)
+    _db_cols = ["value", "value_sf", "value_8", "value_12", "value_14",
+                "sf_value_8", "sf_value_12", "sf_value_14"]
+    with get_conn() as conn:
+        rows = conn.execute(
+            f"""
+            SELECT pvh.player_id,
+                   {', '.join('pvh.' + c for c in _db_cols)},
+                   pv.calibrated_value_1qb,
+                   pv.calibrated_value_sf
+            FROM player_value_history pvh
+            LEFT JOIN player_values pv USING (player_id)
+            WHERE pvh.source = 'model'
+              AND pvh.as_of_date >= CURRENT_DATE - INTERVAL '8 days'
+            ORDER BY pvh.player_id, pvh.as_of_date ASC
+            """
+        ).fetchall()
+
+    by_pid: dict = {}
+    for row in rows:
+        pid = row["player_id"]
+        if pid not in by_pid:
+            entry0 = {c: [] for c in _db_cols}
+            entry0["cal_1qb"] = row.get("calibrated_value_1qb")
+            entry0["cal_sf"] = row.get("calibrated_value_sf")
+            by_pid[pid] = entry0
+        for c in _db_cols:
+            v = row.get(c)
+            if v is not None:
+                by_pid[pid][c].append(float(v))
+
+    result = {}
+    for pid, data in by_pid.items():
+        base = data.get("value", [])
+        if len(base) < 2:
+            continue
+
+        # Scale factors: calibrated_current / last_raw so the series ends at
+        # the same value the rankings page displays via COALESCE(calibrated, raw).
+        last_1qb = base[-1]
+        last_sf = (data.get("value_sf") or [None])[-1]
+        cal_1qb = data["cal_1qb"]
+        cal_sf = data["cal_sf"]
+        s1qb = (float(cal_1qb) / last_1qb) if cal_1qb and last_1qb else 1.0
+        ssf = (float(cal_sf) / last_sf) if cal_sf and last_sf else s1qb
+
+        entry = {}
+        for c in _db_cols:
+            vals = data[c]
+            if len(vals) < 2:
+                continue
+            # sf_value_* cols start with "sf_"; value_sf does not - detect by suffix
+            is_sf_col = c.startswith("sf_") or c == "value_sf"
+            scale = ssf if is_sf_col else s1qb
+            # JS expects key "sf_value" (the alias used everywhere in player data)
+            out_key = "sf_value" if c == "value_sf" else c
+            entry[out_key] = [round(v * scale, 1) for v in vals]
+
+        if entry:
+            result[pid] = entry
+    return result
+
+
+def _sparklines_store(key, result) -> None:
+    with _SPARKLINES_CACHE_LOCK:
+        _SPARKLINES_CACHE["key"] = key
+        _SPARKLINES_CACHE["ts"] = time.time()
+        _SPARKLINES_CACHE["result"] = result
+
+
+# Background rebuild state for sparklines stale-while-revalidate:
+# single-flight, with a short backoff after a failure.
+_SPARKLINES_REBUILD_STATE: dict = {"inflight": False, "last_fail": 0.0}
+_SPARKLINES_REBUILD_LOCK = threading.Lock()
+_SPARKLINES_REBUILD_FAIL_BACKOFF_S = 30.0
+
+
+def _sparklines_kick_rebuild(key) -> bool:
+    """Start the single background sparklines rebuild for ``key`` if none
+    is running and the last attempt did not just fail. Never raises."""
+    if app.testing:  # see _lp_kick_background_rebuild: no real bg work in tests
+        return False
+    now = time.time()
+    with _SPARKLINES_REBUILD_LOCK:
+        if _SPARKLINES_REBUILD_STATE["inflight"]:
+            return False
+        if now - _SPARKLINES_REBUILD_STATE["last_fail"] < _SPARKLINES_REBUILD_FAIL_BACKOFF_S:
+            return False
+        _SPARKLINES_REBUILD_STATE["inflight"] = True
+
+    def _run() -> None:
+        try:
+            _sparklines_store(key, _sparklines_build())
+        except Exception:
+            with _SPARKLINES_REBUILD_LOCK:
+                _SPARKLINES_REBUILD_STATE["last_fail"] = time.time()
+            logger.debug("[sparklines] background rebuild failed", exc_info=True)
+        finally:
+            with _SPARKLINES_REBUILD_LOCK:
+                _SPARKLINES_REBUILD_STATE["inflight"] = False
+
+    try:
+        threading.Thread(target=_run, daemon=True,
+                         name="sparklines-rebuild").start()
+    except Exception:
+        with _SPARKLINES_REBUILD_LOCK:
+            _SPARKLINES_REBUILD_STATE["inflight"] = False
+        return False
+    return True
+
+
 @app.route("/api/sparklines")
 def api_sparklines():
     """7-day value history scaled to match the calibrated values shown on the rankings page.
     Joins player_value_history with player_values so each series ends at the same value
-    the user sees displayed, matching the approach used by the player modal chart."""
+    the user sees displayed, matching the approach used by the player modal chart.
+
+    Stale-while-revalidate: the build is a full player_value_history scan,
+    so when the cache is cold for the current value-table key (worker
+    recycle, value refresh, TTL expiry) but a previous result exists, the
+    stale result is served immediately and one background rebuild swaps
+    the fresh result in. Only the first-ever build runs synchronously."""
     try:
         get_model_value_table_cached()
         _spark_key = _MODEL_VALUE_CACHE_TS
@@ -33494,85 +33618,30 @@ def api_sparklines():
         _spark_key = None
     if _spark_key:
         with _SPARKLINES_CACHE_LOCK:
-            if (_SPARKLINES_CACHE["key"] == _spark_key
-                    and _SPARKLINES_CACHE["result"] is not None
-                    and time.time() - _SPARKLINES_CACHE["ts"] < _SPARKLINES_CACHE_TTL):
-                resp = jsonify(_SPARKLINES_CACHE["result"])
-                resp.headers["Cache-Control"] = "public, max-age=3600"
-                return resp
+            _fresh_hit = (
+                _SPARKLINES_CACHE["key"] == _spark_key
+                and _SPARKLINES_CACHE["result"] is not None
+                and time.time() - _SPARKLINES_CACHE["ts"] < _SPARKLINES_CACHE_TTL
+            )
+            _stale_result = _SPARKLINES_CACHE["result"]
+        if _fresh_hit:
+            resp = jsonify(_stale_result)
+            resp.headers["Cache-Control"] = "public, max-age=3600"
+            return resp
+        if _stale_result is not None:
+            _sparklines_kick_rebuild(_spark_key)
+            resp = jsonify(_stale_result)
+            resp.headers["Cache-Control"] = "public, max-age=3600"
+            return resp
     try:
-        from dashboard_services.db import get_conn
-        # DB column names in player_value_history (value_sf = base SF, 10-team)
-        _db_cols = ["value", "value_sf", "value_8", "value_12", "value_14",
-                    "sf_value_8", "sf_value_12", "sf_value_14"]
-        with get_conn() as conn:
-            rows = conn.execute(
-                f"""
-                SELECT pvh.player_id,
-                       {', '.join('pvh.' + c for c in _db_cols)},
-                       pv.calibrated_value_1qb,
-                       pv.calibrated_value_sf
-                FROM player_value_history pvh
-                LEFT JOIN player_values pv USING (player_id)
-                WHERE pvh.source = 'model'
-                  AND pvh.as_of_date >= CURRENT_DATE - INTERVAL '8 days'
-                ORDER BY pvh.player_id, pvh.as_of_date ASC
-                """
-            ).fetchall()
-
-        by_pid: dict = {}
-        for row in rows:
-            pid = row["player_id"]
-            if pid not in by_pid:
-                entry0 = {c: [] for c in _db_cols}
-                entry0["cal_1qb"] = row.get("calibrated_value_1qb")
-                entry0["cal_sf"] = row.get("calibrated_value_sf")
-                by_pid[pid] = entry0
-            for c in _db_cols:
-                v = row.get(c)
-                if v is not None:
-                    by_pid[pid][c].append(float(v))
-
-        result = {}
-        for pid, data in by_pid.items():
-            base = data.get("value", [])
-            if len(base) < 2:
-                continue
-
-            # Scale factors: calibrated_current / last_raw so the series ends at
-            # the same value the rankings page displays via COALESCE(calibrated, raw).
-            last_1qb = base[-1]
-            last_sf = (data.get("value_sf") or [None])[-1]
-            cal_1qb = data["cal_1qb"]
-            cal_sf = data["cal_sf"]
-            s1qb = (float(cal_1qb) / last_1qb) if cal_1qb and last_1qb else 1.0
-            ssf = (float(cal_sf) / last_sf) if cal_sf and last_sf else s1qb
-
-            entry = {}
-            for c in _db_cols:
-                vals = data[c]
-                if len(vals) < 2:
-                    continue
-                # sf_value_* cols start with "sf_"; value_sf does not - detect by suffix
-                is_sf_col = c.startswith("sf_") or c == "value_sf"
-                scale = ssf if is_sf_col else s1qb
-                # JS expects key "sf_value" (the alias used everywhere in player data)
-                out_key = "sf_value" if c == "value_sf" else c
-                entry[out_key] = [round(v * scale, 1) for v in vals]
-
-            if entry:
-                result[pid] = entry
-
-        if _spark_key:
-            with _SPARKLINES_CACHE_LOCK:
-                _SPARKLINES_CACHE["key"] = _spark_key
-                _SPARKLINES_CACHE["ts"] = time.time()
-                _SPARKLINES_CACHE["result"] = result
-        resp = jsonify(result)
-        resp.headers["Cache-Control"] = "public, max-age=3600"
-        return resp
+        result = _sparklines_build()
     except Exception as e:
         return _api_err("Sparklines unavailable", e)
+    if _spark_key:
+        _sparklines_store(_spark_key, result)
+    resp = jsonify(result)
+    resp.headers["Cache-Control"] = "public, max-age=3600"
+    return resp
 
 
 @app.route("/api/player-quicklook/<player_id>")
@@ -33761,7 +33830,8 @@ def api_player_quicklook(player_id: str):
 
 
 _LP_PAYLOAD_CACHE: dict = {}  # kdef(bool) -> {"ts": model_ts, "payload": dict}
-_LP_PAYLOAD_LOCK = threading.Lock()
+_LP_PAYLOAD_LOCK = threading.Lock()  # guards _LP_PAYLOAD_CACHE bookkeeping only (short holds)
+_LP_BUILD_LOCK = threading.Lock()  # held across an actual payload build (single-flight)
 # Shared disk tier for the league-players payload (same /tmp convention as
 # store_page_html: every gunicorn worker in the container can read it, writes
 # are atomic via os.replace). The in-process memo above is wiped on every
@@ -34138,7 +34208,24 @@ def _attach_all_adp_sources(players, adp_season, sources, league_id=None, token=
 
     Consensus is not resolved as a raw-ADP blend. After the other columns are
     attached (BR Fantasy already re-ranked 1..N), it is the mean of those
-    displayed values so Cons sits between Sleeper and BR Fantasy on the board."""
+    displayed values so Cons sits between Sleeper and BR Fantasy on the board.
+
+    The whole resolve runs in snapshot-only ADP mode: this attach sits on
+    the league-players payload build path (and the route's per-request
+    Yahoo overlay), where a missing Yahoo/ESPN/MFL snapshot must resolve
+    from disk/DB and warm in the background -- never as a live provider
+    fetch inside the request (that was ~15s of the cold payload build)."""
+    from dashboard_services.adp_service import (
+        snapshot_only_adp, suppress_background_adp_ensure)
+    _bg = (suppress_background_adp_ensure() if app.testing
+           else contextlib.nullcontext())
+    with snapshot_only_adp(), _bg:
+        return _attach_all_adp_sources_resolved(
+            players, adp_season, sources, league_id=league_id, token=token)
+
+
+def _attach_all_adp_sources_resolved(players, adp_season, sources, league_id=None, token=None):
+    """The resolve loop for _attach_all_adp_sources (see its docstring)."""
     from dashboard_services.adp_service import (
         resolve_market_adp, ADP_SOURCE_LABELS, ordinal_rank_adp,
     )
@@ -34570,6 +34657,186 @@ def _apply_league_ppg_overlay(payload: dict, platform: str, league_id: str, seas
         return payload, False
 
 
+def _lp_current_signature():
+    """The payload memo's freshness signature: (model_ts, adp_sig, weekly_sig).
+
+    - model_ts: the model-value cache's timestamp; auto-invalidates the
+      moment values refresh (TTL expiry, the daily cron, or a manual
+      /api/flush-value-cache) with no coupling to those sites.
+    - adp_sig: the global ADP snapshots' freshness (stat only). The
+      per-source ADP columns are baked into the payload and drop any source
+      with no data at build time, so a refresh that later populates
+      ESPN/Yahoo/MFL must rebuild the payload -- otherwise those columns
+      stay missing until model values happen to change. Best-effort:
+      never block the build.
+    - weekly_sig: the played-game signature (see _lp_weekly_signature);
+      PPG / total points are baked into the build from each player's own
+      finished games, so a game going final must rebuild even when
+      values/ADP are unchanged.
+    """
+    # Touch the model cache first so _MODEL_VALUE_CACHE_TS reflects the
+    # current (possibly just-reloaded) table before we read it as the key.
+    get_model_value_table_cached()
+    model_ts = _MODEL_VALUE_CACHE_TS
+    try:
+        from dashboard_services.adp_service import global_adp_snapshot_signature
+        adp_sig = global_adp_snapshot_signature()
+    except Exception:
+        adp_sig = 0.0
+    return model_ts, adp_sig, _lp_weekly_signature()
+
+
+def _lp_payload_signature_matches(cached, model_ts, adp_sig, weekly_sig) -> bool:
+    return bool(
+        cached and model_ts
+        and cached.get("ts") == model_ts
+        and cached.get("adp_sig") == adp_sig
+        and cached.get("weekly_sig") == weekly_sig
+    )
+
+
+def _lp_payload_read_disk_last_good(key: bool):
+    """Newest disk-tier payload for this kdef variant, ANY signature.
+
+    The stale-while-revalidate fallback after a worker recycle: the
+    in-process memo is empty and the exact-signature file is gone (or keyed
+    on an older signature), but a previous build from this or a sibling
+    worker may still be on disk. Fail soft: unreadable/corrupt files are
+    skipped, None when nothing usable exists."""
+    try:
+        import glob as _glob
+
+        # Scan the same directory _lp_payload_disk_path writes to (derived
+        # from it, so the two readers can never disagree about the tier's
+        # location).
+        disk_dir = os.path.dirname(_lp_payload_disk_path(key, 0, 0.0))
+        prefix = "br_lp_payload_%s_" % ("kdef" if key else "std")
+        files = sorted(
+            _glob.glob(os.path.join(disk_dir, prefix + "*.json")),
+            key=lambda p: os.path.getmtime(p), reverse=True,
+        )
+        for path in files:
+            try:
+                with open(path, encoding="utf-8") as f:
+                    payload = json.load(f)
+            except Exception:
+                continue
+            if isinstance(payload, dict) and isinstance(payload.get("players"), list):
+                return payload
+    except Exception:
+        logger.debug("[league-players] disk last-good read skipped", exc_info=True)
+    return None
+
+
+def _lp_payload_last_good(key: bool):
+    """Most recent successfully built payload for this variant, any
+    signature: the in-process memo entry if present, else the disk
+    last-good (which survives worker recycles). None when no build has
+    ever completed. Callers serve this stale rather than block a request
+    on a rebuild. Never raises."""
+    entry = _LP_PAYLOAD_CACHE.get(key)
+    if entry and isinstance(entry.get("payload"), dict):
+        return entry["payload"]
+    return _lp_payload_read_disk_last_good(key)
+
+
+# Background rebuild state for stale-while-revalidate: one rebuild per kdef
+# variant at a time, with a short backoff after a failure so a broken build
+# (e.g. DB down) is not re-kicked by every request in the stale window.
+_LP_REBUILD_STATE: dict = {}  # key -> {"inflight": bool, "last_fail": float}
+_LP_REBUILD_STATE_LOCK = threading.Lock()
+_LP_REBUILD_FAIL_BACKOFF_S = 30.0
+
+
+def _lp_build_and_store(key: bool, model_ts, adp_sig, weekly_sig,
+                        builder=None) -> dict:
+    """Run the uncached build and store it under the given signature.
+    Caller must hold _LP_BUILD_LOCK (builds are single-flight)."""
+    payload = (builder or _build_league_players_payload_uncached)(kdef=key)
+    with _LP_PAYLOAD_LOCK:
+        _LP_PAYLOAD_CACHE[key] = {
+            "ts": model_ts, "adp_sig": adp_sig,
+            "weekly_sig": weekly_sig, "payload": payload}
+    if model_ts:
+        _lp_payload_write_disk(key, model_ts, adp_sig, payload, weekly_sig)
+    return payload
+
+
+def _lp_background_rebuild(key: bool) -> None:
+    """Rebuild the payload for the CURRENT signature and swap it in.
+
+    Serialized with synchronous builds via _LP_BUILD_LOCK (re-checking the
+    memo after acquiring it, so a build that already landed is not
+    repeated), then clears the overlay / board-body / ETag caches: during
+    the stale window the route may have built overlay entries and
+    serialized bodies from the stale payload under the NEW signature's
+    keys, and those must not outlive the fresh payload they were derived
+    against."""
+    with _LP_BUILD_LOCK:
+        model_ts, adp_sig, weekly_sig = _lp_current_signature()
+        with _LP_PAYLOAD_LOCK:
+            cached = _LP_PAYLOAD_CACHE.get(key)
+        if _lp_payload_signature_matches(cached, model_ts, adp_sig, weekly_sig):
+            return  # another build already refreshed this signature
+        with _LP_REBUILD_STATE_LOCK:
+            builder = _LP_REBUILD_STATE.get(key, {}).get("builder")
+        _lp_build_and_store(key, model_ts, adp_sig, weekly_sig,
+                            builder=builder)
+    _LP_OVERLAY_CACHE.clear()
+    _LP_BOARD_JSON_CACHE.clear()
+    _LP_ETAG_CACHE.clear()
+
+
+def _lp_kick_background_rebuild(key: bool) -> bool:
+    """Start the single background rebuild for ``key`` if none is running
+    and the last attempt did not just fail. Returns True when kicked.
+    Never raises: a failed kick just means the next request retries."""
+    # Never kick a real build from a test run (same rule as
+    # run_daily_data_async): the thread would outlive the test that
+    # stubbed the builder, then run the REAL build inside the shared
+    # test process -- in CI that wedged the DB pool and hung the
+    # integration suite at the 30-minute job timeout (PR #3756).
+    if app.testing:
+        return False
+    now = time.time()
+    with _LP_REBUILD_STATE_LOCK:
+        state = _LP_REBUILD_STATE.setdefault(
+            key, {"inflight": False, "last_fail": 0.0})
+        if state["inflight"]:
+            return False
+        if now - state["last_fail"] < _LP_REBUILD_FAIL_BACKOFF_S:
+            return False
+        state["inflight"] = True
+        # Capture the builder as configured NOW: if the caller stubbed
+        # the build (tests, offline tooling), the background refresh
+        # uses that same pipeline instead of resolving whatever the
+        # module global points at when the thread happens to run.
+        state["builder"] = _build_league_players_payload_uncached
+
+    def _run() -> None:
+        try:
+            _lp_background_rebuild(key)
+        except Exception:
+            with _LP_REBUILD_STATE_LOCK:
+                _LP_REBUILD_STATE[key]["last_fail"] = time.time()
+            logger.warning("[league-players] background rebuild failed",
+                           exc_info=True)
+        finally:
+            with _LP_REBUILD_STATE_LOCK:
+                _LP_REBUILD_STATE[key]["inflight"] = False
+
+    try:
+        threading.Thread(target=_run, daemon=True,
+                         name=f"lp-payload-rebuild-{key}").start()
+    except Exception:
+        with _LP_REBUILD_STATE_LOCK:
+            _LP_REBUILD_STATE[key]["inflight"] = False
+        logger.debug("[league-players] background rebuild kick failed",
+                     exc_info=True)
+        return False
+    return True
+
+
 def _build_league_players_payload(kdef: bool = False) -> dict:
     """Memoized wrapper around the (expensive) enriched player-pool build.
 
@@ -34581,52 +34848,55 @@ def _build_league_players_payload(kdef: bool = False) -> dict:
 
     The cache is keyed on the model-value cache's timestamp, so it auto-
     invalidates the moment values refresh -- TTL expiry, the daily cron, or a
-    manual /api/flush-value-cache -- with no coupling to those sites. Holding the
-    lock across the build also collapses a thundering herd of concurrent first
-    requests into a single rebuild.
+    manual /api/flush-value-cache -- with no coupling to those sites. Builds
+    are single-flight (_LP_BUILD_LOCK), so a thundering herd of concurrent
+    first requests collapses into a single rebuild.
+
+    Stale-while-revalidate: when the signature has moved but a last-good
+    payload exists for this variant (in-process memo, or the disk tier that
+    survives worker recycles), the last-good is served immediately and ONE
+    background rebuild swaps the fresh payload in when done -- a request
+    never waits tens of seconds on a rebuild when a one-generation-old
+    pool is available, and requests arriving DURING the background rebuild
+    are served stale too (the memo lock is never held across a build).
+    Only a cold start with nothing built anywhere still pays the
+    synchronous build.
     """
     key = bool(kdef)
+    model_ts, adp_sig, weekly_sig = _lp_current_signature()
     with _LP_PAYLOAD_LOCK:
-        # Touch the model cache first so _MODEL_VALUE_CACHE_TS reflects the
-        # current (possibly just-reloaded) table before we read it as the key.
-        get_model_value_table_cached()
-        model_ts = _MODEL_VALUE_CACHE_TS
-        # Also key on the global ADP snapshots' freshness: the per-source ADP
-        # columns are baked into this payload and drop any source with no data at
-        # build time, so a refresh that later populates ESPN/Yahoo/MFL must rebuild
-        # the payload -- otherwise those columns stay missing until model values
-        # happen to change. Cheap (stat only). Best-effort: never block the build.
-        try:
-            from dashboard_services.adp_service import global_adp_snapshot_signature
-            adp_sig = global_adp_snapshot_signature()
-        except Exception:
-            adp_sig = 0.0
-        # Also key on the played-game signature: PPG / total points are
-        # baked into the build from each player's own finished games, so
-        # a game going final must rebuild even when values/ADP are
-        # unchanged (otherwise totals freeze until the daily refresh).
-        weekly_sig = _lp_weekly_signature()
         cached = _LP_PAYLOAD_CACHE.get(key)
-        if cached and model_ts and cached["ts"] == model_ts and cached.get("adp_sig") == adp_sig and cached.get("weekly_sig") == weekly_sig:
+        if _lp_payload_signature_matches(cached, model_ts, adp_sig, weekly_sig):
             return cached["payload"]
+    if model_ts:
         # Shared disk tier: after a worker recycle the in-process memo is
         # empty, but a sibling worker (or this one before recycling) may have
         # persisted this exact signature. Only consulted when model_ts is
         # known, mirroring the in-process hit condition above.
-        if model_ts:
-            disk_payload = _lp_payload_read_disk(key, model_ts, adp_sig, weekly_sig)
-            if disk_payload is not None:
+        disk_payload = _lp_payload_read_disk(key, model_ts, adp_sig, weekly_sig)
+        if disk_payload is not None:
+            with _LP_PAYLOAD_LOCK:
                 _LP_PAYLOAD_CACHE[key] = {
                     "ts": model_ts, "adp_sig": adp_sig,
                     "weekly_sig": weekly_sig, "payload": disk_payload}
-                return disk_payload
-        payload = _build_league_players_payload_uncached(kdef=kdef)
-        _LP_PAYLOAD_CACHE[key] = {
-            "ts": model_ts, "adp_sig": adp_sig,
-            "weekly_sig": weekly_sig, "payload": payload}
-        if model_ts:
-            _lp_payload_write_disk(key, model_ts, adp_sig, payload, weekly_sig)
-        return payload
+            return disk_payload
+        # Signature moved and no exact-signature copy anywhere: serve the
+        # last-good payload stale and refresh it in the background instead
+        # of rebuilding inside this request.
+        last_good = _lp_payload_last_good(key)
+        if last_good is not None:
+            _lp_kick_background_rebuild(key)
+            return last_good
+    # Nothing to serve: build synchronously, single-flight. Re-check after
+    # acquiring the build lock -- a build (sync or background) may have
+    # landed for the current signature while this request waited.
+    with _LP_BUILD_LOCK:
+        model_ts, adp_sig, weekly_sig = _lp_current_signature()
+        with _LP_PAYLOAD_LOCK:
+            cached = _LP_PAYLOAD_CACHE.get(key)
+            if _lp_payload_signature_matches(cached, model_ts, adp_sig, weekly_sig):
+                return cached["payload"]
+        return _lp_build_and_store(key, model_ts, adp_sig, weekly_sig)
 
 
 def _build_league_players_payload_uncached(kdef: bool = False) -> dict:

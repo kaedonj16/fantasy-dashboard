@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import logging
 import os
 import threading
@@ -274,6 +276,89 @@ _GLOBAL_ADP_ENSURE_LOCK = threading.Lock()
 # Defined early so ensure_global_adp_snapshot can gate on it at call time.
 _GLOBAL_SNAPSHOT_SOURCES = frozenset({"espn", "yahoo", "mfl"})
 
+# ── Snapshot-only mode ────────────────────────────────────────────────────────
+# Ambient (contextvar) switch for hot request paths -- above all the
+# league-players payload build -- that must NEVER block on a live provider
+# fetch. While it is active, ensure_global_adp_snapshot resolves disk -> DB
+# hydrate only; on a total miss it kicks a single-flight background ensure
+# (live fetch allowed there) and returns with no data, so the caller proceeds
+# without that source and the NEXT build sees the warmed snapshot (whose new
+# mtime also bumps global_adp_snapshot_signature, invalidating the payload
+# memo). Cron / admin refresh paths never set this and keep the default
+# retrieve-on-miss-with-live-fetch behavior.
+_ADP_SNAPSHOT_ONLY = contextvars.ContextVar("br_adp_snapshot_only", default=False)
+
+
+@contextlib.contextmanager
+def snapshot_only_adp():
+    """Context manager: ADP snapshot ensures inside the block never live-fetch."""
+    token = _ADP_SNAPSHOT_ONLY.set(True)
+    try:
+        yield
+    finally:
+        _ADP_SNAPSHOT_ONLY.reset(token)
+
+
+def _adp_snapshot_only_active() -> bool:
+    return bool(_ADP_SNAPSHOT_ONLY.get())
+
+
+_ADP_BG_ENSURE_SUPPRESSED = contextvars.ContextVar(
+    "br_adp_bg_ensure_suppressed", default=False)
+
+
+@contextlib.contextmanager
+def suppress_background_adp_ensure():
+    """Context manager: background ADP ensures inside the block never kick.
+
+    Used by the payload build path under tests (app.testing): a kicked
+    thread would outlive the test's stubs and live-fetch / hit the DB
+    inside the shared test process. Production never sets this."""
+    token = _ADP_BG_ENSURE_SUPPRESSED.set(True)
+    try:
+        yield
+    finally:
+        _ADP_BG_ENSURE_SUPPRESSED.reset(token)
+
+
+_GLOBAL_ADP_BG_ENSURE_LOCK = threading.Lock()
+_GLOBAL_ADP_BG_ENSURE_INFLIGHT: set = set()
+
+
+def _kick_background_global_adp_ensure(source: str, season: int, axis: str = "redraft") -> None:
+    """Warm one global snapshot on a daemon thread (single-flight per
+    source/axis/season). Used by snapshot-only mode on a total miss: the
+    foreground caller proceeds without the source instead of paying the
+    live fetch inline. Never raises."""
+    if _ADP_BG_ENSURE_SUPPRESSED.get():
+        return
+    key = (source, axis, int(season))
+    with _GLOBAL_ADP_BG_ENSURE_LOCK:
+        if key in _GLOBAL_ADP_BG_ENSURE_INFLIGHT:
+            return
+        _GLOBAL_ADP_BG_ENSURE_INFLIGHT.add(key)
+
+    def _run() -> None:
+        # A fresh thread starts from the contextvar default (live allowed);
+        # set it explicitly so a copied context can never leak snapshot-only
+        # mode into the one place the live fetch is supposed to happen.
+        _ADP_SNAPSHOT_ONLY.set(False)
+        try:
+            ensure_global_adp_snapshot(source, int(season), axis)
+        except Exception:
+            logger.debug("adp_service: background ensure %s failed", source, exc_info=True)
+        finally:
+            with _GLOBAL_ADP_BG_ENSURE_LOCK:
+                _GLOBAL_ADP_BG_ENSURE_INFLIGHT.discard(key)
+
+    try:
+        threading.Thread(target=_run, daemon=True,
+                         name=f"adp-bg-ensure-{source}-{int(season)}").start()
+    except Exception:
+        with _GLOBAL_ADP_BG_ENSURE_LOCK:
+            _GLOBAL_ADP_BG_ENSURE_INFLIGHT.discard(key)
+        logger.debug("adp_service: background ensure thread failed", exc_info=True)
+
 
 def _hydrate_snapshot_from_db(source: str, axis: str, season: int) -> bool:
     """Copy a non-empty ``adp_snapshots`` table slice onto disk. Returns True if
@@ -379,17 +464,32 @@ def _live_fetch_global_sources(sources, season: int) -> dict:
     return summary
 
 
-def ensure_global_adp_snapshot(source: str, season: int, axis: str = "redraft") -> None:
+def ensure_global_adp_snapshot(source: str, season: int, axis: str = "redraft",
+                               *, allow_live: bool = True) -> None:
     """Make one global source's snapshot available on this disk.
 
     Same retrieve-on-miss pattern as ``fetch_sleeper_adp``: if the cache is
     already warm, this is a no-op. Otherwise hydrate from the shared DB, then
     live-fetch. Single-flight so a thundering herd of modal / rankings requests
-    after a deploy share one populate."""
+    after a deploy share one populate.
+
+    Snapshot-only mode (``allow_live=False``, or the ambient
+    ``snapshot_only_adp()`` context used by the league-players payload build):
+    disk -> DB hydrate only, NEVER a live fetch. On a total miss a
+    single-flight background ensure is kicked so a later caller sees the
+    source, and this call returns immediately with the source still empty."""
     if source not in _GLOBAL_SNAPSHOT_SOURCES:
         return
     season_i = int(season)
     if snapshot_adp_map(source, axis, season_i):
+        return
+    if not allow_live or _adp_snapshot_only_active():
+        with _GLOBAL_ADP_ENSURE_LOCK:
+            if snapshot_adp_map(source, axis, season_i):
+                return
+            if _hydrate_snapshot_from_db(source, axis, season_i):
+                return
+        _kick_background_global_adp_ensure(source, season_i, axis)
         return
     with _GLOBAL_ADP_ENSURE_LOCK:
         if snapshot_adp_map(source, axis, season_i):
@@ -399,10 +499,13 @@ def ensure_global_adp_snapshot(source: str, season: int, axis: str = "redraft") 
         _live_fetch_global_sources((source,), season_i)
 
 
-def ensure_global_adp_snapshots(season: int) -> None:
-    """Warm Yahoo, ESPN, and MFL snapshots for ``season`` (disk → DB → live)."""
+def ensure_global_adp_snapshots(season: int, *, allow_live: bool = True) -> None:
+    """Warm Yahoo, ESPN, and MFL snapshots for ``season`` (disk → DB → live).
+
+    With ``allow_live=False`` (or inside ``snapshot_only_adp()``) each source
+    resolves disk -> DB only and warms in the background on a total miss."""
     for source in ("yahoo", "espn", "mfl"):
-        ensure_global_adp_snapshot(source, int(season))
+        ensure_global_adp_snapshot(source, int(season), allow_live=allow_live)
 
 
 def _persist_snapshot_db(record: dict) -> None:
