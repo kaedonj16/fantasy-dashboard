@@ -442,31 +442,31 @@
 
 :root[data-theme="dark"] {
     --bg: #030304;
-    --bg-alt: #050506; /* a step above --bg so cards/pages read as layered, not flat */
-    --card: #0a0a0b;
-    --card-soft: #101012;
-    --raised: #16161a;
-    --row: #080809;
+    --bg-alt: #09090b; /* a step above --bg so cards/pages read as layered, not flat */
+    --card: #141417;
+    --card-soft: #1b1b21;
+    --raised: #232329;
+    --row: #0d0d10;
     --text: #f4f4f5;
     --text-muted: #a1a1aa;
     --text-subtle: #83838c;
-    --border: #232328;
-    --grid: #232328;
+    --border: #30303a;
+    --grid: #30303a;
     --accent: #60a5fa;
     --accent-color: #60a5fa;
     /* Dark accent (steel blue) is light, so it wants dark ink on top. */
     --on-accent: #0a0a0b;
-    --accent-soft: #0e0e11;
-    --accent-soft-2: #101012;
-    --accent-strong: #16161a;
-    --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.35);
-    --shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-    --shadow-lg: 0 16px 36px rgba(0, 0, 0, 0.55);
+    --accent-soft: #17171c;
+    --accent-soft-2: #1b1b21;
+    --accent-strong: #232329;
+    --shadow-sm: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 2px 8px rgba(0, 0, 0, 0.35);
+    --shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 8px 24px rgba(0, 0, 0, 0.45);
+    --shadow-lg: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 16px 36px rgba(0, 0, 0, 0.55);
     --win: #4ade80;
     --loss: #f87171;
     --dot-alert: #FF6B69;
     --dot-live: #4ADE80;
-    --toast-bg: #16161a; /* a touch deeper so toasts read as raised above dark cards */
+    --toast-bg: #232329; /* a touch deeper so toasts read as raised above dark cards */
     --gold: #fbbf24; /* brighter on the dark ground */
     --orange: #fb923c;
     --inj-q: #facc15; /* brighter yellow on the dark ground */
@@ -475,7 +475,7 @@
     --weakest: #703a3a;
     --strongest: #2d4a39;
     /* week-bar */
-    --wk-bar-bg: #0a0a0b;
+    --wk-bar-bg: #141417;
     --wk-bar-tick: rgba(255, 255, 255, 0.22);
     --wk-bar-tick-in: rgba(255, 255, 255, 0.88);
     --wk-bar-sel-fill: rgba(56, 189, 248, 0.14);
@@ -487,6 +487,18 @@
     --hero-glow: rgba(56, 189, 248, 0.14);
     --hero-surface: linear-gradient(135deg, #0a1c30, #122d4b);
     --hero-border: #1b4066;
+}
+
+/* Character cards (Standings, Awards, Front Office, Injury Watch,
+   Activity) carry their own hardcoded light shadow and never consume
+   the shadow tokens, so the dark top highlight would miss them. Give
+   all five the shared dark shadow token instead. */
+:root[data-theme="dark"] .cc-st-card,
+:root[data-theme="dark"] .cc-aw-card,
+:root[data-theme="dark"] .cc-fo-card,
+:root[data-theme="dark"] .cc-inj-card,
+:root[data-theme="dark"] .cc-act-card {
+    box-shadow: var(--shadow-sm);
 }
 
 /* ============================================
@@ -58032,7 +58044,7 @@ a, button, [role="button"], [role="tab"], summary, label,
    #edf1f5 light base under the approved pale stripe bands (#e6ecf4/#dfe7f1);
    overflow is visible so the ball and first-down tick can overhang. */
 .mb-fld-track { position: relative; flex: 1; min-width: 0; height: 10px; border-radius: 99px; background: #edf1f5; background-image: repeating-linear-gradient(90deg, #e6ecf4 0 10%, #dfe7f1 10% 20%); box-shadow: inset 0 1px 3px rgba(15, 23, 42, .08); }
-:root[data-theme="dark"] .mb-fld-track { background: #16161a; background-image: repeating-linear-gradient(90deg, rgba(255, 255, 255, .04) 0 10%, rgba(255, 255, 255, .085) 10% 20%); box-shadow: inset 0 1px 3px rgba(0, 0, 0, .30); }
+:root[data-theme="dark"] .mb-fld-track { background: #232329; background-image: repeating-linear-gradient(90deg, rgba(255, 255, 255, .04) 0 10%, rgba(255, 255, 255, .085) 10% 20%); box-shadow: inset 0 1px 3px rgba(0, 0, 0, .30); }
 /* gradient fill (S1): fades from the goal line (25% team colour) to the full
    team colour at the ball, ending exactly on the spot -- pill-rounded at the
    goal end, square under the ball; the flat base below is the fallback */
@@ -62289,7 +62301,7 @@ body.td-lock .br-asst-bubble {
 }
 
 :root[data-theme="dark"] .br-asst-launcher {
-    background: #101012;
+    background: #1b1b21;
     border-color: var(--accent);
 }
 .br-asst-launcher img {
