@@ -156,7 +156,7 @@ def _player(value, primary, age=25.0, trait=None, position="WR"):
 def _filler(name, rid, pf):
     return {"roster_id": rid, "name": name, "wins": 9, "pf": pf,
             "roster_count": 2, "picks": [],
-            "players": [_player(800, "Cornerstone", age=28.0),
+            "players": [_player(800, "Blue Chip", age=28.0),
                         _player(200, "Win-Now Vet", age=30.0)]}
 
 
@@ -171,6 +171,8 @@ def _young_declining(rid, pf):
 def _filler_mid(name, rid, pf):
     """Filler whose mid share ties the subject's, so the Deep Roster
     main path (mid percentile) cannot fire on percentile alone."""
+    # Legacy stored name on purpose: pre-rename "Cornerstone" rows
+    # must still count as elite_cert/top_priced during the transition.
     return {"roster_id": rid, "name": name, "wins": 9, "pf": pf,
             "roster_count": 2, "picks": [],
             "players": [_player(800, "Cornerstone", age=28.0),
@@ -330,7 +332,7 @@ def test_coverage_guard_omits_only_the_thin_team():
     """League coverage healthy, one roster mostly unprofiled: that
     team alone gets no label; the rest label normally."""
     rp = ["QB", "RB", "WR", "TE", "FLEX"]
-    strong = [_player(800, "Cornerstone", age=28.0),
+    strong = [_player(800, "Blue Chip", age=28.0),
               _player(200, "Win-Now Vet", age=30.0)]
     teams = []
     for rid in (1, 2, 3):

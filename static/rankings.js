@@ -1624,6 +1624,17 @@ function prFetchRoleLabels() {
 var PR_CATEGORY_ORDER = ['Blue Chip', 'Centerpiece', 'On the Rise', 'Next Wave',
   'Locked-In Starter', 'Final Window', 'Fading Star', 'Fading Asset',
   'Reliable Depth', 'Next Man Up', 'Stash', 'Roster Fringe'];
+// Category name -> shared palette slug (the .cat-fill-* classes and
+// --cat-* tokens in dashboard.css: one color per category, shared
+// with the player modal's Category panel).
+var PR_CATEGORY_SLUG = {
+  'Blue Chip': 'blue-chip', 'Centerpiece': 'centerpiece',
+  'On the Rise': 'on-the-rise', 'Next Wave': 'next-wave',
+  'Locked-In Starter': 'locked-in-starter', 'Final Window': 'final-window',
+  'Fading Star': 'fading-star', 'Fading Asset': 'fading-asset',
+  'Reliable Depth': 'reliable-depth', 'Next Man Up': 'next-man-up',
+  'Stash': 'stash', 'Roster Fringe': 'roster-fringe'
+};
 var prViewMode = 'rankings';
 var prCategories = null;       // {assetId: category} once a snapshot loads
 var prCategoriesDate = '';
@@ -1645,17 +1656,42 @@ function prFetchCategories() {
     .catch(() => {});
 }
 
+// Human-readable snapshot date for the subscript line: the API
+// serves ISO (2026-12-16); the sub-line reads "Dec 16, 2026".
+// Parsed by parts, never via Date, so the day cannot shift with
+// the viewer's timezone. Unparseable input passes through as-is.
+function prFormatSnapshotDate(iso) {
+  var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ''));
+  if (!m) return String(iso || '');
+  var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  var mon = months[parseInt(m[2], 10) - 1];
+  if (!mon) return String(iso || '');
+  return mon + ' ' + parseInt(m[3], 10) + ', ' + m[1];
+}
+
 function prSyncViewToggle() {
   var row = document.getElementById('prViewToggleRow');
   if (!row) return;
   // Dynasty only, but unconditional within Dynasty: the toggle
   // renders whether or not a snapshot has loaded (Kaedon,
   // 2026-12-16). Only the snapshot date label waits for data.
-  row.style.display = (prScoringType === 'dynasty') ? 'flex' : 'none';
+  var isDynasty = (prScoringType === 'dynasty');
+  row.style.display = isDynasty ? 'flex' : 'none';
   var snap = document.getElementById('prCatSnapshot');
   if (snap) {
-    snap.textContent = (prViewMode === 'categories' && prCategoriesDate)
-      ? 'Snapshot ' + prCategoriesDate : '';
+    // The one snapshot date on the page (Kaedon, 2026-12-17): the
+    // #prCatSnapshot subscript in the toggle row, reading
+    // "Categories as of <date>" with the date human-readable, only
+    // in category mode, and only when a snapshot date exists AND
+    // the snapshot is non-empty. No date, no text: never a
+    // placeholder.
+    var showSnap = isDynasty && prViewMode === 'categories'
+      && !!prCategoriesDate && !!prCategories
+      && Object.keys(prCategories).length > 0;
+    snap.textContent = showSnap
+      ? 'Categories as of ' + prFormatSnapshotDate(prCategoriesDate) : '';
+    snap.style.display = showSnap ? '' : 'none';
   }
 }
 
@@ -1829,7 +1865,9 @@ function prRenderCategories() {
   orderedCats.forEach(cat => {
     const grp = byCat[cat];
     grp.sort((a, b) => prGetValue(b) - prGetValue(a));
-    html += '<section class="pr-cat-section"><div class="pr-cat-head">'
+    var slug = PR_CATEGORY_SLUG[cat];
+    html += '<section class="pr-cat-section"><div class="pr-cat-head'
+      + (slug ? ' cat-fill-' + slug : '') + '">'
       + '<span class="pr-cat-title">' + cat + '</span>'
       + '<span class="pr-cat-count">' + grp.length + '</span></div>'
       + '<div class="pr-cat-grid">'

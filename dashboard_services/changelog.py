@@ -99,7 +99,7 @@ CHANGELOG = [
     {
         "date": "2026-12-12",
         "tag": "feature",
-        "text": "Value Profiles are live in player modals: a player can carry a plain-language profile and trait (like Cornerstone, Win-Now Vet, or Cliff Edge), so you can see at a glance who a player is for, contenders and rebuilders alike.",
+        "text": "Value Profiles are live in player modals: a player can carry a plain-language profile and trait (like Blue Chip, Win-Now Vet, or Cliff Edge), so you can see at a glance who a player is for, contenders and rebuilders alike.",
         "link": "/players"
     },
     {

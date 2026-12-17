@@ -59,9 +59,13 @@ PRIMARY_LABELS = [
 TRAIT_LABELS = ["Cliff Risk", "Hollow Value", "Dead Weight", "Loaded Bench"]
 
 # Player-primary groups, as shares of a team's roster value.
+# "Cornerstone" is the legacy stored name for "Blue Chip" (renamed
+# Dec 2026): get_value_profiles() maps it at the read layer, but both
+# strings stay accepted here while pre-rename rows remain in the
+# player_value_profiles table.
 _GROUPS = {
-    "elite_cert": {"Cornerstone", "Prime Core"},
-    "top_priced": {"Cornerstone", "Prime Core", "Core Priced"},
+    "elite_cert": {"Blue Chip", "Cornerstone", "Prime Core"},
+    "top_priced": {"Blue Chip", "Cornerstone", "Prime Core", "Core Priced"},
     "risers": {"On the Rise", "Rising Mid"},
     "win_now": {"Win-Now Vet", "Bridge"},
     "young": {"Next Wave", "Stash"},

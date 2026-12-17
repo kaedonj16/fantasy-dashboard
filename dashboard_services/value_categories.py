@@ -1,10 +1,15 @@
 """Player value categories (dynasty asset classification).
 
-A MONTHLY SNAPSHOT classification of dynasty assets, distinct from the
-daily descriptive value profiles (dashboard_services.value_profiles):
-values keep updating daily, but a player's category is frozen between
-snapshots and only moves when the monthly snapshot regenerates (Kaedon
-ruling, 2026-12-16). One category per player for BOTH 1QB and
+A MONTHLY SNAPSHOT classification of dynasty assets: values keep
+updating daily, but a player's category is frozen between snapshots
+and only moves when the monthly snapshot regenerates (Kaedon ruling,
+2026-12-16). Since the Dec 2026 unification this snapshot is THE
+primary classification every display surface shows: the By Category
+view, the player modal's Category section and the rankings payloads
+all read it through get_value_categories(); the daily descriptive
+value profiles (dashboard_services.value_profiles) remain only as an
+internal input (team labels) and as the trait source. One category
+per player for BOTH 1QB and
 Superflex: the classification gates on a best-of cross-positional
 overall value rank (the better of the player's 1QB and SF overall
 ranks: the classification is not format-dependent, and a player who

@@ -50,7 +50,8 @@ def test_view_toggle_is_dynasty_only_and_the_view_fails_closed():
     # prSetViewMode never touches the scoring type.
     start = RANKINGS_JS.index("function prSyncViewToggle()")
     body = RANKINGS_JS[start:start + 700]
-    assert "prScoringType === 'dynasty') ? 'flex' : 'none'" in body
+    assert "prScoringType === 'dynasty'" in body
+    assert "isDynasty ? 'flex' : 'none'" in body
     assert "prCategories" not in body.split("prCatSnapshot")[0]
     start = RANKINGS_JS.index("function prSetViewMode(mode)")
     body = RANKINGS_JS[start:start + 900]
@@ -60,6 +61,82 @@ def test_view_toggle_is_dynasty_only_and_the_view_fails_closed():
     assert "function prRenderCategoriesEmpty()" in RANKINGS_JS
     assert "No category snapshot yet" in RANKINGS_JS
     assert "else prRenderCategoriesEmpty();" in RANKINGS_JS
+
+
+def test_snapshot_subscript_is_the_one_date_element_and_is_honest():
+    # Kaedon (2026-12-17): the page's one snapshot date element is
+    # #prCatSnapshot in the view-toggle row, reworded and restyled
+    # as a small muted subscript reading "Categories as of Dec 16,
+    # 2026" (human-readable, not the raw ISO date, and not the old
+    # full-size "Snapshot <iso>" label). No second date element.
+    shell = build_players_shell()
+    assert shell.count('id="prCatSnapshot"') == 1
+    assert 'class="pr-cat-snapshot" id="prCatSnapshot"' in shell
+    assert ".pr-cat-snapshot" in shell
+    assert "font-size: 11.5px" in shell.split(".pr-cat-snapshot", 1)[1].split("}", 1)[0]
+    assert "var(--text-muted)" in shell.split(".pr-cat-snapshot", 1)[1].split("}", 1)[0]
+    # The JS formats the ISO snapshot date human-readably and only
+    # shows the subscript in category mode with a date AND a
+    # non-empty snapshot; otherwise it stays empty and hidden.
+    assert "function prFormatSnapshotDate(iso)" in RANKINGS_JS
+    assert "'Snapshot ' + prCategoriesDate" not in RANKINGS_JS
+    start = RANKINGS_JS.index("function prSyncViewToggle()")
+    body = RANKINGS_JS[start:start + 1600]
+    assert "'Categories as of ' + prFormatSnapshotDate(prCategoriesDate)" in body
+    assert "Object.keys(prCategories).length > 0" in body
+    assert "prViewMode === 'categories'" in body
+
+
+def test_category_palette_is_one_shared_token_set():
+    # Kaedon (2026-12-17): one color per category, defined ONCE in
+    # the shared stylesheet (dashboard.css) as --cat-* tokens plus
+    # .cat-fill-* classes, so the By Category headers and the player
+    # modal's Category panel can never drift apart. Bands: blues on
+    # top, greens rising, warm for locked-in/final window, reds
+    # fading, grays and violet for depth/stash/fringe.
+    dashboard_css = (ROOT / "static" / "dashboard.css").read_text()
+    expected = {
+        "blue-chip": "#0284c7", "centerpiece": "#2563eb",
+        "on-the-rise": "#059669", "next-wave": "#0891b2",
+        "locked-in-starter": "#122d4b", "final-window": "#d97706",
+        "fading-star": "#dc2626", "fading-asset": "#881337",
+        "reliable-depth": "#64748b", "next-man-up": "#7c3aed",
+        "stash": "#c026d3", "roster-fringe": "#9ca3af",
+    }
+    for slug, hexval in expected.items():
+        assert f"--cat-{slug}: {hexval};" in dashboard_css
+        assert f".cat-fill-{slug} {{ background: var(--cat-{slug}); color: #fff; }}" in dashboard_css
+    # Section headers carry the fill: rankings.js slugs the category
+    # name onto the head, and the page CSS rides white text on it.
+    assert "PR_CATEGORY_SLUG" in RANKINGS_JS
+    assert "PR_CATEGORY_SLUG[cat]" in RANKINGS_JS
+    assert "cat-fill-" in RANKINGS_JS
+    shell = build_players_shell()
+    assert '.pr-cat-head[class*="cat-fill-"]' in shell
+    # The filled head is a rounded bar (Kaedon design call,
+    # 2026-12-17): site radius token, restored horizontal padding,
+    # never a flush boxy block and never the banned pill radius.
+    head_rule = shell.split('.pr-cat-head[class*="cat-fill-"] {', 1)[1].split("}", 1)[0]
+    assert "border-radius: var(--radius);" in head_rule
+    assert "padding: 10px 12px 8px;" in head_rule
+    assert "999px" not in head_rule
+    # Banned pill radius never rides along in the shared stylesheet.
+    assert "border-radius: 999px" not in dashboard_css
+
+
+def test_modal_and_payloads_surface_the_category_not_profiles():
+    # Kaedon unification (2026-12-17): the player-details payload
+    # carries the category from the SAME snapshot accessor as
+    # /api/value-categories, and the league-players attach puts the
+    # category (never an old profile primary) in the vp fields.
+    app_py = (ROOT / "app.py").read_text()
+    details = app_py.split("api_player_details", 1)[1] if "api_player_details" in app_py else app_py
+    assert "get_value_categories" in app_py
+    assert '"value_category": _value_category' in app_py
+    assert '"value_trait": _value_trait' in app_py
+    assert '"p": _cat' in app_py
+    # The old per-format profile payload is gone from player-details.
+    assert '"value_profiles": _value_profiles' not in app_py
 
 
 def test_pick_cards_have_a_real_ticket_graphic():

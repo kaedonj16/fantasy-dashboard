@@ -288,6 +288,46 @@
     --dock-safe-bottom: 0px;
 }
 
+/* ============================================
+   VALUE CATEGORY PALETTE -- one shared color per category
+   (Kaedon, 2026-12-17). The single source for the 12 value
+   categories in CATEGORY_ORDER (dashboard_services/value_categories):
+   the Player Rankings By Category section headers (.cat-fill-*)
+   and the player modal's Category panel both read these tokens, so
+   a category is the same color on every surface. Hexes are the
+   final palette Kaedon approved in the modal-card work (PR #3766,
+   whose _VP_COLORS map carries the identical values): blues on
+   top, greens rising, warm for locked-in/final window, reds
+   fading, grays and violet for depth/stash/fringe. Filled use is
+   solid color with white bold text, readable in light and dark.
+   ============================================ */
+:root {
+    --cat-blue-chip: #0284c7;
+    --cat-centerpiece: #2563eb;
+    --cat-on-the-rise: #059669;
+    --cat-next-wave: #0891b2;
+    --cat-locked-in-starter: #122d4b;
+    --cat-final-window: #d97706;
+    --cat-fading-star: #dc2626;
+    --cat-fading-asset: #881337;
+    --cat-reliable-depth: #64748b;
+    --cat-next-man-up: #7c3aed;
+    --cat-stash: #c026d3;
+    --cat-roster-fringe: #9ca3af;
+}
+.cat-fill-blue-chip { background: var(--cat-blue-chip); color: #fff; }
+.cat-fill-centerpiece { background: var(--cat-centerpiece); color: #fff; }
+.cat-fill-on-the-rise { background: var(--cat-on-the-rise); color: #fff; }
+.cat-fill-next-wave { background: var(--cat-next-wave); color: #fff; }
+.cat-fill-locked-in-starter { background: var(--cat-locked-in-starter); color: #fff; }
+.cat-fill-final-window { background: var(--cat-final-window); color: #fff; }
+.cat-fill-fading-star { background: var(--cat-fading-star); color: #fff; }
+.cat-fill-fading-asset { background: var(--cat-fading-asset); color: #fff; }
+.cat-fill-reliable-depth { background: var(--cat-reliable-depth); color: #fff; }
+.cat-fill-next-man-up { background: var(--cat-next-man-up); color: #fff; }
+.cat-fill-stash { background: var(--cat-stash); color: #fff; }
+.cat-fill-roster-fringe { background: var(--cat-roster-fringe); color: #fff; }
+
 @media (max-width: 768px) {
     :root {
         /* The dock sits 20px off the screen bottom on notch phones
