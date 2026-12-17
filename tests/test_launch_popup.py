@@ -322,10 +322,13 @@ def test_popup_wiring_pins():
     # Launch entries take the popup; everything else keeps the toast.
     assert 'latestEntry.tier === "launch"' in js
     assert "_showNotifToast(changelogData[0])" in js  # toast path unchanged
-    # The picker deferral gate wraps the whole block, popup included:
-    # the launch branch sits inside the !pickerOpen condition.
-    gate = js.index("!pickerOpen")
-    launch = js.index('latestEntry.tier === "launch"')
+    # The picker deferral gate wraps the whole AUTO-show block, popup
+    # included: the gated launch branch sits inside the !pickerOpen
+    # condition. (The ?launch_preview=1 branch is the one deliberate
+    # exception -- it sits before the gate, needs no picker check, and
+    # is pinned in test_live_at_and_preview_pins.)
+    gate = js.index("changelogUnseen() && isLoggedIn && !pickerOpen")
+    launch = js.index('latestEntry.tier === "launch"', gate)
     assert gate < launch
     # Dismiss paths: X, Maybe later, scrim.
     assert "launch-popup-close" in js
@@ -363,6 +366,14 @@ def test_live_at_and_preview_pins():
     assert "function _launchPreviewRequested()" in js
     assert '"launch_preview"' in js
     assert "_showLaunchPopup(latestEntry, { preview: true })" in js
+    # The preview branch is hoisted OUT of the unseen gate: it is
+    # decided before (and independently of) the gated auto-show block,
+    # so a caught-up user (changelog_last_seen already current) still
+    # gets the preview. The auto-show gate itself is unchanged.
+    assert "if (previewPendingLaunch && isLoggedIn) {" in js
+    assert js.index("if (previewPendingLaunch && isLoggedIn) {") < js.index(
+        "changelogUnseen() && isLoggedIn && !pickerOpen")
+    assert "changelogData.length > 0 && changelogUnseen() && isLoggedIn && !pickerOpen" in js
     # The folded bell entry is gated on the same helper.
     assert "if (_entryNotLiveYet(entry)) return;" in js
     # Preview never consumes the seen key: the only write of
@@ -620,3 +631,154 @@ console.log('launch live_at/preview logic ok');
         ["node", "-e", harness], capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stderr or result.stdout
     assert "launch live_at/preview logic ok" in result.stdout
+
+
+# ── Trigger restructure: preview outside the unseen gate ─────────────
+#
+# Regression (2026-12-17): the ?launch_preview=1 branch used to sit
+# INSIDE `if (... changelogUnseen() && isLoggedIn && !pickerOpen)`.
+# changelogUnseen() compares the newest VISIBLE entry against
+# changelog_last_seen, so an active user who had already seen the
+# current entries never entered the block and the preview silently
+# never fired. The trigger segment is extracted verbatim from
+# initChangelog and run in node with stubbed popup/toast recorders.
+
+def _trigger_segment(js: str) -> str:
+    start = js.index("const latestEntry = changelogData.length")
+    end = js.index("refreshNotifDot();", start)
+    return js[start:end].rstrip()
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
+def test_launch_preview_trigger_js_behavior():
+    js = _read("static/app.js")
+    fns = "\n".join(_function_source(js, name) for name in (
+        "_launchPopupKey", "_launchLiveAtMs", "_entryNotLiveYet",
+        "_launchPreviewRequested", "changelogUnseen",
+    ))
+    segment = _trigger_segment(js)
+    harness = """
+var store = {};
+var localStorage = {
+  getItem: function (k) { return k in store ? store[k] : null; },
+  setItem: function (k, v) { store[k] = String(v); }
+};
+var window = { location: { pathname: '/sleeper/2026/123/dashboard', search: '' } };
+var pickerEl = null;
+var document = {
+  getElementById: function (id) { return id === 'lpBackdrop' ? pickerEl : null; }
+};
+var changelogData = [];
+var isLoggedIn = true;
+var popupCalls = [];
+var toastCalls = [];
+function _showLaunchPopup(entry, opts) { popupCalls.push({ entry: entry, opts: opts || null }); }
+function _showNotifToast(entry) { toastCalls.push(entry); }
+function ok(v, m) { if (!v) throw new Error(m); }
+__FNS__
+function runTrigger() {
+__SEGMENT__
+}
+function reset() {
+  popupCalls = []; toastCalls = [];
+  for (var k in store) delete store[k];
+  window.location.search = '';
+  pickerEl = null;
+  isLoggedIn = true;
+}
+
+var HOUR = 3600 * 1000;
+var futureISO = new Date(Date.now() + HOUR).toISOString();
+var pastISO = new Date(Date.now() - HOUR).toISOString();
+var pendingLaunch = { date: '2026-12-20', tier: 'launch', tag: 'feature',
+  title: 'Win % Graph is live', text: 'Graph: win odds, play by play.',
+  link: '/dashboard', live_at: futureISO };
+var visibleUpdate = { date: '2026-12-16', tag: 'feature',
+  title: 'Playoff mode', text: 'Playoff mode is on.' };
+
+// (a) REGRESSION: last_seen already AT the newest visible entry's
+// date, so changelogUnseen() is false -- the preview must STILL fire
+// for a signed-in user who typed ?launch_preview=1.
+reset();
+changelogData = [pendingLaunch, visibleUpdate];
+store.changelog_last_seen = '2026-12-16';
+window.location.search = '?launch_preview=1';
+ok(changelogUnseen() === false, 'setup: unseen gate is closed for a caught-up user');
+runTrigger();
+ok(popupCalls.length === 1, 'preview fires despite the closed unseen gate');
+ok(popupCalls[0].entry === pendingLaunch, 'preview shows the pending launch entry');
+ok(popupCalls[0].opts && popupCalls[0].opts.preview === true, 'preview mode is passed through');
+ok(toastCalls.length === 0, 'no toast on the preview path');
+ok(!('launch_popup_seen' in store), 'preview consumes no seen key');
+ok(!('changelog_toast_last' in store), 'preview consumes no toast marker');
+
+// (a2) The picker sheet does not block the explicit preview URL
+// either: that gate only stops AUTO-opening over the picker.
+reset();
+changelogData = [pendingLaunch, visibleUpdate];
+store.changelog_last_seen = '2026-12-16';
+window.location.search = '?launch_preview=1';
+pickerEl = {};
+runTrigger();
+ok(popupCalls.length === 1, 'preview fires even with the picker open');
+
+// (b) Preview still requires signed-in.
+reset();
+changelogData = [pendingLaunch, visibleUpdate];
+store.changelog_last_seen = '2026-12-16';
+window.location.search = '?launch_preview=1';
+isLoggedIn = false;
+runTrigger();
+ok(popupCalls.length === 0, 'no preview for a signed-out user');
+ok(toastCalls.length === 0, 'no toast for a signed-out user');
+
+// (c) No param: a pending launch shows nothing and consumes nothing,
+// whether the user is caught up or has an unseen visible entry.
+reset();
+changelogData = [pendingLaunch, visibleUpdate];
+store.changelog_last_seen = '2026-12-16';
+runTrigger();
+ok(popupCalls.length === 0 && toastCalls.length === 0, 'pending launch invisible without the param');
+ok(!('launch_popup_seen' in store) && !('changelog_toast_last' in store), 'nothing consumed without the param');
+reset();
+changelogData = [pendingLaunch, visibleUpdate];
+store.changelog_last_seen = '2026-12-01';
+runTrigger();
+ok(popupCalls.length === 0 && toastCalls.length === 0, 'pending launch stays invisible even when the gate is open');
+
+// (d1) Normal live launch path unchanged: live_at passed + unseen
+// shows the real popup (no preview flag), and the seen key suppresses
+// it afterwards.
+reset();
+var liveLaunch = { date: '2026-12-16', tier: 'launch', tag: 'feature',
+  title: 'Impact Tracker is live', text: 'Impact Tracker: moves graded.',
+  link: '/impact-tracker', live_at: pastISO };
+changelogData = [liveLaunch];
+store.changelog_last_seen = '2026-12-01';
+runTrigger();
+ok(popupCalls.length === 1, 'live launch shows the real popup');
+ok(popupCalls[0].opts === null, 'real showing is not preview mode');
+reset();
+changelogData = [liveLaunch];
+store.changelog_last_seen = '2026-12-01';
+store.launch_popup_seen = _launchPopupKey(liveLaunch);
+runTrigger();
+ok(popupCalls.length === 0, 'seen key suppresses the real showing');
+
+// (d2) Toast path unchanged: a fresh non-launch entry toasts once and
+// stamps changelog_toast_last; a second run does not re-toast.
+reset();
+changelogData = [visibleUpdate];
+store.changelog_last_seen = '2026-12-01';
+runTrigger();
+ok(toastCalls.length === 1 && popupCalls.length === 0, 'fresh update entry toasts');
+ok(store.changelog_toast_last === '2026-12-16', 'toast stamps the entry date');
+runTrigger();
+ok(toastCalls.length === 1, 'toast does not re-fire for the same entry');
+console.log('launch preview trigger logic ok');
+"""
+    harness = harness.replace("__FNS__", fns).replace("__SEGMENT__", segment)
+    result = subprocess.run(
+        ["node", "-e", harness], capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr or result.stdout
+    assert "launch preview trigger logic ok" in result.stdout

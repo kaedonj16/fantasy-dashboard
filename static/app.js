@@ -22779,6 +22779,25 @@ document.addEventListener("DOMContentLoaded", () => {
         }
       } catch (_) {}
 
+      // The ?launch_preview=1 test hook runs BEFORE and INDEPENDENT of
+      // the unseen gate below: changelogUnseen() compares the newest
+      // VISIBLE entry against changelog_last_seen, so a signed-in user
+      // who is already caught up never enters the gated block and the
+      // hook would silently do nothing. The hook is an explicit
+      // user-typed URL, so the picker gate does not apply either (that
+      // gate only stops AUTO-opening over the picker sheet). Signed-in
+      // is still required, and preview mode never writes
+      // launch_popup_seen, so the real showing at live_at is
+      // unaffected. (Kept above the toast block on purpose: the picker
+      // pin in test_league_picker_default measures the gate-to-toast
+      // distance, and this branch is not part of the auto-show path.)
+      const latestEntry = changelogData.length > 0 ? changelogData[0] : null;
+      const previewPendingLaunch = !!(latestEntry && latestEntry.tier === "launch"
+        && _entryNotLiveYet(latestEntry) && _launchPreviewRequested());
+      if (previewPendingLaunch && isLoggedIn) {
+        _showLaunchPopup(latestEntry, { preview: true });
+      }
+
       // Notification toast for a fresh changelog entry: signed-in users
       // only, once per entry per device. Gate on localStorage (persists
       // across logins) rather than sessionStorage, so a new login doesn't
@@ -22797,17 +22816,11 @@ document.addEventListener("DOMContentLoaded", () => {
       // too (the ?launch_preview=1 test hook is the only exception).
       const pickerOpen = !!document.getElementById("lpBackdrop");
       if (changelogData.length > 0 && changelogUnseen() && isLoggedIn && !pickerOpen) {
-        const latestEntry = changelogData[0];
         if (latestEntry.tier === "launch") {
           if (_entryNotLiveYet(latestEntry)) {
             // Timed launch, still pending: invisible, and nothing is
-            // consumed. The one exception is the signed-in test hook:
-            // ?launch_preview=1 shows it now, in preview mode, so its
-            // dismissals never mark it seen and the real showing at
-            // live_at still fires.
-            if (_launchPreviewRequested()) {
-              _showLaunchPopup(latestEntry, { preview: true });
-            }
+            // consumed. (?launch_preview=1 is handled above, outside
+            // this gate.)
           } else if (localStorage.getItem("launch_popup_seen") !== _launchPopupKey(latestEntry)) {
             _showLaunchPopup(latestEntry);
           }
