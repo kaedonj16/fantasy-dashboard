@@ -227,3 +227,79 @@ def blend_wls_value(market_value: float, wls_value, backing,
     b = float(backing or 0.0)
     conf = b / (b + k) if b > 0 else 0.0
     return conf * float(wls_value) + (1.0 - conf) * market
+
+
+# ── Daily move cap: event breaker + joint-format clamp (2026-12-16) ─────
+# The board clamp is now the ONLY player-value clamp (the WLS write layer
+# no longer clamps; two 10% clamps in series capped moves twice). It keeps
+# the 10%/day default, with two changes from the WLS audit:
+#   1. Event breaker: a player with a hard signal (IR / season-ending
+#      designation, an NFL team change, or heavy fresh native trade backing
+#      with the vendor blend and both format solves agreeing on direction)
+#      gets a 50% cap for that run, so a real reprice lands in ~2 days
+#      instead of ~2 weeks.
+#   2. Joint-format application: a player's 1QB and SF moves are scaled by
+#      the SAME factor when either exceeds the cap, so the clamp itself can
+#      no longer manufacture a 1QB-vs-SF positional flip.
+BREAKER_MOVE_CAP = 0.50           # cap for a player with a hard signal
+BREAKER_MIN_NATIVE_BACKING = 10.0  # fresh native trade backing for signal (c)
+BREAKER_MAX_TRADE_AGE_DAYS = 14   # ...and its newest native trade at most this old
+
+
+def move_directions_agree(*deltas) -> bool:
+    """True when every delta is nonzero and all share the same sign."""
+    vals = [float(d) for d in deltas if d is not None]
+    if not vals or any(v == 0 for v in vals):
+        return False
+    return all(v > 0 for v in vals) or all(v < 0 for v in vals)
+
+
+def breaker_cap(base_cap: float, *, hard_signal: bool = False,
+                native_backing: float = 0.0, newest_trade_age_days=None,
+                directions_agree: bool = False) -> float:
+    """The day-over-day move cap for one player.
+
+    Returns BREAKER_MOVE_CAP when a hard signal fires: ``hard_signal``
+    (IR / season-ending designation or an NFL team change, resolved by the
+    caller from pipeline data), or the trade-evidence signal: native
+    backing >= BREAKER_MIN_NATIVE_BACKING, newest native trade at most
+    BREAKER_MAX_TRADE_AGE_DAYS old, and the uncapped move agreeing in
+    direction across the vendor blend and both format solves. Otherwise
+    the base cap. Never returns less than the base cap (a
+    VALUE_MOVE_CAP_OVERRIDE reset run stays unclamped).
+    """
+    base = float(base_cap)
+    if hard_signal:
+        return max(base, BREAKER_MOVE_CAP)
+    if (float(native_backing or 0.0) >= BREAKER_MIN_NATIVE_BACKING
+            and newest_trade_age_days is not None
+            and float(newest_trade_age_days) <= BREAKER_MAX_TRADE_AGE_DAYS
+            and directions_agree):
+        return max(base, BREAKER_MOVE_CAP)
+    return base
+
+
+def joint_clamp_pair(cur_1qb, old_1qb, cur_sf, old_sf, cap: float):
+    """Clamp a player's 1QB and SF values jointly against yesterday's.
+
+    Computes each format's fractional move; when the larger move exceeds
+    ``cap``, BOTH moves are scaled by the same factor (cap / larger), so
+    the applied day-over-day fraction is identical in both formats and the
+    clamp cannot flip the player's relative position between formats.
+    Returns (new_1qb, new_sf) unrounded. When either previous value is
+    missing/unusable the pair is returned unchanged: the caller falls
+    back to per-format clamping for the format that does have history.
+    """
+    if cur_1qb is None or cur_sf is None:
+        return cur_1qb, cur_sf
+    if not old_1qb or not old_sf or float(old_1qb) <= 0 or float(old_sf) <= 0:
+        return cur_1qb, cur_sf
+    old_1qb = float(old_1qb)
+    old_sf = float(old_sf)
+    m_1qb = float(cur_1qb) / old_1qb - 1.0
+    m_sf = float(cur_sf) / old_sf - 1.0
+    peak = max(abs(m_1qb), abs(m_sf))
+    if peak <= float(cap) or peak == 0:
+        return cur_1qb, cur_sf
+    f = float(cap) / peak
+    return old_1qb * (1.0 + m_1qb * f), old_sf * (1.0 + m_sf * f)

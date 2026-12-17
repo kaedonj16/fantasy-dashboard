@@ -139,9 +139,12 @@ def test_write_pick_values_clamps_vs_previous_file(monkeypatch, tmp_path):
 
     written = json.loads(
         (tmp_path / "pick_values_wls_latest.json").read_text(encoding="utf-8"))
-    # Existing keys move at most ±10% vs the previous file, per axis.
+    # Existing keys are clamped JOINTLY across formats (2026-12-16): the
+    # 1QB move (+233%) binds, so both formats scale by the same factor —
+    # 1QB lands at exactly +10% (330) and SF's -66.7% move is scaled to
+    # -2.86% (291.43), not clamped independently to -10% (270).
     assert written["1qb"]["2027_1_mid"] == 330.0
-    assert written["sf"]["2027_1_mid"] == 270.0
+    assert written["sf"]["2027_1_mid"] == 291.43
     # New keys pass through unclamped.
     assert written["1qb"]["2027_1_early"] == 500.0
     assert written["sf"]["2027_1_early"] == 500.0

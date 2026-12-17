@@ -1,14 +1,17 @@
-"""Daily move cap (Option A, Kaedon 2026-10-16): both served value layers
-clamp a player's day-over-day move to ±10% of the previous value by default.
+"""Daily move cap (Option A, Kaedon 2026-10-16): a player's day-over-day
+move is clamped to ±10% of the previous value by default.
 
 Layer 1 (model board): data_building/value_model_training.py
     _daily_move_cap() + _clamp_board_value(), applied in
     rewrite_value_table_with_model() against yesterday's stored board.
-Layer 2 (calibrated track): data_building/trade_intel/trade_value_model.py
-    DAILY_MOVE_CAP + _clamp_to_prev(), applied to WLS calibrated values
-    (the track that displays whenever it exists).
+    Since 2026-12-16 this is the ONLY player clamp (joint-format and
+    breaker-aware; see tests/test_move_cap_breaker.py).
+Pick track: data_building/trade_intel/trade_value_model.py
+    DAILY_MOVE_CAP + _clamp_to_prev(), now applied only to pick values
+    (the WLS player writes are unclamped, so a served player move is
+    never capped twice).
 
-Both layers read the same VALUE_MOVE_CAP_OVERRIDE env var; the code default
+Both read the same VALUE_MOVE_CAP_OVERRIDE env var; the code default
 is 0.10 (raised from 0.02 so the board converges to the fresh market blend
 in ~a week after a shock instead of ~7 weeks). The clamp mechanism itself
 is unchanged: a value 30% off target moves exactly 10% in one run.
@@ -58,7 +61,7 @@ def test_board_clamp_leaves_in_band_moves_alone():
     assert vmt._clamp_board_value(95.0, 100.0, NEW_DEFAULT) == pytest.approx(95.0)
 
 
-# ── Layer 2: calibrated track (trade_value_model) ───────────────────────────
+# ── Pick track clamp (trade_value_model; players no longer clamped here) ──
 
 def test_calibrated_cap_default_is_10pct():
     # DAILY_MOVE_CAP binds at import from VALUE_MOVE_CAP_OVERRIDE; in any

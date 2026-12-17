@@ -252,12 +252,12 @@ def test_blend_no_sources_is_zero():
     assert vmt.market_blend_value(0.0, 0.0, 0.0, dp_weight=0.20) == (0.0, 0.0)
 
 
-def test_sf_blend_prefers_ktc_then_dp():
-    ktc = vmt.sf_market_blend_value(900.0, 700.0, 200.0)
-    assert ktc == pytest.approx((0.50 * 900.0 + 0.30 * 700.0) / 0.80)
-    dp = vmt.sf_market_blend_value(900.0, 0.0, 200.0)
-    assert dp == pytest.approx((0.50 * 900.0 + 0.30 * 200.0) / 0.80)
-    assert vmt.sf_market_blend_value(0.0, 0.0, 0.0) == 0.0
+def test_sf_prior_uses_same_board_not_sf_second_source():
+    # The old sf_market_blend_value (FC SF + KTC-SF / DP-2QB) is gone:
+    # the SF prior is the 1QB blend scaled by a per-position factor
+    # (see tests/test_sf_prior_same_board.py).
+    assert not hasattr(vmt, "sf_market_blend_value")
+    assert vmt.sf_prior_value(500.0, "RB", {"RB": 0.91}) == pytest.approx(455.0)
 
 
 def test_second_source_pick_order():
