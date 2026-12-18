@@ -4726,13 +4726,21 @@ def start_score_league_index(season, week, scoring_settings, pos,
     historical float-ranking behavior is kept for ad-hoc callers.
     """
     pos = str(pos or "").upper()
-    if pos not in _SS_POOL_POSITIONS:
+    if pos not in _SS_POOL_SCORE_POSITIONS:
         return None
     pool = start_score_pool_scores(season, week, scoring_settings)
     vals = (pool.get("by_pos") or {}).get(pos) or []
     if not vals:
         return None
     if player_id is not None:
+        # Surface path: only a score-kind pool certifies a start-score
+        # index. A proj-kind pool (bundles absent or partial) ranks raw
+        # projections; printing that number under the start-score badge
+        # would dress a projection rank as a score, so the surface gets
+        # no index instead. K/DEF are in scope here: their pool values
+        # are the trimmed scores that seated their rows.
+        if pool.get("kind") != "score":
+            return None
         by_pid = pool.get("by_pid") or {}
         if by_pid:
             value = by_pid.get(str(player_id))
@@ -15595,6 +15603,32 @@ def _next_steps_waiver_claims(ctx: dict, viewer_roster_id, model_value_table: li
             c["role_state"] = _sig.get("state")
             c["role_reason"] = _sig.get("reason")
 
+    # This-week verdicts inside the selector run on the league's start
+    # scores (the pool this module owns), with game-locked starters
+    # pinned, so a Next Steps claim cannot contradict Start/Sit.
+    _ns_score_map: dict = {}
+    try:
+        _pool_ns = start_score_pool_scores(
+            ctx.get("season") or ctx.get("current_season"),
+            ctx.get("current_week"),
+            ctx.get("raw_scoring_settings")
+            or ctx.get("scoring_settings")) or {}
+        if _pool_ns.get("kind") == "score":
+            _ns_score_map = {
+                str(k): float(v)
+                for k, v in (_pool_ns.get("by_pid") or {}).items()
+                if v is not None}
+    except Exception:
+        _ns_score_map = {}
+    _ns_locked: list = []
+    try:
+        from utils.waivers import game_locked_starter_pids as _glsp_ns
+        _ns_locked = _glsp_ns(
+            ctx.get("season") or ctx.get("current_season"),
+            ctx.get("current_week"),
+            (viewer_roster or {}).get("starters") or [], teams_by_pid)
+    except Exception:
+        _ns_locked = []
     results = rank_team_waiver_suggestions(
         eval_pool,
         owned_ids=rostered_ids,
@@ -15619,6 +15653,8 @@ def _next_steps_waiver_claims(ctx: dict, viewer_roster_id, model_value_table: li
         hard_exclude_serious=True,
         limit=limit,
         starting_role_by_pid=_ns_signals or None,
+        score_map=_ns_score_map or None,
+        locked_starter_pids=_ns_locked or None,
     )
     return results, names_by_pid, calendar_need, len(pool)
 
@@ -17251,6 +17287,7 @@ def render_weekly_top_scorers_for_week(
         season: str,
         roster_positions: list = None,
         top_n: int = 3,
+        scoring_settings: dict = None,
 ) -> str:
     # Depth per position: 3 by default; the Weekly Hub Scorers panel (page
     # render and its week-change fragment) passes 5.
@@ -17288,6 +17325,22 @@ def render_weekly_top_scorers_for_week(
         empty = {pos: [] for pos in active_positions}
         return render_top_three(empty, rosters, roster_map, active_positions)
 
+    # Pre-kickoff order is a ranking, so it follows the start score when
+    # the league pool can score the week (the same overlay the advice
+    # surfaces use); the printed points stay the projection. Without a
+    # score pool the rows stay projection-ordered and the panel says so.
+    _scorer_scores: dict = {}
+    if scoring_settings is not None:
+        try:
+            _pool = start_score_pool_scores(season, w, scoring_settings) or {}
+            if _pool.get("kind") == "score":
+                _scorer_scores = {
+                    str(_pid): float(_v)
+                    for _pid, _v in (_pool.get("by_pid") or {}).items()
+                    if _v is not None}
+        except Exception:
+            _scorer_scores = {}
+
     # Build projected rows
     proj_rows = []
     week_projection_bundle = projections.get(w, {}) or {}
@@ -17316,10 +17369,13 @@ def render_weekly_top_scorers_for_week(
 
     for pos in top_by_pos:
         f = [r for r in proj_rows if r["pos"] == pos]
-        f.sort(key=lambda r: r["points"], reverse=True)
+        f.sort(key=lambda r: _scorer_scores.get(str(r["pid"]), r["points"]),
+               reverse=True)
         top_by_pos[pos] = f[:top_n]
 
-    return render_top_three(top_by_pos, rosters, roster_map, active_positions)
+    return render_top_three(
+        top_by_pos, rosters, roster_map, active_positions,
+        note=None if _scorer_scores else "Ranked by projection")
 
 
 def _render_weekly_highlights(
@@ -20907,18 +20963,6 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
         except Exception:
             _ss_usage_trends = {}
 
-    # Per-position 0-100 anchors so the compare can show the same position-
-    # relative Start/Sit index the player modal / Compare page show. Uses the
-    # same projection source and scoring the scores here are built from, so the
-    # denominator and numerator share a scale. Best-effort; empty on failure.
-    _ss_anchors = {}
-    try:
-        _ss_anchors = start_score_pos_anchors(
-            season, current_week, ctx.get("raw_scoring_settings")
-        ) or {}
-    except Exception:
-        logger.debug("[start-sit] position anchors skipped", exc_info=True)
-
     # ── Absence index (display-only teammate / opponent injury notes) ─────────
     # One pass over the Sleeper players map; per-row lookups below are cheap.
     # These notes never touch the score (see utils.start_sit_context).
@@ -21329,10 +21373,15 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
             # per-factor multipliers behind it, so the Compare card can name which
             # signals decided the verdict.
             "start_score": round(score, 2),
-            "start_score_pct": (
-                int(max(0, min(100, round(100.0 * float(score) / float(_ss_anchors[pos])))))
-                if _ss_anchors.get(pos) else None
-            ),
+            # The ONLY index formula is the league-pool one applied
+            # after the rows are built (start_score_league_index over
+            # start_score_pool_scores). This build-time field used to
+            # carry a second formula (100 x score / top raw projection)
+            # that survived on K/DEF and pool-missing rows, so two rows
+            # on one page could print %s computed different ways and
+            # order against their own start flags. It starts as None
+            # and is filled solely by the pool pass below.
+            "start_score_pct": None,
             "score_factors": {
                 "proj": proj_pts, "form": round(_form, 3), "matchup": round(_mu, 3),
                 "usage": round(_ug, 3), "avail": round(_avail, 3),
@@ -21415,13 +21464,17 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
                         _s = _c.get("std")
                         if _s and float(_s) > 0:
                             return float(_s)
-                        return max(float(_p.get("proj_pts") or 0.0) * 0.5, 4.0)
+                        return max(float(_p.get("_score") or 0.0) * 0.5, 4.0)
 
                     _den_tb = _math_tb.sqrt(
                         _sig_tb(_a_tb) ** 2 + _sig_tb(_b_tb) ** 2) or 1.0
+                    # Closeness is judged on the start score, the same
+                    # value that seated the pair: a projection-based band
+                    # could flip a pair the score calls clear (or hold a
+                    # pair the score calls a coin flip).
                     _wp_tb = 0.5 * (1.0 + _math_tb.erf(
-                        ((float(_a_tb.get("proj_pts") or 0.0)
-                          - float(_b_tb.get("proj_pts") or 0.0)) / _den_tb)
+                        ((float(_a_tb.get("_score") or 0.0)
+                          - float(_b_tb.get("_score") or 0.0)) / _den_tb)
                         / _math_tb.sqrt(2.0)))
                     if _tb_flip(_a_tb, _b_tb, favourite=_ss_tb_favourite,
                                 win_prob=_wp_tb):
@@ -21462,9 +21515,10 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
 
     # ── Win-probability on the closest call at each position ─────────────────
     # The real start/sit tension is the marginal pair: the last player in a
-    # starting slot vs the first one on the bench. Model each as Normal(proj, σ)
-    # -- σ from the player's own boom/bust std when we have it, else a CV-based
-    # fallback -- and report P(starter outscores the guy you'd bench). Surfaced
+    # starting slot vs the first one on the bench. Model each as
+    # Normal(start score, σ) -- σ from the player's own boom/bust std when
+    # we have it, else a CV-based fallback -- and report P(starter
+    # outscores the guy you'd bench). Surfaced
     # only when it's genuinely close, so a blowout call isn't dressed up as a
     # coin flip.
     import math as _math_ss
@@ -21477,11 +21531,16 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
         s = c.get("std")
         if s and float(s) > 0:
             return float(s)
-        return max(float(p.get("proj_pts") or 0.0) * 0.5, 4.0)
+        return max(float(p.get("_score") or 0.0) * 0.5, 4.0)
 
     def _win_prob(a, b):
-        ma = float(a.get("proj_pts") or 0.0)
-        mb = float(b.get("proj_pts") or 0.0)
+        # Means are the rows' start scores, the same values that seated
+        # them: a projection-mean version could print under 50% for the
+        # player the score starts (the badge and the % contradicted each
+        # other on the same row). Sigma stays the player's own scoring
+        # spread, so the % is monotonic in the start-score gap.
+        ma = float(a.get("_score") or 0.0)
+        mb = float(b.get("_score") or 0.0)
         sa, sb = _sigma_of(a), _sigma_of(b)
         denom = _math_ss.sqrt(sa * sa + sb * sb) or 1.0
         return round(_phi((ma - mb) / denom), 2)
@@ -21551,28 +21610,29 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
         _swap_outs,
         _name_by_pid, _pos_by_pid, _score_by_pid,
     )
-    # Advise must not contradict the Lab on the same page (iteration
-    # 5): seating and badges here run on the unified start score,
-    # while the Lab's optimal lineup runs on raw projections, so
-    # Advise could tell the user to swap in a player the Lab rates
-    # LOWER on projections (the live case: Advise swapped in Seattle
-    # and Flowers while the Lab started Washington and Higgins).
-    # Swaps are gated through the Lab's projection comparison for
-    # this week; the gate only removes proven contradictions.
-    try:
-        from utils.role_state import _week_projections as _lab_week_proj
-        from utils.lineups import (
-            filter_swaps_by_lab_projections as _gate_lab_swaps)
-        _lab_proj = _lab_week_proj(ctx, int(current_week or 0)) or {}
-        if _lab_proj:
-            _swaps = _gate_lab_swaps(_swaps, _lab_proj)
-    except Exception:
-        pass
+    # No projection gate on these swaps. An earlier iteration filtered
+    # them through the Lab's raw-projection comparison (in >= out) so
+    # Advise could not contradict a projection-based Lab; the Lab now
+    # seats on start score too (#3815), and the gate's failure mode was
+    # worse than the disagreement: a gated-out swap left delta > 0 with
+    # an empty swap list, and the banner read that as "Your lineup is
+    # optimal". The swaps below ARE the delta's decomposition, so the
+    # banner can never claim optimal while points sit on the bench.
+    # Starters with no built score row are counted, not silently
+    # dropped: they are excluded from current_pts and can never be the
+    # sit side of a swap, so the advice is partial and must say so.
+    _uncovered_ids = sorted(_current_ids - _current_skill)
+    _uncovered_names = [
+        _name_by_pid.get(_pid) or _pid for _pid in _uncovered_ids]
     lineup_advice = {
-        "has_current": bool(_current_skill),
+        "has_current": bool(_current_ids),
+        "evaluated": bool(_current_skill),
+        "uncovered_starters": _uncovered_names,
         "optimal_pts": _optimal_pts,
         "current_pts": _current_pts,
-        "delta": round(_optimal_pts - _current_pts, 1),
+        "delta": round(sum(
+            float(_s.get("gain") or 0.0) for _s in _swaps), 1) if _swaps
+            else round(_optimal_pts - _current_pts, 1),
         "swaps": _swaps,
     }
 
@@ -21643,12 +21703,14 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
                 _grow["guest_slot"] = _slot
                 _grow["guest_vs_name"] = _disp["name"]
                 _grow["guest_vs_proj"] = _disp.get("proj_pts")
+                _grow["guest_vs_score"] = _disp.get("start_score")
                 _grow["guest_note"] = f"Starts over your {_slot} · {_disp['name']}"
             elif _disp_row is not None:
                 _grow["would_start"] = True
                 _grow["guest_slot"] = _disp_slot
                 _grow["guest_vs_name"] = _disp_row["name"]
                 _grow["guest_vs_proj"] = _disp_row.get("proj_pts")
+                _grow["guest_vs_score"] = _disp_row.get("start_score")
                 _grow["guest_note"] = f"Starts at {_disp_slot} over {_disp_row['name']}"
             elif not _roster_pos:
                 _grow["would_start"] = False
@@ -21711,10 +21773,17 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
     # Roster and guest rows alike, now that
     # guests are merged in. Ranking the roster against itself put every
     # rostered RB/WR in the 90-100 band; the league-wide pool is what
-    # the number means.
-    # When no league-wide pool can be built, rows keep the anchor pct
-    # computed at build time.
+    # the number means. This is the ONLY index source: when the pool
+    # cannot certify one (no pool, or a proj-kind pool built from raw
+    # projections because bundles were absent or partial), the row
+    # prints no index at all rather than a differently computed one,
+    # and the payload discloses the pool kind so clients can tell.
+    _ss_pool_kind = None
     try:
+        _ss_pool_kind = (start_score_pool_scores(
+            season, current_week,
+            ctx.get("raw_scoring_settings")
+            or ctx.get("scoring_settings")) or {}).get("kind")
         for _pos, _rows in positions_out.items():
             for _p in _rows:
                 _idx = start_score_league_index(
@@ -21758,6 +21827,10 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
         "sflex_slots": sflex_slots,
         "current_week": current_week,
         "lineup_advice": lineup_advice,
+        # Pool disclosure: "score" means every printed index is a start
+        # score; anything else means no index was printed at all.
+        "pool_kind": _ss_pool_kind,
+        "index_basis": "start_score" if _ss_pool_kind == "score" else None,
         "guests": guests_out,
     }, 200
 
@@ -21982,14 +22055,22 @@ def api_player_startsit_strip():
                "text": f"No projection for Week {week}"}
     else:
         proj = row.get("proj_pts") or 0
+        _score = row.get("start_score")
         _roster_rows = [p for p in (payload.get("positions") or {}).get(row_pos, [])
                         if not p.get("guest") and not p.get("on_bye")]
         if row.get("guest"):
             if row.get("would_start"):
-                _vs = row.get("guest_vs_proj")
-                if _vs is not None:
-                    _reason = (f"Projects {proj} vs your "
+                # The verdict is a start-score verdict, so the reason
+                # leads with the score gap; the projection is the
+                # secondary number. A proj-first reason could read
+                # "projects less" under a Start verdict.
+                _vs = row.get("guest_vs_score")
+                _vsp = row.get("guest_vs_proj")
+                if _vs is not None and _score is not None:
+                    _reason = (f"Start score {_score} vs your "
                                f"{row.get('guest_slot')}'s {_vs}")
+                    if _vsp is not None:
+                        _reason += f" · projects {proj} vs {_vsp}"
                 else:
                     _reason = f"Projects {proj} · {row.get('guest_note') or ''}"
                 _note = _matchup_note(row)
@@ -22000,10 +22081,14 @@ def api_player_startsit_strip():
                        "slot": row.get("guest_slot") or "",
                        "reason": _reason}
             else:
+                _reason = f"Projects {proj} · {row.get('guest_note') or ''}"
+                if _score is not None:
+                    _reason = (f"Start score {_score} · "
+                               f"{row.get('guest_note') or ''}")
                 out = {"state": "ok", "week": week, "compare": True,
                        "tone": "bench", "verdict": "Bench for you",
                        "slot": row.get("guest_slot") or "",
-                       "reason": f"Projects {proj} · {row.get('guest_note') or ''}"}
+                       "reason": _reason}
         else:
             _rank = next((i + 1 for i, p in enumerate(_roster_rows)
                           if str(p.get("player_id")) == player_id), None)
@@ -22019,16 +22104,21 @@ def api_player_startsit_strip():
                                  "SUPER FLEX" if row_pos == "QB" else "FLEX")
                 else:
                     _slot = f"{row_pos}{_rank}" if _rank else row_pos
-                _parts = [f"Projects {proj}"]
+                _parts = []
+                if _score is not None:
+                    _parts.append(f"Start score {_score}")
+                _parts.append(f"projects {proj}")
                 if _rank == 1:
                     _parts.append(f"top {row_pos} score in your lineup")
                 _bench_peer = next(
                     (p for p in _roster_rows
                      if not p.get("start") and not p.get("flex_start")), None)
-                if _bench_peer is not None and (proj - (_bench_peer.get("proj_pts") or 0)) > 0:
+                if (_bench_peer is not None and _score is not None
+                        and _bench_peer.get("start_score") is not None
+                        and (_score - _bench_peer["start_score"]) > 0):
                     _parts.append(
-                        f"bench {row_pos} projects "
-                        f"{round(proj - (_bench_peer.get('proj_pts') or 0), 1)} lower")
+                        f"bench {row_pos} scores "
+                        f"{round(_score - _bench_peer['start_score'], 1)} lower")
                 _note = _matchup_note(row)
                 if _note:
                     _parts.append(_note)
@@ -22036,14 +22126,22 @@ def api_player_startsit_strip():
                        "tone": "start", "verdict": "Start",
                        "slot": _slot, "reason": " · ".join(_parts)}
             else:
-                _parts = [f"Projects {proj}"]
+                _parts = []
+                if _score is not None:
+                    _parts.append(f"Start score {_score}")
+                _parts.append(f"projects {proj}")
                 _starters = [p for p in _roster_rows if p.get("start")]
                 if _starters:
                     _marg = _starters[-1]
                     _mrank = _roster_rows.index(_marg) + 1
-                    _parts.append(
-                        f"your {row_pos}{_mrank} {_marg.get('name')} "
-                        f"projects {_marg.get('proj_pts')}")
+                    if _marg.get("start_score") is not None:
+                        _parts.append(
+                            f"your {row_pos}{_mrank} {_marg.get('name')} "
+                            f"scores {_marg.get('start_score')}")
+                    else:
+                        _parts.append(
+                            f"your {row_pos}{_mrank} {_marg.get('name')} "
+                            f"projects {_marg.get('proj_pts')}")
                 out = {"state": "ok", "week": week, "compare": True,
                        "tone": "bench", "verdict": "Bench",
                        "slot": f"{row_pos}{_rank}" if _rank else row_pos,
@@ -30174,6 +30272,8 @@ def api_weekly_week():
         season,
         roster_positions=ctx.get("roster_positions") or [],
         top_n=5,
+        scoring_settings=ctx.get("raw_scoring_settings")
+        or ctx.get("scoring_settings"),
     )
     _api_proj_by_roster = ctx.get("proj_by_roster") or {}
     _api_avatars = {

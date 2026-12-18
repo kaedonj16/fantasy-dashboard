@@ -4015,7 +4015,18 @@ function wvLineupAdvice() {{
   const a = wvStartSitData.lineup_advice;
   if (!a || !a.has_current) return '';
   const esc = s => (s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;');
+  const uncovered = (a.uncovered_starters || []).filter(Boolean);
   if (!a.swaps.length) {{
+    // Never claim optimal on a partial evaluation: a starter with no
+    // score row was not compared, so the honest state is "couldn't
+    // evaluate", not a green check.
+    if (uncovered.length || a.evaluated === false) {{
+      const who = uncovered.length ? ` (${{uncovered.map(esc).join(', ')}})` : '';
+      return `<div class="wv-ss-advice wv-ss-advice-warn"><div class="wv-ss-advice-head"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> Couldn't evaluate every starter${{who}}, so this lineup isn't confirmed optimal.</div></div>`;
+    }}
+    if ((Number(a.delta) || 0) > 0) {{
+      return `<div class="wv-ss-advice wv-ss-advice-warn"><div class="wv-ss-advice-head"><i class="fa-solid fa-arrow-trend-up" aria-hidden="true"></i> Nearly optimal. You're leaving <strong>${{Number(a.delta).toFixed(1)}}</strong> start-score points on the bench</div></div>`;
+    }}
     return `<div class="wv-ss-advice wv-ss-advice-ok"><i class="fa-solid fa-circle-check" aria-hidden="true"></i> Your lineup is optimal. Start score ${{a.optimal_pts}}.</div>`;
   }}
   const swaps = a.swaps.slice(0, 4).map(s => {{
@@ -4048,9 +4059,12 @@ function wvLineupAdvice() {{
   // nearly optimal and still show the swap instead of hiding it.
   const headTxt = (a.delta < 1 ? 'Nearly optimal. ' : '') +
     `You're leaving <strong>${{a.delta.toFixed(1)}}</strong> start-score points on the bench`;
+  const uncoveredNote = uncovered.length
+    ? `<div class="wv-ss-advice-sub">Couldn't evaluate every starter (${{uncovered.map(esc).join(', ')}}), so this advice covers the rest of the lineup.</div>` : '';
   return `<div class="wv-ss-advice wv-ss-advice-warn">
     <div class="wv-ss-advice-head"><i class="fa-solid fa-arrow-trend-up" aria-hidden="true"></i> ${{headTxt}}</div>
     <div class="wv-ss-advice-sub">${{a.optimal_pts}} optimal vs ${{a.current_pts}} current lineup</div>
+    ${{uncoveredNote}}
     ${{swaps}}
   </div>`;
 }}

@@ -1529,11 +1529,35 @@ def api_waiver_candidates():
                 except Exception:
                     logger.debug("per-week eval build failed for %s", cid, exc_info=True)
                     _weekly = None
+            _score_map_wv = None
+            _locked_wv = None
+            try:
+                from utils.waivers import (
+                    game_locked_starter_pids as _glsp_wv,
+                    pool_score_map as _psm_wv)
+                _score_map_wv = _psm_wv(
+                    ctx.get("season") or season,
+                    ctx.get("current_week") or ctx.get("week"),
+                    ctx.get("raw_scoring_settings")
+                    or ctx.get("scoring_settings")) or None
+                _teams_wv = {
+                    str(_pid): str((_meta or {}).get("team") or "")
+                    for _pid, _meta in (players_index or {}).items()}
+                _locked_wv = _glsp_wv(
+                    ctx.get("season") or season,
+                    ctx.get("current_week") or ctx.get("week"),
+                    (_viewer_roster or {}).get("starters") or [],
+                    _teams_wv) or None
+            except Exception:
+                _score_map_wv = None
+                _locked_wv = None
             return _eval_pickup(
                 cid, _c.get("position"), _viewer_active,
                 _weekly or [{"pts_map": pm, "covered": True}], pos, _rp_wv,
                 droppable_pids=[d["player_id"] for d in _drop_pool],
+                locked_starter_pids=_locked_wv,
                 speculative_upside=_spec,
+                week0_score_map=_score_map_wv,
             )
         except Exception:
             logger.debug("lineup eval failed for %s", cid, exc_info=True)
@@ -2093,10 +2117,37 @@ def _api_waiver_candidates_kdef(position, platform, league_id, season, ctx):
                 posm[cid] = position
                 try:
                     from utils.waiver_lineup import evaluate_pickup as _eval_pickup
+                    _score_map_kd = None
+                    _locked_kd = None
+                    try:
+                        from utils.waivers import (
+                            game_locked_starter_pids as _glsp_kd,
+                            pool_score_map as _psm_kd)
+                        _score_map_kd = _psm_kd(
+                            ctx.get("season") or season,
+                            ctx.get("current_week") or ctx.get("week"),
+                            ctx.get("raw_scoring_settings")
+                            or ctx.get("scoring_settings")) or None
+                        _teams_kd = {
+                            str(_pid): str((_meta or {}).get("team") or "")
+                            for _pid, _meta in (players_index or {}).items()}
+                        _vroster_kd = next(
+                            (r for r in rosters
+                             if str(r.get("roster_id")) == rid), None) or {}
+                        _locked_kd = _glsp_kd(
+                            ctx.get("season") or season,
+                            ctx.get("current_week") or ctx.get("week"),
+                            _vroster_kd.get("starters") or [],
+                            _teams_kd) or None
+                    except Exception:
+                        _score_map_kd = None
+                        _locked_kd = None
                     le = _eval_pickup(
                         cid, position, viewer_active,
                         [{"pts_map": pm, "covered": True}], posm, rp,
-                        droppable_pids=[d["player_id"] for d in drop_pool])
+                        droppable_pids=[d["player_id"] for d in drop_pool],
+                        locked_starter_pids=_locked_kd,
+                        week0_score_map=_score_map_kd)
                 except Exception:
                     logger.debug("lineup eval failed for %s", cid, exc_info=True)
                     le = None

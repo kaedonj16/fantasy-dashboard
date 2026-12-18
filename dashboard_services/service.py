@@ -315,7 +315,8 @@ def _scorer_identity_html(pos: str, row: dict, team: str) -> str:
     return _scorer_team_badge(team or row.get("pid") or "")
 
 
-def render_top_three(top_by_pos: dict, rosters, roster_map, positions: list = None) -> str:
+def render_top_three(top_by_pos: dict, rosters, roster_map, positions: list = None,
+                     note: str = None) -> str:
     """Per-position scorers for the Weekly Hub Scorers tab: ONE unified
     panel (.wk-scorers-panel) holding a .wk-pos-section per position
     (pos-badge chip + full position name header, one .wk-srow per
@@ -385,7 +386,9 @@ def render_top_three(top_by_pos: dict, rosters, roster_map, positions: list = No
 
     _render_positions = positions if positions else ["QB", "RB", "WR", "TE", "K", "DEF"]
     blocks = [card(pos, top_by_pos.get(pos, [])) for pos in _render_positions]
-    return ("<div class='wk-scorers-panel'><div class='wk-scorers-grid'>"
+    note_html = (f"<div class='wk-scorers-note'>{note}</div>" if note else "")
+    return ("<div class='wk-scorers-panel'>" + note_html
+            + "<div class='wk-scorers-grid'>"
             + "".join(blocks) + "</div></div>")
 
 
