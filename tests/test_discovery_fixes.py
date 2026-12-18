@@ -61,32 +61,61 @@ def test_locked_autopilot_desktop_when_gate_closed(nav_env, monkeypatch):
     monkeypatch.setattr("dashboard_services.autopilot_preview.autopilot_surface_visible", lambda *a, **k: False)
     html = _league_nav(nav_env)
     menu = re.search(r"id='weeklyNavMenu'.*?</div>", html, re.S).group(0)
-    # Locked item: paywall button, lock subline, never a link to /autopilot.
+    # Locked item: paywall button, never a link to /autopilot.
     assert "showPaywall('autopilot')" in menu
-    assert "Sets your ESPN lineup for you" in menu
     assert "nav-locked-item" in menu
     assert "/autopilot" not in menu
-    # Composition: title + badge and the subline stack inside one wrapper,
-    # so the flex dropdown row cannot lay the subline out inline.
-    assert "nav-locked-main" in menu
-    assert "nav-locked-title" in menu
+    # Single line, exactly like its siblings (Kaedon, 2026-12-18): title +
+    # PRO badge only, no subtitle stacked in the nav entry, so the row is
+    # the same height/size as Lineup Lab / Opponent Scout.
+    assert "Autopilot <span class='nav-pro-badge'>PRO</span>" in menu
+    assert "Sets your ESPN lineup for you" not in menu
+    assert "nav-locked-main" not in menu
+    assert "nav-locked-sub" not in menu
     assert "fa-lock" not in menu
-    assert menu.index("nav-locked-title") < menu.index("Sets your ESPN lineup")
     # Position: after Lineup Lab, before Opponent Scout.
-    assert menu.index("Lineup Lab") < menu.index("Sets your ESPN lineup") < menu.index("Opponent Scout")
+    assert menu.index("Lineup Lab") < menu.index("Autopilot") < menu.index("Opponent Scout")
 
 
-def test_locked_autopilot_row_css_stacks_subline():
+def test_locked_autopilot_row_css_single_line():
     css = (ROOT / "static" / "dashboard.css").read_text(encoding="utf-8")
-    main_rule = re.search(r"\.nav-locked-main \{([^}]*)\}", css).group(1)
-    assert "flex-direction: column" in main_rule
     assert "border-radius: 999px" not in css
-    # No lock icon, and the locked row renders muted (Kaedon, 2026-12-17,
-    # restored as the final pick after tint/note variants were rejected).
+    # No stacked-subline wrappers remain, and the locked row renders muted
+    # (Kaedon, 2026-12-17 muted pick, kept 2026-12-18).
+    assert ".nav-locked-main" not in css
+    assert ".nav-locked-sub" not in css
+    assert ".br-sheet-locked-main" not in css
     item_rule = re.search(r"\.nav-locked-item \{([^}]*)\}", css).group(1)
     assert "color: var(--text-muted)" in item_rule
+    # The button must match the sibling dropdown items exactly: the old
+    # font: inherit shorthand reset it to 16px, making the row taller.
+    assert "font-size: 13px" in item_rule
+    assert "font-weight: 500" in item_rule
     assert ".nav-locked-icon" not in css
     assert ".nav-locked-note" not in css
+    # No muted badge variant (Kaedon, 2026-12-18: the bordered muted-purple
+    # chip was ugly, removed). The locked row's PRO badge is the exact same
+    # standard badge as every other PRO badge; only the title text is muted.
+    assert ".nav-locked-item .nav-pro-badge" not in css
+    assert ".br-sheet-locked .br-sheet-pro" not in css
+    assert "#ede9fe" not in css
+    badge_rule = re.search(r"\.nav-pro-badge \{([^}]*)\}", css).group(1)
+    assert "background: var(--pro-gradient)" in badge_rule
+    assert "color: #fff" in badge_rule
+
+
+def test_pro_badges_use_purple_gradient():
+    # All PRO badges go purple site-wide (Kaedon, 2026-12-18): the token is
+    # the single source, in both sheets that define it.
+    for sheet in ("dashboard.css", "landing_lite.css", "seo_lite.css"):
+        css = (ROOT / "static" / sheet).read_text(encoding="utf-8")
+        assert "--pro-gradient: linear-gradient(135deg, #7c3aed 0%, #8b5cf6 55%, #a855f7 100%)" in css, sheet
+        assert "linear-gradient(135deg, #122d4b 0%, #1e3a5f 100%)" not in css, sheet
+    css = (ROOT / "static" / "dashboard.css").read_text(encoding="utf-8")
+    badge_rule = re.search(r"\.nav-pro-badge \{([^}]*)\}", css).group(1)
+    assert "background: var(--pro-gradient)" in badge_rule
+    paywall = (ROOT / "static" / "paywall.css").read_text(encoding="utf-8")
+    assert paywall.count("var(--pro-gradient") >= 2
 
 
 def test_real_autopilot_only_when_gate_open(nav_env, monkeypatch):
@@ -104,9 +133,10 @@ def test_locked_autopilot_sheet_when_gate_closed(nav_env, monkeypatch):
     start = html.index("data-br-sheet-panel='weekly'")
     panel = html[start:html.index("</section>", start)]
     assert "showPaywall('autopilot')" in panel
-    assert "Sets your ESPN lineup for you" in panel
+    assert "Sets your ESPN lineup for you" not in panel
+    assert "br-sheet-locked" in panel
     assert "/autopilot" not in panel
-    assert panel.index("Lineup Lab") < panel.index("Sets your ESPN lineup") < panel.index("Opponent Scout")
+    assert panel.index("Lineup Lab") < panel.index("Autopilot") < panel.index("Opponent Scout")
 
 
 def test_real_autopilot_sheet_only_when_gate_open(nav_env, monkeypatch):

@@ -66,6 +66,7 @@
     --accent-strong: #0f2747;
     --on-accent: #ffffff;
     --accent-soft: #e9eef5;
+    --pro-gradient: linear-gradient(135deg, #7c3aed 0%, #8b5cf6 55%, #a855f7 100%);
     --dur-fast: .15s;
     --ease-out: cubic-bezier(.2, .8, .3, 1);
     --info: #38bdf8;
@@ -496,7 +497,7 @@ html[data-theme="dark"] .fp-discord-icon {
     letter-spacing: 0.4px;
     text-transform: uppercase;
     color: #fff;
-    background: linear-gradient(135deg, #122d4b 0%, #1e3a5f 100%);
+    background: var(--pro-gradient);
     border-radius: 6px;
     vertical-align: middle;
     line-height: 14px;
@@ -1295,7 +1296,7 @@ table, .standings-table {
         letter-spacing: .04em;
         text-transform: uppercase;
         color: #fff;
-        background: linear-gradient(135deg, #122d4b 0%, #1e3a5f 100%);
+        background: var(--pro-gradient);
         padding: 2px 6px;
         border-radius: 5px;
     }

@@ -58,10 +58,10 @@
 :root {
     --bg: #ffffff;
     --bg-alt: #f4f6f8;
-    /* Brand PRO / upsell gradient (navy -> royal blue). Theme-independent, so
+    /* Brand PRO / upsell gradient (purple, premium). Theme-independent, so
        one definition serves both themes. Defined here too because guests load
        landing_lite.css without dashboard.css. */
-    --pro-gradient: linear-gradient(135deg, #122d4b 0%, #1e3a5f 100%);
+    --pro-gradient: linear-gradient(135deg, #7c3aed 0%, #8b5cf6 55%, #a855f7 100%);
     --card: #ffffff;
     --card-soft: #f8fafc;
     --row: #f8fafc;
