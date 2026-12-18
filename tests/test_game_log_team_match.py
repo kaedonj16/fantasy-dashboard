@@ -95,5 +95,9 @@ def test_no_team_returns_empty():
 
 
 def test_route_uses_alias_aware_matchup():
-    src = inspect.getsource(appmod.api_player_game_logs)
-    assert "_game_log_matchup(" in src
+    # The route delegates to the shared _weekly_series_base build, and
+    # that build's matching step is the alias-aware _game_log_matchup.
+    route_src = inspect.getsource(appmod.api_player_game_logs)
+    assert "_weekly_series_base(" in route_src
+    base_src = inspect.getsource(appmod._weekly_series_base)
+    assert "_game_log_matchup(" in base_src

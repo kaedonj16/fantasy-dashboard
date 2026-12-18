@@ -535,13 +535,19 @@ PM_JS = (Path(__file__).resolve().parent.parent / "static"
          / "player_modal.js")
 
 
-def test_modal_prefetches_role_payload_on_open():
+def test_modal_does_not_prefetch_role_payload_on_open():
     src = PM_JS.read_text(encoding="utf-8")
     early = src.split("function _pmStartEarlyFetches")[1]
     early = early.split("\nfunction ")[0]
-    # The prefetch uses the exact key pmRoleLoad consumes.
-    assert "'role:' + playerId + ':' + season + ':season'" in early
-    assert "/api/player-role/" in early
+    # Role is NOT fetched on open anymore (modal speed audit #2): it
+    # loads via pmRoleLoad when Advanced > Role is actually opened.
+    assert "/api/player-role/" not in early
+    assert "'role:' + playerId" not in early
+    # pmRoleLoad keeps the shared small-fetch key the payload uses.
+    load = src.split("function pmRoleLoad(")[1]
+    load = load.split("\nfunction ")[0]
+    assert "'role:' + pid + ':' + season + ':' + _pmRoleState.win" in load
+    assert "/api/player-role/" in load
     # And the Role tab's loading state is the card skeleton.
     assert "_cmpRoleSkeletonHTML" in src
 
@@ -650,10 +656,12 @@ def test_thin_note_and_verdict_render_and_tile_maps():
 
 def test_modal_header_job_from_role_payload():
     src = PM_JS.read_text(encoding="utf-8")
-    # The open-time prefetch notes the job for the header.
+    # No open-time prefetch anymore: the header job is noted by
+    # pmRoleLoad itself when the Role section is opened (season window
+    # only, asserted at the end of this test).
     early = src.split("function _pmStartEarlyFetches")[1]
     early = early.split("\nfunction ")[0]
-    assert "_pmRoleNoteHeaderJob(playerId, d)" in early
+    assert "_pmRoleNoteHeaderJob" not in early
     # The note helper reads the job and nothing else from the role
     # block: no Security / Trend / Confidence in the header.
     note = src.split("function _pmRoleNoteHeaderJob(")[1]

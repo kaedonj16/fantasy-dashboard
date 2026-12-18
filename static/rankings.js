@@ -3347,7 +3347,7 @@ function prQlFetch(p) {
     prQlFillGames(p, entry.games, false);
   } else if (!entry.gamesBusy) {
     entry.gamesBusy = true;
-    prQlFetchJSON('/api/player-game-logs/' + encodeURIComponent(p.id),
+    prQlFetchJSON('/api/player-game-logs/' + encodeURIComponent(p.id) + '?all_years=1',
       PR_QL_FETCH_TIMEOUT_MS)
       .then(function(res) {
         entry.gamesBusy = false;

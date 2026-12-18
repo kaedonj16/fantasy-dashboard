@@ -95,11 +95,17 @@ def test_route_enrichments_normalize_history_teams_to_site_form():
 
     root = pathlib.Path(__file__).resolve().parent.parent
     players_bp = (root / "routes" / "players_bp.py").read_text(encoding="utf-8")
+    weekly_series = (root / "dashboard_services" / "weekly_series.py").read_text(
+        encoding="utf-8"
+    )
     am_bp = (root / "routes" / "advanced_metrics_bp.py").read_text(encoding="utf-8")
     # Both routes stamp team values sourced from team_for_week /
     # teams_in_season (history form); they must pass through the site-form
-    # normalizer or Rams rows split into LA vs LAR.
-    assert "normalize_nfl_team(team)" in players_bp
+    # normalizer or Rams rows split into LA vs LAR. The weekly-metrics
+    # route delegates its week assembly to the shared weekly_series
+    # service, so the normalizer lives there now.
+    assert "get_weekly_metrics_weeks" in players_bp
+    assert "normalize_nfl_team(team)" in weekly_series
     assert "normalize_nfl_team(stint.get(\"team\"))" in am_bp
 
 

@@ -23,6 +23,8 @@ The pandas aggregation entry point is build_pbp_tables().
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import os
 import threading
@@ -796,7 +798,14 @@ def build_timeline(pid: str, pool: Dict[str, Dict[str, Any]],
                 sub_pool[p] = {**e, "series": sub}
         if pid not in sub_pool:
             continue
-        comp = compute_pool(sub_pool, pbp_feats_by_player)
+        # The per-week sub-pool is position-restricted, so its compute
+        # is the pool precompute for that (position, week-cumulative)
+        # series set: _pool_computed caches it under a content
+        # fingerprint, so other players' timelines for the same week
+        # reuse it instead of recomputing. (Season is not part of the
+        # key -- the fingerprint carries the data identity.)
+        comp = _pool_computed(pos, 0, "timeline", sub_pool,
+                              pbp_feats_by_player or {})
         if pid not in comp:
             continue
         job = job_for_player(pid, sub_pool, comp)
@@ -1419,6 +1428,13 @@ def get_pbp_tables(season: int, window: str) -> Optional[Dict[str, Any]]:
         fresh = _tables_cache_fresh(key)
         if fresh is not None:
             return fresh
+        shared = _pbp_tables_shared_get(season, window)
+        if shared is not None:
+            with _CACHE_LOCK:
+                _PBP_TABLES_CACHE[key] = (time.time(), shared)
+                while len(_PBP_TABLES_CACHE) > _TABLES_MAX:
+                    _PBP_TABLES_CACHE.popitem(last=False)
+            return shared
         df = load_pbp(season)
         if df is None or len(df) == 0:
             return None
@@ -1441,6 +1457,7 @@ def get_pbp_tables(season: int, window: str) -> Optional[Dict[str, Any]]:
                                   window_weeks=set(weeks) if window != "last4" else last4,
                                   window=window, player_weeks=True)
         del df
+        _pbp_tables_shared_put(season, window, tables)
         with _CACHE_LOCK:
             _PBP_TABLES_CACHE[key] = (time.time(), tables)
             while len(_PBP_TABLES_CACHE) > _TABLES_MAX:
@@ -1481,6 +1498,152 @@ def load_pool(season: int) -> Dict[str, Dict[str, Any]]:
             "series": series,
         }
     return pool
+
+
+# ---------------------------------------------------------------------------
+# Pool-level precompute cache (shared store + in-process fallback)
+# ---------------------------------------------------------------------------
+# compute_pool's features/percentiles for a player depend ONLY on
+# same-position peers (percentiles are per position; team rank is per
+# team+position -- the same fact build_timeline's per-week restriction
+# relies on). So the pool result is computed ONCE per
+# (position, season, window) and shared by every player in the pool:
+# the per-player payload becomes an assembly from the cached pool
+# result plus the player's own series/maps. The cache lives in the
+# shared store (Redis via player_details_store, namespace "rolepool")
+# with a bounded in-process fallback; the key carries a fingerprint of
+# the position's windowed series + PBP feats, so a data refresh
+# invalidates naturally. TTL matches the route's payload cache (900s).
+_POOL_COMPUTED_TTL = 900
+_POOL_COMPUTED_NS = "rolepool"
+_POOL_COMPUTED_LOCAL: "OrderedDict[tuple, Any]" = OrderedDict()
+_POOL_COMPUTED_LOCAL_MAX = 32
+
+
+def _pool_fingerprint(sub_pool, sub_feats) -> str:
+    parts = []
+    for pid in sorted(sub_pool):
+        series = sub_pool[pid].get("series") or []
+        tot = 0.0
+        for r in series:
+            tot += (_f(r.get("ppr_pts")) + _f(r.get("targets"))
+                    + _f(r.get("carries")) + _f(r.get("pass_att")))
+        parts.append((pid, len(series), round(tot, 3)))
+    fparts = []
+    for pid in sorted(sub_feats):
+        fparts.append((pid, tuple(sorted(
+            (k, round(_f(v), 4)) for k, v in sub_feats[pid].items()))))
+    raw = repr((parts, fparts)).encode()
+    return hashlib.sha256(raw).hexdigest()[:24]
+
+
+def _pool_computed(pos: str, season: int, window: str, win_pool,
+                   pbp_feats) -> Dict[str, Dict[str, Any]]:
+    """compute_pool restricted to one position, cached pool-wide.
+
+    Output for the position's players is identical to running
+    compute_pool over the full pool (see the note above)."""
+    sub_pool = {p: e for p, e in win_pool.items() if e.get("pos") == pos}
+    sub_feats = {p: f for p, f in (pbp_feats or {}).items() if p in sub_pool}
+    key = (str(pos), int(season), str(window),
+           _pool_fingerprint(sub_pool, sub_feats))
+    now = time.time()
+    with _CACHE_LOCK:
+        hit = _POOL_COMPUTED_LOCAL.get(key)
+        if hit is not None and now - hit[0] < _POOL_COMPUTED_TTL:
+            _POOL_COMPUTED_LOCAL.move_to_end(key)
+            return hit[1]
+    try:
+        from dashboard_services import player_details_store as _store
+        env = _store.get_json(_POOL_COMPUTED_NS, key, _POOL_COMPUTED_TTL)
+        if env is not None and isinstance(env.get("payload"), dict):
+            computed = env["payload"]
+            with _CACHE_LOCK:
+                _POOL_COMPUTED_LOCAL[key] = (
+                    float(env.get("ts") or now), computed)
+            return computed
+    except Exception:
+        pass
+    computed = compute_pool(sub_pool, sub_feats)
+    with _CACHE_LOCK:
+        _POOL_COMPUTED_LOCAL[key] = (now, computed)
+        while len(_POOL_COMPUTED_LOCAL) > _POOL_COMPUTED_LOCAL_MAX:
+            _POOL_COMPUTED_LOCAL.popitem(last=False)
+    try:
+        from dashboard_services import player_details_store as _store
+        _store.set_json(_POOL_COMPUTED_NS, key, computed, now,
+                        _POOL_COMPUTED_TTL)
+    except Exception:
+        pass
+    return computed
+
+
+def clear_pool_computed_cache() -> None:
+    with _CACHE_LOCK:
+        _POOL_COMPUTED_LOCAL.clear()
+
+
+# PBP tables shared store: zone/lane dicts keyed by (row, col) tuples are
+# JSON-encoded with a marker prefix so the season aggregation can ride
+# the shared store like the pool result. The envelope size cap in
+# player_details_store applies -- an over-cap tables payload is skipped
+# (fail-soft) and the in-process tables cache remains the serving layer.
+_PBP_TABLES_NS = "pbptab"
+_PBP_TABLES_TTL = 3600  # matches the in-process tables cache TTL
+_TUP_PREFIX = "\x1fT\x1f"
+_TUP_SEP = "\x1f"
+
+
+def _tables_encode(obj):
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            if isinstance(k, tuple):
+                k = _TUP_PREFIX + _TUP_SEP.join(str(x) for x in k)
+            out[k] = _tables_encode(v)
+        return out
+    if isinstance(obj, (list, tuple)):
+        return [_tables_encode(v) for v in obj]
+    return obj
+
+
+def _tables_decode(obj):
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            if isinstance(k, str) and k.startswith(_TUP_PREFIX):
+                k = tuple(k[len(_TUP_PREFIX):].split(_TUP_SEP))
+            out[k] = _tables_decode(v)
+        return out
+    if isinstance(obj, list):
+        return [_tables_decode(v) for v in obj]
+    return obj
+
+
+def _pbp_tables_shared_get(season: int, window: str):
+    try:
+        from dashboard_services import player_details_store as _store
+        env = _store.get_json(_PBP_TABLES_NS, (int(season), str(window)),
+                              _PBP_TABLES_TTL)
+        if env is not None and isinstance(env.get("payload"), dict):
+            return _tables_decode(env["payload"])
+    except Exception:
+        pass
+    return None
+
+
+def _pbp_tables_shared_put(season: int, window: str, tables) -> None:
+    try:
+        encoded = _tables_encode(tables)
+        # Round-trip guard: only store when the encoding is lossless.
+        if _tables_decode(encoded) != tables:
+            return
+        json.dumps(encoded)
+        from dashboard_services import player_details_store as _store
+        _store.set_json(_PBP_TABLES_NS, (int(season), str(window)),
+                        encoded, time.time(), _PBP_TABLES_TTL)
+    except Exception:
+        pass
 
 
 # ---------------------------------------------------------------------------
@@ -1680,6 +1843,11 @@ def build_player_payload(sleeper_id: str, season: int, window: str,
     season = int(season)
     window = window if window in ("season", "last4", "lastseason") else "season"
     eff_season = season - 1 if window == "lastseason" else season
+    # Explicitly injected pool/tables/pa_feats (tests, one-off callers)
+    # bypass the pool-level cache: their inputs are caller-owned and a
+    # (position, season, window) key cannot describe them. The route's
+    # default path -- everything loaded here -- is the cached one.
+    _default_path = pool is None and tables is None and pa_feats is None
     if pool is None:
         try:
             pool = load_pool(eff_season)
@@ -1720,7 +1888,11 @@ def build_player_payload(sleeper_id: str, season: int, window: str,
             merged_feats.setdefault(p, {}).update(pa)
         pbp_feats = merged_feats
 
-    computed = compute_pool(win_pool, pbp_feats)
+    if _default_path:
+        computed = _pool_computed(pos, eff_season, window, win_pool,
+                                  pbp_feats)
+    else:
+        computed = compute_pool(win_pool, pbp_feats)
 
     # Early-season prior: blend last season's job score at low weight.
     prior_score = None
@@ -1732,9 +1904,16 @@ def build_player_payload(sleeper_id: str, season: int, window: str,
             except Exception:
                 pp = {}
             if pid in pp:
-                prior_comp = compute_pool(
-                    {p: {**e, "series": e.get("series") or []} for p, e in pp.items()},
-                    {})
+                if _default_path and prior_pool is None:
+                    prior_comp = _pool_computed(
+                        pos, eff_season - 1, "season",
+                        {p: {**e, "series": e.get("series") or []}
+                         for p, e in pp.items() if e.get("pos") == pos},
+                        {})
+                else:
+                    prior_comp = compute_pool(
+                        {p: {**e, "series": e.get("series") or []} for p, e in pp.items()},
+                        {})
                 if pid in prior_comp:
                     prior_score = prior_comp[pid]["score"]
 

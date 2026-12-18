@@ -32334,7 +32334,7 @@ function _cmpLoadGameLogs(pid, position, containerId) {
   const _leagueId = pathParts[2] || null;
   const _lt = brLeagueType();
   const _ls = brLeagueSize();
-  let logsUrl = `/api/player-game-logs/${encodeURIComponent(pid)}?season=${_season}&league_type=${_lt}&league_size=${_ls}`;
+  let logsUrl = `/api/player-game-logs/${encodeURIComponent(pid)}?season=${_season}&league_type=${_lt}&league_size=${_ls}&all_years=1`;
   if (_leagueId) logsUrl += `&league_id=${_leagueId}&platform=${_platform}`;
   // Bounded fetch (was a raw fetch with no timeout, and the error state's
   // retry callback was null, so a hang spun forever and the retry card

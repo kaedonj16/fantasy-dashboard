@@ -154,57 +154,11 @@ def api_player_weekly_metrics(player_id: str):
     _wm_cached = _metrics_cache_get(_wm_cache_key)
     if _wm_cached is not None:
         return jsonify(_wm_cached)
-    try:
-        from data_building.weekly_metrics import get_player_weekly_series
-        weeks = get_player_weekly_series(player_id, season)
-    except Exception as exc:
-        logger.warning("[player-weekly-metrics] %s failed: %s", player_id, exc)
-        weeks = []
-    # Merge in the per-week advanced metrics (NGS/FTN/EPA) so the Compare tool
-    # can slice them by week range like usage stats. Keyed/merged by week number.
-    try:
-        from data_building.advanced_metrics import get_player_weekly_adv_series
-        adv = get_player_weekly_adv_series(player_id, season)
-        if adv:
-            by_week = {int(w["week"]): w for w in weeks if w.get("week") is not None}
-            for ar in adv:
-                wk = int(ar.get("week"))
-                tgt = by_week.get(wk)
-                if tgt is None:
-                    tgt = {"week": wk}
-                    weeks.append(tgt)
-                    by_week[wk] = tgt
-                for k, v in ar.items():
-                    if k != "week":
-                        tgt[k] = v
-            weeks.sort(key=lambda w: int(w.get("week") or 0))
-    except Exception as exc:
-        logger.warning("[player-weekly-metrics] adv merge %s failed: %s", player_id, exc)
-    # Attach the opponent faced each week (from the player's team THAT week + the
-    # week's schedule) so the weekly trend charts can show "78 yds vs NYG" on hover.
-    try:
-        from data_building.external_data.player_current_team import normalize_nfl_team
-        from data_building.external_data.player_team_history import team_for_week
-        from data_building.weekly_metrics import week_opponent_map
-        _omap: dict = {}
-        for w in weeks:
-            wk = w.get("week")
-            if wk is None:
-                continue
-            wk = int(wk)
-            team = team_for_week(str(player_id), season, wk)
-            if not team:
-                continue
-            w["team"] = normalize_nfl_team(team) or team
-            omap = _omap.get(wk)
-            if omap is None:
-                omap = week_opponent_map(season, wk)
-                _omap[wk] = omap
-            opp = omap.get(team)
-            if opp:
-                w["opponent"] = opp
-    except Exception as exc:
-        logger.debug("[player-weekly-metrics] opponent merge %s failed: %s", player_id, exc)
+    # The week assembly (usage series + advanced merge + opponent
+    # attachment) is the shared weekly-series service's: one build,
+    # shared-store cached, consumed by this route only through it.
+    from dashboard_services import weekly_series as _wseries
+    weeks = _wseries.get_weekly_metrics_weeks(player_id, season)
     _wm_payload = {"player_id": str(player_id), "season": season, "weeks": weeks}
     _metrics_cache_put(_wm_cache_key, _wm_payload)
     return jsonify(_wm_payload)
@@ -938,9 +892,13 @@ def api_player_value_history(player_id: str):
 
 # ── /api/player-news/<player_id> ──────────────────────────────────────────────
 
-@players_bp.route("/api/player-news/<player_id>")
-def api_player_news(player_id: str):
-    """Recent news headlines for a single player (ESPN free API, 30-min cache)."""
+def _build_player_news_payload(player_id: str) -> dict:
+    """Assemble the /api/player-news payload from the live sources.
+
+    This is the synchronous build the route used to run on every
+    request; it is now only the news SWR layer's builder (cold miss or
+    background refresh). Fail-soft per layer, exactly as before.
+    """
     try:
         from utils.utils import load_players_index
         from dashboard_services.news import get_player_news
@@ -978,7 +936,7 @@ def api_player_news(player_id: str):
         except Exception:
             logger.exception("[player-news] signals layer failed")
 
-        return jsonify({
+        return {
             "player_id": player_id,
             "name": name,
             "news": result["news"],
@@ -986,11 +944,31 @@ def api_player_news(player_id: str):
             "blurbs": blurbs,
             "sources_failed": list(dict.fromkeys(
                 (result["sources_failed"] or []) + sig_failed)),
-        })
+        }
     except Exception:
         logger.exception("[player-news] error")
-        return jsonify({"player_id": player_id, "news": [], "signals": [],
-                        "blurbs": [], "sources_failed": ["all"]}), 200
+        return {"player_id": player_id, "news": [], "signals": [],
+                "blurbs": [], "sources_failed": ["all"]}
+
+
+@players_bp.route("/api/player-news/<player_id>")
+def api_player_news(player_id: str):
+    """Recent news headlines for a single player.
+
+    Stale-while-revalidate over the assembled payload (shared store +
+    in-process, see dashboard_services.news_swr): a fresh copy serves
+    directly, a stale copy serves immediately while a background thread
+    refreshes the sources, and only a true cold miss builds
+    synchronously. The payload shape is unchanged.
+    """
+    from dashboard_services import news_swr
+
+    payload = news_swr.get_or_refresh(
+        str(player_id), lambda: _build_player_news_payload(player_id))
+    if payload is None:
+        payload = {"player_id": player_id, "news": [], "signals": [],
+                   "blurbs": [], "sources_failed": ["all"]}
+    return jsonify(payload)
 
 
 # ── /api/player-availability ──────────────────────────────────────────────────

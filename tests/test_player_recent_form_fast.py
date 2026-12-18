@@ -85,6 +85,11 @@ def rf_env(tmp_path, monkeypatch):
     """Isolated recent-form route: stubbed stats, schedule, team, DB."""
     appmod.app.config.update(TESTING=True)
     monkeypatch.setattr(appmod, "_RECENT_FORM_CACHE", {})
+    # The shared weekly-series cache (dashboard_services.weekly_series)
+    # sits under the route cache now; isolate it per test as well.
+    from dashboard_services import weekly_series as _ws
+    _ws.clear_local()
+    monkeypatch.setattr(_ws, "_LOCAL", {})
 
     env = SimpleNamespace(stats_calls=[], stats={1: dict(W1_STATS), 2: dict(W2_STATS)})
 

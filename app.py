@@ -38751,6 +38751,199 @@ def _player_details_deferred_from_core(player_id, season, platform, league_id,
         return None
 
 
+
+
+def _player_details_deferred_league_split(player_id, season, platform,
+                                          league_id, modal_lt, modal_ls,
+                                          core_payload, bundle):
+    """League deferred subset split between the precompute bundle and a
+    league-only build.
+
+    The bundle (built league-free by the #3807 precompute) carries the
+    genuinely league-INDEPENDENT deferred sections, verified against the
+    build code: prospect_data / has_prospect_data (rookie-pipeline row,
+    no league input), has_game_logs / has_advanced_metrics (eligibility
+    is a DB/Sleeper read on player + season only), is_rookie (years_exp /
+    draft year vs season), and the breakout flags (cached ID sets, no
+    league input). Those sections are taken from the bundle and their
+    builds are SKIPPED here -- never recomputed and overwritten.
+
+    Only the league-VARYING fields are built: value history + trend
+    (the handler's FC/DP rescale and TE-premium pass depend on the
+    league format/scoring), playoff SoS (the league's playoff weeks),
+    and the stats subset (core stats plus the hero correction under the
+    league's scoring). The merged result is exactly
+    _player_details_deferred_subset's shape with the same values the
+    full league build produces for the same inputs.
+
+    Never raises: returns None on any failure so the caller falls back
+    to today's full-build path.
+    """
+    try:
+        if not isinstance(core_payload, dict) or not core_payload.get("name"):
+            return None
+        if not isinstance(bundle, dict):
+            return None
+        from utils.utils import load_relevant_index
+
+        ctx = {}
+        if league_id:
+            try:
+                ctx = get_league_ctx_from_cache(
+                    platform, league_id, season, allow_build=False) or {}
+            except Exception:
+                ctx = {}
+        _ctx_scoring = ctx.get("scoring_settings") if isinstance(ctx, dict) else None
+        if isinstance(_ctx_scoring, dict) and _ctx_scoring:
+            scoring_settings = dict(_ctx_scoring)
+        else:
+            scoring_settings = {
+                "pass_yd": 0.04, "pass_td": 4.0, "pass_int": -2.0,
+                "rush_yd": 0.1, "rush_td": 6.0, "rec": 1.0, "rec_yd": 0.1,
+                "rec_td": 6.0, "fum_lost": -2.0, "pointsPerReception": 1.0,
+            }
+
+        players_index = load_relevant_index() or {}
+        player_meta = players_index.get(player_id, {}) or {}
+        if not player_meta:
+            player_meta = (load_players_index() or {}).get(player_id, {}) or {}
+        _pos = str(player_meta.get("pos") or core_payload.get("position") or "").upper()
+
+        player_value = {}
+        for _p in (get_model_value_table_cached() or []):
+            if isinstance(_p, dict) and str(_p.get("id")) == str(player_id):
+                player_value = _p
+                break
+
+        # Value history (dynasty + redraft) from the LEAGUE build, with
+        # the handler's FC/DP ratio rescale and TE-premium pass -- both
+        # depend on the league format, so the bundle's history is never
+        # served for a league request.
+        value_history = [dict(_h) for _h in (_cached_value_history(
+            player_id, days=365, league_type=modal_lt, league_size=modal_ls,
+        ) or [])]
+        value_history_redraft = [dict(_h) for _h in (_cached_value_history(
+            player_id, days=365, league_type=modal_lt, league_size=modal_ls,
+            scoring_type="redraft",
+        ) or [])]
+        if value_history and player_value:
+            _corr_1qb = float(player_value.get("value") or 0)
+            _corr_sf = float(player_value.get("sf_value") or _corr_1qb)
+            _last_h = value_history[-1]
+            _raw_1qb = float(_last_h.get("value_1qb") or _last_h.get("value") or 0)
+            _raw_sf = float(_last_h.get("value_sf") or _last_h.get("value") or 0)
+            _ratio_1qb = (_corr_1qb / _raw_1qb) if _raw_1qb > 0 and abs(_corr_1qb - _raw_1qb) > 1.0 else 1.0
+            _ratio_sf = (_corr_sf / _raw_sf) if _raw_sf > 0 and abs(_corr_sf - _raw_sf) > 1.0 else 1.0
+            if _ratio_1qb != 1.0 or _ratio_sf != 1.0:
+                _is_sf = modal_lt == "sf"
+                for _h in value_history:
+                    if _h.get("value_1qb") is not None:
+                        _h["value_1qb"] = round(_h["value_1qb"] * _ratio_1qb, 1)
+                    if _h.get("value_sf") is not None:
+                        _h["value_sf"] = round(_h["value_sf"] * _ratio_sf, 1)
+                    _h["value"] = _h["value_sf"] if _is_sf else _h["value_1qb"]
+                    if _h.get("delta_from_prev") is not None:
+                        _ratio_primary = _ratio_sf if _is_sf else _ratio_1qb
+                        _h["delta_from_prev"] = round(_h["delta_from_prev"] * _ratio_primary, 1)
+
+        _tep = te_premium_from_settings(scoring_settings)
+        _te_mult = (1.0 + _tep * 0.20) if (_tep and _pos == "TE") else 1.0
+        if _te_mult != 1.0:
+            for _h in value_history:
+                for _k in ("value_1qb", "value_sf", "value"):
+                    if _h.get(_k) is not None:
+                        _h[_k] = round(float(_h[_k]) * _te_mult, 1)
+            for _h in value_history_redraft:
+                for _k in ("value_1qb", "value_sf", "value"):
+                    if _h.get(_k) is not None:
+                        _h[_k] = round(float(_h[_k]) * _te_mult, 1)
+                if _h.get("delta_from_prev") is not None:
+                    _h["delta_from_prev"] = round(float(_h["delta_from_prev"]) * _te_mult, 1)
+
+        value_trend = None
+        try:
+            value_trend = _value_trend_from_history(value_history)
+        except Exception:
+            value_trend = None
+
+        # Playoff SoS over the LEAGUE's playoff weeks when a ctx resolved.
+        playoff_sos = None
+        try:
+            _playoff_weeks = _PLAYOFF_WEEKS
+            if league_id and ctx:
+                _po_settings = (
+                    ctx.get("league_settings")
+                    or (ctx.get("league") or {}).get("settings")
+                    or ctx.get("settings")
+                    or {}
+                )
+                _pws = int(_po_settings.get("playoff_week_start") or 0)
+                if 1 <= _pws <= 17:
+                    _playoff_weeks = tuple(range(_pws, 18))
+            _sos = _playoff_sos_for(
+                season, player_meta.get("team") or core_payload.get("team"),
+                player_meta.get("pos") or core_payload.get("position"),
+                weeks=_playoff_weeks,
+            )
+            if _sos:
+                _sr, _st, _se = _sos
+                playoff_sos = {"rank": _sr, "total": _st, "ease": _se}
+                try:
+                    playoff_sos["weeks"] = _playoff_sos_weeks_for(
+                        season, player_meta.get("team") or core_payload.get("team"),
+                        player_meta.get("pos") or core_payload.get("position"),
+                        weeks=_playoff_weeks,
+                    )
+                except Exception:
+                    playoff_sos["weeks"] = []
+                try:
+                    _fpts_max = _playoff_fpts_max(
+                        season, player_meta.get("pos") or core_payload.get("position"))
+                    if _fpts_max:
+                        playoff_sos["fpts_max"] = _fpts_max
+                except Exception:
+                    pass
+        except Exception:
+            logger.debug("[player-details] league-split SoS skipped", exc_info=True)
+            playoff_sos = None
+
+        # Stats subset: the core payload's stats plus the hero
+        # correction under the league's scoring, exactly as the
+        # deferred-from-core merge applies it.
+        _stats_src = dict(core_payload.get("stats") or {})
+        if _stats_src.get("scoring_data_status") == "available":
+            _correction = _hero_scoring_correction(
+                player_id, season, scoring_settings, _pos)
+            if _correction:
+                for _k in ("ppg", "ppg_rank", "ppg_ovr_rank", "ppg_games",
+                           "total_pts", "total_pts_rank", "total_pts_ovr_rank"):
+                    _stats_src[_k] = _correction[_k]
+        _stats = {k: _stats_src.get(k) for k in _DEFERRED_STATS_KEYS}
+
+        return {
+            "player_id": core_payload.get("player_id") or bundle.get("player_id"),
+            "deferred": True,
+            # League build (this function):
+            "value_history": value_history,
+            "value_history_redraft": value_history_redraft,
+            "value_trend": value_trend,
+            "playoff_sos": playoff_sos,
+            "stats": _stats,
+            # Precompute bundle (league-independent; builds skipped):
+            "prospect_data": bundle.get("prospect_data"),
+            "has_prospect_data": bool(bundle.get("has_prospect_data")),
+            "on_breakout_board": bool(bundle.get("on_breakout_board")),
+            "has_breakout_call": bool(bundle.get("has_breakout_call")),
+            "breakout_call": bundle.get("breakout_call"),
+            "has_game_logs": bool(bundle.get("has_game_logs")),
+            "has_advanced_metrics": bool(bundle.get("has_advanced_metrics")),
+            "is_rookie": bool(bundle.get("is_rookie")),
+        }
+    except Exception:
+        logger.debug("[player-details] league-split failed", exc_info=True)
+        return None
+
+
 @app.route("/api/player-details/<player_id>")
 def api_player_details(player_id: str):
     """Get comprehensive player details for modal display."""
@@ -38837,6 +39030,28 @@ def api_player_details(player_id: str):
                     _modal_lt, _modal_ls, _core_payload)
                 return jsonify(_subset) if _subset is not None else None
 
+            # League deferred split: when a precompute bundle exists,
+            # its league-independent sections (prospect, eligibility,
+            # breakout flags, rookie flag) are served from the bundle
+            # and their builds are skipped; only the league-varying
+            # fields (history, playoff SoS, hero-corrected stats) are
+            # built, over the cached core payload. No bundle or no core
+            # payload -> today's paths below run unchanged.
+            if _deferred and league_id:
+                _lgbundle, _lgbstatus = _player_bundle_get(
+                    player_id, season, _modal_lt, _modal_ls)
+                if _lgbundle is not None and _pd_core_key is not None:
+                    _core_payload = _player_details_cache_get(_pd_core_key)
+                    if _core_payload is not None:
+                        _split = _player_details_deferred_league_split(
+                            player_id, season, platform, league_id,
+                            _modal_lt, _modal_ls, _core_payload, _lgbundle)
+                        if _split is not None:
+                            if _lgbstatus == "stale":
+                                _kick_player_precompute(
+                                    priority_ids=(str(player_id),),
+                                    season=season)
+                            return jsonify(_split)
             if _deferred:
                 _reuse = _deferred_from_core_response()
                 if _reuse is not None:
@@ -40287,6 +40502,226 @@ def _prefetch_week_projections(season: int) -> None:
         logger.debug("[api_player_game_logs] proj prefetch failed", exc_info=True)
 
 
+
+def _weekly_series_base(player_id, season_year, scoring_settings,
+                        player_meta, player_team):
+    """ONE shared per-player weekly-series build for one season.
+
+    The base series both file-built modal feeds project from: schedule /
+    bye / DNP rows with re-scored stat lines (scored with the request's
+    scoring settings, so the cache key carries the scoring signature),
+    plus the weekly advanced-metrics join. Game-logs layers its
+    projections, matchup ranks and finish ranks on top; recent-form
+    serves the base as-is. The two feeds used to carry near-copy builds
+    under separate caches and could drift; now there is one build,
+    cached through dashboard_services.weekly_series (shared store,
+    fail-soft to in-process, 300s -- the TTL both feeds already used).
+
+    Returns (rows, season_team); (None, "") when the player has no stats
+    that season (callers skip the season, as both feeds did). Rows are
+    deep copies: callers annotate them (projections, ranks) and must
+    never mutate the cached series.
+    """
+    import copy as _copy
+    from dashboard_services import weekly_series as _wseries
+
+    _sig = _wseries.scoring_sig(scoring_settings)
+    _hit = _wseries.get_series(player_id, season_year, _sig)
+    if _hit is not None:
+        return _copy.deepcopy(_hit["rows"]), _hit.get("season_team") or ""
+
+    game_logs = []
+    _team_counts: dict = {}
+
+    # Parse the season's schedule week files in parallel (small files,
+    # but ~18 per season). Sorted input plus pool.map's order
+    # preservation keeps the first-file-wins week dedup deterministic.
+    # (Module-global glob, like the routes this build was extracted
+    # from, so tests can point it at fixture schedule files.)
+    import concurrent.futures as _sched_futures
+    schedule_by_week: dict = {}
+    _sched_files = sorted(glob.glob(os.path.join(
+        "cache", "schedule", f"schedule_s{season_year}_w*.json")))
+    with _sched_futures.ThreadPoolExecutor(
+        max_workers=min(4, len(_sched_files) or 1),
+        thread_name_prefix="gamelog-sched",
+    ) as _sched_pool:
+        for _parsed in _sched_pool.map(_load_schedule_week_file, _sched_files):
+            if _parsed is None:
+                continue
+            _wk_num, _games = _parsed
+            if _wk_num not in schedule_by_week:
+                schedule_by_week[_wk_num] = _games
+
+    player_stats_by_week = _sleeper_stats_by_week(player_id, season_year)
+    if not player_stats_by_week:
+        return None, ""
+    stats_by_week = {week: {str(player_id): stats}
+                     for week, stats in player_stats_by_week.items()}
+
+    def _calc_pts(s):
+        return round(_score_stats(s, scoring_settings), 2)
+
+    def _stats_dict(s):
+        return {k: s.get(k) for k in
+                ["pass_yd", "pass_td", "pass_int", "pass_att", "pass_cmp", "rush_att", "rush_yd", "rush_td", "rec", "rec_tgt", "rec_yd",
+                 "rec_td", "fum_lost",
+                 # Kicker (Sleeper keys; fgm_50p is the 50+ total and
+                 # already includes fgm_50_59 + fgm_60p).
+                 "fgm", "fga", "fgm_0_19", "fgm_20_29", "fgm_30_39",
+                 "fgm_40_49", "fgm_50_59", "fgm_50p", "fgm_60p",
+                 "fgmiss", "fgmiss_20_29", "fgmiss_30_39",
+                 "fgmiss_40_49", "fgmiss_50_59", "fgmiss_50p",
+                 "fgmiss_60p", "xpm", "xpa", "xpmiss", "fgm_lng",
+                 # Defense (rows keyed by team abbreviation).
+                 "pts_allow", "yds_allow", "sack", "int", "fum_rec",
+                 "def_td", "def_st_td", "safe", "blk_kick", "ff"]}
+
+    if schedule_by_week:
+        # Full path: schedule available - include opponent and date.
+        # Resolve the team the player was actually on THIS season/week
+        # (handles trades) rather than their current team, which would
+        # otherwise show the current team's opponents for past seasons.
+        from data_building.external_data.player_team_history import team_for_week
+        for week_num in sorted(schedule_by_week.keys()):
+            games = schedule_by_week[week_num]
+            if not isinstance(games, list):
+                continue
+            opponent, is_away, game_date, wk_team = _game_log_matchup(
+                team_for_week(player_id, season_year, week_num) or player_team,
+                games,
+            )
+            if wk_team:
+                _team_counts[wk_team] = _team_counts.get(wk_team, 0) + 1
+            stats = (stats_by_week.get(week_num) or {}).get(player_id)
+            # Bye week: no game found for this team and no stats
+            if not opponent and not game_date and stats is None:
+                # Grab the date from any game that week so it sorts correctly
+                any_game = next((g for g in games if isinstance(g, dict) and g.get("gameDate")), None)
+                bye_date = any_game.get("gameDate", "") if any_game else ""
+                game_logs.append({"week": week_num, "date": bye_date,
+                                  "opponent": "BYE", "fantasy_pts": None, "stats": None, "is_bye": True})
+                continue
+            if stats:
+                game_logs.append({"week": week_num, "date": game_date,
+                                  "opponent": f"@{opponent}" if is_away else opponent,
+                                  "fantasy_pts": _calc_pts(stats), "stats": _stats_dict(stats)})
+            else:
+                game_logs.append({"week": week_num, "date": game_date,
+                                  "opponent": f"@{opponent}" if is_away else opponent,
+                                  "fantasy_pts": None, "stats": None})
+    else:
+        # Fallback: no schedule files - show stats without opponent/date
+        for week_num in sorted(stats_by_week.keys()):
+            stats = stats_by_week[week_num].get(player_id)
+            if stats:
+                game_logs.append({"week": week_num, "date": "",
+                                  "opponent": "", "fantasy_pts": _calc_pts(stats),
+                                  "stats": _stats_dict(stats)})
+            else:
+                game_logs.append({"week": week_num, "date": "",
+                                  "opponent": "", "fantasy_pts": None, "stats": None})
+
+    if game_logs:
+        game_logs.sort(key=lambda g: g.get("date", "") or "")
+
+    # Team label for the season header: most common weekly team
+    # (handles mid-season trades), else the player's current team.
+    if _team_counts:
+        season_team = max(_team_counts, key=_team_counts.get)
+    elif player_team:
+        season_team = player_team
+    else:
+        season_team = ""
+
+    # ── Weekly advanced metrics per game ─────────────────────────────
+    # Join the per-week usage (snap/target/carry shares, red-zone) and
+    # advanced (ADOT, YBC, xFP, broken tackles, WOPR) rows so the game
+    # log can render the expanded advanced table. Best-effort: a DB
+    # failure leaves the games without `adv` and the UI renders dashes.
+    def _fnum(v):
+        try:
+            return float(v) if v is not None else None
+        except (TypeError, ValueError):
+            return None
+
+    def _inum(v):
+        try:
+            return int(v) if v is not None else None
+        except (TypeError, ValueError):
+            return None
+
+    try:
+        from data_building.weekly_metrics import init_weekly_metrics_db
+        from data_building.advanced_metrics import (
+            init_weekly_advanced_metrics_db,
+            get_conn as _adv_get_conn,
+        )
+        init_weekly_metrics_db()
+        init_weekly_advanced_metrics_db()
+        _rec_pts = float((scoring_settings or {}).get("rec", 1.0) or 0)
+        _xfp_col = (
+            "expected_ppr" if _rec_pts >= 0.75
+            else "expected_half_ppr" if _rec_pts >= 0.25
+            else "expected_standard"
+        )
+        with _adv_get_conn() as _aconn:
+            _usage = {
+                int(r["week"]): r for r in _aconn.execute(
+                    "SELECT week, snap_pct, target_share, carry_share, "
+                    "rz_targets, rz_carries FROM player_weekly_metrics "
+                    "WHERE player_id = %s AND season = %s",
+                    (str(player_id), int(season_year)),
+                ).fetchall()
+            }
+            _adv = {
+                int(r["week"]): r for r in _aconn.execute(
+                    "SELECT week, avg_depth_of_target, ybc_per_carry, "
+                    "passing_epa, cpoe, sack_rate, "
+                    "ngs_avg_intended_air_yards, "
+                    f"{_xfp_col} AS xfp, broken_tackles, wopr "
+                    "FROM player_weekly_advanced_metrics "
+                    "WHERE player_id = %s AND season = %s",
+                    (str(player_id), int(season_year)),
+                ).fetchall()
+            }
+            for _g in game_logs:
+                if _g.get("is_bye") or _g.get("is_projection"):
+                    continue
+                _wk = _g.get("week")
+                try:
+                    _wk = int(_wk)
+                except (TypeError, ValueError):
+                    continue
+                _u = _usage.get(_wk) or {}
+                _a = _adv.get(_wk) or {}
+                if not _u and not _a:
+                    continue
+                _g["adv"] = {
+                    "snap_pct": _fnum(_u.get("snap_pct")),
+                    "target_share": _fnum(_u.get("target_share")),
+                    "carry_share": _fnum(_u.get("carry_share")),
+                    "rz_targets": _inum(_u.get("rz_targets")),
+                    "rz_carries": _inum(_u.get("rz_carries")),
+                    "adot": _fnum(_a.get("avg_depth_of_target")),
+                    "ybc": _fnum(_a.get("ybc_per_carry")),
+                    "xfp": _fnum(_a.get("xfp")),
+                    "btk": _fnum(_a.get("broken_tackles")),
+                    "wopr": _fnum(_a.get("wopr")),
+                    "pass_epa": _fnum(_a.get("passing_epa")),
+                    "cpoe": _fnum(_a.get("cpoe")),
+                    "sack_rate": _fnum(_a.get("sack_rate")),
+                    "iay": _fnum(_a.get("ngs_avg_intended_air_yards")),
+                }
+    except Exception:
+        logger.debug("[weekly_series] advanced metrics join failed", exc_info=True)
+
+    if game_logs:
+        _wseries.put_series(player_id, season_year, _sig,
+                            _copy.deepcopy(game_logs), season_team)
+    return game_logs, season_team
+
+
 @app.route("/api/player-game-logs/<player_id>")
 def api_player_game_logs(player_id: str):
     """Game logs for the Stats tab -- lazy-loaded separately from player-details."""
@@ -40323,7 +40758,16 @@ def api_player_game_logs(player_id: str):
         # is ttl-cached (300s), so resolving scoring on a hit is cheap.
         # has_game_logs is stored in the cache tuple on a miss and served
         # from it on hits.
+        # Season scoping: the modal Stats tab renders the requested
+        # season only, so by default ONLY that season is built and
+        # shipped (the all-years payload was 84-112KB for one season's
+        # view). Consumers that genuinely render every season (the
+        # compare modal, the rankings quicklook's latest-season pick)
+        # pass all_years=1 explicitly and get the historic payload.
+        _all_years = (request.args.get("all_years") or "").strip() == "1"
         _cache_key = _game_logs_cache_key(player_id, season, scoring_settings)
+        if _all_years:
+            _cache_key += "|all"
         _cached = _GAME_LOGS_CACHE.get(_cache_key)
         if _cached and time.time() - _cached[0] < _GAME_LOGS_CACHE_TTL:
             return jsonify({"game_logs_by_year": _cached[1],
@@ -40373,105 +40817,24 @@ def api_player_game_logs(player_id: str):
         game_logs_by_year: dict = {}
         season_teams: dict = {}
 
-        for season_year in sorted(available_years, reverse=True):
-            game_logs = []
-            _team_counts: dict = {}
-
-            # Parse the season's schedule week files in parallel (small files,
-            # but ~18 per season). Sorted input plus pool.map's order
-            # preservation keeps the first-file-wins week dedup deterministic.
-            import concurrent.futures as _sched_futures
-            schedule_by_week: dict = {}
-            _sched_files = sorted(glob.glob(os.path.join("cache", "schedule", f"schedule_s{season_year}_w*.json")))
-            with _sched_futures.ThreadPoolExecutor(
-                max_workers=min(4, len(_sched_files) or 1),
-                thread_name_prefix="gamelog-sched",
-            ) as _sched_pool:
-                for _parsed in _sched_pool.map(_load_schedule_week_file, _sched_files):
-                    if _parsed is None:
-                        continue
-                    _wk_num, _games = _parsed
-                    if _wk_num not in schedule_by_week:
-                        schedule_by_week[_wk_num] = _games
-
-            player_stats_by_week = _sleeper_stats_by_week(player_id, season_year)
-            if not player_stats_by_week:
-                continue
-            stats_by_week = {week: {str(player_id): stats}
-                             for week, stats in player_stats_by_week.items()}
-
-            def _calc_pts(s):
-                return round(_score_stats(s, scoring_settings), 2)
-
-            def _stats_dict(s):
-                return {k: s.get(k) for k in
-                        ["pass_yd", "pass_td", "pass_int", "pass_att", "pass_cmp", "rush_att", "rush_yd", "rush_td", "rec", "rec_tgt", "rec_yd",
-                         "rec_td", "fum_lost",
-                         # Kicker (Sleeper keys; fgm_50p is the 50+ total and
-                         # already includes fgm_50_59 + fgm_60p).
-                         "fgm", "fga", "fgm_0_19", "fgm_20_29", "fgm_30_39",
-                         "fgm_40_49", "fgm_50_59", "fgm_50p", "fgm_60p",
-                         "fgmiss", "fgmiss_20_29", "fgmiss_30_39",
-                         "fgmiss_40_49", "fgmiss_50_59", "fgmiss_50p",
-                         "fgmiss_60p", "xpm", "xpa", "xpmiss", "fgm_lng",
-                         # Defense (rows keyed by team abbreviation).
-                         "pts_allow", "yds_allow", "sack", "int", "fum_rec",
-                         "def_td", "def_st_td", "safe", "blk_kick", "ff"]}
-
-            if schedule_by_week:
-                # Full path: schedule available - include opponent and date.
-                # Resolve the team the player was actually on THIS season/week
-                # (handles trades) rather than their current team, which would
-                # otherwise show the current team's opponents for past seasons.
-                from data_building.external_data.player_team_history import team_for_week
-                for week_num in sorted(schedule_by_week.keys()):
-                    games = schedule_by_week[week_num]
-                    if not isinstance(games, list):
-                        continue
-                    opponent, is_away, game_date, wk_team = _game_log_matchup(
-                        team_for_week(player_id, season_year, week_num) or player_team,
-                        games,
-                    )
-                    if wk_team:
-                        _team_counts[wk_team] = _team_counts.get(wk_team, 0) + 1
-                    stats = (stats_by_week.get(week_num) or {}).get(player_id)
-                    # Bye week: no game found for this team and no stats
-                    if not opponent and not game_date and stats is None:
-                        # Grab the date from any game that week so it sorts correctly
-                        any_game = next((g for g in games if isinstance(g, dict) and g.get("gameDate")), None)
-                        bye_date = any_game.get("gameDate", "") if any_game else ""
-                        game_logs.append({"week": week_num, "date": bye_date,
-                                          "opponent": "BYE", "fantasy_pts": None, "stats": None, "is_bye": True})
-                        continue
-                    if stats:
-                        game_logs.append({"week": week_num, "date": game_date,
-                                          "opponent": f"@{opponent}" if is_away else opponent,
-                                          "fantasy_pts": _calc_pts(stats), "stats": _stats_dict(stats)})
-                    else:
-                        game_logs.append({"week": week_num, "date": game_date,
-                                          "opponent": f"@{opponent}" if is_away else opponent,
-                                          "fantasy_pts": None, "stats": None})
-            else:
-                # Fallback: no schedule files - show stats without opponent/date
-                for week_num in sorted(stats_by_week.keys()):
-                    stats = stats_by_week[week_num].get(player_id)
-                    if stats:
-                        game_logs.append({"week": week_num, "date": "",
-                                          "opponent": "", "fantasy_pts": _calc_pts(stats),
-                                          "stats": _stats_dict(stats)})
-                    else:
-                        game_logs.append({"week": week_num, "date": "",
-                                          "opponent": "", "fantasy_pts": None, "stats": None})
-
-            if game_logs:
-                game_logs.sort(key=lambda g: g.get("date", "") or "")
-                game_logs_by_year[season_year] = game_logs
-                # Team label for the season header: most common weekly team
-                # (handles mid-season trades), else the player's current team.
-                if _team_counts:
-                    season_teams[season_year] = max(_team_counts, key=_team_counts.get)
-                elif player_team:
-                    season_teams[season_year] = player_team
+        # One shared weekly-series build per season (see
+        # _weekly_series_base): recent-form serves the same base, so the
+        # two feeds cannot drift. Scoped to the requested season unless
+        # all_years=1 (see the cache-key note above).
+        if _all_years:
+            _years = sorted(available_years, reverse=True)
+        elif season in available_years:
+            _years = [season]
+        else:
+            _years = []
+        for season_year in _years:
+            _rows, _season_team = _weekly_series_base(
+                player_id, season_year, scoring_settings,
+                player_meta, player_team)
+            if _rows:
+                game_logs_by_year[season_year] = _rows
+                if _season_team:
+                    season_teams[season_year] = _season_team
 
         # ── Upcoming projected season ─────────────────────────────────────────
         # Use the request `season` param as the upcoming year.  We do NOT use
@@ -40694,89 +41057,6 @@ def api_player_game_logs(player_id: str):
                         _g["opp_rank"] = _rk
                         _g["opp_total"] = _total
 
-        # ── Weekly advanced metrics per game ─────────────────────────────────
-        # Join the per-week usage (snap/target/carry shares, red-zone) and
-        # advanced (ADOT, YBC, xFP, broken tackles, WOPR) rows so the game log
-        # can render the expanded advanced table. Best-effort: a DB failure
-        # leaves the games without `adv` and the UI renders dashes.
-        def _fnum(v):
-            try:
-                return float(v) if v is not None else None
-            except (TypeError, ValueError):
-                return None
-
-        def _inum(v):
-            try:
-                return int(v) if v is not None else None
-            except (TypeError, ValueError):
-                return None
-
-        try:
-            from data_building.weekly_metrics import init_weekly_metrics_db
-            from data_building.advanced_metrics import (
-                init_weekly_advanced_metrics_db,
-                get_conn as _adv_get_conn,
-            )
-            init_weekly_metrics_db()
-            init_weekly_advanced_metrics_db()
-            _rec_pts = float((scoring_settings or {}).get("rec", 1.0) or 0)
-            _xfp_col = (
-                "expected_ppr" if _rec_pts >= 0.75
-                else "expected_half_ppr" if _rec_pts >= 0.25
-                else "expected_standard"
-            )
-            with _adv_get_conn() as _aconn:
-                for _yr, _logs in game_logs_by_year.items():
-                    _usage = {
-                        int(r["week"]): r for r in _aconn.execute(
-                            "SELECT week, snap_pct, target_share, carry_share, "
-                            "rz_targets, rz_carries FROM player_weekly_metrics "
-                            "WHERE player_id = %s AND season = %s",
-                            (str(player_id), int(_yr)),
-                        ).fetchall()
-                    }
-                    _adv = {
-                        int(r["week"]): r for r in _aconn.execute(
-                            "SELECT week, avg_depth_of_target, ybc_per_carry, "
-                            "passing_epa, cpoe, sack_rate, "
-                            "ngs_avg_intended_air_yards, "
-                            f"{_xfp_col} AS xfp, broken_tackles, wopr "
-                            "FROM player_weekly_advanced_metrics "
-                            "WHERE player_id = %s AND season = %s",
-                            (str(player_id), int(_yr)),
-                        ).fetchall()
-                    }
-                    for _g in _logs:
-                        if _g.get("is_bye") or _g.get("is_projection"):
-                            continue
-                        _wk = _g.get("week")
-                        try:
-                            _wk = int(_wk)
-                        except (TypeError, ValueError):
-                            continue
-                        _u = _usage.get(_wk) or {}
-                        _a = _adv.get(_wk) or {}
-                        if not _u and not _a:
-                            continue
-                        _g["adv"] = {
-                            "snap_pct": _fnum(_u.get("snap_pct")),
-                            "target_share": _fnum(_u.get("target_share")),
-                            "carry_share": _fnum(_u.get("carry_share")),
-                            "rz_targets": _inum(_u.get("rz_targets")),
-                            "rz_carries": _inum(_u.get("rz_carries")),
-                            "adot": _fnum(_a.get("avg_depth_of_target")),
-                            "ybc": _fnum(_a.get("ybc_per_carry")),
-                            "xfp": _fnum(_a.get("xfp")),
-                            "btk": _fnum(_a.get("broken_tackles")),
-                            "wopr": _fnum(_a.get("wopr")),
-                            "pass_epa": _fnum(_a.get("passing_epa")),
-                            "cpoe": _fnum(_a.get("cpoe")),
-                            "sack_rate": _fnum(_a.get("sack_rate")),
-                            "iay": _fnum(_a.get("ngs_avg_intended_air_yards")),
-                        }
-        except Exception:
-            logger.debug("[game_logs] advanced metrics join failed", exc_info=True)
-
         # ── Weekly finish rank per game ───────────────────────────────────
         # Tag each real game with the player's finish rank at his position
         # for that week (see _weekly_finish_ranks), so the Stats tab's
@@ -40879,188 +41159,19 @@ def api_player_recent_form(player_id: str):
             player_meta = players_index_full.get(player_id) or {}
         player_team = canon_team(player_meta.get("team", "")) or player_meta.get("team", "")
 
-        game_logs = []
-        _team_counts: dict = {}
-
-        # Parse the season's schedule week files in parallel, like the
-        # game-log route (sorted input plus pool.map's order preservation
-        # keeps the first-file-wins week dedup deterministic).
-        import concurrent.futures as _sched_futures
-        schedule_by_week: dict = {}
-        _sched_files = sorted(glob.glob(os.path.join("cache", "schedule", f"schedule_s{season}_w*.json")))
-        with _sched_futures.ThreadPoolExecutor(
-            max_workers=min(4, len(_sched_files) or 1),
-            thread_name_prefix="recentform-sched",
-        ) as _sched_pool:
-            for _parsed in _sched_pool.map(_load_schedule_week_file, _sched_files):
-                if _parsed is None:
-                    continue
-                _wk_num, _games = _parsed
-                if _wk_num not in schedule_by_week:
-                    schedule_by_week[_wk_num] = _games
-
-        player_stats_by_week = _sleeper_stats_by_week(player_id, season)
-
-        if player_stats_by_week:
-            stats_by_week = {week: {str(player_id): stats}
-                             for week, stats in player_stats_by_week.items()}
-
-            def _calc_pts(s):
-                return round(_score_stats(s, scoring_settings), 2)
-
-            def _stats_dict(s):
-                return {k: s.get(k) for k in
-                        ["pass_yd", "pass_td", "pass_int", "pass_att", "pass_cmp", "rush_att", "rush_yd", "rush_td", "rec", "rec_tgt", "rec_yd",
-                         "rec_td", "fum_lost",
-                         # Kicker/defense keys: same list as
-                         # api_player_game_logs so both feeds agree.
-                         "fgm", "fga", "fgm_0_19", "fgm_20_29", "fgm_30_39",
-                         "fgm_40_49", "fgm_50_59", "fgm_50p", "fgm_60p",
-                         "fgmiss", "fgmiss_20_29", "fgmiss_30_39",
-                         "fgmiss_40_49", "fgmiss_50_59", "fgmiss_50p",
-                         "fgmiss_60p", "xpm", "xpa", "xpmiss", "fgm_lng",
-                         "pts_allow", "yds_allow", "sack", "int", "fum_rec",
-                         "def_td", "def_st_td", "safe", "blk_kick", "ff"]}
-
-            if schedule_by_week:
-                # Full path: schedule available - include opponent and date.
-                # Resolve the team the player was actually on THIS season/week
-                # (handles trades) rather than their current team.
-                from data_building.external_data.player_team_history import team_for_week
-                for week_num in sorted(schedule_by_week.keys()):
-                    games = schedule_by_week[week_num]
-                    if not isinstance(games, list):
-                        continue
-                    opponent, is_away, game_date, wk_team = _game_log_matchup(
-                        team_for_week(player_id, season, week_num) or player_team,
-                        games,
-                    )
-                    if wk_team:
-                        _team_counts[wk_team] = _team_counts.get(wk_team, 0) + 1
-                    stats = (stats_by_week.get(week_num) or {}).get(player_id)
-                    # Bye week: no game found for this team and no stats
-                    if not opponent and not game_date and stats is None:
-                        # Grab the date from any game that week so it sorts correctly
-                        any_game = next((g for g in games if isinstance(g, dict) and g.get("gameDate")), None)
-                        bye_date = any_game.get("gameDate", "") if any_game else ""
-                        game_logs.append({"week": week_num, "date": bye_date,
-                                          "opponent": "BYE", "fantasy_pts": None, "stats": None, "is_bye": True})
-                        continue
-                    if stats:
-                        game_logs.append({"week": week_num, "date": game_date,
-                                          "opponent": f"@{opponent}" if is_away else opponent,
-                                          "fantasy_pts": _calc_pts(stats), "stats": _stats_dict(stats)})
-                    else:
-                        game_logs.append({"week": week_num, "date": game_date,
-                                          "opponent": f"@{opponent}" if is_away else opponent,
-                                          "fantasy_pts": None, "stats": None})
-            else:
-                # Fallback: no schedule files - show stats without opponent/date
-                for week_num in sorted(stats_by_week.keys()):
-                    stats = stats_by_week[week_num].get(player_id)
-                    if stats:
-                        game_logs.append({"week": week_num, "date": "",
-                                          "opponent": "", "fantasy_pts": _calc_pts(stats),
-                                          "stats": _stats_dict(stats)})
-                    else:
-                        game_logs.append({"week": week_num, "date": "",
-                                          "opponent": "", "fantasy_pts": None, "stats": None})
-
+        # One shared weekly-series build (see _weekly_series_base):
+        # recent-form is exactly the base series for the requested
+        # season -- same rows, same advanced-metrics join -- projected
+        # into this route's response shape. The near-copy build that
+        # used to live here is gone, so the two feeds cannot drift.
+        _rows, _season_team = _weekly_series_base(
+            player_id, season, scoring_settings, player_meta, player_team)
         game_logs_by_year: dict = {}
         season_teams: dict = {}
-        if game_logs:
-            game_logs.sort(key=lambda g: g.get("date", "") or "")
-            game_logs_by_year[season] = game_logs
-            # Team label for the season header: most common weekly team
-            # (handles mid-season trades), else the player's current team.
-            if _team_counts:
-                season_teams[season] = max(_team_counts, key=_team_counts.get)
-            elif player_team:
-                season_teams[season] = player_team
-
-        # ── Weekly advanced metrics per game ─────────────────────────────────
-        # Same join as the game-log route, for this season only, so the
-        # Overview Role card can aggregate adv.target_share / adv.snap_pct
-        # from these logs. Best-effort: a DB failure leaves the games
-        # without `adv` and the UI renders dashes.
-        def _fnum(v):
-            try:
-                return float(v) if v is not None else None
-            except (TypeError, ValueError):
-                return None
-
-        def _inum(v):
-            try:
-                return int(v) if v is not None else None
-            except (TypeError, ValueError):
-                return None
-
-        try:
-            from data_building.weekly_metrics import init_weekly_metrics_db
-            from data_building.advanced_metrics import (
-                init_weekly_advanced_metrics_db,
-                get_conn as _adv_get_conn,
-            )
-            init_weekly_metrics_db()
-            init_weekly_advanced_metrics_db()
-            _rec_pts = float((scoring_settings or {}).get("rec", 1.0) or 0)
-            _xfp_col = (
-                "expected_ppr" if _rec_pts >= 0.75
-                else "expected_half_ppr" if _rec_pts >= 0.25
-                else "expected_standard"
-            )
-            with _adv_get_conn() as _aconn:
-                _logs = game_logs_by_year.get(season) or []
-                if _logs:
-                    _usage = {
-                        int(r["week"]): r for r in _aconn.execute(
-                            "SELECT week, snap_pct, target_share, carry_share, "
-                            "rz_targets, rz_carries FROM player_weekly_metrics "
-                            "WHERE player_id = %s AND season = %s",
-                            (str(player_id), int(season)),
-                        ).fetchall()
-                    }
-                    _adv = {
-                        int(r["week"]): r for r in _aconn.execute(
-                            "SELECT week, avg_depth_of_target, ybc_per_carry, "
-                            "passing_epa, cpoe, sack_rate, "
-                            "ngs_avg_intended_air_yards, "
-                            f"{_xfp_col} AS xfp, broken_tackles, wopr "
-                            "FROM player_weekly_advanced_metrics "
-                            "WHERE player_id = %s AND season = %s",
-                            (str(player_id), int(season)),
-                        ).fetchall()
-                    }
-                    for _g in _logs:
-                        if _g.get("is_bye") or _g.get("is_projection"):
-                            continue
-                        _wk = _g.get("week")
-                        try:
-                            _wk = int(_wk)
-                        except (TypeError, ValueError):
-                            continue
-                        _u = _usage.get(_wk) or {}
-                        _a = _adv.get(_wk) or {}
-                        if not _u and not _a:
-                            continue
-                        _g["adv"] = {
-                            "snap_pct": _fnum(_u.get("snap_pct")),
-                            "target_share": _fnum(_u.get("target_share")),
-                            "carry_share": _fnum(_u.get("carry_share")),
-                            "rz_targets": _inum(_u.get("rz_targets")),
-                            "rz_carries": _inum(_u.get("rz_carries")),
-                            "adot": _fnum(_a.get("avg_depth_of_target")),
-                            "ybc": _fnum(_a.get("ybc_per_carry")),
-                            "xfp": _fnum(_a.get("xfp")),
-                            "btk": _fnum(_a.get("broken_tackles")),
-                            "wopr": _fnum(_a.get("wopr")),
-                            "pass_epa": _fnum(_a.get("passing_epa")),
-                            "cpoe": _fnum(_a.get("cpoe")),
-                            "sack_rate": _fnum(_a.get("sack_rate")),
-                            "iay": _fnum(_a.get("ngs_avg_intended_air_yards")),
-                        }
-        except Exception:
-            logger.debug("[recent_form] advanced metrics join failed", exc_info=True)
+        if _rows:
+            game_logs_by_year[season] = _rows
+            if _season_team:
+                season_teams[season] = _season_team
 
         # Cache the fully-computed result (bounded; evict oldest when full).
         if len(_RECENT_FORM_CACHE) >= _RECENT_FORM_CACHE_MAX:
@@ -42452,107 +42563,27 @@ def api_player_def_rankings(team: str):
         _hit = _DEF_RANKINGS_CACHE.get(_key)
         if _hit and _now - _hit[0] < _DEF_RANKINGS_CACHE_TTL:
             return jsonify(_hit[1])
-        # All-teams aggregation, cached per season (locally and in the
-        # shared store): the week-file loop below is identical for every
-        # team and every viewer, so one build serves all 32 payloads and
-        # a repeat on any team is a cache hit instead of a re-aggregation.
-        _all_key = f"__all__:{season}"
-        _all_hit = _DEF_RANKINGS_CACHE.get(_all_key)
-        if _all_hit and _now - _all_hit[0] < _DEF_RANKINGS_CACHE_TTL:
-            _all_payloads = _all_hit[1]
-            if abbr not in _all_payloads:
-                return jsonify({"error": "unknown team"}), 404
-            return jsonify(_all_payloads[abbr])
-        try:
-            from dashboard_services import player_details_store as _pd_store
-            _shared = _pd_store.get_json(
-                "defr", (int(season),), _DEF_RANKINGS_CACHE_TTL)
-            if _shared is not None and isinstance(_shared.get("payload"), dict):
-                _all_payloads = _shared["payload"]
-                _DEF_RANKINGS_CACHE[_all_key] = (_shared["ts"], _all_payloads)
-                if abbr not in _all_payloads:
-                    return jsonify({"error": "unknown team"}), 404
-                return jsonify(_all_payloads[abbr])
-        except Exception:
-            logger.debug("[def-rankings] shared cache read failed", exc_info=True)
         teams = sorted((load_teams_index() or {}).keys())
         if abbr not in teams:
             return jsonify({"error": "unknown team"}), 404
-        totals = {t: {"games": 0, "pts_allow": 0.0, "yds_allow": 0.0,
-                      "sack": 0.0, "takeaways": 0.0} for t in teams}
-        for _wk in range(1, 19):
-            _rows = _week_stat_index_rows(season, _wk)
-            if not _rows:
-                continue
-            for _t in teams:
-                _row = _rows.get(_t)
-                if not _row:
-                    continue
-                if _row.get("pts_allow") is None and _row.get("sack") is None:
-                    continue
-                _tt = totals[_t]
-                _tt["games"] += 1
-                _tt["pts_allow"] += float(_row.get("pts_allow") or 0)
-                _tt["yds_allow"] += float(_row.get("yds_allow") or 0)
-                _tt["sack"] += float(_row.get("sack") or 0)
-                _tt["takeaways"] += (float(_row.get("int") or 0)
-                                     + float(_row.get("fum_rec") or 0))
+        # Season aggregation is a shared precompute (identical for every
+        # viewer): computed once per season into the shared store via
+        # dashboard_services.def_rankings, so a repeat on any worker is
+        # a shared hit instead of a re-run of weeks 1-18 x all teams.
+        from dashboard_services import def_rankings as _defrank
 
-        def _metric_for(_team: str, metric: str, per_game: bool,
-                        lower_better: bool) -> dict:
-            _vals = []
-            for _t in teams:
-                _tt = totals[_t]
-                if _tt["games"] <= 0:
-                    continue
-                _v = _tt[metric] / _tt["games"] if per_game else _tt[metric]
-                _vals.append((_t, _v))
-            _vals.sort(key=lambda x: x[1], reverse=not lower_better)
-            _ranks: Dict[str, int] = {}
-            _prev = None
-            _rk = 0
-            for _i, (_t, _v) in enumerate(_vals):
-                if _prev is None or _v != _prev:
-                    _rk = _i + 1
-                    _prev = _v
-                _ranks[_t] = _rk
-            _mine = totals[_team]
-            if _mine["games"] <= 0:
-                return {"value": None, "rank": None, "teams": len(_vals)}
-            _v = _mine[metric] / _mine["games"] if per_game else _mine[metric]
-            return {"value": round(_v, 1), "rank": _ranks.get(_team),
-                    "teams": len(_vals)}
+        def _build_defrank():
+            _vs_table = {}
+            try:
+                _vs_table = (_compute_defense_vs_position(season) or {}).get("teams") or {}
+            except Exception:
+                _vs_table = {}
+            return _defrank.compute_season_def_rankings(
+                season, _week_stat_index_rows, teams, _vs_table)
 
-        try:
-            _table = _compute_defense_vs_position(season) or {}
-            _vs_all = (_table.get("teams") or {})
-        except Exception:
-            _vs_all = {}
-        # One aggregation -> every team's payload, cached per season.
-        _all_payloads = {}
-        for _t in teams:
-            _all_payloads[_t] = {
-                "team": _t,
-                "season": season,
-                "games": totals[_t]["games"],
-                "metrics": {
-                    "pts_allow_pg": _metric_for(_t, "pts_allow", True, True),
-                    "yds_allow_pg": _metric_for(_t, "yds_allow", True, True),
-                    "sacks": _metric_for(_t, "sack", False, False),
-                    "takeaways": _metric_for(_t, "takeaways", False, False),
-                },
-                "vs_position": _vs_all.get(_t) or {},
-            }
-        payload = _all_payloads[abbr]
+        _pre = _defrank.get_season_def_rankings(season, _build_defrank)
+        payload = _defrank.payload_for(_pre, abbr, season)
         _DEF_RANKINGS_CACHE[_key] = (_now, payload)
-        _DEF_RANKINGS_CACHE[_all_key] = (_now, _all_payloads)
-        try:
-            from dashboard_services import player_details_store as _pd_store
-            _pd_store.set_json("defr", (int(season),), _all_payloads, _now,
-                               _DEF_RANKINGS_CACHE_TTL)
-        except Exception:
-            logger.debug("[def-rankings] shared cache write failed",
-                         exc_info=True)
         return jsonify(payload)
     except Exception as e:
         logger.exception("[api_player_def_rankings] error")
