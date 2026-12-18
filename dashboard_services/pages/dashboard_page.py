@@ -414,7 +414,6 @@ def build_dashboard_body(ctx: dict, defer_injury: bool = False) -> str:
             schedule_lookup=_dash_schedule_lookup,
             win_prob_out=_dash_win_prob,
             viewer_roster_id=(_dash_vid or None) if _dash_playoff_week else None,
-            playoff_need=_dash_playoff_week,
         )
 
     if _show_matchup_preview:
@@ -455,7 +454,6 @@ def build_dashboard_body(ctx: dict, defer_injury: bool = False) -> str:
             schedule_lookup=_dash_schedule_lookup,
             win_prob_out=_dash_win_prob,
             viewer_roster_id=(_dash_vid or None) if _dash_playoff_week else None,
-            playoff_need=_dash_playoff_week,
         ) if _dash_matchups else ""
         _matchup_href = ""
         try:

@@ -4,9 +4,9 @@ Once a league's playoffs start, surfaces that were built around the
 regular season switch to the bracket reality: hero Record/PF read as
 final with a title funnel, Standings opens on the playoff picture,
 portfolio posture runs on alive status + title odds, Power Rankings
-rank the alive field first, ROS opens on the playoff window, the live
-matchup names what each side needs, the hero collapses to the
-championship game in final week, and opponent updates surface in-page.
+rank the alive field first, ROS opens on the playoff window, the hero
+collapses to the championship game in final week, and opponent updates
+surface in-page.
 
 Behavioral tests run the real pure helpers; surface wiring is pinned
 with source contracts, the same style as the other playoff suites.
@@ -26,6 +26,9 @@ APP_PY = (ROOT / "app.py").read_text(encoding="utf-8")
 DASH_PY = (ROOT / "dashboard_services" / "pages" / "dashboard_page.py").read_text(
     encoding="utf-8"
 )
+MATCHUPS_PY = (ROOT / "dashboard_services" / "matchups.py").read_text(
+    encoding="utf-8"
+)
 STANDINGS_PAGE_PY = (
     ROOT / "dashboard_services" / "pages" / "standings_page.py"
 ).read_text(encoding="utf-8")
@@ -36,7 +39,6 @@ APP_JS = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
 RANKINGS_JS = (ROOT / "static" / "rankings.js").read_text(encoding="utf-8")
 DASH_CSS = (ROOT / "static" / "dashboard.css").read_text(encoding="utf-8")
 
-from dashboard_services.matchups import playoff_need_line  # noqa: E402
 from dashboard_services.pages.dashboard_page import (  # noqa: E402
     championship_hero_tile,
     playoff_opponent_updates,
@@ -49,47 +51,22 @@ from utils.standings import bracket_alive_rids, bracket_final_rids  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
-# Item 6: the live "what you need" line (deficit + 0.1, one-decimal scores)
+# Item 6 (removed 2026-12-17): the live "what you need" line
 # ---------------------------------------------------------------------------
 
-def test_need_line_trailing_one_player_left():
-    assert playoff_need_line(100.0, 118.1, ["Trey McBride"], []) == (
-        "Need 18.2 from Trey McBride")
+def test_need_line_removed_entirely():
+    # Kaedon rejected the line on the dashboard This Week's Matchup
+    # card ("Opponent needs 9.9 from their 9 remaining players to pass
+    # you"): the helper, its slide wiring, its dashboard plumbing and
+    # its CSS are all gone, not just gated off.
+    from dashboard_services import matchups as _matchups
 
-
-def test_need_line_trailing_several_players_left():
-    assert playoff_need_line(100.0, 118.1, ["A", "B"], []) == (
-        "Need 18.2 from your 2 remaining players")
-
-
-def test_need_line_leading_opponent_one_left():
-    assert playoff_need_line(120.0, 95.5, [], ["Josh Allen"]) == (
-        "Opponent needs 24.6 from Josh Allen to pass you")
-
-
-def test_need_line_leading_opponent_several_left():
-    assert playoff_need_line(120.0, 95.5, [], ["A", "B"]) == (
-        "Opponent needs 24.6 from their 2 remaining players to pass you")
-
-
-def test_need_line_no_line_cases():
-    # Tied with nobody left: nothing to sweat.
-    assert playoff_need_line(100.0, 100.0, [], []) == ""
-    # Trailing with nobody left: decided, no line.
-    assert playoff_need_line(90.0, 100.0, [], []) == ""
-    # Leading with the opponent out of players: decided, no line.
-    assert playoff_need_line(110.0, 100.0, ["A"], []) == ""
-    # Missing scores: no line, never a fake number.
-    assert playoff_need_line(None, 100.0, ["A"], []) == ""
-
-
-def test_need_line_wiring_is_playoff_gated():
-    # The slide only receives the playoff flag in playoff weeks, and the
-    # dashboard passes it only when its playoff-week gate is on.
-    assert "playoff_need: bool = False" in (
-        ROOT / "dashboard_services" / "matchups.py").read_text(encoding="utf-8")
-    assert "playoff_need=_dash_playoff_week" in DASH_PY
-    assert ".m-need-line" in DASH_CSS
+    assert not hasattr(_matchups, "playoff_need_line")
+    assert "playoff_need_line" not in MATCHUPS_PY
+    assert "playoff_need" not in MATCHUPS_PY
+    assert "playoff_need" not in DASH_PY
+    assert "to pass you" not in MATCHUPS_PY
+    assert ".m-need-line" not in DASH_CSS
 
 
 # ---------------------------------------------------------------------------
