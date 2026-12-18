@@ -3251,13 +3251,15 @@ def _wpg_panel_html() -> str:
         '<div class="m-wpg-panel" hidden><div class="m-wpg-panel-in">'
         '<div class="m-wpg-stage"><div class="m-wpg-chart"></div>'
         '<div class="m-wpg-pop" hidden></div></div>'
+        # Window time labels sit ABOVE the team percentage/name row
+        # (Kaedon 2026-12-17): timestamps first, then the percentages.
+        f'<div class="m-wpg-windows" aria-hidden="true">{labels}</div>'
         '<div class="m-wpg-legend">'
         '<div class="m-wpg-leg m-wpg-leg-l"><span class="m-wpg-leg-pct" data-wpg-leg-l></span>'
         '<span class="m-wpg-leg-name" data-wpg-leg-name-l></span></div>'
         '<div class="m-wpg-leg m-wpg-leg-r"><span class="m-wpg-leg-pct" data-wpg-leg-r></span>'
         '<span class="m-wpg-leg-name" data-wpg-leg-name-r></span></div>'
         '</div>'
-        f'<div class="m-wpg-windows" aria-hidden="true">{labels}</div>'
         '</div></div>'
     )
 

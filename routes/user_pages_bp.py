@@ -6157,12 +6157,17 @@ def api_matchup_win_graph():
     if hit and (_time.time() - hit[0]) < _WIN_GRAPH_TTL_S:
         return jsonify(hit[1])
 
+    # Final = every starter's game is final; anything else is live and
+    # the series is clipped at "now" so future windows never draw.
+    _status_vals = [str(v or "") for v in (_status_by_pid or {}).values()]
+    _is_final = bool(_status_vals) and all(v == "final" for v in _status_vals)
     try:
         series = _wpg.build_matchup_graph(
             season=season, week=week,
             left_starters=_starters(left), right_starters=_starters(right),
             proj_map=proj_map or {},
             scoring_settings=ctx.get("raw_scoring_settings") or ctx.get("scoring_settings"),
+            now_ts=_time.time(), is_final=_is_final,
         )
     except Exception:
         logger.debug("[win-graph] series build failed", exc_info=True)
@@ -6205,6 +6210,9 @@ def api_matchup_win_graph():
     body = {
         "available": True,
         "windows": _wpg.WINDOWS,
+        "live": bool(series.get("live")),
+        "elapsed_windows": series.get("elapsed_windows") or list(range(len(_wpg.WINDOWS))),
+        "current_x": series.get("current_x"),
         "teams": {
             "left": {"name": left.get("name") or "", "roster_id": left_rid},
             "right": {"name": right.get("name") or "", "roster_id": right_rid},

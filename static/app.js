@@ -42307,6 +42307,17 @@ window.brWinGraph = (function () {
   var NAVY = '#122d4b';
   var W = 640, H = 190, PADL = 6, PADR = 6, PADT = 12, PADB = 8;
   var _fetchCache = {};
+  // Expanded state per matchup, kept in module memory (not on the DOM
+  // node): an in-place section/full-root refresh swaps the slide's DOM
+  // for fresh server markup, which used to discard the open node (and
+  // its _wpg state) so an expanded graph "randomly" collapsed whenever
+  // a background refresh landed. initComponent restores any component
+  // whose key is marked open here.
+  var _openKeys = {};
+  function compKey(el) {
+    return [el.dataset.platform, el.dataset.leagueId, el.dataset.season,
+      el.dataset.week, el.dataset.leftRid, el.dataset.rightRid].join('|');
+  }
 
   function esc(s) {
     if (window.BRValueChart && window.BRValueChart.esc) return window.BRValueChart.esc(s);
@@ -42417,14 +42428,25 @@ window.brWinGraph = (function () {
         + '" stroke="' + SKY + '" stroke-opacity="' + (g === 0.5 ? 0.45 : 0.3)
         + '" stroke-width="1" stroke-dasharray="3 5"/>');
     });
+    // Live graphs cover elapsed time only: no divider, fill or label
+    // past the last elapsed window (the server clips the points and
+    // reports elapsed_windows; final graphs report every window).
+    var elapsed = (st.data && st.data.elapsed_windows) || [0, 1, 2, 3, 4, 5];
+    var maxElapsed = elapsed.length ? elapsed[elapsed.length - 1] : 5;
     for (var wI = 1; wI < 6; wI++) {
+      if (wI > maxElapsed) break;
       var vx = xPix(wI);
       parts.push('<line x1="' + vx + '" x2="' + vx + '" y1="' + PADT + '" y2="' + (H - PADB)
         + '" stroke="rgba(100,116,139,0.16)" stroke-width="1"/>');
     }
+    var winRow = el.querySelectorAll('.m-wpg-windows span');
+    winRow.forEach(function (span, idx) {
+      span.classList.toggle('m-wpg-win-off', elapsed.indexOf(idx) === -1);
+    });
     var line = monoPath(pts);
     var base = H - PADB;
-    parts.push('<path d="' + line + 'L' + xPix(6) + ',' + base + 'L' + xPix(0) + ',' + base
+    var endX = pts.length ? pts[pts.length - 1].x : xPix(0);
+    parts.push('<path d="' + line + 'L' + endX + ',' + base + 'L' + xPix(0) + ',' + base
       + 'Z" fill="' + SKY + '" fill-opacity="0.07" stroke="none"/>');
     parts.push('<path class="m-wpg-line" d="' + line + '" fill="none" stroke="' + SKY
       + '" stroke-width="2.4" stroke-linecap="round"/>');
@@ -42601,10 +42623,25 @@ window.brWinGraph = (function () {
       ev.preventDefault();
     });
     hit.addEventListener('pointermove', function (ev) {
-      if (!scrubbing) return;
-      if (Math.abs(ev.clientX - downX) > 4) moved = true;
-      var p = nearestPix(st, ev.clientX);
-      if (p) showPop(el, st, p);
+      if (scrubbing) {
+        if (Math.abs(ev.clientX - downX) > 4) moved = true;
+        var p = nearestPix(st, ev.clientX);
+        if (p) showPop(el, st, p);
+        return;
+      }
+      // Desktop: plain hover (no button pressed) scrubs and shows the
+      // popover — no click or drag required (Kaedon 2026-12-17). Touch
+      // keeps the drag scrub above; a touch pointermove always carries
+      // a button, so it never reaches this branch.
+      if (ev.pointerType !== 'touch' && !ev.buttons) {
+        var hp = nearestPix(st, ev.clientX);
+        if (hp) showPop(el, st, hp);
+      }
+    });
+    hit.addEventListener('pointerleave', function (ev) {
+      if (ev.pointerType === 'touch' || scrubbing) return;
+      hidePop(el, st);
+      st._tapArmed = false;
     });
     function endScrub(ev) {
       if (!scrubbing) return;
@@ -42623,6 +42660,7 @@ window.brWinGraph = (function () {
   }
 
   function deadComponent(el) {
+    delete _openKeys[compKey(el)];
     // No graph for this matchup: strip the affordance, keep the plain bar.
     var hint = el.querySelector('.m-wpg-hint');
     var chev = el.querySelector('.m-wpg-chev');
@@ -42635,6 +42673,7 @@ window.brWinGraph = (function () {
   }
 
   function openGraph(el, st) {
+    _openKeys[compKey(el)] = true;
     el.classList.add('is-open');
     var panel = el.querySelector('.m-wpg-panel');
     if (panel) panel.hidden = false;
@@ -42662,6 +42701,7 @@ window.brWinGraph = (function () {
   }
 
   function closeGraph(el) {
+    delete _openKeys[compKey(el)];
     el.classList.remove('is-open', 'm-wpg--settled');
     var st = el._wpg;
     if (st) hidePop(el, st);
@@ -42716,6 +42756,16 @@ window.brWinGraph = (function () {
     if (el._wpg) return;
     var st = el._wpg = { data: null, dead: false, rendered: false, pix: null, pinned: null };
     if (seen()) el.classList.add('m-wpg--seen');
+    if (!el.classList.contains('m-wpg--final') && _openKeys[compKey(el)]) {
+      // This node replaced an expanded graph in a DOM swap (background
+      // section/full-root refresh): restore it open instead of letting
+      // the graph collapse on its own.
+      st.restoreOpen = true;
+      ensureData(el, st, function (ok) {
+        if (!ok) { delete _openKeys[compKey(el)]; return; }
+        if (_openKeys[compKey(el)]) openGraph(el, st);
+      });
+    }
     var panel = el.querySelector('.m-wpg-panel');
     if (panel && !el.classList.contains('m-wpg--final')) {
       // Live components: the grid-rows CSS owns the collapse; unhide the
