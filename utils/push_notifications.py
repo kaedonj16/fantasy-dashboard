@@ -3022,9 +3022,18 @@ def notify_waiver_candidates():
                                 pass
                             break
                 roster_positions: list = []
+                _score_map_push: dict = {}
                 try:
                     _lg = get_league(platform, str(league_id), int(season)) or {}
                     roster_positions = list(_lg.get("roster_positions") or [])
+                    try:
+                        from utils.waivers import pool_score_map as _psm_push
+                        _score_map_push = _psm_push(
+                            season, week,
+                            _lg.get("raw_scoring_settings")
+                            or _lg.get("scoring_settings")) or {}
+                    except Exception:
+                        _score_map_push = {}
                 except Exception:
                     roster_positions = []
                 _dedicated: dict = {}
@@ -3067,7 +3076,8 @@ def notify_waiver_candidates():
                         roster_positions=roster_positions,
                         is_sf=bool(fmt.get("is_superflex")),
                         calendar_need=_cal_need,
-                        roster_values_by_pid=roster_values)
+                        roster_values_by_pid=roster_values,
+                        score_by_pid=_score_map_push or None)
                     if not pick:
                         continue
                     _claim_key = (

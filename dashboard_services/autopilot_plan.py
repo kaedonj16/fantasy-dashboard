@@ -851,6 +851,26 @@ def build_plan(account_id, platform, league_id, season, *, transport=None,
     # instances keep their current occupants, which stays legal and does
     # not affect any surviving group.
     swaps = [s for s in swaps if s["in"] or s["out"]]
+    # Coin-flip floor (alignment sweep): a preference swap whose total
+    # start-score gain is under 0.5 is not executed, matching the floor
+    # every advice surface applies before recommending the same move.
+    # Hard-issue moves are NOT swaps and are never floored out: a group
+    # that fills an empty slot (more ins than outs) or benches a player
+    # who cannot play (excluded, zero score, bye, or no game) survives
+    # at any delta.
+    def _is_preference_swap(swap):
+        if len(swap["in"]) > len(swap["out"]):
+            return False
+        for entry in swap["out"]:
+            info = by_pid.get(entry["player_id"]) or {}
+            if (info.get("excluded") or info.get("on_bye")
+                    or info.get("no_game")
+                    or not float(info.get("score") or 0.0) > 0):
+                return False
+        return True
+
+    swaps = [s for s in swaps
+             if not _is_preference_swap(s) or float(s["delta"]) >= 0.5]
     items = [it for swap in swaps for it in swap["items"]]
 
     if settings["problem_slots_only"]:

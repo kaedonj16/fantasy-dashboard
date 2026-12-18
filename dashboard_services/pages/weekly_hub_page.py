@@ -356,6 +356,8 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
         season,
         roster_positions=ctx.get("roster_positions") or [],
         top_n=5,
+        scoring_settings=ctx.get("raw_scoring_settings")
+        or ctx.get("scoring_settings"),
     )
     proj_by_roster = ctx.get("proj_by_roster") or {}
     from dashboard_services.api import team_avatar as _team_avatar

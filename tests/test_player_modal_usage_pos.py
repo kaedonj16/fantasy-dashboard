@@ -31,8 +31,9 @@ def test_usage_card_metric_follows_position():
     assert "pos === 'RB' ? 'touches' : pos === 'QB' ? 'pass_att' : 'targets'" in JS
     assert "{ key: 'touches', noun: 'Touches', low: 'touches', sing: 'touch' }" in JS
     assert "{ key: 'pass_att', noun: 'Pass attempts', low: 'pass attempts', sing: 'pass attempt' }" in JS
-    # Header + rows render the picked metric's noun, never a fixed "targets".
-    assert "Usage by week · ${_metric.low}" in JS
+    # The title stands alone ("Usage by Week"); the summary cells render
+    # the picked metric's noun, never a fixed "targets".
+    assert "Usage by Week" in JS
     assert "${_metric.noun}, last ${_last3.length}" in JS
     assert "${_metric.sing}${_hi.v === 1 ? '' : 's'}" in JS
 
@@ -61,44 +62,51 @@ def test_team_strip_has_margin_around_it():
     assert ".pm-team-strip { margin: 14px 18px; }" in CSS
 
 
-def test_right_column_is_a_stack_not_one_stretched_card():
-    # Usage + situational (RB) cards stack on the right; the pair no
-    # longer stretches them to the room card's height, which left a large
-    # blank area under Usage by Week. The old third Week-by-week card is
-    # gone: its per-week detail now lives in the usage card's grid.
-    assert '<div class="pm-team-stack">${usageCard}${_sitCard}</div>' in JS
+def test_paired_rows_stretch_to_equal_height():
+    # Rework (Kaedon, 2026-12-18): every paired row stretches to equal
+    # height and each card's content distributes to fill it, instead of
+    # the old right-side stack that left the heights to chance. The
+    # second row pairs Week by Week with the position card.
+    assert "pm-team-pair2" in JS and ".pm-team-pair2 {" in CSS
     pair_rule = CSS[CSS.find(".pm-team-pair { display: grid;"):]
     pair_rule = pair_rule[:pair_rule.find("}")]
-    assert "align-items: start" in pair_rule
-    assert ".pm-team-stack { display: flex; flex-direction: column; gap: 12px;" in CSS
+    assert "align-items: stretch" in pair_rule
+    assert ".pm-pair-room .pm-troom-row { flex: 1; }" in CSS
+    assert ".pm-pair-usage .pm-recent-track { flex: 1; height: auto; min-height: 104px; }" in CSS
+    assert ".pm-wbw-rows { display: flex; flex-direction: column; flex: 1; }" in CSS
 
 
-def test_situational_card_lives_in_stack_and_stays_hidden_without_data():
+def test_situational_card_lives_in_second_row_and_stays_hidden_without_data():
     assert 'pm-team-pair-card pm-pair-situational" hidden' in JS
     assert 'class="pm-usage-bars-wrap"' in JS
     # The room card no longer carries the situational wrap.
     room_card = JS[JS.find('pm-team-pair-card pm-pair-room'):]
     room_card = room_card[:room_card.find('pm-team-note')]
     assert "pm-usage-bars-wrap" not in room_card
-    # The loader unhides the card only when bars actually render.
+    # The loader unhides the card only when bars actually render; with
+    # no data the Week by Week card takes the full second row.
     assert "container.closest('.pm-pair-situational')" in JS
     assert "card.hidden = false" in JS
+    assert "row.classList.add('pm-team-pair-solo')" in JS
 
 
-def test_weekly_grid_replaces_week_by_week_card():
-    # The standalone Week-by-week card is removed; its per-week
-    # composition folds into the Usage by week card as a compact grid,
-    # position-shaped: RB Car/Tgt/Snap %, QB Att/Rush/Snap %, WR/TE
-    # Tgt/Snap % (Car only when a week actually has carries).
-    assert "Week by week" not in JS
-    assert "pm-pair-weekly" not in JS
-    assert "pm-wk-grid" in JS and ".pm-wk-grid {" in CSS
-    assert "{ label: 'Car', key: 'carries' }, { label: 'Tgt', key: 'targets' }" in JS
-    assert "{ label: 'Att', key: 'pass_att' }, { label: 'Rush', key: 'carries' }" in JS
-    assert "{ label: 'Snap %', key: 'snap_share', dim: true, fmt: _snapFmt }" in JS
-    assert "_fw.some(p => Number(p.carries) > 0)" in JS
-    # The dotted snap summary row is gone from the card (snap lives in
-    # the grid now); the breakout tab's own snap chart is untouched.
+def test_week_by_week_card_shows_last_three_weeks():
+    # Week by Week is its own card in the second paired row: last 3
+    # played weeks only, one compact line per week, position-shaped:
+    # RB car/tgt/touch, QB att/rush, WR/TE tgt (plus carries when a week
+    # actually has one), snap % last.
+    assert "Week by Week" in JS
+    assert "pm-pair-wbw" in JS and ".pm-wbw-rows {" in CSS
+    assert "_fw.slice(-3).reverse()" in JS
+    assert "pm-wk-grid" not in JS and ".pm-wk-grid {" not in CSS
+    assert "parts.push(`${p.carries} car`)" in JS
+    assert "parts.push(`${p.targets} tgt`)" in JS
+    assert "parts.push(`${p.touches} touch`)" in JS
+    assert "parts.push(`${p.pass_att} att`)" in JS
+    assert "parts.push(`${p.carries} rush`)" in JS
+    assert "Number(p.carries) > 0" in JS
+    # The dotted snap summary row stays gone; the breakout tab's own
+    # snap chart is untouched.
     assert "<span>Snap share by week</span>" not in JS
     assert "'Snap share by week'" in JS
 

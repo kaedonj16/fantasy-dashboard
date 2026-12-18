@@ -4608,7 +4608,6 @@ function _pmBuildScheduleHTML(data) {
   const header = `<button type="button" class="pm-section-header pm-section-collapsible pm-team-sched-toggle" aria-expanded="${schedOpen ? 'true' : 'false'}" aria-controls="pmTeamSchedBody">
       <span class="pm-collapse-chevron" aria-hidden="true">${schedChev}</span>
       <span class="pm-section-label">Schedule &amp; Results</span>
-      <span class="pm-team-secnote">${_pmEsc(note)}</span>
       <span class="pm-collapse-hint">${schedHint}</span>
     </button>`;
   if (!games.length) {
@@ -4935,27 +4934,42 @@ function _pmTeamOrdSup(n) {
   return _pmTeamOrd(n).replace(/(st|nd|rd|th)$/, '<sup>$1</sup>');
 }
 
-// Plain rank tiers for offense-profile dots: top third green (good), middle
-// yellow (mid), bottom red (bad). Same scale as Scoring/Pace hero ranks --
-// not inverted by whether the tendency "helps" the player's position.
+// Plain rank tiers for offense-profile rank bars: top third green (good),
+// middle yellow (mid), bottom red (bad). Same scale as Scoring/Pace hero
+// ranks -- not inverted by whether the tendency "helps" the player's
+// position.
 function _pmTeamMetricColor(pos, key, rank, total) {
-  if (String(key || '').startsWith('oline_')) return _pmTeamTierColor(rank, total);
-  return 'var(--accent)';
+  return _pmTeamTierColor(rank, total);
 }
 
-function _pmTeamProfileAxis() {
-  return '<div class="pm-tp-axis"><span></span><span class="pm-tp-ends"><span class="l">32ND</span><span class="m">AVG</span><span class="r">1ST</span></span><span></span></div>';
+// The player's NFL team palette from the shared BR_TEAM_COLORS map
+// (app.js): focus segment in the team primary, teammates in successive
+// color-mix steps of primary toward the secondary / white, rest neutral.
+function _pmTeamPalette(team) {
+  const abbr = (typeof window.brCanonNflTeam === 'function' && team)
+    ? window.brCanonNflTeam(team) : team;
+  const pair = (window.BR_TEAM_COLORS && abbr) ? window.BR_TEAM_COLORS[abbr] : null;
+  const primary = pair ? pair[0] : '#3b82f6';
+  const secondary = pair ? pair[1] : '#64748b';
+  return [
+    primary,
+    `color-mix(in srgb, ${primary} 65%, ${secondary})`,
+    `color-mix(in srgb, ${primary} 45%, #ffffff)`,
+    `color-mix(in srgb, ${primary} 25%, #ffffff)`,
+    `color-mix(in srgb, ${primary} 15%, #ffffff)`,
+  ];
 }
+
 function _pmTeamProfileRow(pos, label, key, entry) {
   if (!entry || entry.rank == null) return '';
   const total = entry.total || 32, rank = entry.rank;
-  const x = Math.max(3, Math.min(97, ((total - rank) / Math.max(1, total - 1)) * 100));
+  const x = Math.max(2, Math.min(100, ((total - rank) / Math.max(1, total - 1)) * 100));
   const c = _pmTeamMetricColor(pos, key, rank, total);
   const val = _pmFmtTeamVal(key, entry.value);
   const tipExtra = entry.tip_extra ? ` · ${entry.tip_extra}` : '';
   const tip = `${label}: ${_pmTeamOrd(rank)} of ${total} · ${val}${tipExtra}`.replace(/"/g, '&quot;');
-  // Whole row is hoverable/focusable (not just the 13px dot) so the detail is
-  // reachable by pointer and keyboard. Uses the shared themed tooltip engine
+  // Whole row is hoverable/focusable so the detail is reachable by pointer
+  // and keyboard. Uses the shared themed tooltip engine
   // (advEnterMetricDef/advShowMetricDef) rather than a native `title`: the
   // modal body clips overflow, so this fixed-position bubble actually shows
   // (and matches the app theme) where a native tooltip did not.
@@ -4965,9 +4979,7 @@ function _pmTeamProfileRow(pos, label, key, entry) {
     : '';
   return `<div class="pm-tp-row${primaryCls}" data-def="${tip}" onmouseenter="advEnterMetricDef(event)" onmouseleave="advLeaveMetricDef(event)" onclick="advShowMetricDef(event)" tabindex="0" aria-label="${tip}">
     <span class="pm-tp-label">${label}${forChip}</span>
-    <span class="pm-tp-track"><span class="pm-tp-base"></span><span class="pm-tp-mid"></span>
-      <span class="pm-tp-fill" style="width:${x}%;background:${c}"></span>
-      <span class="pm-tp-dot" style="left:${x}%;background:${c}"></span></span>
+    <span class="pm-rb-track"><span class="pm-rb-fill" style="width:${x}%;background:${c}"></span></span>
     <span class="pm-tp-end"><span class="pm-tp-ord" style="color:${c}">${_pmTeamOrdSup(rank)}</span><span class="pm-tp-val">${val}</span></span>
   </div>`;
 }
@@ -4982,16 +4994,15 @@ function _pmTeamShareBar(data) {
   if (!segs.length) return '';
   const rest = Math.max(0, 100 - segs.reduce((a, s) => a + s.pct, 0));
   const me = segs.find(s => s.me);
-  // Teammates read as one restrained blue family, darkest first; the focus
-  // player takes his position color so his segment is the one that pops.
-  const blues = ['#3b82f6', '#7aa5e8', '#a8c3ef', '#b9cff2', '#cbd5e1'];
-  const _focusColor = { WR: '#f97316', TE: '#8b5cf6' }[pos] || 'var(--accent)';
+  // Segments read in the team's own colors: the focus player takes the
+  // team primary, teammates step down the palette, rest stays neutral.
+  const palette = _pmTeamPalette(data.team);
   let gi = 0;
   // Custom tooltip only (data-def + advEnterMetricDef), the same engine as
   // the metric rows above: a native title would surface a plain browser
   // tooltip instead, and never fires on touch.
   const bars = segs.map(s => {
-    const col = s.me ? _focusColor : blues[Math.min(gi++, blues.length - 1)];
+    const col = s.me ? palette[0] : palette[Math.min(1 + gi++, palette.length - 1)];
     const tip = `${s.name}: ${s.pct}% of team targets`.replace(/"/g, '&quot;');
     return `<i class="${s.me ? 'me' : ''}" style="width:${s.pct}%;background:${col}" data-def="${tip}" onmouseenter="advEnterMetricDef(event)" onmouseleave="advLeaveMetricDef(event)" onclick="advShowMetricDef(event)">${s.pct >= 9 ? '<span>' + s.pct + '%</span>' : ''}</i>`;
   }).join('');
@@ -5003,21 +5014,43 @@ function _pmTeamShareBar(data) {
 
 // RB situational usage bars (RB only). Shows touch distribution across six
 // game situations. Data loads async from /api/team-rb-usage; this renders
-// the bars from the API response. Each RB keeps a fixed team color.
-function _pmTeamUsageBars(usageData, focusName) {
+// the bars from the API response. Segment colors come from the team's own
+// palette (focus back in the team primary, teammates in palette steps,
+// Others neutral), mapped by player name so a back keeps one color in
+// every situation bar and in the legend; the payload's own colors are
+// presentation only and are not used.
+function _pmTeamUsageBars(usageData, focusName, team) {
   if (!usageData || !usageData.situations || !usageData.situations.length) return '';
   const focus = String(focusName || '').toLowerCase();
+  const palette = _pmTeamPalette(team || usageData.team);
+  const colorByName = {};
+  let nextIdx = 1;
+  const colorFor = (name) => {
+    if (colorByName[name]) return colorByName[name];
+    let entry;
+    if (focus && String(name || '').toLowerCase() === focus) {
+      entry = { col: palette[0], light: false };
+    } else if (name === 'Others') {
+      entry = { col: '#52525b', light: false };
+    } else {
+      const idx = Math.min(nextIdx++, palette.length - 1);
+      entry = { col: palette[idx], light: idx >= 3 };
+    }
+    colorByName[name] = entry;
+    return entry;
+  };
   const bars = usageData.situations.map(function (sit) {
     if (!sit.segments || !sit.segments.length) return '';
     const segs = sit.segments.map(function (s) {
       const isMe = focus && String(s.name || '').toLowerCase() === focus;
+      const cc = colorFor(s.name);
       const tip = `${s.name}: ${s.touches} touches (${s.pct}%)`;
       // A number only fits (and only reads) on a segment with real width;
       // below 9% it overflows the segment. On a light segment the number
       // renders dark so it stays visible against the pale fill.
       const label = (s.pct != null && Number(s.pct) >= 9 && s.touches >= 1)
-        ? `<span${s.light ? ' class="dark"' : ''}>${s.touches}</span>` : '';
-      return `<i class="${isMe ? 'me' : ''}" style="width:${s.pct}%;background:${s.color}" title="${tip.replace(/"/g, '&quot;')}">${label}</i>`;
+        ? `<span${cc.light ? ' class="dark"' : ''}>${s.touches}</span>` : '';
+      return `<i class="${isMe ? 'me' : ''}" style="width:${s.pct}%;background:${cc.col}" title="${tip.replace(/"/g, '&quot;')}">${label}</i>`;
     }).join('');
     return `<div class="pm-usage-row">
       <div class="pm-usage-label">${sit.label}<span class="pm-usage-total">${sit.total}</span></div>
@@ -5025,14 +5058,14 @@ function _pmTeamUsageBars(usageData, focusName) {
     </div>`;
   }).join('');
   if (!bars) return '';
-  // Legend with fixed team colors
+  // Legend in the same team palette
   const seen = {};
   const legend = [];
   usageData.situations.forEach(function (sit) {
     (sit.segments || []).forEach(function (s) {
       if (!seen[s.name] && s.name !== 'Others') {
         seen[s.name] = true;
-        legend.push(`<span class="pm-usage-legend-item"><i style="background:${s.color}"></i>${s.name}</span>`);
+        legend.push(`<span class="pm-usage-legend-item"><i style="background:${colorFor(s.name).col}"></i>${s.name}</span>`);
       }
     });
   });
@@ -5049,13 +5082,17 @@ function _pmLoadUsageBars(container, team, season, focusName) {
     .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
     .then(data => {
       if (!container.isConnected) return;
-      const html = _pmTeamUsageBars(data, focusName);
+      const html = _pmTeamUsageBars(data, focusName, team);
       if (html) {
         container.innerHTML = html;
         // The situational card starts hidden so a no-data response never
-        // leaves an empty bordered box in the stack.
+        // leaves an empty bordered box in the second row.
         const card = container.closest('.pm-pair-situational');
         if (card) card.hidden = false;
+      } else {
+        // No situational data: the Week by Week card takes the full row.
+        const row = container.closest('.pm-team-pair2');
+        if (row) row.classList.add('pm-team-pair-solo');
       }
     })
     .catch(() => { /* silent: usage bars are enhancement, not critical */ });
@@ -5221,9 +5258,7 @@ function _pmBuildTeamHTML(data) {
   const roomCols = _pmTeamRoomColumns(pos, room);
   // Room list: RB rooms sort by touches descending (the column the card
   // now headlines); other positions keep the target-share sort (nulls
-  // last; depth order, then original order, breaks ties). Only the top 3
-  // render up front, unless the focus player sits deeper, in which case
-  // his row takes the third slot (e.g. WR1 / WR2 / WR5). The rest sit
+  // last; depth order, then original order, breaks ties). The rest sit
   // behind a Show all toggle. Slot numbers follow the sorted order.
   const _roomSortKey = pos === 'RB' ? 'touches' : 'tgt_share';
   const _roomSorted = room.map((r, i) => ({ r: r, i: i })).sort((a, b) => {
@@ -5242,10 +5277,12 @@ function _pmBuildTeamHTML(data) {
   const _roomTouchTotal = pos === 'RB'
     ? room.reduce((sum, r) => sum + (r.touches != null && isFinite(Number(r.touches)) ? Number(r.touches) : 0), 0)
     : 0;
+  // Top 4 render up front, unless the focus player sits deeper, in which
+  // case his row takes the fourth slot (e.g. WR1 / WR2 / WR3 / WR5).
   const _roomFocusIdx = _roomSorted.findIndex(x => x.r.is_focus);
-  const _roomVisibleIdx = _roomSorted.length <= 3
+  const _roomVisibleIdx = _roomSorted.length <= 4
     ? _roomSorted.map((_, i) => i)
-    : (_roomFocusIdx > 2 ? [0, 1, _roomFocusIdx] : [0, 1, 2]);
+    : (_roomFocusIdx > 3 ? [0, 1, 2, _roomFocusIdx] : [0, 1, 2, 3]);
   const _roomRowAt = (si) => _pmTeamRoomRow(_roomSorted[si].r, si, pos, roomCols, _roomTouchTotal);
   const _roomHiddenIdx = _roomSorted.map((_, i) => i).filter(i => !_roomVisibleIdx.includes(i));
   const roomRows = room.length
@@ -5294,17 +5331,49 @@ function _pmBuildTeamHTML(data) {
       .slice().sort((a, b) => Number(b.tgt_share) - Number(a.tgt_share));
     if (rows.length) _compRows.push({ p: p, row: rows[0] });
   });
-  const competingHTML = _compRows.length ? `<div class="pm-competing">
-      <div class="pm-competing-div"><span>Also competing for targets</span></div>
-      ${_compRows.map(({ p, row }) => {
+  const _competingRow = ({ p, row }) => {
+    const clickable = !row.is_focus && !!row.id;
+    const cls = 'pm-troom-row pm-competing-row' + (clickable ? ' pm-troom-click pm-player-link' : '');
+    const attrs = clickable
+      ? ` data-pid="${row.id}" data-pname="${String(row.name || '').replace(/"/g, '&quot;')}" role="button" tabindex="0"`
+      : '';
+    return `<div class="${cls}"${attrs}><span class="pm-troom-slot pm-competing-slot">${p}1</span><span class="pm-troom-name">${_pmEsc(row.name || '--')}${_pmTeamInjBadge(row.injury)}</span><span class="pm-troom-num">${row.tgt_share}%</span></div>`;
+  };
+  // Also competing sits as its own full-width card under the paired rows
+  // (RB/WR/TE). A QB has no competing block: his second-row card is His
+  // Top Targets instead, built from the same depth data.
+  const competingHTML = (pos !== 'QB' && _compRows.length) ? `<div class="pm-team-pair-card pm-pair-competing">
+      <div class="pm-section-header"><span class="pm-section-label">Also competing for targets</span></div>
+      ${_compRows.map(_competingRow).join('')}
+    </div>` : '';
+
+  // QB only: his top targets, the top target earners across the WR/TE/RB
+  // rooms by target share (top 4), slot chip = position + depth order.
+  let topTargetsHTML = '';
+  if (pos === 'QB') {
+    const _ttRows = [];
+    ['RB', 'WR', 'TE'].forEach(p => {
+      const rows = ((data.depth_chart && data.depth_chart[p]) || [])
+        .filter(r => r.tgt_share != null)
+        .slice().sort((a, b) => Number(b.tgt_share) - Number(a.tgt_share));
+      rows.forEach((r, idx) => _ttRows.push({ p: p, row: r, slot: p + (r.order != null ? r.order : idx + 1) }));
+    });
+    _ttRows.sort((a, b) => Number(b.row.tgt_share) - Number(a.row.tgt_share));
+    const _ttTop = _ttRows.slice(0, 4);
+    if (_ttTop.length) {
+      topTargetsHTML = `<div class="pm-team-pair-card pm-pair-toptargets">
+      <div class="pm-section-header"><span class="pm-section-label">His Top Targets</span></div>
+      ${_ttTop.map(({ slot, row }) => {
         const clickable = !row.is_focus && !!row.id;
         const cls = 'pm-troom-row pm-competing-row' + (clickable ? ' pm-troom-click pm-player-link' : '');
         const attrs = clickable
           ? ` data-pid="${row.id}" data-pname="${String(row.name || '').replace(/"/g, '&quot;')}" role="button" tabindex="0"`
           : '';
-        return `<div class="${cls}"${attrs}><span class="pm-troom-slot pm-competing-slot">${p}1</span><span class="pm-troom-name">${_pmEsc(row.name || '--')}${_pmTeamInjBadge(row.injury)}</span><span class="pm-troom-num">${row.tgt_share}%</span></div>`;
+        return `<div class="${cls}"${attrs}><span class="pm-troom-slot pm-competing-slot">${slot}</span><span class="pm-troom-name">${_pmEsc(row.name || '--')}${_pmTeamInjBadge(row.injury)}</span><span class="pm-troom-num">${row.tgt_share}%</span></div>`;
       }).join('')}
-    </div>` : '';
+    </div>`;
+    }
+  }
 
   const otherPos = ['QB', 'RB', 'WR', 'TE'].filter(function (p) { return p !== pos; });
   const miniCols = otherPos.map(function (p) {
@@ -5398,7 +5467,7 @@ function _pmBuildTeamHTML(data) {
       olineSec = `<div class="pm-team-sec pm-oline-sec">
       <div class="pm-section-header"><span class="pm-section-label">Offensive Line</span><span class="pm-team-secnote">${rankNote}</span></div>
       ${olineRows}
-      <div class="pm-team-note">0&ndash;100 unit rating (100 = best), from public play-by-play, not a commercial blocker grade. Dot = league rank (right = 1st).${ctx ? ' ' + ctx + '.' : ''}${seasonBit} <a class="pm-oline-link" href="/oline-rankings${ol.season ? '/' + ol.season : ''}" target="_blank" rel="noopener">Full rankings</a></div>
+      <div class="pm-team-note">0&ndash;100 unit rating (100 = best), from public play-by-play, not a commercial blocker grade. Bar = league rank (full bar = 1st).${ctx ? ' ' + ctx + '.' : ''}${seasonBit} <a class="pm-oline-link" href="/oline-rankings${ol.season ? '/' + ol.season : ''}" target="_blank" rel="noopener">Full rankings</a></div>
     </div>`;
     }
   }
@@ -5480,66 +5549,77 @@ function _pmBuildTeamHTML(data) {
           + `<span class="pm-recent-wk">W${p.week}</span></div>`;
       }).join('') + '</div>';
     }
-    const _urows = [];
+    // The two summaries share one divided two-cell row, label stacked
+    // over value in each cell so the full values always show.
+    let _sums = '';
     if (_hasMetric) {
+      const _cells = [];
       const _last3 = _mvals.filter(v => v != null).slice(-3);
       if (_last3.length) {
         const _avg = _last3.reduce((a, b) => a + b, 0) / _last3.length;
-        _urows.push(`<div class="pm-ov-kv"><span>${_metric.noun}, last ${_last3.length} week${_last3.length === 1 ? '' : 's'}</span><b>${_avg.toFixed(1)} / game</b></div>`);
+        _cells.push(`<div class="pm-usage-sumcell"><span>${_metric.noun}, last ${_last3.length} week${_last3.length === 1 ? '' : 's'}</span><b>${_avg.toFixed(1)} / game</b></div>`);
       }
       let _hi = null;
       _fw.forEach((p, i) => { if (_mvals[i] != null && (_hi == null || _mvals[i] > _hi.v)) _hi = { v: _mvals[i], w: p.week }; });
-      if (_hi) _urows.push(`<div class="pm-ov-kv"><span>Season high</span><b>${_hi.v} ${_metric.sing}${_hi.v === 1 ? '' : 's'} · Week ${_hi.w}</b></div>`);
+      if (_hi) _cells.push(`<div class="pm-usage-sumcell"><span>Season high</span><b>${_hi.v} ${_metric.sing}${_hi.v === 1 ? '' : 's'} · Week ${_hi.w}</b></div>`);
+      if (_cells.length) _sums = `<div class="pm-usage-summaries">${_cells.join('')}</div>`;
     }
-    // Per-week composition grid under the summary rows: the old separate
-    // Week-by-week card folded into this card as a compact grid (one
-    // column per played week), position-shaped like the chart: RB
-    // car/tgt/snap, QB att/rush/snap, WR/TE tgt/snap (plus carries when
-    // any week actually has one). Snap % lives here now, not in a
-    // dotted summary row.
-    let _wkGrid = '';
-    {
-      const _snapFmt = v => (Math.round(Number(v) * 10) / 10).toFixed(1);
-      const _gridRows = [];
-      if (pos === 'RB') {
-        _gridRows.push({ label: 'Car', key: 'carries' }, { label: 'Tgt', key: 'targets' });
-      } else if (pos === 'QB') {
-        _gridRows.push({ label: 'Att', key: 'pass_att' }, { label: 'Rush', key: 'carries' });
-      } else {
-        _gridRows.push({ label: 'Tgt', key: 'targets' });
-        if (_fw.some(p => Number(p.carries) > 0)) _gridRows.push({ label: 'Car', key: 'carries' });
-      }
-      _gridRows.push({ label: 'Snap %', key: 'snap_share', dim: true, fmt: _snapFmt });
-      const _gridHasData = _gridRows.some(r => _fw.some(p => p[r.key] != null && isFinite(Number(p[r.key]))));
-      if (_gridHasData) {
-        const _cells = ['<span class="lab"></span>'].concat(_fw.map(p => `<span class="h">W${p.week}</span>`));
-        _gridRows.forEach(r => {
-          _cells.push(`<span class="lab">${r.label}</span>`);
-          _fw.forEach(p => {
-            const v = p[r.key];
-            _cells.push(`<span class="v${r.dim ? ' dim' : ''}">${v != null && isFinite(Number(v)) ? (r.fmt ? r.fmt(v) : v) : '--'}</span>`);
-          });
-        });
-        _wkGrid = `<div class="pm-wk-grid" style="grid-template-columns: 44px repeat(${_fw.length}, 1fr)">${_cells.join('')}</div>`;
-      }
-    }
-    if (_bars || _urows.length || _wkGrid) {
+    if (_bars || _sums) {
       usageCard = `<div class="pm-team-pair-card pm-pair-usage">
-        <div class="pm-section-header"><span class="pm-section-label">Usage by week · ${_metric.low}</span></div>
-        ${_bars}${_urows.join('')}${_wkGrid}
+        <div class="pm-section-header"><span class="pm-section-label">Usage by Week</span></div>
+        ${_bars}${_sums}
       </div>`;
     }
   }
 
-  // RB situational usage moves out of the room card into the right stack
-  // as its own card. It loads async and may legitimately have no data, so
-  // the card starts hidden; _pmLoadUsageBars unhides it only when bars
-  // actually render.
+  // Week by Week card: the left half of the second paired row. Last 3
+  // played weeks only, one compact line per week, position-shaped like
+  // the usage chart: RB car/tgt/touch, QB att/rush, WR/TE tgt (plus
+  // carries when a week actually has one), snap % last. Most recent
+  // week first. Rows spread evenly to fill the paired card's height.
+  let wbwCard = '';
+  if (_fw.length) {
+    const _wbwRows = _fw.slice(-3).reverse().map(p => {
+      const parts = [];
+      if (pos === 'QB') {
+        if (p.pass_att != null) parts.push(`${p.pass_att} att`);
+        if (p.carries != null) parts.push(`${p.carries} rush`);
+      } else if (pos === 'RB') {
+        if (p.carries != null) parts.push(`${p.carries} car`);
+        if (p.targets != null) parts.push(`${p.targets} tgt`);
+        if (p.touches != null) parts.push(`${p.touches} touch`);
+      } else {
+        if (p.targets != null) parts.push(`${p.targets} tgt`);
+        if (p.carries != null && Number(p.carries) > 0) parts.push(`${p.carries} car`);
+      }
+      if (p.snap_share != null && isFinite(Number(p.snap_share))) {
+        parts.push(`${(Math.round(Number(p.snap_share) * 10) / 10).toFixed(1)}% snap`);
+      }
+      return parts.length ? `<div class="pm-wbw-row"><span class="pm-wbw-wk">Week ${p.week}</span><b>${parts.join(' · ')}</b></div>` : '';
+    }).join('');
+    if (_wbwRows) {
+      wbwCard = `<div class="pm-team-pair-card pm-pair-wbw">
+        <div class="pm-section-header"><span class="pm-section-label">Week by Week</span></div>
+        <div class="pm-wbw-rows">${_wbwRows}</div>
+      </div>`;
+    }
+  }
+
+  // RB situational usage is the right half of the second paired row. It
+  // loads async and may legitimately have no data, so the card starts
+  // hidden; _pmLoadUsageBars unhides it only when bars actually render.
   const _sitCard = pos === 'RB'
     ? `<div class="pm-team-pair-card pm-pair-situational" hidden><div class="pm-usage-bars-wrap" data-team="${_pmEsc(team)}" data-season="${summarySeason}" data-focus="${_pmEsc(data.player_name || '')}"></div></div>`
     : '';
-  const _stackHtml = (usageCard || _sitCard)
-    ? `<div class="pm-team-stack">${usageCard}${_sitCard}</div>`
+  // Second paired row: Week by Week on the left; on the right, His Top
+  // Targets (QB), the situational card (RB), or the team target share
+  // card (WR/TE). Either side may be absent; a lone card goes full width.
+  const _shareCard = (pos === 'WR' || pos === 'TE') && shareBar
+    ? `<div class="pm-team-pair-card pm-pair-share">${shareBar}</div>`
+    : '';
+  const _pair2Right = pos === 'QB' ? topTargetsHTML : pos === 'RB' ? _sitCard : _shareCard;
+  const _pair2Html = (wbwCard || _pair2Right)
+    ? `<div class="pm-team-pair pm-team-pair2${wbwCard && _pair2Right ? '' : ' pm-team-pair-solo'}">${wbwCard}${_pair2Right}</div>`
     : '';
 
   // Room footnote: names the season the usage actually came from (the
@@ -5555,6 +5635,7 @@ function _pmBuildTeamHTML(data) {
   return `<div class="pm-team-wrap">
     ${teamStrip}
     <div class="pm-team-header">
+      <div class="pm-team-wm" aria-hidden="true">${_pmEsc(team)}</div>
       <div class="pm-team-headtop">
         ${logoImg}
         <div class="pm-team-header-text">
@@ -5562,43 +5643,43 @@ function _pmBuildTeamHTML(data) {
           <div class="pm-team-meta">${posLine}</div>
           <div class="pm-team-next">${nextContext}</div>${dvpLine}
         </div>
-        ${seasonPills}
+        <div class="pm-team-headright">${seasonPills}${teamsPageLink}</div>
       </div>
-      <div class="pm-teams-page-linkrow">${teamsPageLink}</div>
       ${data.team_timeframe && !data.team_timeframe.season_team_confirmed ? '<div class="pm-team-context-warning">No team record was found for this player in the selected season; current-team context is shown separately.</div>' : ''}
       ${heroStats ? '<div class="pm-team-herostats">' + heroStats + '</div>' : ''}
     </div>
-    <div class="pm-team-pair${_stackHtml ? '' : ' pm-team-pair-solo'}">
+    <div class="pm-team-pair${usageCard ? '' : ' pm-team-pair-solo'}">
       <div class="pm-team-pair-card pm-pair-room">
-        <div class="pm-section-header"><span class="pm-section-label">Depth Chart / Competition</span><span class="pm-team-secnote">${pos} room</span></div>
-        ${roleSummary}${shareBar}
+        <div class="pm-section-header"><span class="pm-section-label">Depth Chart / Competition</span></div>
+        ${roleSummary}
         <div class="pm-team-usage pm-room-${pos.toLowerCase()}">
           <div class="pm-troom-row pm-troom-head"><span></span><span>${pos} Room</span>${roomCols.map(c => `<span class="pm-col-${c.key}">${c.label}</span>`).join('')}</div>
           ${roomRows}
         </div>
-        ${competingHTML}
         <div class="pm-team-note">${roomNote}</div>
       </div>
-      ${_stackHtml}
+      ${usageCard}
     </div>
+    ${_pair2Html}
+    ${competingHTML ? `<div class="pm-team-fullrow">${competingHTML}</div>` : ''}
     <div class="pm-team-sec pm-environment-sec">
-      <div class="pm-section-header"><span class="pm-section-label">Offensive Environment</span><span class="pm-team-secnote">${seasonNote} · rank of 32</span></div>
-      ${_pmTeamProfileAxis()}${profile}
-      <div class="pm-team-note">Dot = team rank (right = 1st). Volume and tendency ranks are neutral context, not a player grade.${dataMode === 'projection' ? ' Values are Sleeper season projections aggregated by team.' : ''}</div>
+      <div class="pm-section-header"><span class="pm-section-label">Offensive Environment</span></div>
+      ${profile}
+      <div class="pm-team-note">Bar = team rank of 32 (full bar = 1st). Volume and tendency ranks are neutral context, not a player grade.${dataMode === 'projection' ? ' Values are Sleeper season projections aggregated by team.' : ''}</div>
       <button type="button" class="pm-section-header pm-section-collapsible pm-team-adv-toggle" aria-expanded="${advOpen ? 'true' : 'false'}" aria-controls="pmTeamAdvBody">
         <span class="pm-collapse-chevron" aria-hidden="true">${advChev}</span>
         <span class="pm-section-label">More team ranks</span>
         <span class="pm-collapse-hint">${advHint}</span>
       </button>
       <div class="pm-team-adv-body" id="pmTeamAdvBody"${advOpen ? '' : ' hidden'}>
-        ${_pmTeamProfileAxis()}${moreProfile}
+        ${moreProfile}
       </div>
     </div>
     ${olineSec}
     ${scheduleSec}
     <div class="pm-team-sec pm-other-sec">
       <button type="button" class="pm-section-header pm-section-collapsible pm-other-toggle" aria-expanded="${_pmTeamOtherOpen ? 'true' : 'false'}" aria-controls="pmTeamRosterBody">
-        <span class="pm-collapse-chevron" aria-hidden="true">${_pmTeamOtherOpen ? '&#9662;' : '&#9656;'}</span><span class="pm-section-label">Full Roster / Reference</span><span class="pm-team-secnote">QB · RB · WR · TE</span>
+        <span class="pm-collapse-chevron" aria-hidden="true">${_pmTeamOtherOpen ? '&#9662;' : '&#9656;'}</span><span class="pm-section-label">Full Roster / Reference</span>
       </button>
       <div class="pm-team-depth pm-other-body" id="pmTeamRosterBody"${_pmTeamOtherOpen ? '' : ' hidden'}><div class="pm-mini-grid">${miniCols}</div></div>
     </div>

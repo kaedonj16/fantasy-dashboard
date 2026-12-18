@@ -551,14 +551,47 @@ def start_sit_swap_note(
     min_gain: float = 2.0,
     season: Optional[int] = None,
     week: Optional[int] = None,
+    score_map: Optional[dict] = None,
+    scoring_settings: Optional[dict] = None,
 ) -> Optional[dict[str, str]]:
-    """Reuse ``projection_upgrades`` — do not invent a second start/sit model."""
+    """Reuse ``projection_upgrades`` — do not invent a second start/sit model.
+
+    When a start-score map is available (explicitly, or from the app's
+    pool when the app is already loaded in this process), the solver
+    runs on the score overlay with the 0.5 score floor and the copy
+    quotes start score, exactly like Next Steps and the lineup push:
+    the email must not recommend a swap the Start/Sit board rejects.
+    A pair counts on the score path only when BOTH sides are scored;
+    an unscored pair falls back to the projection comparison for that
+    pair. Without any score map the projection path is unchanged.
+    """
     if not starters or not proj_map or not roster_positions:
         return None
     try:
         from utils.lineups import locked_teams_for_week, projection_upgrades
     except Exception:
         return None
+    scores: dict = {}
+    if score_map:
+        scores = {str(k): float(v) for k, v in score_map.items()
+                  if v is not None}
+    elif season and week:
+        # Pool overlay, app-process only: importing app from a slim
+        # digest context would be circular, and a cold pool build does
+        # DB work this fail-open path must not trigger.
+        import sys as _sys
+        _app = _sys.modules.get("app")
+        if _app is not None:
+            try:
+                _pool = _app.start_score_pool_scores(
+                    int(season), int(week), scoring_settings) or {}
+                if _pool.get("kind") == "score":
+                    scores = {
+                        str(k): float(v)
+                        for k, v in (_pool.get("by_pid") or {}).items()
+                        if v is not None}
+            except Exception:
+                scores = {}
     reserve = {str(p) for p in (roster.get("reserve") or [])}
     taxi = {str(p) for p in (roster.get("taxi") or [])}
     eligible = [
@@ -584,15 +617,45 @@ def start_sit_swap_note(
                     pid for pid in eligible
                     if str((nfl_players.get(pid) or {}).get("team") or "").upper() in _locked_teams
                 }
+        _inj = {
+            pid: str((nfl_players.get(pid) or {}).get("injury_status") or "")
+            for pid in eligible
+        }
+        _args = ([str(p) for p in starters], eligible)
+        _kw = dict(pos_map=pos_map,
+                   roster_positions=list(roster_positions or []),
+                   max_swaps=1, injury_status=_inj,
+                   locked_pids=locked_pids)
         swaps = projection_upgrades(
-            [str(p) for p in starters], eligible, proj_map, pos_map,
-            list(roster_positions or []), min_gain=min_gain, max_swaps=1,
-            injury_status={
-                pid: str((nfl_players.get(pid) or {}).get("injury_status") or "")
-                for pid in eligible
-            },
-            locked_pids=locked_pids,
-        )
+            *_args, proj_map, min_gain=min_gain, **_kw)
+        gain_unit = "projected"
+        if scores:
+            overlay = {pid: scores.get(pid, float(proj_map.get(pid) or 0.0))
+                       for pid in proj_map}
+            score_swaps = projection_upgrades(
+                *_args, overlay, min_gain=0.5, **_kw)
+            both = [s for s in score_swaps
+                    if str(s.get("in") or "") in scores
+                    and str(s.get("out") or "") in scores]
+            if both:
+                swaps = both
+                gain_unit = "start score"
+            else:
+                # No both-scored pair clears the floor: the score path
+                # vetoes the projection swap when its pair IS scored
+                # (that is the Gordon/Judkins case), and an unscored
+                # pair keeps the projection path for that pair only.
+                proj_only = []
+                for s in swaps or []:
+                    _pin, _pout = str(s.get("in") or ""), str(s.get("out") or "")
+                    if _pin in scores and _pout in scores:
+                        # Both sides scored and the score path did not
+                        # clear the floor for this pair: vetoed.
+                        continue
+                    # Not both scored: the projection path decides
+                    # this pair, unchanged.
+                    proj_only.append(s)
+                swaps = proj_only
     except Exception:
         logger.debug("[digest-actions] projection_upgrades failed", exc_info=True)
         return None
@@ -605,8 +668,15 @@ def start_sit_swap_note(
     if not name_in or not name_out:
         return None
     gain = swap.get("gain")
+    if gain_unit == "start score":
+        # The gain came off the overlay map; recompute it on the score
+        # scale so the quoted number is the score gap, not a mix.
+        try:
+            gain = scores[pin] - scores[pout]
+        except Exception:
+            gain = swap.get("gain")
     try:
-        gain_s = f" (+{float(gain):.1f} projected)" if gain is not None else ""
+        gain_s = f" (+{float(gain):.1f} {gain_unit})" if gain is not None else ""
     except (TypeError, ValueError):
         gain_s = ""
     return {
@@ -614,6 +684,7 @@ def start_sit_swap_note(
         "body": f"Consider {name_in} over {name_out}{gain_s}.",
         "in_id": pin,
         "out_id": pout,
+        "gain_unit": gain_unit,
     }
 
 
@@ -751,6 +822,7 @@ def gather_digest_action_items(
                     starters=starters, roster=roster, pidx=pidx,
                     nfl_players=players_feed, proj_map=proj_map or {},
                     roster_positions=positions, season=season, week=week,
+                    scoring_settings=raw_scoring_settings,
                 )
             if note:
                 html = action_section_html(

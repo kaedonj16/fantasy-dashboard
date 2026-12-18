@@ -155,6 +155,75 @@ def _build_roster_rows(ctx: dict, roster: dict, model_value_lookup: dict) -> lis
     return rows
 
 
+def _fo_score_map(ctx, season, week):
+    """This week's pool start scores for the league, or None.
+
+    App-process pool (utils.waivers.pool_score_map); None when no
+    score-kind pool exists, so callers fall back instead of guessing.
+    """
+    try:
+        from utils.waivers import pool_score_map
+        scores = pool_score_map(
+            season, week,
+            (ctx or {}).get("raw_scoring_settings")
+            or (ctx or {}).get("scoring_settings"))
+        return scores or None
+    except Exception:
+        return None
+
+
+def _fo_locked_starters(ctx, season, week, roster, teams_by_pid):
+    try:
+        from utils.waivers import game_locked_starter_pids
+        return game_locked_starter_pids(
+            season, week, (roster or {}).get("starters") or [],
+            teams_by_pid) or None
+    except Exception:
+        return None
+
+
+def _fill_pick(fills, *, ctx=None, season=0, week=0, scoring=None):
+    """The fill-in for an unavailable starter: this week's start-score
+    leader among the healthy, slot-legal bench options.
+
+    The old pick was max by model (dynasty) value, which names the
+    most valuable bench player, not the best start this week. Score
+    first (pool), projection second (the week's proj map), value only
+    when neither exists for a candidate.
+    """
+    if not fills:
+        return None
+    scores = {}
+    if ctx is not None:
+        scores = _fo_score_map(
+            {"raw_scoring_settings": scoring} if scoring else ctx,
+            season or (ctx or {}).get("season")
+            or (ctx or {}).get("current_season"),
+            week or (ctx or {}).get("current_week")
+            or (ctx or {}).get("week")) or {}
+    proj: dict = {}
+    if ctx is not None and not scores:
+        try:
+            from utils.role_state import _week_projections
+            proj = _week_projections(
+                ctx, int(week or (ctx or {}).get("current_week") or 0)) or {}
+        except Exception:
+            proj = {}
+
+    def _key(b):
+        pid = str(b.get("id") or "")
+        if pid in scores:
+            return (2, scores[pid])
+        if pid in proj:
+            try:
+                return (1, float(proj[pid]))
+            except (TypeError, ValueError):
+                pass
+        return (0, safe_float(b.get("value")))
+
+    return max(fills, key=_key)
+
+
 def _grade_for_percentile(pct: float) -> str:
     if pct >= 80:
         return "A"
@@ -1448,6 +1517,9 @@ def _waiver_targets(ctx: dict, viewer_roster_id: str, model_value_lookup: dict,
             require_team=True,
             hard_exclude_serious=True,
             starting_role_by_pid=signals or None,
+            score_map=_fo_score_map(ctx, season_i, week),
+            locked_starter_pids=_fo_locked_starters(
+                ctx, season_i, week, roster, teams_by_pid),
         )
     except Exception:
         logger.debug("[front-office] waiver selector failed", exc_info=True)
@@ -2429,7 +2501,7 @@ def _build_decision_moves(*, trade_targets: list[dict],
             ]
             if not fills:
                 continue
-            fill = max(fills, key=lambda b: safe_float(b.get("value")))
+            fill = _fill_pick(fills, ctx=ctx)
             bits = [b for b in (r.get("body"), r.get("return_label")) if b]
             why = (
                 f"{r.get('name')} is {canon}"
@@ -4036,6 +4108,8 @@ def build_front_office_data(ctx: dict, viewer_roster_id: str, *,
         _title_pct = None
     data = {
         "team_name": team_ctx.get("team_name"),
+        "raw_scoring_settings": ctx.get("raw_scoring_settings")
+        or ctx.get("scoring_settings"),
         "record": team_ctx.get("record"),
         "record_stamp": _stamp,
         "season": team_ctx.get("season"),
@@ -5003,7 +5077,11 @@ def _watch_text(data: dict) -> str:
             and not _on_bye(b)
         ]
         if fills:
-            fill = max(fills, key=lambda b: safe_float(b.get("value")))
+            fill = _fill_pick(fills, ctx={
+                "season": data.get("season"),
+                "current_week": data.get("week"),
+                "raw_scoring_settings": data.get("raw_scoring_settings"),
+            })
             return (
                 f"<strong>{html.escape(str(r.get('name') or ''))} ({pos}) questionable.</strong> "
                 f"No {pos} move unless he is ruled out. "

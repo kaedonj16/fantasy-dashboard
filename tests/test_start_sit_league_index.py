@@ -244,11 +244,16 @@ def test_league_index_proj_kind_ranks_pool_projection(monkeypatch):
             "by_pid": {"rbA": 25.0}}
     monkeypatch.setattr(appmod, "start_score_pool_scores",
                         lambda *a, **k: pool)
-    # Caller score says elite; the pool's projection for rbA is 25.0,
-    # exactly the pool anchor (the mean of 30.0 / 25.0 / 20.0), so he
-    # prints the 100 cap.
+    # Alignment sweep (item 11): on the SURFACE path (player_id given)
+    # a projection-kind pool no longer produces a start-score index at
+    # all — the number would be projection-ranked under a start-score
+    # badge. The ad-hoc no-player path keeps the legacy behavior for
+    # its existing callers: rbA's pool projection 25.0 is exactly the
+    # pool anchor (mean of 30.0 / 25.0 / 20.0), so it prints the cap.
     assert appmod.start_score_league_index(
-        2026, 6, {}, "RB", 99.0, 25.0, player_id="rbA") == \
+        2026, 6, {}, "RB", 99.0, 25.0, player_id="rbA") is None
+    assert appmod.start_score_league_index(
+        2026, 6, {}, "RB", 99.0, 25.0) == \
         appmod.start_score_pct_index(
             25.0, appmod.start_score_pool_anchor([30.0, 25.0, 20.0])) \
         == 100
@@ -333,10 +338,12 @@ def test_league_index_no_pool_returns_none(monkeypatch):
     _pool(monkeypatch, None, {})
     assert appmod.start_score_league_index(
         2026, 6, {}, "RB", 13.0, 13.0) is None
-    # Positions without a start/sit pool never get an index.
+    # Alignment sweep (item 8): K and DEF are IN the unified index now
+    # (their pool values are the trimmed start scores), so a K with a
+    # score pool gets an index like every other position.
     _pool(monkeypatch, "score", {"K": [10.0]})
     assert appmod.start_score_league_index(
-        2026, 6, {}, "K", 10.0, 10.0) is None
+        2026, 6, {}, "K", 10.0, 10.0) is not None
     # Zero / missing values never get an index (e.g. bye weeks).
     _pool(monkeypatch, "score", {"RB": [10.0]})
     assert appmod.start_score_league_index(
@@ -453,27 +460,19 @@ def test_page_index_is_league_wide_for_roster_and_guest(league_client):
     base = "/api/start-sit-options?platform=sleeper&league_id=L1&season=2026"
     d = league_client.get(base + "&guests=rbF").get_json()
     rows = {p["player_id"]: p for p in d["positions"]["RB"]}
-    # The league-wide pool tops at 28.0 at both RB (x1) and QB (q2),
-    # and both positions' pool anchors are 26.0 (mean of 28.0 / 26.0 /
-    # 24.0); each index is the row's pool value mapped against that
-    # anchor on the compressed scale. The rank ladders this replaced
-    # printed 90 / 69 / 40 / 1 (guest 20) for these same rows, and the
-    # older roster-local mapping gave 100 / 99 / 98 / 97.
-    assert rows["rb1"]["start_score_pct"] == \
-        appmod.start_score_pct_index(20.0, 26.0) == 85
-    assert rows["rb2"]["start_score_pct"] == \
-        appmod.start_score_pct_index(14.0, 26.0) == 69
-    assert rows["rb3"]["start_score_pct"] == \
-        appmod.start_score_pct_index(11.0, 26.0) == 60
-    assert rows["rb4"]["start_score_pct"] == \
-        appmod.start_score_pct_index(8.0, 26.0) == 49
-    # Guests get the same league-wide index as roster players, not a
-    # different formula.
-    assert rows["rbF"]["start_score_pct"] == \
-        appmod.start_score_pct_index(9.0, 26.0) == 53
-    qb = {p["player_id"]: p for p in d["positions"]["QB"]}
-    assert qb["qb1"]["start_score_pct"] == \
-        appmod.start_score_pct_index(22.0, 26.0) == 90
+    # This fixture's pool is the PROJECTION fallback (no bundles), and
+    # the alignment sweep (item 11) suppresses the start-score index on
+    # the surface in that case: a projection-ranked number must not
+    # wear the start-score badge undisclosed. The payload discloses
+    # the pool kind instead. (The score-kind league-wide values this
+    # test used to pin — 85 / 69 / 60 / 49, guest 53, QB 90 against the
+    # 26.0 anchor — are unchanged on the score path; see the unit tests
+    # above and the QB acceptance test below.)
+    assert d["pool_kind"] == "proj"
+    assert d["index_basis"] is None
+    for row in list(rows.values()) + list(
+            {p["player_id"]: p for p in d["positions"]["QB"]}.values()):
+        assert row["start_score_pct"] is None
 
 
 # ── Score-derived index (compressed scale vs position anchor) ────────────

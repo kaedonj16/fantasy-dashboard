@@ -129,6 +129,61 @@ def test_player_modal_team_tab_css():
     assert "prefers-reduced-motion" in css
 
 
+def test_player_modal_team_tab_rework_2026_12_18():
+    """The approved rework mock, built into production (Kaedon,
+    2026-12-18): navy hero with a filled right side, paired stretch
+    rows, rank bars, and team-color share bars. Same data throughout."""
+    js = (ROOT / "static" / "player_modal.js").read_text(encoding="utf-8")
+    css = (ROOT / "static" / "dashboard.css").read_text(encoding="utf-8")
+
+    # Hero: watermark + right block (season pills and the NFL Teams page
+    # link live there, not in the left text cluster / a link row below).
+    assert "pm-team-wm" in js and ".pm-team-wm" in css
+    assert "pm-team-headright" in js and ".pm-team-headright" in css
+    assert "${seasonPills}${teamsPageLink}" in js
+    assert "pm-teams-page-linkrow" not in js
+    assert "background: var(--hero-surface);" in css
+    assert "border-bottom: 1px solid var(--hero-border);" in css
+
+    # Room shows the top 4 up front (focus player takes the 4th slot
+    # when he sits deeper); the rest stay behind Show all.
+    assert "[0, 1, 2, _roomFocusIdx]" in js
+    assert "[0, 1, 2, 3]" in js
+
+    # Second paired row: Week by Week (last 3) beside His Top Targets
+    # (QB), the situational card (RB), or the target share card (WR/TE);
+    # Also competing is its own full-width card below for RB/WR/TE.
+    assert "pm-team-pair2" in js and "pm-pair-wbw" in js
+    assert "His Top Targets" in js and "pm-pair-toptargets" in js
+    assert "pm-pair-share" in js and "pm-pair-competing" in js
+    assert "_ttRows.slice(0, 4)" in js or "_ttTop" in js
+
+    # Share bars (target share + RB situational) use the team's own
+    # colors from BR_TEAM_COLORS; the old blue family / position colors
+    # and any "Shown in <team> colors" note are gone.
+    assert "_pmTeamPalette" in js and "BR_TEAM_COLORS" in js
+    assert "color-mix(in srgb, ${primary} 65%, ${secondary})" in js
+    assert "color-mix(in srgb, ${primary} 45%, #ffffff)" in js
+    assert "'#3b82f6', '#7aa5e8'" not in js
+    assert "restrained blue family" not in js
+    assert "_pmTeamUsageBars(data, focusName, team)" in js
+    assert "background:${s.color}" not in js
+    assert "Shown in" not in js
+
+    # Offense profile / O-line rows are rank bars now, one shared row
+    # template; the dot track and its axis header are gone.
+    assert "pm-rb-track" in js and "pm-rb-fill" in js
+    assert ".pm-rb-track {" in css and ".pm-rb-fill {" in css
+    assert "pm-tp-dot" not in js and "_pmTeamProfileAxis" not in js
+    assert "((total - rank) / Math.max(1, total - 1)) * 100" in js
+
+    # Paired rows stretch; usage summaries are one divided two-cell row.
+    pair_rule = css[css.find(".pm-team-pair { display: grid;"):]
+    pair_rule = pair_rule[:pair_rule.find("}")]
+    assert "align-items: stretch" in pair_rule
+    assert "pm-usage-summaries" in js and ".pm-usage-sumcell" in css
+
+
 @pytest.fixture
 def flask_client():
     try:
