@@ -18620,18 +18620,11 @@ a.signed-home-league:hover {
     grid-template-rows: 1fr;
 }
 
-/* While a card's graph is open, the head gives the taller chart the
-   room the H2H lines and the game odds line were using: every home
-   of the H2H lines (badge-row centre, score-row centre, the under
-   copy) and the odds line hide for as long as THIS card's graph
-   carries .is-open (:has scopes the rule to the same .m-head), and
-   all of it returns when the graph closes (Kaedon 2026-12-18). */
-.m-head:has(.m-wpg.is-open) .m-espn-badges-c,
-.m-head:has(.m-wpg.is-open) .m-espn-h2h,
-.m-head:has(.m-wpg.is-open) .m-h2h-under,
-.m-head:has(.m-wpg.is-open) .m-line {
-    display: none;
-}
+/* The graph-open hide of the H2H lines and the game odds line is
+   MOBILE ONLY: it lives in the (max-width: 640px) block with the
+   other .m-wpg overrides below. On desktop the H2H lines and the
+   odds line stay visible while the graph is open (Kaedon
+   2026-12-18). */
 
 /* A graph restored after a refresh swap (JS adds .m-wpg--noanim before
    the panel is shown, drops it after the restored frame paints) must
@@ -18887,6 +18880,20 @@ a.signed-home-league:hover {
 }
 
 @media (max-width: 640px) {
+    /* While a card's graph is open, the head gives the taller chart
+       the room the H2H lines and the game odds line were using: every
+       home of the H2H lines (badge-row centre, score-row centre, the
+       under copy) and the odds line hide for as long as THIS card's
+       graph carries .is-open (:has scopes the rule to the same
+       .m-head), and all of it returns when the graph closes. Mobile
+       only: on desktop nothing hides (Kaedon 2026-12-18). */
+    .m-head:has(.m-wpg.is-open) .m-espn-badges-c,
+    .m-head:has(.m-wpg.is-open) .m-espn-h2h,
+    .m-head:has(.m-wpg.is-open) .m-h2h-under,
+    .m-head:has(.m-wpg.is-open) .m-line {
+        display: none;
+    }
+
     .m-wpg-pop {
         width: 286px;
         padding: 11px 12px;

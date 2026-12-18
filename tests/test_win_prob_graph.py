@@ -696,10 +696,10 @@ def test_line_path_is_smoothed_curves_markers_stay_raw():
     # The line is built by the Catmull-Rom smoothing path builder with
     # cubic curve commands -- not the old monotone path and not a
     # polyline of straight segments.
-    assert "function smoothPath(pts)" in wpg
-    assert "var line = smoothPath(pts);" in wpg
+    assert "function smoothPath(pts, h)" in wpg
+    assert "var line = smoothPath(pts, h);" in wpg
     assert "monoPath" not in wpg
-    smooth = wpg[wpg.index("function smoothPath(pts)"):]
+    smooth = wpg[wpg.index("function smoothPath(pts, h)"):]
     smooth = smooth[:smooth.index("function fmtTime")]
     assert "'C'" in smooth or '"C"' in smooth or "'C' +" in smooth or "+ 'C'" in smooth or "'C' +" in smooth
     assert "clamp" in smooth
@@ -722,7 +722,7 @@ def test_smooth_path_node_behavior():
     if os.environ.get("SKIP_NODE") == "1":
         pytest.skip("node skipped")
     wpg = _wpg_js()
-    smooth = wpg[wpg.index("function smoothPath(pts)"):]
+    smooth = wpg[wpg.index("function smoothPath(pts, h)"):]
     smooth = smooth[:smooth.index("\n  }\n") + len("\n  }\n")]
     harness = (
         "var PADT = 12, H = 190, PADB = 8;\n" + smooth + r"""
@@ -880,8 +880,11 @@ def test_on_defense_label_aligns_with_player_side():
 # ── fixed 0-100 layout: aligned inset, taller chart, open hides H2H ──
 # (Kaedon 2026-12-18: chose the mock's Fixed variant -- no dynamic
 # zoom. The plot's edges align with the team names below, the chart
-# is taller, and while a card's graph is open its H2H lines and odds
-# line hide so the chart gets their room.)
+# is taller on mobile, and while a card's graph is open on mobile its
+# H2H lines and odds line hide so the chart gets their room. Desktop
+# refinements, same day: the open graph was way too big on desktop,
+# so the rendered height is capped there, and the H2H / odds hide is
+# mobile only -- on desktop both stay visible with the graph open.)
 
 def test_fixed_domain_zero_side_pads_and_taller_plot():
     wpg = _wpg_js()
@@ -892,7 +895,7 @@ def test_fixed_domain_zero_side_pads_and_taller_plot():
     # The domain stays FIXED 0-100: yPix maps probability directly
     # onto the plot and the gridlines sit at the fixed quartiles.
     # No domain fitting / zoom machinery may creep back in.
-    assert "function yPix(prob) { return PADT + (1 - prob) * (H - PADT - PADB); }" in wpg
+    assert "function yPix(prob, h) { return PADT + (1 - prob) * ((h || H) - PADT - PADB); }" in wpg
     assert "[0.25, 0.5, 0.75]" in wpg
     assert "computeDomain" not in wpg
     assert "PADL = 6" not in wpg and "H = 190" not in wpg
@@ -960,9 +963,88 @@ def test_open_graph_hides_h2h_and_odds_line_on_same_card():
     block = css[css.index(".m-head:has(.m-wpg.is-open) .m-espn-badges-c"):]
     block = block[:block.index("}")]
     assert "display: none" in block
+    # MOBILE ONLY (Kaedon 2026-12-18): exactly one copy of the hide
+    # rule exists, and it sits INSIDE the (max-width: 640px) block --
+    # on desktop the H2H lines and odds line stay visible with the
+    # graph open. Brace depth from the media opener to the rule
+    # proves the nesting.
+    assert css.count(".m-head:has(.m-wpg.is-open) .m-espn-badges-c") == 1
+    rule_at = css.index(".m-head:has(.m-wpg.is-open) .m-espn-badges-c")
+    media_at = css.rindex("@media (max-width: 640px)", 0, rule_at)
+    between = css[media_at:rule_at]
+    assert between.count("{") - between.count("}") >= 1
     # The hidden blocks are real markup in the same head the component
     # renders into (matchups.py slide template / line renderer).
     src = (_ROOT / "dashboard_services" / "matchups.py").read_text(encoding="utf-8")
     assert 'class="m-espn-h2h"' in src
     assert "m-h2h-under" in src
     assert 'class=\\"m-line\\"' in src
+
+
+def test_desktop_height_cap_wiring():
+    wpg = _wpg_js()
+    # The cap constant and the render-time chooser keyed to the same
+    # 640px breakpoint the card CSS uses.
+    assert "var DESKTOP_H_CAP = 230;" in wpg
+    assert "window.matchMedia('(max-width: 640px)').matches" in wpg
+    # renderChart picks the height for THIS render, stores it on the
+    # state, and builds the viewBox + hit rect from it -- so the
+    # rendered height, the line geometry and the scrub math agree.
+    assert "var h = chartHeight(chart);" in wpg
+    assert "st.H = h;" in wpg
+    assert "'<svg viewBox=\"0 0 ' + W + ' ' + h + '\"" in wpg
+    assert "var scaleY = stageH / (st.H || H);" in wpg
+    # No aspect-distorting stretch anywhere in the module.
+    assert "preserveAspectRatio" not in wpg
+
+
+def test_desktop_height_cap_node_behavior():
+    """Behavioral (node): chartHeight keeps the approved tall 400
+    viewBox at phone widths, and on desktop picks a viewBox height
+    whose RENDERED height (container width x h / W) stays at the
+    230px cap, with a 120 floor for ultra-wide containers; yPix with
+    an explicit height maps the fixed 0-100 domain onto that height."""
+    import os
+    import shutil
+    import subprocess
+    import tempfile
+
+    if shutil.which("node") is None:
+        pytest.skip("Node.js not available")
+    if os.environ.get("SKIP_NODE") == "1":
+        pytest.skip("node skipped")
+    wpg = _wpg_js()
+    geo = wpg[wpg.index("var W = 640"):wpg.index(";", wpg.index("var W = 640")) + 1]
+    cap = wpg[wpg.index("var DESKTOP_H_CAP"):wpg.index(";", wpg.index("var DESKTOP_H_CAP")) + 1]
+    fns = wpg[wpg.index("function chartHeight"):]
+    fns = fns[:fns.index("function fmtTime")]
+    harness = geo + "\n" + cap + "\n" + fns + r"""
+var MOBILE = false;
+var window = { matchMedia: function () { return { matches: MOBILE }; } };
+// Phone width: tall approved plot, untouched by the cap.
+MOBILE = true;
+if (chartHeight({ clientWidth: 366 }) !== 400) process.exit(2);
+MOBILE = false;
+// Desktop card ~700px wide: rendered height lands on the cap.
+var h700 = chartHeight({ clientWidth: 676 });
+if (Math.abs(676 * h700 / W - 230) > 1) process.exit(3);
+// Wider desktop card: same rendered cap, shorter viewBox.
+var hWide = chartHeight({ clientWidth: 976 });
+if (Math.abs(976 * hWide / W - 230) > 1) process.exit(4);
+if (!(hWide < h700 && h700 < 400)) process.exit(5);
+// Unknown container width falls back to the cap itself.
+if (chartHeight({ clientWidth: 0 }) !== 230) process.exit(6);
+if (chartHeight(null) !== 230) process.exit(7);
+// Ultra-wide: the viewBox height never drops below the 120 floor.
+if (chartHeight({ clientWidth: 2400 }) !== 120) process.exit(8);
+// yPix honours an explicit height: fixed domain on the capped plot.
+if (yPix(1, h700) !== PADT) process.exit(9);
+if (yPix(0, h700) !== h700 - PADB) process.exit(10);
+process.exit(0);
+"""
+    with tempfile.TemporaryDirectory() as td:
+        fp = os.path.join(td, "desktop_cap_check.js")
+        with open(fp, "w", encoding="utf-8") as fh:
+            fh.write(harness)
+        res = subprocess.run(["node", fp], capture_output=True, text=True, timeout=25)
+    assert res.returncode == 0, res.stderr or res.stdout
