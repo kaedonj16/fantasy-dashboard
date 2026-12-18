@@ -692,14 +692,18 @@ def test_modal_js_renders_active_format_series():
 
 
 def test_modal_js_deferred_patch_and_pmvh_stays_dynasty():
-    assert "data.value_history_redraft = dfd.value_history_redraft" in MODAL_JS
-    assert "_vhAny" in MODAL_JS
-    assert "dfd.value_history_redraft" in MODAL_JS
+    # The chart's series come from its own history fetch, never from the
+    # deferred patch (the two must not race): the patch does not assign
+    # the chart series at all.
+    assert "data.value_history = dfd.value_history" not in MODAL_JS
+    assert "data.value_history_redraft = dfd.value_history_redraft" not in MODAL_JS
+    assert "data.value_history = pair.dynasty" in MODAL_JS
+    assert "data.value_history_redraft = pair.redraft" in MODAL_JS
     # __pmVH (Trades tab value-change-since-trade) is fed the dynasty
     # series in both the initial stash and the deferred patch.
     assert "hist: Array.isArray(data.value_history)" in MODAL_JS
     assert "hist: dfd.value_history_redraft" not in MODAL_JS
-    assert "hist: Array.isArray(dfd.value_history)" in MODAL_JS
+    assert "hist: dfd.value_history" in MODAL_JS
     # The block builder labels by the active format.
     assert ("pmScoringType === 'redraft' ? 'Redraft Value History' "
             ": 'Dynasty Value History'") in MODAL_JS
@@ -723,7 +727,16 @@ def test_app_py_source_wiring():
     seg = APP_PY[APP_PY.index("def _cached_value_history"):]
     seg = seg[: seg.index("def api_player_indicators")]
     assert 'scoring_type: str = "dynasty"' in seg
-    assert '_vh_kwargs = {"scoring_type": "redraft"}' in seg
+    # The cached reader moved to dashboard_services.value_history_cache
+    # (shared with routes/players_bp); app.py delegates to it, reader
+    # resolved from app's own globals so the monkeypatch contract holds.
+    assert "cached_value_history as _shared_cached_vh" in seg
+    assert "reader=get_player_value_history" in seg
+    svc = (ROOT / "dashboard_services" / "value_history_cache.py").read_text(
+        encoding="utf-8")
+    # Dynasty omits the kwarg (reader default); redraft passes it.
+    assert 'if st == "redraft" or always_pass_scoring_type:' in svc
+    assert 'kwargs["scoring_type"] = st' in svc
     seg = APP_PY[APP_PY.index("def api_value_movers"):]
     seg = seg[: seg.index("def api_player_deltas")]
     assert 'request.args.get("scoring_type", "dynasty")' in seg

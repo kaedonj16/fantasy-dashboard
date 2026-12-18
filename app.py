@@ -37644,44 +37644,21 @@ def _cached_value_history(player_id: str, *, days: int, league_type: str, league
     rows.
     """
     try:
-        _st = "redraft" if str(scoring_type or "dynasty").strip().lower() == "redraft" else "dynasty"
-        key = (str(player_id), int(days), str(league_type), int(league_size), _st)
-        now = time.time()
-        hit = _VALUE_HISTORY_CACHE.get(key)
-        if hit and now - hit[0] < _VALUE_HISTORY_TTL:
-            _VALUE_HISTORY_CACHE[key] = _VALUE_HISTORY_CACHE.pop(key)  # LRU refresh
-            return hit[1]
-        # Shared cache: a sibling worker (or this worker before a recycle)
-        # may already have paid the DB query. Fail-soft: any Redis problem
-        # is just a miss.
-        try:
-            from dashboard_services import player_details_store as _pd_store
-            _shared = _pd_store.get_json("vh", key, _VALUE_HISTORY_TTL)
-            if _shared is not None and isinstance(_shared.get("payload"), list):
-                _rows = _shared["payload"]
-                _lru_cache_put(
-                    _VALUE_HISTORY_CACHE, key, (_shared["ts"], _rows),
-                    _VALUE_HISTORY_MAX)
-                return _rows
-        except Exception:
-            logger.debug("[value history] shared cache read failed", exc_info=True)
-        # scoring_type is only passed for redraft: dynasty is the reader's
-        # own default, and omitting it keeps the long-standing monkeypatch
-        # contract (tests stub app.get_player_value_history without the
-        # new kwarg) working exactly as before.
-        _vh_kwargs = {"scoring_type": "redraft"} if _st == "redraft" else {}
-        rows = get_player_value_history(
-            str(player_id), days=int(days),
-            league_type=str(league_type), league_size=int(league_size),
-            **_vh_kwargs,
-        ) or []
-        _lru_cache_put(_VALUE_HISTORY_CACHE, key, (now, rows), _VALUE_HISTORY_MAX)
-        try:
-            from dashboard_services import player_details_store as _pd_store
-            _pd_store.set_json("vh", key, rows, now, _VALUE_HISTORY_TTL)
-        except Exception:
-            logger.debug("[value history] shared cache write failed", exc_info=True)
-        return rows
+        # The cached reader itself lives in dashboard_services so the
+        # standalone /api/player-value-history route (routes/players_bp)
+        # serves through the exact same LRU + shared-store layers. The
+        # reader is resolved from this module's globals at call time, so
+        # monkeypatching app.get_player_value_history works as before,
+        # and this module's _VALUE_HISTORY_CACHE stays the LRU dict.
+        from dashboard_services.value_history_cache import (
+            cached_value_history as _shared_cached_vh,
+        )
+        return _shared_cached_vh(
+            player_id, days=days, league_type=league_type,
+            league_size=league_size, scoring_type=scoring_type,
+            reader=get_player_value_history,
+            local_cache=_VALUE_HISTORY_CACHE,
+        )
     except Exception:
         logger.debug("[value history] cache failed", exc_info=True)
         return []
@@ -38121,6 +38098,84 @@ def _player_bundle_put(player_id, season, modal_lt, modal_ls, response):
         logger.debug("[player-precompute] bundle put failed", exc_info=True)
 
 
+def _apply_te_premium_to_history(value_history, value_history_redraft,
+                                 pos, scoring_settings):
+    """The deferred build's TE-premium pass over both history series.
+
+    Single implementation shared by the full build, the
+    deferred-from-core build and the bundle serve below, so the three
+    can never drift: dynasty points scale by the multiplier (their
+    delta_from_prev is NOT scaled, matching the historical full-build
+    pass), redraft points and delta_from_prev both scale. Mutates the
+    row dicts it is given (callers pass copies). Returns the multiplier.
+    """
+    _tep = te_premium_from_settings(scoring_settings)
+    _mult = (1.0 + _tep * 0.20) if (_tep and str(pos or "").upper() == "TE") else 1.0
+    if _mult != 1.0:
+        for _h in (value_history or []):
+            for _k in ("value_1qb", "value_sf", "value"):
+                if _h.get(_k) is not None:
+                    _h[_k] = round(float(_h[_k]) * _mult, 1)
+        for _h in (value_history_redraft or []):
+            for _k in ("value_1qb", "value_sf", "value"):
+                if _h.get(_k) is not None:
+                    _h[_k] = round(float(_h[_k]) * _mult, 1)
+            if _h.get("delta_from_prev") is not None:
+                _h["delta_from_prev"] = round(
+                    float(_h["delta_from_prev"]) * _mult, 1)
+    return _mult
+
+
+def _bundle_history_for_league(player_id, season, modal_lt, modal_ls,
+                               pos, scoring_settings):
+    """League-correct (dynasty, redraft) history rows from the FRESH
+    precompute bundle, or None to fall back to the normal build.
+
+    Why this is provably identical to a full league build:
+
+    - The bundle was built by the real no-league handler, so its series
+      already carry the FC/DP ratio rescale. That rescale is a function
+      of the model value table row and the last raw history row only --
+      it never reads league state -- and a FRESH bundle is keyed on the
+      current model-value timestamp, so it was built from the same
+      value table a build right now would read. (Stale bundles are
+      never used here: allow_stale=False.)
+    - The only league-dependent transform the deferred build applies
+      to history is the TE-premium pass, a deterministic function of
+      the league's scoring settings and the player's position. The
+      no-league build's default scoring has no bonus_rec_te, so its
+      multiplier was 1.0; applying the pass at serve time (via the
+      shared _apply_te_premium_to_history) reproduces the league
+      build exactly, for TE-premium and standard leagues alike.
+    - Playoff weeks and the hero correction do NOT touch history rows
+      (they shape playoff_sos and stats), so nothing else in the
+      bundle's history needs league adjustment.
+
+    Rows are copied before the pass: bundle rows are shared cache
+    objects and the pass mutates in place. Never raises.
+    """
+    try:
+        from dashboard_services import player_precompute as _pc
+        _bundle, _status = _pc.get_bundle(
+            player_id, season, modal_lt, modal_ls, _MODEL_VALUE_CACHE_TS,
+            allow_stale=False)
+        if _bundle is None or _status != "fresh":
+            return None
+        value_history = [dict(_h) for _h in
+                         (_bundle.get("value_history") or [])
+                         if isinstance(_h, dict)]
+        value_history_redraft = [dict(_h) for _h in
+                                 (_bundle.get("value_history_redraft") or [])
+                                 if isinstance(_h, dict)]
+        _apply_te_premium_to_history(
+            value_history, value_history_redraft, pos, scoring_settings)
+        return value_history, value_history_redraft
+    except Exception:
+        logger.debug("[player-details] bundle league history failed",
+                     exc_info=True)
+        return None
+
+
 def _precompute_build_one(player_id, season, modal_lt, modal_ls) -> bool:
     """Build one player's bundle through the real handler (slim+deferred,
     no league), so the stored subset is byte-identical to what a click
@@ -38549,15 +38604,24 @@ def _player_details_deferred_from_core(player_id, season, platform, league_id,
 
         # Value history (dynasty + redraft), with the handler's FC/DP ratio
         # rescale. Rows are copied before scaling: the cached lists are
-        # shared across requests.
-        value_history = [dict(_h) for _h in (_cached_value_history(
-            player_id, days=365, league_type=modal_lt, league_size=modal_ls,
-        ) or [])]
-        value_history_redraft = [dict(_h) for _h in (_cached_value_history(
-            player_id, days=365, league_type=modal_lt, league_size=modal_ls,
-            scoring_type="redraft",
-        ) or [])]
-        if value_history and player_value:
+        # shared across requests. A FRESH precompute bundle already
+        # carries the rescaled series; serving it (with this league's
+        # TE-premium pass applied at serve time, inside the helper) is
+        # provably identical -- see _bundle_history_for_league. Any
+        # bundle miss falls through to the build below unchanged.
+        _bundle_hist = _bundle_history_for_league(
+            player_id, season, modal_lt, modal_ls, _pos, scoring_settings)
+        if _bundle_hist is not None:
+            value_history, value_history_redraft = _bundle_hist
+        else:
+            value_history = [dict(_h) for _h in (_cached_value_history(
+                player_id, days=365, league_type=modal_lt, league_size=modal_ls,
+            ) or [])]
+            value_history_redraft = [dict(_h) for _h in (_cached_value_history(
+                player_id, days=365, league_type=modal_lt, league_size=modal_ls,
+                scoring_type="redraft",
+            ) or [])]
+        if _bundle_hist is None and value_history and player_value:
             _corr_1qb = float(player_value.get("value") or 0)
             _corr_sf = float(player_value.get("sf_value") or _corr_1qb)
             _last_h = value_history[-1]
@@ -38577,20 +38641,11 @@ def _player_details_deferred_from_core(player_id, season, platform, league_id,
                         _ratio_primary = _ratio_sf if _is_sf else _ratio_1qb
                         _h["delta_from_prev"] = round(_h["delta_from_prev"] * _ratio_primary, 1)
 
-        # TE-premium scaling, same as the handler's pass over both series.
-        _tep = te_premium_from_settings(scoring_settings)
-        _te_mult = (1.0 + _tep * 0.20) if (_tep and _pos == "TE") else 1.0
-        if _te_mult != 1.0:
-            for _h in value_history:
-                for _k in ("value_1qb", "value_sf", "value"):
-                    if _h.get(_k) is not None:
-                        _h[_k] = round(float(_h[_k]) * _te_mult, 1)
-            for _h in value_history_redraft:
-                for _k in ("value_1qb", "value_sf", "value"):
-                    if _h.get(_k) is not None:
-                        _h[_k] = round(float(_h[_k]) * _te_mult, 1)
-                if _h.get("delta_from_prev") is not None:
-                    _h["delta_from_prev"] = round(float(_h["delta_from_prev"]) * _te_mult, 1)
+        # TE-premium scaling, same as the handler's pass over both series
+        # (skipped when the bundle path already applied it at serve time).
+        if _bundle_hist is None:
+            _apply_te_premium_to_history(
+                value_history, value_history_redraft, _pos, scoring_settings)
 
         has_game_logs, has_metrics_rows = _player_nfl_eligibility_cached(
             player_id, season)
@@ -38933,7 +38988,20 @@ def api_player_details(player_id: str):
         # deferred payload lands. Cached per player (shared, 1h TTL).
         value_history = []
         value_history_redraft = []
-        if _deferred_build:
+        _hist_from_bundle = None
+        if _deferred_build and league_id:
+            # League deferred: a FRESH precompute bundle's history, with
+            # this league's TE-premium pass applied at serve time, is
+            # provably identical to building it here (see
+            # _bundle_history_for_league). No-league deferred requests
+            # keep the existing whole-bundle serve above; a bundle miss
+            # falls through to the normal build below.
+            _hist_from_bundle = _bundle_history_for_league(
+                player_id, season, _modal_lt, _modal_ls,
+                str(player_meta.get("pos") or "").upper(), scoring_settings)
+            if _hist_from_bundle is not None:
+                value_history, value_history_redraft = _hist_from_bundle
+        if _deferred_build and _hist_from_bundle is None:
             value_history = _cached_value_history(
                 player_id, days=365,
                 league_type=_modal_lt, league_size=_modal_ls,
@@ -38957,7 +39025,9 @@ def api_player_details(player_id: str):
         # Scale history to match FC/DP-corrected current values.
         # The history function returns value_1qb and value_sf separately;
         # the chart uses those fields (not value), so all three must be scaled.
-        if value_history and player_value:
+        # Skipped for bundle-served history: the bundle already carries
+        # the rescaled series (see _bundle_history_for_league).
+        if _hist_from_bundle is None and value_history and player_value:
             _corr_1qb = float(player_value.get("value") or 0)
             _corr_sf = float(player_value.get("sf_value") or _corr_1qb)
             _last_h = value_history[-1]
@@ -39129,21 +39199,15 @@ def api_player_details(player_id: str):
         _modal_tep = te_premium_from_settings(scoring_settings)
         _modal_pos = str(player_meta.get("pos") or "").upper()
         _te_mult = (1.0 + _modal_tep * 0.20) if (_modal_tep and _modal_pos == "TE") else 1.0
-        if _te_mult != 1.0:
-            for _h in (value_history or []):
-                for _k in ("value_1qb", "value_sf", "value"):
-                    if _h.get(_k) is not None:
-                        _h[_k] = round(float(_h[_k]) * _te_mult, 1)
-            # Same TE premium for the redraft series (matching _rd_val,
-            # which TE-scales the redraft hero values); delta_from_prev is
-            # scaled by the same multiplier so the series stays consistent.
-            for _h in (value_history_redraft or []):
-                for _k in ("value_1qb", "value_sf", "value"):
-                    if _h.get(_k) is not None:
-                        _h[_k] = round(float(_h[_k]) * _te_mult, 1)
-                if _h.get("delta_from_prev") is not None:
-                    _h["delta_from_prev"] = round(
-                        float(_h["delta_from_prev"]) * _te_mult, 1)
+        # Same TE premium for the redraft series (matching _rd_val,
+        # which TE-scales the redraft hero values); delta_from_prev is
+        # scaled by the same multiplier so the series stays consistent.
+        # Skipped for bundle-served history: the helper already applied
+        # this pass at serve time.
+        if _hist_from_bundle is None:
+            _apply_te_premium_to_history(
+                value_history, value_history_redraft, _modal_pos,
+                scoring_settings)
 
         _modal_age = age_from_bday(player_meta.get("bDay")) or player_value.get("age") or player_meta.get("age")
 
@@ -41053,6 +41117,65 @@ _TEAM_PAYLOAD_CACHE: dict = {}
 _TEAM_PAYLOAD_TTL = 300  # 5 minutes
 
 
+def _team_shared_cache_get(local_key, namespace, shared_parts):
+    """Team-tab shared parts (per (team, season), not per player) from
+    the in-process payload cache, then the shared store. Entries live
+    in _TEAM_PAYLOAD_CACHE under tuple keys that cannot collide with
+    the (player_id, season) payload keys, so existing cache clears
+    cover them. Same TTL as the per-player payloads. Never raises."""
+    try:
+        hit = _TEAM_PAYLOAD_CACHE.get(local_key)
+        if hit and time.time() - hit[0] < _TEAM_PAYLOAD_TTL:
+            return hit[1]
+        from dashboard_services import player_details_store as _pd_store
+        _shared = _pd_store.get_json(namespace, shared_parts,
+                                     _TEAM_PAYLOAD_TTL)
+        if _shared is not None and isinstance(_shared.get("payload"), dict):
+            _TEAM_PAYLOAD_CACHE[local_key] = (_shared["ts"],
+                                              _shared["payload"])
+            return _shared["payload"]
+    except Exception:
+        logger.debug("[player-team] shared cache read failed", exc_info=True)
+    return None
+
+
+def _team_shared_cache_put(local_key, namespace, shared_parts, payload):
+    """Store team-tab shared parts in both cache layers. Never raises."""
+    try:
+        _TEAM_PAYLOAD_CACHE[local_key] = (time.time(), payload)
+        from dashboard_services import player_details_store as _pd_store
+        _pd_store.set_json(namespace, shared_parts, payload, time.time(),
+                           _TEAM_PAYLOAD_TTL)
+    except Exception:
+        logger.debug("[player-team] shared cache write failed", exc_info=True)
+
+
+def _depth_chart_for_focus(base_chart, player_id, position):
+    """Per-player depth chart assembled from the shared (team, season)
+    base chart, or None when the base cannot reproduce the per-player
+    build exactly. The base is built with no focus player, so it can
+    differ from a focused build in exactly three ways, all checked
+    here: the focus player is absent (no depth-chart order, or pushed
+    past the per-position limit the focused build re-inserts him
+    into), or the team target total came from the focus player's own
+    usage fallback (base rows then carry team_targets=None while a
+    focused build might compute one). Rows are copied; the focus flag
+    is stamped on the copy only."""
+    try:
+        rows = (base_chart or {}).get(position) or []
+        focus = next((r for r in rows if str(r.get("id")) == str(player_id)),
+                     None)
+        if focus is None or focus.get("team_targets") is None:
+            return None
+        out = {}
+        for _pos, _rows in (base_chart or {}).items():
+            out[_pos] = [dict(r, is_focus=(str(r.get("id")) == str(player_id)))
+                         for r in (_rows or [])]
+        return out
+    except Exception:
+        return None
+
+
 def _canon_team_abbr(team: str) -> str:
     """Normalize team codes (WSH→WAS, etc.) for ranking and lookups."""
     from utils.utils import canon_team
@@ -41871,20 +41994,12 @@ def api_player_team(player_id: str):
         if bye_week is None:
             bye_week = player_meta.get("byeWeek")
 
-        ranks = {
-            "points": _team_rank_entry(ranks_all.get("points"), team),
-            "pass_yds": _team_rank_entry(ranks_all.get("pass_yds"), team),
-            "pass_att": _team_rank_entry(ranks_all.get("pass_att"), team),
-            "rush_yds": _team_rank_entry(ranks_all.get("rush_yds"), team),
-            "rush_att": _team_rank_entry(ranks_all.get("rush_att"), team),
-        }
-        ranks_more = {
-            "total_yds": _team_rank_entry(ranks_all.get("total_yds"), team),
-            "pass_tds": _team_rank_entry(ranks_all.get("pass_tds"), team),
-            "rush_tds": _team_rank_entry(ranks_all.get("rush_tds"), team),
-            "plays_pg": _team_rank_entry(ranks_all.get("plays_pg"), team),
-            "pass_rate": _team_rank_entry(ranks_all.get("pass_rate"), team),
-        }
+        # Depth-chart usage is pinned to the payload's stats season. The
+        # accessor reports the season the returned table was actually built
+        # for; the PFR snap fallback and the usage_timeframe label both
+        # follow THAT season, so the room card never shows one season's
+        # shares under another season's label.
+        usage_table, usage_season = get_usage_table_for_season(int(stats_season))
 
         full_players: dict = {}
         try:
@@ -41892,17 +42007,80 @@ def api_player_team(player_id: str):
         except Exception:
             logger.debug("get_players_global failed for team tab", exc_info=True)
 
-        # Depth-chart usage is pinned to the payload's stats season. The
-        # accessor reports the season the returned table was actually built
-        # for; the PFR snap fallback and the usage_timeframe label both
-        # follow THAT season, so the room card never shows one season's
-        # shares under another season's label.
-        usage_table, usage_season = get_usage_table_for_season(int(stats_season))
-        pfr_snaps = _get_pfr_snap_counts_cached(usage_season)
-        depth_chart = _build_player_team_depth_chart(
-            str(player_id), team, full_players, usage_index, usage_table,
-            teams_index, pfr_snaps,
-        )
+        # Shared parts, keyed per (team, season) instead of per player:
+        # the schedule and the team's offense-rank entries are identical
+        # for every teammate, so one build (local + shared store) serves
+        # the whole roster. The effective bye week is part of the key
+        # because the schedule is built with it.
+        _core_key = ("__team__", team, int(season), str(bye_week))
+        _core_parts = (team, int(season), str(bye_week))
+        _team_core = _team_shared_cache_get(_core_key, "ptm", _core_parts)
+        if _team_core is not None:
+            ranks = _team_core.get("ranks") or {}
+            ranks_more = _team_core.get("ranks_more") or {}
+            schedule = _team_core.get("schedule") or []
+        else:
+            ranks = {
+                "points": _team_rank_entry(ranks_all.get("points"), team),
+                "pass_yds": _team_rank_entry(ranks_all.get("pass_yds"), team),
+                "pass_att": _team_rank_entry(ranks_all.get("pass_att"), team),
+                "rush_yds": _team_rank_entry(ranks_all.get("rush_yds"), team),
+                "rush_att": _team_rank_entry(ranks_all.get("rush_att"), team),
+            }
+            ranks_more = {
+                "total_yds": _team_rank_entry(ranks_all.get("total_yds"), team),
+                "pass_tds": _team_rank_entry(ranks_all.get("pass_tds"), team),
+                "rush_tds": _team_rank_entry(ranks_all.get("rush_tds"), team),
+                "plays_pg": _team_rank_entry(ranks_all.get("plays_pg"), team),
+                "pass_rate": _team_rank_entry(ranks_all.get("pass_rate"), team),
+            }
+            schedule = []
+            try:
+                schedule = build_team_schedule(
+                    team,
+                    int(stats_season if data_mode == "actual" else season),
+                    bye_week=int(bye_week) if bye_week not in (None, "") else None,
+                    teams_index=teams_index,
+                    include_postseason=(data_mode == "actual"),
+                    # Scoreboard enrichment is best-effort; empty without the scoreboard.
+                    enrich_scores=True,
+                )
+            except Exception:
+                logger.debug("team schedule build failed for %s %s", team, season, exc_info=True)
+                schedule = []
+            _team_shared_cache_put(_core_key, "ptm", _core_parts, {
+                "ranks": ranks, "ranks_more": ranks_more,
+                "schedule": schedule,
+            })
+
+        # Depth chart: the shared base chart is built once per
+        # (team, usage season) with no focus player; the per-player
+        # assembly stamps the focus flag on copies. When the base
+        # cannot reproduce the focused build exactly (see
+        # _depth_chart_for_focus), the focused build runs as before.
+        _depth_key = ("__depth__", team, int(usage_season))
+        _depth_parts = (team, int(usage_season))
+        _depth_base = _team_shared_cache_get(_depth_key, "ptdc", _depth_parts)
+        depth_chart = None
+        if _depth_base is not None:
+            depth_chart = _depth_chart_for_focus(
+                _depth_base, str(player_id), position)
+        if depth_chart is None:
+            pfr_snaps = _get_pfr_snap_counts_cached(usage_season)
+            if _depth_base is None:
+                _depth_base = _build_player_team_depth_chart(
+                    "", team, full_players, usage_index, usage_table,
+                    teams_index, pfr_snaps,
+                )
+                _team_shared_cache_put(_depth_key, "ptdc", _depth_parts,
+                                       _depth_base)
+                depth_chart = _depth_chart_for_focus(
+                    _depth_base, str(player_id), position)
+            if depth_chart is None:
+                depth_chart = _build_player_team_depth_chart(
+                    str(player_id), team, full_players, usage_index,
+                    usage_table, teams_index, pfr_snaps,
+                )
 
         # PPG rank chip for the summary strip: focus row only, actual-data
         # payloads only (a projection payload has no real PPG to rank).
@@ -41925,21 +42103,6 @@ def api_player_team(player_id: str):
         except Exception:
             logger.debug("team tab weekly usage failed", exc_info=True)
             focus_weekly = []
-
-        schedule = []
-        try:
-            schedule = build_team_schedule(
-                team,
-                int(stats_season if data_mode == "actual" else season),
-                bye_week=int(bye_week) if bye_week not in (None, "") else None,
-                teams_index=teams_index,
-                include_postseason=(data_mode == "actual"),
-                # Scoreboard enrichment is best-effort; empty without the scoreboard.
-                enrich_scores=True,
-            )
-        except Exception:
-            logger.debug("team schedule build failed for %s %s", team, season, exc_info=True)
-            schedule = []
 
         # Defense-vs-position for the upcoming matchup (best-effort): the
         # next non-final game on the same schedule the Team tab renders,
@@ -42277,6 +42440,29 @@ def api_player_def_rankings(team: str):
         _hit = _DEF_RANKINGS_CACHE.get(_key)
         if _hit and _now - _hit[0] < _DEF_RANKINGS_CACHE_TTL:
             return jsonify(_hit[1])
+        # All-teams aggregation, cached per season (locally and in the
+        # shared store): the week-file loop below is identical for every
+        # team and every viewer, so one build serves all 32 payloads and
+        # a repeat on any team is a cache hit instead of a re-aggregation.
+        _all_key = f"__all__:{season}"
+        _all_hit = _DEF_RANKINGS_CACHE.get(_all_key)
+        if _all_hit and _now - _all_hit[0] < _DEF_RANKINGS_CACHE_TTL:
+            _all_payloads = _all_hit[1]
+            if abbr not in _all_payloads:
+                return jsonify({"error": "unknown team"}), 404
+            return jsonify(_all_payloads[abbr])
+        try:
+            from dashboard_services import player_details_store as _pd_store
+            _shared = _pd_store.get_json(
+                "defr", (int(season),), _DEF_RANKINGS_CACHE_TTL)
+            if _shared is not None and isinstance(_shared.get("payload"), dict):
+                _all_payloads = _shared["payload"]
+                _DEF_RANKINGS_CACHE[_all_key] = (_shared["ts"], _all_payloads)
+                if abbr not in _all_payloads:
+                    return jsonify({"error": "unknown team"}), 404
+                return jsonify(_all_payloads[abbr])
+        except Exception:
+            logger.debug("[def-rankings] shared cache read failed", exc_info=True)
         teams = sorted((load_teams_index() or {}).keys())
         if abbr not in teams:
             return jsonify({"error": "unknown team"}), 404
@@ -42300,7 +42486,8 @@ def api_player_def_rankings(team: str):
                 _tt["takeaways"] += (float(_row.get("int") or 0)
                                      + float(_row.get("fum_rec") or 0))
 
-        def _metric(metric: str, per_game: bool, lower_better: bool) -> dict:
+        def _metric_for(_team: str, metric: str, per_game: bool,
+                        lower_better: bool) -> dict:
             _vals = []
             for _t in teams:
                 _tt = totals[_t]
@@ -42317,32 +42504,43 @@ def api_player_def_rankings(team: str):
                     _rk = _i + 1
                     _prev = _v
                 _ranks[_t] = _rk
-            _mine = totals[abbr]
+            _mine = totals[_team]
             if _mine["games"] <= 0:
                 return {"value": None, "rank": None, "teams": len(_vals)}
             _v = _mine[metric] / _mine["games"] if per_game else _mine[metric]
-            return {"value": round(_v, 1), "rank": _ranks.get(abbr),
+            return {"value": round(_v, 1), "rank": _ranks.get(_team),
                     "teams": len(_vals)}
 
-        _vs = {}
         try:
             _table = _compute_defense_vs_position(season) or {}
-            _vs = (_table.get("teams") or {}).get(abbr) or {}
+            _vs_all = (_table.get("teams") or {})
         except Exception:
-            _vs = {}
-        payload = {
-            "team": abbr,
-            "season": season,
-            "games": totals[abbr]["games"],
-            "metrics": {
-                "pts_allow_pg": _metric("pts_allow", True, True),
-                "yds_allow_pg": _metric("yds_allow", True, True),
-                "sacks": _metric("sack", False, False),
-                "takeaways": _metric("takeaways", False, False),
-            },
-            "vs_position": _vs,
-        }
+            _vs_all = {}
+        # One aggregation -> every team's payload, cached per season.
+        _all_payloads = {}
+        for _t in teams:
+            _all_payloads[_t] = {
+                "team": _t,
+                "season": season,
+                "games": totals[_t]["games"],
+                "metrics": {
+                    "pts_allow_pg": _metric_for(_t, "pts_allow", True, True),
+                    "yds_allow_pg": _metric_for(_t, "yds_allow", True, True),
+                    "sacks": _metric_for(_t, "sack", False, False),
+                    "takeaways": _metric_for(_t, "takeaways", False, False),
+                },
+                "vs_position": _vs_all.get(_t) or {},
+            }
+        payload = _all_payloads[abbr]
         _DEF_RANKINGS_CACHE[_key] = (_now, payload)
+        _DEF_RANKINGS_CACHE[_all_key] = (_now, _all_payloads)
+        try:
+            from dashboard_services import player_details_store as _pd_store
+            _pd_store.set_json("defr", (int(season),), _all_payloads, _now,
+                               _DEF_RANKINGS_CACHE_TTL)
+        except Exception:
+            logger.debug("[def-rankings] shared cache write failed",
+                         exc_info=True)
         return jsonify(payload)
     except Exception as e:
         logger.exception("[api_player_def_rankings] error")

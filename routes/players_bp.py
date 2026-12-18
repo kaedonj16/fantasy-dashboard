@@ -28,6 +28,11 @@ logger = logging.getLogger(__name__)
 
 players_bp = Blueprint("players", __name__)
 
+# In-process LRU for the standalone value-history route, passed to
+# dashboard_services.value_history_cache (the shared store is the
+# durable layer; this dict mirrors app.py's _VALUE_HISTORY_CACHE shape).
+_VALUE_HISTORY_ROUTE_CACHE: dict = {}  # key -> (time ts, rows list)
+
 
 def _request_has_pro() -> bool:
     """Per-user PRO check for player-metric API calls. Fail closed."""
@@ -52,6 +57,12 @@ _METRICS_RESPONSE_CACHE: dict = {}  # key -> (time ts, payload dict)
 _METRICS_RESPONSE_TTL = 300  # seconds
 _METRICS_RESPONSE_MAX = 256
 _METRICS_RESPONSE_LOCK = threading.Lock()
+# Shared-store namespace for the same response cache: the server is one
+# worker recycled every 1,000-2,000 requests, so the in-process dict
+# alone re-pays the underlying queries on every recycle. The shared
+# layer follows the player_details_store fail-soft pattern; the
+# in-process dict remains the fallback and keeps its exact TTL.
+_METRICS_SHARED_NS = "mrc"
 
 
 def _metrics_cache_get(key):
@@ -59,6 +70,17 @@ def _metrics_cache_get(key):
         hit = _METRICS_RESPONSE_CACHE.get(key)
         if hit and time.time() - hit[0] < _METRICS_RESPONSE_TTL:
             return hit[1]
+    try:
+        from dashboard_services import player_details_store as _pd_store
+        _shared = _pd_store.get_json(
+            _METRICS_SHARED_NS, key, _METRICS_RESPONSE_TTL)
+        if _shared is not None and isinstance(_shared.get("payload"), dict):
+            _payload = _shared["payload"]
+            with _METRICS_RESPONSE_LOCK:
+                _METRICS_RESPONSE_CACHE[key] = (_shared["ts"], _payload)
+            return _payload
+    except Exception:
+        logger.debug("[metrics cache] shared read failed", exc_info=True)
     return None
 
 
@@ -69,6 +91,12 @@ def _metrics_cache_put(key, payload) -> None:
             oldest = min(_METRICS_RESPONSE_CACHE,
                          key=lambda k: _METRICS_RESPONSE_CACHE[k][0])
             del _METRICS_RESPONSE_CACHE[oldest]
+    try:
+        from dashboard_services import player_details_store as _pd_store
+        _pd_store.set_json(_METRICS_SHARED_NS, key, payload, time.time(),
+                           _METRICS_RESPONSE_TTL)
+    except Exception:
+        logger.debug("[metrics cache] shared write failed", exc_info=True)
 
 
 # Meta / non-numeric columns that ride along on a season snapshot. Blind
@@ -478,6 +506,24 @@ def api_player_advanced_metrics_trend(player_id: str):
             _normalize_position,
         )
 
+        # Server response cache (300s, shared-store backed like the
+        # sibling metrics routes): a repeat used to re-run the whole
+        # per-season loop, including a full get_player_metric_ranks
+        # call per season. The payload varies by the requested metric
+        # set and by PRO status (PRO metrics are stripped from options
+        # and series for non-PRO viewers), so the key carries both.
+        # Only the full success payload below is stored.
+        _trend_cache_key = (
+            "adv-trend", str(player_id),
+            (request.args.get("metrics") or "").strip(),
+            _request_has_pro(),
+        )
+        _trend_cached = _metrics_cache_get(_trend_cache_key)
+        if _trend_cached is not None:
+            _trend_resp = jsonify(_trend_cached)
+            _trend_resp.headers["Cache-Control"] = "private, max-age=300"
+            return _trend_resp
+
         seasons = sorted(get_available_seasons_for_player(str(player_id)))
         if not seasons:
             return jsonify({"player_id": str(player_id), "position": None,
@@ -573,14 +619,16 @@ def api_player_advanced_metrics_trend(player_id: str):
                 })
             series[key] = pts
 
-        resp = jsonify({
+        _trend_payload = {
             "player_id": str(player_id),
             "position": position,
             "seasons": list(per_season.keys()),
             "options": options,
             "requested": requested,
             "series": series,
-        })
+        }
+        _metrics_cache_put(_trend_cache_key, _trend_payload)
+        resp = jsonify(_trend_payload)
         resp.headers["Cache-Control"] = "private, max-age=300"
         return resp
     except Exception:
@@ -615,6 +663,25 @@ def api_player_metric_ranks(player_id: str):
                 return None
         week_start = _int_arg("week_start")
         week_end = _int_arg("week_end")
+
+        # Server response cache (300s, shared-store backed like the
+        # sibling metrics routes): the payload varies by PRO status
+        # (PRO-gated ranks are stripped for non-PRO viewers) and by
+        # league (VORP/WAR use the league's team count), so the key
+        # carries all of them. Only the success payload below is
+        # stored; the 500 path is never cached.
+        _has_pro = _request_has_pro()
+        _mr_cache_key = (
+            "metric-ranks", str(player_id), season, week_start, week_end,
+            (request.args.get("league_id") or "").strip(),
+            (request.args.get("platform") or "sleeper").strip(),
+            _has_pro,
+        )
+        _mr_cached = _metrics_cache_get(_mr_cache_key)
+        if _mr_cached is not None:
+            _mr_resp = jsonify(_mr_cached)
+            _mr_resp.headers["Cache-Control"] = "private, max-age=300"
+            return _mr_resp
 
         if season and week_start is not None and week_end is not None:
             result = get_player_weekly_metric_ranks(
@@ -660,11 +727,13 @@ def api_player_metric_ranks(player_id: str):
         if isinstance(result, dict) and isinstance(result.get("bounds"), dict):
             result["bounds"] = strip_premium_metrics(result["bounds"])
         # Don't leak ranks for PRO-gated metrics to non-PRO users either.
-        if not _request_has_pro() and isinstance(result, dict):
+        if not _has_pro and isinstance(result, dict):
             from data_building.advanced_metrics import strip_pro_metrics
             for _k in ("ranks", "counts", "bounds"):
                 if isinstance(result.get(_k), dict):
                     result[_k] = strip_pro_metrics(result[_k], False)
+        if isinstance(result, dict):
+            _metrics_cache_put(_mr_cache_key, result)
         resp = jsonify(result)
         # Ranks are computed at most daily; let the browser reuse for a few
         # minutes so reopening player/compare modals is instant.
@@ -840,10 +909,22 @@ def api_player_value_history(player_id: str):
     except (TypeError, ValueError):
         league_size = 10
 
-    history = get_player_value_history(
+    # Through the shared cached reader (dashboard_services
+    # .value_history_cache): the same 256-entry LRU + Redis "vh" layers
+    # the player-details build uses. This route used to call the raw
+    # reader directly, so it never saw either cache and re-paid the DB
+    # read on nearly every modal open. The reader is resolved from this
+    # module's globals at call time, so monkeypatching
+    # players_bp.get_player_value_history works as before.
+    from dashboard_services.value_history_cache import cached_value_history
+
+    history = cached_value_history(
         player_id, days=max(days, 1),
         league_type=league_type, league_size=league_size,
         scoring_type=scoring_type,
+        reader=get_player_value_history,
+        local_cache=_VALUE_HISTORY_ROUTE_CACHE,
+        always_pass_scoring_type=True,
     )
     return jsonify(
         {
