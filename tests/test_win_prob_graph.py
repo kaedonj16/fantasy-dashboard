@@ -573,17 +573,27 @@ def test_graph_cursor_is_default_not_crosshair():
 
 def test_popover_shows_on_hover_not_drag():
     js = (_ROOT / "static" / "app.js").read_text(encoding="utf-8")
-    wpg = js[js.index("window.brWinGraph"):]
+    wpg = js[js.index("window.brWinGraph = (function"):]
     wpg = wpg[:wpg.index("window.brRzm")]
-    # Hover branch: pointermove with no buttons pressed and a non-touch
-    # pointer shows the popover; leaving the chart hides it.
-    assert "ev.pointerType !== 'touch' && !ev.buttons" in wpg
-    assert "pointerleave" in wpg
+    # Hover is bound to the CHART element only, and only fires when
+    # the pointer is over the graph's own SVG surface: hovering the
+    # legend, the window labels or the panel padding shows nothing,
+    # and leaving the chart hides the popover. (Before this, hover
+    # was handled inside the drag wiring on the full-plot hit rect.)
+    assert "chart.addEventListener('pointermove'" in wpg
+    assert "chart.addEventListener('pointerleave'" in wpg
+    assert "st.svg.contains(ev.target)" in wpg
+    assert "ev.pointerType === 'touch' || ev.buttons" in wpg
+    # The hit rect's own pointermove is drag-scrub only now.
+    hit_move = wpg[wpg.index("hit.addEventListener('pointermove'"):]
+    hit_move = hit_move[:hit_move.index("hit.addEventListener('pointerleave'")]
+    assert "if (!scrubbing) return;" in hit_move
+    assert "showPop" in hit_move
 
 
 def test_open_state_survives_dom_swap_rerender():
     js = (_ROOT / "static" / "app.js").read_text(encoding="utf-8")
-    wpg = js[js.index("window.brWinGraph"):]
+    wpg = js[js.index("window.brWinGraph = (function"):]
     wpg = wpg[:wpg.index("window.brRzm")]
     # Open state is kept in module memory keyed by matchup (not only on
     # the DOM node a refresh can replace), and init restores it.
@@ -593,12 +603,153 @@ def test_open_state_survives_dom_swap_rerender():
     assert "st.restoreOpen = true" in wpg
 
 
-def test_client_clips_fill_and_labels_to_elapsed_windows():
+def test_client_clips_fill_to_elapsed_but_all_window_labels_render():
     js = (_ROOT / "static" / "app.js").read_text(encoding="utf-8")
     assert "elapsed_windows" in js
-    assert "m-wpg-win-off" in js
+    # Labels are axis only: future window labels are NOT hidden any
+    # more (Kaedon 2026-12-17 reversed the hiding) -- only the data
+    # (points, line, fill, percentages) stops at the current point,
+    # which test_series_live_clip_drops_future_windows pins server-side.
+    assert "m-wpg-win-off" not in js
     css = (_ROOT / "static" / "dashboard.css").read_text(encoding="utf-8")
-    assert ".m-wpg-windows span.m-wpg-win-off" in css
+    assert "m-wpg-win-off" not in css
+    from dashboard_services.matchups import _WPG_WINDOW_LABELS, _wpg_panel_html
+
+    html = _wpg_panel_html()
+    for label in _WPG_WINDOW_LABELS:
+        assert f"<span>{label}</span>" in html
+    assert len(_WPG_WINDOW_LABELS) == 6
+
+
+def _wpg_js() -> str:
+    js = (_ROOT / "static" / "app.js").read_text(encoding="utf-8")
+    wpg = js[js.index("window.brWinGraph = (function"):]
+    return wpg[:wpg.index("window.brRzm")]
+
+
+def test_restore_after_swap_is_instant_no_animation():
+    wpg = _wpg_js()
+    css = (_ROOT / "static" / "dashboard.css").read_text(encoding="utf-8")
+    # The restore paths (transplant adoption AND the fallback rebuild)
+    # open with the instant flag; the no-anim guard kills the panel /
+    # chevron transitions and the keymark pop while it is on.
+    assert "openGraph(el, st, true)" in wpg
+    assert "if (instant) el.classList.add('m-wpg--noanim')" in wpg
+    assert "transition: none" in css[css.index(".m-wpg--noanim .m-wpg-panel"):css.index(".m-wpg--noanim .m-wpg-keymark")]
+    assert ".m-wpg--noanim .m-wpg-keymark" in css
+    # The line draw-in is skipped for a no-anim (restored) node.
+    assert "!el.classList.contains('m-wpg--noanim')" in wpg
+    # The normal user-click open does NOT pass the instant flag, so it
+    # keeps the expand animation.
+    click = wpg[wpg.index("document.addEventListener('click'"):]
+    assert "openGraph(el, st);" in click
+    assert "openGraph(el, st, true)" not in click
+    # A fallback restore never resurrects a popover.
+    assert "st.pinned = null;" in wpg
+
+
+def test_swap_machinery_transplants_open_graph_panels():
+    js = (_ROOT / "static" / "app.js").read_text(encoding="utf-8")
+    wpg = _wpg_js()
+    # The module keeps per-matchup state in module memory and exposes
+    # the stash/restore pair the swap machinery calls.
+    assert "var _states = {};" in wpg
+    assert "window.brWinGraphStash = stashPanels;" in wpg
+    assert "window.brWinGraphRestore = restorePanels;" in wpg
+    assert "st.transplanted = true" in wpg
+    # Full-root swap: stash before innerHTML is replaced, restore after.
+    root_swap = js[js.index("function applyNewRoot"):]
+    root_swap = root_swap[:root_swap.index("window.brSwapPageRoot")]
+    assert "window.brWinGraphStash(curRoot)" in root_swap
+    assert root_swap.index("brWinGraphStash") < root_swap.index("curRoot.innerHTML")
+    assert root_swap.index("curRoot.innerHTML") < root_swap.index("brWinGraphRestore")
+    # Section swap: same transplant around the unit replacement.
+    unit = js[js.index("function swapUnit"):]
+    unit = unit[:unit.index("reexecScripts(imported);")]
+    assert "window.brWinGraphStash(cur)" in unit
+    assert "window.brWinGraphRestore(imported, wpgStash)" in unit
+    # Adoption: the transplanted component reuses the surviving state
+    # and refreshes numbers only -- the line is never redrawn on swap.
+    assert "if (st.transplanted && st.rendered)" in wpg
+    assert "refreshNumbers(el, st);" in wpg
+    assert "delete _fetchCache[key];" in wpg
+
+
+def test_section_swap_preserves_open_graph_client_mounts():
+    js = (_ROOT / "static" / "app.js").read_text(encoding="utf-8")
+    swap = js[js.index("window.brSwapChangedSections"):]
+    swap = swap[:swap.index("window.brSectionSwapBlockedRoot") if "window.brSectionSwapBlockedRoot" in swap else len(swap)]
+    preserved = js[js.index("function preserved(el)"):]
+    preserved = preserved[:preserved.index("var active = document.activeElement;")]
+    # The open graph's chart/popover/legend mounts are preserved in a
+    # section swap (their fresh shells are empty, so nothing is
+    # withheld); the win bar and scores around them swap normally.
+    assert "el.classList.contains('m-wpg-chart')" in preserved
+    assert "el.classList.contains('m-wpg-pop')" in preserved
+    assert "el.classList.contains('m-wpg-legend')" in preserved
+    assert "el.closest('[data-wpg].is-open')" in preserved
+    assert "wpgLegendShell" in js
+
+
+def test_line_path_is_smoothed_curves_markers_stay_raw():
+    wpg = _wpg_js()
+    # The line is built by the Catmull-Rom smoothing path builder with
+    # cubic curve commands -- not the old monotone path and not a
+    # polyline of straight segments.
+    assert "function smoothPath(pts)" in wpg
+    assert "var line = smoothPath(pts);" in wpg
+    assert "monoPath" not in wpg
+    smooth = wpg[wpg.index("function smoothPath(pts)"):]
+    smooth = smooth[:smooth.index("function fmtTime")]
+    assert "'C'" in smooth or '"C"' in smooth or "'C' +" in smooth or "+ 'C'" in smooth or "'C' +" in smooth
+    assert "clamp" in smooth
+    # Key markers and hover points stay on the raw pixel points.
+    assert "pts.forEach(function (p, i)" in wpg
+    assert "data-wpg-key" in wpg
+
+
+def test_smooth_path_node_behavior():
+    """Behavioral (node): the extracted smoothPath emits cubic curves
+    through the true points and never overshoots the plot y-range or
+    a segment's own endpoints on a big swing."""
+    import os
+    import shutil
+    import subprocess
+    import tempfile
+
+    if shutil.which("node") is None:
+        pytest.skip("Node.js not available")
+    if os.environ.get("SKIP_NODE") == "1":
+        pytest.skip("node skipped")
+    wpg = _wpg_js()
+    smooth = wpg[wpg.index("function smoothPath(pts)"):]
+    smooth = smooth[:smooth.index("\n  }\n") + len("\n  }\n")]
+    harness = (
+        "var PADT = 12, H = 190, PADB = 8;\n" + smooth + r"""
+function ys(d){ return (d.match(/-?\d+(?:\.\d+)?/g) || []).map(Number); }
+var step = smoothPath([{x:6,y:150},{x:60,y:150},{x:110,y:60},{x:200,y:60},{x:300,y:150}]);
+if (step.indexOf('C') === -1) process.exit(2);
+if (step.indexOf('L') !== -1) process.exit(3);
+if (step.indexOf('M6,150') !== 0) process.exit(4);
+if (!/,150$/.test(step.replace(/\s+$/,'')) && step.lastIndexOf('300,150') === -1) process.exit(5);
+var nums = ys(step);
+for (var i = 1; i < nums.length; i += 2) {
+  if (nums[i] < 12 || nums[i] > 182) process.exit(6);
+}
+var swing = smoothPath([{x:6,y:178},{x:100,y:14},{x:200,y:178}]);
+var sn = ys(swing);
+for (var j = 1; j < sn.length; j += 2) {
+  if (sn[j] < 12 || sn[j] > 182) process.exit(7);
+}
+process.exit(0);
+"""
+    )
+    with tempfile.TemporaryDirectory() as td:
+        fp = os.path.join(td, "smooth_check.js")
+        with open(fp, "w", encoding="utf-8") as fh:
+            fh.write(harness)
+        res = subprocess.run(["node", fp], capture_output=True, text=True, timeout=25)
+    assert res.returncode == 0, res.stderr or res.stdout
 
 
 def test_key_popover_grows_with_content():

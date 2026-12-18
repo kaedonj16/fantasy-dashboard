@@ -18628,6 +18628,20 @@ a.signed-home-league:hover {
     grid-template-rows: 1fr;
 }
 
+/* A graph restored after a refresh swap (JS adds .m-wpg--noanim before
+   the panel is shown, drops it after the restored frame paints) must
+   appear instantly in its final open state: no expand transition, no
+   chevron rotation, no line draw-in, no keymark pop. The normal
+   user-clicked open never carries this class. */
+.m-wpg--noanim .m-wpg-panel,
+.m-wpg--noanim .m-wpg-chev {
+    transition: none;
+}
+
+.m-wpg--noanim .m-wpg-keymark {
+    animation: none;
+}
+
 .m-wpg-panel-in {
     overflow: hidden;
     min-height: 0;
@@ -18703,18 +18717,13 @@ a.signed-home-league:hover {
     color: var(--text-muted);
 }
 
-/* Window labels now sit above the legend row (Kaedon 2026-12-17), so
-   the bottom padding moved to .m-wpg-legend. */
+/* Window labels sit above the legend row (Kaedon 2026-12-17), so
+   the bottom padding moved to .m-wpg-legend. All six labels always
+   render, future windows included: they are axis labels only, while
+   the line, fill and percentages still stop at the current point. */
 .m-wpg-windows {
     display: flex;
     padding: 4px 12px 0;
-}
-
-/* A window that has not begun yet carries no label (live graphs only;
-   JS toggles this from the series' elapsed_windows). The slot stays so
-   elapsed labels keep their axis positions. */
-.m-wpg-windows span.m-wpg-win-off {
-    visibility: hidden;
 }
 
 .m-wpg-windows span {

@@ -2583,7 +2583,12 @@ window.brHaptic = function (pattern) {
     // it on the next hover.
     var staleQl = document.getElementById('prQuicklook');
     if (staleQl) staleQl.remove();
+    // Win % graphs: stash the live panels of open graphs so they can
+    // be transplanted into the fresh markup below -- a refresh swap
+    // must never visibly wipe/rebuild an open graph (numbers only).
+    var wpgStash = window.brWinGraphStash ? window.brWinGraphStash(curRoot) : null;
     curRoot.innerHTML = newRoot.innerHTML;
+    if (window.brWinGraphRestore) window.brWinGraphRestore(curRoot, wpgStash);
     if (newRoot.dataset.premium != null) curRoot.dataset.premium = newRoot.dataset.premium;
     if (newRoot.dataset.adEligible != null) curRoot.dataset.adEligible = newRoot.dataset.adEligible;
     if (newRoot.dataset.cacheTs != null) curRoot.dataset.cacheTs = newRoot.dataset.cacheTs;
@@ -2730,6 +2735,15 @@ window.brHaptic = function (pattern) {
       // into aligned children, so it reaches the mount itself and
       // preserves exactly that node; its siblings swap normally.
       if (el.id && SECTION_SKIP_IDS[el.id]) return true;
+      // An OPEN win % graph's chart, popover and legend are client-
+      // rendered mounts: the fresh document ships them empty, so
+      // preserving them is complete (not a skipped change) and a
+      // section swap must never wipe the chart back to its shell.
+      // The win bar and scores around the panel swap normally.
+      if (el.classList && (el.classList.contains('m-wpg-chart')
+          || el.classList.contains('m-wpg-pop')
+          || el.classList.contains('m-wpg-legend'))
+          && el.closest && el.closest('[data-wpg].is-open')) return true;
       if (el.hasAttribute && el.hasAttribute('data-slv-init')) return true;
       if (el.tagName === 'CANVAS') return true;
       if (el.querySelector) {
@@ -2771,8 +2785,13 @@ window.brHaptic = function (pattern) {
         stats.swapped++;
         return;
       }
+      // Win % graphs inside the swapped unit: transplant any open
+      // graph's live panel into the imported markup so the swap
+      // updates the numbers around it without wiping the chart.
+      var wpgStash = window.brWinGraphStash ? window.brWinGraphStash(cur) : null;
       var imported = document.importNode(next, true);
       cur.replaceWith(imported);
+      if (window.brWinGraphRestore) window.brWinGraphRestore(imported, wpgStash);
       reexecScripts(imported);
       if (window.initPageRoot) window.initPageRoot(imported);
       if (window.brInitMoments) window.brInitMoments(imported);
@@ -2798,7 +2817,13 @@ window.brHaptic = function (pattern) {
       if (cur.outerHTML === next.outerHTML) return;
       if (preserved(cur)) {
         stats.skipped++;
-        if (!freshSideEmpty(next)) stats.skippedChanged++;
+        // A preserved win % graph legend ships with empty percentage
+        // spans in the fresh document (the client fills them), so --
+        // like the empty load-once mounts above -- there is no fresh
+        // content to withhold even though the node has children.
+        var wpgLegendShell = next.classList && next.classList.contains('m-wpg-legend')
+          && !String(next.textContent || '').trim();
+        if (!freshSideEmpty(next) && !wpgLegendShell) stats.skippedChanged++;
         return;
       }
       var cc = kids(cur), nc = kids(next);
@@ -42297,7 +42322,9 @@ window.brClip = (function () {
    rebuilt server-side from saved ScoreZone plays (/api/matchups/win-graph;
    see dashboard_services/win_prob_graph.py). Style follows the site's
    value-chart grammar: navy #122d4b, sky #38bdf8, dashed sky gridlines,
-   ~7% sky fill, Fritsch-Carlson monotone curve through the true points.
+   ~7% sky fill, Catmull-Rom smoothed curve through the true points
+   (control points clamped to each segment's box, so the curve can
+   never invent a high or low the plays did not produce).
    Only key plays (>=5% swing, cap 8) carry diamond markers; every other
    point is reachable by scrubbing. All detail lives in the popover. */
 window.brWinGraph = (function () {
@@ -42314,6 +42341,13 @@ window.brWinGraph = (function () {
   // a background refresh landed. initComponent restores any component
   // whose key is marked open here.
   var _openKeys = {};
+  // Component state per matchup, also in module memory: when a refresh
+  // swap transplants the live panel into the fresh markup (see
+  // brWinGraphStash/brWinGraphRestore below), the replacement component
+  // adopts THIS state object, so the already-rendered chart, its wired
+  // scrub handlers (which resolve their component through st.el) and
+  // its data survive the swap untouched -- only numbers change.
+  var _states = {};
   function compKey(el) {
     return [el.dataset.platform, el.dataset.leagueId, el.dataset.season,
       el.dataset.week, el.dataset.leftRid, el.dataset.rightRid].join('|');
@@ -42368,31 +42402,31 @@ window.brWinGraph = (function () {
   function xPix(x) { return PADL + (x / 6) * (W - PADL - PADR); }
   function yPix(prob) { return PADT + (1 - prob) * (H - PADT - PADB); }
 
-  // Fritsch-Carlson monotone tangents (same rule as BRValueChart).
-  function monoPath(pts) {
+  // Catmull-Rom -> cubic bezier smoothing, presentation only. Win prob
+  // moves in discrete per-play steps, and the old Fritsch-Carlson
+  // monotone path zeroed its tangents at every direction change, which
+  // rendered those steps as small sharp stairs (Kaedon 2026-12-17:
+  // "why is it jumpy like that and not smooth?"). The smoothed path
+  // still passes through every true point; each segment's control
+  // points are clamped into that segment's own box (and the plot's
+  // y-range), so by the bezier convex-hull property the curve can
+  // never overshoot past a segment's endpoints -- no invented highs
+  // or lows, and markers/hover stay on the raw points.
+  function smoothPath(pts) {
     if (!pts || pts.length < 2) return '';
-    var xs = pts.map(function (p) { return p.x; });
-    var ys = pts.map(function (p) { return p.y; });
-    var n = xs.length, d = [], m = [], i, a, b, s, t;
-    for (i = 0; i < n - 1; i++) d.push((ys[i + 1] - ys[i]) / (xs[i + 1] - xs[i]));
-    m.push(d[0]);
-    for (i = 1; i < n - 1; i++) m.push((d[i - 1] + d[i]) / 2);
-    m.push(d[n - 2]);
-    for (i = 1; i < n - 1; i++) {
-      if (d[i - 1] === 0 || d[i] === 0 || (d[i - 1] < 0) !== (d[i] < 0)) m[i] = 0;
-    }
-    for (i = 0; i < n - 1; i++) {
-      if (d[i] === 0) { m[i] = 0; m[i + 1] = 0; continue; }
-      a = m[i] / d[i]; b = m[i + 1] / d[i]; s = a * a + b * b;
-      if (s > 9) { t = 3 / Math.sqrt(s); m[i] = t * a * d[i]; m[i + 1] = t * b * d[i]; }
-    }
     function n2(v) { return Math.round(v * 100) / 100; }
-    var out = 'M' + n2(xs[0]) + ',' + n2(ys[0]);
-    for (i = 0; i < n - 1; i++) {
-      var dx = (xs[i + 1] - xs[i]) / 3;
-      out += 'C' + n2(xs[i] + dx) + ',' + n2(ys[i] + m[i] * dx) + ' '
-        + n2(xs[i + 1] - dx) + ',' + n2(ys[i + 1] - m[i + 1] * dx) + ' '
-        + n2(xs[i + 1]) + ',' + n2(ys[i + 1]);
+    function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+    var out = 'M' + n2(pts[0].x) + ',' + n2(pts[0].y);
+    for (var i = 0; i < pts.length - 1; i++) {
+      var p0 = pts[Math.max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1];
+      var p3 = pts[Math.min(pts.length - 1, i + 2)];
+      var lo = Math.min(p1.y, p2.y), hi = Math.max(p1.y, p2.y);
+      var c1x = clamp(p1.x + (p2.x - p0.x) / 6, p1.x, p2.x);
+      var c1y = clamp(p1.y + (p2.y - p0.y) / 6, Math.max(lo, PADT), Math.min(hi, H - PADB));
+      var c2x = clamp(p2.x - (p3.x - p1.x) / 6, p1.x, p2.x);
+      var c2y = clamp(p2.y - (p3.y - p1.y) / 6, Math.max(lo, PADT), Math.min(hi, H - PADB));
+      out += 'C' + n2(c1x) + ',' + n2(c1y) + ' ' + n2(c2x) + ',' + n2(c2y)
+        + ' ' + n2(p2.x) + ',' + n2(p2.y);
     }
     return out;
   }
@@ -42428,9 +42462,12 @@ window.brWinGraph = (function () {
         + '" stroke="' + SKY + '" stroke-opacity="' + (g === 0.5 ? 0.45 : 0.3)
         + '" stroke-width="1" stroke-dasharray="3 5"/>');
     });
-    // Live graphs cover elapsed time only: no divider, fill or label
-    // past the last elapsed window (the server clips the points and
+    // Live graphs cover elapsed time only: no divider or fill past
+    // the last elapsed window (the server clips the points and
     // reports elapsed_windows; final graphs report every window).
+    // The window LABELS are axis only and always all render, future
+    // windows included (Kaedon 2026-12-17 reversed the label hiding);
+    // only the data stops at the current point.
     var elapsed = (st.data && st.data.elapsed_windows) || [0, 1, 2, 3, 4, 5];
     var maxElapsed = elapsed.length ? elapsed[elapsed.length - 1] : 5;
     for (var wI = 1; wI < 6; wI++) {
@@ -42439,11 +42476,7 @@ window.brWinGraph = (function () {
       parts.push('<line x1="' + vx + '" x2="' + vx + '" y1="' + PADT + '" y2="' + (H - PADB)
         + '" stroke="rgba(100,116,139,0.16)" stroke-width="1"/>');
     }
-    var winRow = el.querySelectorAll('.m-wpg-windows span');
-    winRow.forEach(function (span, idx) {
-      span.classList.toggle('m-wpg-win-off', elapsed.indexOf(idx) === -1);
-    });
-    var line = monoPath(pts);
+    var line = smoothPath(pts);
     var base = H - PADB;
     var endX = pts.length ? pts[pts.length - 1].x : xPix(0);
     parts.push('<path d="' + line + 'L' + endX + ',' + base + 'L' + xPix(0) + ',' + base
@@ -42469,9 +42502,11 @@ window.brWinGraph = (function () {
       + 'aria-label="Win probability graph">' + parts.join('') + '</svg>';
     st.svg = chart.querySelector('svg');
     wireScrub(el, st);
-    // Draw-in: dash the line from full length to zero.
+    // Draw-in: dash the line from full length to zero. A node restored
+    // after a refresh swap (.m-wpg--noanim) must appear in its final
+    // state instantly, so the draw-in never runs for it.
     var lineEl = chart.querySelector('.m-wpg-line');
-    if (lineEl && lineEl.getTotalLength) {
+    if (lineEl && lineEl.getTotalLength && !el.classList.contains('m-wpg--noanim')) {
       try {
         var len = lineEl.getTotalLength();
         lineEl.style.strokeDasharray = String(len);
@@ -42486,6 +42521,7 @@ window.brWinGraph = (function () {
   }
 
   function updateLegend(el, st, point) {
+    el = (st && st.el) || el;
     if (!point || !st.data) return;
     var lPct = el.querySelector('[data-wpg-leg-l]');
     var rPct = el.querySelector('[data-wpg-leg-r]');
@@ -42498,6 +42534,7 @@ window.brWinGraph = (function () {
   }
 
   function hidePop(el, st) {
+    el = (st && st.el) || el;
     var pop = el.querySelector('.m-wpg-pop');
     if (pop) pop.hidden = true;
     st.pinned = null;
@@ -42516,6 +42553,7 @@ window.brWinGraph = (function () {
   }
 
   function showPop(el, st, pixPoint) {
+    el = (st && st.el) || el;
     var pop = el.querySelector('.m-wpg-pop');
     var stage = el.querySelector('.m-wpg-stage');
     if (!pop || !stage || !pixPoint) return;
@@ -42623,26 +42661,39 @@ window.brWinGraph = (function () {
       ev.preventDefault();
     });
     hit.addEventListener('pointermove', function (ev) {
-      if (scrubbing) {
-        if (Math.abs(ev.clientX - downX) > 4) moved = true;
-        var p = nearestPix(st, ev.clientX);
-        if (p) showPop(el, st, p);
-        return;
-      }
-      // Desktop: plain hover (no button pressed) scrubs and shows the
-      // popover — no click or drag required (Kaedon 2026-12-17). Touch
-      // keeps the drag scrub above; a touch pointermove always carries
-      // a button, so it never reaches this branch.
-      if (ev.pointerType !== 'touch' && !ev.buttons) {
-        var hp = nearestPix(st, ev.clientX);
-        if (hp) showPop(el, st, hp);
-      }
+      if (!scrubbing) return;
+      if (Math.abs(ev.clientX - downX) > 4) moved = true;
+      var p = nearestPix(st, ev.clientX);
+      if (p) showPop(el, st, p);
     });
     hit.addEventListener('pointerleave', function (ev) {
       if (ev.pointerType === 'touch' || scrubbing) return;
       hidePop(el, st);
       st._tapArmed = false;
     });
+    // Desktop hover is bound to the CHART element only, and only when
+    // the pointer is over the graph's own SVG surface: hovering the
+    // legend row, the window labels or any other part of the expanded
+    // panel shows nothing (Kaedon 2026-12-17). Before this, hover was
+    // handled on the full-plot hit rect inside the drag handler, so
+    // the popover tracked the pointer anywhere in the plot box and a
+    // click-pinned popover lingered after the pointer had left the
+    // graph entirely. Touch keeps the drag scrub on the hit rect.
+    var chart = el.querySelector('.m-wpg-chart');
+    if (chart && !chart.dataset.wpgHoverWired) {
+      chart.dataset.wpgHoverWired = '1';
+      chart.addEventListener('pointermove', function (ev) {
+        if (ev.pointerType === 'touch' || ev.buttons || scrubbing) return;
+        if (!st.svg || !st.svg.contains(ev.target)) return;
+        var hp = nearestPix(st, ev.clientX);
+        if (hp) showPop(el, st, hp);
+      });
+      chart.addEventListener('pointerleave', function (ev) {
+        if (ev.pointerType === 'touch') return;
+        hidePop(el, st);
+        st._tapArmed = false;
+      });
+    }
     function endScrub(ev) {
       if (!scrubbing) return;
       scrubbing = false;
@@ -42661,6 +42712,7 @@ window.brWinGraph = (function () {
 
   function deadComponent(el) {
     delete _openKeys[compKey(el)];
+    delete _states[compKey(el)];
     // No graph for this matchup: strip the affordance, keep the plain bar.
     var hint = el.querySelector('.m-wpg-hint');
     var chev = el.querySelector('.m-wpg-chev');
@@ -42672,16 +42724,36 @@ window.brWinGraph = (function () {
     if (bar) bar.style.cursor = 'default';
   }
 
-  function openGraph(el, st) {
+  function openGraph(el, st, instant) {
     _openKeys[compKey(el)] = true;
+    st.el = el;
+    // A restored node (refresh swap) opens INSTANTLY: the no-anim
+    // guard is on before is-open lands, so no expand transition, no
+    // line draw-in and no keymark pop run for it. A user clicking the
+    // chevron never passes instant and gets the normal animation.
+    if (instant) el.classList.add('m-wpg--noanim');
     el.classList.add('is-open');
     var panel = el.querySelector('.m-wpg-panel');
     if (panel) panel.hidden = false;
     if (!st.rendered) {
       renderChart(el, st);
       st.rendered = true;
+    } else if (panel) {
+      // Transplanted panel: adopt its existing SVG (the scrub handlers
+      // wired onto it resolve through st.el, updated above).
+      var liveSvg = panel.querySelector('svg');
+      if (liveSvg) st.svg = liveSvg;
     }
     markSeen();
+    if (instant) {
+      el.classList.add('m-wpg--settled');
+      var drop = function () { el.classList.remove('m-wpg--noanim'); };
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(function () { requestAnimationFrame(drop); });
+      }
+      setTimeout(drop, 150);
+      return;
+    }
     // Once the expand settles, the popover may overflow the panel: a key
     // popover is taller than the chart stage, and the panel inner's
     // overflow:hidden (which the grid-rows expand animation needs) would
@@ -42706,6 +42778,74 @@ window.brWinGraph = (function () {
     var st = el._wpg;
     if (st) hidePop(el, st);
   }
+
+  // Numbers-only refresh for a transplanted graph: refetch the series
+  // and update the legend percentages (and the hover point data) in
+  // place. The painted line is deliberately NOT redrawn -- on a data
+  // refresh the only visible change is numbers (Kaedon 2026-12-17:
+  // "I shouldn't see a visual refresh for anything but numbers").
+  function refreshNumbers(el, st) {
+    var key = compKey(el);
+    delete _fetchCache[key];
+    fetchGraph(el).then(function (body) {
+      if (!body || !body.available || !body.points || !body.points.length) return;
+      if (el._wpg !== st || !el.classList.contains('is-open')) return;
+      st.data = body;
+      var pts = [];
+      body.points.forEach(function (p) {
+        var px = { x: xPix(p.x), y: yPix(p.left_prob), src: p };
+        if (pts.length && Math.abs(pts[pts.length - 1].x - px.x) < 0.01) {
+          pts[pts.length - 1] = px;
+        } else {
+          pts.push(px);
+        }
+      });
+      st.pix = pts;
+      if (!st.pinned) updateLegend(el, st, body.points[body.points.length - 1]);
+    });
+  }
+
+  // ── Refresh-swap transplant ────────────────────────────────────────
+  // The swap machinery (brSwapChangedSections / applyNewRoot) calls
+  // brWinGraphStash BEFORE replacing markup and brWinGraphRestore on
+  // the replacement AFTER: the live panel node of every open graph is
+  // moved into the fresh component, so a refresh never visibly wipes
+  // or rebuilds the graph -- the identical open chart stays on screen
+  // and only the surrounding numbers (scores, projections, the win
+  // bar) come from the fresh markup. Panels the swap does not reach
+  // fall back to the instant restore in initComponent.
+  function stashPanels(scope) {
+    var out = [];
+    if (!scope || !scope.querySelectorAll) return out;
+    var hosts = Array.prototype.slice.call(scope.querySelectorAll('[data-wpg]'));
+    if (scope.matches && scope.matches('[data-wpg]')) hosts.unshift(scope);
+    hosts.forEach(function (host) {
+      if (!host._wpg || !host._wpg.rendered) return;
+      if (!host.classList.contains('is-open')) return;
+      var panel = host.querySelector('.m-wpg-panel');
+      if (panel) out.push({ key: compKey(host), panel: panel });
+    });
+    return out;
+  }
+  function restorePanels(scope, stash) {
+    if (!scope || !stash || !stash.length || !scope.querySelectorAll) return;
+    stash.forEach(function (item) {
+      var hosts = Array.prototype.slice.call(scope.querySelectorAll('[data-wpg]'));
+      if (scope.matches && scope.matches('[data-wpg]')) hosts.unshift(scope);
+      var target = null;
+      hosts.forEach(function (host) { if (!target && compKey(host) === item.key) target = host; });
+      if (!target) return;
+      var fresh = target.querySelector('.m-wpg-panel');
+      if (fresh) fresh.replaceWith(item.panel);
+      else target.appendChild(item.panel);
+      target.classList.add('m-wpg--noanim');
+      _openKeys[item.key] = true;
+      var st = _states[item.key];
+      if (st) { st.el = target; st.transplanted = true; }
+    });
+  }
+  window.brWinGraphStash = stashPanels;
+  window.brWinGraphRestore = restorePanels;
 
   function ensureData(el, st, then) {
     if (st.data) { then(true); return; }
@@ -42754,17 +42894,40 @@ window.brWinGraph = (function () {
 
   function initComponent(el) {
     if (el._wpg) return;
-    var st = el._wpg = { data: null, dead: false, rendered: false, pix: null, pinned: null };
+    var key = compKey(el);
+    // Adopt the matchup's existing state when one survives (transplant
+    // path): the same object the transplanted panel's handlers close
+    // over, re-pointed at this node through st.el.
+    var st = _states[key];
+    if (!st) {
+      st = _states[key] = { data: null, dead: false, rendered: false, pix: null, pinned: null };
+    }
+    el._wpg = st;
+    st.el = el;
     if (seen()) el.classList.add('m-wpg--seen');
-    if (!el.classList.contains('m-wpg--final') && _openKeys[compKey(el)]) {
+    if (!el.classList.contains('m-wpg--final') && _openKeys[key]) {
       // This node replaced an expanded graph in a DOM swap (background
       // section/full-root refresh): restore it open instead of letting
       // the graph collapse on its own.
-      st.restoreOpen = true;
-      ensureData(el, st, function (ok) {
-        if (!ok) { delete _openKeys[compKey(el)]; return; }
-        if (_openKeys[compKey(el)]) openGraph(el, st);
-      });
+      if (st.transplanted && st.rendered) {
+        // The live panel itself was transplanted into this node: it
+        // is already open, rendered and wired. Adopt it instantly --
+        // no animation, no redraw -- and refresh only its numbers.
+        // The popover node came with the panel, so its hidden/visible
+        // state is exactly what it was before the swap.
+        st.transplanted = false;
+        openGraph(el, st, true);
+        refreshNumbers(el, st);
+      } else {
+        // Fallback (swap path did not transplant): rebuild instantly
+        // with the no-anim guard, and never resurrect a popover.
+        st.restoreOpen = true;
+        st.pinned = null;
+        ensureData(el, st, function (ok) {
+          if (!ok) { delete _openKeys[key]; return; }
+          if (_openKeys[key]) openGraph(el, st, true);
+        });
+      }
     }
     var panel = el.querySelector('.m-wpg-panel');
     if (panel && !el.classList.contains('m-wpg--final')) {
