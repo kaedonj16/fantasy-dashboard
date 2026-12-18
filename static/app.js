@@ -42546,12 +42546,8 @@ window.brWinGraph = (function () {
     if (!point || !st.data) return;
     var lPct = el.querySelector('[data-wpg-leg-l]');
     var rPct = el.querySelector('[data-wpg-leg-r]');
-    var lName = el.querySelector('[data-wpg-leg-name-l]');
-    var rName = el.querySelector('[data-wpg-leg-name-r]');
     if (lPct) lPct.textContent = pct(point.left_prob);
     if (rPct) rPct.textContent = pct(1 - point.left_prob);
-    if (lName) lName.textContent = st.data.teams.left.name || '';
-    if (rName) rName.textContent = st.data.teams.right.name || '';
   }
 
   function hidePop(el, st) {
@@ -42745,6 +42741,19 @@ window.brWinGraph = (function () {
     if (bar) bar.style.cursor = 'default';
   }
 
+  // Whether openGraph must (re)render the chart into THIS node. The
+  // state object survives DOM replacements in module memory, so
+  // st.rendered alone is not proof this node has a chart: a replacement
+  // the transplant did not cover (the Weekly Hub's innerHTML
+  // re-renders) arrives with an empty chart mount and a state that
+  // already rendered into the discarded node.
+  function chartNeedsRender(panel, st) {
+    if (!st.rendered) return true;
+    var mount = panel ? panel.querySelector('.m-wpg-chart') : null;
+    if (!mount) return false;
+    return !mount.querySelector('svg');
+  }
+
   function openGraph(el, st, instant) {
     _openKeys[compKey(el)] = true;
     st.el = el;
@@ -42756,7 +42765,12 @@ window.brWinGraph = (function () {
     el.classList.add('is-open');
     var panel = el.querySelector('.m-wpg-panel');
     if (panel) panel.hidden = false;
-    if (!st.rendered) {
+    // Render when THIS node has no chart yet (see chartNeedsRender):
+    // trusting the surviving state's rendered flag across a replacement
+    // the transplant did not cover left the fresh panel open with an
+    // empty chart mount -- labels and legend visible, no line
+    // (Kaedon 2026-12-17, phone screenshot).
+    if (chartNeedsRender(panel, st)) {
       renderChart(el, st);
       st.rendered = true;
     } else if (panel) {
@@ -42840,6 +42854,13 @@ window.brWinGraph = (function () {
     if (!scope || !scope.querySelectorAll) return out;
     var hosts = Array.prototype.slice.call(scope.querySelectorAll('[data-wpg]'));
     if (scope.matches && scope.matches('[data-wpg]')) hosts.unshift(scope);
+    // A swap unit can also be a node INSIDE the component (the panel,
+    // the panel inner, the stage): the section walk replaces those in
+    // place, and a stash scoped to them found no host, so the live
+    // panel was silently discarded and the fresh shell painted empty.
+    // Include the enclosing host so those units transplant too.
+    var anc = scope.closest ? scope.closest('[data-wpg]') : null;
+    if (anc && hosts.indexOf(anc) === -1) hosts.unshift(anc);
     hosts.forEach(function (host) {
       if (!host._wpg || !host._wpg.rendered) return;
       if (!host.classList.contains('is-open')) return;
@@ -42853,6 +42874,11 @@ window.brWinGraph = (function () {
     stash.forEach(function (item) {
       var hosts = Array.prototype.slice.call(scope.querySelectorAll('[data-wpg]'));
       if (scope.matches && scope.matches('[data-wpg]')) hosts.unshift(scope);
+      // Same inside-the-component case as stashPanels: when the swap
+      // unit was the panel/stage itself, the host is the replacement's
+      // ancestor (the unit is already in the document by now).
+      var anc = scope.closest ? scope.closest('[data-wpg]') : null;
+      if (anc && hosts.indexOf(anc) === -1) hosts.unshift(anc);
       var target = null;
       hosts.forEach(function (host) { if (!target && compKey(host) === item.key) target = host; });
       if (!target) return;
@@ -42941,12 +42967,16 @@ window.brWinGraph = (function () {
         refreshNumbers(el, st);
       } else {
         // Fallback (swap path did not transplant): rebuild instantly
-        // with the no-anim guard, and never resurrect a popover.
+        // with the no-anim guard, and never resurrect a popover. The
+        // rebuild paints the surviving (possibly stale) series, so a
+        // numbers-only refetch follows to bring the legend current --
+        // the transplant path already does this; the fallback must
+        // not leave the legend a step behind the win bar.
         st.restoreOpen = true;
         st.pinned = null;
         ensureData(el, st, function (ok) {
           if (!ok) { delete _openKeys[key]; return; }
-          if (_openKeys[key]) openGraph(el, st, true);
+          if (_openKeys[key]) { openGraph(el, st, true); refreshNumbers(el, st); }
         });
       }
     }
@@ -43010,6 +43040,33 @@ window.brWinGraph = (function () {
     });
   }, true);
 
+  // Self-heal for in-place replacements that keep the host node but
+  // swap part of its insides (a stage/panel unit replaced by a section
+  // swap, a carousel rebuild): initComponent never re-runs for a host
+  // that was never re-added, so an open graph could be left with an
+  // empty chart mount while its labels and legend still showed the old
+  // render. Any mutation pass that finds an open component whose chart
+  // mount lost its SVG re-renders it instantly from the surviving
+  // series and refreshes its numbers -- the panel never stays blank.
+  function healOpenGraphs() {
+    document.querySelectorAll('[data-wpg].is-open').forEach(function (el) {
+      var st = el._wpg;
+      if (!st || !st.data || el.classList.contains('m-wpg--final')) return;
+      var chart = el.querySelector('.m-wpg-chart');
+      if (!chart || chart.querySelector('svg')) return;
+      st.pinned = null;
+      el.classList.add('m-wpg--noanim');
+      renderChart(el, st);
+      st.rendered = true;
+      refreshNumbers(el, st);
+      var drop = function () { el.classList.remove('m-wpg--noanim'); };
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(function () { requestAnimationFrame(drop); });
+      }
+      setTimeout(drop, 150);
+    });
+  }
+
   if (typeof MutationObserver !== 'undefined') {
     new MutationObserver(function (muts) {
       muts.forEach(function (mu) {
@@ -43019,6 +43076,7 @@ window.brWinGraph = (function () {
           if (node.querySelectorAll) initAll(node);
         });
       });
+      healOpenGraphs();
     }).observe(document.documentElement, { childList: true, subtree: true });
   }
 

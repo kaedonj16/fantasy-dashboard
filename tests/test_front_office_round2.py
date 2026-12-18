@@ -4,6 +4,7 @@ fact chips, height cap, waiver add/drop pairing, calendar due stamps,
 and the serve-time Done re-attach that keeps a cached payload from
 resurrecting a just-Done move."""
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -358,6 +359,21 @@ def board_client(monkeypatch):
     # fetch's own failure fallback, which the scan already tolerates.
     monkeypatch.setattr(projections, "fetch_week_projections",
                         lambda *a, **k: {})
+    # The scan worker is admitted through two process-wide gates, both
+    # try-acquire-and-drop: bp's _ACTIONS_COMPUTE_SEM(2) and app.py's
+    # aggregate _BG_HEAVY_SEM(3) via _heavy_kick_acquire. In a full-suite
+    # run, background threads kicked by earlier tests can hold every
+    # slot for well over _completed_board's 8s poll, so this test's scan
+    # is dropped on every retry and the board never completes (proven:
+    # draining either semaphore reproduces the scan.incomplete failure
+    # deterministically; #3798's projections stub did not cover this).
+    # Isolate both gates: a fresh per-test compute semaphore, and the
+    # heavy-kick pass-through token the app itself uses for work already
+    # inside a heavy job ("nested": no slot taken, nothing to release).
+    import app as app_mod
+    monkeypatch.setattr(bp_mod, "_ACTIONS_COMPUTE_SEM",
+                        threading.BoundedSemaphore(2))
+    monkeypatch.setattr(app_mod, "_heavy_kick_acquire", lambda: "nested")
     monkeypatch.setattr(injury_return, "weeks_out_for_player",
                         lambda pid: None)
     monkeypatch.setattr(cla, "select_waiver_add",

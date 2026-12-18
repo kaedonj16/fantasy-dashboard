@@ -18704,11 +18704,6 @@ a.signed-home-league:hover {
     color: #38bdf8;
 }
 
-.m-wpg-leg-name {
-    font-size: 12px;
-    color: var(--text-muted);
-}
-
 /* Window labels sit above the legend row (Kaedon 2026-12-17), so
    the bottom padding moved to .m-wpg-legend. All six labels always
    render, future windows included: they are axis labels only, while
@@ -58471,7 +58466,12 @@ a, button, [role="button"], [role="tab"], summary, label,
 .mb-fld-ball { position: absolute; top: 50%; transform: translate(-50%, -50%); width: 11px; height: 11px; border-radius: 50%; background: var(--mb-tc, #1e3a5f); border: 2px solid #fff; box-shadow: 0 1px 3px rgba(15, 23, 42, .3); z-index: 5; }
 @media (prefers-reduced-motion: reduce) { .mb-fld-fill { transition: none; } }
 .mb-fld-def { font-size: 11px; font-weight: 800; letter-spacing: .02em; text-transform: uppercase; color: var(--text-muted); font-variant-numeric: tabular-nums; padding: 0 1px; }
-.mb-cell-r .mb-fld-def { text-align: right; }
+/* Side-aware alignment, mirroring the stat row's .mb-cell-r treatment:
+   the right player's drive-bar mount is a .mb-fld-span-r grid sibling,
+   NOT inside .mb-cell-r, so the .mb-cell-r rule alone never matched
+   and his "on Defense" label painted left while his stat lines below
+   sat right (Kaedon 2026-12-17). */
+.mb-cell-r .mb-fld-def, .mb-fld-span-r .mb-fld-def { text-align: right; }
 /* The live bar links into ScoreZone focused on its game (Kaedon 2026-10-25).
    Resting look is exactly treatment B: the anchor only resets link chrome,
    adds the pointer, and grows the tap target with an invisible ::after --
