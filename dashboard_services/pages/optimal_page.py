@@ -467,19 +467,50 @@ def _build_lineup_this_week(ctx):
     if not proj or not any(proj.get(p, 0) > 0 for p in starter_pids):
         return "", None
 
+    # Selection runs on the league's blended start score, the same number
+    # Start/Sit, Next Steps, Autopilot and the lineup push use, not raw
+    # projections: the projection-only solver contradicted the boards
+    # (Week 13: it said start Judkins, proj 11.5 / score 10.94, over
+    # Gordon, proj 9.7 / score 11.35). The pool's by_pid values ARE that
+    # score under this league's own scoring settings; players the pool
+    # does not score keep their projection in the map, and a pool failure
+    # leaves the whole map projection-based (fail-open). The Current /
+    # Optimal proj tiles and win prob below stay projection sums of the
+    # respective lineups: they are forecasts and must reconcile.
+    value_map = dict(proj)
+    score_by_pid: dict = {}
+    try:
+        from app import start_score_pool_scores
+        _pool = start_score_pool_scores(season, week, raw_scoring) or {}
+        if _pool.get("kind") == "score":
+            for _pid, _val in (_pool.get("by_pid") or {}).items():
+                try:
+                    score_by_pid[str(_pid)] = float(_val)
+                except (TypeError, ValueError):
+                    continue
+    except Exception:
+        score_by_pid = {}
+    if score_by_pid:
+        for _pid in roster_pids:
+            if _pid in score_by_pid:
+                value_map[_pid] = score_by_pid[_pid]
+    score_driven = any(pid in score_by_pid for pid in roster_pids)
+
     slots_spec = ctx.get("roster_positions") or []
-    data = analyze_lineup(proj, positions, slots_spec, roster_pids, starter_pids)
+    data = analyze_lineup(value_map, positions, slots_spec, roster_pids, starter_pids)
     if not data.get("complete"):
-        keep = [p for p in roster_pids if p in proj and positions.get(p)]
+        keep = [p for p in roster_pids if p in value_map and positions.get(p)]
         data = analyze_lineup(
-            proj, positions, slots_spec, keep,
+            value_map, positions, slots_spec, keep,
             [p for p in starter_pids if p in set(keep)])
         roster_pids = keep
     if not data.get("complete"):
         return "", None
 
-    actual, optimal = float(data["actual"]), float(data["optimal"])
-    missed = max(0.0, optimal - actual)
+    # On the score scale a sub-0.5 total edge is a coin flip, not a swap
+    # (the Next Steps / push floor): seat the current starters instead.
+    if score_driven and float(data["optimal"]) - float(data["actual"]) < 0.5:
+        data = {**data, "optimal_assignment": data["actual_assignment"]}
     slots = data["slots"]
     actual_asg = data["actual_assignment"]
     # Display the optimal SET seated stably (continuing starters keep their
@@ -489,6 +520,14 @@ def _build_lineup_this_week(ctx):
     starter_set = {p for p in actual_asg if p}
     optimal_set = {p for p in optimal_asg if p}
     changed = {i for i, (a, o) in enumerate(zip(actual_asg, optimal_asg)) if a != o}
+
+    # Projection sums of the two lineups for the tiles: always raw
+    # projections, even when selection ran on start score (the score
+    # optimal can honestly project less).
+    actual = sum(proj.get(p, 0.0) for p in actual_asg if p)
+    optimal = sum(proj.get(p, 0.0) for p in optimal_asg if p)
+    missed = max(0.0, optimal - actual)
+    value_gain = float(data["optimal"]) - float(data["actual"])
 
     # Win probability, current vs optimal starters, via the carousel function.
     statuses = ctx.get("statuses") or {}
@@ -562,11 +601,12 @@ def _build_lineup_this_week(ctx):
     # lineup and who actually leaves it. A bench player seated (in the
     # stabilized display) in a departing starter's slot pairs with him
     # directly; leftovers, where the entry forced a rotation, pair off by
-    # projection. The deltas telescope: they always sum to Optimal minus
-    # Current, so the banner, the +Available metric, the tab chip and the
-    # table cannot disagree.
-    incoming = sorted(optimal_set - starter_set, key=lambda p: -proj.get(p, 0.0))
-    outgoing = sorted(starter_set - optimal_set, key=lambda p: -proj.get(p, 0.0))
+    # the selection value. The deltas telescope on that value scale: they
+    # always sum to the solver's Optimal minus Current, so the banner,
+    # the tab chip and the table cannot disagree. The swap delta is
+    # quoted once, in the table pill; the banner names the move only.
+    incoming = sorted(optimal_set - starter_set, key=lambda p: -value_map.get(p, 0.0))
+    outgoing = sorted(starter_set - optimal_set, key=lambda p: -value_map.get(p, 0.0))
     pair_out = {}
     used_out = set()
     for inn in incoming:
@@ -583,10 +623,20 @@ def _build_lineup_this_week(ctx):
     swaps = []
     for inn in incoming:
         out = pair_out.get(inn)
-        delta = proj.get(inn, 0.0) - (proj.get(out, 0.0) if out else 0.0)
+        delta = value_map.get(inn, 0.0) - (value_map.get(out, 0.0) if out else 0.0)
         in_name = (info.get(inn) or {}).get("name") or inn
         out_name = ((info.get(out) or {}).get("name") or out) if out else "Empty slot"
-        if delta >= 0:
+        pair_scored = score_driven and inn in score_by_pid and (
+            out is None or out in score_by_pid)
+        if pair_scored:
+            if delta >= 0:
+                reason = (f"{in_name}'s start score is {value_map.get(inn, 0.0):.1f} "
+                          f"vs {out_name}'s {value_map.get(out, 0.0) if out else 0.0:.1f}.")
+            else:
+                reason = (f"{in_name}'s start score is "
+                          f"{abs(delta):.1f} below {out_name}'s, "
+                          f"but the full set of moves gains {value_gain:.1f} overall.")
+        elif delta >= 0:
             reason = f"{in_name} projects {delta:.1f} more than {out_name}."
         else:
             reason = (f"{in_name} projects {abs(delta):.1f} fewer than {out_name}, "
@@ -613,17 +663,19 @@ def _build_lineup_this_week(ctx):
         wp_metric = (f"<div class='lw-metric'><b>{wp_txt}</b>"
                      f"<span>Win prob</span></div>")
     if swaps:
+        # One compact stat strip: Current proj, Optimal proj, Win prob.
+        # No Available tile: the gain already lives in the swap pill, and
+        # repeating it here was the third copy of the same delta.
         metrics = (
             "<div class='lw-metrics'>"
             f"<div class='lw-metric'><b>{actual:.1f}</b><span>Current proj</span></div>"
             f"<div class='lw-metric'><b>{optimal:.1f}</b><span>Optimal proj</span></div>"
-            f"<div class='lw-metric acc'><b>+{missed:.1f}</b><span>Available</span></div>"
             f"{wp_metric}</div>"
         )
     else:
-        # Already optimal: the Optimal and Available tiles would only
-        # repeat the Current number, so the band collapses to the two
-        # tiles that say something (current projection, win probability).
+        # Already optimal: the Optimal tile would only repeat the Current
+        # number, so the strip collapses to the two stats that say
+        # something (current projection, win probability).
         metrics = (
             "<div class='lw-metrics lw-metrics-solo'>"
             f"<div class='lw-metric'><b>{actual:.1f}</b><span>Current proj</span></div>"
@@ -632,12 +684,15 @@ def _build_lineup_this_week(ctx):
 
     if swaps:
         swaps_html = "".join(
-            f"<div class='lw-swap'><span class='lw-d'>+{s['delta']:.1f}</span>"
+            f"<div class='lw-swap'>"
             f"<span class='lw-out'>{_esc((info.get(s['out']) or {}).get('name') or s['out'] or 'Empty slot')}</span>"
             f"<span class='lw-arrow'>→</span>"
             f"<span class='lw-in'>{_esc((info.get(s['in']) or {}).get('name') or s['in'])}</span>"
             f"<span class='lw-why'>{_esc(s['reason'])}</span></div>"
             for s in swaps)
+    elif score_driven:
+        swaps_html = ("<div class='lw-noswap'>No swaps needed. Your current "
+                      "starters are the start-score-optimal lineup.</div>")
     else:
         swaps_html = ("<div class='lw-noswap'>No swaps needed. Your current "
                       "starters are the projected-optimal lineup.</div>")
@@ -654,7 +709,7 @@ def _build_lineup_this_week(ctx):
             a, o = actual_asg[i], optimal_asg[i]
             is_swap = i in changed and a != o
             if is_swap:
-                d = proj.get(o, 0.0) - (proj.get(a, 0.0) if a else 0.0)
+                d = value_map.get(o, 0.0) - (value_map.get(a, 0.0) if a else 0.0)
                 pill = f"<span class='lw-spill'>Swap +{d:.1f}</span>"
             else:
                 pill = "<span class='lw-keep'>Keep</span>"

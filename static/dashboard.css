@@ -64908,50 +64908,49 @@ html:not([data-theme="dark"]) .home-pro-inner { background: #f2f7fb; }
 }
 
 .lw-metrics {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 10px;
-    margin-bottom: 12px;
+    display: flex;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 6px 2px;
+    margin-bottom: 8px;
 }
 
 @media (max-width: 640px) {
     .lw-metrics {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
+        flex-wrap: wrap;
+    }
+
+    .lw-metric {
+        flex: 1 1 40%;
     }
 }
 
 /* No-swap This Week band: only the Current proj and Win prob tiles, so
    the band is two across at every width instead of stranding two tiles
    in the 4-up grid. */
-.lw-metrics.lw-metrics-solo {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+.lw-metrics.lw-metrics-solo .lw-metric {
+    flex: 1 1 0;
 }
 
 .lw-metric {
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 10px 12px;
+    flex: 1 1 0;
+    padding: 2px 12px;
     min-width: 0;
+}
+
+.lw-metric + .lw-metric {
+    border-left: 1px solid var(--border);
 }
 
 .lw-metric b {
     display: block;
-    font-size: 19px;
+    font-size: 17px;
 }
 
 .lw-metric span {
     color: var(--text-muted);
     font-size: 11.5px;
-}
-
-.lw-metric.acc {
-    background: color-mix(in srgb, var(--win) 8%, var(--card));
-    border-color: color-mix(in srgb, var(--win) 35%, var(--border));
-}
-
-.lw-metric.acc b {
-    color: var(--win);
 }
 
 .lw-swap {
@@ -64962,8 +64961,8 @@ html:not([data-theme="dark"]) .home-pro-inner { background: #f2f7fb; }
     background: var(--card);
     border: 1px solid var(--border);
     border-radius: 12px;
-    padding: 9px 12px;
-    margin-bottom: 8px;
+    padding: 6px 12px;
+    margin-bottom: 6px;
     font-size: 14px;
 }
 
@@ -65027,11 +65026,11 @@ html:not([data-theme="dark"]) .home-pro-inner { background: #f2f7fb; }
     font-size: 11px;
     text-transform: uppercase;
     letter-spacing: 0.05em;
-    padding: 9px 12px 5px;
+    padding: 6px 12px 3px;
 }
 
 .lw-table td {
-    padding: 7px 12px;
+    padding: 5px 12px;
     border-top: 1px solid var(--border);
     white-space: nowrap;
 }
@@ -65067,7 +65066,7 @@ html:not([data-theme="dark"]) .home-pro-inner { background: #f2f7fb; }
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 7px 12px;
+    padding: 5px 12px;
     border-top: 1px solid var(--border);
     font-size: 13.5px;
     min-width: 0;
