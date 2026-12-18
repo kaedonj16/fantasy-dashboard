@@ -23780,27 +23780,86 @@ img, svg, canvas {
     color: var(--loss);
 }
 
-/* Usage risers strip on the season hub */
+/* Usage movers card on the season hub: Risers and Fallers merged into
+   one card, shown on desktop and mobile alike. */
 .usage-movers-card .usage-movers-list {
     list-style: none;
     margin: 0;
-    padding: 6px 0 8px;
+    padding: 2px 0 4px;
 }
 
-/* Stacked row: name + delta on the first line, then the usage readout
-   (right-aligned) and the labelled Season / Last 3 bars below the name.
-   The trend block no longer competes with the name for width, so names
-   never truncate next to it. */
+/* One-time bar legend in the card header (gray = Season, green/red =
+   Last 3), so rows carry no per-bar labels. */
+.usage-movers-card .um-legend {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-top: 6px;
+    font-size: 11px;
+    color: var(--muted);
+}
+
+.usage-movers-card .um-legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.usage-movers-card .um-swatch {
+    display: inline-block;
+    width: 18px;
+    height: 5px;
+    border-radius: var(--radius-sm);
+}
+
+.usage-movers-card .um-swatch-season {
+    background: color-mix(in srgb, var(--text) 28%, transparent);
+}
+
+.usage-movers-card .um-swatch-recent {
+    background: linear-gradient(90deg, var(--win) 50%, var(--loss) 50%);
+}
+
+/* Section label inside the merged card; Fallers gets a slim divider
+   above its label instead of a second card header. */
+.usage-movers-card .um-section-head {
+    padding: 8px 16px 0;
+}
+
+.usage-movers-card .um-section-label {
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+.usage-movers-card .um-section-up .um-section-label {
+    color: var(--win);
+}
+
+.usage-movers-card .um-section-down {
+    border-top: 1px solid var(--os-border, rgba(148, 163, 184, 0.18));
+    margin-top: 6px;
+}
+
+.usage-movers-card .um-section-down .um-section-label {
+    color: var(--loss);
+}
+
+.usage-movers-card .um-section-down .um-bar-recent {
+    background: var(--loss);
+}
+
+/* Compact single row: name / position-team stacked on the left, the
+   Season and Last 3 bars stacked in the middle, delta chip over the
+   stat readout on the right. One uniform column gap on both sides of
+   the bars; the middle column flexes so names keep their width. */
 .usage-mover {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas:
-        "main delta"
-        "trend trend";
-    align-items: start;
-    column-gap: 12px;
-    row-gap: 8px;
-    padding: 12px 16px 14px;
+    grid-template-columns: 146px minmax(0, 1fr) 118px;
+    gap: 16px;
+    align-items: center;
+    padding: 6px 16px;
     border-top: 1px solid var(--os-border, rgba(148, 163, 184, 0.18));
 }
 
@@ -23825,7 +23884,6 @@ img, svg, canvas {
 }
 
 .usage-mover .um-main {
-    grid-area: main;
     min-width: 0;
     display: flex;
     flex-direction: column;
@@ -23847,45 +23905,14 @@ img, svg, canvas {
     text-overflow: ellipsis;
 }
 
-.usage-mover .um-trend {
-    grid-area: trend;
-    justify-self: stretch;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-}
-
-.usage-mover .um-detail {
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--text);
-    white-space: nowrap;
-    text-align: right;
-}
-
 .usage-mover .um-bars {
+    min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 5px;
-}
-
-.usage-mover .um-bar-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-}
-
-.usage-mover .um-bar-lab {
-    flex: 0 0 44px;
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: var(--muted);
+    gap: 4px;
 }
 
 .usage-mover .um-track {
-    flex: 1;
     min-width: 0;
     display: flex;
 }
@@ -23904,9 +23931,23 @@ img, svg, canvas {
     background: var(--win);
 }
 
+.usage-mover .um-side {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 2px;
+}
+
+.usage-mover .um-detail {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text);
+    white-space: nowrap;
+    text-align: right;
+}
+
 .usage-mover .um-delta {
-    grid-area: delta;
-    justify-self: end;
     display: inline-flex;
     align-items: center;
     font-size: 13px;
@@ -23926,15 +23967,24 @@ img, svg, canvas {
     background: color-mix(in srgb, var(--loss) 15%, transparent);
 }
 
-.usage-fallers-card .um-bar-recent {
-    background: var(--loss);
+@media (max-width: 640px) {
+    .usage-mover {
+        grid-template-columns: 112px minmax(0, 1fr) 100px;
+        gap: 12px;
+    }
 }
 
-/* Usage Fallers is a mobile-only dashboard card: the phone stack splits
-   it out of the Usage Risers card, while the desktop three-column layout
-   keeps the Risers card only. The mobile reorg block below turns it on. */
-.os-layout .usage-fallers-card {
-    display: none;
+@media (max-width: 560px) {
+    .usage-mover {
+        grid-template-columns: 100px minmax(0, 1fr) 92px;
+        gap: 10px;
+        padding-left: 12px;
+        padding-right: 12px;
+    }
+
+    .usage-mover .um-detail {
+        font-size: 11px;
+    }
 }
 
 /* Playoff-odds hero tile fades in once the sim resolves */
@@ -62346,21 +62396,16 @@ body.td-lock .br-asst-bubble {
   .os-layout .slv-wrap {
     order: 20;
   }
-  /* Usage Fallers renders on phones only (base rule hides it on
-     desktop, where the three-column layout is unchanged). */
-  .os-layout .usage-fallers-card {
-    display: block;
-  }
   /* Approved mobile flow: hero first, ScoreZone banner right under it,
-     then Matchup, Next Steps, Injury Watch, Usage Risers, Usage
-     Fallers, Front Office, Standings, League Activity, League Awards. */
+     then Matchup, Next Steps, Injury Watch, Usage Movers (Risers and
+     Fallers in one merged card), Front Office, Standings, League
+     Activity, League Awards. */
   .os-layout .os-hero-strip { order: 1; }
   .os-layout .weekly-rz-cta { order: 2; }
   .os-layout .os-matchup-preview { order: 3; }
   .os-layout .os-action-queue { order: 4; }
   .os-layout .cc-inj-card { order: 5; }
   .os-layout .usage-movers-card { order: 6; }
-  .os-layout .usage-fallers-card { order: 7; }
   .os-layout .cc-fo-card { order: 8; }
   .os-layout .cc-st-card { order: 9; }
   .os-layout .cc-act-card { order: 10; }

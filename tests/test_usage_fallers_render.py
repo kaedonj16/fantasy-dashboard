@@ -1,13 +1,14 @@
-"""Render tests for the mobile dashboard "Usage fallers" card.
+"""Render tests for the Fallers section of the merged Usage movers card.
 
-The Fallers card is the Usage risers card's mirror: same trends data
-(data_building.weekly_metrics.get_usage_trends), same row grammar, but
-delta <= -1.5 with >= 3 weeks played, biggest drop first, top 3 — except
-snap % (the QB stat), which needs a >= 10-point drop: a starting QB's
-1.5-4 point snap wobble is noise (Kaedon, 2026-12-08). It
-renders as its own card (class usage-fallers-card) so the mobile stack
-can place it directly after Usage risers; the desktop layout hides it
-via CSS (see test_dashboard_mobile_reorder).
+The Fallers section is the Risers section's mirror inside the SAME card
+(_render_usage_movers): same trends data
+(data_building.weekly_metrics.get_usage_trends), same shared row grammar,
+but delta <= -1.5 with >= 3 weeks played, biggest drop first, top 3 —
+except snap % (the QB stat), which needs a >= 10-point drop: a starting
+QB's 1.5-4 point snap wobble is noise (Kaedon, 2026-12-08). There is no
+separate Fallers card anymore: the merged card shows on desktop and
+mobile alike, with Fallers as a section under a slim divider.
+_render_usage_fallers remains the section-level entry point.
 """
 from __future__ import annotations
 
@@ -68,16 +69,19 @@ def _render(monkeypatch, ctx, viewer="1"):
     monkeypatch.setattr(
         _weekly_metrics, "get_usage_trends", lambda season: _trends()
     )
-    return _render_usage_fallers(ctx, viewer)
+    return _render_usage_movers(ctx, viewer)
 
 
-def test_fallers_card_markup_rows_and_chip(monkeypatch):
+def test_fallers_section_markup_rows_and_chip(monkeypatch):
     ctx = _ctx(players_index=_index(),
                pids=("100", "101", "102", "103", "104", "105"))
     out = _render(monkeypatch, ctx)
-    assert '<section class="os-card usage-movers-card usage-fallers-card">' in out
-    assert "Usage fallers" in out
-    assert "trending down: last 3 weeks vs season average" in out
+    # One merged card only; Fallers is a section inside it, not a card.
+    assert out.count('<section class="os-card usage-movers-card">') == 1
+    assert "usage-fallers-card" not in out
+    assert '<div class="um-section um-section-down">' in out
+    assert '<span class="um-section-label">Fallers</span>' in out
+    assert "last 3 weeks vs season average" in out
     # Top 3 only, biggest drop first.
     assert out.count('<li class="usage-mover player-clickable"') == 3
     assert "Snap Faller" in out and "Target Faller" in out and "Third Faller" in out
@@ -93,6 +97,37 @@ def test_fallers_card_markup_rows_and_chip(monkeypatch):
     assert '<span class="um-delta down">&#9660;3.6</span>' in out
     assert '<span class="um-delta down">&#9660;15.5</span>' in out
     assert 'um-delta up' not in out
+
+
+def test_fallers_section_entry_point_is_a_fragment(monkeypatch):
+    ctx = _ctx(players_index=_index(),
+               pids=("100", "101", "102", "103", "104", "105"))
+    monkeypatch.setattr(
+        _weekly_metrics, "get_usage_trends", lambda season: _trends()
+    )
+    out = _render_usage_fallers(ctx, "1")
+    assert '<div class="um-section um-section-down">' in out
+    assert "<section" not in out
+
+
+def test_both_sections_share_one_card(monkeypatch):
+    trends = dict(_trends())
+    trends["106"] = {"stat": "targets", "season_avg": 4.0, "recent_avg": 8.0,
+                      "delta": 4.0, "weeks_played": 6}
+    index = dict(_index())
+    index["106"] = {"full_name": "Lone Riser", "pos": "WR", "team": "NYG"}
+    ctx = _ctx(players_index=index,
+               pids=("100", "101", "102", "103", "104", "105", "106"))
+    monkeypatch.setattr(
+        _weekly_metrics, "get_usage_trends", lambda season: trends
+    )
+    out = _render_usage_movers(ctx, "1")
+    assert out.count('<section class="os-card usage-movers-card">') == 1
+    assert '<span class="um-section-label">Risers</span>' in out
+    assert '<span class="um-section-label">Fallers</span>' in out
+    # Risers section comes before the Fallers section.
+    assert out.index("Lone Riser") < out.index("Snap Faller")
+    assert out.count('<li class="usage-mover player-clickable"') == 4
 
 
 def test_qb_snap_noise_excluded_but_real_snap_drop_qualifies(monkeypatch):
@@ -115,19 +150,22 @@ def test_qb_snap_noise_excluded_but_real_snap_drop_qualifies(monkeypatch):
     monkeypatch.setattr(
         _weekly_metrics, "get_usage_trends", lambda season: trends
     )
-    out = _render_usage_fallers(ctx, "1")
+    out = _render_usage_movers(ctx, "1")
     assert "Collapsing QB" in out
     assert "Noisy QB" not in out
 
 
-def test_fallers_and_risers_are_disjoint(monkeypatch):
+def test_fallers_only_renders_no_risers_section(monkeypatch):
     ctx = _ctx(players_index=_index(),
                pids=("100", "101", "102", "103", "104", "105"))
     monkeypatch.setattr(
         _weekly_metrics, "get_usage_trends", lambda season: _trends()
     )
-    # A fallers-only trend set renders nothing on the risers card.
-    assert _render_usage_movers(ctx, "1") == ""
+    # A fallers-only trend set renders the merged card with only the
+    # Fallers section; the Risers section is absent, not empty.
+    out = _render_usage_movers(ctx, "1")
+    assert '<span class="um-section-label">Fallers</span>' in out
+    assert '<span class="um-section-label">Risers</span>' not in out
 
 
 def test_no_viewer_renders_nothing(monkeypatch):
@@ -146,4 +184,5 @@ def test_trends_failure_is_swallowed(monkeypatch):
         raise RuntimeError("metrics table unavailable")
 
     monkeypatch.setattr(_weekly_metrics, "get_usage_trends", _boom)
+    assert _render_usage_movers(_ctx(players_index=_index()), "1") == ""
     assert _render_usage_fallers(_ctx(players_index=_index()), "1") == ""

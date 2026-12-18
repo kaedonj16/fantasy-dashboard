@@ -12295,15 +12295,17 @@ def _standings_movement(df_weekly) -> dict:
 
 
 def _render_usage_movers_impl(ctx: dict, viewer_roster_id, falling: bool) -> str:
-    """Compact strip of the viewer's rostered players whose recent usage is
-    moving fastest -- last-3-week average vs season average of the position's
-    key volume stat (QB snap %, RB touches, WR/TE targets). falling=False
-    renders the Usage risers card; falling=True renders the Usage fallers
-    card in the same visual grammar. The qualifying bar is 1.5 for the
-    per-game volume stats (touches / targets), but 10 points for snap %:
-    a starting QB sits at 95-100% every week, so a 1.5-4 point snap move
-    is noise, not a trend (Kaedon, 2026-12-08). Returns '' when there's
-    nothing meaningful to show."""
+    """One section (Risers or Fallers) of the merged Usage movers card.
+
+    Collects the viewer's rostered players whose recent usage is moving
+    fastest in one direction -- last-3-week average vs season average of
+    the position's key volume stat (QB snap %, RB touches, WR/TE targets).
+    falling=False renders the Risers section; falling=True renders the
+    Fallers section, in the same shared row grammar. The qualifying bar
+    is 1.5 for the per-game volume stats (touches / targets), but 10
+    points for snap %: a starting QB sits at 95-100% every week, so a
+    1.5-4 point snap move is noise, not a trend (Kaedon, 2026-12-08).
+    Returns '' when nobody in that direction qualifies."""
     if not viewer_roster_id:
         return ""
     try:
@@ -12400,46 +12402,63 @@ def _render_usage_movers_impl(ctx: dict, viewer_roster_id, falling: bool) -> str
                   <span class="um-name">{html.escape(name)}</span>
                   {sub_html}
                 </div>
-                <div class="um-trend">
+                <span class="um-bars" aria-hidden="true"><span class="um-track"><span class="um-bar um-bar-season" style="width:{season_w:.1f}%"></span></span><span class="um-track"><span class="um-bar um-bar-recent" style="width:{recent_w:.1f}%"></span></span></span>
+                <div class="um-side">
+                  {chip_html}
                   <span class="um-detail">{html.escape(str(stat))} {_num(avg)} &rarr; {_num(recent)}</span>
-                  <span class="um-bars" aria-hidden="true"><span class="um-bar-row"><span class="um-bar-lab">Season</span><span class="um-track"><span class="um-bar um-bar-season" style="width:{season_w:.1f}%"></span></span></span><span class="um-bar-row"><span class="um-bar-lab">Last 3</span><span class="um-track"><span class="um-bar um-bar-recent" style="width:{recent_w:.1f}%"></span></span></span></span>
                 </div>
-                {chip_html}
               </li>""")
 
         if falling:
-            card_cls = "os-card usage-movers-card usage-fallers-card"
-            card_title = "Usage fallers"
-            card_sub = "Your players trending down: last 3 weeks vs season average"
+            section_cls = "um-section um-section-down"
+            section_label = "Fallers"
         else:
-            card_cls = "os-card usage-movers-card"
-            card_title = "Usage risers"
-            card_sub = "Your players trending up: last 3 weeks vs season average"
+            section_cls = "um-section um-section-up"
+            section_label = "Risers"
         return f"""
-        <section class="{card_cls}">
-          <div class="os-section-head">
-            <div class="os-section-head-content">
-              <h2 class="os-section-title">{card_title}</h2>
-              <div class="os-section-subtitle">{card_sub}</div>
-            </div>
-          </div>
+        <div class="{section_cls}">
+          <div class="um-section-head"><span class="um-section-label">{section_label}</span></div>
           <ul class="usage-movers-list">{''.join(rows)}</ul>
-        </section>"""
+        </div>"""
     except Exception:
         logger.debug("usage movers failed", exc_info=True)
         return ""
 
 
 def _render_usage_movers(ctx: dict, viewer_roster_id) -> str:
-    """Usage risers card: the viewer's players whose usage is rising fastest."""
-    return _render_usage_movers_impl(ctx, viewer_roster_id, falling=False)
+    """Merged Usage movers card: Risers and Fallers in one card.
+
+    One card in the dashboard main column (desktop and mobile alike):
+    the Risers section on top, the Fallers section below a slim label
+    divider, a one-time Season / Last 3 legend in the card header.
+    Shows only the sections that have qualifiers; returns '' when
+    neither direction qualifies (or there is no viewer), and never
+    raises when the trends lookup fails.
+    """
+    risers_html = _render_usage_movers_impl(ctx, viewer_roster_id, falling=False)
+    fallers_html = _render_usage_movers_impl(ctx, viewer_roster_id, falling=True)
+    if not risers_html and not fallers_html:
+        return ""
+    return f"""
+        <section class="os-card usage-movers-card">
+          <div class="os-section-head">
+            <div class="os-section-head-content">
+              <h2 class="os-section-title">Usage movers</h2>
+              <div class="os-section-subtitle">Your players on the move: last 3 weeks vs season average</div>
+              <div class="um-legend" aria-hidden="true"><span class="um-legend-item"><span class="um-swatch um-swatch-season"></span>Season</span><span class="um-legend-item"><span class="um-swatch um-swatch-recent"></span>Last 3</span></div>
+            </div>
+          </div>
+          {risers_html}
+          {fallers_html}
+        </section>"""
 
 
 def _render_usage_fallers(ctx: dict, viewer_roster_id) -> str:
-    """Usage fallers card: the viewer's players whose usage is falling fastest.
+    """Fallers section of the merged Usage movers card.
 
-    Same trends data and card grammar as Usage risers; rendered as its own
-    card so the mobile dashboard stack can place it directly after Risers.
+    Same trends data and row grammar as the Risers section. The dashboard
+    renders both sections through _render_usage_movers (one merged card);
+    this stays as the section-level entry point.
     """
     return _render_usage_movers_impl(ctx, viewer_roster_id, falling=True)
 

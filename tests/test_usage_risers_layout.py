@@ -1,11 +1,12 @@
-"""Usage risers row layout: stats and bars sit below the name.
+"""Usage movers compact single-row layout (approved mock, 2026-12-18).
 
-Kaedon's screenshot (2026-10-29): on the home Usage risers card the
-trend block sat beside the name and squeezed it into truncation
-("Ollie Gordo...", "Drake Lon..."). The row is now a grid: name and
-delta chip on the first line, the usage detail + mini bars on a second
-line below the name, right-aligned, so the name gets the full row
-width minus the chip. These tests lock that layout in the shipped CSS.
+One row per player in the merged Risers/Fallers card, three columns:
+name with position/team stacked under it on the left, the Season and
+Last 3 bars stacked in the middle, and the delta chip over the stat
+readout on the right. One uniform column gap on both sides of the bars
+(16px desktop, 12px at <=640px, 10px at <=560px, with tighter name
+columns at those breakpoints). Bars carry no per-bar text labels; a
+one-time legend in the card header explains them.
 """
 import os
 import re
@@ -26,47 +27,71 @@ def _rule_body(css, selector):
     return re.sub(r"\s+", " ", match.group(1)).strip().lower()
 
 
-def test_row_is_grid_with_trend_below_name():
+def test_row_is_single_row_three_column_grid():
     body = _rule_body(_read_css(), ".usage-mover")
     assert "display: grid" in body
-    areas = re.search(r"grid-template-areas:\s*\"([^\"]+)\"\s*\"([^\"]+)\"", body)
-    assert areas, f"row must declare two stacked grid areas: {body}"
-    assert areas.group(1).split() == ["main", "delta"]
-    assert areas.group(2).split() == ["trend", "trend"]
+    assert "grid-template-columns: 146px minmax(0, 1fr) 118px" in body
+    # One uniform gap value: the same spacing on both sides of the bars.
+    assert re.search(r"(?<!column-)gap: 16px;", body), body
+    assert "grid-template-areas" not in body
 
 
-def test_name_area_keeps_full_width():
+def test_name_column_stacks_name_over_position_team():
     body = _rule_body(_read_css(), ".usage-mover .um-main")
-    assert "grid-area: main" in body
+    assert "flex-direction: column" in body
     assert "min-width: 0" in body
 
 
-def test_trend_area_is_below_the_name():
-    body = _rule_body(_read_css(), ".usage-mover .um-trend")
-    assert "grid-area: trend" in body
-    # No side-by-side flex sizing survives: the trend must not reserve
-    # width next to the name again.
-    assert "flex:" not in body
+def test_bars_stack_in_the_middle_column():
+    body = _rule_body(_read_css(), ".usage-mover .um-bars")
+    assert "flex-direction: column" in body
+    bar = _rule_body(_read_css(), ".usage-mover .um-bar")
+    assert "height: 5px" in bar
 
 
-def test_detail_readout_stays_right_aligned():
-    body = _rule_body(_read_css(), ".usage-mover .um-detail")
-    assert "text-align: right" in body
-    assert "font-weight: 600" in body
-
-
-def test_bars_are_labelled_season_and_last_3():
+def test_no_per_bar_labels_legend_lives_in_card_header():
     css = _read_css()
-    row = _rule_body(css, ".usage-mover .um-bar-row")
-    assert "display: flex" in row
-    lab = _rule_body(css, ".usage-mover .um-bar-lab")
-    assert "text-transform: uppercase" in lab
+    assert ".um-bar-lab" not in css
+    legend = _rule_body(css, ".usage-movers-card .um-legend")
+    assert "display: flex" in legend
     with open(os.path.join(_ROOT, "app.py"), encoding="utf-8") as fh:
         app_src = fh.read()
-    assert '<span class="um-bar-lab">Season</span>' in app_src
-    assert '<span class="um-bar-lab">Last 3</span>' in app_src
+    assert '<span class="um-swatch um-swatch-season"></span>Season' in app_src
+    assert '<span class="um-swatch um-swatch-recent"></span>Last 3' in app_src
+    assert "um-bar-lab" not in app_src
 
 
-def test_delta_chip_stays_on_the_name_line():
+def test_right_column_stacks_chip_over_detail():
+    side = _rule_body(_read_css(), ".usage-mover .um-side")
+    assert "flex-direction: column" in side
+    assert "align-items: flex-end" in side
+    detail = _rule_body(_read_css(), ".usage-mover .um-detail")
+    assert "text-align: right" in detail
+
+
+def test_delta_chip_keeps_small_radius_never_pill():
     body = _rule_body(_read_css(), ".usage-mover .um-delta")
-    assert "grid-area: delta" in body
+    assert "border-radius: var(--radius-sm)" in body
+    assert "999px" not in _read_css().split(".usage-mover")[1].split("}")[0]
+
+
+def test_mobile_breakpoints_tighten_columns_with_uniform_gaps():
+    css = _read_css()
+    m640 = re.search(r"@media \(max-width: 640px\) \{\s*\.usage-mover \{([^}]*)\}", css)
+    assert m640, "640px usage-mover rule missing"
+    body640 = re.sub(r"\s+", " ", m640.group(1)).lower()
+    assert "grid-template-columns: 112px minmax(0, 1fr) 100px" in body640
+    assert "gap: 12px" in body640
+    m560 = re.search(r"@media \(max-width: 560px\) \{\s*\.usage-mover \{([^}]*)\}", css)
+    assert m560, "560px usage-mover rule missing"
+    body560 = re.sub(r"\s+", " ", m560.group(1)).lower()
+    assert "grid-template-columns: 100px minmax(0, 1fr) 92px" in body560
+    assert "gap: 10px" in body560
+
+
+def test_fallers_section_is_a_divider_not_a_second_card():
+    css = _read_css()
+    down = _rule_body(css, ".usage-movers-card .um-section-down")
+    assert "border-top: 1px solid" in down
+    # The old mobile-only Fallers card is gone entirely.
+    assert "usage-fallers-card" not in css

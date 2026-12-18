@@ -1,9 +1,12 @@
-"""Render tests for the Season Hub "Usage risers" card (_render_usage_movers).
+"""Render tests for the Season Hub merged "Usage movers" card.
 
-Locks in the restyled player-row markup (position/team subtext, season vs
-recent mini bars, delta chip) and the behavioral contracts around it: max 3
-movers, delta >= 1.5 with >= 3 weeks played, "" when nobody qualifies or
-there is no viewer, and "" (never a raise) when the trends lookup fails.
+_render_usage_movers renders ONE card with a Risers section and a
+Fallers section (each its own top-3). These tests cover the Risers
+section: player-row markup (position/team subtext, season vs recent
+mini bars with a one-time header legend, delta chip) and the behavioral
+contracts around it: max 3 movers per section, delta >= 1.5 with >= 3
+weeks played, "" when nobody qualifies in either direction or there is
+no viewer, and "" (never a raise) when the trends lookup fails.
 Snap % (the QB stat) is the exception: it needs a >= 10-point move, since
 a starting QB's 1.5-4 point snap wobble is noise (Kaedon, 2026-12-08).
 """
@@ -79,8 +82,19 @@ def test_card_markup_rows_bars_and_chip(monkeypatch):
     ctx = _ctx(players_index=_index(), pids=("100", "101", "102", "103", "104", "105"))
     out = _render(monkeypatch, ctx)
     assert '<section class="os-card usage-movers-card">' in out
-    assert "Usage risers" in out
+    # One merged card: Risers is a section inside it, not its own card.
+    assert out.count('<section class="os-card usage-movers-card">') == 1
+    assert "Usage movers" in out
+    assert '<span class="um-section-label">Risers</span>' in out
     assert "last 3 weeks vs season average" in out
+    # One-time header legend explains the unlabelled bars.
+    assert 'class="um-legend"' in out
+    assert '<span class="um-swatch um-swatch-season"></span>Season' in out
+    assert '<span class="um-swatch um-swatch-recent"></span>Last 3' in out
+    # No fallers qualify in this trend set, so no Fallers section.
+    assert '<span class="um-section-label">Fallers</span>' not in out
+    # Bars carry no per-bar text labels anymore.
+    assert "um-bar-lab" not in out
     # Top 3 only, sorted by delta desc.
     assert out.count('<li class="usage-mover player-clickable"') == 3
     assert "Snap Riser" in out and "Target Riser" in out and "Third Riser" in out

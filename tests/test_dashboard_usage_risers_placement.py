@@ -1,8 +1,9 @@
-"""Usage risers and League Awards placement on the Season Hub (redesign).
+"""Usage movers and League Awards placement on the Season Hub (redesign).
 
-The "Usage risers" card (the viewer's top-3 rostered players with rising
-usage) renders as its own card in the main column, below the Next steps
-action queue.
+The merged "Usage movers" card (Risers section + Fallers section, each
+the viewer's top-3 rostered players moving that way) renders as one
+card in the main column, below the Next steps action queue. There is
+no separate Fallers card.
 
 The League Awards section renders in the right column as a single-column
 stack of clean cards.
@@ -32,6 +33,12 @@ def _block(src: str, start_marker: str, end_marker: str) -> str:
 def test_usage_risers_still_computed_for_viewer():
     src = _src()
     assert "usage_movers_html = _render_usage_movers(ctx, viewer_roster_id)" in src
+
+
+def test_no_separate_fallers_card_anywhere():
+    src = _src()
+    assert "usage_fallers_html" not in src
+    assert "_render_usage_fallers" not in src
 
 
 def test_usage_risers_render_as_separate_card_in_main_column():
