@@ -6270,6 +6270,8 @@ def api_matchup_win_graph():
                 "pts": key["pts"], "text": key["text"],
                 "headshot": _headshot(key["pid"]),
             }
+            if key.get("sub_text"):
+                point["key"]["sub_text"] = key["sub_text"]
         points.append(point)
 
     body = {

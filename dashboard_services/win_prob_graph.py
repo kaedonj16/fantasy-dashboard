@@ -185,13 +185,12 @@ def short_play_text(stat_line: Any, is_td: bool = False) -> str:
                 return v
         return 0.0
 
-    # Two-point conversions carry their own keys, never scrimmage yards.
-    if g("rec_2pt"):
-        return "Two-Point Conversion Catch"
-    if g("rush_2pt"):
-        return "Two-Point Conversion Run"
-    if g("pass_2pt"):
-        return "Two-Point Conversion Pass"
+    # Touchdowns outrank conversions: a line that carries BOTH a TD and
+    # a two-point key (ScoreZone packs a TD and its conversion into one
+    # booth line, and the merged extractor accumulates both onto the
+    # scorer's line) is the touchdown. The conversion is reported
+    # separately as the key play's secondary text (see build_series);
+    # a line with ONLY conversion keys still labels as a conversion.
     # Defensive scores / takeaways.
     if g("def_td"):
         if g("def_int"):
@@ -205,6 +204,13 @@ def short_play_text(stat_line: Any, is_td: bool = False) -> str:
         return _yard_phrase(_yds(g("rush_yds")), "Rushing Touchdown")
     if g("pass_td"):
         return _yard_phrase(_yds(g("pass_yds")), "Touchdown Pass")
+    # Two-point conversions carry their own keys, never scrimmage yards.
+    if g("rec_2pt"):
+        return "Two-Point Conversion Catch"
+    if g("rush_2pt"):
+        return "Two-Point Conversion Run"
+    if g("pass_2pt"):
+        return "Two-Point Conversion Pass"
     if g("fgm"):
         dist = _yds(g("fg_yds", "fg_long"))
         return _yard_phrase(dist, "Field Goal") if dist else "Field Goal"
@@ -225,6 +231,76 @@ def short_play_text(stat_line: Any, is_td: bool = False) -> str:
     if g("sacks"):
         return "Sack"
     return ""
+
+
+_TWO_POINT_KEYS = ("rec_2pt", "rush_2pt", "pass_2pt")
+_TD_KEYS = ("pass_td", "rec_td", "rush_td", "def_td")
+
+
+def _line_val(stat_line: Any, key: str) -> float:
+    if not isinstance(stat_line, dict):
+        return 0.0
+    try:
+        return float(stat_line.get(key) or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _two_point_text(stat_line: Any) -> str:
+    """Conversion label for a line carrying a two-point key, else ''."""
+    if _line_val(stat_line, "rec_2pt"):
+        return "Two-Point Conversion Catch"
+    if _line_val(stat_line, "rush_2pt"):
+        return "Two-Point Conversion Run"
+    if _line_val(stat_line, "pass_2pt"):
+        return "Two-Point Conversion Pass"
+    return ""
+
+
+def _slot_has_td(slot: dict) -> bool:
+    for row in slot["rows"]:
+        if row.get("is_td"):
+            return True
+        line = row.get("stat_line")
+        if any(_line_val(line, k) for k in _TD_KEYS):
+            return True
+    return False
+
+
+def _slot_conversion_text(slot: dict) -> str:
+    for row in slot["rows"]:
+        text = _two_point_text(row.get("stat_line"))
+        if text:
+            return text
+    return ""
+
+
+def _merge_conversion_slots(placed: List[dict]) -> List[dict]:
+    """Fold a conversion-only play into the touchdown it followed.
+
+    A TD and its two-point try are ONE scoring sequence (Kaedon
+    2026-12-18: the popover credited Herbert's conversion pass with
+    the TD's +6.56). ScoreZone usually packs both into a single booth
+    line (one play), but when the try arrives as its own play it must
+    not become a separate series point / key play: fold its rows into
+    the immediately preceding play of the same game when that play is
+    a touchdown, keeping the TD's timestamp and position. A conversion
+    with no preceding TD play in the same game is left alone.
+    """
+    merged: List[dict] = []
+    for slot in placed:
+        if (
+            merged
+            and _slot_conversion_text(slot)
+            and not _slot_has_td(slot)
+            and merged[-1]["game_id"] == slot["game_id"]
+            and _slot_has_td(merged[-1])
+        ):
+            merged[-1]["rows"].extend(slot["rows"])
+            merged[-1]["_conv_text"] = _slot_conversion_text(slot)
+            continue
+        merged.append(slot)
+    return merged
 
 
 def _game_teams(game_id: str) -> tuple:
@@ -372,6 +448,7 @@ def build_series(
         placed.append(slot)
     if not placed:
         return None
+    placed = _merge_conversion_slots(placed)
 
     # Each starter's NFL game: from his own plays first, else from his
     # team's appearance in any captured game's id.
@@ -471,11 +548,13 @@ def build_series(
         # Score this play: bank each starter row's line; the key-play
         # hero is the starter who scored the most on the play.
         hero = None
+        hero_row = None
         for row in slot["rows"]:
             pid = str(row.get("pid") or "")
             pts = _play_points(row.get("stat_line"), scoring, starters[pid]["pos"])
             banked[pid] += pts
             if pts > 0 and (hero is None or pts > hero["pts"]):
+                hero_row = row
                 hero = {
                     "pid": pid,
                     "name": starters[pid]["name"],
@@ -488,6 +567,35 @@ def build_series(
                         row.get("stat_line"), bool(row.get("is_td"))
                     ) or slot["text"],
                 }
+        if hero is not None:
+            # TD + conversion is one key play (Kaedon 2026-12-18): the
+            # conversion rides UNDER the touchdown as secondary text,
+            # never as the headline with the TD's points, and the
+            # points are the sequence total (the hero's own rows in
+            # this slot plus the conversion rows on his side).
+            conv_text = slot.get("_conv_text") or ""
+            if not conv_text and hero_row is not None:
+                conv_text = _two_point_text(hero_row.get("stat_line"))
+            if not conv_text:
+                conv_text = _slot_conversion_text(slot)
+            if conv_text and hero["text"] != conv_text:
+                hero["sub_text"] = conv_text
+                extra = 0.0
+                for row in slot["rows"]:
+                    if row is hero_row:
+                        continue
+                    rpid = str(row.get("pid") or "")
+                    if side_of.get(rpid) != hero["side"]:
+                        continue
+                    if rpid != hero["pid"] and not _two_point_text(
+                        row.get("stat_line")
+                    ):
+                        continue
+                    extra += _play_points(
+                        row.get("stat_line"), scoring, starters[rpid]["pos"]
+                    )
+                if extra:
+                    hero["pts"] = round(hero["pts"] + extra, 2)
         prob = _prob(i)
         if prob is None:
             continue

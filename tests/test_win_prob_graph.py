@@ -271,6 +271,122 @@ def test_key_play_is_top_scorer_on_the_play():
     assert key["text"] == "60 Yard Touchdown Catch"
 
 
+# ── TD + two-point conversion: ONE key play (Kaedon 2026-12-18) ──────────
+
+SCORING_2PT = {**SCORING, "pass_2pt": 2, "rec_2pt": 2, "rush_2pt": 2}
+
+
+def _series_2pt(plays, **kw):
+    return wpg.build_series(
+        left_starters=LEFT, right_starters=RIGHT, proj_map=PROJ,
+        scoring_settings=SCORING_2PT, plays=plays, **kw,
+    )
+
+
+def _td_conv_plays_packed():
+    # ScoreZone packs a TD and its conversion into ONE booth line: the
+    # conversion actors arrive as extra rows on the SAME play_id.
+    return _comeback_plays() + [
+        _play("p3", 3, _ts(27, 16, 14), "4", "0:10", "LQB", "Left QB", "KC",
+              {"pass_2pt": 1}, "bomb TD, conversion good"),
+        _play("p3", 3, _ts(27, 16, 14), "4", "0:10", "LWR", "Left WR", "KC",
+              {"rec_2pt": 1}, "bomb TD, conversion good"),
+    ]
+
+
+def _td_conv_plays_separate():
+    # The same sequence when the try is captured as its OWN play
+    # immediately after the touchdown play.
+    return _comeback_plays() + [
+        _play("p4", 4, _ts(27, 16, 15), "4", "0:10", "LQB", "Left QB", "KC",
+              {"pass_2pt": 1}, "conversion good"),
+        _play("p4", 4, _ts(27, 16, 15), "4", "0:10", "LWR", "Left WR", "KC",
+              {"rec_2pt": 1}, "conversion good"),
+    ]
+
+
+def test_short_play_text_td_outranks_conversion_on_a_merged_line():
+    s = wpg.short_play_text
+    # A line carrying both the TD and the conversion (merged extractor
+    # shape) labels as the touchdown, never the conversion.
+    assert s({"pass_yds": 14, "pass_td": 1, "pass_2pt": 1}, True) \
+        == "14 Yard Touchdown Pass"
+    assert s({"rec": 1, "rec_yds": 16, "rec_td": 1, "rec_2pt": 1}, True) \
+        == "16 Yard Touchdown Catch"
+    # A pure conversion line still labels as a conversion.
+    assert s({"pass_2pt": 1}) == "Two-Point Conversion Pass"
+
+
+def test_td_conversion_packed_play_is_one_key_play_td_primary():
+    out = _series_2pt(_td_conv_plays_packed())
+    keys = [p["key"] for p in out["points"] if p.get("key")]
+    bomb = [k for k in keys if k["name"] == "Left WR"]
+    assert len(bomb) == 1
+    key = bomb[0]
+    # TD is the headline; the conversion rides underneath as sub_text.
+    assert key["text"] == "60 Yard Touchdown Catch"
+    assert key["sub_text"] == "Two-Point Conversion Pass"
+    # Combined points: TD catch 13.0 + conversion (2 pass + 2 catch).
+    assert key["pts"] == pytest.approx(17.0)
+    # No key play anywhere headlines a two-point conversion here.
+    assert all(not k["text"].startswith("Two-Point") for k in keys)
+
+
+def test_td_and_following_conversion_play_merge_into_one_point():
+    packed = _series_2pt(_td_conv_plays_packed())
+    separate = _series_2pt(_td_conv_plays_separate())
+    # The separate conversion play adds NO series point of its own and
+    # banks the same totals: both capture shapes give the same graph.
+    assert len(separate["points"]) == len(packed["points"])
+    assert separate["points"][-1]["left_pts"] \
+        == pytest.approx(packed["points"][-1]["left_pts"])
+    keys = [p["key"] for p in separate["points"] if p.get("key")]
+    bomb = [k for k in keys if k["name"] == "Left WR"][0]
+    assert bomb["text"] == "60 Yard Touchdown Catch"
+    assert bomb["sub_text"] == "Two-Point Conversion Pass"
+    assert bomb["pts"] == pytest.approx(17.0)
+    assert all(not k["text"].startswith("Two-Point") for k in keys)
+
+
+def test_qb_td_plus_conversion_credits_combined_points_not_conversion():
+    # Kaedon's screenshot case: the QB threw the TD and the conversion
+    # (the receiver is not a starter, so the QB is the hero). The key
+    # play is the TD pass at the combined 6.56, not a "Two-Point
+    # Conversion Pass" carrying the TD's points.
+    plays = [
+        _play("q1", 1, _ts(27, 13, 2), "1", "13:00", "RQB", "Right QB", "BUF",
+              {"pass_yds": 30, "pass_cmp": 1, "pass_att": 1}, "complete 30"),
+        _play("q1", 1, _ts(27, 13, 2), "1", "13:00", "RWR", "Right WR", "BUF",
+              {"rec": 1, "rec_yds": 30}, "complete 30"),
+        _play("q2", 2, _ts(27, 16, 14), "4", "0:10", "LQB", "Left QB", "KC",
+              {"pass_yds": 14, "pass_td": 1, "pass_cmp": 1, "pass_att": 1},
+              "TD pass", is_td=True),
+        _play("q2", 2, _ts(27, 16, 14), "4", "0:10", "LQB", "Left QB", "KC",
+              {"pass_2pt": 1}, "TD pass, conversion good"),
+    ]
+    out = _series_2pt(plays)
+    keys = [p["key"] for p in out["points"] if p.get("key")]
+    assert len(keys) == 1
+    key = keys[0]
+    assert key["name"] == "Left QB"
+    assert key["text"] == "14 Yard Touchdown Pass"
+    assert key["sub_text"] == "Two-Point Conversion Pass"
+    # 14 * 0.04 + 4 (TD) + 2 (conversion) = 6.56.
+    assert key["pts"] == pytest.approx(6.56)
+
+
+def test_endpoint_key_carries_sub_text(monkeypatch):
+    client = _win_graph_client(monkeypatch, _td_conv_plays_packed())
+    # The endpoint test client prices plays under SCORING (no 2pt keys),
+    # so only the label plumbing is asserted here; combined points are
+    # covered by the build_series tests above.
+    body = client.get(_URL).get_json()
+    keys = [p["key"] for p in body["points"] if p.get("key")]
+    bomb = [k for k in keys if k["name"] == "Left WR"][0]
+    assert bomb["text"] == "60 Yard Touchdown Catch"
+    assert bomb["sub_text"] == "Two-Point Conversion Pass"
+
+
 def test_select_key_points_threshold_and_cap():
     points = []
     for i in range(12):
@@ -589,6 +705,80 @@ def test_popover_shows_on_hover_not_drag():
     hit_move = hit_move[:hit_move.index("hit.addEventListener('pointerleave'")]
     assert "if (!scrubbing) return;" in hit_move
     assert "showPop" in hit_move
+
+
+# ── key markers + popover delta + line-only hover (Kaedon 2026-12-18) ─────
+
+def _wpg_js():
+    js = (_ROOT / "static" / "app.js").read_text(encoding="utf-8")
+    wpg = js[js.index("window.brWinGraph = (function"):]
+    return wpg[:wpg.index("window.brRzm")]
+
+
+def test_key_marker_is_navy_dot_with_white_ring_not_diamond():
+    wpg = _wpg_js()
+    # Option 1: solid navy dot with a white ring on the line, a larger
+    # version of the scrub dot (r=4, same fill/stroke treatment).
+    assert "'<circle cx=\"' + p.x" in wpg
+    assert 'r="7" fill="' in wpg
+    assert 'stroke="#ffffff" stroke-width="2.2"' in wpg
+    assert "m-wpg-scrubdot" in wpg and 'r="4" fill="' in wpg
+    # The diamond is gone: no polygon marker anywhere in the module.
+    assert "<polygon" not in wpg
+    assert "0,-6.5 5,0 0,6.5 -5,0" not in wpg
+
+
+def test_key_markers_render_instantly_no_fade_or_stagger():
+    wpg = _wpg_js()
+    css = (_ROOT / "static" / "dashboard.css").read_text(encoding="utf-8")
+    marker = wpg[wpg.index("m-wpg-keymark"):]
+    marker = marker[:marker.index("</g>")]
+    # No per-marker animation delay / stagger in the render, and no
+    # pop-in keyframes left in the stylesheet.
+    assert "animation" not in marker
+    assert "wpgPop" not in css
+    assert "wpgPop" not in wpg
+
+
+def test_popover_delta_green_smaller_left_of_benefiting_pct():
+    wpg = _wpg_js()
+    css = (_ROOT / "static" / "dashboard.css").read_text(encoding="utf-8")
+    # The delta is computed from the previous point's probability and
+    # rendered inside a wrapper that sits the delta immediately left
+    # of the benefiting team's percentage (pctCell is used for both
+    # rows; the wrapper only appears on the key's side).
+    assert "m-wpg-pop-delta" in wpg
+    assert "m-wpg-pop-pctwrap" in wpg
+    assert "prevSrc.left_prob" in wpg
+    assert "key.sub_text" in wpg
+    # Plain green text, smaller than the 15px percentage, centered
+    # with it; no pill/background on the delta.
+    rule = _css_rule(css, ".m-wpg-pop-delta")
+    assert "font-size: 10.5px" in rule
+    assert "color: #4ade80" in rule
+    assert "background" not in rule
+    assert "border-radius" not in rule
+    wrap = _css_rule(css, ".m-wpg-pop-pctwrap")
+    assert "align-items: center" in wrap
+    pct = _css_rule(css, ".m-wpg-pop-pct")
+    assert "font-size: 15px" in pct
+
+
+def test_hover_popover_only_when_pointer_is_on_the_line():
+    wpg = _wpg_js()
+    # A transparent hit path follows the line exactly...
+    assert "m-wpg-linehit" in wpg
+    assert 'stroke-width="16"' in wpg
+    assert 'pointer-events="stroke"' in wpg
+    # ...and the chart hover handler gates on the pointer's distance
+    # to the line: off the line it hides the popover and shows
+    # nothing; a key marker (which sits on the line) always counts.
+    hover = wpg[wpg.index("chart.addEventListener('pointermove'"):]
+    hover = hover[:hover.index("chart.addEventListener('pointerleave'")]
+    assert "Math.abs(y - hp.y) > 11" in hover
+    assert "hidePop(el, st); return;" in hover
+    assert "closest('.m-wpg-keymark')" in hover
+    assert "showPop(el, st, hp)" in hover
 
 
 def test_open_state_survives_dom_swap_rerender():
