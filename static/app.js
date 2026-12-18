@@ -42440,11 +42440,27 @@ window.brWinGraph = (function () {
   var NAVY = '#122d4b';
   // Fixed 0-100 domain (yPix maps probability directly; no zoom or
   // domain fitting). The plot spans the full head width with zero side
-  // pads so the line's edges align with the team names below, and the
-  // plot is taller (640x400, the approved mock's ~340x214 aspect):
-  // the open graph takes the room the hidden H2H / game-line rows
-  // were using (Kaedon 2026-12-18).
+  // pads so the line's edges align with the team names below, and on
+  // mobile the plot is taller (640x400, the approved mock's ~340x214
+  // aspect): the open graph takes the room the hidden H2H / game-line
+  // rows were using (Kaedon 2026-12-18).
   var W = 640, H = 400, PADL = 0, PADR = 0, PADT = 12, PADB = 8;
+  // Desktop height cap: above the 640px breakpoint the chart used to
+  // scale its height with the card's width, so a ~700px desktop card
+  // got a ~440px plot that was mostly empty with the line squished at
+  // the bottom. The viewBox height is now chosen at render time (see
+  // chartHeight) so the RENDERED height stays at most DESKTOP_H_CAP px
+  // while the plot still spans the full card width; at/below 640px the
+  // approved tall 640x400 proportion is untouched (Kaedon 2026-12-18).
+  var DESKTOP_H_CAP = 230;
+  function chartHeight(chart) {
+    var mobile = window.matchMedia
+      && window.matchMedia('(max-width: 640px)').matches;
+    if (mobile) return H;
+    var cw = chart ? chart.clientWidth : 0;
+    if (!cw) return DESKTOP_H_CAP;
+    return Math.max(120, Math.round(W * DESKTOP_H_CAP / cw));
+  }
   var _fetchCache = {};
   // Expanded state per matchup, kept in module memory (not on the DOM
   // node): an in-place section/full-root refresh swaps the slide's DOM
@@ -42512,7 +42528,7 @@ window.brWinGraph = (function () {
   }
 
   function xPix(x) { return PADL + (x / 6) * (W - PADL - PADR); }
-  function yPix(prob) { return PADT + (1 - prob) * (H - PADT - PADB); }
+  function yPix(prob, h) { return PADT + (1 - prob) * ((h || H) - PADT - PADB); }
 
   // Catmull-Rom -> cubic bezier smoothing, presentation only. Win prob
   // moves in discrete per-play steps, and the old Fritsch-Carlson
@@ -42524,8 +42540,9 @@ window.brWinGraph = (function () {
   // y-range), so by the bezier convex-hull property the curve can
   // never overshoot past a segment's endpoints -- no invented highs
   // or lows, and markers/hover stay on the raw points.
-  function smoothPath(pts) {
+  function smoothPath(pts, h) {
     if (!pts || pts.length < 2) return '';
+    var base = (h || H) - PADB;
     function n2(v) { return Math.round(v * 100) / 100; }
     function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
     var out = 'M' + n2(pts[0].x) + ',' + n2(pts[0].y);
@@ -42534,9 +42551,9 @@ window.brWinGraph = (function () {
       var p3 = pts[Math.min(pts.length - 1, i + 2)];
       var lo = Math.min(p1.y, p2.y), hi = Math.max(p1.y, p2.y);
       var c1x = clamp(p1.x + (p2.x - p0.x) / 6, p1.x, p2.x);
-      var c1y = clamp(p1.y + (p2.y - p0.y) / 6, Math.max(lo, PADT), Math.min(hi, H - PADB));
+      var c1y = clamp(p1.y + (p2.y - p0.y) / 6, Math.max(lo, PADT), Math.min(hi, base));
       var c2x = clamp(p2.x - (p3.x - p1.x) / 6, p1.x, p2.x);
-      var c2y = clamp(p2.y - (p3.y - p1.y) / 6, Math.max(lo, PADT), Math.min(hi, H - PADB));
+      var c2y = clamp(p2.y - (p3.y - p1.y) / 6, Math.max(lo, PADT), Math.min(hi, base));
       out += 'C' + n2(c1x) + ',' + n2(c1y) + ' ' + n2(c2x) + ',' + n2(c2y)
         + ' ' + n2(p2.x) + ',' + n2(p2.y);
     }
@@ -42557,9 +42574,15 @@ window.brWinGraph = (function () {
   function renderChart(el, st) {
     var chart = el.querySelector('.m-wpg-chart');
     if (!chart) return;
+    // The height this render uses: mobile keeps the tall 640x400
+    // plot, desktop is capped (see chartHeight). Every geometry call
+    // below uses this same h, and showPop scales by st.H, so the
+    // rendered line, the scrub math and the viewBox always agree.
+    var h = chartHeight(chart);
+    st.H = h;
     var pts = [];
     st.data.points.forEach(function (p) {
-      var px = { x: xPix(p.x), y: yPix(p.left_prob), src: p };
+      var px = { x: xPix(p.x), y: yPix(p.left_prob, h), src: p };
       if (pts.length && Math.abs(pts[pts.length - 1].x - px.x) < 0.01) {
         pts[pts.length - 1] = px;
       } else {
@@ -42569,7 +42592,7 @@ window.brWinGraph = (function () {
     st.pix = pts;
     var parts = [];
     [0.25, 0.5, 0.75].forEach(function (g) {
-      var y = yPix(g);
+      var y = yPix(g, h);
       parts.push('<line x1="' + PADL + '" x2="' + (W - PADR) + '" y1="' + y + '" y2="' + y
         + '" stroke="' + SKY + '" stroke-opacity="' + (g === 0.5 ? 0.45 : 0.3)
         + '" stroke-width="1" stroke-dasharray="3 5"/>');
@@ -42585,11 +42608,11 @@ window.brWinGraph = (function () {
     for (var wI = 1; wI < 6; wI++) {
       if (wI > maxElapsed) break;
       var vx = xPix(wI);
-      parts.push('<line x1="' + vx + '" x2="' + vx + '" y1="' + PADT + '" y2="' + (H - PADB)
+      parts.push('<line x1="' + vx + '" x2="' + vx + '" y1="' + PADT + '" y2="' + (h - PADB)
         + '" stroke="rgba(100,116,139,0.16)" stroke-width="1"/>');
     }
-    var line = smoothPath(pts);
-    var base = H - PADB;
+    var line = smoothPath(pts, h);
+    var base = h - PADB;
     var endX = pts.length ? pts[pts.length - 1].x : xPix(0);
     parts.push('<path d="' + line + 'L' + endX + ',' + base + 'L' + xPix(0) + ',' + base
       + 'Z" fill="' + SKY + '" fill-opacity="0.07" stroke="none"/>');
@@ -42608,9 +42631,9 @@ window.brWinGraph = (function () {
       + '" stroke="' + NAVY + '" stroke-opacity="0.45" stroke-width="1" visibility="hidden"/>');
     parts.push('<circle class="m-wpg-scrubdot" r="4" fill="' + NAVY + '" stroke="#ffffff" '
       + 'stroke-width="1.6" visibility="hidden"/>');
-    parts.push('<rect class="m-wpg-hit" x="0" y="0" width="' + W + '" height="' + H
+    parts.push('<rect class="m-wpg-hit" x="0" y="0" width="' + W + '" height="' + h
       + '" fill="transparent"/>');
-    chart.innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" '
+    chart.innerHTML = '<svg viewBox="0 0 ' + W + ' ' + h + '" role="img" '
       + 'aria-label="Win probability graph">' + parts.join('') + '</svg>';
     st.svg = chart.querySelector('svg');
     wireScrub(el, st);
@@ -42699,7 +42722,7 @@ window.brWinGraph = (function () {
     var stageW = stage.clientWidth;
     var stageH = stage.clientHeight;
     var scaleX = stageW / W;
-    var scaleY = stageH / H;
+    var scaleY = stageH / (st.H || H);
     var pxX = pixPoint.x * scaleX;
     var pxY = pixPoint.y * scaleY;
     var popW = pop.offsetWidth;
