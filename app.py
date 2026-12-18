@@ -4219,6 +4219,23 @@ def start_score_pos_anchors(season, week, scoring_settings=None) -> dict:
 # rank-based and are computed elsewhere; only this printed index
 # changed.
 _SS_POOL_POSITIONS = ("QB", "RB", "WR", "TE")
+# Positions the pool SCORES (by_pid + by_pos). Wider than
+# _SS_POOL_POSITIONS: K/DEF bundles exist (the bundle builder's
+# _BUNDLE_POSITIONS includes them) and the Start/Sit page / Lineup Lab
+# score those rows through compute_start_score, so the swap overlays
+# that read by_pid (Next Steps, portfolio Front Office) must rank
+# K/DEF swaps on start score too. Leaving them out made those
+# surfaces fall back to raw projections for K/DEF only and contradict
+# the Lab (Week 15, 2026: Next Steps said start Washington D/ST, proj
+# 6.3, over Seattle, proj 5.0, while the Lab's start score ranked
+# Seattle higher). K/DEF scores are TRIMMED, though (2026-12-17
+# audit): projection x the one leg that belongs to the position
+# (DEF: inverted opponent-total Vegas; K: weather), every other leg
+# neutralized at the scoring call sites. The printed league index
+# (start_score_league_index) stays gated on _SS_POOL_POSITIONS: no
+# K/DEF index is printed anywhere today, and widening the pool's
+# scoring must not invent one.
+_SS_POOL_SCORE_POSITIONS = ("QB", "RB", "WR", "TE", "K", "DEF")
 
 
 def start_score_pool_anchor(values):
@@ -4289,6 +4306,8 @@ def start_score_pool_scores(season, week, scoring_settings=None) -> dict:
       scoring (``load_start_score_bundles_for_scoring``: canonical variant
       bundles directly, any other scoring re-derived under the league's
       own settings). This is the ranked pool whenever bundles exist.
+      K/DEF values are the trimmed variant (projection x the position's
+      one kept leg; see the trim block in the scoring loop).
     * ``kind == "proj"``: last-resort fallback for when no bundles exist
       at all (batch not run / DB unreachable). Values are raw weekly
       projections for the whole pool, from the same scan
@@ -4376,7 +4395,7 @@ def start_score_pool_scores(season, week, scoring_settings=None) -> dict:
                 if not isinstance(bundle, dict):
                     continue
                 pos = str(bundle.get("pos") or "").upper()
-                if pos not in _SS_POOL_POSITIONS:
+                if pos not in _SS_POOL_SCORE_POSITIONS:
                     continue
                 # Pool-level exclusion (2026-10 rating rework): IR / Out
                 # / PUP / NFI players are removed before ranking and the
@@ -4461,9 +4480,53 @@ def start_score_pool_scores(season, week, scoring_settings=None) -> dict:
                         lead_pid=_lead_pid, lead_status=_lead_status,
                         lead_on_bye=_lead_bye,
                         lead_released=_p_released)
+                # Scoring inputs that the K/DEF trim below can
+                # neutralize; skill positions pass the bundle's values
+                # through untouched.
+                _p_imp = bundle.get("implied_total")
+                _p_opp_imp = bundle.get("opp_implied_total")
+                _p_bust = bundle.get("bust_rate")
+                _p_weather = bundle.get("weather_kind")
+                _p_oline = bundle.get("oline_index")
+                _p_plays = bundle.get("expected_team_plays")
+                _p_avg_plays = bundle.get("league_average_plays")
+                _p_role = bundle.get("role_confidence")
+                if pos in ("K", "DEF"):
+                    # Trimmed K/DEF scoring (2026-12-17 audit of the
+                    # generic formula on 2026 Weeks 4-14: the PPG-history
+                    # legs ranked DEF WORSE than the raw projection, the
+                    # oline leg reads the defense's OWN team's line, and
+                    # the pace leg reads its own OFFENSE's plays). A K
+                    # or DEF pool score is the projection times ONE leg:
+                    # DEF keeps only the inverted opponent-total Vegas
+                    # leg, K keeps only the weather leg. Every other
+                    # input is neutralized here rather than forking
+                    # compute_start_score. (The projection cap / return
+                    # shade above stay: they are projection inputs, and
+                    # both are no-ops for K/DEF bundles, whose
+                    # exp_last4_ppg is None and absence_weeks unset.)
+                    _p_last4 = None
+                    _p_recent = 0.0
+                    _p_season = 0.0
+                    _p_usage = None
+                    _p_bust = None
+                    _p_oline = None
+                    _p_plays = None
+                    _p_avg_plays = None
+                    _p_role = None
+                    if pos == "DEF":
+                        _p_weather = None
+                    else:  # K: no Vegas leg at all.
+                        _p_imp = None
+                        _p_opp_imp = None
                 try:
                     _p_def_rank, _p_def_total = _pool_def_rank(
                         pos, bundle.get("opponent"))
+                    if pos in ("K", "DEF"):
+                        # No matchup-rating rows exist for K/DEF today,
+                        # and the trim keeps the tiebreaker out even if
+                        # rows appear: one leg only.
+                        _p_def_rank, _p_def_total = None, None
                     score, _, _ = _pool_score(
                         _p_proj,
                         on_bye=bool(bundle.get("on_bye")),
@@ -4484,17 +4547,15 @@ def start_score_pool_scores(season, week, scoring_settings=None) -> dict:
                         injury_status=(_live_status
                                        or bundle.get("injury_status")),
                         played_games=bundle.get("played_games"),
-                        implied_total=bundle.get("implied_total"),
-                        opp_implied_total=bundle.get("opp_implied_total"),
-                        bust_rate=bundle.get("bust_rate"),
-                        weather_kind=bundle.get("weather_kind"),
+                        implied_total=_p_imp,
+                        opp_implied_total=_p_opp_imp,
+                        bust_rate=_p_bust,
+                        weather_kind=_p_weather,
                         position=pos,
-                        oline_index=bundle.get("oline_index"),
-                        expected_team_plays=bundle.get(
-                            "expected_team_plays"),
-                        league_average_plays=bundle.get(
-                            "league_average_plays"),
-                        role_confidence=bundle.get("role_confidence"),
+                        oline_index=_p_oline,
+                        expected_team_plays=_p_plays,
+                        league_average_plays=_p_avg_plays,
+                        role_confidence=_p_role,
                         snap_trend=_p_trend,
                         low_total_team=bool(
                             bundle.get("low_total_team")),
@@ -4531,7 +4592,7 @@ def start_score_pool_scores(season, week, scoring_settings=None) -> dict:
                 meta = index.get(str(pid)) or index.get(pid) or {}
                 pos = _pool_ssp(
                     (meta.get("pos") or meta.get("position") or ""))
-                if not pos or pos not in _SS_POOL_POSITIONS:
+                if not pos or pos not in _SS_POOL_SCORE_POSITIONS:
                     continue
                 # Same pool exclusion as the bundle path: IR / Out / PUP /
                 # NFI never enter the ranked pool (feeds sometimes keep a
@@ -14953,8 +15014,8 @@ def _next_steps_lineup_actions(ctx: dict, viewer_roster_id) -> list:
             # the boards (Week 13: it said start Judkins, proj 11.5 /
             # score 10.94, over Gordon, proj 9.7 / score 11.35). The
             # pool's by_pid values ARE that score under this league's own
-            # scoring settings; players the pool does not score (K/DEF,
-            # a missing bundle) keep their projection in the map, and a
+            # scoring settings; players the pool does not score (a
+            # missing bundle) keep their projection in the map, and a
             # pool failure leaves the whole map projection-based
             # (fail-open, exactly as before this change).
             value_map = dict(proj_map)
@@ -21062,29 +21123,56 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
             if _cons and not _cons.get("small_sample"):
                 _bust = _cons.get("bust_rate")
             _ol_ss = _oline_for_player(season, team, pos)
+        # Trimmed K/DEF scoring (2026-12-17 audit; mirrors the pool in
+        # start_score_pool_scores so this page and the swap overlays
+        # can never split): for a K or DEF row the score is the
+        # projection times ONE leg -- DEF keeps only the inverted
+        # opponent-total Vegas leg, K keeps only the weather leg --
+        # and every other scoring input is neutralized at the call.
+        # Display fields (oline, play_volume, the raw factor sources)
+        # keep the real values; only the score's inputs trim. Skill
+        # positions pass every input through untouched.
+        if pos in ("K", "DEF"):
+            _sc_recent, _sc_season, _sc_last4 = 0.0, 0.0, None
+            _sc_def_rank, _sc_def_total = None, None
+            _sc_usage, _sc_bust, _sc_oline = None, None, None
+            _sc_plays, _sc_avg_plays, _sc_role = None, None, None
+            _sc_imp = _imp_ss if pos == "DEF" else None
+            _sc_opp_imp = _opp_imp_ss if pos == "DEF" else None
+            _sc_wx = _wx_kind if pos == "K" else None
+        else:
+            _sc_recent, _sc_season, _sc_last4 = (
+                _adj_recent, _adj_season, _form_last4)
+            _sc_def_rank, _sc_def_total = def_rank, def_total
+            _sc_usage, _sc_bust = _adj_usage, _bust
+            _sc_oline = (_ol_ss or {}).get("primary_value")
+            _sc_plays = _pace_ss.get("expected_team_plays")
+            _sc_avg_plays = _pace_ss.get("league_average_plays")
+            _sc_role = _role_conf_ss
+            _sc_imp, _sc_opp_imp, _sc_wx = _imp_ss, _opp_imp_ss, _wx_kind
         score, _factors, demotion = compute_start_score(
             _adj_proj,
             on_bye=on_bye,
-            recent_ppg=_adj_recent,
-            season_ppg=_adj_season,
+            recent_ppg=_sc_recent,
+            season_ppg=_sc_season,
             # Form blend: last-4-played PPG resolved above from the same
             # bundle/derivation as every other rating input here, with
             # the lead filter applied when the room lead is active.
-            last4_ppg=_form_last4,
-            def_rank=def_rank,
-            def_total=def_total,
-            usage_delta=_adj_usage,
+            last4_ppg=_sc_last4,
+            def_rank=_sc_def_rank,
+            def_total=_sc_def_total,
+            usage_delta=_sc_usage,
             usage_season_avg=_ut_ss.get("season_avg"),
             injury_status=injury_status,
-            implied_total=_imp_ss,
-            opp_implied_total=_opp_imp_ss,
-            bust_rate=_bust,
-            weather_kind=_wx_kind,
+            implied_total=_sc_imp,
+            opp_implied_total=_sc_opp_imp,
+            bust_rate=_sc_bust,
+            weather_kind=_sc_wx,
             position=pos,
-            oline_index=(_ol_ss or {}).get("primary_value"),
-            expected_team_plays=_pace_ss.get("expected_team_plays"),
-            league_average_plays=_pace_ss.get("league_average_plays"),
-            role_confidence=_role_conf_ss,
+            oline_index=_sc_oline,
+            expected_team_plays=_sc_plays,
+            league_average_plays=_sc_avg_plays,
+            role_confidence=_sc_role,
             played_games=_played_ss,
             snap_trend=_adj_trend,
             low_total_team=bool(_bun.get("low_total_team")) if _bun is not None else (team in _ss_low_total_teams),

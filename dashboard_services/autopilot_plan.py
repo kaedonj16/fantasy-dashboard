@@ -234,7 +234,41 @@ def _player_score(canon_pid: str, bundles: Dict[str, dict], season: int,
             lead_pid=lead_pid, lead_status=lead_status, lead_on_bye=lead_bye,
             lead_released=released)
 
+    # Scoring inputs that the K/DEF trim below can neutralize; skill
+    # positions pass the bundle's values through untouched.
+    imp = bundle.get("implied_total")
+    opp_imp = bundle.get("opp_implied_total")
+    bust = bundle.get("bust_rate")
+    weather = bundle.get("weather_kind")
+    oline = bundle.get("oline_index")
+    exp_plays = bundle.get("expected_team_plays")
+    avg_plays = bundle.get("league_average_plays")
+    role_conf = bundle.get("role_confidence")
+    if pos in ("K", "DEF"):
+        # Trimmed K/DEF scoring (2026-12-17 audit), identical to the
+        # pool's trim in app.start_score_pool_scores -- this scorer is
+        # pool-identical by contract, so it trims where the pool trims:
+        # DEF keeps only the inverted opponent-total Vegas leg, K
+        # keeps only the weather leg, every other leg neutralized.
+        last4 = None
+        recent = 0.0
+        season_ppg = 0.0
+        usage = None
+        bust = None
+        weather = None if pos == "DEF" else weather
+        oline = None
+        exp_plays = None
+        avg_plays = None
+        role_conf = None
+        if pos == "K":
+            imp = None
+            opp_imp = None
+
     def_rank, def_total = _def_rank(season, pos, bundle.get("opponent"))
+    if pos in ("K", "DEF"):
+        # No matchup-rating rows exist for K/DEF today, and the trim
+        # keeps the tiebreaker out even if rows appear: one leg only.
+        def_rank, def_total = None, None
     try:
         score, _factors, _demotion = compute_start_score(
             proj,
@@ -248,15 +282,15 @@ def _player_score(canon_pid: str, bundles: Dict[str, dict], season: int,
             usage_season_avg=bundle.get("usage_season_avg"),
             injury_status=status,
             played_games=bundle.get("played_games"),
-            implied_total=bundle.get("implied_total"),
-            opp_implied_total=bundle.get("opp_implied_total"),
-            bust_rate=bundle.get("bust_rate"),
-            weather_kind=bundle.get("weather_kind"),
+            implied_total=imp,
+            opp_implied_total=opp_imp,
+            bust_rate=bust,
+            weather_kind=weather,
             position=pos,
-            oline_index=bundle.get("oline_index"),
-            expected_team_plays=bundle.get("expected_team_plays"),
-            league_average_plays=bundle.get("league_average_plays"),
-            role_confidence=bundle.get("role_confidence"),
+            oline_index=oline,
+            expected_team_plays=exp_plays,
+            league_average_plays=avg_plays,
+            role_confidence=role_conf,
             snap_trend=trend,
             low_total_team=bool(bundle.get("low_total_team")),
         )
