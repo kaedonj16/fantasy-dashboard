@@ -62,10 +62,12 @@ def _ctx():
 def test_this_week_computes_the_swap():
     html, swap_count = _build_lineup_this_week(_ctx())
     assert swap_count == 1
-    # Metric band: current 80.0, optimal 86.5, +6.5 available.
+    # Stat strip: current 80.0, optimal 86.5. The +6.5 gain lives only
+    # in the swap pill / reason now, no Available tile repeating it.
     assert "80.0" in html and "86.5" in html and "+6.5" in html
     assert "Current proj" in html and "Optimal proj" in html
-    assert "Available" in html
+    assert "Available" not in html
+    assert "lw-d" not in html
     # Win prob moves with the optimal lineup (carousel function).
     assert "Win prob" in html and "→" in html
     # The swap itself: Weak Back out, Bench Back in, with the honest reason.
@@ -253,11 +255,67 @@ def test_this_week_no_swap_collapses_to_starters_list():
 def test_this_week_swap_state_keeps_table_and_full_band():
     html, swap_count = _build_lineup_this_week(_ctx())
     assert swap_count == 1
-    # Full band: Current, Optimal, Available, Win prob.
-    assert _metric_tiles(html) == 4
+    # Full strip: Current, Optimal, Win prob (no Available tile).
+    assert _metric_tiles(html) == 3
     assert "lw-metrics-solo" not in html
     # Comparison table (not the collapsed starters list).
     assert "lw-table" in html and "lw-stlist" not in html
+
+
+# ── Start-score selection (the Start/Sit alignment fix) ─────────────────
+# The solver used to run on raw projections only, contradicting the
+# Start/Sit board. Selection now runs on start_score_pool_scores overlaid
+# on the projection map (Next Steps / push precedent), with a 0.5 floor
+# on the score path; the proj tiles stay projection sums.
+
+
+def _with_pool(monkeypatch, scores):
+    import app as app_module
+
+    if scores is None:
+        pool = {"kind": None, "by_pos": {}, "by_pid": {}}
+    else:
+        pool = {"kind": "score", "by_pos": {}, "by_pid": dict(scores)}
+    monkeypatch.setattr(
+        app_module, "start_score_pool_scores", lambda *a, **k: pool)
+
+
+def test_score_order_beats_projection_order_no_swap(monkeypatch):
+    # Gordon/Judkins shape: Bench Back out-projects Weak Back 14.5 to
+    # 8.0, but his start score is lower (10.0 vs 12.0). No swap.
+    _with_pool(monkeypatch, {
+        "q1": 24.0, "r1": 18.0, "r2": 12.0, "w1": 19.0, "t1": 11.0,
+        "b1": 10.0})
+    html, swap_count = _build_lineup_this_week(_ctx())
+    assert swap_count == 0
+    assert "Swap +" not in html
+    assert "start-score-optimal" in html
+
+
+def test_genuine_score_upgrade_surfaces_with_score_copy(monkeypatch):
+    # Bench Back's start score (16.0) clears Weak Back's (9.0): the swap
+    # fires, the pill and reason quote the score delta, and the tiles
+    # still show the projection sums (80.0 current, 86.5 optimal).
+    _with_pool(monkeypatch, {
+        "q1": 24.0, "r1": 18.0, "r2": 9.0, "w1": 19.0, "t1": 11.0,
+        "b1": 16.0})
+    html, swap_count = _build_lineup_this_week(_ctx())
+    assert swap_count == 1
+    # The banner escapes the reason, so the apostrophes render as &#x27;.
+    assert "Bench Back&#x27;s start score is 16.0 vs Weak Back&#x27;s 9.0." in html
+    assert "Swap +7.0" in html
+    assert "80.0" in html and "86.5" in html
+
+
+def test_sub_half_point_score_edge_is_a_coin_flip(monkeypatch):
+    # Bench Back out-scores Weak Back by only 0.3 total: under the 0.5
+    # floor the score path recommends nothing.
+    _with_pool(monkeypatch, {
+        "q1": 24.0, "r1": 18.0, "r2": 12.0, "w1": 19.0, "t1": 11.0,
+        "b1": 12.3})
+    html, swap_count = _build_lineup_this_week(_ctx())
+    assert swap_count == 0
+    assert "Swap +" not in html
 
 
 def test_wrapper_seg_defaults_to_this_week():

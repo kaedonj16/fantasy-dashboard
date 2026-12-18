@@ -107,7 +107,16 @@ def test_scout_positional_edge_flags_underdog():
             "right": {"roster_id": "2", "starters": [{"pid": "222"}]},
         }
     ]))
-    assert "You favored by" in html
+    assert "You are favored by" in html
+    # The margin appears once: no favored-by pill repeating it in the
+    # Positional Edge head, and no page-head dual title above the card
+    # (the hub tab already says Scout).
+    assert "You favored by" not in html
+    assert "page-head" not in html
+    assert "<h1" not in html
+    # Their QB slot is empty: the gameplan call says so instead of
+    # trailing off at a dangling "vs".
+    assert "an empty QB slot" in html
 
 
 def test_scout_missing_proj_is_labeled():

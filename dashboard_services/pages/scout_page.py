@@ -383,6 +383,28 @@ def build_scout_body(ctx: dict) -> str:
 
     have_proj = any(p["proj"] is not None for p in opp_starters + you_starters)
 
+    # Start-score overlay for the advice layer only (the bench pivots
+    # below): the same league-scored pool Start/Sit, Next Steps and the
+    # Lineup tab rank on. The verdict, totals, win prob and Positional
+    # Edge stay projection-based so the edges still sum to the margin.
+    # Players the pool does not score keep their projection, and a pool
+    # failure leaves every comparison projection-based (fail-open).
+    score_by_pid: dict = {}
+    try:
+        from app import start_score_pool_scores
+        _pool = start_score_pool_scores(
+            int(season), int(matchup_week),
+            scoring or ctx.get("scoring_settings"),
+        ) or {}
+        if _pool.get("kind") == "score":
+            for _pid, _val in (_pool.get("by_pid") or {}).items():
+                try:
+                    score_by_pid[str(_pid)] = float(_val)
+                except (TypeError, ValueError):
+                    continue
+    except Exception:
+        score_by_pid = {}
+
     you_total = sum(p["proj"] for p in you_starters if p["proj"] is not None)
     opp_total = sum(p["proj"] for p in opp_starters if p["proj"] is not None)
 
@@ -562,6 +584,13 @@ def build_scout_body(ctx: dict) -> str:
                   f"{html.escape(on[0]['name'])}</b>")
             if _best_single is not None and delta == _best_single:
                 ev += " <span>· biggest single-slot edge</span>"
+        elif yn and not on:
+            # Their slot is empty: say so instead of a dangling "vs".
+            ev = (f"<b>+{delta:.1f} edge</b> <span>· {_join_names(yn)} vs "
+                  f"an empty {g} slot</span>")
+        elif on and not yn:
+            ev = (f"<b>+{delta:.1f} edge</b> <span>· {_join_names(on)} in "
+                  f"your empty {g} slot</span>")
         else:
             ev = (f"<b>+{delta:.1f} edge</b> <span>· {_join_names(yn)} vs "
                   f"{_join_names(on)}</span>")
@@ -576,6 +605,12 @@ def build_scout_body(ctx: dict) -> str:
                   f"{html.escape(yn[0]['name'])}</b>")
             if len(neg_edges) == 1:
                 ev += " <span>· the one slot they take</span>"
+        elif on and not yn:
+            ev = (f"<b>{abs(delta):.1f} edge to them</b> <span>· {_join_names(on)} "
+                  f"vs your empty {g} slot</span>")
+        elif yn and not on:
+            ev = (f"<b>{abs(delta):.1f} edge to them</b> <span>· {_join_names(yn)} "
+                  f"vs an empty {g} slot</span>")
         else:
             ev = (f"<b>{abs(delta):.1f} edge to them</b> <span>· {_join_names(on)} vs "
                   f"{_join_names(yn)}</span>")
@@ -608,16 +643,11 @@ def build_scout_body(ctx: dict) -> str:
         )
 
     if have_proj and edge_data:
-        if abs(total_delta) < 1.0:
-            head_cls, head_txt = "edge-even", "Dead even"
-        elif total_delta > 0:
-            head_cls, head_txt = "edge-you", f"You favored by {total_delta:.1f}"
-        else:
-            head_cls, head_txt = "edge-them", f"Underdog by {abs(total_delta):.1f}"
+        # No favored-by pill here: the verdict line above already carries
+        # the margin and win prob, and repeating them was the second copy.
         edge_section = (
             f"<div class='scout-edge-sec'>"
-            f"<div class='scout-edge-head'><b>{_EDGE_TITLE}</b>"
-            f"<span class='scout-edge-pill {head_cls}'>{head_txt}</span></div>"
+            f"<div class='scout-edge-head'><b>{_EDGE_TITLE}</b></div>"
             + "".join(_edge_row(g, yv, ov, d) for g, yv, ov, d in edge_data)
             + "</div>"
         )
@@ -745,7 +775,7 @@ def build_scout_body(ctx: dict) -> str:
             break
     plan_html = "".join(
         f"<div class='scout-plan-row pr-{kind}'>"
-        f"<div class='scout-plan-k {kind}'>{label}</div><p>{ev}</p></div>"
+        f"<p><span class='scout-plan-k {kind}'>{label}</span>{ev}</p></div>"
         for kind, label, ev in plan_rows
     )
 
@@ -850,12 +880,19 @@ def build_scout_body(ctx: dict) -> str:
         bname, bpos, _bteam = _resolve_player(pid, players_map, players_index)
         bproj = _week_proj_points(week_proj_map, pid, scoring, bpos)
         if bproj is not None:
-            bench_proj.append((bname, (bpos or "").upper(), bproj))
+            bench_proj.append((pid, bname, (bpos or "").upper(), bproj))
     if bench_proj:
         # Best legal pivot: the largest gain over the lowest starter the
-        # bench player is actually eligible to replace.
-        best_pivot = None  # (gain, bname, bproj, starter_entry)
-        for bname, bpos, bproj in bench_proj:
+        # bench player is actually eligible to replace. Gains are priced
+        # on the start-score overlay when the pool scored both sides of
+        # the pair (a higher projection with a lower start score is not
+        # a move), with the same 0.5 coin-flip floor the other advice
+        # surfaces use on the score path; otherwise on projection.
+        def _pivot_value(pid, proj):
+            return score_by_pid.get(pid, proj)
+
+        best_pivot = None  # (gain, bname, bval, target, target_val, scored)
+        for bpid, bname, bpos, bproj in bench_proj:
             eligible_groups = _ELIGIBLE.get(bpos)
             if not eligible_groups:
                 continue
@@ -865,18 +902,31 @@ def build_scout_body(ctx: dict) -> str:
             ]
             if not targets:
                 continue
-            target = min(targets, key=lambda e: e["proj"])
-            gain = bproj - target["proj"]
-            if gain > 0 and (best_pivot is None or gain > best_pivot[0]):
-                best_pivot = (gain, bname, bproj, target)
+            bval = _pivot_value(bpid, bproj)
+            target = min(targets, key=lambda e: _pivot_value(e["pid"], e["proj"]))
+            tval = _pivot_value(target["pid"], target["proj"])
+            scored = bpid in score_by_pid and target["pid"] in score_by_pid
+            gain = bval - tval
+            floor = 0.5 if scored else 0.0
+            if gain > floor and (best_pivot is None or gain > best_pivot[0]):
+                best_pivot = (gain, bname, bval, target, tval, scored)
         if best_pivot is not None:
-            _gain, bname, bproj, target = best_pivot
-            soft_rows.append((
-                "Bench · live",
-                f"{html.escape(bname)} ({bproj:.1f}) out-projects their "
-                f"{_slot_label(target)} starter {html.escape(target['name'])} "
-                f"({target['proj']:.1f}). They have a move to make.",
-            ))
+            _gain, bname, bval, target, tval, scored = best_pivot
+            if scored:
+                soft_rows.append((
+                    "Bench · live",
+                    f"{html.escape(bname)}'s start score is {bval:.1f} vs "
+                    f"their {_slot_label(target)} starter "
+                    f"{html.escape(target['name'])}'s {tval:.1f}. "
+                    f"They have a move to make.",
+                ))
+            else:
+                soft_rows.append((
+                    "Bench · live",
+                    f"{html.escape(bname)} ({bval:.1f}) out-projects their "
+                    f"{_slot_label(target)} starter {html.escape(target['name'])} "
+                    f"({tval:.1f}). They have a move to make.",
+                ))
         else:
             soft_rows.append((
                 "Bench · thin",
@@ -965,10 +1015,10 @@ def build_scout_body(ctx: dict) -> str:
         f"</div>"
     )
 
+    # No page-head title: the hub tab already says Scout, and the week /
+    # opponent context lives in the Gameplan card's verdict sub line.
     return _SCOUT_STYLE + (
         f"<div class='scout-report'>"
-        f"<div class='page-head'><div><h1 class='page-head-title'>Scout</h1>"
-        f"<p class='page-head-sub'>Week {matchup_week}</p></div></div>"
         f"{gameplan_card}"
         f"{threat_section}"
         f"</div>"
@@ -977,7 +1027,7 @@ def build_scout_body(ctx: dict) -> str:
 
 _SCOUT_STYLE = (
     "<style>"
-    ".scout-report{display:flex;flex-direction:column;gap:14px;}"
+    ".scout-report{display:flex;flex-direction:column;gap:8px;}"
     ".scout-record{font-size:0.95em;font-weight:600;}"
     ".scout-record.color-win{color:var(--win);}"
     ".scout-record.color-loss{color:var(--loss);}"
@@ -986,40 +1036,40 @@ _SCOUT_STYLE = (
     ".scout-verdict{font-size:1.18em;font-weight:800;}"
     ".scout-verdict em{font-style:normal;color:var(--win);}"
     ".scout-verdict.is-dog em{color:var(--loss);}"
-    ".scout-wchip{display:inline-block;background:var(--win);color:#fff;font-weight:800;font-size:0.72em;border-radius:999px;padding:2px 10px;vertical-align:2px;margin-left:6px;white-space:nowrap;}"
+    ".scout-wchip{display:inline-block;background:var(--win);color:#fff;font-weight:800;font-size:0.72em;border-radius:20px;padding:2px 10px;vertical-align:2px;margin-left:6px;white-space:nowrap;}"
     ".scout-wchip.is-dog{background:var(--loss);}"
     ".scout-verdict-sub{color:var(--muted);font-size:0.88em;margin-top:2px;}"
-    ".scout-wpbar{height:6px;border-radius:3px;background:color-mix(in srgb,var(--loss) 45%,transparent);overflow:hidden;margin-top:10px;}"
+    ".scout-wpbar{height:6px;border-radius:3px;background:color-mix(in srgb,var(--loss) 45%,transparent);overflow:hidden;margin-top:6px;}"
     ".scout-wpbar span{display:block;height:100%;background:var(--win);}"
-    ".scout-plan{margin-top:10px;}"
-    ".scout-plan-row{display:flex;gap:12px;align-items:baseline;border:1px solid var(--border);border-radius:10px;padding:9px 12px;margin-bottom:8px;font-size:0.94em;}"
+    ".scout-plan{margin-top:6px;}"
+    ".scout-plan-row{border:1px solid var(--border);border-radius:10px;padding:6px 10px;margin-bottom:6px;font-size:0.94em;}"
     ".scout-plan-row:last-child{margin-bottom:0;}"
     ".scout-plan-row.pr-win{background:color-mix(in srgb,var(--win) 5%,transparent);border-color:color-mix(in srgb,var(--win) 25%,var(--border));}"
     ".scout-plan-row.pr-risk{background:color-mix(in srgb,var(--warning) 6%,transparent);border-color:color-mix(in srgb,var(--warning) 28%,var(--border));}"
-    ".scout-plan-k{font-size:0.72em;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);flex:0 0 108px;}"
+    ".scout-plan-k{display:inline-block;font-size:0.72em;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);margin-right:8px;white-space:nowrap;}"
     ".scout-plan-k.win{color:var(--win);}"
     ".scout-plan-k.risk{color:color-mix(in srgb,var(--warning) 85%,var(--text));}"
     ".scout-plan-row p{margin:0;}"
     ".scout-plan-row p span{color:var(--muted);}"
-    ".scout-edge-sec{border-top:1px solid var(--border);margin-top:12px;padding-top:10px;}"
+    ".scout-edge-sec{border-top:1px solid var(--border);margin-top:8px;padding-top:6px;}"
     ".scout-edge-head{display:flex;align-items:center;gap:10px;}"
     ".scout-edge-head b{font-size:0.98em;}"
     ".scout-edge-head .scout-edge-pill{margin-left:auto;}"
     ".scout-noproj{color:var(--muted);font-size:0.9em;padding:10px 0 4px;}"
-    ".scout-edge{display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid var(--border);}"
+    ".scout-edge{display:flex;align-items:center;gap:10px;padding:4px 0;border-bottom:1px solid var(--border);}"
     ".scout-edge:last-child{border-bottom:none;}"
     ".scout-edge-you,.scout-edge-opp{min-width:40px;font-weight:600;font-size:0.9em;}"
     ".scout-edge-you{text-align:right;}"
     ".scout-edge-opp{text-align:left;}"
     ".scout-edge-bar{flex:1;height:10px;border-radius:5px;background:color-mix(in srgb,var(--loss) 55%,transparent);overflow:hidden;min-width:60px;}"
     ".scout-edge-fill{display:block;height:100%;background:var(--win);border-radius:4px 0 0 4px;}"
-    ".scout-edge-pill{font-size:0.75em;font-weight:700;padding:2px 8px;border-radius:999px;white-space:nowrap;min-width:64px;text-align:center;}"
+    ".scout-edge-pill{font-size:0.75em;font-weight:700;padding:2px 8px;border-radius:20px;white-space:nowrap;min-width:64px;text-align:center;}"
     ".edge-you{background:color-mix(in srgb,var(--win) 16%,transparent);color:var(--win);}"
     ".edge-them{background:color-mix(in srgb,var(--loss) 16%,transparent);color:var(--loss);}"
     ".edge-even{background:color-mix(in srgb,var(--muted) 16%,transparent);color:var(--muted);}"
     # Threat rows: rank, badge, name + team, profile chip + range, projection.
     ".scout-threat-sub{color:var(--muted);font-size:0.8em;margin-left:auto;}"
-    ".scout-trow{display:flex;align-items:center;gap:9px;flex-wrap:wrap;padding:7px 0;border-bottom:1px solid var(--border);font-size:0.94em;}"
+    ".scout-trow{display:flex;align-items:center;gap:9px;flex-wrap:wrap;padding:4px 0;border-bottom:1px solid var(--border);font-size:0.94em;}"
     ".scout-trow:last-child{border-bottom:none;}"
     ".scout-rk{color:var(--warning);font-weight:800;font-size:0.8em;width:14px;flex:0 0 auto;}"
     ".scout-tid{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:8px;}"
@@ -1034,7 +1084,7 @@ _SCOUT_STYLE = (
     ".scout-tag-threat{background:color-mix(in srgb,var(--warning) 20%,transparent);color:color-mix(in srgb,var(--warning) 85%,var(--text));}"
     ".scout-read{font-size:0.84em;color:var(--text);background:var(--card-soft,color-mix(in srgb,var(--muted) 8%,transparent));border:1px solid var(--border);border-radius:6px;padding:7px 10px;margin-bottom:10px;}"
     ".scout-prof-wrap{display:inline-flex;align-items:center;gap:5px;justify-content:flex-end;min-width:118px;}"
-    ".scout-profile{font-size:0.68em;font-weight:700;padding:2px 7px;border-radius:999px;white-space:nowrap;cursor:default;}"
+    ".scout-profile{font-size:0.68em;font-weight:700;padding:2px 7px;border-radius:20px;white-space:nowrap;cursor:default;}"
     ".scout-prof-steady{background:color-mix(in srgb,var(--win) 16%,transparent);color:var(--win);}"
     ".scout-prof-balanced{background:color-mix(in srgb,var(--muted) 16%,transparent);color:var(--muted);}"
     ".scout-prof-volatile{background:color-mix(in srgb,var(--warning) 20%,transparent);color:color-mix(in srgb,var(--warning) 85%,var(--text));}"
@@ -1046,9 +1096,9 @@ _SCOUT_STYLE = (
     ".inj-d{background:#fed7aa;color:#7c2d12;}"
     ".inj-o{background:#fecaca;color:#7f1d1d;}"
     # Soft spots + pivots, closing with the read.
-    ".scout-soft-sec{border-top:1px solid var(--border);margin-top:10px;padding-top:8px;}"
+    ".scout-soft-sec{border-top:1px solid var(--border);margin-top:6px;padding-top:5px;}"
     ".scout-soft-title{font-size:0.98em;}"
-    ".scout-soft-row{padding:7px 0;border-bottom:1px solid var(--border);font-size:0.94em;}"
+    ".scout-soft-row{padding:4px 0;border-bottom:1px solid var(--border);font-size:0.94em;}"
     ".scout-soft-row:last-child{border-bottom:none;}"
     ".scout-soft-row span{color:var(--muted);}"
     ".scout-soft-row b{color:var(--text);}"
@@ -1060,7 +1110,7 @@ _SCOUT_STYLE = (
     ".scout-tname{white-space:normal;overflow:visible;text-overflow:clip;}"
     ".scout-prof-wrap{min-width:0;justify-content:flex-start;margin-left:62px;}"
     ".scout-ppg{margin-left:auto;}"
-    ".scout-plan-k{flex-basis:92px;}"
+    ".scout-plan-k{margin-right:6px;}"
     "}"
     "</style>"
 )

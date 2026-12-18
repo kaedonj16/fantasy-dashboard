@@ -100,7 +100,10 @@ def test_no_title_pages_gained_heads():
     assert '<h1 class="page-head-title">Waivers</h1>' in _src(
         "dashboard_services/pages/waivers_page.py")
     assert '<h1 class="page-head-title">Awards</h1>' in _src("app.py")
-    assert "<h1 class='page-head-title'>Scout</h1>" in _src(
+    # Scout lost its page head on purpose (Kaedon, 2026-12-18): it renders
+    # inside the Weekly Hub, whose tab already says Scout, so the head was
+    # a dual title stacked over the Gameplan card header.
+    assert "<h1 class='page-head-title'>Scout</h1>" not in _src(
         "dashboard_services/pages/scout_page.py")
 
 
