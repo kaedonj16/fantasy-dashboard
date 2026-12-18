@@ -52,6 +52,7 @@ _SNAPSHOT_TTL = 300  # 5 minutes
 # Per-player history cache: (player_id, days, source, league_type, league_size) -> (result, cached_at_ts)
 _player_history_cache: dict = {}
 _PLAYER_HISTORY_TTL = 600  # 10 minutes - history only updates daily
+_PLAYER_HISTORY_MAX = 512  # bounded: ~365 rows/entry; evict oldest past this
 
 _PICK_ID_RE = re.compile(r'^(\d{4})_(\d+)(?:_(.+))?$')
 
@@ -614,6 +615,8 @@ def get_player_value_history(
             prev_val = primary
 
     _player_history_cache[_cache_key] = (out, _time.time())
+    while len(_player_history_cache) > _PLAYER_HISTORY_MAX:
+        _player_history_cache.pop(next(iter(_player_history_cache)), None)
     return out
 
 

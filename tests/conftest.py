@@ -142,6 +142,17 @@ def offline_client(monkeypatch):
     # later tests. Clear on setup AND teardown so the stub is the only
     # source while this fixture is active and nothing outlives it.
     api.get_nfl_state.clear_cache()
+    # Same leak pattern for the players_bp response caches (metric-ranks /
+    # advanced-trend payloads and the value-history route LRU): they are
+    # process-wide dicts, so a payload one test cached under a
+    # (player, season, PRO) key would be served to a later test whose
+    # monkeypatched readers must decide the response (this is exactly how
+    # test_ranks_endpoint_keeps_pro_for_pro's cached 4034/2025 payload
+    # starved test_ranks_endpoint_merges_value_bounds of its VORP bounds).
+    # Clear on setup AND teardown, like get_nfl_state above.
+    import routes.players_bp as _players_bp
+    _players_bp._METRICS_RESPONSE_CACHE.clear()
+    _players_bp._VALUE_HISTORY_ROUTE_CACHE.clear()
     # Game data is not Sleeper: fetch_json doesn't cover these. HTTP 401 used to
     # raise out of get_nfl_games_for_week_raw and add seconds to every page.
     monkeypatch.setattr(api, "get_nfl_games_for_week_raw", lambda *a, **k: [])
@@ -166,3 +177,5 @@ def offline_client(monkeypatch):
             yield client
         finally:
             api.get_nfl_state.clear_cache()
+            _players_bp._METRICS_RESPONSE_CACHE.clear()
+            _players_bp._VALUE_HISTORY_ROUTE_CACHE.clear()

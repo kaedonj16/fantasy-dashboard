@@ -6064,6 +6064,29 @@ def get_player_metric_ranks(player_id: str, season: Optional[int] = None) -> Dic
         _cache_key = (_today, position, season, tuple(_policy.completed_weeks),
                       _games_min, _pass_min, _carry_min, _target_min, _rec_min)
         _cached_all = _POSITION_RANKS_CACHE.get(_cache_key)
+        if _cached_all is None:
+            # Shared store (Redis via player_details_store, fail-soft):
+            # the position-wide window-function computation is identical
+            # for every viewer, but the in-process cache dies with every
+            # worker recycle (1 worker, --max-requests 1000-2000), so a
+            # sibling worker's computation is reused when present. The
+            # key is date-scoped like the in-process one, so a shared
+            # entry can never outlive its day; the store TTL below only
+            # bounds storage.
+            try:
+                from dashboard_services import player_details_store as _pd_store
+                _shared = _pd_store.get_json("mr", _cache_key, 86400)
+                if _shared is not None and isinstance(
+                        _shared.get("payload"), dict):
+                    _sp = _shared["payload"]
+                    if isinstance(_sp.get("ranks"), dict):
+                        _cached_all = _sp["ranks"]
+                        _POSITION_RANKS_CACHE[_cache_key] = _cached_all
+                        if isinstance(_sp.get("bounds"), dict):
+                            _POSITION_BOUNDS_CACHE[_cache_key] = _sp["bounds"]
+            except Exception:
+                logging.getLogger(__name__).debug(
+                    "metric-ranks shared cache read failed", exc_info=True)
         if _cached_all is not None:
             from utils.season_qualification import player_qualification_note
             _pnote, _pprov = player_qualification_note(
@@ -6522,6 +6545,18 @@ def get_player_metric_ranks(player_id: str, season: Optional[int] = None) -> Dic
             _POSITION_RANKS_CACHE.pop(_k, None)
         for _k in [k for k in _POSITION_BOUNDS_CACHE if k[0] != _today]:
             _POSITION_BOUNDS_CACHE.pop(_k, None)
+        # Mirror to the shared store so a worker recycle does not
+        # re-pay the position-wide computation (fail-soft; the store
+        # skips payloads over its size cap).
+        try:
+            from dashboard_services import player_details_store as _pd_store
+            import time as _time
+            _pd_store.set_json("mr", _cache_key,
+                               {"ranks": all_ranks, "bounds": bounds},
+                               _time.time(), 86400)
+        except Exception:
+            logging.getLogger(__name__).debug(
+                "metric-ranks shared cache write failed", exc_info=True)
 
         from utils.season_qualification import player_qualification_note
         _pnote, _pprov = player_qualification_note(
