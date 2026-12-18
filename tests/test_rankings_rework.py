@@ -80,12 +80,12 @@ def test_desktop_grid_one_track_set_and_centered_numerics():
 
 
 def test_headshot_cell_geometry_and_fallback_chain():
-    # Modal treatment: 62px desktop / 50px phone, full row height, square.
-    assert ".pr-hs {\n        width: 62px;\n        height: 100%;" in PAGE
+    # Modal treatment: 46px desktop / 40px phone, full row height, square.
+    assert ".pr-hs {\n        width: 46px;\n        height: 100%;" in PAGE
     assert "object-fit: cover;" in PAGE
     assert "object-position: top;" in PAGE
-    assert ".pr-hs { width: 50px; }" in PAGE
-    assert ".pr-player-row {\n        padding: 0 12px;\n        min-height: 56px;" in PAGE
+    assert ".pr-hs { width: 40px; }" in PAGE
+    assert ".pr-player-row {\n        padding: 0 12px;\n        min-height: 53px;" in PAGE
     # JS: ESPN combiner via the shared helper, Sleeper fallback, initials
     # disc hidden unless every source fails.
     assert "function prHeadshotHTML(p, isPick)" in JS
@@ -129,13 +129,13 @@ def test_changelog_entry_present_by_content():
 
 
 def test_headshots_are_right_sized_and_lazy():
-    # Page-speed acceptance: combiner width 128 for a 62px / 50px cell
+    # Page-speed acceptance: combiner width 128 for a 46px / 40px cell
     # (~2x, retina-sharp) -- never the 600px original as the primary src.
     assert "prHiResHeadshot(espn, 128)" in JS
     assert "_hires_headshot_url(_espn, 128)" in APP
     # The site's own lazy pattern (loading="lazy" decoding="async") plus
     # explicit dimensions; the cell's fixed CSS width + row min-height
     # reserve the box, so a late image causes zero layout shift.
-    assert 'loading="lazy" decoding="async" width="62" height="56"' in JS
-    assert 'loading="lazy" decoding="async" width="62" height="56"' in APP
-    assert ".pr-photo {" in PAGE and "width: 62px;" in PAGE
+    assert 'loading="lazy" decoding="async" width="46" height="53"' in JS
+    assert 'loading="lazy" decoding="async" width="46" height="53"' in APP
+    assert ".pr-photo {" in PAGE and "width: 46px;" in PAGE

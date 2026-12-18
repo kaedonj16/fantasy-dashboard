@@ -458,14 +458,14 @@ function prHeadshotHTML(p, isPick) {
   var espn = String(p.espnHeadshot || '');
   var sleeper = p.id ? ('https://sleepercdn.com/content/nfl/players/thumb/' + encodeURIComponent(p.id) + '.jpg') : '';
   if (!espn && !sleeper) return '<span class="pr-photo">' + mono.replace('display:none', 'display:flex') + '</span>';
-  // Combiner width 128: the cell displays 62px desktop / 50px phone, so
+  // Combiner width 128: the cell displays 46px desktop / 40px phone, so
   // 128 is ~2x (retina-sharp) without shipping the 600px original.
   var hi = espn ? prHiResHeadshot(espn, 128) : '';
   var src = hi || sleeper;
   var fb = [];
   if (hi && espn && hi !== espn) fb.push(espn);
   if (sleeper && sleeper !== src) fb.push(sleeper);
-  return '<span class="pr-photo"><img class="pr-hs" src="' + src + '" data-fb="' + fb.join('|') + '" onerror="prImgFallback(this)" alt="" loading="lazy" decoding="async" width="62" height="56">' + mono + '</span>';
+  return '<span class="pr-photo"><img class="pr-hs" src="' + src + '" data-fb="' + fb.join('|') + '" onerror="prImgFallback(this)" alt="" loading="lazy" decoding="async" width="46" height="53">' + mono + '</span>';
 }
 // Clickable column headers (AM-table pattern): clicking the active key flips
 // direction, clicking a new key takes its default direction. The dropdown is

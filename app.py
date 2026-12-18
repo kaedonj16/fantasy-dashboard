@@ -25128,7 +25128,7 @@ def _rankings_ssr_content(limit: int = 150, scoring_type: str = "dynasty",
             )
             _photo = (
                 f'<span class="pr-photo"><img class="pr-hs" src="{html.escape(_src, quote=True)}" '
-                f'data-fb="{html.escape(_fb, quote=True)}" onerror="{_onerr}" alt="" loading="lazy" decoding="async" width="62" height="56">'
+                f'data-fb="{html.escape(_fb, quote=True)}" onerror="{_onerr}" alt="" loading="lazy" decoding="async" width="46" height="53">'
                 f"{_mono}</span>"
             )
         else:
