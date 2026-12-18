@@ -3833,6 +3833,76 @@ def _league_freshness_snapshot(platform, season, league_id) -> dict:
             "sections": sections}
 
 
+def _revalidate_league_sections(platform, league_id, season) -> dict:
+    """Section-only revalidation for the auto (on-open) refresh pass.
+
+    The auto pass must never pay a full ``build_league_context``: it
+    only needs the sections Phase 2 already tracks as due (scores /
+    weekly / standings / core) refreshed in the background while the
+    cached ctx keeps serving. This helper therefore:
+
+    - reads the local cache entry and reports ``_sections_due`` for it
+      (empty when there is no entry / no ctx on this worker),
+    - calls ``get_league_ctx_from_cache(allow_build=False)``, whose
+      valid-cache path kicks the roster / matchup probes and
+      ``_maybe_refresh_due_sections`` -- the existing background
+      section-refresh machinery -- and whose invalid/missing path
+      never builds synchronously (stale / Redis serve, or a warm kick),
+    - re-reads the entry and reports the post-kick stamps.
+
+    It NEVER sets ``force_refresh``, touches the shared bust file,
+    clears provider caches or ``page_html``, or builds synchronously.
+    Manual Refresh Data keeps that full forced rebuild via
+    /api/refresh-league. Fail-soft like the neighbouring helpers: any
+    failure degrades to the last values read.
+    """
+    result: dict = {"due": [], "cache_ts": 0, "sections": {}, "has_ctx": False}
+    if not (platform and league_id and season):
+        return result
+    try:
+        season = int(season)
+    except (TypeError, ValueError):
+        return result
+    platform = str(platform)
+    league_id = str(league_id)
+
+    def _read_entry() -> dict:
+        entry = DASHBOARD_CACHE.get(_cache_key(platform, season, league_id)) or {}
+        ctx = entry.get("ctx")
+        result["has_ctx"] = bool(ctx)
+        result["cache_ts"] = _league_cache_ts_ms(platform, season, league_id)
+        try:
+            result["sections"] = {
+                str(name): int(float(ts or 0) * 1000)
+                for name, ts in (entry.get("section_ts") or {}).items()
+            }
+        except Exception:
+            pass
+        return entry
+
+    try:
+        entry = _read_entry()
+        ctx = entry.get("ctx")
+        if ctx:
+            try:
+                result["due"] = list(_sections_due(entry, ctx) or [])
+            except Exception:
+                logger.debug("[revalidate-league] due check failed", exc_info=True)
+                result["due"] = []
+        # Kick due sections in the background through the existing
+        # machinery. allow_build=False: this call never builds a full
+        # context on this thread.
+        try:
+            get_league_ctx_from_cache(
+                platform, league_id, season, allow_build=False)
+        except Exception:
+            logger.debug("[revalidate-league] section kick failed", exc_info=True)
+        _read_entry()
+    except Exception:
+        logger.debug("[revalidate-league] revalidate failed", exc_info=True)
+    return result
+
+
 def get_page_html_from_cache(platform: str, season: int, league_id: str, page: str) -> Optional[str]:
     bust = _league_bust_mtime(platform, season, league_id)
     # Fast path: check in-process memory first

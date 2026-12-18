@@ -753,9 +753,10 @@ window.brSwapPageRoot = function(html){
   root.dataset.cacheTs = m[1];
   return true;
 };
-function response(ok, body){ return { ok: ok, status: ok ? 200 : 500, text: function(){ return Promise.resolve(body || ''); } }; }
+function response(ok, body){ return { ok: ok, status: ok ? 200 : 500, text: function(){ return Promise.resolve(body || ''); }, json: function(){ try { return Promise.resolve(JSON.parse(body || 'null')); } catch(e){ return Promise.resolve(null); } } }; }
 window.brFetchWithTimeout = function(url, opts){
-  if (url === '/api/refresh-league') { postCount++; return Promise.resolve(response(true)); }
+  if (url === '/api/revalidate-league') { postCount++; return Promise.resolve(response(true, JSON.stringify({ ok: true, due: ['scores'], cache_ts: 0, sections: {}, has_ctx: true }))); }
+  if (url.indexOf('/api/league-freshness') === 0) { return Promise.resolve(response(true, JSON.stringify({ ok: true, cache_ts: Date.now(), building: false }))); }
   getCount++;
   return Promise.resolve(response(true, '<main id="page-root" data-cache-ts="' + Date.now() + '"></main>'));
 };
@@ -830,9 +831,10 @@ window.brSwapPageRoot = function(html){
   root.dataset.cacheTs = m[1];
   return true;
 };
-function response(ok, body){ return { ok: ok, status: ok ? 200 : 500, text: function(){ return Promise.resolve(body || ''); } }; }
+function response(ok, body){ return { ok: ok, status: ok ? 200 : 500, text: function(){ return Promise.resolve(body || ''); }, json: function(){ try { return Promise.resolve(JSON.parse(body || 'null')); } catch(e){ return Promise.resolve(null); } } }; }
 window.brFetchWithTimeout = function(url, opts){
-  if (url === '/api/refresh-league') { postCount++; return Promise.resolve(response(true)); }
+  if (url === '/api/revalidate-league') { postCount++; return Promise.resolve(response(true, JSON.stringify({ ok: true, due: ['scores'], cache_ts: 0, sections: {}, has_ctx: true }))); }
+  if (url.indexOf('/api/league-freshness') === 0) { return Promise.resolve(response(true, JSON.stringify({ ok: true, cache_ts: Date.now(), building: false }))); }
   getCount++;
   return Promise.resolve(response(true, '<main id="page-root" data-cache-ts="' + Date.now() + '"></main>'));
 };
@@ -927,10 +929,11 @@ DOMParser.prototype.parseFromString = function(html){
   return { getElementById: function(id){ return id === 'page-root' && m ? { dataset: { cacheTs: m[1] } } : null; } };
 };
 window.brSwapPageRoot = function(html){ swapCount++; return true; };
-function response(ok, body){ return { ok: ok, status: ok ? 200 : 500, text: function(){ return Promise.resolve(body || ''); } }; }
+function response(ok, body){ return { ok: ok, status: ok ? 200 : 500, text: function(){ return Promise.resolve(body || ''); }, json: function(){ try { return Promise.resolve(JSON.parse(body || 'null')); } catch(e){ return Promise.resolve(null); } } }; }
 var resolveGet = null;
 window.brFetchWithTimeout = function(url, opts){
-  if (url === '/api/refresh-league') { postCount++; return Promise.resolve(response(true)); }
+  if (url === '/api/revalidate-league') { postCount++; return Promise.resolve(response(true, JSON.stringify({ ok: true, due: ['scores'], cache_ts: 0, sections: {}, has_ctx: true }))); }
+  if (url.indexOf('/api/league-freshness') === 0) { return Promise.resolve(response(true, JSON.stringify({ ok: true, cache_ts: Date.now(), building: false }))); }
   getUrls.push(url);
   return new Promise(function(res){ resolveGet = function(){ res(response(true, '<main id="page-root" data-cache-ts="' + Date.now() + '"></main>')); }; });
 };
@@ -1070,10 +1073,11 @@ window.brSwapPageRoot = function(html){
   root.dataset.cacheTs = m[1];
   return true;
 };
-function response(ok, body){ return { ok: ok, status: ok ? 200 : 500, text: function(){ return Promise.resolve(body || ''); } }; }
+function response(ok, body){ return { ok: ok, status: ok ? 200 : 500, text: function(){ return Promise.resolve(body || ''); }, json: function(){ try { return Promise.resolve(JSON.parse(body || 'null')); } catch(e){ return Promise.resolve(null); } } }; }
 var resolveGet = null;
 window.brFetchWithTimeout = function(url, opts){
-  if (url === '/api/refresh-league') { postCount++; return Promise.resolve(response(true)); }
+  if (url === '/api/revalidate-league') { postCount++; return Promise.resolve(response(true, JSON.stringify({ ok: true, due: ['scores'], cache_ts: 0, sections: {}, has_ctx: true }))); }
+  if (url.indexOf('/api/league-freshness') === 0) { return Promise.resolve(response(true, JSON.stringify({ ok: true, cache_ts: Date.now(), building: false }))); }
   getCount++;
   return new Promise(function(res){ resolveGet = function(){ res(response(true, '<main id="page-root" data-cache-ts="' + Date.now() + '"></main>')); }; });
 };
@@ -1390,9 +1394,10 @@ window.brSwapPageRoot = function(html){
   root.dataset.cacheTs = m[1];
   return true;
 };
-function response(ok, body){ return { ok: ok, status: ok ? 200 : 500, text: function(){ return Promise.resolve(body || ''); } }; }
+function response(ok, body){ return { ok: ok, status: ok ? 200 : 500, text: function(){ return Promise.resolve(body || ''); }, json: function(){ try { return Promise.resolve(JSON.parse(body || 'null')); } catch(e){ return Promise.resolve(null); } } }; }
 window.brFetchWithTimeout = function(url, opts){
-  if (url === '/api/refresh-league') { postCount++; return Promise.resolve(response(true)); }
+  if (url === '/api/revalidate-league') { postCount++; return Promise.resolve(response(true, JSON.stringify({ ok: true, due: ['scores'], cache_ts: 0, sections: {}, has_ctx: true }))); }
+  if (url.indexOf('/api/league-freshness') === 0) { return Promise.resolve(response(true, JSON.stringify({ ok: true, cache_ts: Date.now(), building: false }))); }
   getCount++;
   return Promise.resolve(response(true, '<main id="page-root" data-cache-ts="' + Date.now() + '"></main>'));
 };
@@ -1468,9 +1473,10 @@ window.brSwapPageRoot = function(html){
   root.dataset.cacheTs = m[1];
   return true;
 };
-function response(ok, body){ return { ok: ok, status: ok ? 200 : 500, text: function(){ return Promise.resolve(body || ''); } }; }
+function response(ok, body){ return { ok: ok, status: ok ? 200 : 500, text: function(){ return Promise.resolve(body || ''); }, json: function(){ try { return Promise.resolve(JSON.parse(body || 'null')); } catch(e){ return Promise.resolve(null); } } }; }
 window.brFetchWithTimeout = function(url, opts){
-  if (url === '/api/refresh-league') { postCount++; return Promise.resolve(response(true)); }
+  if (url === '/api/revalidate-league') { postCount++; return Promise.resolve(response(true, JSON.stringify({ ok: true, due: ['scores'], cache_ts: 0, sections: {}, has_ctx: true }))); }
+  if (url.indexOf('/api/league-freshness') === 0) { return Promise.resolve(response(true, JSON.stringify({ ok: true, cache_ts: fakeNow, building: false }))); }
   getCount++;
   return Promise.resolve(response(true, '<main id="page-root" data-cache-ts="' + fakeNow + '"></main>'));
 };
@@ -1540,10 +1546,22 @@ function vis(state){
 # cold rebuild it was waiting on takes 7-28s (30-60s live) plus lock
 # waits that serve stale -- so the first load after the away window
 # failed or hung, and closing the app worked because attempt 1's server
-# build had warmed the cache by then. The fix: expire kicks the warm,
-# the auto path waits on a cheap cache-only freshness probe and fetches
-# the document once, the auto modal gets a delayed escape, and auto
-# routes through the brPageRefresh / section-swap tiers like doRefresh.
+# build had warmed the cache by then. The 2026-12-08 fix: expire kicks
+# the warm, the auto path waits on a cheap cache-only freshness probe
+# and fetches the document once, the auto modal gets a delayed escape,
+# and auto routes through the brPageRefresh / section-swap tiers like
+# doRefresh.
+#
+# Superseded for the auto pass (2026-12-18): even with the warm kick,
+# expire forced a FULL rebuild on every open, and Phase 2's per-section
+# fast path never ran because expire invalidated the cache first. The
+# auto pass now calls /api/revalidate-league (section-only: due
+# sections refresh in the background, the cached ctx keeps serving),
+# waits on the section probe (2s / 30s / 15 polls) only when sections
+# are due, and settles success with the cached paint on a timed-out
+# wait. Manual Refresh Data still expires + fully rebuilds, and the
+# full-build probe machinery above remains for the manual/document
+# paths. See tests/test_auto_revalidate_sections.py.
 
 def _auto_block() -> str:
     src = _freshness_iife()
@@ -1553,7 +1571,8 @@ def _auto_block() -> str:
 def test_first_load_probe_and_tier_pins():
     src = _freshness_iife()
     auto = _auto_block()
-    # Probe: bounded polls, ~3s interval, 75s budget inside the 90s watchdog.
+    # The full-build probe variant still exists (bounded polls, ~3s
+    # interval, 75s budget) as a fetch utility...
     assert "function fetchFreshDocumentWithProbe(beforeTs, signal, url)" in src
     assert "var FRESHNESS_PROBE_INTERVAL_MS = 3000;" in src
     assert "var FRESHNESS_PROBE_BUDGET_MS = 75000;" in src
@@ -1562,8 +1581,16 @@ def test_first_load_probe_and_tier_pins():
     # The manual path keeps the plain 3-arg document fetch, unchanged.
     assert "function fetchFreshDocument(beforeTs, signal, url)" in src
     assert "fetchFreshDocument(beforeTs, controller ? controller.signal : undefined, startHref)" in src
-    # Auto opts into the probe variant.
-    assert "fetchFreshDocumentWithProbe(beforeTs, controller ? controller.signal : undefined, startHref)" in auto
+    # ...but the AUTO pass no longer waits on a full build: it
+    # section-revalidates, waits on the section probe (2s / 30s / 15
+    # polls) only when sections are due, and fetches the document
+    # exactly once via the plain fetch when the section ts advances.
+    assert "fetchFreshDocumentWithProbe" not in auto
+    assert "await revalidateLeague(controller ? controller.signal : undefined)" in auto
+    assert "waitForSectionFreshTs(beforeTs, controller ? controller.signal : undefined)" in auto
+    assert "var SECTION_PROBE_INTERVAL_MS = 2000;" in src
+    assert "var SECTION_PROBE_BUDGET_MS = 30000;" in src
+    assert "var SECTION_PROBE_MAX_POLLS = 15;" in src
     # Auto routes through the cheap tiers first, like doRefresh.
     assert "var autoPageHook = window.brPageRefresh;" in auto
     assert "window.brSwapChangedSections(fresh.html)" in auto
@@ -1628,7 +1655,7 @@ window.brSwapPageRoot = function(html){
   root.dataset.cacheTs = m[1];
   return true;
 };
-function response(ok, body){ return { ok: ok, status: ok ? 200 : 500, text: function(){ return Promise.resolve(body || ''); } }; }
+function response(ok, body){ return { ok: ok, status: ok ? 200 : 500, text: function(){ return Promise.resolve(body || ''); }, json: function(){ try { return Promise.resolve(JSON.parse(body || 'null')); } catch(e){ return Promise.resolve(null); } } }; }
 """
 
 
@@ -1648,29 +1675,29 @@ def _run_node(harness: str, timeout: int = 25):
 
 @pytest.mark.skipif(os.environ.get("SKIP_NODE") == "1", reason="node skipped")
 def test_auto_probe_waits_for_fresh_then_fetches_document_once_node():
-    """Behavioral: the first document fetch comes back stale (the
-    rebuild is still running); the auto pass polls the freshness probe
-    instead of re-fetching the document, and fetches the document
-    exactly once more when the probe reports the new build."""
+    """Behavioral: the section revalidate reports due sections; the
+    auto pass polls the freshness probe (the section refresh bumps the
+    cache ts when it lands) instead of re-fetching the document, and
+    fetches the document exactly once when the probe reports the new
+    ts, then swaps it in."""
     src = _freshness_iife()
     harness = _AUTO_HARNESS_HEAD + r"""
 window.brFetchWithTimeout = function(url, opts){
-  if (url === '/api/refresh-league') { postCount++; return Promise.resolve(response(true)); }
+  if (url === '/api/revalidate-league') { postCount++; return Promise.resolve(response(true, JSON.stringify({ ok: true, due: ['scores'], cache_ts: staleTs, sections: {}, has_ctx: true }))); }
   if (url.indexOf('/api/league-freshness') === 0) {
     probeCount++;
     var ts = probeCount >= 2 ? freshTs : staleTs;
-    return Promise.resolve(response(true, JSON.stringify({ ok: true, cache_ts: ts, building: probeCount < 2 })));
+    return Promise.resolve(response(true, JSON.stringify({ ok: true, cache_ts: ts, building: false })));
   }
   getCount++;
-  var ts2 = getCount >= 2 ? freshTs : staleTs;
-  return Promise.resolve(response(true, '<main id="page-root" data-cache-ts="' + ts2 + '"></main>'));
+  return Promise.resolve(response(true, '<main id="page-root" data-cache-ts="' + freshTs + '"></main>'));
 };
 """ + src + r"""
 (async function(){
   await window.brMaybeAutoRevalidate();
   if (postCount !== 1) process.exit(2);
   if (probeCount !== 2) process.exit(3);
-  if (getCount !== 2) process.exit(4);
+  if (getCount !== 1) process.exit(4);
   if (swapCount !== 1) process.exit(5);
   if (window.brRefreshLeague._busy) process.exit(6);
   process.exit(0);
@@ -1680,29 +1707,32 @@ window.brFetchWithTimeout = function(url, opts){
 
 
 @pytest.mark.skipif(os.environ.get("SKIP_NODE") == "1", reason="node skipped")
-def test_auto_probe_error_falls_back_to_document_loop_node():
-    """Behavioral: when the freshness probe itself errors, the auto
-    pass falls back to the pre-existing document stale-retry loop and
-    still succeeds when the rebuilt document lands."""
+def test_auto_probe_error_settles_success_with_cached_paint_node():
+    """Behavioral: when the section freshness probe itself errors, the
+    auto pass settles SUCCESS with the cached paint (no document fetch,
+    no failure card): the background section refresh keeps running and
+    the next load is fresh. (Pre-section behaviour fell back to the
+    document stale-retry loop, which only made sense when a full build
+    was in flight.)"""
     src = _freshness_iife()
     harness = _AUTO_HARNESS_HEAD + r"""
 window.brFetchWithTimeout = function(url, opts){
-  if (url === '/api/refresh-league') { postCount++; return Promise.resolve(response(true)); }
+  if (url === '/api/revalidate-league') { postCount++; return Promise.resolve(response(true, JSON.stringify({ ok: true, due: ['scores'], cache_ts: staleTs, sections: {}, has_ctx: true }))); }
   if (url.indexOf('/api/league-freshness') === 0) { probeCount++; return Promise.resolve(response(false)); }
   getCount++;
-  var ts2 = getCount >= 2 ? freshTs : staleTs;
-  return Promise.resolve(response(true, '<main id="page-root" data-cache-ts="' + ts2 + '"></main>'));
+  return Promise.resolve(response(true, '<main id="page-root" data-cache-ts="' + freshTs + '"></main>'));
 };
 """ + src + r"""
 (async function(){
   await window.brMaybeAutoRevalidate();
   if (postCount !== 1) process.exit(2);
   if (probeCount !== 1) process.exit(3);
-  if (getCount !== 2) process.exit(4);
-  if (swapCount !== 1) process.exit(5);
-  if (window.brRefreshLeague._busy) process.exit(6);
+  if (getCount !== 0) process.exit(4);
+  if (swapCount !== 0) process.exit(5);
+  if (root.dataset.cacheTs !== String(staleTs)) process.exit(6);
+  if (window.brRefreshLeague._busy) process.exit(7);
   process.exit(0);
-})().catch(function(e){ console.error(e); process.exit(7); });
+})().catch(function(e){ console.error(e); process.exit(8); });
 """
     _run_node(harness)
 
@@ -1710,7 +1740,7 @@ window.brFetchWithTimeout = function(url, opts){
 @pytest.mark.skipif(os.environ.get("SKIP_NODE") == "1", reason="node skipped")
 def test_auto_uses_page_hook_tier_without_document_fetch_node():
     """Behavioral: when the page registers a brPageRefresh loader, the
-    auto pass expires the league and runs only that loader -- no
+    auto pass revalidates the league's sections and runs only that loader -- no
     document fetch. The hook swaps nothing, so the pass then polls the
     cheap freshness probe ONCE (the build already landed) and stamps
     the new ts onto #page-root; without that stamp the freshness pill
@@ -1719,7 +1749,7 @@ def test_auto_uses_page_hook_tier_without_document_fetch_node():
     harness = _AUTO_HARNESS_HEAD + r"""
 window.brPageRefresh = function(){ hookCount++; return Promise.resolve(); };
 window.brFetchWithTimeout = function(url, opts){
-  if (url === '/api/refresh-league') { postCount++; return Promise.resolve(response(true)); }
+  if (url === '/api/revalidate-league') { postCount++; return Promise.resolve(response(true, JSON.stringify({ ok: true, due: [], cache_ts: staleTs, sections: {}, has_ctx: true }))); }
   if (url.indexOf('/api/league-freshness') === 0) {
     probeCount++;
     return Promise.resolve(response(true, JSON.stringify({ ok: true, cache_ts: freshTs, building: false })));
@@ -1784,7 +1814,7 @@ window.brSwapPageRoot = function(html){
   return true;
 };
 window.brPageRefresh = function(){ hookCount++; return Promise.resolve(); };
-function response(ok, body){ return { ok: ok, status: ok ? 200 : 500, text: function(){ return Promise.resolve(body || ''); } }; }
+function response(ok, body){ return { ok: ok, status: ok ? 200 : 500, text: function(){ return Promise.resolve(body || ''); }, json: function(){ try { return Promise.resolve(JSON.parse(body || 'null')); } catch(e){ return Promise.resolve(null); } } }; }
 """
 
 
@@ -1888,7 +1918,7 @@ def test_auto_hook_refresh_stamps_fresh_ts_node():
     harness = _AUTO_HARNESS_HEAD + r"""
 window.brPageRefresh = function(){ hookCount++; return Promise.resolve(); };
 window.brFetchWithTimeout = function(url, opts){
-  if (url === '/api/refresh-league') { postCount++; return Promise.resolve(response(true)); }
+  if (url === '/api/revalidate-league') { postCount++; return Promise.resolve(response(true, JSON.stringify({ ok: true, due: [], cache_ts: staleTs, sections: {}, has_ctx: true }))); }
   if (url.indexOf('/api/league-freshness') === 0) {
     probeCount++;
     var ts = probeCount >= 2 ? freshTs : staleTs;

@@ -133,8 +133,8 @@ def test_auto_revalidate_shows_and_settles_the_modal():
     # the brRefreshModal surface.
     assert "showRefreshOverlay(true, { skipEscape: true, animateIn: true })" in auto
     assert "brRefreshModal" not in auto
-    # The show happens before the expire/fetch work begins.
-    assert auto.index("showRefreshOverlay(true") < auto.index("await expireLeague")
+    # The show happens before the revalidate/fetch work begins.
+    assert auto.index("showRefreshOverlay(true") < auto.index("await revalidateLeague")
     # And EVERY run settles the modal it showed (success card, failure
     # card, or a plain hide for a navigated-away run), not only runs a
     # user press landed on; the _tapFeedback label restoration stays.
@@ -241,9 +241,9 @@ var setInterval = function(){ return 0; };
 var realSetTimeout = globalThis.setTimeout;
 var expireMode = 'ok';
 window.brFetchWithTimeout = function(url, opts){
-  if (url === '/api/refresh-league') {
+  if (url === '/api/revalidate-league') {
     if (expireMode === 'fail') return Promise.reject(new Error('network'));
-    return Promise.resolve({ ok: true, status: 200 });
+    return Promise.resolve({ ok: true, status: 200, json: function(){ return Promise.resolve({ ok: true, due: [], cache_ts: Date.now(), sections: {}, has_ctx: true }); } });
   }
   if (url.indexOf('/api/league-freshness') === 0) {
     // The hook path stamps the freshness ts from the probe; report the
@@ -821,9 +821,9 @@ def test_legacy_refresh_btn_never_fails_silently():
 def _busy_press_harness(fail: bool) -> str:
     src = _freshness_iife()
     settle = (
-        "rejectExpire(new Error('expire failed'));"
+        "rejectExpire(new Error('revalidate failed'));"
         if fail else
-        "resolveExpire({ ok: true, status: 200 });"
+        "resolveExpire({ ok: true, status: 200, json: function(){ return Promise.resolve({ ok: true, due: [], cache_ts: 1000, sections: {}, has_ctx: true }); } });"
     )
     after = (
         # Failure: the failure card stays up after the silent run ends.
@@ -869,7 +869,7 @@ window.matchMedia = function(){ return { matches: true }; };
 var setInterval = function(){ return 0; };
 var realSetTimeout = globalThis.setTimeout;
 window.brFetchWithTimeout = function(url, opts){
-  if (url === '/api/refresh-league') {
+  if (url === '/api/revalidate-league') {
     postCount++;
     return new Promise(function(res, rej){ resolveExpire = res; rejectExpire = rej; });
   }
@@ -1296,11 +1296,11 @@ window.brFetchWithTimeout = function(url, opts){
 def _auto_modal_harness(mode: str) -> str:
     src = _freshness_iife()
     act = {
-        "success": "resolveExpire({ ok: true, status: 200 });",
-        "fail": "rejectExpire(new Error('expire failed'));",
+        "success": "resolveExpire({ ok: true, status: 200, json: function(){ return Promise.resolve({ ok: true, due: [], cache_ts: 1000, sections: {}, has_ctx: true }); } });",
+        "fail": "rejectExpire(new Error('revalidate failed'));",
         "nav": (
             "location.href = 'http://x/sleeper/2026/abc/standings';\n"
-            "  resolveExpire({ ok: true, status: 200 });"
+            "  resolveExpire({ ok: true, status: 200, json: function(){ return Promise.resolve({ ok: true, due: [], cache_ts: 1000, sections: {}, has_ctx: true }); } });"
         ),
     }[mode]
     after = {
@@ -1346,7 +1346,7 @@ window.matchMedia = function(){ return { matches: true }; };
 var setInterval = function(){ return 0; };
 var realSetTimeout = globalThis.setTimeout;
 window.brFetchWithTimeout = function(url, opts){
-  if (url === '/api/refresh-league') {
+  if (url === '/api/revalidate-league') {
     postCount++;
     return new Promise(function(res, rej){ resolveExpire = res; rejectExpire = rej; });
   }
@@ -1356,7 +1356,7 @@ window.brFetchWithTimeout = function(url, opts){
 function wait(ms){ return new Promise(function(resolve){ realSetTimeout(resolve, ms); }); }
 (async function(){
   // Eligible stale landing, NO user press: the pass itself shows the
-  // modal at its start and keeps it up while the expire is in flight.
+  // modal at its start and keeps it up while the revalidate is in flight.
   var autoP = window.brMaybeAutoRevalidate();
   if (!window.brRefreshLeague._busy) process.exit(2);
   var overlay = elements['brRefreshOverlay'];

@@ -78,6 +78,10 @@ def _league_freshness_snapshot(*a, **k):
     from app import _league_freshness_snapshot as _fn
     return _fn(*a, **k)
 
+def _revalidate_league_sections(*a, **k):
+    from app import _revalidate_league_sections as _fn
+    return _fn(*a, **k)
+
 def get_league_ctx_from_cache(*a, **k):
     from app import get_league_ctx_from_cache as _fn
     return _fn(*a, **k)
@@ -331,6 +335,56 @@ def api_refresh_league():
     except Exception:
         logger.debug("[refresh-league] warm kick failed", exc_info=True)
     return jsonify({"ok": True, "building": building})
+
+
+@internal_bp.route("/api/revalidate-league", methods=["POST"])
+@limiter.limit("30 per minute")
+def api_revalidate_league():
+    """Section-only revalidation for the auto (on-open) refresh pass.
+
+    Unlike /api/refresh-league (manual Refresh Data), this NEVER
+    force-expires the league context: no ``force_refresh`` marker, no
+    shared bust, no provider-cache or page_html clear, and no
+    synchronous build. It reports which sections Phase 2 considers due
+    and kicks those due sections in the background through
+    ``get_league_ctx_from_cache(allow_build=False)`` while the cached
+    context keeps serving, so an on-open pass settles in seconds
+    instead of waiting on a full 7-28s rebuild. Same authorization as
+    /api/refresh-league.
+    """
+    payload = request.get_json(silent=True) or {}
+    platform = (payload.get("platform") or "sleeper").strip().lower()
+    league_id = (payload.get("league_id") or "").strip()
+    try:
+        season = int(payload.get("season") or datetime.now().year)
+    except (TypeError, ValueError):
+        season = datetime.now().year
+    if not league_id:
+        return jsonify({"error": "league_id required"}), 400
+
+    if not _refresh_league_authorized(
+        platform=platform,
+        season=season,
+        league_id=league_id,
+        provided_secret=str(payload.get("secret") or ""),
+        last_league_id=str(session.get("last_league_id") or ""),
+        member_id=session.get("viewer_user_id") or session.get("viewer_username"),
+        account_id=session.get("account_id"),
+    ):
+        return jsonify({"error": "forbidden"}), 403
+
+    result = {"due": [], "cache_ts": 0, "sections": {}, "has_ctx": False}
+    try:
+        result = _revalidate_league_sections(platform, league_id, season) or result
+    except Exception:
+        logger.debug("[revalidate-league] helper failed", exc_info=True)
+    return jsonify({
+        "ok": True,
+        "due": list(result.get("due") or []),
+        "cache_ts": int(result.get("cache_ts") or 0),
+        "sections": result.get("sections") or {},
+        "has_ctx": bool(result.get("has_ctx")),
+    })
 
 
 @internal_bp.route("/api/league-freshness", methods=["GET"])
